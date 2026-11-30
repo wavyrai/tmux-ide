@@ -4,11 +4,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import {
-  historyLimitRaise,
-  MINIMUM_HISTORY_LIMIT,
-  MirrorControlChannel,
-} from "./control-channel.ts";
+import { historyLimitRaise, MINIMUM_HISTORY_LIMIT } from "./control-channel.ts";
 import { MirrorService } from "./mirror-service.ts";
 import { DAEMON_HISTORY_ROW_CAP } from "../session-runtime/terminal-interpreter-backend.ts";
 
@@ -30,20 +26,27 @@ describe.skipIf(!hasTmux)("the server's history-limit after the daemon attaches"
           env: { ...process.env, TMUX: "" },
           timeout: 2_000,
         }).trimEnd();
+      // MirrorService's own channel, as the daemon builds it: no injected
+      // createIo, and the kitty setup shares the reply queue.
       const mirror = new MirrorService({
-        createIo: (session, handlers) =>
-          new MirrorControlChannel({
-            session,
-            handlers,
-            socketPath,
-            configFile: "/dev/null",
-            minimumHistoryLimit: DAEMON_HISTORY_ROW_CAP,
-          }),
+        socketPath,
+        configFile: "/dev/null",
+        kittyGraphics: true,
       });
       try {
         tmux("new-session", "-d", "-s", "limits", "sleep 600");
         if (before) tmux("set-option", "-g", "history-limit", before);
         const layout = await mirror.subscribeLayout("limits", () => undefined);
+        // The kitty setup goes out just before the limit is read, so once it
+        // has landed, give the read and any set-option time to land too.
+        await vi.waitFor(
+          () =>
+            expect(tmux("show-environment", "-g", "TMUX_IDE_GRAPHICS")).toBe(
+              "TMUX_IDE_GRAPHICS=kitty",
+            ),
+          { timeout: 5_000 },
+        );
+        await new Promise((resolve) => setTimeout(resolve, 500));
         await vi.waitFor(() => expect(tmux("show-options", "-gv", "history-limit")).toBe(after), {
           timeout: 5_000,
         });

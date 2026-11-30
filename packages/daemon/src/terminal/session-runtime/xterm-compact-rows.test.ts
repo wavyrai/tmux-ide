@@ -65,4 +65,22 @@ describe("a pane's history in compact rows", () => {
       fresh.dispose();
     }
   });
+  it("re-reads a cell whose combining text changed while its words did not", async () => {
+    const replica = createXtermTerminalInterpreterBackend({
+      cols: 10,
+      rows: 3,
+      scrollback: 10,
+      historyLimit: 10,
+    });
+    try {
+      await replica.write("e\u0301xyz\r\n");
+      const first = replica.project(blankTerminalReplicaSnapshot(10, 3));
+      expect(first.grid[0]!.cells[0]!.grapheme).toBe("e\u0301");
+      await replica.write("\x1b[1;1Ha\u0301");
+      const second = replica.project(first);
+      expect(second.grid[0]!.cells[0]!.grapheme).toBe("a\u0301");
+    } finally {
+      replica.dispose();
+    }
+  });
 });

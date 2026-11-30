@@ -47,4 +47,32 @@ describe("lineDataSignature", () => {
   it("refuses words that are not whole cells", () => {
     expect(lineDataSignature(new Uint32Array(4))).toBeNull();
   });
+  it("differs when any one bit of any word of a line changes", () => {
+    const base = words(
+      [0x400061, 7, 0],
+      [0x400062, 0x2000001, 9],
+      [0x800000 | 0x754c, 0x2000001, 9],
+    );
+    const signature = lineDataSignature(base);
+    for (let index = 0; index < base.length; index++)
+      for (let bit = 0; bit < 32; bit++) {
+        const changed = base.slice();
+        changed[index] = (changed[index]! ^ (2 ** bit)) >>> 0;
+        expect(lineDataSignature(changed), `word ${index} bit ${bit}`).not.toBe(signature);
+      }
+  });
+
+  it("differs when any one word of a line longer than one string chunk changes", () => {
+    const cells = 4_096;
+    const base = new Uint32Array(cells * 3);
+    for (let cell = 0; cell < cells; cell++)
+      base.set([0x400041 + (cell % 26), cell % 2 ? 0x2000000 | cell : 0, cell % 3], cell * 3);
+    const signature = lineDataSignature(base)!;
+    expect(signature.length).toBeGreaterThan(3 * 8_192);
+    for (let index = 0; index < base.length; index++) {
+      const changed = base.slice();
+      changed[index] = ~changed[index]! >>> 0;
+      if (lineDataSignature(changed) === signature) expect.fail(`word ${index}`);
+    }
+  });
 });
