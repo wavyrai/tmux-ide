@@ -1,6 +1,7 @@
 import type { RemoteClipboardEvent } from "@tmux-ide/contracts";
 
-/** One clipboard frame per pane per window: at most four a second. */
+/** One clipboard frame per pane per window: at most four a second. A pane is
+ * its session and its semantic id: two sessions can share a pane id. */
 export const REMOTE_CLIPBOARD_WINDOW_MS = 250;
 /** Quiet panes are forgotten once the table holds this many. */
 const PRUNE_AT = 256;
@@ -44,19 +45,20 @@ export class RemoteClipboardHub implements RemoteClipboardSink {
     if (this.#listeners.size === 0) return;
     const now = this.#now();
     this.#prune(now);
-    const pane = this.#panes.get(event.paneId);
+    const key = paneKey(event);
+    const pane = this.#panes.get(key);
     if (pane && (pane.timer || now - pane.lastSent < REMOTE_CLIPBOARD_WINDOW_MS)) {
       pane.pending = event;
       if (!pane.timer) {
         pane.timer = setTimeout(
-          () => this.#flush(event.paneId),
+          () => this.#flush(key),
           REMOTE_CLIPBOARD_WINDOW_MS - (now - pane.lastSent),
         );
         pane.timer.unref?.();
       }
       return;
     }
-    this.#panes.set(event.paneId, { lastSent: now, pending: null, timer: null });
+    this.#panes.set(key, { lastSent: now, pending: null, timer: null });
     this.#send(event);
   }
 
@@ -65,8 +67,8 @@ export class RemoteClipboardHub implements RemoteClipboardSink {
     return this.#panes.size;
   }
 
-  #flush(paneId: string): void {
-    const pane = this.#panes.get(paneId);
+  #flush(key: string): void {
+    const pane = this.#panes.get(key);
     if (!pane) return;
     pane.timer = null;
     const event = pane.pending;
@@ -88,15 +90,19 @@ export class RemoteClipboardHub implements RemoteClipboardSink {
 
   #prune(now: number): void {
     if (this.#panes.size < PRUNE_AT) return;
-    for (const [paneId, pane] of this.#panes)
-      if (!pane.timer && now - pane.lastSent >= REMOTE_CLIPBOARD_WINDOW_MS)
-        this.#panes.delete(paneId);
+    for (const [key, pane] of this.#panes)
+      if (!pane.timer && now - pane.lastSent >= REMOTE_CLIPBOARD_WINDOW_MS) this.#panes.delete(key);
   }
 
   #forgetAll(): void {
     for (const pane of this.#panes.values()) if (pane.timer) clearTimeout(pane.timer);
     this.#panes.clear();
   }
+}
+
+/** Session and pane id, joined by a NUL that neither can contain. */
+function paneKey(event: RemoteClipboardEvent): string {
+  return `${event.session}\u0000${event.paneId}`;
 }
 
 /** The daemon-wide hub every pane interpreter reports to. */

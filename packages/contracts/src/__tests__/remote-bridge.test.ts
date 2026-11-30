@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  REMOTE_BRIDGE_MAX_CLIENT_FRAME_BYTES,
   REMOTE_CLIPBOARD_MAX_BYTES,
   RemoteBridgeCapabilitySchemaZ,
   RemoteBridgeClientFrameSchemaZ,
@@ -35,6 +36,12 @@ describe("remote bridge frames", () => {
     expect(
       RemoteBridgeServerFrameSchemaZ.safeParse({ ...frame, requestClipboard: true }).success,
     ).toBe(false);
+  });
+
+  it("caps a copy at exactly 1 MiB and a client frame at 4 KiB", () => {
+    // The card's limits, as literals: the app pins the same numbers.
+    expect(REMOTE_CLIPBOARD_MAX_BYTES).toBe(1048576);
+    expect(REMOTE_BRIDGE_MAX_CLIENT_FRAME_BYTES).toBe(4096);
   });
 
   it("bounds clipboard text to the decoded byte cap", () => {

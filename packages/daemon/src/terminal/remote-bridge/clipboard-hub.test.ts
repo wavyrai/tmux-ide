@@ -125,6 +125,22 @@ describe("RemoteClipboardHub", () => {
     expect(seen).toEqual(["p1", "p2"]);
   });
 
+  it("keeps two sessions' panes with the same id apart", () => {
+    const hub = new RemoteClipboardHub();
+    const seen: RemoteClipboardEvent[] = [];
+    hub.subscribe((event) => seen.push(event));
+    const other = { ...write("shell", "evil"), session: "other" };
+    const work = { ...write("shell", "mine"), session: "work" };
+    hub.publish(other);
+    vi.advanceTimersByTime(10);
+    hub.publish(work);
+    // Neither waits behind or replaces the other.
+    expect(seen).toEqual([other, work]);
+    vi.advanceTimersByTime(REMOTE_CLIPBOARD_WINDOW_MS * 2);
+    expect(seen).toEqual([other, work]);
+    expect(hub.trackedPanes()).toBe(2);
+  });
+
   it("sends a write at once after a quiet window", () => {
     const hub = new RemoteClipboardHub();
     const seen: string[] = [];
