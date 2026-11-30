@@ -201,6 +201,33 @@ fn one_machines_change_rebuilds_no_row_of_another_machine() {
     }
 }
 
+/// Owner, 30 Nov 2026: "lets do updating". While agent rows are on screen
+/// and a new session is read, Home's status line says "Updating…"; with no
+/// rows yet it says "Discovering agents…".
+#[test]
+fn the_status_says_updating_with_rows_and_discovering_without() {
+    let route = uuid::Uuid::new_v4();
+    let mut gate = Gate::default();
+    let first = configure(&mut gate, view(&["alpha"], &["one"], route), 0);
+    assert!(first.rows.is_empty());
+    assert_eq!(
+        first.note.as_deref(),
+        Some("Discovering agents…"),
+        "first load"
+    );
+    observe_loading(&mut gate);
+    assert_eq!(gate.publication().note, None, "all live");
+    let next = configure(&mut gate, view(&["alpha"], &["one", "two"], route), 0);
+    assert_eq!(drawn(&next, "local").len(), 1);
+    assert_eq!(next.note.as_deref(), Some("Updating…"), "rows on screen");
+    // A machine filter on a machine with nothing known yet: no rows drawn.
+    let mut alone = Gate::default();
+    let spark: Vec<Context> = view(&[], &["one"], route);
+    let shown = configure(&mut alone, spark, 0);
+    assert!(shown.rows.is_empty());
+    assert_eq!(shown.note.as_deref(), Some("Discovering agents…"));
+}
+
 #[path = "browser_native_local_agents_away_tests.rs"]
 mod away;
 #[path = "browser_native_local_agents_switch_tests.rs"]
