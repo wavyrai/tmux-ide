@@ -27,12 +27,14 @@ const UNSUPPORTED_RECHECK: Duration = Duration::from_secs(600);
 const PREVIEW_CHARS: usize = 40;
 
 /// What the window shows, as the browser worker publishes it: the machine's
-/// name and the daemon workspace of the open session. A copy belongs to a
-/// session and a pane; pane ids repeat across sessions.
+/// name and the tmux session of the open route. A copy belongs to a session
+/// and a pane: the daemon names the tmux session the pane is in, and pane ids
+/// repeat across sessions. A workspace name is not that: one session can be
+/// opened under another workspace name.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct Scope {
     pub machine: String,
-    pub workspace: Option<String>,
+    pub session: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -70,7 +72,7 @@ pub(super) struct RemoteCopy {
 
 /// What the window knows when a copy arrives.
 pub(super) struct Context<'a> {
-    /// The daemon workspace the window shows; `None` takes no copy.
+    /// The tmux session the window shows; `None` takes no copy.
     pub session: Option<&'a str>,
     pub focus: Focus<'a>,
     pub shown: &'a dyn Fn(&str) -> bool,
@@ -361,7 +363,7 @@ impl SnapshotView {
         } else {
             scope.machine.clone()
         };
-        let session = scope.workspace.clone();
+        let session = scope.session.clone();
         let context = Context {
             session: session.as_deref(),
             focus: Focus {
@@ -398,7 +400,7 @@ impl SnapshotView {
         let theme = self.theme();
         let palette = super::design::palette(&theme);
         let ink = super::pane_chrome::header_ink(&theme);
-        let session = self.browser_state.remote_copy.workspace.clone();
+        let session = self.browser_state.remote_copy.session.clone();
         if let Some(offer) = self.remote_copy.offer(session.as_deref(), pane) {
             use bezel_ui::widgets::Buttons as _;
             let label = format!(
@@ -461,7 +463,7 @@ impl SnapshotView {
             );
         }
         let now = cx.background_executor().now();
-        let session = self.browser_state.remote_copy.workspace.as_deref();
+        let session = self.browser_state.remote_copy.session.as_deref();
         let note = self.remote_copy.note(session, pane, now)?;
         Some(
             div()

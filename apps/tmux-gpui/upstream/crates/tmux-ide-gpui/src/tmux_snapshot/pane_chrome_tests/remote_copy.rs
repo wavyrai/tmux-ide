@@ -38,7 +38,7 @@ fn setup(
     cx.simulate_resize(size(px(900.), px(700.)));
     view.update(cx, |v, _| {
         v.browser_state.selected_pane = Some("pane-a".into());
-        v.browser_state.remote_copy.workspace = Some("session-a".into());
+        v.browser_state.remote_copy.session = Some("session-a".into());
         v.presence.set_active(true);
     });
     cx.update(|_, cx| cx.write_to_clipboard(ClipboardItem::new_string("before".into())));

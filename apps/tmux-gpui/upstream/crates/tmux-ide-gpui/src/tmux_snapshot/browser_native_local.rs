@@ -125,6 +125,18 @@ struct Local {
     /// The session to reopen after a restart of the terminal loop (#878).
     resume: Option<resume::Resume>,
 }
+/// The tmux session name of live session `live`, as the catalog lists it: a
+/// remote copy names the tmux session its pane is in.
+fn remote_copy_session(state: &State, live: &str) -> Option<String> {
+    let fleet = state.fleet.as_ref()?;
+    (fleet.groups.iter())
+        .flat_map(|group| &group.sessions)
+        .find(|session| session.session_id.as_deref() == Some(live))
+        .map(|session| session.name.clone())
+}
+#[cfg(test)]
+#[path = "browser_native_local_remote_copy_tests.rs"]
+mod remote_copy_tests;
 pub(in crate::tmux_snapshot) fn start(
     record: PathBuf,
     kitty: crate::tmux_snapshot::kitty_graphics::Store,
@@ -321,7 +333,8 @@ impl Local {
         state.window_stream = (self.active.as_ref()).is_some_and(|route| route.window.is_some());
         state.remote_copy = crate::tmux_snapshot::remote_copy::Scope {
             machine: self.machine_label.clone(),
-            workspace: (self.active.as_ref()).map(|route| route.workspace.clone()),
+            session: (self.active.as_ref())
+                .and_then(|route| remote_copy_session(&state, &route.target.live)),
         };
         state.act = home_recovery::act(self.home.fault(), &state);
         // Shown on Home only, and only while the list that reported it is

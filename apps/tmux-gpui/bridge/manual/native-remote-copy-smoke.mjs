@@ -72,7 +72,10 @@ try {
       env,
     }).toString();
   const tmuxPane = fleet.initialPanes[0].paneId;
-  const workspace = await daemon.promote(fleet.sessionNames[0]);
+  // The window's session is the tmux session (as the app's catalog names it);
+  // the workspace name it streams with is another name for it.
+  const session = fleet.sessionNames[0];
+  const workspace = await daemon.promote(session);
   const semanticPane = tmuxAt(
     "show-options",
     "-p",
@@ -107,7 +110,7 @@ try {
     onTerminalDelivery: () => undefined,
     onFault: (e) => faults.push(String(e)),
   });
-  log({ step: "viewer", semanticPane, tmuxPane });
+  log({ step: "viewer", workspace, session, semanticPane, tmuxPane });
   ssh = await createNativeGuiSsh({ repo: args.repo, fleet, daemon, env });
   log({ step: "sshd", target: ssh.host.sshTarget });
 
@@ -202,7 +205,7 @@ try {
 
     // A: the user typed into the focused pane, then a program copied.
     const textA = `remote copy e2e ${randomBytes(4).toString("hex")} ✓ ü`;
-    probe.stdin.write(`typed ${workspace} ${pane}\n`);
+    probe.stdin.write(`typed ${session} ${pane}\n`);
     let start = copyIn(b64(textA));
     let event = await next(20_000);
     const ms = +(performance.now() - start).toFixed(1);
@@ -217,7 +220,7 @@ try {
     const textB = `not silent ${randomBytes(4).toString("hex")}`;
     // Typing counts for 2 s; let A's input age out first.
     await new Promise((r) => setTimeout(r, 2500));
-    probe.stdin.write(`idle ${workspace} ${pane}\n`);
+    probe.stdin.write(`idle ${session} ${pane}\n`);
     copyIn(b64(textB));
     event = await next(20_000);
     const gotB = pbpaste();
@@ -229,7 +232,7 @@ try {
     });
 
     // C: a read query gets no copy and no answer; the pasteboard keeps A.
-    probe.stdin.write(`typed ${workspace} ${pane}\n`);
+    probe.stdin.write(`typed ${session} ${pane}\n`);
     copyIn("?");
     event = await next(25_000);
     const gotC = pbpaste();
@@ -240,7 +243,7 @@ try {
     });
 
     // D: over 1 MiB: refused, the pasteboard keeps A.
-    probe.stdin.write(`typed ${workspace} ${pane}\n`);
+    probe.stdin.write(`typed ${session} ${pane}\n`);
     tmux(
       "send-keys",
       "-t",

@@ -7,8 +7,8 @@
 //! The machine is `TMUX_IDE_REMOTE_COPY_PROBE_RECORD`, a private daemon.json;
 //! its port may be the local end of the app's SSH tunnel to a remote daemon
 //! (`bridge/manual/native-remote-copy-smoke.mjs`). Stdout is one JSON line
-//! per event. Stdin takes `typed <session> <pane>` (the window shows that
-//! session and the user just typed into the focused pane) or
+//! per event. Stdin takes `typed <session> <pane>` (the window shows that tmux
+//! session, and the user just typed into the focused pane) or
 //! `idle <session> <pane>` (focused, no typing); for each, the
 //! probe applies the next copy the lane reports and prints what it did.
 use super::{Context, RemoteCopy};
@@ -115,16 +115,21 @@ fn apply(copy: &mut RemoteCopy, step: Step, cx: &mut App) {
         machine: "probe",
     };
     let from = event.pane_id().to_owned();
+    let from_session = event.session().to_owned();
     match copy.receive(event, &context, now) {
         Some(text) => {
             let bytes = text.len();
             cx.write_to_clipboard(ClipboardItem::new_string(text));
-            emit(&json!({"type": "written", "pane": from, "bytes": bytes,
-                "note": copy.note(session, &from, now)}));
+            emit(
+                &json!({"type": "written", "session": from_session, "pane": from, "bytes": bytes,
+                "note": copy.note(session, &from, now)}),
+            );
         }
-        None => emit(&json!({"type": "not-written", "pane": from,
+        None => emit(
+            &json!({"type": "not-written", "session": from_session, "pane": from,
             "offer": copy.offer(session, &from).map(|offer| offer.text.len()),
-            "note": copy.note(session, &from, now)})),
+            "note": copy.note(session, &from, now)}),
+        ),
     }
 }
 
