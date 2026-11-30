@@ -1,0 +1,50 @@
+// #861: the row cache keeps a short exact signature of each line instead of a
+// copy of its words. Equal signatures must mean equal words.
+import { describe, expect, it } from "vitest";
+import { lineDataSignature } from "./xterm-terminal-interpreter-backend.ts";
+
+describe("lineDataSignature", () => {
+  const words = (...cells: [number, number, number][]) => Uint32Array.from(cells.flat());
+
+  it("is equal for equal words and differs when any one word changes in any half", () => {
+    const base = words([0x400061, 7, 0], [0x400062, 7, 0], [0x800000 | 0x754c, 0x2000001, 9]);
+    expect(lineDataSignature(base.slice())).toBe(lineDataSignature(base));
+    for (let index = 0; index < base.length; index++)
+      for (const delta of [1, 0x10000, 0x80000000]) {
+        const changed = base.slice();
+        changed[index] = (changed[index]! ^ delta) >>> 0;
+        expect(lineDataSignature(changed)).not.toBe(lineDataSignature(base));
+      }
+  });
+
+  it("keeps where a run of styles ends", () => {
+    const a = 0x400061;
+    expect(lineDataSignature(words([a, 1, 0], [a, 1, 0], [a, 2, 0]))).not.toBe(
+      lineDataSignature(words([a, 1, 0], [a, 2, 0], [a, 2, 0])),
+    );
+  });
+
+  it("matches word equality on random lines from a small alphabet", () => {
+    let seed = 7;
+    const next = () => {
+      seed ^= seed << 13;
+      seed ^= seed >>> 17;
+      seed ^= seed << 5;
+      return seed >>> 0;
+    };
+    const pick = [0, 1, 0x10000, 0xffff, 0xffffffff, 0x400061, 0x10001];
+    const lines = Array.from({ length: 400 }, () =>
+      Uint32Array.from({ length: 3 * (1 + (next() % 3)) }, () => pick[next() % pick.length]!),
+    );
+    for (const left of lines)
+      for (const right of lines) {
+        const equal =
+          left.length === right.length && left.every((word, index) => word === right[index]);
+        expect(lineDataSignature(left) === lineDataSignature(right)).toBe(equal);
+      }
+  });
+
+  it("refuses words that are not whole cells", () => {
+    expect(lineDataSignature(new Uint32Array(4))).toBeNull();
+  });
+});

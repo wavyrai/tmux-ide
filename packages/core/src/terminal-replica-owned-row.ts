@@ -120,6 +120,15 @@ class ProjectedTerminalReplicaRowBuilder {
       throw new TypeError("Projected terminal cell values must be primitive");
     const foreground = projectedColor(foregroundKind, foregroundValue);
     const background = projectedColor(backgroundKind, backgroundValue);
+    // Describe the emitted exact-key cell, preserving all original throws and
+    // invalid-but-owned construction. Default color does not emit its value.
+    const valid =
+      (width === 0 || width === 1 || width === 2) &&
+      Number.isInteger(attributes) &&
+      attributes >= 0 &&
+      attributes <= 0xff &&
+      projectedColorIsSchemaValid(foregroundKind, foregroundValue) &&
+      projectedColorIsSchemaValid(backgroundKind, backgroundValue);
     const cell =
       width === 1 &&
       attributes === 0 &&
@@ -129,18 +138,11 @@ class ProjectedTerminalReplicaRowBuilder {
         ? grapheme === ""
           ? TERMINAL_REPLICA_EMPTY_CELL
           : TERMINAL_REPLICA_SPACE_CELL
-        : Object.freeze({ grapheme, width, foreground, background, attributes });
+        : valid
+          ? internedProjectedCell(grapheme, width, attributes, foreground, background)
+          : Object.freeze({ grapheme, width, foreground, background, attributes });
     this.#cells.push(cell);
-    // Describe the emitted exact-key cell, preserving all original throws and
-    // invalid-but-owned construction. Default color does not emit its value.
-    this.#schemaValid =
-      this.#schemaValid &&
-      (width === 0 || width === 1 || width === 2) &&
-      Number.isInteger(attributes) &&
-      attributes >= 0 &&
-      attributes <= 0xff &&
-      projectedColorIsSchemaValid(foregroundKind, foregroundValue) &&
-      projectedColorIsSchemaValid(backgroundKind, backgroundValue);
+    this.#schemaValid = this.#schemaValid && valid;
   }
 
   finish(wrapped: boolean): TerminalReplicaRow {
@@ -172,9 +174,94 @@ function projectedColor(kind: TerminalReplicaColor["kind"], value: number): Term
   if (typeof value !== "number")
     throw new TypeError("Projected terminal color value must be primitive");
   if (kind === "default") return TERMINAL_REPLICA_DEFAULT_COLOR;
-  if (kind === "indexed") return Object.freeze({ kind, index: value });
+  if (kind === "indexed")
+    return Number.isInteger(value) && value >= 0 && value <= 0xff
+      ? INDEXED_COLORS[value]!
+      : Object.freeze({ kind, index: value });
   if (kind === "rgb") return Object.freeze({ kind, value });
   throw new TypeError("Unknown projected terminal color kind");
+}
+
+const INDEXED_COLORS: readonly TerminalReplicaColor[] = Array.from({ length: 256 }, (_, index) =>
+  Object.freeze({ kind: "indexed" as const, index }),
+);
+
+/**
+ * The most distinct cells the shared intern table holds. Projected cells are
+ * immutable values, so equal cells share one object: a pane's history then
+ * costs one reference per cell instead of an object per cell. Dense coloured
+ * text uses a few thousand distinct cells; a full table holds a few MiB. When it is full it starts
+ * over; rows built before keep their cells, so this only bounds the table.
+ */
+export const PROJECTED_CELL_INTERN_LIMIT = 16_384;
+
+// Style key -> grapheme -> cell. A style key packs width (2 bits), attributes
+// (8 bits) and both colors' small ids (13 bits each) into 36 bits.
+let internedCells = new Map<number, Map<string, TerminalReplicaCell>>();
+let internedCellCount = 0;
+// RGB colors get ids 257..8191 (0 is default, 1..256 indexed); the table starts
+// over when either map is full.
+let rgbColorIds = new Map<number, ColorId>();
+const RGB_COLOR_ID_LIMIT = 8192 - 257;
+
+interface ColorId {
+  readonly id: number;
+  readonly color: TerminalReplicaColor;
+}
+const DEFAULT_COLOR_ID: ColorId = { id: 0, color: TERMINAL_REPLICA_DEFAULT_COLOR };
+const INDEXED_COLOR_IDS: readonly ColorId[] = INDEXED_COLORS.map((color, index) => ({
+  id: index + 1,
+  color,
+}));
+
+function colorId(color: TerminalReplicaColor): ColorId {
+  if (color.kind === "default") return DEFAULT_COLOR_ID;
+  if (color.kind === "indexed") return INDEXED_COLOR_IDS[color.index]!;
+  const known = rgbColorIds.get(color.value);
+  if (known) return known;
+  const entry = { id: rgbColorIds.size + 257, color };
+  rgbColorIds.set(color.value, entry);
+  return entry;
+}
+
+/** Only schema-valid scalars reach here, so equal keys mean equal cells. */
+function internedProjectedCell(
+  grapheme: string,
+  width: 0 | 1 | 2,
+  attributes: number,
+  foreground: TerminalReplicaColor,
+  background: TerminalReplicaColor,
+): TerminalReplicaCell {
+  // Start over before, never between, the two color lookups: ids are only
+  // comparable within one table. A cell adds at most two RGB ids.
+  if (
+    internedCellCount >= PROJECTED_CELL_INTERN_LIMIT ||
+    rgbColorIds.size > RGB_COLOR_ID_LIMIT - 2
+  ) {
+    internedCells = new Map();
+    internedCellCount = 0;
+    rgbColorIds = new Map();
+  }
+  const fg = colorId(foreground);
+  const bg = colorId(background);
+  const style = ((fg.id * 8192 + bg.id) * 256 + attributes) * 4 + width;
+  let byGrapheme = internedCells.get(style);
+  if (!byGrapheme) {
+    byGrapheme = new Map();
+    internedCells.set(style, byGrapheme);
+  }
+  const known = byGrapheme.get(grapheme);
+  if (known) return known;
+  const cell: TerminalReplicaCell = Object.freeze({
+    grapheme,
+    width,
+    foreground: fg.color,
+    background: bg.color,
+    attributes,
+  });
+  byGrapheme.set(grapheme, cell);
+  internedCellCount += 1;
+  return cell;
 }
 
 export function createProjectedTerminalReplicaRowBuilder() {
