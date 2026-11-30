@@ -103,4 +103,23 @@ describe("a pane's history in compact rows", () => {
       replica.dispose();
     }
   });
+  it("re-reads a row whose style runs moved but whose run lengths agree below 256", async () => {
+    const cols = 344;
+    const replica = createXtermTerminalInterpreterBackend({
+      cols,
+      rows: 3,
+      scrollback: 10,
+      historyLimit: 10,
+    });
+    try {
+      await replica.write(`\x1b[41m${" ".repeat(300)}\x1b[44m${" ".repeat(44)}`);
+      const first = replica.project(blankTerminalReplicaSnapshot(cols, 3));
+      expect(first.grid[0]!.cells[100]!.background).toEqual({ kind: "indexed", index: 1 });
+      await replica.write(`\x1b[1;1H\x1b[41m${" ".repeat(44)}\x1b[44m${" ".repeat(300)}`);
+      const second = replica.project(first);
+      expect(second.grid[0]!.cells[100]!.background).toEqual({ kind: "indexed", index: 4 });
+    } finally {
+      replica.dispose();
+    }
+  });
 });

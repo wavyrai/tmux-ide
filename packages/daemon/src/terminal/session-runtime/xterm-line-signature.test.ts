@@ -77,4 +77,13 @@ describe("lineDataSignature", () => {
         if (lineDataSignature(changed) === signature) expect.fail(`word ${index} half ${half}`);
       }
   });
+  it("keeps run lengths of 256 cells and more", () => {
+    const line = (first: number, second: number) => {
+      const data = new Uint32Array((first + second) * 3);
+      for (let cell = 0; cell < first + second; cell++)
+        data.set([0x400020, 0, cell < first ? 0x2000001 : 0x2000004], cell * 3);
+      return data;
+    };
+    expect(lineDataSignature(line(300, 44))).not.toBe(lineDataSignature(line(44, 300)));
+  });
 });
