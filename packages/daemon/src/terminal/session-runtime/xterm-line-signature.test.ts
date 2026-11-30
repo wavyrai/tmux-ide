@@ -69,10 +69,12 @@ describe("lineDataSignature", () => {
       base.set([0x400041 + (cell % 26), cell % 2 ? 0x2000000 | cell : 0, cell % 3], cell * 3);
     const signature = lineDataSignature(base)!;
     expect(signature.length).toBeGreaterThan(3 * 8_192);
-    for (let index = 0; index < base.length; index++) {
-      const changed = base.slice();
-      changed[index] = ~changed[index]! >>> 0;
-      if (lineDataSignature(changed) === signature) expect.fail(`word ${index}`);
-    }
+    // Each half of each word on its own: a chunking slip can drop one unit.
+    for (let index = 0; index < base.length; index++)
+      for (const half of [0xffff, 0xffff0000]) {
+        const changed = base.slice();
+        changed[index] = (changed[index]! ^ half) >>> 0;
+        if (lineDataSignature(changed) === signature) expect.fail(`word ${index} half ${half}`);
+      }
   });
 });

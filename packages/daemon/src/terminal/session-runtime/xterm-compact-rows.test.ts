@@ -83,4 +83,24 @@ describe("a pane's history in compact rows", () => {
       replica.dispose();
     }
   });
+  it("re-reads a row whose wrap flag changed while its words did not", async () => {
+    const replica = createXtermTerminalInterpreterBackend({
+      cols: 10,
+      rows: 3,
+      scrollback: 10,
+      historyLimit: 10,
+    });
+    try {
+      await replica.write("aaaaaaaaaab");
+      const first = replica.project(blankTerminalReplicaSnapshot(10, 3));
+      expect(first.grid[1]!.wrapped).toBe(true);
+      // EL from column 0 clears the wrap; the same "b" then gives the same words.
+      await replica.write("\x1b[2;1H\x1b[Kb");
+      const second = replica.project(first);
+      expect(second.grid[1]!.cells[0]!.grapheme).toBe("b");
+      expect(second.grid[1]!.wrapped).toBe(false);
+    } finally {
+      replica.dispose();
+    }
+  });
 });
