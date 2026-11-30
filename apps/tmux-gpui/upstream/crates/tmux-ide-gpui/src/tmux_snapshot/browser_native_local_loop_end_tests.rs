@@ -299,6 +299,18 @@ fn an_open_older_than_its_catalog_is_restarted(cx: &mut TestAppContext) {
     let supervised = supervised(QUICK, Vec::new());
     let first = first_catalog(&supervised);
     let (view, cx) = window(cx, supervised.bridge.commands.clone());
+    // The loop reads the catalog's events before the window's commands: the
+    // stale open waits until the loop has passed on the window's focus.
+    let deadline = Instant::now() + WAIT;
+    while !matches!(
+        first.out.recv_timeout(Duration::from_millis(20)),
+        Ok(Command::Presence {
+            active: true,
+            revision: 1
+        })
+    ) {
+        assert!(Instant::now() < deadline, "the focus never arrived");
+    }
     first
         .events
         .send(Incoming::Handoff(Event::Open {
