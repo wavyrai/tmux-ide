@@ -115,12 +115,20 @@ impl Gate {
                 .map_err(|_| Error::Invalid("fleet owner closed"))?;
             registry.reconcile(value, selected)?;
             if std::mem::take(&mut self.refresh_requested) {
-                for id in &self.failed {
+                // A machine in a run of failures waits out its own backoff: a
+                // reload neither tries it now nor re-reads it.
+                let away: BTreeSet<String> = self
+                    .labels
+                    .keys()
+                    .filter(|id| self.recovery.away(id).is_some())
+                    .cloned()
+                    .collect();
+                for id in self.failed.difference(&away) {
                     if let Some((_, incarnation)) = self.labels.get(id) {
                         registry.retry(id, *incarnation)?;
                     }
                 }
-                registry.refresh()?;
+                registry.refresh_except(&away)?;
             }
             let labels: BTreeMap<_, _> = registry
                 .routes()
@@ -159,7 +167,7 @@ impl Gate {
     pub(super) fn refresh(&mut self) {
         // Wait for the Home operation's fresh local registry read before retrying
         // failed routes; never reconnect from an old saved-profile publication.
-        self.recovery = Default::default();
+        // Each machine keeps its own retry state across a reload.
         self.refresh_requested = true;
     }
     pub(super) fn invalidate(&mut self) -> Result<(), Error> {
@@ -210,7 +218,7 @@ impl Gate {
         }
         match event.result {
             Ok(catalog) => {
-                self.recovery.success(&event.route_id);
+                self.recovery.success(&event.route_id, Instant::now());
                 let recovered = self.failed.remove(&event.route_id);
                 if self.catalogs.get(&event.route_id) == Some(&catalog) {
                     return recovered;

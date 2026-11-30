@@ -1,11 +1,17 @@
 //! Read-only recovery of remote machines, authorized only by a fresh local
 //! registry read. A transient failure is retried until the user disconnects
-//! (owner, r4): 1, 2, 4… seconds, capped at a minute. Authentication, host
-//! keys and other failures only the user can fix are never retried.
+//! (owner, r4), with a jittered backoff that doubles up to 5 min: the cap moved
+//! from a minute to 5 min in the Home stability plan the owner approved on
+//! 30 Nov 2026. A machine starts its backoff over only after 30 s connected.
+//! Authentication, host keys and other failures only the user can fix are
+//! never retried.
 use super::*;
 use herdr_client::tmux_daemon::Error as DaemonError;
 /// The longest wait between two tries of an unreachable machine.
-pub(in crate::tmux_snapshot) const MAX_DELAY: Duration = Duration::from_secs(60);
+pub(in crate::tmux_snapshot) const MAX_DELAY: Duration = Duration::from_secs(300);
+/// How long a machine stays connected before its next failure starts a new
+/// run of failures, with the shortest delay, instead of continuing the last.
+pub(in crate::tmux_snapshot) const STABLE: Duration = Duration::from_secs(30);
 #[derive(Default)]
 pub(super) struct Retries(BTreeMap<String, Attempt>);
 struct Attempt {
@@ -15,14 +21,39 @@ struct Attempt {
     pending: bool,
     /// When the machine was first found unreachable in this run of failures.
     since: (Instant, std::time::SystemTime),
+    /// When the machine answered again; `None` while the run is active.
+    stable_since: Option<Instant>,
 }
-/// The delay before try `count + 1`.
-pub(super) fn delay(count: u32) -> Duration {
-    Duration::from_secs(1u64.checked_shl(count.min(16)).unwrap_or(u64::MAX)).min(MAX_DELAY)
+/// The delay before try `count + 1`: a random point, picked by `r` in
+/// [0, 1], in the upper half of min(5 min, 2^(count + 1) s).
+pub(super) fn delay(count: u32, r: f64) -> Duration {
+    let ceiling =
+        Duration::from_secs(2u64.checked_shl(count.min(16)).unwrap_or(u64::MAX)).min(MAX_DELAY);
+    let r = if r.is_finite() {
+        r.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let half = ceiling / 2;
+    half + half.mul_f64(r)
+}
+/// A random number in [0, 1] from a v4 UUID's first 48 bits, all random.
+fn jitter() -> f64 {
+    let bytes = uuid::Uuid::new_v4().into_bytes();
+    let value = bytes[..6]
+        .iter()
+        .fold(0u64, |value, byte| (value << 8) | u64::from(*byte));
+    value as f64 / ((1u64 << 48) - 1) as f64
 }
 impl Retries {
-    pub(super) fn success(&mut self, id: &str) {
-        self.0.remove(id);
+    /// The machine answered. Its run of failures ends; the attempt is kept so
+    /// that a failure within [`STABLE`] continues the backoff.
+    pub(super) fn success(&mut self, id: &str, now: Instant) {
+        if let Some(attempt) = self.0.get_mut(id) {
+            attempt.stable_since.get_or_insert(now);
+            attempt.due = None;
+            attempt.pending = false;
+        }
     }
     pub(super) fn retain(
         &mut self,
@@ -40,24 +71,49 @@ impl Retries {
         error: &DaemonError,
         now: Instant,
     ) {
+        self.failed_with(id, incarnation, error, now, jitter());
+    }
+    /// [`Self::failed`] with the backoff's random point `r` given.
+    pub(super) fn failed_with(
+        &mut self,
+        id: &str,
+        incarnation: uuid::Uuid,
+        error: &DaemonError,
+        now: Instant,
+        r: f64,
+    ) {
         if !transient(error) {
             self.0.remove(id);
             return;
         }
-        let attempt = self.0.entry(id.into()).or_insert(Attempt {
+        let run = || Attempt {
             incarnation,
             count: 0,
             due: None,
             pending: false,
             since: (now, std::time::SystemTime::now()),
-        });
+            stable_since: None,
+        };
+        let attempt = self.0.entry(id.into()).or_insert_with(run);
+        if let Some(stable) = attempt.stable_since.take()
+            && now.saturating_duration_since(stable) >= STABLE
+        {
+            *attempt = Attempt {
+                incarnation: attempt.incarnation,
+                ..run()
+            };
+        }
         if attempt.incarnation == incarnation && attempt.due.is_none() && !attempt.pending {
-            attempt.due = Some(now + delay(attempt.count));
+            attempt.due = Some(now + delay(attempt.count, r));
         }
     }
-    /// When an unreachable machine was first found so, while it is retried.
+    /// When an unreachable machine was first found so, while a run of
+    /// failures is active. `None` once it answers again.
     pub(super) fn away(&self, id: &str) -> Option<(Instant, std::time::SystemTime)> {
-        self.0.get(id).map(|attempt| attempt.since)
+        self.0
+            .get(id)
+            .filter(|attempt| attempt.stable_since.is_none())
+            .map(|attempt| attempt.since)
     }
     fn wait(&self, now: Instant) -> Option<Duration> {
         self.0
@@ -67,6 +123,11 @@ impl Retries {
             .map(|due| due.saturating_duration_since(now))
     }
     fn request(&mut self, now: Instant) -> bool {
+        self.0.retain(|_, attempt| {
+            attempt
+                .stable_since
+                .is_none_or(|stable| now.saturating_duration_since(stable) < STABLE)
+        });
         let mut requested = false;
         for attempt in self.0.values_mut() {
             if attempt.due.is_some_and(|due| due <= now) {

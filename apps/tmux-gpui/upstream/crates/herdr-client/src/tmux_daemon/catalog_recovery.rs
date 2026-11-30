@@ -25,7 +25,11 @@ fn transient(error: &Error) -> bool {
     match error {
         Error::Network(ureq::Error::Io(_) | ureq::Error::Timeout(_)) => true,
         Error::CatalogWatch(error) => match error.as_ref() {
-            CatalogWatchError::Io(_) | CatalogWatchError::Timeout => true,
+            // A daemon that restarts sends a Close frame before it goes; the
+            // next try reaches the new one (#887).
+            CatalogWatchError::Io(_) | CatalogWatchError::Timeout | CatalogWatchError::Closed => {
+                true
+            }
             CatalogWatchError::Owner(error) => transient(error),
             CatalogWatchError::Socket(error) => matches!(
                 error.as_ref(),

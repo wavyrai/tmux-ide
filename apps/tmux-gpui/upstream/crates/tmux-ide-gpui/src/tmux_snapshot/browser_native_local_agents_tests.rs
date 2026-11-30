@@ -20,6 +20,7 @@ pub(super) fn context() -> Context {
         workspace: Some("fixture".into()),
         session_label: "Session".into(),
         server_label: Some("Server".into()),
+        reconnecting: false,
     }
 }
 pub(super) fn agent() -> ObservedAgent {
@@ -211,11 +212,13 @@ fn machine_and_incarnation_distinguish_identical_session_identifiers() {
             context: a,
             observed: Observed::Ready(result.clone()),
             epoch: None,
+            last_known: false,
         },
         Slot {
             context: b,
             observed: Observed::Ready(result),
             epoch: None,
+            last_known: false,
         },
     ];
     let roster = gate.publication();
@@ -259,6 +262,8 @@ fn failed_routes_revoke_rows_and_incomplete_fleet_is_not_reported_live() {
 
 #[path = "browser_native_local_agents_drop_tests.rs"]
 mod drop_link;
+#[path = "browser_native_local_agents_isolation_tests.rs"]
+mod isolation;
 #[path = "browser_native_local_agent_recovery_tests.rs"]
 mod recovery;
 

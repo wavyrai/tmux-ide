@@ -191,11 +191,13 @@ fn home_rows_keep_their_ids_only_for_the_same_daemon() {
     }
 }
 
-/// The reset half of the invariant, where it happens: navigation, a refresh
-/// and an unrecoverable stop forget every agent row and control (P11).
+/// The reset half of the invariant, where it happens: a refresh and an
+/// unrecoverable stop forget every agent row and control (P11). Opening
+/// another session of the same daemon keeps them (card #885; see
+/// `switching_to_another_session_keeps_the_sidebar_agent_rows`).
 #[test]
-fn navigation_refresh_and_a_stop_forget_the_agents() {
-    for reset in ["refresh", "stop", "open-another-session"] {
+fn a_refresh_and_a_stop_forget_the_agents() {
+    for reset in ["refresh", "stop"] {
         let (mut local, events) = fixture();
         attached(&mut local);
         local.catalog_identity = Some(CatalogIdentity {
@@ -208,21 +210,7 @@ fn navigation_refresh_and_a_stop_forget_the_agents() {
         local.state.agents_last_known = true;
         match reset {
             "refresh" => local.home(1).unwrap(),
-            "stop" => local.unavailable("Stopped").unwrap(),
-            _ => {
-                let key = uuid::Uuid::new_v4().to_string();
-                local.targets.insert(
-                    key.clone(),
-                    Target {
-                        scope: ServerScope {
-                            server_id: format!("tmux-server.{}", "b".repeat(32)),
-                            generation: uuid::Uuid::new_v4().to_string(),
-                        },
-                        live: "live-session.98765432109876543210".into(),
-                    },
-                );
-                local.open(2, key, None).unwrap();
-            }
+            _ => local.unavailable("Stopped").unwrap(),
         }
         drained(&events);
         assert!(local.state.workspace_agents.is_none(), "{reset}");
