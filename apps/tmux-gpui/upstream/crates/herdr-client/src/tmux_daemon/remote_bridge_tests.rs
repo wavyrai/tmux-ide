@@ -562,9 +562,11 @@ fn a_frame_over_the_message_cap_ends_the_lane() {
             let pad = len - head.len() - 2;
             format!("{head}{}\"}}", "x".repeat(pad))
         };
-        // At the cap: an unknown kind, ignored; the lane stays up.
-        send(&mut ws, frame(wire::MAX_MESSAGE_BYTES));
-        send(&mut ws, frame(wire::MAX_MESSAGE_BYTES + 1));
+        // The card's cap as a literal, not the constant: at 8 MiB an unknown
+        // kind is ignored and the lane stays up; one byte more ends it.
+        const CAP: usize = 8 * 1024 * 1024;
+        send(&mut ws, frame(CAP));
+        send(&mut ws, frame(CAP + 1));
         while ws.read().is_ok() {}
     });
     let worker = RemoteBridgeWorker::spawn(fixture.source, || {}).unwrap();
