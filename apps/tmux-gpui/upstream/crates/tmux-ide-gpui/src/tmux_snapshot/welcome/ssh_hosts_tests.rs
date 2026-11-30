@@ -161,10 +161,9 @@ fn a_fifo_is_not_read() {
     let path = dir.path().to_path_buf();
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || tx.send(hosts(&path, &path)));
-    let got = rx
-        .recv_timeout(std::time::Duration::from_secs(5))
-        .expect("the FIFO was opened");
-    assert_eq!(got, ["after"]);
+    // A timeout here means the reader opened the FIFO and blocked.
+    let got = rx.recv_timeout(std::time::Duration::from_secs(5));
+    assert_eq!(got.unwrap(), ["after"]);
 }
 
 /// A glob does not match dotfiles.
