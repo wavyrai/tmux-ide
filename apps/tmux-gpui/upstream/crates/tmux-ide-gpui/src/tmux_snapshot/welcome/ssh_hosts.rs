@@ -100,15 +100,21 @@ impl Reader<'_> {
         let Ok(entries) = std::fs::read_dir(parent) else {
             return Vec::new();
         };
-        let mut matched: Vec<PathBuf> = entries
-            .filter_map(Result::ok)
-            .filter(|e| e.file_name().to_str().is_some_and(|n| glob(name, n)))
-            .map(|e| e.path())
-            .collect();
-        matched.sort();
-        matched.truncate(FILES);
-        matched
+        first_by_name(
+            entries
+                .filter_map(Result::ok)
+                .filter(|e| e.file_name().to_str().is_some_and(|n| glob(name, n)))
+                .map(|e| e.path())
+                .collect(),
+        )
     }
+}
+
+/// The first [`FILES`] paths by name, whatever order the directory gave.
+fn first_by_name(mut paths: Vec<PathBuf>) -> Vec<PathBuf> {
+    paths.sort();
+    paths.truncate(FILES);
+    paths
 }
 
 /// A config line's keyword and arguments (`Keyword args`, `Keyword=args`),

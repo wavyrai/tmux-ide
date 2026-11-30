@@ -132,13 +132,12 @@ fn at_most_sixty_four_files_are_read() {
 /// does not depend on the directory's order.
 #[test]
 fn a_glob_reads_its_first_matches_by_name() {
-    let dir = dir("Include many/*\n");
-    fs::create_dir(dir.path().join("many")).unwrap();
-    for n in (0..70).rev() {
-        fs::write(dir.path().join(format!("many/f{n:02}")), "").unwrap();
-    }
-    fs::write(dir.path().join("many/a"), "Host first\n").unwrap();
-    assert_eq!(read(&dir), ["first"]);
+    let name = |n: usize| PathBuf::from(format!("f{n:02}"));
+    let reversed = (0..70).rev().map(name).collect();
+    assert_eq!(
+        first_by_name(reversed),
+        (0..FILES).map(name).collect::<Vec<_>>()
+    );
 }
 
 /// A file included twice is read once.
