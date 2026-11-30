@@ -24,7 +24,8 @@ fn clipboard(cx: &mut VisualTestContext) -> Option<String> {
     cx.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text()))
 }
 
-/// pane-a focused in the key window, the pasteboard holding "before".
+/// pane-a of session-a focused in the key window, the pasteboard holding
+/// "before".
 fn setup(
     cx: &mut TestAppContext,
 ) -> (
@@ -37,6 +38,7 @@ fn setup(
     cx.simulate_resize(size(px(900.), px(700.)));
     view.update(cx, |v, _| {
         v.browser_state.selected_pane = Some("pane-a".into());
+        v.browser_state.remote_copy.workspace = Some("session-a".into());
         v.presence.set_active(true);
     });
     cx.update(|_, cx| cx.write_to_clipboard(ClipboardItem::new_string("before".into())));

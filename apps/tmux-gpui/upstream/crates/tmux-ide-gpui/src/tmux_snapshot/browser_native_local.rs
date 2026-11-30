@@ -319,7 +319,10 @@ impl Local {
         state.pane_held = self.recovery.as_ref().and_then(reconnect::Recovery::held);
         state.home_fault = state.surface == Surface::Home && self.home.fault().is_some();
         state.window_stream = (self.active.as_ref()).is_some_and(|route| route.window.is_some());
-        state.machine_label.clone_from(&self.machine_label);
+        state.remote_copy = crate::tmux_snapshot::remote_copy::Scope {
+            machine: self.machine_label.clone(),
+            workspace: (self.active.as_ref()).map(|route| route.workspace.clone()),
+        };
         state.act = home_recovery::act(self.home.fault(), &state);
         // Shown on Home only, and only while the list that reported it is
         // live: a terminal names its own service, which may be another

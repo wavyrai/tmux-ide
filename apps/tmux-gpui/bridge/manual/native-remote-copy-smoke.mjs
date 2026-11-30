@@ -202,7 +202,7 @@ try {
 
     // A: the user typed into the focused pane, then a program copied.
     const textA = `remote copy e2e ${randomBytes(4).toString("hex")} ✓ ü`;
-    probe.stdin.write(`typed ${pane}\n`);
+    probe.stdin.write(`typed ${workspace} ${pane}\n`);
     let start = copyIn(b64(textA));
     let event = await next(20_000);
     const ms = +(performance.now() - start).toFixed(1);
@@ -217,7 +217,7 @@ try {
     const textB = `not silent ${randomBytes(4).toString("hex")}`;
     // Typing counts for 2 s; let A's input age out first.
     await new Promise((r) => setTimeout(r, 2500));
-    probe.stdin.write(`idle ${pane}\n`);
+    probe.stdin.write(`idle ${workspace} ${pane}\n`);
     copyIn(b64(textB));
     event = await next(20_000);
     const gotB = pbpaste();
@@ -229,7 +229,7 @@ try {
     });
 
     // C: a read query gets no copy and no answer; the pasteboard keeps A.
-    probe.stdin.write(`typed ${pane}\n`);
+    probe.stdin.write(`typed ${workspace} ${pane}\n`);
     copyIn("?");
     event = await next(25_000);
     const gotC = pbpaste();
@@ -240,7 +240,7 @@ try {
     });
 
     // D: over 1 MiB: refused, the pasteboard keeps A.
-    probe.stdin.write(`typed ${pane}\n`);
+    probe.stdin.write(`typed ${workspace} ${pane}\n`);
     tmux(
       "send-keys",
       "-t",
@@ -255,6 +255,24 @@ try {
     results.push({
       case: "D 1.1 MB: refused, pasteboard unchanged",
       pass: event.type === "not-written" && /too large/.test(event.note ?? "") && gotD === textA,
+    });
+
+    // E: the window shows another session; the same pane id there is another
+    // pane. A typed copy from this one is neither written nor offered.
+    await new Promise((r) => setTimeout(r, 300));
+    const textE = `other session ${randomBytes(4).toString("hex")}`;
+    probe.stdin.write(`typed another-session ${pane}\n`);
+    copyIn(b64(textE));
+    event = await next(20_000);
+    const gotE = pbpaste();
+    log({ step: "E other session", event, pasteboardStillA: gotE === textA });
+    results.push({
+      case: "E another session's pane id: dropped",
+      pass:
+        event.type === "not-written" &&
+        event.offer === null &&
+        event.note === null &&
+        gotE === textA,
     });
   }
   probe.stdin.end();

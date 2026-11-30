@@ -26,8 +26,18 @@ const UNSUPPORTED_RECHECK: Duration = Duration::from_secs(600);
 /// How much of a copied text the header shows.
 const PREVIEW_CHARS: usize = 40;
 
+/// What the window shows, as the browser worker publishes it: the machine's
+/// name and the daemon workspace of the open session. A copy belongs to a
+/// session and a pane; pane ids repeat across sessions.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) struct Scope {
+    pub machine: String,
+    pub workspace: Option<String>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Offer {
+    pub session: String,
     pub pane: String,
     pub text: String,
     pub machine: String,
@@ -35,6 +45,7 @@ pub(super) struct Offer {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Note {
+    pub session: String,
     pub pane: String,
     pub text: String,
     pub until: Instant,
@@ -59,6 +70,8 @@ pub(super) struct RemoteCopy {
 
 /// What the window knows when a copy arrives.
 pub(super) struct Context<'a> {
+    /// The daemon workspace the window shows; `None` takes no copy.
+    pub session: Option<&'a str>,
     pub focus: Focus<'a>,
     pub shown: &'a dyn Fn(&str) -> bool,
     pub machine: &'a str,
@@ -71,9 +84,11 @@ impl RemoteCopy {
             ..Self::default()
         }
     }
-    /// The user sent input to `pane`.
-    pub(super) fn note_input(&mut self, pane: &str, now: Instant) {
-        self.inputs.note(pane, now);
+    /// The user sent input to `pane` of `session`.
+    pub(super) fn note_input(&mut self, session: Option<&str>, pane: &str, now: Instant) {
+        if let Some(session) = session {
+            self.inputs.note(session, pane, now);
+        }
     }
     /// A copy from a pane. Returns the text to put on the pasteboard now,
     /// when the copy is plainly the user's doing; otherwise the pane offers it.
@@ -83,22 +98,30 @@ impl RemoteCopy {
         context: &Context<'_>,
         now: Instant,
     ) -> Option<String> {
-        if !(context.shown)(event.pane_id()) {
+        // A pane is its session and its id: the same id in another session
+        // is another pane, and the window never shows it.
+        if context.session != Some(event.session()) || !(context.shown)(event.pane_id()) {
             return None;
         }
         match event {
-            BridgeEvent::Clipboard { pane_id, text, .. } => {
-                let last = self.inputs.last(&pane_id);
+            BridgeEvent::Clipboard {
+                session,
+                pane_id,
+                text,
+                ..
+            } => {
+                let last = self.inputs.last(&session, &pane_id);
                 match remote_clipboard::delivery(context.focus, &pane_id, last, now) {
                     Delivery::Silent => {
                         if self
                             .offer
                             .as_ref()
-                            .is_some_and(|offer| offer.pane == pane_id)
+                            .is_some_and(|offer| offer.session == session && offer.pane == pane_id)
                         {
                             self.offer = None;
                         }
                         self.note = Some(Note {
+                            session,
                             text: format!("Copied from {}: {}", context.machine, preview(&text)),
                             pane: pane_id,
                             until: now + COPIED_FOR,
@@ -108,6 +131,7 @@ impl RemoteCopy {
                     Delivery::Ask => {
                         // The newest copy replaces an older offer.
                         self.offer = Some(Offer {
+                            session,
                             pane: pane_id,
                             text,
                             machine: context.machine.to_owned(),
@@ -116,8 +140,14 @@ impl RemoteCopy {
                     }
                 }
             }
-            BridgeEvent::TooLarge { pane_id, bytes, .. } => {
+            BridgeEvent::TooLarge {
+                session,
+                pane_id,
+                bytes,
+                ..
+            } => {
                 self.note = Some(Note {
+                    session,
                     text: format!(
                         "Copy from {} too large ({})",
                         context.machine,
@@ -130,26 +160,26 @@ impl RemoteCopy {
             }
         }
     }
-    /// The user clicked the offer on `pane`: its text, once.
-    pub(super) fn accept(&mut self, pane: &str) -> Option<String> {
-        if self.offer.as_ref().is_some_and(|offer| offer.pane == pane) {
+    /// The user clicked the offer on `pane` of `session`: its text, once.
+    pub(super) fn accept(&mut self, session: Option<&str>, pane: &str) -> Option<String> {
+        if self.offer(session, pane).is_some() {
             self.offer.take().map(|offer| offer.text)
         } else {
             None
         }
     }
-    pub(super) fn dismiss(&mut self, pane: &str) {
-        if self.offer.as_ref().is_some_and(|offer| offer.pane == pane) {
+    pub(super) fn dismiss(&mut self, session: Option<&str>, pane: &str) {
+        if self.offer(session, pane).is_some() {
             self.offer = None;
         }
     }
-    pub(super) fn offer(&self, pane: &str) -> Option<&Offer> {
-        self.offer.as_ref().filter(|offer| offer.pane == pane)
+    pub(super) fn offer(&self, session: Option<&str>, pane: &str) -> Option<&Offer> {
+        (self.offer.as_ref()).filter(|offer| same(&offer.session, &offer.pane, session, pane))
     }
-    pub(super) fn note(&self, pane: &str, now: Instant) -> Option<&str> {
+    pub(super) fn note(&self, session: Option<&str>, pane: &str, now: Instant) -> Option<&str> {
         self.note
             .as_ref()
-            .filter(|note| note.pane == pane && now < note.until)
+            .filter(|note| same(&note.session, &note.pane, session, pane) && now < note.until)
             .map(|note| note.text.as_str())
     }
     /// Clears a note whose time is up; true when one was.
@@ -172,12 +202,13 @@ impl RemoteCopy {
             .flatten()
             .min()
     }
-    /// Panes the window no longer shows lose their offer.
-    pub(super) fn retain(&mut self, shown: impl Fn(&str) -> bool) {
-        if self.offer.as_ref().is_some_and(|offer| !shown(&offer.pane)) {
+    /// Panes the window no longer shows, in its session, lose their offer.
+    pub(super) fn retain(&mut self, session: Option<&str>, shown: impl Fn(&str) -> bool) {
+        let kept = |owner: &str, pane: &str| session == Some(owner) && shown(pane);
+        if (self.offer.as_ref()).is_some_and(|offer| !kept(&offer.session, &offer.pane)) {
             self.offer = None;
         }
-        if self.note.as_ref().is_some_and(|note| !shown(&note.pane)) {
+        if (self.note.as_ref()).is_some_and(|note| !kept(&note.session, &note.pane)) {
             self.note = None;
         }
     }
@@ -219,15 +250,32 @@ impl RemoteCopy {
             self.retry = None;
         }
         if let Some(end) = lane.worker.take_end() {
-            let failures = match &self.retry {
-                Some((key, _, failures)) if *key == lane.key => failures.saturating_add(1),
-                _ => 0,
-            };
-            self.retry = Some((lane.key.clone(), now + wait_after(&end, failures), failures));
+            self.retry = Some(next_retry(self.retry.as_ref(), &lane.key, &end, now));
             self.lane = None;
         }
         events
     }
+}
+
+/// Whether an offer or a note at (`owner`, `pane`) is the one at
+/// (`session`, `wanted`).
+fn same(owner: &str, pane: &str, session: Option<&str>, wanted: &str) -> bool {
+    session == Some(owner) && pane == wanted
+}
+
+/// When the lane of machine `key` that ended with `end` is tried again, and
+/// how often it failed in a row: the count grows only for the same machine.
+pub(super) fn next_retry(
+    previous: Option<&(String, Instant, u32)>,
+    key: &str,
+    end: &BridgeEnd,
+    now: Instant,
+) -> (String, Instant, u32) {
+    let failures = match previous {
+        Some((machine, _, failures)) if machine == key => failures.saturating_add(1),
+        _ => 0,
+    };
+    (key.to_owned(), now + wait_after(end, failures), failures)
 }
 
 /// How long a machine's lane waits before it is tried again. A daemon without
@@ -307,12 +355,15 @@ impl SnapshotView {
         };
         let shown = |pane: &str| panes.iter().any(|id| id == pane);
         let mut changed = !events.is_empty();
-        let machine = if self.browser_state.machine_label.trim().is_empty() {
+        let scope = &self.browser_state.remote_copy;
+        let machine = if scope.machine.trim().is_empty() {
             "this machine".to_owned()
         } else {
-            self.browser_state.machine_label.clone()
+            scope.machine.clone()
         };
+        let session = scope.workspace.clone();
         let context = Context {
+            session: session.as_deref(),
             focus: Focus {
                 window_active: self.presence.active(),
                 selected_pane: self.browser_state.selected_pane.as_deref(),
@@ -330,7 +381,7 @@ impl SnapshotView {
         if let Some(text) = writes.pop() {
             cx.write_to_clipboard(ClipboardItem::new_string(text));
         }
-        self.remote_copy.retain(shown);
+        self.remote_copy.retain(session.as_deref(), shown);
         changed |= self.remote_copy.expire(now);
         if changed {
             cx.notify();
@@ -347,7 +398,8 @@ impl SnapshotView {
         let theme = self.theme();
         let palette = super::design::palette(&theme);
         let ink = super::pane_chrome::header_ink(&theme);
-        if let Some(offer) = self.remote_copy.offer(pane) {
+        let session = self.browser_state.remote_copy.workspace.clone();
+        if let Some(offer) = self.remote_copy.offer(session.as_deref(), pane) {
             use bezel_ui::widgets::Buttons as _;
             let label = format!(
                 "Copy {} from {}?",
@@ -355,6 +407,7 @@ impl SnapshotView {
                 offer.machine
             );
             let (accept, dismiss) = (pane.to_owned(), pane.to_owned());
+            let (accept_session, dismiss_session) = (session.clone(), session);
             return Some(
                 div()
                     .flex()
@@ -377,7 +430,9 @@ impl SnapshotView {
                             .child(div().min_w_0().truncate().child(label))
                             .on_click(cx.listener(move |view, _, _, cx| {
                                 cx.stop_propagation();
-                                if let Some(text) = view.remote_copy.accept(&accept) {
+                                if let Some(text) =
+                                    view.remote_copy.accept(accept_session.as_deref(), &accept)
+                                {
                                     cx.write_to_clipboard(ClipboardItem::new_string(text));
                                 }
                                 cx.notify();
@@ -397,7 +452,8 @@ impl SnapshotView {
                             .child("×")
                             .on_click(cx.listener(move |view, _, _, cx| {
                                 cx.stop_propagation();
-                                view.remote_copy.dismiss(&dismiss);
+                                view.remote_copy
+                                    .dismiss(dismiss_session.as_deref(), &dismiss);
                                 cx.notify();
                             })),
                     )
@@ -405,7 +461,8 @@ impl SnapshotView {
             );
         }
         let now = cx.background_executor().now();
-        let note = self.remote_copy.note(pane, now)?;
+        let session = self.browser_state.remote_copy.workspace.as_deref();
+        let note = self.remote_copy.note(session, pane, now)?;
         Some(
             div()
                 .min_w_0()
@@ -422,6 +479,9 @@ impl SnapshotView {
     }
 }
 
+#[cfg(test)]
+#[path = "remote_copy_lane_tests.rs"]
+mod lane_tests;
 #[cfg(feature = "integration-test")]
 #[path = "remote_copy_probe.rs"]
 pub(crate) mod probe;

@@ -32,6 +32,13 @@ pub enum BridgeEvent {
 }
 
 impl BridgeEvent {
+    /// The daemon workspace the pane belongs to; pane ids repeat across
+    /// sessions.
+    pub fn session(&self) -> &str {
+        match self {
+            Self::Clipboard { session, .. } | Self::TooLarge { session, .. } => session,
+        }
+    }
     pub fn pane_id(&self) -> &str {
         match self {
             Self::Clipboard { pane_id, .. } | Self::TooLarge { pane_id, .. } => pane_id,

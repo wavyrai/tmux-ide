@@ -48,23 +48,26 @@ pub fn delivery(
     }
 }
 
-/// The last time the user sent input to each pane. Entries older than the
-/// window are forgotten as new input arrives, so the map stays small.
+/// The last time the user sent input to each pane, by session and pane: two
+/// sessions can share a pane id. Entries older than the window are forgotten
+/// as new input arrives, so the map stays small.
 #[derive(Default, Debug)]
 pub struct InputLedger {
-    last: HashMap<String, Instant>,
+    last: HashMap<(String, String), Instant>,
 }
 
 impl InputLedger {
-    pub fn note(&mut self, pane: &str, at: Instant) {
+    pub fn note(&mut self, session: &str, pane: &str, at: Instant) {
         self.last.retain(|_, seen| {
             at.checked_duration_since(*seen)
                 .is_none_or(|age| age <= RECENT_INPUT)
         });
-        self.last.insert(pane.to_owned(), at);
+        self.last.insert((session.to_owned(), pane.to_owned()), at);
     }
-    pub fn last(&self, pane: &str) -> Option<Instant> {
-        self.last.get(pane).copied()
+    pub fn last(&self, session: &str, pane: &str) -> Option<Instant> {
+        self.last
+            .get(&(session.to_owned(), pane.to_owned()))
+            .copied()
     }
     #[cfg(test)]
     fn len(&self) -> usize {
@@ -127,15 +130,15 @@ mod tests {
     fn input_to_another_pane_does_not_count() {
         let now = Instant::now() + Duration::from_secs(10);
         let mut ledger = InputLedger::default();
-        ledger.note("b", now - Duration::from_millis(100));
-        assert_eq!(ledger.last("a"), None);
+        ledger.note("s", "b", now - Duration::from_millis(100));
+        assert_eq!(ledger.last("s", "a"), None);
         assert_eq!(
-            delivery(focus(true, Some("a")), "a", ledger.last("a"), now),
+            delivery(focus(true, Some("a")), "a", ledger.last("s", "a"), now),
             Delivery::Ask
         );
-        ledger.note("a", now - Duration::from_millis(100));
+        ledger.note("s", "a", now - Duration::from_millis(100));
         assert_eq!(
-            delivery(focus(true, Some("a")), "a", ledger.last("a"), now),
+            delivery(focus(true, Some("a")), "a", ledger.last("s", "a"), now),
             Delivery::Silent
         );
     }
@@ -144,19 +147,22 @@ mod tests {
     fn the_ledger_keeps_the_latest_input_and_forgets_old_panes() {
         let start = Instant::now();
         let mut ledger = InputLedger::default();
-        ledger.note("a", start);
-        ledger.note("b", start + Duration::from_millis(500));
-        ledger.note("a", start + Duration::from_millis(1000));
-        assert_eq!(ledger.last("a"), Some(start + Duration::from_millis(1000)));
+        ledger.note("s", "a", start);
+        ledger.note("s", "b", start + Duration::from_millis(500));
+        ledger.note("s", "a", start + Duration::from_millis(1000));
+        assert_eq!(
+            ledger.last("s", "a"),
+            Some(start + Duration::from_millis(1000))
+        );
         assert_eq!(ledger.len(), 2);
         // Exactly 2 s after b: b is still within the window.
-        ledger.note("c", start + Duration::from_millis(2500));
+        ledger.note("s", "c", start + Duration::from_millis(2500));
         assert_eq!(ledger.len(), 3);
-        ledger.note("c", start + Duration::from_millis(2501));
-        assert_eq!(ledger.last("b"), None);
+        ledger.note("s", "c", start + Duration::from_millis(2501));
+        assert_eq!(ledger.last("s", "b"), None);
         assert_eq!(ledger.len(), 2);
-        ledger.note("c", start + Duration::from_secs(10));
-        assert_eq!(ledger.last("a"), None);
+        ledger.note("s", "c", start + Duration::from_secs(10));
+        assert_eq!(ledger.last("s", "a"), None);
         assert_eq!(ledger.len(), 1);
     }
 
@@ -164,9 +170,21 @@ mod tests {
     fn an_input_stamped_earlier_never_forgets_a_later_one() {
         let start = Instant::now();
         let mut ledger = InputLedger::default();
-        ledger.note("a", start + Duration::from_secs(1));
-        ledger.note("b", start);
-        assert_eq!(ledger.last("a"), Some(start + Duration::from_secs(1)));
-        assert_eq!(ledger.last("b"), Some(start));
+        ledger.note("s", "a", start + Duration::from_secs(1));
+        ledger.note("s", "b", start);
+        assert_eq!(ledger.last("s", "a"), Some(start + Duration::from_secs(1)));
+        assert_eq!(ledger.last("s", "b"), Some(start));
+    }
+
+    #[test]
+    fn input_to_the_same_pane_id_in_another_session_does_not_count() {
+        let now = Instant::now() + Duration::from_secs(10);
+        let mut ledger = InputLedger::default();
+        ledger.note("other", "a", now - Duration::from_millis(100));
+        assert_eq!(ledger.last("work", "a"), None);
+        assert_eq!(
+            delivery(focus(true, Some("a")), "a", ledger.last("work", "a"), now),
+            Delivery::Ask
+        );
     }
 }

@@ -7,8 +7,9 @@
 //! The machine is `TMUX_IDE_REMOTE_COPY_PROBE_RECORD`, a private daemon.json;
 //! its port may be the local end of the app's SSH tunnel to a remote daemon
 //! (`bridge/manual/native-remote-copy-smoke.mjs`). Stdout is one JSON line
-//! per event. Stdin takes `typed <pane>` (the user just typed into
-//! the focused pane) or `idle <pane>` (focused, no typing); for each, the
+//! per event. Stdin takes `typed <session> <pane>` (the window shows that
+//! session and the user just typed into the focused pane) or
+//! `idle <session> <pane>` (focused, no typing); for each, the
 //! probe applies the next copy the lane reports and prints what it did.
 use super::{Context, RemoteCopy};
 use anyhow::{Result, anyhow, bail};
@@ -42,6 +43,7 @@ fn source() -> Result<CatalogSource> {
 /// One stdin line and the copy the lane reported after it.
 struct Step {
     typed: bool,
+    session: String,
     pane: String,
     event: Option<BridgeEvent>,
 }
@@ -69,13 +71,22 @@ fn feed(steps: mpsc::Sender<Step>) -> Result<()> {
     emit(&json!({"type": "lane-live"}));
     for line in std::io::stdin().lock().lines() {
         let line = line?;
-        let (typed, pane) = match line.split_once(' ') {
-            Some(("typed", pane)) => (true, pane.to_owned()),
-            Some(("idle", pane)) => (false, pane.to_owned()),
+        let words: Vec<&str> = line.split(' ').collect();
+        let (typed, session, pane) = match words.as_slice() {
+            ["typed", session, pane] => (true, (*session).to_owned(), (*pane).to_owned()),
+            ["idle", session, pane] => (false, (*session).to_owned(), (*pane).to_owned()),
             _ => bail!("unknown step {line:?}"),
         };
         let event = until(COPY_WITHIN, || worker.take_events().into_iter().last());
-        if steps.send(Step { typed, pane, event }).is_err() {
+        if steps
+            .send(Step {
+                typed,
+                session,
+                pane,
+                event,
+            })
+            .is_err()
+        {
             break;
         }
     }
@@ -90,10 +101,12 @@ fn apply(copy: &mut RemoteCopy, step: Step, cx: &mut App) {
     let now = Instant::now();
     // The app stamps input when a key reaches the pane; the copy follows it.
     if step.typed {
-        copy.note_input(&step.pane, now);
+        copy.note_input(Some(&step.session), &step.pane, now);
     }
     let shown = |_: &str| true;
+    let session = Some(step.session.as_str());
     let context = Context {
+        session,
         focus: Focus {
             window_active: true,
             selected_pane: Some(&step.pane),
@@ -107,11 +120,11 @@ fn apply(copy: &mut RemoteCopy, step: Step, cx: &mut App) {
             let bytes = text.len();
             cx.write_to_clipboard(ClipboardItem::new_string(text));
             emit(&json!({"type": "written", "pane": from, "bytes": bytes,
-                "note": copy.note(&from, now)}));
+                "note": copy.note(session, &from, now)}));
         }
         None => emit(&json!({"type": "not-written", "pane": from,
-            "offer": copy.offer(&from).map(|offer| offer.text.len()),
-            "note": copy.note(&from, now)})),
+            "offer": copy.offer(session, &from).map(|offer| offer.text.len()),
+            "note": copy.note(session, &from, now)})),
     }
 }
 
