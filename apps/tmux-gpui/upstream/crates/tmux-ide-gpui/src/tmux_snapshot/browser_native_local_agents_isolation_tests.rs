@@ -130,6 +130,10 @@ pub(super) fn configure(
     gate.publication()
 }
 
+/// A step: what happens, local's sessions, spark's sessions, spark's route,
+/// and the machine whose rows must not change.
+type Step<'a> = (&'a str, &'a [&'a str], &'a [&'a str], uuid::Uuid, &'a str);
+
 /// Sessions created and ended on one machine, and its route retried, never
 /// redraw another machine's rows, and Home never goes back to "Discovering
 /// agents…". On v2.9.28 each step marked every slot loading: every row of
@@ -147,7 +151,7 @@ fn one_machines_change_rebuilds_no_row_of_another_machine() {
     let mut shown = gate.publication();
     assert_eq!(shown.rows.len(), 4);
     let retried = uuid::Uuid::new_v4();
-    let steps: [(&str, &[&str], &[&str], uuid::Uuid, &str); 4] = [
+    let steps: [Step; 4] = [
         (
             "spark creates a session",
             &["alpha", "beta"],
