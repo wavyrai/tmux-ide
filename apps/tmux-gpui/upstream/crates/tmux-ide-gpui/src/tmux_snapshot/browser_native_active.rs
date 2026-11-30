@@ -16,12 +16,16 @@ impl Outcome {
     pub(super) fn set(&mut self, outcome: Option<&'static str>) {
         self.current = outcome;
     }
+    /// Whether `outcome` is the one waiting to be shown or still shown.
+    pub(super) fn is(&self, outcome: &str) -> bool {
+        self.current == Some(outcome)
+    }
 
     /// Writes the outcome over the idle line or the outcome last shown (this
     /// one or an earlier one). A connection state (connecting, an inactive
     /// window, restoring history) comes first, and the outcome returns once
     /// it clears.
-    fn publish(&mut self, status: &mut String) {
+    pub(super) fn publish(&mut self, status: &mut String) {
         if let Some(outcome) = self.current
             && (status == "Connected" || self.shown.is_some_and(|shown| status == shown))
         {
@@ -78,6 +82,15 @@ pub(super) fn push(
     }
     pending.push_back(command);
     true
+}
+
+/// [`push`] with the terminal loop's own limit.
+#[cfg(test)]
+pub(in crate::tmux_snapshot) fn admit(
+    pending: &mut std::collections::VecDeque<Command>,
+    command: Command,
+) -> bool {
+    push(pending, command, MAX_PENDING)
 }
 
 /// Text typed while earlier text waits in the queue joins it: one input,
@@ -559,6 +572,8 @@ impl Active {
         let input_ready = self.controller.input_ready();
         let reveal_before = state.reveal_hold;
         state.reveal_hold = self.controller.reveal_hold();
+        let probe_before = state.link_probe;
+        state.link_probe = self.controller.link_probing();
         let attachment_ready =
             (input_ready || !foreground) && state.frame.is_some() && !state.retained_preview;
         if attachment_ready && self.metadata_sent.as_ref() != Some(&metadata_key) {
@@ -616,6 +631,7 @@ impl Active {
             || surfaces_changed
             || ready != state.input_ready
             || reveal_before != state.reveal_hold
+            || probe_before != state.link_probe
             || presence != state.presence_revision
             || match (prior.as_ref(), state.frame.as_ref()) {
                 (Some(a), Some(b)) => !a.same(b),

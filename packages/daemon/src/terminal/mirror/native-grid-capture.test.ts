@@ -3,6 +3,14 @@ import {
   decodeNativeGridCapture,
   encodeNativeGridCapture,
   isNativeBootstrapCapture,
+  NATIVE_BOOTSTRAP_PROBE_FLAGS,
+  NATIVE_BOOTSTRAP_PROBE_LIMITS,
+  readNativeBootstrapProbe,
+  decodeNativeHistoryPiece,
+  nativeHistoryPieceRows,
+  nativeSeedHistoryRows,
+  NATIVE_HISTORY_PIECE_CELL_BUDGET,
+  NATIVE_SEED_CELL_BUDGET,
 } from "./native-grid-capture.ts";
 
 function records() {
@@ -174,4 +182,186 @@ it("bounds sparse native bootstrap width and dense parser allocation", () => {
   expect(isNativeBootstrapCapture(source)).toBe(true);
   expect(isNativeBootstrapCapture({ ...source, cols: 16385 })).toBe(false);
   expect(isNativeBootstrapCapture({ ...source, cols: 16384, history: 100 })).toBe(false);
+});
+
+describe("native bootstrap probe (#869)", () => {
+  const header = {
+    version: 2,
+    cols: 120,
+    rows: 40,
+    history: 1962,
+    hscrolled: 1962,
+    limit: 2000,
+    cursor: [8, 39],
+    currentAttributes: [0, 8, 8, 8],
+  };
+  const row = JSON.stringify({
+    row: 1962,
+    flags: 0,
+    used: 1,
+    cells: [[0, 1, "32", 0, 8, 8, 8, 0, 0]],
+  });
+  const reply = (value: object) => [JSON.stringify(value), row];
+
+  it("asks for one row behind a flag only tmux-ide's tmux has", () => {
+    // -V first: an upstream tmux refuses the command before it reads -R. -S 0
+    // -E 0 bounds the answer of tmux-ide's tmux to the header and one row.
+    expect(NATIVE_BOOTSTRAP_PROBE_FLAGS).toEqual(["-V", "-R", "-S", "0", "-E", "0"]);
+    expect(NATIVE_BOOTSTRAP_PROBE_LIMITS.maxLines).toBeLessThanOrEqual(4);
+    expect(NATIVE_BOOTSTRAP_PROBE_LIMITS.maxBytes).toBeLessThanOrEqual(1024 * 1024);
+  });
+
+  it.each([
+    ["tmux 3.8 and older, from the command line", "command capture-pane: unknown flag -V"],
+    ["tmux 3.8 and older, in control mode", "parse error: command capture-pane: unknown flag -V"],
+  ])("reads %s as unsupported", (_name, line) => {
+    expect(readNativeBootstrapProbe(false, [line])).toBe("unsupported");
+  });
+
+  it("reads upstream's text grid as unsupported", () => {
+    expect(
+      readNativeBootstrapProbe(true, ["G 120x40 (1962/2000)", "\tL 0 (-) flags=NONE[0] 4/30"]),
+    ).toBe("unsupported");
+  });
+
+  it("reads a version 2 header as native, also for a mode's screen", () => {
+    expect(readNativeBootstrapProbe(true, reply(header))).toBe("native");
+    expect(readNativeBootstrapProbe(true, reply({ ...header, currentAttributes: null }))).toBe(
+      "native",
+    );
+  });
+
+  it("reads an older native format as unsupported", () => {
+    const without = (key: string) =>
+      Object.fromEntries(Object.entries(header).filter(([name]) => name !== key));
+    expect(readNativeBootstrapProbe(true, reply(without("currentAttributes")))).toBe("unsupported");
+    expect(readNativeBootstrapProbe(true, reply({ ...header, version: 1 }))).toBe("unsupported");
+    expect(readNativeBootstrapProbe(true, reply(without("version")))).toBe("unsupported");
+  });
+
+  it.each([
+    ["another failure", false, ["can't find pane: %9"]],
+    ["a failure that only mentions the flag", false, ["no such thing as unknown flag -V here"]],
+    ["a refused -R, which this probe never reaches", false, ["unknown flag -R"]],
+    ["an empty reply", true, []],
+    ["text", true, ["truncated native JSON"]],
+    ["a JSON value that is not a header", true, ["[1,2]"]],
+    ["a JSON null", true, ["null"]],
+    ["a JSON number", true, ["7"]],
+    ["a JSON string", true, ['"cols"']],
+    [
+      "an object without a grid width",
+      true,
+      [JSON.stringify({ version: 2, currentAttributes: [] })],
+    ],
+    ["a row without its header", true, [row]],
+  ])("leaves %s unknown", (_name, ok, lines) => {
+    expect(readNativeBootstrapProbe(ok, lines)).toBe("unknown");
+  });
+});
+
+describe("bounded first open and history pieces (#873)", () => {
+  const cell = (char: string) => [0, 1, Buffer.from(char).toString("hex"), 0, 8, 8, 8, 0, 0];
+  const header = (history: number, rows = 1) => ({
+    version: 2,
+    currentAttributes: [0, 8, 8, 8],
+    cols: 4,
+    rows,
+    history,
+    hscrolled: 0,
+    limit: 2000,
+    cursor: [0, 0],
+  });
+  const row = (index: number, text: string, flags = 0) => ({
+    row: index,
+    flags,
+    used: text.length,
+    cells: [...text].map(cell),
+  });
+
+  it("sizes a seed and a piece by cells, never below zero rows or one row", () => {
+    expect(NATIVE_SEED_CELL_BUDGET).toBe(262_144);
+    expect(NATIVE_HISTORY_PIECE_CELL_BUDGET).toBe(262_144);
+    expect(nativeSeedHistoryRows(120, 40)).toBe(2_144);
+    expect(nativeSeedHistoryRows(200, 40)).toBe(1_270);
+    expect(nativeSeedHistoryRows(262_144, 40)).toBe(0);
+    expect(nativeSeedHistoryRows(0, 40)).toBe(0);
+    expect(nativeSeedHistoryRows(120, 0)).toBe(0);
+    expect(nativeHistoryPieceRows(120)).toBe(2_184);
+    expect(nativeHistoryPieceRows(200)).toBe(1_310);
+    expect(nativeHistoryPieceRows(1_000_000)).toBe(1);
+    expect(nativeHistoryPieceRows(0)).toBe(1);
+  });
+
+  it("decodes a tail capture only when asked, and counts the rows it left out", () => {
+    // tmux holds 5 history rows; the capture starts at its row 3.
+    const tail = encode([header(5), row(3, "d"), row(4, "e"), row(5, "s")]);
+    expect(decodeNativeGridCapture(tail)).toBeNull();
+    const decoded = decodeNativeGridCapture(tail, { tail: true })!;
+    expect(decoded.history).toBe(2);
+    expect(decoded.omittedHistory).toBe(2 + 1);
+    expect(decoded.grid.map((r) => r.cells.map((c) => c.text).join(""))).toEqual(["d", "e", "s"]);
+    expect(isNativeBootstrapCapture(decoded)).toBe(true);
+    // A whole capture read as a tail leaves nothing out.
+    const whole = decodeNativeGridCapture(encode([header(1), row(0, "a"), row(1, "s")]), {
+      tail: true,
+    })!;
+    expect(whole.history).toBe(1);
+    expect("omittedHistory" in whole).toBe(false);
+    // Rows must still be contiguous and end at the screen's last row.
+    for (const broken of [
+      [header(5), row(3, "d"), row(5, "s")],
+      [header(5), row(3, "d"), row(4, "e")],
+      [header(5), row(6, "x")],
+    ])
+      expect(decodeNativeGridCapture(encode(broken), { tail: true })).toBeNull();
+  });
+
+  it("decodes a tail of a history longer than one whole capture may hold", () => {
+    const decoded = decodeNativeGridCapture(
+      encode([header(400_000), row(399_999, "h"), row(400_000, "s")]),
+      { tail: true },
+    )!;
+    expect(decoded).toMatchObject({ history: 1, omittedHistory: 399_999 });
+    expect(
+      decodeNativeGridCapture(encode([header(400_000), row(0, "h")]), { tail: true }),
+    ).toBeNull();
+  });
+
+  it("decodes a piece of history rows with tmux's numbers and wrap flags", () => {
+    const piece = decodeNativeHistoryPiece(
+      encode([header(9, 3), row(2, "ab", 1), row(3, "c"), row(4, "")]),
+    )!;
+    expect(piece.cols).toBe(4);
+    expect(piece.historySize).toBe(9);
+    expect(piece.firstRow).toBe(2);
+    expect(piece.rows.map((r) => [r.flags, r.cells.map((c) => c.text).join("")])).toEqual([
+      [1, "ab"],
+      [0, "c"],
+      [0, ""],
+    ]);
+  });
+
+  it("takes a piece that ends at tmux's newest history row", () => {
+    const piece = decodeNativeHistoryPiece(encode([header(9, 3), row(7, "g"), row(8, "h")]))!;
+    expect(piece.firstRow).toBe(7);
+    expect(piece.rows).toHaveLength(2);
+  });
+
+  it("refuses a piece that is empty, holds a screen row, skips a row or is malformed", () => {
+    for (const broken of [
+      [header(9)],
+      [header(9), row(8, "a"), row(9, "s")],
+      [header(9), row(9, "s")],
+      [header(9), row(2, "a"), row(4, "b")],
+      [header(9), row(3, "a"), row(2, "b")],
+      [{ ...header(9), version: 1, currentAttributes: undefined }, row(2, "a")],
+      [{ ...header(9), history: undefined }, row(2, "a")],
+      [header(9), { ...row(2, "a"), used: 5 }],
+      [header(9), { ...row(2, "a"), cells: [[0, 1, "zz", 0, 8, 8, 8, 0, 0]] }],
+    ])
+      expect(decodeNativeHistoryPiece(encode(broken))).toBeNull();
+    expect(decodeNativeHistoryPiece("not json\n")).toBeNull();
+    expect(decodeNativeHistoryPiece("")).toBeNull();
+  });
 });

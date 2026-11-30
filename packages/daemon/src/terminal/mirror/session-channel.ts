@@ -13,6 +13,13 @@ import {
   decodeNativeGridCapture,
   isStockRawGridCapture,
   isNativeBootstrapCapture,
+  decodeNativeHistoryPiece,
+  nativeSeedHistoryRows,
+  NATIVE_HISTORY_PIECE_CELL_BUDGET,
+  type NativeHistoryRequest,
+  NATIVE_BOOTSTRAP_PROBE_FLAGS,
+  NATIVE_BOOTSTRAP_PROBE_LIMITS,
+  readNativeBootstrapProbe,
   type NativeGridCapture,
 } from "./native-grid-capture.ts";
 /**
@@ -98,6 +105,8 @@ import type {
   MirrorLayoutAuthoritySnapshot,
   MirrorLayoutEvent,
   MirrorPaneEvent,
+  MirrorPaneHold,
+  MirrorPaneHoldWhy,
   MirrorSessionDescription,
 } from "./events.ts";
 import { liveSessionIdForNativeIdentity } from "../protocol/live-session-identity.ts";
@@ -149,6 +158,14 @@ const RECOVERY_COMMAND_DEADLINE_MS = 500;
 const RECOVERY_NO_PROGRESS_DEADLINE_MS = 3_000;
 const RECOVERY_ABSOLUTE_DEADLINE_MS = 5_000;
 const RECOVERY_MAX_ATTEMPTS = 4;
+// A pane whose recoveries keep failing is not asked again at once (#869). Each
+// recovery makes tmux build a whole capture, and a client that lost its stream
+// opens a new one every few seconds for as long as its window is open. From
+// the second failure in a row the pane refuses a new recovery, without a tmux
+// command, for 2 s doubling to 30 s. A recovery that converges ends it.
+const RECOVERY_HOLD_AFTER_FAILURES = 2;
+const RECOVERY_HOLD_BASE_MS = 2_000;
+const RECOVERY_HOLD_MAX_MS = 30_000;
 const MAX_QUEUED_SNAPSHOTS = 64;
 const RECOVERY_CAPTURE_MAX_BYTES = 16 * 1024 * 1024;
 // Budget row bookkeeping separately from wire bytes (64 bytes per retained
@@ -156,6 +173,12 @@ const RECOVERY_CAPTURE_MAX_BYTES = 16 * 1024 * 1024;
 // Both the wire-byte cap and this finite allocation bound remain enforced.
 const RECOVERY_CAPTURE_MAX_LINES = RECOVERY_CAPTURE_MAX_BYTES / 64;
 const RECOVERY_CURSOR_MAX_BYTES = 1_024;
+/** #873: a seed's width when the layout does not know the pane yet. */
+const NATIVE_SEED_FALLBACK_COLS = 512;
+const NATIVE_HISTORY_PIECE_LIMITS = {
+  maxBytes: RECOVERY_CAPTURE_MAX_BYTES,
+  maxLines: RECOVERY_CAPTURE_MAX_LINES,
+} as const;
 const RECOVERY_CURSOR_PROBE_FORMAT = [
   "#{cursor_x}",
   "#{cursor_y}",
@@ -206,21 +229,21 @@ export type MirrorFlowRecoveryFailureReason =
   | "notification-queue-overflow"
   | "no-progress"
   | "absolute-deadline"
-  | "attempts-exhausted";
+  | "attempts-exhausted"
+  /** Refused without a tmux command: the pane's last recoveries all failed. */
+  | "held-after-failures";
 
-/** Cache only proven server capability; malformed or failed reads can recover. */
+/**
+ * A complete native capture that proves the server cannot bootstrap a replica.
+ * Cache only proven server capability; malformed reads can recover.
+ */
 function nativeBootstrapUnsupported(
-  ok: boolean,
   lines: readonly string[],
   native: NativeGridCapture | null,
 ): boolean {
-  if (ok)
-    return (
-      isStockRawGridCapture(lines) ||
-      (native !== null && (native.version !== 2 || native.currentAttributes === undefined))
-    );
-  return lines.some((line) =>
-    /^(?:parse error: )?(?:command capture-pane: )?unknown flag -R$/.test(line.trim()),
+  return (
+    isStockRawGridCapture(lines) ||
+    (native !== null && (native.version !== 2 || native.currentAttributes === undefined))
   );
 }
 
@@ -305,6 +328,8 @@ export interface SessionChannelOptions {
 
 export interface PaneSubscriptionHandle {
   readHistorySize(): Promise<number | null>;
+  /** #873: older native history rows, answered by one `history` event. */
+  requestNativeHistory(request: NativeHistoryRequest): boolean;
   captureNativeBacking(): Promise<NativeGridReadResult>;
   readonly semanticPaneId: string;
   freeze(): void;
@@ -342,6 +367,12 @@ interface PaneRecord {
   readonly subs: Set<SubRecord>;
   incarnation: number;
   snapshotLayoutGeneration: number;
+  /** Recoveries that failed in a row since the last one that converged. */
+  failedRecoveries: number;
+  /** Until this monotonic time a new recovery fails without asking tmux. */
+  recoveryHoldUntilMs: number;
+  /** Why the last counted failure failed, for a refusal to say (#872). */
+  heldWhy: MirrorPaneHoldWhy;
 }
 
 interface SnapshotLease {
@@ -804,6 +835,7 @@ export class SessionChannel {
         displayNameSource: display.source,
         windowName: pane.descriptor?.windowName ?? null,
         active: pane.active,
+        ...(pane.descriptor?.floating ? { floating: true as const } : {}),
       };
     });
     return {
@@ -1146,6 +1178,16 @@ export class SessionChannel {
     );
   }
 
+  /**
+   * A person asked to retry (#872): the pane's next recovery asks tmux even
+   * inside its hold. The failure count is kept, so a failure holds it for the
+   * next, longer time. Nothing for a pane that is not held or not known.
+   */
+  liftRecoveryHold(semanticPaneId: string): void {
+    const pane = this.panesBySemantic.get(semanticPaneId);
+    if (pane) pane.recoveryHoldUntilMs = 0;
+  }
+
   subscribePane(
     semanticPaneId: string,
     onEvent: (event: MirrorPaneEvent) => void,
@@ -1185,6 +1227,7 @@ export class SessionChannel {
           () =>
             !sub.closed && sub.pane === pane && this.panesBySemantic.get(semanticPaneId) === pane,
         ),
+      requestNativeHistory: (request) => this.requestNativeHistory(sub, request),
       readHistorySize: () =>
         new Promise((resolve) => {
           const current = () =>
@@ -1263,16 +1306,19 @@ export class SessionChannel {
     const identity = await this.attachedSessionIdentity();
     const inventory = await this.describeTrustedInventory(identity.runtimeSessionId);
     if (this.disposed) throw new Error(`mirror session ${this.opts.session} is disposed`);
+    // #882: a floating pane has no cell in the tiled layout, so neither the
+    // pane set a stream expects nor the layout coverage includes it.
+    const tiled = inventory.panes.filter((pane) => pane.floating !== true);
 
     const expectedByWindow = new Map<string, Set<string>>();
-    for (const pane of inventory.panes) {
+    for (const pane of tiled) {
       const expected = expectedByWindow.get(pane.runtimeWindowId) ?? new Set<string>();
       expected.add(pane.semanticPaneId);
       expectedByWindow.set(pane.runtimeWindowId, expected);
     }
     if (expectedSemanticPaneIds) {
       const requested = [...expectedSemanticPaneIds].sort();
-      const authoritative = inventory.panes.map(({ semanticPaneId }) => semanticPaneId).sort();
+      const authoritative = tiled.map(({ semanticPaneId }) => semanticPaneId).sort();
       if (
         requested.length === 0 ||
         new Set(requested).size !== requested.length ||
@@ -1710,6 +1756,91 @@ export class SessionChannel {
     };
   }
 
+  /**
+   * #873: history rows a native first-open capture reads: the newest that fit
+   * the seed budget at the pane's tmux size. Older rows are read later in
+   * pieces (`requestNativeHistory`), so the open does not depend on the
+   * history's length. Without a known size, assume a 512-column pane.
+   */
+  private nativeSeedHistoryRowsFor(pane: PaneRecord): number {
+    const size = this.layoutSizeFor(pane.runtimeId);
+    const rows = size
+      ? nativeSeedHistoryRows(size.cols, size.rows)
+      : nativeSeedHistoryRows(NATIVE_SEED_FALLBACK_COLS, 1);
+    const limit = this.opts.historyLines;
+    return limit === undefined ? rows : Math.min(limit, rows);
+  }
+
+  /**
+   * #873: read history rows `endRow - rows .. endRow - 1` (tmux's numbers,
+   * from its oldest row) for this subscriber. The answer is one `history`
+   * event, sent from the reply callback so it keeps its place among the
+   * deltas. It is null unless the read stayed clear of every output, layout
+   * and reseed crossing: then the subscriber's parser, having applied every
+   * earlier delta, holds exactly the state tmux read the rows from.
+   */
+  private requestNativeHistory(sub: SubRecord, request: NativeHistoryRequest): boolean {
+    const pane = sub.pane;
+    const { endRow, rows, historySize } = request;
+    if (
+      this.disposed ||
+      sub.closed ||
+      sub.frozen ||
+      !sub.nativeBootstrap ||
+      this.nativeBootstrapUnavailable ||
+      sub.feed.currentState() !== "live" ||
+      ![endRow, rows, historySize].every((value) => Number.isSafeInteger(value)) ||
+      endRow < 1 ||
+      rows < 1 ||
+      historySize < endRow
+    )
+      return false;
+    const runtimeId = pane.runtimeId;
+    const size = this.layoutSizeFor(runtimeId);
+    const cols = size?.cols ?? NATIVE_SEED_FALLBACK_COLS;
+    const wanted = Math.min(
+      rows,
+      endRow,
+      Math.max(1, Math.floor(NATIVE_HISTORY_PIECE_CELL_BUDGET / cols)),
+    );
+    const start = endRow - wanted - historySize;
+    const end = endRow - 1 - historySize;
+    this.input.flush();
+    const outputOrdinal = this.outputOrdinals.get(runtimeId) ?? 0;
+    const feedEpoch = sub.feed.reseedEpoch();
+    const incarnation = pane.incarnation;
+    let marker: string | null = null;
+    this.captureWithViewer(
+      runtimeId,
+      ["-R", "-S", String(start), "-E", String(end)],
+      (value) => {
+        marker = value;
+      },
+      (reply) => {
+        if (marker) {
+          if (reply.ok) this.clearInternalReadMarkerOption(runtimeId, marker);
+          else this.retireInternalReadMarker(runtimeId, marker);
+        }
+        if (sub.closed || this.disposed) return;
+        const windowId = pane.windowRuntimeId;
+        const current =
+          !sub.frozen &&
+          sub.pane === pane &&
+          this.panesByRuntime.get(runtimeId) === pane &&
+          pane.incarnation === incarnation &&
+          sub.feed.currentState() === "live" &&
+          sub.feed.reseedEpoch() === feedEpoch &&
+          (this.outputOrdinals.get(runtimeId) ?? 0) === outputOrdinal &&
+          !(windowId !== null && this.pendingLayoutOutput.has(windowId));
+        const piece =
+          current && reply.ok ? decodeNativeHistoryPiece(reply.lines.join("\n") + "\n") : null;
+        sub.onEvent({ type: "history", piece });
+      },
+      NATIVE_HISTORY_PIECE_LIMITS,
+    );
+    return true;
+  }
+
   private layoutSizeFor(runtime: string): { cols: number; rows: number } | null {
     for (const layout of this.layoutByWindow.values()) {
       const leaf = layout.leaves.find((candidate) => candidate.id === runtime);
@@ -1873,8 +2004,12 @@ export class SessionChannel {
       cancelAbsoluteDeadline: null,
     };
     this.recoveries.set(pane.runtimeId, recovery);
-    this.snapshotQueue.set(pane.runtimeId, recovery);
-    this.drainSnapshots();
+    if (recovery.startedAtMs < pane.recoveryHoldUntilMs)
+      this.failRecovery(recovery, "held-after-failures");
+    else {
+      this.snapshotQueue.set(pane.runtimeId, recovery);
+      this.drainSnapshots();
+    }
   }
 
   private beginLocalOverflowRecovery(pane: PaneRecord): void {
@@ -2064,6 +2199,8 @@ export class SessionChannel {
     ) {
       // Negotiate the live server before placing -R in a NOHOOKS transaction:
       // an unsupported flag aborts that hook before its completion sentinel.
+      // The probe reads one row, never the history (#869): it has to answer
+      // inside a command deadline whatever the pane holds.
       recovery.nativeProbeAttempts = (recovery.nativeProbeAttempts ?? 0) + 1;
       let marker: string | null = null;
       let probeSettled = false;
@@ -2075,7 +2212,7 @@ export class SessionChannel {
       }, RECOVERY_COMMAND_DEADLINE_MS);
       this.captureWithViewer(
         pane.runtimeId,
-        ["-R", "-S", "-"],
+        NATIVE_BOOTSTRAP_PROBE_FLAGS,
         (value) => {
           marker = value;
         },
@@ -2085,9 +2222,9 @@ export class SessionChannel {
           probeSettled = true;
           recovery.cancelCommandDeadline?.();
           recovery.cancelCommandDeadline = null;
-          const native = reply.ok ? decodeNativeGridCapture(reply.lines.join("\n")) : null;
-          if (native && isNativeBootstrapCapture(native)) this.nativeBootstrapConfirmed = true;
-          else if (nativeBootstrapUnsupported(reply.ok, reply.lines, native)) {
+          const probe = readNativeBootstrapProbe(reply.ok, reply.lines);
+          if (probe === "native") this.nativeBootstrapConfirmed = true;
+          else if (probe === "unsupported") {
             this.nativeBootstrapUnavailable = true;
             for (const current of this.panesByRuntime.values())
               for (const sub of current.subs) sub.nativeBootstrap = false;
@@ -2098,7 +2235,7 @@ export class SessionChannel {
           }
           this.startStockSnapshot(pane, recovery, lease);
         },
-        { maxBytes: RECOVERY_CAPTURE_MAX_BYTES, maxLines: RECOVERY_CAPTURE_MAX_LINES },
+        NATIVE_BOOTSTRAP_PROBE_LIMITS,
       );
       return;
     }
@@ -2330,16 +2467,24 @@ export class SessionChannel {
       const accepted = this.opts.ownedViewer!.tryDispatch(
         this.io,
         target.representation === "dual"
-          ? nativeAtomicDualSnapshotPlan({
-              serverEpoch: target.serverEpoch,
-              paneId: target.paneId,
-              paneBirthId: target.paneBirthId,
-            })
-          : nativeAtomicSnapshotPlan({
-              serverEpoch: target.serverEpoch,
-              paneId: target.paneId,
-              paneBirthId: target.paneBirthId,
-            }),
+          ? nativeAtomicDualSnapshotPlan(
+              {
+                serverEpoch: target.serverEpoch,
+                paneId: target.paneId,
+                paneBirthId: target.paneBirthId,
+              },
+              undefined,
+              this.nativeSeedHistoryRowsFor(pane),
+            )
+          : nativeAtomicSnapshotPlan(
+              {
+                serverEpoch: target.serverEpoch,
+                paneId: target.paneId,
+                paneBirthId: target.paneBirthId,
+              },
+              undefined,
+              this.nativeSeedHistoryRowsFor(pane),
+            ),
         (reply) => {
           if (settled || !exact()) {
             failed();
@@ -2605,7 +2750,7 @@ export class SessionChannel {
     const body =
       `set-option -po -t ${pane.runtimeId} ${INTERNAL_READ_OPERATION_OPTION} ${internalReadMarker}` +
       ` ; ${sentinel("start")}` +
-      ` ; capture-pane -p ${nativeCapture ? "-R" : "-e -J"} -S -${this.opts.historyLines ?? ""} -t ${pane.runtimeId}` +
+      ` ; capture-pane -p ${nativeCapture ? "-R" : "-e -J"} -S -${nativeCapture ? this.nativeSeedHistoryRowsFor(pane) : (this.opts.historyLines ?? "")} -t ${pane.runtimeId}` +
       ` ; ${sentinel("capture-end")}` +
       (dualCapture
         ? ` ; capture-pane -p -e -J -S -${this.opts.historyLines ?? ""} -t ${pane.runtimeId} ; ${sentinel("ansi-capture-end")}`
@@ -2685,9 +2830,11 @@ export class SessionChannel {
               return;
             }
             const captureLines = Object.freeze([...result.captureLines]);
-            const native = nativeCapture ? decodeNativeGridCapture(captureLines.join("\n")) : null;
+            const native = nativeCapture
+              ? decodeNativeGridCapture(captureLines.join("\n"), { tail: true })
+              : null;
             if (nativeCapture && (!native || !isNativeBootstrapCapture(native))) {
-              if (nativeBootstrapUnsupported(true, captureLines, native)) {
+              if (nativeBootstrapUnsupported(captureLines, native)) {
                 this.nativeBootstrapUnavailable = true;
                 for (const { sub } of participants) sub.nativeBootstrap = false;
               }
@@ -2833,6 +2980,8 @@ export class SessionChannel {
     recovery.cancelAbsoluteDeadline = null;
     this.recoveries.delete(recovery.runtimeId);
     recovery.retired = true;
+    // Its hold, if it had one, ended before this recovery could start.
+    pane.failedRecoveries = 0;
     this.ledger.noteContinued(recovery.runtimeId);
     if (recovery.reason === "requested") this.ledger.clearRequest(recovery.runtimeId);
     for (const sub of pane.subs) {
@@ -2861,6 +3010,17 @@ export class SessionChannel {
   ): void {
     const pane = this.recoveryPane(recovery);
     if (!pane) return;
+    // A refusal is not another failure: it must not lengthen its own hold.
+    if (failureReason !== "held-after-failures") {
+      pane.failedRecoveries += 1;
+      pane.heldWhy =
+        recovery.collectorFailureReason === "capture-byte-cap" ? "too-large" : "failed";
+      const repeats = pane.failedRecoveries - RECOVERY_HOLD_AFTER_FAILURES;
+      if (repeats >= 0)
+        pane.recoveryHoldUntilMs =
+          this.recoveryNowMs() +
+          Math.min(RECOVERY_HOLD_MAX_MS, RECOVERY_HOLD_BASE_MS * 2 ** repeats);
+    }
     recovery.cancelCommandDeadline?.();
     recovery.cancelCommandDeadline = null;
     recovery.cancelNoProgressDeadline?.();
@@ -2876,11 +3036,25 @@ export class SessionChannel {
     recovery.atomicCollectorNonce = null;
     if (collectorNonce) this.io.retireAtomicPaneSnapshotCollector?.(collectorNonce, "retired");
     this.observeRecovery(pane, recovery, "nonconverged", failureReason);
+    // A refusal says so, with the time left and the last failure's cause, so
+    // the client can tell it from a try and say why the pane does not open.
+    const hold: MirrorPaneHold | null =
+      failureReason === "held-after-failures"
+        ? {
+            // Positive: a refusal starts before the hold ends.
+            retryInMs: Math.ceil(pane.recoveryHoldUntilMs - this.recoveryNowMs()),
+            why: pane.heldWhy,
+          }
+        : null;
     for (const sub of pane.subs) {
       sub.cancelCapture?.();
       if (sub.closed || sub.frozen) continue;
       try {
-        sub.onEvent({ type: "fault", reason: "native-recovery-failed" });
+        sub.onEvent(
+          hold
+            ? { type: "fault", reason: "native-recovery-failed", hold }
+            : { type: "fault", reason: "native-recovery-failed" },
+        );
       } catch {
         // A consumer must not prevent sibling subscribers from retiring.
       }
@@ -2979,6 +3153,13 @@ export class SessionChannel {
         if (pane && Number.isSafeInteger(size)) {
           const cleared = size === 0 && (pane.historySize ?? 0) > 0;
           pane.historySize = size;
+          // A cleared history is a new pane to capture: what made its
+          // recoveries fail may be gone, so it is asked again at once (#872).
+          // tmux trimming a full history drops only a tenth and keeps the hold.
+          if (cleared) {
+            pane.failedRecoveries = 0;
+            pane.recoveryHoldUntilMs = 0;
+          }
           // A quiet native clear writes no PTY bytes. Reuse the ordered seed path.
           if (cleared && !this.recoveries.has(pane.runtimeId)) {
             for (const sub of pane.subs) if (!sub.closed && !sub.frozen) this.reseedPlain(sub);
@@ -3117,8 +3298,17 @@ export class SessionChannel {
         return;
       }
       const leafIds = new Set(membership.leaves.map((leaf) => leaf.id));
+      // #882: a floating pane is never a leaf. The bundled build lists it in
+      // the layout's floating section, so its absence there means it closed.
+      // tmux 3.8 leaves it out of a control client's layout altogether, so a
+      // known float there always reads as possibly gone: tmux's pane list
+      // decides. Without that read a closed float stayed listed.
+      const floatingIds = new Set((membership.floating ?? []).map((leaf) => leaf.id));
       const knownPaneVanished = [...this.panesByRuntime.values()].some(
-        (pane) => pane.windowRuntimeId === change.windowId && !leafIds.has(pane.runtimeId),
+        (pane) =>
+          pane.windowRuntimeId === change.windowId &&
+          !leafIds.has(pane.runtimeId) &&
+          !floatingIds.has(pane.runtimeId),
       );
       if (
         membership.leaves.some((leaf) => !this.panesByRuntime.has(leaf.id)) ||
@@ -3598,15 +3788,36 @@ export class SessionChannel {
     const stagedPaneIds = new Set<string>();
     let stagedPaneCount = 0;
     let stagedPaneMembershipExact = true;
+    // #882: a floating pane (tmux 3.7+) has no cell in the tiled layout. It
+    // belongs to its window by tmux's own pane list; every other pane must be
+    // exactly one tiled leaf, as before.
+    const floatingByWindow = new Map<string, Set<string>>();
+    for (const descriptor of descriptors) {
+      if (!descriptor.floating) continue;
+      const floating = floatingByWindow.get(descriptor.windowId!) ?? new Set<string>();
+      floating.add(descriptor.runtimePaneId);
+      floatingByWindow.set(descriptor.windowId!, floating);
+    }
+    let floatingPaneCount = 0;
     for (const [runtimeWindowId, layout] of confirmedWindowStage.layouts) {
       const membership = layout.zoomed ? layout.unzoomed : layout;
-      if (!membership || membership.leaves.length !== computedWindowCounts.get(runtimeWindowId)) {
+      const floating = floatingByWindow.get(runtimeWindowId) ?? new Set<string>();
+      if (
+        !membership ||
+        membership.leaves.length + floating.size !== computedWindowCounts.get(runtimeWindowId) ||
+        (membership.floating ?? []).some((leaf) => !floating.has(leaf.id))
+      ) {
         stagedPaneMembershipExact = false;
         break;
       }
+      floatingPaneCount += floating.size;
       for (const leaf of membership.leaves) {
         stagedPaneCount += 1;
-        if (stagedPaneIds.has(leaf.id) || descriptorWindowByPane.get(leaf.id) !== runtimeWindowId) {
+        if (
+          stagedPaneIds.has(leaf.id) ||
+          floating.has(leaf.id) ||
+          descriptorWindowByPane.get(leaf.id) !== runtimeWindowId
+        ) {
           stagedPaneMembershipExact = false;
           break;
         }
@@ -3619,8 +3830,8 @@ export class SessionChannel {
       confirmedWindowStage.links.length !== descriptors[0]!.sessionWindowCount ||
       confirmedWindowStage.windows.size !== computedWindowCounts.size ||
       !stagedPaneMembershipExact ||
-      stagedPaneCount !== descriptors.length ||
-      stagedPaneIds.size !== descriptors.length ||
+      stagedPaneCount + floatingPaneCount !== descriptors.length ||
+      stagedPaneIds.size + floatingPaneCount !== descriptors.length ||
       [...computedWindowCounts.keys()].some(
         (runtimeWindowId) => !confirmedWindowStage.windows.has(runtimeWindowId),
       )
@@ -3721,6 +3932,7 @@ export class SessionChannel {
         missionStamp: descriptor.missionStamp,
         nativePaneBirthId: descriptor.nativePaneBirthId ?? null,
         dir: descriptor.cwd ?? "",
+        ...(descriptor.floating ? { floating: true } : {}),
       });
     });
     return Object.freeze({
@@ -4180,6 +4392,9 @@ export class SessionChannel {
         subs: new Set(),
         incarnation: ++this.paneIncarnation,
         snapshotLayoutGeneration: 0,
+        failedRecoveries: 0,
+        recoveryHoldUntilMs: 0,
+        heldWhy: "failed",
       };
       this.panesByRuntime.set(record.runtimeId, record);
       this.panesBySemantic.set(record.semanticId, record);
