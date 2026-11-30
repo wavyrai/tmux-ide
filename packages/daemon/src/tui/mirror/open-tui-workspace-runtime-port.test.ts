@@ -513,6 +513,55 @@ describe("OpenTUI WorkspaceClient runtime port", () => {
     await port.close();
   });
 
+  it("accepts a pane whose delivery is announced after the layout and another pane's seed (#585)", async () => {
+    // The daemon opens a stream without a pane whose delivery still fails and
+    // announces that pane seconds later.
+    const test = rig(false);
+    let options!: OpenPaneStreamClientOptions;
+    test.openPaneStream.mockImplementationOnce(async (_expected, next) => {
+      options = next as OpenPaneStreamClientOptions;
+      options.onNegotiated(PANE_A, { accepted: true, negotiated: negotiated() });
+      return test.client;
+    });
+    let settled = false;
+    const opening = connectOpenTuiWorkspaceRuntimePort({
+      inventory: inventory(),
+      routing: test.routing,
+    }).then((port) => {
+      settled = true;
+      return port;
+    });
+    await vi.waitFor(() => expect(options).toBeDefined());
+    options.onLayout?.({
+      type: "layout",
+      semanticWindowId: "window.main",
+      windowName: "main",
+      currentWindow: true,
+      cols: 120,
+      rows: 40,
+      zoomed: false,
+      paneBorderStatus: "off",
+      panes: [
+        { pane: PANE_A, left: 0, top: 0, width: 60, height: 40, active: true },
+        { pane: PANE_B, left: 60, top: 0, width: 60, height: 40, active: false },
+      ],
+    });
+    const first = seedDelivery(PANE_A, blankTerminalReplicaSnapshot(4, 2), "301");
+    options.onTerminalDelivery(PANE_A, first.envelope);
+    for (const chunk of first.chunks) options.onTerminalDelivery(PANE_A, chunk);
+    await Promise.resolve();
+    expect(settled).toBe(false);
+
+    options.onNegotiated(PANE_B, { accepted: true, negotiated: negotiated() });
+    const second = seedDelivery(PANE_B, blankTerminalReplicaSnapshot(4, 2), "302");
+    options.onTerminalDelivery(PANE_B, second.envelope);
+    for (const chunk of second.chunks) options.onTerminalDelivery(PANE_B, chunk);
+    const port = await opening;
+    expect(test.client.close).not.toHaveBeenCalled();
+    expect(port.getLayout()).toMatchObject({ panes: [{ pane: PANE_A }, { pane: PANE_B }] });
+    await port.close();
+  });
+
   it.each([undefined, "window.final"])(
     "opens visible panes and retains latest scoped fit %s while a hidden seed arrives",
     async (finalWindow) => {
@@ -786,6 +835,39 @@ describe("OpenTUI WorkspaceClient runtime port", () => {
       }),
     );
     await port.close();
+  });
+
+  it("refuses a session over the stream's pane limit before it asks the daemon (#585)", async () => {
+    const test = rig();
+    const panes = Array.from({ length: 26 }, (_, index) => `pane.p${index}`).sort((left, right) =>
+      left.localeCompare(right),
+    );
+    const opening = connectOpenTuiWorkspaceRuntimePort({
+      inventory: inventory(panes),
+      routing: test.routing,
+    });
+    await expect(opening).rejects.toMatchObject({
+      code: "pane-limit-exceeded",
+      panes: 26,
+      limit: 24,
+    });
+    expect(test.openPaneStream).not.toHaveBeenCalled();
+  });
+
+  it("still opens a session with exactly the stream's pane limit", async () => {
+    const test = rig(false);
+    const controller = new AbortController();
+    const panes = Array.from({ length: 24 }, (_, index) => `pane.p${index}`).sort((left, right) =>
+      left.localeCompare(right),
+    );
+    const opening = connectOpenTuiWorkspaceRuntimePort({
+      inventory: inventory(panes),
+      routing: test.routing,
+      signal: controller.signal,
+    });
+    await vi.waitFor(() => expect(test.openPaneStream).toHaveBeenCalledOnce());
+    controller.abort(new Error("done"));
+    await expect(opening).rejects.toThrow("done");
   });
 
   it("aborts a negotiated but incoherent physical connection", async () => {
@@ -1529,6 +1611,7 @@ describe("OpenTUI WorkspaceClient runtime port", () => {
       placementSeedBytes: number;
       placementPatchBytes: number;
       maxHeartbeatDelayMs: number;
+      maxBlockedLoopCpuMs: number;
       deliveryCount: number;
       ackCount: number;
       finalHashExact: boolean;
@@ -1545,10 +1628,13 @@ describe("OpenTUI WorkspaceClient runtime port", () => {
     expect(measurement.placementPatchBytes).toBeGreaterThan(2 * 1_024 * 1_024);
     expect(measurement.placementSeedBytes).toBeLessThan(16 * 1_024 * 1_024);
     expect(measurement.placementPatchBytes).toBeLessThan(16 * 1_024 * 1_024);
-    // This max includes time the child is descheduled by the host. Shared
-    // Node 22 runners can miss one 33 ms frame even though compact delivery
-    // adoption performs no measured synchronous work (asserted below).
-    expect(measurement.maxHeartbeatDelayMs).toBeLessThanOrEqual(60);
+    // The longest stretch of main-thread work between two heartbeats, in CPU
+    // time: a busy runner that deschedules the child adds wall time, not CPU
+    // time (#867). The wall-clock max is in the message for comparison.
+    expect(
+      measurement.maxBlockedLoopCpuMs,
+      `wall-clock max ${measurement.maxHeartbeatDelayMs} ms`,
+    ).toBeLessThanOrEqual(60);
     expect(measurement.deliveryCount).toBe(5);
     expect(measurement.ackCount).toBe(5);
     expect(measurement.finalHashExact).toBe(true);
@@ -1585,6 +1671,7 @@ describe("OpenTUI WorkspaceClient runtime port", () => {
         explicitGcAvailable: boolean;
         explicitCollectionsDuringWorkload: number;
         maxHeartbeatDelayMs: number;
+        maxBlockedLoopCpuMs: number;
         p99HeartbeatDelayMs: number;
         peakRssBytes: number;
         peakHeapBytes: number;
@@ -1627,13 +1714,17 @@ describe("OpenTUI WorkspaceClient runtime port", () => {
       expect(measurement.explicitCollectionsDuringWorkload).toBe(retainedMemory ? 24 : 0);
       expect(measurement.workloadMinBytes).toBeGreaterThan(512 * 1_024);
       expect(measurement.workloadMaxBytes).toBeLessThan(1_024 * 1_024);
-      // Shared CI hosts show occasional ~70 ms natural-GC/scheduling tails.
       // Keep a 60 ms p99 target and cap isolated stalls at 100 ms for this
       // history replay workload; this is not a direct typing-latency budget.
-      // Deterministic adoption/allocation checks below remain unchanged.
+      // The cap is on main-thread CPU time between two turns of a 1 ms timer,
+      // so a GC pause or a synchronous decode counts in full, but time the
+      // runner deschedules the child does not: the wall-clock max read 105
+      // and 116 ms on CI with no code change (#867). One descheduled sample
+      // barely moves the p99. Deterministic adoption/allocation checks below
+      // remain unchanged.
       if (!retainedMemory) {
-        expect(measurement.p99HeartbeatDelayMs).toBeLessThanOrEqual(60);
-        expect(measurement.maxHeartbeatDelayMs).toBeLessThanOrEqual(100);
+        expect(measurement.p99HeartbeatDelayMs, memoryEvidence).toBeLessThanOrEqual(60);
+        expect(measurement.maxBlockedLoopCpuMs, memoryEvidence).toBeLessThanOrEqual(100);
       }
       expect(measurement.peakRssBytes, memoryEvidence).toBeLessThan(1_073_741_824);
       expect(measurement.peakHeapBytes, memoryEvidence).toBeLessThan(536_870_912);
