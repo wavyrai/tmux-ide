@@ -334,23 +334,7 @@ impl Gate {
         if eligible && !self.pool.busy() && self.due.is_some_and(|due| now >= due) {
             self.refresh_slots();
             let partial = std::mem::take(&mut self.partial);
-            let requests = self
-                .contexts
-                .iter()
-                .filter_map(|context| {
-                    if !context.readable || (partial && !self.unread(&context.key)) {
-                        return None;
-                    }
-                    Some(AgentObservationRequest {
-                        key: context.key.clone(),
-                        catalog_identity: context.catalog_identity.clone(),
-                        source: self.sources.get(&context.machine)?.clone(),
-                        scope: context.scope.clone(),
-                        live_session_id: context.live.clone(),
-                        workspace_name: context.workspace.clone()?,
-                    })
-                })
-                .collect();
+            let requests = self.requests(partial);
             match self.pool.replace(requests) {
                 Ok(epoch) => self.epoch = Some(epoch),
                 Err(_) => {

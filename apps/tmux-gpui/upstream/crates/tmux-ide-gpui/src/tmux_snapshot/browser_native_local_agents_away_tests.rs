@@ -30,6 +30,50 @@ fn a_new_session_is_the_only_one_read() {
     assert_eq!(unread, ["two"]);
     assert!(gate.partial, "the next read covers only the new session");
     assert!(gate.due.is_some());
+    let source = CatalogSource::Local(PathBuf::from("/nonexistent-885/daemon.json"));
+    gate.sources = BTreeMap::from([("local".into(), source.clone()), ("spark".into(), source)]);
+    let read: Vec<_> = (gate.requests(true).into_iter())
+        .map(|r| r.workspace_name)
+        .collect();
+    assert_eq!(read, ["workspace-two"], "only the new session is read");
+    assert_eq!(gate.requests(false).len(), 3, "a full read covers all");
+}
+
+/// Another route to the same daemon (a retry that answered at once): the
+/// rows stay, last known and not clickable, and the tab waits, until this
+/// route reads them again.
+#[test]
+fn rows_from_another_route_to_the_same_daemon_are_last_known() {
+    let route = uuid::Uuid::new_v4();
+    let mut gate = Gate::default();
+    configure(&mut gate, view(&["alpha"], &["one"], route), 0);
+    observe_loading(&mut gate);
+    gate.epoch = Some(uuid::Uuid::new_v4());
+    let tab = |gate: &Gate| {
+        let c = gate.contexts.iter().find(|c| c.machine == "spark").unwrap();
+        matches!(
+            gate.tab_observation("spark", &c.catalog_identity, &c.scope, &c.live),
+            TabObservation::Ready(..)
+        )
+    };
+    assert!(tab(&gate));
+    let next = configure(
+        &mut gate,
+        view(&["alpha"], &["one"], uuid::Uuid::new_v4()),
+        0,
+    );
+    let rows = drawn(&next, "spark");
+    assert!(rows.len() == 1 && !rows[0].5, "kept, not clickable");
+    assert!(!tab(&gate), "the tab waits for the re-read");
+    let key = gate
+        .contexts
+        .iter()
+        .find(|c| c.machine == "spark")
+        .unwrap()
+        .key
+        .clone();
+    assert!(gate.unread(&key));
+    assert!(drawn(&next, "local").iter().all(|row| row.5));
 }
 
 /// A machine that is away keeps its rows, as last known and not clickable;

@@ -99,6 +99,26 @@ impl Gate {
             .iter()
             .any(|slot| slot.context.key == key && slot.unread())
     }
+    /// The reads of the next batch: every readable session, or with
+    /// `partial` only those that need a read.
+    pub(super) fn requests(&self, partial: bool) -> Vec<AgentObservationRequest> {
+        self.contexts
+            .iter()
+            .filter_map(|context| {
+                if !context.readable || (partial && !self.unread(&context.key)) {
+                    return None;
+                }
+                Some(AgentObservationRequest {
+                    key: context.key.clone(),
+                    catalog_identity: context.catalog_identity.clone(),
+                    source: self.sources.get(&context.machine)?.clone(),
+                    scope: context.scope.clone(),
+                    live_session_id: context.live.clone(),
+                    workspace_name: context.workspace.clone()?,
+                })
+            })
+            .collect()
+    }
     /// Whether any session is read on the periodic timer.
     pub(super) fn periodic(&self) -> bool {
         self.contexts

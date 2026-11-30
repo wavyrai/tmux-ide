@@ -20,15 +20,16 @@ fn session(live: &str, name: &str) -> Session {
     }
 }
 type Shown = Vec<(String, String, bool)>;
-fn sidebar(local: &Local) -> Shown {
-    let publication = local.state.workspace_fleet_agents.as_ref().unwrap();
+fn sidebar(local: &Local, when: &str) -> Shown {
+    let publication = (local.state.workspace_fleet_agents.as_ref())
+        .unwrap_or_else(|| panic!("{when}: the sidebar has no agent rows"));
     assert_eq!(
         publication.request, local.state.request,
-        "the sidebar would not show rows of another request"
+        "{when}: the sidebar would not show rows of another request"
     );
     assert!(
         publication.roster.phase != home_agents::Phase::Loading,
-        "Refreshing agents…"
+        "{when}: Refreshing agents…"
     );
     (publication.roster.rows.iter())
         .map(|r| (r.key.clone(), r.name.clone(), r.available))
@@ -53,7 +54,7 @@ fn switching_to_another_session_keeps_the_sidebar_agent_rows() {
     observe_loading(&mut local.agents);
     let roster = local.agents.publication();
     local.publish_workspace_agents(roster);
-    let before = sidebar(&local);
+    let before = sidebar(&local, "before");
     assert_eq!(before.len(), 2);
 
     let key = "second-session".to_owned();
@@ -64,14 +65,14 @@ fn switching_to_another_session_keeps_the_sidebar_agent_rows() {
     local.targets.insert(key.clone(), second.clone());
     local.open(8, key, None).unwrap();
     assert_eq!(local.state.request, 8);
-    let opening = sidebar(&local);
+    let opening = sidebar(&local, "while it opens");
     assert_eq!(
         opening.iter().map(|r| &r.1).collect::<Vec<_>>(),
         before.iter().map(|r| &r.1).collect::<Vec<_>>(),
         "the rows went while the session opened"
     );
     local.agent_tick().unwrap();
-    assert_eq!(sidebar(&local), opening, "a tick while it opens");
+    assert_eq!(sidebar(&local, "a tick while it opens"), opening);
 
     // The session is open; the window is in front.
     local.stage = None;
@@ -86,6 +87,10 @@ fn switching_to_another_session_keeps_the_sidebar_agent_rows() {
         window_panes: Vec::new(),
     });
     local.agent_tick().unwrap();
-    assert_eq!(sidebar(&local), before, "the rows changed after the switch");
+    assert_eq!(
+        sidebar(&local, "after the switch"),
+        before,
+        "the rows changed after the switch"
+    );
     assert!(!local.agents.pool.busy(), "a session was read again");
 }
