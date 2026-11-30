@@ -150,3 +150,19 @@ fn an_away_machine_keeps_its_rows_as_last_known_until_read_again() {
     assert!(drawn(&gone, "spark").is_empty());
     assert_eq!(rebuilt(&fresh, &gone, "local"), 0);
 }
+
+/// Back from a drop on a changed set of sessions: the kept rows are last
+/// known, so every session is read again, not only the new one.
+#[test]
+fn after_a_drop_a_changed_set_reads_every_session_again() {
+    let route = uuid::Uuid::new_v4();
+    let mut gate = Gate::default();
+    configure(&mut gate, view(&["alpha"], &["one"], route), 0);
+    observe_loading(&mut gate);
+    gate.pause();
+    let shown = configure(&mut gate, view(&["alpha"], &["one", "two"], route), 0);
+    assert_eq!(drawn(&shown, "local").len(), 1, "the rows stay");
+    assert!(gate.last_known(), "last known until the re-read completes");
+    assert!(!gate.partial, "every session is read again");
+    assert!(gate.due.is_some());
+}
