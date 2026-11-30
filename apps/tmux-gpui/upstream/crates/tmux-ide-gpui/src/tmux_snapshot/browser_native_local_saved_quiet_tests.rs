@@ -73,7 +73,7 @@ fn a_saved_machine_that_answered_as_another_environment_stops_and_is_not_retried
 fn a_saved_machine_that_is_only_away_is_still_retried() {
     let away = |error| E::Remote(Box::new(TransportError::Discovery(error)));
     for error in [
-        away(DiscoveryError::Unreachable),
+        away(DiscoveryError::Unreachable(Default::default())),
         away(DiscoveryError::Timeout),
         away(DiscoveryError::Descriptor(SshError::Descriptor)),
         E::IdentityChanged,
