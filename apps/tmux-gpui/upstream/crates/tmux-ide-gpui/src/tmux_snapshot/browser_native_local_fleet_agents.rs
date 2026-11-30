@@ -174,3 +174,6 @@ impl Local {
         Ok(false)
     }
 }
+#[cfg(all(test, unix))]
+#[path = "browser_native_local_fleet_agents_tests.rs"]
+mod tests;
