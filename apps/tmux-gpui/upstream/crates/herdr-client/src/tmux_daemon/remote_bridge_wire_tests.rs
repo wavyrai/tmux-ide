@@ -144,3 +144,28 @@ fn the_hello_is_the_only_frame_the_app_sends() {
         Some(json!({"type":"hello","version":1}))
     );
 }
+
+/// Review of #860, item 3: the card's 1 MiB copy cap, as a literal, and the
+/// same value the daemon's contracts declare. The contracts file comes with
+/// the daemon half (#465): until it is on this branch, `index.ts` must not
+/// export it yet; from then on it must exist and agree.
+#[test]
+fn the_copy_cap_is_one_mebibyte_as_in_the_contracts() {
+    assert_eq!(MAX_TEXT_BYTES, 1_048_576);
+    assert_eq!(MAX_MESSAGE_BYTES, 8 * 1_048_576);
+    let contracts = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../../../packages/contracts/src");
+    let index = std::fs::read_to_string(contracts.join("index.ts")).unwrap();
+    match std::fs::read_to_string(contracts.join("remote-bridge.ts")) {
+        Ok(contract) => assert!(
+            contract
+                .lines()
+                .any(|line| line == "export const REMOTE_CLIPBOARD_MAX_BYTES = 1024 * 1024;"),
+            "the contracts' copy cap changed: change MAX_TEXT_BYTES with it"
+        ),
+        Err(_) => assert!(
+            !index.contains("remote-bridge"),
+            "remote-bridge.ts is missing"
+        ),
+    }
+}

@@ -406,6 +406,177 @@ fn a_ready_for_another_version_fails_the_lane() {
     server.join().unwrap();
 }
 
+/// One request a guarded daemon saw: its request line, and whether it carried
+/// an `Authorization` header.
+type Seen = (String, bool);
+
+/// A daemon that proves itself and offers the bridge. After the offer the lane
+/// proves the owner again (`catalog_watch_endpoint`), then proves the bridge
+/// socket itself on the connection that will carry the upgrade:
+/// `socket_proof` runs on that second proof and may change the answer or the
+/// record. A bridge upgrade is recorded and refused; nothing is served on it.
+fn guarded_daemon(
+    listener: TcpListener,
+    identity: Value,
+    socket_proof: impl Fn(&mut Value) + Send + Sync + 'static,
+) -> mpsc::Receiver<Seen> {
+    let (seen, requests) = mpsc::channel::<Seen>();
+    let offered = Arc::new(AtomicBool::new(false));
+    let proofs_after_offer = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let socket_proof = Arc::new(socket_proof);
+    thread::spawn(move || {
+        for socket in listener.incoming() {
+            let Ok(mut socket) = socket else { return };
+            let (identity, seen) = (identity.clone(), seen.clone());
+            let (offered, socket_proof) = (offered.clone(), socket_proof.clone());
+            let proofs_after_offer = proofs_after_offer.clone();
+            thread::spawn(move || {
+                socket
+                    .set_read_timeout(Some(Duration::from_secs(5)))
+                    .unwrap();
+                while let Some(head) = read_head(&mut socket) {
+                    let text = String::from_utf8(head).unwrap();
+                    let line = text.lines().next().unwrap_or_default().to_owned();
+                    let lower = text.to_ascii_lowercase();
+                    let _ = seen.send((line.clone(), lower.contains("\r\nauthorization:")));
+                    if line.starts_with("GET /identity ") {
+                        let mut answer = identity.clone();
+                        if offered.load(Ordering::SeqCst)
+                            && proofs_after_offer.fetch_add(1, Ordering::SeqCst) == 1
+                        {
+                            socket_proof(&mut answer);
+                        }
+                        respond(&mut socket, &answer, false);
+                    } else if line.starts_with("POST /api/v2/capabilities?remoteBridge=1 ") {
+                        let length = lower
+                            .lines()
+                            .find_map(|l| l.strip_prefix("content-length: "))
+                            .map_or(0, |n| n.trim().parse::<usize>().unwrap());
+                        let mut body = vec![0; length];
+                        socket.read_exact(&mut body).unwrap();
+                        offered.store(true, Ordering::SeqCst);
+                        respond(&mut socket, &offer(), true);
+                        return;
+                    } else {
+                        return;
+                    }
+                }
+            });
+        }
+    });
+    requests
+}
+
+/// The bridge is the only request after the offer that may carry the owner
+/// bearer; none reached the daemon.
+fn assert_no_credential_after_the_offer(requests: &mpsc::Receiver<Seen>) {
+    let seen: Vec<Seen> = requests.try_iter().collect();
+    assert!(
+        seen.iter().any(|(line, _)| line.contains("remoteBridge=1")),
+        "{seen:?}"
+    );
+    for (line, authorized) in &seen {
+        assert!(!line.contains("/api/v2/bridge "), "{seen:?}");
+        assert!(
+            !authorized || line.starts_with("POST /api/v2/capabilities"),
+            "a credential went out: {seen:?}"
+        );
+    }
+}
+
+/// Review of #860, item 2 (mutant B5): the bridge socket proves the daemon
+/// itself before the bearer goes out. A different daemon behind the same port
+/// gets no credential.
+#[test]
+fn a_changed_identity_on_the_bridge_socket_receives_no_credential() {
+    let fixture = fixture();
+    let requests = guarded_daemon(fixture.listener, fixture.identity, |answer| {
+        answer["instanceId"] = json!(uuid::Uuid::new_v4().to_string());
+    });
+    let worker = RemoteBridgeWorker::spawn(fixture.source, || {}).unwrap();
+    let end = until(|| worker.take_end());
+    assert!(
+        matches!(end, BridgeEnd::Failed(RemoteBridgeError::Identity(_))),
+        "{end:?}"
+    );
+    assert!(!worker.live());
+    thread::sleep(Duration::from_millis(50));
+    assert_no_credential_after_the_offer(&requests);
+}
+
+/// Review of #860, item 2 (mutant B6): after the socket's proof, the record
+/// is checked again. A record replaced while the socket was proved (a new
+/// daemon generation) gets no credential.
+#[test]
+fn a_record_replaced_during_the_proof_receives_no_credential() {
+    let fixture = fixture();
+    let CatalogSource::Local(path) = fixture.source.clone() else {
+        unreachable!()
+    };
+    let replaced = std::sync::Once::new();
+    let requests = guarded_daemon(fixture.listener, fixture.identity, move |_| {
+        replaced.call_once(|| {
+            let mut record: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+            record["authToken"] = json!("fixture-replaced");
+            let next = path.with_file_name("daemon.json.next");
+            std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .open(&next)
+                .unwrap()
+                .write_all(record.to_string().as_bytes())
+                .unwrap();
+            std::fs::rename(&next, &path).unwrap();
+        });
+    });
+    let worker = RemoteBridgeWorker::spawn(fixture.source, || {}).unwrap();
+    let end = until(|| worker.take_end());
+    assert!(
+        matches!(
+            end,
+            BridgeEnd::Failed(RemoteBridgeError::Owner(super::super::Error::RecordChanged))
+        ),
+        "{end:?}"
+    );
+    thread::sleep(Duration::from_millis(50));
+    assert_no_credential_after_the_offer(&requests);
+}
+
+/// Review of #860, item 3 (mutant W15): a frame over the 8 MiB message cap
+/// ends the lane, even one of a kind the lane would otherwise ignore.
+#[test]
+fn a_frame_over_the_message_cap_ends_the_lane() {
+    let fixture = fixture();
+    let (_requests, server) = daemon(fixture.listener, fixture.identity, offer(), |mut ws| {
+        let _ = ws.read();
+        let send = |ws: &mut Bridge, value: String| {
+            let _ = ws.send(Message::Text(value.into()));
+        };
+        send(
+            &mut ws,
+            json!({"type":"ready","version":1,"features":["clipboard-write"]}).to_string(),
+        );
+        let frame = |len: usize| {
+            let head = r#"{"type":"future.kind","pad":""#;
+            let pad = len - head.len() - 2;
+            format!("{head}{}\"}}", "x".repeat(pad))
+        };
+        // At the cap: an unknown kind, ignored; the lane stays up.
+        send(&mut ws, frame(wire::MAX_MESSAGE_BYTES));
+        send(&mut ws, frame(wire::MAX_MESSAGE_BYTES + 1));
+        while ws.read().is_ok() {}
+    });
+    let worker = RemoteBridgeWorker::spawn(fixture.source, || {}).unwrap();
+    let end = until(|| worker.take_end());
+    assert!(
+        matches!(end, BridgeEnd::Failed(RemoteBridgeError::Socket(_))),
+        "{end:?}"
+    );
+    assert!(worker.take_events().is_empty());
+    server.join().unwrap();
+}
+
 /// Cross-checks this lane against a real daemon. Needs a private daemon and
 /// tmux server (never the owner's): its daemon.json, the tmux binary, the -S
 /// socket and a pane target that runs a shell.
