@@ -56,6 +56,7 @@ impl Reader<'_> {
         }
         self.files += 1;
         let mut bytes = Vec::new();
+        // `take` bounds the memory; the length check skips the file whole.
         let read =
             std::fs::File::open(&real).and_then(|f| f.take(LIMIT + 1).read_to_end(&mut bytes));
         if read.is_err() || bytes.len() as u64 > LIMIT {
@@ -103,9 +104,9 @@ impl Reader<'_> {
             .filter_map(Result::ok)
             .filter(|e| e.file_name().to_str().is_some_and(|n| glob(name, n)))
             .map(|e| e.path())
-            .take(FILES)
             .collect();
         matched.sort();
+        matched.truncate(FILES);
         matched
     }
 }

@@ -64,9 +64,17 @@ fn nothing_but_ssh_s_forms_comes_through() {
         "channel 0: open failed: administratively prohibited: open failed",
         "kex_exchange_identification: banner line contains invalid characters",
         "tmux-ide: command not found",
+        // A channel failure takes only ssh's connect errors and a number.
+        "channel 0: open failed: connect failed: token=abc123",
+        "channel : open failed: connect failed: No route to host",
+        "channel x: open failed: connect failed: No route to host",
+        // "Permission denied" starts a line or follows `user@host: `.
+        "junkPermission denied (publickey).",
     ] {
         assert_eq!(said(stderr), None, "{stderr}");
     }
+    let methods = "a".repeat(129);
+    assert_eq!(said(&format!("Permission denied ({methods}).")), None);
 }
 
 /// The last of ssh's lines is its reason, as ssh writes its fatal error
@@ -103,6 +111,19 @@ fn the_reason_is_ssh_s_last_line_and_auth_and_host_keys_come_first() {
              Host key verification failed.\n"
         )
         .as_deref(),
+        Some("Host key verification failed.")
+    );
+    assert_eq!(
+        said(
+            "ssh: connect to host a port 22: No route to host\n\
+             ssh: connect to host b port 22: Connection refused"
+        )
+        .as_deref(),
+        Some("ssh: connect to host b port 22: Connection refused")
+    );
+    assert_eq!(
+        said("Host key verification failed.\nssh: connect to host spark port 22: No route to host")
+            .as_deref(),
         Some("Host key verification failed.")
     );
 }
