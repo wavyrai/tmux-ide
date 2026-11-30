@@ -21,10 +21,14 @@
 // agent logs {"gotTerm":true} when SIGTERM arrives.
 // FAKE_ACP_BAD_INIT: answer initialize with a result that is not ACP.
 // The agent logs {"envKeys":[...]} at start, so tests can see its environment.
+// FAKE_ACP_REGISTRY: append the agent's pid and the grandchild's pid, so the
+// tests' reaper can kill them whatever state a test leaves them in.
+// Orphans exit on their own: the agent 1 s after its parent is gone, the
+// grandchild 10 s after the agent is gone (longer than any cleanup test waits).
 import { appendFileSync, writeFileSync } from "node:fs";
 import { spawn } from "node:child_process";
 import process from "node:process";
-import { setTimeout } from "node:timers";
+import { setInterval, setTimeout } from "node:timers";
 
 const log = process.env.FAKE_ACP_LOG;
 const sessionId = "fake-session-1";
@@ -33,6 +37,16 @@ const waiting = new Map();
 let cancelRequested = false;
 let onCancel = null;
 const trap = Boolean(process.env.FAKE_ACP_TRAP);
+
+const registry = process.env.FAKE_ACP_REGISTRY;
+const register = (pid) => {
+  if (registry) appendFileSync(registry, `${pid}\n`);
+};
+register(process.pid);
+const parent = process.ppid;
+setInterval(() => {
+  if (process.ppid !== parent) setTimeout(() => process.exit(0), 1000);
+}, 250).unref();
 
 if (log) appendFileSync(log, `${JSON.stringify({ envKeys: Object.keys(process.env).sort() })}\n`);
 if (trap) {
@@ -46,14 +60,14 @@ if (process.env.FAKE_ACP_GRANDCHILD_PID_FILE) {
     process.execPath,
     [
       "-e",
-      trap
-        ? "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000)"
-        : "setInterval(() => {}, 1000)",
+      `${trap ? "process.on('SIGTERM', () => {});" : ""} const parent = process.ppid;` +
+        " setInterval(() => { if (process.ppid !== parent) setTimeout(() => process.exit(0), 10000); }, 500);",
     ],
     {
       stdio: "ignore",
     },
   );
+  register(child.pid);
   writeFileSync(process.env.FAKE_ACP_GRANDCHILD_PID_FILE, String(child.pid));
 }
 

@@ -38,6 +38,8 @@ export type CreateChatResult =
 export interface ChatServiceOptions {
   readonly root: string;
   readonly env?: NodeJS.ProcessEnv;
+  /** Per-agent environment variables from config, applied after the filter (`agentEnvironment`). */
+  readonly agentEnv?: Partial<Record<HarnessId, Readonly<Record<string, string>>>>;
   readonly harnesses?: readonly ChatHarness[];
   readonly timings?: Partial<ChatTimings>;
 }
@@ -56,7 +58,10 @@ export class ChatService {
     if (harness === undefined) {
       return { ok: false, reason: `no chat harness "${options.harness}"`, session: null };
     }
-    const env = agentEnvironment(this.options.env ?? process.env);
+    const env = agentEnvironment(
+      this.options.env ?? process.env,
+      this.options.agentEnv?.[harness.id] ?? {},
+    );
     const probe = harness.probeLogin;
     const session = createChatSession({
       harness: harness.id,

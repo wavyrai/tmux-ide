@@ -2,7 +2,8 @@ import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, describe, expect, it } from "vitest";
+import { createFixtureReaper } from "./__fixtures__/fixture-reaper.js";
 import { createChatSession, type ChatSession, type StartResult } from "./chat-session.js";
 import { loadChatFromDisk } from "./chat-event-log.js";
 import type { ChatItem, ChatLiveEvent } from "./chat-model.js";
@@ -24,9 +25,20 @@ interface Harness {
 }
 
 const cleanups: Array<() => Promise<void>> = [];
+const reaper = createFixtureReaper();
 
 afterEach(async () => {
-  while (cleanups.length > 0) await cleanups.pop()!();
+  try {
+    while (cleanups.length > 0) await cleanups.pop()!();
+  } finally {
+    await reaper.reap();
+  }
+});
+
+afterAll(() => {
+  const left = reaper.alive();
+  reaper.dispose();
+  expect(left).toEqual([]);
 });
 
 interface FakeChatOptions {
@@ -42,7 +54,12 @@ async function startFakeChat(options: FakeChatOptions = {}): Promise<Harness> {
   const logFile = join(dir, "agent.jsonl");
   const pidFile = join(dir, "grandchild.pid");
   writeFileSync(logFile, "");
-  const env: NodeJS.ProcessEnv = { ...process.env, FAKE_ACP_LOG: logFile, ...options.env };
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    ...reaper.env,
+    FAKE_ACP_LOG: logFile,
+    ...options.env,
+  };
   if (options.grandchild) env.FAKE_ACP_GRANDCHILD_PID_FILE = pidFile;
   const session = createChatSession({
     harness: "claude-code",
@@ -55,10 +72,7 @@ async function startFakeChat(options: FakeChatOptions = {}): Promise<Harness> {
     ...(options.maxMessageChars !== undefined && { maxMessageChars: options.maxMessageChars }),
   });
   cleanups.push(async () => {
-    await session.forceStop();
-    for (const pid of [session.agentPid(), grandchildOrNull(pidFile)]) {
-      if (pid !== null && isAlive(pid)) process.kill(pid, "SIGKILL");
-    }
+    await Promise.race([session.forceStop(), new Promise((resolve) => setTimeout(resolve, 2000))]);
     rmSync(dir, { recursive: true, force: true });
   });
   const started = await session.start();

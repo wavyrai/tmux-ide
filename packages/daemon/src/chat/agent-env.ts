@@ -1,46 +1,68 @@
 /**
- * The environment an ACP agent gets. The agent runs model-directed commands,
- * so it gets only what a shell and the adapters' own login need, never the
- * daemon's authority (TMUX_IDE_*, JWT_*, TMUX*). Denied names win over allowed
- * ones.
+ * The environment an ACP agent and its login probe get: the daemon's own
+ * environment minus three groups of names, plus optional per-agent variables.
+ *
+ * It starts from the host environment rather than an allowlist, because the
+ * CLI's login depends on variables an allowlist easily misses, and HOME must
+ * stay as it is (the macOS Keychain login is found through it). This follows
+ * the reference app's behaviour.
  */
 
-const ALLOWED_NAMES = new Set([
-  "PATH",
-  "HOME",
-  "USER",
-  "LOGNAME",
-  "SHELL",
-  "TERM",
-  "TMPDIR",
-  "LANG",
-  "TZ",
-  "HTTP_PROXY",
-  "HTTPS_PROXY",
-  "NO_PROXY",
-  "http_proxy",
-  "https_proxy",
-  "no_proxy",
-  "NODE_EXTRA_CA_CERTS",
-  "SSL_CERT_FILE",
-  "SSL_CERT_DIR",
-  "OPENAI_API_KEY",
-  "OPENAI_BASE_URL",
-  "GOOGLE_APPLICATION_CREDENTIALS",
-  "CLOUD_ML_REGION",
+/** The daemon's own authority and internals: never handed to a child that runs model-directed commands. */
+const DAEMON_PRIVATE_PREFIXES = ["TMUX_IDE_", "JWT_"];
+const DAEMON_PRIVATE_NAMES = new Set(["TMUX", "TMUX_PANE"]);
+
+/**
+ * Set by a Claude Code session that started the daemon (a daemon started from
+ * a Claude Code pane inherits them). A `claude` started with them acts as part
+ * of that session: its id, messaging socket and token, and effort.
+ */
+const CLAUDE_HOST_SESSION_NAMES = new Set([
+  "CLAUDECODE",
+  "CLAUDE_CODE_SESSION_ID",
+  "CLAUDE_CODE_HOST_SESSION_ID",
+  "CLAUDE_CODE_CHILD_SESSION",
+  "CLAUDE_CODE_SESSION_ATTENDED",
+  "CLAUDE_CODE_MESSAGING_SOCKET",
+  "CLAUDE_CODE_MESSAGING_TOKEN",
+  "CLAUDE_CODE_EXECPATH",
+  "CLAUDE_CODE_DESKTOP_APP_VERSION",
+  "CLAUDE_EFFORT",
+  "CLAUDE_PID",
+  "CLAUDE_AGENT_SDK_VERSION",
 ]);
 
-const ALLOWED_PREFIXES = ["LC_", "XDG_", "ANTHROPIC_", "CLAUDE_", "CODEX_", "AWS_"];
-const DENIED_PREFIXES = ["TMUX", "JWT_"];
+/** An Electron app the agent starts would run as plain Node and exit. */
+const OTHER_STRIPPED_NAMES = new Set(["ELECTRON_RUN_AS_NODE"]);
 
-export function agentEnvironment(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+function isDaemonPrivate(name: string): boolean {
+  return (
+    DAEMON_PRIVATE_NAMES.has(name) ||
+    DAEMON_PRIVATE_PREFIXES.some((prefix) => name.startsWith(prefix))
+  );
+}
+
+function isStripped(name: string): boolean {
+  return (
+    isDaemonPrivate(name) || CLAUDE_HOST_SESSION_NAMES.has(name) || OTHER_STRIPPED_NAMES.has(name)
+  );
+}
+
+/**
+ * `extra` is the per-agent environment from config. It is applied last, so a
+ * user can set or override any variable, except the daemon's private ones.
+ */
+export function agentEnvironment(
+  host: NodeJS.ProcessEnv,
+  extra: Readonly<Record<string, string>> = {},
+): NodeJS.ProcessEnv {
   const out: NodeJS.ProcessEnv = {};
-  for (const [name, value] of Object.entries(env)) {
-    if (value === undefined) continue;
-    if (DENIED_PREFIXES.some((prefix) => name.startsWith(prefix))) continue;
-    if (ALLOWED_NAMES.has(name) || ALLOWED_PREFIXES.some((prefix) => name.startsWith(prefix))) {
-      out[name] = value;
-    }
+  for (const [name, value] of Object.entries(host)) {
+    if (value === undefined || isStripped(name)) continue;
+    out[name] = value;
+  }
+  for (const [name, value] of Object.entries(extra)) {
+    if (!isDaemonPrivate(name)) out[name] = value;
   }
   return out;
 }

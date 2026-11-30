@@ -2,14 +2,15 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, describe, expect, it } from "vitest";
+import { createFixtureReaper } from "./__fixtures__/fixture-reaper.js";
 import { ChatService, type ChatHarness } from "./chat-service.js";
 
 const FIXTURE = fileURLToPath(new URL("./__fixtures__/fake-acp-agent.mjs", import.meta.url));
 
 const fakeHarness: ChatHarness = {
   id: "custom",
-  launch: (env) => ({ command: process.execPath, args: [FIXTURE], env }),
+  launch: (env) => ({ command: process.execPath, args: [FIXTURE], env: { ...env, ...reaper.env } }),
   probeLogin: async () => ({ kind: "api_key", label: "Claude API key" }),
 };
 
@@ -19,8 +20,16 @@ const missingHarness: ChatHarness = {
 };
 
 const dirs: string[] = [];
-afterEach(() => {
+const reaper = createFixtureReaper();
+afterEach(async () => {
+  await reaper.reap();
   while (dirs.length > 0) rmSync(dirs.pop()!, { recursive: true, force: true });
+});
+
+afterAll(() => {
+  const left = reaper.alive();
+  reaper.dispose();
+  expect(left).toEqual([]);
 });
 
 function service(): { service: ChatService; root: string; cwd: string } {
@@ -89,7 +98,7 @@ describe("ChatService", () => {
     });
   });
 
-  it("gives the agent and the login probe no daemon secrets (review round 1, item 4)", async () => {
+  it("gives the agent and the probe the host env minus daemon secrets and Claude host-session variables", async () => {
     const dir = mkdtempSync(join(tmpdir(), "chat-891-env-"));
     dirs.push(dir);
     const logFile = join(dir, "agent.jsonl");
@@ -100,7 +109,7 @@ describe("ChatService", () => {
       launch: (env) => ({
         command: process.execPath,
         args: [FIXTURE],
-        env: { ...env, FAKE_ACP_LOG: logFile },
+        env: { ...env, ...reaper.env, FAKE_ACP_LOG: logFile },
       }),
       probeLogin: async (env) => {
         probed.push(Object.keys(env));
@@ -110,16 +119,21 @@ describe("ChatService", () => {
     const chats = new ChatService({
       root: join(dir, "chats"),
       harnesses: [harness],
+      agentEnv: { custom: { CLAUDE_CONFIG_DIR: join(dir, ".claude") } },
       env: {
         PATH: process.env.PATH ?? "",
         HOME: dir,
         ANTHROPIC_API_KEY: "sk-test",
+        SSH_AUTH_SOCK: "/tmp/ssh-agent",
         TMUX_IDE_CLEANUP_TOKEN: "planted-cleanup-token",
         TMUX_IDE_HOME: dir,
         JWT_SECRET: "planted-jwt-secret",
         TMUX: "/tmp/tmux-501/default,1,0",
         TMUX_PANE: "%3",
-        GITHUB_TOKEN: "planted-gh",
+        CLAUDECODE: "1",
+        CLAUDE_CODE_SESSION_ID: "planted-host-session",
+        CLAUDE_CODE_MESSAGING_TOKEN: "planted-messaging-token",
+        ELECTRON_RUN_AS_NODE: "1",
       },
     });
     const created = await chats.create({ harness: "custom", cwd: dir });
@@ -127,20 +141,22 @@ describe("ChatService", () => {
     const first = JSON.parse(readFileSync(logFile, "utf8").split("\n")[0]!) as {
       envKeys: string[];
     };
-    const forbidden = [
+    const stripped = [
       "TMUX_IDE_CLEANUP_TOKEN",
       "TMUX_IDE_HOME",
       "JWT_SECRET",
       "TMUX",
       "TMUX_PANE",
-      "GITHUB_TOKEN",
+      "CLAUDECODE",
+      "CLAUDE_CODE_SESSION_ID",
+      "CLAUDE_CODE_MESSAGING_TOKEN",
+      "ELECTRON_RUN_AS_NODE",
     ];
-    for (const key of forbidden) {
-      expect(first.envKeys).not.toContain(key);
-      expect(probed[0]).not.toContain(key);
+    const kept = ["PATH", "HOME", "ANTHROPIC_API_KEY", "SSH_AUTH_SOCK", "CLAUDE_CONFIG_DIR"];
+    for (const keys of [first.envKeys, probed[0]!]) {
+      for (const key of stripped) expect(keys).not.toContain(key);
+      expect(keys).toEqual(expect.arrayContaining(kept));
     }
-    expect(first.envKeys).toEqual(expect.arrayContaining(["PATH", "HOME", "ANTHROPIC_API_KEY"]));
-    expect(probed[0]).toEqual(expect.arrayContaining(["PATH", "HOME", "ANTHROPIC_API_KEY"]));
     await chats.closeAll();
   });
 });
