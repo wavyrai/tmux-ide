@@ -10,6 +10,25 @@ fn fleet() -> fleet::Fleet {
     serde_json::from_value(fixture["fleet"].clone()).unwrap()
 }
 
+fn route(live: &str) -> Route {
+    Route {
+        id: "route".into(),
+        request: 1,
+        target: Target {
+            scope: ServerScope {
+                server_id: format!("tmux-server.{}", "a".repeat(32)),
+                generation: uuid::Uuid::new_v4().to_string(),
+            },
+            live: live.into(),
+        },
+        // A promoted session's workspace name is not its tmux name.
+        workspace: "work-5442c426de1d225af07a8e3b2a541eeb".into(),
+        window: None,
+        notice: None,
+        window_panes: Vec::new(),
+    }
+}
+
 #[test]
 fn a_remote_copy_is_scoped_to_the_tmux_session_of_the_open_route() {
     let mut fleet = fleet();
@@ -20,14 +39,14 @@ fn a_remote_copy_is_scoped_to_the_tmux_session_of_the_open_route() {
         fleet: Some(fleet),
         ..State::default()
     };
-    assert_eq!(
-        remote_copy_session(&state, "live-session.a").as_deref(),
-        Some("work")
-    );
-    // A route the catalog does not list takes no copy.
-    assert_eq!(remote_copy_session(&state, "live-session.other"), None);
-    assert_eq!(
-        remote_copy_session(&State::default(), "live-session.a"),
-        None
-    );
+    let scope = remote_copy_scope("spark", Some(&route("live-session.a")), &state);
+    assert_eq!(scope.machine, "spark");
+    assert_eq!(scope.session.as_deref(), Some("work"));
+    // A route the catalog does not list, no route, or no catalog: no copy.
+    let other = remote_copy_scope("spark", Some(&route("live-session.other")), &state);
+    assert_eq!(other.session, None);
+    assert_eq!(remote_copy_scope("spark", None, &state).session, None);
+    let empty = State::default();
+    let unlisted = remote_copy_scope("spark", Some(&route("live-session.a")), &empty);
+    assert_eq!(unlisted.session, None);
 }
