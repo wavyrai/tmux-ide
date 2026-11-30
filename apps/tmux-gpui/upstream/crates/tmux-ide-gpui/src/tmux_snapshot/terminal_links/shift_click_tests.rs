@@ -91,24 +91,53 @@ fn shift_gesture(
     cx.opened_url()
 }
 
+/// Each mode gets its own test and so its own context: the test platform
+/// never clears the URL it last opened.
+fn shift_click_opens_on_release(cx: &mut TestAppContext, mouse: Option<decode::MouseProtocol>) {
+    let opened = shift_gesture(cx, mouse, |view, window, cx| {
+        press(view, LINK, shift(), window, cx);
+        assert!(
+            view.selection.is_some(),
+            "the press starts a selection, not an open"
+        );
+        release(view, LINK, shift(), window, cx);
+        assert!(view.selection.is_none(), "the click leaves no selection");
+    });
+    assert_eq!(opened.as_deref(), Some(LINK_URL), "{mouse:?}");
+}
+
 #[gpui::test]
 fn shift_click_on_a_link_opens_it_on_release(cx: &mut TestAppContext) {
-    for mouse in [
-        None,
-        Some(decode::MouseProtocol::Vt200),
-        Some(decode::MouseProtocol::Any),
-    ] {
-        let opened = shift_gesture(cx, mouse, |view, window, cx| {
-            press(view, LINK, shift(), window, cx);
-            assert!(
-                view.selection.is_some(),
-                "the press starts a selection, not an open"
-            );
-            release(view, LINK, shift(), window, cx);
-            assert!(view.selection.is_none(), "the click leaves no selection");
-        });
-        assert_eq!(opened.as_deref(), Some(LINK_URL), "{mouse:?}");
-    }
+    shift_click_opens_on_release(cx, None);
+}
+
+#[gpui::test]
+fn shift_click_on_a_link_opens_it_on_release_under_vt200_mouse(cx: &mut TestAppContext) {
+    shift_click_opens_on_release(cx, Some(decode::MouseProtocol::Vt200));
+}
+
+#[gpui::test]
+fn shift_click_on_a_link_opens_it_on_release_under_any_mouse(cx: &mut TestAppContext) {
+    shift_click_opens_on_release(cx, Some(decode::MouseProtocol::Any));
+}
+
+#[gpui::test]
+fn a_plain_click_on_a_link_opens_nothing(cx: &mut TestAppContext) {
+    let opened = shift_gesture(cx, None, |view, window, cx| {
+        press(view, LINK, Modifiers::default(), window, cx);
+        release(view, LINK, Modifiers::default(), window, cx);
+        assert!(view.selection.is_none(), "an empty selection is cleared");
+    });
+    assert!(opened.is_none());
+}
+
+#[gpui::test]
+fn shift_release_in_another_cell_without_a_drag_does_not_open(cx: &mut TestAppContext) {
+    let opened = shift_gesture(cx, None, |view, window, cx| {
+        press(view, LINK, shift(), window, cx);
+        release(view, (12, 2), shift(), window, cx);
+    });
+    assert!(opened.is_none());
 }
 
 #[gpui::test]
