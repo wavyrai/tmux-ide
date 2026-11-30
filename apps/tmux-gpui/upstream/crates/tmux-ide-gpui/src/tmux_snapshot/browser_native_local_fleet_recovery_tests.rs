@@ -121,6 +121,23 @@ fn a_machine_stable_for_30_s_starts_its_backoff_over() {
     assert_eq!(retries.wait(again), Some(Duration::from_secs(1)));
     assert!(retries.away("remote").is_some_and(|(at, _)| at == again));
 }
+/// A machine that answers before its try is due is not tried: the due try is
+/// cancelled, and so is a try already waiting for the registry read.
+#[test]
+fn a_machine_that_answers_cancels_its_try() {
+    let now = Instant::now();
+    let incarnation = uuid::Uuid::new_v4();
+    let mut retries = Retries::default();
+    retries.failed_with("remote", incarnation, &failure(), now, 0.0);
+    retries.success("remote", now + Duration::from_millis(100));
+    assert_eq!(retries.wait(now), None, "a try is still due");
+    assert!(!retries.request(now + Duration::from_secs(10)));
+    let mut retries = Retries::default();
+    retries.failed_with("remote", incarnation, &failure(), now, 0.0);
+    assert!(retries.request(now + Duration::from_secs(1)));
+    retries.success("remote", now + Duration::from_secs(1));
+    assert!(!retries.0["remote"].pending, "the waiting try still runs");
+}
 /// An entry stable for 30 s is dropped; a younger one is kept.
 #[test]
 fn a_stable_machine_is_forgotten_after_30_s() {
