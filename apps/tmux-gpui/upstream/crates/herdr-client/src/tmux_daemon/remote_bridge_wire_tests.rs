@@ -150,6 +150,7 @@ fn the_hello_is_the_only_frame_the_app_sends() {
 /// the daemon half (#465): until it is on this branch, `index.ts` must not
 /// export it yet; from then on it must exist and agree.
 #[test]
+#[allow(clippy::unwrap_used)]
 fn the_copy_cap_is_one_mebibyte_as_in_the_contracts() {
     assert_eq!(MAX_TEXT_BYTES, 1_048_576);
     assert_eq!(MAX_MESSAGE_BYTES, 8 * 1_048_576);
