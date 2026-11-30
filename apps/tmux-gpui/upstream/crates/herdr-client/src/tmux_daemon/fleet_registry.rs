@@ -273,8 +273,16 @@ impl FleetRegistry {
             .is_some_and(|route| route.disconnected.is_some())
     }
     pub fn refresh(&mut self) -> Result<(), FleetRegistryError> {
+        self.refresh_except(&std::collections::BTreeSet::new())
+    }
+    /// Re-reads every connected route but those in `skip`, such as a machine
+    /// that waits out its retry backoff.
+    pub fn refresh_except(
+        &mut self,
+        skip: &std::collections::BTreeSet<String>,
+    ) -> Result<(), FleetRegistryError> {
         for (id, route) in &self.routes {
-            if route.disconnected.is_none() {
+            if route.disconnected.is_none() && !skip.contains(id) {
                 self.pool.refresh(id)?;
             }
         }
