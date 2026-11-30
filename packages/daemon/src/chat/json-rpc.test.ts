@@ -73,4 +73,73 @@ describe("JsonRpcConnection", () => {
     fromPeer.end();
     await expect(answer).rejects.toThrow("closed");
   });
+
+  it("matches responses by id when answered out of order", async () => {
+    const { fromPeer, connection } = pair();
+    const first = connection.request("a", {});
+    const second = connection.request("b", {});
+    fromPeer.write(`${JSON.stringify({ jsonrpc: "2.0", id: 2, result: "B" })}\n`);
+    fromPeer.write(`${JSON.stringify({ jsonrpc: "2.0", id: 1, result: "A" })}\n`);
+    expect(await first).toBe("A");
+    expect(await second).toBe("B");
+  });
+
+  it("survives malformed and non-JSON-RPC lines", async () => {
+    const fromPeer = new PassThrough();
+    const malformed: string[] = [];
+    const connection = new JsonRpcConnection({
+      input: fromPeer,
+      output: new PassThrough(),
+      onNotification: () => {},
+      onRequest: async () => null,
+      onMalformed: (line) => malformed.push(line),
+    });
+    const answer = connection.request("a", {});
+    fromPeer.write('not json\n{"x":1}\n');
+    fromPeer.write(`${JSON.stringify({ jsonrpc: "2.0", id: 1, result: "A" })}\n`);
+    expect(await answer).toBe("A");
+    expect(malformed).toEqual(["not json", '{"x":1}']);
+  });
+
+  it("accepts a line at the cap in many chunks, and closes on a line past it", async () => {
+    const fromPeer = new PassThrough();
+    const overflows: number[] = [];
+    const connection = new JsonRpcConnection({
+      input: fromPeer,
+      output: new PassThrough(),
+      onNotification: () => {},
+      onRequest: async () => null,
+      onOverflow: (limit) => overflows.push(limit),
+      maxLineChars: 64,
+    });
+    const first = connection.request("a", {});
+    const line = JSON.stringify({ jsonrpc: "2.0", id: 1, result: "x".repeat(28) });
+    expect(line.length).toBe(64);
+    for (const char of line) fromPeer.write(char);
+    fromPeer.write("\n");
+    expect(await first).toBe("x".repeat(28));
+    const second = connection.request("b", {});
+    fromPeer.write("y".repeat(40));
+    fromPeer.write("y".repeat(40));
+    await expect(second).rejects.toThrow("closed");
+    expect(overflows).toEqual([64]);
+    expect(connection.isClosed).toBe(true);
+  });
+
+  it("closes on an over-long line that does end with a newline", async () => {
+    const fromPeer = new PassThrough();
+    const overflows: number[] = [];
+    const connection = new JsonRpcConnection({
+      input: fromPeer,
+      output: new PassThrough(),
+      onNotification: () => {},
+      onRequest: async () => null,
+      onOverflow: (limit) => overflows.push(limit),
+      maxLineChars: 64,
+    });
+    const answer = connection.request("a", {});
+    fromPeer.write(`${JSON.stringify({ jsonrpc: "2.0", id: 1, result: "z".repeat(80) })}\n`);
+    await expect(answer).rejects.toThrow("closed");
+    expect(overflows).toEqual([64]);
+  });
 });

@@ -8,11 +8,19 @@
 //   stubborn    ignores session/cancel and never ends the turn
 //   title       sends session_info_update with a title
 //   exit        exits with code 3 in the middle of the turn
+//   lateperm    waits for session/cancel, then asks for a permission
+//   rejectboth  asks for a permission offering allow, reject_always, reject_once
+//   allowonly   asks for a permission offering only allow options
+//   flood       writes 2 MiB of JSON with no newline
 //   (other)     echoes the prompt text
 // FAKE_ACP_LOG: append every message received as one JSON line, and a
 // {"sent":"prompt-result"} line just before each turn's result goes out.
 // FAKE_ACP_GRANDCHILD_PID_FILE: start a long-lived grandchild in the agent's
 // process group and write its pid there.
+// FAKE_ACP_TRAP: the agent and its grandchild ignore SIGTERM and stdin EOF; the
+// agent logs {"gotTerm":true} when SIGTERM arrives.
+// FAKE_ACP_BAD_INIT: answer initialize with a result that is not ACP.
+// The agent logs {"envKeys":[...]} at start, so tests can see its environment.
 import { appendFileSync, writeFileSync } from "node:fs";
 import { spawn } from "node:child_process";
 import process from "node:process";
@@ -24,11 +32,28 @@ let nextId = 1000;
 const waiting = new Map();
 let cancelRequested = false;
 let onCancel = null;
+const trap = Boolean(process.env.FAKE_ACP_TRAP);
+
+if (log) appendFileSync(log, `${JSON.stringify({ envKeys: Object.keys(process.env).sort() })}\n`);
+if (trap) {
+  process.on("SIGTERM", () => {
+    if (log) appendFileSync(log, `${JSON.stringify({ gotTerm: true })}\n`);
+  });
+}
 
 if (process.env.FAKE_ACP_GRANDCHILD_PID_FILE) {
-  const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], {
-    stdio: "ignore",
-  });
+  const child = spawn(
+    process.execPath,
+    [
+      "-e",
+      trap
+        ? "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000)"
+        : "setInterval(() => {}, 1000)",
+    ],
+    {
+      stdio: "ignore",
+    },
+  );
   writeFileSync(process.env.FAKE_ACP_GRANDCHILD_PID_FILE, String(child.pid));
 }
 
@@ -75,6 +100,11 @@ async function runTurn(text) {
       status: "completed",
       content: [{ type: "content", content: { type: "text", text: "Applied 1 edit" } }],
     });
+    update({
+      sessionUpdate: "tool_call_update",
+      toolCallId: "call-1",
+      content: [{ type: "diff", path: "/work/src/b.ts", oldText: null, newText: "export {};\n" }],
+    });
     return "end_turn";
   }
   if (word === "permission") {
@@ -112,6 +142,45 @@ async function runTurn(text) {
   if (word === "stubborn") {
     await new Promise(() => {});
   }
+  if (word === "lateperm") {
+    if (!cancelRequested) await new Promise((resolve) => (onCancel = resolve));
+    const response = await request("session/request_permission", {
+      sessionId,
+      toolCall: { toolCallId: "call-late", title: "Late", kind: "execute" },
+      options: [
+        { optionId: "allow", name: "Allow once", kind: "allow_once" },
+        { optionId: "reject", name: "Reject", kind: "reject_once" },
+      ],
+    });
+    if (log) appendFileSync(log, `${JSON.stringify({ latePermAnswer: response?.result })}\n`);
+    return "cancelled";
+  }
+  if (word === "rejectboth" || word === "allowonly") {
+    const options =
+      word === "rejectboth"
+        ? [
+            { optionId: "allow", name: "Allow once", kind: "allow_once" },
+            { optionId: "reject-always", name: "Reject always", kind: "reject_always" },
+            { optionId: "reject-once", name: "Reject", kind: "reject_once" },
+          ]
+        : [
+            { optionId: "allow", name: "Allow once", kind: "allow_once" },
+            { optionId: "allow-always", name: "Allow always", kind: "allow_always" },
+          ];
+    await request("session/request_permission", {
+      sessionId,
+      toolCall: { toolCallId: "call-3", title: "Run it", kind: "execute" },
+      options,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    return cancelRequested ? "cancelled" : "end_turn";
+  }
+  if (word === "flood") {
+    process.stdout.write(
+      `{"jsonrpc":"2.0","method":"session/update","params":"${"x".repeat(2 * 1024 * 1024)}`,
+    );
+    await new Promise(() => {});
+  }
   if (word === "title") {
     update({ sessionUpdate: "session_info_update", title: "Agent title" });
     return "end_turn";
@@ -144,7 +213,9 @@ async function handle(message) {
   if (message.method === "initialize") {
     send({
       id: message.id,
-      result: { protocolVersion: 1, agentCapabilities: { loadSession: false }, authMethods: [] },
+      result: process.env.FAKE_ACP_BAD_INIT
+        ? { nope: true }
+        : { protocolVersion: 1, agentCapabilities: { loadSession: false }, authMethods: [] },
     });
     return;
   }
@@ -182,4 +253,6 @@ process.stdin.on("data", (chunk) => {
     if (line) void handle(JSON.parse(line));
   }
 });
-process.stdin.on("end", () => process.exit(0));
+process.stdin.on("end", () => {
+  if (!trap) process.exit(0);
+});

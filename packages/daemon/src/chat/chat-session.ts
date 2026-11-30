@@ -68,6 +68,8 @@ export interface CreateChatSessionOptions {
   readonly timings?: Partial<ChatTimings>;
   /** How many recent events a re-attaching viewer can catch up from before it gets a snapshot. */
   readonly eventRing?: number;
+  /** The longest ACP message accepted from the agent; a longer one fails the chat. */
+  readonly maxMessageChars?: number;
 }
 
 export type StartResult = { readonly ok: true } | { readonly ok: false; readonly reason: string };
@@ -133,6 +135,8 @@ export class ChatSession {
   private turnCounter = 0;
   private nextPermission = 1;
   private ending: "none" | "force_stop" | "close" = "none";
+  /** Why the daemon broke off the connection, when the agent broke the protocol. */
+  private protocolFailure: string | null = null;
 
   constructor(options: CreateChatSessionOptions) {
     this.options = options;
@@ -182,6 +186,13 @@ export class ChatSession {
       output: agent.child.stdin,
       onNotification: (method, params) => this.onNotification(method, params),
       onRequest: async (method, params, id) => this.onRequest(method, params, id),
+      onOverflow: (limit) => {
+        this.protocolFailure = `The agent sent a message longer than ${limit} characters, so the chat was stopped.`;
+        agent.signalGroup("SIGKILL");
+      },
+      ...(this.options.maxMessageChars !== undefined && {
+        maxLineChars: this.options.maxMessageChars,
+      }),
     });
     this.rpc = rpc;
     this.exitHandled = agent.exited.then((exit) => this.onAgentExit(exit));
@@ -494,9 +505,11 @@ export class ChatSession {
     } else {
       const tail = this.agent?.stderrTail() ?? [];
       const head =
-        exit.kind === "spawn_failed"
-          ? `The agent could not start: ${exit.message}`
-          : `The agent exited with ${exit.code !== null ? `code ${exit.code}` : `signal ${exit.signal}`}.`;
+        this.protocolFailure !== null
+          ? this.protocolFailure
+          : exit.kind === "spawn_failed"
+            ? `The agent could not start: ${exit.message}`
+            : `The agent exited with ${exit.code !== null ? `code ${exit.code}` : `signal ${exit.signal}`}.`;
       this.transcript.add(this.turnCounter, {
         type: "error",
         text: tail.length > 0 ? `${head}\n${tail.join("\n")}` : head,

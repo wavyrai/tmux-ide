@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
-import { createChatSession, type ChatSession } from "./chat-session.js";
+import { createChatSession, type ChatSession, type StartResult } from "./chat-session.js";
 import { loadChatFromDisk } from "./chat-event-log.js";
 import type { ChatItem, ChatLiveEvent } from "./chat-model.js";
 import type { LoginReport } from "./claude-login.js";
@@ -17,6 +17,7 @@ const SUBSCRIPTION: LoginReport = {
 
 interface Harness {
   readonly session: ChatSession;
+  readonly started: StartResult;
   readonly root: string;
   readonly agentLog: () => Array<Record<string, unknown>>;
   readonly grandchildPid: () => number;
@@ -28,13 +29,20 @@ afterEach(async () => {
   while (cleanups.length > 0) await cleanups.pop()!();
 });
 
-async function startFakeChat(options: { grandchild?: boolean } = {}): Promise<Harness> {
+interface FakeChatOptions {
+  readonly grandchild?: boolean;
+  readonly env?: Readonly<Record<string, string>>;
+  readonly eventRing?: number;
+  readonly maxMessageChars?: number;
+}
+
+async function startFakeChat(options: FakeChatOptions = {}): Promise<Harness> {
   const dir = mkdtempSync(join(tmpdir(), "chat-891-"));
   const root = join(dir, "chats");
   const logFile = join(dir, "agent.jsonl");
   const pidFile = join(dir, "grandchild.pid");
   writeFileSync(logFile, "");
-  const env: NodeJS.ProcessEnv = { ...process.env, FAKE_ACP_LOG: logFile };
+  const env: NodeJS.ProcessEnv = { ...process.env, FAKE_ACP_LOG: logFile, ...options.env };
   if (options.grandchild) env.FAKE_ACP_GRANDCHILD_PID_FILE = pidFile;
   const session = createChatSession({
     harness: "claude-code",
@@ -43,14 +51,22 @@ async function startFakeChat(options: { grandchild?: boolean } = {}): Promise<Ha
     launch: { command: process.execPath, args: [FIXTURE], env },
     probeLogin: async () => SUBSCRIPTION,
     timings: { closeGraceMs: 200, termGraceMs: 200 },
+    ...(options.eventRing !== undefined && { eventRing: options.eventRing }),
+    ...(options.maxMessageChars !== undefined && { maxMessageChars: options.maxMessageChars }),
   });
   cleanups.push(async () => {
     await session.forceStop();
+    for (const pid of [session.agentPid(), grandchildOrNull(pidFile)]) {
+      if (pid !== null && isAlive(pid)) process.kill(pid, "SIGKILL");
+    }
     rmSync(dir, { recursive: true, force: true });
   });
-  await session.start();
+  const started = await session.start();
+  if (options.grandchild)
+    await waitFor(() => grandchildOrNull(pidFile) !== null, "the grandchild pid");
   return {
     session,
+    started,
     root,
     agentLog: () =>
       readFileSync(logFile, "utf8")
@@ -86,6 +102,15 @@ function promptText(message: Record<string, unknown>): string | null {
   if (message.method !== "session/prompt") return null;
   const params = message.params as { prompt: Array<{ type: string; text?: string }> };
   return params.prompt.map((block) => block.text ?? "").join("");
+}
+
+function grandchildOrNull(pidFile: string): number | null {
+  try {
+    const pid = Number(readFileSync(pidFile, "utf8"));
+    return pid > 0 ? pid : null;
+  } catch {
+    return null;
+  }
 }
 
 function isAlive(pid: number): boolean {
@@ -140,7 +165,10 @@ describe("chat session against the fake ACP agent", () => {
       title: "Edit src/a.ts",
       status: "completed",
       output: "Applied 1 edit",
-      diff: [{ path: "/work/src/a.ts", oldText: "const a = 1;\n", newText: "const a = 2;\n" }],
+      diff: [
+        { path: "/work/src/a.ts", oldText: "const a = 1;\n", newText: "const a = 2;\n" },
+        { path: "/work/src/b.ts", oldText: null, newText: "export {};\n" },
+      ],
     });
   });
 
@@ -380,5 +408,161 @@ describe("chat session against the fake ACP agent", () => {
     expect(ahead.seq).toBe(session.snapshot().seq);
     expect(ahead.items).toEqual(session.snapshot().items);
     expect(ahead.status).toEqual(session.status());
+  });
+});
+
+describe("steer races (review round 1, item 1)", () => {
+  it("two steers in a row keep one turn at a time", async () => {
+    const { session, agentLog } = await startFakeChat();
+    await session.prompt({ viewer: "a", text: "hang one" });
+    await waitFor(() => session.status().phase === "running", "the first turn");
+    const second = session.prompt({ viewer: "b", text: "hang two" });
+    const third = session.prompt({ viewer: "c", text: "three" });
+    expect(await second).toMatchObject({ ok: true });
+    expect(await third).toMatchObject({ ok: true });
+    await session.settled();
+    let open = 0;
+    let most = 0;
+    for (const message of agentLog()) {
+      if (message.method === "session/prompt") open += 1;
+      if (message.sent === "prompt-result") open -= 1;
+      most = Math.max(most, open);
+    }
+    expect(most).toBe(1);
+    expect(itemsOfType(session, "user").map((item) => item.text)).toEqual([
+      "hang one",
+      "hang two",
+      "three",
+    ]);
+  });
+
+  it("answers a permission the agent asks for after the cancel `cancelled` at once", async () => {
+    const { session, agentLog } = await startFakeChat();
+    await session.prompt({ viewer: "a", text: "lateperm" });
+    await waitFor(() => session.status().phase === "running", "the first turn");
+    const steered = await Promise.race([
+      session.prompt({ viewer: "b", text: "after" }),
+      new Promise((resolve) => setTimeout(() => resolve("stuck"), 2000)),
+    ]);
+    expect(steered).toMatchObject({ ok: true });
+    const late = agentLog().find((message) => "latePermAnswer" in message);
+    expect(late?.latePermAnswer).toEqual({ outcome: { outcome: "cancelled" } });
+  });
+
+  it("reports agent_gone for a prompt queued behind a turn that is then force stopped", async () => {
+    const { session } = await startFakeChat();
+    await session.prompt({ viewer: "a", text: "stubborn" });
+    const queued = session.prompt({ viewer: "b", text: "next" });
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    await session.forceStop();
+    expect(await queued).toEqual({ ok: false, reason: "agent_gone" });
+    expect(itemsOfType(session, "user").map((item) => item.text)).toEqual(["stubborn"]);
+  });
+
+  it("deny-on-send picks reject_once over reject_always", async () => {
+    const { session, agentLog } = await startFakeChat();
+    await session.prompt({ viewer: "a", text: "rejectboth" });
+    await waitFor(() => session.status().phase === "waiting", "the permission request");
+    await session.prompt({ viewer: "b", text: "other" });
+    await session.settled();
+    const answer = agentLog().find((message) => message.id === 1000 && !message.method);
+    expect(answer?.result).toEqual({ outcome: { outcome: "selected", optionId: "reject-once" } });
+  });
+
+  it("deny-on-send never allows when the agent offers no reject option", async () => {
+    const { session, agentLog } = await startFakeChat();
+    await session.prompt({ viewer: "a", text: "allowonly" });
+    await waitFor(() => session.status().phase === "waiting", "the permission request");
+    await session.prompt({ viewer: "b", text: "other" });
+    await session.settled();
+    const answer = agentLog().find((message) => message.id === 1000 && !message.method);
+    expect(answer?.result).toEqual({ outcome: { outcome: "cancelled" } });
+    expect(itemsOfType(session, "permission")[0]!.state).toEqual({ status: "cancelled" });
+  });
+});
+
+describe("process tree (review round 1, item 2)", () => {
+  it("close leaves no grandchild behind", async () => {
+    const { session, grandchildPid } = await startFakeChat({ grandchild: true });
+    const pid = session.agentPid()!;
+    await session.close();
+    await waitFor(() => !isAlive(pid) && !isAlive(grandchildPid()), "the group to die", 3000);
+  });
+
+  it("close during a turn cancels, then SIGTERMs and kills an agent that ignores EOF and SIGTERM", async () => {
+    const { session, grandchildPid, agentLog } = await startFakeChat({
+      grandchild: true,
+      env: { FAKE_ACP_TRAP: "1" },
+    });
+    const pid = session.agentPid()!;
+    await session.prompt({ viewer: "a", text: "stubborn" });
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    await session.close();
+    const log = agentLog();
+    expect(log.some((message) => message.method === "session/cancel")).toBe(true);
+    expect(log.some((message) => message.gotTerm === true)).toBe(true);
+    await waitFor(() => !isAlive(pid) && !isAlive(grandchildPid()), "the group to die", 3000);
+    expect(session.status().phase).toBe("stopped");
+  });
+
+  it("force stop kills an agent that traps SIGTERM, at once", async () => {
+    const { session, grandchildPid } = await startFakeChat({
+      grandchild: true,
+      env: { FAKE_ACP_TRAP: "1" },
+    });
+    const pid = session.agentPid()!;
+    const outcome = await Promise.race([
+      session.forceStop().then(() => "done"),
+      new Promise((resolve) => setTimeout(() => resolve("stuck"), 2000)),
+    ]);
+    expect(outcome).toBe("done");
+    await waitFor(() => !isAlive(pid) && !isAlive(grandchildPid()), "the group to die", 2000);
+  });
+
+  it("kills the agent's group when start fails", async () => {
+    const { session, started, grandchildPid } = await startFakeChat({
+      grandchild: true,
+      env: { FAKE_ACP_BAD_INIT: "1", FAKE_ACP_TRAP: "1" },
+    });
+    expect(started.ok).toBe(false);
+    expect(session.status().phase).toBe("failed");
+    const pid = session.agentPid()!;
+    await waitFor(() => !isAlive(pid) && !isAlive(grandchildPid()), "the group to die", 2000);
+  });
+});
+
+describe("message size cap (review round 1, item 3)", () => {
+  it("fails the chat when the agent sends a message over the cap", async () => {
+    const { session } = await startFakeChat({ maxMessageChars: 1024 * 1024 });
+    await session.prompt({ viewer: "a", text: "flood" });
+    await session.settled();
+    expect(session.status().phase).toBe("failed");
+    expect(itemsOfType(session, "error").map((item) => item.text)).toEqual([
+      "The agent sent a message longer than 1048576 characters, so the chat was stopped.",
+    ]);
+  });
+});
+
+describe("catch-up ring (review round 1, item 5)", () => {
+  it("gives events up to the ring's edge, and a snapshot past it or for a future seq", async () => {
+    const { session } = await startFakeChat({ eventRing: 8 });
+    await session.prompt({ viewer: "a", text: "stream it" });
+    await session.settled();
+    await session.prompt({ viewer: "a", text: "stream again" });
+    await session.settled();
+    const seq = session.snapshot().seq;
+    expect(seq).toBeGreaterThan(12);
+    const edge = session.attach({ viewer: "v", afterSeq: seq - 8, onEvent: () => {} }).initial;
+    expect(edge.kind === "events" && edge.events.map((event) => event.seq)).toEqual(
+      Array.from({ length: 8 }, (_, index) => seq - 7 + index),
+    );
+    expect(session.attach({ viewer: "v", afterSeq: seq - 9, onEvent: () => {} }).initial.kind).toBe(
+      "snapshot",
+    );
+    expect(session.attach({ viewer: "v", afterSeq: seq + 5, onEvent: () => {} }).initial.kind).toBe(
+      "snapshot",
+    );
+    const current = session.attach({ viewer: "v", afterSeq: seq, onEvent: () => {} }).initial;
+    expect(current).toEqual({ kind: "events", events: [] });
   });
 });

@@ -20,6 +20,8 @@ export type AgentExit =
   | { readonly kind: "spawn_failed"; readonly message: string };
 
 const STDERR_LINES = 50;
+/** Each kept stderr line, and the unfinished one, is cut to this length. */
+const STDERR_LINE_CHARS = 2000;
 
 export class AgentProcess {
   readonly child: ChildProcessWithoutNullStreams;
@@ -84,10 +86,10 @@ export class AgentProcess {
 
   private collectStderr(chunk: string): void {
     const parts = (this.stderrPartial + chunk).split("\n");
-    this.stderrPartial = parts.pop() ?? "";
+    this.stderrPartial = (parts.pop() ?? "").slice(0, STDERR_LINE_CHARS);
     for (const line of parts) {
       if (line.trim().length === 0) continue;
-      this.stderrLines.push(line);
+      this.stderrLines.push(line.slice(0, STDERR_LINE_CHARS));
       if (this.stderrLines.length > STDERR_LINES) this.stderrLines.shift();
     }
   }

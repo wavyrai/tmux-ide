@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -87,5 +87,60 @@ describe("ChatService", () => {
       ok: false,
       session: null,
     });
+  });
+
+  it("gives the agent and the login probe no daemon secrets (review round 1, item 4)", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "chat-891-env-"));
+    dirs.push(dir);
+    const logFile = join(dir, "agent.jsonl");
+    writeFileSync(logFile, "");
+    const probed: string[][] = [];
+    const harness: ChatHarness = {
+      id: "custom",
+      launch: (env) => ({
+        command: process.execPath,
+        args: [FIXTURE],
+        env: { ...env, FAKE_ACP_LOG: logFile },
+      }),
+      probeLogin: async (env) => {
+        probed.push(Object.keys(env));
+        return { kind: "signed_out", label: "Signed out" };
+      },
+    };
+    const chats = new ChatService({
+      root: join(dir, "chats"),
+      harnesses: [harness],
+      env: {
+        PATH: process.env.PATH ?? "",
+        HOME: dir,
+        ANTHROPIC_API_KEY: "sk-test",
+        TMUX_IDE_CLEANUP_TOKEN: "planted-cleanup-token",
+        TMUX_IDE_HOME: dir,
+        JWT_SECRET: "planted-jwt-secret",
+        TMUX: "/tmp/tmux-501/default,1,0",
+        TMUX_PANE: "%3",
+        GITHUB_TOKEN: "planted-gh",
+      },
+    });
+    const created = await chats.create({ harness: "custom", cwd: dir });
+    if (!created.ok) throw new Error(created.reason);
+    const first = JSON.parse(readFileSync(logFile, "utf8").split("\n")[0]!) as {
+      envKeys: string[];
+    };
+    const forbidden = [
+      "TMUX_IDE_CLEANUP_TOKEN",
+      "TMUX_IDE_HOME",
+      "JWT_SECRET",
+      "TMUX",
+      "TMUX_PANE",
+      "GITHUB_TOKEN",
+    ];
+    for (const key of forbidden) {
+      expect(first.envKeys).not.toContain(key);
+      expect(probed[0]).not.toContain(key);
+    }
+    expect(first.envKeys).toEqual(expect.arrayContaining(["PATH", "HOME", "ANTHROPIC_API_KEY"]));
+    expect(probed[0]).toEqual(expect.arrayContaining(["PATH", "HOME", "ANTHROPIC_API_KEY"]));
+    await chats.closeAll();
   });
 });

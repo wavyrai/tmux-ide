@@ -1,5 +1,6 @@
 import { join } from "node:path";
 import { resolveRuntimeNamespace } from "../lib/runtime-namespace.js";
+import { agentEnvironment } from "./agent-env.js";
 import type { AgentLaunch } from "./agent-process.js";
 import type { ChatId, HarnessId } from "./chat-model.js";
 import { createChatSession, type ChatSession, type ChatTimings } from "./chat-session.js";
@@ -14,6 +15,7 @@ import { probeClaudeLogin, type LoginReport } from "./claude-login.js";
 
 export interface ChatHarness {
   readonly id: HarnessId;
+  /** Receives the filtered agent environment (`agentEnvironment`), never the daemon's own. */
   readonly launch: (env: NodeJS.ProcessEnv) => AgentLaunch;
   readonly probeLogin?: (env: NodeJS.ProcessEnv) => Promise<LoginReport>;
 }
@@ -54,7 +56,7 @@ export class ChatService {
     if (harness === undefined) {
       return { ok: false, reason: `no chat harness "${options.harness}"`, session: null };
     }
-    const env = this.options.env ?? process.env;
+    const env = agentEnvironment(this.options.env ?? process.env);
     const probe = harness.probeLogin;
     const session = createChatSession({
       harness: harness.id,

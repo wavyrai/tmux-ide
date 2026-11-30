@@ -25,6 +25,9 @@ const incomingSchema = z.union([
   }),
 ]);
 
+/** 32 Mi code units: far above any real ACP message, far below the daemon's memory. */
+export const DEFAULT_MAX_LINE_CHARS = 32 * 1024 * 1024;
+
 export class JsonRpcError extends Error {
   constructor(
     readonly code: number,
@@ -58,6 +61,10 @@ export interface JsonRpcConnectionOptions {
   readonly onRequest: (method: string, params: unknown, id: RpcId) => Promise<RequestOutcome>;
   readonly onMalformed?: (line: string) => void;
   readonly onClose?: () => void;
+  /** Called once, before the connection closes, when a line passes `maxLineChars`. */
+  readonly onOverflow?: (maxLineChars: number) => void;
+  /** The longest line (one message) accepted, in UTF-16 code units. */
+  readonly maxLineChars?: number;
 }
 
 interface Pending {
@@ -68,10 +75,14 @@ interface Pending {
 export class JsonRpcConnection {
   private nextId = 1;
   private readonly pending = new Map<RpcId, Pending>();
-  private buffer = "";
+  /** The pieces of the line not yet ended by a newline, and their total length. */
+  private partial: string[] = [];
+  private partialLength = 0;
+  private readonly maxLineChars: number;
   private closed = false;
 
   constructor(private readonly options: JsonRpcConnectionOptions) {
+    this.maxLineChars = options.maxLineChars ?? DEFAULT_MAX_LINE_CHARS;
     options.input.setEncoding("utf8");
     options.input.on("data", (chunk: string) => this.receive(chunk));
     options.input.on("end", () => this.close());
@@ -116,14 +127,38 @@ export class JsonRpcConnection {
   }
 
   private receive(chunk: string): void {
-    this.buffer += chunk;
-    let index = this.buffer.indexOf("\n");
+    if (this.closed) return;
+    let start = 0;
+    let index = chunk.indexOf("\n");
     while (index >= 0) {
-      const line = this.buffer.slice(0, index).trim();
-      this.buffer = this.buffer.slice(index + 1);
-      if (line.length > 0) this.dispatch(line);
-      index = this.buffer.indexOf("\n");
+      const piece = chunk.slice(start, index);
+      const length = this.partialLength + piece.length;
+      const line = this.partial.length > 0 ? this.partial.join("") + piece : piece;
+      this.partial = [];
+      this.partialLength = 0;
+      if (length > this.maxLineChars) {
+        this.overflow();
+        return;
+      }
+      const trimmed = line.trim();
+      if (trimmed.length > 0) this.dispatch(trimmed);
+      if (this.closed) return;
+      start = index + 1;
+      index = chunk.indexOf("\n", start);
     }
+    if (start < chunk.length) {
+      const rest = chunk.slice(start);
+      this.partial.push(rest);
+      this.partialLength += rest.length;
+      if (this.partialLength > this.maxLineChars) this.overflow();
+    }
+  }
+
+  private overflow(): void {
+    this.partial = [];
+    this.partialLength = 0;
+    this.options.onOverflow?.(this.maxLineChars);
+    this.close();
   }
 
   private dispatch(line: string): void {
