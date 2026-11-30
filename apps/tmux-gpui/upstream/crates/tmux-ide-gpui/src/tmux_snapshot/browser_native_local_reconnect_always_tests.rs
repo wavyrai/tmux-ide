@@ -523,13 +523,21 @@ fn the_actor_keeps_a_saved_machine_whose_quiet_verification_failed() {
     let (mut local, _events) = stopped_saved_machine();
     assert!(local.home.quiet.due_now());
     let (_commands, input) = mpsc::sync_channel(1);
+    // The registry read may fail within the turn that starts it, so only
+    // where the turns end is checked, not whether a try is still running.
     local.turn(&input).unwrap();
-    assert!(local.home.quiet.probing());
     let deadline = Instant::now() + Duration::from_secs(20);
     while local.home.quiet.probing() && Instant::now() < deadline {
         local.turn(&input).unwrap();
     }
     assert!(!local.home.quiet.probing(), "the registry read never ended");
+    // A try ran and failed: the next one waits its backoff (2 s after the
+    // first try). Had no try run, it would still be due now.
+    let next = local.home.quiet.wait(Instant::now());
+    assert!(
+        next.is_some_and(|wait| wait > Duration::from_secs(1)),
+        "no quiet try ran: {next:?}"
+    );
     // No catalog read of the unverified machine (other owners' reads, such
     // as preferences, may follow).
     assert!(!matches!(
@@ -540,7 +548,6 @@ fn the_actor_keeps_a_saved_machine_whose_quiet_verification_failed() {
         local.selected_profile.is_some(),
         "the window left the machine"
     );
-    assert!(local.home.quiet.wait(Instant::now()).is_some());
 }
 
 /// The profile is read before every try, not once: a machine disabled,
