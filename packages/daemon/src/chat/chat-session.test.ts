@@ -369,5 +369,16 @@ describe("chat session against the fake ACP agent", () => {
     const loaded = loadChatFromDisk({ root, chatId: session.chatId });
     expect(loaded.items).toEqual(session.snapshot().items);
     expect(loaded.seq).toBe(session.snapshot().seq);
+
+    const snapshotSeq = (
+      JSON.parse(readFileSync(join(dir, "snapshot.json"), "utf8")) as { seq: number }
+    ).seq;
+    await session.prompt({ viewer: "viewer-1", text: "permission please" });
+    await waitFor(() => session.status().phase === "waiting", "the permission request");
+    expect(session.snapshot().seq).toBeGreaterThan(snapshotSeq);
+    const ahead = loadChatFromDisk({ root, chatId: session.chatId });
+    expect(ahead.seq).toBe(session.snapshot().seq);
+    expect(ahead.items).toEqual(session.snapshot().items);
+    expect(ahead.status).toEqual(session.status());
   });
 });
