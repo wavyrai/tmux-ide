@@ -347,8 +347,15 @@ impl Local {
         }
         Ok(())
     }
-    /// Ends this link and forgets what it showed: navigation, a refresh, or a
-    /// different daemon. A recoverable drop uses [`Self::drop_link`] instead.
+    /// Ends this link to open another session of the same daemon: the agent
+    /// rows stay (card #885), so a switch only moves the highlight.
+    fn navigate(&mut self) -> Result<(), Error> {
+        self.home.quiet = Default::default();
+        self.keep_agents();
+        self.drop_link()
+    }
+    /// Ends this link and forgets what it showed: a refresh, another machine,
+    /// or a different daemon. A recoverable drop uses [`Self::drop_link`].
     fn cancel(&mut self) -> Result<(), Error> {
         // A quiet try under way ends too: what follows is not its answer
         // (#853 review, A8: a machine selected meanwhile).
@@ -439,7 +446,7 @@ impl Local {
         if self.home_open_blocked()? || self.pane_limit_refused(request, &key)? {
             return Ok(());
         }
-        self.cancel()?;
+        self.navigate()?;
         self.state.request = request;
         self.state.surface = Surface::Workspace;
         self.state.sessions = self
@@ -470,6 +477,7 @@ impl Local {
         self.state.panes.clear();
         self.state.status = "Opening terminal".into();
         self.stage = Some(Stage::Open { target, preferred });
+        self.republish_kept_agents();
         self.publish()
     }
     fn run(mut self, input: mpsc::Receiver<Command>) -> Result<(), Error> {

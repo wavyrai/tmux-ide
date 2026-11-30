@@ -150,7 +150,8 @@ impl Gate {
                             AgentActivity::Disconnected => home_agents::Status::Disconnected,
                         },
                         attention: agent.attention,
-                        available: available(agent),
+                        // A last-known row is shown, not opened (card #885).
+                        available: available(agent) && !slot.last_known,
                     }
                 });
             }

@@ -11,6 +11,8 @@ mod picker;
 mod projection;
 #[path = "browser_native_local_agent_recovery.rs"]
 mod recovery;
+#[path = "browser_native_local_agent_slots.rs"]
+mod slots;
 #[path = "browser_native_local_workspace_agents.rs"]
 mod workspace_fleet;
 #[derive(Clone, PartialEq, Eq)]
@@ -26,6 +28,9 @@ struct Context {
     workspace: Option<String>,
     session_label: String,
     server_label: Option<String>,
+    /// The machine is away and being retried (card #885): its last-known rows
+    /// stay, not clickable, until it answers again.
+    reconnecting: bool,
 }
 enum Observed {
     Loading,
@@ -43,6 +48,9 @@ struct Slot {
     /// The observation batch `observed` came from. Its rows keep their keys
     /// until a different observation replaces it (card #716).
     epoch: Option<uuid::Uuid>,
+    /// Kept from before a change of route (card #885): shown, but not
+    /// clickable, until this session is read again.
+    last_known: bool,
 }
 #[derive(Default)]
 pub(super) struct Gate {
@@ -70,6 +78,10 @@ pub(super) struct Gate {
     stale: bool,
     /// The re-read after a drop is running: rows are still last known.
     rereading: bool,
+    /// The next read covers only the sessions that need it (card #885).
+    partial: bool,
+    /// A read was cut short by navigation: the next one covers every session.
+    reread_all: bool,
     revision: u64,
     published: BTreeMap<String, u64>,
     total: usize,
@@ -96,24 +108,22 @@ impl Gate {
         scope: &ServerScope,
         live: &str,
     ) -> TabObservation<'_> {
-        match self
-            .slots
-            .iter()
-            .find(|s| {
-                s.context.machine == machine
-                    && &s.context.catalog_identity == identity
-                    && &s.context.scope == scope
-                    && s.context.live == live
-            })
-            .map(|s| &s.observed)
-        {
-            Some(Observed::Loading) => TabObservation::Pending,
-            Some(Observed::Ready(value)) => {
-                self.epoch.map_or(TabObservation::Unavailable, |epoch| {
+        match self.slots.iter().find(|s| {
+            s.context.machine == machine
+                && &s.context.catalog_identity == identity
+                && &s.context.scope == scope
+                && s.context.live == live
+        }) {
+            // Kept from before a change of route: the tab waits for the re-read.
+            Some(s) if s.last_known => TabObservation::Pending,
+            Some(s) => match &s.observed {
+                Observed::Loading => TabObservation::Pending,
+                Observed::Ready(value) => self.epoch.map_or(TabObservation::Unavailable, |epoch| {
                     TabObservation::Ready(epoch, value)
-                })
-            }
-            _ => TabObservation::Unavailable,
+                }),
+                Observed::Failed => TabObservation::Unavailable,
+            },
+            None => TabObservation::Unavailable,
         }
     }
     /// A connection drop: stop reading, keep every shown row as last known.
@@ -134,6 +144,8 @@ impl Gate {
     pub(super) fn cancel(&mut self) {
         self.stale = false;
         self.rereading = false;
+        self.partial = false;
+        self.reread_all = false;
         self.pool.cancel();
         self.picker.cancel();
         self.workspace_scope = None;
@@ -242,37 +254,27 @@ impl Gate {
             }
             return false;
         }
-        self.stale = false;
-        self.rereading = false;
+        // Card #885: a changed set of sessions keeps every other session's
+        // rows. Only new sessions load; a drop's rows are all read again.
+        let stale = std::mem::take(&mut self.stale);
+        let full = stale || self.cycle || std::mem::take(&mut self.reread_all);
+        self.rereading = stale;
         self.pool.cancel();
         self.contexts = contexts;
         self.total = total;
         self.workspace = workspace;
         self.incomplete_routes = incomplete_routes;
         self.enabled = true;
-        self.prepare_slots();
-        self.published.clear();
-        self.epoch = None;
+        let unread = self.keep_slots();
         self.clear_controls();
         self.cycle = false;
-        self.due = Some(now);
+        if full || unread {
+            self.due = Some(now);
+            self.partial = !full;
+        } else if self.due.is_none() && !self.pushed && self.periodic() {
+            self.due = Some(now + Duration::from_secs(5));
+        }
         true
-    }
-    fn prepare_slots(&mut self) {
-        self.slots = self
-            .contexts
-            .iter()
-            .cloned()
-            .map(|context| Slot {
-                observed: if context.workspace.is_some() && context.readable {
-                    Observed::Loading
-                } else {
-                    Observed::Failed
-                },
-                context,
-                epoch: None,
-            })
-            .collect();
     }
     /// A re-read of the same sessions keeps every shown observation until its
     /// replacement arrives, so rows never blank while they reload (card #716).
@@ -292,22 +294,14 @@ impl Gate {
         };
         if let (Observed::Ready(old), Ok(new)) = (&slot.observed, &result)
             && old == new
+            && !slot.last_known
         {
             return false;
         }
         slot.observed = result.map_or(Observed::Failed, Observed::Ready);
         slot.epoch = Some(epoch);
+        slot.last_known = false;
         true
-    }
-    fn refresh_slots(&mut self) {
-        for slot in &mut self.slots {
-            if !(slot.context.workspace.is_some() && slot.context.readable) {
-                slot.observed = Observed::Failed;
-                slot.epoch = None;
-            } else if !matches!(slot.observed, Observed::Ready(_)) {
-                slot.observed = Observed::Loading;
-            }
-        }
     }
     fn suspend(&mut self) -> bool {
         if !self.enabled {
@@ -317,6 +311,8 @@ impl Gate {
         self.enabled = false;
         self.stale = false;
         self.rereading = false;
+        self.partial = false;
+        self.reread_all = false;
         self.slots.clear();
         self.published.clear();
         self.epoch = None;
@@ -333,20 +329,16 @@ impl Gate {
         if self.cycle && !self.pool.busy() {
             self.cycle = false;
             changed |= std::mem::take(&mut self.rereading);
-            self.due = (!self.pushed
-                && self
-                    .contexts
-                    .iter()
-                    .any(|c| c.workspace.is_some() && c.readable))
-            .then_some(now + Duration::from_secs(5));
+            self.due = (!self.pushed && self.periodic()).then_some(now + Duration::from_secs(5));
         }
         if eligible && !self.pool.busy() && self.due.is_some_and(|due| now >= due) {
             self.refresh_slots();
+            let partial = std::mem::take(&mut self.partial);
             let requests = self
                 .contexts
                 .iter()
                 .filter_map(|context| {
-                    if !context.readable {
+                    if !context.readable || (partial && !self.unread(&context.key)) {
                         return None;
                     }
                     Some(AgentObservationRequest {
@@ -386,7 +378,7 @@ impl Gate {
         {
             return None;
         }
-        for slot in &self.slots {
+        for slot in self.slots.iter().filter(|s| !s.last_known) {
             if let Observed::Ready(result) = &slot.observed {
                 for agent in &result.agents {
                     if self.row_key(slot, agent) == key && available(agent) {
@@ -424,7 +416,7 @@ impl Gate {
         if !self.enabled {
             return None;
         }
-        for slot in &self.slots {
+        for slot in self.slots.iter().filter(|s| !s.last_known) {
             let Observed::Ready(result) = &slot.observed else {
                 continue;
             };
@@ -486,6 +478,7 @@ fn contexts(
                     }
                     _ => None,
                 }),
+                reconnecting: false,
             })
         })
         .take(limit.min(MAX_AGENT_OBSERVATION_SESSIONS))
@@ -496,6 +489,14 @@ fn available(agent: &ObservedAgent) -> bool {
         && (agent.native_identity.is_some() || agent.interaction_endpoint.is_some())
 }
 impl Local {
+    /// The kept rows under the current request, so the sidebar shows them at
+    /// once while the next session opens (card #885).
+    pub(super) fn republish_kept_agents(&mut self) {
+        if !self.agents.slots.is_empty() {
+            let roster = self.agents.publication();
+            self.publish_workspace_agents(roster);
+        }
+    }
     pub(super) fn filter_agents(
         &mut self,
         request: u64,
@@ -601,9 +602,14 @@ impl Local {
                 incarnation: None,
                 readable: true,
                 catalog_identity: identity,
+                // The same key as the catalog's own context for this session,
+                // so opening it keeps its rows (card #885).
                 key: format!(
-                    "{}:{}:{}",
-                    route.target.scope.server_id, route.target.scope.generation, route.target.live
+                    "{}::{}:{}:{}",
+                    self.machine_id,
+                    route.target.scope.server_id,
+                    route.target.scope.generation,
+                    route.target.live
                 ),
                 scope: route.target.scope.clone(),
                 live: route.target.live.clone(),
@@ -620,6 +626,7 @@ impl Local {
                     .iter()
                     .find(|c| c.scope == route.target.scope && c.live == route.target.live)
                     .and_then(|c| c.server_label.clone()),
+                reconnecting: false,
             }]
         } else if includes_current {
             self.agents
@@ -705,6 +712,10 @@ impl Local {
                             self.agents.session_limit() - view_contexts.len(),
                         )
                         .into_iter()
+                        .map(|context| Context {
+                            reconnecting: route.reconnecting,
+                            ..context
+                        })
                         .take(self.agents.session_limit() - view_contexts.len()),
                     );
                 }

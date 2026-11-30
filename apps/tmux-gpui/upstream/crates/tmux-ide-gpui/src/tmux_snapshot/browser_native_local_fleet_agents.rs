@@ -8,6 +8,8 @@ pub(in super::super) struct AgentRoute<'a> {
     pub incarnation: uuid::Uuid,
     pub catalog: Option<&'a FleetCatalog>,
     pub source: Option<CatalogSource>,
+    /// Away and being retried: its agent rows stay as last known (card #885).
+    pub reconnecting: bool,
 }
 impl Gate {
     pub(in super::super) fn agent_routes(&self) -> Result<Vec<AgentRoute<'_>>, Error> {
@@ -47,6 +49,9 @@ impl Gate {
                         incarnation: *incarnation,
                         catalog,
                         source,
+                        reconnecting: self.recovery.away(machine).is_some()
+                            && !self.disconnected.contains(machine)
+                            && !self.conflict,
                     }
                 })
                 .collect())
