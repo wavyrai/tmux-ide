@@ -1,4 +1,4 @@
-// Time of a full history walk: leaving the alternate screen with a full
+// Time to fill a pane past its history limit, and of a full history walk: leaving the alternate screen with a full
 // history makes the replica re-read every history row. Run with:
 //   node packages/daemon/scripts/replica-walk-probe.ts <history-limit> <cols>
 import { TerminalReplicaInterpreter } from "../src/terminal/session-runtime/terminal-replica-interpreter.ts";
@@ -25,6 +25,7 @@ await interpreter.enqueue({
   bootstrap: "painted-capture",
 });
 const total = Math.ceil(limit * 1.05) + rows;
+const fillStart = performance.now();
 for (let n = 0; n < total; n += 200) {
   let chunk = "";
   for (let k = n; k < Math.min(total, n + 200); k++)
@@ -32,6 +33,7 @@ for (let n = 0; n < total; n += 200) {
   await interpreter.enqueue({ type: "write", data: encoder.encode(chunk) });
 }
 await interpreter.whenIdle();
+const fillMs = Math.round(performance.now() - fillStart);
 const times: number[] = [];
 for (let round = 0; round < 7; round++) {
   await interpreter.enqueue({ type: "write", data: encoder.encode("\x1b[?1049hfull screen app") });
@@ -49,6 +51,7 @@ console.log(
     historyRows: interpreter.currentSnapshot().history.length,
     leaveAltMs: times.map((t) => Math.round(t * 10) / 10),
     historyRowsRead: before.historyRowsRead,
+    fillMs,
   }),
 );
 interpreter.enqueue({ type: "close", reason: "runtime-disposed" });
