@@ -350,6 +350,12 @@ impl SnapshotView {
             super::renderer_probe::runtime::rejected();
             return;
         }
+        // Typing into a pane makes a copy from it the user's doing (remote copy).
+        if terminal && let Some(pane) = self.browser_state.selected_pane.as_deref() {
+            let now = cx.background_executor().now();
+            let session = self.browser_state.remote_copy.session.as_deref();
+            self.remote_copy.note_input(session, pane, now);
+        }
         if terminal && self.pending_input.is_some() {
             self.hold_pending_input(input, cx);
             return;
