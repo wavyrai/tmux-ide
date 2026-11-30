@@ -41,6 +41,10 @@ fn an_unreachable_machine_is_retried_until_disconnected_with_a_capped_backoff() 
 }
 #[test]
 fn the_delay_never_exceeds_five_minutes() {
+    // The Home stability plan the owner approved on 30 Nov 2026: up to
+    // 5 min, and a new run only after 30 s connected.
+    assert_eq!(MAX_DELAY, Duration::from_secs(300));
+    assert_eq!(STABLE, Duration::from_secs(30));
     for count in [0, 5, 7, 8, 9, 16, 63, u32::MAX] {
         for r in [0.0, 0.5, 1.0, 2.0, -1.0, f64::NAN, f64::INFINITY] {
             assert!(delay(count, r) <= MAX_DELAY, "{count} {r}");

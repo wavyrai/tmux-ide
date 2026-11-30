@@ -174,6 +174,31 @@ impl Local {
         Ok(false)
     }
 }
+/// For tests: saved machine `machine` with its last catalog, whose lane just
+/// ended with the daemon's Close frame, so it is away and being retried.
+#[cfg(test)]
+impl Gate {
+    pub(in super::super) fn away_for_test(
+        &mut self,
+        machine: &str,
+        label: &str,
+        incarnation: uuid::Uuid,
+        catalog: FleetCatalog,
+    ) {
+        use herdr_client::tmux_daemon::{CatalogWatchError, Error as DaemonError};
+        self.labels
+            .insert(machine.into(), (label.into(), incarnation));
+        self.catalogs.insert(machine.into(), catalog);
+        self.agent_groups.insert(machine.into(), true);
+        self.failed.insert(machine.into());
+        self.recovery.failed(
+            machine,
+            incarnation,
+            &DaemonError::CatalogWatch(Box::new(CatalogWatchError::Closed)),
+            Instant::now(),
+        );
+    }
+}
 #[cfg(all(test, unix))]
 #[path = "browser_native_local_fleet_agents_tests.rs"]
 mod tests;

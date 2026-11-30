@@ -3,6 +3,7 @@
 //! its rows as last known. These use the fix's own fields (`reconnecting`,
 //! `partial`, `unread`), so they can't build on v2.9.28; their proof is the
 //! mutants on the card.
+use super::super::super::quiet_link_fixture::window;
 use super::*;
 
 /// A session created on one machine keeps every other session's rows as
@@ -165,4 +166,155 @@ fn after_a_drop_a_changed_set_reads_every_session_again() {
     assert!(gate.last_known(), "last known until the re-read completes");
     assert!(!gate.partial, "every session is read again");
     assert!(gate.due.is_some());
+}
+
+/// Review item 1: the seam where it is wired. A saved machine's lane ends
+/// with the daemon's Close frame; the next agent tick builds its contexts from
+/// the fleet route, and its rows stay on Home, not clickable, while the other
+/// machine's rows are not redrawn.
+#[test]
+fn a_saved_machine_whose_lane_closes_keeps_its_rows_on_home() {
+    let (mut local, _events) = window(false);
+    local.foreground = false;
+    let route = uuid::Uuid::new_v4();
+    let mut gate = Gate::default();
+    configure(&mut gate, view(&["alpha"], &["one", "two"], route), 1);
+    observe_loading(&mut gate);
+    gate.catalog = (gate.contexts.iter())
+        .filter(|c| c.machine == "local")
+        .cloned()
+        .collect();
+    gate.catalog_total = 1;
+    let before = gate.publication();
+    assert_eq!(drawn(&before, "spark").len(), 2);
+    local.agents = gate;
+    local.state.home_agents = Some(before.clone());
+    local.background_fleet.away_for_test(
+        "spark",
+        "Spark",
+        route,
+        catalog("spark", &["one", "two"]),
+    );
+    local.agent_tick().unwrap();
+    let shown = local.state.home_agents.clone().unwrap();
+    assert!(shown.phase != home_agents::Phase::Loading);
+    assert_eq!(rebuilt(&before, &shown, "local"), 0);
+    let kept = drawn(&shown, "spark");
+    assert_eq!(kept.len(), 2, "the away machine's rows left Home");
+    assert!(kept.iter().all(|row| !row.5), "but they can't be opened");
+}
+
+/// Review item 2: rows back on a new route stay last known, and still to be
+/// read, through another session's change before their re-read.
+#[test]
+fn rows_back_on_a_new_route_stay_last_known_through_another_change() {
+    let route = uuid::Uuid::new_v4();
+    let mut gate = Gate::default();
+    configure(&mut gate, view(&["alpha"], &["one"], route), 0);
+    observe_loading(&mut gate);
+    let retried = uuid::Uuid::new_v4();
+    configure(&mut gate, view(&["alpha"], &["one"], retried), 0);
+    let next = configure(&mut gate, view(&["alpha", "beta"], &["one"], retried), 0);
+    assert!(
+        drawn(&next, "spark").iter().all(|r| !r.5),
+        "still last known"
+    );
+    let key = (gate.contexts.iter())
+        .find(|c| c.machine == "spark")
+        .unwrap()
+        .key
+        .clone();
+    assert!(gate.unread(&key), "still to be read");
+}
+
+/// Review item 3: a read cut short is done again in full: by a change of
+/// sessions, by a switch, and back from a drop where a session ended.
+#[test]
+fn a_read_cut_short_is_done_again_in_full() {
+    for cut in ["a change during the read", "a switch", "back from a drop"] {
+        let route = uuid::Uuid::new_v4();
+        let mut gate = Gate::default();
+        configure(&mut gate, view(&["alpha", "beta"], &["one"], route), 0);
+        observe_loading(&mut gate);
+        let next = match cut {
+            "a change during the read" => {
+                gate.cycle = true;
+                view(&["alpha", "beta"], &["one", "two"], route)
+            }
+            "a switch" => {
+                gate.cycle = true;
+                gate.detach();
+                view(&["alpha", "beta"], &["one"], route)
+            }
+            _ => {
+                gate.pause();
+                gate.pushed = true;
+                view(&["alpha"], &["one"], route)
+            }
+        };
+        configure(&mut gate, next, 0);
+        assert!(
+            gate.due.is_some_and(|due| due <= Instant::now()),
+            "{cut}: no read now"
+        );
+        assert!(!gate.partial, "{cut}: the read covers only new sessions");
+    }
+}
+
+/// Review item 4: a slot is kept only for the same machine and workspace.
+#[test]
+fn a_slot_is_kept_only_for_the_same_machine_and_workspace() {
+    let route = uuid::Uuid::new_v4();
+    let mut gate = Gate::default();
+    configure(&mut gate, view(&["alpha"], &["one"], route), 0);
+    observe_loading(&mut gate);
+    // The same live session under another workspace name.
+    let renamed: Vec<Context> = view(&["alpha"], &["one"], route)
+        .into_iter()
+        .map(|c| {
+            if c.machine == "spark" {
+                Context {
+                    workspace: Some("renamed".into()),
+                    ..c
+                }
+            } else {
+                c
+            }
+        })
+        .collect();
+    let shown = configure(&mut gate, renamed, 0);
+    assert!(
+        drawn(&shown, "spark").is_empty(),
+        "the old workspace's rows stay"
+    );
+    let key = (gate.contexts.iter())
+        .find(|c| c.machine == "spark")
+        .unwrap()
+        .key
+        .clone();
+    assert!(gate.unread(&key));
+
+    // Two machines that report one daemon identity keep their own rows.
+    let twins = |order: [&str; 2]| -> Vec<Context> {
+        order
+            .iter()
+            .flat_map(|machine| {
+                contexts(
+                    &catalog("spark", &["one"]),
+                    machine,
+                    machine,
+                    Some(route),
+                    true,
+                    32,
+                )
+            })
+            .collect()
+    };
+    let mut gate = Gate::default();
+    configure(&mut gate, twins(["spark", "mini"]), 0);
+    observe_loading(&mut gate);
+    let before = gate.publication();
+    let after = configure(&mut gate, twins(["mini", "spark"]), 0);
+    assert_eq!(rebuilt(&before, &after, "spark"), 0);
+    assert_eq!(rebuilt(&before, &after, "mini"), 0);
 }
