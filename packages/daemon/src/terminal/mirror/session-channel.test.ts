@@ -22,7 +22,11 @@ import { SessionRuntimeTerminalReplicaOwner } from "../session-runtime/terminal-
 import { createSessionRuntimeObservability } from "../session-runtime/runtime-observability.ts";
 import type { MirrorSubscribeRequest } from "./mirror-service.ts";
 import { SessionChannel } from "./session-channel.ts";
-import type { MirrorFlowRecoveryObservation } from "./session-channel.ts";
+import { nativeHistoryPieceRows, nativeSeedHistoryRows } from "./native-grid-capture.ts";
+import type {
+  MirrorFlowRecoveryFailureReason,
+  MirrorFlowRecoveryObservation,
+} from "./session-channel.ts";
 import type { SessionChannelOptions } from "./session-channel.ts";
 import type { MirrorOutputTiming } from "./control-channel.ts";
 import type { AtomicPaneSnapshotCollector } from "./control-channel.ts";
@@ -431,7 +435,8 @@ function completeStockPause(rig: Rig, runtimePaneId: string, observed = true): v
 /** Complete one requested snapshot through the actual stock pause and
  * guarded capture transcript. Tests that interleave either boundary stay manual. */
 function completeSeed(rig: Rig, lines: readonly string[], cursor: string): void {
-  if (rig.sim.written.at(-1)?.includes("capture-pane -p -R -S -")) rig.sim.reply([...lines]);
+  // The capability probe reads the header and one row, never the whole grid.
+  if (rig.sim.written.at(-1)?.includes(NATIVE_PROBE)) rig.sim.reply(lines.slice(0, 2));
   const collector = rig.armedAtomicCollectors.at(-1);
   if (collector?.kind === "pause") completeStockPause(rig, collector.runtimePaneId);
   completeAtomicRecoveryPhase(rig, lines, cursor, {
@@ -450,6 +455,82 @@ describe("terminal browser kind (#718)", () => {
     rig.sim.feedLines("%subscription-changed tmux-ide-browser-kind $1 @1 0 %1 : 1");
     // The change schedules a fresh read of the panes and their descriptors.
     expect(rig.pendingSyncs.length).toBe(before + 1);
+    await rig.channel.dispose();
+  });
+});
+
+describe("floating panes (#882)", () => {
+  /** Lists a floating %4 (pane.float) in window @1, as tmux 3.7+ does. */
+  function withFloat(state: Rig["state"]): void {
+    const tiledCount = (row: string) => {
+      const fields = row.split("\t");
+      if (fields[8] === "@1") fields[18] = "3";
+      return fields.join("\t");
+    };
+    const floatRow = FIXTURE.descriptorRows[1]!.split("\t");
+    floatRow[0] = "%4";
+    floatRow[1] = "pane.float";
+    floatRow[18] = "3";
+    state.descriptorRows = [
+      ...FIXTURE.descriptorRows.map(tiledCount),
+      // Fields 21 to 25 stay empty; field 26 is #{pane_floating_flag}.
+      `${floatRow.join("\t")}\t\t\t\t\t\t1`,
+    ];
+    state.truthRows = [...FIXTURE.truthRows, "%4\t0\t@1\t1"];
+  }
+  function withoutFloat(state: Rig["state"]): void {
+    state.descriptorRows = [...FIXTURE.descriptorRows];
+    state.truthRows = [...FIXTURE.truthRows];
+  }
+  const listed = (rig: Rig) =>
+    rig.channel
+      .describe()
+      .panes.map((pane) => `${pane.semanticPaneId}${pane.floating ? " floating" : ""}`)
+      .sort();
+
+  it.each([
+    // tmux 3.8 leaves a float out of a control client's layout: closing it
+    // sends the same layout again.
+    { build: "3.8", open: FIXTURE.layoutW1, closed: FIXTURE.layoutW1 },
+    // The bundled 3.7c lists it in a trailing section, and drops it on close.
+    {
+      build: "bundled 3.7c",
+      open: "aaaa,200x50,0,0{100x50,0,0,1,99x50,101,0,2,40x10,10,5,4}<40x10,10,5,4>",
+      closed: FIXTURE.layoutW1,
+    },
+  ])(
+    "reads the panes again when a layout change may have closed a float ($build)",
+    async ({ open, closed }) => {
+      const rig = await startedRig();
+      withFloat(rig.state);
+      rig.state.windowRows = FIXTURE.windowRows(open, FIXTURE.layoutW2);
+      rig.sim.feedLines("%window-renamed @1 main");
+      rig.pendingSyncs.shift()!();
+      await vi.waitFor(() => expect(listed(rig)).toContain("pane.float floating"));
+      expect(rig.pendingSyncs).toHaveLength(0);
+
+      withoutFloat(rig.state);
+      rig.state.windowRows = FIXTURE.windowRows(closed, FIXTURE.layoutW2);
+      rig.sim.feedLines(`%layout-change @1 ${closed} ${closed} *`);
+      expect(rig.pendingSyncs).toHaveLength(1);
+      rig.pendingSyncs.shift()!();
+      await vi.waitFor(() =>
+        expect(listed(rig)).toEqual(["pane.alpha", "pane.beta", "pane.mirror.gen1"]),
+      );
+      await rig.channel.dispose();
+    },
+  );
+
+  it("does not read the panes again while the bundled build still lists the float", async () => {
+    const rig = await startedRig();
+    const open = "aaaa,200x50,0,0{100x50,0,0,1,99x50,101,0,2,40x10,10,5,4}<40x10,10,5,4>";
+    withFloat(rig.state);
+    rig.state.windowRows = FIXTURE.windowRows(open, FIXTURE.layoutW2);
+    rig.sim.feedLines("%window-renamed @1 main");
+    rig.pendingSyncs.shift()!();
+    await vi.waitFor(() => expect(listed(rig)).toContain("pane.float floating"));
+    rig.sim.feedLines(`%layout-change @1 ${open} ${open} *`);
+    expect(rig.pendingSyncs).toHaveLength(0);
     await rig.channel.dispose();
   });
 });
@@ -1817,7 +1898,7 @@ describe("layout push", () => {
       void ready.catch(() => {});
       try {
         await Promise.resolve();
-        if (nativeBootstrap) rig.sim.reply(nativeBootstrapLines());
+        if (nativeBootstrap) rig.sim.reply(nativeProbeLines());
         rig.sim.feedLines("%subscription-changed tmux-ide-pane-borders $1 @2 0 - : off");
         completeStockPause(rig, "%1");
         const retiredNonce = rig.armedAtomicCollectors.at(-1)!.nonce;
@@ -2167,7 +2248,7 @@ describe("layout push", () => {
     onLayout?: () => void,
   ) {
     const handle = rig.channel.subscribePane("pane.alpha", events.onEvent, onLayout, true);
-    rig.sim.reply(nativeBootstrapLines());
+    rig.sim.reply(nativeProbeLines());
     completeStockPause(rig, "%1");
     const old = rig.armedAtomicCollectors.at(-1)!;
     rig.sim.feedLines(`%layout-change @1 ${FIXTURE.layoutW1} ${FIXTURE.layoutW1} 0`);
@@ -2240,7 +2321,7 @@ describe("layout push", () => {
     const events = collect();
     try {
       rig.channel.subscribePane("pane.alpha", events.onEvent, undefined, true);
-      rig.sim.reply(nativeBootstrapLines());
+      rig.sim.reply(nativeProbeLines());
       for (let i = 0; i < 3; i++) {
         completeSeed(rig, nativeBootstrapLines(), "not-a-cursor");
       }
@@ -3413,7 +3494,7 @@ describe("native bootstrap capability fallback", () => {
     native.push(JSON.stringify({ row: 50, flags: 0, used: 0, cells: [] }));
     try {
       const handle = rig.channel.subscribePane("pane.alpha", events.onEvent, undefined, true);
-      expect(rig.sim.written.at(-1)).toContain("capture-pane -p -R -S -");
+      expect(rig.sim.written.at(-1)).toContain(`${NATIVE_PROBE} -t %1`);
       completeSeed(rig, native, "0 0 100 50");
       expect(events.events.find((event) => event.type === "seed")).toHaveProperty(
         "native.history",
@@ -3450,12 +3531,12 @@ describe("native bootstrap capability fallback", () => {
         rig.sim.reply(
           [
             capability === "unsupported"
-              ? "command capture-pane: unknown flag -R"
+              ? "command capture-pane: unknown flag -V"
               : "temporary failure",
           ],
           false,
         );
-        if (capability === "transient") rig.sim.reply(nativeBootstrapLines());
+        if (capability === "transient") rig.sim.reply(nativeProbeLines());
         completeStockPause(rig, "%1");
         const collector = rig.armedAtomicCollectors.at(-1)!;
         rig.channel.subscribePane("pane.beta", beta.onEvent);
@@ -3497,12 +3578,12 @@ describe("native bootstrap capability fallback", () => {
         rig.sim.reply(
           [
             capability === "unsupported"
-              ? "command capture-pane: unknown flag -R"
+              ? "command capture-pane: unknown flag -V"
               : "temporary failure",
           ],
           false,
         );
-        if (capability === "transient") rig.sim.reply(nativeBootstrapLines());
+        if (capability === "transient") rig.sim.reply(nativeProbeLines());
         completeStockPause(rig, "%1");
         const collector = rig.armedAtomicCollectors.at(-1)!;
         handle.reseed();
@@ -3589,14 +3670,12 @@ describe("native bootstrap capability fallback", () => {
       const handle = rig.channel.subscribePane("pane.alpha", first.onEvent, undefined, true);
       advanceRecoveryClock(rig, 400);
       rig.sim.reply(["temporary failure"], false);
-      expect(
-        rig.sim.written.filter((command) => command.includes("capture-pane -p -R")),
-      ).toHaveLength(2);
+      expect(rig.sim.written.filter((command) => command.includes(NATIVE_PROBE))).toHaveLength(2);
       const deadlines = rig.pendingRecoveries.filter((task) => !task.cancelled);
       expect(deadlines.some((task) => task.dueAtMs === 5000)).toBe(true);
       expect(deadlines.some((task) => task.dueAtMs > 5000)).toBe(false);
       handle.close();
-      rig.sim.reply(nativeBootstrapLines());
+      rig.sim.reply(nativeProbeLines());
       advanceRecoveryClock(rig, 10000);
       expect(first.events.some((event) => event.type === "seed")).toBe(false);
     } finally {
@@ -3610,30 +3689,89 @@ describe("native bootstrap capability fallback", () => {
     try {
       rig.channel.subscribePane("pane.alpha", first.onEvent, undefined, true);
       rig.sim.reply(["temporary failure"], false);
-      rig.sim.reply(["parse error: command capture-pane: unknown flag -R"], false);
+      rig.sim.reply(["parse error: command capture-pane: unknown flag -V"], false);
       completeSeed(rig, ["portable recovered"], "0 0 100 50");
       expect(bytesOf(first.events)).toEqual(["portable recovered"]);
-      expect(
-        rig.sim.written.filter((command) => command.includes("capture-pane -p -R")),
-      ).toHaveLength(2);
+      expect(rig.sim.written.filter((command) => command.includes(NATIVE_PROBE))).toHaveLength(2);
     } finally {
       await rig.channel.dispose();
     }
   });
 
-  it("seeds through stock capture when tmux 3.8 accepts -R with its text grid format", async () => {
+  it("asks tmux 3.8 for one row, never its whole-grid -R dump, and seeds through stock capture (#869)", async () => {
+    const rig = await startedRig();
+    const first = collect();
+    try {
+      rig.channel.subscribePane("pane.alpha", first.onEvent, undefined, true);
+      // Upstream's -R ignores -S and prints every cell of the history. The
+      // probe leads with a flag upstream lacks, so the command is refused
+      // while it is parsed, whatever the pane holds.
+      expect(rig.sim.written.at(-1)).toContain(`${NATIVE_PROBE} -t %1`);
+      expect(rig.sim.written.some((command) => /capture-pane -p -R\b/.test(command))).toBe(false);
+      rig.sim.reply(["parse error: command capture-pane: unknown flag -V"], false);
+      expect(rig.armedAtomicCollectors.length).toBeGreaterThan(0);
+      completeSeed(rig, ["stock 3.8 content"], "0 0 100 50");
+      expect(bytesOf(first.events)).toEqual(["stock 3.8 content"]);
+      // The viewer asked for a native seed; on this server it is not owed one.
+      expect(first.events.find((event) => event.type === "seed")).not.toHaveProperty(
+        "requiresNativeRecapture",
+      );
+      expect(first.events.some((event) => event.type === "fault")).toBe(false);
+      expect(rig.sim.written.filter((command) => command.includes(NATIVE_PROBE))).toHaveLength(1);
+      expect(rig.sim.written.some((command) => /capture-pane -p -R\b/.test(command))).toBe(false);
+    } finally {
+      await rig.channel.dispose();
+    }
+  });
+
+  it("seeds through stock capture when a server answers the probe with upstream's text grid", async () => {
     const rig = await startedRig();
     const first = collect();
     try {
       rig.channel.subscribePane("pane.alpha", first.onEvent, undefined, true);
       rig.sim.reply(["G 100x50 (0/2000)", "\tL 0 (0) flags=NONE[0] 0/0"]);
       expect(rig.armedAtomicCollectors.length).toBeGreaterThan(0);
-      completeSeed(rig, ["stock 3.8 content"], "0 0 100 50");
-      expect(bytesOf(first.events)).toEqual(["stock 3.8 content"]);
+      completeSeed(rig, ["stock content"], "0 0 100 50");
+      expect(bytesOf(first.events)).toEqual(["stock content"]);
       expect(first.events.some((event) => event.type === "fault")).toBe(false);
-      expect(
-        rig.sim.written.filter((command) => command.includes("capture-pane -p -R")),
-      ).toHaveLength(1);
+      expect(rig.sim.written.filter((command) => command.includes(NATIVE_PROBE))).toHaveLength(1);
+    } finally {
+      await rig.channel.dispose();
+    }
+  });
+
+  it("confirms tmux-ide's tmux from the header when the pane is in a mode", async () => {
+    const rig = await startedRig();
+    const first = collect();
+    try {
+      rig.channel.subscribePane("pane.alpha", first.onEvent, undefined, true);
+      // With -V a pane in copy mode answers for the mode's screen, which has
+      // no current rendition. The server is still tmux-ide's.
+      const [header, row] = nativeProbeLines();
+      rig.sim.reply([JSON.stringify({ ...JSON.parse(header!), currentAttributes: null }), row!]);
+      completeSeed(rig, nativeBootstrapLines(), "0 0 100 50");
+      expect(first.events.find((event) => event.type === "seed")).toHaveProperty(
+        "native.version",
+        2,
+      );
+      expect(rig.sim.written.filter((command) => command.includes(NATIVE_PROBE))).toHaveLength(1);
+    } finally {
+      await rig.channel.dispose();
+    }
+  });
+
+  it("does not take a probe reply longer than a header and a row as an answer", async () => {
+    const rig = await startedRig();
+    const first = collect();
+    try {
+      rig.channel.subscribePane("pane.alpha", first.onEvent, undefined, true);
+      // A whole grid in reply to the one-row question is not this protocol.
+      rig.sim.reply(nativeBootstrapLines());
+      rig.sim.reply(nativeBootstrapLines());
+      advanceRecoveryClock(rig, 10000);
+      expect(rig.sim.written.filter((command) => command.includes(NATIVE_PROBE))).toHaveLength(2);
+      expect(first.events.filter((event) => event.type === "fault")).toHaveLength(1);
+      expect(first.events.some((event) => event.type === "seed")).toBe(false);
     } finally {
       await rig.channel.dispose();
     }
@@ -3714,14 +3852,12 @@ describe("native bootstrap capability fallback", () => {
         expect(rig.sim.written.some((command) => command.includes("capture-pane -p -e -J"))).toBe(
           false,
         );
-        const before = rig.sim.written.filter((command) =>
-          command.includes("capture-pane -p -R"),
-        ).length;
+        const before = rig.sim.written.filter((command) => command.includes(NATIVE_PROBE)).length;
         const peer = collect();
         rig.channel.subscribePane("pane.alpha", peer.onEvent, undefined, true);
-        expect(
-          rig.sim.written.filter((command) => command.includes("capture-pane -p -R")),
-        ).toHaveLength(before);
+        expect(rig.sim.written.filter((command) => command.includes(NATIVE_PROBE))).toHaveLength(
+          before,
+        );
         completeSeed(rig, native, "0 0 100 50");
         expect(peer.events.find((event) => event.type === "seed")).toHaveProperty(
           "native.version",
@@ -3740,17 +3876,15 @@ describe("native bootstrap capability fallback", () => {
       try {
         const first = collect();
         rig.channel.subscribePane("pane.alpha", first.onEvent, undefined, true);
-        expect(rig.sim.written.some((command) => command.includes("capture-pane -p -R"))).toBe(
-          true,
-        );
-        if (capability === "stock") rig.sim.reply(["command capture-pane: unknown flag -R"], false);
+        expect(rig.sim.written.some((command) => command.includes(NATIVE_PROBE))).toBe(true);
+        if (capability === "stock") rig.sim.reply(["command capture-pane: unknown flag -V"], false);
         else {
           const lines = nativeBootstrapLines();
           const header = JSON.parse(lines[0]!);
           delete header.currentAttributes;
           if (capability === "v1") header.version = 1;
           lines[0] = JSON.stringify(header);
-          rig.sim.reply(lines);
+          rig.sim.reply(lines.slice(0, 2));
         }
         rig.sim.feedLines("%output %1 discarded-before-fallback");
         completeStockPause(rig, "%1");
@@ -3758,14 +3892,12 @@ describe("native bootstrap capability fallback", () => {
         completeAtomicRecoveryPhase(rig, ["portable"], "0 0 100 50", { continueNotify: true });
         expect(bytesOf(first.events)).toEqual(["portable", "held-after-fallback"]);
         expect(first.events.filter((event) => event.type === "seed")).toHaveLength(1);
-        const count = rig.sim.written.filter((command) =>
-          command.includes("capture-pane -p -R"),
-        ).length;
+        const count = rig.sim.written.filter((command) => command.includes(NATIVE_PROBE)).length;
         const peer = collect();
         rig.channel.subscribePane("pane.alpha", peer.onEvent, undefined, true);
-        expect(
-          rig.sim.written.filter((command) => command.includes("capture-pane -p -R")),
-        ).toHaveLength(count);
+        expect(rig.sim.written.filter((command) => command.includes(NATIVE_PROBE))).toHaveLength(
+          count,
+        );
         completeSeed(rig, ["peer"], "0 0 100 50");
         expect(bytesOf(peer.events)).toEqual(["peer"]);
       } finally {
@@ -3773,6 +3905,439 @@ describe("native bootstrap capability fallback", () => {
       }
     },
   );
+});
+
+describe("hold after repeated failed recoveries (#869)", () => {
+  // Any capability probe, whatever its other flags: these tests are about how
+  // often tmux is asked, not about what the probe reads.
+  const probes = (rig: Rig) =>
+    rig.sim.written.filter((command) => /capture-pane -p (?:-\w )*-R\b/.test(command)).length;
+  /** One open that ends in a fault. Returns whether tmux was asked anything for it. */
+  function failOpen(rig: Rig, semanticPaneId = "pane.alpha"): boolean {
+    const viewer = collect();
+    const written = rig.sim.written.length;
+    const asked = probes(rig);
+    const handle = rig.channel.subscribePane(semanticPaneId, viewer.onEvent, undefined, true);
+    const probed = probes(rig) > asked;
+    if (probed) {
+      // The server's capability stays unknown, so every real recovery probes.
+      rig.sim.reply(["temporary failure"], false);
+      rig.sim.reply(["temporary failure"], false);
+    } else {
+      expect(
+        rig.sim.written.slice(written).filter((command) => /capture-pane|pause/.test(command)),
+      ).toEqual([]);
+    }
+    expect(viewer.events.filter((event) => event.type === "fault")).toHaveLength(1);
+    expect(viewer.events.some((event) => event.type === "seed")).toBe(false);
+    handle.close();
+    return probed;
+  }
+
+  it("asks tmux twice, then refuses without a command for 2 s doubling to 30 s", async () => {
+    const reasons: Array<string | null> = [];
+    const rig = await startedRig({
+      onFlowRecoveryObserved: (observation) => {
+        if (observation.phase === "nonconverged") reasons.push(observation.failureReason);
+      },
+    });
+    try {
+      expect(failOpen(rig)).toBe(true);
+      // One failure is not a pattern: the next open is tried at once.
+      expect(failOpen(rig)).toBe(true);
+      for (const holdMs of [2_000, 4_000, 8_000, 16_000, 30_000, 30_000]) {
+        expect(failOpen(rig)).toBe(false);
+        advanceRecoveryClock(rig, holdMs - 1);
+        expect(failOpen(rig)).toBe(false);
+        advanceRecoveryClock(rig, 1);
+        // The hold ended: one real recovery, whose failure starts the next hold.
+        expect(failOpen(rig)).toBe(true);
+      }
+      expect(reasons.filter((reason) => reason === "command-error")).toHaveLength(8);
+      expect(reasons.filter((reason) => reason === "held-after-failures")).toHaveLength(12);
+      expect(reasons).toHaveLength(20);
+    } finally {
+      await rig.channel.dispose();
+    }
+  });
+
+  it("starts over after a recovery that converged", async () => {
+    const rig = await startedRig();
+    const viewer = collect();
+    try {
+      expect(failOpen(rig)).toBe(true);
+      expect(failOpen(rig)).toBe(true);
+      expect(failOpen(rig)).toBe(false);
+      advanceRecoveryClock(rig, 2_000);
+      const handle = rig.channel.subscribePane("pane.alpha", viewer.onEvent, undefined, true);
+      completeSeed(rig, nativeBootstrapLines(), "0 0 100 50");
+      expect(viewer.events.some((event) => event.type === "seed")).toBe(true);
+      expect(viewer.events.some((event) => event.type === "fault")).toBe(false);
+      handle.close();
+      // The server answered the probe, so later recoveries start at the pause.
+      const failAfterSuccess = (): boolean => {
+        const next = collect();
+        const pauses = rig.armedAtomicCollectors.length;
+        const reopened = rig.channel.subscribePane("pane.alpha", next.onEvent, undefined, true);
+        const asked = rig.armedAtomicCollectors.length > pauses;
+        // Nothing answers the pause: step to the deadline that faults it, and
+        // no further, so the hold that follows is still running.
+        for (let step = 0; asked && step < 40 && next.events.length === 0; step += 1)
+          advanceRecoveryClock(rig, 250);
+        expect(next.events.filter((event) => event.type === "fault")).toHaveLength(1);
+        reopened.close();
+        // tmux answers the retired pause late; the snapshot lane is free again.
+        if (asked) drainRetiredAtomicCollector(rig, rig.armedAtomicCollectors.at(-1)!.nonce);
+        return asked;
+      };
+      // Two failures are needed again before anything is refused.
+      expect(failAfterSuccess()).toBe(true);
+      expect(failAfterSuccess()).toBe(true);
+      expect(failAfterSuccess()).toBe(false);
+    } finally {
+      await rig.channel.dispose();
+    }
+  });
+
+  /** Collects the reason of every recovery that did not converge. */
+  async function rigWithReasons(): Promise<{ rig: Rig; reasons: Array<string | null> }> {
+    const reasons: Array<string | null> = [];
+    const rig = await startedRig({
+      onFlowRecoveryObserved: (observation) => {
+        if (observation.phase === "nonconverged") reasons.push(observation.failureReason);
+      },
+    });
+    return { rig, reasons };
+  }
+
+  it("counts the failures of a viewer that never asked for the native format", async () => {
+    const { rig, reasons } = await rigWithReasons();
+    try {
+      // No probe on this path: the pause is never answered and the recovery
+      // ends at its no-progress deadline.
+      const open = (): boolean => {
+        const viewer = collect();
+        const pauses = rig.armedAtomicCollectors.length;
+        const handle = rig.channel.subscribePane("pane.alpha", viewer.onEvent);
+        const asked = rig.armedAtomicCollectors.length > pauses;
+        for (let step = 0; asked && step < 40 && viewer.events.length === 0; step += 1)
+          advanceRecoveryClock(rig, 250);
+        expect(viewer.events.filter((event) => event.type === "fault")).toHaveLength(1);
+        handle.close();
+        if (asked) drainRetiredAtomicCollector(rig, rig.armedAtomicCollectors.at(-1)!.nonce);
+        return asked;
+      };
+      expect(open()).toBe(true);
+      expect(open()).toBe(true);
+      expect(open()).toBe(false);
+      expect(reasons).toEqual(["no-progress", "no-progress", "held-after-failures"]);
+    } finally {
+      await rig.channel.dispose();
+    }
+  });
+
+  it("counts a recovery that ran out of attempts, as a pane tmux cannot capture does", async () => {
+    const { rig, reasons } = await rigWithReasons();
+    try {
+      // What a pane over the capture's budget does: every attempt fails and
+      // the recovery ends as attempts-exhausted. Each reseed here spends one.
+      const open = (): boolean => {
+        const viewer = collect();
+        const pauses = rig.armedAtomicCollectors.length;
+        const handle = rig.channel.subscribePane("pane.alpha", viewer.onEvent);
+        const asked = rig.armedAtomicCollectors.length > pauses;
+        for (let step = 0; asked && step < 8 && viewer.events.length === 0; step += 1) {
+          const nonce = rig.armedAtomicCollectors.at(-1)!.nonce;
+          handle.reseed();
+          drainRetiredAtomicCollector(rig, nonce);
+        }
+        expect(viewer.events.filter((event) => event.type === "fault")).toHaveLength(1);
+        handle.close();
+        return asked;
+      };
+      expect(open()).toBe(true);
+      expect(open()).toBe(true);
+      expect(open()).toBe(false);
+      expect(reasons).toEqual(["attempts-exhausted", "attempts-exhausted", "held-after-failures"]);
+    } finally {
+      await rig.channel.dispose();
+    }
+  });
+
+  it("refuses a recovery tmux starts by pausing a held pane", async () => {
+    const { rig, reasons } = await rigWithReasons();
+    const watcher = collect();
+    try {
+      expect(failOpen(rig)).toBe(true);
+      expect(failOpen(rig)).toBe(true);
+      rig.channel.subscribePane("pane.alpha", watcher.onEvent, undefined, true);
+      expect(watcher.events.filter((event) => event.type === "fault")).toHaveLength(1);
+      const written = rig.sim.written.length;
+      rig.sim.feedLines("%pause %1");
+      expect(
+        rig.sim.written
+          .slice(written)
+          .filter((command) => /capture-pane|@tmux_ide_pause_|@tmux_ide_atomic_/.test(command)),
+      ).toEqual([]);
+      expect(watcher.events.filter((event) => event.type === "fault")).toHaveLength(2);
+      expect(reasons).toEqual([
+        "command-error",
+        "command-error",
+        "held-after-failures",
+        "held-after-failures",
+      ]);
+    } finally {
+      await rig.channel.dispose();
+    }
+  });
+
+  /** The channel's own recovery table and failure path, for the cases below. */
+  const internalsOf = (rig: Rig) =>
+    rig.channel as unknown as {
+      recoveries: Map<string, object>;
+      failRecovery(recovery: object, reason: MirrorFlowRecoveryFailureReason): void;
+    };
+
+  // The rig cannot bring a recovery to every reason: a probe that never
+  // answers ends as no-progress here, because the retry's fence queues behind
+  // it. So these fail a live recovery through the channel's own failRecovery.
+  // It couples the test to that method; what it pins is that no reason but
+  // the refusal itself is left out of the count.
+  it.each([
+    "command-error",
+    "command-timeout",
+    "notification-queue-overflow",
+    "no-progress",
+    "absolute-deadline",
+    "attempts-exhausted",
+  ] as const)("counts a recovery that failed with %s", async (reason) => {
+    const { rig, reasons } = await rigWithReasons();
+    try {
+      const open = (): boolean => {
+        const viewer = collect();
+        const handle = rig.channel.subscribePane("pane.alpha", viewer.onEvent, undefined, true);
+        const recovery = internalsOf(rig).recoveries.get("%1");
+        if (recovery) internalsOf(rig).failRecovery(recovery, reason);
+        expect(viewer.events.filter((event) => event.type === "fault")).toHaveLength(1);
+        handle.close();
+        return recovery !== undefined;
+      };
+      expect(open()).toBe(true);
+      expect(open()).toBe(true);
+      expect(open()).toBe(false);
+      expect(reasons).toEqual([reason, reason, "held-after-failures"]);
+    } finally {
+      await rig.channel.dispose();
+    }
+  });
+
+  it("does not count the refusal itself, however often a held pane is asked", async () => {
+    const { rig, reasons } = await rigWithReasons();
+    try {
+      expect(failOpen(rig)).toBe(true);
+      expect(failOpen(rig)).toBe(true);
+      for (let asks = 0; asks < 10; asks += 1) expect(failOpen(rig)).toBe(false);
+      // Ten refusals later the hold is still the first one: 2 s.
+      advanceRecoveryClock(rig, 2_000);
+      expect(failOpen(rig)).toBe(true);
+      expect(reasons.filter((reason) => reason === "held-after-failures")).toHaveLength(10);
+    } finally {
+      await rig.channel.dispose();
+    }
+  });
+
+  it("starts over after a recovery tmux started converged, not only after an open", async () => {
+    const { rig, reasons } = await rigWithReasons();
+    const viewer = collect();
+    try {
+      rig.channel.subscribePane("pane.alpha", viewer.onEvent, undefined, true);
+      completeSeed(rig, nativeBootstrapLines(), "0 0 100 50");
+      expect(viewer.events.filter((event) => event.type === "seed")).toHaveLength(1);
+      /** tmux pauses the pane; the recovery that follows fails. */
+      const failPausedRecovery = (): boolean => {
+        const pauses = rig.armedAtomicCollectors.length;
+        rig.sim.feedLines("%pause %1");
+        const recovery = internalsOf(rig).recoveries.get("%1");
+        if (recovery) internalsOf(rig).failRecovery(recovery, "no-progress");
+        if (rig.armedAtomicCollectors.length > pauses)
+          drainRetiredAtomicCollector(rig, rig.armedAtomicCollectors.at(-1)!.nonce);
+        return recovery !== undefined;
+      };
+      expect(failPausedRecovery()).toBe(true);
+      // One failure, then tmux pauses the pane again and this recovery converges.
+      rig.sim.feedLines("%pause %1");
+      completeSeed(rig, nativeBootstrapLines(), "0 0 100 50");
+      expect(viewer.events.filter((event) => event.type === "seed")).toHaveLength(2);
+      // The count started over: the next failure is the first again, so the
+      // recovery after it is tried, not refused.
+      expect(failPausedRecovery()).toBe(true);
+      expect(failPausedRecovery()).toBe(true);
+      expect(reasons).toEqual(["no-progress", "no-progress", "no-progress"]);
+      expect(failPausedRecovery()).toBe(false);
+      expect(reasons.at(-1)).toBe("held-after-failures");
+    } finally {
+      await rig.channel.dispose();
+    }
+  });
+
+  it("holds only the pane that failed", async () => {
+    const rig = await startedRig();
+    const beta = collect();
+    try {
+      expect(failOpen(rig)).toBe(true);
+      expect(failOpen(rig)).toBe(true);
+      expect(failOpen(rig)).toBe(false);
+      rig.channel.subscribePane("pane.beta", beta.onEvent);
+      completeSeed(rig, ["sibling"], "0 0 99 50");
+      expect(bytesOf(beta.events)).toEqual(["sibling"]);
+      expect(beta.events.some((event) => event.type === "fault")).toBe(false);
+      expect(failOpen(rig)).toBe(false);
+    } finally {
+      await rig.channel.dispose();
+    }
+  });
+
+  // #872: a refusal used to read exactly like a failure, so a client could not
+  // say why a pane does not open, and nothing but the clock ended a hold.
+  /** The fault events of one open; whether tmux was asked is `failOpen`'s. */
+  function faultsOfOpen(rig: Rig): Array<Extract<MirrorPaneEvent, { type: "fault" }>> {
+    const viewer = collect();
+    const asked = probes(rig);
+    const handle = rig.channel.subscribePane("pane.alpha", viewer.onEvent, undefined, true);
+    if (probes(rig) > asked) {
+      rig.sim.reply(["temporary failure"], false);
+      rig.sim.reply(["temporary failure"], false);
+    }
+    handle.close();
+    return viewer.events.filter(
+      (event): event is Extract<MirrorPaneEvent, { type: "fault" }> => event.type === "fault",
+    );
+  }
+
+  it("says a refused open is held, for how long, and why; a real failure says neither (#872)", async () => {
+    const rig = await startedRig();
+    try {
+      expect(faultsOfOpen(rig)).toEqual([{ type: "fault", reason: "native-recovery-failed" }]);
+      expect(faultsOfOpen(rig)).toEqual([{ type: "fault", reason: "native-recovery-failed" }]);
+      expect(faultsOfOpen(rig)).toEqual([
+        {
+          type: "fault",
+          reason: "native-recovery-failed",
+          hold: { retryInMs: 2_000, why: "failed" },
+        },
+      ]);
+      advanceRecoveryClock(rig, 1_250);
+      expect(faultsOfOpen(rig)[0]?.hold).toEqual({ retryInMs: 750, why: "failed" });
+      // The clock has fractions of a millisecond: what is left rounds up.
+      advanceRecoveryClock(rig, 0.5);
+      expect(faultsOfOpen(rig)[0]?.hold).toEqual({ retryInMs: 750, why: "failed" });
+      advanceRecoveryClock(rig, 749);
+      expect(faultsOfOpen(rig)[0]?.hold).toEqual({ retryInMs: 1, why: "failed" });
+      advanceRecoveryClock(rig, 0.5);
+      // The hold ended: a real try, whose failure starts the next hold.
+      expect(faultsOfOpen(rig)).toEqual([{ type: "fault", reason: "native-recovery-failed" }]);
+      expect(faultsOfOpen(rig)[0]?.hold).toEqual({ retryInMs: 4_000, why: "failed" });
+    } finally {
+      await rig.channel.dispose();
+    }
+  });
+
+  it("names a capture over its size cap as too large (#872)", async () => {
+    const rig = await startedRig();
+    try {
+      const failTooLarge = (collector: "capture-byte-cap" | null): boolean => {
+        const viewer = collect();
+        const handle = rig.channel.subscribePane("pane.alpha", viewer.onEvent, undefined, true);
+        const recovery = internalsOf(rig).recoveries.get("%1") as
+          | { collectorFailureReason: string | null }
+          | undefined;
+        if (recovery) {
+          recovery.collectorFailureReason = collector;
+          internalsOf(rig).failRecovery(recovery, "attempts-exhausted");
+        }
+        handle.close();
+        return recovery !== undefined;
+      };
+      expect(failTooLarge("capture-byte-cap")).toBe(true);
+      expect(failTooLarge("capture-byte-cap")).toBe(true);
+      expect(faultsOfOpen(rig)[0]?.hold).toEqual({ retryInMs: 2_000, why: "too-large" });
+      // The why is the last failure's: one that was not over the cap is "failed".
+      advanceRecoveryClock(rig, 2_000);
+      expect(failTooLarge(null)).toBe(true);
+      expect(faultsOfOpen(rig)[0]?.hold).toEqual({ retryInMs: 4_000, why: "failed" });
+    } finally {
+      await rig.channel.dispose();
+    }
+  });
+
+  it("ends the hold when the pane's history is cleared, and not when tmux trims it (#872)", async () => {
+    const rig = await startedRig();
+    const history = (size: number) =>
+      rig.sim.feedLines(`%subscription-changed tmux-ide-pane-history $1 @1 0 %1 : ${size}`);
+    try {
+      history(1_962);
+      expect(failOpen(rig)).toBe(true);
+      expect(failOpen(rig)).toBe(true);
+      expect(failOpen(rig)).toBe(false);
+      // At its limit tmux drops a tenth of the history at once: still the same pane.
+      history(1_800);
+      expect(failOpen(rig)).toBe(false);
+      // Another pane's clear is not this pane's.
+      rig.sim.feedLines("%subscription-changed tmux-ide-pane-history $1 @1 0 %2 : 0");
+      expect(failOpen(rig)).toBe(false);
+      // clear-history: tmux is asked at once, and the count starts over.
+      history(0);
+      expect(failOpen(rig)).toBe(true);
+      expect(failOpen(rig)).toBe(true);
+      expect(failOpen(rig)).toBe(false);
+    } finally {
+      await rig.channel.dispose();
+    }
+  });
+
+  it("keeps the hold of a pane with no history when tmux reports 0 again (#872)", async () => {
+    const rig = await startedRig();
+    const history = (size: number) =>
+      rig.sim.feedLines(`%subscription-changed tmux-ide-pane-history $1 @1 0 %1 : ${size}`);
+    try {
+      history(0);
+      expect(failOpen(rig)).toBe(true);
+      expect(failOpen(rig)).toBe(true);
+      expect(failOpen(rig)).toBe(false);
+      // Nothing was cleared: the history was already empty.
+      history(0);
+      expect(failOpen(rig)).toBe(false);
+      // Lines arrive, then a clear: that one ends the hold.
+      history(5);
+      expect(failOpen(rig)).toBe(false);
+      history(0);
+      expect(failOpen(rig)).toBe(true);
+    } finally {
+      await rig.channel.dispose();
+    }
+  });
+
+  it("asks tmux at once for a person's retry inside the hold, and holds longer if it fails (#872)", async () => {
+    const rig = await startedRig();
+    try {
+      expect(failOpen(rig)).toBe(true);
+      expect(failOpen(rig)).toBe(true);
+      expect(failOpen(rig)).toBe(false);
+      rig.channel.liftRecoveryHold("pane.alpha");
+      expect(failOpen(rig)).toBe(true);
+      // That was the third failure in a row: the next hold is 4 s, not 2 s.
+      advanceRecoveryClock(rig, 3_999);
+      expect(failOpen(rig)).toBe(false);
+      advanceRecoveryClock(rig, 1);
+      expect(failOpen(rig)).toBe(true);
+      // A pane that is not held, or not known, is left as it is.
+      rig.channel.liftRecoveryHold("pane.beta");
+      rig.channel.liftRecoveryHold("pane.unknown");
+      expect(failOpen(rig)).toBe(false);
+    } finally {
+      await rig.channel.dispose();
+    }
+  });
 });
 
 describe("native recovery formats", () => {
@@ -3815,6 +4380,14 @@ describe("native recovery formats", () => {
     },
   );
 });
+
+/** The capability probe as the channel writes it (#869). */
+const NATIVE_PROBE = "capture-pane -p -V -R -S 0 -E 0";
+
+/** What tmux-ide's tmux answers the probe with: the header and one row. */
+function nativeProbeLines(): string[] {
+  return nativeBootstrapLines().slice(0, 2);
+}
 
 function nativeBootstrapLines(): string[] {
   return [
@@ -4062,6 +4635,20 @@ describe("native capture-resume recovery", () => {
           );
           expect(bytesOf(nativeEvents.events)).toEqual([""]);
         }
+      } finally {
+        await s.rig.channel.dispose();
+      }
+    },
+  );
+  it.each([false, true])(
+    "asks the owned snapshot for the newest history that fits the seed budget (#873, dual=%s)",
+    async (dual) => {
+      const s = await setup(dual, false, dual);
+      try {
+        s.rig.sim.feedLines("%pause %1");
+        const command = s.adapter.tryDispatch.mock.calls.at(-1)![1].commands[0]!;
+        expect(command).toContain("-Q");
+        expect(command.slice(-4)).toEqual(["-S", "-2571", "-t", "%1"]);
       } finally {
         await s.rig.channel.dispose();
       }
@@ -4349,6 +4936,229 @@ describe("native capture-resume recovery", () => {
       expect(s.events.events.some((e) => e.type === "seed")).toBe(false);
     } finally {
       await s.rig.channel.dispose();
+    }
+  });
+});
+
+describe("bounded native first open and history pieces (#873)", () => {
+  // A 100x50 pane whose tmux history holds 10 rows; the seed read rows 7 to
+  // 59, so it left out tmux rows 0 to 6.
+  const header = (history: number) =>
+    JSON.stringify({
+      version: 2,
+      currentAttributes: [0, 8, 8, 8],
+      cols: 100,
+      rows: 50,
+      history,
+      hscrolled: 0,
+      limit: 2000,
+      cursor: [0, 0],
+    });
+  const row = (index: number, text = "") =>
+    JSON.stringify({
+      row: index,
+      flags: 0,
+      used: text.length,
+      cells: [...text].map((char) => [0, 1, Buffer.from(char).toString("hex"), 0, 8, 8, 8, 0, 0]),
+    });
+  const tailSeed = () => [header(10), ...Array.from({ length: 53 }, (_, i) => row(7 + i))];
+  const hookBody = (rig: Rig) =>
+    [...rig.sim.written].reverse().find((command) => command.includes("capture-end"))!;
+  const seeded = async () => {
+    const rig = await startedRig();
+    const events = collect();
+    const handle = rig.channel.subscribePane("pane.alpha", events.onEvent, undefined, true);
+    completeSeed(rig, tailSeed(), "0 0 100 50");
+    return { rig, events, handle };
+  };
+
+  it("asks a native first open for the newest history that fits the seed budget", async () => {
+    const { rig } = await seeded();
+    try {
+      expect(hookBody(rig)).toContain("capture-pane -p -R -S -2571 -t %1");
+      expect(nativeSeedHistoryRows(100, 50)).toBe(2571);
+    } finally {
+      await rig.channel.dispose();
+    }
+  });
+
+  it("never reads more history than the channel's own history limit", async () => {
+    const rig = await startedRig({ historyLines: 100 });
+    const events = collect();
+    try {
+      rig.channel.subscribePane("pane.alpha", events.onEvent, undefined, true);
+      completeSeed(rig, tailSeed(), "0 0 100 50");
+      expect(hookBody(rig)).toContain("capture-pane -p -R -S -100 -t %1");
+    } finally {
+      await rig.channel.dispose();
+    }
+  });
+
+  it("seeds from a tail capture and says how many older rows it left out", async () => {
+    const { rig, events } = await seeded();
+    try {
+      expect(events.events.some((event) => event.type === "fault")).toBe(false);
+      const seed = events.events.find((event) => event.type === "seed");
+      expect(seed?.type).toBe("seed");
+      expect(seed).toHaveProperty("native.history", 3);
+      expect(seed).toHaveProperty("native.omittedHistory", 7);
+      expect(events.events.some((event) => event.type === "fault")).toBe(false);
+    } finally {
+      await rig.channel.dispose();
+    }
+  });
+
+  it("reads the rows just older than the requester's oldest row and answers in order", async () => {
+    const { rig, events, handle } = await seeded();
+    try {
+      events.events.length = 0;
+      expect(handle.requestNativeHistory({ endRow: 7, rows: 5, historySize: 10 })).toBe(true);
+      // tmux rows 2 to 6 of 10 are offsets -8 to -4 from the screen's top.
+      expect(rig.sim.written.at(-1)).toContain("capture-pane -p -R -S -8 -E -4 -t %1");
+      rig.sim.reply([header(10), row(2, "a"), row(3, "b"), row(4), row(5), row(6, "z")]);
+      expect(events.events).toHaveLength(1);
+      const answer = events.events[0]!;
+      if (answer.type !== "history" || !answer.piece) throw new Error("no piece");
+      expect(answer.piece.firstRow).toBe(2);
+      expect(answer.piece.historySize).toBe(10);
+      expect(answer.piece.cols).toBe(100);
+      expect(answer.piece.rows.map((r) => r.cells.map((c) => c.text).join(""))).toEqual([
+        "a",
+        "b",
+        "",
+        "",
+        "z",
+      ]);
+    } finally {
+      await rig.channel.dispose();
+    }
+  });
+
+  it("never asks past tmux's oldest row or for more than one piece", async () => {
+    const { rig, handle } = await seeded();
+    try {
+      expect(handle.requestNativeHistory({ endRow: 3, rows: 5, historySize: 10 })).toBe(true);
+      expect(rig.sim.written.at(-1)).toContain("capture-pane -p -R -S -10 -E -8 -t %1");
+      rig.sim.reply([header(10), row(0), row(1), row(2)]);
+      expect(handle.requestNativeHistory({ endRow: 9_000, rows: 9_000, historySize: 9_000 })).toBe(
+        true,
+      );
+      const piece = nativeHistoryPieceRows(100);
+      expect(rig.sim.written.at(-1)).toContain(`capture-pane -p -R -S -${piece} -E -1 -t %1`);
+    } finally {
+      await rig.channel.dispose();
+    }
+  });
+
+  it("answers null when the pane's output crossed the read, but not for a sibling's", async () => {
+    const { rig, events, handle } = await seeded();
+    try {
+      events.events.length = 0;
+      handle.requestNativeHistory({ endRow: 7, rows: 1, historySize: 10 });
+      rig.sim.output("%2", "sibling");
+      rig.sim.reply([header(10), row(6)]);
+      handle.requestNativeHistory({ endRow: 7, rows: 1, historySize: 10 });
+      rig.sim.output("%1", "crossed");
+      rig.sim.reply([header(10), row(6)]);
+      const answers = events.events.filter((event) => event.type === "history");
+      expect(answers.map((event) => event.type === "history" && event.piece !== null)).toEqual([
+        true,
+        false,
+      ]);
+      // The crossing output itself still went out, ahead of the answer.
+      expect(events.events.findIndex((event) => event.type === "delta")).toBeLessThan(
+        events.events.lastIndexOf(answers[1]!),
+      );
+    } finally {
+      await rig.channel.dispose();
+    }
+  });
+
+  it("answers null for a failed read, a screen row or rows out of order", async () => {
+    const { rig, events, handle } = await seeded();
+    try {
+      events.events.length = 0;
+      for (const [lines, ok] of [
+        [["no such pane"], false],
+        [[header(10), row(9), row(10)], true],
+        [[header(10), row(4), row(6)], true],
+        [[header(10)], true],
+      ] as const) {
+        handle.requestNativeHistory({ endRow: 7, rows: 2, historySize: 10 });
+        rig.sim.reply([...lines], ok);
+      }
+      expect(events.events.map((event) => event.type === "history" && event.piece)).toEqual([
+        null,
+        null,
+        null,
+        null,
+      ]);
+    } finally {
+      await rig.channel.dispose();
+    }
+  });
+
+  it("answers null when the viewer froze while the read was in flight", async () => {
+    const { rig, events, handle } = await seeded();
+    try {
+      events.events.length = 0;
+      handle.requestNativeHistory({ endRow: 7, rows: 1, historySize: 10 });
+      handle.freeze();
+      rig.sim.reply([header(10), row(6)]);
+      expect(events.events.filter((event) => event.type === "history")).toEqual([
+        { type: "history", piece: null },
+      ]);
+      expect(handle.requestNativeHistory({ endRow: 7, rows: 1, historySize: 10 })).toBe(false);
+    } finally {
+      await rig.channel.dispose();
+    }
+  });
+
+  it("answers null when a reseed began while the read was in flight", async () => {
+    const { rig, events, handle } = await seeded();
+    try {
+      events.events.length = 0;
+      handle.requestNativeHistory({ endRow: 7, rows: 1, historySize: 10 });
+      const read = rig.sim.written.length;
+      handle.reseed();
+      // The reseed's own commands queue behind the read; answer the read first.
+      expect(rig.sim.written.length).toBeGreaterThanOrEqual(read);
+      rig.sim.reply([header(10), row(6)]);
+      const answers = events.events.filter((event) => event.type === "history");
+      expect(answers).toEqual([{ type: "history", piece: null }]);
+      // While that reseed runs, nothing is read.
+      expect(handle.requestNativeHistory({ endRow: 7, rows: 1, historySize: 10 })).toBe(false);
+    } finally {
+      await rig.channel.dispose();
+    }
+  });
+
+  it("sends nothing for a viewer of the text capture or a request outside tmux's history", async () => {
+    const rig = await startedRig();
+    const events = collect();
+    try {
+      const handle = rig.channel.subscribePane("pane.alpha", events.onEvent);
+      completeSeed(rig, ["plain"], "0 0 100 50");
+      expect(events.events.some((event) => event.type === "seed")).toBe(true);
+      const written = rig.sim.written.length;
+      expect(handle.requestNativeHistory({ endRow: 7, rows: 1, historySize: 10 })).toBe(false);
+      expect(rig.sim.written.length).toBe(written);
+      const native = await seeded();
+      try {
+        const written = native.rig.sim.written.length;
+        for (const request of [
+          { endRow: 0, rows: 1, historySize: 10 },
+          { endRow: 7, rows: 0, historySize: 10 },
+          { endRow: 11, rows: 1, historySize: 10 },
+          { endRow: 7.5, rows: 1, historySize: 10 },
+        ])
+          expect(native.handle.requestNativeHistory(request)).toBe(false);
+        expect(native.rig.sim.written.length).toBe(written);
+      } finally {
+        await native.rig.channel.dispose();
+      }
+    } finally {
+      await rig.channel.dispose();
     }
   });
 });
