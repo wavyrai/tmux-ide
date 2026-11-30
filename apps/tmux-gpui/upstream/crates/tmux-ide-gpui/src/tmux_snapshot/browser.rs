@@ -230,8 +230,6 @@ pub(super) struct State {
     /// Home is live, but the session the user chose has too many panes to
     /// open; this names it and says what to do instead.
     pub home_notice: Option<String>,
-    /// The machine and session a remote copy must come from. Worker-owned.
-    pub remote_copy: super::remote_copy::Scope,
     /// Panes whose source the daemon closed; their headers say so (#701, #702).
     pub unavailable_panes: Vec<String>,
     pub native_frame_scope: Option<super::browser_native_preview::Route>,
@@ -251,6 +249,8 @@ pub(super) struct State {
     /// A pane on screen shows placeholder cells for an image the daemon no
     /// longer holds, as after a daemon restart (group H).
     pub images_lost: bool,
+    /// The machine and session a remote copy must come from. Worker-owned.
+    pub remote_copy: super::remote_copy::Scope,
     /// Prepared only by native transport; pipe publications cannot supply storage.
     #[cfg(target_os = "macos")]
     pub native_surfaces: Option<(DisplayFrame, Vec<crate::tmux_native_surface::Paint>)>,
@@ -689,7 +689,6 @@ impl Reader {
             pane_split: None,
             window_stream: false,
             home_notice: None,
-            remote_copy: super::remote_copy::Scope::default(),
             unavailable_panes: Vec::new(),
             native_frame_scope: p.native_frame_scope,
             native_retained_preview: p.native_retained_preview,
@@ -706,6 +705,7 @@ impl Reader {
             graphics: p.graphics,
             // The development bridge does not report lost images.
             images_lost: false,
+            remote_copy: super::remote_copy::Scope::default(),
             #[cfg(target_os = "macos")]
             native_surfaces: None,
         })
