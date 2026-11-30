@@ -1,5 +1,5 @@
 //! One machine's bridge lane (protocol v1): copies made by programs in that
-//! machine's panes. Only a daemon of 2.9.28 or later is asked, and only one
+//! machine's panes. Only a daemon of 2.9.29 or later is asked, and only one
 //! whose capabilities answer offers the bridge gets a connection; any other
 //! daemon gets none and the app behaves as before.
 //! Failure is sticky; reconnecting is the owner's decision, as for the

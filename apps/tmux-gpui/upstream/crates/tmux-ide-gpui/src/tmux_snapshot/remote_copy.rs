@@ -223,16 +223,23 @@ impl RemoteCopy {
                 Some((key, _, failures)) if *key == lane.key => failures.saturating_add(1),
                 _ => 0,
             };
-            let wait = match end {
-                BridgeEnd::Unsupported => UNSUPPORTED_RECHECK,
-                BridgeEnd::Failed(_) => RETRY_FIRST
-                    .saturating_mul(1u32.checked_shl(failures).unwrap_or(u32::MAX))
-                    .min(RETRY_CAP),
-            };
-            self.retry = Some((lane.key.clone(), now + wait, failures));
+            self.retry = Some((lane.key.clone(), now + wait_after(&end, failures), failures));
             self.lane = None;
         }
         events
+    }
+}
+
+/// How long a machine's lane waits before it is tried again. A daemon without
+/// the bridge (2.9.28 and older, or one that does not offer it) is asked again
+/// only every 10 minutes and shows nothing; a failed lane backs off from 2 s
+/// to a minute.
+pub(super) fn wait_after(end: &BridgeEnd, failures: u32) -> Duration {
+    match end {
+        BridgeEnd::Unsupported => UNSUPPORTED_RECHECK,
+        BridgeEnd::Failed(_) => RETRY_FIRST
+            .saturating_mul(1u32.checked_shl(failures).unwrap_or(u32::MAX))
+            .min(RETRY_CAP),
     }
 }
 

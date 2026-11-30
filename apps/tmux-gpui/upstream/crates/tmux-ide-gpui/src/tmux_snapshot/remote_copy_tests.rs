@@ -1,5 +1,8 @@
 #![allow(clippy::unwrap_used)]
-use super::{BridgeEvent, COPIED_FOR, Context, Focus, Offer, RemoteCopy, preview, size_label};
+use super::{
+    BridgeEvent, COPIED_FOR, Context, Focus, Offer, RemoteCopy, preview, size_label, wait_after,
+};
+use herdr_client::tmux_daemon::{BridgeEnd, RemoteBridgeError};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -263,4 +266,22 @@ fn the_bridge_never_reads_the_pasteboard() {
         "one send, one receive arm"
     );
     assert!(lane.contains("socket.send(Message::Text(wire::HELLO.into()))"));
+}
+
+/// A 2.9.28 daemon has no bridge: its lane ends unsupported, which shows
+/// nothing and is asked again only after 10 minutes, however often it ends.
+/// A lane that failed backs off 2 s, 4 s, … up to a minute.
+#[test]
+fn a_daemon_without_the_bridge_is_asked_again_only_every_ten_minutes() {
+    for failures in [0, 1, 5, 40] {
+        assert_eq!(
+            wait_after(&BridgeEnd::Unsupported, failures),
+            Duration::from_secs(600)
+        );
+    }
+    let failed = |failures| wait_after(&BridgeEnd::Failed(RemoteBridgeError::Closed), failures);
+    let waits: Vec<u64> = [0, 1, 2, 3, 4, 5, 6, 40]
+        .map(|failures| failed(failures).as_secs())
+        .into();
+    assert_eq!(waits, [2, 4, 8, 16, 32, 60, 60, 60]);
 }

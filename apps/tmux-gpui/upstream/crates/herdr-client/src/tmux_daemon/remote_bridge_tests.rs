@@ -16,7 +16,7 @@ struct Fixture {
 }
 /// A daemon of the first release with the bridge.
 fn fixture() -> Fixture {
-    fixture_at("2.9.28")
+    fixture_at("2.9.29")
 }
 fn fixture_at(version: &str) -> Fixture {
     let sandbox = super::super::tests::Sandbox::new();
@@ -239,12 +239,12 @@ fn an_older_daemon_gets_no_bridge_connection() {
     drop(server);
 }
 
-/// The bridge ships in 2.9.28. An earlier daemon, a pre-release or a
-/// version that is not a release number is never asked, even one that
-/// would answer the capabilities query with an offer.
+/// The bridge ships in 2.9.29; 2.9.28 shipped without it. An earlier
+/// daemon, a pre-release or a version that is not a release number is never
+/// asked, even one that would answer the capabilities query with an offer.
 #[test]
 fn a_daemon_before_the_bridge_release_is_never_asked() {
-    for version in ["2.9.27", "2.9.28-rc.1", "2.9", "2.10.0x"] {
+    for version in ["2.9.27", "2.9.28", "2.9.29-rc.1", "2.9", "2.10.0x"] {
         let fixture = fixture_at(version);
         let (requests, server) = daemon(fixture.listener, fixture.identity, offer(), |_| {
             panic!("a daemon before the bridge must not see an upgrade")
@@ -264,10 +264,10 @@ fn a_daemon_before_the_bridge_release_is_never_asked() {
     }
 }
 
-/// From 2.9.28 on, later releases are asked too.
+/// From 2.9.29 on, later releases are asked too.
 #[test]
 fn a_later_release_is_asked() {
-    for version in ["2.9.28", "2.9.100", "2.10.0", "3.0.0"] {
+    for version in ["2.9.29", "2.9.100", "2.10.0", "3.0.0"] {
         let fixture = fixture_at(version);
         let old = json!({"status":"ok","daemon":{},"capabilities":{}});
         let (requests, server) = daemon(fixture.listener, fixture.identity, old, |_| {

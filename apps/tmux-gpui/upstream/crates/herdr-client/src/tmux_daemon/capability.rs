@@ -200,10 +200,9 @@ fn issue_versions(
         daemon_version,
     )
 }
-/// The first daemon release with the per-machine bridge (remote copy). An
-/// earlier daemon is not asked for it at all. Not yet set by a release: the
-/// PM confirms it when 2.9.28 ships.
-const REMOTE_BRIDGE_SINCE: [u64; 3] = [2, 9, 28];
+/// The first daemon release with the per-machine bridge (remote copy): 2.9.29.
+/// 2.9.28 shipped without it. An earlier daemon is not asked for it at all.
+const REMOTE_BRIDGE_SINCE: [u64; 3] = [2, 9, 29];
 /// Whether the app may ask this daemon for the bridge. The daemon's
 /// capabilities answer still decides whether it offers one.
 pub(super) fn knows_remote_bridge(product_version: Option<&str>) -> bool {
