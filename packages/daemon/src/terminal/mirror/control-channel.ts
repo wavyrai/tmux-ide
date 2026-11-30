@@ -1192,6 +1192,8 @@ export interface MirrorControlChannelOptions {
   nowMicros?: () => number;
   /** Ask tmux to acknowledge kitty graphics commands (patched tmux; stock ignores it). */
   kittyGraphics?: boolean;
+  /** Raise the server's global history-limit to at least this many lines. */
+  minimumHistoryLimit?: number;
 }
 
 /**
@@ -1204,6 +1206,23 @@ export const KITTY_GRAPHICS_SETUP = [
   "set-option -gq kitty-graphics on",
   "set-environment -g TMUX_IDE_GRAPHICS kitty",
 ] as const;
+
+/**
+ * #861, owner decision of 30 Nov 2026: new panes keep 10,000 lines of history
+ * instead of tmux's default 2,000, the daemon's per-pane cap
+ * (DAEMON_HISTORY_ROW_CAP). The limit is server-wide and only raised, so a
+ * larger one the user set stays, and panes that already exist keep the limit
+ * they were created with.
+ */
+export const MINIMUM_HISTORY_LIMIT = 10_000;
+
+/** The set-option that raises a global history-limit read as `current`, or null. */
+export function historyLimitRaise(current: string | undefined, minimum: number): string | null {
+  if (!Number.isSafeInteger(minimum) || minimum <= 0) throw new RangeError("Invalid history limit");
+  const text = current?.trim() ?? "";
+  if (!/^\d+$/u.test(text) || Number(text) >= minimum) return null;
+  return `set-option -g history-limit ${minimum}`;
+}
 
 export function mirrorControlAttachArgs(
   options: Pick<
@@ -1365,6 +1384,12 @@ export class MirrorControlChannel implements MirrorChannelIo {
     }).then(() => {
       // One command per send: tmux answers a `;` list with one block per command.
       if (this.opts.kittyGraphics) for (const command of KITTY_GRAPHICS_SETUP) this.send(command);
+      const minimumHistoryLimit = this.opts.minimumHistoryLimit;
+      if (minimumHistoryLimit)
+        this.commandInline("show-options -gv history-limit", (reply) => {
+          const raise = reply.ok ? historyLimitRaise(reply.lines[0], minimumHistoryLimit) : null;
+          if (raise) this.send(raise);
+        });
       return this.initializeNativeViewer();
     });
   }
