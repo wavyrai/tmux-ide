@@ -95,10 +95,17 @@ fn shift_gesture(
 
 #[gpui::test]
 fn shift_click_on_a_link_opens_it_on_release(cx: &mut TestAppContext) {
-    for mouse in [None, Some(decode::MouseProtocol::Vt200), Some(decode::MouseProtocol::Any)] {
+    for mouse in [
+        None,
+        Some(decode::MouseProtocol::Vt200),
+        Some(decode::MouseProtocol::Any),
+    ] {
         let opened = shift_gesture(cx, mouse, |view, window, cx| {
             press(view, LINK, shift(), window, cx);
-            assert!(view.selection.is_some(), "the press starts a selection, not an open");
+            assert!(
+                view.selection.is_some(),
+                "the press starts a selection, not an open"
+            );
             release(view, LINK, shift(), window, cx);
             assert!(view.selection.is_none(), "the click leaves no selection");
         });
@@ -173,7 +180,10 @@ fn only_the_left_release_of_an_unbroken_press_opens(cx: &mut TestAppContext) {
 fn shift_click_where_there_is_no_link_is_unchanged(cx: &mut TestAppContext) {
     // (5, 8) is a file: URL, which is never opened.
     let opened = shift_gesture(cx, Some(decode::MouseProtocol::Any), |view, window, cx| {
-        assert!(view.terminal_web_link(view.test_cell_point(5.5, 8.5)).is_none());
+        assert!(
+            view.terminal_web_link(view.test_cell_point(5.5, 8.5))
+                .is_none()
+        );
         press(view, (5, 8), shift(), window, cx);
         assert!(view.selection.is_some(), "Shift starts a local selection");
         release(view, (5, 8), shift(), window, cx);
