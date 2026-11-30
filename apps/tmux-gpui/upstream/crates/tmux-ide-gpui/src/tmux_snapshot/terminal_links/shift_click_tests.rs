@@ -141,6 +141,35 @@ fn shift_drag_that_returns_to_the_press_cell_does_not_open(cx: &mut TestAppConte
 }
 
 #[gpui::test]
+fn only_the_left_release_of_an_unbroken_press_opens(cx: &mut TestAppContext) {
+    let other_button = shift_gesture(cx, None, |view, window, cx| {
+        press(view, LINK, shift(), window, cx);
+        let event = MouseUpEvent {
+            button: MouseButton::Right,
+            position: view.test_cell_point(f32::from(LINK.0) + 0.5, f32::from(LINK.1) + 0.5),
+            modifiers: shift(),
+            click_count: 1,
+            ..Default::default()
+        };
+        view.terminal_release(&event, window, cx);
+    });
+    assert!(other_button.is_none(), "a right-button release");
+    let lost_press = shift_gesture(cx, None, |view, window, cx| {
+        press(view, LINK, shift(), window, cx);
+        // A move with no button down: the press ended where the app could not see it.
+        let event = MouseMoveEvent {
+            position: view.test_cell_point(f32::from(LINK.0) + 0.5, f32::from(LINK.1) + 0.5),
+            pressed_button: None,
+            modifiers: shift(),
+            ..Default::default()
+        };
+        view.terminal_drag(&event, window, cx);
+        release(view, LINK, shift(), window, cx);
+    });
+    assert!(lost_press.is_none(), "a release after the press was lost");
+}
+
+#[gpui::test]
 fn shift_click_where_there_is_no_link_is_unchanged(cx: &mut TestAppContext) {
     // (5, 8) is a file: URL, which is never opened.
     let opened = shift_gesture(cx, Some(decode::MouseProtocol::Any), |view, window, cx| {
