@@ -199,6 +199,29 @@ impl Gate {
         );
     }
 }
+/// For tests: saved machine `machine` stops being retried, by a failure only
+/// the user can fix or by the user disconnecting it.
+#[cfg(test)]
+impl Gate {
+    pub(in super::super) fn give_up_for_test(
+        &mut self,
+        machine: &str,
+        incarnation: uuid::Uuid,
+        disconnected: bool,
+    ) {
+        use herdr_client::tmux_daemon::Error as DaemonError;
+        if disconnected {
+            self.disconnected.insert(machine.into());
+        } else {
+            self.recovery.failed(
+                machine,
+                incarnation,
+                &DaemonError::RequestStatus(401),
+                Instant::now(),
+            );
+        }
+    }
+}
 #[cfg(all(test, unix))]
 #[path = "browser_native_local_fleet_agents_tests.rs"]
 mod tests;

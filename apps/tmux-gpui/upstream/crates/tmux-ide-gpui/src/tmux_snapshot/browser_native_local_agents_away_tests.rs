@@ -318,3 +318,46 @@ fn a_slot_is_kept_only_for_the_same_machine_and_workspace() {
     assert_eq!(rebuilt(&before, &after, "spark"), 0);
     assert_eq!(rebuilt(&before, &after, "mini"), 0);
 }
+
+/// Review round 2: a machine that is not retried, because of a failure only
+/// the user can fix or because the user disconnected it, loses its rows on
+/// Home; the other machine's rows are not redrawn.
+#[test]
+fn a_machine_that_is_not_retried_loses_its_rows_on_home() {
+    for disconnected in [false, true] {
+        let (mut local, _events) = window(false);
+        local.foreground = false;
+        let route = uuid::Uuid::new_v4();
+        let mut gate = Gate::default();
+        configure(&mut gate, view(&["alpha"], &["one", "two"], route), 1);
+        observe_loading(&mut gate);
+        gate.catalog = (gate.contexts.iter())
+            .filter(|c| c.machine == "local")
+            .cloned()
+            .collect();
+        gate.catalog_total = 1;
+        let before = gate.publication();
+        local.agents = gate;
+        local.state.home_agents = Some(before.clone());
+        local.background_fleet.away_for_test(
+            "spark",
+            "Spark",
+            route,
+            catalog("spark", &["one", "two"]),
+        );
+        local
+            .background_fleet
+            .give_up_for_test("spark", route, disconnected);
+        local.agent_tick().unwrap();
+        let shown = local.state.home_agents.clone().unwrap();
+        assert!(
+            drawn(&shown, "spark").is_empty(),
+            "disconnected {disconnected}: the rows of a machine not retried stay"
+        );
+        assert_eq!(
+            rebuilt(&before, &shown, "local"),
+            0,
+            "disconnected {disconnected}"
+        );
+    }
+}
