@@ -125,6 +125,29 @@ struct Local {
     /// The session to reopen after a restart of the terminal loop (#878).
     resume: Option<resume::Resume>,
 }
+/// What a remote copy must come from: this machine, and the tmux session of
+/// the open route as the catalog names it by the route's live id. The daemon
+/// names a copy by that tmux session; the route's workspace name is another
+/// name for it. A route the catalog does not list takes no copy.
+fn remote_copy_scope(
+    machine: &str,
+    active: Option<&Route>,
+    state: &State,
+) -> crate::tmux_snapshot::remote_copy::Scope {
+    let session = active.and_then(|route| {
+        (state.fleet.as_ref()?.groups.iter())
+            .flat_map(|group| &group.sessions)
+            .find(|session| session.session_id.as_deref() == Some(route.target.live.as_str()))
+            .map(|session| session.name.clone())
+    });
+    crate::tmux_snapshot::remote_copy::Scope {
+        machine: machine.to_owned(),
+        session,
+    }
+}
+#[cfg(test)]
+#[path = "browser_native_local_remote_copy_tests.rs"]
+mod remote_copy_tests;
 pub(in crate::tmux_snapshot) fn start(
     record: PathBuf,
     kitty: crate::tmux_snapshot::kitty_graphics::Store,
@@ -319,6 +342,7 @@ impl Local {
         state.pane_held = self.recovery.as_ref().and_then(reconnect::Recovery::held);
         state.home_fault = state.surface == Surface::Home && self.home.fault().is_some();
         state.window_stream = (self.active.as_ref()).is_some_and(|route| route.window.is_some());
+        state.remote_copy = remote_copy_scope(&self.machine_label, self.active.as_ref(), &state);
         state.act = home_recovery::act(self.home.fault(), &state);
         // Shown on Home only, and only while the list that reported it is
         // live: a terminal names its own service, which may be another

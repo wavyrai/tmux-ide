@@ -80,6 +80,10 @@ name = "tmux_native_journey"
 required-features = ["integration-test"]
 
 [[example]]
+name = "remote_copy_live"
+required-features = ["integration-test"]
+
+[[example]]
 name = "capture_window"
 required-features = ["visual-capture"]
 

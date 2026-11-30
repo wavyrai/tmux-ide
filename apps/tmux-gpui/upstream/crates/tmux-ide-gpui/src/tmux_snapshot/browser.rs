@@ -249,6 +249,8 @@ pub(super) struct State {
     /// A pane on screen shows placeholder cells for an image the daemon no
     /// longer holds, as after a daemon restart (group H).
     pub images_lost: bool,
+    /// The machine and session a remote copy must come from. Worker-owned.
+    pub remote_copy: super::remote_copy::Scope,
     /// Prepared only by native transport; pipe publications cannot supply storage.
     #[cfg(target_os = "macos")]
     pub native_surfaces: Option<(DisplayFrame, Vec<crate::tmux_native_surface::Paint>)>,
@@ -703,6 +705,7 @@ impl Reader {
             graphics: p.graphics,
             // The development bridge does not report lost images.
             images_lost: false,
+            remote_copy: super::remote_copy::Scope::default(),
             #[cfg(target_os = "macos")]
             native_surfaces: None,
         })
