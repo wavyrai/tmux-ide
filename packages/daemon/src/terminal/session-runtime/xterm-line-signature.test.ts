@@ -63,18 +63,22 @@ describe("lineDataSignature", () => {
   });
 
   it("differs when any one word of a line longer than one string chunk changes", () => {
-    const cells = 4_096;
-    const base = new Uint32Array(cells * 3);
+    // 1,200 cells of alternating styles give 8,402 units: just past one
+    // 8,192-unit chunk, so the line is long enough and the sweep stays fast.
+    const cells = 1_200;
+    const line = new Uint32Array(cells * 3);
     for (let cell = 0; cell < cells; cell++)
-      base.set([0x400041 + (cell % 26), cell % 2 ? 0x2000000 | cell : 0, cell % 3], cell * 3);
-    const signature = lineDataSignature(base)!;
-    expect(signature.length).toBeGreaterThan(3 * 8_192);
+      line.set([0x400041 + (cell % 26), cell % 2 ? 0x2000000 | cell : 0, cell % 3], cell * 3);
+    const signature = lineDataSignature(line)!;
+    expect(signature.length).toBeGreaterThan(8_192);
     // Each half of each word on its own: a chunking slip can drop one unit.
-    for (let index = 0; index < base.length; index++)
+    for (let index = 0; index < line.length; index++)
       for (const half of [0xffff, 0xffff0000]) {
-        const changed = base.slice();
-        changed[index] = (changed[index]! ^ half) >>> 0;
-        if (lineDataSignature(changed) === signature) expect.fail(`word ${index} half ${half}`);
+        const word = line[index]!;
+        line[index] = (word ^ half) >>> 0;
+        const changed = lineDataSignature(line);
+        line[index] = word;
+        if (changed === signature) expect.fail(`word ${index} half ${half}`);
       }
   });
   it("keeps run lengths of 256 cells and more", () => {
