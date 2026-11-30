@@ -36,6 +36,7 @@ import { execFile } from "node:child_process";
  * ownership, PTY-path changes.
  */
 import {
+  MINIMUM_HISTORY_LIMIT,
   MirrorControlChannel,
   type MirrorChannelHandlers,
   type MirrorChannelIo,
@@ -914,6 +915,7 @@ export class MirrorService {
               configFile: this.opts.configFile,
               pauseAfterSeconds: this.opts.pauseAfterSeconds,
               kittyGraphics: this.opts.kittyGraphics ?? process.env.TMUX_IDE_KITTY_GRAPHICS !== "0",
+              minimumHistoryLimit: MINIMUM_HISTORY_LIMIT,
               nowMicros: this.opts.nowMicros,
               nativeViewer: ownedViewer?.controlOptions(),
               nativeViewerReady: ownedViewer

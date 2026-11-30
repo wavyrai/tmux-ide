@@ -767,14 +767,16 @@ function projectRowCached(
 ): TerminalReplicaRow {
   const line = buffer.getLine(index);
   const cacheKey = (line as unknown as { _line?: object } | undefined)?._line ?? line;
+  let signature: string | null = null;
   if (line && cacheKey) {
     const data = lineData(line);
-    const combined = lineCombinedSignature(line);
+    signature = data ? lineDataSignature(data) : null;
     const prior = cache.get(cacheKey);
     if (
       prior &&
-      rawRowsEqual(prior.data, data) &&
-      prior.combined === combined &&
+      signature !== null &&
+      prior.signature === signature &&
+      prior.combined === lineCombinedSignature(line) &&
       prior.wrapped === line.isWrapped
     )
       return prior.row;
@@ -802,9 +804,9 @@ function projectRowCached(
     );
   }
   const row = builder.finish(line?.isWrapped ?? false);
-  if (line && cacheKey)
+  if (line && cacheKey && signature !== null)
     cache.set(cacheKey, {
-      data: lineData(line)?.slice() ?? null,
+      signature,
       combined: lineCombinedSignature(line),
       wrapped: line.isWrapped,
       row,
@@ -813,7 +815,8 @@ function projectRowCached(
 }
 
 interface CachedRow {
-  readonly data: Uint32Array | null;
+  /** lineDataSignature of the line's words when `row` was projected from them. */
+  readonly signature: string;
   readonly combined: string;
   readonly wrapped: boolean;
   readonly row: TerminalReplicaRow;
@@ -833,11 +836,44 @@ function lineCombinedSignature(line: object): string {
     .join(";");
 }
 
-function rawRowsEqual(left: Uint32Array | null, right: Uint32Array | null): boolean {
-  if (!left || !right || left.length !== right.length) return false;
-  for (let index = 0; index < left.length; index += 1)
-    if (left[index] !== right[index]) return false;
-  return true;
+const SIGNATURE_UNITS: number[] = [];
+
+/**
+ * An exact string form of a line's cell words (three per cell: content, fg,
+ * bg), so a cached row costs a short string instead of a copy of the words.
+ * Equal signatures mean equal words: the string is the cell count (two
+ * units), the low 16 bits of every content word, then runs of cells sharing
+ * the rest of their words as (length, content >>> 16, fg low, fg high, bg
+ * low, bg high). The words can be decoded back from it, so no two different
+ * lines share a signature. Null when the words do not form whole cells.
+ */
+export function lineDataSignature(data: Uint32Array): string | null {
+  const cells = data.length / 3;
+  if (!Number.isInteger(cells) || cells > 0xffff) return null;
+  const units = SIGNATURE_UNITS;
+  units.length = 0;
+  units.push(cells & 0xffff, 0);
+  for (let cell = 0; cell < cells; cell += 1) units.push(data[cell * 3]! & 0xffff);
+  let cell = 0;
+  while (cell < cells) {
+    const high = data[cell * 3]! >>> 16;
+    const fg = data[cell * 3 + 1]!;
+    const bg = data[cell * 3 + 2]!;
+    let end = cell + 1;
+    while (
+      end < cells &&
+      data[end * 3]! >>> 16 === high &&
+      data[end * 3 + 1] === fg &&
+      data[end * 3 + 2] === bg
+    )
+      end += 1;
+    units.push(end - cell, high, fg & 0xffff, fg >>> 16, bg & 0xffff, bg >>> 16);
+    cell = end;
+  }
+  let signature = "";
+  for (let start = 0; start < units.length; start += 8192)
+    signature += String.fromCharCode.apply(null, units.slice(start, start + 8192));
+  return signature;
 }
 
 function cellColorKind(
