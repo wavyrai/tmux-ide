@@ -1,0 +1,115 @@
+import {
+  chmodSync,
+  closeSync,
+  existsSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  renameSync,
+  writeFileSync,
+  writeSync,
+} from "node:fs";
+import { join } from "node:path";
+import {
+  applyLoggedEvent,
+  type ChatId,
+  type ChatItem,
+  type ChatLoggedEvent,
+  type ChatSnapshot,
+  type ChatStatus,
+} from "./chat-model.js";
+
+/**
+ * A chat's history on the code machine: `<root>/<chatId>/events.jsonl`, one
+ * logged event per line in seq order and never rewritten, plus
+ * `snapshot.json`, the folded chat at some seq. Both are 0600 in a 0700
+ * directory.
+ */
+
+export const EVENTS_FILE = "events.jsonl";
+export const SNAPSHOT_FILE = "snapshot.json";
+export const SNAPSHOT_BYTE_CAP = 4 * 1024 * 1024;
+
+export class ChatEventLog {
+  private fd: number | null;
+  readonly dir: string;
+
+  constructor(root: string, chatId: ChatId) {
+    mkdirSync(root, { recursive: true, mode: 0o700 });
+    this.dir = join(root, chatId);
+    mkdirSync(this.dir, { recursive: true, mode: 0o700 });
+    chmodSync(this.dir, 0o700);
+    const path = join(this.dir, EVENTS_FILE);
+    this.fd = openSync(path, "a", 0o600);
+    chmodSync(path, 0o600);
+  }
+
+  append(event: ChatLoggedEvent): void {
+    if (this.fd === null) return;
+    writeSync(this.fd, `${JSON.stringify(event)}\n`);
+  }
+
+  writeSnapshot(snapshot: ChatSnapshot, byteCap = SNAPSHOT_BYTE_CAP): void {
+    const path = join(this.dir, SNAPSHOT_FILE);
+    const temp = `${path}.${process.pid}.tmp`;
+    writeFileSync(temp, serializeSnapshot(snapshot, byteCap), { mode: 0o600 });
+    chmodSync(temp, 0o600);
+    renameSync(temp, path);
+  }
+
+  close(): void {
+    if (this.fd === null) return;
+    closeSync(this.fd);
+    this.fd = null;
+  }
+}
+
+/** Drops the oldest items until the snapshot fits the cap, and counts them. */
+export function serializeSnapshot(snapshot: ChatSnapshot, byteCap: number): string {
+  let kept = snapshot.items;
+  let omitted = snapshot.omittedItems;
+  let text = JSON.stringify(snapshot);
+  while (Buffer.byteLength(text) > byteCap && kept.length > 0) {
+    const drop = Math.max(1, Math.ceil(kept.length / 8));
+    kept = kept.slice(drop);
+    omitted += drop;
+    text = JSON.stringify({ ...snapshot, items: kept, omittedItems: omitted });
+  }
+  return text;
+}
+
+export interface LoadedChat {
+  readonly seq: number;
+  readonly status: ChatStatus | null;
+  readonly items: readonly ChatItem[];
+  readonly omittedItems: number;
+}
+
+/** Rebuilds a chat from its snapshot plus the logged events after the snapshot's seq. */
+export function loadChatFromDisk(options: { root: string; chatId: ChatId }): LoadedChat {
+  const dir = join(options.root, options.chatId);
+  const snapshotPath = join(dir, SNAPSHOT_FILE);
+  const snapshot = existsSync(snapshotPath)
+    ? (JSON.parse(readFileSync(snapshotPath, "utf8")) as ChatSnapshot)
+    : null;
+  const items: ChatItem[] = snapshot ? [...snapshot.items] : [];
+  let seq = snapshot?.seq ?? 0;
+  let status = snapshot?.status ?? null;
+  const eventsPath = join(dir, EVENTS_FILE);
+  const lines = existsSync(eventsPath) ? readFileSync(eventsPath, "utf8").split("\n") : [];
+  for (const line of lines) {
+    if (line.trim().length === 0) continue;
+    let event: ChatLoggedEvent;
+    try {
+      event = JSON.parse(line) as ChatLoggedEvent;
+    } catch {
+      break;
+    }
+    if (event.seq <= seq) continue;
+    if (event.seq !== seq + 1) break;
+    seq = event.seq;
+    if (event.type === "chat.state") status = event.status;
+    else applyLoggedEvent(items, event);
+  }
+  return { seq, status, items, omittedItems: snapshot?.omittedItems ?? 0 };
+}
