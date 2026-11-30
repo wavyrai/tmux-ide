@@ -980,6 +980,8 @@ mod fit_test_support;
 
 #[cfg(feature = "integration-test")]
 pub(crate) mod journey_probe;
+#[cfg(feature = "integration-test")]
+pub(crate) use remote_copy::probe as remote_copy_probe;
 
 #[cfg(test)]
 #[path = "tmux_snapshot/preview_window_tests.rs"]

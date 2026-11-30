@@ -52,3 +52,9 @@ pub fn run_tmux() -> std::process::ExitCode {
 pub fn run_tmux_journey_probe() -> anyhow::Result<()> {
     tmux_snapshot::journey_probe::run()
 }
+
+/// Opt-in live check of remote copy on the real pasteboard; no window.
+#[cfg(feature = "integration-test")]
+pub fn run_remote_copy_probe() -> anyhow::Result<()> {
+    tmux_snapshot::remote_copy_probe::run()
+}

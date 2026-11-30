@@ -422,6 +422,9 @@ impl SnapshotView {
     }
 }
 
+#[cfg(feature = "integration-test")]
+#[path = "remote_copy_probe.rs"]
+pub(crate) mod probe;
 #[cfg(test)]
 #[path = "remote_copy_tests.rs"]
 mod tests;
