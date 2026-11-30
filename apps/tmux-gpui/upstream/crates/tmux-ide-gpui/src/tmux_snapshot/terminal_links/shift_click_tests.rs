@@ -40,7 +40,6 @@ fn drag(
         position: view.test_cell_point(f32::from(column) + 0.5, f32::from(row) + 0.5),
         pressed_button: Some(MouseButton::Left),
         modifiers,
-        ..Default::default()
     };
     view.terminal_drag(&event, window, cx);
 }
@@ -57,7 +56,6 @@ fn release(
         position: view.test_cell_point(f32::from(column) + 0.5, f32::from(row) + 0.5),
         modifiers,
         click_count: 1,
-        ..Default::default()
     };
     view.terminal_release(&event, window, cx);
 }
@@ -156,7 +154,6 @@ fn only_the_left_release_of_an_unbroken_press_opens(cx: &mut TestAppContext) {
             position: view.test_cell_point(f32::from(LINK.0) + 0.5, f32::from(LINK.1) + 0.5),
             modifiers: shift(),
             click_count: 1,
-            ..Default::default()
         };
         view.terminal_release(&event, window, cx);
     });
@@ -168,7 +165,6 @@ fn only_the_left_release_of_an_unbroken_press_opens(cx: &mut TestAppContext) {
             position: view.test_cell_point(f32::from(LINK.0) + 0.5, f32::from(LINK.1) + 0.5),
             pressed_button: None,
             modifiers: shift(),
-            ..Default::default()
         };
         view.terminal_drag(&event, window, cx);
         release(view, LINK, shift(), window, cx);
