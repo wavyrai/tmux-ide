@@ -426,6 +426,18 @@ describe("chat lane: subscribe", () => {
     ).toMatchObject({ type: "catchup" });
   });
 
+  it("uses the replay byte cap, not the snapshot cap, to choose a snapshot", async () => {
+    const { fixture, session, chatId } = await withChat({}, { maxReplayBytes: 2000 });
+    const mark = session.snapshot().seq;
+    await session.prompt({ viewer: "test", text: `echo ${"b".repeat(3000)}` });
+    await session.settled();
+    const lane = await open(fixture);
+    lane.send({ type: "subscribe", chatId, afterSeq: mark });
+    expect(
+      await until(lane, (frame) => frame.type === "catchup" || frame.type === "snapshot"),
+    ).toMatchObject({ type: "snapshot", snapshot: { seq: session.snapshot().seq } });
+  });
+
   it("sends a replay over the event cap as the snapshot, then live events", async () => {
     const { fixture, session, chatId } = await withChat({}, { maxReplayEvents: 3 });
     await session.prompt({ viewer: "test", text: "stream" });
