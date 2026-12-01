@@ -113,6 +113,11 @@ describe("legacy standalone server /ws/pty", () => {
     expect(await upgrade(port, {})).toBe("http-401");
     expect(await upgrade(port, { Authorization: "Bearer wrong" })).toBe("http-401");
     expect(await upgrade(port, { Authorization: `Bearer ${token}x` })).toBe("http-401");
+    const flipped = [...token]
+      .map((c) => (c === c.toUpperCase() ? c.toLowerCase() : c.toUpperCase()))
+      .join("");
+    expect(await upgrade(port, { Authorization: `Bearer ${flipped}` })).toBe("http-401");
+    expect(await upgrade(port, { Authorization: `Bearer  ${token}` })).toBe("http-401");
     expect(await upgrade(port, { Authorization: `Bearer ${token}` })).toBe("open");
     // A token in the URL is never read, even the right one.
     expect(await upgrade(port, {}, `?token=${token}`)).toBe("http-401");

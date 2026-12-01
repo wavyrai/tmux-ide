@@ -126,6 +126,8 @@ function rawUpgradeStatus(
 }
 
 const bearer = (token: string) => ({ Authorization: `Bearer ${token}` });
+const flipCase = (value: string) =>
+  [...value].map((c) => (c === c.toUpperCase() ? c.toLowerCase() : c.toUpperCase())).join("");
 
 describe.each(ROUTES)("legacy upgrade %s on a loopback daemon", (route) => {
   it("refuses a cross-origin page even with the right credential", async () => {
@@ -205,6 +207,8 @@ describe.each(ROUTES)("legacy upgrade %s on a loopback daemon", (route) => {
     const { port } = await startDaemonSockets({ bindHostname: "127.0.0.1", authToken: null });
     expect(await connect(port, route, bearer(`${BYPASS}x`))).toBe("refused-by-policy");
     expect(await connect(port, route, bearer(""))).toBe("refused-by-policy");
+    expect(await connect(port, route, bearer(flipCase(BYPASS)))).toBe("refused-by-policy");
+    expect(await connect(port, route, bearer(` ${BYPASS}`))).toBe("refused-by-policy");
   });
 
   it("refuses the loopback bypass even when a remote token is configured", async () => {

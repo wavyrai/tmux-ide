@@ -45,6 +45,8 @@ function mintToken(port: number, headers: Record<string, string> = {}, query = "
 }
 
 const bearer = (token: string) => ({ Authorization: `Bearer ${token}` });
+const flipCase = (value: string) =>
+  [...value].map((c) => (c === c.toUpperCase() ? c.toLowerCase() : c.toUpperCase())).join("");
 
 describe("/api credential on a loopback daemon", () => {
   const loopback = { bindHostname: "127.0.0.1", localBypassToken: BYPASS, ownerToken: OWNER };
@@ -63,6 +65,12 @@ describe("/api credential on a loopback daemon", () => {
     expect((await mintToken(port, bearer(`${BYPASS}x`))).status).toBe(401);
     expect((await mintToken(port, { Authorization: "Bearer " })).status).toBe(401);
     expect((await mintToken(port, { Authorization: BYPASS })).status).toBe(401);
+    // Exact means case and whitespace too (HTTP strips trailing whitespace).
+    for (const token of [BYPASS, OWNER]) {
+      expect((await mintToken(port, bearer(flipCase(token)))).status).toBe(401);
+      expect((await mintToken(port, bearer(` ${token}`))).status).toBe(401);
+      expect((await mintToken(port, bearer(`\t${token}`))).status).toBe(401);
+    }
   });
 
   it("serves the local bypass and the owner credential", async () => {
