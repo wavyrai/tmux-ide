@@ -42,6 +42,7 @@ const ACTION_COMMAND_METADATA: Record<ActionName, ActionCommandMetadata> = {
   "workspace.open": { label: "Open config-free workspace", category: "workspace" },
   "workspace.open.prepare": { label: "Prepare workspace handoff", category: "workspace" },
   "workspace.session.create": { label: "Create session", category: "workspace" },
+  "workspace.chat.create": { label: "New agent chat", category: "workspace" },
   "fleet.agent.mutate": { label: "Manage fleet agent", category: "workspace" },
   "fleet.agent.provision": { label: "Create fleet agent", category: "workspace" },
   "workspace.open.commit": { label: "Commit workspace handoff", category: "workspace" },
