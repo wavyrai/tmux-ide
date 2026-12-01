@@ -2,6 +2,24 @@
 
 All notable changes to this project will be documented in this file.
 
+## 2.9.29
+
+Daemon and CLI:
+
+- A copy that a program in a pane makes with OSC 52 reaches the Mac app, from this Mac or from a remote machine (#465). The daemon reports it on a per-machine connection, `GET /api/v2/bridge`, which it offers only when asked with `POST /api/v2/capabilities?remoteBridge=1`. Only the clipboard selection counts (`c`, or empty). A read request (`?`) gets no reply and no report. A copy over 1 MiB is refused with its size. Each pane reports at most one copy per 250 ms, and the last copy in that time wins. Nothing is kept for a later connection. Apps before 0.1.23 never ask, so nothing changes for them.
+- New panes keep 10,000 lines of history instead of tmux's default 2,000 (#492). The daemon's own cap was already 10,000 rows. When the daemon attaches to a tmux server, it raises tmux's global `history-limit` to 10,000 if it is lower, including a lower value from your tmux config. It never lowers a larger limit. The new limit applies to panes created after that; panes that already exist keep theirs.
+- The daemon stores a pane's rows compactly, so the longer history costs little more memory (#492). Equal cells share one object, and the row cache keeps a signature of each line instead of a copy. One pane at 80 columns with 10,000 lines of history takes 25 to 28 MiB of daemon heap. In 2.9.28 a pane with 2,000 lines took 20 to 23 MiB, so the new pane costs 1.1 to 1.5 times as much (1.5 times for plain text). Without the compaction, 10,000 lines would take 95 to 113 MiB. tmux keeps its own copy of the same lines, and that memory is not counted here.
+
+Mac app 0.1.23 (with this daemon where noted):
+
+- A copy made by a program in a pane lands on the Mac clipboard, on this Mac and on remote machines (#470, needs daemon 2.9.29 on the machine that runs tmux). The app copies at once only when the pane is the selected pane of the active window and you typed in it in the last 2 s. The pane's header then shows "Copied from <machine>: " and the first 40 characters for 1.5 s. Any other copy waits in that pane's header as "Copy 12 KB from <machine>?", with a button that copies it once and one that dismisses it; a newer copy replaces it. A copy over 1 MiB shows "Copy from <machine> too large" with its size for 4 s. The app never reads the clipboard for this. An older daemon is never asked.
+- The setup guide has a second step, "Your machines" (#468). It lists this Mac and each saved machine with its status. Add a machine by typing `user@host` or an SSH alias, or click a Host from your `~/.ssh/config` (literal names only, Includes followed, nothing run). A machine that can't connect stays saved and shows ssh's own reason, with "Copy details" and "Try again". Continue reads "Skip for now" until a machine is added.
+- A pane holds up to 10,000 lines of scrollback, and scrolling up keeps loading older lines until that limit or the start of the daemon's history (#471). Before, the app held about 250 lines at 80 columns. Rows are stored compactly: 10,000 lines of coloured text take about 3 MiB at 80 columns, and a pane holds at most 16 MiB.
+- A session created or ended on one machine changes only that session's rows in Home and the sidebar (#490, #885). Before, every agent row on every machine went back to "Discovering agents…". Switching to another session on the same machine keeps the sidebar's agent rows. A machine that is away keeps its last known rows, which can't be clicked until it answers again. While rows are on screen and a session is read, Home's status says "Updating…".
+- A saved machine whose daemon restarts is reconnected without a click (#490, #887). Each machine retries on its own backoff, which grows to at most 5 minutes with some randomness, and a Home reload no longer resets it. The backoff starts over after 30 s of stable connection.
+- Shift+click on a web link in the selected pane opens it in your browser (#491, #889). A Shift+drag that starts on a link still selects text. Cmd+click and Ctrl+click still open on press. Keyboard shortcuts lists Shift-click with them.
+- Two app tests that could fail on a busy CI runner now wait for the state they check (#493).
+
 ## 2.9.28
 
 Daemon and CLI:
