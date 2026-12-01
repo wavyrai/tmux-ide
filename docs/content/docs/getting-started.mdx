@@ -209,18 +209,18 @@ removes the launcher, preserves sessions and settings in `~/.tmux-ide`, and leav
 runtime files available for processes that are still running. After those processes
 have exited, you can remove `~/.local/share/tmux-ide/releases` to reclaim the space.
 
-The installer retains at most eight marked releases and refuses a ninth until
-cleanup. To reclaim retired versions, first close every tmux-ide app and stop its
-daemon and any supervisor service. Ordinary tmux sessions may stay running. Then:
+The installer keeps at most eight marked releases. When an install or update
+needs room for another, it removes the old ones by itself and says how many. To
+reclaim the space now, without installing:
 
 ```bash
 sh install.sh --prune --yes --prefix "$HOME/.local"
 ```
 
-`--yes` confirms that those processes have stopped; the installer does not stop
-or detect them for you. Cleanup preserves the current and previous rollback
-releases, settings, and unrecognized files. Releases installed by an older script
-without a release marker are left for manual review.
+Both keep the current and previous rollback releases, any release a running
+process uses (a tmux server or daemon started from it), settings, and
+unrecognized files. You don't need to stop anything first. Releases installed by
+an older script without a release marker are left for manual review.
 
 ## Troubleshooting
 
