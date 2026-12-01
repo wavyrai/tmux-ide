@@ -17,6 +17,14 @@ use std::{
 const MISS: Duration = Duration::from_secs(15);
 
 static ROUNDS: Rounds = Rounds::new();
+/// Rounds started in this process, for [`rounds_started`].
+static STARTED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// How many probe rounds this process has started: lets the app's tests see
+/// that a network change reaches the route probe, without a route.
+pub(super) fn rounds_started() -> u64 {
+    STARTED.load(std::sync::atomic::Ordering::Acquire)
+}
 
 pub(super) fn probe_routes() {
     let (rounds, routes, limit) = app();
@@ -66,6 +74,7 @@ fn run_rounds(rounds: &Rounds, routes: impl Fn() -> Vec<SharedRoute>, limit: Dur
     }
     let _abandon = Abandon(rounds);
     loop {
+        STARTED.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
         probe_each(&routes(), limit);
         if !rounds.finished() {
             break;

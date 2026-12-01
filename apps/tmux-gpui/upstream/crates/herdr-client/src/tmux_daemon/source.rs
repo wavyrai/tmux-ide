@@ -56,6 +56,14 @@ pub fn probe_routes() {
     #[cfg(unix)]
     wake::probe_routes();
 }
+/// Wake probe rounds this process has started, for the app's tests.
+#[doc(hidden)]
+pub fn route_probe_rounds() -> u64 {
+    #[cfg(unix)]
+    return wake::rounds_started();
+    #[cfg(not(unix))]
+    0
+}
 #[cfg(unix)]
 #[path = "source_wake.rs"]
 mod wake;
