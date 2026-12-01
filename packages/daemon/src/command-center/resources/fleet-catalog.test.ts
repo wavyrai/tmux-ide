@@ -8,6 +8,7 @@ import {
 } from "@tmux-ide/contracts";
 import { fleetCatalogRevisionForFacts, projectFleetCatalog } from "./fleet-catalog.ts";
 import { readAdoptedFleet, type FleetPaneFacts, type FleetSessionFacts } from "../discovery.ts";
+import { manualPaneTeamStamp } from "../../terminal/attachments/manual-pane-team.ts";
 
 const DAEMON: DaemonInstanceIdentity = {
   protocolVersion: 1,
@@ -365,7 +366,7 @@ describe("chat panes (#892)", () => {
     JSON.stringify({ version: 1, pid, chatId: "chat_abc", harness });
   // tmux `qa` escapes the option as one argument.
   const quoted = (value: string) => `"${value.replaceAll("\\", "\\\\").replaceAll('"', '\\"')}"`;
-  const paneLine = (paneId: string, pid: number, chat: string | null, name = "") =>
+  const paneLine = (paneId: string, pid: number, chat: string | null, name = "", team = "") =>
     [
       "alpha",
       paneId,
@@ -382,7 +383,7 @@ describe("chat panes (#892)", () => {
       quoted("tmux-ide chat"),
       quoted(name),
       "",
-      "",
+      team,
       ...(chat === null ? [] : [chat]),
       SENTINEL,
     ].join(SEP);
@@ -421,6 +422,18 @@ describe("chat panes (#892)", () => {
       ["%4", null],
       ["%5", null],
       ["%6", null],
+    ]);
+  });
+
+  it("still reads the team stamp before the chat field", () => {
+    const team = manualPaneTeamStamp("Chat crew", process.pid);
+    const sessions = fleet([
+      paneLine("%1", process.pid, quoted(optionFor(process.pid)), "", team),
+      paneLine("%2", process.pid, null, "", team),
+    ]);
+    expect(sessions[0]!.panes.map((p) => [p.team?.name, p.chat?.harness ?? null])).toEqual([
+      ["Chat crew", "claude-code"],
+      ["Chat crew", null],
     ]);
   });
 

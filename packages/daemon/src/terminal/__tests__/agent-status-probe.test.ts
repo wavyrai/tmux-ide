@@ -721,4 +721,27 @@ describe("chat panes (#892)", () => {
       panes.map(() => `working:${NOW}`),
     );
   });
+
+  it("still reads the team stamp before the chat field", async () => {
+    const pid = String(process.pid);
+    const team = manualPaneTeamStamp("Chat crew", process.pid);
+    const line = optionsLine("%1", { state: `working:${NOW}`, pid }).replace(
+      AGENT_LINE_SENTINEL,
+      `${team}${AGENT_FIELD_SEPARATOR}${quoted(option(process.pid))}${AGENT_FIELD_SEPARATOR}${AGENT_LINE_SENTINEL}`,
+    );
+    const probe = createTmuxAgentStatusProbe({
+      run: async (argv) => (argv[0] === "list-panes" ? `${line}\n` : ""),
+      readProcessTable: async () => [],
+      manifests: MANIFESTS,
+    });
+    const facts = await probe.probe({
+      sessionId: "$1",
+      panes: [{ runtimePaneId: "%1", currentCommand: "node", title: "chat" }],
+      nowSec: NOW,
+    });
+    expect(facts.get("%1")).toMatchObject({
+      team: { name: "Chat crew", source: "manual" },
+      chatHarness: "claude-code",
+    });
+  });
 });
