@@ -118690,7 +118690,6 @@ ${bold3("Usage:")}
                               ${dim3("Block until a pane's output matches a regex (exit 0 match / 1 timeout)")}
   ${cyan2("tmux-ide events")} [--follow] [--json] [--socket]  ${dim3("Stream agent-status transitions (--socket: push from a running serve)")}
   ${cyan2("tmux-ide serve")} [--socket <path>]  ${dim3("Local control socket: NDJSON verbs + pushed events (~/.tmux-ide/control.sock)")}
-  ${cyan2("tmux-ide chat")} <chatId>      ${dim3("Plain-text view of a daemon chat; typed lines are prompts (runs in the chat's pane)")}
   ${cyan2("tmux-ide adopt")} <session>    ${dim3("Add the live tmux-ide status bar to a session")}
   ${cyan2("tmux-ide adopt --all")}        ${dim3("Adopt every live (non-internal) session")}
   ${cyan2("tmux-ide unadopt")} <session>  ${dim3("Remove the status bar")}
