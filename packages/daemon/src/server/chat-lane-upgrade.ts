@@ -72,7 +72,12 @@ export interface ChatLaneOptions {
 
 export interface ChatLaneBoundary {
   close(): void;
-  stats(): { readonly connections: number; readonly subscriptions: number };
+  stats(): {
+    readonly connections: number;
+    readonly subscriptions: number;
+    /** Subscribes waiting for room in their lane's send buffer. */
+    readonly pending: number;
+  };
 }
 
 function headerCount(request: IncomingMessage, name: string): number {
@@ -168,13 +173,24 @@ export function attachChatLane(server: Server, options: ChatLaneOptions): ChatLa
       offered.size === 1 && offered.has(CHAT_LANE_SUBPROTOCOL) ? CHAT_LANE_SUBPROTOCOL : false,
   });
   wss.on("headers", (headers) => heartbeat.advertise(headers));
-  const open = new Map<WebSocket, Map<ChatId, () => void>>();
+  const open = new Map<
+    WebSocket,
+    { subscriptions: Map<ChatId, () => void>; pending: Map<ChatId, number | null> }
+  >();
   let closed = false;
 
   const serve = (ws: WebSocket): void => {
     const viewer = `lane:${randomBytes(6).toString("base64url")}`;
     const subscriptions = new Map<ChatId, () => void>();
-    open.set(ws, subscriptions);
+    /**
+     * Subscribes waiting for the send buffer to drain below the cap, by chat:
+     * a later subscribe to the same chat replaces the earlier one, so at most
+     * one waits per chat and the lane's whole queue is bounded by the
+     * subscription cap. A chat is attached, and its catch-up read, only when
+     * its turn comes, so nothing is held while it waits.
+     */
+    const pending = new Map<ChatId, number | null>();
+    open.set(ws, { subscriptions, pending });
     heartbeat.watch(ws, "chat-lane");
     let greeted = false;
     let ended = false;
@@ -187,6 +203,7 @@ export function attachChatLane(server: Server, options: ChatLaneOptions): ChatLa
       clearTimeout(timer);
       for (const detach of subscriptions.values()) detach();
       subscriptions.clear();
+      pending.clear();
       open.delete(ws);
     };
     const shut = (code: number, reason: string): void => {
@@ -200,7 +217,12 @@ export function attachChatLane(server: Server, options: ChatLaneOptions): ChatLa
      */
     const sendText = (text: string, catchUp = false): void => {
       if (ended || ws.readyState !== WebSocket.OPEN) return;
-      if (!catchUp && ws.bufferedAmount + Buffer.byteLength(text) > maxBuffered) {
+      if (catchUp) {
+        // When it is written out, the next waiting subscribe may go.
+        ws.send(text, () => pump());
+        return;
+      }
+      if (ws.bufferedAmount + Buffer.byteLength(text) > maxBuffered) {
         shut(TRY_AGAIN_LATER, "viewer behind; resubscribe");
         return;
       }
@@ -209,17 +231,38 @@ export function attachChatLane(server: Server, options: ChatLaneOptions): ChatLa
     const send = (frame: ChatLaneServerFrame): void => sendText(JSON.stringify(frame));
 
     const subscribe = (chatId: ChatId, afterSeq: number | null): void => {
+      if (options.chats.get(chatId) === null) {
+        send({ type: "subscribe.refused", chatId, reason: "unknown_chat" });
+        return;
+      }
+      const known = subscriptions.has(chatId) || pending.has(chatId);
+      if (!known && subscriptions.size + pending.size >= maxSubscriptions) {
+        send({ type: "subscribe.refused", chatId, reason: "too_many_subscriptions" });
+        return;
+      }
+      const previous = subscriptions.get(chatId);
+      subscriptions.delete(chatId);
+      previous?.();
+      pending.delete(chatId);
+      pending.set(chatId, afterSeq);
+      pump();
+    };
+
+    /** Starts waiting subscribes, oldest first, while the send buffer has room. */
+    const pump = (): void => {
+      while (!ended && pending.size > 0 && ws.bufferedAmount <= maxBuffered) {
+        const [chatId, afterSeq] = pending.entries().next().value!;
+        pending.delete(chatId);
+        start(chatId, afterSeq);
+      }
+    };
+
+    const start = (chatId: ChatId, afterSeq: number | null): void => {
       const session = options.chats.get(chatId);
       if (session === null) {
         send({ type: "subscribe.refused", chatId, reason: "unknown_chat" });
         return;
       }
-      const previous = subscriptions.get(chatId);
-      if (previous === undefined && subscriptions.size >= maxSubscriptions) {
-        send({ type: "subscribe.refused", chatId, reason: "too_many_subscriptions" });
-        return;
-      }
-      previous?.();
       // attach() reports the new viewer count before it returns; hold live
       // events until the catch-up has gone out, so every chat starts with it.
       let live = false;
@@ -307,6 +350,7 @@ export function attachChatLane(server: Server, options: ChatLaneOptions): ChatLa
         case "unsubscribe": {
           const detach = subscriptions.get(frame.chatId);
           subscriptions.delete(frame.chatId);
+          pending.delete(frame.chatId);
           detach?.();
           return;
         }
@@ -349,17 +393,22 @@ export function attachChatLane(server: Server, options: ChatLaneOptions): ChatLa
     close: () => {
       closed = true;
       server.off("upgrade", upgrade);
-      for (const [ws, subscriptions] of [...open]) {
-        for (const detach of subscriptions.values()) detach();
-        subscriptions.clear();
+      for (const [ws, lane] of [...open]) {
+        for (const detach of lane.subscriptions.values()) detach();
+        lane.subscriptions.clear();
+        lane.pending.clear();
         open.delete(ws);
         ws.close(GOING_AWAY, "daemon-shutdown");
       }
       wss.close();
     },
-    stats: () => ({
-      connections: open.size,
-      subscriptions: [...open.values()].reduce((sum, subs) => sum + subs.size, 0),
-    }),
+    stats: () => {
+      const lanes = [...open.values()];
+      return {
+        connections: open.size,
+        subscriptions: lanes.reduce((sum, lane) => sum + lane.subscriptions.size, 0),
+        pending: lanes.reduce((sum, lane) => sum + lane.pending.size, 0),
+      };
+    },
   };
 }

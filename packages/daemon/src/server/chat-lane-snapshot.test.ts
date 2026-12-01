@@ -38,7 +38,7 @@ describe("lane snapshot item bounds", () => {
       expect(boundItemForWire(item, MAX)).toMatchObject({
         text: "x".repeat(MAX),
         truncated: true,
-        originalChars: 25,
+        originalLength: 25,
       });
     }
   });
@@ -61,7 +61,7 @@ describe("lane snapshot item bounds", () => {
       diff: [{ path: "a.ts", oldText: "p".repeat(MAX), newText: "n".repeat(MAX) }],
       truncated: true,
       // The input's JSON, the output and both diff texts, as they were.
-      originalChars: JSON.stringify(tool.input).length + 40 + 40 + 40,
+      originalLength: JSON.stringify(tool.input).length + 40 + 40 + 40,
     });
     // Only the fields that were cut count toward the original size.
     const onlyOutput = {
@@ -72,7 +72,7 @@ describe("lane snapshot item bounds", () => {
     expect(boundItemForWire(onlyOutput, MAX)).toMatchObject({
       input: { a: 1 },
       diff: [{ path: "b.ts", oldText: null, newText: "short" }],
-      originalChars: 40,
+      originalLength: 40,
     });
     const smallInput = { ...tool, input: { a: 1 }, output: "", diff: [] };
     expect(boundItemForWire(smallInput, MAX)).toBe(smallInput);
@@ -89,7 +89,7 @@ describe("lane snapshot item bounds", () => {
     expect(boundItemForWire(permission, MAX)).toMatchObject({
       detail: "d".repeat(MAX),
       truncated: true,
-      originalChars: 40,
+      originalLength: 40,
     });
   });
 
@@ -109,7 +109,7 @@ describe("lane snapshot item bounds", () => {
       output: "ok",
       diff: [{ path: "big.ts", oldText: "o".repeat(MAX), newText: "short" }],
       truncated: true,
-      originalChars: 40,
+      originalLength: 40,
     });
   });
 
@@ -128,7 +128,7 @@ describe("lane snapshot item bounds", () => {
     expect(boundItemForWire(tool, MAX)).toMatchObject({
       title: "t".repeat(MAX),
       truncated: true,
-      originalChars: 30,
+      originalLength: 30,
     });
     const permission: ChatItem = {
       ...base(10),
@@ -144,7 +144,7 @@ describe("lane snapshot item bounds", () => {
       title: "T".repeat(MAX),
       options: [{ optionId: "a", name: "n".repeat(MAX), kind: "allow_once" }],
       truncated: true,
-      originalChars: 35,
+      originalLength: 35,
     });
     const plan: ChatItem = {
       ...base(11),
@@ -154,7 +154,95 @@ describe("lane snapshot item bounds", () => {
     expect(boundItemForWire(plan, MAX)).toMatchObject({
       entries: [{ content: "e".repeat(MAX), status: "pending" }, { content: "fine" }],
       truncated: true,
-      originalChars: 50,
+      originalLength: 50,
+    });
+  });
+
+  it("keeps the start of messages, diffs and permission detail", () => {
+    const abc = "abcdefghijklmnopqrstuvwxyz";
+    const message: ChatItem = { ...base(12), type: "agent_text", text: abc };
+    expect(boundItemForWire(message, MAX)).toMatchObject({ text: "abcdefghij" });
+    const edit: ChatItem = {
+      ...base(13),
+      type: "tool",
+      toolCallId: "t",
+      kind: "edit",
+      title: "Edit",
+      status: "completed",
+      input: null,
+      output: "",
+      diff: [{ path: "a.ts", oldText: abc, newText: abc }],
+    };
+    expect(boundItemForWire(edit, MAX)).toMatchObject({
+      diff: [{ path: "a.ts", oldText: "abcdefghij", newText: "abcdefghij" }],
+    });
+    const permission: ChatItem = {
+      ...base(14),
+      type: "permission",
+      key: "p3" as Extract<ChatItem, { type: "permission" }>["key"],
+      toolCallId: null,
+      title: "Run",
+      detail: abc,
+      options: [],
+      state: { status: "pending" },
+    };
+    expect(boundItemForWire(permission, MAX)).toMatchObject({ detail: "abcdefghij" });
+  });
+
+  it("keeps the end of tool output, cut just after a newline", () => {
+    const tool = (output: string): ChatItem => ({
+      ...base(15),
+      type: "tool",
+      toolCallId: "t",
+      kind: "execute",
+      title: "Run",
+      status: "failed",
+      input: null,
+      output,
+      diff: [],
+    });
+    // The cut lands on a newline and starts on the line after it, whole.
+    const output = "line one\nwarn \u001b[31mx\nError: 42";
+    expect(boundItemForWire(tool(output), MAX)).toMatchObject({
+      output: "Error: 42",
+      truncated: true,
+      originalLength: output.length,
+    });
+    // The last 10 characters start inside an escape sequence ("m" of "\u001b[31m");
+    // the cut moves forward to the next line instead.
+    expect(boundItemForWire(tool("0123456789\u001b[31mfail\ndone"), MAX)).toMatchObject({
+      output: "done",
+    });
+    // With no newline in reach it keeps exactly the last 10 characters.
+    expect(boundItemForWire(tool("abcdefghijklmnopqrstuvwxyz"), MAX)).toMatchObject({
+      output: "qrstuvwxyz",
+    });
+    // A newline as the very last character is not a place to cut to.
+    expect(boundItemForWire(tool("abcdefghijklmnopqrstuvwxy\n"), MAX)).toMatchObject({
+      output: "qrstuvwxy\n",
+    });
+    // It never starts inside a surrogate pair.
+    expect(boundItemForWire(tool(`abc😀${"z".repeat(9)}`), MAX)).toMatchObject({
+      output: "z".repeat(9),
+    });
+  });
+
+  it("bounds a tool call id", () => {
+    const tool: ChatItem = {
+      ...base(16),
+      type: "tool",
+      toolCallId: "c".repeat(30),
+      kind: "other",
+      title: "x",
+      status: "pending",
+      input: null,
+      output: "",
+      diff: [],
+    };
+    expect(boundItemForWire(tool, MAX)).toMatchObject({
+      toolCallId: "c".repeat(MAX),
+      truncated: true,
+      originalLength: 30,
     });
   });
 

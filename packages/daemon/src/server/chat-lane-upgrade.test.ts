@@ -513,7 +513,7 @@ describe("chat lane: subscribe", () => {
     // It says how long the reply was, so a view can show "trimmed" with the size.
     const whole = session.snapshot().items.find((item) => item.type === "agent_text");
     expect(whole?.type === "agent_text" && whole.text.length).toBeGreaterThanOrEqual(90_000);
-    expect(reply?.originalChars).toBe(whole?.type === "agent_text" ? whole.text.length : -1);
+    expect(reply?.originalLength).toBe(whole?.type === "agent_text" ? whole.text.length : -1);
     expect(reply?.type === "agent_text" && reply.text.length).toBe(32 * 1024);
   });
 
@@ -829,6 +829,47 @@ describe("chat lane: hostile and broken clients", () => {
     again.send({ type: "subscribe", chatId, afterSeq: 1 });
     await until(again, (frame) => frame.type === "catchup" || frame.type === "snapshot");
     expect(again.ws.readyState).toBe(WebSocket.OPEN);
+  });
+
+  it("keeps at most one waiting subscribe per chat while the viewer is not reading", async () => {
+    const { fixture, session, chatId } = await withChat(
+      {},
+      { maxBufferedBytes: 64, itemTextMax: 10_000_000 },
+    );
+    for (let index = 0; index < 10; index += 1) {
+      await session.prompt({ viewer: "test", text: `echo ${"s".repeat(100_000)} ${index}` });
+      await session.settled();
+    }
+    const lane = await open(fixture);
+    // The client stops reading: the first snapshot (about 2 MB) stays in the send buffer.
+    lane.ws.pause();
+    for (let index = 0; index < 30; index += 1) {
+      lane.send({ type: "subscribe", chatId, afterSeq: null });
+    }
+    const deadline = Date.now() + 5000;
+    while (fixture.boundary.stats().pending < 1 && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    // The later asks replaced the first subscription and each other: one waits.
+    expect(fixture.boundary.stats()).toMatchObject({ subscriptions: 0, pending: 1 });
+    lane.ws.resume();
+    await until(
+      lane,
+      (frame) =>
+        frame.type === "snapshot" &&
+        lane.frames.filter((candidate) => candidate.type === "snapshot").length === 2,
+      10_000,
+    );
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    // The first snapshot, then the one waiting subscribe: 30 asks cost two snapshots.
+    expect(lane.frames.filter((frame) => frame.type === "snapshot")).toHaveLength(2);
+    expect(fixture.boundary.stats()).toMatchObject({ subscriptions: 1, pending: 0 });
+    // The chat counts this lane once: the replaced subscription was detached.
+    const counts = lane.frames.flatMap((frame) =>
+      frame.type === "event" && frame.event.type === "viewer.count" ? [frame.event.count] : [],
+    );
+    expect(counts.at(-1)).toBe(1);
   });
 
   it("closes every lane with 1001 when the daemon shuts the lane", async () => {
