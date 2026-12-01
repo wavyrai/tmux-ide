@@ -38,7 +38,7 @@ pub use tunnel::{Tunnel, TunnelError};
 #[cfg(unix)]
 mod transport;
 #[cfg(test)]
-pub(crate) use transport::PROOF_LIMIT;
+pub(crate) use transport::{PROOF_LIMIT, Probe};
 #[cfg(unix)]
 pub use transport::{RemoteTransport, TransportError};
 

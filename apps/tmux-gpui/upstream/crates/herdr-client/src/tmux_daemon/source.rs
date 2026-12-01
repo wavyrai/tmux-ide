@@ -114,14 +114,20 @@ impl CatalogSource {
         {
             // Both foreground and layout workers reset. Only the worker holding
             // this generation can invalidate it, never a replacement route.
-            // Other sources of the machine share it: a reset is ordinary
-            // navigation (Home, refresh), so a route proven to still reach its
-            // daemon stays for them; any other is replaced, also when only the
-            // daemon behind a running forward went away (reviews of 18c558c5
-            // and 01c1de50).
-            if Arc::strong_count(&source.route) > 1
-                && cached.as_ref().is_some_and(|route| route.proven())
-            {
+            // A reset is ordinary navigation (Home, refresh): a route that
+            // still answers stays, for this source and the others sharing it.
+            // So does a slow one, whose probe heard nothing while ssh runs: a
+            // new forward would pay a fresh handshake on the same slow link
+            // (card #886). A route whose ssh exited, whose listener is gone or
+            // whose daemon answers with an error is replaced, also when only
+            // the daemon behind a running forward went away (reviews of
+            // 18c558c5 and 01c1de50).
+            if cached.as_ref().is_some_and(|route| {
+                matches!(
+                    route.probe(),
+                    crate::tmux_ssh::Probe::Answered | crate::tmux_ssh::Probe::Silent
+                )
+            }) {
                 return Ok(());
             }
             if let Some(route) = cached.as_ref() {

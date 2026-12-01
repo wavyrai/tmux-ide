@@ -281,7 +281,7 @@ fn one_sources_reset_keeps_the_others_route() {
         .lock()
         .unwrap()
         .as_ref()
-        .is_some_and(RemoteTransport::proven);
+        .is_some_and(|route| route.probe() == crate::tmux_ssh::Probe::Answered);
     assert!(alive, "window A's reset ended window B's forward");
     assert!(route(&owner_b).capability_route().is_ok());
     drop((owner_a, owner_b));
@@ -354,7 +354,8 @@ fn a_route_to_a_gone_daemon_is_replaced_while_shared() {
 /// Review of dc0cbf7c: the proof a reset makes has one bound, 2.5 s, for the
 /// identity read of a new connection and the request together. A daemon that
 /// answers each slowly (1.5 s apiece, 3 s in all) is not proven, and the
-/// proof gives up near the bound, not after both answers.
+/// proof gives up near the bound, not after both answers. Since #886 such a
+/// route is silent (slow), not failed.
 #[test]
 fn the_proof_of_a_route_has_one_bound() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -394,9 +395,13 @@ fn the_proof_of_a_route_has_one_bound() {
     // The fixture's proven connection is taken away: the proof needs a new one.
     let _lane = route.fork().unwrap();
     let started = std::time::Instant::now();
-    let proven = route.proven();
+    let probe = route.probe();
     let took = started.elapsed();
-    assert!(!proven, "a proof past its bound counted");
+    assert_eq!(
+        probe,
+        crate::tmux_ssh::Probe::Silent,
+        "a proof past its bound counted"
+    );
     assert!(
         took < crate::tmux_ssh::PROOF_LIMIT + Duration::from_millis(400),
         "the proof took {took:?}"
@@ -484,7 +489,10 @@ fn a_reconnect_to_an_updated_daemon_takes_its_new_version() {
     *running.lock().unwrap() = String::from("2.9.27");
     // The old route cannot reach the new daemon: its descriptor's version is
     // not what the new daemon's identity says.
-    assert!(!shared.route.lock().unwrap().as_ref().unwrap().proven());
+    assert_eq!(
+        shared.route.lock().unwrap().as_ref().unwrap().probe(),
+        crate::tmux_ssh::Probe::Failed
+    );
     source.reset(Some(&old)).unwrap();
     assert!(shared.route.lock().unwrap().is_none());
     // In place of SSH discovery, which reads the new daemon's record.
@@ -523,4 +531,156 @@ fn a_shared_route_whose_forward_exited_is_dropped_by_the_next_discovery() {
         Some(generation)
     );
     cached.take().unwrap().shutdown_fixture().unwrap();
+}
+
+/// How a fixture daemon answers anything but its identity read.
+#[derive(Clone, Copy)]
+enum Answer {
+    /// `{}`, after this long.
+    After(Duration),
+    /// An error status at once.
+    Status(u16),
+}
+/// A route whose daemon stays up and answers each identity read at once and
+/// every other request as `answer` says. Its ssh (a fixture process) runs.
+fn answering_fixture(answer: Answer) -> RemoteTransport {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { return };
+            thread::spawn(move || {
+                loop {
+                    let mut bytes = Vec::new();
+                    while !bytes.ends_with(b"\r\n\r\n") {
+                        let mut byte = [0];
+                        if stream.read_exact(&mut byte).is_err() {
+                            return;
+                        }
+                        bytes.push(byte[0]);
+                    }
+                    let line = String::from_utf8_lossy(&bytes);
+                    let line = line.lines().next().unwrap_or_default().to_owned();
+                    let (status, body) = if line.contains("/identity") {
+                        (200, identity())
+                    } else {
+                        match answer {
+                            Answer::After(delay) => {
+                                thread::sleep(delay);
+                                (200, serde_json::json!({}))
+                            }
+                            Answer::Status(code) => (code, serde_json::json!({"error":"busy"})),
+                        }
+                    };
+                    let body = serde_json::to_vec(&body).unwrap();
+                    let head = format!(
+                        "HTTP/1.1 {status} X\r\nContent-Length: {}\r\n\r\n",
+                        body.len()
+                    );
+                    // The client may have given up and closed: not an error here.
+                    if stream.write_all(head.as_bytes()).is_err()
+                        || stream.write_all(&body).is_err()
+                    {
+                        return;
+                    }
+                }
+            });
+        }
+    });
+    RemoteTransport::fixture(port, descriptor()).unwrap()
+}
+fn slot_of(source: &CatalogSource) -> SharedRoute {
+    match source {
+        CatalogSource::Remote(source) => source.route.clone(),
+        CatalogSource::Local(_) => panic!("not remote"),
+    }
+}
+fn generation_in(source: &CatalogSource) -> Option<uuid::Uuid> {
+    slot_of(source)
+        .lock()
+        .unwrap()
+        .as_ref()
+        .map(RemoteTransport::generation)
+}
+
+/// Card #886: a reset (Home, a refresh) proved the route within 2.5 s and
+/// shut its forward down when the proof ran out, also while ssh ran and the
+/// daemon only answered late, and it always shut down the route of a source
+/// that had it to itself. Each Home on a slow link then paid a new ssh
+/// handshake and showed the machine reconnecting. A route that answers, or
+/// one that is only slow, stays, for a source alone and for one that shares
+/// it; the next discovery forks the same forward.
+#[test]
+fn a_reset_keeps_a_route_that_answers_or_is_only_slow() {
+    let cases = [
+        ("answers, alone", Duration::ZERO, false),
+        ("answers, shared", Duration::ZERO, true),
+        ("slow, alone", Duration::from_secs(4), false),
+        ("slow, shared", Duration::from_secs(4), true),
+    ];
+    for (index, (label, delay, shared)) in cases.into_iter().enumerate() {
+        let target = crate::tmux_ssh::SshTarget::parse(&format!("keep-{index}.invalid")).unwrap();
+        let a = CatalogSource::remote(target.clone(), None);
+        let other = shared.then(|| CatalogSource::remote(target, None));
+        *slot_of(&a).lock().unwrap() = Some(answering_fixture(Answer::After(delay)));
+        let before = generation_in(&a).unwrap();
+        let owner = a.discover(&Arc::new(AtomicBool::new(false))).unwrap();
+        a.reset(Some(&owner)).unwrap();
+        assert_eq!(
+            generation_in(&a),
+            Some(before),
+            "{label}: the reset shut down a live forward"
+        );
+        let again = a.discover(&Arc::new(AtomicBool::new(false))).unwrap();
+        assert_eq!(route(&again).generation(), before, "{label}");
+        drop((owner, again));
+        if let Some(other) = other {
+            other.shutdown().unwrap();
+        }
+        a.shutdown().unwrap();
+    }
+}
+
+/// A daemon that answers the reset's probe with an error is not slow: the
+/// route is replaced, as a gone daemon's is.
+#[test]
+fn a_reset_replaces_a_route_whose_daemon_answers_with_an_error() {
+    let target = crate::tmux_ssh::SshTarget::parse("error-answer.invalid").unwrap();
+    let a = CatalogSource::remote(target.clone(), None);
+    let b = CatalogSource::remote(target, None);
+    *slot_of(&a).lock().unwrap() = Some(answering_fixture(Answer::Status(503)));
+    let owner = a.discover(&Arc::new(AtomicBool::new(false))).unwrap();
+    assert_eq!(
+        slot_of(&a).lock().unwrap().as_ref().unwrap().probe(),
+        crate::tmux_ssh::Probe::Failed
+    );
+    a.reset(Some(&owner)).unwrap();
+    assert_eq!(generation_in(&a), None, "a route answering 503 was kept");
+    drop(owner);
+    b.shutdown().unwrap();
+    a.shutdown().unwrap();
+}
+
+/// The probe tells slow from dead: silence within the bound while ssh runs
+/// is slow; a refused connection (the listener is gone) or an exited ssh is
+/// failed at once, without waiting out the bound.
+#[test]
+fn a_probe_tells_a_slow_route_from_a_dead_one() {
+    let slow = answering_fixture(Answer::After(Duration::from_secs(4)));
+    let started = std::time::Instant::now();
+    assert_eq!(slow.probe(), crate::tmux_ssh::Probe::Silent);
+    assert!(started.elapsed() < crate::tmux_ssh::PROOF_LIMIT + Duration::from_millis(400));
+    slow.shutdown_fixture().unwrap();
+    // fixture(): its listener closed after the identity read.
+    let gone = fixture();
+    let _lane = gone.fork().unwrap();
+    let started = std::time::Instant::now();
+    assert_eq!(gone.probe(), crate::tmux_ssh::Probe::Failed);
+    assert!(
+        started.elapsed() < Duration::from_secs(1),
+        "a refusal waited"
+    );
+    let exited = answering_fixture(Answer::After(Duration::ZERO));
+    exited.retire();
+    assert_eq!(exited.probe(), crate::tmux_ssh::Probe::Failed);
 }

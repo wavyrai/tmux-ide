@@ -463,11 +463,11 @@ fn a_silent_daemon_without_the_header_keeps_the_events_lane() {
 }
 
 /// A lane on a daemon without the heartbeat header, probed once it is live:
-/// the daemon then answers pings (`answer`) or neither sends nor reads.
-/// Returns how the lane ended within `watch`, and whether `probe_all` could
-/// reach it.
+/// the daemon then answers pings, after `answer` (`Some`), or neither sends
+/// nor reads (`None`). Returns how the lane ended within `watch`, and whether
+/// `probe_all` could reach it.
 fn probed_after_ready(
-    answer: bool,
+    answer: Option<Duration>,
     watch: Duration,
 ) -> (Option<(Duration, CatalogWatchError)>, bool) {
     let (_sandbox, listener, source, identity, expected) = fixture();
@@ -475,13 +475,15 @@ fn probed_after_ready(
         let mut socket = proofs(&listener, &identity);
         response(&mut socket, &identity, false);
         socket
-            .set_read_timeout(Some(Duration::from_secs(12)))
+            .set_read_timeout(Some(Duration::from_secs(30)))
             .unwrap();
         let mut socket = upgrade(socket);
         socket.send(daemon_hello(&identity, 0)).unwrap();
         assert!(matches!(socket.read().unwrap(), Message::Text(_)));
         socket.send(ack(0)).unwrap();
-        if answer {
+        if let Some(after) = answer {
+            // A slow link or a busy daemon: nothing comes back for `after`.
+            thread::sleep(after);
             // Reading answers each ping until the client leaves.
             while socket.read().is_ok() {}
         } else {
@@ -513,17 +515,18 @@ fn probed_after_ready(
 
 /// Card #876: on wake or a network change every catalog lane is probed, as
 /// every pane stream is (#863). A link that died without closing ends the
-/// lane within the probe limit, not after the 45 s of three unanswered pings.
+/// lane after 15 s of silence (card #886), not after the 45 s of three
+/// unanswered pings.
 #[test]
-fn a_probe_finds_a_dead_link_in_seconds() {
-    let (ended, registered) = probed_after_ready(false, Duration::from_secs(9));
+fn a_probe_finds_a_dead_link_after_fifteen_seconds_of_silence() {
+    let (ended, registered) = probed_after_ready(None, Duration::from_secs(19));
     assert!(registered, "probe_all would not reach this lane");
     assert!(ended.is_some(), "the probe found nothing");
     let (after, error) = ended.unwrap();
     assert!(matches!(error, CatalogWatchError::Timeout), "{error:?}");
     assert!(
-        after >= PROBE_LIMIT - Duration::from_millis(100)
-            && after < PROBE_LIMIT + Duration::from_secs(2),
+        after >= PROBE_SILENCE - Duration::from_millis(100)
+            && after < PROBE_SILENCE + Duration::from_secs(2),
         "ended after {after:?}"
     );
 }
@@ -531,6 +534,44 @@ fn a_probe_finds_a_dead_link_in_seconds() {
 /// A probe on a live link is answered and changes nothing: no reconnect.
 #[test]
 fn a_probe_on_a_live_link_keeps_the_lane() {
-    let (ended, _) = probed_after_ready(true, Duration::from_secs(8));
+    let (ended, _) = probed_after_ready(Some(Duration::ZERO), Duration::from_secs(8));
     assert!(ended.is_none(), "{:?}", ended.map(|e| e.0));
+}
+
+/// Card #886: a probe on a slow link (its answer 7 s late, past the old 5 s
+/// limit) ended the lane, and the machine showed "Reconnecting…" on Home
+/// after every wake or network change. A slow link is not a dead one: the
+/// lane stays.
+#[test]
+fn a_probe_on_a_slow_link_keeps_the_lane() {
+    let (ended, _) = probed_after_ready(Some(Duration::from_secs(7)), Duration::from_secs(10));
+    assert!(ended.is_none(), "ended after {:?}", ended.map(|e| e.0));
+}
+
+/// One missed probe is retried before the link counts as dead: the retry
+/// goes out once, after 5 s of silence, and only 15 s of silence after the
+/// first ping is dead. Anything heard puts both off.
+#[test]
+fn a_missed_probe_is_retried_once_before_the_link_is_dead() {
+    let at = Instant::now();
+    let second = Duration::from_secs(1);
+    let mut probing = Probing::new(at);
+    assert!(
+        !probing.retry(at + PROBE_LIMIT - second, at),
+        "retried early"
+    );
+    assert!(!probing.dead(at + PROBE_SILENCE, at), "dead with no retry");
+    // Something arrived 1 s after the ping: the retry waits 5 s from then.
+    assert!(!probing.retry(at + PROBE_LIMIT, at + second));
+    assert!(probing.retry(at + PROBE_LIMIT, at), "no retry after 5 s");
+    assert!(
+        !probing.retry(at + PROBE_LIMIT + second, at),
+        "retried twice"
+    );
+    assert!(!probing.dead(at + PROBE_SILENCE - second, at), "dead early");
+    assert!(
+        !probing.dead(at + PROBE_SILENCE, at + second),
+        "dead while heard"
+    );
+    assert!(probing.dead(at + PROBE_SILENCE, at), "never dead");
 }

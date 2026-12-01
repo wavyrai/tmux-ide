@@ -174,21 +174,30 @@ impl RemoteTransport {
     pub fn retire(&self) {
         self.tunnel.retire();
     }
-    /// Whether the route still reaches the same daemon: its forward runs and a
-    /// request through it succeeds on an identity-proven connection, which a
+    /// Whether the route still reaches the same daemon. A request through
+    /// the forward on an identity-proven connection must succeed, which a
     /// restarted or replaced daemon (new instance and token) fails. A running
     /// ssh alone proves nothing (review of 01c1de50).
     ///
-    /// One bound for the whole proof (`PROOF_LIMIT`): the identity read of a
+    /// One bound for the whole probe (`PROOF_LIMIT`): the identity read of a
     /// new connection and the request share it (review of dc0cbf7c).
-    pub(crate) fn proven(&self) -> bool {
+    ///
+    /// A probe that hears nothing within the bound while ssh still runs is
+    /// [`Probe::Silent`]: a slow link or a busy daemon, not a dead route
+    /// (card #886). Only an exited ssh, a refused or closed connection, or an
+    /// answer that is an error is [`Probe::Failed`].
+    pub(crate) fn probe(&self) -> Probe {
         let deadline = Instant::now() + PROOF_LIMIT;
-        self.tunnel.check().is_ok()
-            && self
-                .request_until(deadline, |connection, left| {
-                    connection.get_resource_within("api/v2/capabilities", left)
-                })
-                .is_ok()
+        if self.tunnel.check().is_err() {
+            return Probe::Failed;
+        }
+        match self.request_until(deadline, |connection, left| {
+            connection.get_resource_within("api/v2/capabilities", left)
+        }) {
+            Ok(_) => Probe::Answered,
+            Err(error) if silent(&error) && self.tunnel.check().is_ok() => Probe::Silent,
+            Err(_) => Probe::Failed,
+        }
     }
     pub fn capabilities(&self, cancelled: &AtomicBool) -> Result<Vec<u8>, TransportError> {
         if cancelled.load(Ordering::Acquire) {
@@ -278,6 +287,31 @@ impl RemoteTransport {
         timeout: Duration,
     ) -> Result<Vec<u8>, TransportError> {
         self.request(|connection| connection.post_resource(path, body, headers, timeout))
+    }
+}
+/// What [`RemoteTransport::probe`] heard from the daemon behind the forward.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Probe {
+    /// The daemon answered on an identity-proven connection.
+    Answered,
+    /// Nothing came back within the bound, and ssh still runs: slow, not dead.
+    Silent,
+    /// ssh exited, the connection was refused or closed, the identity did not
+    /// match, or the daemon answered with an error.
+    Failed,
+}
+/// The probe's bound ran out with no answer: no byte, no close, no refusal.
+fn silent(error: &TransportError) -> bool {
+    let TransportError::Connection(ConnectionError::Network(error)) = error else {
+        return matches!(error, TransportError::Timeout);
+    };
+    match error {
+        ureq::Error::Timeout(_) => true,
+        ureq::Error::Io(error) => matches!(
+            error.kind(),
+            std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock
+        ),
+        _ => false,
     }
 }
 fn check(cancelled: &AtomicBool, deadline: Instant) -> Result<(), TransportError> {
