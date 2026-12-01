@@ -170,17 +170,17 @@ fn reader_frame_time(cx: &mut TestAppContext) {
         frame(cx, with, &with_view, seed);
         frame(cx, without, &without_view, seed);
     }
-    // The work happens: the reader is painted in one window and not the other.
-    assert!(
-        VisualTestContext::from_window(with, cx)
-            .debug_bounds("reader:pane-b")
-            .is_some()
-    );
-    assert!(
-        VisualTestContext::from_window(without, cx)
-            .debug_bounds("reader:pane-b")
-            .is_none()
-    );
+    // The work happens: the reader is painted in one window and not the
+    // other. Debug selectors exist in debug builds only.
+    #[cfg(debug_assertions)]
+    {
+        let painted = |window, cx: &mut TestAppContext| {
+            VisualTestContext::from_window(window, cx)
+                .debug_bounds("reader:pane-b")
+                .is_some()
+        };
+        assert!(painted(with, cx) && !painted(without, cx));
+    }
     let (mut a, mut b) = (Vec::new(), Vec::new());
     for round in 0..ROUNDS {
         let seed = 10 + round;
