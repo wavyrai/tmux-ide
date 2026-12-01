@@ -130,6 +130,36 @@ describe("application-shell resource projector", () => {
     ).toBe("codex");
   });
 
+  it("takes a chat pane's harness from its chat badge, whatever its command and title (#892)", () => {
+    const chatPane = {
+      ...liveSession().panes[0],
+      currentCommand: "node",
+      title: "tmux-ide chat",
+      name: null,
+      role: null,
+      type: null,
+    };
+    expect(harnessForPane(chatPane)).toBe("custom");
+    expect(harnessForPane({ ...chatPane, chatHarness: "claude-code" })).toBe("claude-code");
+    // Any other chat agent reads as custom, even where the title or name says Claude or Codex.
+    expect(
+      harnessForPane({
+        ...chatPane,
+        chatHarness: "custom",
+        title: "Claude Code",
+        name: "claude",
+        agentKind: "claude",
+        teamMemberName: "worker",
+      }),
+    ).toBe("custom");
+    expect(harnessForPane({ ...chatPane, chatHarness: "custom", currentCommand: "codex" })).toBe(
+      "custom",
+    );
+    // No badge keeps today's behaviour.
+    expect(harnessForPane({ ...chatPane, chatHarness: null, name: "claude" })).toBe("claude-code");
+    expect(harnessForPane({ ...chatPane, chatHarness: null, agentKind: "codex" })).toBe("codex");
+  });
+
   it("projects a process-tree detected version-shaped Claude pane into the sidebar", () => {
     const session = {
       ...liveSession(),

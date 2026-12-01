@@ -164,6 +164,8 @@ import {
 } from "../server/terminal-attachment-upgrade.ts";
 import { attachNativeSurfaceProvider } from "../server/native-surface-provider-upgrade.ts";
 import { attachRemoteBridge, type RemoteBridgeBoundary } from "../server/remote-bridge-upgrade.ts";
+import { attachChatLane, type ChatLaneBoundary } from "../server/chat-lane-upgrade.ts";
+import { ChatService, defaultChatRoot } from "../chat/chat-service.ts";
 import { daemonRemoteClipboardHub } from "../terminal/remote-bridge/clipboard-hub.ts";
 import {
   attachPaneStreamWebSocket,
@@ -950,6 +952,9 @@ async function startHttpServer({
   const authService = new AuthService(authConfig.secret);
 
   let remoteBridge: RemoteBridgeBoundary | null = null;
+  let chatLane: ChatLaneBoundary | null = null;
+  // The daemon's chats (#891). Nothing starts until a chat is created.
+  const chatService = new ChatService({ root: defaultChatRoot() });
   const app = createApp({
     tmuxServerOwners: serverOwners.owners,
     authService,
@@ -984,6 +989,8 @@ async function startHttpServer({
       serverOwners.isDefaultCurrent() && paneStreamRuntime.nativeSurfaces?.available === true,
     remoteBridgeAvailable: () =>
       remoteBridge !== null && !!localBypassToken && serverOwners.isDefaultCurrent(),
+    chatLaneAvailable: () =>
+      chatLane !== null && !!localBypassToken && serverOwners.isDefaultCurrent(),
     applicationShellInventoryBackend: terminalInventoryRuntime,
     startupReadinessAttachmentBackend: terminalInventoryRuntime,
     catalogLiveSessions,
@@ -1054,10 +1061,18 @@ async function startHttpServer({
     hub: daemonRemoteClipboardHub,
     isCurrent: () => serverOwners.isDefaultCurrent(),
   });
+  chatLane = attachChatLane(server, {
+    ownerToken: localBypassToken ?? null,
+    chats: chatService,
+    isCurrent: () => serverOwners.isDefaultCurrent(),
+  });
   const paneStreamBoundary: PaneStreamWebSocketBoundary = {
     async close() {
       remoteBridge?.close();
       remoteBridge = null;
+      chatLane?.close();
+      chatLane = null;
+      await chatService.closeAll();
       nativeProviderBoundary?.close();
       await paneStreamSocketBoundary.close();
     },

@@ -132,3 +132,5 @@ export * from "./terminal-delivery-binary-chunk.ts";
 
 export * from "./terminal-projection.ts";
 export * from "./websocket-heartbeat.ts";
+
+export * from "./chat.ts";

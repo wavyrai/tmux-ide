@@ -1,4 +1,6 @@
 import { browserIcon, processAlive } from "./browser-icon.ts";
+import type { ChatPaneBadge } from "@tmux-ide/contracts";
+import { parseChatOption } from "./chat-option.ts";
 import { readerOption, type ReaderOption } from "./reader-option.ts";
 
 export interface SessionPaneDescriptor {
@@ -7,6 +9,8 @@ export interface SessionPaneDescriptor {
   browserKind?: "native" | "plain" | null;
   /** A live `tmux-ide open file.md` reader; the path stays daemon-side. */
   reader?: ReaderOption | null;
+  /** #892: a live chat pane's badge, from `@tmux_ide_chat` tied to the pane's pid. */
+  chat?: ChatPaneBadge | null;
   nativePaneBirthId?: string | null;
   sessionName: string;
   runtimePaneId: string;
@@ -73,6 +77,8 @@ export const SESSION_PANE_DESCRIPTOR_FORMAT = [
   "#{qa:@tmux_ide_browser_control}",
   // #882: tmux 3.7+ floating panes have no cell in the tiled layout.
   "#{pane_floating_flag}",
+  // #892: a chat pane's badge, tied to #{pane_pid} like the reader option.
+  "#{qa:@tmux_ide_chat}",
 ].join("\t");
 
 /**
@@ -183,7 +189,7 @@ export function parseSessionPaneDescriptorReply(
       continue;
     }
     const encoded = utf8Line.split("\t");
-    if (encoded.length < 21 || encoded.length > 27) continue;
+    if (encoded.length < 21 || encoded.length > 28) continue;
     const [
       runtimePaneId = "",
       semanticPaneId = "",
@@ -212,6 +218,7 @@ export function parseSessionPaneDescriptorReply(
       panePidRaw = "",
       browserControl = "",
       floatingRaw = "",
+      chatRaw = "",
     ] = encoded.map(decodeTmuxArgument);
     if (!/^%(?:0|[1-9][0-9]*)$/u.test(runtimePaneId) || runtimePaneId.length > 32) continue;
     if (!/^\$(?:0|[1-9][0-9]*)$/u.test(runtimeSessionId) || runtimeSessionId.length > 32) continue;
@@ -254,6 +261,7 @@ export function parseSessionPaneDescriptorReply(
       browserIcon: browserIcon(browserIconRaw),
       browserKind: terminalBrowserKind(browserControl, currentCommand),
       reader: readerOption(readerRaw, panePidRaw),
+      chat: parseChatOption(chatRaw, panePidRaw),
       sessionName,
       runtimePaneId,
       runtimeSessionId,

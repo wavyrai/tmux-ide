@@ -2,7 +2,9 @@
  * SessionChannel unit tests over a simulated control channel (the real
  * ControlChannelCore fed raw protocol lines — see __tests__/simulated-channel).
  */
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
+import type { ChatId } from "@tmux-ide/contracts";
+import { bindChatPane, unbindChatPane } from "../protocol/chat-option.ts";
 import type { CanonicalTerminalReplicaUpdate } from "@tmux-ide/contracts";
 import { hostname } from "node:os";
 import { memorablePaneName } from "../protocol/pane-display-name.ts";
@@ -456,6 +458,53 @@ describe("terminal browser kind (#718)", () => {
     // The change schedules a fresh read of the panes and their descriptors.
     expect(rig.pendingSyncs.length).toBe(before + 1);
     await rig.channel.dispose();
+  });
+});
+
+describe("chat panes (#892)", () => {
+  it("subscribes to @tmux_ide_chat, and reads the panes again when it changes", async () => {
+    const rig = await startedRig();
+    expect(rig.sim.written).toContain("refresh-client -B 'tmux-ide-chat:%*:#{@tmux_ide_chat}'");
+    const before = rig.pendingSyncs.length;
+    rig.sim.feedLines('%subscription-changed tmux-ide-chat $1 @1 0 %2 : {"version":1}');
+    expect(rig.pendingSyncs.length).toBe(before + 1);
+    await rig.channel.dispose();
+  });
+
+  it("puts a live chat pane's badge on its layout pane", async () => {
+    bindChatPane("chat_abc" as ChatId, process.pid);
+    onTestFinished(() => unbindChatPane("chat_abc" as ChatId));
+    const state = fixtureState();
+    const option = JSON.stringify({
+      version: 1,
+      pid: process.pid,
+      chatId: "chat_abc",
+      harness: "claude-code",
+    });
+    const quoted = `"${option.replaceAll("\\", "\\\\").replaceAll('"', '\\"')}"`;
+    // Fields 22 to 28: name source, icon, reader, pane pid, browser control, floating, chat.
+    state.descriptorRows = state.descriptorRows.map((row, index) =>
+      index === 1 ? `${row}\t\t\t\t${process.pid}\t\t0\t${quoted}` : row,
+    );
+    const channel = new SessionChannel({
+      session: FIXTURE.session,
+      createIo: (handlers) => new SimulatedChannel(handlers, fixtureAutoReply(state)),
+      generatePaneId: () => "pane.mirror.gen1",
+    });
+    const layouts: MirrorLayoutEvent[] = [];
+    channel.subscribeLayout((event) => layouts.push(event));
+    try {
+      await channel.start();
+      const panes = layouts.flatMap((event) => event.panes);
+      expect(panes.length).toBeGreaterThan(0);
+      expect(panes.find((pane) => pane.semanticPaneId === "pane.beta")?.chat).toEqual({
+        chatId: "chat_abc",
+        harness: "claude-code",
+      });
+      expect(panes.find((pane) => pane.semanticPaneId === "pane.alpha")?.chat).toBeNull();
+    } finally {
+      await channel.dispose();
+    }
   });
 });
 

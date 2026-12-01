@@ -8,12 +8,9 @@ import { z } from "zod";
  * kind and plan only, never the email or the organisation.
  */
 
-export type LoginReport =
-  | { readonly kind: "subscription"; readonly plan: string | null; readonly label: string }
-  | { readonly kind: "api_key"; readonly label: string }
-  | { readonly kind: "cloud_provider"; readonly provider: string; readonly label: string }
-  | { readonly kind: "signed_out"; readonly label: string }
-  | { readonly kind: "unknown"; readonly reason: string; readonly label: string };
+/** The contract owns the shape (`ChatLoginReport`); this module only produces it. */
+export type { ChatLoginReport as LoginReport } from "@tmux-ide/contracts";
+import type { ChatLoginReport as LoginReport } from "@tmux-ide/contracts";
 
 const authStatusSchema = z.looseObject({
   loggedIn: z.boolean().optional(),
