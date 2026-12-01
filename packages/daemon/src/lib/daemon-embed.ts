@@ -164,6 +164,7 @@ import {
 } from "../server/terminal-attachment-upgrade.ts";
 import { attachNativeSurfaceProvider } from "../server/native-surface-provider-upgrade.ts";
 import { attachRemoteBridge, type RemoteBridgeBoundary } from "../server/remote-bridge-upgrade.ts";
+import { attachPortForward, type PortForwardBoundary } from "../server/port-forward-upgrade.ts";
 import { daemonRemoteClipboardHub } from "../terminal/remote-bridge/clipboard-hub.ts";
 import {
   attachPaneStreamWebSocket,
@@ -442,6 +443,29 @@ function isLoopbackRequest(req: import("node:http").IncomingMessage): boolean {
     remote === "::ffff:127.0.0.1" ||
     remote.startsWith("127.")
   );
+}
+
+/**
+ * The port forward's off switch (#899): `TMUX_IDE_PORT_FORWARD=off` (or `0`,
+ * `false`, `no`) in the daemon's environment at start. On by default.
+ */
+export function portForwardEnabled(env: NodeJS.ProcessEnv): boolean {
+  const raw = env.TMUX_IDE_PORT_FORWARD?.trim().toLowerCase();
+  return !(raw === "off" || raw === "0" || raw === "false" || raw === "no");
+}
+
+/**
+ * Ports a forward must never dial: this daemon's own and the canonical
+ * daemon's. A loopback-bound daemon trusts loopback peers on some routes, so
+ * forwarding one to the Mac would hand any web page there a shell.
+ */
+function daemonPorts(server: import("node:http").Server): number[] {
+  const ports: number[] = [];
+  const address = server.address();
+  if (address && typeof address !== "string") ports.push(address.port);
+  const canonical = inspectCanonicalDaemonInfo();
+  if (canonical.status === "valid") ports.push(canonical.info.port);
+  return ports;
 }
 
 function isLoopbackBind(bindHostname: string | null | undefined): boolean {
@@ -950,6 +974,8 @@ async function startHttpServer({
   const authService = new AuthService(authConfig.secret);
 
   let remoteBridge: RemoteBridgeBoundary | null = null;
+  let portForward: PortForwardBoundary | null = null;
+  const portForwardSwitchedOn = portForwardEnabled(process.env);
   const app = createApp({
     tmuxServerOwners: serverOwners.owners,
     authService,
@@ -984,6 +1010,11 @@ async function startHttpServer({
       serverOwners.isDefaultCurrent() && paneStreamRuntime.nativeSurfaces?.available === true,
     remoteBridgeAvailable: () =>
       remoteBridge !== null && !!localBypassToken && serverOwners.isDefaultCurrent(),
+    portForwardAvailable: () =>
+      portForward !== null &&
+      portForwardSwitchedOn &&
+      !!localBypassToken &&
+      serverOwners.isDefaultCurrent(),
     applicationShellInventoryBackend: terminalInventoryRuntime,
     startupReadinessAttachmentBackend: terminalInventoryRuntime,
     catalogLiveSessions,
@@ -1054,8 +1085,16 @@ async function startHttpServer({
     hub: daemonRemoteClipboardHub,
     isCurrent: () => serverOwners.isDefaultCurrent(),
   });
+  portForward = attachPortForward(server, {
+    ownerToken: localBypassToken ?? null,
+    isCurrent: () => serverOwners.isDefaultCurrent(),
+    enabled: () => portForwardSwitchedOn,
+    reservedPorts: () => daemonPorts(server),
+  });
   const paneStreamBoundary: PaneStreamWebSocketBoundary = {
     async close() {
+      portForward?.close();
+      portForward = null;
       remoteBridge?.close();
       remoteBridge = null;
       nativeProviderBoundary?.close();

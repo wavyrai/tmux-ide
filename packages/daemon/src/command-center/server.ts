@@ -1,4 +1,6 @@
 import {
+  PORT_FORWARD_PATH,
+  PORT_FORWARD_VERSION,
   REMOTE_BRIDGE_FEATURES,
   REMOTE_BRIDGE_PATH,
   REMOTE_BRIDGE_VERSION,
@@ -214,6 +216,8 @@ export interface CreateAppOptions {
   nativeSurfaceProviderSupported?: () => boolean;
   /** True while `/api/v2/bridge` is attached to this daemon's HTTP server. */
   remoteBridgeAvailable?: () => boolean;
+  /** True while `/api/v2/port` is attached and switched on. */
+  portForwardAvailable?: () => boolean;
   applicationShellInventoryBackend?: {
     discoverApplicationShellSession(
       requestedSessionName: string,
@@ -743,6 +747,10 @@ export function createApp(options: CreateAppOptions = {}): Hono {
                   features: [...REMOTE_BRIDGE_FEATURES],
                 },
               }
+            : {}),
+          // Feature detection for dev-server port forwarding (#899); older apps never ask.
+          ...(c.req.query("portForward") === "1" && options.portForwardAvailable?.() === true
+            ? { portForward: { version: PORT_FORWARD_VERSION, path: PORT_FORWARD_PATH } }
             : {}),
           appWindowMutation:
             appWindowCommandRegistered && options.appWindowMutationBackend !== undefined

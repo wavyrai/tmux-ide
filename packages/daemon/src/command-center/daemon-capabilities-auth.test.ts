@@ -146,4 +146,36 @@ describe("daemon capability negotiation", () => {
     ).json();
     expect(answer.capabilities).not.toHaveProperty("remoteBridge");
   });
+  it("advertises port forwarding only on opt-in and only while it is switched on", async () => {
+    let available = true;
+    const app = createApp({
+      remoteAccess: { ownerToken: OWNER },
+      portForwardAvailable: () => available,
+    });
+    const read = async (query: string) =>
+      (
+        await app.request(`/api/v2/capabilities${query}`, {
+          method: "POST",
+          headers: { Authorization: `Bearer ${OWNER}`, "Content-Type": "application/json" },
+          body: "{}",
+        })
+      ).json();
+    expect((await read("")).capabilities).not.toHaveProperty("portForward");
+    expect((await read("?portForward=1")).capabilities.portForward).toEqual({
+      version: 1,
+      path: "/api/v2/port",
+    });
+    expect((await read("?portForward=1&remoteBridge=1")).capabilities.portForward).toBeDefined();
+    available = false;
+    expect((await read("?portForward=1")).capabilities).not.toHaveProperty("portForward");
+    const bare = createApp({ remoteAccess: { ownerToken: OWNER } });
+    const answer = await (
+      await bare.request("/api/v2/capabilities?portForward=1", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${OWNER}`, "Content-Type": "application/json" },
+        body: "{}",
+      })
+    ).json();
+    expect(answer.capabilities).not.toHaveProperty("portForward");
+  });
 });
