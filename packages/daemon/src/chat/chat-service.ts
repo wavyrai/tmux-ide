@@ -3,6 +3,7 @@ import { resolveRuntimeNamespace } from "../lib/runtime-namespace.js";
 import { agentEnvironment } from "./agent-env.js";
 import type { AgentLaunch } from "./agent-process.js";
 import type { ChatId, HarnessId } from "./chat-model.js";
+import { loadChatFromDisk, readChatMeta } from "./chat-event-log.js";
 import { createChatSession, type ChatSession, type ChatTimings } from "./chat-session.js";
 import { probeClaudeLogin, type LoginReport } from "./claude-login.js";
 
@@ -26,6 +27,11 @@ export const CLAUDE_CODE_HARNESS: ChatHarness = {
   launch: (env) => ({ command: "claude-agent-acp", args: [], env }),
   probeLogin: (env) => probeClaudeLogin({ env }),
 };
+
+export { DAEMON_RESTART_NOTICE } from "./chat-session.js";
+
+/** The shape `newChatId` makes; anything else never names a chat directory. */
+const CHAT_ID = /^chat_[A-Za-z0-9_-]{12}$/u;
 
 export function defaultChatRoot(): string {
   return join(resolveRuntimeNamespace().stateHome, "chats");
@@ -69,6 +75,53 @@ export class ChatService {
     this.sessions.set(session.chatId, session);
     const started = await session.start();
     return started.ok ? { ok: true, session } : { ok: false, reason: started.reason, session };
+  }
+
+  /**
+   * Takes up a chat an earlier daemon on this machine owned, from its log and
+   * meta.json (#893). The chat starts dormant and resumes on its next prompt.
+   * Returns the chat already held under that id, or null when there is no
+   * record of it or its harness is not configured here.
+   */
+  restore(options: { chatId: ChatId }): ChatSession | null {
+    const held = this.sessions.get(options.chatId);
+    if (held !== undefined) return held;
+    if (!CHAT_ID.test(options.chatId)) return null;
+    const meta = readChatMeta({ root: this.options.root, chatId: options.chatId });
+    if (meta === null) return null;
+    const harness = this.harnesses.get(meta.harness);
+    if (harness === undefined) return null;
+    const loaded = loadChatFromDisk({ root: this.options.root, chatId: options.chatId });
+    if (loaded.status === null) return null;
+    const env = agentEnvironment(this.options.env ?? process.env);
+    const probe = harness.probeLogin;
+    const session = createChatSession({
+      chatId: options.chatId,
+      harness: harness.id,
+      cwd: meta.cwd,
+      root: this.options.root,
+      launch: harness.launch(env),
+      ...(probe && { probeLogin: () => probe(env) }),
+      ...(this.options.timings && { timings: this.options.timings }),
+      restore: { meta, loaded },
+    });
+    this.sessions.set(session.chatId, session);
+    return session;
+  }
+
+  /** Closes one chat (its pane is gone) and forgets it. */
+  async close(chatId: ChatId): Promise<void> {
+    const session = this.sessions.get(chatId);
+    if (session === undefined) return;
+    this.sessions.delete(chatId);
+    await session.close();
+  }
+
+  /** The daemon is stopping: end every agent but leave each chat to be restored. */
+  async shutdown(): Promise<void> {
+    const sessions = [...this.sessions.values()];
+    this.sessions.clear();
+    await Promise.all(sessions.map((session) => session.shutdown()));
   }
 
   get(chatId: ChatId): ChatSession | null {
