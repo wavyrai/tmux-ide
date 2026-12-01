@@ -21,7 +21,7 @@ function recorder(answers: Record<string, string | Error> = {}) {
 const stampFor = (chatId: ChatId, pid: number) =>
   formatChatOption({ version: 1, pid, chatId, harness: "claude-code" });
 
-function watcherWith(run: TmuxRun, intervalMs?: number) {
+function watcherWith(run: TmuxRun, intervalMs?: number, now?: () => number) {
   const onClosed = vi.fn();
   const watcher = new ChatPaneWatcher({
     run,
@@ -30,6 +30,7 @@ function watcherWith(run: TmuxRun, intervalMs?: number) {
     cwd: () => "/work",
     onClosed,
     intervalMs,
+    ...(now && { now }),
   });
   return { watcher, onClosed };
 }
@@ -167,6 +168,30 @@ describe("ChatPaneWatcher", () => {
       ["set-option", "-p", "-t", "%7", "@tmux_ide_chat", stampFor(CHAT, 5151)],
     ]);
     expect(onClosed).not.toHaveBeenCalled();
+  });
+
+  it("stops respawning a placeholder that keeps dying, and leaves its pane dead", () => {
+    const { calls, run } = recorder({
+      "list-panes": `%7\t1\t4242\t${stampFor(CHAT, 4242)}\n`,
+      "display-message": "5151\n",
+    });
+    let now = 0;
+    const { watcher, onClosed } = watcherWith(run, undefined, () => now);
+    watcher.track(CHAT, "claude-code", "%7");
+    const respawns = () => calls.filter((call) => call[0] === "respawn-pane").length;
+    for (let tick = 0; tick < 8; tick += 1) {
+      watcher.tick();
+      now += 1000;
+    }
+    expect(respawns()).toBe(5);
+    expect(watcher.tick().failed).toEqual([
+      { chatId: CHAT, error: expect.stringMatching(/kept exiting/u) as unknown as string },
+    ]);
+    expect(onClosed).not.toHaveBeenCalled();
+    // Once the burst is out of the window, the watcher tries again.
+    now += 30_000;
+    watcher.tick();
+    expect(respawns()).toBe(6);
   });
 
   it("leaves a live pane alone", () => {

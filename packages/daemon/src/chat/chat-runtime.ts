@@ -275,6 +275,7 @@ const PANE_ENV_KEYS = [
  */
 export async function startDaemonChatRuntime(options: {
   readonly run: TmuxRun;
+  readonly cli?: readonly string[];
   readonly log: (message: string) => void;
 }): Promise<ChatRuntime | null> {
   try {
@@ -288,7 +289,7 @@ export async function startDaemonChatRuntime(options: {
       root: defaultChatRoot(),
       socketPath: defaultChatSocketPath(),
       run: options.run,
-      cli: resolveCliCommand(),
+      cli: options.cli ?? resolveCliCommand(),
       paneEnv,
       log: options.log,
     });

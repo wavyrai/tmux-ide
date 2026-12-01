@@ -163,7 +163,16 @@ export interface ChatPaneWatcherOptions {
   /** The user closed the chat: its pane is gone from a successful listing. */
   onClosed(chatId: ChatId): void;
   intervalMs?: number;
+  /** The clock for the respawn limit; tests pass their own. */
+  now?: () => number;
 }
+
+/**
+ * A placeholder that exits right after each respawn (a broken install, a bad
+ * argv) is not respawned more than this many times in the window: the pane
+ * stays dead, showing tmux's exit status, until the window has passed.
+ */
+export const RESPAWN_LIMIT = { count: 5, windowMs: 30_000 } as const;
 
 /**
  * Keeps each tracked chat's placeholder pane alive and reports a pane that is
@@ -175,6 +184,7 @@ export interface ChatPaneWatcherOptions {
  */
 export class ChatPaneWatcher {
   private readonly tracked = new Map<ChatId, { harness: HarnessId; pane: string }>();
+  private readonly respawns = new Map<ChatId, number[]>();
   private timer: ReturnType<typeof setInterval> | null = null;
   private errorCount = 0;
 
@@ -193,6 +203,7 @@ export class ChatPaneWatcher {
 
   untrack(chatId: ChatId): void {
     this.tracked.delete(chatId);
+    this.respawns.delete(chatId);
   }
 
   trackedPane(chatId: ChatId): string | undefined {
@@ -211,6 +222,7 @@ export class ChatPaneWatcher {
       const owner = listed === undefined ? null : parseChatStamp(listed.option);
       if (listed === undefined || owner?.chatId !== chatId) {
         this.tracked.delete(chatId);
+        this.respawns.delete(chatId);
         report.closed.push(chatId);
         try {
           this.options.onClosed(chatId);
@@ -220,6 +232,19 @@ export class ChatPaneWatcher {
         continue;
       }
       if (!listed.dead) continue;
+      const now = (this.options.now ?? Date.now)();
+      const recent = (this.respawns.get(chatId) ?? []).filter(
+        (at) => now - at < RESPAWN_LIMIT.windowMs,
+      );
+      this.respawns.set(chatId, recent);
+      if (recent.length >= RESPAWN_LIMIT.count) {
+        report.failed.push({
+          chatId,
+          error: `the placeholder kept exiting: ${recent.length} respawns in ${RESPAWN_LIMIT.windowMs / 1000} s`,
+        });
+        continue;
+      }
+      recent.push(now);
       try {
         run([
           "respawn-pane",

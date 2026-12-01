@@ -282,6 +282,11 @@ export interface EmbeddedDaemonOptions {
    * Only the canonical headless owner sets this; `TMUX_IDE_PLUGINS=0` overrides it.
    */
   plugins?: boolean;
+  /**
+   * @internal The chat placeholder's argv before `chat <id>` (#893). Defaults
+   * to this CLI; tests whose process can't re-run the CLI pass the built one.
+   */
+  chatPlaceholderCli?: readonly string[];
   /** @deprecated Use bindHostname. */
   hostname?: string;
 }
@@ -1350,6 +1355,7 @@ async function startEmbeddedDaemonGeneration(
     // daemon come back here, dormant until their next prompt.
     const chatRuntime = await startDaemonChatRuntime({
       run: nativeGenerationTmuxRunner,
+      ...(opts.chatPlaceholderCli && { cli: opts.chatPlaceholderCli }),
       log: (message) => logger.warn("chat", message),
     });
     const workspaceOpen = new WorkspaceOpenAuthority({
