@@ -1,5 +1,6 @@
+import { randomBytes } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
-import { createServer } from "node:net";
+import { connect, createServer } from "node:net";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -86,7 +87,9 @@ describe("legacy standalone server /ws/pty", () => {
   });
 
   it("refuses to start without a token", async () => {
-    await expect(start(await freePort(), { token: "" })).rejects.toThrow("requires an access token");
+    await expect(start(await freePort(), { token: "" })).rejects.toThrow(
+      "requires an access token",
+    );
   });
 
   it("writes this start's token to a 0600 file and prints only its path", async () => {
@@ -104,6 +107,38 @@ describe("legacy standalone server /ws/pty", () => {
     expect(await upgrade(port, { Authorization: `Bearer ${token}x` })).toBe("http-401");
     expect(await upgrade(port, { Authorization: `Bearer ${token}` })).toBe("open");
     expect(await upgrade(port, {}, `?token=${token}`)).toBe("open");
+  });
+
+  it("refuses a duplicated Authorization header", async () => {
+    const { port, token } = await startAllowed();
+    const status = await new Promise<string>((resolve, reject) => {
+      const socket = connect(port, SERVER_BIND_HOST);
+      let received = "";
+      socket.setEncoding("utf8");
+      socket.on("data", (chunk: string) => {
+        received += chunk;
+        if (received.includes("\r\n")) {
+          socket.destroy();
+          resolve(received.split("\r\n", 1)[0]!);
+        }
+      });
+      socket.on("error", reject);
+      socket.write(
+        [
+          "GET /ws/pty/standalone-test HTTP/1.1",
+          `Host: ${SERVER_BIND_HOST}:${port}`,
+          "Connection: Upgrade",
+          "Upgrade: websocket",
+          "Sec-WebSocket-Version: 13",
+          `Sec-WebSocket-Key: ${randomBytes(16).toString("base64")}`,
+          `Authorization: Bearer ${token}`,
+          "Authorization: Bearer other",
+          "",
+          "",
+        ].join("\r\n"),
+      );
+    });
+    expect(status).toBe("HTTP/1.1 401 Unauthorized");
   });
 
   it("refuses every browser request, its own origin included, even with the token", async () => {
