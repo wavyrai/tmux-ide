@@ -1,5 +1,10 @@
 import { createServer as createHttpServer, request, type Server } from "node:http";
-import { createServer as createTcpServer, type Server as TcpServer, type Socket } from "node:net";
+import {
+  connect,
+  createServer as createTcpServer,
+  type Server as TcpServer,
+  type Socket,
+} from "node:net";
 import { once } from "node:events";
 import { WebSocket } from "ws";
 import { afterEach, describe, expect, it } from "vitest";
@@ -19,9 +24,11 @@ interface Fixture {
 const fixtures: Fixture[] = [];
 const targets: TcpServer[] = [];
 const sockets: WebSocket[] = [];
+const rawSockets: Socket[] = [];
 
 afterEach(async () => {
   for (const socket of sockets.splice(0)) socket.terminate();
+  for (const socket of rawSockets.splice(0)) socket.destroy();
   for (const fixture of fixtures.splice(0)) {
     fixture.boundary.close();
     fixture.server.closeAllConnections();
@@ -310,6 +317,41 @@ describe("port forward route", () => {
     expect(await upgradeStatus(fixture.port, path)).toBe(429);
     now += 1_000;
     expect(await upgradeStatus(fixture.port, path)).toBe(101);
+  });
+
+  it("closes the target at once on shutdown, even when the app never answers the close", async () => {
+    const fixture = await start();
+    const target = await echoTarget();
+    // A raw client that completes the upgrade and then never reads or answers.
+    const raw = connect(fixture.port, "127.0.0.1");
+    rawSockets.push(raw);
+    await once(raw, "connect");
+    raw.write(
+      [
+        `GET ${PORT_FORWARD_PATH}?port=${target.port} HTTP/1.1`,
+        "Host: 127.0.0.1",
+        "Connection: Upgrade",
+        "Upgrade: websocket",
+        "Sec-WebSocket-Version: 13",
+        `Sec-WebSocket-Key: ${Buffer.alloc(16, 2).toString("base64")}`,
+        `Sec-WebSocket-Protocol: ${PORT_FORWARD_SUBPROTOCOL}`,
+        `Authorization: Bearer ${OWNER}`,
+        "",
+        "",
+      ].join("\r\n"),
+    );
+    const [head] = await once(raw, "data");
+    expect(String(head)).toMatch(/^HTTP\/1\.1 101/);
+    raw.pause();
+    await expect.poll(() => target.accepted.length).toBe(1);
+    const [accepted] = target.accepted;
+    if (!accepted) throw new Error("no target connection");
+    const started = Date.now();
+    const closed = once(accepted, "close");
+    fixture.boundary.close();
+    await closed;
+    // The close handshake would wait for the app (30 s in ws); the target must not.
+    expect(Date.now() - started).toBeLessThan(1000);
   });
 
   it("closes every port connection when the boundary closes", async () => {

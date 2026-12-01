@@ -432,6 +432,29 @@ fn closing_the_forward_ends_its_connections_and_its_listener() {
 }
 
 #[test]
+fn closing_ends_idle_connections_at_once_not_at_the_next_poll() {
+    let daemon = fake_daemon();
+    let forward = PortForward::open(daemon.source.clone(), free_port(), policy()).unwrap();
+    let mut streams: Vec<TcpStream> = (0..5)
+        .map(|index| {
+            let mut stream = connect(&forward);
+            stream.write_all(format!("{index}").as_bytes()).unwrap();
+            assert_eq!(read_some(&mut stream), format!("echo:{index}"));
+            stream
+        })
+        .collect();
+    let started = Instant::now();
+    forward.close();
+    for stream in &mut streams {
+        let mut buffer = [0u8; 16];
+        assert!(matches!(stream.read(&mut buffer), Ok(0) | Err(_)));
+    }
+    // The pump's own poll tick is 250 ms; closing shuts the sockets down now.
+    let elapsed = started.elapsed();
+    assert!(elapsed < Duration::from_millis(80), "{elapsed:?}");
+}
+
+#[test]
 fn an_unreachable_machine_closes_the_forward_and_says_so() {
     let daemon = fake_daemon();
     let forward = PortForward::open(daemon.source.clone(), free_port(), policy()).unwrap();
