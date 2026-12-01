@@ -826,3 +826,82 @@ fn a_lane_belongs_to_one_machine_and_takes_new_chats(cx: &mut TestAppContext) {
     let followed: Vec<ChatId> = lanes[1].0.borrow().chats.keys().cloned().collect();
     assert_eq!(followed, [chat_id(), other]);
 }
+
+/// A terminal frame of `lines` lines of text, 80 by 9.
+fn text_frame(lines: usize) -> crate::tmux_snapshot::display_frame::DisplayFrame {
+    let mut cells = Vec::new();
+    for y in 0..9 {
+        for x in 0..80 {
+            let symbol = match y < lines {
+                true => char::from(b'a' + ((x * 7 + y * 3) % 26) as u8).to_string(),
+                false => " ".into(),
+            };
+            cells.push(CellData {
+                symbol,
+                fg: (x % 7) as u32,
+                bg: 0,
+                modifier: 0,
+                skip: false,
+                hyperlink: None,
+            });
+        }
+    }
+    crate::tmux_snapshot::display_frame::DisplayFrame::Legacy(Arc::new(FrameData {
+        width: 80,
+        height: 9,
+        cursor: None,
+        hyperlinks: vec![],
+        graphics: vec![],
+        cells,
+    }))
+}
+
+/// The owner's crash on its own path (review-895 N9, the reviewer's probe
+/// RP7): rows in the transcript's list, inside the chat pane, inside the
+/// window. The terminal beside the chat draws less between two tokens, so
+/// the frame that replays the chat is shorter than the one before.
+#[gpui::test]
+fn tokens_between_terminal_frames_that_shrink_replay_the_rows_in_place(cx: &mut TestAppContext) {
+    let mut open = open(cx, true);
+    live(&mut open);
+    let Open { view, lane, cx, .. } = open;
+    lane.edit(|chat| {
+        chat.items = (1..=12)
+            .flat_map(|n| {
+                [
+                    user(2 * n - 1, &format!("question {n}")),
+                    said(2 * n, 1, &format!("answer {n} with some words")),
+                ]
+            })
+            .collect();
+    });
+    tick(&view, cx);
+    draw(cx);
+    let terminal = |view: &Entity<SnapshotView>, lines: usize, cx: &mut VisualTestContext| {
+        view.update(cx, |view, cx| {
+            let frame = text_frame(lines);
+            view.frame = Some(frame.clone());
+            view.browser_state.frame = Some(frame);
+            view.painted_frame = view.frame.clone();
+            cx.notify();
+        });
+        draw(cx);
+    };
+    for round in 0..4u64 {
+        terminal(&view, 9, cx);
+        terminal(&view, (round % 2) as usize, cx);
+        let text = format!("answer 12 with some words {round} more");
+        lane.edit(|chat| {
+            let last = chat.items.len() - 1;
+            chat.items[last] = said(24, 2 + round, &text);
+        });
+        tick(&view, cx);
+        draw(cx);
+        pane(&view, cx).update(cx, |_, cx| cx.notify());
+        draw(cx);
+        let vm = cx.update(|_, cx| chat_of(&view, cx).read(cx).view_model().clone());
+        assert!(
+            matches!(vm.items.last(), Some(Item::Assistant { markdown, .. }) if *markdown == text)
+        );
+    }
+}
