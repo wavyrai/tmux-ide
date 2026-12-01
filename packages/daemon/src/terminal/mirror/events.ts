@@ -1,4 +1,4 @@
-import type { WindowLinkTopology } from "@tmux-ide/contracts";
+import type { ChatPaneBadge, WindowLinkTopology } from "@tmux-ide/contracts";
 import type { NativeGridCapture, NativeHistoryPiece } from "./native-grid-capture.ts";
 /**
  * Public event contract of the daemon MirrorService (m43 card 1).
@@ -121,6 +121,8 @@ export interface MirrorLayoutPane {
   browserKind?: "native" | "plain" | null;
   /** A live Markdown reader pane; the path is daemon-only and never framed. */
   reader?: { name: string; path: string } | null;
+  /** #892: a live chat pane's badge: which chat it shows and its harness. */
+  chat?: ChatPaneBadge | null;
   /** Null while the pane's semantic identity join is still unverified. */
   semanticPaneId: string | null;
   /** Daemon-authored presentation; clients never infer this from terminal bytes. */

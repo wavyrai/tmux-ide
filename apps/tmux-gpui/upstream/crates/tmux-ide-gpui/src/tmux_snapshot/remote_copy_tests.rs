@@ -232,9 +232,18 @@ fn the_pasteboard_is_read_only_by_the_paste_keys() {
     assert_eq!(
         reads,
         vec![
+            ("src/chat_kit/pane.rs".to_owned(), 1),
             ("src/search_input.rs".to_owned(), 1),
             ("src/tmux_snapshot/browser_ui.rs".to_owned(), 1),
         ]
+    );
+    // The chat composer reads it only in its Paste action (Cmd+V), for pictures.
+    let chat = std::fs::read_to_string(manifest.join("src/chat_kit/pane.rs")).unwrap();
+    let read = chat.find("read_from_clipboard").unwrap();
+    let paste = chat[..read].rfind("_: &input::Paste").unwrap();
+    assert!(
+        read - paste < 200,
+        "the chat's pasteboard read must be its Paste action"
     );
     let browser_ui =
         std::fs::read_to_string(manifest.join("src/tmux_snapshot/browser_ui.rs")).unwrap();

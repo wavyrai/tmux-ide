@@ -3,6 +3,7 @@
 
 mod actions;
 mod app;
+mod chat_kit;
 mod config;
 mod contrast;
 mod controls;
@@ -33,6 +34,12 @@ pub use error::{Error, Result};
 
 pub(crate) use actions::{Quit, RunCommand};
 
+#[cfg(feature = "visual-capture")]
+#[doc(hidden)]
+pub use chat_kit::gallery::capture_chat_gallery;
+#[cfg(feature = "chat-playground")]
+#[doc(hidden)]
+pub use chat_kit::playground::run_chat_playground;
 #[cfg(feature = "visual-capture")]
 #[doc(hidden)]
 pub use tmux_snapshot::visual_capture::capture_catalog_themes;

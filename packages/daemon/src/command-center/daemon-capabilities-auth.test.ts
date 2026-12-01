@@ -178,4 +178,30 @@ describe("daemon capability negotiation", () => {
     ).json();
     expect(answer.capabilities).not.toHaveProperty("portForward");
   });
+  it("advertises the chat lane only on opt-in and only while it is attached", async () => {
+    let attached = true;
+    const app = createApp({
+      remoteAccess: { ownerToken: OWNER },
+      chatLaneAvailable: () => attached,
+    });
+    const read = async (target: typeof app, query: string) =>
+      (
+        await target.request(`/api/v2/capabilities${query}`, {
+          method: "POST",
+          headers: { Authorization: `Bearer ${OWNER}`, "Content-Type": "application/json" },
+          body: "{}",
+        })
+      ).json();
+    expect((await read(app, "")).capabilities).not.toHaveProperty("chatLane");
+    expect((await read(app, "?chatLane=1")).capabilities.chatLane).toEqual({
+      version: 1,
+      path: "/api/v2/chat",
+      features: ["subscribe", "commands"],
+    });
+    expect((await read(app, "?chatLane=1&remoteBridge=1")).capabilities.chatLane).toBeDefined();
+    attached = false;
+    expect((await read(app, "?chatLane=1")).capabilities).not.toHaveProperty("chatLane");
+    const bare = createApp({ remoteAccess: { ownerToken: OWNER } });
+    expect((await read(bare, "?chatLane=1")).capabilities).not.toHaveProperty("chatLane");
+  });
 });

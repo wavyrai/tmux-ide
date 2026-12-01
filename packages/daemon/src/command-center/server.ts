@@ -1,6 +1,9 @@
 import {
   PORT_FORWARD_PATH,
   PORT_FORWARD_VERSION,
+  CHAT_CONTRACT_VERSION,
+  CHAT_LANE_FEATURES,
+  CHAT_LANE_PATH,
   REMOTE_BRIDGE_FEATURES,
   REMOTE_BRIDGE_PATH,
   REMOTE_BRIDGE_VERSION,
@@ -218,6 +221,8 @@ export interface CreateAppOptions {
   remoteBridgeAvailable?: () => boolean;
   /** True while `/api/v2/port` is attached and switched on. */
   portForwardAvailable?: () => boolean;
+  /** True while `/api/v2/chat`, the chat lane (#892), is attached to this daemon's HTTP server. */
+  chatLaneAvailable?: () => boolean;
   applicationShellInventoryBackend?: {
     discoverApplicationShellSession(
       requestedSessionName: string,
@@ -736,6 +741,16 @@ export function createApp(options: CreateAppOptions = {}): Hono {
                       available: false as const,
                       reason: "This daemon has no pane-stream backend.",
                     },
+              }
+            : {}),
+          // Feature detection for the chat lane (#892); older apps never ask.
+          ...(c.req.query("chatLane") === "1" && options.chatLaneAvailable?.() === true
+            ? {
+                chatLane: {
+                  version: CHAT_CONTRACT_VERSION,
+                  path: CHAT_LANE_PATH,
+                  features: [...CHAT_LANE_FEATURES],
+                },
               }
             : {}),
           // Feature detection for the per-machine bridge; older apps never ask.

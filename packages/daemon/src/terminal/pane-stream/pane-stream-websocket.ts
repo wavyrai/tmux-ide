@@ -26,6 +26,7 @@ import {
   PANE_STREAM_BROWSER_ICON_CAPABILITY_VERSION,
   PANE_STREAM_READER_CAPABILITY_VERSION,
   PANE_STREAM_BROWSER_KIND_CAPABILITY_VERSION,
+  PANE_STREAM_CHAT_BADGE_CAPABILITY_VERSION,
   PANE_STREAM_READER_TOPOLOGY_BUNDLE_CAPABILITY_VERSION,
   PANE_STREAM_TOPOLOGY_IN_PLACE_CAPABILITY_VERSION,
   PANE_STREAM_PANE_HELD_CLOSE_CODE,
@@ -3247,6 +3248,9 @@ export class PaneStreamLiveConnection {
           : {}),
         ...(this.#offers(PANE_STREAM_BROWSER_KIND_CAPABILITY_VERSION)
           ? { browserKind: pane.browserKind ?? null }
+          : {}),
+        ...(this.#offers(PANE_STREAM_CHAT_BADGE_CAPABILITY_VERSION)
+          ? { chat: pane.chat ?? null }
           : {}),
         left: pane.left,
         top: pane.top,

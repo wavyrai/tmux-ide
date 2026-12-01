@@ -14,6 +14,7 @@ import {
   PaneStreamClientFrameSchemaZ,
   PaneStreamLayoutFrameSchemaZ,
   PANE_STREAM_BROWSER_KIND_CAPABILITY_VERSION,
+  PANE_STREAM_CHAT_BADGE_CAPABILITY_VERSION,
   PaneStreamConsumedFrameSchemaZ,
   PaneStreamInputFrameSchemaZ,
   PaneStreamIssueDescriptorSchemaZ,
@@ -405,6 +406,48 @@ describe("pane-stream client frames", () => {
     for (const kind of ["native", "plain", null, undefined])
       expect(PaneStreamLayoutFrameSchemaZ.safeParse(layout(kind)).success).toBe(true);
     expect(PaneStreamLayoutFrameSchemaZ.safeParse(layout("electron")).success).toBe(false);
+  });
+
+  it("carries a chat badge on a layout pane only as a chat id and a contract harness (capability 125)", () => {
+    expect(PANE_STREAM_CHAT_BADGE_CAPABILITY_VERSION).toBe(125);
+    const layout = (chat?: unknown) => ({
+      type: "layout",
+      semanticWindowId: "window.one",
+      windowName: "main",
+      currentWindow: true,
+      cols: 80,
+      rows: 24,
+      zoomed: false,
+      panes: [
+        {
+          pane: "pane.editor",
+          ...(chat === undefined ? {} : { chat }),
+          left: 0,
+          top: 0,
+          width: 80,
+          height: 24,
+          active: true,
+        },
+      ],
+    });
+    for (const chat of [
+      { chatId: "chat_abc", harness: "claude-code" },
+      { chatId: "chat_abc", harness: "custom" },
+      null,
+      undefined,
+    ])
+      expect(PaneStreamLayoutFrameSchemaZ.safeParse(layout(chat)).success, String(chat)).toBe(true);
+    for (const chat of [
+      { chatId: "chat_abc", harness: "codex" },
+      { chatId: "/tmp/chat_abc", harness: "custom" },
+      { chatId: "chat_abc" },
+      { chatId: "chat_abc", harness: "custom", pid: 4242 },
+      "chat_abc",
+    ])
+      expect(
+        PaneStreamLayoutFrameSchemaZ.safeParse(layout(chat)).success,
+        JSON.stringify(chat),
+      ).toBe(false);
   });
 
   it("validates consumed frames and the client union", () => {
