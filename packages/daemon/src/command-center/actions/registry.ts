@@ -47,6 +47,10 @@ import { appSetRemoteAccessHandler } from "./handlers/app-set-remote-access.ts";
 import { daemonShutdownHandler, daemonRestartHandler } from "./handlers/daemon-shutdown.ts";
 import { workspacePaneCreateHandler } from "./handlers/workspace-pane-create.ts";
 import {
+  workspaceChatCreateHandler,
+  type ChatPaneBackend,
+} from "./handlers/workspace-chat-create.ts";
+import {
   workspaceOpenCancelHandler,
   workspaceOpenCommitHandler,
   workspaceOpenHandler,
@@ -84,6 +88,7 @@ export interface ActionExecutionContext {
   readonly workspaceOpenBackend?: {
     open(input: WorkspaceOpenMutationRequest): Promise<WorkspaceOpenMutationResult>;
   };
+  readonly chatPaneBackend?: ChatPaneBackend;
   readonly workspaceOpenHandoffBackend?: WorkspaceOpenHandoffBackend;
   readonly fleetLifecycleBackend?: FleetLifecycleBackend;
   readonly workspacePromotionBackend?: {
@@ -212,6 +217,12 @@ export const actionRegistry: RegistryShape = {
     resultSchema: ActionContractsZ["workspace.pane.create"].result,
     handler: (input) => workspacePaneCreateHandler(input),
     handlerWithContext: workspacePaneCreateHandler,
+  },
+  "workspace.chat.create": {
+    inputSchema: ActionContractsZ["workspace.chat.create"].input,
+    resultSchema: ActionContractsZ["workspace.chat.create"].result,
+    handler: (input) => workspaceChatCreateHandler(input),
+    handlerWithContext: workspaceChatCreateHandler,
   },
   "workspace.session.create": {
     inputSchema: ActionContractsZ["workspace.session.create"].input,

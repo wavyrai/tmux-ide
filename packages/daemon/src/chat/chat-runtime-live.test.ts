@@ -1,0 +1,383 @@
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { afterAll, afterEach, describe, expect, it } from "vitest";
+import { createFixtureReaper } from "./__fixtures__/fixture-reaper.js";
+import type { ChatId, ChatItem } from "./chat-model.js";
+import { CHAT_PANE_OPTION, chatOption } from "./chat-option.js";
+import type { TmuxRun } from "./chat-panes.js";
+import { ChatRuntime } from "./chat-runtime.js";
+import { DAEMON_RESTART_NOTICE, type ChatHarness } from "./chat-service.js";
+import type { ChatSession } from "./chat-session.js";
+
+/**
+ * #893 on a private tmux server: the chat pane, the placeholder viewer in it,
+ * respawn, close by kill-pane, steering from the pane, and a daemon that dies
+ * mid-turn and is replaced.
+ */
+
+const hasTmux = spawnSync("tmux", ["-V"], { stdio: "ignore" }).status === 0;
+const FAKE_AGENT = fileURLToPath(new URL("./__fixtures__/fake-acp-agent.mjs", import.meta.url));
+const VIEWER_MAIN = fileURLToPath(new URL("./__fixtures__/chat-viewer-main.ts", import.meta.url));
+const HOST = fileURLToPath(new URL("./__fixtures__/chat-runtime-host.ts", import.meta.url));
+const TSX_LOADER = pathToFileURL(
+  join(dirname(createRequire(import.meta.url).resolve("tsx/package.json")), "dist/loader.mjs"),
+).href;
+
+const reaper = createFixtureReaper();
+const cleanups: Array<() => Promise<void> | void> = [];
+
+afterEach(async () => {
+  try {
+    while (cleanups.length > 0) await cleanups.pop()!();
+  } finally {
+    await reaper.reap();
+  }
+});
+
+afterAll(() => {
+  const left = reaper.alive();
+  reaper.dispose();
+  expect(left).toEqual([]);
+});
+
+interface Bench {
+  readonly run: TmuxRun;
+  readonly tmuxSocket: string;
+  readonly root: string;
+  readonly socketPath: string;
+  readonly cwd: string;
+  readonly target: { session: string; window: string; sourcePane: string };
+  readonly cli: readonly string[];
+  readonly paneEnv: Record<string, string>;
+  readonly agentEnv: Record<string, string>;
+  readonly agentLog: () => Array<Record<string, unknown>>;
+  readonly grandchildPid: () => number;
+  readonly harness: ChatHarness;
+  readonly start: () => Promise<ChatRuntime>;
+}
+
+/** A private tmux server, a chats root and a socket, all in one fresh temp dir; all removed after. */
+function bench(): Bench {
+  // Short: the chat socket's path must fit in sun_path.
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "zz-s3r-")));
+  const tmuxSocket = join(dir, "t");
+  const logFile = join(dir, "agent.jsonl");
+  const pidFile = join(dir, "grandchild.pid");
+  writeFileSync(logFile, "");
+  const run: TmuxRun = (args) => {
+    const result = spawnSync("tmux", ["-S", tmuxSocket, ...args], {
+      encoding: "utf8",
+      timeout: 5000,
+    });
+    if (result.status !== 0) throw new Error(result.stderr || `tmux ${args[0]} failed`);
+    return result.stdout;
+  };
+  const [session, window, sourcePane] = run([
+    "new-session",
+    "-d",
+    "-s",
+    `s3r-${randomUUID().slice(0, 8)}`,
+    "-x",
+    "160",
+    "-y",
+    "50",
+    "-c",
+    dir,
+    "-P",
+    "-F",
+    "#{session_id}\t#{window_id}\t#{pane_id}",
+    "sleep",
+    "600",
+  ])
+    .trim()
+    .split("\t");
+  const runtimes: ChatRuntime[] = [];
+  cleanups.push(async () => {
+    await Promise.all(runtimes.map((runtime) => runtime.dispose()));
+    spawnSync("tmux", ["-S", tmuxSocket, "kill-server"], { stdio: "ignore" });
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const agentEnv = {
+    ...reaper.env,
+    FAKE_ACP_LOG: logFile,
+    FAKE_ACP_LOAD_SESSION: "1",
+    FAKE_ACP_GRANDCHILD_PID_FILE: pidFile,
+  };
+  const harness: ChatHarness = {
+    id: "custom",
+    launch: (env) => ({
+      command: process.execPath,
+      args: [FAKE_AGENT],
+      env: { ...env, ...agentEnv },
+    }),
+  };
+  const socketPath = join(dir, "c.sock");
+  const cli = [process.execPath, "--import", TSX_LOADER, VIEWER_MAIN, socketPath];
+  const paneEnv = { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: dir };
+  const root = join(dir, "chats");
+  return {
+    run,
+    tmuxSocket,
+    root,
+    socketPath,
+    cwd: dir,
+    target: { session: session!, window: window!, sourcePane: sourcePane! },
+    cli,
+    paneEnv,
+    agentEnv,
+    harness,
+    agentLog: () =>
+      readFileSync(logFile, "utf8")
+        .split("\n")
+        .filter((line) => line.length > 0)
+        .map((line) => JSON.parse(line) as Record<string, unknown>),
+    grandchildPid: () => Number(readFileSync(pidFile, "utf8")),
+    start: async () => {
+      const runtime = await ChatRuntime.start({
+        root,
+        socketPath,
+        run,
+        cli,
+        paneEnv,
+        harnesses: [harness],
+        timings: { closeGraceMs: 300, termGraceMs: 300 },
+        watchIntervalMs: 100,
+      });
+      runtimes.push(runtime);
+      return runtime;
+    },
+  };
+}
+
+async function waitFor(check: () => boolean, what: string, timeoutMs = 15_000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (!check()) {
+    if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+}
+
+function screen(b: Bench, pane: string): string {
+  return b.run(["capture-pane", "-p", "-J", "-S", "-200", "-t", pane]);
+}
+
+function paneFacts(b: Bench, pane: string): { dead: boolean; pid: string; option: string } {
+  const [dead, pid, option] = b
+    .run(["display-message", "-p", "-t", pane, `#{pane_dead}\t#{pane_pid}\t#{${CHAT_PANE_OPTION}}`])
+    .replace(/\n$/u, "")
+    .split("\t");
+  return { dead: dead === "1", pid: pid!, option: option! };
+}
+
+function type(b: Bench, pane: string, line: string): void {
+  b.run(["send-keys", "-t", pane, "-l", line]);
+  b.run(["send-keys", "-t", pane, "Enter"]);
+}
+
+function texts(session: ChatSession, kind: ChatItem["type"]): string[] {
+  return session
+    .snapshot()
+    .items.flatMap((item) => (item.type === kind && "text" in item ? [item.text] : []));
+}
+
+function alive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function createChat(
+  b: Bench,
+  runtime: ChatRuntime,
+): Promise<{ chatId: ChatId; pane: string }> {
+  const created = await runtime.createChat({ harness: "custom", target: b.target, cwd: b.cwd });
+  if (!created.ok) throw new Error(created.reason);
+  await waitFor(() => screen(b, created.pane).includes("[idle]"), "the placeholder's first screen");
+  return { chatId: created.chatId, pane: created.pane };
+}
+
+describe.skipIf(!hasTmux).sequential("chat panes, live tmux", () => {
+  it("creates a chat as a pane whose placeholder shows it and carries the pid-tied stamp", async () => {
+    const b = bench();
+    const runtime = await b.start();
+    const { chatId, pane } = await createChat(b, runtime);
+
+    const facts = paneFacts(b, pane);
+    expect(chatOption(facts.option, facts.pid)).toEqual({
+      version: 1,
+      pid: Number(facts.pid),
+      chatId,
+      harness: "custom",
+    });
+    expect(b.run(["show-options", "-p", "-v", "-t", pane, "remain-on-exit"]).trim()).toBe("on");
+
+    type(b, pane, "stream");
+    await waitFor(() => screen(b, pane).includes("Hello world"), "the streamed reply in the pane");
+    expect(texts(runtime.service.get(chatId)!, "user")).toEqual(["stream"]);
+  });
+
+  it("steers a running turn with a line typed in the pane", async () => {
+    const b = bench();
+    const runtime = await b.start();
+    const { chatId, pane } = await createChat(b, runtime);
+    const session = runtime.service.get(chatId)!;
+
+    type(b, pane, "hang");
+    await waitFor(() => session.status().phase === "running", "the hang turn");
+    type(b, pane, "steer to this");
+    await waitFor(
+      () => screen(b, pane).includes("Steered the running turn."),
+      "the steer line in the pane",
+    );
+    await session.settled();
+    expect(texts(session, "user")).toEqual(["hang", "steer to this"]);
+    expect(texts(session, "agent_text")).toEqual(["echo: steer to this"]);
+    expect(texts(session, "error")).toEqual([]);
+    expect(screen(b, pane)).not.toMatch(/busy/iu);
+  });
+
+  it("respawns a killed placeholder and leaves the chat and its agent alone", async () => {
+    const b = bench();
+    const runtime = await b.start();
+    const { chatId, pane } = await createChat(b, runtime);
+    const session = runtime.service.get(chatId)!;
+    type(b, pane, "stream");
+    await waitFor(() => texts(session, "agent_text").length === 1, "the first reply");
+    const agentPid = session.agentPid();
+    const seq = session.snapshot().seq;
+    const before = paneFacts(b, pane);
+
+    process.kill(Number(before.pid), "SIGKILL");
+    await waitFor(() => {
+      const now = paneFacts(b, pane);
+      return !now.dead && now.pid !== before.pid && chatOption(now.option, now.pid) !== null;
+    }, "the respawned placeholder with a fresh stamp");
+    expect(chatOption(paneFacts(b, pane).option, before.pid)).toBeNull();
+    await waitFor(() => screen(b, pane).includes("Hello world"), "the transcript shown again");
+
+    expect(runtime.service.get(chatId)).toBe(session);
+    expect(session.agentPid()).toBe(agentPid);
+    expect(alive(agentPid!)).toBe(true);
+    expect(session.snapshot().seq).toBe(seq);
+    expect(session.status().phase).toBe("idle");
+  });
+
+  it("treats kill-pane as closing the chat and stops the agent's process group", async () => {
+    const b = bench();
+    const runtime = await b.start();
+    const { chatId, pane } = await createChat(b, runtime);
+    const session = runtime.service.get(chatId)!;
+    await waitFor(() => {
+      try {
+        return b.grandchildPid() > 0;
+      } catch {
+        return false;
+      }
+    }, "the agent's grandchild");
+    const agentPid = session.agentPid()!;
+    const grandchild = b.grandchildPid();
+
+    b.run(["kill-pane", "-t", pane]);
+    await waitFor(() => runtime.service.get(chatId) === null, "the chat to close");
+    await waitFor(() => !alive(agentPid) && !alive(grandchild), "the agent's group to end");
+    expect(session.status().phase).toBe("stopped");
+  });
+
+  it("workspace.chat.create opens the chat beside the target pane, and a retried operation replays", async () => {
+    const b = bench();
+    const runtime = await b.start();
+    const intent = {
+      target: { pane: b.target.sourcePane },
+      harness: "custom",
+      placement: "down",
+    } as const;
+    const first = await runtime.create({ operationId: "op-1", intent });
+    const again = await runtime.create({ operationId: "op-1", intent });
+    expect(again).toEqual(first);
+    expect(runtime.service.list().map((session) => session.chatId)).toEqual([first.chatId]);
+    expect(first.session).toBe(b.target.session);
+    expect(first.window).toBe(b.target.window);
+    expect(b.run(["display-message", "-p", "-t", first.pane, "#{pane_current_path}"]).trim()).toBe(
+      b.cwd,
+    );
+    expect(runtime.service.get(first.chatId as ChatId)!.cwd).toBe(b.cwd);
+    await expect(
+      runtime.create({ operationId: "op-1", intent: { ...intent, placement: "right" } }),
+    ).rejects.toThrow(/another chat/u);
+    await expect(
+      runtime.create({ operationId: "op-2", intent: { ...intent, target: { pane: "%999" } } }),
+    ).rejects.toMatchObject({ code: "bad_request" });
+  });
+
+  it("after a daemon dies mid-turn, the next one shows the notice in the pane and resumes on the next line", async () => {
+    const b = bench();
+    // The first daemon is its own process, so it can die the way a daemon does.
+    const host: ChildProcess = spawn(process.execPath, ["--import", TSX_LOADER, HOST], {
+      env: {
+        ...process.env,
+        CHAT_HOST_CONFIG: JSON.stringify({
+          root: b.root,
+          socketPath: b.socketPath,
+          tmuxSocket: b.tmuxSocket,
+          cli: b.cli,
+          paneEnv: b.paneEnv,
+          agent: { command: process.execPath, args: [FAKE_AGENT] },
+          agentEnv: b.agentEnv,
+          target: b.target,
+          cwd: b.cwd,
+        }),
+      },
+      stdio: ["ignore", "pipe", "inherit"],
+    });
+    cleanups.push(() => {
+      if (host.exitCode === null && host.signalCode === null) host.kill("SIGKILL");
+    });
+    let out = "";
+    host.stdout!.setEncoding("utf8");
+    host.stdout!.on("data", (chunk: string) => (out += chunk));
+    await waitFor(() => out.includes("\n"), "the first daemon's chat");
+    const created = JSON.parse(out.split("\n")[0]!) as { ok: true; chatId: ChatId; pane: string };
+    expect(created.ok).toBe(true);
+    const { chatId, pane } = created;
+    await waitFor(() => screen(b, pane).includes("[idle]"), "the placeholder");
+
+    type(b, pane, "hang");
+    await waitFor(() => screen(b, pane).includes("[running]"), "the hang turn in the pane");
+    const firstAgent = b.agentLog().length;
+    expect(firstAgent).toBeGreaterThan(0);
+    host.kill("SIGKILL");
+    await waitFor(
+      () => screen(b, pane).includes("daemon unavailable"),
+      "the placeholder to notice",
+    );
+
+    const runtime = await b.start();
+    expect(runtime.restored.map((session) => session.chatId)).toEqual([chatId]);
+    const session = runtime.service.get(chatId)!;
+    expect(session.status().phase).toBe("stopped");
+    expect(texts(session, "notice")).toEqual([DAEMON_RESTART_NOTICE]);
+    await waitFor(() => screen(b, pane).includes(DAEMON_RESTART_NOTICE), "the notice in the pane");
+
+    const before = b.agentLog().length;
+    type(b, pane, "after the restart");
+    await waitFor(
+      () => screen(b, pane).includes("echo: after the restart"),
+      "the resumed turn's reply in the pane",
+    );
+    const methods = b
+      .agentLog()
+      .slice(before)
+      .flatMap((line) => (typeof line.method === "string" ? [line.method] : []));
+    expect(methods).toEqual(["initialize", "session/load", "session/prompt"]);
+    expect(texts(session, "agent_text").join("")).not.toContain("replayed history");
+    expect(texts(session, "user")).toEqual(["hang", "after the restart"]);
+  });
+});

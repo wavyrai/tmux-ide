@@ -185,6 +185,7 @@ import { setActivationBackend, type ProjectActivationOptions } from "./active-pr
 import { readOrMintEnvironmentId } from "./environment-identity.ts";
 import { captureDaemonProvenance } from "./daemon-provenance.ts";
 import { logger, registerLogSecret, setLogIdentity } from "./log.ts";
+import { startDaemonChatRuntime, type ChatRuntime } from "../chat/chat-runtime.ts";
 import { createStopProgress, type DaemonStopProgress } from "./daemon-stop-progress.ts";
 export type { DaemonStopProgress } from "./daemon-stop-progress.ts";
 import { createDaemonPluginSupervisor, pluginsEnabled } from "../plugins/daemon-plugins.ts";
@@ -861,6 +862,7 @@ async function startHttpServer({
   tmuxServerProof,
   daemonIdentity,
   workspacePaneCreationBackend,
+  chatPaneBackend,
   workspaceOpenBackend,
   workspaceOpenHandoffBackend,
   fleetLifecycleBackend,
@@ -897,6 +899,7 @@ async function startHttpServer({
     environmentId?: string;
   };
   workspacePaneCreationBackend: WorkspacePaneCreationAuthority;
+  chatPaneBackend?: ChatRuntime;
   workspaceOpenBackend: WorkspaceOpenAuthority;
   workspaceOpenHandoffBackend: WorkspaceOpenHandoffCoordinator;
   fleetLifecycleBackend: FleetLifecycleAuthority;
@@ -963,6 +966,7 @@ async function startHttpServer({
     daemonIdentity,
     tmuxServerProof,
     workspacePaneCreationBackend,
+    ...(chatPaneBackend && { chatPaneBackend }),
     workspaceOpenBackend,
     workspaceOpenHandoffBackend,
     fleetLifecycleBackend,
@@ -1341,6 +1345,12 @@ async function startEmbeddedDaemonGeneration(
       registry: workspaceRegistry,
       tmuxAuthority,
       io: { runTmux: nativeGenerationTmuxRunner },
+    });
+    // Agent chats as tmux panes (#893). Chats whose panes survived the last
+    // daemon come back here, dormant until their next prompt.
+    const chatRuntime = await startDaemonChatRuntime({
+      run: nativeGenerationTmuxRunner,
+      log: (message) => logger.warn("chat", message),
     });
     const workspaceOpen = new WorkspaceOpenAuthority({
       daemonInstanceId: instanceId,
@@ -2232,6 +2242,7 @@ async function startEmbeddedDaemonGeneration(
             const authorityResults = await Promise.allSettled([
               step("terminal-inventory", () => terminalInventoryRuntime!.dispose()),
               step("pane-creation", () => workspacePaneCreation.dispose()),
+              step("chats", () => chatRuntime?.dispose()),
               step("workspace-open", () => workspaceOpen.dispose()),
               step("workspace-open-handoff", () => workspaceOpenHandoff?.dispose()),
               step("session-backends", () =>
@@ -2285,6 +2296,7 @@ async function startEmbeddedDaemonGeneration(
           );
         },
         workspacePaneCreationBackend: workspacePaneCreation,
+        ...(chatRuntime && { chatPaneBackend: chatRuntime }),
         workspaceOpenBackend: workspaceOpen,
         workspaceOpenHandoffBackend: workspaceOpenHandoff,
         fleetLifecycleBackend: fleetLifecycle,
@@ -2355,6 +2367,7 @@ async function startEmbeddedDaemonGeneration(
         Promise.resolve().then(() => terminalInventoryRuntime?.dispose()),
         paneStreamRuntime?.dispose() ?? Promise.resolve(),
         workspacePaneCreation.dispose(),
+        chatRuntime?.dispose() ?? Promise.resolve(),
         workspaceOpen.dispose(),
         Promise.resolve().then(() => workspaceOpenHandoff?.dispose()),
         Promise.all([

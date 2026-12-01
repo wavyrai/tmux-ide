@@ -202,8 +202,10 @@ export class ChatPaneWatcher {
   /** One pass. Throws, and changes nothing, when tmux cannot be listed. */
   tick(): ChatPaneTickReport {
     const { run } = this.options;
-    const panes = listPanes(run);
     const report: ChatPaneTickReport = { respawned: [], closed: [], failed: [] };
+    // Every tmux call blocks the daemon's thread: with no chat panes, make none.
+    if (this.tracked.size === 0) return report;
+    const panes = listPanes(run);
     for (const [chatId, { harness, pane }] of [...this.tracked]) {
       const listed = panes.get(pane);
       const owner = listed === undefined ? null : parseChatStamp(listed.option);
