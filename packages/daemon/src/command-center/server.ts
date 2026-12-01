@@ -1,4 +1,6 @@
 import {
+  PORT_FORWARD_PATH,
+  PORT_FORWARD_VERSION,
   CHAT_CONTRACT_VERSION,
   CHAT_LANE_FEATURES,
   CHAT_LANE_PATH,
@@ -217,6 +219,8 @@ export interface CreateAppOptions {
   nativeSurfaceProviderSupported?: () => boolean;
   /** True while `/api/v2/bridge` is attached to this daemon's HTTP server. */
   remoteBridgeAvailable?: () => boolean;
+  /** True while `/api/v2/port` is attached and switched on. */
+  portForwardAvailable?: () => boolean;
   /** True while `/api/v2/chat`, the chat lane (#892), is attached to this daemon's HTTP server. */
   chatLaneAvailable?: () => boolean;
   applicationShellInventoryBackend?: {
@@ -758,6 +762,10 @@ export function createApp(options: CreateAppOptions = {}): Hono {
                   features: [...REMOTE_BRIDGE_FEATURES],
                 },
               }
+            : {}),
+          // Feature detection for dev-server port forwarding (#899); older apps never ask.
+          ...(c.req.query("portForward") === "1" && options.portForwardAvailable?.() === true
+            ? { portForward: { version: PORT_FORWARD_VERSION, path: PORT_FORWARD_PATH } }
             : {}),
           appWindowMutation:
             appWindowCommandRegistered && options.appWindowMutationBackend !== undefined

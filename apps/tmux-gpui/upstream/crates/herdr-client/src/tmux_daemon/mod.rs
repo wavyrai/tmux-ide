@@ -54,6 +54,17 @@ mod remote_bridge_wire;
 pub mod remote_clipboard;
 pub use remote_bridge::{BridgeEnd, RemoteBridgeError, RemoteBridgeWorker};
 pub use remote_bridge_wire::{BridgeEvent, MAX_TEXT_BYTES as REMOTE_CLIPBOARD_MAX_BYTES};
+#[cfg(unix)]
+mod port_forward;
+#[cfg(unix)]
+mod port_forward_peer;
+#[cfg(unix)]
+mod port_forward_pump;
+#[cfg(unix)]
+pub use port_forward::{
+    ForwardPolicy, ForwardState, LsofPeerOwner, MAX_CONNECTIONS_PER_FORWARD,
+    MAX_FORWARDS_PER_MACHINE, MAX_NEW_PER_SECOND, PeerOwner, PortForward, PortForwardError,
+};
 mod create_pane;
 mod create_session;
 mod local_session;

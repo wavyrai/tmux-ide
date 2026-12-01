@@ -66,6 +66,7 @@ fn composition_commits_once_and_rejects_retired_input(cx: &mut TestAppContext) {
             window_size: Default::default(),
             images_lost: Default::default(),
             remote_copy: Default::default(),
+            port_forwards: Default::default(),
             marked: String::new(),
             marked_selection: None,
             input_geometry: None,
