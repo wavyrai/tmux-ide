@@ -52,8 +52,9 @@ struct Cancellation {
 static LANES: Mutex<Vec<std::sync::Weak<Cancellation>>> = Mutex::new(Vec::new());
 /// The Mac woke or its network changed: every open catalog lane pings at once
 /// and ends as [`CatalogWatchError::Timeout`] if nothing at all comes back
-/// within the pane streams' pong limit, so a link that died without closing
-/// is found in seconds, not after [`UNANSWERED`] (card #876). The app calls
+/// for [`PROBE_SILENCE`], after one retry, so a link that died without
+/// closing is found in 15 s, not after [`UNANSWERED`] (cards #876, #886).
+/// A slow answer keeps the lane. The app calls
 /// this with `tmux_stream::probe_all`, from the same wake and network watch.
 pub fn probe_all() {
     let Ok(mut lanes) = LANES.lock() else {
@@ -239,8 +240,9 @@ impl CatalogWatchWorker {
     pub fn advance_detached(&self, sequence: u64) {
         self.cancel.sequence.store(sequence, Ordering::Release);
     }
-    /// Ping now and end the lane if nothing at all comes back within
-    /// [`PROBE_LIMIT`]: what [`probe_all`] does for every lane.
+    /// Ping now, once more after [`PROBE_LIMIT`] of silence, and end the lane
+    /// if nothing at all comes back for [`PROBE_SILENCE`]: what [`probe_all`]
+    /// does for every lane.
     pub fn probe(&self) {
         self.cancel.probe.store(true, Ordering::Release);
     }
@@ -336,14 +338,14 @@ fn run(
     let mut received = Instant::now();
     let mut ping = received;
     let mut refresh = received;
-    // When a probe's ping went out, until anything at all comes back.
-    let mut probed: Option<Instant> = None;
+    // A probe's pings, until anything at all comes back.
+    let mut probed: Option<Probing> = None;
     loop {
         cancel.check()?;
         let now = Instant::now();
-        let probe_failed = probed.is_some_and(|at| {
-            now.duration_since(at) >= PROBE_LIMIT && now.duration_since(received) >= PROBE_LIMIT
-        });
+        let probe_failed = probed
+            .as_ref()
+            .is_some_and(|probing| probing.dead(now, received));
         if (!lane.ready() && now >= ready_deadline)
             || now.duration_since(received) >= silence
             || probe_failed
@@ -352,7 +354,14 @@ fn run(
         }
         if cancel.probe.swap(false, Ordering::AcqRel) && probed.is_none() {
             socket.send(Message::Ping(Vec::new().into()))?;
-            probed = Some(now);
+            probed = Some(Probing::new(now));
+            ping = now;
+        }
+        if probed
+            .as_mut()
+            .is_some_and(|probing| probing.retry(now, received))
+        {
+            socket.send(Message::Ping(Vec::new().into()))?;
             ping = now;
         }
         // Fleet push covers separately registered tmux owners. Only a daemon
@@ -416,9 +425,41 @@ fn run(
 }
 /// Three of this lane's own pings (one every 15 s) without any frame back.
 const UNANSWERED: Duration = Duration::from_secs(45);
-/// A probe's ping with nothing back: the same limit as a pane stream's probe
-/// (`tmux_stream::pinger`).
+/// A probe's ping with nothing back for this long is sent once more: one
+/// missed probe is retried before the link counts as dead (card #886).
 const PROBE_LIMIT: Duration = Duration::from_secs(5);
+/// A probed link is dead only after this long with nothing at all back: a
+/// slow link is not a dead one (card #886). Before, a probe that heard
+/// nothing in [`PROBE_LIMIT`] ended the lane, and on a slow or busy link a
+/// wake or a network change made a healthy machine show "Reconnecting…".
+const PROBE_SILENCE: Duration = Duration::from_secs(15);
+/// A probe of the lane: its first ping, and whether the one retry went out.
+#[derive(Debug)]
+struct Probing {
+    at: Instant,
+    retried: bool,
+}
+impl Probing {
+    fn new(at: Instant) -> Self {
+        Self { at, retried: false }
+    }
+    /// Whether to send the retry now: the first ping waited [`PROBE_LIMIT`]
+    /// and nothing at all came back meanwhile. Only once per probe.
+    fn retry(&mut self, now: Instant, received: Instant) -> bool {
+        let due = !self.retried
+            && now.saturating_duration_since(self.at) >= PROBE_LIMIT
+            && now.saturating_duration_since(received) >= PROBE_LIMIT;
+        self.retried |= due;
+        due
+    }
+    /// The link is dead: the probe and its retry heard nothing at all for
+    /// [`PROBE_SILENCE`].
+    fn dead(&self, now: Instant, received: Instant) -> bool {
+        self.retried
+            && now.saturating_duration_since(self.at) >= PROBE_SILENCE
+            && now.saturating_duration_since(received) >= PROBE_SILENCE
+    }
+}
 #[cfg(all(test, unix))]
 #[path = "catalog_watch_tests.rs"]
 mod tests;
