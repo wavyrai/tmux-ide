@@ -1,4 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import type { ChatId } from "@tmux-ide/contracts";
+import { bindChatPane, unbindChatPane } from "./chat-option.ts";
 
 import {
   SESSION_PANE_DESCRIPTOR_FORMAT,
@@ -359,6 +361,8 @@ it("drops a reader whose file name has a C1 control character, keeping the pane"
 });
 
 describe("chat panes (#892)", () => {
+  beforeEach(() => bindChatPane("chat_abc" as ChatId, process.pid));
+  afterEach(() => unbindChatPane("chat_abc" as ChatId));
   const option = (pid: number = process.pid, harness = "claude-code") =>
     JSON.stringify({ version: 1, pid, chatId: "chat_abc", harness });
   // tmux `qa` escapes the option as one argument.
@@ -382,6 +386,16 @@ describe("chat panes (#892)", () => {
     expect(
       parseSessionPaneDescriptors([record(quoted(option(process.pid, "custom")))])[0]?.chat,
     ).toEqual({ chatId: "chat_abc", harness: "custom" });
+  });
+
+  it("gives no badge to a pane that stamps itself with a chat this daemon did not bind to it", () => {
+    const self = (chatId: string) =>
+      quoted(JSON.stringify({ version: 1, pid: process.pid, chatId, harness: "claude-code" }));
+    // Its own live pid, but a chat id the daemon never bound.
+    expect(parseSessionPaneDescriptors([record(self("chat_madeup"))])[0]?.chat).toBeNull();
+    // A bound chat, but bound to another pid than this pane's process.
+    bindChatPane("chat_abc" as ChatId, process.ppid);
+    expect(parseSessionPaneDescriptors([record(quoted(option()))])[0]?.chat).toBeNull();
   });
 
   it("gives no badge for an option another process set, a dead one or a malformed one", () => {

@@ -1,4 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import type { ChatId } from "@tmux-ide/contracts";
+import { bindChatPane, unbindChatPane } from "../../terminal/protocol/chat-option.ts";
 import {
   FLEET_MAX_PANES_PER_SESSION,
   FLEET_MAX_SESSIONS,
@@ -360,6 +362,8 @@ it("includes explicitly grouped support terminals without inventing a Claude har
 });
 
 describe("chat panes (#892)", () => {
+  beforeEach(() => bindChatPane("chat_abc" as ChatId, process.pid));
+  afterEach(() => unbindChatPane("chat_abc" as ChatId));
   const SEP = "|tmux-ide-fleet-field-v1|";
   const SENTINEL = "tmux-ide-fleet-v1";
   const optionFor = (pid: number, harness = "claude-code") =>

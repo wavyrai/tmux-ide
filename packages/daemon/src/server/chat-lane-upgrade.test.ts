@@ -259,6 +259,8 @@ describe("chat lane: auth before the upgrade", () => {
     expect(await upgradeStatus(fixture.port, good, `${CHAT_LANE_PATH}?chatId=chat_x`)).toBe(400);
     fixture.current.value = false;
     expect(await upgradeStatus(fixture.port, good)).toBe(410);
+    // A caller without the token learns nothing, not even that the daemon is stale.
+    expect(await upgradeStatus(fixture.port, { ...good, Authorization: "Bearer wrong" })).toBe(403);
   });
 });
 
@@ -387,6 +389,40 @@ describe("chat lane: subscribe", () => {
       session.snapshot().items.length,
     );
     expect(Buffer.byteLength(JSON.stringify(frame.snapshot))).toBeLessThanOrEqual(2048);
+  });
+
+  it("sends a catch-up larger than the snapshot cap as the snapshot, so a viewer behind can resume", async () => {
+    const { fixture, session, chatId } = await withChat(
+      {},
+      { maxBufferedBytes: 250_000, snapshotByteCap: 200_000 },
+    );
+    const mark = session.snapshot().seq;
+    for (let index = 0; index < 3; index += 1) {
+      await session.prompt({ viewer: "test", text: `echo ${"x".repeat(90_000)}` });
+      await session.settled();
+    }
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const lane = await open(fixture);
+      lane.send({ type: "subscribe", chatId, afterSeq: mark });
+      const outcome = await Promise.race([
+        until(lane, (frame) => frame.type === "catchup" || frame.type === "snapshot"),
+        lane.closed.then((closed) => closed),
+      ]);
+      expect(outcome).toMatchObject({
+        type: "snapshot",
+        snapshot: { seq: session.snapshot().seq },
+      });
+      if ("type" in outcome && outcome.type === "snapshot") {
+        expect(outcome.snapshot.omittedItems).toBeGreaterThan(0);
+      }
+      lane.ws.terminate();
+    }
+    // A small gap from the same chat is still a catch-up.
+    const near = await open(fixture);
+    near.send({ type: "subscribe", chatId, afterSeq: session.snapshot().seq - 1 });
+    expect(
+      await until(near, (frame) => frame.type === "catchup" || frame.type === "snapshot"),
+    ).toMatchObject({ type: "catchup" });
   });
 
   it("refuses an unknown chat and keeps the lane open", async () => {

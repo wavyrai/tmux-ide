@@ -15,6 +15,7 @@ import {
   type ChatId,
   type ChatLaneClientFrame,
   type ChatLaneServerFrame,
+  type ChatSnapshot,
 } from "@tmux-ide/contracts";
 import { serializeSnapshot, SNAPSHOT_BYTE_CAP } from "../chat/chat-event-log.ts";
 import type { ChatSession } from "../chat/chat-session.ts";
@@ -38,7 +39,7 @@ type CommandOutcome =
  */
 export type ChatLaneSession = Pick<
   ChatSession,
-  "chatId" | "attach" | "prompt" | "answer" | "cancel" | "forceStop" | "close"
+  "chatId" | "attach" | "snapshot" | "prompt" | "answer" | "cancel" | "forceStop" | "close"
 > & {
   readonly resume?: () => Promise<CommandOutcome>;
 };
@@ -215,12 +216,24 @@ export function attachChatLane(server: Server, options: ChatLaneOptions): ChatLa
       });
       subscriptions.set(chatId, attachment.detach);
       const initial = attachment.initial;
+      const snapshotText = (snapshot: ChatSnapshot): string =>
+        `{"type":"snapshot","chatId":${JSON.stringify(chatId)},"snapshot":${serializeSnapshot(snapshot, snapshotByteCap)}}`;
       if (initial.kind === "snapshot") {
-        sendText(
-          `{"type":"snapshot","chatId":${JSON.stringify(chatId)},"snapshot":${serializeSnapshot(initial.snapshot, snapshotByteCap)}}`,
-        );
+        sendText(snapshotText(initial.snapshot));
       } else {
-        send({ type: "catchup", chatId, afterSeq: afterSeq ?? 0, events: [...initial.events] });
+        const catchup: ChatLaneServerFrame = {
+          type: "catchup",
+          chatId,
+          afterSeq: afterSeq ?? 0,
+          events: [...initial.events],
+        };
+        const text = JSON.stringify(catchup);
+        // A catch-up larger than a snapshot goes out as the capped snapshot, at
+        // the same seq: otherwise a viewer closed for falling behind would get
+        // the same oversized catch-up on every resubscribe and never resume.
+        sendText(
+          Buffer.byteLength(text) > snapshotByteCap ? snapshotText(session.snapshot()) : text,
+        );
       }
       live = true;
       for (const frame of held) send(frame);

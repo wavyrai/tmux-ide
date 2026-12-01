@@ -2,7 +2,9 @@
  * SessionChannel unit tests over a simulated control channel (the real
  * ControlChannelCore fed raw protocol lines — see __tests__/simulated-channel).
  */
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
+import type { ChatId } from "@tmux-ide/contracts";
+import { bindChatPane, unbindChatPane } from "../protocol/chat-option.ts";
 import type { CanonicalTerminalReplicaUpdate } from "@tmux-ide/contracts";
 import { hostname } from "node:os";
 import { memorablePaneName } from "../protocol/pane-display-name.ts";
@@ -470,6 +472,8 @@ describe("chat panes (#892)", () => {
   });
 
   it("puts a live chat pane's badge on its layout pane", async () => {
+    bindChatPane("chat_abc" as ChatId, process.pid);
+    onTestFinished(() => unbindChatPane("chat_abc" as ChatId));
     const state = fixtureState();
     const option = JSON.stringify({
       version: 1,
