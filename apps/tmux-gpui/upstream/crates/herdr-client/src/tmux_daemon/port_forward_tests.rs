@@ -178,6 +178,11 @@ fn serve_daemon(
                         ));
                         let _ = ws.send(tungstenite::Message::Binary(Vec::new().into()));
                     }
+                    Ok(tungstenite::Message::Binary(bytes)) if bytes.as_ref() == b"bye" => {
+                        // The dev server ends its side while the browser's stays open.
+                        let _ = ws.send(tungstenite::Message::Binary(b"ok".to_vec().into()));
+                        let _ = ws.send(tungstenite::Message::Binary(Vec::new().into()));
+                    }
                     Ok(tungstenite::Message::Binary(bytes)) => {
                         total += bytes.len();
                         if bytes.len() < 64 {
@@ -453,6 +458,18 @@ fn a_large_upload_and_a_half_close_pass_through() {
     let mut reply = String::new();
     client.read_to_string(&mut reply).unwrap();
     assert_eq!(reply, format!("total:{}", 16 * 256 * 1024));
+}
+
+#[test]
+fn the_daemon_side_ending_first_reaches_the_client_as_eof() {
+    let daemon = fake_daemon();
+    let forward = PortForward::open(daemon.source.clone(), free_port(), policy()).unwrap();
+    let mut client = connect(&forward);
+    client.write_all(b"bye").unwrap();
+    // The client's own write side stays open; it still sees the end.
+    let mut reply = String::new();
+    client.read_to_string(&mut reply).unwrap();
+    assert_eq!(reply, "ok");
 }
 
 #[test]

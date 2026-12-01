@@ -150,26 +150,8 @@ impl PortForward {
         {
             let mut forwards = FORWARDS.lock().map_err(|_| PortForwardError::TooMany)?;
             forwards.retain(|forward| forward.upgrade().is_some_and(|f| f.live()));
-            // A second open of the same port may have raced this one.
-            if let Some(other) = forwards
-                .iter()
-                .filter_map(Weak::upgrade)
-                .find(|f| f.machine == shared.machine && f.remote_port == remote)
-            {
-                return Err(PortForwardError::AlreadyForwarded {
-                    remote,
-                    local: other.local_port,
-                });
-            }
-            if forwards
-                .iter()
-                .filter_map(Weak::upgrade)
-                .filter(|f| f.machine == shared.machine)
-                .count()
-                >= MAX_FORWARDS_PER_MACHINE
-            {
-                return Err(PortForwardError::TooMany);
-            }
+            // Another open for this machine may have raced this one.
+            room(&forwards, &shared.machine, remote)?;
             forwards.push(Arc::downgrade(&shared));
         }
         listener
@@ -213,6 +195,12 @@ impl Drop for PortForward {
 
 fn check_room(machine: &str, remote: u16) -> Result<(), PortForwardError> {
     let forwards = FORWARDS.lock().map_err(|_| PortForwardError::TooMany)?;
+    room(&forwards, machine, remote)
+}
+
+/// Whether `machine` may open a forward of `remote`: one per port, and at
+/// most [`MAX_FORWARDS_PER_MACHINE`].
+fn room(forwards: &[Weak<Shared>], machine: &str, remote: u16) -> Result<(), PortForwardError> {
     let open: Vec<_> = forwards
         .iter()
         .filter_map(Weak::upgrade)
