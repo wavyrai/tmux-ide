@@ -36,7 +36,7 @@ export function formatChatOption(option: {
  * The badge says which chat the pane shows and which harness runs it. It is
  * not proof that `tmux-ide chat` set it: any process of the same user that can
  * reach the tmux server can set a pane option. The badge grants nothing; the
- * chat lane checks its own ticket.
+ * chat lane checks the owner token itself.
  */
 export function parseChatOption(
   value: string,

@@ -209,6 +209,21 @@ async function withChat(options: { eventRing?: number } = {}, lane: Partial<Chat
   return { fixture, session, chatId: session.chatId };
 }
 
+/** How many viewers a chat has now, read the way a new viewer learns it. */
+function viewerCount(session: ChatSession): number {
+  let count = -1;
+  session
+    .attach({
+      viewer: "probe",
+      afterSeq: null,
+      onEvent: (event) => {
+        if (event.type === "viewer.count" && count < 0) count = event.count - 1;
+      },
+    })
+    .detach();
+  return count;
+}
+
 const good = { Authorization: `Bearer ${OWNER}`, "Sec-WebSocket-Protocol": CHAT_LANE_SUBPROTOCOL };
 
 describe("chat lane: auth before the upgrade", () => {
@@ -289,6 +304,10 @@ describe("chat lane: subscribe", () => {
         lane,
         (frame) => frame.type === "event" && "seq" in frame.event && frame.event.seq === last,
       );
+    }
+    for (const lane of [one, two]) {
+      // The catch-up comes before any live event of the chat, the viewer count included.
+      expect(lane.frames.find((frame) => frame.type !== "ready")?.type).toBe("snapshot");
     }
     expect(logged(one, chatId).length).toBeGreaterThan(3);
     expect(logged(two, chatId)).toEqual(logged(one, chatId));
@@ -407,17 +426,7 @@ describe("chat lane: subscribe", () => {
     one.ws.close();
     await one.closed;
     await new Promise((resolve) => setTimeout(resolve, 50));
-    const viewers: number[] = [];
-    session
-      .attach({
-        viewer: "probe",
-        afterSeq: null,
-        onEvent: (event) => {
-          if (event.type === "viewer.count") viewers.push(event.count);
-        },
-      })
-      .detach();
-    expect(viewers[0]).toBe(1);
+    expect(viewerCount(session)).toBe(0);
   });
 
   it("refuses a subscription past the cap", async () => {
@@ -434,6 +443,7 @@ describe("chat lane: subscribe", () => {
     // Resubscribing to a chat it already follows is not a new subscription.
     lane.send({ type: "subscribe", chatId, afterSeq: 1 });
     await until(lane, (frame) => frame.type === "catchup");
+    expect(viewerCount(fixture.chats.get(chatId)!)).toBe(1);
   });
 });
 
