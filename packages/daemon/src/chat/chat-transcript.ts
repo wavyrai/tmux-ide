@@ -56,6 +56,26 @@ export class ChatTranscript {
     return item?.type === type ? (item as ItemOf<T>) : null;
   }
 
+  /**
+   * Takes up a chat a previous daemon logged: its items, status and seq, so
+   * new events carry on from the log instead of starting again at 1.
+   */
+  restore(loaded: { seq: number; status: ChatStatus; items: readonly ChatItem[] }): void {
+    this.lastSeq = loaded.seq;
+    this.current = loaded.status;
+    this.list.splice(0, this.list.length, ...loaded.items);
+    // The agent that made the earlier tool calls is gone: none of them changes again.
+    this.toolItems.clear();
+    this.planItem = null;
+    this.openRun = null;
+    let highest = 0;
+    for (const item of loaded.items) {
+      const number = /^i(\d+)$/u.exec(item.id);
+      if (number) highest = Math.max(highest, Number(number[1]));
+    }
+    this.nextItem = highest + 1;
+  }
+
   /** Logs the current status, so a chat's log starts with its first state. */
   announce(): void {
     this.commit({ seq: this.lastSeq + 1, type: "chat.state", status: this.current });

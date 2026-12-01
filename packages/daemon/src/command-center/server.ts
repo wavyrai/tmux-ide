@@ -201,6 +201,8 @@ export interface CreateAppOptions {
     environmentId?: string;
   };
   workspacePaneCreationBackend?: import("./actions/handlers/workspace-pane-create.ts").WorkspacePaneCreationBackend;
+  /** The daemon's chat panes (#893); absent where the daemon runs no chats. */
+  chatPaneBackend?: import("./actions/handlers/workspace-chat-create.ts").ChatPaneBackend;
   workspaceOpenBackend?: import("./actions/handlers/workspace-open.ts").WorkspaceOpenBackend;
   workspaceOpenHandoffBackend?: import("./actions/handlers/workspace-open.ts").WorkspaceOpenHandoffBackend;
   fleetLifecycleBackend?: import("./actions/handlers/fleet-lifecycle.ts").FleetLifecycleBackend;
@@ -359,6 +361,7 @@ function requireAuth(token: string | null, localBypassToken: string | null): Mid
 const GATED_ACTIONS: Readonly<Record<string, "owner" | "owner-and-operation-id">> = {
   "workspace.pane.create": "owner-and-operation-id",
   "workspace.session.create": "owner-and-operation-id",
+  "workspace.chat.create": "owner-and-operation-id",
   "fleet.agent.mutate": "owner-and-operation-id",
   "fleet.agent.provision": "owner-and-operation-id",
   "workspace.open": "owner-and-operation-id",
@@ -785,6 +788,7 @@ export function createApp(options: CreateAppOptions = {}): Hono {
     createActionDispatcher({
       daemonInstanceId: daemonIdentity.instanceId,
       workspacePaneCreationBackend: options.workspacePaneCreationBackend,
+      chatPaneBackend: options.chatPaneBackend,
       workspaceOpenBackend: options.workspaceOpenBackend,
       workspaceOpenHandoffBackend: options.workspaceOpenHandoffBackend,
       fleetLifecycleBackend: options.fleetLifecycleBackend,
