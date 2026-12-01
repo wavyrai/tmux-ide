@@ -149,8 +149,6 @@ export class ChatSession {
   private ending: "none" | "force_stop" | "close" | "shutdown" = "none";
   /** Set while the chat is dormant after a restore: the ACP session to load on the next prompt. */
   private resumeFrom: { readonly acpSessionId: string | null } | null = null;
-  /** True while `session/load` runs: the agent's replay of the history is not new. */
-  private replaying = false;
   /** Why the daemon broke off the connection, when the agent broke the protocol. */
   private protocolFailure: string | null = null;
 
@@ -243,7 +241,8 @@ export class ChatSession {
           ? resume.acpSessionId
           : null;
       if (loadable !== null) {
-        this.replaying = true;
+        // sessionId stays null until the load answers, so onNotification drops
+        // the agent's replay of the history: the log already has those turns.
         try {
           const loaded = loadSessionResultSchema.parse(
             await rpc.request("session/load", {
@@ -257,8 +256,6 @@ export class ChatSession {
         } catch (error) {
           if (error instanceof JsonRpcClosedError) throw error;
           // The agent refused the old session: fall through to a new one.
-        } finally {
-          this.replaying = false;
         }
       }
       if (this.sessionId === null) {
@@ -566,7 +563,7 @@ export class ChatSession {
   }
 
   private onNotification(method: string, params: unknown): void {
-    if (method !== "session/update" || this.replaying) return;
+    if (method !== "session/update") return;
     const envelope = sessionUpdateParamsSchema.safeParse(params);
     if (!envelope.success || envelope.data.sessionId !== this.sessionId) return;
     const update = sessionUpdateSchema.safeParse(envelope.data.update);
