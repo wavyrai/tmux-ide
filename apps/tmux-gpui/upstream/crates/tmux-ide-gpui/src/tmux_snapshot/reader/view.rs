@@ -168,6 +168,14 @@ impl Panel for ReaderPanel {
         self.body.update(cx, |body, cx| body.key(event, window, cx))
     }
 
+    fn holds_focus(&self, window: &Window, cx: &App) -> bool {
+        self.body
+            .read(cx)
+            .find
+            .as_ref()
+            .is_some_and(|find| find.input.read(cx).focus.contains_focused(window, cx))
+    }
+
     fn yield_input(&mut self, cx: &mut App) {
         self.body.update(cx, |body, cx| {
             if body.find.is_some() {

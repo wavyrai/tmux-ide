@@ -82,6 +82,12 @@ pub(in crate::tmux_snapshot) trait Panel {
     fn focus(&self, _: &App) -> Option<FocusHandle> {
         None
     }
+    /// Whether one of the panel's own fields holds the keyboard: its
+    /// [`Panel::focus`], or a field it shows in the header.
+    fn holds_focus(&self, window: &Window, cx: &App) -> bool {
+        self.focus(cx)
+            .is_some_and(|focus| focus.contains_focused(window, cx))
+    }
     #[cfg(any(test, feature = "visual-capture"))]
     fn as_any(&self) -> &dyn Any;
 }
@@ -259,7 +265,19 @@ impl SnapshotView {
 
     /// Drops the panels no kind claims, and gives the others the latest
     /// publication. Returns the panes whose body must draw afresh.
-    fn sync_panels(&mut self, cx: &mut Context<Self>) -> Vec<String> {
+    fn sync_panels(&mut self, window: &Window, cx: &mut Context<Self>) -> Vec<String> {
+        // A panel that stops painting while its own field has the keyboard
+        // takes that field away, and the window then gives the keyboard to
+        // the terminal. Keys typed for the field would reach the pane's
+        // program: input waits for a click instead (#865 review item 4).
+        let dropped_focus = self
+            .panels
+            .open
+            .iter()
+            .any(|(pane, panel)| !self.is_panel_pane(pane) && panel.holds_focus(window, cx));
+        if dropped_focus {
+            self.interrupt_input(cx);
+        }
         let state = &self.browser_state;
         let kinds = &self.panels;
         let gone: Vec<String> = self
@@ -290,10 +308,11 @@ impl SnapshotView {
     pub(in crate::tmux_snapshot) fn panel_overlays(
         &mut self,
         width: f32,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let Some(mut cards) = self.card_layout(width) else {
-            self.sync_panels(cx);
+            self.sync_panels(window, cx);
             return Vec::new();
         };
         for region in &cards.regions {
@@ -301,7 +320,7 @@ impl SnapshotView {
                 self.open_panel(&region.id, cx);
             }
         }
-        let fresh = self.sync_panels(cx);
+        let fresh = self.sync_panels(window, cx);
         // A divider drag shows its preview before tmux answers; panels
         // follow it as the headers do.
         if let Some(preview) = self.divider_content_preview() {

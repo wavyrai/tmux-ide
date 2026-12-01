@@ -570,8 +570,11 @@ fn keys_in_a_panels_field_never_reach_the_pane_selected_after_it(cx: &mut TestAp
         Vec::<String>::new()
     );
 
-    // The control: with the terminal's focus back, the same keys reach pane-b.
-    cx.update(|window, cx| view.update(cx, |view, cx| view.terminal_focus.focus(window, cx)));
+    // The field went while it had the keyboard: input waits for a click.
+    // The control: after a click in pane-b, a key reaches it.
+    let at = view.read_with(cx, |view, _| view.test_cell_point(8.5, 2.));
+    cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::default());
+    cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::default());
     let sent = typed(&view, &receiver, cx, "q");
     assert!(sent.iter().any(|c| c.starts_with("pane-b:")), "{sent:?}");
 }
