@@ -464,12 +464,12 @@ fn a_silent_daemon_without_the_header_keeps_the_events_lane() {
 
 /// A lane on a daemon without the heartbeat header, probed once it is live:
 /// the daemon then answers pings, after `answer` (`Some`), or neither sends
-/// nor reads (`None`). Returns how the lane ended within `watch`, and whether
-/// `probe_all` could reach it.
+/// nor reads (`None`). Returns how the lane ended within `watch`, whether
+/// `probe_all` could reach it, and how many pings an answering daemon read.
 fn probed_after_ready(
     answer: Option<Duration>,
     watch: Duration,
-) -> (Option<(Duration, CatalogWatchError)>, bool) {
+) -> (Option<(Duration, CatalogWatchError)>, bool, usize) {
     let (_sandbox, listener, source, identity, expected) = fixture();
     let server = thread::spawn(move || {
         let mut socket = proofs(&listener, &identity);
@@ -485,7 +485,11 @@ fn probed_after_ready(
             // A slow link or a busy daemon: nothing comes back for `after`.
             thread::sleep(after);
             // Reading answers each ping until the client leaves.
-            while socket.read().is_ok() {}
+            let mut pings = 0;
+            while let Ok(message) = socket.read() {
+                pings += usize::from(matches!(message, Message::Ping(_)));
+            }
+            pings
         } else {
             // A link that died without closing: what the client sends is
             // swallowed, and nothing comes back, until the client leaves.
@@ -493,6 +497,7 @@ fn probed_after_ready(
             drop(socket);
             let mut sink = [0; 256];
             while raw.read(&mut sink).is_ok_and(|n| n > 0) {}
+            0
         }
     });
     let worker = CatalogWatchWorker::spawn(source, expected, || {}).unwrap();
@@ -509,8 +514,8 @@ fn probed_after_ready(
         thread::sleep(Duration::from_millis(5));
     }
     worker.shutdown().unwrap();
-    server.join().unwrap();
-    (ended, registered)
+    let pings = server.join().unwrap();
+    (ended, registered, pings)
 }
 
 /// Card #876: on wake or a network change every catalog lane is probed, as
@@ -519,7 +524,7 @@ fn probed_after_ready(
 /// unanswered pings.
 #[test]
 fn a_probe_finds_a_dead_link_after_fifteen_seconds_of_silence() {
-    let (ended, registered) = probed_after_ready(None, Duration::from_secs(19));
+    let (ended, registered, _) = probed_after_ready(None, Duration::from_secs(19));
     assert!(registered, "probe_all would not reach this lane");
     assert!(ended.is_some(), "the probe found nothing");
     let (after, error) = ended.unwrap();
@@ -534,18 +539,21 @@ fn a_probe_finds_a_dead_link_after_fifteen_seconds_of_silence() {
 /// A probe on a live link is answered and changes nothing: no reconnect.
 #[test]
 fn a_probe_on_a_live_link_keeps_the_lane() {
-    let (ended, _) = probed_after_ready(Some(Duration::ZERO), Duration::from_secs(8));
+    let (ended, _, pings) = probed_after_ready(Some(Duration::ZERO), Duration::from_secs(8));
     assert!(ended.is_none(), "{:?}", ended.map(|e| e.0));
+    assert_eq!(pings, 1, "an answered probe was retried");
 }
 
 /// Card #886: a probe on a slow link (its answer 7 s late, past the old 5 s
 /// limit) ended the lane, and the machine showed "Reconnecting…" on Home
 /// after every wake or network change. A slow link is not a dead one: the
-/// lane stays.
+/// lane stays. The probe missed for 5 s, so its one retry went out.
 #[test]
 fn a_probe_on_a_slow_link_keeps_the_lane() {
-    let (ended, _) = probed_after_ready(Some(Duration::from_secs(7)), Duration::from_secs(10));
+    let (ended, _, pings) =
+        probed_after_ready(Some(Duration::from_secs(7)), Duration::from_secs(10));
     assert!(ended.is_none(), "ended after {:?}", ended.map(|e| e.0));
+    assert_eq!(pings, 2, "the missed probe was not retried");
 }
 
 /// One missed probe is retried before the link counts as dead: the retry
