@@ -6902,7 +6902,7 @@ var init_terminals = __esm({
 
 // packages/contracts/src/chat.ts
 import { z as z43 } from "zod";
-var CHAT_CONTRACT_VERSION, CHAT_LANE_PATH, CHAT_LANE_SUBPROTOCOL, CHAT_LANE_FEATURES, CHAT_LANE_MAX_CLIENT_FRAME_BYTES, CHAT_PROMPT_MAX_CHARS, CHAT_LANE_MAX_SUBSCRIPTIONS, ID_TEXT, boundedId, seqSchema, ChatIdSchemaZ, PermissionKeySchemaZ, ClientMsgIdSchemaZ, ChatHarnessSchemaZ, ChatCommandSchemaZ, RequestIdSchemaZ, ChatLaneClientFrameSchemaZ, ChatPaneBadgeSchemaZ;
+var CHAT_CONTRACT_VERSION, CHAT_LANE_PATH, CHAT_LANE_SUBPROTOCOL, CHAT_LANE_FEATURES, CHAT_LANE_MAX_CLIENT_FRAME_BYTES, CHAT_PROMPT_MAX_CHARS, CHAT_LANE_MAX_SUBSCRIPTIONS, CHAT_LANE_MAX_REPLAY_EVENTS, CHAT_LANE_MAX_REPLAY_BYTES, CHAT_SNAPSHOT_ITEM_TEXT_MAX_CHARS, ID_TEXT, boundedId, seqSchema, ChatIdSchemaZ, PermissionKeySchemaZ, ClientMsgIdSchemaZ, ChatHarnessSchemaZ, ChatCommandSchemaZ, RequestIdSchemaZ, ChatLaneClientFrameSchemaZ, ChatPaneBadgeSchemaZ;
 var init_chat = __esm({
   "packages/contracts/src/chat.ts"() {
     "use strict";
@@ -6913,6 +6913,9 @@ var init_chat = __esm({
     CHAT_LANE_MAX_CLIENT_FRAME_BYTES = /* @__PURE__ */ (() => 256 * 1024)();
     CHAT_PROMPT_MAX_CHARS = /* @__PURE__ */ (() => 1e5)();
     CHAT_LANE_MAX_SUBSCRIPTIONS = /* @__PURE__ */ (() => 64)();
+    CHAT_LANE_MAX_REPLAY_EVENTS = /* @__PURE__ */ (() => 1e3)();
+    CHAT_LANE_MAX_REPLAY_BYTES = /* @__PURE__ */ (() => 2 * 1024 * 1024)();
+    CHAT_SNAPSHOT_ITEM_TEXT_MAX_CHARS = /* @__PURE__ */ (() => 32 * 1024)();
     ID_TEXT = /* @__PURE__ */ (() => /^[A-Za-z0-9_-]+$/u)();
     boundedId = (max) => z43.string().min(1).max(max).regex(ID_TEXT);
     seqSchema = /* @__PURE__ */ (() => z43.number().int().min(0).max(Number.MAX_SAFE_INTEGER))();
@@ -19255,9 +19258,9 @@ function markIntegrationOffered() {
 function buildOfferText() {
   const bold4 = (s) => `\x1B[1m${s}\x1B[22m`;
   const dim4 = (s) => `\x1B[2m${s}\x1B[22m`;
-  const head3 = (s) => `\x1B[1;36m${s}\x1B[0m`;
+  const head4 = (s) => `\x1B[1;36m${s}\x1B[0m`;
   return [
-    head3(" Claude Code detected"),
+    head4(" Claude Code detected"),
     "",
     " Install the tmux-ide integration for ground-truth agent status?",
     dim4(" It hooks Claude Code's lifecycle so pane state is exact, not guessed."),
@@ -44363,11 +44366,11 @@ var init_control_channel = __esm({
         return true;
       }
       currentBudget() {
-        const head3 = this.currentReplyConsumesPending ? this.pending[0] : void 0;
-        if (head3?.kind === "bounded") return head3;
-        if (head3?.kind === "native-wrapper") return head3.budget;
-        if (head3?.kind === "command-list" && head3.index <= head3.state.resultIndex)
-          return head3.state.budget;
+        const head4 = this.currentReplyConsumesPending ? this.pending[0] : void 0;
+        if (head4?.kind === "bounded") return head4;
+        if (head4?.kind === "native-wrapper") return head4.budget;
+        if (head4?.kind === "command-list" && head4.index <= head4.state.resultIndex)
+          return head4.state.budget;
         return void 0;
       }
       get inputErrorCount() {
@@ -44528,11 +44531,11 @@ var init_control_channel = __esm({
           this.failRetiredDrain("retired snapshot partial line exceeded bounds");
           return;
         }
-        const head3 = this.currentBudget();
-        const partialLimit = head3 ? Math.max(head3.limits.maxBytes, this.buffer.startsWith("%") ? 1024 : 0) : 0;
-        if (head3 && this.buffer.length > partialLimit) {
-          head3.overflowed = true;
-          head3.lines.length = 0;
+        const head4 = this.currentBudget();
+        const partialLimit = head4 ? Math.max(head4.limits.maxBytes, this.buffer.startsWith("%") ? 1024 : 0) : 0;
+        if (head4 && this.buffer.length > partialLimit) {
+          head4.overflowed = true;
+          head4.lines.length = 0;
           this.buffer = "";
           this.bufferReceivedAtMicros = null;
           this.droppingOversizedReplyLine = true;
@@ -44590,7 +44593,7 @@ var init_control_channel = __esm({
             this.currentReplyConsumesPending = this.awaitingGreeting || event.flags !== 0;
             break;
           case "reply-line": {
-            const head3 = this.currentReplyConsumesPending ? this.pending[0] : void 0;
+            const head4 = this.currentReplyConsumesPending ? this.pending[0] : void 0;
             const budget2 = this.currentBudget();
             if (budget2) {
               if (!budget2.overflowed) {
@@ -44600,15 +44603,15 @@ var init_control_channel = __esm({
                   budget2.lines.length = 0;
                 } else budget2.lines.push(event.line);
               }
-            } else if (head3?.kind === "promise" || head3?.kind === "inline") head3.lines.push(event.line);
-            else if (head3?.kind === "command-list") {
-              if (head3.index === head3.state.resultIndex) head3.state.lines.push(event.line);
-              else if (head3.index === 0 && head3.state.leadingErrorBytes <= 4096) {
-                head3.state.leadingErrorBytes += event.line.length + 1;
-                if (head3.state.leadingErrorBytes > 4096 || head3.state.leadingErrorLines.length >= 8) {
-                  head3.state.leadingErrorBytes = 4097;
-                  head3.state.leadingErrorLines.length = 0;
-                } else head3.state.leadingErrorLines.push(event.line);
+            } else if (head4?.kind === "promise" || head4?.kind === "inline") head4.lines.push(event.line);
+            else if (head4?.kind === "command-list") {
+              if (head4.index === head4.state.resultIndex) head4.state.lines.push(event.line);
+              else if (head4.index === 0 && head4.state.leadingErrorBytes <= 4096) {
+                head4.state.leadingErrorBytes += event.line.length + 1;
+                if (head4.state.leadingErrorBytes > 4096 || head4.state.leadingErrorLines.length >= 8) {
+                  head4.state.leadingErrorBytes = 4097;
+                  head4.state.leadingErrorLines.length = 0;
+                } else head4.state.leadingErrorLines.push(event.line);
               }
             }
             break;
@@ -80499,15 +80502,15 @@ var init_pane_stream_websocket = __esm({
         }
         let newlyDrained = this.#sentBytesTotal - buffered - this.#drainedBytesTotal;
         while (newlyDrained > 0 && this.#sendQueue.length > 0) {
-          const head3 = this.#sendQueue[0];
-          const applied = Math.min(newlyDrained, head3.remaining);
-          head3.remaining -= applied;
+          const head4 = this.#sendQueue[0];
+          const applied = Math.min(newlyDrained, head4.remaining);
+          head4.remaining -= applied;
           newlyDrained -= applied;
           this.#drainedBytesTotal += applied;
-          if (head3.pane !== null) {
-            this.#ledger.give(this.#clientId, head3.pane, "ws-send-buffer", applied);
+          if (head4.pane !== null) {
+            this.#ledger.give(this.#clientId, head4.pane, "ws-send-buffer", applied);
           }
-          if (head3.remaining === 0) this.#sendQueue.shift();
+          if (head4.remaining === 0) this.#sendQueue.shift();
         }
         for (const [pane, channel] of this.#panes) {
           if (channel.frozenByWire) this.#evaluateResume(pane);
@@ -83541,7 +83544,7 @@ function attachPaneStreamWebSocket(server, coordinator, redemptionPath = PANE_ST
     heartbeat.advertise(headers2);
     if (redeemed.has(request3)) headers2.push("X-Tmux-Ide-Redeem: accepted");
   });
-  const upgrade = (request3, socket, head3) => {
+  const upgrade = (request3, socket, head4) => {
     const rawPath = request3.url ?? "";
     const pathname = rawPath.split("?", 1)[0] ?? "";
     if (redemptionPath === PANE_STREAM_REDEEM_PATH && pathname.startsWith("/v1/terminal/pane-streams/")) {
@@ -83600,7 +83603,7 @@ function attachPaneStreamWebSocket(server, coordinator, redemptionPath = PANE_ST
     socket.once("error", cancelUnbound);
     if (redeemFrame) redeemed.add(request3);
     try {
-      wss.handleUpgrade(request3, socket, head3, (ws) => {
+      wss.handleUpgrade(request3, socket, head4, (ws) => {
         socket.off("close", cancelUnbound);
         socket.off("error", cancelUnbound);
         heartbeat.watch(ws, `pane-stream ${redemptionPath}`);
@@ -90252,7 +90255,7 @@ function attachTerminalAttachmentWebSocket(server, coordinatorOrProvider) {
       return offered.size === 1 && offered.has(TERMINAL_ATTACHMENT_WEBSOCKET_SUBPROTOCOL) ? TERMINAL_ATTACHMENT_WEBSOCKET_SUBPROTOCOL : false;
     }
   });
-  const upgrade = (request3, socket, head3) => {
+  const upgrade = (request3, socket, head4) => {
     const rawPath = request3.url ?? "";
     const pathname = rawPath.split("?", 1)[0] ?? "";
     if (!pathname.startsWith("/v1/terminal/attachments/")) return;
@@ -90294,7 +90297,7 @@ function attachTerminalAttachmentWebSocket(server, coordinatorOrProvider) {
     socket.once("close", cancelUnbound);
     socket.once("error", cancelUnbound);
     try {
-      wss.handleUpgrade(request3, socket, head3, (ws) => {
+      wss.handleUpgrade(request3, socket, head4, (ws) => {
         socket.off("close", cancelUnbound);
         socket.off("error", cancelUnbound);
         decision.admission.bind(ws);
@@ -90485,7 +90488,7 @@ function attachNativeSurfaceProvider(server, registry, ownerToken, isCurrent) {
   let active3 = null;
   let channel = null;
   let closed = false;
-  const upgrade = (request3, socket, head3) => {
+  const upgrade = (request3, socket, head4) => {
     if (request3.url?.split("?", 1)[0] !== NATIVE_SURFACE_PROVIDER_PATH) return;
     const headers2 = (name) => request3.rawHeaders.filter((_, i) => i % 2 === 0).filter((key2) => key2.toLowerCase() === name).length;
     const authorized = headers2("authorization") === 1 && ownerBearerMatches(request3.headers.authorization, ownerToken);
@@ -90498,7 +90501,7 @@ Content-Length: 0\r
 `);
       return;
     }
-    wss.handleUpgrade(request3, socket, head3, (ws) => {
+    wss.handleUpgrade(request3, socket, head4, (ws) => {
       active3 = ws;
       const owner = new NativeSurfaceProviderChannel(
         registry,
@@ -90640,7 +90643,7 @@ function attachRemoteBridge(server, options) {
     ws.on("close", end);
     ws.on("error", end);
   };
-  const upgrade = (request3, socket, head3) => {
+  const upgrade = (request3, socket, head4) => {
     const url = request3.url ?? "";
     if (url.split("?", 1)[0] !== REMOTE_BRIDGE_PATH) return;
     const authorized = headerCount(request3, "authorization") === 1 && ownerBearerMatches(request3.headers.authorization, options.ownerToken);
@@ -90649,7 +90652,7 @@ function attachRemoteBridge(server, options) {
     if (url !== REMOTE_BRIDGE_PATH || headerCount(request3, "sec-websocket-protocol") !== 1 || request3.headers["sec-websocket-protocol"] !== REMOTE_BRIDGE_SUBPROTOCOL)
       return reject(socket, 400);
     try {
-      wss.handleUpgrade(request3, socket, head3, serve);
+      wss.handleUpgrade(request3, socket, head4, serve);
     } catch {
       socket.destroy();
     }
@@ -90830,6 +90833,66 @@ var init_chat_event_log = __esm({
   }
 });
 
+// packages/daemon/src/server/chat-lane-snapshot.ts
+function head3(text2, max) {
+  if (text2.length <= max) return text2;
+  const code2 = text2.charCodeAt(max - 1);
+  return text2.slice(0, code2 >= 55296 && code2 <= 56319 ? max - 1 : max);
+}
+function jsonLength(value) {
+  try {
+    return JSON.stringify(value)?.length ?? 0;
+  } catch {
+    return Number.POSITIVE_INFINITY;
+  }
+}
+function boundItemForWire(item, max) {
+  switch (item.type) {
+    case "user":
+    case "agent_text":
+    case "thought":
+    case "notice":
+    case "error":
+      return item.text.length <= max ? item : { ...item, text: head3(item.text, max), truncated: true };
+    case "permission":
+      return item.detail.length <= max ? item : { ...item, detail: head3(item.detail, max), truncated: true };
+    case "tool": {
+      const longInput = jsonLength(item.input) > max;
+      const longDiff = item.diff.some(
+        (diff) => diff.newText.length > max || (diff.oldText?.length ?? 0) > max
+      );
+      if (!longInput && item.output.length <= max && !longDiff) return item;
+      return {
+        ...item,
+        input: longInput ? null : item.input,
+        output: head3(item.output, max),
+        diff: item.diff.map((diff) => ({
+          path: diff.path,
+          oldText: diff.oldText === null ? null : head3(diff.oldText, max),
+          newText: head3(diff.newText, max)
+        })),
+        truncated: true
+      };
+    }
+    case "plan":
+      return item;
+    default: {
+      const never = item;
+      return never;
+    }
+  }
+}
+function wireSnapshotText(snapshot3, options) {
+  const items = snapshot3.items.map((item) => boundItemForWire(item, options.itemTextMax));
+  return serializeSnapshot({ ...snapshot3, items }, options.byteCap);
+}
+var init_chat_lane_snapshot = __esm({
+  "packages/daemon/src/server/chat-lane-snapshot.ts"() {
+    "use strict";
+    init_chat_event_log();
+  }
+});
+
 // packages/daemon/src/server/chat-lane-upgrade.ts
 import { randomBytes as randomBytes8 } from "node:crypto";
 import { WebSocket as WebSocket3, WebSocketServer as WebSocketServer5 } from "ws";
@@ -90899,6 +90962,9 @@ function attachChatLane(server, options) {
   const maxBuffered = options.maxBufferedBytes ?? MAX_BUFFERED_BYTES2;
   const maxSubscriptions = options.maxSubscriptions ?? CHAT_LANE_MAX_SUBSCRIPTIONS;
   const snapshotByteCap = options.snapshotByteCap ?? SNAPSHOT_BYTE_CAP;
+  const maxReplayEvents = options.maxReplayEvents ?? CHAT_LANE_MAX_REPLAY_EVENTS;
+  const maxReplayBytes = options.maxReplayBytes ?? CHAT_LANE_MAX_REPLAY_BYTES;
+  const itemTextMax = options.itemTextMax ?? CHAT_SNAPSHOT_ITEM_TEXT_MAX_CHARS;
   const wss = new WebSocketServer5({
     noServer: true,
     clientTracking: false,
@@ -90930,9 +90996,9 @@ function attachChatLane(server, options) {
       end();
       ws.close(code2, reason);
     };
-    const sendText2 = (text2) => {
+    const sendText2 = (text2, catchUp = false) => {
       if (ended || ws.readyState !== WebSocket3.OPEN) return;
-      if (ws.bufferedAmount + Buffer.byteLength(text2) > maxBuffered) {
+      if (!catchUp && ws.bufferedAmount + Buffer.byteLength(text2) > maxBuffered) {
         shut(TRY_AGAIN_LATER, "viewer behind; resubscribe");
         return;
       }
@@ -90964,9 +91030,11 @@ function attachChatLane(server, options) {
       });
       subscriptions.set(chatId, attachment.detach);
       const initial = attachment.initial;
-      const snapshotText = (snapshot3) => `{"type":"snapshot","chatId":${JSON.stringify(chatId)},"snapshot":${serializeSnapshot(snapshot3, snapshotByteCap)}}`;
+      const snapshotText = (snapshot3) => `{"type":"snapshot","chatId":${JSON.stringify(chatId)},"snapshot":${wireSnapshotText(snapshot3, { byteCap: snapshotByteCap, itemTextMax })}}`;
       if (initial.kind === "snapshot") {
-        sendText2(snapshotText(initial.snapshot));
+        sendText2(snapshotText(initial.snapshot), true);
+      } else if (initial.events.length > maxReplayEvents) {
+        sendText2(snapshotText(session.snapshot()), true);
       } else {
         const catchup = {
           type: "catchup",
@@ -90976,11 +91044,12 @@ function attachChatLane(server, options) {
         };
         const text2 = JSON.stringify(catchup);
         sendText2(
-          Buffer.byteLength(text2) > snapshotByteCap ? snapshotText(session.snapshot()) : text2
+          Buffer.byteLength(text2) > maxReplayBytes ? snapshotText(session.snapshot()) : text2,
+          true
         );
       }
       live = true;
-      for (const frame of held) send2(frame);
+      for (const frame of held) sendText2(JSON.stringify(frame), true);
     };
     const command3 = (frame) => {
       const session = options.chats.get(frame.chatId);
@@ -91033,7 +91102,7 @@ function attachChatLane(server, options) {
     ws.on("close", end);
     ws.on("error", end);
   };
-  const upgrade = (request3, socket, head3) => {
+  const upgrade = (request3, socket, head4) => {
     const url = request3.url ?? "";
     if (url.split("?", 1)[0] !== CHAT_LANE_PATH) return;
     const authorized = headerCount2(request3, "authorization") === 1 && ownerBearerMatches(request3.headers.authorization, options.ownerToken);
@@ -91042,7 +91111,7 @@ function attachChatLane(server, options) {
     if (url !== CHAT_LANE_PATH || headerCount2(request3, "sec-websocket-protocol") !== 1 || request3.headers["sec-websocket-protocol"] !== CHAT_LANE_SUBPROTOCOL)
       return reject2(socket, 400);
     try {
-      wss.handleUpgrade(request3, socket, head3, serve);
+      wss.handleUpgrade(request3, socket, head4, serve);
     } catch {
       socket.destroy();
     }
@@ -91072,6 +91141,7 @@ var init_chat_lane_upgrade = __esm({
     "use strict";
     init_src2();
     init_chat_event_log();
+    init_chat_lane_snapshot();
     init_owner_authority();
     init_websocket_heartbeat2();
     MAX_BUFFERED_BYTES2 = 16 * 1024 * 1024;
@@ -92263,11 +92333,11 @@ var init_chat_session = __esm({
           this.transcript.setStatus({ phase: "stopped" });
         } else {
           const tail = this.agent?.stderrTail() ?? [];
-          const head3 = this.protocolFailure !== null ? this.protocolFailure : exit.kind === "spawn_failed" ? `The agent could not start: ${exit.message}` : `The agent exited with ${exit.code !== null ? `code ${exit.code}` : `signal ${exit.signal}`}.`;
+          const head4 = this.protocolFailure !== null ? this.protocolFailure : exit.kind === "spawn_failed" ? `The agent could not start: ${exit.message}` : `The agent exited with ${exit.code !== null ? `code ${exit.code}` : `signal ${exit.signal}`}.`;
           this.transcript.add(this.turnCounter, {
             type: "error",
-            text: tail.length > 0 ? `${head3}
-${tail.join("\n")}` : head3
+            text: tail.length > 0 ? `${head4}
+${tail.join("\n")}` : head4
           });
           this.transcript.setStatus({ phase: "failed" });
         }
@@ -92961,12 +93031,12 @@ function extractLogIdentity(text2) {
 function readWindow(path2, size) {
   const fd = openSync10(path2, "r");
   try {
-    const head3 = Buffer.alloc(Math.min(size, READ_WINDOW_BYTES));
-    const headRead = readSync4(fd, head3, 0, head3.length, 0);
-    if (size <= READ_WINDOW_BYTES) return head3.subarray(0, headRead).toString("utf8");
+    const head4 = Buffer.alloc(Math.min(size, READ_WINDOW_BYTES));
+    const headRead = readSync4(fd, head4, 0, head4.length, 0);
+    if (size <= READ_WINDOW_BYTES) return head4.subarray(0, headRead).toString("utf8");
     const tail = Buffer.alloc(READ_WINDOW_BYTES);
     const tailRead = readSync4(fd, tail, 0, tail.length, size - READ_WINDOW_BYTES);
-    return `${head3.subarray(0, headRead).toString("utf8")}
+    return `${head4.subarray(0, headRead).toString("utf8")}
 ${tail.subarray(0, tailRead).toString("utf8")}`;
   } finally {
     closeSync10(fd);
@@ -106808,11 +106878,11 @@ function listAvailableTemplates() {
 }
 function attachWsEvents(server, daemonIdentity) {
   const wss = new WebSocketServer6({ noServer: true });
-  const upgradeListener = (req, socket, head3) => {
+  const upgradeListener = (req, socket, head4) => {
     const url = req.url ?? "/";
     const pathname = url.split("?")[0];
     if (pathname !== "/ws/events") return;
-    wss.handleUpgrade(req, socket, head3, (ws) => {
+    wss.handleUpgrade(req, socket, head4, (ws) => {
       const requestUrl = new URL(req.url ?? "/ws/events", "http://daemon.local");
       handleWsEventsConnection(ws, daemonIdentity, {
         mode: requestUrl.searchParams.get("mode") === "semantic" ? "semantic" : "legacy"
@@ -107091,8 +107161,8 @@ function isUpgradeAuthorized(req, token2, localBypassToken, bindHostname) {
   const supplied = requestToken(req);
   return supplied === token2 || localBypassToken != null && supplied === localBypassToken;
 }
-function rejectUpgradeWithPolicy(wss, req, socket, head3) {
-  wss.handleUpgrade(req, socket, head3, (ws) => {
+function rejectUpgradeWithPolicy(wss, req, socket, head4) {
+  wss.handleUpgrade(req, socket, head4, (ws) => {
     ws.close(1008, "Remote access token required");
   });
 }
@@ -107107,14 +107177,14 @@ function attachWebSockets(server, opts) {
     ws.on("close", () => clients.delete(ws));
     ws.on("error", () => clients.delete(ws));
   };
-  const upgradeListener = (req, socket, head3) => {
+  const upgradeListener = (req, socket, head4) => {
     const pathname = (req.url ?? "/").split("?")[0] ?? "/";
     if ((pathname === "/ws/events" || pathname.startsWith("/ws/pty/")) && !isUpgradeAuthorized(req, opts.authToken, opts.localBypassToken, opts.bindHostname)) {
-      rejectUpgradeWithPolicy(pathname === "/ws/events" ? eventsWss : ptyWss, req, socket, head3);
+      rejectUpgradeWithPolicy(pathname === "/ws/events" ? eventsWss : ptyWss, req, socket, head4);
       return;
     }
     if (pathname === "/ws/events") {
-      eventsWss.handleUpgrade(req, socket, head3, (ws) => {
+      eventsWss.handleUpgrade(req, socket, head4, (ws) => {
         track(ws);
         heartbeat.watch(ws, "ws-events");
         const requestUrl = new URL(req.url ?? "/ws/events", "http://daemon.local");
@@ -107128,7 +107198,7 @@ function attachWebSockets(server, opts) {
     const ptyMatch = pathname.match(/^\/ws\/pty\/([^/]+)$/);
     if (ptyMatch) {
       const id2 = decodeURIComponent(ptyMatch[1]);
-      ptyWss.handleUpgrade(req, socket, head3, (ws) => {
+      ptyWss.handleUpgrade(req, socket, head4, (ws) => {
         track(ws);
         handlePtyWebSocket(ws, id2);
       });
@@ -112298,9 +112368,9 @@ async function createSshDaemonRelay(options) {
       () => rejectResponse(response3)
     ).catch(() => rejectResponse(response3));
   });
-  server.on("upgrade", (incoming, client, head3) => {
+  server.on("upgrade", (incoming, client, head4) => {
     client.pause();
-    if (head3.length > 64 * 1024) {
+    if (head4.length > 64 * 1024) {
       client.destroy();
       return;
     }
@@ -112334,7 +112404,7 @@ async function createSshDaemonRelay(options) {
 ${lines.join("")}\r
 `);
           if (upstreamHead.length) client.write(upstreamHead);
-          if (head3.length) socket.write(head3);
+          if (head4.length) socket.write(head4);
           socket.once("close", () => client.destroy());
           client.once("close", () => socket.destroy());
           socket.pipe(client).pipe(socket);
@@ -118163,7 +118233,7 @@ async function start2(port) {
   const app = createApp2();
   const server = createServer7(getRequestListener2(app.fetch));
   const ptyWss = new WebSocketServer8({ noServer: true });
-  server.on("upgrade", (req, socket, head3) => {
+  server.on("upgrade", (req, socket, head4) => {
     const { pathname } = parse2(req.url ?? "/", true);
     const match = pathname?.match(/^\/ws\/pty\/([^/]+)$/);
     if (!match) {
@@ -118171,7 +118241,7 @@ async function start2(port) {
       return;
     }
     const id2 = decodeURIComponent(match[1] ?? "");
-    ptyWss.handleUpgrade(req, socket, head3, (ws) => {
+    ptyWss.handleUpgrade(req, socket, head4, (ws) => {
       handlePtyWebSocket(ws, id2);
     });
   });
