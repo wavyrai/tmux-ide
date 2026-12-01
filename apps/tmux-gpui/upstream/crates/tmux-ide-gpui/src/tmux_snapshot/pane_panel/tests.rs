@@ -92,7 +92,6 @@ fn open(
     mpsc::Receiver<browser::Command>,
     &mut VisualTestContext,
 ) {
-    use herdr_client::protocol::{CellData, FrameData};
     CLAIMS.with(|claims| claims.borrow_mut().clear());
     KEYS.with(|keys| keys.borrow_mut().clear());
     let (sender, receiver) = mpsc::sync_channel(64);
@@ -111,62 +110,68 @@ fn open(
     cx.update(|window, cx| {
         view.update(cx, |view, cx| {
             view.panels.register(&STUB);
-            let frame = Arc::new(FrameData {
-                width: 11,
-                height: 9,
-                cursor: None,
-                hyperlinks: vec![],
-                graphics: vec![],
-                cells: vec![
-                    CellData {
-                        symbol: " ".into(),
-                        fg: 0,
-                        bg: 0,
-                        modifier: 0,
-                        skip: false,
-                        hyperlink: None
-                    };
-                    99
-                ],
-            });
-            let frame = crate::tmux_snapshot::display_frame::DisplayFrame::Legacy(frame);
-            view.frame = Some(frame.clone());
-            view.browser_state.frame = Some(frame);
-            view.browser_state.request = 7;
-            view.browser_state.input_ready = true;
-            view.browser_state.selected_session = Some("session".into());
-            view.browser_state.regions =
-                serde_json::from_str(r#"[{"id":"pane-a","left":0,"top":0,"width":11,"height":9}]"#)
-                    .unwrap();
-            view.browser_state.panes = vec![browser::Choice {
-                id: "pane-a".into(),
-                label: "pane-a".into(),
-                pane_count: None,
-                window_id: Some("window".into()),
-                browser_icon: None,
-                display_name_source: None,
-                window_label: None,
-                largest_window: None,
-            }];
-            view.browser_state.selected_pane = Some("pane-a".into());
-            view.input_geometry = Some((
-                Bounds::new(point(px(0.), px(0.)), size(px(500.), px(500.))),
-                Bounds::default(),
-            ));
-            view.input_cell_width = Some(10.);
-            view.painted_frame = view.frame.clone();
-            view.terminal_click(
-                &MouseDownEvent {
-                    position: view.test_cell_point(0.5, 0.25),
-                    button: MouseButton::Left,
-                    ..Default::default()
-                },
-                window,
-                cx,
-            );
+            stage(view, window, cx);
         })
     });
     (view, receiver, cx)
+}
+
+/// One 11 by 9 pane, `pane-a`, selected and clicked into.
+pub(super) fn stage(view: &mut SnapshotView, window: &mut Window, cx: &mut Context<SnapshotView>) {
+    use herdr_client::protocol::{CellData, FrameData};
+    let frame = Arc::new(FrameData {
+        width: 11,
+        height: 9,
+        cursor: None,
+        hyperlinks: vec![],
+        graphics: vec![],
+        cells: vec![
+            CellData {
+                symbol: " ".into(),
+                fg: 0,
+                bg: 0,
+                modifier: 0,
+                skip: false,
+                hyperlink: None
+            };
+            99
+        ],
+    });
+    let frame = crate::tmux_snapshot::display_frame::DisplayFrame::Legacy(frame);
+    view.frame = Some(frame.clone());
+    view.browser_state.frame = Some(frame);
+    view.browser_state.request = 7;
+    view.browser_state.input_ready = true;
+    view.browser_state.selected_session = Some("session".into());
+    view.browser_state.regions =
+        serde_json::from_str(r#"[{"id":"pane-a","left":0,"top":0,"width":11,"height":9}]"#)
+            .unwrap();
+    view.browser_state.panes = vec![browser::Choice {
+        id: "pane-a".into(),
+        label: "pane-a".into(),
+        pane_count: None,
+        window_id: Some("window".into()),
+        browser_icon: None,
+        display_name_source: None,
+        window_label: None,
+        largest_window: None,
+    }];
+    view.browser_state.selected_pane = Some("pane-a".into());
+    view.input_geometry = Some((
+        Bounds::new(point(px(0.), px(0.)), size(px(500.), px(500.))),
+        Bounds::default(),
+    ));
+    view.input_cell_width = Some(10.);
+    view.painted_frame = view.frame.clone();
+    view.terminal_click(
+        &MouseDownEvent {
+            position: view.test_cell_point(0.5, 0.25),
+            button: MouseButton::Left,
+            ..Default::default()
+        },
+        window,
+        cx,
+    );
 }
 
 /// Keys, a paste, queued input and IME text, and what reached the pane.
@@ -304,3 +309,6 @@ fn the_first_registered_kind_owns_a_pane(cx: &mut TestAppContext) {
         assert_eq!(view.panel_icon("pane-a"), Some("icons/note.svg"));
     });
 }
+
+#[path = "renders.rs"]
+mod renders;

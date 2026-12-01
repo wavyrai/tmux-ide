@@ -367,6 +367,7 @@ fn show_owned(
                         painter: Rc::new(RefCell::new(TerminalPainter::default())),
                         _task: task,
                         panels: Default::default(),
+                        terminal_canvas: None,
                         _browser_task: browser_task,
                         browsing: browser.is_some(),
                         terminal_focus: cx.focus_handle(),
@@ -523,6 +524,8 @@ struct SnapshotView {
     _task: Option<Task<()>>,
     painter: Rc<RefCell<TerminalPainter>>,
     panels: pane_panel::Panels,
+    /// The terminal canvas's own view, made on its first frame.
+    terminal_canvas: Option<Entity<terminal_render::TerminalCanvas>>,
 }
 impl SnapshotView {
     /// The window became active or inactive: drop transient gestures and
@@ -584,3 +587,7 @@ pub(crate) use remote_copy::probe as remote_copy_probe;
 #[cfg(test)]
 #[path = "tmux_snapshot/preview_window_tests.rs"]
 mod preview_window_tests;
+
+#[cfg(test)]
+#[path = "tmux_snapshot/reader_frame_time.rs"]
+mod reader_frame_time;

@@ -289,6 +289,7 @@ fn capture_view(
         _browser_task: None,
         _task: None,
         panels: Default::default(),
+        terminal_canvas: None,
         painter: Rc::new(RefCell::new(
             crate::terminal_painter::TerminalPainter::default(),
         )),

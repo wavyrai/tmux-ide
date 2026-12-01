@@ -15,7 +15,7 @@
 //! - Rendering: each body is its own entity, mounted with the vendored GPUI's
 //!   `cached_isolated`. A terminal frame replays it; it renders again only
 //!   when it notifies itself, when its bounds change, or on the frame its
-//!   [`Panel::sync`] reports a change, when it is drawn uncached.
+//!   [`Panel::sync`] reports a change, when it is drawn afresh.
 //! - Teardown: a panel is dropped as soon as no kind claims its pane.
 use super::{SnapshotView, browser, browser_ui::Selection};
 use crate::config::Theme;
@@ -61,7 +61,7 @@ pub(in crate::tmux_snapshot) struct Host<'a> {
 pub(in crate::tmux_snapshot) trait Panel {
     fn kind(&self) -> &'static str;
     /// Takes the latest publication and theme. True when the body shows
-    /// something new: the host then draws it uncached on this frame. A
+    /// something new: the host then draws it afresh on this frame. A
     /// change that starts in the body (a click, a scroll, a key) notifies
     /// the body's entity instead.
     fn sync(&mut self, state: &browser::State, theme: &Theme, cx: &mut App) -> bool;
@@ -333,14 +333,10 @@ impl SnapshotView {
         let palette = super::design::palette(&self.theme());
         let id = pane.to_owned();
         let selector = format!("{}:{pane}", panel.kind());
-        let body = if afresh {
-            panel.body().into_any_element()
-        } else {
-            panel
-                .body()
-                .cached_isolated(StyleRefinement::default().size_full())
-                .into_any_element()
-        };
+        let body = panel
+            .body()
+            .cached_isolated(StyleRefinement::default().size_full())
+            .fresh(afresh);
         let shell = div()
             .id(SharedString::from(selector.clone()))
             .debug_selector(move || selector.clone())

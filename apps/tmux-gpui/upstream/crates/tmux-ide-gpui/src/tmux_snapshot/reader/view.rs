@@ -98,9 +98,9 @@ pub(in crate::tmux_snapshot) struct ReaderPane {
     pub(super) pane: String,
     pub(super) published: Option<Arc<Published>>,
     pub(super) theme: Option<Theme>,
-    pub(super) scroll: ScrollHandle,
+    pub(in crate::tmux_snapshot) scroll: ScrollHandle,
     pub(super) layouts: BlockLayouts,
-    pub(super) selection: Option<Selection>,
+    pub(in crate::tmux_snapshot) selection: Option<Selection>,
     dragging: bool,
     pub(super) generation: u64,
     pub(super) updated_at: Option<Instant>,
@@ -408,7 +408,7 @@ impl ReaderPane {
 
 impl SnapshotView {
     /// The reader body over `pane`, if one is open.
-    #[cfg(feature = "visual-capture")]
+    #[cfg(any(test, feature = "visual-capture"))]
     pub(in crate::tmux_snapshot) fn reader_body(&self, pane: &str) -> Option<Entity<ReaderPane>> {
         let panel = self
             .panels

@@ -1281,6 +1281,9 @@ pub struct Window {
     pub(crate) tooltip_bounds: Option<TooltipBounds>,
     pub(crate) next_frame_callbacks: Rc<RefCell<Vec<FrameCallback>>>,
     pub(crate) dirty_views: FxHashSet<EntityId>,
+    /// The views notified themselves for the frame being drawn, without the
+    /// ancestors `dirty_views` adds for them. See [`Window::dirty_only_below`].
+    notified_views: FxHashSet<EntityId>,
     focus_listeners: SubscriberSet<(), AnyWindowFocusListener>,
     pub(crate) focus_lost_listeners: SubscriberSet<(), AnyObserver>,
     focus_lost_path: SmallVec<[FocusId; 8]>,
@@ -2224,6 +2227,7 @@ impl Window {
             next_tooltip_id: TooltipId::default(),
             tooltip_bounds: None,
             dirty_views: FxHashSet::default(),
+            notified_views: FxHashSet::default(),
             focus_listeners: SubscriberSet::new(),
             focus_lost_listeners: SubscriberSet::new(),
             focus_lost_path: SmallVec::new(),
@@ -2493,6 +2497,16 @@ impl Window {
     /// Obtain a handle to the window that belongs to this context.
     pub fn window_handle(&self) -> AnyWindowHandle {
         self.handle
+    }
+
+    /// Whether `entity` is drawn on this frame only because a view inside it
+    /// was notified: a notify marks every ancestor dirty, and this one was
+    /// not notified itself. Such a view can replay an isolated cached child
+    /// ([`AnyView::cached_isolated`]) whose content only it changes, and draw
+    /// that child afresh ([`ViewElement::fresh`]) on every other frame. False
+    /// outside a draw.
+    pub fn dirty_only_below(&self, entity: EntityId) -> bool {
+        self.dirty_views.contains(&entity) && !self.notified_views.contains(&entity)
     }
 
     /// Mark the window as dirty, scheduling it to be redrawn on the next frame.
@@ -3608,6 +3622,7 @@ impl Window {
             }
         }
         self.dirty_views.clear();
+        self.notified_views.clear();
         self.next_frame.window_active = self.active.get();
 
         // Register requested input handler with the platform window.
@@ -3731,6 +3746,7 @@ impl Window {
 
     fn invalidate_entities(&mut self) {
         let mut views = self.invalidator.take_views();
+        self.notified_views.clone_from(&views);
         for entity in views.drain() {
             self.mark_view_dirty(entity);
         }
