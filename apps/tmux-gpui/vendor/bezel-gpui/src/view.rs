@@ -361,6 +361,15 @@ impl<V: View> IntoElement for ViewElement<V> {
 
 struct ViewElementState {
     prepaint_range: Range<PrepaintStateIndex>,
+    /// The frame `prepaint_range` indexes ([`Window::rendered_frame_serial`]
+    /// once that frame is finished). A view replayed inside a replayed
+    /// parent keeps the range of the frame before: it is stale, and the view
+    /// must draw afresh.
+    prepaint_frame: u64,
+    /// The cached views inside this one that its last replay carried
+    /// forward unvisited. Their ranges are rebased onto where the replay put
+    /// them, in prepaint and again in paint.
+    carried: Vec<GlobalElementId>,
     paint_range: Range<PaintIndex>,
     cache_key: ViewElementCacheKey,
     accessed_entities: FxHashSet<EntityId>,
@@ -582,6 +591,7 @@ fn prepaint_view(
                     && element_state.cache_key.bounds == bounds
                     && element_state.cache_key.content_mask == content_mask
                     && element_state.cache_key.text_style == text_style
+                    && element_state.prepaint_frame == window.rendered_frame_serial()
                     && !window.dirty_views.contains(&entity_id)
                     && !fresh
                     && !if isolated {
@@ -596,11 +606,17 @@ fn prepaint_view(
                     }
                 {
                     let prepaint_start = window.prepaint_index();
-                    window.reuse_prepaint(element_state.prepaint_range.clone());
+                    let old = element_state.prepaint_range.clone();
+                    let carried = window
+                        .carried_element_states(&old, std::any::TypeId::of::<ViewElementState>());
+                    window.reuse_prepaint(old.clone());
                     cx.entities
                         .extend_accessed(&element_state.accessed_entities);
                     let prepaint_end = window.prepaint_index();
+                    rebase_carried_prepaint(window, &carried, &old.start, &prepaint_start);
                     element_state.prepaint_range = prepaint_start..prepaint_end;
+                    element_state.prepaint_frame = window.rendered_frame_serial() + 1;
+                    element_state.carried = carried;
 
                     return (None, element_state);
                 }
@@ -622,6 +638,8 @@ fn prepaint_view(
                     ViewElementState {
                         accessed_entities,
                         prepaint_range: prepaint_start..prepaint_end,
+                        prepaint_frame: window.rendered_frame_serial() + 1,
+                        carried: Vec::new(),
                         paint_range: PaintIndex::default()..PaintIndex::default(),
                         cache_key: ViewElementCacheKey {
                             bounds,
@@ -648,6 +666,59 @@ fn prepaint_component(
     Some(element.take().unwrap())
 }
 
+/// A replayed view carries the cached views inside it forward without
+/// visiting them, so their recorded ranges still index the frame before.
+/// Each is moved to where the replay put it (tmux-ide #895: an isolated chat
+/// row, carried inside its replayed pane, was later replayed from a frame
+/// the window no longer held). One that cannot be placed draws afresh.
+fn rebase_carried_prepaint(
+    window: &mut Window,
+    carried: &[GlobalElementId],
+    old: &PrepaintStateIndex,
+    new: &PrepaintStateIndex,
+) {
+    let rendered = window.rendered_frame_serial();
+    for id in carried {
+        let Some(child) = window.carried_element_state_mut::<ViewElementState>(id) else {
+            continue;
+        };
+        let range = (child.prepaint_frame == rendered)
+            .then(|| {
+                let start = child.prepaint_range.start.rebased(old, new)?;
+                let end = child.prepaint_range.end.rebased(old, new)?;
+                Some(start..end)
+            })
+            .flatten();
+        match range {
+            Some(range) => {
+                child.prepaint_range = range;
+                child.prepaint_frame = rendered + 1;
+            }
+            None => child.prepaint_frame = 0,
+        }
+    }
+}
+
+/// [`rebase_carried_prepaint`] for the paint ranges, once the replay painted.
+fn rebase_carried_paint(
+    window: &mut Window,
+    carried: &[GlobalElementId],
+    old: &PaintIndex,
+    new: &PaintIndex,
+) {
+    for id in carried {
+        let Some(child) = window.carried_element_state_mut::<ViewElementState>(id) else {
+            continue;
+        };
+        let start = child.paint_range.start.rebased(old, new);
+        let end = child.paint_range.end.rebased(old, new);
+        match (start, end) {
+            (Some(start), Some(end)) => child.paint_range = start..end,
+            _ => child.prepaint_frame = 0,
+        }
+    }
+}
+
 #[inline(never)]
 fn paint_view(
     entity_id: EntityId,
@@ -672,7 +743,9 @@ fn paint_view(
                         element.paint(window, cx);
                         window.refreshing = refreshing;
                     } else {
-                        window.reuse_paint(element_state.paint_range.clone());
+                        let old = element_state.paint_range.clone();
+                        window.reuse_paint(old.clone());
+                        rebase_carried_paint(window, &element_state.carried, &old.start, &paint_start);
                     }
 
                     let paint_end = window.paint_index();

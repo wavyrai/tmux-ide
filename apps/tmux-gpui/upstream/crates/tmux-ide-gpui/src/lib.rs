@@ -13,6 +13,8 @@ mod fonts;
 mod gpui_cached_isolated_tests;
 #[cfg(test)]
 mod gpui_fresh_tests;
+#[cfg(test)]
+mod gpui_isolated_reuse_tests;
 mod icons;
 mod input;
 mod notifications;

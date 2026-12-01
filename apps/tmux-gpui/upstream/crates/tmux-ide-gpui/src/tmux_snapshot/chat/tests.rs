@@ -553,6 +553,14 @@ fn a_streamed_token_renders_its_row_and_not_the_terminal(cx: &mut TestAppContext
         })
     };
     for (revision, text) in [(2, "Hello"), (3, "Hello wor"), (4, "Hello world")] {
+        // A terminal frame between tokens replays the chat, its rows inside
+        // it. The owner's crash (1 Dec): the next token then replayed a row
+        // from the frame before, which the window no longer held.
+        view.update(cx, |view, cx| {
+            view.frame = view.frame.clone();
+            cx.notify();
+        });
+        draw(cx);
         let (terminal, before) = (terminal_render::renders(), rows(cx));
         lane.edit(|chat| chat.items[1] = said(2, revision, text));
         tick(&view, cx);
