@@ -420,6 +420,56 @@ fn the_issue_offer_carries_browser_kind_then_history_on_demand() {
         [1, 101, 114, 120, 103, 104, 116, 105, 106, 123, 122, 124]
     );
 }
+/// #895: capability 125 (the chat badge) goes to a header stream of a daemon
+/// with the chat lane, last, after 124; never to a surface source, and never
+/// to an older daemon, whose offer stays as it was.
+#[test]
+fn the_chat_badge_is_offered_only_to_a_daemon_with_the_chat_lane() {
+    let full = |version: &str| issue_versions(true, true, true, true, Some(version));
+    let released = [1, 101, 114, 120, 103, 104, 116, 105, 106, 123, 122, 124];
+    assert_eq!(full("2.9.29"), released);
+    assert_eq!(
+        full("2.9.29-dev"),
+        [1, 101, 114, 118, 103, 104, 116, 105, 106]
+    );
+    let mut with_chat = released.to_vec();
+    with_chat.push(125);
+    assert_eq!(full("2.9.30"), with_chat);
+    assert_eq!(full("2.10.0"), with_chat);
+    assert!(!issue_versions(false, false, true, false, Some("2.9.30")).contains(&125));
+    // A full offer gets no 126th number past the daemon's bound.
+    let bound = vec![7; MAX_OFFERED_VERSIONS_2_9_26];
+    assert_eq!(with_chat_badge(bound.clone(), true, Some("2.9.30")), bound);
+}
+
+/// #895: a dev try-out may ask a 2.9.29 daemon built from source for the
+/// lane and the badge, but only in a runtime mode other than production and
+/// only with the flag set to 1. Nothing older than 2.9.29 is asked either way.
+#[test]
+fn the_chat_preview_lowers_the_gate_only_for_a_dev_try_out() {
+    assert!(chat_lane_gate(Some("2.9.30"), false));
+    assert!(!chat_lane_gate(Some("2.9.29"), false));
+    assert!(chat_lane_gate(Some("2.9.29"), true));
+    assert!(!chat_lane_gate(Some("2.9.28"), true));
+    assert!(!chat_lane_gate(None, true));
+    for (mode, flag, on) in [
+        (Some("test"), Some("1"), true),
+        (Some("development"), Some("1"), true),
+        (Some(" test "), Some("1"), true),
+        (Some("production"), Some("1"), false),
+        (None, Some("1"), false),
+        (Some(""), Some("1"), false),
+        (Some("test"), None, false),
+        (Some("test"), Some("true"), false),
+        (Some("test"), Some("0"), false),
+    ] {
+        assert_eq!(chat_preview_wanted(mode, flag), on, "{mode:?} {flag:?}");
+    }
+    // Tests never turn the process-wide preview on, so the gate is the
+    // release gate here.
+    assert!(!knows_chat_lane(Some("2.9.29")));
+}
+
 /// #872: a retry a person asked for says so, inside `stream`, only to a
 /// daemon that knows the field (2.9.28): a released daemon refuses an
 /// unknown stream field. An automatic try never carries it.

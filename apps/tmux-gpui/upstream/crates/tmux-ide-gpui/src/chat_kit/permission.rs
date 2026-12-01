@@ -25,6 +25,8 @@ pub(crate) struct Card<'a> {
     pub permission: &'a Permission,
     /// `Some(machine)` while that machine is away: no answers.
     pub away: Option<&'a str>,
+    /// The chat's state is on its way: no answers until it is live.
+    pub opening: bool,
     pub always: bool,
     pub more_open: bool,
 }
@@ -33,6 +35,7 @@ pub(crate) fn card(card: Card, handlers: Handlers, theme: &Theme) -> Div {
     let Card {
         permission,
         away,
+        opening,
         always,
         more_open,
     } = card;
@@ -82,6 +85,11 @@ pub(crate) fn card(card: Card, handlers: Handlers, theme: &Theme) -> Div {
             .text_size(px(12.))
             .text_color(theme.text_muted)
             .child(format!("You can answer when {machine} is back.")),
+        None if opening => div()
+            .debug_selector(|| "chat-permission-opening".into())
+            .text_size(px(12.))
+            .text_color(theme.text_muted)
+            .child("Checking this request is still waiting…"),
         None => answers(permission, always, more_open, handlers, theme),
     };
     div()

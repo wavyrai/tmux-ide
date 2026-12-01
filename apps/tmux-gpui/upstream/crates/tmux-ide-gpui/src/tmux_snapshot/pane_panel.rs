@@ -25,7 +25,7 @@ use std::any::Any;
 use std::collections::BTreeMap;
 
 /// Every panel kind, in the order they are asked about a pane.
-const KINDS: &[&dyn PanelKind] = &[&super::reader::Kind];
+const KINDS: &[&dyn PanelKind] = &[&super::reader::Kind, &super::chat::Kind];
 
 /// What a kind does with a pane.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

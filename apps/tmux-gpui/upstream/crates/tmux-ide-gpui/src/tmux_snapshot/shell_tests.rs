@@ -128,6 +128,7 @@ fn browser_fixture(
         window_size: Default::default(),
         images_lost: Default::default(),
         remote_copy: Default::default(),
+        chat: Default::default(),
         port_forwards: Default::default(),
         marked: String::new(),
         marked_selection: None,

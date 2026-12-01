@@ -153,6 +153,9 @@ pub(super) struct State {
     /// Panes the layout calls a plain terminal browser (#718, capability
     /// 123): no header controls, and the header says so.
     pub plain_browsers: std::collections::BTreeSet<String>,
+    /// Chat panes (#895, capability 125) by pane id, with the chat each
+    /// shows. The chat panel paints over them.
+    pub chat_panes: std::collections::BTreeMap<String, herdr_client::tmux_topology::ChatBadge>,
     pub readers: std::collections::BTreeMap<String, Arc<super::reader::Published>>,
     /// View-owned click awaiting the next observation; workers never publish it.
     pub browser_pending: Option<super::browser_toolbar::Pending>,
@@ -641,6 +644,7 @@ impl Reader {
             browser_marks: Default::default(),
             reader_panes: Default::default(),
             plain_browsers: Default::default(),
+            chat_panes: Default::default(),
             readers: Default::default(),
             browser_pending: None,
             diagnostics: p.diagnostics,

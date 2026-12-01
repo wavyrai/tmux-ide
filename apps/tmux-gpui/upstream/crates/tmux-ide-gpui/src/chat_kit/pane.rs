@@ -57,7 +57,7 @@ pub(crate) struct ChatPane {
 impl EventEmitter<Event> for ChatPane {}
 
 impl ChatPane {
-    pub(crate) fn new(vm: ViewModel, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub(crate) fn new(vm: ViewModel, cx: &mut Context<Self>) -> Self {
         keys::init(cx);
         let placeholder = vm.placeholder();
         let field = cx.new(|cx| {
@@ -83,7 +83,6 @@ impl ChatPane {
             px(600.),
         );
         list.set_follow_mode(FollowMode::Tail);
-        let _ = window;
         Self {
             listed: vec![None; rows.len()],
             rows,
@@ -248,6 +247,7 @@ impl ChatPane {
         };
         let theme = style::theme(cx);
         let away = self.vm.away().then_some(self.vm.machine.name.as_str());
+        let opening = self.vm.link == model::Link::Opening;
         let this = cx.entity();
         let handlers = permission::Handlers {
             toggle_always: Rc::new({
@@ -279,6 +279,7 @@ impl ChatPane {
                 permission::Card {
                     permission: &request,
                     away,
+                    opening,
                     always: self.always,
                     more_open: self.more_open,
                 },

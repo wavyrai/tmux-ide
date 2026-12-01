@@ -385,7 +385,7 @@ pub enum ChatPhase {
     Stopped,
     Failed,
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum ChatHarness {
     ClaudeCode,

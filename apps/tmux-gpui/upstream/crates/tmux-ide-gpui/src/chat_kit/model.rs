@@ -92,6 +92,10 @@ impl Machine {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Link {
     Live,
+    /// The machine is connected, and the chat's own state is on its way
+    /// (a first subscribe, or a resubscribe after a reconnect). What shows
+    /// may be out of date, so a permission's answers stay hidden.
+    Opening,
     /// Reconnecting: the transcript is last known and nothing can be sent.
     Away {
         attempt: u32,
@@ -296,10 +300,12 @@ impl ViewModel {
         matches!(self.link, Link::Away { .. })
     }
 
-    /// Whether the permission card shows its answers. While the machine is
-    /// away it shows the last known request with none (#895 decision 8).
+    /// Whether the permission card shows its answers: only while the chat
+    /// is live. While the machine is away it shows the last known request
+    /// with none (#895 decision 8), and likewise while the chat's state is
+    /// still on its way after a reconnect: the request may be answered.
     pub(crate) fn answers_shown(&self) -> bool {
-        self.permission.is_some() && !self.away()
+        self.permission.is_some() && self.link == Link::Live
     }
 
     /// The composer's placeholder.

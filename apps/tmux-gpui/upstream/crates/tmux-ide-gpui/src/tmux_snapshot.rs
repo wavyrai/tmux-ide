@@ -22,6 +22,7 @@ mod browser_state;
 mod browser_tick;
 mod browser_toolbar;
 mod browser_ui;
+mod chat;
 mod chrome;
 mod composition;
 mod connection;
@@ -402,6 +403,7 @@ fn show_owned(
                         window_size: Default::default(),
                         images_lost: Default::default(),
                         remote_copy: remote_copy::RemoteCopy::new(owner.clone()),
+                        chat: chat::Chats::new(owner.clone()),
                         port_forwards: port_forwards::PortForwards::new(owner.clone()),
                         marked: String::new(),
                         marked_selection: None,
@@ -505,6 +507,8 @@ struct SnapshotView {
     window_size: window_size_notice::Watch,
     images_lost: images_lost_notice::Watch,
     remote_copy: remote_copy::RemoteCopy,
+    /// The window's chats and its chat lane (#895).
+    chat: chat::Chats,
     port_forwards: port_forwards::PortForwards,
     marked: String,
     marked_selection: Option<std::ops::Range<usize>>,
