@@ -492,7 +492,7 @@ impl LoggedEvent {
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(untagged)]
 pub enum LiveEvent {
-    Logged(LoggedEvent),
+    Logged(Box<LoggedEvent>),
     ViewerCount(ViewerCount),
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]

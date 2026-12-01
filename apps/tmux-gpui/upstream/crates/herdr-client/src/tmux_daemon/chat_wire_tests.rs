@@ -161,9 +161,12 @@ fn frames_are_strict_and_items_ignore_unknown_fields() {
 fn a_cut_item_says_so_and_only_as_true() {
     let truncated = |frame: Result<ServerFrame, ChatWireError>| match frame {
         Ok(ServerFrame::Event(EventFrame {
-            event: LiveEvent::Logged(LoggedEvent::Upsert { item, .. }),
+            event: LiveEvent::Logged(event),
             ..
-        })) => Ok(item.head().truncated),
+        })) => match *event {
+            LoggedEvent::Upsert { item, .. } => Ok(item.head().truncated),
+            other => panic!("{other:?}"),
+        },
         Ok(other) => panic!("{other:?}"),
         Err(error) => Err(error),
     };

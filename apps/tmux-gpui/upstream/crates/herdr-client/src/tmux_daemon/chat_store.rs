@@ -154,7 +154,7 @@ impl ChatStore {
             // Sent by an earlier subscription, before the daemon took this
             // one: the snapshot or catch-up it is waiting for holds it.
             LiveEvent::Logged(_) if self.link == ChatLink::Opening => Ok(()),
-            LiveEvent::Logged(event) => self.apply_logged(event),
+            LiveEvent::Logged(event) => self.apply_logged(*event),
         }
     }
 

@@ -196,7 +196,7 @@ fn a_catchup_with_a_gap_inside_asks_for_a_snapshot() {
     let LiveEvent::Logged(gap) = state_event(36) else {
         unreachable!()
     };
-    let result = store.apply_catchup(33, vec![first, gap]);
+    let result = store.apply_catchup(33, vec![*first, *gap]);
     assert_lost(&mut store, result);
 }
 
@@ -281,10 +281,10 @@ fn the_store_keeps_at_most_its_bound() {
     let seq = store.seq().unwrap();
     let chunk = 4 << 20;
     for n in 0..9 {
-        let event = LiveEvent::Logged(LoggedEvent::Upsert {
+        let event = LiveEvent::Logged(Box::new(LoggedEvent::Upsert {
             seq: seq + 1 + n,
             item: text_item(100 + n, chunk),
-        });
+        }));
         assert_eq!(store.apply_live(event), Ok(()));
     }
     let kept: usize = store.items().iter().map(ChatItem::weight).sum();
@@ -298,10 +298,10 @@ fn the_store_keeps_at_most_its_bound() {
     let first = store.items()[0].id();
     assert!(first > ItemId(100), "{first:?}");
     // An update to an item the store dropped does not bring it back.
-    let event = LiveEvent::Logged(LoggedEvent::Upsert {
+    let event = LiveEvent::Logged(Box::new(LoggedEvent::Upsert {
         seq: seq + 10,
         item: text_item(3, 10),
-    });
+    }));
     assert_eq!(store.apply_live(event), Ok(()));
     assert!(store.item(ItemId(3)).is_none());
     assert_eq!(store.items()[0].id(), first);
