@@ -204,11 +204,18 @@ impl Panel for ChatPanel {
 #[derive(Default)]
 pub(super) struct Chats {
     owner: Option<browser::NativeOwner>,
+    /// The machine a test window shows, with no owner.
+    #[cfg(test)]
+    pub(super) test_source: Option<herdr_client::tmux_daemon::CatalogSource>,
 }
 
 impl Chats {
     pub(super) fn new(owner: Option<browser::NativeOwner>) -> Self {
-        Self { owner }
+        Self {
+            owner,
+            #[cfg(test)]
+            test_source: None,
+        }
     }
 }
 
@@ -224,6 +231,8 @@ impl SnapshotView {
         let source = showing
             .then(|| self.chat.owner.as_ref()?.observation_source().ok())
             .flatten();
+        #[cfg(test)]
+        let source = source.or_else(|| showing.then(|| self.chat.test_source.clone()).flatten());
         let name = self.browser_state.remote_copy.machine.trim();
         let machine = match &source {
             Some(herdr_client::tmux_daemon::CatalogSource::Local(_)) | None => Machine::this_mac(),
