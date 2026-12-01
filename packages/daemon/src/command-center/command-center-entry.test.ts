@@ -155,7 +155,13 @@ describe("tmux-ide command-center access", () => {
 
   it("refuses a blank or short given token", () => {
     const tokenFile = join(tempDir(), "command-center-token");
-    for (const token of [" ", "short-token", " ".repeat(20)]) {
+    for (const token of [
+      " ",
+      "short-token",
+      " ".repeat(20),
+      "a".repeat(15),
+      ` ${"a".repeat(15)} `,
+    ]) {
       expect(() =>
         resolveCommandCenterAccess({ hostname: "0.0.0.0", token, tokenFile }, {}),
       ).toThrow(CommandCenterTokenError);
@@ -167,13 +173,25 @@ describe("tmux-ide command-center access", () => {
       ).toThrow(CommandCenterTokenError);
     }
     expect(() => statSync(tokenFile)).toThrow();
+    // Exactly the minimum is accepted, from the option and from the env.
+    const sixteen = "a".repeat(16);
+    expect(
+      resolveCommandCenterAccess({ hostname: "0.0.0.0", token: sixteen, tokenFile }, {}),
+    ).toEqual({ hostname: "0.0.0.0", token: sixteen, tokenFile: null });
+    expect(
+      resolveCommandCenterAccess(
+        { hostname: "0.0.0.0", tokenFile },
+        { [COMMAND_CENTER_TOKEN_ENV]: sixteen },
+      ),
+    ).toEqual({ hostname: "0.0.0.0", token: sixteen, tokenFile: null });
   });
 
   it("starts off loopback with the token required, and prints no token", async (ctx) => {
     const tokenFile = join(tempDir(), "command-center-token");
     const consoleLines: unknown[] = [];
-    vi.spyOn(console, "log").mockImplementation((...args) => void consoleLines.push(...args));
-    vi.spyOn(console, "warn").mockImplementation((...args) => void consoleLines.push(...args));
+    for (const method of ["log", "warn", "error", "info", "debug"] as const) {
+      vi.spyOn(console, method).mockImplementation((...args) => void consoleLines.push(...args));
+    }
     let started: Awaited<ReturnType<typeof start>>;
     try {
       // Not loopback by the rule, yet reachable only from this machine.

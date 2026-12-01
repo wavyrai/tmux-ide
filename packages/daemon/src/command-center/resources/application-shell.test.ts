@@ -914,20 +914,20 @@ describe("GET /api/project/:name/application-shell", () => {
       },
     });
 
-    const denied = await app.request("/api/project/product/application-shell", {
-      headers: { origin: "https://desktop.invalid" },
-    });
+    // No Origin: these are the app's and CLI's requests. A page on another
+    // origin is refused before the credential check (#912).
+    const denied = await app.request("/api/project/product/application-shell");
     expect(denied.status).toBe(401);
+    const fromPage = await app.request("/api/project/product/application-shell", {
+      headers: { authorization: "Bearer secret", origin: "https://desktop.invalid" },
+    });
+    expect(fromPage.status).toBe(403);
 
     const beforeCompatibility = getCompatibilityMetrics().applicationShellV1Requests;
     const legacyResponse = await app.request("/api/project/product/application-shell?version=1", {
-      headers: {
-        authorization: "Bearer secret",
-        origin: "https://desktop.invalid",
-      },
+      headers: { authorization: "Bearer secret" },
     });
     expect(legacyResponse.status).toBe(200);
-    expect(legacyResponse.headers.get("access-control-allow-origin")).toBe("*");
     expect(legacyResponse.headers.get("deprecation")).toBe("true");
     expect(legacyResponse.headers.get("sunset")).toBe("Mon, 01 Feb 2027 00:00:00 GMT");
     expect(legacyResponse.headers.get("x-tmux-ide-compatibility")).toBe("application-shell-v1");
@@ -938,10 +938,7 @@ describe("GET /api/project/:name/application-shell", () => {
     expect(Object.hasOwn(legacy.resource, "terminalInventory")).toBe(false);
 
     const currentResponse = await app.request("/api/project/product/application-shell", {
-      headers: {
-        authorization: "Bearer secret",
-        origin: "https://desktop.invalid",
-      },
+      headers: { authorization: "Bearer secret" },
     });
     expect(currentResponse.status).toBe(200);
     const current = ApplicationShellResourceV3SchemaZ.parse(await currentResponse.json());

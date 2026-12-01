@@ -66,12 +66,11 @@ describe("legacy standalone server /ws/pty", () => {
 
   async function startAllowed() {
     consoleLines.length = 0;
-    vi.spyOn(console, "warn").mockImplementation(
-      (...args) => void consoleLines.push(args.join(" ")),
-    );
-    vi.spyOn(console, "log").mockImplementation(
-      (...args) => void consoleLines.push(args.join(" ")),
-    );
+    for (const method of ["log", "warn", "error", "info", "debug"] as const) {
+      vi.spyOn(console, method).mockImplementation(
+        (...args) => void consoleLines.push(args.join(" ")),
+      );
+    }
     const port = await freePort();
     const file = tokenFile();
     const lines: string[] = [];

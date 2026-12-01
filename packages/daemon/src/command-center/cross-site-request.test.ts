@@ -44,6 +44,32 @@ function mintToken(port: number, headers: Record<string, string>): Promise<Respo
   });
 }
 
+describe("REST gate on a remote bind", () => {
+  const REMOTE = "remote-credential-0123456789abcd";
+
+  async function startRemoteApp(): Promise<number> {
+    const app = createApp({
+      remoteAccess: { bindHostname: "0.0.0.0", token: REMOTE, localBypassToken: BYPASS },
+    });
+    const server = createServer(getRequestListener(app.fetch));
+    servers.push(server);
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    return (server.address() as AddressInfo).port;
+  }
+
+  it("takes only the exact remote or bypass token", async () => {
+    const port = await startRemoteApp();
+    const bearer = (token: string) => ({ Authorization: `Bearer ${token}` });
+    expect((await mintToken(port, {})).status).toBe(401);
+    expect((await mintToken(port, { Authorization: "Bearer " })).status).toBe(401);
+    for (const token of [REMOTE, BYPASS]) {
+      expect((await mintToken(port, bearer(token.slice(0, -1)))).status).toBe(401);
+      expect((await mintToken(port, bearer(`${token}x`))).status).toBe(401);
+      expect((await mintToken(port, bearer(token))).status).toBe(200);
+    }
+  });
+});
+
 describe("REST loopback bypass and browsers", () => {
   it("refuses a cross-origin page's request", async () => {
     const port = await startLoopbackApp();

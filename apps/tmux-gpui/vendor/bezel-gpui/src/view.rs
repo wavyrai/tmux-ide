@@ -286,6 +286,8 @@ pub struct ViewElement<V: View> {
     cached_style: Option<StyleRefinement>,
     /// Reused under a re-rendering ancestor (see [`AnyView::cached_isolated`]).
     isolated: bool,
+    /// Rendered on this frame even with a clean cache (see [`Self::fresh`]).
+    fresh: bool,
     #[cfg(feature = "profiler")]
     view_type_name: &'static str,
     #[cfg(debug_assertions)]
@@ -309,6 +311,7 @@ impl<V: View> ViewElement<V> {
             entity_id,
             cached_style: None,
             isolated: false,
+            fresh: false,
             #[cfg(feature = "profiler")]
             view_type_name,
             view: Some(view),
@@ -335,6 +338,15 @@ impl<V: View> ViewElement<V> {
     pub(crate) fn cached_isolated(mut self, style: StyleRefinement) -> Self {
         self.cached_style = Some(style);
         self.isolated = true;
+        self
+    }
+
+    /// With `true`, a cached view renders on this frame even when its cache
+    /// is clean, and its result is cached for the frames after. The owner of
+    /// an isolated view uses it on the frame the state the view shows
+    /// changed, where notifying the view would only reach the next frame.
+    pub fn fresh(mut self, fresh: bool) -> Self {
+        self.fresh = fresh;
         self
     }
 }
@@ -430,6 +442,7 @@ impl<V: View> Element for ViewElement<V> {
             let prepainted = prepaint_view(
                 entity_id,
                 self.isolated,
+                self.fresh,
                 global_id,
                 bounds,
                 element,
@@ -544,6 +557,7 @@ fn request_layout_component(
 fn prepaint_view(
     entity_id: EntityId,
     isolated: bool,
+    fresh: bool,
     global_id: Option<&GlobalElementId>,
     bounds: Bounds<Pixels>,
     element: &mut Option<AnyElement>,
@@ -569,6 +583,7 @@ fn prepaint_view(
                     && element_state.cache_key.content_mask == content_mask
                     && element_state.cache_key.text_style == text_style
                     && !window.dirty_views.contains(&entity_id)
+                    && !fresh
                     && !if isolated {
                         // A replayed view prepaints no element, so it adds
                         // no node to the accessibility tree this frame is
