@@ -44,6 +44,20 @@ fn open_reader(
     cx: &mut TestAppContext,
     doc: Arc<bezel_markdown::Doc>,
 ) -> (Entity<SnapshotView>, &mut VisualTestContext) {
+    let (snapshot, receiver, cx) = open_reader_sending(cx, doc);
+    std::mem::forget(receiver);
+    (snapshot, cx)
+}
+
+/// [`open_reader`], with the receiver of what the window sends.
+fn open_reader_sending(
+    cx: &mut TestAppContext,
+    doc: Arc<bezel_markdown::Doc>,
+) -> (
+    Entity<SnapshotView>,
+    mpsc::Receiver<browser::Command>,
+    &mut VisualTestContext,
+) {
     let (sender, receiver) = mpsc::sync_channel(256);
     let (host, cx) = cx.add_window_view(|window, cx| {
         let snapshot = cx.new(|cx| {
@@ -76,8 +90,7 @@ fn open_reader(
     draw(cx);
     receiver.try_iter().for_each(drop);
     crate::tmux_snapshot::fit_test_support::settle(&snapshot, cx, &receiver);
-    std::mem::forget(receiver);
-    (snapshot, cx)
+    (snapshot, receiver, cx)
 }
 
 fn reader_renders(snapshot: &Entity<SnapshotView>, cx: &mut VisualTestContext) -> usize {
@@ -365,4 +378,46 @@ fn escape_in_find_returns_the_keyboard_to_the_reader(cx: &mut TestAppContext) {
             "the focus stayed in find"
         );
     });
+}
+
+/// The reader's find field keeps the focus while the selection moves to a
+/// terminal pane: nothing typed in it reaches that pane (review round 2,
+/// item 4).
+#[gpui::test]
+fn keys_in_the_find_field_never_reach_the_pane_selected_after_it(cx: &mut TestAppContext) {
+    let (snapshot, receiver, cx) = open_reader_sending(cx, long_doc(20));
+    cx.simulate_keystrokes("cmd-f");
+    draw(cx);
+    assert!(snapshot.read_with(cx, |view, _| view.reader_find_open()));
+    two_panes(&snapshot, cx);
+    draw(cx);
+    cx.update(|window, cx| {
+        assert!(
+            !snapshot.read(cx).terminal_focus.is_focused(window),
+            "find has the keyboard"
+        );
+    });
+    // Enter and Esc are the find field's own keys (Esc closes find), and
+    // Tab moves the focus on to the next tab stop.
+    let keys = "enter backspace ctrl-c up cmd-v q";
+    assert_eq!(typed(&snapshot, &receiver, cx, keys), Vec::<String>::new());
+}
+
+/// The reader's find field keeps the focus while the reader goes away:
+/// nothing typed in it reaches the reader pane's own program.
+#[gpui::test]
+fn keys_in_the_find_field_never_reach_the_pane_when_the_reader_goes(cx: &mut TestAppContext) {
+    let (snapshot, receiver, cx) = open_reader_sending(cx, long_doc(20));
+    cx.simulate_keystrokes("cmd-f");
+    draw(cx);
+    snapshot.update(cx, |view, cx| {
+        view.browser_state.readers.clear();
+        cx.notify();
+    });
+    draw(cx);
+    assert!(!snapshot.read_with(cx, |view, _| view.panel_owns_input()));
+    assert_eq!(
+        typed(&snapshot, &receiver, cx, FIELD_KEYS),
+        Vec::<String>::new()
+    );
 }
