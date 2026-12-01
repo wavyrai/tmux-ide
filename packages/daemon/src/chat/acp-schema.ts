@@ -24,6 +24,13 @@ export const newSessionResultSchema = z.looseObject({
     .nullish(),
 });
 
+/** `session/load` answers once the agent has replayed the session; only its mode matters here. */
+export const loadSessionResultSchema = z
+  .looseObject({
+    modes: z.looseObject({ currentModeId: z.string() }).nullish(),
+  })
+  .nullish();
+
 export const stopReasonSchema = z.enum([
   "end_turn",
   "max_tokens",

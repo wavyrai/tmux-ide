@@ -20,6 +20,9 @@
 // FAKE_ACP_TRAP: the agent and its grandchild ignore SIGTERM and stdin EOF; the
 // agent logs {"gotTerm":true} when SIGTERM arrives.
 // FAKE_ACP_BAD_INIT: answer initialize with a result that is not ACP.
+// FAKE_ACP_LOAD_SESSION: advertise loadSession and answer session/load for
+// "fake-session-1", first replaying the history as session/update
+// notifications ("replayed history") as a real agent does.
 // The agent logs {"envKeys":[...]} at start, so tests can see its environment.
 // FAKE_ACP_REGISTRY: append the agent's pid and the grandchild's pid, so the
 // tests' reaper can kill them whatever state a test leaves them in.
@@ -240,12 +243,29 @@ async function handle(message) {
       id: message.id,
       result: process.env.FAKE_ACP_BAD_INIT
         ? { nope: true }
-        : { protocolVersion: 1, agentCapabilities: { loadSession: false }, authMethods: [] },
+        : {
+            protocolVersion: 1,
+            agentCapabilities: { loadSession: Boolean(process.env.FAKE_ACP_LOAD_SESSION) },
+            authMethods: [],
+          },
     });
     return;
   }
   if (message.method === "session/new") {
     send({ id: message.id, result: { sessionId } });
+    return;
+  }
+  if (message.method === "session/load" && process.env.FAKE_ACP_LOAD_SESSION) {
+    if (message.params?.sessionId !== sessionId) {
+      send({ id: message.id, error: { code: -32002, message: "Unknown session" } });
+      return;
+    }
+    update({ sessionUpdate: "user_message_chunk", content: { type: "text", text: "old" } });
+    update({
+      sessionUpdate: "agent_message_chunk",
+      content: { type: "text", text: "replayed history" },
+    });
+    send({ id: message.id, result: {} });
     return;
   }
   if (message.method === "session/prompt") {
