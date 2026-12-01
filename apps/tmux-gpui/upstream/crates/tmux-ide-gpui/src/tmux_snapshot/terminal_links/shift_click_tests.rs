@@ -202,6 +202,29 @@ fn only_the_left_release_of_an_unbroken_press_opens(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn shift_release_left_of_the_pane_does_not_open_a_column_0_link(cx: &mut TestAppContext) {
+    // A release outside the pane arrives through `on_mouse_up_out` with its
+    // real position. Left of column 0 the cell column would floor to 0.
+    let opened = shift_gesture(cx, None, |view, window, cx| {
+        assert_eq!(
+            view.terminal_web_link(view.test_cell_point(0.5, 2.5))
+                .as_deref(),
+            Some(LINK_URL),
+            "the fixture link starts in column 0"
+        );
+        press(view, (0, 2), shift(), window, cx);
+        let event = MouseUpEvent {
+            button: MouseButton::Left,
+            position: view.test_cell_point(-0.5, 2.5),
+            modifiers: shift(),
+            click_count: 1,
+        };
+        view.terminal_release(&event, window, cx);
+    });
+    assert!(opened.is_none());
+}
+
+#[gpui::test]
 fn shift_click_where_there_is_no_link_is_unchanged(cx: &mut TestAppContext) {
     // (5, 8) is a file: URL, which is never opened.
     let opened = shift_gesture(cx, Some(decode::MouseProtocol::Any), |view, window, cx| {
