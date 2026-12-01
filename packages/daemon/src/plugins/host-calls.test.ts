@@ -495,9 +495,9 @@ describe("host call wiring", () => {
     await expect(
       viaApp("owner-token").handle(tasks, "_action", ["workspace.pane.select", input]),
     ).rejects.toThrow("E_FAILED: Multiplexer verbs are not available from this daemon.");
-    // A wrong token is stopped by the same gate the app and CLI face.
+    // A wrong token is stopped by the same /api credential gate the app and CLI face.
     await expect(
       viaApp("wrong-token").handle(tasks, "_action", ["workspace.pane.select", input]),
-    ).rejects.toThrow("E_FAILED: Host mutation capability required");
+    ).rejects.toThrow("E_FAILED: A daemon credential is required");
   });
 });

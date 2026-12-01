@@ -1,0 +1,99 @@
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import { getRequestListener } from "@hono/node-server";
+import { afterEach, describe, expect, it } from "vitest";
+import { createApp, type CreateAppOptions } from "./server.ts";
+
+/**
+ * Every `/api/*` request needs one of the daemon's credentials, loopback
+ * included: any local account can reach loopback, so the bind alone is not a
+ * credential.
+ */
+
+const BYPASS = "local-bypass-credential-0123456789";
+const OWNER = "owner-credential-0123456789abcdef";
+const REMOTE = "remote-credential-0123456789abcd";
+const servers: Server[] = [];
+
+afterEach(async () => {
+  await Promise.all(
+    servers.splice(0).map(
+      (server) =>
+        new Promise<void>((resolve) => {
+          server.closeAllConnections();
+          server.close(() => resolve());
+        }),
+    ),
+  );
+});
+
+async function serve(remoteAccess: CreateAppOptions["remoteAccess"]): Promise<number> {
+  const app = createApp(remoteAccess ? { remoteAccess } : {});
+  const server = createServer(getRequestListener(app.fetch));
+  servers.push(server);
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  return (server.address() as AddressInfo).port;
+}
+
+// A route behind the bearer gate with no owner gate of its own and no tmux.
+function mintToken(port: number, headers: Record<string, string> = {}, query = "") {
+  return fetch(`http://127.0.0.1:${port}/api/auth/token${query}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...headers },
+    body: JSON.stringify({ userId: "api-credential-test" }),
+  });
+}
+
+const bearer = (token: string) => ({ Authorization: `Bearer ${token}` });
+
+describe("/api credential on a loopback daemon", () => {
+  const loopback = { bindHostname: "127.0.0.1", localBypassToken: BYPASS, ownerToken: OWNER };
+
+  it("refuses a request with no credential", async () => {
+    const port = await serve(loopback);
+    const response = await mintToken(port);
+    expect(response.status).toBe(401);
+    expect(await response.json()).toEqual({ error: "A daemon credential is required" });
+  });
+
+  it("refuses a wrong, truncated or empty credential", async () => {
+    const port = await serve(loopback);
+    expect((await mintToken(port, bearer("wrong"))).status).toBe(401);
+    expect((await mintToken(port, bearer(BYPASS.slice(0, -1)))).status).toBe(401);
+    expect((await mintToken(port, bearer(`${BYPASS}x`))).status).toBe(401);
+    expect((await mintToken(port, { Authorization: "Bearer " })).status).toBe(401);
+    expect((await mintToken(port, { Authorization: BYPASS })).status).toBe(401);
+  });
+
+  it("serves the local bypass and the owner credential", async () => {
+    const port = await serve(loopback);
+    expect((await mintToken(port, bearer(BYPASS))).status).toBe(200);
+    expect((await mintToken(port, bearer(OWNER))).status).toBe(200);
+    expect((await mintToken(port, {}, `?token=${BYPASS}`)).status).toBe(200);
+  });
+
+  it("does not take a remote-access token on a loopback bind", async () => {
+    const port = await serve({ ...loopback, token: REMOTE });
+    expect((await mintToken(port, bearer(REMOTE))).status).toBe(401);
+    expect((await mintToken(port, bearer(BYPASS))).status).toBe(200);
+  });
+
+  it("stays closed when the only configured credential is empty", async () => {
+    const port = await serve({ bindHostname: "127.0.0.1", localBypassToken: "" });
+    expect((await mintToken(port)).status).toBe(401);
+    expect((await mintToken(port, { Authorization: "Bearer " })).status).toBe(401);
+    expect((await mintToken(port, {}, "?token=")).status).toBe(401);
+  });
+});
+
+describe("/api credential on a remote-bound daemon", () => {
+  const remote = { bindHostname: "0.0.0.0", token: REMOTE, localBypassToken: BYPASS };
+
+  it("serves the remote token and the local bypass, nothing else", async () => {
+    const port = await serve(remote);
+    expect((await mintToken(port)).status).toBe(401);
+    expect((await mintToken(port, bearer("wrong"))).status).toBe(401);
+    expect((await mintToken(port, bearer(REMOTE))).status).toBe(200);
+    expect((await mintToken(port, bearer(BYPASS))).status).toBe(200);
+  });
+});

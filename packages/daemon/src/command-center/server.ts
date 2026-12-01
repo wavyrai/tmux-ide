@@ -139,7 +139,9 @@ import { isAbsolute, resolve as pathResolve } from "node:path";
 import { randomUUID } from "node:crypto";
 import {
   classifyBrowserRequest,
+  isLoopbackBindHostname,
   rawHeaderValues,
+  secretMatches,
   type BrowserRequestVerdict,
 } from "./browser-origin-policy.ts";
 import {
@@ -354,25 +356,28 @@ function browserVerdict(c: Context, bindHostname: string | null): BrowserRequest
 /**
  * `/api/*` bearer gate. A page in the user's browser can send requests to a
  * loopback daemon, so a browser request from any origin other than the
- * daemon's own is refused first, whatever credential it carries.
+ * daemon's own is refused first, whatever credential it carries. Every other
+ * request needs one of the daemon's credentials, loopback included: any local
+ * account can reach loopback, so the bind is not a credential.
  */
 function requireAuth(
-  token: string | null,
-  localBypassToken: string | null,
+  credentials: readonly string[],
   bindHostname: string | null,
 ): MiddlewareHandler {
   return async (c, next) => {
     if (browserVerdict(c, bindHostname) === "foreign") {
       return c.json({ error: "Cross-site requests are refused" }, 403);
     }
-    if (!token) return next();
+    // Only an app built with no credential at all (unit tests, embedders) is
+    // open; both shipped entry points always configure one.
+    if (credentials.length === 0) return next();
     const url = new URL(c.req.url);
     const suppliedToken =
       bearerToken(c.req.header("Authorization")) ?? url.searchParams.get("token");
-    if (suppliedToken === token || (localBypassToken && suppliedToken === localBypassToken)) {
+    if (credentials.some((credential) => secretMatches(suppliedToken, credential))) {
       return next();
     }
-    return c.json({ error: "Remote access token required" }, 401);
+    return c.json({ error: "A daemon credential is required" }, 401);
   };
 }
 
@@ -464,19 +469,27 @@ const requireOwnerCapability = (ownerToken: string | null): MiddlewareHandler =>
     mismatchMessage: "Host capability discovery requires owner authority",
   });
 
+/**
+ * The credentials `/api/*` accepts. A remote-access token counts only when the
+ * daemon binds beyond loopback; the local bypass and owner tokens count on
+ * any bind.
+ */
 function remoteAccessAuth(options: CreateAppOptions): {
-  token: string | null;
-  localBypassToken: string | null;
+  credentials: readonly string[];
   bindHostname: string;
 } {
   const bindHostname = options.remoteAccess?.bindHostname ?? "127.0.0.1";
-  const loopback =
-    bindHostname === "127.0.0.1" || bindHostname === "::1" || bindHostname === "localhost";
-  return {
-    token: loopback ? null : (options.remoteAccess?.token ?? null),
-    localBypassToken: options.remoteAccess?.localBypassToken ?? null,
-    bindHostname,
-  };
+  const remoteToken = isLoopbackBindHostname(bindHostname)
+    ? null
+    : (options.remoteAccess?.token ?? null);
+  // An empty credential stays in the list: it keeps the gate closed, and
+  // secretMatches never matches it.
+  const credentials = [
+    remoteToken,
+    options.remoteAccess?.localBypassToken ?? null,
+    options.remoteAccess?.ownerToken ?? null,
+  ].filter((credential): credential is string => credential !== null);
+  return { credentials, bindHostname };
 }
 
 const sseMetrics = {
@@ -672,15 +685,11 @@ export function createApp(options: CreateAppOptions = {}): Hono {
     backend: options.paneStreamIssueBackend ?? null,
   });
 
-  // Remote access bearer gate. A remote-bound daemon requires the remote
-  // token or the local bypass token. A loopback-bound daemon still serves
-  // Origin-less requests without one (#913); browser requests from any
-  // origin but the daemon's own are refused on either.
+  // Bearer gate. Every request needs the local bypass or owner token, or the
+  // remote token on a remote bind; browser requests from any origin but the
+  // daemon's own are refused first.
   const remoteAuth = remoteAccessAuth(options);
-  app.use(
-    "/api/*",
-    requireAuth(remoteAuth.token, remoteAuth.localBypassToken, remoteAuth.bindHostname),
-  );
+  app.use("/api/*", requireAuth(remoteAuth.credentials, remoteAuth.bindHostname));
 
   // Auth middleware — passes through when method is "none"
   app.use("/*", authMiddleware(authService, authConfig));

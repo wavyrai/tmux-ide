@@ -14,8 +14,8 @@ import {
 } from "./index.ts";
 
 /**
- * `tmux-ide command-center` binds loopback unless a host is given, and any
- * other host needs an access token, generated into a 0600 file when none is
+ * `tmux-ide command-center` binds loopback unless a host is given, and every
+ * bind needs an access token, generated into a 0600 file when none is
  * supplied. The token itself is never printed.
  */
 
@@ -70,17 +70,23 @@ function mintToken(port: number, headers: Record<string, string> = {}): Promise<
 
 describe("tmux-ide command-center access", () => {
   it("binds loopback when no host is given", async () => {
-    const { address } = await start({});
+    const { address } = await start({ tokenFile: join(tempDir(), "command-center-token") });
     expect(address.address).toBe("127.0.0.1");
   });
 
-  it("needs no token on loopback", () => {
-    expect(resolveCommandCenterAccess({}, {})).toEqual({
-      hostname: "127.0.0.1",
-      token: null,
-      tokenFile: null,
-    });
-    expect(resolveCommandCenterAccess({ hostname: "::1" }, {}).token).toBeNull();
+  it("requires the token on loopback too", async () => {
+    const tokenFile = join(tempDir(), "command-center-token");
+    const { address } = await start({ tokenFile });
+    const token = readFileSync(tokenFile, "utf8").trim();
+    expect(token.length).toBeGreaterThanOrEqual(43);
+    expect((await mintToken(address.port)).status).toBe(401);
+    expect((await mintToken(address.port, { Authorization: "Bearer wrong" })).status).toBe(401);
+    expect((await mintToken(address.port, { Authorization: `Bearer ${token}` })).status).toBe(200);
+    const ipv6 = resolveCommandCenterAccess(
+      { hostname: "::1", token: "given-token-0123456789" },
+      {},
+    );
+    expect(ipv6.token).toBe("given-token-0123456789");
   });
 
   it("requires the generated token on a non-loopback host and writes it to a 0600 file", async () => {
@@ -152,9 +158,12 @@ describe("tmux-ide command-center access", () => {
     expect(readFileSync(target, "utf8")).toBe("untouched\n");
   });
 
-  it("refuses a cross-origin page on loopback", async () => {
-    const { address } = await start({});
-    expect((await mintToken(address.port, { Origin: "http://evil.example" })).status).toBe(403);
-    expect((await mintToken(address.port)).status).toBe(200);
+  it("refuses a cross-origin page on loopback, even with the token", async () => {
+    const { address } = await start({ token: "given-token-0123456789" });
+    const auth = { Authorization: "Bearer given-token-0123456789" };
+    expect((await mintToken(address.port, { Origin: "http://evil.example", ...auth })).status).toBe(
+      403,
+    );
+    expect((await mintToken(address.port, auth)).status).toBe(200);
   });
 });

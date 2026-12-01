@@ -216,7 +216,7 @@ tmux-ide init --template nextjs  # Use specific template
 
 ```bash
 tmux-ide command-center [--port 4000] [--host H]   # Start REST API + SSE server on loopback
-# A non-loopback --host requires a token: TMUX_IDE_COMMAND_CENTER_TOKEN, or a
+# Every /api request needs a token: TMUX_IDE_COMMAND_CENTER_TOKEN, or a
 # generated one written to <state home>/command-center-token (mode 0600).
 ```
 
@@ -330,6 +330,7 @@ pnpm pack:check
 ```bash
 tmux-ide command-center   # Start on 127.0.0.1:4000
 
+# Every /api request sends "Authorization: Bearer <token>" (see above).
 # REST endpoints:
 # GET  /api/sessions                    — List all sessions
 # GET  /api/project/:name               — Full project detail
