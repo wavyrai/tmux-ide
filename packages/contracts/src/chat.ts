@@ -141,6 +141,12 @@ const itemBase = {
    * text; the whole body needs a history read (S4/S5 follow-up).
    */
   truncated: z.literal(true).optional(),
+  /**
+   * With `truncated`: how many characters the cut fields held before they
+   * were cut (a dropped tool input counts as its JSON), so a view can say
+   * "output trimmed" with the size.
+   */
+  originalChars: countSchema.optional(),
 };
 
 export const ChatItemSchemaZ = z.discriminatedUnion("type", [
