@@ -80,8 +80,17 @@ describe("/api credential on a loopback daemon", () => {
     expect((await mintToken(remotePort, bearer(REMOTE))).status).toBe(200);
   });
 
-  it("does not take a remote-access token on a loopback bind", async () => {
-    const port = await serve({ ...loopback, token: REMOTE });
+  it.each(["127.0.0.1", "localhost", "::1"])(
+    "does not take a remote-access token on a loopback bind (%s)",
+    async (bindHostname) => {
+      const port = await serve({ ...loopback, bindHostname, token: REMOTE });
+      expect((await mintToken(port, bearer(REMOTE))).status).toBe(401);
+      expect((await mintToken(port, bearer(BYPASS))).status).toBe(200);
+    },
+  );
+
+  it("treats an app with no bind as loopback", async () => {
+    const port = await serve({ token: REMOTE, localBypassToken: BYPASS });
     expect((await mintToken(port, bearer(REMOTE))).status).toBe(401);
     expect((await mintToken(port, bearer(BYPASS))).status).toBe(200);
   });

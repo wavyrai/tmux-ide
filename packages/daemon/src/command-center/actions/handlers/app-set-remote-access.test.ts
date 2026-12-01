@@ -26,7 +26,7 @@ describe("appSetRemoteAccessHandler", () => {
         }, port);
         const result = await appSetRemoteAccessHandler({ enabled: true }, deps);
         expect(result.url).toBe(`http://host.local:${port}`);
-        expect(result.qrPayload).toBe(`http://host.local:${port}?token=test-token`);
+        expect(result.qrPayload).toBe(`http://host.local:${port}`);
         expect(requests.at(-1)?.port).toBe(port);
       }
       setRemoteAccessRestartBackend(null);
@@ -70,7 +70,7 @@ describe("appSetRemoteAccessHandler", () => {
       enabled: true,
       url: "http://192.168.1.20:6060",
       token: "token_abc",
-      qrPayload: "http://192.168.1.20:6060?token=token_abc",
+      qrPayload: "http://192.168.1.20:6060",
     });
   });
 

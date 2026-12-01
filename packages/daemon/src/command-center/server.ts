@@ -699,7 +699,9 @@ export function createApp(options: CreateAppOptions = {}): Hono {
 
   // Bearer gate. Every request needs the local bypass or owner token, or the
   // remote token on a remote bind; browser requests from any origin but the
-  // daemon's own are refused first.
+  // daemon's own are refused first. The routes mounted above it (automation,
+  // tmux servers, diagnostics, the terminal-attachment and pane-stream issue
+  // routes) skip this gate and carry their own owner gate instead.
   const remoteAuth = remoteAccessAuth(options);
   app.use("/api/*", requireAuth(remoteAuth.credentials, remoteAuth.bindHostname));
 
