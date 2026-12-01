@@ -411,6 +411,9 @@ main() {
   [ "${TMUX_IDE_NO_CLAUDE_AGENT_TEAMS:-}" != 1 ] || agent_teams=0
   daemon_upgrade=1
   [ "${TMUX_IDE_NO_DAEMON_UPGRADE:-}" != 1 ] || daemon_upgrade=0
+  # The flag is refused for maintenance actions; the environment variable, often
+  # exported for every run, applies to installs only.
+  daemon_upgrade_flag=false
   while [ "$#" -gt 0 ]; do
     case "$1" in
       --version|--prefix)
@@ -420,13 +423,13 @@ main() {
       --rollback|--uninstall|--prune) [ "$action" = install ] || fail 'Choose one action'; action=${1#--}; shift ;;
       --yes) confirmed=true; shift ;;
       --no-claude-agent-teams) agent_teams=0; shift ;;
-      --no-daemon-upgrade) daemon_upgrade=0; shift ;;
+      --no-daemon-upgrade) daemon_upgrade=0; daemon_upgrade_flag=true; shift ;;
       --help) printf 'Usage: install.sh [--version VERSION|beta|latest] [--prefix ABSOLUTE_PATH] [--no-claude-agent-teams] [--no-daemon-upgrade] [--rollback|--uninstall|--prune --yes]\nInstall enables Claude Code agent teams in ~/.claude/settings.json when Claude Code is present and you have not disabled them; opt out with --no-claude-agent-teams or TMUX_IDE_NO_CLAUDE_AGENT_TEAMS=1.\nInstall moves a running older daemon, and macOS launchd jobs that start an older tmux-ide copy, to this installation; tmux sessions keep running. Opt out with --no-daemon-upgrade or TMUX_IDE_NO_DAEMON_UPGRADE=1.\nInstall and update remove old releases by themselves once eight are kept. Prune removes them now. Both keep the current and previous releases and any release a running process uses.\nRollback needs a previous successful install. Uninstall removes the launcher, preserves sessions and data, and retains runtime files for running processes.\n'; return ;;
       *) fail "Unknown option: $1" ;;
     esac
   done
   [ "$confirmed" = false ] || [ "$action" = prune ] || fail '--yes is only valid with --prune'
-  [ "$daemon_upgrade" = 1 ] || [ "$action" = install ] || fail '--no-daemon-upgrade is only valid when installing'
+  [ "$daemon_upgrade_flag" = false ] || [ "$action" = install ] || fail '--no-daemon-upgrade is only valid when installing'
   [ "$action" != prune ] || [ "$confirmed" = true ] || fail 'Prune requires --yes; it keeps the current and previous releases and any release a running process uses'
   case "$prefix" in /*) ;; *) fail 'Install prefix must be absolute' ;; esac
   case "$version" in ''|*[!a-zA-Z0-9.+-]*) fail 'Invalid version or channel' ;; esac
