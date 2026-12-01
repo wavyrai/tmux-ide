@@ -41,7 +41,7 @@ afterEach(() => {
 
 describe("createChatPane", () => {
   it("splits with direct exec, sets remain-on-exit, then stamps the pid", () => {
-    const { calls, run } = recorder({ "split-window": "$1\t@2\t%7\t4242\n" });
+    const { calls, run } = recorder({ "split-window": "$1\t@2\t%7\n", "respawn-pane": "4242\n" });
     const result = createChatPane({
       run,
       chatId: CHAT,
@@ -64,7 +64,19 @@ describe("createChatPane", () => {
         "40%",
         "-P",
         "-F",
-        "#{session_id}\t#{window_id}\t#{pane_id}\t#{pane_pid}",
+        "#{session_id}\t#{window_id}\t#{pane_id}",
+        "-c",
+        "/work",
+        "/bin/sleep",
+        "2147483647",
+      ],
+      // remain-on-exit before the placeholder runs: one that exits at once keeps its pane.
+      ["set-option", "-p", "-t", "%7", "remain-on-exit", "on"],
+      [
+        "respawn-pane",
+        "-k",
+        "-t",
+        "%7",
         "-c",
         "/work",
         "-e",
@@ -72,14 +84,19 @@ describe("createChatPane", () => {
         "-e",
         "PATH=/usr/bin",
         ...COMMAND,
+        ";",
+        "display-message",
+        "-p",
+        "-t",
+        "%7",
+        "#{pane_pid}",
       ],
-      ["set-option", "-p", "-t", "%7", "remain-on-exit", "on"],
       ["set-option", "-p", "-t", "%7", "@tmux_ide_chat", stampFor(CHAT, 4242)],
     ]);
   });
 
   it("opens a new window named Chat", () => {
-    const { calls, run } = recorder({ "new-window": "$1\t@9\t%8\t77" });
+    const { calls, run } = recorder({ "new-window": "$1\t@9\t%8", "respawn-pane": "77" });
     createChatPane({
       run,
       chatId: CHAT,
@@ -93,14 +110,7 @@ describe("createChatPane", () => {
   });
 
   it("refuses a readback that is not the created pane, and stamps nothing", () => {
-    for (const readback of [
-      "",
-      "$2\t@2\t%7\t4242",
-      "$1\t@2\t7\t4242",
-      "$1\t2\t%7\t4242",
-      "$1\t@2\t%7\t0",
-      "$1\t@2\t%7\t",
-    ]) {
+    for (const readback of ["", "$2\t@2\t%7", "$1\t@2\t7", "$1\t2\t%7", "$1\t@2"]) {
       const { calls, run } = recorder({ "split-window": readback });
       expect(() =>
         createChatPane({
@@ -114,6 +124,25 @@ describe("createChatPane", () => {
         }),
       ).toThrow(/did not return the created chat pane/u);
       expect(calls).toHaveLength(1);
+    }
+  });
+
+  it("closes the pane and stamps nothing when tmux reports no placeholder pid", () => {
+    for (const pid of ["", "0", "x"]) {
+      const { calls, run } = recorder({ "split-window": "$1\t@2\t%7", "respawn-pane": pid });
+      expect(() =>
+        createChatPane({
+          run,
+          chatId: CHAT,
+          harness: "claude-code",
+          target: { session: "$1", window: "@2", sourcePane: "%3" },
+          cwd: "/work",
+          env: {},
+          command: COMMAND,
+        }),
+      ).toThrow(/did not start the chat placeholder/u);
+      expect(calls.at(-1)).toEqual(["kill-pane", "-t", "%7"]);
+      expect(calls.some((call) => call.includes("@tmux_ide_chat"))).toBe(false);
     }
   });
 
@@ -142,7 +171,7 @@ describe("ChatPaneWatcher", () => {
   it("respawns a dead pane with cwd, env and command, then stamps the new pid", () => {
     const { calls, run } = recorder({
       "list-panes": `%7\t1\t4242\t${stampFor(CHAT, 4242)}\n`,
-      "display-message": "5151\n",
+      "respawn-pane": "5151\n",
     });
     const { watcher, onClosed } = watcherWith(run);
     watcher.track(CHAT, "claude-code", "%7");
@@ -163,8 +192,13 @@ describe("ChatPaneWatcher", () => {
         "-e",
         "PATH=/usr/bin",
         ...COMMAND,
+        ";",
+        "display-message",
+        "-p",
+        "-t",
+        "%7",
+        "#{pane_pid}",
       ],
-      ["display-message", "-p", "-t", "%7", "#{pane_pid}"],
       ["set-option", "-p", "-t", "%7", "@tmux_ide_chat", stampFor(CHAT, 5151)],
     ]);
     expect(onClosed).not.toHaveBeenCalled();
@@ -173,7 +207,7 @@ describe("ChatPaneWatcher", () => {
   it("stops respawning a placeholder that keeps dying, and leaves its pane dead", () => {
     const { calls, run } = recorder({
       "list-panes": `%7\t1\t4242\t${stampFor(CHAT, 4242)}\n`,
-      "display-message": "5151\n",
+      "respawn-pane": "5151\n",
     });
     let now = 0;
     const { watcher, onClosed } = watcherWith(run, undefined, () => now);

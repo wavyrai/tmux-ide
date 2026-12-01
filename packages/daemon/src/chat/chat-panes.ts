@@ -58,6 +58,8 @@ export interface ChatPaneResult {
   pid: number;
 }
 
+/** What a new chat pane runs until remain-on-exit is set; two argv, so tmux execs it directly. */
+const PANE_HOLDER = ["/bin/sleep", "2147483647"] as const;
 const PANE_ID = /^%\d+$/u;
 const PID = /^[1-9]\d{0,9}$/u;
 const ENV_KEY = /^[A-Za-z_][A-Za-z0-9_]*$/u;
@@ -94,6 +96,33 @@ function launchArgs(
   return args;
 }
 
+/**
+ * Runs `launch` in `pane` and reads the new process's pid in the same tmux
+ * command sequence: the server runs both before it handles the child's exit,
+ * so even a placeholder that exits at once has its pid read (a dead pane
+ * reports none).
+ */
+function respawnAndReadPid(
+  run: TmuxRun,
+  pane: string,
+  launch: readonly string[],
+  kill: boolean,
+): string {
+  return run([
+    "respawn-pane",
+    ...(kill ? ["-k"] : []),
+    "-t",
+    pane,
+    ...launch,
+    ";",
+    "display-message",
+    "-p",
+    "-t",
+    pane,
+    "#{pane_pid}",
+  ]).trim();
+}
+
 function stamp(run: TmuxRun, pane: string, pid: number, chatId: ChatId, harness: HarnessId) {
   run([
     "set-option",
@@ -117,7 +146,12 @@ export function createChatPane(options: CreateChatPaneOptions): ChatPaneResult {
     throw new IdeError("A chat pane's size is a percentage from 1 to 99.", {
       code: "CHAT_PANE_INVALID",
     });
-  const format = "#{session_id}\t#{window_id}\t#{pane_id}\t#{pane_pid}";
+  // The pane starts on a holder, gets remain-on-exit, and only then runs the
+  // placeholder (respawn-pane -k). A placeholder that exits at once leaves a
+  // dead pane for the watcher to respawn, instead of taking the pane with it
+  // before a second tmux command could set the option.
+  const launch = launchArgs(options.cwd, options.env, options.command);
+  const format = "#{session_id}\t#{window_id}\t#{pane_id}";
   const args =
     "newWindow" in target
       ? ["new-window", "-t", `${target.session}:`, "-n", "Chat"]
@@ -129,18 +163,20 @@ export function createChatPane(options: CreateChatPaneOptions): ChatPaneResult {
           "-l",
           `${size}%`,
         ];
-  args.push("-P", "-F", format, ...launchArgs(options.cwd, options.env, options.command));
-  const [session, window, pane, pid] = run(args).trim().split("\t");
-  if (
-    !PANE_ID.test(pane ?? "") ||
-    session !== target.session ||
-    !/^@\d+$/u.test(window ?? "") ||
-    !PID.test(pid ?? "")
-  )
+  args.push("-P", "-F", format, "-c", options.cwd, ...PANE_HOLDER);
+  const [session, window, pane] = run(args).trim().split("\t");
+  if (!PANE_ID.test(pane ?? "") || session !== target.session || !/^@\d+$/u.test(window ?? ""))
     throw new IdeError("tmux did not return the created chat pane.", {
       code: "CHAT_PANE_CREATE_FAILED",
     });
   run(["set-option", "-p", "-t", pane!, "remain-on-exit", "on"]);
+  const pid = respawnAndReadPid(run, pane!, launch, true);
+  if (!PID.test(pid)) {
+    run(["kill-pane", "-t", pane!]);
+    throw new IdeError("tmux did not start the chat placeholder.", {
+      code: "CHAT_PANE_CREATE_FAILED",
+    });
+  }
   stamp(run, pane!, Number(pid), chatId, harness);
   return { pane: pane!, session: session!, window: window!, pid: Number(pid) };
 }
@@ -275,17 +311,16 @@ export class ChatPaneWatcher {
       }
       recent.push(now);
       try {
-        run([
-          "respawn-pane",
-          "-t",
+        const pid = respawnAndReadPid(
+          run,
           pane,
-          ...launchArgs(
+          launchArgs(
             this.options.cwd(chatId),
             this.options.env(chatId),
             this.options.command(chatId),
           ),
-        ]);
-        const pid = run(["display-message", "-p", "-t", pane, "#{pane_pid}"]).trim();
+          false,
+        );
         if (!PID.test(pid)) throw new Error(`tmux returned no pid for ${pane}`);
         stamp(run, pane, Number(pid), chatId, harness);
         report.respawned.push({ chatId, pane, pid: Number(pid) });

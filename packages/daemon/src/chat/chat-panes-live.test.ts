@@ -125,6 +125,40 @@ function create(server: Server, chatId: ChatId) {
 }
 
 describe.skipIf(!hasTmux).sequential("chat panes, live tmux", () => {
+  it("keeps the pane of a placeholder that exits at once, and the watcher respawns it", () => {
+    withServer((server) => {
+      // Exits before a second tmux command could set remain-on-exit on its pane.
+      const quick = ["/bin/sh", "-c", "exit 3"];
+      for (let attempt = 0; attempt < 5; attempt += 1) {
+        const created = createChatPane({
+          run: server.run,
+          chatId: CHAT,
+          harness: "claude-code",
+          target: { session: server.session, window: server.window, sourcePane: server.sourcePane },
+          cwd: server.cwd,
+          env: {},
+          command: quick,
+        });
+        waitFor(() => paneFacts(server.run, created.pane).dead, "the quick placeholder to exit");
+        expect(
+          server.run(["show-options", "-p", "-v", "-t", created.pane, "remain-on-exit"]).trim(),
+        ).toBe("on");
+        const watcher = new ChatPaneWatcher({
+          run: server.run,
+          command: () => quick,
+          env: () => ({}),
+          cwd: () => server.cwd,
+          onClosed: () => {
+            throw new Error("a dead placeholder is not a closed chat");
+          },
+        });
+        watcher.track(CHAT, "claude-code", created.pane);
+        expect(watcher.tick().respawned.map((entry) => entry.pane)).toEqual([created.pane]);
+        server.run(["kill-pane", "-t", created.pane]);
+      }
+    });
+  });
+
   it("creates a chat pane with remain-on-exit and a stamp tied to its own pid", () => {
     withServer((server) => {
       const created = create(server, CHAT);
