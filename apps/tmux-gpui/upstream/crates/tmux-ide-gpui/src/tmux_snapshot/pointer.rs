@@ -344,11 +344,15 @@ impl SnapshotView {
                     self.input_interrupted = false;
                 }
                 self.discard_composition(cx);
-                self.selection = super::selection::Capture::begin(
-                    &self.browser_state,
+                let (x, y) = (
                     f32::from(point.x) / width,
                     f32::from(point.y) / self.terminal_height(),
                 );
+                let link = super::terminal_links::shift_gesture(event)
+                    .then(|| self.terminal_web_link(event.position))
+                    .flatten();
+                self.selection = super::selection::Capture::begin(&self.browser_state, x, y)
+                    .map(|selection| selection.with_link(link, x, y));
                 cx.notify();
             }
             self.terminal_focus.focus(window, cx);
@@ -449,6 +453,17 @@ impl SnapshotView {
             return;
         }
         self.update_drag(event.position, cx);
+        if event.button == MouseButton::Left
+            && let Some(url) = self
+                .selection
+                .as_mut()
+                .filter(|selection| selection.dragging)
+                .and_then(super::selection::Capture::take_link)
+        {
+            self.clear_selection(cx);
+            cx.open_url(&url);
+            return;
+        }
         if let Some(selection) = &mut self.selection {
             selection.dragging = false;
         }

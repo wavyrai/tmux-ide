@@ -314,6 +314,8 @@ mod retained_preview;
 
 #[path = "terminal_links/native_fixture_tests.rs"]
 mod native_link_fixture_tests;
+#[path = "terminal_links/shift_click_tests.rs"]
+mod shift_click_link_tests;
 
 #[path = "history_page_tests.rs"]
 mod history_page_tests;

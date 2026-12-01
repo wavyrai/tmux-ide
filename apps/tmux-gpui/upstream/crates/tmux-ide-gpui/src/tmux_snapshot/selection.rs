@@ -11,6 +11,9 @@ pub(super) struct Capture {
     anchor: (u16, u16),
     head: (u16, u16),
     pub dragging: bool,
+    /// A Shift press on a web link and its press cell. The link opens on
+    /// release only while the pointer never left that cell.
+    link: Option<(String, (u16, u16))>,
     /// Shared with each frame's paint, so a frame takes a reference, not a
     /// copy.
     pub highlights: std::rc::Rc<[Highlight]>,
@@ -41,10 +44,29 @@ impl Capture {
             anchor,
             head: anchor,
             dragging: true,
+            link: None,
             highlights: std::rc::Rc::new([]),
         })
     }
+    /// Records the link under a Shift press at cell coordinates `x`, `y`.
+    pub fn with_link(mut self, link: Option<String>, x: f32, y: f32) -> Self {
+        self.link = link.map(|url| (url, (x.floor() as u16, y.floor() as u16)));
+        self
+    }
+    /// The link to open on release, if the pointer stayed in its press cell.
+    pub fn take_link(&mut self) -> Option<String> {
+        self.link.take().map(|(url, _)| url)
+    }
     pub fn update(&mut self, x: f32, y: f32) -> Result<(), Error> {
+        if self.link.as_ref().is_some_and(|(_, cell)| {
+            !x.is_finite()
+                || !y.is_finite()
+                || x < 0.
+                || y < 0.
+                || *cell != (x.floor() as u16, y.floor() as u16)
+        }) {
+            self.link = None;
+        }
         let Some(head) = boundary(&self.region, x, y) else {
             return Ok(());
         };
