@@ -19,6 +19,9 @@ thread_local! {
     static YIELDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// The stub panels' own field, when a test gives them one.
     static FIELD: RefCell<Option<FocusHandle>> = RefCell::default();
+    /// Whether a stub panel opened now makes a field its body owns, the only
+    /// holder of its handle, as S5's composer is.
+    static OWNED_FIELD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 struct Stub;
@@ -36,15 +39,22 @@ impl PanelKind for Stub {
     }
     fn open(&self, _: &str, _: WeakEntity<SnapshotView>, cx: &mut App) -> Box<dyn Panel> {
         Box::new(StubPanel {
-            body: cx.new(|_| StubBody),
+            body: cx.new(|cx| StubBody {
+                field: OWNED_FIELD
+                    .with(std::cell::Cell::get)
+                    .then(|| cx.focus_handle()),
+            }),
         })
     }
 }
 
-struct StubBody;
+struct StubBody {
+    /// A field only this body holds: it goes with the panel.
+    field: Option<FocusHandle>,
+}
 impl Render for StubBody {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        let field = FIELD.with(|field| field.borrow().clone());
+        let field = (self.field.clone()).or_else(|| FIELD.with(|field| field.borrow().clone()));
         div()
             .size_full()
             .debug_selector(|| "stub-body".into())
@@ -82,8 +92,8 @@ impl Panel for StubPanel {
     fn yield_input(&mut self, _: &mut App) {
         YIELDS.with(|yields| yields.set(yields.get() + 1));
     }
-    fn focus(&self, _: &App) -> Option<FocusHandle> {
-        FIELD.with(|field| field.borrow().clone())
+    fn focus(&self, cx: &App) -> Option<FocusHandle> {
+        (self.body.read(cx).field.clone()).or_else(|| FIELD.with(|field| field.borrow().clone()))
     }
     fn as_any(&self) -> &dyn Any {
         self
@@ -112,6 +122,7 @@ fn open(
     KEYS.with(|keys| keys.borrow_mut().clear());
     YIELDS.with(|yields| yields.set(0));
     FIELD.with(|field| field.borrow_mut().take());
+    OWNED_FIELD.with(|owned| owned.set(false));
     let (sender, receiver) = mpsc::sync_channel(64);
     let (view, cx) = cx.add_window_view(|window, cx| {
         fixture_view(
@@ -577,6 +588,68 @@ fn keys_in_a_panels_field_never_reach_the_pane_selected_after_it(cx: &mut TestAp
     cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::default());
     let sent = typed(&view, &receiver, cx, "q");
     assert!(sent.iter().any(|c| c.starts_with("pane-b:")), "{sent:?}");
+}
+
+/// A panel whose body owns its field's only handle (S5's composer) goes
+/// while that field has the keyboard. The handle goes with it, the window
+/// gives the keyboard to the terminal, and the default `holds_focus` makes
+/// input wait for a click: nothing typed reaches the pane (review G5).
+#[gpui::test]
+fn keys_in_a_field_that_goes_with_its_panel_reach_no_pane(cx: &mut TestAppContext) {
+    let (view, receiver, cx) = open(cx);
+    OWNED_FIELD.with(|owned| owned.set(true));
+    claim("pane-a", Some(Claim::Painted));
+    view.update(cx, |_, cx| cx.notify());
+    draw(cx);
+    let shell = cx.debug_bounds("stub:pane-a").unwrap();
+    cx.simulate_mouse_down(shell.center(), MouseButton::Left, Modifiers::default());
+    cx.simulate_mouse_up(shell.center(), MouseButton::Left, Modifiers::default());
+    let field_focused = cx.update(|window, cx| {
+        let panel = view.read(cx).panels.get("pane-a").unwrap();
+        panel
+            .focus(cx)
+            .is_some_and(|field| field.is_focused(window))
+    });
+    assert!(field_focused, "the click focused the body's field");
+    claim("pane-a", None);
+    view.update(cx, |_, cx| cx.notify());
+    draw(cx);
+    draw(cx);
+    cx.update(|window, cx| {
+        assert!(
+            view.read(cx).terminal_focus.is_focused(window),
+            "the terminal took the keyboard back"
+        );
+    });
+    assert_eq!(
+        typed(&view, &receiver, cx, FIELD_KEYS),
+        Vec::<String>::new()
+    );
+}
+
+/// A kept panel (a reader whose reads fail) holds no field: its pane's
+/// terminal takes keys across frames, with no click (review N1, G7).
+#[gpui::test]
+fn a_kept_panels_terminal_takes_keys_frame_after_frame(cx: &mut TestAppContext) {
+    let (view, receiver, cx) = open(cx);
+    // Painted first, so the panel is open when it is only kept.
+    claim("pane-a", Some(Claim::Painted));
+    view.update(cx, |_, cx| cx.notify());
+    draw(cx);
+    assert!(view.read_with(cx, |view, _| view.panels.get("pane-a").is_some()));
+    claim("pane-a", Some(Claim::Kept));
+    view.update(cx, |_, cx| cx.notify());
+    for _ in 0..3 {
+        draw(cx);
+        view.update(cx, |_, cx| cx.notify());
+    }
+    draw(cx);
+    assert!(
+        view.read_with(cx, |view, _| view.panels.get("pane-a").is_some()),
+        "kept"
+    );
+    let sent = typed(&view, &receiver, cx, "q");
+    assert!(sent.iter().any(|c| c.starts_with("pane-a:")), "{sent:?}");
 }
 
 #[path = "renders.rs"]
