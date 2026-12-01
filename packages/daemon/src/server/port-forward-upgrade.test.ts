@@ -9,7 +9,11 @@ import { once } from "node:events";
 import { WebSocket } from "ws";
 import { afterEach, describe, expect, it } from "vitest";
 import { PORT_FORWARD_PATH, PORT_FORWARD_SUBPROTOCOL } from "@tmux-ide/contracts";
-import { attachPortForward, type PortForwardOptions } from "./port-forward-upgrade.ts";
+import {
+  attachPortForward,
+  dialLoopback,
+  type PortForwardOptions,
+} from "./port-forward-upgrade.ts";
 
 const OWNER = "owner-token";
 
@@ -409,6 +413,52 @@ describe("port forward route", () => {
     ws.send(Buffer.alloc(0));
     await expect.poll(() => Buffer.concat(received).toString()).toBe("late");
     await closedTarget;
+  });
+
+  it("drops a target dialed for an app that left, or for a route switched off, meanwhile", async () => {
+    const target = await echoTarget();
+    let release: () => void = () => {};
+    const fixture = await start({
+      dial: async (host, port, timeoutMs) => {
+        await new Promise<void>((resolve) => (release = resolve));
+        return dialLoopback(host, port, timeoutMs);
+      },
+    });
+    // The app goes away while the daemon is still dialing.
+    const raw = connect(fixture.port, "127.0.0.1");
+    rawSockets.push(raw);
+    await once(raw, "connect");
+    raw.write(
+      [
+        `GET ${PORT_FORWARD_PATH}?port=${target.port} HTTP/1.1`,
+        "Host: 127.0.0.1",
+        "Connection: Upgrade",
+        "Upgrade: websocket",
+        "Sec-WebSocket-Version: 13",
+        `Sec-WebSocket-Key: ${Buffer.alloc(16, 3).toString("base64")}`,
+        `Sec-WebSocket-Protocol: ${PORT_FORWARD_SUBPROTOCOL}`,
+        `Authorization: Bearer ${OWNER}`,
+        "",
+        "",
+      ].join("\r\n"),
+    );
+    await expect.poll(() => fixture.boundary.stats().connections).toBe(1);
+    raw.destroy();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    release();
+    await expect.poll(() => target.accepted.length).toBe(1);
+    const [accepted] = target.accepted;
+    if (!accepted) throw new Error("no target connection");
+    await expect.poll(() => accepted.destroyed || accepted.readableEnded).toBe(true);
+    await expect.poll(() => fixture.boundary.stats().connections).toBe(0);
+
+    // The switch goes off while the daemon is still dialing.
+    const pending = upgradeStatus(fixture.port, `${PORT_FORWARD_PATH}?port=${target.port}`);
+    await expect.poll(() => fixture.boundary.stats().connections).toBe(1);
+    fixture.enabled.value = false;
+    release();
+    expect(await pending).toBe(410);
+    await expect.poll(() => fixture.boundary.stats().connections).toBe(0);
   });
 
   it("releases the dialed target when ws refuses a malformed upgrade itself", async () => {

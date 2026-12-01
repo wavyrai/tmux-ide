@@ -438,6 +438,41 @@ fn a_port_held_on_the_ipv6_wildcard_is_taken() {
     assert_moves_off("[::]");
 }
 
+/// An IPv6-only wildcard listener: a probe of 127.0.0.1 can't see it, and
+/// std (with `SO_REUSEADDR`) would bind `[::1]` beside it.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_port_held_on_an_ipv6_only_wildcard_is_taken() {
+    use std::io::BufRead;
+    let port = u16::try_from(free_port()).unwrap();
+    let script = format!(
+        "import socket,time\ns=socket.socket(socket.AF_INET6)\n\
+         s.setsockopt(socket.IPPROTO_IPV6,socket.IPV6_V6ONLY,1)\n\
+         s.bind(('::',{port}))\ns.listen()\nprint('ok',flush=True)\ntime.sleep(30)\n"
+    );
+    let mut other = std::process::Command::new("/usr/bin/python3")
+        .args(["-I", "-c", &script])
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut line = String::new();
+    std::io::BufReader::new(other.stdout.take().unwrap())
+        .read_line(&mut line)
+        .unwrap();
+    let moved = bind(port);
+    let _ = other.kill();
+    let _ = other.wait();
+    if line.trim() != "ok" {
+        return; // No IPv6 here.
+    }
+    assert_ne!(
+        moved.unwrap().port,
+        port,
+        "[::]:{port} (v6 only) was shared"
+    );
+}
+
 #[test]
 fn a_port_held_on_the_ipv4_wildcard_or_loopback_is_taken() {
     assert_moves_off("0.0.0.0");
