@@ -193,6 +193,20 @@ describe("hostile client frames", () => {
     ["long chat id", { ...ok, chatId: `chat_${"a".repeat(65)}` }],
     ["newline in chat id", { ...ok, chatId: "chat_a\n" }],
     ["future hello", { type: "hello", version: 2 }],
+    ["hello with extra field", { type: "hello", version: 1, admin: true }],
+    [
+      "command frame with extra field",
+      { type: "command", requestId: "r", chatId, command: { type: "cancel" }, viewer: "x" },
+    ],
+    [
+      "answer with an overlong option id",
+      {
+        type: "command",
+        requestId: "r",
+        chatId,
+        command: { type: "answer", key: "p1", optionId: "o".repeat(257) },
+      },
+    ],
     [
       "command with extra field",
       { type: "command", requestId: "r", chatId, command: { type: "cancel", force: true } },
