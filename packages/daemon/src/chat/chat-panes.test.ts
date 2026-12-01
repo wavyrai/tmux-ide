@@ -191,6 +191,20 @@ describe("ChatPaneWatcher", () => {
     expect(onClosed).not.toHaveBeenCalled();
   });
 
+  it("stamps nothing when tmux returns no pid for the respawned pane", () => {
+    const { calls, run } = recorder({
+      "list-panes": `%7\t1\t4242\t${stampFor(CHAT, 4242)}\n`,
+      "display-message": "\n",
+    });
+    const { watcher } = watcherWith(run);
+    watcher.track(CHAT, "claude-code", "%7");
+    const report = watcher.tick();
+    expect(report.respawned).toEqual([]);
+    expect(report.failed).toEqual([{ chatId: CHAT, error: "Error: tmux returned no pid for %7" }]);
+    expect(calls.some((call) => call.includes("@tmux_ide_chat"))).toBe(false);
+    expect(watcher.trackedPane(CHAT)).toBe("%7");
+  });
+
   it("closes a chat whose pane is missing, once", () => {
     const { run } = recorder({ "list-panes": `%8\t0\t11\t\n` });
     const { watcher, onClosed } = watcherWith(run);

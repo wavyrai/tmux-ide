@@ -193,6 +193,13 @@ describe.skipIf(!hasTmux).sequential("chat panes, live tmux", () => {
           facts.pid,
         ),
       ).toBeNull();
+      // A live pid that is not the pane's own process is refused too.
+      expect(
+        chatOption(
+          JSON.stringify({ version: 1, pid: process.pid, chatId: CHAT, harness: "claude-code" }),
+          facts.pid,
+        ),
+      ).toBeNull();
       // Same command (argv names the chat) and env (S3_MARK), in the new process.
       waitFor(
         () =>
