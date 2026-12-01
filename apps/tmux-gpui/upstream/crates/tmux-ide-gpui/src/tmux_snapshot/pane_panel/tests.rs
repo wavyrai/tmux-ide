@@ -15,6 +15,8 @@ thread_local! {
     static CLAIMS: RefCell<BTreeMap<String, Claim>> = RefCell::default();
     /// Every key the stub panels were given.
     static KEYS: RefCell<Vec<String>> = RefCell::default();
+    /// How many times a stub panel was told another panel took a key.
+    static YIELDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 struct Stub;
@@ -69,6 +71,9 @@ impl Panel for StubPanel {
         KEYS.with(|keys| keys.borrow_mut().push(event.keystroke.unparse()));
         false
     }
+    fn yield_input(&mut self, _: &mut App) {
+        YIELDS.with(|yields| yields.set(yields.get() + 1));
+    }
     fn as_any(&self) -> &dyn Any {
         self
     }
@@ -94,6 +99,7 @@ fn open(
 ) {
     CLAIMS.with(|claims| claims.borrow_mut().clear());
     KEYS.with(|keys| keys.borrow_mut().clear());
+    YIELDS.with(|yields| yields.set(0));
     let (sender, receiver) = mpsc::sync_channel(64);
     let (view, cx) = cx.add_window_view(|window, cx| {
         fixture_view(
@@ -213,6 +219,9 @@ fn a_painted_panel_of_any_kind_keeps_all_input_from_its_pane(cx: &mut TestAppCon
     claim("pane-a", Some(Claim::Painted));
     // Before any frame mounts a body: the claim alone guards the pane.
     assert!(view.read_with(cx, |view, _| view.panel_owns_input()));
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| assert!(!view.accepts_text(window, cx)));
+    });
     assert_eq!(type_everything(&view, &receiver, cx), Vec::<String>::new());
     // The stub saw the keys, and took none of them.
     let keys = KEYS.with(|keys| keys.borrow().clone());
@@ -307,6 +316,65 @@ fn the_first_registered_kind_owns_a_pane(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("stub:pane-a").is_none());
     view.read_with(cx, |view, _| {
         assert_eq!(view.panel_icon("pane-a"), Some("icons/note.svg"));
+    });
+}
+
+/// A key for one panel tells the others (the reader closes its find there).
+#[gpui::test]
+fn a_key_for_one_panel_is_yielded_by_the_others(cx: &mut TestAppContext) {
+    let (view, _receiver, cx) = open(cx);
+    claim("pane-a", Some(Claim::Painted));
+    claim("pane-b", Some(Claim::Painted));
+    let key = |pane: &str, view: &Entity<SnapshotView>, cx: &mut VisualTestContext| {
+        cx.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                view.browser_state.selected_pane = Some(pane.into());
+                view.panel_key(
+                    &crate::tmux_snapshot::fit_test_support::key_down("q"),
+                    window,
+                    cx,
+                )
+            })
+        })
+    };
+    assert!(key("pane-a", &view, cx));
+    assert_eq!(
+        YIELDS.with(std::cell::Cell::get),
+        0,
+        "no other panel is open"
+    );
+    assert!(key("pane-b", &view, cx));
+    assert_eq!(
+        YIELDS.with(std::cell::Cell::get),
+        1,
+        "pane-a yields to pane-b"
+    );
+}
+
+/// A key that arrives before the frame that mounts a reader finds its
+/// document: the host gives the panel the publication first.
+#[gpui::test]
+fn a_key_before_the_first_frame_reaches_a_reader_with_its_document(cx: &mut TestAppContext) {
+    let (view, _receiver, cx) = open(cx);
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.browser_state.readers.insert(
+                "pane-a".into(),
+                Arc::new(crate::tmux_snapshot::reader::Published {
+                    name: "notes.md".into(),
+                    status: crate::tmux_snapshot::reader::Status::Ready,
+                    doc: Some(Arc::new(bezel_markdown::parse("# Notes\n\nbody\n"))),
+                    generation: 1,
+                    ..Default::default()
+                }),
+            );
+            let cmd_f = crate::tmux_snapshot::fit_test_support::key_down("cmd-f");
+            assert!(view.panel_key(&cmd_f, window, cx));
+            assert!(
+                view.reader_find_open(),
+                "find opened on the unmounted reader"
+            );
+        })
     });
 }
 
