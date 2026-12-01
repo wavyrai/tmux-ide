@@ -317,6 +317,89 @@ describe.skipIf(!hasTmux).sequential("chat panes, live tmux", () => {
     );
   });
 
+  it("after a restart, takes up only the recorded pane running the placeholder; a self-stamped pane stays unbound", async () => {
+    const b = bench();
+    const first = await b.start();
+    const { chatId, pane } = await createChat(b, first);
+    // A shell pane claims the same chat with its own pid.
+    const [shell, shellPid] = b
+      .run([
+        "split-window",
+        "-d",
+        "-t",
+        b.target.sourcePane,
+        "-P",
+        "-F",
+        "#{pane_id}\t#{pane_pid}",
+        "sleep",
+        "600",
+      ])
+      .trim()
+      .split("\t");
+    b.run([
+      "set-option",
+      "-p",
+      "-t",
+      shell!,
+      CHAT_PANE_OPTION,
+      formatChatOption({ pid: Number(shellPid), chatId, harness: "custom" }),
+    ]);
+    expect(first.isBoundChatPane(chatId, shellPid!)).toBe(false);
+    await first.dispose();
+    // The daemon generation is gone, and so are its bindings.
+    expect(first.isBoundChatPane(chatId, paneFacts(b, pane).pid)).toBe(false);
+
+    const second = await b.start();
+    expect(second.restored.map((session) => session.chatId)).toEqual([chatId]);
+    expect(second.panes.trackedPane(chatId)).toBe(pane);
+    expect(second.isBoundChatPane(chatId, paneFacts(b, pane).pid)).toBe(true);
+    expect(second.isBoundChatPane(chatId, shellPid!)).toBe(false);
+    expect(parseChatOption(paneFacts(b, shell!).option, shellPid!)).toBeNull();
+    expect(parseChatOption(paneFacts(b, pane).option, paneFacts(b, pane).pid)).toEqual({
+      chatId,
+      harness: "custom",
+    });
+  });
+
+  it("after a restart, leaves alone a recorded pane whose process is not the placeholder", async () => {
+    const b = bench();
+    const first = await b.start();
+    const { chatId } = await createChat(b, first);
+    const [shell, shellPid] = b
+      .run([
+        "split-window",
+        "-d",
+        "-t",
+        b.target.sourcePane,
+        "-P",
+        "-F",
+        "#{pane_id}\t#{pane_pid}",
+        "sleep",
+        "600",
+      ])
+      .trim()
+      .split("\t");
+    b.run([
+      "set-option",
+      "-p",
+      "-t",
+      shell!,
+      CHAT_PANE_OPTION,
+      formatChatOption({ pid: Number(shellPid), chatId, harness: "custom" }),
+    ]);
+    await first.dispose();
+    // Point the record at the shell pane: the pane id matches, its process doesn't.
+    const metaPath = join(b.root, chatId, "meta.json");
+    const meta = JSON.parse(readFileSync(metaPath, "utf8")) as Record<string, unknown>;
+    writeFileSync(metaPath, JSON.stringify({ ...meta, pane: shell }));
+
+    const second = await b.start();
+    expect(second.restored).toEqual([]);
+    expect(second.panes.trackedPane(chatId)).toBeUndefined();
+    expect(second.isBoundChatPane(chatId, shellPid!)).toBe(false);
+    expect(parseChatOption(paneFacts(b, shell!).option, shellPid!)).toBeNull();
+  });
+
   it("steers a running turn with a line typed in the pane", async () => {
     const b = bench();
     const runtime = await b.start();

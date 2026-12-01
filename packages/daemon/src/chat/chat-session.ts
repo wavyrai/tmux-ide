@@ -152,6 +152,8 @@ export class ChatSession {
   private ending: "none" | "force_stop" | "close" | "shutdown" = "none";
   /** Set while the chat is dormant after a restore: the ACP session to load on the next prompt. */
   private resumeFrom: { readonly acpSessionId: string | null } | null = null;
+  /** The tmux pane showing this chat, as recorded in meta.json. */
+  private pane: string | null = null;
   /** Why the daemon broke off the connection, when the agent broke the protocol. */
   private protocolFailure: string | null = null;
 
@@ -271,13 +273,7 @@ export class ChatSession {
           this.transcript.add(this.turnCounter, { type: "notice", text: NEW_SESSION_NOTICE });
         }
       }
-      this.log.writeMeta({
-        version: 1,
-        chatId: this.chatId,
-        harness: this.options.harness,
-        cwd: this.cwd,
-        acpSessionId: this.sessionId,
-      });
+      this.writeMeta();
       await login;
       this.transcript.setStatus({ phase: "idle", mode });
       return { ok: true };
@@ -463,6 +459,28 @@ export class ChatSession {
     return null;
   }
 
+  /** Records the tmux pane that shows this chat, so a later daemon takes up only that pane. */
+  recordPane(pane: string | null): void {
+    this.pane = pane;
+    this.writeMeta();
+  }
+
+  /** The pane recorded for this chat (see `recordPane`). */
+  recordedPane(): string | null {
+    return this.pane;
+  }
+
+  private writeMeta(): void {
+    this.log.writeMeta({
+      version: 1,
+      chatId: this.chatId,
+      harness: this.options.harness,
+      cwd: this.cwd,
+      acpSessionId: this.sessionId ?? this.resumeFrom?.acpSessionId ?? null,
+      pane: this.pane,
+    });
+  }
+
   private isDormant(): boolean {
     return this.resumeFrom !== null && this.agent === null && this.ending === "none";
   }
@@ -506,6 +524,7 @@ export class ChatSession {
     }
     if (phase !== "failed") this.transcript.setStatus({ phase: "stopped" });
     this.resumeFrom = { acpSessionId: meta.acpSessionId };
+    this.pane = meta.pane;
     this.log.writeSnapshot(this.snapshot());
   }
 

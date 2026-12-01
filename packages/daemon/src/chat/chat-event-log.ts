@@ -135,6 +135,11 @@ export interface ChatMeta {
   readonly harness: HarnessId;
   readonly cwd: string;
   readonly acpSessionId: string | null;
+  /**
+   * The tmux pane id of the chat's placeholder, once the daemon made it. After
+   * a restart only that pane is taken up (#893 review, PM decision).
+   */
+  readonly pane: string | null;
 }
 
 const chatMetaSchema = z.object({
@@ -143,6 +148,11 @@ const chatMetaSchema = z.object({
   harness: z.enum(["claude-code", "custom"]),
   cwd: z.string(),
   acpSessionId: z.string().nullable(),
+  pane: z
+    .string()
+    .regex(/^%\d+$/u)
+    .nullable()
+    .default(null),
 });
 
 /** The chat's meta.json, or null when it is missing, unreadable or names another chat. */

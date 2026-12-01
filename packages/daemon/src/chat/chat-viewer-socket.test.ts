@@ -12,9 +12,9 @@ import {
 } from "node:fs";
 import { connect, type Socket } from "node:net";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterAll, afterEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { createFixtureReaper } from "./__fixtures__/fixture-reaper.js";
 import type { ChatId } from "./chat-model.js";
 import { createChatSession, type ChatSession } from "./chat-session.js";
@@ -412,6 +412,57 @@ describe("chat viewer socket", () => {
     await client.waitClosed();
     expect(client.frames).toEqual([{ type: "refused", code: "bad_key" }]);
     expect(lookups).toBe(0);
+  });
+
+  it.each([
+    [
+      "the last character changed",
+      (key: string) => `${key.slice(0, -1)}${key.endsWith("A") ? "B" : "A"}`,
+    ],
+    ["one character short", (key: string) => key.slice(0, -1)],
+    ["one character extra", (key: string) => `${key}A`],
+    ["the first half", (key: string) => key.slice(0, key.length / 2)],
+  ])("refuses the real key with %s", async (_label, alter) => {
+    const session = await startFakeChat();
+    const server = await startSocket([session]);
+    const client = await rawClient(server.path);
+    client.send({ ...hello(session.chatId), key: alter(currentKey) });
+    await client.waitClosed();
+    expect(client.frames).toEqual([{ type: "refused", code: "bad_key" }]);
+  });
+
+  it("refuses a socket directory owned by another uid", async () => {
+    const dir = join(shortDir(), "run");
+    mkdirSync(dir, { mode: 0o700 });
+    const uid = process.getuid!();
+    const spy = vi.spyOn(process, "getuid").mockReturnValue(uid + 1);
+    try {
+      await expect(
+        startChatViewerSocket({ path: socketPathIn(dir), chats: { get: () => null } }),
+      ).rejects.toThrow(/only this user/u);
+      // The viewer runs the same check before it reads the key.
+      expect(() => readChatKey(socketPathIn(dir))).toThrow(/only this user/u);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("makes the viewer refuse a key in a directory others can read", async () => {
+    const server = await startSocket([], socketPathIn(join(shortDir(), "run")));
+    expect(readChatKey(server.path)).toBe(currentKey);
+    chmodSync(dirname(server.path), 0o755);
+    expect(() => readChatKey(server.path)).toThrow(/only this user/u);
+    chmodSync(dirname(server.path), 0o700);
+  });
+
+  it("closes a connection that sends more than the splitter holds without a newline", async () => {
+    const session = await startFakeChat();
+    const server = await startSocket([session]);
+    const client = await rawClient(server.path);
+    client.send(hello(session.chatId));
+    await client.waitFor((frame) => frame.type === "welcome", "the welcome");
+    client.sendRaw("x".repeat(5 * 1024 * 1024));
+    await client.waitClosed();
   });
 
   it.each([

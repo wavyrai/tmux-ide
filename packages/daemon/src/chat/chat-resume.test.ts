@@ -138,6 +138,8 @@ describe("chat restart recovery", () => {
       harness: "custom",
       cwd: host.cwd,
       acpSessionId: "fake-session-1",
+      // The service alone makes no pane; ChatRuntime records it (chat-runtime-live).
+      pane: null,
     });
   });
 

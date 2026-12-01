@@ -109,6 +109,12 @@ export class ChatService {
     return session;
   }
 
+  /** The placeholder pane a chat's meta.json records, without restoring the chat. */
+  recordedPane(chatId: ChatId): string | null {
+    if (!CHAT_ID.test(chatId)) return null;
+    return readChatMeta({ root: this.options.root, chatId })?.pane ?? null;
+  }
+
   /** Closes one chat (its pane is gone) and forgets it. */
   async close(chatId: ChatId): Promise<void> {
     const session = this.sessions.get(chatId);

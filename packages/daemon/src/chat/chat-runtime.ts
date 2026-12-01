@@ -1,5 +1,6 @@
+import { execFileSync } from "node:child_process";
 import { homedir } from "node:os";
-import { isAbsolute } from "node:path";
+import { basename, isAbsolute } from "node:path";
 import type { WorkspaceChatCreateArguments, WorkspaceChatCreateResult } from "@tmux-ide/contracts";
 import {
   ChatPaneCreateError,
@@ -53,6 +54,8 @@ export interface ChatRuntimeOptions {
   readonly watchIntervalMs?: number;
   /** Where the runtime reports what it could not do; the daemon passes its log. */
   readonly log?: (message: string) => void;
+  /** A process's command line, for the take-up check; defaults to `ps`. Tests pass their own. */
+  readonly commandLine?: (pid: number) => string | null;
 }
 
 export interface CreateChatPaneRequest {
@@ -157,7 +160,22 @@ export class ChatRuntime implements ChatPaneBackend {
       log(`chat panes: tmux could not be listed, so no chat was restored: ${String(error)}`);
     }
     const restored: ChatSession[] = [];
+    const commandLine = options.commandLine ?? psCommandLine;
     for (const found of discovered) {
+      // Take up only the pane this daemon recorded for the chat, and only
+      // while it runs our placeholder for that chat (#893 review, PM decision).
+      // A pane that stamped itself is left alone: never tracked, never bound.
+      if (service.recordedPane(found.chatId) !== found.pane) {
+        log(`chat pane ${found.pane}: not the pane recorded for ${found.chatId}; left alone`);
+        continue;
+      }
+      if (
+        found.pid !== null &&
+        !isPlaceholderFor(commandLine(found.pid), options.cli, found.chatId)
+      ) {
+        log(`chat pane ${found.pane}: its process is not the placeholder of ${found.chatId}`);
+        continue;
+      }
       const session = service.restore({ chatId: found.chatId });
       if (session === null) {
         log(`chat pane ${found.pane}: no record of ${found.chatId} on this machine`);
@@ -194,6 +212,7 @@ export class ChatRuntime implements ChatPaneBackend {
         command: placeholderCommand(this.options.cli, chatId),
       });
       this.panes.track(chatId, request.harness, pane.pane);
+      created.session.recordPane(pane.pane);
       this.bindings.bind(chatId, pane.pid);
       return { ok: true, chatId, pane: pane.pane, session: pane.session, window: pane.window };
     } catch (error) {
@@ -291,6 +310,39 @@ export class ChatRuntime implements ChatPaneBackend {
     await this.socket.close();
     await this.service.shutdown();
   }
+}
+
+/** `ps`'s command line for `pid`, or null when it has none. */
+function psCommandLine(pid: number): string | null {
+  try {
+    const out = execFileSync("ps", ["-ww", "-o", "command=", "-p", String(pid)], {
+      encoding: "utf8",
+      timeout: 2000,
+      stdio: ["ignore", "pipe", "ignore"],
+    }).trim();
+    return out.length > 0 ? out : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Whether a command line is a placeholder for `chatId`: `ps` prints argv
+ * joined by spaces, so it must end in ` chat <chatId>` and name the CLI entry
+ * by its file name (`cli.js`). The file name, not the whole path: a daemon
+ * upgraded to a new install directory still takes up the placeholders the old
+ * one started.
+ */
+export function isPlaceholderFor(
+  commandLine: string | null,
+  cli: readonly string[],
+  chatId: ChatId,
+): boolean {
+  if (commandLine === null || !commandLine.endsWith(` chat ${chatId}`)) return false;
+  const entry = basename(cli.at(-1) ?? "");
+  if (entry.length === 0) return false;
+  const words = commandLine.slice(0, -` chat ${chatId}`.length).split(" ");
+  return words.some((word) => basename(word) === entry);
 }
 
 export function placeholderCommand(cli: readonly string[], chatId: ChatId): string[] {
