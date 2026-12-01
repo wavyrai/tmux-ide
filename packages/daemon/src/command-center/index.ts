@@ -36,6 +36,30 @@ export interface CommandCenterAccess {
   readonly tokenFile: string | null;
 }
 
+/** A given token shorter than this is refused rather than served. */
+export const MIN_GIVEN_TOKEN_LENGTH = 16;
+
+export class CommandCenterTokenError extends Error {
+  constructor() {
+    super(
+      `${COMMAND_CENTER_TOKEN_ENV} must be at least ${MIN_GIVEN_TOKEN_LENGTH} characters; ` +
+        "leave it unset to have a token generated.",
+    );
+    this.name = "CommandCenterTokenError";
+  }
+}
+
+/** `tmux-ide command-center`'s arguments as start options. */
+export function commandCenterOptionsFromArgs(values: {
+  readonly port?: string | undefined;
+  readonly host?: string | undefined;
+}): CommandCenterOptions {
+  return {
+    port: Number.parseInt(values.port ?? "4000", 10),
+    ...(values.host ? { hostname: values.host } : {}),
+  };
+}
+
 /**
  * The command center's access decision: loopback serves without a token; any
  * other host needs one, generated and written to a 0600 file if none is given.
@@ -46,7 +70,11 @@ export function resolveCommandCenterAccess(
 ): CommandCenterAccess {
   const hostname = options.hostname ?? "127.0.0.1";
   if (isLoopbackBindHostname(hostname)) return { hostname, token: null, tokenFile: null };
+  // An empty value counts as unset; a blank or short one is refused.
   const given = options.token || env[COMMAND_CENTER_TOKEN_ENV] || null;
+  if (given !== null && given.trim().length < MIN_GIVEN_TOKEN_LENGTH) {
+    throw new CommandCenterTokenError();
+  }
   if (given) return { hostname, token: given, tokenFile: null };
   const token = generateAccessToken();
   const tokenFile = options.tokenFile ?? accessTokenPath(COMMAND_CENTER_TOKEN_FILE);
@@ -56,7 +84,8 @@ export function resolveCommandCenterAccess(
 
 /** What the command prints at startup. It names the token file, never the token. */
 export function commandCenterStartupLines(access: CommandCenterAccess, port: number): string[] {
-  const lines = [`Command Center API on http://${access.hostname}:${port}`];
+  const host = access.hostname.includes(":") ? `[${access.hostname}]` : access.hostname;
+  const lines = [`Command Center API on http://${host}:${port}`];
   if (access.tokenFile) {
     lines.push(`Access token written to ${access.tokenFile} (readable only by you).`);
     lines.push('Send it as "Authorization: Bearer <token>" on every /api request.');

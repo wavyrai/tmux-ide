@@ -2732,32 +2732,36 @@ try {
     }
 
     case "command-center": {
-      const { startCommandCenter } = await import("../packages/daemon/src/command-center/index.ts");
-      await startCommandCenter({
-        port: parseInt(values.port ?? "4000"),
-        ...(values.host ? { hostname: values.host } : {}),
-      });
+      const { CommandCenterTokenError, commandCenterOptionsFromArgs, startCommandCenter } =
+        await import("../packages/daemon/src/command-center/index.ts");
+      try {
+        await startCommandCenter(commandCenterOptionsFromArgs(values));
+      } catch (error) {
+        if (error instanceof CommandCenterTokenError) {
+          throw new IdeError(error.message, { code: "USAGE", exitCode: 1 });
+        }
+        throw error;
+      }
       break;
     }
 
     case "server": {
       // The deprecated server decides for itself whether it may start: it
       // refuses without --allow-deprecated (see startDeprecatedServer).
-      const allowDeprecated = values["allow-deprecated"] === true;
+      const { deprecatedServerArgv, deprecatedServerOptions } =
+        await import("../packages/daemon/src/server/deprecated-server-args.ts");
       if ("bun" in process.versions) {
         const scriptPath = resolve(__dirname, "../packages/daemon/src/server/standalone.ts");
-        const serverArgs = ["--experimental-strip-types", scriptPath];
-        if (allowDeprecated) serverArgs.push("--allow-deprecated");
-        if (values.port) serverArgs.push("--port", values.port);
-        execFileSync("node", serverArgs, { stdio: "inherit" });
+        execFileSync(
+          "node",
+          ["--experimental-strip-types", scriptPath, ...deprecatedServerArgv(values)],
+          { stdio: "inherit" },
+        );
       } else {
         const { DeprecatedServerRefusedError, startDeprecatedServer } =
           await import("../packages/daemon/src/server/index.ts");
         try {
-          await startDeprecatedServer({
-            allowDeprecated,
-            ...(values.port ? { port: parseInt(values.port, 10) } : {}),
-          });
+          await startDeprecatedServer(deprecatedServerOptions(values));
         } catch (error) {
           if (error instanceof DeprecatedServerRefusedError) {
             throw new IdeError(error.message, { code: "USAGE", exitCode: 1 });

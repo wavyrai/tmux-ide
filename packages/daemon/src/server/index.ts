@@ -41,8 +41,14 @@ export function createApp(): Hono {
   return app;
 }
 
-/** The flag `tmux-ide server` needs before it starts at all. */
-export const ALLOW_DEPRECATED_FLAG = "--allow-deprecated";
+import { ALLOW_DEPRECATED_FLAG } from "./deprecated-server-args.ts";
+
+export {
+  ALLOW_DEPRECATED_FLAG,
+  deprecatedServerArgv,
+  deprecatedServerOptions,
+  type DeprecatedServerArgs,
+} from "./deprecated-server-args.ts";
 const SERVER_TOKEN_FILE = "server-token";
 
 export class DeprecatedServerRefusedError extends Error {

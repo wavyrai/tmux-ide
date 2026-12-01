@@ -62,9 +62,16 @@ describe("legacy standalone server /ws/pty", () => {
     });
   }
 
+  const consoleLines: string[] = [];
+
   async function startAllowed() {
-    vi.spyOn(console, "warn").mockImplementation(() => undefined);
-    vi.spyOn(console, "log").mockImplementation(() => undefined);
+    consoleLines.length = 0;
+    vi.spyOn(console, "warn").mockImplementation(
+      (...args) => void consoleLines.push(args.join(" ")),
+    );
+    vi.spyOn(console, "log").mockImplementation(
+      (...args) => void consoleLines.push(args.join(" ")),
+    );
     const port = await freePort();
     const file = tokenFile();
     const lines: string[] = [];
@@ -98,6 +105,8 @@ describe("legacy standalone server /ws/pty", () => {
     expect(statSync(file).mode & 0o777).toBe(0o600);
     expect(lines.join("\n")).toContain(file);
     expect(lines.join("\n")).not.toContain(token);
+    expect(consoleLines.length).toBeGreaterThan(0);
+    expect(consoleLines.join("\n")).not.toContain(token);
   });
 
   it("refuses an upgrade without this start's token", async () => {
