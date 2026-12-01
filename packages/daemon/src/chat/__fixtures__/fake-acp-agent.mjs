@@ -23,8 +23,10 @@
 // The agent logs {"envKeys":[...]} at start, so tests can see its environment.
 // FAKE_ACP_REGISTRY: append the agent's pid and the grandchild's pid, so the
 // tests' reaper can kill them whatever state a test leaves them in.
-// Orphans exit on their own: the agent 1 s after its parent is gone, the
-// grandchild 10 s after the agent is gone (longer than any cleanup test waits).
+// Watchdog: the agent exits within 100 ms of its parent (the test runner)
+// going away. The grandchild exits within 100 ms of the test runner going away,
+// and 10 s after the agent is gone (longer than any cleanup test waits, so a
+// test can still see whether the daemon killed it). Each lives 120 s at most.
 import { appendFileSync, writeFileSync } from "node:fs";
 import { spawn } from "node:child_process";
 import process from "node:process";
@@ -43,10 +45,12 @@ const register = (pid) => {
   if (registry) appendFileSync(registry, `${pid}\n`);
 };
 register(process.pid);
-const parent = process.ppid;
+const LIFETIME_CAP_MS = 120_000;
+const runner = process.ppid;
 setInterval(() => {
-  if (process.ppid !== parent) setTimeout(() => process.exit(0), 1000);
-}, 250).unref();
+  if (process.ppid !== runner) process.exit(0);
+}, 100).unref();
+setTimeout(() => process.exit(0), LIFETIME_CAP_MS).unref();
 
 if (log) appendFileSync(log, `${JSON.stringify({ envKeys: Object.keys(process.env).sort() })}\n`);
 if (trap) {
@@ -60,8 +64,14 @@ if (process.env.FAKE_ACP_GRANDCHILD_PID_FILE) {
     process.execPath,
     [
       "-e",
-      `${trap ? "process.on('SIGTERM', () => {});" : ""} const parent = process.ppid;` +
-        " setInterval(() => { if (process.ppid !== parent) setTimeout(() => process.exit(0), 10000); }, 500);",
+      `${trap ? "process.on('SIGTERM', () => {});" : ""}` +
+        ` const runner = ${runner}; const parent = process.ppid; let orphaned = false;` +
+        " const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };" +
+        " setInterval(() => {" +
+        "   if (!alive(runner)) process.exit(0);" +
+        "   if (process.ppid !== parent && !orphaned) { orphaned = true; setTimeout(() => process.exit(0), 10000); }" +
+        " }, 100);" +
+        ` setTimeout(() => process.exit(0), ${LIFETIME_CAP_MS});`,
     ],
     {
       stdio: "ignore",

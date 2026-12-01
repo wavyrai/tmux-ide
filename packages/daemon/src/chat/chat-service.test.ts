@@ -3,6 +3,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, afterEach, describe, expect, it } from "vitest";
+import {
+  CLAUDE_HOST_SESSION,
+  DAEMON_PRIVATE,
+  KEPT,
+  OTHER_HOST,
+} from "./__fixtures__/agent-env-names.js";
 import { createFixtureReaper } from "./__fixtures__/fixture-reaper.js";
 import { ChatService, type ChatHarness } from "./chat-service.js";
 
@@ -20,10 +26,46 @@ const missingHarness: ChatHarness = {
 };
 
 const dirs: string[] = [];
+const services: ChatService[] = [];
 const reaper = createFixtureReaper();
+
+function groupAlive(pgid: number): boolean {
+  try {
+    process.kill(-pgid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Force stops every chat a test started and waits until each agent's process group is gone. */
+async function stopEveryChat(): Promise<number[]> {
+  const sessions = services.splice(0).flatMap((chats) => chats.list());
+  const groups = sessions.flatMap((session) => {
+    const pid = session.agentPid();
+    return pid === null ? [] : [pid];
+  });
+  await Promise.all(
+    sessions.map((session) =>
+      Promise.race([session.forceStop(), new Promise((resolve) => setTimeout(resolve, 2000))]),
+    ),
+  );
+  const deadline = Date.now() + 5000;
+  while (groups.some(groupAlive) && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  return groups.filter(groupAlive);
+}
+
 afterEach(async () => {
-  await reaper.reap();
-  while (dirs.length > 0) rmSync(dirs.pop()!, { recursive: true, force: true });
+  let left: number[];
+  try {
+    left = await stopEveryChat();
+  } finally {
+    await reaper.reap();
+    while (dirs.length > 0) rmSync(dirs.pop()!, { recursive: true, force: true });
+  }
+  expect(left, "process groups still running after every chat was stopped").toEqual([]);
 });
 
 afterAll(() => {
@@ -36,15 +78,13 @@ function service(): { service: ChatService; root: string; cwd: string } {
   const dir = mkdtempSync(join(tmpdir(), "chat-891-svc-"));
   dirs.push(dir);
   const root = join(dir, "chats");
-  return {
-    service: new ChatService({
-      root,
-      harnesses: [fakeHarness, missingHarness],
-      timings: { closeGraceMs: 500, termGraceMs: 500 },
-    }),
+  const chats = new ChatService({
     root,
-    cwd: dir,
-  };
+    harnesses: [fakeHarness, missingHarness],
+    timings: { closeGraceMs: 500, termGraceMs: 500 },
+  });
+  services.push(chats);
+  return { service: chats, root, cwd: dir };
 }
 
 function isAlive(pid: number): boolean {
@@ -92,6 +132,7 @@ describe("ChatService", () => {
   it("refuses an unknown harness", async () => {
     const { cwd } = service();
     const narrow = new ChatService({ root: join(cwd, "other"), harnesses: [fakeHarness] });
+    services.push(narrow);
     expect(await narrow.create({ harness: "claude-code", cwd })).toMatchObject({
       ok: false,
       session: null,
@@ -116,46 +157,27 @@ describe("ChatService", () => {
         return { kind: "signed_out", label: "Signed out" };
       },
     };
+    const stripped = [...DAEMON_PRIVATE, ...CLAUDE_HOST_SESSION, ...OTHER_HOST];
     const chats = new ChatService({
       root: join(dir, "chats"),
       harnesses: [harness],
-      agentEnv: { custom: { CLAUDE_CONFIG_DIR: join(dir, ".claude") } },
       env: {
+        ...KEPT,
         PATH: process.env.PATH ?? "",
         HOME: dir,
-        ANTHROPIC_API_KEY: "sk-test",
-        SSH_AUTH_SOCK: "/tmp/ssh-agent",
-        TMUX_IDE_CLEANUP_TOKEN: "planted-cleanup-token",
-        TMUX_IDE_HOME: dir,
-        JWT_SECRET: "planted-jwt-secret",
-        TMUX: "/tmp/tmux-501/default,1,0",
-        TMUX_PANE: "%3",
-        CLAUDECODE: "1",
-        CLAUDE_CODE_SESSION_ID: "planted-host-session",
-        CLAUDE_CODE_MESSAGING_TOKEN: "planted-messaging-token",
-        ELECTRON_RUN_AS_NODE: "1",
+        ...Object.fromEntries(stripped.map((name) => [name, `planted-${name}`])),
       },
     });
+    services.push(chats);
     const created = await chats.create({ harness: "custom", cwd: dir });
     if (!created.ok) throw new Error(created.reason);
     const first = JSON.parse(readFileSync(logFile, "utf8").split("\n")[0]!) as {
       envKeys: string[];
     };
-    const stripped = [
-      "TMUX_IDE_CLEANUP_TOKEN",
-      "TMUX_IDE_HOME",
-      "JWT_SECRET",
-      "TMUX",
-      "TMUX_PANE",
-      "CLAUDECODE",
-      "CLAUDE_CODE_SESSION_ID",
-      "CLAUDE_CODE_MESSAGING_TOKEN",
-      "ELECTRON_RUN_AS_NODE",
-    ];
-    const kept = ["PATH", "HOME", "ANTHROPIC_API_KEY", "SSH_AUTH_SOCK", "CLAUDE_CONFIG_DIR"];
+    expect(probed).toHaveLength(1);
     for (const keys of [first.envKeys, probed[0]!]) {
-      for (const key of stripped) expect(keys).not.toContain(key);
-      expect(keys).toEqual(expect.arrayContaining(kept));
+      expect(keys.filter((key) => stripped.includes(key))).toEqual([]);
+      expect(keys).toEqual(expect.arrayContaining(Object.keys(KEPT)));
     }
     await chats.closeAll();
   });
