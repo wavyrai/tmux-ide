@@ -35,7 +35,11 @@ describe("lane snapshot item bounds", () => {
       { ...base(5), type: "error", text: long },
     ];
     for (const item of cases) {
-      expect(boundItemForWire(item, MAX)).toMatchObject({ text: "x".repeat(MAX), truncated: true });
+      expect(boundItemForWire(item, MAX)).toMatchObject({
+        text: "x".repeat(MAX),
+        truncated: true,
+        originalChars: 25,
+      });
     }
   });
 
@@ -56,6 +60,8 @@ describe("lane snapshot item bounds", () => {
       output: "o".repeat(MAX),
       diff: [{ path: "a.ts", oldText: "p".repeat(MAX), newText: "n".repeat(MAX) }],
       truncated: true,
+      // The input's JSON, the output and both diff texts, as they were.
+      originalChars: JSON.stringify(tool.input).length + 40 + 40 + 40,
     });
     const smallInput = { ...tool, input: { a: 1 }, output: "", diff: [] };
     expect(boundItemForWire(smallInput, MAX)).toBe(smallInput);
@@ -72,6 +78,7 @@ describe("lane snapshot item bounds", () => {
     expect(boundItemForWire(permission, MAX)).toMatchObject({
       detail: "d".repeat(MAX),
       truncated: true,
+      originalChars: 40,
     });
   });
 
