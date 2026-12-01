@@ -1,0 +1,31 @@
+{
+  "repository": "https://github.com/crabtalk/cydonia",
+  "commit": "784a8a31532da817b5622b756a3477bf539fd274",
+  "license": "MIT; Copyright (c) 2026 clearloop; see THIRD_PARTY_NOTICES.md, Chat pane components",
+  "import": "Adapted, not copied whole: each file under adaptedIn carries a one-line header naming its source file.",
+  "files": {
+    "crates/gui/src/view/kit/bubble.rs": {
+      "sha256": "029c9ef2fce5e7ba137d8345fdd69006c8222175478ecad89579b6b22e3856f0",
+      "adaptedIn": ["upstream/crates/tmux-ide-gpui/src/chat_kit/rows.rs"]
+    },
+    "crates/gui/src/view/component/transcript.rs": {
+      "sha256": "7db93df52c13974f880a5ffa15cf9cdbe231344f3dc2663a1e2856b3fd10e21c",
+      "adaptedIn": ["upstream/crates/tmux-ide-gpui/src/chat_kit/steps.rs"]
+    },
+    "crates/gui/src/view/component/status.rs": {
+      "sha256": "e85a5e1f217d4b0ffb273f96aa52808862075bc7cf92ab981c075aa0a515d2d2",
+      "adaptedIn": ["upstream/crates/tmux-ide-gpui/src/chat_kit/header.rs"]
+    },
+    "crates/gui/src/view/component/composer.rs": {
+      "sha256": "a410098d482810d90c45ceb1e9d226629327a0bad9895f965389038acce7ed9f",
+      "adaptedIn": [
+        "upstream/crates/tmux-ide-gpui/src/chat_kit/composer.rs",
+        "upstream/crates/tmux-ide-gpui/src/chat_kit/pane.rs"
+      ]
+    },
+    "crates/gui/src/view/component/transcript/follow.rs": {
+      "sha256": "39500568e937bd3123f577303991c927e846eda92a297fbd26c71e866f717f23",
+      "adaptedIn": ["upstream/crates/tmux-ide-gpui/src/chat_kit/pane.rs"]
+    }
+  }
+}
