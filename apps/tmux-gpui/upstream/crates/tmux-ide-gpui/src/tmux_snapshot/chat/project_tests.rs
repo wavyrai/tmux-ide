@@ -1,7 +1,7 @@
 //! The store as the kit draws it: links, turns, rows, permissions and the
 //! not-installed state, from the recorded daemon lane and from items made
 //! here in the contract's own JSON.
-#![allow(clippy::unwrap_used)]
+#![allow(clippy::unwrap_used, clippy::expect_used)]
 use super::*;
 use crate::chat_kit::model::{Answer, DiffLine, Primary};
 use herdr_client::tmux_daemon::ChatSnapshot;

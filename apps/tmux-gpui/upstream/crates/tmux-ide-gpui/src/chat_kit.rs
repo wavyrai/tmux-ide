@@ -3,10 +3,13 @@
 //! [`pane::Event`]s; S4's store fills the one and S5 wires the other to the
 //! chat lane and paints the pane over its tmux pane on #865's seam.
 //!
-//! Until S5 wires it, only the dev gallery and the tests use the kit.
+//! The app draws it over chat panes (`tmux_snapshot/chat.rs`, #895); the dev
+//! gallery and playground draw it from fixtures. Some of its parts are for
+//! later cards (pictures, the agent's modes), so not all of it is used yet.
 #![allow(dead_code)]
 
 mod composer;
+#[cfg(any(test, feature = "visual-capture", feature = "chat-playground"))]
 pub(crate) mod fixtures;
 #[cfg(feature = "visual-capture")]
 pub(crate) mod gallery;

@@ -523,7 +523,7 @@ fn answers_wait_for_a_live_chat(cx: &mut TestAppContext) {
         draw(cx);
         let vm = cx.update(|_, cx| chat_of(&view, cx).read(cx).view_model().clone());
         assert_eq!(vm.answers_shown(), shown, "{state:?} {link:?}");
-        assert_eq!(cx.debug_bounds("chat-permission").is_some(), true);
+        assert!(cx.debug_bounds("chat-permission").is_some());
         cx.simulate_keystrokes("cmd-enter");
         let answered = lane
             .sent()

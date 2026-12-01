@@ -141,6 +141,7 @@ fn lcs(a: &[&str], b: &[&str]) -> Vec<Op> {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
 
