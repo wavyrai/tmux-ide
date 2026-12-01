@@ -105,7 +105,7 @@ function startViewer(socketPath: string, chatId: string, reconnectDelayMs = 50):
     text,
     writes,
     type: (line) => input.write(`${line}\n`),
-    waitForText: (pattern, label, timeoutMs = 5000) =>
+    waitForText: (pattern, label, timeoutMs = 3000) =>
       waitFor(
         () => (typeof pattern === "string" ? text().includes(pattern) : pattern.test(text())),
         label ?? String(pattern),
@@ -120,7 +120,7 @@ function startViewer(socketPath: string, chatId: string, reconnectDelayMs = 50):
 async function waitFor(
   check: () => boolean,
   label: string,
-  timeoutMs = 5000,
+  timeoutMs = 3000,
   dump?: () => string,
 ): Promise<void> {
   const deadline = Date.now() + timeoutMs;

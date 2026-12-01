@@ -112,17 +112,35 @@ async function rawClient(path: string): Promise<RawClient> {
     send: (frame) => socket.write(`${JSON.stringify(frame)}\n`),
     sendRaw: (text) => socket.write(text),
     waitFor: async (match, label) => {
-      await waitFor(() => frames.some(match), label);
+      await waitFor(
+        () => frames.some(match),
+        label,
+        3000,
+        () => JSON.stringify(frames),
+      );
       return frames.find(match)!;
     },
-    waitClosed: () => waitFor(() => isClosed, "the connection to close"),
+    waitClosed: () =>
+      waitFor(
+        () => isClosed,
+        "the connection to close",
+        3000,
+        () => JSON.stringify(frames),
+      ),
   };
 }
 
-async function waitFor(check: () => boolean, label: string, timeoutMs = 5000): Promise<void> {
+async function waitFor(
+  check: () => boolean,
+  label: string,
+  timeoutMs = 3000,
+  dump?: () => string,
+): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   while (!check()) {
-    if (Date.now() > deadline) throw new Error(`timed out waiting for ${label}`);
+    if (Date.now() > deadline) {
+      throw new Error(`timed out waiting for ${label}${dump ? `; frames so far: ${dump()}` : ""}`);
+    }
     await new Promise((resolve) => setTimeout(resolve, 10));
   }
 }
