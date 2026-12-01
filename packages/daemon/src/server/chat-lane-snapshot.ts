@@ -18,69 +18,62 @@ function jsonLength(value: unknown): number {
 
 /**
  * An item as a lane snapshot carries it: each long text field cut to its
- * first `max` characters, a tool input whose JSON is longer than `max`
- * replaced by null, and the item marked `truncated` when anything was cut.
+ * first `max` characters (the text of a message, a tool's title, output and
+ * diff sides, a permission's title, detail and option names, a plan entry),
+ * a tool input whose JSON is longer than `max` replaced by null, and the item
+ * marked `truncated` with `originalChars`, the characters the cut fields held.
  * An item within the bound is returned as it is.
  */
 export function boundItemForWire(item: ChatItem, max: number): ChatItem {
-  switch (item.type) {
-    case "user":
-    case "agent_text":
-    case "thought":
-    case "notice":
-    case "error":
-      return item.text.length <= max
-        ? item
-        : {
-            ...item,
-            text: head(item.text, max),
-            truncated: true,
-            originalChars: item.text.length,
-          };
-    case "permission":
-      return item.detail.length <= max
-        ? item
-        : {
-            ...item,
-            detail: head(item.detail, max),
-            truncated: true,
-            originalChars: item.detail.length,
-          };
-    case "tool": {
-      const inputChars = jsonLength(item.input);
-      const longInput = inputChars > max;
-      const longDiff = item.diff.some(
-        (diff) => diff.newText.length > max || (diff.oldText?.length ?? 0) > max,
-      );
-      if (!longInput && item.output.length <= max && !longDiff) return item;
-      const cut = (length: number): number => (length > max ? length : 0);
-      const originalChars =
-        (longInput ? inputChars : 0) +
-        cut(item.output.length) +
-        item.diff.reduce(
-          (sum, diff) => sum + cut(diff.newText.length) + cut(diff.oldText?.length ?? 0),
-          0,
-        );
-      return {
-        ...item,
-        input: longInput ? null : item.input,
-        output: head(item.output, max),
-        diff: item.diff.map((diff) => ({
-          path: diff.path,
-          oldText: diff.oldText === null ? null : head(diff.oldText, max),
-          newText: head(diff.newText, max),
-        })),
-        truncated: true,
-        originalChars,
-      };
+  let originalChars = 0;
+  const text = (value: string): string => {
+    if (value.length <= max) return value;
+    originalChars += value.length;
+    return head(value, max);
+  };
+  const bounded = ((): ChatItem => {
+    switch (item.type) {
+      case "user":
+      case "agent_text":
+      case "thought":
+      case "notice":
+      case "error":
+        return { ...item, text: text(item.text) };
+      case "permission":
+        return {
+          ...item,
+          title: text(item.title),
+          detail: text(item.detail),
+          options: item.options.map((option) => ({ ...option, name: text(option.name) })),
+        };
+      case "tool": {
+        const inputChars = jsonLength(item.input);
+        const longInput = inputChars > max;
+        if (longInput) originalChars += inputChars;
+        return {
+          ...item,
+          title: text(item.title),
+          input: longInput ? null : item.input,
+          output: text(item.output),
+          diff: item.diff.map((diff) => ({
+            path: diff.path,
+            oldText: diff.oldText === null ? null : text(diff.oldText),
+            newText: text(diff.newText),
+          })),
+        };
+      }
+      case "plan":
+        return {
+          ...item,
+          entries: item.entries.map((entry) => ({ ...entry, content: text(entry.content) })),
+        };
+      default: {
+        const never: never = item;
+        return never;
+      }
     }
-    case "plan":
-      return item;
-    default: {
-      const never: never = item;
-      return never;
-    }
-  }
+  })();
+  return originalChars === 0 ? item : { ...bounded, truncated: true, originalChars };
 }
 
 /**
