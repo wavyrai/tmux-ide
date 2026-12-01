@@ -11,6 +11,8 @@ mod error;
 mod fonts;
 #[cfg(test)]
 mod gpui_cached_isolated_tests;
+#[cfg(test)]
+mod gpui_fresh_tests;
 mod icons;
 mod input;
 mod notifications;
