@@ -96,6 +96,7 @@ impl super::SnapshotView {
         self.window_size
             .notice(now)
             .or_else(|| self.images_lost.notice(now).map(Into::into))
+            .or_else(|| self.port_forwards.notice(now).map(Into::into))
             .unwrap_or(status)
     }
 }

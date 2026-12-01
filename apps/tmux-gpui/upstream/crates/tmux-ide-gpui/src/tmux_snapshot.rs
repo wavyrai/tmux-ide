@@ -61,6 +61,7 @@ mod pane_shortcuts;
 mod pending_input;
 mod picker;
 mod pointer;
+mod port_forwards;
 mod presence;
 mod reader;
 mod reconnect_retry;
@@ -398,6 +399,7 @@ fn show_owned(
                         window_size: Default::default(),
                         images_lost: Default::default(),
                         remote_copy: remote_copy::RemoteCopy::new(owner.clone()),
+                        port_forwards: port_forwards::PortForwards::new(owner.clone()),
                         marked: String::new(),
                         marked_selection: None,
                         input_geometry: None,
@@ -500,6 +502,7 @@ struct SnapshotView {
     window_size: window_size_notice::Watch,
     images_lost: images_lost_notice::Watch,
     remote_copy: remote_copy::RemoteCopy,
+    port_forwards: port_forwards::PortForwards,
     marked: String,
     marked_selection: Option<std::ops::Range<usize>>,
     input_cell_width: Option<f32>,

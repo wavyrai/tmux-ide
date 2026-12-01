@@ -1,4 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import type { ChatId } from "@tmux-ide/contracts";
+import { bindChatPane, unbindChatPane } from "../../terminal/protocol/chat-option.ts";
 import {
   FLEET_MAX_PANES_PER_SESSION,
   FLEET_MAX_SESSIONS,
@@ -7,7 +9,8 @@ import {
   type DaemonInstanceIdentity,
 } from "@tmux-ide/contracts";
 import { fleetCatalogRevisionForFacts, projectFleetCatalog } from "./fleet-catalog.ts";
-import type { FleetPaneFacts, FleetSessionFacts } from "../discovery.ts";
+import { readAdoptedFleet, type FleetPaneFacts, type FleetSessionFacts } from "../discovery.ts";
+import { manualPaneTeamStamp } from "../../terminal/attachments/manual-pane-team.ts";
 
 const DAEMON: DaemonInstanceIdentity = {
   protocolVersion: 1,
@@ -356,4 +359,121 @@ it("includes explicitly grouped support terminals without inventing a Claude har
   const result = projectFleetCatalog([session({ panes: [pane({ team })] })], DAEMON, NOW_SEC);
   expect(result.sessions[0]!.agents[0]).toMatchObject({ team, harness: "custom" });
   expect(FleetCatalogResourceV1SchemaZ.safeParse(result).success).toBe(true);
+});
+
+describe("chat panes (#892)", () => {
+  beforeEach(() => bindChatPane("chat_abc" as ChatId, process.pid));
+  afterEach(() => unbindChatPane("chat_abc" as ChatId));
+  const SEP = "|tmux-ide-fleet-field-v1|";
+  const SENTINEL = "tmux-ide-fleet-v1";
+  const optionFor = (pid: number, harness = "claude-code") =>
+    JSON.stringify({ version: 1, pid, chatId: "chat_abc", harness });
+  // tmux `qa` escapes the option as one argument.
+  const quoted = (value: string) => `"${value.replaceAll("\\", "\\\\").replaceAll('"', '\\"')}"`;
+  const paneLine = (paneId: string, pid: number, chat: string | null, name = "", team = "") =>
+    [
+      "alpha",
+      paneId,
+      "",
+      String(pid),
+      "1",
+      "node",
+      "/work/alpha",
+      `working:${NOW_SEC}`,
+      "",
+      "",
+      "",
+      "",
+      quoted("tmux-ide chat"),
+      quoted(name),
+      "",
+      team,
+      ...(chat === null ? [] : [chat]),
+      SENTINEL,
+    ].join(SEP);
+  const asked: string[][] = [];
+  const fleet = (panes: string[]) =>
+    readAdoptedFleet({ list: () => [] }, (args) => {
+      asked.push(args);
+      return args[0] === "list-sessions" ? "alpha\t1\n" : panes.join("\n");
+    })!;
+
+  it("reads @tmux_ide_chat in the fleet's pane list, after the team field", () => {
+    fleet([]);
+    const format = asked.find((args) => args[0] === "list-panes")!.at(-1)!;
+    expect(format.split(SEP).slice(-3)).toEqual([
+      "#{@tmux_ide_team}",
+      "#{qa:@tmux_ide_chat}",
+      SENTINEL,
+    ]);
+  });
+
+  it("gives a live chat pane its badge, tied to the pane's own process", () => {
+    const dead = 2 ** 31 - 2;
+    const sessions = fleet([
+      paneLine("%1", process.pid, quoted(optionFor(process.pid))),
+      paneLine("%2", process.pid, quoted(optionFor(process.pid + 1))),
+      paneLine("%3", dead, quoted(optionFor(dead))),
+      paneLine("%4", process.pid, quoted(optionFor(process.pid, "codex"))),
+      paneLine("%5", process.pid, ""),
+      // An older reply without the field still lists the pane.
+      paneLine("%6", process.pid, null),
+    ]);
+    expect(sessions[0]!.panes.map((p) => [p.runtimePaneId, p.chat ?? null])).toEqual([
+      ["%1", { chatId: "chat_abc", harness: "claude-code" }],
+      ["%2", null],
+      ["%3", null],
+      ["%4", null],
+      ["%5", null],
+      ["%6", null],
+    ]);
+  });
+
+  it("ties the option to the line's own pane pid, not to the pid the option names", () => {
+    // A chat bound to a live placeholder in another pane: this pane copies its
+    // option, but its own #{pane_pid} is a different process.
+    const foreign = process.ppid;
+    bindChatPane("chat_foreign" as ChatId, foreign);
+    try {
+      const copied = JSON.stringify({
+        version: 1,
+        pid: foreign,
+        chatId: "chat_foreign",
+        harness: "claude-code",
+      });
+      const sessions = fleet([
+        paneLine("%1", process.pid, quoted(copied)),
+        paneLine("%2", foreign, quoted(copied)),
+      ]);
+      expect(sessions[0]!.panes.map((p) => [p.runtimePaneId, p.chat ?? null])).toEqual([
+        ["%1", null],
+        ["%2", { chatId: "chat_foreign", harness: "claude-code" }],
+      ]);
+    } finally {
+      unbindChatPane("chat_foreign" as ChatId);
+    }
+  });
+
+  it("still reads the team stamp before the chat field", () => {
+    const team = manualPaneTeamStamp("Chat crew", process.pid);
+    const sessions = fleet([
+      paneLine("%1", process.pid, quoted(optionFor(process.pid)), "", team),
+      paneLine("%2", process.pid, null, "", team),
+    ]);
+    expect(sessions[0]!.panes.map((p) => [p.team?.name, p.chat?.harness ?? null])).toEqual([
+      ["Chat crew", "claude-code"],
+      ["Chat crew", null],
+    ]);
+  });
+
+  it("projects a chat pane's harness from its badge, not from its node command or name", () => {
+    const sessions = fleet([
+      paneLine("%1", process.pid, quoted(optionFor(process.pid)), "Session"),
+      paneLine("%2", process.pid, quoted(optionFor(process.pid, "custom")), "claude"),
+      // Without a badge, the name decides as it does today.
+      paneLine("%3", process.pid, null, "claude"),
+    ]);
+    const agents = projectFleetCatalog(sessions, DAEMON, NOW_SEC).sessions[0]!.agents;
+    expect(agents.map((agent) => agent.harness)).toEqual(["claude-code", "custom", "claude-code"]);
+  });
 });

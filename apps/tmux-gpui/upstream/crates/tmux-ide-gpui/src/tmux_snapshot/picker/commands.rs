@@ -22,6 +22,7 @@ pub(in crate::tmux_snapshot) enum Action {
     Appearance,
     Refresh,
     PluginCommands,
+    ForwardPort,
 }
 impl Action {
     pub(super) fn available(self, state: &browser::State) -> bool {
