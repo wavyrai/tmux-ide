@@ -134,6 +134,17 @@ struct State {
     next_request: u64,
     lane: LaneState,
     error: Option<ChatLaneError>,
+    /// Every state the lane entered, in order, so a test can read each
+    /// transition instead of sampling `lane` and racing it.
+    #[cfg(test)]
+    transitions: Vec<LaneState>,
+}
+impl State {
+    fn enter(&mut self, lane: LaneState) {
+        self.lane = lane;
+        #[cfg(test)]
+        self.transitions.push(lane);
+    }
 }
 
 struct Shared {
@@ -207,6 +218,8 @@ impl ChatLane {
                 next_request: 1,
                 lane: LaneState::Connecting,
                 error: None,
+                #[cfg(test)]
+                transitions: Vec::new(),
             }),
             pause: Condvar::new(),
             socket: Mutex::new(None),
@@ -321,12 +334,12 @@ fn supervise(source: &CatalogSource, shared: &Shared, timings: &Timings, wake: &
             match end {
                 Ok(Lane::Unsupported) => {
                     failures = 0;
-                    state.lane = LaneState::Unsupported;
+                    state.enter(LaneState::Unsupported);
                     timings.unsupported
                 }
                 Err(error) => {
                     failures = if reached { 1 } else { failures + 1 };
-                    state.lane = LaneState::Down { failures };
+                    state.enter(LaneState::Down { failures });
                     state.error = Some(error);
                     timings.after(failures)
                 }
@@ -377,7 +390,7 @@ fn run(
     reached: &mut bool,
 ) -> Result<Lane, ChatLaneError> {
     shared.check()?;
-    shared.state().lane = LaneState::Connecting;
+    shared.state().enter(LaneState::Connecting);
     let owner = source.discover(&shared.stopped)?;
     if !super::capability::knows_chat_lane(Some(owner.product_version())) {
         return Ok(Lane::Unsupported);
@@ -500,7 +513,7 @@ fn run(
 
 /// Past the ready frame: every followed chat subscribes from its last seq.
 fn open(state: &mut State) {
-    state.lane = LaneState::Live;
+    state.enter(LaneState::Live);
     state.outbox.clear();
     let chats: Vec<ChatId> = state.chats.keys().cloned().collect();
     for chat_id in chats {
