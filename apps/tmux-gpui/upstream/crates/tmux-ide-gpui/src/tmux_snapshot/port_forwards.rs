@@ -158,7 +158,7 @@ impl PortForwards {
             return None;
         }
         if let Some(entry) = (self.forwards.iter()).find(|e| e.forward.remote_port() == port) {
-            let text = format!("Already forwarded: {}", entry.label());
+            let text = format!("Port {port} is already forwarded");
             self.say(text, now);
             return None;
         }
@@ -205,10 +205,11 @@ impl PortForwards {
                     pane,
                 };
                 if entry.forward.local_port() != entry.forward.remote_port() {
+                    // Short: the status slot beside the sidebar holds two lines.
                     let text = format!(
-                        "Port {} is in use on this Mac: {}",
+                        "Port {} was taken; using {}",
                         entry.forward.remote_port(),
-                        entry.label()
+                        entry.forward.local_port()
                     );
                     self.say(text, now);
                 }
@@ -239,7 +240,10 @@ impl PortForwards {
         if let (Some(shown), Some(known)) = (key, self.machine.as_deref())
             && shown != known
         {
-            let stopped: Vec<String> = self.forwards.iter().map(Entry::label).collect();
+            // Short, to fit the status slot's line: "Stopped forward to box:3000".
+            let stopped: Vec<String> = (self.forwards.iter())
+                .map(|e| format!("{}:{}", e.machine, e.forward.remote_port()))
+                .collect();
             for entry in self.forwards.drain(..) {
                 entry.forward.close();
             }
@@ -247,7 +251,7 @@ impl PortForwards {
             self.opening = None;
             match stopped.as_slice() {
                 [] => {}
-                [one] => self.say(format!("Stopped forward {one}"), now),
+                [one] => self.say(format!("Stopped forward to {one}"), now),
                 many => self.say(
                     format!("Stopped {} forwards: {}", many.len(), many.join(", ")),
                     now,
@@ -257,13 +261,7 @@ impl PortForwards {
         }
         let gone: Vec<String> = (self.forwards.iter())
             .filter(|entry| !entry.forward.reachable())
-            .map(|entry| {
-                format!(
-                    "Stopped forward {}: {} can't be reached",
-                    entry.label(),
-                    entry.machine
-                )
-            })
+            .map(|entry| format!("Stopped forward: can't reach {}", entry.machine))
             .collect();
         if !gone.is_empty() {
             self.forwards.retain(|entry| {
@@ -294,6 +292,48 @@ impl PortForwards {
             .into_iter()
             .flatten()
             .min()
+    }
+}
+
+/// A forward that only shows, for the window captures.
+#[cfg(feature = "visual-capture")]
+struct Shown(u16, u16);
+#[cfg(feature = "visual-capture")]
+impl Forwarded for Shown {
+    fn local_port(&self) -> u16 {
+        self.0
+    }
+    fn remote_port(&self) -> u16 {
+        self.1
+    }
+    fn reachable(&self) -> bool {
+        true
+    }
+    fn close(&self) {}
+}
+
+#[cfg(feature = "visual-capture")]
+impl PortForwards {
+    /// `+forward` captures: a forward from `pane`, as a real open shows it.
+    pub(super) fn show_for_capture(
+        &mut self,
+        session: Option<String>,
+        pane: String,
+        machine: &str,
+        (local, remote): (u16, u16),
+        now: Instant,
+    ) {
+        if let Some(generation) = self.begin(remote, now) {
+            self.opened(
+                generation,
+                "capture",
+                Ok(Box::new(Shown(local, remote))),
+                machine,
+                session,
+                Some(pane),
+                now,
+            );
+        }
     }
 }
 

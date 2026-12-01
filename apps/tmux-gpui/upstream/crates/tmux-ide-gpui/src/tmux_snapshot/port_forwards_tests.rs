@@ -92,7 +92,7 @@ fn a_taken_mac_port_is_named() {
     open(&mut forwards, "ssh:box|", &fake(54012, 3000), now);
     assert_eq!(
         forwards.notice(now),
-        Some("Port 3000 is in use on this Mac: localhost:54012 → box:3000")
+        Some("Port 3000 was taken; using 54012")
     );
     assert_eq!(forwards.notice(now + NOTICE_FOR), None);
 }
@@ -110,10 +110,7 @@ fn switching_machine_stops_every_forward_and_says_so() {
     assert!(forwards.sync(Some("ssh:other|"), now));
     assert!(forwards.list().is_empty());
     assert!(first.closed.load(Ordering::Acquire));
-    assert_eq!(
-        forwards.notice(now),
-        Some("Stopped forward localhost:3000 → box:3000")
-    );
+    assert_eq!(forwards.notice(now), Some("Stopped forward to box:3000"));
     // The local machine is another machine too.
     let second = fake(5173, 5173);
     open(&mut forwards, "ssh:box|", &second, now);
@@ -123,7 +120,7 @@ fn switching_machine_stops_every_forward_and_says_so() {
     assert!(second.closed.load(Ordering::Acquire) && third.closed.load(Ordering::Acquire));
     assert_eq!(
         forwards.notice(now),
-        Some("Stopped 2 forwards: localhost:5173 → box:5173, localhost:8080 → box:8080")
+        Some("Stopped 2 forwards: box:5173, box:8080")
     );
 }
 
@@ -138,7 +135,7 @@ fn an_unreachable_machine_stops_its_forward_and_says_so() {
     assert!(forwards.list().is_empty());
     assert_eq!(
         forwards.notice(now),
-        Some("Stopped forward localhost:3000 → box:3000: box can't be reached")
+        Some("Stopped forward: can't reach box")
     );
 }
 
@@ -198,10 +195,7 @@ fn one_open_at_a_time_and_no_second_forward_of_a_port() {
         now,
     );
     assert_eq!(forwards.begin(3000, now), None);
-    assert_eq!(
-        forwards.notice(now),
-        Some("Already forwarded: localhost:3000 → box:3000")
-    );
+    assert_eq!(forwards.notice(now), Some("Port 3000 is already forwarded"));
 }
 
 #[test]
@@ -275,7 +269,7 @@ fn the_status_line_says_a_forward_stopped(cx: &mut gpui::TestAppContext) {
         assert!(view.port_forwards.sync(Some("ssh:other|"), now));
         assert_eq!(
             view.status_or_window_size_notice(now),
-            "Stopped forward localhost:3000 → box:3000"
+            "Stopped forward to box:3000"
         );
         assert_eq!(
             view.status_or_window_size_notice(now + NOTICE_FOR),
