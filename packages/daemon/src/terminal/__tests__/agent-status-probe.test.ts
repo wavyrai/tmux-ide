@@ -1,5 +1,7 @@
 import { manualPaneTeamStamp } from "../attachments/manual-pane-team.ts";
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import type { ChatId } from "@tmux-ide/contracts";
+import { bindChatPane, unbindChatPane } from "../protocol/chat-option.ts";
 import type { AgentManifest } from "../../tui/detect/manifest.ts";
 import type { ProcEntry } from "../../tui/detect/process-tree.ts";
 import { createTmuxAgentStatusProbe } from "../attachments/agent-status-probe.ts";
@@ -650,6 +652,8 @@ it("prefers explicit grouping, retains native member naming, and clears stale me
 });
 
 describe("chat panes (#892)", () => {
+  beforeEach(() => bindChatPane("chat_abc" as ChatId, process.pid));
+  afterEach(() => unbindChatPane("chat_abc" as ChatId));
   const option = (pid: number, harness = "claude-code") =>
     JSON.stringify({ version: 1, pid, chatId: "chat_abc", harness });
   // tmux `qa` escapes the option as one argument.
@@ -659,6 +663,63 @@ describe("chat panes (#892)", () => {
       AGENT_LINE_SENTINEL,
       `${AGENT_FIELD_SEPARATOR}${chat}${AGENT_FIELD_SEPARATOR}${AGENT_LINE_SENTINEL}`,
     );
+
+  it("ties the option to the line's own pane pid, not to the pid the option names", async () => {
+    // A live process that is not this pane's, bound to its own chat: the
+    // option names it, but the line's #{pane_pid} is another process.
+    const foreign = process.ppid;
+    bindChatPane("chat_foreign" as ChatId, foreign);
+    try {
+      const value = JSON.stringify({
+        version: 1,
+        pid: foreign,
+        chatId: "chat_foreign",
+        harness: "claude-code",
+      });
+      const line = withChat(
+        optionsLine("%1", { state: `working:${NOW}`, pid: String(process.pid) }),
+        quoted(value),
+      );
+      const probe = createTmuxAgentStatusProbe({
+        run: async (argv) => (argv[0] === "list-panes" ? `${line}\n` : ""),
+        readProcessTable: async () => [],
+        manifests: MANIFESTS,
+      });
+      const facts = await probe.probe({
+        sessionId: "$1",
+        panes: [{ runtimePaneId: "%1", currentCommand: "node", title: "Claude Code" }],
+        nowSec: NOW,
+      });
+      expect(facts.get("%1")?.agentStateRaw).toBe(`working:${NOW}`);
+      expect(facts.get("%1")?.chatHarness).toBeUndefined();
+    } finally {
+      unbindChatPane("chat_foreign" as ChatId);
+    }
+  });
+
+  it("gives no harness to a pane that stamps its own pid with a chat this daemon did not bind", async () => {
+    const value = JSON.stringify({
+      version: 1,
+      pid: process.pid,
+      chatId: "chat_madeup",
+      harness: "claude-code",
+    });
+    const line = withChat(
+      optionsLine("%1", { state: `working:${NOW}`, pid: String(process.pid) }),
+      quoted(value),
+    );
+    const probe = createTmuxAgentStatusProbe({
+      run: async (argv) => (argv[0] === "list-panes" ? `${line}\n` : ""),
+      readProcessTable: async () => [],
+      manifests: MANIFESTS,
+    });
+    const facts = await probe.probe({
+      sessionId: "$1",
+      panes: [{ runtimePaneId: "%1", currentCommand: "node", title: "Claude Code" }],
+      nowSec: NOW,
+    });
+    expect(facts.get("%1")?.chatHarness).toBeUndefined();
+  });
 
   it("reads @tmux_ide_chat after the team field and gives a live chat pane its harness", async () => {
     const asked: string[][] = [];

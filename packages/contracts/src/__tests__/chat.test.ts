@@ -109,6 +109,16 @@ describe("chat contract round-trips", () => {
     expect(ChatSnapshotSchemaZ.parse(wire(snapshot))).toEqual(snapshot);
   });
 
+  it("keeps an item's truncated mark, and only as true", () => {
+    const cut = { ...items[2]!, truncated: true as const };
+    expect(ChatSnapshotSchemaZ.parse(wire({ ...snapshot, items: [cut] })).items[0]).toEqual(cut);
+    expect(
+      ChatSnapshotSchemaZ.safeParse(
+        wire({ ...snapshot, items: [{ ...items[2]!, truncated: false }] }),
+      ).success,
+    ).toBe(false);
+  });
+
   it("enumerates exactly the server frame kinds and commands", () => {
     const kinds = ChatLaneServerFrameSchemaZ.options.map((option) => option.shape.type.value);
     expect(kinds.sort()).toEqual([
@@ -193,6 +203,20 @@ describe("hostile client frames", () => {
     ["long chat id", { ...ok, chatId: `chat_${"a".repeat(65)}` }],
     ["newline in chat id", { ...ok, chatId: "chat_a\n" }],
     ["future hello", { type: "hello", version: 2 }],
+    ["hello with extra field", { type: "hello", version: 1, admin: true }],
+    [
+      "command frame with extra field",
+      { type: "command", requestId: "r", chatId, command: { type: "cancel" }, viewer: "x" },
+    ],
+    [
+      "answer with an overlong option id",
+      {
+        type: "command",
+        requestId: "r",
+        chatId,
+        command: { type: "answer", key: "p1", optionId: "o".repeat(257) },
+      },
+    ],
     [
       "command with extra field",
       { type: "command", requestId: "r", chatId, command: { type: "cancel", force: true } },

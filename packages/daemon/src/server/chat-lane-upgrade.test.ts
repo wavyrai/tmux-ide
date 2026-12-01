@@ -259,6 +259,8 @@ describe("chat lane: auth before the upgrade", () => {
     expect(await upgradeStatus(fixture.port, good, `${CHAT_LANE_PATH}?chatId=chat_x`)).toBe(400);
     fixture.current.value = false;
     expect(await upgradeStatus(fixture.port, good)).toBe(410);
+    // A caller without the token learns nothing, not even that the daemon is stale.
+    expect(await upgradeStatus(fixture.port, { ...good, Authorization: "Bearer wrong" })).toBe(403);
   });
 });
 
@@ -387,6 +389,145 @@ describe("chat lane: subscribe", () => {
       session.snapshot().items.length,
     );
     expect(Buffer.byteLength(JSON.stringify(frame.snapshot))).toBeLessThanOrEqual(2048);
+  });
+
+  it("sends a replay over the byte cap as the snapshot, so a viewer behind can resume", async () => {
+    const { fixture, session, chatId } = await withChat(
+      {},
+      { maxBufferedBytes: 250_000, snapshotByteCap: 200_000, maxReplayBytes: 200_000 },
+    );
+    const mark = session.snapshot().seq;
+    for (let index = 0; index < 3; index += 1) {
+      await session.prompt({ viewer: "test", text: `echo ${"x".repeat(90_000)}` });
+      await session.settled();
+    }
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const lane = await open(fixture);
+      lane.send({ type: "subscribe", chatId, afterSeq: mark });
+      const outcome = await Promise.race([
+        until(lane, (frame) => frame.type === "catchup" || frame.type === "snapshot"),
+        lane.closed.then((closed) => closed),
+      ]);
+      expect(outcome).toMatchObject({
+        type: "snapshot",
+        snapshot: { seq: session.snapshot().seq },
+      });
+      if ("type" in outcome && outcome.type === "snapshot") {
+        // The long echoes are cut to the item bound, so the snapshot fits.
+        expect(outcome.snapshot.items.some((item) => item.truncated === true)).toBe(true);
+      }
+      lane.ws.terminate();
+    }
+    // A small gap from the same chat is still a catch-up.
+    const near = await open(fixture);
+    near.send({ type: "subscribe", chatId, afterSeq: session.snapshot().seq - 1 });
+    expect(
+      await until(near, (frame) => frame.type === "catchup" || frame.type === "snapshot"),
+    ).toMatchObject({ type: "catchup" });
+  });
+
+  it("sends a replay over the event cap as the snapshot, then live events", async () => {
+    const { fixture, session, chatId } = await withChat({}, { maxReplayEvents: 3 });
+    await session.prompt({ viewer: "test", text: "stream" });
+    await session.settled();
+    const total = session.snapshot().seq;
+    const exact = await open(fixture);
+    exact.send({ type: "subscribe", chatId, afterSeq: total - 3 });
+    expect(
+      await until(exact, (frame) => frame.type === "catchup" || frame.type === "snapshot"),
+    ).toMatchObject({ type: "catchup" });
+    const over = await open(fixture);
+    over.send({ type: "subscribe", chatId, afterSeq: total - 4 });
+    expect(
+      await until(over, (frame) => frame.type === "catchup" || frame.type === "snapshot"),
+    ).toMatchObject({ type: "snapshot", snapshot: { seq: total } });
+    await session.prompt({ viewer: "test", text: "after" });
+    await session.settled();
+    const last = session.snapshot().seq;
+    await until(
+      over,
+      (frame) => frame.type === "event" && "seq" in frame.event && frame.event.seq === last,
+    );
+    expect(logged(over, chatId).map((event) => event.seq)).toEqual(
+      Array.from({ length: last - total }, (_, index) => total + 1 + index),
+    );
+  });
+
+  it("loses and repeats no event when it subscribes while a turn is running", async () => {
+    const { fixture, session, chatId } = await withChat();
+    const mark = session.snapshot().seq;
+    await session.prompt({ viewer: "test", text: "hang" });
+    const lane = await open(fixture);
+    lane.send({ type: "subscribe", chatId, afterSeq: mark });
+    await until(lane, (frame) => frame.type === "catchup");
+    expect(session.cancel()).toEqual({ ok: true });
+    await session.settled();
+    const last = session.snapshot().seq;
+    await until(
+      lane,
+      (frame) => frame.type === "event" && "seq" in frame.event && frame.event.seq === last,
+    );
+    expect(logged(lane, chatId).map((event) => event.seq)).toEqual(
+      Array.from({ length: last - mark }, (_, index) => mark + 1 + index),
+    );
+  });
+
+  it("bounds long item bodies in a snapshot and marks them, and keeps the chat's own copy whole", async () => {
+    const { fixture, session, chatId } = await withChat({}, { itemTextMax: 100 });
+    const long = `echo ${"q".repeat(500)}`;
+    await session.prompt({ viewer: "test", text: long });
+    await session.settled();
+    const lane = await open(fixture);
+    lane.send({ type: "subscribe", chatId, afterSeq: null });
+    const frame = await until(lane, (candidate) => candidate.type === "snapshot");
+    if (frame.type !== "snapshot") throw new Error("no snapshot");
+    const user = frame.snapshot.items.find((item) => item.type === "user");
+    expect(user).toMatchObject({ text: long.slice(0, 100), truncated: true });
+    const whole = session.snapshot().items.find((item) => item.type === "user");
+    expect(whole).toMatchObject({ text: long });
+    expect(whole && "truncated" in whole).toBe(false);
+  });
+
+  it("keeps the newest item in a capped snapshot, truncated and marked, rather than dropping it", async () => {
+    const { fixture, session, chatId } = await withChat({}, { snapshotByteCap: 50_000 });
+    await session.prompt({ viewer: "test", text: `echo ${"y".repeat(90_000)}` });
+    await session.settled();
+    const lane = await open(fixture);
+    lane.send({ type: "subscribe", chatId, afterSeq: null });
+    const frame = await until(lane, (candidate) => candidate.type === "snapshot");
+    if (frame.type !== "snapshot") throw new Error("no snapshot");
+    const reply = frame.snapshot.items.find((item) => item.type === "agent_text");
+    expect(reply).toMatchObject({ truncated: true });
+    expect(reply?.type === "agent_text" && reply.text.length).toBe(32 * 1024);
+  });
+
+  it("sends live upserts whole, after a snapshot that cut the same kind of item", async () => {
+    const { fixture, session, chatId } = await withChat({}, { itemTextMax: 100 });
+    const long = `echo ${"r".repeat(500)}`;
+    await session.prompt({ viewer: "test", text: long });
+    await session.settled();
+    const lane = await open(fixture);
+    lane.send({ type: "subscribe", chatId, afterSeq: null });
+    await until(lane, (frame) => frame.type === "snapshot");
+    await session.prompt({ viewer: "test", text: long });
+    await session.settled();
+    const upsert = await until(
+      lane,
+      (frame) =>
+        frame.type === "event" &&
+        frame.event.type === "item.upsert" &&
+        frame.event.item.type === "user",
+    );
+    expect(
+      upsert.type === "event" && upsert.event.type === "item.upsert" && upsert.event.item,
+    ).toMatchObject({
+      text: long,
+    });
+    expect(
+      upsert.type === "event" &&
+        upsert.event.type === "item.upsert" &&
+        "truncated" in upsert.event.item,
+    ).toBe(false);
   });
 
   it("refuses an unknown chat and keeps the lane open", async () => {
@@ -655,12 +796,23 @@ describe("chat lane: hostile and broken clients", () => {
     expect((await lane.closed).code).toBe(1009);
   });
 
-  it("closes a viewer that falls too far behind instead of dropping events", async () => {
-    const { fixture, chatId } = await withChat({}, { maxBufferedBytes: 64 });
+  it("sends the catch-up whatever the buffer, and closes with 1013 only when live events overflow it", async () => {
+    const { fixture, session, chatId } = await withChat({}, { maxBufferedBytes: 64 });
     const lane = await open(fixture);
     lane.send({ type: "subscribe", chatId, afterSeq: null });
+    // The snapshot is far over 64 bytes, and still goes out.
+    await until(lane, (frame) => frame.type === "snapshot");
+    // The viewer count held during attach goes out with it, too.
+    await until(lane, (frame) => frame.type === "event" && frame.event.type === "viewer.count");
+    expect(lane.ws.readyState).toBe(WebSocket.OPEN);
+    await session.prompt({ viewer: "test", text: "stream" });
     expect(await lane.closed).toEqual({ code: 1013, reason: "viewer behind; resubscribe" });
-    expect(lane.frames.every((frame) => frame.type === "ready")).toBe(true);
+    // Resubscribing from the last applied seq catches up, and is not closed for it.
+    await session.settled();
+    const again = await open(fixture);
+    again.send({ type: "subscribe", chatId, afterSeq: 1 });
+    await until(again, (frame) => frame.type === "catchup" || frame.type === "snapshot");
+    expect(again.ws.readyState).toBe(WebSocket.OPEN);
   });
 
   it("closes every lane with 1001 when the daemon shuts the lane", async () => {

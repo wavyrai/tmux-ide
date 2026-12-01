@@ -1,4 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import type { ChatId } from "@tmux-ide/contracts";
+import { bindChatPane, unbindChatPane } from "../../terminal/protocol/chat-option.ts";
 import {
   FLEET_MAX_PANES_PER_SESSION,
   FLEET_MAX_SESSIONS,
@@ -360,6 +362,8 @@ it("includes explicitly grouped support terminals without inventing a Claude har
 });
 
 describe("chat panes (#892)", () => {
+  beforeEach(() => bindChatPane("chat_abc" as ChatId, process.pid));
+  afterEach(() => unbindChatPane("chat_abc" as ChatId));
   const SEP = "|tmux-ide-fleet-field-v1|";
   const SENTINEL = "tmux-ide-fleet-v1";
   const optionFor = (pid: number, harness = "claude-code") =>
@@ -423,6 +427,31 @@ describe("chat panes (#892)", () => {
       ["%5", null],
       ["%6", null],
     ]);
+  });
+
+  it("ties the option to the line's own pane pid, not to the pid the option names", () => {
+    // A chat bound to a live placeholder in another pane: this pane copies its
+    // option, but its own #{pane_pid} is a different process.
+    const foreign = process.ppid;
+    bindChatPane("chat_foreign" as ChatId, foreign);
+    try {
+      const copied = JSON.stringify({
+        version: 1,
+        pid: foreign,
+        chatId: "chat_foreign",
+        harness: "claude-code",
+      });
+      const sessions = fleet([
+        paneLine("%1", process.pid, quoted(copied)),
+        paneLine("%2", foreign, quoted(copied)),
+      ]);
+      expect(sessions[0]!.panes.map((p) => [p.runtimePaneId, p.chat ?? null])).toEqual([
+        ["%1", null],
+        ["%2", { chatId: "chat_foreign", harness: "claude-code" }],
+      ]);
+    } finally {
+      unbindChatPane("chat_foreign" as ChatId);
+    }
   });
 
   it("still reads the team stamp before the chat field", () => {
