@@ -1,0 +1,269 @@
+// Contains code adapted from crates/gui/src/view/component/transcript.rs (MIT, Copyright (c) 2026 clearloop). See apps/tmux-gpui/THIRD_PARTY_NOTICES.md.
+//! Tool calls: a fold of finished steps ("3 steps · read 2 files"), the live
+//! call on its own row, and an edit opened onto its unified diff.
+use super::{
+    model::{DiffLine, Step, StepStatus, ToolKind, fold_failed, fold_summary},
+    style,
+};
+use bezel_theme::Theme;
+use bezel_ui::icons::{Icon, glyph};
+use gpui::{prelude::*, *};
+
+const ROW_HEIGHT: f32 = 30.;
+
+/// The icon a call's kind is drawn with.
+fn tool_icon(kind: ToolKind) -> Icon {
+    match kind {
+        ToolKind::Read => glyph::FileText.into(),
+        ToolKind::Edit => glyph::Pencil.into(),
+        ToolKind::Execute => Icon::asset("icons/terminal.svg"),
+        ToolKind::Search => glyph::Search.into(),
+        ToolKind::Fetch => Icon::asset("icons/globe.svg"),
+        ToolKind::Other => Icon::asset("icons/pulse.svg"),
+    }
+}
+
+/// The box adjacent calls share.
+fn frame(theme: &Theme) -> Div {
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .rounded(px(8.))
+        .border_1()
+        .border_color(theme.border)
+        .bg(theme.surface)
+        .overflow_hidden()
+}
+
+fn row(theme: &Theme) -> Div {
+    div()
+        .h(px(ROW_HEIGHT))
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .px(px(10.))
+        .text_size(px(12.))
+        .text_color(theme.text_muted)
+        .min_w_0()
+}
+
+/// How a call went, at the row's end.
+fn status_mark(status: StepStatus, theme: &Theme) -> AnyElement {
+    let glyph = |text: &'static str, ink: Hsla| {
+        div()
+            .w(px(12.))
+            .flex_none()
+            .font_family(style::MONO)
+            .text_size(px(12.))
+            .text_color(ink)
+            .child(text)
+            .into_any_element()
+    };
+    match status {
+        StepStatus::Running => style::spinner(theme).flex_none().into_any_element(),
+        StepStatus::Done => glyph("✓", theme.success),
+        StepStatus::Failed => glyph("✕", theme.danger),
+        StepStatus::Stopped => glyph("·", theme.text_muted),
+    }
+}
+
+/// Finished calls folded into one row, with a disclosure. A failure among
+/// them is flagged on the fold.
+pub(crate) fn fold(steps: &[Step], open: bool, theme: &Theme) -> Div {
+    let failed = fold_failed(steps);
+    let head = row(theme)
+        .cursor_pointer()
+        .child(style::icon(
+            if open {
+                glyph::ChevronDown
+            } else {
+                glyph::ChevronRight
+            },
+            12.,
+            theme.text_muted,
+        ))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .child(fold_summary(steps)),
+        )
+        .child(status_mark(
+            if failed {
+                StepStatus::Failed
+            } else {
+                StepStatus::Done
+            },
+            theme,
+        ));
+    let mut frame = frame(theme).child(head);
+    if open {
+        for step in steps {
+            frame = frame.child(divider(theme)).child(step_row(step, theme));
+        }
+    }
+    frame
+}
+
+/// Calls shown one per row: the live one, an edit with its diff.
+/// `decorate` gets each row by its index, to make an edit's row a toggle.
+pub(crate) fn tools(
+    steps: &[Step],
+    theme: &Theme,
+    mut decorate: impl FnMut(usize, Div) -> AnyElement,
+) -> Div {
+    let mut frame = frame(theme);
+    for (at, step) in steps.iter().enumerate() {
+        if at > 0 {
+            frame = frame.child(divider(theme));
+        }
+        frame = frame.child(decorate(at, step_row(step, theme)));
+        if let Some(diff) = step.diff.as_ref().filter(|d| d.open) {
+            frame = frame
+                .child(divider(theme))
+                .child(diff_lines(&diff.lines, theme));
+        }
+    }
+    frame
+}
+
+fn divider(theme: &Theme) -> Div {
+    div().h(px(1.)).w_full().bg(theme.border)
+}
+
+/// One call: icon, verb, subject in monospace, its figure, and how it went.
+/// An edit shows its line counts and a disclosure instead.
+pub(crate) fn step_row(step: &Step, theme: &Theme) -> Div {
+    let counts = step.diff.as_ref().map(|diff| {
+        let (add, del) = diff.counts();
+        div()
+            .flex_none()
+            .flex()
+            .gap(px(4.))
+            .font_family(style::MONO)
+            .text_size(px(11.))
+            .child(div().text_color(theme.success).child(format!("+{add}")))
+            .child(div().text_color(theme.danger).child(format!("−{del}")))
+    });
+    let open = step.diff.as_ref().map(|d| d.open);
+    row(theme)
+        .child(div().w(px(14.)).flex_none().child(style::icon(
+            tool_icon(step.kind),
+            13.,
+            theme.text_muted,
+        )))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .flex()
+                .gap(px(4.))
+                .child(
+                    div()
+                        .flex_none()
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(theme.text)
+                        .child(step.verb.clone()),
+                )
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .font_family(style::MONO)
+                        .child(step.subject.clone()),
+                ),
+        )
+        .children(step.detail.clone().map(|detail| {
+            div()
+                .flex_none()
+                .text_size(px(11.))
+                .text_color(theme.text_faint)
+                .child(detail)
+        }))
+        .children(counts)
+        .child(match open {
+            Some(open) => style::icon(
+                if open {
+                    glyph::ChevronDown
+                } else {
+                    glyph::ChevronRight
+                },
+                12.,
+                theme.text_muted,
+            )
+            .into_any_element(),
+            None => status_mark(step.status, theme),
+        })
+}
+
+/// A unified diff: hunk headers, then each line with its number and sign,
+/// added lines on the add wash and removed ones on the delete wash.
+pub(crate) fn diff_lines(lines: &[DiffLine], theme: &Theme) -> Div {
+    let line = |number: Option<u32>, sign: &'static str, text: &str, ink: Hsla, wash: Hsla| {
+        div()
+            .flex()
+            .bg(wash)
+            .child(
+                div()
+                    .w(px(34.))
+                    .flex_none()
+                    .pr(px(8.))
+                    .flex()
+                    .justify_end()
+                    .text_color(theme.text_faint)
+                    .child(number.map(|n| n.to_string()).unwrap_or_default()),
+            )
+            .child(
+                div()
+                    .w(px(14.))
+                    .flex_none()
+                    .text_color(ink.opacity(0.8))
+                    .child(sign),
+            )
+            .child(
+                div()
+                    .min_w_0()
+                    .whitespace_nowrap()
+                    .overflow_hidden()
+                    .text_color(ink)
+                    .child(SharedString::from(text.to_owned())),
+            )
+    };
+    let transparent = transparent_black();
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .font_family(style::MONO)
+        .text_size(px(11.5))
+        .line_height(px(18.))
+        .children(lines.iter().map(|l| {
+            match l {
+                DiffLine::Hunk(text) => div()
+                    .pl(px(10.))
+                    .bg(theme.diff_hunk_bg)
+                    .text_color(theme.text_faint)
+                    .child(SharedString::from(text.clone())),
+                DiffLine::Context(n, text) => {
+                    line(Some(*n), " ", text, theme.text_muted, transparent)
+                }
+                DiffLine::Added(n, text) => line(
+                    Some(*n),
+                    "+",
+                    text,
+                    theme.success,
+                    theme.diff_add.opacity(0.18),
+                ),
+                DiffLine::Removed(n, text) => line(
+                    Some(*n),
+                    "−",
+                    text,
+                    theme.danger,
+                    theme.diff_del.opacity(0.18),
+                ),
+            }
+        }))
+}

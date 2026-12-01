@@ -1,0 +1,122 @@
+//! The kit's shared pieces: the palette it draws with, icons, chips and buttons.
+//! Colours come from the window's Bezel palette (`design::palette`), so a chat
+//! pane follows the tmux theme as the reader does.
+use bezel_theme::Theme;
+use gpui::{prelude::*, *};
+
+pub(crate) const MONO: &str = "Menlo";
+
+/// The palette installed for the window, or the default theme's.
+pub(crate) fn theme(cx: &App) -> Theme {
+    match cx.try_global::<Theme>() {
+        Some(theme) => theme.clone(),
+        None => crate::tmux_snapshot::design::palette(&crate::config::Theme::default()),
+    }
+}
+
+/// Installs the default theme's palette, as the app's window does before it
+/// draws: the composer's field reads it. For the gallery and the tests.
+#[cfg(any(test, feature = "visual-capture"))]
+pub(crate) fn install_theme(cx: &mut App) {
+    if !cx.has_global::<Theme>() {
+        let theme = theme(cx);
+        cx.set_global(theme);
+    }
+}
+
+pub(crate) fn icon(glyph: impl Into<bezel_ui::icons::Icon>, size: f32, ink: Hsla) -> Svg {
+    bezel_ui::icons::icon(glyph).size(px(size)).text_color(ink)
+}
+
+/// A small rounded chip: agent, machine, login.
+pub(crate) fn chip(theme: &Theme) -> Div {
+    div()
+        .h(px(20.))
+        .px(px(7.))
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(5.))
+        .rounded(px(6.))
+        .bg(theme.surface_raised)
+        .text_color(theme.text_muted)
+        .whitespace_nowrap()
+}
+
+/// The attention pill: "Needs input".
+pub(crate) fn pill(label: impl Into<SharedString>, theme: &Theme) -> Div {
+    div()
+        .h(px(18.))
+        .px(px(7.))
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(4.))
+        .rounded_full()
+        .bg(theme.warning.opacity(0.16))
+        .text_color(theme.warning)
+        .text_size(px(11.))
+        .font_weight(FontWeight::SEMIBOLD)
+        .whitespace_nowrap()
+        .child(div().size(px(5.)).rounded_full().bg(theme.warning))
+        .child(label.into())
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Button {
+    Primary,
+    Plain,
+    Ghost,
+}
+
+pub(crate) fn button(
+    id: impl Into<ElementId>,
+    kind: Button,
+    label: impl Into<SharedString>,
+    theme: &Theme,
+) -> Stateful<Div> {
+    let (bg, ink) = match kind {
+        Button::Primary => (theme.text, theme.on_solid),
+        Button::Plain => (theme.surface_raised, theme.text),
+        Button::Ghost => (transparent_black(), theme.text_muted),
+    };
+    div()
+        .id(id)
+        .h(px(24.))
+        .px(px(11.))
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(6.))
+        .rounded(px(6.))
+        .bg(bg)
+        .when(kind == Button::Plain, |b| {
+            b.border_1().border_color(theme.border)
+        })
+        .text_color(ink)
+        .text_size(px(12.))
+        .font_weight(FontWeight::MEDIUM)
+        .whitespace_nowrap()
+        .cursor_pointer()
+        .hover(|b| b.opacity(0.9))
+        .child(label.into())
+}
+
+/// A key hint inside a button: "⌘↩".
+pub(crate) fn kbd(text: &'static str, ink: Hsla) -> Div {
+    div()
+        .font_family(MONO)
+        .text_size(px(10.))
+        .text_color(ink.opacity(0.75))
+        .child(text)
+}
+
+/// A still spinner mark. The pane's own header uses the app's animated
+/// spinner once S5 wires it; the kit draws the first frame.
+pub(crate) fn spinner(theme: &Theme) -> Div {
+    div()
+        .font_family(MONO)
+        .text_size(px(12.))
+        .text_color(theme.text_muted)
+        .child("⠋")
+}

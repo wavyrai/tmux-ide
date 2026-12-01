@@ -94,3 +94,7 @@ required-features = ["visual-capture"]
 [[example]]
 name = "glyph_parity"
 required-features = ["visual-capture"]
+
+[[example]]
+name = "chat_gallery"
+required-features = ["visual-capture"]

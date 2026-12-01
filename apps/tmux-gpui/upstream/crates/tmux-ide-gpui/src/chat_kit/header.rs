@@ -1,0 +1,254 @@
+// Contains code adapted from crates/gui/src/view/component/status.rs (MIT, Copyright (c) 2026 clearloop). See apps/tmux-gpui/THIRD_PARTY_NOTICES.md.
+//! The chat's header: its title row (mark, title, state), and the row under it
+//! with the agent, the machine, the login, the context meter and the mode.
+//! Below 620 px the agent, machine and login fold into one compact menu
+//! (#895 decision 3).
+use super::{
+    mark,
+    model::{Install, Turn, ViewModel},
+    style,
+};
+use bezel_theme::Theme;
+use bezel_ui::icons::{Icon, glyph};
+use gpui::{prelude::*, *};
+
+/// The title row: the chat mark, the title and what the chat is doing.
+pub(crate) fn title_row(vm: &ViewModel, theme: &Theme) -> Div {
+    div()
+        .h(px(34.))
+        .flex_none()
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .px(px(10.))
+        .text_color(theme.text)
+        .child(mark::chat_mark(&vm.agent, 11., theme))
+        .child(
+            div()
+                .ml(px(4.))
+                .min_w_0()
+                .truncate()
+                .text_size(px(13.))
+                .font_weight(FontWeight::MEDIUM)
+                .child(vm.title()),
+        )
+        .children(state_mark(vm, theme))
+}
+
+/// What the title row says the chat is doing, if anything.
+pub(crate) fn state_mark(vm: &ViewModel, theme: &Theme) -> Option<AnyElement> {
+    let quiet = |text: &'static str| {
+        div()
+            .flex_none()
+            .text_size(px(12.))
+            .text_color(theme.text_muted)
+            .child(text)
+            .into_any_element()
+    };
+    if matches!(vm.install, Install::Missing(_)) {
+        return Some(quiet("· Not installed"));
+    }
+    if vm.permission.is_some() {
+        let label = match vm.away() {
+            true => "Needs input · last known",
+            false => "Needs input",
+        };
+        return Some(style::pill(label, theme).into_any_element());
+    }
+    match vm.turn {
+        Turn::Running => Some(
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(px(5.))
+                .text_size(px(12.))
+                .text_color(theme.text_muted)
+                .child(style::spinner(theme))
+                .child("Working")
+                .into_any_element(),
+        ),
+        Turn::Interrupted => Some(quiet("· Interrupted")),
+        Turn::Idle => None,
+    }
+}
+
+/// The meta row. `compact` folds the chips into `menu`, a trigger the pane
+/// makes clickable; `open` shows the menu under it.
+pub(crate) fn meta_row(
+    vm: &ViewModel,
+    compact: bool,
+    open: bool,
+    trigger: impl FnOnce(Stateful<Div>) -> Stateful<Div>,
+    theme: &Theme,
+) -> Div {
+    let row = div()
+        .h(px(30.))
+        .flex_none()
+        .flex()
+        .items_center()
+        .gap(px(6.))
+        .px(px(10.))
+        .border_t_1()
+        .border_b_1()
+        .border_color(theme.border)
+        .text_size(px(11.5))
+        .text_color(theme.text_muted);
+    let row = match compact {
+        false => row
+            .debug_selector(|| "chat-meta-full".into())
+            .children(chips(vm, theme)),
+        true => row.child(
+            div()
+                .relative()
+                .debug_selector(|| "chat-meta-compact".into())
+                .child(trigger(
+                    style::chip(theme)
+                        .id("chat-meta-menu")
+                        .cursor_pointer()
+                        .child(mark::agent_mark(&vm.agent, 11., theme.text_muted))
+                        .child(vm.agent.name.clone())
+                        .child(style::icon(glyph::ChevronDown, 11., theme.text_muted)),
+                ))
+                .children(open.then(|| menu(vm, theme))),
+        ),
+    };
+    row.children(meter(vm, theme))
+}
+
+/// The agent, machine and login chips, in that order. The machine shows only
+/// for a remote chat or with more than one machine connected.
+fn chips(vm: &ViewModel, theme: &Theme) -> Vec<AnyElement> {
+    let mut chips = vec![
+        style::chip(theme)
+            .child(mark::agent_mark(&vm.agent, 11., theme.text_muted))
+            .child(vm.agent.name.clone())
+            .into_any_element(),
+    ];
+    if vm.shows_machine() {
+        chips.push(
+            style::chip(theme)
+                .child(style::icon(machine_icon(vm), 12., theme.text_muted))
+                .child(vm.machine.name.clone())
+                .into_any_element(),
+        );
+    }
+    if let Some(login) = &vm.login {
+        chips.push(
+            style::chip(theme)
+                .debug_selector(|| "chat-login".into())
+                .child(style::icon(
+                    Icon::asset("icons/lock.svg"),
+                    12.,
+                    theme.text_muted,
+                ))
+                .child(login.clone())
+                .into_any_element(),
+        );
+    }
+    chips
+}
+
+fn machine_icon(vm: &ViewModel) -> Icon {
+    match vm.machine.local {
+        true => Icon::asset("icons/devices.svg"),
+        false => Icon::asset("icons/sessions.svg"),
+    }
+}
+
+/// The compact menu: the same three facts, one per line.
+fn menu(vm: &ViewModel, theme: &Theme) -> AnyElement {
+    let line = |icon: AnyElement, label: String| {
+        div()
+            .h(px(26.))
+            .px(px(8.))
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .rounded(px(5.))
+            .text_size(px(12.))
+            .text_color(theme.text)
+            .child(icon)
+            .child(label)
+    };
+    let mut body = div()
+        .debug_selector(|| "chat-meta-menu-open".into())
+        .min_w(px(220.))
+        .p(px(4.))
+        .flex()
+        .flex_col()
+        .rounded(px(Theme::surface_radius()))
+        .bg(theme.surface_overlay)
+        .border_1()
+        .border_color(theme.border_strong)
+        .shadow_md()
+        .child(line(
+            mark::agent_mark(&vm.agent, 13., theme.text_muted).into_any_element(),
+            vm.agent.name.clone(),
+        ));
+    if vm.shows_machine() {
+        body = body.child(line(
+            style::icon(machine_icon(vm), 13., theme.text_muted).into_any_element(),
+            vm.machine.name.clone(),
+        ));
+    }
+    if let Some(login) = &vm.login {
+        body = body.child(line(
+            style::icon(Icon::asset("icons/lock.svg"), 13., theme.text_muted).into_any_element(),
+            login.clone(),
+        ));
+    }
+    deferred(
+        anchored()
+            .snap_to_window_with_margin(px(8.))
+            .child(div().mt(px(24.)).occlude().child(body)),
+    )
+    .with_priority(1)
+    .into_any_element()
+}
+
+/// The context meter and the mode, at the row's end.
+fn meter(vm: &ViewModel, theme: &Theme) -> Option<AnyElement> {
+    let usage = vm.usage?;
+    let ink = match usage {
+        90.. => theme.danger,
+        80.. => theme.warning,
+        _ => theme.text_muted,
+    };
+    Some(
+        div()
+            .ml_auto()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(6.))
+            .whitespace_nowrap()
+            .child(
+                div()
+                    .w(px(44.))
+                    .h(px(4.))
+                    .rounded(px(2.))
+                    .bg(theme.surface_raised)
+                    .overflow_hidden()
+                    .child(
+                        div()
+                            .h_full()
+                            .w(relative(f32::from(usage.min(100)) / 100.))
+                            .bg(ink),
+                    ),
+            )
+            .child(format!("{usage}%"))
+            .children(vm.mode.clone().map(|mode| {
+                div()
+                    .h(px(20.))
+                    .px(px(6.))
+                    .flex()
+                    .items_center()
+                    .gap(px(3.))
+                    .text_color(theme.text_muted)
+                    .child(mode)
+                    .child(style::icon(glyph::ChevronDown, 11., theme.text_muted))
+            }))
+            .into_any_element(),
+    )
+}

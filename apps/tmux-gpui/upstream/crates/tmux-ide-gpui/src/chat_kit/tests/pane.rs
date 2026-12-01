@@ -1,0 +1,238 @@
+//! The pane in a test window: its main button, the permission keys, the
+//! 620 px fold and picture paste.
+use crate::chat_kit::{
+    fixtures,
+    model::{Answer, SendKind, ViewModel},
+    pane::ChatPane,
+    pane::Event,
+};
+use core::prelude::v1::test;
+use gpui::*;
+use std::{cell::RefCell, rc::Rc};
+
+type Events = Rc<RefCell<Vec<Event>>>;
+
+/// A pane on `vm` in a window `width` wide, its field focused, and the
+/// events it sends.
+fn open(
+    cx: &mut TestAppContext,
+    vm: ViewModel,
+    width: f32,
+) -> (Entity<ChatPane>, Events, &mut VisualTestContext) {
+    cx.update(crate::chat_kit::style::install_theme);
+    let (pane, cx) = cx.add_window_view(|window, cx| ChatPane::new(vm, window, cx));
+    cx.simulate_resize(size(px(width), px(800.)));
+    let events: Events = Rc::default();
+    let sink = events.clone();
+    cx.update(|window, cx| {
+        cx.subscribe(&pane, move |_, event: &Event, _| {
+            sink.borrow_mut().push(event.clone())
+        })
+        .detach();
+        let field = pane.read(cx).field().clone();
+        window.focus(&field.focus_handle(cx), cx);
+    });
+    draw(cx);
+    (pane, events, cx)
+}
+
+/// Two frames: the second sees what the first measured.
+fn draw(cx: &mut VisualTestContext) {
+    for _ in 0..2 {
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+    }
+}
+
+fn shown(cx: &mut VisualTestContext, selector: &'static str) -> bool {
+    cx.debug_bounds(selector).is_some()
+}
+
+fn text(pane: &Entity<ChatPane>, cx: &mut VisualTestContext) -> String {
+    cx.update(|_, cx| pane.read(cx).field().read(cx).content().to_string())
+}
+
+#[gpui::test]
+fn stop_becomes_a_send_that_steers_once_there_is_a_draft(cx: &mut TestAppContext) {
+    let (pane, events, cx) = open(cx, fixtures::state(1), 700.);
+    assert!(shown(cx, "chat-primary-stop"));
+    cx.simulate_keystrokes("escape");
+    assert_eq!(events.borrow().as_slice(), [Event::Stop]);
+    cx.simulate_input("try the snapshot path");
+    draw(cx);
+    assert!(!shown(cx, "chat-primary-stop"));
+    assert!(shown(cx, "chat-primary-send-ready"));
+    cx.simulate_keystrokes("enter");
+    assert_eq!(
+        events.borrow().last(),
+        Some(&Event::Send {
+            text: "try the snapshot path".into(),
+            images: Vec::new(),
+            kind: SendKind::Steer,
+        })
+    );
+    assert_eq!(text(&pane, cx), "");
+}
+
+#[gpui::test]
+fn shift_return_is_a_new_line_and_return_sends(cx: &mut TestAppContext) {
+    let (pane, events, cx) = open(cx, fixtures::state(1), 700.);
+    cx.simulate_input("one");
+    cx.simulate_keystrokes("shift-enter");
+    cx.simulate_input("two");
+    assert_eq!(text(&pane, cx), "one\ntwo");
+    assert!(events.borrow().is_empty());
+}
+
+#[gpui::test]
+fn an_interrupted_chat_offers_resume_and_a_message_resumes_it(cx: &mut TestAppContext) {
+    let (_, events, cx) = open(cx, fixtures::state(3), 700.);
+    assert!(shown(cx, "chat-primary-resume"));
+    cx.simulate_input("carry on");
+    draw(cx);
+    assert!(!shown(cx, "chat-primary-resume"));
+    cx.simulate_keystrokes("enter");
+    assert!(matches!(
+        events.borrow().last(),
+        Some(Event::Send {
+            kind: SendKind::Resume,
+            ..
+        })
+    ));
+}
+
+#[gpui::test]
+fn cmd_return_allows_and_cmd_backspace_denies_from_the_composer(cx: &mut TestAppContext) {
+    let (pane, events, cx) = open(cx, fixtures::state(2), 700.);
+    assert!(shown(cx, "chat-permission"));
+    cx.simulate_input("half a thought");
+    cx.simulate_keystrokes("cmd-backspace");
+    // The field keeps its draft: the key went to the permission.
+    assert_eq!(text(&pane, cx), "half a thought");
+    cx.simulate_keystrokes("cmd-enter");
+    assert_eq!(
+        events.borrow().as_slice(),
+        [Event::Answer(Answer::Deny), Event::Answer(Answer::Allow)]
+    );
+}
+
+#[gpui::test]
+fn always_allow_ticked_makes_cmd_return_an_always(cx: &mut TestAppContext) {
+    let (_, events, cx) = open(cx, fixtures::state(2), 700.);
+    let always = cx.debug_bounds("chat-permission-always").unwrap();
+    cx.simulate_click(always.center(), Modifiers::none());
+    draw(cx);
+    cx.simulate_keystrokes("cmd-enter");
+    assert_eq!(
+        events.borrow().as_slice(),
+        [Event::Answer(Answer::AllowAlways)]
+    );
+}
+
+#[gpui::test]
+fn a_message_while_a_permission_waits_is_sent_as_deny_and_redirect(cx: &mut TestAppContext) {
+    let (_, events, cx) = open(cx, fixtures::state(2), 700.);
+    cx.simulate_input("use pnpm instead");
+    cx.simulate_keystrokes("enter");
+    assert!(matches!(
+        events.borrow().last(),
+        Some(Event::Send {
+            kind: SendKind::DenyAndRedirect,
+            ..
+        })
+    ));
+}
+
+#[gpui::test]
+fn while_away_the_keys_answer_nothing_and_nothing_sends(cx: &mut TestAppContext) {
+    let (pane, events, cx) = open(cx, fixtures::state(4), 700.);
+    assert!(shown(cx, "chat-permission-away"));
+    assert!(shown(cx, "chat-away-banner"));
+    cx.simulate_input("hello there");
+    cx.simulate_keystrokes("cmd-enter");
+    cx.simulate_keystrokes("enter");
+    assert!(events.borrow().is_empty(), "{:?}", events.borrow());
+    // With no permission to answer, Cmd+Backspace is the field's again.
+    cx.simulate_keystrokes("cmd-backspace");
+    assert_eq!(text(&pane, cx), "");
+}
+
+#[gpui::test]
+fn without_a_permission_cmd_backspace_edits_the_draft(cx: &mut TestAppContext) {
+    let (pane, events, cx) = open(cx, fixtures::state(1), 700.);
+    cx.simulate_input("delete me");
+    cx.simulate_keystrokes("cmd-backspace");
+    assert_eq!(text(&pane, cx), "");
+    assert!(events.borrow().is_empty());
+}
+
+#[gpui::test]
+fn the_meta_row_folds_into_a_menu_below_620_px(cx: &mut TestAppContext) {
+    let (_, _, cx) = open(cx, fixtures::state(1), 700.);
+    assert!(shown(cx, "chat-meta-full"));
+    assert!(shown(cx, "chat-login"));
+    assert!(!shown(cx, "chat-meta-compact"));
+    cx.simulate_resize(size(px(560.), px(800.)));
+    draw(cx);
+    assert!(shown(cx, "chat-meta-compact"));
+    assert!(!shown(cx, "chat-meta-full"));
+    assert!(!shown(cx, "chat-login"));
+    let trigger = cx.debug_bounds("chat-meta-compact").unwrap();
+    cx.simulate_click(trigger.center(), Modifiers::none());
+    draw(cx);
+    assert!(shown(cx, "chat-meta-menu-open"));
+    cx.simulate_resize(size(px(620.), px(800.)));
+    draw(cx);
+    assert!(shown(cx, "chat-meta-full"));
+    assert!(!shown(cx, "chat-meta-menu-open"));
+}
+
+#[gpui::test]
+fn a_pasted_picture_becomes_an_attachment_not_text(cx: &mut TestAppContext) {
+    let (pane, events, cx) = open(cx, fixtures::state(1), 700.);
+    let png = {
+        let mut bytes = Vec::new();
+        image::RgbaImage::from_pixel(4, 4, image::Rgba([200, 40, 40, 255]))
+            .write_to(
+                &mut std::io::Cursor::new(&mut bytes),
+                image::ImageFormat::Png,
+            )
+            .unwrap();
+        bytes
+    };
+    cx.update(|_, cx| {
+        cx.write_to_clipboard(ClipboardItem {
+            entries: vec![ClipboardEntry::Image(Image::from_bytes(
+                ImageFormat::Png,
+                png,
+            ))],
+        })
+    });
+    cx.simulate_keystrokes("cmd-v");
+    assert_eq!(text(&pane, cx), "");
+    cx.simulate_keystrokes("enter");
+    let events = events.borrow();
+    let Some(Event::Send { images, text, .. }) = events.last() else {
+        panic!("nothing sent: {events:?}");
+    };
+    assert_eq!(images.len(), 1);
+    assert_eq!(text, "");
+}
+
+#[gpui::test]
+fn a_pasted_text_is_the_fields(cx: &mut TestAppContext) {
+    let (pane, _, cx) = open(cx, fixtures::state(1), 700.);
+    cx.update(|_, cx| cx.write_to_clipboard(ClipboardItem::new_string("plain words".into())));
+    cx.simulate_keystrokes("cmd-v");
+    assert_eq!(text(&pane, cx), "plain words");
+}
+
+#[gpui::test]
+fn not_installed_shows_setup_and_check_again_and_no_composer(cx: &mut TestAppContext) {
+    let (_, events, cx) = open(cx, fixtures::state(5), 700.);
+    assert!(shown(cx, "chat-not-installed"));
+    assert!(!shown(cx, "chat-composer"));
+    let check = cx.debug_bounds("chat-check-again").unwrap();
+    cx.simulate_click(check.center(), Modifiers::none());
+    assert_eq!(events.borrow().as_slice(), [Event::CheckAgain]);
+}

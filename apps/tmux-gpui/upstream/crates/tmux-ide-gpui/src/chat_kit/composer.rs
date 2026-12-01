@@ -1,0 +1,246 @@
+// Contains code adapted from crates/gui/src/view/component/composer.rs (MIT, Copyright (c) 2026 clearloop). See apps/tmux-gpui/THIRD_PARTY_NOTICES.md.
+//! The composer: the field, the pictures waiting to go with the message, and
+//! the main button, which is Send, Stop or Resume (#895 decisions 7 and 9).
+use super::{
+    model::Primary,
+    permission::OnClick,
+    style::{self, Button},
+};
+use bezel_theme::Theme;
+use bezel_ui::{icons::glyph, input::TextField};
+use gpui::{prelude::*, *};
+use std::{path::PathBuf, rc::Rc, sync::Arc};
+
+const THUMB: f32 = 44.;
+const REMOVE: f32 = 14.;
+const IMAGE_EXTENSIONS: [&str; 6] = ["png", "jpg", "jpeg", "gif", "webp", "heic"];
+
+/// A picture waiting to go with the next message.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Attachment {
+    Bytes(Arc<Image>),
+    File(PathBuf),
+}
+
+/// The pictures on the clipboard, ahead of the field, which would paste only
+/// the text beside them: a file copied in Finder is its name. Empty when the
+/// clipboard holds no picture, so the field pastes as usual.
+pub(crate) fn pictures(item: &ClipboardItem) -> Vec<Attachment> {
+    let mut found = Vec::new();
+    for entry in item.entries() {
+        match entry {
+            ClipboardEntry::Image(image) => found.push(Attachment::Bytes(Arc::new(image.clone()))),
+            ClipboardEntry::ExternalPaths(paths) => found.extend(
+                paths
+                    .paths()
+                    .iter()
+                    .filter(|path| is_image(path))
+                    .cloned()
+                    .map(Attachment::File),
+            ),
+            _ => {}
+        }
+    }
+    found
+}
+
+fn is_image(path: &std::path::Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| IMAGE_EXTENSIONS.contains(&e.to_ascii_lowercase().as_str()))
+}
+
+/// Takes the attachment at an index back off.
+pub(crate) type OnRemove = Rc<dyn Fn(usize, &mut Window, &mut App)>;
+
+pub(crate) struct Handlers {
+    pub primary: OnClick,
+    pub attach: OnClick,
+    pub remove: OnRemove,
+}
+
+pub(crate) struct Composer<'a> {
+    pub field: &'a Entity<TextField>,
+    pub attachments: &'a [Attachment],
+    pub primary: Primary,
+    pub hint: &'static str,
+    /// The machine is away: the field is dimmed and nothing sends.
+    pub off: bool,
+}
+
+pub(crate) fn view(composer: Composer, on: Handlers, theme: &Theme) -> Div {
+    let Composer {
+        field,
+        attachments,
+        primary,
+        hint,
+        off,
+    } = composer;
+    let Handlers {
+        primary: press,
+        attach,
+        remove,
+    } = on;
+    let row = div()
+        .flex()
+        .items_center()
+        .gap(px(4.))
+        .child(
+            div()
+                .id("chat-attach")
+                .w(px(26.))
+                .h(px(24.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(6.))
+                .cursor_pointer()
+                .hover(|b| b.bg(theme.element_hover))
+                .on_click(move |_, window, cx| attach(window, cx))
+                .child(style::icon(glyph::Image, 14., theme.text_muted)),
+        )
+        .child(
+            div()
+                .ml(px(4.))
+                .text_size(px(11.))
+                .text_color(theme.text_faint)
+                .child(hint),
+        )
+        .child(div().flex_1())
+        .child(primary_button(primary, press, theme));
+    div().flex_none().px(px(12.)).pb(px(12.)).child(
+        div()
+            .debug_selector(|| "chat-composer".into())
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .pl(px(12.))
+            .pr(px(8.))
+            .py(px(8.))
+            .rounded(px(10.))
+            .bg(theme.surface)
+            .border_1()
+            .border_color(theme.border_strong)
+            .when(off, |c| c.opacity(0.55))
+            .children(tray(attachments, remove, theme))
+            .child(div().text_size(px(13.)).child(field.clone()))
+            .child(row),
+    )
+}
+
+/// The main button, as #895 decisions 7 and 9 pick it.
+fn primary_button(primary: Primary, press: OnClick, theme: &Theme) -> AnyElement {
+    match primary {
+        Primary::Stop => div()
+            .id("chat-stop")
+            .debug_selector(|| "chat-primary-stop".into())
+            .h(px(26.))
+            .pl(px(7.))
+            .pr(px(9.))
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .rounded(px(7.))
+            .bg(theme.surface_raised)
+            .border_1()
+            .border_color(theme.border_strong)
+            .text_size(px(12.))
+            .text_color(theme.text)
+            .cursor_pointer()
+            .on_click(move |_, window, cx| press(window, cx))
+            .child(div().size(px(9.)).rounded(px(2.)).bg(theme.text))
+            .child("Stop")
+            .child(style::kbd("esc", theme.text_muted))
+            .into_any_element(),
+        Primary::Resume => style::button("chat-resume", Button::Primary, "Resume", theme)
+            .debug_selector(|| "chat-primary-resume".into())
+            .h(px(26.))
+            .child(style::icon(glyph::RefreshCw, 13., theme.on_solid))
+            .on_click(move |_, window, cx| press(window, cx))
+            .into_any_element(),
+        Primary::Send { ready } => div()
+            .id("chat-send")
+            .debug_selector(move || {
+                match ready {
+                    true => "chat-primary-send-ready",
+                    false => "chat-primary-send",
+                }
+                .into()
+            })
+            .size(px(26.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(7.))
+            .bg(if ready {
+                theme.text
+            } else {
+                theme.surface_raised
+            })
+            .when(ready, |b| {
+                b.cursor_pointer()
+                    .on_click(move |_, window, cx| press(window, cx))
+            })
+            .child(style::icon(
+                glyph::ArrowUp,
+                14.,
+                if ready {
+                    theme.on_solid
+                } else {
+                    theme.text_muted
+                },
+            ))
+            .into_any_element(),
+    }
+}
+
+/// The pictures waiting to go, each with a way to take it back off.
+fn tray(attachments: &[Attachment], remove: OnRemove, theme: &Theme) -> Option<Div> {
+    if attachments.is_empty() {
+        return None;
+    }
+    let thumbs = attachments.iter().enumerate().map(|(at, attachment)| {
+        let remove = remove.clone();
+        let picture = match attachment {
+            Attachment::Bytes(image) => img(image.clone()),
+            Attachment::File(path) => img(path.clone()),
+        };
+        div()
+            .relative()
+            .size(px(THUMB))
+            .child(
+                div()
+                    .size_full()
+                    .rounded(px(6.))
+                    .overflow_hidden()
+                    .border_1()
+                    .border_color(theme.border_strong)
+                    .child(picture.size_full().object_fit(ObjectFit::Cover)),
+            )
+            .child(
+                div()
+                    .id(("chat-attachment-remove", at))
+                    .absolute()
+                    .top(px(-REMOVE / 2.))
+                    .right(px(-REMOVE / 2.))
+                    .size(px(REMOVE))
+                    .rounded_full()
+                    .bg(theme.surface_raised)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .cursor_pointer()
+                    .on_click(move |_, window, cx| remove(at, window, cx))
+                    .child(style::icon(glyph::X, 9., theme.text)),
+            )
+    });
+    Some(
+        div()
+            .pt(px(REMOVE / 2.))
+            .pr(px(REMOVE / 2.))
+            .flex()
+            .flex_wrap()
+            .gap(px(8.))
+            .children(thumbs),
+    )
+}

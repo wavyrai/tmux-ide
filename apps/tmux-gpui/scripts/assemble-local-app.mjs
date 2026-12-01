@@ -93,6 +93,7 @@ try {
     await copyFile(nodeLicense, join(resources, "NODE-LICENSE"));
   }
   await copyFile(join(project, "BEZEL-NOTICE.md"), join(resources, "BEZEL-NOTICE.md"));
+  await copyFile(join(project, "THIRD_PARTY_NOTICES.md"), join(resources, "THIRD-PARTY-NOTICES.md"));
   await copyFile(join(project, "upstream/LICENSE"), join(resources, "HERDR-LICENSE"));
   await copyFile(join(project, "upstream/NOTICE"), join(resources, "HERDR-NOTICE"));
   await copyFile(resolve(project, "../../LICENSE"), join(resources, "TMUX-IDE-LICENSE"));
