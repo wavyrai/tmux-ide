@@ -91295,7 +91295,7 @@ function listPanes2(run) {
   }
   return panes;
 }
-var PANE_ID, PID, ENV_KEY, LIST_FORMAT, ChatPaneWatcher;
+var PANE_ID, PID, ENV_KEY, LIST_FORMAT, RESPAWN_LIMIT, ChatPaneWatcher;
 var init_chat_panes = __esm({
   "packages/daemon/src/chat/chat-panes.ts"() {
     "use strict";
@@ -91305,12 +91305,14 @@ var init_chat_panes = __esm({
     PID = /^[1-9]\d{0,9}$/u;
     ENV_KEY = /^[A-Za-z_][A-Za-z0-9_]*$/u;
     LIST_FORMAT = `#{pane_id}	#{pane_dead}	#{pane_pid}	#{${CHAT_PANE_OPTION}}`;
+    RESPAWN_LIMIT = { count: 5, windowMs: 3e4 };
     ChatPaneWatcher = class {
       constructor(options) {
         this.options = options;
       }
       options;
       tracked = /* @__PURE__ */ new Map();
+      respawns = /* @__PURE__ */ new Map();
       timer = null;
       errorCount = 0;
       /** Ticks that threw while running on the interval. */
@@ -91324,6 +91326,7 @@ var init_chat_panes = __esm({
       }
       untrack(chatId) {
         this.tracked.delete(chatId);
+        this.respawns.delete(chatId);
       }
       trackedPane(chatId) {
         return this.tracked.get(chatId)?.pane;
@@ -91339,6 +91342,7 @@ var init_chat_panes = __esm({
           const owner = listed === void 0 ? null : parseChatStamp(listed.option);
           if (listed === void 0 || owner?.chatId !== chatId) {
             this.tracked.delete(chatId);
+            this.respawns.delete(chatId);
             report2.closed.push(chatId);
             try {
               this.options.onClosed(chatId);
@@ -91348,6 +91352,19 @@ var init_chat_panes = __esm({
             continue;
           }
           if (!listed.dead) continue;
+          const now = (this.options.now ?? Date.now)();
+          const recent = (this.respawns.get(chatId) ?? []).filter(
+            (at) => now - at < RESPAWN_LIMIT.windowMs
+          );
+          this.respawns.set(chatId, recent);
+          if (recent.length >= RESPAWN_LIMIT.count) {
+            report2.failed.push({
+              chatId,
+              error: `the placeholder kept exiting: ${recent.length} respawns in ${RESPAWN_LIMIT.windowMs / 1e3} s`
+            });
+            continue;
+          }
+          recent.push(now);
           try {
             run([
               "respawn-pane",
@@ -93211,7 +93228,7 @@ async function startDaemonChatRuntime(options) {
       root: defaultChatRoot(),
       socketPath: defaultChatSocketPath(),
       run: options.run,
-      cli: resolveCliCommand(),
+      cli: options.cli ?? resolveCliCommand(),
       paneEnv,
       log: options.log
     });
@@ -107243,6 +107260,7 @@ async function startEmbeddedDaemonGeneration(opts) {
     });
     const chatRuntime = await startDaemonChatRuntime({
       run: nativeGenerationTmuxRunner,
+      ...opts.chatPlaceholderCli && { cli: opts.chatPlaceholderCli },
       log: (message2) => logger.warn("chat", message2)
     });
     const workspaceOpen = new WorkspaceOpenAuthority({
