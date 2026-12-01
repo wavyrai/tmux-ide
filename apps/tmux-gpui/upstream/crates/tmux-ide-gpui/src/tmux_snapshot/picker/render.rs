@@ -20,6 +20,7 @@ impl SnapshotView {
                     | Mode::Font
                     | Mode::Theme
                     | Mode::Plugins
+                    | Mode::ForwardPort
             )
         })?;
         let theme = self.theme();
