@@ -944,6 +944,17 @@ test("prune removes nothing when it cannot tell which releases are in use", (t) 
   assert.equal(fs.existsSync(retired), false, "with a working probe it is removed");
 });
 
+test("an active installation lock stops an update at the cap before it prunes", (t) => {
+  const { prefix, run } = fixture(t);
+  const root = path.join(prefix, "share/tmux-ide");
+  assert.equal(run().status, 0);
+  assert.equal(run().status, 0);
+  const retired = addRetiredReleases(root, 6);
+  fs.mkdirSync(path.join(root, "install.lock"));
+  assert.notEqual(run().status, 0);
+  for (const release of retired) assert.ok(fs.existsSync(release), release);
+});
+
 test("the retention cap does not count a release a running process uses, and the automatic prune keeps it", async (t) => {
   const { root: home, prefix, run } = fixture(t);
   const root = path.join(prefix, "share/tmux-ide");
