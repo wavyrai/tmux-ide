@@ -490,6 +490,16 @@ fn the_chat_preview_lowers_the_gate_only_for_a_dev_try_out() {
         chat_preview_inputs(env),
         (Some("test".to_owned()), Some("1".to_owned()))
     );
+    let other = |name: &str| match name {
+        "TMUX_IDE_RUNTIME_MODE" => Some("production".to_owned()),
+        "TMUX_IDE_CHAT_PREVIEW" => Some("0".to_owned()),
+        _ => Some("1".to_owned()),
+    };
+    assert_eq!(
+        chat_preview_inputs(other),
+        (Some("production".to_owned()), Some("0".to_owned()))
+    );
+    assert_eq!(chat_preview_inputs(|_| None), (None, None));
     // Tests never turn the process-wide preview on, so the gate is the
     // release gate here.
     assert!(!knows_chat_lane(Some("2.9.29")));
