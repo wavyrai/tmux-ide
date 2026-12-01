@@ -240,14 +240,20 @@ impl Conn {
         }
     }
 
-    /// What the user asked of a chat, sent on the lane.
-    pub(in crate::tmux_snapshot) fn handle(&mut self, chat: &ChatId, event: &Event) {
+    /// What the user asked of a chat, sent on the lane. Returns a message
+    /// that did not go out (the lane is not live), for the composer to take
+    /// back.
+    pub(in crate::tmux_snapshot) fn handle(
+        &mut self,
+        chat: &ChatId,
+        event: &Event,
+    ) -> Option<String> {
         let command = match event {
             Event::Send { text, .. } => {
                 // Pictures go on the lane in a later card; a message of
                 // pictures alone has nothing to send yet.
                 if text.trim().is_empty() {
-                    return;
+                    return None;
                 }
                 // A prompt during a turn steers it; while a permission waits
                 // the daemon denies it first; a stopped chat resumes
@@ -256,22 +262,24 @@ impl Conn {
             }
             Event::Stop => ChatCommand::Cancel,
             Event::Resume | Event::CheckAgain => ChatCommand::Resume,
-            Event::Answer(answer) => match self.answer(chat, answer) {
-                Some(command) => command,
-                None => return,
-            },
+            Event::Answer(answer) => self.answer(chat, answer)?,
             Event::RetryNow => {
                 self.retry_now();
-                return;
+                return None;
             }
-            Event::OpenAgentSetup | Event::OpenSetupGuide | Event::PickImages => return,
+            Event::OpenAgentSetup | Event::OpenSetupGuide | Event::PickImages => return None,
         };
-        let Some((_, lane)) = &self.lane else {
-            return;
+        let sent = match &self.lane {
+            Some((_, lane)) => lane.send(chat, command).is_ok(),
+            None => false,
         };
-        // Not live or not followed: nothing reached the daemon, and the
-        // pane shows why (away, or opening).
-        let _ = lane.send(chat, command);
+        // Not live or not followed: nothing reached the daemon. A message
+        // goes back to the composer; a Stop or an answer is shown again by
+        // the pane as it was (the card keeps its answers).
+        match (sent, event) {
+            (false, Event::Send { text, .. }) => Some(text.clone()),
+            _ => None,
+        }
     }
 
     /// The answer to the oldest waiting permission, which the card shows.
@@ -398,6 +406,27 @@ impl Hub {
         let spawn = hub.spawn.clone().unwrap_or_else(spawn_chat_lane);
         let conn = Rc::new(RefCell::new(Conn::new(spawn)));
         hub.conns.push((host.clone(), conn.clone()));
+        // The window's chats, and so its lane, go with the window: a closed
+        // window must not keep a socket to the daemon open.
+        if let Some(view) = host.upgrade() {
+            let gone = host.entity_id();
+            cx.observe_release(&view, move |_, cx| {
+                if let Some(hub) = cx.try_global::<Hub>()
+                    && hub.conns.iter().any(|(view, _)| view.entity_id() == gone)
+                {
+                    cx.global_mut::<Hub>()
+                        .conns
+                        .retain(|(view, _)| view.entity_id() != gone);
+                }
+            })
+            .detach();
+        }
         conn
+    }
+
+    /// How many windows have chats, for the tests.
+    #[cfg(test)]
+    pub(in crate::tmux_snapshot) fn windows(cx: &App) -> usize {
+        cx.try_global::<Hub>().map_or(0, |hub| hub.conns.len())
     }
 }

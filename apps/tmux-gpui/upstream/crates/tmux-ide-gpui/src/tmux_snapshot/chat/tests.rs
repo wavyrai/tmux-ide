@@ -33,6 +33,9 @@ struct Fake {
     chats: std::collections::BTreeMap<ChatId, FakeChat>,
     sent: Vec<(ChatId, ChatCommand)>,
     spawned: usize,
+    /// Refuse every command as not live, as `ChatLane::send` does when the
+    /// lane dropped between the frame and the send.
+    refuse: bool,
 }
 
 #[derive(Clone, Default)]
@@ -52,6 +55,10 @@ impl Lane for FakeLane {
     }
     fn send(&self, chat: &ChatId, command: ChatCommand) -> Result<RequestId, SendError> {
         let mut fake = self.0.borrow_mut();
+        // As `ChatLane::send`: nothing goes out unless the lane is live.
+        if fake.refuse || fake.lane.is_some_and(|lane| lane != LaneState::Live) {
+            return Err(SendError::NotLive);
+        }
         fake.sent.push((chat.clone(), command));
         Ok(RequestId(fake.sent.len() as u64))
     }
@@ -492,7 +499,19 @@ fn typing_on_a_selected_chat_goes_to_its_composer(cx: &mut TestAppContext) {
             option_id: "yes".into()
         }]
     );
+    // Cmd+Backspace from the terminal's focus denies it (decision 2).
+    cx.simulate_keystrokes("cmd-backspace");
+    assert_eq!(
+        lane.sent(),
+        [ChatCommand::Answer {
+            key: herdr_client::tmux_daemon::PermissionKey(1),
+            option_id: "no".into()
+        }]
+    );
     assert_eq!(inputs(&receiver), Vec::<String>::new());
+    // Check again (not installed) starts the agent again.
+    pane(&view, cx).update(cx, |_, cx| cx.emit(Event::CheckAgain));
+    assert_eq!(lane.sent(), [ChatCommand::Resume]);
 }
 
 /// #895 decision 8 and review-886's N2: the card's answers show only while
@@ -616,4 +635,194 @@ fn a_lane_is_kept_only_while_a_chat_is_followed(cx: &mut TestAppContext) {
     assert_eq!(chats.follows(), 0);
     chats.sync(source(), Machine::this_mac(), wake);
     assert_eq!(chats.lane_state(), None, "the last chat went, and its lane");
+}
+
+/// Review item 3: while the lane connects, the composer sends nothing and
+/// keeps the draft; and a message the lane refuses after all (it dropped
+/// between the frame and the send) comes back to the composer, which says
+/// it was not sent.
+#[gpui::test]
+fn a_message_is_never_lost_to_a_lane_that_is_not_live(cx: &mut TestAppContext) {
+    let mut open = open(cx, true);
+    live(&mut open);
+    let Open { view, lane, cx, .. } = open;
+    click_chat(cx);
+    lane.0.borrow_mut().lane = Some(LaneState::Connecting);
+    tick(&view, cx);
+    draw(cx);
+    let vm = cx.update(|_, cx| chat_of(&view, cx).read(cx).view_model().clone());
+    assert_eq!(vm.link, Link::Connecting);
+    assert!(
+        vm.placeholder().starts_with("Connecting to This Mac"),
+        "{}",
+        vm.placeholder()
+    );
+    cx.simulate_keystrokes("h i enter");
+    assert_eq!(lane.sent(), Vec::<ChatCommand>::new());
+    let draft = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| {
+            chat_of(&view, cx)
+                .read(cx)
+                .field()
+                .read(cx)
+                .content()
+                .to_string()
+        })
+    };
+    assert_eq!(draft(cx), "hi", "the draft was kept");
+    // Live again, but the send is refused: the message comes back.
+    lane.0.borrow_mut().lane = Some(LaneState::Live);
+    lane.0.borrow_mut().refuse = true;
+    tick(&view, cx);
+    draw(cx);
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert_eq!(draft(cx), "hi", "the refused message came back");
+    let unsent = cx.update(|_, cx| chat_of(&view, cx).read(cx).shows_unsent(cx));
+    assert!(unsent, "the composer says it was not sent");
+    // It goes out once the lane takes it.
+    lane.0.borrow_mut().refuse = false;
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert!(matches!(lane.sent().as_slice(), [ChatCommand::Prompt { text, .. }] if text == "hi"),);
+    assert_eq!(draft(cx), "");
+}
+
+/// Review item 2: a refused subscription keeps what the store had, a
+/// waiting permission included, but nothing can answer it.
+#[gpui::test]
+fn a_refused_chat_shows_its_permission_without_answers(cx: &mut TestAppContext) {
+    let mut open = open(cx, true);
+    live(&mut open);
+    open.lane.edit(|chat| {
+        chat.items.push(waiting(3));
+        chat.status = Some(status("waiting"));
+    });
+    let Open { view, lane, cx, .. } = open;
+    click_chat(cx);
+    for refused in [ChatLink::UnknownChat, ChatLink::TooMany] {
+        lane.edit(|chat| chat.link = refused);
+        tick(&view, cx);
+        draw(cx);
+        let vm = cx.update(|_, cx| chat_of(&view, cx).read(cx).view_model().clone());
+        assert!(!vm.answers_shown(), "{refused:?}");
+        assert!(
+            cx.debug_bounds("chat-permission-held").is_some(),
+            "{refused:?}"
+        );
+        cx.simulate_keystrokes("cmd-enter");
+        assert_eq!(lane.sent(), Vec::<ChatCommand>::new(), "{refused:?}");
+    }
+}
+
+/// Review item 4: a closed window takes its chats, and its lane, with it.
+#[gpui::test]
+fn a_closed_window_closes_its_lane(cx: &mut TestAppContext) {
+    let mut open = open(cx, true);
+    live(&mut open);
+    let Open {
+        view,
+        receiver,
+        lane,
+        cx,
+    } = open;
+    drop((view, receiver));
+    assert_eq!(cx.update(|_, cx| Hub::windows(cx)), 1);
+    // The test and the hub's spawner hold the fake lane, and so does the
+    // window's open lane.
+    let held = Rc::strong_count(&lane.0);
+    assert_eq!(held, 3, "the window holds the lane");
+    cx.update(|window, _| window.remove_window());
+    let app: &mut TestAppContext = cx;
+    app.run_until_parked();
+    assert_eq!(app.update(|cx| Hub::windows(cx)), 0);
+    assert_eq!(Rc::strong_count(&lane.0), 2, "the lane outlived its window");
+}
+
+/// Review item 5 (c), (d): a pane whose badge names another chat follows
+/// that one and lets go of the old; on Home, or when the window stops
+/// browsing, the lane closes.
+#[gpui::test]
+fn the_lane_follows_what_the_window_shows(cx: &mut TestAppContext) {
+    let mut open = open(cx, true);
+    live(&mut open);
+    let Open { view, lane, cx, .. } = open;
+    let other = ChatId::try_from("chat_window0002".to_owned()).unwrap();
+    view.update(cx, |view, cx| {
+        view.browser_state.chat_panes.insert(
+            "pane-a".into(),
+            ChatBadge {
+                chat_id: other.clone(),
+                harness: ChatHarness::ClaudeCode,
+            },
+        );
+        cx.notify();
+    });
+    draw(cx);
+    tick(&view, cx);
+    let chats: Vec<ChatId> = lane.0.borrow().chats.keys().cloned().collect();
+    assert_eq!(chats, [other], "the old chat is still followed");
+    let lane_state = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| {
+            let conn = Hub::conn(&view.downgrade(), cx);
+            conn.borrow().lane_state()
+        })
+    };
+    assert_eq!(lane_state(cx), Some(LaneState::Live));
+    view.update(cx, |view, _| {
+        view.browser_state.surface = browser::Surface::Home
+    });
+    tick(&view, cx);
+    assert_eq!(lane_state(cx), None, "Home kept the lane");
+    view.update(cx, |view, _| {
+        view.browser_state.surface = browser::Surface::Workspace
+    });
+    tick(&view, cx);
+    assert_eq!(lane_state(cx), Some(LaneState::Live));
+    view.update(cx, |view, _| view.browsing = false);
+    tick(&view, cx);
+    assert_eq!(
+        lane_state(cx),
+        None,
+        "a window that stopped browsing kept the lane"
+    );
+}
+
+/// Review item 5 (a), (b): a window that moves to another machine drops the
+/// old machine's lane and follows its chats on the new one; a chat opened
+/// while the lane is up subscribes at once.
+#[gpui::test]
+fn a_lane_belongs_to_one_machine_and_takes_new_chats(cx: &mut TestAppContext) {
+    let lanes: Rc<RefCell<Vec<FakeLane>>> = Rc::default();
+    let made = lanes.clone();
+    let spawn: conn::Spawn = Rc::new(move |_, _| {
+        let lane = FakeLane::default();
+        made.borrow_mut().push(lane.clone());
+        Some(Box::new(lane) as Box<dyn Lane>)
+    });
+    let mut chats = conn::Conn::new(spawn);
+    let source = |path: &str| Some(CatalogSource::Local(path.into()));
+    let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(|| {});
+    cx.update(|cx| cx.set_global(crate::tmux_snapshot::design::palette(&Theme::default())));
+    let (first, cx) = cx.add_window_view(|_, cx| ChatPane::new(opening(), cx));
+    let second = cx.new(|cx| ChatPane::new(opening(), cx));
+    chats.follow(chat_id(), ChatHarness::ClaudeCode, &first);
+    chats.sync(source("/a/daemon.json"), Machine::this_mac(), wake.clone());
+    assert_eq!(lanes.borrow().len(), 1);
+    let other = ChatId::try_from("chat_window0002".to_owned()).unwrap();
+    chats.follow(other.clone(), ChatHarness::ClaudeCode, &second);
+    assert!(
+        lanes.borrow()[0].0.borrow().chats.contains_key(&other),
+        "a chat opened on a live lane did not subscribe"
+    );
+    chats.sync(source("/b/daemon.json"), Machine::this_mac(), wake);
+    let lanes = lanes.borrow();
+    assert_eq!(lanes.len(), 2, "no lane to the new machine");
+    assert_eq!(
+        Rc::strong_count(&lanes[0].0),
+        1,
+        "the old machine's lane was kept"
+    );
+    let followed: Vec<ChatId> = lanes[1].0.borrow().chats.keys().cloned().collect();
+    assert_eq!(followed, [chat_id(), other]);
 }

@@ -50,6 +50,9 @@ pub(crate) struct ChatPane {
     /// Whether the pane was narrower than 620 px when it last painted.
     compact: Rc<Cell<bool>>,
     _field: Subscription,
+    /// A message the chat could not send, put back in the composer: the hint
+    /// says so while the draft is still that text.
+    unsent: Option<String>,
     /// How many times the pane rendered: the render-count tests read it.
     pub(crate) renders: usize,
     /// How many view models the pane took: a streamed token takes none.
@@ -98,6 +101,7 @@ impl ChatPane {
             compact: Rc::default(),
             vm,
             _field: subscription,
+            unsent: None,
             renders: 0,
             #[cfg(test)]
             view_models: 0,
@@ -177,6 +181,24 @@ impl ChatPane {
         self.vm.primary(self.draft_empty(cx))
     }
 
+    /// A sent message that did not go out: it goes back in the composer,
+    /// and the hint says it was not sent.
+    pub(crate) fn restore_draft(&mut self, text: &str, cx: &mut Context<Self>) {
+        let restored = match self.field.read(cx).content().trim().is_empty() {
+            true => text.to_owned(),
+            false => format!("{text}\n{}", self.field.read(cx).content()),
+        };
+        self.field
+            .update(cx, |field, cx| field.set_content(restored.clone(), cx));
+        self.unsent = Some(restored);
+        cx.notify();
+    }
+
+    /// Whether the hint says a message was not sent.
+    pub(crate) fn shows_unsent(&self, cx: &App) -> bool {
+        self.unsent.as_deref() == Some(self.field.read(cx).content().as_ref())
+    }
+
     /// Sends the draft, if anything can be sent now.
     pub(crate) fn send(&mut self, cx: &mut Context<Self>) {
         let Some(kind) = self.vm.send_kind(self.draft_empty(cx)) else {
@@ -184,6 +206,7 @@ impl ChatPane {
         };
         let text = self.field.read(cx).content().to_string();
         self.field.update(cx, |field, cx| field.clear(cx));
+        self.unsent = None;
         cx.emit(Event::Send {
             text,
             images: std::mem::take(&mut self.attachments),
@@ -256,7 +279,7 @@ impl ChatPane {
         };
         let theme = style::theme(cx);
         let away = self.vm.away().then_some(self.vm.machine.name.as_str());
-        let opening = self.vm.link == model::Link::Opening;
+        let held = self.vm.answers_held();
         let this = cx.entity();
         let handlers = permission::Handlers {
             toggle_always: Rc::new({
@@ -288,7 +311,7 @@ impl ChatPane {
                 permission::Card {
                     permission: &request,
                     away,
-                    opening,
+                    held,
                     always: self.always,
                     more_open: self.more_open,
                 },
@@ -413,7 +436,12 @@ impl ChatPane {
                 field: &self.field,
                 attachments: &self.attachments,
                 primary: self.primary(cx),
-                hint: self.vm.hint(self.draft_empty(cx)),
+                hint: match self.shows_unsent(cx) {
+                    true => {
+                        "Not sent: the chat was not connected. Your message is back here.".into()
+                    }
+                    false => self.vm.hint(self.draft_empty(cx)),
+                },
                 off: self.vm.away(),
             },
             handlers,

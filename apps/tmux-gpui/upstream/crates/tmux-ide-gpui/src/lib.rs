@@ -56,9 +56,7 @@ pub use tmux_snapshot::visual_capture::perf::{AllocCounter, SCENARIOS, perf_benc
 
 pub fn run_tmux() -> std::process::ExitCode {
     // A dev try-out of chat panes against a daemon built from source (#895).
-    let mode = std::env::var("TMUX_IDE_RUNTIME_MODE").ok();
-    let flag = std::env::var("TMUX_IDE_CHAT_PREVIEW").ok();
-    if herdr_client::tmux_daemon::enable_chat_preview(mode.as_deref(), flag.as_deref()) {
+    if herdr_client::tmux_daemon::enable_chat_preview_from(|name| std::env::var(name).ok()) {
         eprintln!("tmux-ide: chat preview on: a 2.9.29 daemon is asked for the chat lane");
     }
     tmux_cli::run(std::env::args_os().skip(1).collect())

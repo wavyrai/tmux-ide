@@ -124,8 +124,11 @@ impl Panel for ChatPanel {
             conn.follow(chat.clone(), badge.harness, &self.body);
             drop(conn);
             let (sender, events) = (self.conn.clone(), chat.clone());
-            self._events = Some(cx.subscribe(&self.body, move |_, event: &Event, _| {
-                sender.borrow_mut().handle(&events, event);
+            self._events = Some(cx.subscribe(&self.body, move |pane, event: &Event, cx| {
+                let unsent = sender.borrow_mut().handle(&events, event);
+                if let Some(text) = unsent {
+                    pane.update(cx, |pane, cx| pane.restore_draft(&text, cx));
+                }
             }));
             self.chat = Some(chat);
         }

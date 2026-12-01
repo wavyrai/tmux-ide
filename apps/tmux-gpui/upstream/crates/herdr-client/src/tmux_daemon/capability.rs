@@ -254,15 +254,36 @@ const CHAT_PREVIEW_SINCE: [u64; 3] = [2, 9, 29];
 /// decides, so a released 2.9.29 daemon, which has no lane, gets none.
 /// Returns whether it took effect.
 pub fn enable_chat_preview(runtime_mode: Option<&str>, flag: Option<&str>) -> bool {
+    enable_chat_preview_in(&CHAT_PREVIEW, runtime_mode, flag)
+}
+/// [`enable_chat_preview`] with the process's own environment, read through
+/// `var` (`std::env::var` in the app).
+pub fn enable_chat_preview_from(var: impl Fn(&str) -> Option<String>) -> bool {
+    let (mode, flag) = chat_preview_inputs(var);
+    enable_chat_preview(mode.as_deref(), flag.as_deref())
+}
+/// The two variables the preview reads: the runtime mode and its own flag.
+fn chat_preview_inputs(var: impl Fn(&str) -> Option<String>) -> (Option<String>, Option<String>) {
+    (var("TMUX_IDE_RUNTIME_MODE"), var("TMUX_IDE_CHAT_PREVIEW"))
+}
+fn enable_chat_preview_in(
+    gate: &AtomicBool,
+    runtime_mode: Option<&str>,
+    flag: Option<&str>,
+) -> bool {
     let on = chat_preview_wanted(runtime_mode, flag);
     if on {
-        CHAT_PREVIEW.store(true, Ordering::Relaxed);
+        gate.store(true, Ordering::Relaxed);
     }
     on
 }
+/// The runtime modes that isolate the app from the user's own state, as
+/// the runtime namespace lists them (`config_namespace.rs`). Anything else,
+/// production or a mode the namespace does not know, keeps the release gate.
+const ISOLATED_MODES: [&str; 5] = ["development", "test", "smoke", "testdrive", "performance"];
 fn chat_preview_wanted(runtime_mode: Option<&str>, flag: Option<&str>) -> bool {
     let mode = runtime_mode.map(str::trim).unwrap_or_default();
-    !mode.is_empty() && mode != "production" && flag == Some("1")
+    ISOLATED_MODES.contains(&mode) && flag == Some("1")
 }
 /// Whether `product_version` is a plain release number at least `since`.
 fn release_at_least(product_version: Option<&str>, since: [u64; 3]) -> bool {

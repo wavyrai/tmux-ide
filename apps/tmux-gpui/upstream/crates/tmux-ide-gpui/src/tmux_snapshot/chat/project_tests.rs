@@ -131,9 +131,21 @@ fn a_waiting_permission_shows_its_answers_only_while_live() {
         (LaneState::Live, ChatLink::Live, Link::Live, true),
         (LaneState::Live, ChatLink::Opening, Link::Opening, false),
         (
+            LaneState::Live,
+            ChatLink::UnknownChat,
+            Link::Gone(Gone::UnknownChat),
+            false,
+        ),
+        (
+            LaneState::Live,
+            ChatLink::TooMany,
+            Link::Gone(Gone::TooMany),
+            false,
+        ),
+        (
             LaneState::Connecting,
             ChatLink::Opening,
-            Link::Opening,
+            Link::Connecting,
             false,
         ),
         (
@@ -177,6 +189,9 @@ fn a_waiting_permission_shows_its_answers_only_while_live() {
         assert_eq!(vm.link, shown, "{lane:?} {chat:?}");
         assert_eq!(vm.answers_shown(), answers, "{lane:?} {chat:?}");
         assert!(vm.permission.is_some(), "the request shows in every state");
+        // Only a link that is up sends (review item 3).
+        let sends = matches!(shown, Link::Live | Link::Opening);
+        assert_eq!(vm.send_kind(false).is_some(), sends, "{lane:?} {chat:?}");
     }
 }
 

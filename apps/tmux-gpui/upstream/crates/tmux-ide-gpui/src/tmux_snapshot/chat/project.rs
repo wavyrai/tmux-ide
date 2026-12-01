@@ -2,7 +2,7 @@
 //! kit's [`ViewModel`]. Pure, so tests build it from recorded items.
 use super::diff;
 use crate::chat_kit::model::{
-    self, Agent, AgentKind, Install, Item, Link, Machine, Missing, Notice, Permission,
+    self, Agent, AgentKind, Gone, Install, Item, Link, Machine, Missing, Notice, Permission,
     PermissionOption as KitOption, Presence, Step, StepStatus, Turn, ViewModel,
 };
 use herdr_client::tmux_daemon::{
@@ -86,9 +86,13 @@ pub(super) fn link(lane: LaneState, chat: ChatLink) -> Link {
             attempt: 0,
             next_in: Duration::from_secs(600),
         },
-        LaneState::Connecting => Link::Opening,
+        LaneState::Connecting => Link::Connecting,
         LaneState::Live => match chat {
-            ChatLink::Live | ChatLink::UnknownChat | ChatLink::TooMany => Link::Live,
+            ChatLink::Live => Link::Live,
+            // The daemon refused the subscription; the store keeps what it
+            // had, so a permission may show, but nothing can answer it.
+            ChatLink::UnknownChat => Link::Gone(Gone::UnknownChat),
+            ChatLink::TooMany => Link::Gone(Gone::TooMany),
             ChatLink::Opening => Link::Opening,
             ChatLink::Away => Link::Away {
                 attempt: 0,

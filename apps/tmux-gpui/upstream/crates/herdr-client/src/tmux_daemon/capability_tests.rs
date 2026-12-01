@@ -455,16 +455,41 @@ fn the_chat_preview_lowers_the_gate_only_for_a_dev_try_out() {
     for (mode, flag, on) in [
         (Some("test"), Some("1"), true),
         (Some("development"), Some("1"), true),
+        (Some("smoke"), Some("1"), true),
+        (Some("testdrive"), Some("1"), true),
+        (Some("performance"), Some("1"), true),
         (Some(" test "), Some("1"), true),
         (Some("production"), Some("1"), false),
+        (Some(" production "), Some("1"), false),
+        (Some("Production"), Some("1"), false),
+        (Some("prod"), Some("1"), false),
+        (Some("Test"), Some("1"), false),
         (None, Some("1"), false),
         (Some(""), Some("1"), false),
         (Some("test"), None, false),
         (Some("test"), Some("true"), false),
         (Some("test"), Some("0"), false),
     ] {
-        assert_eq!(chat_preview_wanted(mode, flag), on, "{mode:?} {flag:?}");
+        // The gate itself: what enable_chat_preview sets, on a gate of the
+        // test's own (the process's gate stays off for every other test).
+        let gate = AtomicBool::new(false);
+        assert_eq!(
+            enable_chat_preview_in(&gate, mode, flag),
+            on,
+            "{mode:?} {flag:?}"
+        );
+        assert_eq!(gate.load(Ordering::Relaxed), on, "{mode:?} {flag:?}");
     }
+    // The app reads exactly these two variables.
+    let env = |name: &str| match name {
+        "TMUX_IDE_RUNTIME_MODE" => Some("test".to_owned()),
+        "TMUX_IDE_CHAT_PREVIEW" => Some("1".to_owned()),
+        _ => None,
+    };
+    assert_eq!(
+        chat_preview_inputs(env),
+        (Some("test".to_owned()), Some("1".to_owned()))
+    );
     // Tests never turn the process-wide preview on, so the gate is the
     // release gate here.
     assert!(!knows_chat_lane(Some("2.9.29")));

@@ -25,8 +25,8 @@ pub(crate) struct Card<'a> {
     pub permission: &'a Permission,
     /// `Some(machine)` while that machine is away: no answers.
     pub away: Option<&'a str>,
-    /// The chat's state is on its way: no answers until it is live.
-    pub opening: bool,
+    /// No answers until the chat is live, and why (`ViewModel::answers_held`).
+    pub held: Option<&'static str>,
     pub always: bool,
     pub more_open: bool,
 }
@@ -35,7 +35,7 @@ pub(crate) fn card(card: Card, handlers: Handlers, theme: &Theme) -> Div {
     let Card {
         permission,
         away,
-        opening,
+        held,
         always,
         more_open,
     } = card;
@@ -85,12 +85,14 @@ pub(crate) fn card(card: Card, handlers: Handlers, theme: &Theme) -> Div {
             .text_size(px(12.))
             .text_color(theme.text_muted)
             .child(format!("You can answer when {machine} is back.")),
-        None if opening => div()
-            .debug_selector(|| "chat-permission-opening".into())
-            .text_size(px(12.))
-            .text_color(theme.text_muted)
-            .child("Checking this request is still waiting…"),
-        None => answers(permission, always, more_open, handlers, theme),
+        None => match held {
+            Some(held) => div()
+                .debug_selector(|| "chat-permission-held".into())
+                .text_size(px(12.))
+                .text_color(theme.text_muted)
+                .child(held),
+            None => answers(permission, always, more_open, handlers, theme),
+        },
     };
     div()
         .debug_selector(|| "chat-permission".into())
