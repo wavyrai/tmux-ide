@@ -1,0 +1,306 @@
+//! The seam with a second kind that only these tests know: what the host
+//! does for any kind (input, icon, header, placement, teardown), with the
+//! kind supplying nothing but its own file.
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+use super::*;
+use crate::tmux_snapshot::{fit_test_support::fixture_view, keys::Input};
+use core::prelude::v1::test;
+use std::{
+    cell::RefCell,
+    sync::{Arc, mpsc},
+};
+
+thread_local! {
+    /// What the stub kind claims, by pane.
+    static CLAIMS: RefCell<BTreeMap<String, Claim>> = RefCell::default();
+    /// Every key the stub panels were given.
+    static KEYS: RefCell<Vec<String>> = RefCell::default();
+}
+
+struct Stub;
+static STUB: Stub = Stub;
+
+impl PanelKind for Stub {
+    fn name(&self) -> &'static str {
+        "stub"
+    }
+    fn claim(&self, pane: &str, _: &browser::State) -> Option<Claim> {
+        CLAIMS.with(|claims| claims.borrow().get(pane).copied())
+    }
+    fn icon(&self, _: &str, _: &browser::State) -> &'static str {
+        "icons/stub.svg"
+    }
+    fn open(&self, _: &str, _: WeakEntity<SnapshotView>, cx: &mut App) -> Box<dyn Panel> {
+        Box::new(StubPanel {
+            body: cx.new(|_| StubBody),
+        })
+    }
+}
+
+struct StubBody;
+impl Render for StubBody {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().size_full().debug_selector(|| "stub-body".into())
+    }
+}
+
+struct StubPanel {
+    body: Entity<StubBody>,
+}
+impl Panel for StubPanel {
+    fn kind(&self) -> &'static str {
+        "stub"
+    }
+    fn sync(&mut self, _: &browser::State, _: &Theme, _: &mut App) -> bool {
+        false
+    }
+    fn body(&self) -> AnyView {
+        self.body.clone().into()
+    }
+    fn header(&self, _: &Host, _: &mut App) -> Option<AnyElement> {
+        Some(
+            div()
+                .debug_selector(|| "stub-header".into())
+                .into_any_element(),
+        )
+    }
+    /// Takes nothing: the host must swallow the keys itself.
+    fn key(&mut self, event: &KeyDownEvent, _: &Host, _: &mut Window, _: &mut App) -> bool {
+        KEYS.with(|keys| keys.borrow_mut().push(event.keystroke.unparse()));
+        false
+    }
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+}
+
+fn claim(pane: &str, claim: Option<Claim>) {
+    CLAIMS.with(|claims| {
+        let mut claims = claims.borrow_mut();
+        match claim {
+            Some(claim) => claims.insert(pane.into(), claim),
+            None => claims.remove(pane),
+        };
+    });
+}
+
+/// One pane, selected and focused, with the stub kind registered.
+fn open(
+    cx: &mut TestAppContext,
+) -> (
+    Entity<SnapshotView>,
+    mpsc::Receiver<browser::Command>,
+    &mut VisualTestContext,
+) {
+    use herdr_client::protocol::{CellData, FrameData};
+    CLAIMS.with(|claims| claims.borrow_mut().clear());
+    KEYS.with(|keys| keys.borrow_mut().clear());
+    let (sender, receiver) = mpsc::sync_channel(64);
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        fixture_view(
+            window,
+            cx,
+            sender,
+            7,
+            browser::State {
+                surface: browser::Surface::Workspace,
+                ..Default::default()
+            },
+        )
+    });
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.panels.register(&STUB);
+            let frame = Arc::new(FrameData {
+                width: 11,
+                height: 9,
+                cursor: None,
+                hyperlinks: vec![],
+                graphics: vec![],
+                cells: vec![
+                    CellData {
+                        symbol: " ".into(),
+                        fg: 0,
+                        bg: 0,
+                        modifier: 0,
+                        skip: false,
+                        hyperlink: None
+                    };
+                    99
+                ],
+            });
+            let frame = crate::tmux_snapshot::display_frame::DisplayFrame::Legacy(frame);
+            view.frame = Some(frame.clone());
+            view.browser_state.frame = Some(frame);
+            view.browser_state.request = 7;
+            view.browser_state.input_ready = true;
+            view.browser_state.selected_session = Some("session".into());
+            view.browser_state.regions =
+                serde_json::from_str(r#"[{"id":"pane-a","left":0,"top":0,"width":11,"height":9}]"#)
+                    .unwrap();
+            view.browser_state.panes = vec![browser::Choice {
+                id: "pane-a".into(),
+                label: "pane-a".into(),
+                pane_count: None,
+                window_id: Some("window".into()),
+                browser_icon: None,
+                display_name_source: None,
+                window_label: None,
+                largest_window: None,
+            }];
+            view.browser_state.selected_pane = Some("pane-a".into());
+            view.input_geometry = Some((
+                Bounds::new(point(px(0.), px(0.)), size(px(500.), px(500.))),
+                Bounds::default(),
+            ));
+            view.input_cell_width = Some(10.);
+            view.painted_frame = view.frame.clone();
+            view.terminal_click(
+                &MouseDownEvent {
+                    position: view.test_cell_point(0.5, 0.25),
+                    button: MouseButton::Left,
+                    ..Default::default()
+                },
+                window,
+                cx,
+            );
+        })
+    });
+    (view, receiver, cx)
+}
+
+/// Keys, a paste, queued input and IME text, and what reached the pane.
+fn type_everything(
+    view: &Entity<SnapshotView>,
+    receiver: &mpsc::Receiver<browser::Command>,
+    cx: &mut VisualTestContext,
+) -> Vec<String> {
+    cx.update(|_, cx| cx.write_to_clipboard(ClipboardItem::new_string("rm -rf x".into())));
+    receiver.try_iter().for_each(drop);
+    cx.simulate_keystrokes("q enter ctrl-c alt-b space tab cmd-v");
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            use gpui::EntityInputHandler as _;
+            view.replace_and_mark_text_in_range(None, "か", None, window, cx);
+            view.replace_text_in_range(None, "漢字", window, cx);
+            view.queue_input(Input::Paste("rm -rf x\n".into()), cx);
+            view.queue_input(Input::Key("Enter".into()), cx);
+        })
+    });
+    receiver
+        .try_iter()
+        .filter_map(|c| match c {
+            browser::Command::Input { input, .. } if !matches!(input, Input::Resize { .. }) => {
+                Some(format!("{input:?}"))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+fn draw(cx: &mut VisualTestContext) {
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+}
+
+#[gpui::test]
+fn a_painted_panel_of_any_kind_keeps_all_input_from_its_pane(cx: &mut TestAppContext) {
+    let (view, receiver, cx) = open(cx);
+    claim("pane-a", Some(Claim::Painted));
+    // Before any frame mounts a body: the claim alone guards the pane.
+    assert!(view.read_with(cx, |view, _| view.panel_owns_input()));
+    assert_eq!(type_everything(&view, &receiver, cx), Vec::<String>::new());
+    // The stub saw the keys, and took none of them.
+    let keys = KEYS.with(|keys| keys.borrow().clone());
+    assert!(keys.contains(&"ctrl-c".to_owned()), "{keys:?}");
+    assert!(keys.contains(&"cmd-v".to_owned()), "{keys:?}");
+    draw(cx);
+    assert_eq!(type_everything(&view, &receiver, cx), Vec::<String>::new());
+}
+
+/// The control: the same input reaches a pane no panel paints over, and a
+/// pane whose panel is only kept.
+#[gpui::test]
+fn a_pane_without_a_painted_panel_takes_input(cx: &mut TestAppContext) {
+    let (view, receiver, cx) = open(cx);
+    assert!(!type_everything(&view, &receiver, cx).is_empty());
+    claim("pane-a", Some(Claim::Kept));
+    view.update(cx, |_, cx| cx.notify());
+    draw(cx);
+    assert!(!view.read_with(cx, |view, _| view.panel_owns_input()));
+    assert!(!type_everything(&view, &receiver, cx).is_empty());
+    assert!(
+        cx.debug_bounds("stub:pane-a").is_none(),
+        "a kept panel paints"
+    );
+}
+
+#[gpui::test]
+fn the_host_places_a_panel_and_gives_it_its_icon_and_header(cx: &mut TestAppContext) {
+    let (view, _receiver, cx) = open(cx);
+    claim("pane-a", Some(Claim::Painted));
+    view.update(cx, |_, cx| cx.notify());
+    draw(cx);
+    let shell = cx.debug_bounds("stub:pane-a").expect("the shell is placed");
+    let body = cx.debug_bounds("stub-body").expect("the body is mounted");
+    assert_eq!(shell, body);
+    assert!(
+        cx.debug_bounds("stub-header").is_some(),
+        "the header is the stub's"
+    );
+    view.update(cx, |view, cx| {
+        assert_eq!(view.panel_icon("pane-a"), Some("icons/stub.svg"));
+        assert!(view.browser_header("pane-a", cx).is_some());
+    });
+}
+
+#[gpui::test]
+fn a_panel_goes_when_its_kind_lets_go_of_the_pane(cx: &mut TestAppContext) {
+    let (view, receiver, cx) = open(cx);
+    claim("pane-a", Some(Claim::Painted));
+    view.update(cx, |_, cx| cx.notify());
+    draw(cx);
+    let body = view.read_with(cx, |view, _| {
+        let panel = view.panels.get("pane-a").unwrap();
+        panel
+            .as_any()
+            .downcast_ref::<StubPanel>()
+            .unwrap()
+            .body
+            .downgrade()
+    });
+    claim("pane-a", None);
+    view.update(cx, |_, cx| cx.notify());
+    draw(cx);
+    assert!(view.read_with(cx, |view, _| view.panels.get("pane-a").is_none()));
+    assert!(cx.debug_bounds("stub:pane-a").is_none());
+    cx.run_until_parked();
+    assert!(body.upgrade().is_none(), "the body entity was released");
+    assert!(view.read_with(cx, |view, _| view.panel_icon("pane-a").is_none()));
+    assert!(!type_everything(&view, &receiver, cx).is_empty());
+}
+
+/// The reader is asked first: a pane both kinds claim is the reader's.
+#[gpui::test]
+fn the_first_registered_kind_owns_a_pane(cx: &mut TestAppContext) {
+    let (view, _receiver, cx) = open(cx);
+    claim("pane-a", Some(Claim::Painted));
+    view.update(cx, |view, cx| {
+        view.browser_state.readers.insert(
+            "pane-a".into(),
+            Arc::new(crate::tmux_snapshot::reader::Published {
+                name: "notes.md".into(),
+                status: crate::tmux_snapshot::reader::Status::Ready,
+                doc: Some(Arc::new(bezel_markdown::parse("# Notes\n"))),
+                generation: 1,
+                ..Default::default()
+            }),
+        );
+        cx.notify();
+    });
+    draw(cx);
+    assert!(cx.debug_bounds("reader:pane-a").is_some());
+    assert!(cx.debug_bounds("stub:pane-a").is_none());
+    view.read_with(cx, |view, _| {
+        assert_eq!(view.panel_icon("pane-a"), Some("icons/note.svg"));
+    });
+}

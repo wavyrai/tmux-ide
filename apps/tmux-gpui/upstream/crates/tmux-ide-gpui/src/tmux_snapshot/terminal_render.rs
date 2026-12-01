@@ -404,7 +404,7 @@ impl SnapshotView {
                 )
                 .size_full(),
             )
-            .children(self.reader_overlays(width, window, cx))
+            .children(self.panel_overlays(width, cx))
             .children(self.pane_header_labels(width, cx))
             .children(self.pane_close_card(window, cx))
             .children(self.divider_handles(width))

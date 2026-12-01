@@ -141,9 +141,9 @@ impl SnapshotView {
         {
             return;
         }
-        // A reader pane (#756) takes every other key; nothing typed reaches `tmux-ide show`.
-        if self.reader_owns_input() {
-            self.reader_key(event, window, cx);
+        // A pane panel takes every other key; nothing typed reaches the program below it.
+        if self.panel_owns_input() {
+            self.panel_key(event, window, cx);
             return;
         }
         self.cancel_tab_focus_restore();
@@ -342,7 +342,7 @@ impl SnapshotView {
             }
             return;
         }
-        if terminal && (self.selection.is_some() || self.reader_owns_input()) {
+        if terminal && (self.selection.is_some() || self.panel_owns_input()) {
             super::renderer_probe::runtime::rejected();
             return;
         }

@@ -57,6 +57,7 @@ mod pane_cards;
 mod pane_chrome;
 mod pane_close;
 mod pane_move;
+mod pane_panel;
 mod pane_shortcuts;
 mod pending_input;
 mod picker;
@@ -365,7 +366,7 @@ fn show_owned(
                         header_controls: Default::default(),
                         painter: Rc::new(RefCell::new(TerminalPainter::default())),
                         _task: task,
-                        reader: Default::default(),
+                        panels: Default::default(),
                         _browser_task: browser_task,
                         browsing: browser.is_some(),
                         terminal_focus: cx.focus_handle(),
@@ -521,7 +522,7 @@ struct SnapshotView {
     _browser_task: Option<Task<()>>,
     _task: Option<Task<()>>,
     painter: Rc<RefCell<TerminalPainter>>,
-    reader: reader::Views,
+    panels: pane_panel::Panels,
 }
 impl SnapshotView {
     /// The window became active or inactive: drop transient gestures and

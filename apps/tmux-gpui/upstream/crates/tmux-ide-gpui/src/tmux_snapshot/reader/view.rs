@@ -1,188 +1,213 @@
-//! The reader's paint, header and keys. Selection, scroll and find belong to the
-//! window; the document belongs to the worker's publication.
+//! The reader as a pane panel (#865): its kind, and its body as its own
+//! entity. Selection, scroll, find and the reload notice belong to the body;
+//! the document belongs to the worker's publication. The header is in
+//! `header.rs` and the keys in `keys.rs`.
 use super::{Published, Status, find};
-use crate::{search_input::SearchInput, tmux_snapshot::SnapshotView};
+use crate::{
+    config::Theme,
+    search_input::SearchInput,
+    tmux_snapshot::{
+        SnapshotView, browser,
+        pane_panel::{Claim, Host, Panel, PanelKind},
+    },
+};
 use bezel_markdown::{
     Annotation, BlockLayouts, Cursor, Editing, Part, RevealMode, Selection,
     render::selectable::{self, Pointer},
 };
 use gpui::{prelude::*, *};
+#[cfg(any(test, feature = "visual-capture"))]
+use std::any::Any;
 use std::{
-    collections::HashMap,
     rc::Rc,
     sync::Arc,
     time::{Duration, Instant},
 };
 
 /// Side padding of the text column, and its widest measure.
-const SIDE: f32 = 28.;
+pub(super) const SIDE: f32 = 28.;
 const COLUMN: f32 = 720.;
 /// How long "Updated just now" stays after a reload.
-const UPDATED_FOR: Duration = Duration::from_secs(3);
-/// One arrow-key step.
-const LINE: f32 = 40.;
+pub(super) const UPDATED_FOR: Duration = Duration::from_secs(3);
 
-#[derive(Default)]
-struct PaneView {
-    scroll: ScrollHandle,
-    layouts: BlockLayouts,
-    selection: Option<Selection>,
-    dragging: bool,
-    generation: u64,
-    updated_at: Option<Instant>,
-}
+/// The reader kind: a pane the daemon marks with a Markdown file.
+pub(in crate::tmux_snapshot) struct Kind;
 
-/// Where a reader paints: its pane's content area, and whether it reaches
-/// the canvas's right or bottom edge instead of the grid's.
-struct Place {
-    rect: Bounds<Pixels>,
-    right: bool,
-    bottom: bool,
-}
+impl PanelKind for Kind {
+    fn name(&self) -> &'static str {
+        "reader"
+    }
 
-struct Find {
-    pane: String,
-    input: Entity<SearchInput>,
-    matches: Vec<Selection>,
-    current: Option<usize>,
-    generation: u64,
-    _changed: Subscription,
-}
+    /// A reader paints over its pane unless its reads failed, where the
+    /// pane's terminal (`tmux-ide show`) is the better view.
+    fn claim(&self, pane: &str, state: &browser::State) -> Option<Claim> {
+        let published = state.readers.get(pane)?;
+        Some(match published.status {
+            Status::Unavailable => Claim::Kept,
+            _ => Claim::Painted,
+        })
+    }
 
-#[derive(Default)]
-pub(in crate::tmux_snapshot) struct Views {
-    panes: HashMap<String, PaneView>,
-    find: Option<Find>,
+    fn icon(&self, _: &str, _: &browser::State) -> &'static str {
+        "icons/note.svg"
+    }
+
+    fn open(&self, pane: &str, _: WeakEntity<SnapshotView>, cx: &mut App) -> Box<dyn Panel> {
+        if !cx.has_global::<LinksInstalled>() {
+            bezel_markdown::AppExt::set_links::<super::ReaderLinks>(cx);
+            cx.set_global(LinksInstalled);
+        }
+        let pane = pane.to_owned();
+        #[cfg(test)]
+        let find_open = Rc::new(std::cell::Cell::new(false));
+        Box::new(ReaderPanel {
+            #[cfg(test)]
+            find_open: find_open.clone(),
+            body: cx.new(|_| ReaderPane {
+                pane,
+                published: None,
+                theme: None,
+                scroll: ScrollHandle::default(),
+                layouts: BlockLayouts::default(),
+                selection: None,
+                dragging: false,
+                generation: 0,
+                updated_at: None,
+                find: None,
+                #[cfg(test)]
+                find_open,
+                renders: 0,
+            }),
+        })
+    }
 }
 
 struct LinksInstalled;
 impl Global for LinksInstalled {}
 
-impl SnapshotView {
-    fn reader(&self, pane: &str) -> Option<&Arc<Published>> {
-        self.browser_state.readers.get(pane)
+pub(super) struct Find {
+    pub input: Entity<SearchInput>,
+    pub matches: Vec<Selection>,
+    pub current: Option<usize>,
+    pub generation: u64,
+    pub _changed: Subscription,
+}
+
+/// One reader pane's body.
+pub(in crate::tmux_snapshot) struct ReaderPane {
+    pub(super) pane: String,
+    pub(super) published: Option<Arc<Published>>,
+    pub(super) theme: Option<Theme>,
+    pub(super) scroll: ScrollHandle,
+    pub(super) layouts: BlockLayouts,
+    pub(super) selection: Option<Selection>,
+    dragging: bool,
+    pub(super) generation: u64,
+    pub(super) updated_at: Option<Instant>,
+    pub(super) find: Option<Find>,
+    /// Whether `find` is open, readable without the app.
+    #[cfg(test)]
+    find_open: Rc<std::cell::Cell<bool>>,
+    /// How many times the body rendered: the render-count tests read it.
+    pub(in crate::tmux_snapshot) renders: usize,
+}
+
+/// The open reader over one pane.
+pub(in crate::tmux_snapshot) struct ReaderPanel {
+    pub(in crate::tmux_snapshot) body: Entity<ReaderPane>,
+    #[cfg(test)]
+    find_open: Rc<std::cell::Cell<bool>>,
+}
+
+impl Panel for ReaderPanel {
+    fn kind(&self) -> &'static str {
+        "reader"
     }
 
-    /// A reader that paints over its pane: anything but a read that failed,
-    /// where the pane's terminal (`tmux-ide show`) is the better view.
-    fn painted_reader(&self, pane: &str) -> Option<Arc<Published>> {
-        self.reader(pane)
-            .filter(|r| r.status != Status::Unavailable)
-            .cloned()
-    }
-
-    pub(in crate::tmux_snapshot) fn is_reader_pane(&self, pane: &str) -> bool {
-        self.painted_reader(pane).is_some()
-    }
-
-    /// The reader bodies, each over its pane card's content area.
-    pub(in crate::tmux_snapshot) fn reader_overlays(
-        &mut self,
-        width: f32,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Vec<AnyElement> {
-        if self.browser_state.readers.is_empty() {
-            self.reader.panes.clear();
-            return Vec::new();
-        }
-        let Some(mut cards) = self.card_layout(width) else {
-            return Vec::new();
-        };
-        // A divider drag shows its preview before tmux answers; the reader
-        // follows it as the headers do.
-        if let Some(preview) = self.divider_content_preview() {
-            cards = cards.reflow(&preview.regions);
-        }
-        let right = cards.regions.iter().map(|r| r.left + r.width).max();
-        let bottom = cards.regions.iter().map(|r| r.top + r.height).max();
-        if !cx.has_global::<LinksInstalled>() {
-            bezel_markdown::AppExt::set_links::<super::ReaderLinks>(&mut **cx);
-            cx.set_global(LinksInstalled);
-        }
-        let readers = self.browser_state.readers.clone();
-        self.reader
-            .panes
-            .retain(|pane, _| readers.contains_key(pane));
-        let mut out = Vec::new();
-        for region in &cards.regions {
-            let Some(published) = self.painted_reader(&region.id) else {
-                continue;
+    fn sync(&mut self, state: &browser::State, theme: &Theme, cx: &mut App) -> bool {
+        self.body.update(cx, |body, cx| {
+            let published = state.readers.get(&body.pane).cloned();
+            let same = match (&body.published, &published) {
+                (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+                (None, None) => true,
+                _ => false,
             };
-            // A card on the canvas's right or bottom edge is painted out to
-            // that edge on every frame (`card_in`), before tmux answers a
-            // resize with a new grid. The reader reaches the same edge, so
-            // it reflows with the window, not when the grid catches up.
-            let place = Place {
-                rect: cards.content(region),
-                right: right == Some(region.left + region.width),
-                bottom: bottom == Some(region.top + region.height),
-            };
-            out.push(self.reader_body(&region.id, &published, place, window, cx));
-        }
-        out
-    }
-
-    fn reader_body(
-        &mut self,
-        pane: &str,
-        published: &Published,
-        place: Place,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let rect = place.rect;
-        let palette = crate::tmux_snapshot::design::palette(&self.theme());
-        let view = self.reader.panes.entry(pane.to_owned()).or_default();
-        if view.generation != published.generation {
-            // A later read is a reload: say so in the header for a moment.
-            if view.generation != 0 {
-                view.updated_at = Some(Instant::now());
-                cx.spawn(async move |this, cx| {
-                    cx.background_executor().timer(UPDATED_FOR).await;
-                    let _ = this.update(cx, |_, cx| cx.notify());
-                })
-                .detach();
+            if same && body.theme.as_ref() == Some(theme) {
+                return false;
             }
-            view.generation = published.generation;
-            view.selection = None;
-        }
-        let id = pane.to_owned();
-        let shell = div()
-            .id(SharedString::from(format!("reader:{pane}")))
-            .debug_selector({
-                let id = id.clone();
-                move || format!("reader:{id}")
-            })
-            .absolute()
-            .left(rect.origin.x)
-            .top(rect.origin.y)
-            .map(|shell| match place.right {
-                true => shell.right(px(crate::tmux_snapshot::pane_cards::PAD)),
-                false => shell.w(rect.size.width),
-            })
-            .map(|shell| match place.bottom {
-                true => shell.bottom(px(crate::tmux_snapshot::pane_cards::V_PAD)),
-                false => shell.h(rect.size.height),
-            })
-            .overflow_hidden()
-            .occlude()
-            .bg(palette.terminal_bg)
-            .text_color(palette.text)
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |view, _, window, cx| {
-                    if view.browser_state.selected_pane.as_deref() != Some(id.as_str()) {
-                        view.select(
-                            crate::tmux_snapshot::browser_ui::Selection::Pane(id.clone()),
-                            window,
-                            cx,
-                        );
-                    }
-                    view.terminal_focus.focus(window, cx);
-                }),
-            )
-            .on_scroll_wheel(|_, _, cx| cx.stop_propagation());
+            body.theme = Some(theme.clone());
+            if let Some(published) = &published
+                && body.generation != published.generation
+            {
+                // A later read is a reload: say so in the header for a moment.
+                if body.generation != 0 {
+                    body.updated_at = Some(Instant::now());
+                    cx.spawn(async move |this, cx| {
+                        cx.background_executor().timer(UPDATED_FOR).await;
+                        let _ = this.update(cx, |_, cx| cx.notify());
+                    })
+                    .detach();
+                }
+                body.generation = published.generation;
+                body.selection = None;
+            }
+            body.published = published;
+            true
+        })
+    }
+
+    fn body(&self) -> AnyView {
+        self.body.clone().into()
+    }
+
+    fn header(&self, host: &Host, cx: &mut App) -> Option<AnyElement> {
+        super::header::header(&self.body, host, cx)
+    }
+
+    fn key(&mut self, event: &KeyDownEvent, _: &Host, window: &mut Window, cx: &mut App) -> bool {
+        self.body.update(cx, |body, cx| body.key(event, window, cx))
+    }
+
+    fn yield_input(&mut self, cx: &mut App) {
+        self.body.update(cx, |body, cx| {
+            if body.find.is_some() {
+                body.set_find(None);
+                cx.notify();
+            }
+        });
+    }
+
+    #[cfg(any(test, feature = "visual-capture"))]
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+}
+
+impl ReaderPane {
+    pub(super) fn set_find(&mut self, find: Option<Find>) {
+        #[cfg(test)]
+        self.find_open.set(find.is_some());
+        self.find = find;
+    }
+
+    /// The document, while the reader paints over its pane.
+    pub(super) fn doc(&self) -> Option<Arc<bezel_markdown::Doc>> {
+        self.published
+            .as_ref()
+            .filter(|r| r.status != Status::Unavailable)?
+            .doc
+            .clone()
+    }
+}
+
+impl Render for ReaderPane {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.renders += 1;
+        let root = div().size_full();
+        let (Some(published), Some(theme)) = (self.published.clone(), self.theme.as_ref()) else {
+            return root.into_any_element();
+        };
+        let palette = crate::tmux_snapshot::design::palette(theme);
         let notice = |text: String| {
             div()
                 .p(px(SIDE))
@@ -201,21 +226,13 @@ impl SnapshotView {
                 Status::Missing => format!("{} was removed or renamed.", published.name),
                 _ => format!("Opening {}…", published.name),
             };
-            return shell.child(notice(text)).into_any_element();
+            return root.child(notice(text)).into_any_element();
         };
+        let pane = self.pane.clone();
         let missing = published.status == Status::Missing;
-        let view = &self.reader.panes[pane];
-        let (scroll, layouts, selection, dragging) = (
-            view.scroll.clone(),
-            view.layouts.clone(),
-            view.selection,
-            view.dragging,
-        );
         let annotations: Vec<(Selection, Annotation)> = self
-            .reader
             .find
             .as_ref()
-            .filter(|f| f.pane == pane)
             .map(|f| {
                 f.matches
                     .iter()
@@ -231,7 +248,7 @@ impl SnapshotView {
                     .collect()
             })
             .unwrap_or_default();
-        let jump_layouts = layouts.clone();
+        let jump_layouts = self.layouts.clone();
         let jump: bezel_markdown::OnJump = Rc::new(move |block, window, _| {
             jump_layouts.reveal_with(
                 Selection::at(Cursor::new(block, Part::Body, 0)),
@@ -239,49 +256,40 @@ impl SnapshotView {
             );
             window.refresh();
         });
-        let pointer_pane = pane.to_owned();
         let body = selectable::render_with(
             SharedString::from(format!("reader-text:{pane}")),
             &doc,
-            &layouts,
-            selection,
-            dragging,
+            &self.layouts,
+            self.selection,
+            self.dragging,
             Editing {
                 annotations: &annotations,
-                scroll: Some(&scroll),
+                scroll: Some(&self.scroll),
                 jump: Some(jump),
                 ..Editing::default()
             },
             window,
             cx,
-            move |view: &mut SnapshotView, pointer, cx| {
-                let Some(pane) = view.reader.panes.get_mut(&pointer_pane) else {
-                    return;
-                };
+            move |body: &mut ReaderPane, pointer, cx| {
                 match pointer {
                     Pointer::Down(at, unit) => {
                         let range = if unit == bezel_ui::input::Granularity::Char {
                             at..at
                         } else {
-                            match view
-                                .browser_state
-                                .readers
-                                .get(&pointer_pane)
-                                .and_then(|r| r.doc.as_ref())
-                            {
+                            match body.published.as_ref().and_then(|r| r.doc.as_ref()) {
                                 Some(doc) => at.span(unit, doc),
                                 None => at..at,
                             }
                         };
-                        pane.selection = Some(Selection::new(range.start, range.end));
-                        pane.dragging = true;
+                        body.selection = Some(Selection::new(range.start, range.end));
+                        body.dragging = true;
                     }
                     Pointer::Move(at) => {
-                        if let Some(selection) = pane.selection {
-                            pane.selection = Some(selection.extend_to(at));
+                        if let Some(selection) = body.selection {
+                            body.selection = Some(selection.extend_to(at));
                         }
                     }
-                    Pointer::Up => pane.dragging = false,
+                    Pointer::Up => body.dragging = false,
                 }
                 cx.notify();
             },
@@ -304,181 +312,143 @@ impl SnapshotView {
             );
         }
         column = column.child(div().when(missing, |d| d.opacity(0.5)).child(body));
-        shell
-            .child(
-                div()
-                    .id(SharedString::from(format!("reader-scroll:{pane}")))
-                    .size_full()
-                    .overflow_y_scroll()
-                    .track_scroll(&scroll)
-                    .child(
-                        div()
-                            .w_full()
-                            .flex()
-                            .justify_center()
-                            .px(px(SIDE))
-                            .child(column),
-                    ),
-            )
-            .into_any_element()
+        root.child(
+            div()
+                .id(SharedString::from(format!("reader-scroll:{pane}")))
+                .size_full()
+                .overflow_y_scroll()
+                .track_scroll(&self.scroll)
+                .child(
+                    div()
+                        .w_full()
+                        .flex()
+                        .justify_center()
+                        .px(px(SIDE))
+                        .child(column),
+                ),
+        )
+        .into_any_element()
     }
+}
 
-    /// The header for a reader pane: its name, its folder dimmed, a short
-    /// "Updated just now" after a reload, and the find field while it is open.
-    pub(in crate::tmux_snapshot) fn reader_header(
-        &self,
-        pane: &str,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        let published = self.painted_reader(pane)?;
-        let theme = self.theme();
-        let palette = crate::tmux_snapshot::design::palette(&theme);
-        let ink = crate::tmux_snapshot::pane_chrome::header_ink(&theme);
-        let updated = self
-            .reader
-            .panes
-            .get(pane)
-            .and_then(|v| v.updated_at)
-            .is_some_and(|at| at.elapsed() < UPDATED_FOR);
-        let state = match published.status {
-            Status::Missing => Some("Removed"),
-            Status::TooLarge(_) => Some("Too large"),
-            _ => updated.then_some("Updated just now"),
-        };
-        let mut row = div()
-            .flex()
-            .items_center()
-            .gap(px(bezel_theme::Theme::SPACE))
-            .flex_1()
-            .min_w_0()
-            .child(
-                div()
-                    .flex()
-                    .items_baseline()
-                    .min_w(px(80.))
-                    .flex_shrink_0()
-                    .max_w(px(360.))
-                    .overflow_hidden()
-                    .child(div().min_w_0().truncate().child(published.name.clone()))
-                    .when(!published.folder.is_empty(), |d| {
-                        d.child(
-                            div()
-                                .flex_none()
-                                .text_color(ink.muted)
-                                .font_weight(FontWeight::NORMAL)
-                                .child(format!(" · {}", published.folder)),
-                        )
-                    }),
-            )
-            .children(state.map(|s| {
-                div()
-                    .flex_none()
-                    .text_color(palette.text_faint)
-                    .font_weight(FontWeight::NORMAL)
-                    .child(s)
-            }));
-        if let Some(find) = self.reader.find.as_ref().filter(|f| f.pane == pane) {
-            let count = find::count_label(find.current, find.matches.len());
-            let step = |name: &'static str, icon: &'static str, forward: bool| {
-                div()
-                    .id(name)
-                    .flex_none()
-                    .size(px(18.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded_sm()
-                    .cursor_pointer()
-                    .hover(|d| d.bg(palette.element_hover))
-                    .child(svg().path(icon).size(px(12.)).text_color(ink.muted))
-                    .on_click(cx.listener(move |view, _, _, cx| {
-                        view.reader_find_step(forward, cx);
-                    }))
-            };
-            row = row.child(div().flex_1()).child(
-                div()
-                    .id("reader-find")
-                    .flex_shrink(1.)
-                    .min_w(px(140.))
-                    .w(px(300.))
-                    .h(px(24.))
-                    .px_2()
-                    .gap_1()
-                    .flex()
-                    .items_center()
-                    .rounded_md()
-                    .border_1()
-                    .border_color(palette.accent)
-                    .bg(palette.input_bg)
-                    .font_weight(FontWeight::NORMAL)
-                    .on_key_down(cx.listener(|view, event: &KeyDownEvent, window, cx| {
-                        let key = event.keystroke.key.as_str();
-                        if view
-                            .reader
-                            .find
-                            .as_ref()
-                            .is_some_and(|f| f.input.read(cx).is_composing())
-                        {
-                            return;
-                        }
-                        match key {
-                            "escape" => view.close_reader_find(window, cx),
-                            "enter" => view.reader_find_step(!event.keystroke.modifiers.shift, cx),
-                            _ => return,
-                        }
-                        cx.stop_propagation();
-                    }))
-                    .child(
-                        svg()
-                            .path("icons/search.svg")
-                            .size(px(12.))
-                            .flex_none()
-                            .text_color(ink.muted),
-                    )
-                    .child(div().flex_1().min_w_0().child(find.input.clone()))
-                    .child(
-                        div()
-                            .flex_none()
-                            .text_xs()
-                            .text_color(palette.text_faint)
-                            .child(count),
-                    )
-                    .child(step("reader-find-previous", "icons/chevron-up.svg", false))
-                    .child(step("reader-find-next", "icons/chevron-down.svg", true)),
-            );
-        }
-        Some(row.into_any_element())
-    }
-
-    fn reader_doc(&self, pane: &str) -> Option<Arc<bezel_markdown::Doc>> {
-        self.painted_reader(pane)?.doc.clone()
-    }
-
-    fn open_reader_find(&mut self, pane: String, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(find) = self.reader.find.as_ref().filter(|f| f.pane == pane) {
+impl ReaderPane {
+    pub(super) fn open_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(find) = &self.find {
             find.input.read(cx).focus.clone().focus(window, cx);
             return;
         }
-        let theme = self.theme();
+        let theme = self.theme.clone().unwrap_or_default();
         let input = cx.new(|cx| {
             let mut input = SearchInput::new(cx).with_max_bytes(256);
             input.set_placeholder("Find", cx);
             input.set_appearance(crate::config::Config::default().ui, theme, cx);
             input
         });
-        let changed = cx.subscribe(&input, |view: &mut Self, _, _, cx| {
-            view.refresh_reader_find(true, cx);
+        let changed = cx.subscribe(&input, |body: &mut Self, _, _, cx| {
+            body.refresh_find(true, cx);
         });
         input.read(cx).focus.clone().focus(window, cx);
-        self.reader.find = Some(Find {
-            pane,
+        self.set_find(Some(Find {
             input,
             matches: Vec::new(),
             current: None,
             generation: 0,
             _changed: changed,
-        });
+        }));
         cx.notify();
+    }
+
+    pub(super) fn close_find(
+        &mut self,
+        focus: &FocusHandle,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.set_find(None);
+        focus.focus(window, cx);
+        cx.notify();
+    }
+
+    /// Matches again after the query or the document changed. A new query
+    /// starts at its first match and shows it.
+    pub(super) fn refresh_find(&mut self, query_changed: bool, cx: &mut Context<Self>) {
+        let Some(doc) = self.doc() else {
+            return;
+        };
+        let generation = self.published.as_ref().map_or(0, |r| r.generation);
+        let Some(find) = &mut self.find else {
+            return;
+        };
+        let query = find.input.read(cx).text().to_owned();
+        let matches = find::matches(&doc, &query);
+        find.current = if query_changed {
+            find::step(None, matches.len(), true)
+        } else {
+            find.current.filter(|at| *at < matches.len())
+        };
+        find.matches = matches;
+        find.generation = generation;
+        if let Some(range) = find.current.map(|at| find.matches[at]) {
+            self.layouts.reveal(range);
+        }
+        cx.notify();
+    }
+
+    pub(super) fn find_step(&mut self, forward: bool, cx: &mut Context<Self>) {
+        let Some(find) = &mut self.find else {
+            return;
+        };
+        find.current = find::step(find.current, find.matches.len(), forward);
+        if let Some(range) = find.current.map(|at| find.matches[at]) {
+            self.layouts.reveal(range);
+        }
+        cx.notify();
+    }
+}
+
+impl SnapshotView {
+    /// The reader body over `pane`, if one is open.
+    #[cfg(feature = "visual-capture")]
+    pub(in crate::tmux_snapshot) fn reader_body(&self, pane: &str) -> Option<Entity<ReaderPane>> {
+        let panel = self
+            .panels
+            .get(pane)?
+            .as_any()
+            .downcast_ref::<ReaderPanel>()?;
+        Some(panel.body.clone())
+    }
+
+    #[cfg(test)]
+    pub(in crate::tmux_snapshot) fn reader_find_open(&self) -> bool {
+        self.panels.iter().any(|panel| {
+            panel
+                .as_any()
+                .downcast_ref::<ReaderPanel>()
+                .is_some_and(|reader| reader.find_open.get())
+        })
+    }
+
+    /// Whether the selected pane is a reader painted over its terminal: then
+    /// no key, paste or IME text may reach the `tmux-ide show` process below,
+    /// whatever the reader's state (loading, too large, removed or shown).
+    #[cfg(test)]
+    pub(in crate::tmux_snapshot) fn reader_owns_input(&self) -> bool {
+        self.browser_state
+            .selected_pane
+            .as_deref()
+            .and_then(|pane| self.painted_kind(pane))
+            .is_some_and(|kind| kind.name() == "reader")
+    }
+
+    /// Keys for the selected reader pane, as the window sends them.
+    #[cfg(test)]
+    pub(in crate::tmux_snapshot) fn reader_key(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        self.panel_key(event, window, cx)
     }
 
     /// Dev-only: find open with a query typed, for `+reader` captures.
@@ -490,185 +460,24 @@ impl SnapshotView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.open_reader_find(pane.to_owned(), window, cx);
-        if let Some(find) = &self.reader.find {
-            find.input
-                .update(cx, |input, cx| input.set_text_selected(query, cx));
-        }
-        self.refresh_reader_find(true, cx);
-        // The reload notice, as in the mockup.
-        let view = self.reader.panes.entry(pane.to_owned()).or_default();
-        view.generation = self
-            .browser_state
-            .readers
-            .get(pane)
-            .map_or(0, |r| r.generation);
-        view.updated_at = Some(Instant::now());
-    }
-
-    fn close_reader_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.reader.find = None;
-        self.terminal_focus.focus(window, cx);
-        cx.notify();
-    }
-
-    /// Matches again after the query or the document changed. A new query
-    /// starts at its first match and shows it.
-    fn refresh_reader_find(&mut self, query_changed: bool, cx: &mut Context<Self>) {
-        let Some(find) = &self.reader.find else {
+        self.open_panel(pane, cx);
+        let Some(body) = self.reader_body(pane) else {
             return;
         };
-        let pane = find.pane.clone();
-        let Some(doc) = self.reader_doc(&pane) else {
-            return;
-        };
-        let generation = self.reader(&pane).map_or(0, |r| r.generation);
-        let query = find.input.read(cx).text().to_owned();
-        let matches = find::matches(&doc, &query);
-        let Some(find) = &mut self.reader.find else {
-            return;
-        };
-        find.current = if query_changed {
-            find::step(None, matches.len(), true)
-        } else {
-            find.current.filter(|at| *at < matches.len())
-        };
-        find.matches = matches;
-        find.generation = generation;
-        let reveal = find.current.map(|at| find.matches[at]);
-        if let (Some(range), Some(view)) = (reveal, self.reader.panes.get(&pane)) {
-            view.layouts.reveal(range);
-        }
-        cx.notify();
-    }
-
-    fn reader_find_step(&mut self, forward: bool, cx: &mut Context<Self>) {
-        let Some(find) = &mut self.reader.find else {
-            return;
-        };
-        find.current = find::step(find.current, find.matches.len(), forward);
-        let pane = find.pane.clone();
-        let reveal = find.current.map(|at| find.matches[at]);
-        if let (Some(range), Some(view)) = (reveal, self.reader.panes.get(&pane)) {
-            view.layouts.reveal(range);
-        }
-        cx.notify();
-    }
-
-    /// Whether the selected pane is a reader painted over its terminal: then
-    /// no key, paste or IME text may reach the `tmux-ide show` process below,
-    /// whatever the reader's state (loading, too large, removed or shown).
-    #[cfg(test)]
-    pub(in crate::tmux_snapshot) fn reader_find_open(&self) -> bool {
-        self.reader.find.is_some()
-    }
-
-    pub(in crate::tmux_snapshot) fn reader_owns_input(&self) -> bool {
-        self.browser_state
-            .selected_pane
-            .as_deref()
-            .is_some_and(|pane| self.is_reader_pane(pane))
-    }
-
-    /// Keys for the selected reader pane: find, copy and scrolling. Called
-    /// before any terminal input; every other key without ⌘, and ⌘V, stops
-    /// here. True when the key was used or swallowed.
-    pub(in crate::tmux_snapshot) fn reader_key(
-        &mut self,
-        event: &KeyDownEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        let Some(pane) = self.browser_state.selected_pane.clone() else {
-            return false;
-        };
-        if self
-            .reader
-            .find
-            .as_ref()
-            .is_some_and(|f| f.pane != pane || self.reader_doc(&f.pane).is_none())
-        {
-            self.reader.find = None;
-        }
-        if let Some(find) = &self.reader.find
-            && find.generation != self.reader(&pane).map_or(0, |r| r.generation)
-        {
-            self.refresh_reader_find(false, cx);
-        }
-        let doc = self.reader_doc(&pane);
-        let keystroke = &event.keystroke;
-        let m = keystroke.modifiers;
-        let key = keystroke.key.as_str();
-        let view = self.reader.panes.entry(pane.clone()).or_default();
-        let scroll = view.scroll.clone();
-        let page = f32::from(scroll.bounds().size.height) * 0.9;
-        let by = |delta: f32| {
-            let offset = scroll.offset();
-            let max = scroll.max_offset().y;
-            let y = (f32::from(offset.y) - delta).clamp(-f32::from(max), 0.);
-            scroll.set_offset(point(offset.x, px(y)));
-        };
-        let shown = doc.is_some();
-        let handled = match (key, m.platform, m.control || m.alt) {
-            ("f", true, false) if !m.shift && shown => {
-                self.open_reader_find(pane, window, cx);
-                true
+        let published = self.browser_state.readers.get(pane).cloned();
+        let theme = self.theme();
+        body.update(cx, |body, cx| {
+            body.theme = Some(theme);
+            body.published = published;
+            body.open_find(window, cx);
+            if let Some(find) = &body.find {
+                find.input
+                    .update(cx, |input, cx| input.set_text_selected(query, cx));
             }
-            ("c", true, false) if !m.shift => {
-                if let (Some(doc), Some(selection)) =
-                    (&doc, view.selection.filter(|s| !s.is_collapsed()))
-                {
-                    cx.write_to_clipboard(ClipboardItem::new_string(selectable::copied(
-                        doc, selection,
-                    )));
-                }
-                true
-            }
-            // Paste goes nowhere: a reader takes no text.
-            ("v", true, _) => true,
-            ("up" | "home", true, false) | ("home", false, false) if shown => {
-                by(f32::MIN / 4.);
-                true
-            }
-            ("down" | "end", true, false) | ("end", false, false) if shown => {
-                by(f32::MAX / 4.);
-                true
-            }
-            ("up", false, false) if shown => {
-                by(-LINE);
-                true
-            }
-            ("down", false, false) if shown => {
-                by(LINE);
-                true
-            }
-            ("pageup", false, false) if shown => {
-                by(-page);
-                true
-            }
-            ("pagedown", false, false) if shown => {
-                by(page);
-                true
-            }
-            ("space", false, false) if shown => {
-                by(if m.shift { -page } else { page });
-                true
-            }
-            ("escape", false, false) => {
-                view.selection = None;
-                true
-            }
-            // Everything else without ⌘, Control and Option included: swallowed,
-            // so typing never reaches `tmux-ide show` (Control-C would end it).
-            (_, false, _) => true,
-            // Other ⌘ shortcuts are the app's, never the terminal's.
-            _ => false,
-        };
-        if handled {
-            cx.stop_propagation();
-            window.prevent_default();
-            cx.notify();
-        }
-        handled
+            body.refresh_find(true, cx);
+            // The reload notice, as in the mockup.
+            body.generation = body.published.as_ref().map_or(0, |r| r.generation);
+            body.updated_at = Some(Instant::now());
+        });
     }
 }
