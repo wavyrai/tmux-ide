@@ -205,6 +205,7 @@ const knownCommands = new Set([
   "widget",
   "web",
   "serve",
+  "chat",
   "command-center",
   "server",
   "help",
@@ -312,6 +313,7 @@ ${bold("Usage:")}
                               ${dim("Block until a pane's output matches a regex (exit 0 match / 1 timeout)")}
   ${cyan("tmux-ide events")} [--follow] [--json] [--socket]  ${dim("Stream agent-status transitions (--socket: push from a running serve)")}
   ${cyan("tmux-ide serve")} [--socket <path>]  ${dim("Local control socket: NDJSON verbs + pushed events (~/.tmux-ide/control.sock)")}
+  ${cyan("tmux-ide chat")} <chatId>      ${dim("Plain-text view of a daemon chat; typed lines are prompts (runs in the chat's pane)")}
   ${cyan("tmux-ide adopt")} <session>    ${dim("Add the live tmux-ide status bar to a session")}
   ${cyan("tmux-ide adopt --all")}        ${dim("Adopt every live (non-internal) session")}
   ${cyan("tmux-ide unadopt")} <session>  ${dim("Remove the status bar")}
@@ -2692,6 +2694,30 @@ try {
       process.on("SIGTERM", shutdown);
       process.on("SIGINT", shutdown);
       await new Promise(() => {}); // the server owns the process lifetime
+      break;
+    }
+    case "chat": {
+      // The chat pane's placeholder (#893): a plain-text viewer of a daemon
+      // chat over the 0600 chat socket. Typed lines go to the chat as prompts.
+      const chatId = positionals[1];
+      if (!chatId) {
+        throw new IdeError("Usage: tmux-ide chat <chatId>", { code: "USAGE", exitCode: 1 });
+      }
+      const [{ runChatViewer }, { defaultChatSocketPath }] = await Promise.all([
+        import("../packages/daemon/src/chat/chat-viewer.ts"),
+        import("../packages/daemon/src/chat/chat-viewer-socket.ts"),
+      ]);
+      const controller = new AbortController();
+      process.once("SIGINT", () => controller.abort());
+      process.once("SIGTERM", () => controller.abort());
+      const code = await runChatViewer({
+        socketPath: defaultChatSocketPath(),
+        chatId,
+        input: process.stdin,
+        output: process.stdout,
+        signal: controller.signal,
+      });
+      process.exit(code);
       break;
     }
 
