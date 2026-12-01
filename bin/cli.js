@@ -90853,15 +90853,31 @@ function boundItemForWire(item, max) {
     case "thought":
     case "notice":
     case "error":
-      return item.text.length <= max ? item : { ...item, text: head3(item.text, max), truncated: true };
+      return item.text.length <= max ? item : {
+        ...item,
+        text: head3(item.text, max),
+        truncated: true,
+        originalChars: item.text.length
+      };
     case "permission":
-      return item.detail.length <= max ? item : { ...item, detail: head3(item.detail, max), truncated: true };
+      return item.detail.length <= max ? item : {
+        ...item,
+        detail: head3(item.detail, max),
+        truncated: true,
+        originalChars: item.detail.length
+      };
     case "tool": {
-      const longInput = jsonLength(item.input) > max;
+      const inputChars = jsonLength(item.input);
+      const longInput = inputChars > max;
       const longDiff = item.diff.some(
         (diff) => diff.newText.length > max || (diff.oldText?.length ?? 0) > max
       );
       if (!longInput && item.output.length <= max && !longDiff) return item;
+      const cut = (length) => length > max ? length : 0;
+      const originalChars = (longInput ? inputChars : 0) + cut(item.output.length) + item.diff.reduce(
+        (sum, diff) => sum + cut(diff.newText.length) + cut(diff.oldText?.length ?? 0),
+        0
+      );
       return {
         ...item,
         input: longInput ? null : item.input,
@@ -90871,7 +90887,8 @@ function boundItemForWire(item, max) {
           oldText: diff.oldText === null ? null : head3(diff.oldText, max),
           newText: head3(diff.newText, max)
         })),
-        truncated: true
+        truncated: true,
+        originalChars
       };
     }
     case "plan":
