@@ -26,7 +26,19 @@ describe("workspace pane create host capability", () => {
       body: JSON.stringify({ kind: "terminal", workspaceName: "workspace.alpha" }),
     });
 
-    expect(response.status).toBe(401);
+    // The page's origin is refused before the owner gate is consulted.
+    expect(response.status).toBe(403);
+    expect(create).not.toHaveBeenCalled();
+
+    // Without the page's origin, the owner gate still refuses it on loopback.
+    const noOrigin = await app.request("http://localhost/api/v2/action/workspace.pane.create", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ kind: "terminal", workspaceName: "workspace.alpha" }),
+    });
+    expect(noOrigin.status).toBe(401);
     expect(create).not.toHaveBeenCalled();
   });
 
