@@ -52,6 +52,9 @@ pub(crate) struct ChatPane {
     _field: Subscription,
     /// How many times the pane rendered: the render-count tests read it.
     pub(crate) renders: usize,
+    /// How many view models the pane took: a streamed token takes none.
+    #[cfg(test)]
+    pub(crate) view_models: usize,
 }
 
 impl EventEmitter<Event> for ChatPane {}
@@ -96,6 +99,8 @@ impl ChatPane {
             vm,
             _field: subscription,
             renders: 0,
+            #[cfg(test)]
+            view_models: 0,
         }
     }
 
@@ -138,6 +143,10 @@ impl ChatPane {
             });
         }
         self.vm = vm;
+        #[cfg(test)]
+        {
+            self.view_models += 1;
+        }
         let after = self.list_len();
         if after != before {
             self.list.splice(0..before, after);

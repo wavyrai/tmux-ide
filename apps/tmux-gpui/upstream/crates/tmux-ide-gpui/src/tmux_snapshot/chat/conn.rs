@@ -205,7 +205,15 @@ impl Conn {
 
     /// Brings every pane up to date with its store.
     pub(in crate::tmux_snapshot) fn pump(&mut self, cx: &mut App) {
-        self.follows.retain(|f| f.pane.upgrade().is_some());
+        // A pane that went without its panel's drop reaching here (the
+        // panel found the window's chats busy) stops following now.
+        let gone: Vec<EntityId> = (self.follows.iter())
+            .filter(|f| f.pane.upgrade().is_none())
+            .map(|f| f.pane.entity_id())
+            .collect();
+        for pane in gone {
+            self.unfollow(pane);
+        }
         let Some((_, lane)) = &self.lane else {
             return;
         };

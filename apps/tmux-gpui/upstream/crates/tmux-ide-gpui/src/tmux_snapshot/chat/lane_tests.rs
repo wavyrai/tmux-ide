@@ -492,6 +492,7 @@ fn a_streamed_token_renders_only_its_row(cx: &mut TestAppContext) {
     for (seq, shows) in [(9, "Hello "), (10, "Hello world")] {
         let before = row_renders(&pane, cx);
         let pane_before = cx.update(|_, cx| pane.read(cx).renders);
+        let models_before = cx.update(|_, cx| pane.read(cx).view_models);
         peer.send(&event(seq));
         chats.until(cx, shows, |_, cx| {
             let pane = pane.read(cx);
@@ -505,6 +506,9 @@ fn a_streamed_token_renders_only_its_row(cx: &mut TestAppContext) {
         assert_eq!(delta, expected, "rows rendered for seq {seq}");
         let pane_renders = cx.update(|_, cx| pane.read(cx).renders) - pane_before;
         assert_eq!(pane_renders, 1, "pane renders for seq {seq}");
+        // The token went to its row as text: the pane took no new model.
+        let models = cx.update(|_, cx| pane.read(cx).view_models) - models_before;
+        assert_eq!(models, 0, "view models for seq {seq}");
         let vm = cx.update(|_, cx| pane.read(cx).view_model().clone());
         assert!(matches!(
             vm.items.last(),
@@ -633,7 +637,6 @@ fn a_dropped_lane_comes_back_from_the_last_seq(cx: &mut TestAppContext) {
 /// A pane that goes away stops following its chat: the lane, still live for
 /// the other pane, unsubscribes it.
 #[gpui::test]
-#[ignore = "conn.rs bug: pump drops a gone pane's follow without unfollowing its chat"]
 fn a_dropped_pane_unsubscribes_its_chat(cx: &mut TestAppContext) {
     let daemon = daemon();
     let (pane, cx) = window(cx);
