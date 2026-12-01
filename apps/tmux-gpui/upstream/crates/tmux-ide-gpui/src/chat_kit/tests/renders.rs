@@ -223,7 +223,9 @@ fn a_view_model_with_one_changed_item_renders_that_row(cx: &mut TestAppContext) 
 /// its width as it paints and folds the meta row on the next frame.
 #[gpui::test]
 fn the_meta_row_folds_when_the_pane_narrows_inside_the_window(cx: &mut TestAppContext) {
-    let (_, host, cx) = hosted(cx, fixtures::state(1));
+    // Not installed: no transcript rows, whose heights would make the pane
+    // render again on their own when the width changes.
+    let (_, host, cx) = hosted(cx, fixtures::state(5));
     let resize = |cx: &mut VisualTestContext, width: f32| {
         frame(cx, |_, cx| {
             host.update(cx, |host, cx| {
@@ -243,4 +245,30 @@ fn the_meta_row_folds_when_the_pane_narrows_inside_the_window(cx: &mut TestAppCo
     resize(cx, 680.);
     assert!(cx.debug_bounds("chat-meta-full").is_some());
     assert!(cx.debug_bounds("chat-meta-compact").is_none());
+}
+
+/// One token that adds lines: the Markdown column lays out at last frame's
+/// block heights, so the row asks for one more frame and grows to the text
+/// without a window refresh.
+#[gpui::test]
+fn a_token_that_adds_lines_grows_its_row_without_a_refresh(cx: &mut TestAppContext) {
+    let vm = fixtures::state(1);
+    let live = live_row(&vm);
+    let (pane, cx) = open(cx, vm);
+    let height = cx.update(|_, cx| pane.read(cx).rows()[live].read(cx).height());
+    let before = height.get();
+    let words = " and the order of the events changes".repeat(4);
+    frame(cx, |_, cx| {
+        pane.update(cx, |pane, cx| pane.append_text(live, &words, cx))
+    });
+    settle(cx);
+    let grown = height.get();
+    assert_ne!(grown, before, "the row never grew");
+    // A refresh lays everything out again: the row was already right.
+    cx.update(|window, cx| {
+        window.refresh();
+        window.draw(cx).clear(cx);
+    });
+    settle(cx);
+    assert_eq!(height.get(), grown);
 }
