@@ -90847,57 +90847,55 @@ function jsonLength(value) {
   }
 }
 function boundItemForWire(item, max) {
-  switch (item.type) {
-    case "user":
-    case "agent_text":
-    case "thought":
-    case "notice":
-    case "error":
-      return item.text.length <= max ? item : {
-        ...item,
-        text: head3(item.text, max),
-        truncated: true,
-        originalChars: item.text.length
-      };
-    case "permission":
-      return item.detail.length <= max ? item : {
-        ...item,
-        detail: head3(item.detail, max),
-        truncated: true,
-        originalChars: item.detail.length
-      };
-    case "tool": {
-      const inputChars = jsonLength(item.input);
-      const longInput = inputChars > max;
-      const longDiff = item.diff.some(
-        (diff) => diff.newText.length > max || (diff.oldText?.length ?? 0) > max
-      );
-      if (!longInput && item.output.length <= max && !longDiff) return item;
-      const cut = (length) => length > max ? length : 0;
-      const originalChars = (longInput ? inputChars : 0) + cut(item.output.length) + item.diff.reduce(
-        (sum, diff) => sum + cut(diff.newText.length) + cut(diff.oldText?.length ?? 0),
-        0
-      );
-      return {
-        ...item,
-        input: longInput ? null : item.input,
-        output: head3(item.output, max),
-        diff: item.diff.map((diff) => ({
-          path: diff.path,
-          oldText: diff.oldText === null ? null : head3(diff.oldText, max),
-          newText: head3(diff.newText, max)
-        })),
-        truncated: true,
-        originalChars
-      };
+  let originalChars = 0;
+  const text2 = (value) => {
+    if (value.length <= max) return value;
+    originalChars += value.length;
+    return head3(value, max);
+  };
+  const bounded5 = (() => {
+    switch (item.type) {
+      case "user":
+      case "agent_text":
+      case "thought":
+      case "notice":
+      case "error":
+        return { ...item, text: text2(item.text) };
+      case "permission":
+        return {
+          ...item,
+          title: text2(item.title),
+          detail: text2(item.detail),
+          options: item.options.map((option) => ({ ...option, name: text2(option.name) }))
+        };
+      case "tool": {
+        const inputChars = jsonLength(item.input);
+        const longInput = inputChars > max;
+        if (longInput) originalChars += inputChars;
+        return {
+          ...item,
+          title: text2(item.title),
+          input: longInput ? null : item.input,
+          output: text2(item.output),
+          diff: item.diff.map((diff) => ({
+            path: diff.path,
+            oldText: diff.oldText === null ? null : text2(diff.oldText),
+            newText: text2(diff.newText)
+          }))
+        };
+      }
+      case "plan":
+        return {
+          ...item,
+          entries: item.entries.map((entry) => ({ ...entry, content: text2(entry.content) }))
+        };
+      default: {
+        const never = item;
+        return never;
+      }
     }
-    case "plan":
-      return item;
-    default: {
-      const never = item;
-      return never;
-    }
-  }
+  })();
+  return originalChars === 0 ? item : { ...bounded5, truncated: true, originalChars };
 }
 function wireSnapshotText(snapshot3, options) {
   const items = snapshot3.items.map((item) => boundItemForWire(item, options.itemTextMax));
@@ -93275,6 +93273,21 @@ function launchArgs(cwd, env, command3) {
   args.push(...command3);
   return args;
 }
+function respawnAndReadPid(run, pane, launch2, kill) {
+  return run([
+    "respawn-pane",
+    ...kill ? ["-k"] : [],
+    "-t",
+    pane,
+    ...launch2,
+    ";",
+    "display-message",
+    "-p",
+    "-t",
+    pane,
+    "#{pane_pid}"
+  ]).trim();
+}
 function stamp(run, pane, pid, chatId, harness) {
   run([
     "set-option",
@@ -93292,7 +93305,8 @@ function createChatPane(options) {
     throw new IdeError("A chat pane's size is a percentage from 1 to 99.", {
       code: "CHAT_PANE_INVALID"
     });
-  const format = "#{session_id}	#{window_id}	#{pane_id}	#{pane_pid}";
+  const launch2 = launchArgs(options.cwd, options.env, options.command);
+  const format = "#{session_id}	#{window_id}	#{pane_id}";
   const args = "newWindow" in target ? ["new-window", "-t", `${target.session}:`, "-n", "Chat"] : [
     "split-window",
     options.split === "down" ? "-v" : "-h",
@@ -93301,13 +93315,20 @@ function createChatPane(options) {
     "-l",
     `${size}%`
   ];
-  args.push("-P", "-F", format, ...launchArgs(options.cwd, options.env, options.command));
-  const [session, window2, pane, pid] = run(args).trim().split("	");
-  if (!PANE_ID.test(pane ?? "") || session !== target.session || !/^@\d+$/u.test(window2 ?? "") || !PID.test(pid ?? ""))
+  args.push("-P", "-F", format, "-c", options.cwd, ...PANE_HOLDER);
+  const [session, window2, pane] = run(args).trim().split("	");
+  if (!PANE_ID.test(pane ?? "") || session !== target.session || !/^@\d+$/u.test(window2 ?? ""))
     throw new IdeError("tmux did not return the created chat pane.", {
       code: "CHAT_PANE_CREATE_FAILED"
     });
   run(["set-option", "-p", "-t", pane, "remain-on-exit", "on"]);
+  const pid = respawnAndReadPid(run, pane, launch2, true);
+  if (!PID.test(pid)) {
+    run(["kill-pane", "-t", pane]);
+    throw new IdeError("tmux did not start the chat placeholder.", {
+      code: "CHAT_PANE_CREATE_FAILED"
+    });
+  }
   stamp(run, pane, Number(pid), chatId, harness);
   return { pane, session, window: window2, pid: Number(pid) };
 }
@@ -93320,13 +93341,14 @@ function listPanes2(run) {
   }
   return panes;
 }
-var CHAT_PANE_OPTION, PANE_ID, PID, ENV_KEY, LIST_FORMAT, RESPAWN_LIMIT, ChatPaneWatcher;
+var CHAT_PANE_OPTION, PANE_HOLDER, PANE_ID, PID, ENV_KEY, LIST_FORMAT, RESPAWN_LIMIT, ChatPaneWatcher;
 var init_chat_panes = __esm({
   "packages/daemon/src/chat/chat-panes.ts"() {
     "use strict";
     init_errors2();
     init_chat_option();
     CHAT_PANE_OPTION = "@tmux_ide_chat";
+    PANE_HOLDER = ["/bin/sleep", "2147483647"];
     PANE_ID = /^%\d+$/u;
     PID = /^[1-9]\d{0,9}$/u;
     ENV_KEY = /^[A-Za-z_][A-Za-z0-9_]*$/u;
@@ -93392,17 +93414,16 @@ var init_chat_panes = __esm({
           }
           recent.push(now);
           try {
-            run([
-              "respawn-pane",
-              "-t",
+            const pid = respawnAndReadPid(
+              run,
               pane,
-              ...launchArgs(
+              launchArgs(
                 this.options.cwd(chatId),
                 this.options.env(chatId),
                 this.options.command(chatId)
-              )
-            ]);
-            const pid = run(["display-message", "-p", "-t", pane, "#{pane_pid}"]).trim();
+              ),
+              false
+            );
             if (!PID.test(pid)) throw new Error(`tmux returned no pid for ${pane}`);
             stamp(run, pane, Number(pid), chatId, harness);
             report2.respawned.push({ chatId, pane, pid: Number(pid) });
