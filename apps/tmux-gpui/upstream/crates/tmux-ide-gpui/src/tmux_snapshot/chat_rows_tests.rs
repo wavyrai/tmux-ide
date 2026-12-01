@@ -136,6 +136,13 @@ fn bounds(cx: &mut VisualTestContext, selector: String) -> Option<Bounds<Pixels>
     cx.debug_bounds(Box::leak(selector.into_boxed_str()))
 }
 
+/// The badge sits over the mark's lower right corner.
+fn at_the_corner(mark: Bounds<Pixels>, badge: Bounds<Pixels>) {
+    assert!(badge.size.width > px(0.) && badge.size.width < mark.size.width);
+    assert!(mark.contains(&badge.origin), "{mark:?} {badge:?}");
+    assert!(badge.center().x > mark.center().x && badge.center().y > mark.center().y);
+}
+
 /// A blocked chat's chip: the badged mark, and "Needs input" with the
 /// permission's title on the attention wash. A terminal agent's chip keeps
 /// the bare mark.
@@ -148,8 +155,10 @@ fn a_blocked_chats_chip_wears_the_badge_and_names_its_permission(cx: &mut TestAp
         "· Needs input: Run pnpm build"
     );
     let chip = bounds(cx, "fleet-session-agent-0-0".into()).unwrap();
-    let badge = bounds(cx, "fleet-session-chat-0-0".into()).unwrap();
+    let mark = bounds(cx, "fleet-session-chat-0-0".into()).unwrap();
+    let badge = bounds(cx, "fleet-session-chat-badge-0-0".into()).unwrap();
     assert!(chip.contains(&badge.center()), "the badge is on the chip");
+    at_the_corner(mark, badge);
     assert!(
         bounds(cx, "fleet-session-chat-0-1".into()).is_some(),
         "a working chat wears it too"
@@ -200,6 +209,19 @@ fn a_chats_other_states_read_as_an_agents(cx: &mut TestAppContext) {
     assert_eq!(says(&probes, "fleet-session-state-0-2-1"), "· Agent exited");
     assert_eq!(says(&probes, "fleet-session-state-0-3"), "· Failed");
     assert!(bounds(cx, "fleet-session-asks-0-1".into()).is_none());
+}
+
+/// A chat its daemon reports but can't open reads "Unavailable", as an
+/// agent does, whatever its words.
+#[gpui::test]
+fn an_unavailable_chat_says_unavailable(cx: &mut TestAppContext) {
+    let mut rows = home_rows();
+    rows[4]["available"] = false.into();
+    let (_, cx, _) = open(cx, home(rows));
+    assert_eq!(
+        says(&draw(cx), "fleet-session-state-0-2-1"),
+        "· Unavailable"
+    );
 }
 
 /// A click on a chat's chip opens it by the agent's own command, with its
@@ -264,8 +286,10 @@ fn homes_sidebar_draws_a_chat_with_the_badge_and_its_title(cx: &mut TestAppConte
     assert!(bounds(cx, format!("tmux-sidebar-chat-{chat}")).is_some());
     assert!(bounds(cx, format!("tmux-sidebar-chat-{terminal}")).is_none());
     let tile = bounds(cx, format!("tmux-sidebar-tile-{chat}")).unwrap();
-    let badge = bounds(cx, format!("tmux-sidebar-chat-{chat}")).unwrap();
+    let mark = bounds(cx, format!("tmux-sidebar-chat-{chat}")).unwrap();
+    let badge = bounds(cx, format!("tmux-sidebar-chat-badge-{chat}")).unwrap();
     assert!(tile.contains(&badge.center()), "the badge is on the tile");
+    at_the_corner(mark, badge);
     assert_eq!(
         says(&probes, "spoken-Retry policy for uploads"),
         "Retry policy for uploads, Needs input"
@@ -334,7 +358,7 @@ fn a_fleet_agent_row_draws_a_chat_with_the_badge(cx: &mut TestAppContext) {
     ));
     let (_, cx, _) = open(cx, state);
     draw(cx);
-    assert!(bounds(cx, format!("tmux-sidebar-chat-{chat}")).is_some());
+    assert!(bounds(cx, format!("tmux-sidebar-chat-badge-{chat}")).is_some());
     assert!(bounds(cx, format!("tmux-sidebar-chat-{terminal}")).is_none());
 }
 
@@ -440,7 +464,7 @@ fn the_open_sessions_chat_panes_wear_the_badge_and_their_titles(cx: &mut TestApp
         (shell, false),
     ] {
         assert_eq!(
-            bounds(cx, format!("tmux-sidebar-chat-{row}")).is_some(),
+            bounds(cx, format!("tmux-sidebar-chat-badge-{row}")).is_some(),
             chat,
             "row {row}"
         );

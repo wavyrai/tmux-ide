@@ -315,7 +315,11 @@ pub(super) fn render_row(
                             .flex_none()
                             .size(px(TILE_ICON))
                             .child(icon)
-                            .child(crate::chat_kit::mark::chat_badge(TILE_ICON, bezel))
+                            .child(
+                                crate::chat_kit::mark::chat_badge(TILE_ICON, bezel).debug_selector(
+                                    move || format!("tmux-sidebar-chat-badge-{index}"),
+                                ),
+                            )
                             .into_any_element(),
                         false => icon.into_any_element(),
                     };

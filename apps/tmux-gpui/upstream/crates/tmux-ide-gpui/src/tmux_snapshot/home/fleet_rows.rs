@@ -280,6 +280,7 @@ impl SnapshotView {
         } else {
             format!("{index}-{row}-{n}")
         };
+        let badge = suffix.clone();
         let (chip_id, probe_id, asks_id, chat_id) = (
             format!("fleet-session-agent-{suffix}"),
             format!("fleet-session-agent-{suffix}"),
@@ -301,7 +302,10 @@ impl SnapshotView {
                 .flex_none()
                 .size(px(CHIP_MARK))
                 .child(mark)
-                .child(crate::chat_kit::mark::chat_badge(CHIP_MARK, &bezel))
+                .child(
+                    crate::chat_kit::mark::chat_badge(CHIP_MARK, &bezel)
+                        .debug_selector(move || format!("fleet-session-chat-badge-{badge}")),
+                )
                 .into_any_element(),
             None => mark.into_any_element(),
         };
