@@ -362,7 +362,7 @@ impl ChatPane {
                 .child(
                     div()
                         .text_color(theme.text)
-                        .font_weight(FontWeight::MEDIUM)
+                        .font_weight(FontWeight::SEMIBOLD)
                         .child(format!("{machine} is reconnecting")),
                 )
                 .child(format!(
@@ -403,7 +403,7 @@ impl ChatPane {
                 field: &self.field,
                 attachments: &self.attachments,
                 primary: self.primary(cx),
-                hint: self.vm.hint(),
+                hint: self.vm.hint(self.draft_empty(cx)),
                 off: self.vm.away(),
             },
             handlers,

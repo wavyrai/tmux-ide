@@ -34,7 +34,7 @@ fn a_running_turn_shows_stop_until_there_is_a_draft_which_steers() {
     assert_eq!(vm.primary(true), Primary::Stop);
     assert_eq!(vm.primary(false), Primary::Send { ready: true });
     assert_eq!(vm.send_kind(false), Some(SendKind::Steer));
-    assert_eq!(vm.hint(), "Type to steer this turn");
+    assert_eq!(vm.hint(true), "Type to steer this turn");
 }
 
 /// Decision 9: after a daemon restart the empty composer's button is
@@ -53,6 +53,16 @@ fn an_interrupted_chat_resumes_from_the_button_or_a_message() {
 #[test]
 fn a_message_while_a_permission_waits_denies_and_redirects() {
     let vm = fixtures::state(2);
+    // The turn is paused on the user: no Stop, and the paste hint until a
+    // draft, which the hint then says denies and redirects.
+    assert_eq!(vm.turn, Turn::Running);
+    assert_eq!(vm.primary(true), Primary::Send { ready: false });
+    assert_eq!(vm.primary(false), Primary::Send { ready: true });
+    assert_eq!(vm.hint(true), "Paste or drop images");
+    assert_eq!(
+        vm.hint(false),
+        "Sending denies the request and redirects Claude Code"
+    );
     assert_eq!(vm.send_kind(false), Some(SendKind::DenyAndRedirect));
     assert_eq!(
         vm.placeholder(),
@@ -75,6 +85,7 @@ fn an_away_machine_sends_nothing_and_hides_the_answers() {
         vm.placeholder(),
         "spark is away. You can send again when it's back."
     );
+    assert_eq!(vm.hint(true), "Paste or drop images");
 }
 
 /// Decision 2: Cmd+Return allows, Cmd+Backspace denies, only while the
@@ -126,8 +137,18 @@ fn the_title_falls_back_from_the_agent_to_the_first_message_to_new_chat() {
     assert_eq!(vm.title(), "New chat");
     vm.title = Some("   ".into());
     assert_eq!(vm.title(), "New chat");
+    // A picture sent alone has no words to name the chat.
+    vm.items = vec![Item::User {
+        text: " \n\t ".into(),
+        images: Vec::new(),
+    }];
+    assert_eq!(vm.title(), "New chat");
     vm.items = vec![
         Item::Notice(Notice::Resumed),
+        Item::User {
+            text: " \n ".into(),
+            images: Vec::new(),
+        },
         Item::User {
             text: "  Fix the\nflaky   test ".into(),
             images: Vec::new(),

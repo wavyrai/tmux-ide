@@ -45,7 +45,7 @@ pub(crate) fn card(card: Card, handlers: Handlers, theme: &Theme) -> Div {
         .flex()
         .items_center()
         .gap(px(8.))
-        .font_weight(FontWeight::MEDIUM)
+        .font_weight(FontWeight::SEMIBOLD)
         .text_size(px(13.))
         .text_color(theme.text)
         .child(style::icon(glyph::TriangleAlert, 14., attention))

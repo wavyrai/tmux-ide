@@ -139,7 +139,15 @@ fn always_allow_ticked_makes_cmd_return_an_always(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_message_while_a_permission_waits_is_sent_as_deny_and_redirect(cx: &mut TestAppContext) {
     let (_, events, cx) = open(cx, fixtures::state(2), 700.);
+    // The turn is paused on the user: a dead Send, not Stop, and Esc stops
+    // nothing.
+    assert!(shown(cx, "chat-primary-send"));
+    assert!(!shown(cx, "chat-primary-stop"));
+    cx.simulate_keystrokes("escape");
+    assert!(events.borrow().is_empty(), "{:?}", events.borrow());
     cx.simulate_input("use pnpm instead");
+    draw(cx);
+    assert!(shown(cx, "chat-primary-send-ready"));
     cx.simulate_keystrokes("enter");
     assert!(matches!(
         events.borrow().last(),
@@ -242,4 +250,41 @@ fn not_installed_shows_setup_and_check_again_and_no_composer(cx: &mut TestAppCon
     let check = cx.debug_bounds("chat-check-again").unwrap();
     cx.simulate_click(check.center(), Modifiers::none());
     assert_eq!(events.borrow().as_slice(), [Event::CheckAgain]);
+}
+
+/// "Always allow" belongs to the request it was ticked on: a different
+/// request, or the same one coming back after none, starts unticked.
+#[gpui::test]
+fn always_allow_is_unticked_for_the_next_permission(cx: &mut TestAppContext) {
+    let (pane, events, cx) = open(cx, fixtures::state(2), 700.);
+    let tick = |cx: &mut VisualTestContext| {
+        let always = cx.debug_bounds("chat-permission-always").unwrap();
+        cx.simulate_click(always.center(), Modifiers::none());
+        draw(cx);
+    };
+    let set = |cx: &mut VisualTestContext, vm: ViewModel| {
+        cx.update(|_, cx| pane.update(cx, |pane, cx| pane.set_view_model(vm, cx)));
+        draw(cx);
+    };
+    tick(cx);
+    let mut next = fixtures::state(2);
+    if let Some(permission) = &mut next.permission {
+        permission.body = "npm run build".into();
+    }
+    set(cx, next);
+    cx.simulate_keystrokes("cmd-enter");
+    tick(cx);
+    set(
+        cx,
+        ViewModel {
+            permission: None,
+            ..fixtures::state(2)
+        },
+    );
+    set(cx, fixtures::state(2));
+    cx.simulate_keystrokes("cmd-enter");
+    assert_eq!(
+        events.borrow().as_slice(),
+        [Event::Answer(Answer::Allow), Event::Answer(Answer::Allow)]
+    );
 }

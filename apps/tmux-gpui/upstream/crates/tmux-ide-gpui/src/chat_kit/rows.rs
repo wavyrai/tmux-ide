@@ -172,8 +172,34 @@ impl Row {
             .text_color(theme.text)
             .child(body)
             .children(caret)
+            .child(regrow(&doc, &self.layouts, cx.entity_id()))
             .into_any_element()
     }
+}
+
+/// The Markdown column lays out at the block heights it measured last frame.
+/// A token that adds a line is measured as it paints; this asks the row for
+/// one more frame then, so the row grows to it. A token that adds no line
+/// asks for nothing.
+fn regrow(doc: &Doc, layouts: &BlockLayouts, row: EntityId) -> AnyElement {
+    let last = doc.blocks.len().checked_sub(1);
+    let layouts = layouts.clone();
+    canvas(
+        |_, _, _| (),
+        move |bounds, _, _, cx| {
+            let Some(block) = last.and_then(|last| layouts.block_bounds(last)) else {
+                return;
+            };
+            if (block.bottom() - bounds.bottom()).abs() > px(0.5) {
+                cx.notify(row);
+            }
+        },
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_full()
+    .into_any_element()
 }
 
 impl Row {
@@ -262,8 +288,13 @@ impl Render for Row {
             Item::Notice(notice) => notice_line(notice.text(), &theme).into_any_element(),
         };
         let (height, pane) = (self.height.clone(), self.pane);
-        div()
+        // The list gives a cached row the height it last measured, and the
+        // root fills it. The content sits in its own box, which keeps its
+        // natural height, so a row that grew is measured as grown.
+        let content = div()
+            .relative()
             .w_full()
+            .flex_none()
             .flex()
             .flex_col()
             .pb(px(12.))
@@ -282,7 +313,8 @@ impl Render for Row {
                 .top_0()
                 .left_0()
                 .size_full(),
-            )
+            );
+        div().w_full().flex().flex_col().child(content)
     }
 }
 

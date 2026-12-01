@@ -9,6 +9,14 @@ use core::prelude::v1::test;
 use gpui::*;
 
 fn open(cx: &mut TestAppContext, vm: ViewModel) -> (Entity<ChatPane>, &mut VisualTestContext) {
+    let (pane, _, cx) = hosted(cx, vm);
+    (pane, cx)
+}
+
+fn hosted(
+    cx: &mut TestAppContext,
+    vm: ViewModel,
+) -> (Entity<ChatPane>, Entity<Host>, &mut VisualTestContext) {
     // The caret's blink would render the live row on its own clock.
     cx.update(|cx| {
         cx.set_reduce_motion(true);
@@ -16,24 +24,36 @@ fn open(cx: &mut TestAppContext, vm: ViewModel) -> (Entity<ChatPane>, &mut Visua
     });
     // The app's root caches the window's view, so the pane renders under a
     // cached ancestor; a row that is only `cached` would render with it.
-    let (host, cx) =
-        cx.add_window_view(|window, cx| Host(cx.new(|cx| ChatPane::new(vm, window, cx))));
-    let pane = cx.update(|_, cx| host.read(cx).0.clone());
-    cx.simulate_resize(size(px(700.), px(800.)));
+    let (host, cx) = cx.add_window_view(|window, cx| Host {
+        pane: cx.new(|cx| ChatPane::new(vm, window, cx)),
+        width: px(700.),
+    });
+    let pane = cx.update(|_, cx| host.read(cx).pane.clone());
+    cx.simulate_resize(size(px(900.), px(800.)));
     settle(cx);
-    (pane, cx)
+    (pane, host, cx)
 }
 
-/// The window's root, caching the pane as `Root` caches `SnapshotView`.
-struct Host(Entity<ChatPane>);
+/// The window's root, caching the pane as `Root` caches `SnapshotView`,
+/// in a column `width` wide, as a split gives a pane its width.
+struct Host {
+    pane: Entity<ChatPane>,
+    width: Pixels,
+}
 impl Render for Host {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         div().size_full().child(
-            self.0
-                .clone()
-                .cached(StyleRefinement::default().size_full()),
+            div().w(self.width).h_full().child(
+                self.pane
+                    .clone()
+                    .cached(StyleRefinement::default().size_full()),
+            ),
         )
     }
+}
+
+fn pane_renders(pane: &Entity<ChatPane>, cx: &mut VisualTestContext) -> usize {
+    cx.update(|_, cx| pane.read(cx).renders)
 }
 
 /// Frames until nothing is left to measure.
@@ -87,6 +107,7 @@ fn a_streaming_token_renders_only_the_live_row(cx: &mut TestAppContext) {
     let live = live_row(&vm);
     let (pane, cx) = open(cx, vm);
     let before = renders(&pane, cx);
+    let pane_before = pane_renders(&pane, cx);
     assert!(before.iter().all(|&n| n > 0), "every row drew: {before:?}");
     // A short token that ends the line it is on: the row keeps its height.
     frame(cx, |_, cx| {
@@ -96,13 +117,17 @@ fn a_streaming_token_renders_only_the_live_row(cx: &mut TestAppContext) {
     let mut expected = vec![0; after.len()];
     expected[live] = 1;
     assert_eq!(delta(&before, &after), expected);
+    // The row's notify reaches the pane, its ancestor, once: the pane lays
+    // out its list again, and no other row renders.
+    assert_eq!(pane_renders(&pane, cx) - pane_before, 1);
 }
 
 /// A token that wraps the live row onto a new line moves the rows above it
 /// up the list, and GPUI renders a cached view again when its bounds move:
 /// once when the list lays out the new height, and once when it follows the
 /// tail to it. So the rows above render at most twice per line the live row
-/// grows, never per token.
+/// grows, never per token. The live row renders once per token, and once
+/// more for each new line.
 #[gpui::test]
 fn rows_above_render_only_when_the_live_row_grows_a_line(cx: &mut TestAppContext) {
     let vm = fixtures::state(1);
@@ -111,18 +136,21 @@ fn rows_above_render_only_when_the_live_row_grows_a_line(cx: &mut TestAppContext
     let height = cx.update(|_, cx| pane.read(cx).rows()[live].read(cx).height());
     let before = renders(&pane, cx);
     let mut lines = 0;
-    let tokens =
-        " over the cap takes that path, and the order of the events changes".split_inclusive(' ');
+    // Three sentences: several new lines at any font the test platform has.
+    let text = " over the cap takes that path, and the order of the events changes".repeat(3);
+    let tokens = text.split_inclusive(' ');
     let mut count = 0;
     for token in tokens {
         let was = height.get();
         frame(cx, |_, cx| {
             pane.update(cx, |pane, cx| pane.append_text(live, token, cx))
         });
-        // The frame after a growth lays the list out at the new height.
+        // A token that adds a line is measured as it paints; the row grows
+        // to it on the next frame, and the list lays out at it on the one
+        // after.
+        settle(cx);
         if height.get() != was {
             lines += 1;
-            frame(cx, |_, _| {});
         }
         count += 1;
     }
@@ -152,10 +180,13 @@ fn typing_a_draft_renders_no_row(cx: &mut TestAppContext) {
     cx.simulate_input("s");
     settle(cx);
     let before = renders(&pane, cx);
+    let pane_before = pane_renders(&pane, cx);
     cx.simulate_input("teer it");
     settle(cx);
     let after = renders(&pane, cx);
     assert_eq!(delta(&before, &after), vec![0; after.len()]);
+    // The field tells the pane of each change, for the main button: 7 keys.
+    assert_eq!(pane_renders(&pane, cx) - pane_before, 7);
 }
 
 #[gpui::test]
@@ -186,4 +217,30 @@ fn a_view_model_with_one_changed_item_renders_that_row(cx: &mut TestAppContext) 
     let mut expected = vec![0; after.len()];
     expected[tool] = 1;
     assert_eq!(delta(&same, &after), expected);
+}
+
+/// A split drag narrows the pane with no window refresh: the pane measures
+/// its width as it paints and folds the meta row on the next frame.
+#[gpui::test]
+fn the_meta_row_folds_when_the_pane_narrows_inside_the_window(cx: &mut TestAppContext) {
+    let (_, host, cx) = hosted(cx, fixtures::state(1));
+    let resize = |cx: &mut VisualTestContext, width: f32| {
+        frame(cx, |_, cx| {
+            host.update(cx, |host, cx| {
+                host.width = px(width);
+                cx.notify();
+            })
+        });
+        for _ in 0..2 {
+            cx.run_until_parked();
+            frame(cx, |_, _| {});
+        }
+    };
+    assert!(cx.debug_bounds("chat-meta-full").is_some());
+    resize(cx, 560.);
+    assert!(cx.debug_bounds("chat-meta-compact").is_some());
+    assert!(cx.debug_bounds("chat-meta-full").is_none());
+    resize(cx, 680.);
+    assert!(cx.debug_bounds("chat-meta-full").is_some());
+    assert!(cx.debug_bounds("chat-meta-compact").is_none());
 }

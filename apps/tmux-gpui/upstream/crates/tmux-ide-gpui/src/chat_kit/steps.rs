@@ -184,18 +184,10 @@ pub(crate) fn step_row(step: &Step, theme: &Theme) -> Div {
                 .child(detail)
         }))
         .children(counts)
+        // An open diff shows its disclosure; a closed one, how the edit went.
         .child(match open {
-            Some(open) => style::icon(
-                if open {
-                    glyph::ChevronDown
-                } else {
-                    glyph::ChevronRight
-                },
-                12.,
-                theme.text_muted,
-            )
-            .into_any_element(),
-            None => status_mark(step.status, theme),
+            Some(true) => style::icon(glyph::ChevronDown, 12., theme.text_muted).into_any_element(),
+            _ => status_mark(step.status, theme),
         })
 }
 
@@ -255,14 +247,14 @@ pub(crate) fn diff_lines(lines: &[DiffLine], theme: &Theme) -> Div {
                     "+",
                     text,
                     theme.success,
-                    theme.diff_add.opacity(0.18),
+                    theme.diff_add.opacity(0.10),
                 ),
                 DiffLine::Removed(n, text) => line(
                     Some(*n),
                     "−",
                     text,
                     theme.danger,
-                    theme.diff_del.opacity(0.18),
+                    theme.diff_del.opacity(0.10),
                 ),
             }
         }))

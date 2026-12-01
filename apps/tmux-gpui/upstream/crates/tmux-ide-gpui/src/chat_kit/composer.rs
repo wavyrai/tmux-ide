@@ -63,7 +63,7 @@ pub(crate) struct Composer<'a> {
     pub field: &'a Entity<TextField>,
     pub attachments: &'a [Attachment],
     pub primary: Primary,
-    pub hint: &'static str,
+    pub hint: String,
     /// The machine is away: the field is dimmed and nothing sends.
     pub off: bool,
 }
@@ -152,12 +152,17 @@ fn primary_button(primary: Primary, press: OnClick, theme: &Theme) -> AnyElement
             .child("Stop")
             .child(style::kbd("esc", theme.text_muted))
             .into_any_element(),
-        Primary::Resume => style::button("chat-resume", Button::Primary, "Resume", theme)
-            .debug_selector(|| "chat-primary-resume".into())
-            .h(px(26.))
-            .child(style::icon(glyph::RefreshCw, 13., theme.on_solid))
-            .on_click(move |_, window, cx| press(window, cx))
-            .into_any_element(),
+        Primary::Resume => style::icon_button(
+            "chat-resume",
+            Button::Primary,
+            glyph::RefreshCw,
+            "Resume",
+            theme,
+        )
+        .debug_selector(|| "chat-primary-resume".into())
+        .h(px(26.))
+        .on_click(move |_, window, cx| press(window, cx))
+        .into_any_element(),
         Primary::Send { ready } => div()
             .id("chat-send")
             .debug_selector(move || {

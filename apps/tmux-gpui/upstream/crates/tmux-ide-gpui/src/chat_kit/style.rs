@@ -75,6 +75,32 @@ pub(crate) fn button(
     label: impl Into<SharedString>,
     theme: &Theme,
 ) -> Stateful<Div> {
+    frame(id, kind, theme).child(label.into())
+}
+
+/// A button with its glyph before the label.
+pub(crate) fn icon_button(
+    id: impl Into<ElementId>,
+    kind: Button,
+    glyph: impl Into<bezel_ui::icons::Icon>,
+    label: impl Into<SharedString>,
+    theme: &Theme,
+) -> Stateful<Div> {
+    let ink = ink(kind, theme);
+    frame(id, kind, theme)
+        .child(icon(glyph, 13., ink))
+        .child(label.into())
+}
+
+fn ink(kind: Button, theme: &Theme) -> Hsla {
+    match kind {
+        Button::Primary => theme.on_solid,
+        Button::Plain => theme.text,
+        Button::Ghost => theme.text_muted,
+    }
+}
+
+fn frame(id: impl Into<ElementId>, kind: Button, theme: &Theme) -> Stateful<Div> {
     let (bg, ink) = match kind {
         Button::Primary => (theme.text, theme.on_solid),
         Button::Plain => (theme.surface_raised, theme.text),
@@ -99,7 +125,6 @@ pub(crate) fn button(
         .whitespace_nowrap()
         .cursor_pointer()
         .hover(|b| b.opacity(0.9))
-        .child(label.into())
 }
 
 /// A key hint inside a button: "⌘↩".

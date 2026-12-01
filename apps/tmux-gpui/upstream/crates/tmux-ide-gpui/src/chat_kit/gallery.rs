@@ -116,6 +116,19 @@ impl Render for Gallery {
     }
 }
 
+/// A spinner and "Working", as a Home chip says it.
+fn working(theme: &Theme) -> AnyElement {
+    div()
+        .flex()
+        .items_center()
+        .gap(px(5.))
+        .text_size(px(12.))
+        .text_color(theme.text_muted)
+        .child(style::spinner(theme))
+        .child("Working")
+        .into_any_element()
+}
+
 /// Sidebar rows and Home's agent chips: a chat wears its agent's mark with
 /// the chat badge, a terminal agent the bare mark (#895 decision 6).
 fn marks(theme: &Theme) -> AnyElement {
@@ -234,7 +247,7 @@ fn marks(theme: &Theme) -> AnyElement {
                 .child(chip(
                     mark::chat_mark(&claude, 11., theme).into_any_element(),
                     "Claude Code",
-                    quiet("Working"),
+                    working(theme),
                     false,
                 ))
                 .child(chip(
@@ -252,7 +265,7 @@ fn marks(theme: &Theme) -> AnyElement {
                 .child(chip(
                     mark::agent_mark(&codex, 12., theme.text_muted).into_any_element(),
                     "Codex",
-                    quiet("Working"),
+                    working(theme),
                     false,
                 )),
         )

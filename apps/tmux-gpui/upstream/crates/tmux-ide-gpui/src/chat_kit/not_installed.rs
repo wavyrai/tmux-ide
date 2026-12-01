@@ -9,7 +9,7 @@ use super::{
     style::{self, Button},
 };
 use bezel_theme::Theme;
-use bezel_ui::icons::glyph;
+use bezel_ui::icons::{Icon, glyph};
 use gpui::{prelude::*, *};
 
 pub(crate) struct Handlers {
@@ -22,28 +22,33 @@ pub(crate) struct Handlers {
 pub(crate) fn body(vm: &ViewModel, missing: &Missing, on: Handlers, theme: &Theme) -> Div {
     let agent = &vm.agent.name;
     let machine = &vm.machine.name;
-    let found = missing.agents.iter().map(|(agent, presence)| {
-        let (label, ink) = match presence {
-            Presence::Found => ("Found".to_owned(), theme.success),
-            Presence::NotFound(where_) => (where_.clone(), theme.text_muted),
-        };
-        div()
-            .h(px(30.))
-            .px(px(10.))
-            .flex()
-            .items_center()
-            .gap(px(8.))
-            .text_color(theme.text_muted)
-            .child(mark::agent_mark(agent, 12., theme.text_muted))
-            .child(agent.name.clone())
-            .child(
-                div()
-                    .ml_auto()
-                    .text_size(px(11.))
-                    .text_color(ink)
-                    .child(label),
-            )
-    });
+    let found = missing
+        .agents
+        .iter()
+        .enumerate()
+        .map(|(at, (agent, presence))| {
+            let (label, ink) = match presence {
+                Presence::Found => ("Found".to_owned(), theme.success),
+                Presence::NotFound(where_) => (where_.clone(), theme.text_muted),
+            };
+            div()
+                .h(px(30.))
+                .px(px(10.))
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .text_color(theme.text_muted)
+                .when(at > 0, |row| row.border_t_1().border_color(theme.border))
+                .child(mark::agent_mark(agent, 12., theme.text_muted))
+                .child(agent.name.clone())
+                .child(
+                    div()
+                        .ml_auto()
+                        .text_size(px(11.))
+                        .text_color(ink)
+                        .child(label),
+                )
+        });
     let Handlers {
         docs,
         setup,
@@ -143,17 +148,35 @@ pub(crate) fn body(vm: &ViewModel, missing: &Missing, on: Handlers, theme: &Them
                 .flex()
                 .gap(px(8.))
                 .child(
-                    style::button("chat-setup-guide", Button::Ghost, "Setup guide", theme)
-                        .on_click(move |_, window, cx| docs(window, cx)),
+                    style::icon_button(
+                        "chat-setup-guide",
+                        Button::Ghost,
+                        glyph::BookOpen,
+                        "Setup guide",
+                        theme,
+                    )
+                    .on_click(move |_, window, cx| docs(window, cx)),
                 )
                 .child(
-                    style::button("chat-open-setup", Button::Plain, "Open agent setup", theme)
-                        .on_click(move |_, window, cx| setup(window, cx)),
+                    style::icon_button(
+                        "chat-open-setup",
+                        Button::Plain,
+                        Icon::asset("icons/settings.svg"),
+                        "Open agent setup",
+                        theme,
+                    )
+                    .on_click(move |_, window, cx| setup(window, cx)),
                 )
                 .child(
-                    style::button("chat-check-again", Button::Primary, "Check again", theme)
-                        .debug_selector(|| "chat-check-again".into())
-                        .on_click(move |_, window, cx| check(window, cx)),
+                    style::icon_button(
+                        "chat-check-again",
+                        Button::Primary,
+                        glyph::RefreshCw,
+                        "Check again",
+                        theme,
+                    )
+                    .debug_selector(|| "chat-check-again".into())
+                    .on_click(move |_, window, cx| check(window, cx)),
                 ),
         )
 }

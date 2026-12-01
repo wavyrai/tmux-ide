@@ -7,6 +7,7 @@ use std::time::Duration;
 /// Below this pane width the agent, machine and login row folds into one
 /// compact menu (#895 decision 3).
 pub(crate) const COMPACT_BELOW: f32 = 620.;
+const PASTE_HINT: &str = "Paste or drop images";
 /// The longest title taken from the first message, in characters.
 const TITLE_MAX: usize = 60;
 /// A chat's name until its first message is sent (#895 decision 11).
@@ -316,12 +317,22 @@ impl ViewModel {
     }
 
     /// The line beside the attach button.
-    pub(crate) fn hint(&self) -> &'static str {
+    /// While a permission waits the turn is paused on the user: the line
+    /// says what a send does once there is a draft (#895 decision 1).
+    pub(crate) fn hint(&self, draft_empty: bool) -> String {
+        if self.answers_shown() {
+            return match draft_empty {
+                true => PASTE_HINT.into(),
+                false => format!(
+                    "Sending denies the request and redirects {}",
+                    self.agent.name
+                ),
+            };
+        }
         match (self.away(), self.turn) {
-            (true, _) => "",
-            (false, Turn::Running) => "Type to steer this turn",
-            (false, Turn::Interrupted) => "Resume, or send a message to carry on",
-            (false, Turn::Idle) => "Paste or drop images",
+            (true, _) | (false, Turn::Idle) => PASTE_HINT.into(),
+            (false, Turn::Running) => "Type to steer this turn".into(),
+            (false, Turn::Interrupted) => "Resume, or send a message to carry on".into(),
         }
     }
 
@@ -330,6 +341,13 @@ impl ViewModel {
     pub(crate) fn primary(&self, draft_empty: bool) -> Primary {
         if self.away() {
             return Primary::Send { ready: false };
+        }
+        // A waiting permission pauses the turn: there is nothing to stop,
+        // and a draft denies and redirects (#895 decision 1).
+        if self.answers_shown() {
+            return Primary::Send {
+                ready: !draft_empty,
+            };
         }
         match (self.turn, draft_empty) {
             (Turn::Running, true) => Primary::Stop,
