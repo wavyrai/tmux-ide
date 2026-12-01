@@ -16,7 +16,7 @@ pub(crate) fn theme(cx: &App) -> Theme {
 
 /// Installs the default theme's palette, as the app's window does before it
 /// draws: the composer's field reads it. For the gallery and the tests.
-#[cfg(any(test, feature = "visual-capture"))]
+#[cfg(any(test, feature = "visual-capture", feature = "chat-playground"))]
 pub(crate) fn install_theme(cx: &mut App) {
     if !cx.has_global::<Theme>() {
         let theme = theme(cx);
