@@ -114,8 +114,40 @@ describe("/api credential on a remote-bound daemon", () => {
     for (const token of [REMOTE, BYPASS]) {
       expect((await mintToken(port, bearer(token.slice(0, -1)))).status).toBe(401);
       expect((await mintToken(port, bearer(`${token}x`))).status).toBe(401);
+      // Case and leading whitespace count; HTTP strips trailing whitespace.
+      expect((await mintToken(port, bearer(token.toUpperCase()))).status).toBe(401);
+      expect((await mintToken(port, bearer(` ${token}`))).status).toBe(401);
+      expect((await mintToken(port, bearer(`\t${token}`))).status).toBe(401);
     }
     expect((await mintToken(port, bearer(REMOTE))).status).toBe(200);
     expect((await mintToken(port, bearer(BYPASS))).status).toBe(200);
   });
+});
+
+describe("the browser-origin check on routes mounted before the bearer gate", () => {
+  it.each([
+    ["POST", "/api/v1/terminal/attachments/issue"],
+    ["POST", "/api/v2/terminal/pane-streams/issue"],
+    ["GET", "/api/diagnostics"],
+  ])(
+    "refuses a page on another origin at %s %s, even with the owner token",
+    async (method, path) => {
+      const port = await serve({
+        bindHostname: "127.0.0.1",
+        localBypassToken: BYPASS,
+        ownerToken: OWNER,
+      });
+      const response = await fetch(`http://127.0.0.1:${port}${path}`, {
+        method,
+        headers: {
+          Origin: "http://evil.example",
+          ...bearer(OWNER),
+          "Content-Type": "application/json",
+        },
+        ...(method === "POST" ? { body: "{}" } : {}),
+      });
+      expect(response.status).toBe(403);
+      expect(await response.json()).toEqual({ error: "Cross-site requests are refused" });
+    },
+  );
 });

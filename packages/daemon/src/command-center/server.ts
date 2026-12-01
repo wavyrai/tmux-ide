@@ -365,20 +365,25 @@ function browserVerdict(c: Context, bindHostname: string | null): BrowserRequest
 }
 
 /**
- * `/api/*` bearer gate. A page in the user's browser can send requests to a
- * loopback daemon, so a browser request from any origin other than the
- * daemon's own is refused first, whatever credential it carries. Every other
- * request needs one of the daemon's credentials, loopback included: any local
- * account can reach loopback, so the bind is not a credential.
+ * A page in the user's browser can send requests to a loopback daemon, so a
+ * browser request from any origin other than the daemon's own is refused,
+ * whatever credential it carries. Mounted on every `/api` route.
  */
-function requireAuth(
-  credentials: readonly string[],
-  bindHostname: string | null,
-): MiddlewareHandler {
+function refuseForeignBrowser(bindHostname: string | null): MiddlewareHandler {
   return async (c, next) => {
     if (browserVerdict(c, bindHostname) === "foreign") {
       return c.json({ error: "Cross-site requests are refused" }, 403);
     }
+    return next();
+  };
+}
+
+/**
+ * `/api/*` bearer gate: one of the daemon's credentials, loopback included.
+ * Any local account can reach loopback, so the bind is not a credential.
+ */
+function requireAuth(credentials: readonly string[]): MiddlewareHandler {
+  return async (c, next) => {
     // Only an app built with no credential at all (unit tests, embedders) is
     // open; both shipped entry points always configure one.
     if (credentials.length === 0) return next();
@@ -662,6 +667,10 @@ export function createApp(options: CreateAppOptions = {}): Hono {
   );
   // An owner connection stays open while idle for longer than Node's 5 s.
   app.use("/*", ownerKeepAlive(options.remoteAccess?.ownerToken ?? null));
+  // A page in the user's browser can reach a loopback daemon: every /api
+  // request from another origin is refused here, before any route, including
+  // the owner-gated routes mounted ahead of the bearer gate below.
+  app.use("/api/*", refuseForeignBrowser(corsBindHostname));
 
   if (options.tmuxServerOwners) {
     mountAutomationRoutes(app, {
@@ -698,12 +707,12 @@ export function createApp(options: CreateAppOptions = {}): Hono {
   });
 
   // Bearer gate. Every request needs the local bypass or owner token, or the
-  // remote token on a remote bind; browser requests from any origin but the
-  // daemon's own are refused first. The routes mounted above it (automation,
+  // remote token on a remote bind. The routes mounted above it (automation,
   // tmux servers, diagnostics, the terminal-attachment and pane-stream issue
-  // routes) skip this gate and carry their own owner gate instead.
+  // routes) skip this gate and carry their own owner gate instead; the
+  // browser-origin refusal above covers them too.
   const remoteAuth = remoteAccessAuth(options);
-  app.use("/api/*", requireAuth(remoteAuth.credentials, remoteAuth.bindHostname));
+  app.use("/api/*", requireAuth(remoteAuth.credentials));
 
   // Auth middleware — passes through when method is "none"
   app.use("/*", authMiddleware(authService, authConfig));

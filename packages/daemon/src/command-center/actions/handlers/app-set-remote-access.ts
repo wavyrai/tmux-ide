@@ -121,8 +121,9 @@ export async function appSetRemoteAccessHandler(
     enabled: true,
     url,
     token,
-    // The URL only: a token in a URL leaks into logs and history, and the
-    // daemon reads credentials only from the Authorization header.
-    qrPayload: url,
+    // The token rides in the fragment, which clients never send to a server
+    // or proxy. A reader takes it from there and sends it as
+    // `Authorization: Bearer`; the daemon never reads a token from a URL.
+    qrPayload: `${url}#token=${encodeURIComponent(token ?? "")}`,
   };
 }
