@@ -6,7 +6,10 @@
 //!   (`herdr_client::tmux_stream::probe_all`): a dead link is found within
 //!   the stream's pong limit (5 s), and keys typed meanwhile are held. Every
 //!   catalog lane (Home, the sidebar, saved machines) is probed the same way
-//!   (`herdr_client::tmux_daemon::probe_catalog_lanes`).
+//!   (`herdr_client::tmux_daemon::probe_catalog_lanes`). Every saved
+//!   machine's SSH route is probed too (`probe_routes`): one that fails, or
+//!   misses twice, is replaced at once rather than after ssh's 45 s
+//!   keep-alive (card #886).
 //! - When the network is usable again (and on wake), the epoch moves on. A
 //!   catalog recovery that is waiting reads it on its next tick and tries now
 //!   (`browser_native_local_reconnect.rs`, and Home's and a session's
@@ -50,6 +53,7 @@ fn changed() {
 fn probe() {
     herdr_client::tmux_stream::probe_all();
     herdr_client::tmux_daemon::probe_catalog_lanes();
+    herdr_client::tmux_daemon::probe_routes();
 }
 
 /// Starts watching, once per process, on the main thread.
@@ -173,6 +177,15 @@ mod tests {
         time::{Duration, SystemTime, UNIX_EPOCH},
     };
 
+    /// The tests that call the real entries run one at a time: each one's
+    /// probe would reach the others' streams, lanes and rounds.
+    static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    fn serial() -> std::sync::MutexGuard<'static, ()> {
+        SERIAL
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
     /// A stream whose peer accepts and says nothing for 2 s: open, not ready.
     fn open_stream() -> PaneStream {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -210,6 +223,7 @@ mod tests {
     /// too, which costs each one ping.
     #[test]
     fn a_changed_network_probes_and_a_usable_one_also_moves_the_epoch() {
+        let _serial = serial();
         let first = open_stream();
         let before = EPOCH.load(Ordering::Acquire);
         assert!(!first.probing());
@@ -231,6 +245,7 @@ mod tests {
     /// sidebar, saved machines), with the pane streams.
     #[test]
     fn a_changed_or_usable_network_probes_the_catalog_lanes_too() {
+        let _serial = serial();
         let lane = herdr_client::tmux_daemon::CatalogWatchWorker::detached(1);
         assert!(!lane.probing());
         changed();
@@ -238,5 +253,30 @@ mod tests {
         let lane = herdr_client::tmux_daemon::CatalogWatchWorker::detached(1);
         usable_again();
         assert!(lane.probing(), "a usable network probed no catalog lane");
+    }
+
+    /// Card #886, review N9: the same two entries probe every saved
+    /// machine's SSH route too. A round of route probes starts for each; in
+    /// this test process no route exists, so it probes nothing.
+    #[test]
+    fn a_changed_or_usable_network_probes_the_ssh_routes_too() {
+        let _serial = serial();
+        let started = herdr_client::tmux_daemon::route_probe_rounds;
+        let rounded = |before: u64| {
+            let deadline = std::time::Instant::now() + Duration::from_secs(5);
+            while std::time::Instant::now() < deadline {
+                if started() > before {
+                    return true;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            false
+        };
+        let before = started();
+        changed();
+        assert!(rounded(before), "a changed network probed no SSH route");
+        let before = started();
+        usable_again();
+        assert!(rounded(before), "a usable network probed no SSH route");
     }
 }
