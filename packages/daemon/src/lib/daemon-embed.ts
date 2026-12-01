@@ -80,6 +80,11 @@ import type { Socket } from "node:net";
 import { performance } from "node:perf_hooks";
 import { WebSocket, WebSocketServer } from "ws";
 import { ownerBearerMatches } from "../command-center/owner-authority.ts";
+import {
+  classifyIncomingBrowserRequest,
+  rawHeaderValues,
+  secretMatches,
+} from "../command-center/browser-origin-policy.ts";
 import { createTmuxAuthorityReplacementProbe } from "./tmux-authority-replacement.ts";
 import { createNamedSocketFence } from "./tmux-named-socket-fence.ts";
 import { fleetSessionIdForName } from "../command-center/resources/fleet-catalog.ts";
@@ -433,37 +438,48 @@ function requestToken(req: import("node:http").IncomingMessage): string | null {
   }
 }
 
-function isLoopbackRequest(req: import("node:http").IncomingMessage): boolean {
-  const remote = req.socket.remoteAddress ?? "";
-  // Cover both IPv4 (127.0.0.1) and IPv6 (::1 / ::ffff:127.0.0.1) loopback.
-  return (
-    remote === "127.0.0.1" ||
-    remote === "::1" ||
-    remote === "::ffff:127.0.0.1" ||
-    remote.startsWith("127.")
-  );
-}
+/**
+ * The gate for the legacy `/ws/events` and `/ws/pty/:id` upgrades.
+ *
+ * A browser may connect only from the daemon's own served origin; any other
+ * page is refused before the upgrade. Every caller, browser or not, must
+ * present a credential: the remote-access token when one is configured, or
+ * the per-generation local bypass token. The bypass token lives in the
+ * canonical daemon record (mode 0600 in a 0700 directory), so holding it
+ * proves the caller runs as this user. Being on loopback proves nothing: any
+ * local account, and any page in the user's browser, can reach loopback.
+ */
+/**
+ * `forbidden` (a foreign browser origin, or a duplicated credential header)
+ * is refused before the upgrade with 403; `credential-required` is upgraded
+ * and closed with 1008, as before, so existing clients keep their close reason.
+ */
+export type LegacyUpgradeDecision = "authorized" | "forbidden" | "credential-required";
 
-function isLoopbackBind(bindHostname: string | null | undefined): boolean {
-  return bindHostname === "127.0.0.1" || bindHostname === "::1" || bindHostname === "localhost";
-}
-
-function isUpgradeAuthorized(
+export function decideLegacyUpgrade(
   req: import("node:http").IncomingMessage,
-  token: string | null | undefined,
-  localBypassToken: string | null | undefined,
-  bindHostname?: string | null,
-): boolean {
-  if (!token) return true;
-  // T085: when the daemon binds to a loopback interface, the only way to
-  // reach `/ws/events` + `/ws/pty/:id` is from the same machine — match the
-  // REST `requireAuth` loopback bypass so the localhost dashboard doesn't
-  // have to juggle the remote-access token through every URL. Remote-bound
-  // daemons (0.0.0.0 / explicit hostnames) still enforce the token even on
-  // loopback because the operator has explicitly opted into remote access.
-  if (isLoopbackBind(bindHostname) && isLoopbackRequest(req)) return true;
+  opts: {
+    readonly authToken?: string | null;
+    readonly localBypassToken?: string | null;
+    readonly bindHostname?: string | null;
+  },
+): LegacyUpgradeDecision {
+  if (classifyIncomingBrowserRequest(req, opts.bindHostname) === "foreign") {
+    return "forbidden";
+  }
+  if (rawHeaderValues(req, "authorization").length > 1) return "forbidden";
   const supplied = requestToken(req);
-  return supplied === token || (localBypassToken != null && supplied === localBypassToken);
+  return secretMatches(supplied, opts.authToken) || secretMatches(supplied, opts.localBypassToken)
+    ? "authorized"
+    : "credential-required";
+}
+
+function rejectUpgradeForbidden(socket: Socket): void {
+  try {
+    socket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
+  } catch {
+    socket.destroy();
+  }
 }
 
 function rejectUpgradeWithPolicy(
@@ -477,7 +493,7 @@ function rejectUpgradeWithPolicy(
   });
 }
 
-function attachWebSockets(
+export function attachWebSockets(
   server: Server,
   opts: {
     authToken?: string | null;
@@ -508,12 +524,16 @@ function attachWebSockets(
     head: Buffer,
   ): void => {
     const pathname = (req.url ?? "/").split("?")[0] ?? "/";
-    if (
-      (pathname === "/ws/events" || pathname.startsWith("/ws/pty/")) &&
-      !isUpgradeAuthorized(req, opts.authToken, opts.localBypassToken, opts.bindHostname)
-    ) {
-      rejectUpgradeWithPolicy(pathname === "/ws/events" ? eventsWss : ptyWss, req, socket, head);
-      return;
+    if (pathname === "/ws/events" || pathname.startsWith("/ws/pty/")) {
+      const decision = decideLegacyUpgrade(req, opts);
+      if (decision === "forbidden") {
+        rejectUpgradeForbidden(socket);
+        return;
+      }
+      if (decision === "credential-required") {
+        rejectUpgradeWithPolicy(pathname === "/ws/events" ? eventsWss : ptyWss, req, socket, head);
+        return;
+      }
     }
 
     if (pathname === "/ws/events") {

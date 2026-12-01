@@ -72,7 +72,6 @@ import {
   type WorkspaceCatalogResourceV2,
   type WorkspaceCatalogResourceV3,
   TERMINAL_RUNTIME_INVENTORY_RESOURCE_VERSION,
-  type DaemonInstanceIdentity,
   type DaemonPanesResponse,
   type DaemonProjectResponse,
   type DaemonProjectsResponse,
@@ -102,7 +101,7 @@ import { broadcastTerminalsChanged } from "./ws-events.ts";
 import { AuthService } from "../lib/auth/auth-service.ts";
 import { authMiddleware } from "../lib/auth/middleware.ts";
 import type { AuthConfig } from "../lib/auth/types.ts";
-import { handleWsEventsConnection, broadcastInitOutput, broadcastInitError } from "./ws-events.ts";
+import { broadcastInitOutput, broadcastInitError } from "./ws-events.ts";
 import { createActionDispatcher, markActionOwnerAuthorized } from "./actions/dispatcher.ts";
 import { PANE_SOURCE_CREDENTIAL_HEADER } from "../lib/pane-source-credentials.ts";
 import {
@@ -138,7 +137,11 @@ import { realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, resolve as pathResolve } from "node:path";
 import { randomUUID } from "node:crypto";
-import { WebSocketServer } from "ws";
+import {
+  classifyBrowserRequest,
+  rawHeaderValues,
+  type BrowserRequestVerdict,
+} from "./browser-origin-policy.ts";
 import {
   projectDeprecatedStandaloneApplicationShellResourceV1,
   projectApplicationShellResource,
@@ -314,8 +317,54 @@ function workspaceDockSummary(
   };
 }
 
-function requireAuth(token: string | null, localBypassToken: string | null): MiddlewareHandler {
+type NodeBindings = { incoming?: import("node:http").IncomingMessage } | undefined;
+
+/**
+ * The browser verdict for a Hono request. A request built in-process (tests)
+ * carries no Node socket; its Host header, or its URL's host, is checked.
+ */
+function browserVerdict(c: Context, bindHostname: string | null): BrowserRequestVerdict {
+  const headerValues = (name: string): string[] => {
+    const value = c.req.raw.headers.get(name);
+    return value === null ? [] : [value];
+  };
+  const incoming = (c.env as NodeBindings)?.incoming;
+  if (incoming) {
+    const hosts = rawHeaderValues(incoming, "host");
+    if (hosts.length > 1) return "foreign";
+    return classifyBrowserRequest({
+      origins: rawHeaderValues(incoming, "origin"),
+      fetchSites: rawHeaderValues(incoming, "sec-fetch-site"),
+      host: hosts[0],
+      localPort: incoming.socket.localPort ?? null,
+      bindHostname,
+      allowAppOrigins: true,
+    });
+  }
+  return classifyBrowserRequest({
+    origins: headerValues("origin"),
+    fetchSites: headerValues("sec-fetch-site"),
+    host: c.req.raw.headers.get("host") ?? new URL(c.req.url).host,
+    localPort: null,
+    bindHostname,
+    allowAppOrigins: true,
+  });
+}
+
+/**
+ * `/api/*` bearer gate. A page in the user's browser can send requests to a
+ * loopback daemon, so a browser request from any origin other than the
+ * daemon's own is refused first, whatever credential it carries.
+ */
+function requireAuth(
+  token: string | null,
+  localBypassToken: string | null,
+  bindHostname: string | null,
+): MiddlewareHandler {
   return async (c, next) => {
+    if (browserVerdict(c, bindHostname) === "foreign") {
+      return c.json({ error: "Cross-site requests are refused" }, 403);
+    }
     if (!token) return next();
     const url = new URL(c.req.url);
     const suppliedToken =
@@ -418,6 +467,7 @@ const requireOwnerCapability = (ownerToken: string | null): MiddlewareHandler =>
 function remoteAccessAuth(options: CreateAppOptions): {
   token: string | null;
   localBypassToken: string | null;
+  bindHostname: string;
 } {
   const bindHostname = options.remoteAccess?.bindHostname ?? "127.0.0.1";
   const loopback =
@@ -425,6 +475,7 @@ function remoteAccessAuth(options: CreateAppOptions): {
   return {
     token: loopback ? null : (options.remoteAccess?.token ?? null),
     localBypassToken: options.remoteAccess?.localBypassToken ?? null,
+    bindHostname,
   };
 }
 
@@ -575,8 +626,15 @@ export function createApp(options: CreateAppOptions = {}): Hono {
 
   const app = new Hono();
 
-  // Allow cross-origin (Next.js dashboard, Tailscale, etc.)
-  app.use("/*", cors());
+  // CORS is granted to the daemon's own origin only. The daemon serves no
+  // page, and a wildcard would let any page read the API's answers.
+  const corsBindHostname = options.remoteAccess?.bindHostname ?? "127.0.0.1";
+  app.use(
+    "/*",
+    cors({
+      origin: (origin, c) => (browserVerdict(c, corsBindHostname) === "own-origin" ? origin : null),
+    }),
+  );
   // An owner connection stays open while idle for longer than Node's 5 s.
   app.use("/*", ownerKeepAlive(options.remoteAccess?.ownerToken ?? null));
 
@@ -614,10 +672,15 @@ export function createApp(options: CreateAppOptions = {}): Hono {
     backend: options.paneStreamIssueBackend ?? null,
   });
 
-  // Remote access bearer gate. Local Electron access uses a per-daemon
-  // bypass token from preload; loopback IPs are not implicitly trusted.
+  // Remote access bearer gate. A remote-bound daemon requires the remote
+  // token or the local bypass token. A loopback-bound daemon still serves
+  // Origin-less requests without one (#913); browser requests from any
+  // origin but the daemon's own are refused on either.
   const remoteAuth = remoteAccessAuth(options);
-  app.use("/api/*", requireAuth(remoteAuth.token, remoteAuth.localBypassToken));
+  app.use(
+    "/api/*",
+    requireAuth(remoteAuth.token, remoteAuth.localBypassToken, remoteAuth.bindHostname),
+  );
 
   // Auth middleware — passes through when method is "none"
   app.use("/*", authMiddleware(authService, authConfig));
@@ -2022,44 +2085,4 @@ function listAvailableTemplates(): ProjectTemplate[] {
       };
     })
     .sort((a, b) => a.id.localeCompare(b.id));
-}
-
-/**
- * Attach the unified `/ws/events` push channel to a Node HTTP server. The
- * daemon calls this once after binding the command-center port. Existing
- * SSE endpoints (`/api/events`, `/api/project/<name>/stream`) continue to
- * work alongside this — they will be retired in a follow-up slice.
- */
-export function attachWsEvents(
-  server: import("node:http").Server,
-  daemonIdentity: DaemonInstanceIdentity,
-): {
-  close: () => void;
-} {
-  const wss = new WebSocketServer({ noServer: true });
-
-  const upgradeListener = (
-    req: import("node:http").IncomingMessage,
-    socket: import("node:net").Socket,
-    head: Buffer,
-  ): void => {
-    const url = req.url ?? "/";
-    const pathname = url.split("?")[0];
-    if (pathname !== "/ws/events") return;
-    wss.handleUpgrade(req, socket, head, (ws) => {
-      const requestUrl = new URL(req.url ?? "/ws/events", "http://daemon.local");
-      handleWsEventsConnection(ws, daemonIdentity, {
-        mode: requestUrl.searchParams.get("mode") === "semantic" ? "semantic" : "legacy",
-      });
-    });
-  };
-
-  server.on("upgrade", upgradeListener);
-
-  return {
-    close: () => {
-      server.off("upgrade", upgradeListener);
-      wss.close();
-    },
-  };
 }

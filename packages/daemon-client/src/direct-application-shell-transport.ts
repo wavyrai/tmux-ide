@@ -791,7 +791,11 @@ export function createDirectLoopbackDaemonTransport(
       }
       let eventReplica =
         eventReplicas.get(safeTarget.workspaceName) ?? initialResourceReplica<null>();
-      const socket = createWebSocket(eventSocketUrl(descriptor));
+      const socket = createWebSocket(eventSocketUrl(descriptor), {
+        headers: dependencies.ownerToken
+          ? { Authorization: `Bearer ${dependencies.ownerToken}` }
+          : undefined,
+      });
       let closed = false;
       let socketOpened = false;
       let peerVerified = false;

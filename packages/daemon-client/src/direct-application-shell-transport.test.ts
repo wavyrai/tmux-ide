@@ -240,7 +240,7 @@ describe("direct application-shell transport version selection", () => {
     expect(fallbackListenerCount).toBe(0);
   });
 
-  it("keeps the fallback event connection on the legacy endpoint", () => {
+  it("keeps the fallback event connection on the legacy endpoint, with the owner credential", () => {
     const socketUrls: string[] = [];
     const socketOptions: Array<WorkspaceEventSocketOptions | undefined> = [];
     const transport = createDirectLoopbackDaemonTransport({
@@ -274,9 +274,11 @@ describe("direct application-shell transport version selection", () => {
       "ws://127.0.0.1:6060/ws/events?mode=semantic",
       "ws://127.0.0.1:6060/ws/events",
     ]);
+    // The legacy event socket presents the owner credential too: the daemon
+    // admits no loopback caller without one.
     expect(socketOptions).toEqual([
       { headers: { Authorization: "Bearer owner-secret" } },
-      undefined,
+      { headers: { Authorization: "Bearer owner-secret" } },
     ]);
   });
 
