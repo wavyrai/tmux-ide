@@ -14,10 +14,26 @@ fn open(cx: &mut TestAppContext, vm: ViewModel) -> (Entity<ChatPane>, &mut Visua
         cx.set_reduce_motion(true);
         crate::chat_kit::style::install_theme(cx);
     });
-    let (pane, cx) = cx.add_window_view(|window, cx| ChatPane::new(vm, window, cx));
+    // The app's root caches the window's view, so the pane renders under a
+    // cached ancestor; a row that is only `cached` would render with it.
+    let (host, cx) =
+        cx.add_window_view(|window, cx| Host(cx.new(|cx| ChatPane::new(vm, window, cx))));
+    let pane = cx.update(|_, cx| host.read(cx).0.clone());
     cx.simulate_resize(size(px(700.), px(800.)));
     settle(cx);
     (pane, cx)
+}
+
+/// The window's root, caching the pane as `Root` caches `SnapshotView`.
+struct Host(Entity<ChatPane>);
+impl Render for Host {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().size_full().child(
+            self.0
+                .clone()
+                .cached(StyleRefinement::default().size_full()),
+        )
+    }
 }
 
 /// Frames until nothing is left to measure.
