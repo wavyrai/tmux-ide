@@ -4,6 +4,11 @@ All notable changes to this project will be documented in this file.
 
 ## Unreleased
 
+Command center and deprecated server:
+
+- `tmux-ide command-center` listens on 127.0.0.1 by default (it was 0.0.0.0). `--host <H>` picks another address; any address other than loopback needs a token on every `/api` request: `TMUX_IDE_COMMAND_CENTER_TOKEN`, or one written to `~/.tmux-ide/command-center-token`. If you reached the command center from another machine, start it with `--host` and send the token.
+- `tmux-ide server` (deprecated) starts only with `--allow-deprecated`, and every `/ws/pty` connection needs the token it writes to `~/.tmux-ide/server-token`. Use `tmux-ide --headless` instead.
+
 Installer:
 
 - An install or update no longer stops with "Eight retained releases reached". When eight releases are kept, `install.sh` and `tmux-ide update` remove the old ones by themselves, with the rules `--prune --yes` uses: the current and previous releases and any release a running process uses are kept. The installer prints how many it removed and goes on. It still stops, naming each release that blocks it, only when none can be removed safely. `--prune --yes` is unchanged.

@@ -115,5 +115,37 @@ describe("REST loopback bypass and browsers", () => {
     expect(foreign.headers.get("access-control-allow-origin")).toBeNull();
     const own = await preflight(`http://127.0.0.1:${port}`);
     expect(own.headers.get("access-control-allow-origin")).toBe(`http://127.0.0.1:${port}`);
+    // The app is served as a non-browser client, never granted CORS.
+    const app = await preflight("tmux-ide://app");
+    expect(app.headers.get("access-control-allow-origin")).toBeNull();
+  });
+
+  it("refuses a Host and Origin that agree on another port than the socket's", async () => {
+    const port = await startLoopbackApp();
+    const status = await new Promise<string>((resolve, reject) => {
+      const socket = connect(port, "127.0.0.1");
+      let received = "";
+      socket.setEncoding("utf8");
+      socket.on("data", (chunk: string) => {
+        received += chunk;
+        if (received.includes("\r\n")) {
+          socket.destroy();
+          resolve(received.split("\r\n", 1)[0]!);
+        }
+      });
+      socket.on("error", reject);
+      socket.write(
+        [
+          "GET /api/sessions HTTP/1.1",
+          `Host: 127.0.0.1:${port + 1}`,
+          `Origin: http://127.0.0.1:${port + 1}`,
+          `Authorization: Bearer ${BYPASS}`,
+          "Connection: close",
+          "",
+          "",
+        ].join("\r\n"),
+      );
+    });
+    expect(status).toBe("HTTP/1.1 403 Forbidden");
   });
 });

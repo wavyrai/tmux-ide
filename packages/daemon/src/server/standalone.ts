@@ -1,5 +1,9 @@
 import { parseArgs } from "node:util";
-import { DeprecatedServerRefusedError, startDeprecatedServer } from "./index.ts";
+import {
+  DeprecatedServerRefusedError,
+  deprecatedServerOptions,
+  startDeprecatedServer,
+} from "./index.ts";
 
 const { values } = parseArgs({
   options: {
@@ -10,10 +14,7 @@ const { values } = parseArgs({
 
 let running: Awaited<ReturnType<typeof startDeprecatedServer>>;
 try {
-  running = await startDeprecatedServer({
-    allowDeprecated: values["allow-deprecated"] === true,
-    ...(values.port ? { port: Number.parseInt(values.port, 10) } : {}),
-  });
+  running = await startDeprecatedServer(deprecatedServerOptions(values));
 } catch (error) {
   if (error instanceof DeprecatedServerRefusedError) {
     console.error(error.message);

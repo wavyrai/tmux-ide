@@ -1,12 +1,24 @@
-import { mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import {
+  chmodSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { getRequestListener } from "@hono/node-server";
+import { deprecatedServerArgv, deprecatedServerOptions } from "../server/deprecated-server-args.ts";
 import {
   COMMAND_CENTER_TOKEN_ENV,
+  CommandCenterTokenError,
+  commandCenterOptionsFromArgs,
   commandCenterStartupLines,
   createCommandCenterApp,
   resolveCommandCenterAccess,
@@ -102,7 +114,101 @@ describe("tmux-ide command-center access", () => {
     const port = await serveOnLoopback(access);
     expect((await mintToken(port)).status).toBe(401);
     expect((await mintToken(port, { Authorization: "Bearer wrong" })).status).toBe(401);
+    expect((await mintToken(port, { Authorization: "Bearer " })).status).toBe(401);
+    expect((await mintToken(port, { Authorization: `Bearer ${token.slice(0, -1)}` })).status).toBe(
+      401,
+    );
+    expect((await mintToken(port, { Authorization: `Bearer ${token}x` })).status).toBe(401);
     expect((await mintToken(port, { Authorization: `Bearer ${token}` })).status).toBe(200);
+  });
+
+  it.each(["::", "[::]", "192.168.1.5", "127.0.0.2", "LOCALHOST", "::ffff:127.0.0.1", ""])(
+    "requires a token on host %j",
+    async (hostname) => {
+      const tokenFile = join(tempDir(), "command-center-token");
+      const access = resolveCommandCenterAccess({ hostname, tokenFile }, {});
+      expect(access.token).toBe(readFileSync(tokenFile, "utf8").trim());
+      expect(access.tokenFile).toBe(tokenFile);
+      const port = await serveOnLoopback(access);
+      expect((await mintToken(port)).status).toBe(401);
+      expect((await mintToken(port, { Authorization: `Bearer ${access.token}` })).status).toBe(200);
+    },
+  );
+
+  it("treats an empty given token as unset and generates one", async () => {
+    for (const [options, env] of [
+      [{ token: "" }, {}],
+      [{}, { [COMMAND_CENTER_TOKEN_ENV]: "" }],
+    ] as const) {
+      const tokenFile = join(tempDir(), "command-center-token");
+      const access = resolveCommandCenterAccess(
+        { hostname: "0.0.0.0", tokenFile, ...options },
+        env,
+      );
+      expect(access.tokenFile).toBe(tokenFile);
+      expect(access.token.length).toBeGreaterThanOrEqual(43);
+      const port = await serveOnLoopback(access);
+      expect((await mintToken(port)).status).toBe(401);
+      expect((await mintToken(port, { Authorization: "Bearer " })).status).toBe(401);
+    }
+  });
+
+  it("refuses a blank or short given token", () => {
+    const tokenFile = join(tempDir(), "command-center-token");
+    for (const token of [" ", "short-token", " ".repeat(20)]) {
+      expect(() =>
+        resolveCommandCenterAccess({ hostname: "0.0.0.0", token, tokenFile }, {}),
+      ).toThrow(CommandCenterTokenError);
+      expect(() =>
+        resolveCommandCenterAccess(
+          { hostname: "0.0.0.0", tokenFile },
+          { [COMMAND_CENTER_TOKEN_ENV]: token },
+        ),
+      ).toThrow(CommandCenterTokenError);
+    }
+    expect(() => statSync(tokenFile)).toThrow();
+  });
+
+  it("starts off loopback with the token required, and prints no token", async (ctx) => {
+    const tokenFile = join(tempDir(), "command-center-token");
+    const consoleLines: unknown[] = [];
+    vi.spyOn(console, "log").mockImplementation((...args) => void consoleLines.push(...args));
+    vi.spyOn(console, "warn").mockImplementation((...args) => void consoleLines.push(...args));
+    let started: Awaited<ReturnType<typeof start>>;
+    try {
+      // Not loopback by the rule, yet reachable only from this machine.
+      started = await start({ hostname: "::ffff:127.0.0.1", tokenFile });
+    } catch (error) {
+      vi.restoreAllMocks();
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === "EADDRNOTAVAIL" || code === "EAFNOSUPPORT") return ctx.skip();
+      throw error;
+    }
+    vi.restoreAllMocks();
+    const token = readFileSync(tokenFile, "utf8").trim();
+    const url = `http://[::ffff:127.0.0.1]:${started.address.port}/api/auth/token`;
+    const mint = (headers: Record<string, string>) =>
+      fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...headers },
+        body: JSON.stringify({ userId: "command-center-test" }),
+      });
+    expect((await mint({})).status).toBe(401);
+    expect((await mint({ Authorization: `Bearer ${token}` })).status).toBe(200);
+    const printed = [...started.lines, ...consoleLines.map(String)].join("\n");
+    expect(printed).toContain(tokenFile);
+    expect(printed).not.toContain(token);
+    expect(started.lines[0]).toBe(
+      `Command Center API on http://[::ffff:127.0.0.1]:${started.address.port}`,
+    );
+  });
+
+  it("tightens a token file that already exists with a wider mode", () => {
+    const tokenFile = join(tempDir(), "command-center-token");
+    writeFileSync(tokenFile, "old\n");
+    chmodSync(tokenFile, 0o644);
+    resolveCommandCenterAccess({ hostname: "0.0.0.0", tokenFile }, {});
+    expect(statSync(tokenFile).mode & 0o777).toBe(0o600);
   });
 
   it("uses a given token and writes no file", async () => {
@@ -158,6 +264,15 @@ describe("tmux-ide command-center access", () => {
     expect(readFileSync(target, "utf8")).toBe("untouched\n");
   });
 
+  it("maps the CLI's arguments to start options", () => {
+    expect(commandCenterOptionsFromArgs({})).toEqual({ port: 4000 });
+    expect(commandCenterOptionsFromArgs({ port: "4100", host: "" })).toEqual({ port: 4100 });
+    expect(commandCenterOptionsFromArgs({ host: "0.0.0.0" })).toEqual({
+      port: 4000,
+      hostname: "0.0.0.0",
+    });
+  });
+
   it("refuses a cross-origin page on loopback, even with the token", async () => {
     const { address } = await start({ token: "given-token-0123456789" });
     const auth = { Authorization: "Bearer given-token-0123456789" };
@@ -165,5 +280,38 @@ describe("tmux-ide command-center access", () => {
       403,
     );
     expect((await mintToken(address.port, auth)).status).toBe(200);
+  });
+});
+
+describe("tmux-ide server arguments", () => {
+  it("starts the deprecated server only with the explicit flag", () => {
+    expect(deprecatedServerOptions({})).toEqual({ allowDeprecated: false });
+    expect(deprecatedServerOptions({ "allow-deprecated": false, port: "6071" })).toEqual({
+      allowDeprecated: false,
+      port: 6071,
+    });
+    expect(deprecatedServerOptions({ "allow-deprecated": true })).toEqual({
+      allowDeprecated: true,
+    });
+    expect(deprecatedServerArgv({})).toEqual([]);
+    expect(deprecatedServerArgv({ port: "6071" })).toEqual(["--port", "6071"]);
+    expect(deprecatedServerArgv({ "allow-deprecated": true, port: "6071" })).toEqual([
+      "--allow-deprecated",
+      "--port",
+      "6071",
+    ]);
+  });
+
+  it("exits 2 from standalone.ts without the flag and writes nothing", () => {
+    const home = tempDir();
+    const script = join(import.meta.dirname, "..", "server", "standalone.ts");
+    const result = spawnSync(process.execPath, ["--experimental-strip-types", script], {
+      env: { ...process.env, TMUX_IDE_HOME: home },
+      encoding: "utf8",
+      timeout: 30_000,
+    });
+    expect(result.status).toBe(2);
+    expect(result.stderr).toContain("starts only with --allow-deprecated");
+    expect(() => statSync(join(home, "server-token"))).toThrow();
   });
 });
