@@ -13,6 +13,7 @@ mod new_agent;
 pub(super) mod palette;
 mod pane_commands;
 pub(super) mod plugins;
+mod port_forward;
 pub(super) mod reference;
 mod render;
 mod saved_machines;
@@ -71,6 +72,8 @@ pub(super) enum Target {
     Theme(String),
     Command(Action),
     Plugin(plugins::Target),
+    ForwardPort(u16),
+    StopForward(u16),
 }
 #[derive(Clone)]
 pub(super) struct Row {
@@ -91,6 +94,7 @@ enum Mode {
     SavedMachines,
     ManageMachines,
     Plugins,
+    ForwardPort,
 }
 impl Mode {
     fn is_reference(self) -> bool {
@@ -280,6 +284,8 @@ fn current(state: &browser::State, target: &Target) -> bool {
         }),
         Target::Command(action) => action.available(state),
         Target::Plugin(target) => *target != plugins::Target::Info,
+        // The window's own forwards; their handler checks the machine.
+        Target::ForwardPort(_) | Target::StopForward(_) => true,
         Target::Session(id) => state.sessions.iter().any(|c| &c.id == id),
         Target::Pane(id) => state.panes.iter().any(|c| &c.id == id),
         Target::Theme(id) => state
@@ -494,6 +500,7 @@ impl SnapshotView {
                     Mode::Commands => "Search commands…",
                     Mode::Navigation => "Search sessions and panes…",
                     Mode::Plugins => "Search plugin commands, or type a value…",
+                    Mode::ForwardPort => "Port on this machine, for example 3000",
                 },
                 cx,
             );
@@ -530,12 +537,20 @@ impl SnapshotView {
             } else if mode == Mode::Machine {
                 Vec::new()
             } else if mode == Mode::Commands {
-                commands::command_rows_with_settings(
+                let mut rows = commands::command_rows_with_settings(
                     &self.browser_state,
                     "",
                     self.sidebar_hidden,
                     self.developer_mode.enabled,
                     self.cursor_motion.enabled,
+                );
+                rows.extend(port_forward::command_rows(&self.port_forwards, ""));
+                rows
+            } else if mode == Mode::ForwardPort {
+                port_forward::rows(
+                    &self.port_forwards,
+                    &self.browser_state.remote_copy.machine,
+                    "",
                 )
             } else if mode == Mode::Theme {
                 theme_rows(&self.browser_state, "")
@@ -596,12 +611,23 @@ impl SnapshotView {
         } else if picker.mode == Mode::Machine {
             Vec::new()
         } else if picker.mode == Mode::Commands {
-            commands::command_rows_with_settings(
+            let mut rows = commands::command_rows_with_settings(
                 &self.browser_state,
                 picker.search.read(cx).text(),
                 self.sidebar_hidden,
                 self.developer_mode.enabled,
                 self.cursor_motion.enabled,
+            );
+            rows.extend(port_forward::command_rows(
+                &self.port_forwards,
+                picker.search.read(cx).text(),
+            ));
+            rows
+        } else if picker.mode == Mode::ForwardPort {
+            port_forward::rows(
+                &self.port_forwards,
+                &self.browser_state.remote_copy.machine,
+                picker.search.read(cx).text(),
             )
         } else if picker.mode == Mode::Theme {
             theme_rows(&self.browser_state, picker.search.read(cx).text())
@@ -672,6 +698,25 @@ impl SnapshotView {
         }
         if let Target::DirectNavigation(captured) = target {
             self.choose_direct_navigation(captured, window, cx);
+            return;
+        }
+        if let Target::ForwardPort(port) = target {
+            if self
+                .picker
+                .as_ref()
+                .is_some_and(|p| p.mode == Mode::ForwardPort)
+                && self.port_forwards.opening().is_none()
+            {
+                self.close_picker(window, cx);
+                self.start_port_forward(port, cx);
+            }
+            return;
+        }
+        if let Target::StopForward(remote) = target {
+            if self.port_forwards.stop(remote) {
+                self.refresh_picker(cx);
+            }
+            cx.notify();
             return;
         }
         if let Target::Attention {
@@ -773,6 +818,7 @@ impl SnapshotView {
                 Action::Appearance => self.open_theme_picker(window, cx),
                 Action::Refresh => self.select(Selection::Refresh, window, cx),
                 Action::PluginCommands => self.open_plugin_commands(window, cx),
+                Action::ForwardPort => self.open_picker_mode(Mode::ForwardPort, window, cx),
             }
             return;
         }
@@ -849,7 +895,9 @@ impl SnapshotView {
                 | Target::MachineEdit { .. }
                 | Target::FleetRetry(_)
                 | Target::FleetDisconnect(_)
-                | Target::Plugin(_) => return,
+                | Target::Plugin(_)
+                | Target::ForwardPort(_)
+                | Target::StopForward(_) => return,
             },
             window,
             cx,

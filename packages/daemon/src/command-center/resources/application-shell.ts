@@ -1,4 +1,4 @@
-import type { PaneTeamMembership } from "@tmux-ide/contracts";
+import type { ChatHarness, PaneTeamMembership } from "@tmux-ide/contracts";
 import { resolvePaneDisplayName } from "../../terminal/protocol/pane-display-name.ts";
 import type { NativePaneIdentity } from "@tmux-ide/contracts";
 import { hostname } from "node:os";
@@ -50,6 +50,12 @@ export interface ApplicationShellPanePresentationFacts {
   readonly type: string | null;
   /** Stable detected agent kind; private discovery fact, never a wire identity. */
   readonly agentKind?: string | null;
+  /**
+   * #892: the harness on a live chat pane's `@tmux_ide_chat` badge, accepted
+   * only when the option is tied to the pane's own process. A chat pane's
+   * command is `node`, so the badge decides its harness.
+   */
+  readonly chatHarness?: ChatHarness | null;
   /**
    * Durable `@tmux_ide_mission` creation stamp gathered by the IO discovery
    * layer, or null when the pane carries no mission stamp. Optional so legacy
@@ -389,6 +395,7 @@ function deprecatedStandalonePaneIdentities(
 export function harnessForPane(
   pane: ApplicationShellPanePresentationFacts,
 ): "codex" | "claude-code" | "custom" {
+  if (pane.chatHarness) return pane.chatHarness;
   if (pane.teamMemberName) return "claude-code";
   const detected = pane.agentKind?.toLowerCase();
   if (detected === "codex") return "codex";

@@ -150,6 +150,7 @@ pub(super) fn fixture_view(
         window_size: Default::default(),
         images_lost: Default::default(),
         remote_copy: Default::default(),
+        port_forwards: Default::default(),
         marked: String::new(),
         marked_selection: None,
         input_geometry: Some((

@@ -169,6 +169,9 @@ import {
 } from "../server/terminal-attachment-upgrade.ts";
 import { attachNativeSurfaceProvider } from "../server/native-surface-provider-upgrade.ts";
 import { attachRemoteBridge, type RemoteBridgeBoundary } from "../server/remote-bridge-upgrade.ts";
+import { attachPortForward, type PortForwardBoundary } from "../server/port-forward-upgrade.ts";
+import { attachChatLane, type ChatLaneBoundary } from "../server/chat-lane-upgrade.ts";
+import { ChatService, defaultChatRoot } from "../chat/chat-service.ts";
 import { daemonRemoteClipboardHub } from "../terminal/remote-bridge/clipboard-hub.ts";
 import {
   attachPaneStreamWebSocket,
@@ -436,6 +439,37 @@ function requestToken(req: import("node:http").IncomingMessage): string | null {
   } catch {
     return null;
   }
+}
+
+/**
+ * The port forward's off switch (#899): `TMUX_IDE_PORT_FORWARD=off` (or `0`,
+ * `false`, `no`) in the daemon's environment at start. On by default.
+ */
+export function portForwardEnabled(env: NodeJS.ProcessEnv): boolean {
+  const raw = env.TMUX_IDE_PORT_FORWARD?.trim().toLowerCase();
+  return !(raw === "off" || raw === "0" || raw === "false" || raw === "no");
+}
+
+/**
+ * Ports a forward must never dial: this daemon's own and the canonical
+ * daemon's. A loopback-bound daemon trusts loopback peers on some routes, so
+ * forwarding one to the Mac would hand any web page there a shell.
+ */
+export function daemonPorts(
+  server: import("node:http").Server,
+  canonicalPort: () => number | null = canonicalDaemonPort,
+): number[] {
+  const ports: number[] = [];
+  const address = server.address();
+  if (address && typeof address !== "string") ports.push(address.port);
+  const canonical = canonicalPort();
+  if (canonical !== null) ports.push(canonical);
+  return ports;
+}
+
+function canonicalDaemonPort(): number | null {
+  const canonical = inspectCanonicalDaemonInfo();
+  return canonical.status === "valid" ? canonical.info.port : null;
 }
 
 /**
@@ -970,6 +1004,11 @@ async function startHttpServer({
   const authService = new AuthService(authConfig.secret);
 
   let remoteBridge: RemoteBridgeBoundary | null = null;
+  let portForward: PortForwardBoundary | null = null;
+  const portForwardSwitchedOn = portForwardEnabled(process.env);
+  let chatLane: ChatLaneBoundary | null = null;
+  // The daemon's chats (#891). Nothing starts until a chat is created.
+  const chatService = new ChatService({ root: defaultChatRoot() });
   const app = createApp({
     tmuxServerOwners: serverOwners.owners,
     authService,
@@ -1004,6 +1043,13 @@ async function startHttpServer({
       serverOwners.isDefaultCurrent() && paneStreamRuntime.nativeSurfaces?.available === true,
     remoteBridgeAvailable: () =>
       remoteBridge !== null && !!localBypassToken && serverOwners.isDefaultCurrent(),
+    portForwardAvailable: () =>
+      portForward !== null &&
+      portForwardSwitchedOn &&
+      !!localBypassToken &&
+      serverOwners.isDefaultCurrent(),
+    chatLaneAvailable: () =>
+      chatLane !== null && !!localBypassToken && serverOwners.isDefaultCurrent(),
     applicationShellInventoryBackend: terminalInventoryRuntime,
     startupReadinessAttachmentBackend: terminalInventoryRuntime,
     catalogLiveSessions,
@@ -1074,10 +1120,26 @@ async function startHttpServer({
     hub: daemonRemoteClipboardHub,
     isCurrent: () => serverOwners.isDefaultCurrent(),
   });
+  portForward = attachPortForward(server, {
+    ownerToken: localBypassToken ?? null,
+    isCurrent: () => serverOwners.isDefaultCurrent(),
+    enabled: () => portForwardSwitchedOn,
+    reservedPorts: () => daemonPorts(server),
+  });
+  chatLane = attachChatLane(server, {
+    ownerToken: localBypassToken ?? null,
+    chats: chatService,
+    isCurrent: () => serverOwners.isDefaultCurrent(),
+  });
   const paneStreamBoundary: PaneStreamWebSocketBoundary = {
     async close() {
+      portForward?.close();
+      portForward = null;
       remoteBridge?.close();
       remoteBridge = null;
+      chatLane?.close();
+      chatLane = null;
+      await chatService.closeAll();
       nativeProviderBoundary?.close();
       await paneStreamSocketBoundary.close();
     },

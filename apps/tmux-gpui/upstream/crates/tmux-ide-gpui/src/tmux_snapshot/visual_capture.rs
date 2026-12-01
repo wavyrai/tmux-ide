@@ -271,6 +271,7 @@ fn capture_view(
         window_size: Default::default(),
         images_lost: Default::default(),
         remote_copy: Default::default(),
+        port_forwards: Default::default(),
         marked: String::new(),
         marked_selection: None,
         input_geometry: None,
@@ -764,6 +765,28 @@ fn capture_theme(cx: &mut VisualTestAppContext, dir: &Path, id: &str) -> Result<
                 }
                 if palette {
                     view.update(cx, |view, cx| view.open_picker(window, cx));
+                }
+                // `+forward`: localhost:54012 → devbox:3000 from the selected
+                // pane (3000 was in use on this Mac), with its notice (#899).
+                if extras.contains(&"forward") {
+                    view.update(cx, |view, cx| {
+                        let now = cx.background_executor().now();
+                        view.browser_state.remote_copy.machine = "devbox".into();
+                        let session = view.browser_state.remote_copy.session.clone();
+                        if let Some(pane) = view.browser_state.selected_pane.clone() {
+                            view.port_forwards.show_for_capture(
+                                session,
+                                pane,
+                                "devbox",
+                                (54012, 3000),
+                                now,
+                            );
+                        }
+                        // `+stopped`: the window switched machine since.
+                        if extras.contains(&"stopped") {
+                            view.port_forwards.sync(Some("another"), now);
+                        }
+                    });
                 }
                 if machine {
                     view.update(cx, |view, cx| view.open_add_machine(window, cx));
