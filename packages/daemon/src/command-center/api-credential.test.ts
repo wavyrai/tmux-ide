@@ -110,6 +110,11 @@ describe("/api credential on a remote-bound daemon", () => {
     const port = await serve(remote);
     expect((await mintToken(port)).status).toBe(401);
     expect((await mintToken(port, bearer("wrong"))).status).toBe(401);
+    expect((await mintToken(port, { Authorization: "Bearer " })).status).toBe(401);
+    for (const token of [REMOTE, BYPASS]) {
+      expect((await mintToken(port, bearer(token.slice(0, -1)))).status).toBe(401);
+      expect((await mintToken(port, bearer(`${token}x`))).status).toBe(401);
+    }
     expect((await mintToken(port, bearer(REMOTE))).status).toBe(200);
     expect((await mintToken(port, bearer(BYPASS))).status).toBe(200);
   });
