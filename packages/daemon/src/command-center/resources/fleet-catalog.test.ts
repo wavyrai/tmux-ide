@@ -429,6 +429,31 @@ describe("chat panes (#892)", () => {
     ]);
   });
 
+  it("ties the option to the line's own pane pid, not to the pid the option names", () => {
+    // A chat bound to a live placeholder in another pane: this pane copies its
+    // option, but its own #{pane_pid} is a different process.
+    const foreign = process.ppid;
+    bindChatPane("chat_foreign" as ChatId, foreign);
+    try {
+      const copied = JSON.stringify({
+        version: 1,
+        pid: foreign,
+        chatId: "chat_foreign",
+        harness: "claude-code",
+      });
+      const sessions = fleet([
+        paneLine("%1", process.pid, quoted(copied)),
+        paneLine("%2", foreign, quoted(copied)),
+      ]);
+      expect(sessions[0]!.panes.map((p) => [p.runtimePaneId, p.chat ?? null])).toEqual([
+        ["%1", null],
+        ["%2", { chatId: "chat_foreign", harness: "claude-code" }],
+      ]);
+    } finally {
+      unbindChatPane("chat_foreign" as ChatId);
+    }
+  });
+
   it("still reads the team stamp before the chat field", () => {
     const team = manualPaneTeamStamp("Chat crew", process.pid);
     const sessions = fleet([

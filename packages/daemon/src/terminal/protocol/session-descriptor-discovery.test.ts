@@ -388,6 +388,23 @@ describe("chat panes (#892)", () => {
     ).toEqual({ chatId: "chat_abc", harness: "custom" });
   });
 
+  it("ties the option to the record's own pane pid, not to the pid the option names", () => {
+    const foreign = process.ppid;
+    bindChatPane("chat_foreign" as ChatId, foreign);
+    try {
+      const copied = quoted(
+        JSON.stringify({ version: 1, pid: foreign, chatId: "chat_foreign", harness: "custom" }),
+      );
+      expect(parseSessionPaneDescriptors([record(copied, process.pid)])[0]?.chat).toBeNull();
+      expect(parseSessionPaneDescriptors([record(copied, foreign)])[0]?.chat).toEqual({
+        chatId: "chat_foreign",
+        harness: "custom",
+      });
+    } finally {
+      unbindChatPane("chat_foreign" as ChatId);
+    }
+  });
+
   it("gives no badge to a pane that stamps itself with a chat this daemon did not bind to it", () => {
     const self = (chatId: string) =>
       quoted(JSON.stringify({ version: 1, pid: process.pid, chatId, harness: "claude-code" }));

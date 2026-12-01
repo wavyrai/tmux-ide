@@ -488,6 +488,48 @@ describe("chat lane: subscribe", () => {
     expect(whole && "truncated" in whole).toBe(false);
   });
 
+  it("keeps the newest item in a capped snapshot, truncated and marked, rather than dropping it", async () => {
+    const { fixture, session, chatId } = await withChat({}, { snapshotByteCap: 50_000 });
+    await session.prompt({ viewer: "test", text: `echo ${"y".repeat(90_000)}` });
+    await session.settled();
+    const lane = await open(fixture);
+    lane.send({ type: "subscribe", chatId, afterSeq: null });
+    const frame = await until(lane, (candidate) => candidate.type === "snapshot");
+    if (frame.type !== "snapshot") throw new Error("no snapshot");
+    const reply = frame.snapshot.items.find((item) => item.type === "agent_text");
+    expect(reply).toMatchObject({ truncated: true });
+    expect(reply?.type === "agent_text" && reply.text.length).toBe(32 * 1024);
+  });
+
+  it("sends live upserts whole, after a snapshot that cut the same kind of item", async () => {
+    const { fixture, session, chatId } = await withChat({}, { itemTextMax: 100 });
+    const long = `echo ${"r".repeat(500)}`;
+    await session.prompt({ viewer: "test", text: long });
+    await session.settled();
+    const lane = await open(fixture);
+    lane.send({ type: "subscribe", chatId, afterSeq: null });
+    await until(lane, (frame) => frame.type === "snapshot");
+    await session.prompt({ viewer: "test", text: long });
+    await session.settled();
+    const upsert = await until(
+      lane,
+      (frame) =>
+        frame.type === "event" &&
+        frame.event.type === "item.upsert" &&
+        frame.event.item.type === "user",
+    );
+    expect(
+      upsert.type === "event" && upsert.event.type === "item.upsert" && upsert.event.item,
+    ).toMatchObject({
+      text: long,
+    });
+    expect(
+      upsert.type === "event" &&
+        upsert.event.type === "item.upsert" &&
+        "truncated" in upsert.event.item,
+    ).toBe(false);
+  });
+
   it("refuses an unknown chat and keeps the lane open", async () => {
     const { fixture, chatId } = await withChat();
     const lane = await open(fixture);
