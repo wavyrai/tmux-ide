@@ -326,8 +326,10 @@ impl Local {
                 recovery.rebind = None;
             }
             // A link that went silent may be an SSH forward on a network that
-            // went away: the first try proves the route (or replaces it)
-            // instead of waiting on it.
+            // went away: the first try probes the route. A route whose ssh
+            // exited or whose daemon answers with an error is replaced; a
+            // slow one is kept (#886). A dead forward behind a running ssh is
+            // replaced by the wake and network probe (`probe_routes`).
             Cause::Silent => recovery.rediscover_owner = true,
             // A held pane: the daemon refuses it without asking tmux until
             // the hold ends, so tries cost nothing; reconnect as for a close.

@@ -498,6 +498,10 @@ describe("chat lane: subscribe", () => {
     if (frame.type !== "snapshot") throw new Error("no snapshot");
     const reply = frame.snapshot.items.find((item) => item.type === "agent_text");
     expect(reply).toMatchObject({ truncated: true });
+    // It says how long the reply was, so a view can show "trimmed" with the size.
+    const whole = session.snapshot().items.find((item) => item.type === "agent_text");
+    expect(whole?.type === "agent_text" && whole.text.length).toBeGreaterThanOrEqual(90_000);
+    expect(reply?.originalChars).toBe(whole?.type === "agent_text" ? whole.text.length : -1);
     expect(reply?.type === "agent_text" && reply.text.length).toBe(32 * 1024);
   });
 

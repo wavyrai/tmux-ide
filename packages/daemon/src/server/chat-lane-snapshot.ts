@@ -31,17 +31,36 @@ export function boundItemForWire(item: ChatItem, max: number): ChatItem {
     case "error":
       return item.text.length <= max
         ? item
-        : { ...item, text: head(item.text, max), truncated: true };
+        : {
+            ...item,
+            text: head(item.text, max),
+            truncated: true,
+            originalChars: item.text.length,
+          };
     case "permission":
       return item.detail.length <= max
         ? item
-        : { ...item, detail: head(item.detail, max), truncated: true };
+        : {
+            ...item,
+            detail: head(item.detail, max),
+            truncated: true,
+            originalChars: item.detail.length,
+          };
     case "tool": {
-      const longInput = jsonLength(item.input) > max;
+      const inputChars = jsonLength(item.input);
+      const longInput = inputChars > max;
       const longDiff = item.diff.some(
         (diff) => diff.newText.length > max || (diff.oldText?.length ?? 0) > max,
       );
       if (!longInput && item.output.length <= max && !longDiff) return item;
+      const cut = (length: number): number => (length > max ? length : 0);
+      const originalChars =
+        (longInput ? inputChars : 0) +
+        cut(item.output.length) +
+        item.diff.reduce(
+          (sum, diff) => sum + cut(diff.newText.length) + cut(diff.oldText?.length ?? 0),
+          0,
+        );
       return {
         ...item,
         input: longInput ? null : item.input,
@@ -52,6 +71,7 @@ export function boundItemForWire(item: ChatItem, max: number): ChatItem {
           newText: head(diff.newText, max),
         })),
         truncated: true,
+        originalChars,
       };
     }
     case "plan":
