@@ -65,6 +65,11 @@ describe("REST gate on a remote bind", () => {
     for (const token of [REMOTE, BYPASS]) {
       expect((await mintToken(port, bearer(token.slice(0, -1)))).status).toBe(401);
       expect((await mintToken(port, bearer(`${token}x`))).status).toBe(401);
+      // Exact means case and whitespace too. HTTP strips trailing whitespace
+      // from a header value, so only leading whitespace reaches the gate.
+      expect((await mintToken(port, bearer(token.toUpperCase()))).status).toBe(401);
+      expect((await mintToken(port, bearer(` ${token}`))).status).toBe(401);
+      expect((await mintToken(port, bearer(`\t${token}`))).status).toBe(401);
       expect((await mintToken(port, bearer(token))).status).toBe(200);
     }
   });
