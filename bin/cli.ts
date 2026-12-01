@@ -2716,23 +2716,29 @@ try {
     }
 
     case "server": {
-      if (values["allow-deprecated"] !== true) {
-        throw new IdeError(
-          "`tmux-ide server` is deprecated and starts only with --allow-deprecated. Use `tmux-ide --headless` for the supported daemon.",
-          { code: "USAGE", exitCode: 1 },
-        );
-      }
+      // The deprecated server decides for itself whether it may start: it
+      // refuses without --allow-deprecated (see startDeprecatedServer).
+      const allowDeprecated = values["allow-deprecated"] === true;
       if ("bun" in process.versions) {
         const scriptPath = resolve(__dirname, "../packages/daemon/src/server/standalone.ts");
-        const serverArgs = ["--experimental-strip-types", scriptPath, "--allow-deprecated"];
+        const serverArgs = ["--experimental-strip-types", scriptPath];
+        if (allowDeprecated) serverArgs.push("--allow-deprecated");
         if (values.port) serverArgs.push("--port", values.port);
         execFileSync("node", serverArgs, { stdio: "inherit" });
       } else {
-        const { startDeprecatedServer } = await import("../packages/daemon/src/server/index.ts");
-        await startDeprecatedServer({
-          allowDeprecated: true,
-          ...(values.port ? { port: parseInt(values.port, 10) } : {}),
-        });
+        const { DeprecatedServerRefusedError, startDeprecatedServer } =
+          await import("../packages/daemon/src/server/index.ts");
+        try {
+          await startDeprecatedServer({
+            allowDeprecated,
+            ...(values.port ? { port: parseInt(values.port, 10) } : {}),
+          });
+        } catch (error) {
+          if (error instanceof DeprecatedServerRefusedError) {
+            throw new IdeError(error.message, { code: "USAGE", exitCode: 1 });
+          }
+          throw error;
+        }
       }
       break;
     }
