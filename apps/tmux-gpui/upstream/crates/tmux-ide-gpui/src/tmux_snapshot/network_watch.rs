@@ -6,7 +6,10 @@
 //!   (`herdr_client::tmux_stream::probe_all`): a dead link is found within
 //!   the stream's pong limit (5 s), and keys typed meanwhile are held. Every
 //!   catalog lane (Home, the sidebar, saved machines) is probed the same way
-//!   (`herdr_client::tmux_daemon::probe_catalog_lanes`).
+//!   (`herdr_client::tmux_daemon::probe_catalog_lanes`). Every saved
+//!   machine's SSH route is probed too (`probe_routes`): one that fails, or
+//!   misses twice, is replaced at once rather than after ssh's 45 s
+//!   keep-alive (card #886).
 //! - When the network is usable again (and on wake), the epoch moves on. A
 //!   catalog recovery that is waiting reads it on its next tick and tries now
 //!   (`browser_native_local_reconnect.rs`, and Home's and a session's
@@ -50,6 +53,7 @@ fn changed() {
 fn probe() {
     herdr_client::tmux_stream::probe_all();
     herdr_client::tmux_daemon::probe_catalog_lanes();
+    herdr_client::tmux_daemon::probe_routes();
 }
 
 /// Starts watching, once per process, on the main thread.

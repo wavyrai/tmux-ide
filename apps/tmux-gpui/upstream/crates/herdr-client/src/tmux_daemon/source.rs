@@ -50,6 +50,87 @@ fn shared_route(
     routes.push((key, Arc::downgrade(&route)));
     route
 }
+/// The Mac woke or its network changed: probe every shared SSH route at once,
+/// off the caller's thread. A probe never replaces a route that answers. One
+/// that fails is replaced; one that stays silent is probed once more, and
+/// replaced only on a second miss, since its ssh may sit on a network that
+/// went away and only its 45 s keep-alive would notice (card #886). Lanes
+/// on a replaced route end at once and reconnect through a new forward.
+/// A probe round that is still running absorbs the next call.
+pub fn probe_routes() {
+    #[cfg(unix)]
+    {
+        static PROBING: AtomicBool = AtomicBool::new(false);
+        if PROBING.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        let routes: Vec<SharedRoute> = ROUTES
+            .lock()
+            .map(|routes| {
+                routes
+                    .iter()
+                    .filter_map(|(_, route)| route.upgrade())
+                    .collect()
+            })
+            .unwrap_or_default();
+        let spawned = std::thread::Builder::new()
+            .name("tmux-route-probe".into())
+            .spawn(move || {
+                std::thread::scope(|scope| {
+                    for route in &routes {
+                        scope.spawn(|| probe_route(route));
+                    }
+                });
+                PROBING.store(false, Ordering::Release);
+            });
+        if spawned.is_err() {
+            PROBING.store(false, Ordering::Release);
+        }
+    }
+}
+/// What a wake probe did with one route.
+#[cfg(unix)]
+#[derive(Debug, PartialEq, Eq)]
+enum Probed {
+    /// No route, or another generation took its place meanwhile.
+    Gone,
+    Kept,
+    Replaced,
+}
+/// One route's wake probe. The probe runs on a fork, outside the route's
+/// lock, so discovery of the machine is not held up by it.
+#[cfg(unix)]
+fn probe_route(slot: &RouteSlot) -> Probed {
+    use crate::tmux_ssh::Probe;
+    let Some((generation, lane)) = slot.lock().ok().and_then(|cached| {
+        let route = cached.as_ref()?;
+        Some((route.generation(), route.fork().ok()))
+    }) else {
+        return Probed::Gone;
+    };
+    let missed = |lane: &Option<crate::tmux_ssh::RemoteTransport>| {
+        lane.as_ref().map_or(Probe::Failed, |lane| lane.probe())
+    };
+    let dead = match missed(&lane) {
+        Probe::Answered => false,
+        Probe::Failed => true,
+        Probe::Silent => missed(&lane) != Probe::Answered,
+    };
+    drop(lane);
+    if !dead {
+        return Probed::Kept;
+    }
+    let Ok(mut cached) = slot.lock() else {
+        return Probed::Gone;
+    };
+    if cached.as_ref().map(|route| route.generation()) != Some(generation) {
+        return Probed::Gone;
+    }
+    if let Some(route) = cached.take() {
+        let _ = route.shutdown_owned();
+    }
+    Probed::Replaced
+}
 #[cfg(unix)]
 pub struct RemoteSource {
     target: crate::tmux_ssh::SshTarget,

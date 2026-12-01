@@ -583,3 +583,19 @@ fn a_missed_probe_is_retried_once_before_the_link_is_dead() {
     );
     assert!(probing.dead(at + PROBE_SILENCE, at), "never dead");
 }
+
+/// Review of 9d18baf4b, item 1: the thresholds in seconds, for a probe that
+/// starts after a quiet spell, as after a wake: the last frame came 30 s
+/// before the ping. The retry goes out 5 s after the ping and the lane is dead
+/// 15 s after it, counted from the ping, not from the last frame.
+#[test]
+fn a_probe_after_a_quiet_spell_retries_at_five_seconds_and_ends_at_fifteen() {
+    let s = Duration::from_secs;
+    let at = Instant::now() + s(60);
+    let quiet = at - s(30);
+    let mut probing = Probing::new(at);
+    assert!(!probing.retry(at + s(4), quiet), "retried before 5 s");
+    assert!(probing.retry(at + s(5), quiet), "no retry at 5 s");
+    assert!(!probing.dead(at + s(14), quiet), "dead before 15 s");
+    assert!(probing.dead(at + s(15), quiet), "not dead at 15 s");
+}

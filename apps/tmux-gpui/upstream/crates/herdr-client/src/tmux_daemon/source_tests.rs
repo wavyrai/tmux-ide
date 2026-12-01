@@ -540,15 +540,25 @@ enum Answer {
     After(Duration),
     /// An error status at once.
     Status(u16),
+    /// The socket closes with no answer (ssh's forward to a gone daemon).
+    Close,
+    /// Half a status line, then close.
+    Garbage,
+    /// Bytes that are not HTTP, and the socket stays open.
+    Junk,
+    /// The first request answers after this long, every later one at once.
+    SlowOnce(Duration),
 }
 /// A route whose daemon stays up and answers each identity read at once and
 /// every other request as `answer` says. Its ssh (a fixture process) runs.
 fn answering_fixture(answer: Answer) -> RemoteTransport {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
+    let slowed = Arc::new(AtomicBool::new(false));
     thread::spawn(move || {
         for stream in listener.incoming() {
             let Ok(mut stream) = stream else { return };
+            let slowed = slowed.clone();
             thread::spawn(move || {
                 loop {
                     let mut bytes = Vec::new();
@@ -570,6 +580,22 @@ fn answering_fixture(answer: Answer) -> RemoteTransport {
                                 (200, serde_json::json!({}))
                             }
                             Answer::Status(code) => (code, serde_json::json!({"error":"busy"})),
+                            Answer::Close => return,
+                            Answer::Garbage => {
+                                let _ = stream.write_all(b"HTTP/1.1 2");
+                                return;
+                            }
+                            Answer::Junk => {
+                                let _ = stream.write_all(b"NOT-HTTP AT ALL\r\n\r\n");
+                                thread::sleep(Duration::from_secs(5));
+                                return;
+                            }
+                            Answer::SlowOnce(delay) => {
+                                if !slowed.swap(true, Ordering::AcqRel) {
+                                    thread::sleep(delay);
+                                }
+                                (200, serde_json::json!({}))
+                            }
                         }
                     };
                     let body = serde_json::to_vec(&body).unwrap();
@@ -688,4 +714,72 @@ fn a_probe_tells_a_slow_route_from_a_dead_one() {
     let exited = answering_fixture(Answer::After(Duration::ZERO));
     exited.retire();
     assert_eq!(exited.probe(), crate::tmux_ssh::Probe::Failed);
+}
+
+/// Review of 9d18baf4b, item 2: an answer that is not one (the socket closes,
+/// half a status line, bytes that are not HTTP) is failed, not slow, so the
+/// route is replaced. Kept, such a forward would never be replaced.
+#[test]
+fn a_probe_that_gets_no_real_answer_is_failed() {
+    for (label, answer) in [
+        ("close", Answer::Close),
+        ("half a status line", Answer::Garbage),
+        ("not HTTP", Answer::Junk),
+    ] {
+        let route = answering_fixture(answer);
+        let lane = route.fork().unwrap();
+        assert_eq!(route.probe(), crate::tmux_ssh::Probe::Failed, "{label}");
+        drop(lane);
+        route.shutdown_fixture().unwrap();
+    }
+}
+
+/// Card #886, review N1: after a wake or a network change every SSH route is
+/// probed at once (`probe_routes`). A route that answers is kept; one that
+/// answers with an error is replaced; one that misses (silent) is probed
+/// once more and kept if that answers, replaced if it misses again. The
+/// forks already handed out end with a replaced route, so their lanes
+/// reconnect through a new forward.
+#[test]
+fn a_wake_probe_replaces_a_route_only_on_a_failure_or_two_misses() {
+    let slow = Duration::from_secs(4);
+    for (label, answer, expected) in [
+        ("answers", Answer::After(Duration::ZERO), Probed::Kept),
+        (
+            "one miss, then answers",
+            Answer::SlowOnce(slow),
+            Probed::Kept,
+        ),
+        ("two misses", Answer::After(slow), Probed::Replaced),
+        ("an error status", Answer::Status(503), Probed::Replaced),
+        ("not HTTP", Answer::Junk, Probed::Replaced),
+    ] {
+        let slot: RouteSlot = Mutex::new(Some(answering_fixture(answer)));
+        let before = slot.lock().unwrap().as_ref().unwrap().generation();
+        let owner = slot.lock().unwrap().as_ref().unwrap().fork().unwrap();
+        assert_eq!(probe_route(&slot), expected, "{label}");
+        let now = slot
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map(RemoteTransport::generation);
+        if expected == Probed::Kept {
+            assert_eq!(now, Some(before), "{label}");
+            assert!(owner.capability_route().is_ok(), "{label}");
+            drop(owner);
+            slot.lock()
+                .unwrap()
+                .take()
+                .unwrap()
+                .shutdown_fixture()
+                .unwrap();
+        } else {
+            assert_eq!(now, None, "{label}: the dead route was kept");
+            assert!(
+                owner.capability_route().is_err(),
+                "{label}: its lanes live on"
+            );
+        }
+    }
+    assert_eq!(probe_route(&Mutex::new(None)), Probed::Gone);
 }
