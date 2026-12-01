@@ -28526,7 +28526,16 @@ function formatChatOption(option) {
     harness: option.harness
   });
 }
-function parseChatOption(value, panePid, alive = processAlive) {
+function bindChatPane(chatId, pid) {
+  chatPaneBindings.set(chatId, pid);
+}
+function unbindChatPane(chatId, pid) {
+  if (pid === void 0 || chatPaneBindings.get(chatId) === pid) chatPaneBindings.delete(chatId);
+}
+function isBoundChatPane(chatId, panePid) {
+  return chatPaneBindings.get(chatId) === panePid;
+}
+function parseChatOption(value, panePid, alive = processAlive, isBound = isBoundChatPane) {
   if (!value || value.length > CHAT_OPTION_MAX_LENGTH) return null;
   let parsed;
   try {
@@ -28542,16 +28551,18 @@ function parseChatOption(value, panePid, alive = processAlive) {
   if (!/^[1-9][0-9]*$/u.test(panePid) || String(pid) !== panePid) return null;
   const badge = ChatPaneBadgeSchemaZ.safeParse({ chatId, harness });
   if (!badge.success) return null;
+  if (!isBound(badge.data.chatId, pid)) return null;
   if (!alive(pid)) return null;
   return badge.data;
 }
-var CHAT_OPTION_MAX_LENGTH;
+var CHAT_OPTION_MAX_LENGTH, chatPaneBindings;
 var init_chat_option = __esm({
   "packages/daemon/src/terminal/protocol/chat-option.ts"() {
     "use strict";
     init_src2();
     init_browser_icon();
     CHAT_OPTION_MAX_LENGTH = 1024;
+    chatPaneBindings = /* @__PURE__ */ new Map();
   }
 });
 
@@ -90953,12 +90964,20 @@ function attachChatLane(server, options) {
       });
       subscriptions.set(chatId, attachment.detach);
       const initial = attachment.initial;
+      const snapshotText = (snapshot3) => `{"type":"snapshot","chatId":${JSON.stringify(chatId)},"snapshot":${serializeSnapshot(snapshot3, snapshotByteCap)}}`;
       if (initial.kind === "snapshot") {
-        sendText2(
-          `{"type":"snapshot","chatId":${JSON.stringify(chatId)},"snapshot":${serializeSnapshot(initial.snapshot, snapshotByteCap)}}`
-        );
+        sendText2(snapshotText(initial.snapshot));
       } else {
-        send2({ type: "catchup", chatId, afterSeq: afterSeq ?? 0, events: [...initial.events] });
+        const catchup = {
+          type: "catchup",
+          chatId,
+          afterSeq: afterSeq ?? 0,
+          events: [...initial.events]
+        };
+        const text2 = JSON.stringify(catchup);
+        sendText2(
+          Buffer.byteLength(text2) > snapshotByteCap ? snapshotText(session.snapshot()) : text2
+        );
       }
       live = true;
       for (const frame of held) send2(frame);
@@ -93142,7 +93161,12 @@ function stampedChat(value) {
     return null;
   }
   if (typeof pid !== "number") return null;
-  return parseChatOption(value, String(pid), () => true);
+  return parseChatOption(
+    value,
+    String(pid),
+    () => true,
+    () => true
+  );
 }
 function launchArgs(cwd, env, command3) {
   if (!isAbsolute27(cwd))
@@ -93647,7 +93671,7 @@ async function startChatRuntime(options) {
     return null;
   }
 }
-var REMEMBERED_OPERATIONS, ChatRuntime, PANE_ENV_KEYS;
+var PaneBindings, REMEMBERED_OPERATIONS, ChatRuntime, PANE_ENV_KEYS;
 var init_chat_runtime = __esm({
   "packages/daemon/src/chat/chat-runtime.ts"() {
     "use strict";
@@ -93655,7 +93679,23 @@ var init_chat_runtime = __esm({
     init_chat_panes();
     init_cli_command();
     init_runtime_namespace();
+    init_chat_option();
     init_chat_viewer_socket();
+    PaneBindings = class {
+      pids = /* @__PURE__ */ new Map();
+      bind(chatId, pid) {
+        this.pids.set(chatId, pid);
+        bindChatPane(chatId, pid);
+      }
+      unbind(chatId) {
+        const pid = this.pids.get(chatId);
+        this.pids.delete(chatId);
+        if (pid !== void 0) unbindChatPane(chatId, pid);
+      }
+      unbindAll() {
+        for (const chatId of [...this.pids.keys()]) this.unbind(chatId);
+      }
+    };
     REMEMBERED_OPERATIONS = 64;
     ChatRuntime = class _ChatRuntime {
       constructor(service, panes, socket, options, restored, bindings) {
@@ -93681,24 +93721,24 @@ var init_chat_runtime = __esm({
        * badge asks this before it paints a chat.
        */
       isBoundChatPane(chatId, panePid) {
-        const bound2 = this.bindings.get(chatId);
-        return bound2 !== void 0 && String(bound2) === String(panePid);
+        const pid = Number(panePid);
+        return Number.isSafeInteger(pid) && isBoundChatPane(chatId, pid);
       }
       static async start(options) {
         const log = options.log ?? (() => {
         });
         const service = options.service;
-        const bindings = /* @__PURE__ */ new Map();
+        const bindings = new PaneBindings();
         const panes = new ChatPaneWatcher({
           run: options.run,
           command: (chatId) => placeholderCommand(options.cli, chatId),
           env: () => options.paneEnv,
           cwd: (chatId) => service.get(chatId)?.cwd ?? homedir6(),
           onRespawned: (chatId, _pane, pid) => {
-            bindings.set(chatId, pid);
+            bindings.bind(chatId, pid);
           },
           onClosed: (chatId) => {
-            bindings.delete(chatId);
+            bindings.unbind(chatId);
             void service.close(chatId).catch((error) => {
               log(`chat ${chatId}: close after its pane went away failed: ${String(error)}`);
             });
@@ -93719,7 +93759,7 @@ var init_chat_runtime = __esm({
             continue;
           }
           panes.track(found.chatId, found.harness, found.pane);
-          if (found.pid !== null) bindings.set(found.chatId, found.pid);
+          if (found.pid !== null) bindings.bind(found.chatId, found.pid);
           if (!restored.includes(session)) restored.push(session);
         }
         const socket = await startChatViewerSocket({ path: options.socketPath, chats: service });
@@ -93747,7 +93787,7 @@ var init_chat_runtime = __esm({
             command: placeholderCommand(this.options.cli, chatId)
           });
           this.panes.track(chatId, request3.harness, pane.pane);
-          this.bindings.set(chatId, pane.pid);
+          this.bindings.bind(chatId, pane.pid);
           return { ok: true, chatId, pane: pane.pane, session: pane.session, window: pane.window };
         } catch (error) {
           await this.service.close(chatId);
@@ -93826,7 +93866,7 @@ var init_chat_runtime = __esm({
         if (this.disposed) return;
         this.disposed = true;
         this.panes.stop();
-        this.bindings.clear();
+        this.bindings.unbindAll();
         await this.socket.close();
         await this.service.shutdown();
       }
