@@ -142,6 +142,16 @@ function observe(server: ChatLaneServerFrame[], client: ChatLaneClientFrame[]): 
   return seen;
 }
 
+/** Each variant no frame holds, with the file to add it to. */
+function missingVariants(server: ChatLaneServerFrame[], client: ChatLaneClientFrame[]): string[] {
+  const seen = observe(server, client);
+  return (Object.keys(expected) as SetName[]).flatMap((name) =>
+    expected[name]
+      .filter((value) => !seen[name].has(value))
+      .map((value) => `${name} "${value}": add a frame with it to fixtures/${VARIANTS}`),
+  );
+}
+
 function parseAll(fixture: RawFixture, file: string) {
   const server = fixture.server.map((frame, index) => {
     const parsed = ChatLaneServerFrameSchemaZ.safeParse(frame);
@@ -173,6 +183,22 @@ describe("chat lane fixtures (#894)", () => {
     expect(client.length).toBeGreaterThan(0);
   });
 
+  it("names every variant of every set when no frame holds any", () => {
+    const all = Object.values(expected).reduce((total, values) => total + values.length, 0);
+    const missing = missingVariants([], []);
+    expect(missing).toHaveLength(all);
+    expect(missing).toContain(`tool kind "move": add a frame with it to fixtures/${VARIANTS}`);
+  });
+
+  it("refuses a frame the contract does not allow", () => {
+    expect(() => parseAll({ server: [{ type: "hello", version: 1 }], client: [] }, "x")).toThrow(
+      /x: server frame 0 does not parse/u,
+    );
+    expect(() => parseAll({ server: [], client: [{ type: "ready", version: 1 }] }, "x")).toThrow(
+      /x: client frame 0 does not parse/u,
+    );
+  });
+
   it("reads non-empty variant sets from the schemas", () => {
     for (const [name, values] of Object.entries(expected)) {
       expect(values.length, `the schemas gave no ${name}`).toBeGreaterThan(0);
@@ -182,14 +208,9 @@ describe("chat lane fixtures (#894)", () => {
   it("holds every variant of the contract in one of the two files", () => {
     const recorded = parseAll(rawRecorded(), RECORDED);
     const variants = parseAll(rawVariants(), VARIANTS);
-    const seen = observe(
+    const missing = missingVariants(
       [...recorded.server, ...variants.server],
       [...recorded.client, ...variants.client],
-    );
-    const missing = (Object.keys(expected) as SetName[]).flatMap((name) =>
-      expected[name]
-        .filter((value) => !seen[name].has(value))
-        .map((value) => `${name} "${value}": add a frame with it to fixtures/${VARIANTS}`),
     );
     expect(missing, `the chat lane fixtures miss:\n${missing.join("\n")}`).toEqual([]);
   });
