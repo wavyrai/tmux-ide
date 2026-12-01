@@ -5,8 +5,8 @@ description: "Copies in remote panes land on the Mac clipboard, panes keep 10,00
 ---
 
 `2.9.29` is a CLI/daemon release. A copy made by a program in a pane, on this
-Mac or on a remote machine, reaches the Mac clipboard. Each pane keeps 10,000
-lines of history, stored compactly. It adds no commands. Native Mac alpha
+Mac or on a remote machine, reaches the Mac clipboard. New panes keep 10,000
+lines of history instead of tmux's default 2,000. It adds no commands. Native Mac alpha
 0.1.23 comes with it: Home and the sidebar keep their rows when another machine
 changes, the setup guide adds your machines, and Shift+click opens links.
 
@@ -29,11 +29,12 @@ and the app never reads the clipboard for a pane.
 
 ## 10,000 lines of history per pane
 
-- The daemon keeps 10,000 lines of history per pane. When it attaches to tmux,
-  it raises tmux's global `history-limit` to 10,000 if it is lower, including
-  a lower value from your tmux config. A larger limit stays. The new limit
-  applies to panes created after the update; panes that are already open keep
-  theirs.
+- New panes keep 10,000 lines of history. The daemon already kept up to
+  10,000, but tmux's default `history-limit` stopped a pane at 2,000. Now,
+  when the daemon attaches to tmux, it raises the global `history-limit` to
+  10,000 if it is lower, including a lower value from your tmux config. A
+  larger limit stays. The new limit applies to panes created after the
+  update; panes that are already open keep theirs.
 - The Mac app holds up to 10,000 lines per pane. Before, it held about 250
   lines at 80 columns. Scrolling up loads older lines until you reach the limit
   or the start of the pane's history.
