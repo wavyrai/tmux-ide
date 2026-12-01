@@ -17,6 +17,8 @@ thread_local! {
     static KEYS: RefCell<Vec<String>> = RefCell::default();
     /// How many times a stub panel was told another panel took a key.
     static YIELDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// The stub panels' own field, when a test gives them one.
+    static FIELD: RefCell<Option<FocusHandle>> = RefCell::default();
 }
 
 struct Stub;
@@ -74,6 +76,9 @@ impl Panel for StubPanel {
     fn yield_input(&mut self, _: &mut App) {
         YIELDS.with(|yields| yields.set(yields.get() + 1));
     }
+    fn focus(&self, _: &App) -> Option<FocusHandle> {
+        FIELD.with(|field| field.borrow().clone())
+    }
     fn as_any(&self) -> &dyn Any {
         self
     }
@@ -100,6 +105,7 @@ fn open(
     CLAIMS.with(|claims| claims.borrow_mut().clear());
     KEYS.with(|keys| keys.borrow_mut().clear());
     YIELDS.with(|yields| yields.set(0));
+    FIELD.with(|field| field.borrow_mut().take());
     let (sender, receiver) = mpsc::sync_channel(64);
     let (view, cx) = cx.add_window_view(|window, cx| {
         fixture_view(
@@ -376,6 +382,32 @@ fn a_key_before_the_first_frame_reaches_a_reader_with_its_document(cx: &mut Test
             );
         })
     });
+}
+
+/// A panel with its own field (S5's composer): a click focuses the field,
+/// and the host leaves the field's keys alone instead of swallowing them.
+/// Nothing reaches the pane either way.
+#[gpui::test]
+fn a_panel_with_its_own_field_keeps_its_keys_there(cx: &mut TestAppContext) {
+    let (view, receiver, cx) = open(cx);
+    let field = cx.update(|_, cx| cx.focus_handle());
+    FIELD.with(|slot| *slot.borrow_mut() = Some(field.clone()));
+    claim("pane-a", Some(Claim::Painted));
+    view.update(cx, |_, cx| cx.notify());
+    draw(cx);
+    let shell = cx.debug_bounds("stub:pane-a").unwrap();
+    cx.simulate_mouse_down(shell.center(), MouseButton::Left, Modifiers::default());
+    cx.simulate_mouse_up(shell.center(), MouseButton::Left, Modifiers::default());
+    cx.update(|window, _| assert!(field.is_focused(window), "the click focused the field"));
+    let key = crate::tmux_snapshot::fit_test_support::key_down("q");
+    let swallowed =
+        cx.update(|window, cx| view.update(cx, |view, cx| view.panel_key(&key, window, cx)));
+    assert!(!swallowed, "the field's key was swallowed");
+    assert!(
+        KEYS.with(|keys| keys.borrow().is_empty()),
+        "the stub's key handler ran"
+    );
+    assert_eq!(type_everything(&view, &receiver, cx), Vec::<String>::new());
 }
 
 #[path = "renders.rs"]

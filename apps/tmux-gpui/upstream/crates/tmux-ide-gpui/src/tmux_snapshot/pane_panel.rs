@@ -69,8 +69,10 @@ pub(in crate::tmux_snapshot) trait Panel {
     fn body(&self) -> AnyView;
     /// The pane header's contents, in place of the default title.
     fn header(&self, host: &Host, cx: &mut App) -> Option<AnyElement>;
-    /// A key while this pane is selected. True when it was used. Whatever it
-    /// returns, the host swallows every key without ⌘, and ⌘V.
+    /// A key while this pane is selected and the terminal's focus holds the
+    /// keyboard. True when it was used. Whatever it returns, the host
+    /// swallows every key without ⌘, and ⌘V. While the panel's own
+    /// [`Panel::focus`] holds the keyboard, keys go there instead.
     fn key(&mut self, event: &KeyDownEvent, host: &Host, window: &mut Window, cx: &mut App)
     -> bool;
     /// Another panel took a key.
@@ -182,8 +184,9 @@ impl SnapshotView {
         panel.header(&host, cx)
     }
 
-    /// Keys for the selected pane's panel, called before any terminal input.
-    /// True when the key stops here: every key without ⌘, and ⌘V, does.
+    /// Keys for the selected pane's panel, called before any terminal input,
+    /// which the caller then skips. True when the key is swallowed: every key
+    /// without ⌘, and ⌘V, is, unless the panel's own field has the focus.
     pub(in crate::tmux_snapshot) fn panel_key(
         &mut self,
         event: &KeyDownEvent,
@@ -214,11 +217,19 @@ impl SnapshotView {
             theme: &theme,
             focus: &self.terminal_focus,
         };
-        let used = self
-            .panels
-            .open
-            .get_mut(&pane)
-            .is_some_and(|panel| panel.key(event, &host, window, cx));
+        let Some(panel) = self.panels.open.get_mut(&pane) else {
+            return false;
+        };
+        // A panel with its own field (S5's composer) gets its keys there.
+        // They still stop here, short of the terminal, but are not
+        // swallowed: the field's text input and bindings need them.
+        if panel
+            .focus(cx)
+            .is_some_and(|focus| focus.contains_focused(window, cx))
+        {
+            return false;
+        }
+        let used = panel.key(event, &host, window, cx);
         let m = event.keystroke.modifiers;
         let handled = used || !m.platform || event.keystroke.key == "v";
         if handled {
