@@ -10,7 +10,8 @@ import { CHAT_PANE_OPTION, ChatPaneWatcher, createChatPane, type TmuxRun } from 
 
 /** S2's pid-tied parser, with the pid it accepted, so assertions show the whole stamp. */
 function chatOption(value: string, panePid: string) {
-  const badge = parseChatOption(value, panePid);
+  // The bare watcher binds nothing; the runtime's binding is tested in chat-runtime-live.
+  const badge = parseChatOption(value, panePid, undefined, () => true);
   return badge === null ? null : { version: 1, pid: Number(panePid), ...badge };
 }
 

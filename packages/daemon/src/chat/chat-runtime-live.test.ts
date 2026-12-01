@@ -262,6 +262,8 @@ describe.skipIf(!hasTmux).sequential("chat panes, live tmux", () => {
     const { chatId, pane } = await createChat(b, runtime);
     const real = paneFacts(b, pane);
     expect(runtime.isBoundChatPane(chatId, real.pid)).toBe(true);
+    // S2's badge parser, with its default binding check, paints the real pane.
+    expect(parseChatOption(real.option, real.pid)).toEqual({ chatId, harness: "custom" });
 
     // Any process of the user can stamp its own pane with its own pid; S2's
     // pid tie accepts that, the daemon's binding does not.
@@ -287,8 +289,10 @@ describe.skipIf(!hasTmux).sequential("chat panes, live tmux", () => {
       CHAT_PANE_OPTION,
       formatChatOption({ pid: Number(shell[1]), chatId, harness: "custom" }),
     ]);
-    expect(parseChatOption(paneFacts(b, shell[0]!).option, shell[1]!)).not.toBeNull();
+    const spoof = paneFacts(b, shell[0]!).option;
+    expect(parseChatOption(spoof, shell[1]!, undefined, () => true)).not.toBeNull();
     expect(runtime.isBoundChatPane(chatId, shell[1]!)).toBe(false);
+    expect(parseChatOption(spoof, shell[1]!)).toBeNull();
 
     process.kill(Number(real.pid), "SIGKILL");
     await waitFor(() => {
@@ -301,6 +305,10 @@ describe.skipIf(!hasTmux).sequential("chat panes, live tmux", () => {
       "the binding to follow the respawn",
     );
     expect(runtime.isBoundChatPane(chatId, real.pid)).toBe(false);
+    expect(parseChatOption(paneFacts(b, pane).option, respawned)).toEqual({
+      chatId,
+      harness: "custom",
+    });
 
     b.run(["kill-pane", "-t", pane]);
     await waitFor(

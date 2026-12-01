@@ -20,7 +20,12 @@ function stampedChat(value: string): { chatId: ChatId; harness: HarnessId } | nu
     return null;
   }
   if (typeof pid !== "number") return null;
-  return parseChatOption(value, String(pid), () => true);
+  return parseChatOption(
+    value,
+    String(pid),
+    () => true,
+    () => true,
+  );
 }
 
 /** One synchronous tmux call on the daemon's pinned server; throws on failure. */

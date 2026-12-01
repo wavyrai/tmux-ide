@@ -15,6 +15,7 @@ import {
 } from "./chat-panes.js";
 import { resolveCliCommand } from "../lib/cli-command.ts";
 import { resolveRuntimeNamespace, runtimeNamespaceEnvironment } from "../lib/runtime-namespace.ts";
+import { bindChatPane, isBoundChatPane, unbindChatPane } from "../terminal/protocol/chat-option.ts";
 import type { ChatService } from "./chat-service.js";
 import type { ChatSession } from "./chat-session.js";
 import {
@@ -73,6 +74,30 @@ export type CreateChatPaneResult =
     }
   | { readonly ok: false; readonly stage: "agent" | "pane"; readonly reason: string };
 
+/**
+ * This runtime's entries in S2's binding registry (`bindChatPane`): the
+ * placeholder pid it started (or took up) for each chat. A badge counts only
+ * for a bound pid, so a pane that stamps itself is not a chat pane.
+ */
+class PaneBindings {
+  private readonly pids = new Map<ChatId, number>();
+
+  bind(chatId: ChatId, pid: number): void {
+    this.pids.set(chatId, pid);
+    bindChatPane(chatId, pid);
+  }
+
+  unbind(chatId: ChatId): void {
+    const pid = this.pids.get(chatId);
+    this.pids.delete(chatId);
+    if (pid !== undefined) unbindChatPane(chatId, pid);
+  }
+
+  unbindAll(): void {
+    for (const chatId of [...this.pids.keys()]) this.unbind(chatId);
+  }
+}
+
 /** How many recent `workspace.chat.create` operations a retry can replay. */
 const REMEMBERED_OPERATIONS = 64;
 
@@ -90,7 +115,8 @@ export class ChatRuntime implements ChatPaneBackend {
     private readonly options: ChatRuntimeOptions,
     /** The chats taken up from an earlier daemon when this one started. */
     readonly restored: readonly ChatSession[],
-    private readonly bindings: Map<ChatId, number>,
+    /** The chats this runtime bound in S2's registry, so dispose can unbind them. */
+    private readonly bindings: PaneBindings,
   ) {}
 
   /**
@@ -100,24 +126,24 @@ export class ChatRuntime implements ChatPaneBackend {
    * badge asks this before it paints a chat.
    */
   isBoundChatPane(chatId: ChatId, panePid: number | string): boolean {
-    const bound = this.bindings.get(chatId);
-    return bound !== undefined && String(bound) === String(panePid);
+    const pid = Number(panePid);
+    return Number.isSafeInteger(pid) && isBoundChatPane(chatId, pid);
   }
 
   static async start(options: ChatRuntimeOptions): Promise<ChatRuntime> {
     const log = options.log ?? (() => {});
     const service = options.service;
-    const bindings = new Map<ChatId, number>();
+    const bindings = new PaneBindings();
     const panes = new ChatPaneWatcher({
       run: options.run,
       command: (chatId) => placeholderCommand(options.cli, chatId),
       env: () => options.paneEnv,
       cwd: (chatId) => service.get(chatId)?.cwd ?? homedir(),
       onRespawned: (chatId, _pane, pid) => {
-        bindings.set(chatId, pid);
+        bindings.bind(chatId, pid);
       },
       onClosed: (chatId) => {
-        bindings.delete(chatId);
+        bindings.unbind(chatId);
         void service.close(chatId).catch((error: unknown) => {
           log(`chat ${chatId}: close after its pane went away failed: ${String(error)}`);
         });
@@ -139,7 +165,7 @@ export class ChatRuntime implements ChatPaneBackend {
       }
       panes.track(found.chatId, found.harness, found.pane);
       // A dead pane is bound when the watcher respawns it.
-      if (found.pid !== null) bindings.set(found.chatId, found.pid);
+      if (found.pid !== null) bindings.bind(found.chatId, found.pid);
       if (!restored.includes(session)) restored.push(session);
     }
     const socket = await startChatViewerSocket({ path: options.socketPath, chats: service });
@@ -168,7 +194,7 @@ export class ChatRuntime implements ChatPaneBackend {
         command: placeholderCommand(this.options.cli, chatId),
       });
       this.panes.track(chatId, request.harness, pane.pane);
-      this.bindings.set(chatId, pane.pid);
+      this.bindings.bind(chatId, pane.pid);
       return { ok: true, chatId, pane: pane.pane, session: pane.session, window: pane.window };
     } catch (error) {
       await this.service.close(chatId);
@@ -261,7 +287,7 @@ export class ChatRuntime implements ChatPaneBackend {
     if (this.disposed) return;
     this.disposed = true;
     this.panes.stop();
-    this.bindings.clear();
+    this.bindings.unbindAll();
     await this.socket.close();
     await this.service.shutdown();
   }
