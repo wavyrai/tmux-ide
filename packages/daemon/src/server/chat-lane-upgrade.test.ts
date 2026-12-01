@@ -17,7 +17,7 @@ import {
 } from "@tmux-ide/contracts";
 import { createFixtureReaper } from "../chat/__fixtures__/fixture-reaper.ts";
 import { createChatSession, type ChatSession } from "../chat/chat-session.ts";
-import { attachChatLane, type ChatLaneOptions } from "./chat-lane-upgrade.ts";
+import { attachChatLane, defaultCatchUpRoom, type ChatLaneOptions } from "./chat-lane-upgrade.ts";
 
 const OWNER = "owner-token";
 const FIXTURE = fileURLToPath(new URL("../chat/__fixtures__/fake-acp-agent.mjs", import.meta.url));
@@ -862,6 +862,11 @@ describe("chat lane: hostile and broken clients", () => {
       frame.type === "event" && frame.event.type === "viewer.count" ? [frame.event.count] : [],
     );
     expect(counts.at(-1)).toBe(1);
+  });
+
+  it("by default lets a waiting subscribe start only while the send buffer is within the cap", () => {
+    const room = defaultCatchUpRoom(100);
+    expect([0, 100, 101, 10_000].map(room)).toEqual([true, true, false, false]);
   });
 
   it("counts waiting subscribes toward the cap, and drops one on unsubscribe", async () => {

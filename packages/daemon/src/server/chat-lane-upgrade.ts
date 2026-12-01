@@ -151,6 +151,11 @@ async function runCommand(
   }
 }
 
+/** A waiting subscribe may start while the lane's send buffer holds at most `maxBuffered`. */
+export function defaultCatchUpRoom(maxBuffered: number): (bufferedAmount: number) => boolean {
+  return (bufferedAmount) => bufferedAmount <= maxBuffered;
+}
+
 /**
  * `GET /api/v2/chat`: the chat lane (#892). One owner-authenticated WebSocket
  * per app and machine, on the daemon connection like the bridge. After the
@@ -169,8 +174,7 @@ export function attachChatLane(server: Server, options: ChatLaneOptions): ChatLa
   const maxReplayEvents = options.maxReplayEvents ?? CHAT_LANE_MAX_REPLAY_EVENTS;
   const maxReplayBytes = options.maxReplayBytes ?? CHAT_LANE_MAX_REPLAY_BYTES;
   const itemTextMax = options.itemTextMax ?? CHAT_SNAPSHOT_ITEM_TEXT_MAX_CHARS;
-  const catchUpRoom =
-    options.catchUpRoom ?? ((bufferedAmount: number) => bufferedAmount <= maxBuffered);
+  const catchUpRoom = options.catchUpRoom ?? defaultCatchUpRoom(maxBuffered);
   const wss = new WebSocketServer({
     noServer: true,
     clientTracking: false,
