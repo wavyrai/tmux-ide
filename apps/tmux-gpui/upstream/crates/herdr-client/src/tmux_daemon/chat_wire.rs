@@ -134,6 +134,12 @@ fn safe_opt<'de, D: Deserializer<'de>>(d: D) -> Result<Option<u64>, D::Error> {
 fn nullable<'de, D: Deserializer<'de>, T: Deserialize<'de>>(d: D) -> Result<Option<T>, D::Error> {
     Option::<T>::deserialize(d)
 }
+/// zod's `z.literal(true).optional()`: absent, or `true`.
+fn only_true<'de, D: Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
+    bool::deserialize(d)?
+        .then_some(true)
+        .ok_or_else(|| D::Error::custom("truncated is only ever true"))
+}
 fn viewer<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
     let text = String::deserialize(d)?;
     let chars = text.encode_utf16().count();
@@ -155,6 +161,11 @@ pub struct ItemHead {
     pub seq: u64,
     #[serde(deserialize_with = "safe")]
     pub turn: u64,
+    /// Only in a lane snapshot: some of the item's text was cut to 32 Ki
+    /// characters (`CHAT_SNAPSHOT_ITEM_TEXT_MAX_CHARS`). Appends extend the
+    /// cut text, and a whole upsert replaces it.
+    #[serde(default, deserialize_with = "only_true")]
+    pub truncated: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]

@@ -156,6 +156,30 @@ fn frames_are_strict_and_items_ignore_unknown_fields() {
     assert!(parse(&agent_text(json!({"seq": 9_007_199_254_740_991_u64}))).is_ok());
 }
 
+/// PR #500 round 2: a lane snapshot marks an item whose text it cut.
+#[test]
+fn a_cut_item_says_so_and_only_as_true() {
+    let truncated = |frame: Result<ServerFrame, ChatWireError>| match frame {
+        Ok(ServerFrame::Event(EventFrame {
+            event: LiveEvent::Logged(LoggedEvent::Upsert { item, .. }),
+            ..
+        })) => Ok(item.head().truncated),
+        Ok(other) => panic!("{other:?}"),
+        Err(error) => Err(error),
+    };
+    assert_eq!(truncated(parse(&agent_text(json!({})))), Ok(false));
+    assert_eq!(
+        truncated(parse(&agent_text(json!({"truncated":true})))),
+        Ok(true)
+    );
+    for bad in [json!(false), json!(1), json!("true")] {
+        assert_eq!(
+            truncated(parse(&agent_text(json!({ "truncated": bad })))),
+            Err(ChatWireError::Malformed)
+        );
+    }
+}
+
 #[test]
 fn nullable_fields_must_be_present() {
     let user = |change: &dyn Fn(&mut serde_json::Map<String, Value>)| {
@@ -396,12 +420,22 @@ fn the_app_reads_and_writes_every_frame_of_the_contract_fixtures() {
         .chain(variants["server"].as_array().unwrap())
         .collect();
     assert!(server.len() > 60, "{}", server.len());
+    let mut cut = 0;
     for frame in server {
         match parse(frame) {
             Ok(ServerFrame::Unknown) | Err(_) => panic!("the app can't read {frame}"),
+            Ok(ServerFrame::Snapshot(frame)) => {
+                cut += frame
+                    .snapshot
+                    .items
+                    .iter()
+                    .filter(|i| i.head().truncated)
+                    .count();
+            }
             Ok(_) => {}
         }
     }
+    assert_eq!(cut, 1, "the variants file holds one cut item");
     let client: Vec<&Value> = recorded["client"]
         .as_array()
         .unwrap()
