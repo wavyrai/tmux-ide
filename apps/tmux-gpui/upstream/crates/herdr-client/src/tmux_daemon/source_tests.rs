@@ -618,6 +618,7 @@ fn a_reset_keeps_a_route_that_answers_or_is_only_slow() {
         ("slow, alone", Duration::from_secs(4), false),
         ("slow, shared", Duration::from_secs(4), true),
     ];
+    let mut replaced = Vec::new();
     for (index, (label, delay, shared)) in cases.into_iter().enumerate() {
         let target = crate::tmux_ssh::SshTarget::parse(&format!("keep-{index}.invalid")).unwrap();
         let a = CatalogSource::remote(target.clone(), None);
@@ -626,19 +627,23 @@ fn a_reset_keeps_a_route_that_answers_or_is_only_slow() {
         let before = generation_in(&a).unwrap();
         let owner = a.discover(&Arc::new(AtomicBool::new(false))).unwrap();
         a.reset(Some(&owner)).unwrap();
-        assert_eq!(
-            generation_in(&a),
-            Some(before),
-            "{label}: the reset shut down a live forward"
-        );
-        let again = a.discover(&Arc::new(AtomicBool::new(false))).unwrap();
-        assert_eq!(route(&again).generation(), before, "{label}");
-        drop((owner, again));
+        if generation_in(&a) != Some(before) {
+            replaced.push(label);
+            drop(owner);
+        } else {
+            let again = a.discover(&Arc::new(AtomicBool::new(false))).unwrap();
+            assert_eq!(route(&again).generation(), before, "{label}");
+            drop((owner, again));
+        }
         if let Some(other) = other {
             other.shutdown().unwrap();
         }
         a.shutdown().unwrap();
     }
+    assert!(
+        replaced.is_empty(),
+        "the reset shut down a live forward: {replaced:?}"
+    );
 }
 
 /// A daemon that answers the reset's probe with an error is not slow: the
