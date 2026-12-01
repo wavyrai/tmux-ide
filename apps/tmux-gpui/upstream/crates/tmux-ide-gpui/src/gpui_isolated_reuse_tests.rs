@@ -6,7 +6,7 @@
 //! The owner's crash (1 Dec 2026): a chat row reused its prepaint from a
 //! frame the window no longer held, and `reuse_layouts` sliced past the end
 //! of the text system's previous frame.
-#![allow(clippy::unwrap_used)]
+#![allow(clippy::unwrap_used, clippy::expect_used)]
 use core::prelude::v1::test;
 use gpui::*;
 use std::{cell::Cell, rc::Rc};
