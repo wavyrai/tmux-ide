@@ -1000,7 +1000,8 @@
             "turn": 5,
             "type": "error",
             "text": "The agent exited with code 1",
-            "truncated": true
+            "truncated": true,
+            "originalChars": 40000
           }
         ]
       }

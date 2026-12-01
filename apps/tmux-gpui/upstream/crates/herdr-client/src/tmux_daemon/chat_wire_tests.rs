@@ -156,7 +156,8 @@ fn frames_are_strict_and_items_ignore_unknown_fields() {
     assert!(parse(&agent_text(json!({"seq": 9_007_199_254_740_991_u64}))).is_ok());
 }
 
-/// PR #500 round 2: a lane snapshot marks an item whose text it cut.
+/// PR #500 round 2: a lane snapshot marks an item whose text it cut, with
+/// how long the cut fields were.
 #[test]
 fn a_cut_item_says_so_and_only_as_true() {
     let truncated = |frame: Result<ServerFrame, ChatWireError>| match frame {
@@ -164,17 +165,31 @@ fn a_cut_item_says_so_and_only_as_true() {
             event: LiveEvent::Logged(event),
             ..
         })) => match *event {
-            LoggedEvent::Upsert { item, .. } => Ok(item.head().truncated),
+            LoggedEvent::Upsert { item, .. } => {
+                Ok((item.head().truncated, item.head().original_chars))
+            }
             other => panic!("{other:?}"),
         },
         Ok(other) => panic!("{other:?}"),
         Err(error) => Err(error),
     };
-    assert_eq!(truncated(parse(&agent_text(json!({})))), Ok(false));
+    assert_eq!(truncated(parse(&agent_text(json!({})))), Ok((false, None)));
     assert_eq!(
         truncated(parse(&agent_text(json!({"truncated":true})))),
-        Ok(true)
+        Ok((true, None))
     );
+    assert_eq!(
+        truncated(parse(&agent_text(
+            json!({"truncated":true,"originalChars":40_000})
+        ))),
+        Ok((true, Some(40_000)))
+    );
+    for bad in [json!(-1), json!(1.5), json!(9_007_199_254_740_992_u64)] {
+        assert_eq!(
+            truncated(parse(&agent_text(json!({ "originalChars": bad })))),
+            Err(ChatWireError::Malformed)
+        );
+    }
     for bad in [json!(false), json!(1), json!("true")] {
         assert_eq!(
             truncated(parse(&agent_text(json!({ "truncated": bad })))),
@@ -432,7 +447,7 @@ fn the_app_reads_and_writes_every_frame_of_the_contract_fixtures() {
                     .snapshot
                     .items
                     .iter()
-                    .filter(|i| i.head().truncated)
+                    .filter(|i| i.head().truncated && i.head().original_chars == Some(40_000))
                     .count();
             }
             Ok(_) => {}
