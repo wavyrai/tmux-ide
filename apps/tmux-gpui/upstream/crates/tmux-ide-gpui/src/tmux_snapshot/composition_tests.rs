@@ -87,7 +87,8 @@ fn composition_commits_once_and_rejects_retired_input(cx: &mut TestAppContext) {
             browser_commands: Some(sender),
             _browser_task: None,
             _task: None,
-            reader: Default::default(),
+            panels: Default::default(),
+            terminal_canvas: None,
             painter: Rc::new(RefCell::new(
                 crate::terminal_painter::TerminalPainter::default(),
             )),

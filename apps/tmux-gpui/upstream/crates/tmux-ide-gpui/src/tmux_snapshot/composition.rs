@@ -60,7 +60,7 @@ impl SnapshotView {
             // until About's first frame: text it delivers is not for tmux.
             && self.about.is_none()
             && self.selection.is_none()
-            && !self.reader_owns_input()
+            && !self.panel_owns_input()
             && self.offer_terminal_input(cx)
             && self.terminal_focus.is_focused(window)
     }
