@@ -1,0 +1,394 @@
+import { execFileSync } from "node:child_process";
+import { homedir } from "node:os";
+import { basename, isAbsolute } from "node:path";
+import type { WorkspaceChatCreateArguments, WorkspaceChatCreateResult } from "@tmux-ide/contracts";
+import {
+  ChatPaneCreateError,
+  type ChatPaneBackend,
+} from "../command-center/actions/handlers/workspace-chat-create.ts";
+import type { ChatId, HarnessId } from "./chat-model.js";
+import {
+  ChatPaneWatcher,
+  createChatPane,
+  type ChatPaneTarget,
+  type DiscoveredChatPane,
+  type TmuxRun,
+} from "./chat-panes.js";
+import { resolveCliCommand } from "../lib/cli-command.ts";
+import { resolveRuntimeNamespace, runtimeNamespaceEnvironment } from "../lib/runtime-namespace.ts";
+import { bindChatPane, isBoundChatPane, unbindChatPane } from "../terminal/protocol/chat-option.ts";
+import type { ChatService } from "./chat-service.js";
+import type { ChatSession } from "./chat-session.js";
+import {
+  defaultChatSocketPath,
+  startChatViewerSocket,
+  type ChatViewerSocket,
+} from "./chat-viewer-socket.js";
+
+/**
+ * The daemon's chats as tmux panes (#893): the placeholder panes that show
+ * each chat, and the socket the placeholders talk to, over the daemon's one
+ * ChatService (the same instance S2's lane serves; the runtime never makes
+ * its own).
+ *
+ * - A chat is created together with its pane. The pane runs
+ *   `tmux-ide chat <id>` and carries `@tmux_ide_chat` tied to that process.
+ * - The pane watcher respawns a placeholder that died and closes a chat whose
+ *   pane is gone (the user closed it).
+ * - On start, every pane that still carries a chat stamp brings its chat back
+ *   from the log, dormant until its next prompt (`ChatService.restore`).
+ * - `dispose` is the daemon stopping: agents end, logs stay, panes stay.
+ */
+
+export interface ChatRuntimeOptions {
+  /** The daemon's one ChatService, shared with the chat lane. */
+  readonly service: ChatService;
+  /** The placeholders' socket, normally `<runtimeDir>/chat/chat.sock`. */
+  readonly socketPath: string;
+  /** The daemon's pinned tmux runner. */
+  readonly run: TmuxRun;
+  /** The placeholder's argv before `chat <id>`, e.g. `[node, cli.js]`. */
+  readonly cli: readonly string[];
+  /** The placeholder pane's whole environment (runtime namespace, PATH, HOME…). */
+  readonly paneEnv: Readonly<Record<string, string>>;
+  readonly watchIntervalMs?: number;
+  /** Where the runtime reports what it could not do; the daemon passes its log. */
+  readonly log?: (message: string) => void;
+  /** A process's command line, for the take-up check; defaults to `ps`. Tests pass their own. */
+  readonly commandLine?: (pid: number) => string | null;
+}
+
+export interface CreateChatPaneRequest {
+  readonly harness: HarnessId;
+  readonly target: ChatPaneTarget;
+  readonly split?: "right" | "down";
+  readonly size?: number;
+  /** The agent's working directory; also the pane's. */
+  readonly cwd: string;
+}
+
+export type CreateChatPaneResult =
+  | {
+      readonly ok: true;
+      readonly chatId: ChatId;
+      readonly pane: string;
+      readonly session: string;
+      readonly window: string;
+    }
+  | { readonly ok: false; readonly stage: "agent" | "pane"; readonly reason: string };
+
+/**
+ * This runtime's entries in S2's binding registry (`bindChatPane`): the
+ * placeholder pid it started (or took up) for each chat. A badge counts only
+ * for a bound pid, so a pane that stamps itself is not a chat pane.
+ */
+class PaneBindings {
+  private readonly pids = new Map<ChatId, number>();
+
+  bind(chatId: ChatId, pid: number): void {
+    this.pids.set(chatId, pid);
+    bindChatPane(chatId, pid);
+  }
+
+  unbind(chatId: ChatId): void {
+    const pid = this.pids.get(chatId);
+    this.pids.delete(chatId);
+    if (pid !== undefined) unbindChatPane(chatId, pid);
+  }
+
+  unbindAll(): void {
+    for (const chatId of [...this.pids.keys()]) this.unbind(chatId);
+  }
+}
+
+/** How many recent `workspace.chat.create` operations a retry can replay. */
+const REMEMBERED_OPERATIONS = 64;
+
+export class ChatRuntime implements ChatPaneBackend {
+  private disposed = false;
+  private readonly operations = new Map<
+    string,
+    { readonly intent: string; readonly result: Promise<WorkspaceChatCreateResult> }
+  >();
+
+  private constructor(
+    readonly service: ChatService,
+    readonly panes: ChatPaneWatcher,
+    private readonly socket: ChatViewerSocket,
+    private readonly options: ChatRuntimeOptions,
+    /** The chats taken up from an earlier daemon when this one started. */
+    readonly restored: readonly ChatSession[],
+    /** The chats this runtime bound in S2's registry, so dispose can unbind them. */
+    private readonly bindings: PaneBindings,
+  ) {}
+
+  /**
+   * Whether `panePid` is the placeholder this daemon started (or took up after
+   * a restart) for `chatId`. The `@tmux_ide_chat` stamp alone is not proof:
+   * any process of the user can stamp its own pane with its own pid. S2's
+   * badge asks this before it paints a chat.
+   */
+  isBoundChatPane(chatId: ChatId, panePid: number | string): boolean {
+    const pid = Number(panePid);
+    return Number.isSafeInteger(pid) && isBoundChatPane(chatId, pid);
+  }
+
+  static async start(options: ChatRuntimeOptions): Promise<ChatRuntime> {
+    const log = options.log ?? (() => {});
+    const service = options.service;
+    const bindings = new PaneBindings();
+    const panes = new ChatPaneWatcher({
+      run: options.run,
+      command: (chatId) => placeholderCommand(options.cli, chatId),
+      env: () => options.paneEnv,
+      cwd: (chatId) => service.get(chatId)?.cwd ?? homedir(),
+      onRespawned: (chatId, _pane, pid) => {
+        bindings.bind(chatId, pid);
+      },
+      onClosed: (chatId) => {
+        bindings.unbind(chatId);
+        void service.close(chatId).catch((error: unknown) => {
+          log(`chat ${chatId}: close after its pane went away failed: ${String(error)}`);
+        });
+      },
+      ...(options.watchIntervalMs !== undefined && { intervalMs: options.watchIntervalMs }),
+    });
+    let discovered: DiscoveredChatPane[] = [];
+    try {
+      discovered = panes.discover();
+    } catch (error) {
+      log(`chat panes: tmux could not be listed, so no chat was restored: ${String(error)}`);
+    }
+    const restored: ChatSession[] = [];
+    const commandLine = options.commandLine ?? psCommandLine;
+    for (const found of discovered) {
+      // Take up only the pane this daemon recorded for the chat, and only
+      // while it runs our placeholder for that chat (#893 review, PM decision).
+      // A pane that stamped itself is left alone: never tracked, never bound.
+      if (service.recordedPane(found.chatId) !== found.pane) {
+        log(`chat pane ${found.pane}: not the pane recorded for ${found.chatId}; left alone`);
+        continue;
+      }
+      if (
+        found.pid !== null &&
+        !isPlaceholderFor(commandLine(found.pid), options.cli, found.chatId)
+      ) {
+        log(`chat pane ${found.pane}: its process is not the placeholder of ${found.chatId}`);
+        continue;
+      }
+      const session = service.restore({ chatId: found.chatId });
+      if (session === null) {
+        log(`chat pane ${found.pane}: no record of ${found.chatId} on this machine`);
+        continue;
+      }
+      panes.track(found.chatId, found.harness, found.pane);
+      // A dead pane is bound when the watcher respawns it.
+      if (found.pid !== null) bindings.bind(found.chatId, found.pid);
+      if (!restored.includes(session)) restored.push(session);
+    }
+    const socket = await startChatViewerSocket({ path: options.socketPath, chats: service });
+    panes.start();
+    return new ChatRuntime(service, panes, socket, options, restored, bindings);
+  }
+
+  /** Starts a chat and splits its placeholder pane. A pane that can't be made closes the chat. */
+  async createChat(request: CreateChatPaneRequest): Promise<CreateChatPaneResult> {
+    const created = await this.service.create({ harness: request.harness, cwd: request.cwd });
+    if (!created.ok) {
+      if (created.session !== null) await this.service.close(created.session.chatId);
+      return { ok: false, stage: "agent", reason: created.reason };
+    }
+    const chatId = created.session.chatId;
+    try {
+      const pane = createChatPane({
+        run: this.options.run,
+        chatId,
+        harness: request.harness,
+        target: request.target,
+        ...(request.split && { split: request.split }),
+        ...(request.size !== undefined && { size: request.size }),
+        cwd: request.cwd,
+        env: this.options.paneEnv,
+        command: placeholderCommand(this.options.cli, chatId),
+      });
+      this.panes.track(chatId, request.harness, pane.pane);
+      created.session.recordPane(pane.pane);
+      this.bindings.bind(chatId, pane.pid);
+      return { ok: true, chatId, pane: pane.pane, session: pane.session, window: pane.window };
+    } catch (error) {
+      await this.service.close(chatId);
+      return {
+        ok: false,
+        stage: "pane",
+        reason: error instanceof Error ? error.message : String(error),
+      };
+    }
+  }
+
+  /**
+   * `workspace.chat.create`. A retried operation id gets the first attempt's
+   * answer instead of a second agent; a failed attempt may be retried.
+   */
+  create(request: {
+    readonly operationId: string;
+    readonly intent: WorkspaceChatCreateArguments;
+  }): Promise<WorkspaceChatCreateResult> {
+    const intent = JSON.stringify(request.intent);
+    const held = this.operations.get(request.operationId);
+    if (held !== undefined) {
+      if (held.intent !== intent) {
+        return Promise.reject(
+          new ChatPaneCreateError("bad_request", "That operation id was used for another chat."),
+        );
+      }
+      return held.result;
+    }
+    const result = this.createForIntent(request.intent);
+    this.operations.set(request.operationId, { intent, result });
+    while (this.operations.size > REMEMBERED_OPERATIONS) {
+      this.operations.delete(this.operations.keys().next().value!);
+    }
+    result.catch(() => {
+      if (this.operations.get(request.operationId)?.result === result) {
+        this.operations.delete(request.operationId);
+      }
+    });
+    return result;
+  }
+
+  private async createForIntent(
+    intent: WorkspaceChatCreateArguments,
+  ): Promise<WorkspaceChatCreateResult> {
+    let facts: string[];
+    try {
+      facts = this.options
+        .run([
+          "display-message",
+          "-p",
+          "-t",
+          intent.target.pane,
+          "#{session_id}\t#{window_id}\t#{pane_id}\t#{pane_current_path}",
+        ])
+        .replace(/\n$/u, "")
+        .split("\t");
+    } catch {
+      throw new ChatPaneCreateError("bad_request", `There is no pane ${intent.target.pane}.`);
+    }
+    const [session = "", window = "", pane = "", path = ""] = facts;
+    if (pane !== intent.target.pane || !/^\$\d+$/u.test(session) || !/^@\d+$/u.test(window)) {
+      throw new ChatPaneCreateError("bad_request", `There is no pane ${intent.target.pane}.`);
+    }
+    const created = await this.createChat({
+      harness: intent.harness,
+      target:
+        intent.placement === "window"
+          ? { session, newWindow: true }
+          : { session, window, sourcePane: pane },
+      split: intent.placement === "down" ? "down" : "right",
+      cwd: isAbsolute(path) ? path : homedir(),
+    });
+    if (!created.ok) {
+      throw new ChatPaneCreateError(
+        created.stage === "agent" ? "harness_unavailable" : "pane_creation_failed",
+        created.reason,
+      );
+    }
+    return {
+      chatId: created.chatId,
+      pane: created.pane,
+      session: created.session,
+      window: created.window,
+    };
+  }
+
+  /** The daemon is stopping. Agents end (v1); logs and panes stay for the next daemon. */
+  async dispose(): Promise<void> {
+    if (this.disposed) return;
+    this.disposed = true;
+    this.panes.stop();
+    this.bindings.unbindAll();
+    await this.socket.close();
+    await this.service.shutdown();
+  }
+}
+
+/** `ps`'s command line for `pid`, or null when it has none. */
+function psCommandLine(pid: number): string | null {
+  try {
+    const out = execFileSync("ps", ["-ww", "-o", "command=", "-p", String(pid)], {
+      encoding: "utf8",
+      timeout: 2000,
+      stdio: ["ignore", "pipe", "ignore"],
+    }).trim();
+    return out.length > 0 ? out : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Whether a command line is a placeholder for `chatId`: `ps` prints argv
+ * joined by spaces, so it must end in ` chat <chatId>` and name the CLI entry
+ * by its file name (`cli.js`). The file name, not the whole path: a daemon
+ * upgraded to a new install directory still takes up the placeholders the old
+ * one started.
+ */
+export function isPlaceholderFor(
+  commandLine: string | null,
+  cli: readonly string[],
+  chatId: ChatId,
+): boolean {
+  if (commandLine === null || !commandLine.endsWith(` chat ${chatId}`)) return false;
+  const entry = basename(cli.at(-1) ?? "");
+  if (entry.length === 0) return false;
+  const words = commandLine.slice(0, -` chat ${chatId}`.length).split(" ");
+  return words.some((word) => basename(word) === entry);
+}
+
+export function placeholderCommand(cli: readonly string[], chatId: ChatId): string[] {
+  return [...cli, "chat", chatId];
+}
+
+/** The pane environment keys a placeholder takes from the daemon, as the reader pane's do. */
+const PANE_ENV_KEYS = [
+  "PATH",
+  "HOME",
+  "XDG_CONFIG_HOME",
+  "XDG_DATA_HOME",
+  "XDG_STATE_HOME",
+  "XDG_CACHE_HOME",
+  "XDG_RUNTIME_DIR",
+] as const;
+
+/**
+ * The daemon's chat runtime on its own namespace: chats under
+ * `<stateHome>/chats`, the socket at `<runtimeDir>/chat.sock`, placeholders
+ * run as `<this CLI> chat <id>`. Returns null, after logging why, when it
+ * can't start; the daemon then runs without chats.
+ */
+export async function startChatRuntime(options: {
+  readonly service: ChatService;
+  readonly run: TmuxRun;
+  readonly cli?: readonly string[];
+  readonly log: (message: string) => void;
+}): Promise<ChatRuntime | null> {
+  try {
+    const namespace = runtimeNamespaceEnvironment(resolveRuntimeNamespace());
+    const paneEnv: Record<string, string> = { ...namespace };
+    for (const key of PANE_ENV_KEYS) {
+      const value = process.env[key];
+      if (value !== undefined) paneEnv[key] = value;
+    }
+    return await ChatRuntime.start({
+      service: options.service,
+      socketPath: defaultChatSocketPath(),
+      run: options.run,
+      cli: options.cli ?? resolveCliCommand(),
+      paneEnv,
+      log: options.log,
+    });
+  } catch (error) {
+    options.log(`chats are off in this daemon: ${String(error)}`);
+    return null;
+  }
+}

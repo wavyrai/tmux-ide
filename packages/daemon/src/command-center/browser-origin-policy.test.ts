@@ -42,6 +42,14 @@ describe("classifyBrowserRequest", () => {
       "foreign",
     );
     expect(verdict({ host: "evil.example:4000", fetchSites: ["same-origin"] })).toBe("foreign");
+    // The whole Host must be an own name and port: nothing after the port,
+    // and no name that only ends in an own hostname.
+    expect(verdict({ host: "localhost:4000x", origins: ["http://localhost:4000x"] })).toBe(
+      "foreign",
+    );
+    expect(verdict({ host: "a_localhost:4000", origins: ["http://a_localhost:4000"] })).toBe(
+      "foreign",
+    );
   });
 
   it("refuses a Host on another port than the one the request arrived on", () => {
@@ -71,6 +79,8 @@ describe("classifyBrowserRequest", () => {
       verdict({ origins: ["tmux-ide://app"], fetchSites: ["cross-site"], allowAppOrigins: true }),
     ).toBe("foreign");
     expect(verdict({ origins: ["http://evil.example"], allowAppOrigins: true })).toBe("foreign");
+    expect(verdict({ origins: ["HTTP://evil.example"], allowAppOrigins: true })).toBe("foreign");
+    expect(verdict({ origins: ["File://"], allowAppOrigins: true })).toBe("foreign");
     expect(verdict({ origins: ["null"], allowAppOrigins: true })).toBe("foreign");
     expect(verdict({ origins: ["file://"], allowAppOrigins: true })).toBe("foreign");
   });

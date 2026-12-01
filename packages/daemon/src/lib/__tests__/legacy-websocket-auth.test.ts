@@ -158,6 +158,14 @@ describe.each(ROUTES)("legacy upgrade %s on a loopback daemon", (route) => {
     expect(
       await connect(port, route, { Origin: `https://127.0.0.1:${port}`, ...bearer(BYPASS) }),
     ).toBe("http-403");
+    // Host and Origin agree on another port: the socket's own port decides.
+    expect(
+      await connect(port, route, {
+        Host: `127.0.0.1:${port + 1}`,
+        Origin: `http://127.0.0.1:${port + 1}`,
+        ...bearer(BYPASS),
+      }),
+    ).toBe("http-403");
   });
 
   it("refuses a cross-site fetch marker without an Origin", async () => {
