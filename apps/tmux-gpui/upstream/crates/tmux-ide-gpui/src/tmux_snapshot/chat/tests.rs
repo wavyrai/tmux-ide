@@ -529,6 +529,7 @@ fn answers_wait_for_a_live_chat(cx: &mut TestAppContext) {
     for (state, link, shown) in [
         (LaneState::Down { failures: 2 }, ChatLink::Away, false),
         (LaneState::Live, ChatLink::Opening, false),
+        (LaneState::Connecting, ChatLink::Away, false),
         (LaneState::Live, ChatLink::Live, true),
     ] {
         lane.0.borrow_mut().lane = Some(state);
@@ -538,6 +539,11 @@ fn answers_wait_for_a_live_chat(cx: &mut TestAppContext) {
         let vm = cx.update(|_, cx| chat_of(&view, cx).read(cx).view_model().clone());
         assert_eq!(vm.answers_shown(), shown, "{state:?} {link:?}");
         assert!(cx.debug_bounds("chat-permission").is_some());
+        // Opening and connecting draw a line that says why there are no
+        // answers, in their place (review round 3, item 8).
+        let held = matches!(state, LaneState::Connecting) || link == ChatLink::Opening;
+        let held_line = cx.debug_bounds("chat-permission-held").is_some();
+        assert_eq!(held_line, held, "{state:?} {link:?}");
         cx.simulate_keystrokes("cmd-enter");
         let answered = lane
             .sent()
