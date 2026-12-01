@@ -248,11 +248,14 @@ test("an active installation lock prevents all mutations", (t) => {
   const { prefix, run } = fixture(t);
   assert.equal(run().status, 0);
   const root = path.join(prefix, "share/tmux-ide");
+  // A retired release that --prune --yes would remove without the lock.
+  const [retired] = addRetiredReleases(root, 1);
   const active = fs.readlinkSync(path.join(root, "current"));
   fs.mkdirSync(path.join(root, "install.lock"));
-  for (const args of [[], ["--rollback"], ["--uninstall"]]) {
+  for (const args of [[], ["--rollback"], ["--uninstall"], ["--prune", "--yes"]]) {
     assert.notEqual(run({}, args).status, 0);
     assert.equal(fs.readlinkSync(path.join(root, "current")), active);
+    assert.ok(fs.existsSync(retired), `${args.join(" ")} kept the retired release`);
   }
 });
 
@@ -740,24 +743,139 @@ test("explicit pruning retains current and rollback, skips unknown files, and wo
   assert.equal(run({}, ["--prune", "--yes"]).status, 0, "pruning is idempotent");
 });
 
-test("retention cap refuses another install until explicit cleanup", (t) => {
-  const { prefix, run } = fixture(t);
-  assert.equal(run().status, 0);
-  const root = path.join(prefix, "share/tmux-ide");
-  const current = fs.readlinkSync(path.join(root, "current"));
-  for (let i = 0; i < 7; i++) {
-    const retired = path.join(root, "releases", i === 6 ? "install-zzzzzzzz" : `install-OLD00${i}`);
+// Adds retired releases in the format this installer writes (install- plus
+// six characters, with its release marker), so prune may remove them.
+function addRetiredReleases(root, count, prefix = "OLD") {
+  const added = [];
+  for (let i = 0; i < count; i++) {
+    const retired = path.join(
+      root,
+      "releases",
+      `install-${prefix}${String(i).padStart(6 - prefix.length, "0")}`,
+    );
     fs.mkdirSync(retired);
     fs.writeFileSync(path.join(retired, ".installer-release-v1"), "1\n");
+    added.push(retired);
   }
-  const retainedBefore = fs.readdirSync(path.join(root, "releases"));
+  return added;
+}
+
+test("an update at the retention cap prunes retired releases by itself, then installs", (t) => {
+  const { prefix, run } = fixture(t);
+  const root = path.join(prefix, "share/tmux-ide");
+  assert.equal(run().status, 0);
+  assert.equal(run().status, 0);
+  const current = fs.realpathSync(path.join(root, "current"));
+  const previous = fs.realpathSync(path.join(root, "previous"));
+  const retired = addRetiredReleases(root, 6);
+  const updated = run();
+  assert.equal(updated.status, 0, updated.stderr);
+  assert.doesNotMatch(updated.stderr, /Eight retained releases/);
+  const pruneLines = updated.stdout.split("\n").filter((line) => /old release/.test(line));
+  assert.deepEqual(pruneLines, ["  > Removed 6 old releases to make room for this update."]);
+  for (const release of retired) assert.equal(fs.existsSync(release), false, release);
+  assert.ok(fs.existsSync(previous), "the rollback target at the time of the prune is kept");
+  assert.equal(fs.realpathSync(path.join(root, "previous")), current);
+  assert.notEqual(fs.realpathSync(path.join(root, "current")), current);
+});
+
+test("rollback works right after an automatic prune", (t) => {
+  const { prefix, run } = fixture(t);
+  const root = path.join(prefix, "share/tmux-ide");
+  assert.equal(run().status, 0);
+  assert.equal(run().status, 0);
+  const before = fs.realpathSync(path.join(root, "current"));
+  addRetiredReleases(root, 6);
+  const updated = run({ MOCK_VERSION: "2.9.1" });
+  assert.equal(updated.status, 0, updated.stderr);
+  assert.match(updated.stdout, /Removed 6 old releases/);
+  const rollback = run({ MOCK_NPM_FAIL: "1", MOCK_ARCHIVE: "invalid" }, ["--rollback"]);
+  assert.equal(rollback.status, 0, rollback.stderr);
+  assert.match(rollback.stdout, /Rolled back to 2\.9\.0/);
+  assert.equal(fs.realpathSync(path.join(root, "current")), before);
+  const launch = spawnSync(path.join(prefix, "bin/tmux-ide"), ["--version"], { encoding: "utf8" });
+  assert.equal(launch.status, 0, launch.stderr);
+  assert.match(launch.stdout, /v2\.9\.0/);
+});
+
+test("explicit --prune --yes still works at the retention cap and keeps its own message", (t) => {
+  const { prefix, run } = fixture(t);
+  const root = path.join(prefix, "share/tmux-ide");
+  assert.equal(run().status, 0);
+  assert.equal(run().status, 0);
+  const retired = addRetiredReleases(root, 6);
+  const pruned = run({ MOCK_NPM_FAIL: "1", MOCK_ARCHIVE: "invalid" }, ["--prune", "--yes"]);
+  assert.equal(pruned.status, 0, pruned.stderr);
+  assert.match(
+    pruned.stdout,
+    /^Removed 6 retired releases; current, rollback and unrecognized files are preserved\.$/m,
+  );
+  assert.doesNotMatch(pruned.stdout, /make room/);
+  for (const release of retired) assert.equal(fs.existsSync(release), false, release);
+});
+
+test("an update at the cap fails, naming each blocking release, when a safe prune frees no slot", async (t) => {
+  const { root: home, prefix, run } = fixture(t);
+  const root = path.join(prefix, "share/tmux-ide");
+  assert.equal(run().status, 0);
+  assert.equal(run().status, 0);
+  const current = path.basename(fs.realpathSync(path.join(root, "current")));
+  const previous = path.basename(fs.realpathSync(path.join(root, "previous")));
+  // Marked releases that prune does not recognise as its own: a longer name,
+  // or a marker with other contents. Prune never removes them.
+  const unrecognised = [];
+  for (let i = 0; i < 6; i++) {
+    const name = i < 3 ? `install-KEEP000${i}` : `install-MRK00${i}`;
+    const release = path.join(root, "releases", name);
+    fs.mkdirSync(release);
+    fs.writeFileSync(path.join(release, ".installer-release-v1"), i < 3 ? "1\n" : "2\n");
+    unrecognised.push(name);
+  }
+  const [held] = addRetiredReleases(root, 1, "RUN");
+  const holder = await runFromRelease(t, home, held);
+  const releasesBefore = fs.readdirSync(path.join(root, "releases")).sort();
   const refused = run();
   assert.notEqual(refused.status, 0);
-  assert.match(refused.stderr, /Eight retained releases/);
-  assert.deepEqual(fs.readdirSync(path.join(root, "releases")), retainedBefore);
-  assert.equal(fs.readlinkSync(path.join(root, "current")), current);
-  assert.equal(run({}, ["--prune", "--yes"]).status, 0);
+  assert.match(refused.stderr, /Eight retained releases reached/);
+  assert.match(refused.stderr, new RegExp(`${current} \\(current\\)`));
+  assert.match(refused.stderr, new RegExp(`${previous} \\(previous, for rollback\\)`));
+  for (const name of unrecognised)
+    assert.match(refused.stderr, new RegExp(`${name} \\(not recognised`));
+  assert.match(refused.stderr, new RegExp(`in use by a running process: ${path.basename(held)}`));
+  assert.deepEqual(fs.readdirSync(path.join(root, "releases")).sort(), releasesBefore);
+  assert.equal(path.basename(fs.realpathSync(path.join(root, "current"))), current);
+  await holder.stop();
+});
+
+test("an update at the cap removes nothing when it cannot tell which releases are in use", (t) => {
+  const { prefix, run } = fixture(t);
+  const root = path.join(prefix, "share/tmux-ide");
   assert.equal(run().status, 0);
+  assert.equal(run().status, 0);
+  const retired = addRetiredReleases(root, 6);
+  const refused = run({ MOCK_PROBE_FAIL: "1" });
+  assert.notEqual(refused.status, 0);
+  assert.match(
+    refused.stderr,
+    /Eight retained releases reached[^]*cannot tell which[^]*nothing was removed/,
+  );
+  for (const release of retired) assert.ok(fs.existsSync(release), release);
+  const updated = run();
+  assert.equal(updated.status, 0, updated.stderr);
+  assert.match(updated.stdout, /Removed 6 old releases/);
+});
+
+test("a reinstall after uninstall at the cap fails clearly instead of guessing what to remove", (t) => {
+  const { prefix, run } = fixture(t);
+  const root = path.join(prefix, "share/tmux-ide");
+  assert.equal(run().status, 0);
+  assert.equal(run().status, 0);
+  const retired = addRetiredReleases(root, 6);
+  assert.equal(run({}, ["--uninstall"]).status, 0);
+  const refused = run();
+  assert.notEqual(refused.status, 0);
+  assert.match(refused.stderr, /Eight retained releases reached[^]*no current release/);
+  for (const release of retired) assert.ok(fs.existsSync(release), release);
 });
 
 // A process started from an older release, the way a tmux server keeps the
@@ -829,27 +947,42 @@ test("prune removes nothing when it cannot tell which releases are in use", (t) 
   assert.equal(fs.existsSync(retired), false, "with a working probe it is removed");
 });
 
-test("the retention cap does not count a release a running process uses, nor ask to stop it", async (t) => {
+test("an active installation lock stops an update at the cap before it prunes", (t) => {
+  const { prefix, run } = fixture(t);
+  const root = path.join(prefix, "share/tmux-ide");
+  assert.equal(run().status, 0);
+  assert.equal(run().status, 0);
+  const retired = addRetiredReleases(root, 6);
+  fs.mkdirSync(path.join(root, "install.lock"));
+  assert.notEqual(run().status, 0);
+  for (const release of retired) assert.ok(fs.existsSync(release), release);
+});
+
+test("the retention cap does not count a release a running process uses, and the automatic prune keeps it", async (t) => {
   const { root: home, prefix, run } = fixture(t);
   const root = path.join(prefix, "share/tmux-ide");
   assert.equal(run().status, 0);
-  const releases = [];
-  for (let i = 0; i < 7; i++) {
-    const retired = path.join(root, "releases", `install-OLD00${i}`);
-    fs.mkdirSync(retired);
-    fs.writeFileSync(path.join(retired, ".installer-release-v1"), "1\n");
-    releases.push(retired);
-  }
+  const releases = addRetiredReleases(root, 7);
   const holder = await runFromRelease(t, home, releases[0]);
+  // Eight marked releases, one of them in use: under the cap, nothing pruned.
   const installed = run();
   assert.equal(installed.status, 0, installed.stderr);
-  // With the process gone, eight releases are retained again and none is in use.
+  assert.doesNotMatch(installed.stdout, /old release/);
+  for (const release of releases) assert.ok(fs.existsSync(release), release);
+  // Nine marked releases, one in use: at the cap. The prune keeps the one in use.
+  const updated = run();
+  assert.equal(updated.status, 0, updated.stderr);
+  assert.match(
+    updated.stdout,
+    /^ {2}> Removed 6 old releases to make room for this update; kept 1 in use by a running process\.$/m,
+  );
+  assert.ok(
+    fs.existsSync(path.join(releases[0], "bin", "held-node")),
+    "the release in use is kept",
+  );
+  for (const release of releases.slice(1)) assert.equal(fs.existsSync(release), false, release);
+  assert.doesNotMatch(updated.stdout + updated.stderr, /Stop tmux-ide processes|stop/i);
   await holder.stop();
-  const refused = run();
-  assert.notEqual(refused.status, 0);
-  assert.match(refused.stderr, /Eight retained releases/);
-  assert.doesNotMatch(refused.stderr, /Stop tmux-ide processes|stop/i);
-  assert.match(refused.stderr, /--prune --yes/);
 });
 
 test("pre-staging failure preserves every retained runtime", (t) => {
@@ -1094,6 +1227,19 @@ for (const [label, extra, args] of [
     );
     assert.equal(fs.existsSync(path.join(root, "daemon-upgrades")), false);
   });
+for (const args of [["--rollback"], ["--prune", "--yes"], ["--uninstall"]]) {
+  test(`TMUX_IDE_NO_DAEMON_UPGRADE=1 in the environment does not block ${args.join(" ")}`, (t) => {
+    const { prefix, run } = fixture(t);
+    assert.equal(run().status, 0);
+    // Rollback needs a previous release.
+    if (args[0] === "--rollback") assert.equal(run().status, 0);
+    const result = run({ TMUX_IDE_NO_DAEMON_UPGRADE: "1" }, args);
+    assert.equal(result.status, 0, result.stderr);
+    assert.doesNotMatch(result.stderr, /only valid when installing/);
+    if (args[0] === "--uninstall")
+      assert.equal(fs.existsSync(path.join(prefix, "bin/tmux-ide")), false);
+  });
+}
 test("--no-daemon-upgrade is refused for maintenance actions", (t) => {
   const { run } = fixture(t);
   assert.equal(run().status, 0);
