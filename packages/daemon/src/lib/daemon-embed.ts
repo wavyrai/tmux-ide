@@ -187,7 +187,7 @@ import { setActivationBackend, type ProjectActivationOptions } from "./active-pr
 import { readOrMintEnvironmentId } from "./environment-identity.ts";
 import { captureDaemonProvenance } from "./daemon-provenance.ts";
 import { logger, registerLogSecret, setLogIdentity } from "./log.ts";
-import { startDaemonChatRuntime, type ChatRuntime } from "../chat/chat-runtime.ts";
+import { startChatRuntime, type ChatRuntime } from "../chat/chat-runtime.ts";
 import { createStopProgress, type DaemonStopProgress } from "./daemon-stop-progress.ts";
 export type { DaemonStopProgress } from "./daemon-stop-progress.ts";
 import { createDaemonPluginSupervisor, pluginsEnabled } from "../plugins/daemon-plugins.ts";
@@ -869,6 +869,7 @@ async function startHttpServer({
   tmuxServerProof,
   daemonIdentity,
   workspacePaneCreationBackend,
+  chatService,
   chatPaneBackend,
   workspaceOpenBackend,
   workspaceOpenHandoffBackend,
@@ -906,6 +907,8 @@ async function startHttpServer({
     environmentId?: string;
   };
   workspacePaneCreationBackend: WorkspacePaneCreationAuthority;
+  /** The daemon's one ChatService: the lane serves it, the chat runtime owns its panes. */
+  chatService: ChatService;
   chatPaneBackend?: ChatRuntime;
   workspaceOpenBackend: WorkspaceOpenAuthority;
   workspaceOpenHandoffBackend: WorkspaceOpenHandoffCoordinator;
@@ -961,8 +964,6 @@ async function startHttpServer({
 
   let remoteBridge: RemoteBridgeBoundary | null = null;
   let chatLane: ChatLaneBoundary | null = null;
-  // The daemon's chats (#891). Nothing starts until a chat is created.
-  const chatService = new ChatService({ root: defaultChatRoot() });
   const app = createApp({
     tmuxServerOwners: serverOwners.owners,
     authService,
@@ -1081,7 +1082,8 @@ async function startHttpServer({
       remoteBridge = null;
       chatLane?.close();
       chatLane = null;
-      await chatService.closeAll();
+      // Shutdown, not close: chats stay restorable by the next daemon (#893).
+      await chatService.shutdown();
       nativeProviderBoundary?.close();
       await paneStreamSocketBoundary.close();
     },
@@ -1368,7 +1370,11 @@ async function startEmbeddedDaemonGeneration(
     });
     // Agent chats as tmux panes (#893). Chats whose panes survived the last
     // daemon come back here, dormant until their next prompt.
-    const chatRuntime = await startDaemonChatRuntime({
+    // The daemon's chats (#891, #893): one ChatService for the lane and the
+    // chat panes. Nothing starts until a chat is created or restored.
+    const chatService = new ChatService({ root: defaultChatRoot() });
+    const chatRuntime = await startChatRuntime({
+      service: chatService,
       run: nativeGenerationTmuxRunner,
       ...(opts.chatPlaceholderCli && { cli: opts.chatPlaceholderCli }),
       log: (message) => logger.warn("chat", message),
@@ -2317,6 +2323,7 @@ async function startEmbeddedDaemonGeneration(
           );
         },
         workspacePaneCreationBackend: workspacePaneCreation,
+        chatService,
         ...(chatRuntime && { chatPaneBackend: chatRuntime }),
         workspaceOpenBackend: workspaceOpen,
         workspaceOpenHandoffBackend: workspaceOpenHandoff,

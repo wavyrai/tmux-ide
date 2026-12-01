@@ -12,9 +12,16 @@ import {
   type ChatLoggedEvent,
   type ChatStatus,
 } from "./chat-model.js";
-import type { AnswerResult, CancelResult, PromptResult, ViewerCatchUp } from "./chat-session.js";
+import type {
+  AnswerResult,
+  CancelResult,
+  PromptResult,
+  ResumeResult,
+  ViewerCatchUp,
+} from "./chat-session.js";
 import {
   CHAT_VIEWER_PROTOCOL_VERSION,
+  readChatKey,
   type DaemonFrame,
   type RefusalCode,
   type ViewerFrame,
@@ -63,6 +70,7 @@ const daemonFrameSchema = z.discriminatedUnion("type", [
     result: z.custom<AnswerResult>(isRecord),
   }),
   z.object({ type: z.literal("cancel.result"), result: z.custom<CancelResult>(isRecord) }),
+  z.object({ type: z.literal("resume.result"), result: z.custom<ResumeResult>(isRecord) }),
 ]);
 
 const PROMPT_REFUSALS: Record<string, string> = {
@@ -293,6 +301,8 @@ export async function runChatViewer(options: ChatViewerOptions): Promise<number>
       frame = { type: "answer", key: pending.key, optionId: pending.options[choice - 1]!.optionId };
     } else if (line === "/cancel") {
       frame = { type: "cancel" };
+    } else if (line === "/resume") {
+      frame = { type: "resume" };
     } else {
       frame = { type: "prompt", text: line, clientMsgId: `m_${randomBytes(6).toString("hex")}` };
     }
@@ -338,12 +348,27 @@ export async function runChatViewer(options: ChatViewerOptions): Promise<number>
       case "cancel.result":
         if (!frame.result.ok) printer.line("-- nothing to cancel");
         return;
+      case "resume.result":
+        printer.line(
+          frame.result.ok
+            ? "-- resumed"
+            : `-- could not resume: ${PROMPT_REFUSALS[frame.result.reason] ?? frame.result.reason}`,
+        );
+        return;
     }
   };
 
   /** One connection, from connect to close. Resolves with the refusal, if any. */
   const connectOnce = (): Promise<RefusalCode | null> =>
     new Promise((resolve) => {
+      let key: string;
+      try {
+        key = readChatKey(options.socketPath);
+      } catch {
+        // No daemon (or not this user's): retry like a refused connection.
+        resolve(null);
+        return;
+      }
       const conn = connect(options.socketPath);
       socket = conn;
       conn.setEncoding("utf8");
@@ -355,6 +380,7 @@ export async function runChatViewer(options: ChatViewerOptions): Promise<number>
           version: CHAT_VIEWER_PROTOCOL_VERSION,
           chatId,
           afterSeq: printer.seq,
+          key,
         };
         conn.write(encodeFrame(hello));
       });
@@ -394,6 +420,8 @@ export async function runChatViewer(options: ChatViewerOptions): Promise<number>
   while (!stopped) {
     const refused = await connectOnce();
     if (stopped) break;
+    // bad_key: the daemon restarted between reading its key and connecting;
+    // the next try reads the new key, like any reconnect.
     if (refused === "bad_hello") {
       printer.line("-- the daemon refused this viewer (bad hello)");
       exitCode = 1;

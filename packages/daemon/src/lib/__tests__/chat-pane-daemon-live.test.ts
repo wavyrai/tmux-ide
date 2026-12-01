@@ -171,7 +171,8 @@ describe.skipIf(!hasTmux).sequential("chat panes through the daemon, live tmux",
 
   it("creates a chat pane, survives a daemon restart mid-turn, and closes on kill-pane", async () => {
     handle = await startDaemon();
-    const chatSocket = join(root, "home", "chat.sock");
+    const chatSocket = join(root, "home", "chat", "chat.sock");
+    expect(statSync(join(root, "home", "chat")).mode & 0o777).toBe(0o700);
     expect(statSync(chatSocket).mode & 0o777).toBe(0o600);
 
     expect((await createChat(randomUUID(), null)).status).not.toBe(200);

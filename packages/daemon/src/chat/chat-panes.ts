@@ -1,7 +1,27 @@
 import { isAbsolute } from "node:path";
 import { IdeError } from "../lib/errors.ts";
 import type { ChatId, HarnessId } from "./chat-model.ts";
-import { CHAT_PANE_OPTION, formatChatOption, parseChatStamp } from "./chat-option.ts";
+import { formatChatOption, parseChatOption } from "../terminal/protocol/chat-option.ts";
+
+/** The pane option S2's badge reads (`terminal/protocol/chat-option.ts`). */
+export const CHAT_PANE_OPTION = "@tmux_ide_chat";
+
+/**
+ * The chat a pane's stamp names, read for its structure only: the pid it
+ * records is taken as given (it may be a placeholder that just died). The
+ * pid tie is S2's `parseChatOption`; the daemon's own binding is
+ * `ChatRuntime.isBoundChatPane`.
+ */
+function stampedChat(value: string): { chatId: ChatId; harness: HarnessId } | null {
+  let pid: unknown;
+  try {
+    pid = (JSON.parse(value) as { pid?: unknown } | null)?.pid;
+  } catch {
+    return null;
+  }
+  if (typeof pid !== "number") return null;
+  return parseChatOption(value, String(pid), () => true);
+}
 
 /** One synchronous tmux call on the daemon's pinned server; throws on failure. */
 export type TmuxRun = (args: readonly string[]) => string;
@@ -76,7 +96,7 @@ function stamp(run: TmuxRun, pane: string, pid: number, chatId: ChatId, harness:
     "-t",
     pane,
     CHAT_PANE_OPTION,
-    formatChatOption({ version: 1, pid, chatId, harness }),
+    formatChatOption({ pid, chatId, harness }),
   ]);
 }
 
@@ -145,6 +165,8 @@ export interface DiscoveredChatPane {
   chatId: ChatId;
   harness: HarnessId;
   pane: string;
+  /** The pane's process (`#{pane_pid}`); null for a dead pane, where tmux reports none. */
+  pid: number | null;
   dead: boolean;
 }
 
@@ -162,6 +184,8 @@ export interface ChatPaneWatcherOptions {
   cwd(chatId: ChatId): string;
   /** The user closed the chat: its pane is gone from a successful listing. */
   onClosed(chatId: ChatId): void;
+  /** A placeholder was respawned and stamped with its new pid. */
+  onRespawned?(chatId: ChatId, pane: string, pid: number): void;
   intervalMs?: number;
   /** The clock for the respawn limit; tests pass their own. */
   now?: () => number;
@@ -219,7 +243,7 @@ export class ChatPaneWatcher {
     const panes = listPanes(run);
     for (const [chatId, { harness, pane }] of [...this.tracked]) {
       const listed = panes.get(pane);
-      const owner = listed === undefined ? null : parseChatStamp(listed.option);
+      const owner = listed === undefined ? null : stampedChat(listed.option);
       if (listed === undefined || owner?.chatId !== chatId) {
         this.tracked.delete(chatId);
         this.respawns.delete(chatId);
@@ -260,6 +284,7 @@ export class ChatPaneWatcher {
         if (!PID.test(pid)) throw new Error(`tmux returned no pid for ${pane}`);
         stamp(run, pane, Number(pid), chatId, harness);
         report.respawned.push({ chatId, pane, pid: Number(pid) });
+        this.options.onRespawned?.(chatId, pane, Number(pid));
       } catch (error) {
         // Stays tracked: the next tick tries again.
         report.failed.push({ chatId, error: String(error) });
@@ -276,12 +301,13 @@ export class ChatPaneWatcher {
   discover(): DiscoveredChatPane[] {
     const found: DiscoveredChatPane[] = [];
     for (const listed of listPanes(this.options.run).values()) {
-      const stamp = parseChatStamp(listed.option);
+      const stamp = stampedChat(listed.option);
       if (stamp === null) continue;
       found.push({
         chatId: stamp.chatId,
         harness: stamp.harness,
         pane: listed.pane,
+        pid: !listed.dead && PID.test(listed.pid) ? Number(listed.pid) : null,
         dead: listed.dead,
       });
     }

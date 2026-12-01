@@ -1,4 +1,15 @@
-import { chmodSync, existsSync, mkdirSync, statSync, unlinkSync } from "node:fs";
+import { randomBytes, timingSafeEqual } from "node:crypto";
+import {
+  chmodSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  statSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { connect, createServer, type Server, type Socket } from "node:net";
 import { dirname, join } from "node:path";
 import { z } from "zod";
@@ -11,13 +22,26 @@ import type {
   CancelResult,
   ChatSession,
   PromptResult,
+  ResumeResult,
   ViewerCatchUp,
 } from "./chat-session.js";
 
 /**
  * The placeholder pane's lane to the daemon: NDJSON frames over a 0600 unix
- * socket, `<runtimeDir>/chat.sock`. Filesystem permissions are the auth, as
- * with `control.sock`, so the pane never holds the daemon token (#893).
+ * socket, `<runtimeDir>/chat/chat.sock`, so the pane never holds the daemon
+ * token (#893).
+ *
+ * Who may connect: Node exposes no peer credentials (no getpeereid), so the
+ * peer proves it is this user another way. The socket's directory must be a
+ * real directory owned by this uid with no group or other access, and each
+ * daemon writes a fresh random key to `chat.key` (0600) beside the socket. A
+ * viewer reads the key and sends it in its hello; a wrong or missing key is
+ * refused before any chat is looked up. Only this uid (or root) can read the
+ * key, whatever the socket file's own mode.
+ *
+ * Every command goes to the same ChatSession methods the chat lane calls
+ * (prompt, which steers; answer; cancel; resume). Nothing about steering,
+ * deny-on-send or first-answer-wins lives here.
  */
 
 export const CHAT_VIEWER_PROTOCOL_VERSION = 1;
@@ -25,7 +49,43 @@ export const CHAT_VIEWER_PROTOCOL_VERSION = 1;
 export const MAX_VIEWER_FRAME_CHARS = 1024 * 1024;
 
 export function defaultChatSocketPath(): string {
-  return runtimeOwnedPath(join(resolveRuntimeNamespace().runtimeDir, "chat.sock"));
+  return runtimeOwnedPath(join(resolveRuntimeNamespace().runtimeDir, "chat", "chat.sock"));
+}
+
+/** The key file beside a chat socket. */
+export function chatKeyPath(socketPath: string): string {
+  return join(dirname(socketPath), "chat.key");
+}
+
+/**
+ * Refuses a socket directory another user could reach: it must be a real
+ * directory (not a symlink), owned by this uid, with no group or other bits.
+ */
+export function assertPrivateChatDir(dir: string): void {
+  const stat = lstatSync(dir);
+  const uid = process.getuid?.();
+  if (
+    !stat.isDirectory() ||
+    stat.isSymbolicLink() ||
+    (uid !== undefined && stat.uid !== uid) ||
+    (stat.mode & 0o077) !== 0
+  ) {
+    throw new IdeError(`${dir} must be a directory only this user can access.`, {
+      code: "USAGE",
+    });
+  }
+}
+
+/** Reads the daemon's key for `socketPath`, after checking its directory. */
+export function readChatKey(socketPath: string): string {
+  assertPrivateChatDir(dirname(socketPath));
+  return readFileSync(chatKeyPath(socketPath), "utf8").trim();
+}
+
+function sameKey(given: string, expected: string): boolean {
+  const a = Buffer.from(given);
+  const b = Buffer.from(expected);
+  return a.length === b.length && timingSafeEqual(a, b);
 }
 
 const helloFrameSchema = z.object({
@@ -33,6 +93,7 @@ const helloFrameSchema = z.object({
   version: z.literal(CHAT_VIEWER_PROTOCOL_VERSION),
   chatId: z.string().min(1).max(200),
   afterSeq: z.number().int().nonnegative().nullable(),
+  key: z.string().min(1).max(200),
 });
 
 const commandFrameSchema = z.discriminatedUnion("type", [
@@ -47,13 +108,14 @@ const commandFrameSchema = z.discriminatedUnion("type", [
     optionId: z.string().max(1000),
   }),
   z.object({ type: z.literal("cancel") }),
+  z.object({ type: z.literal("resume") }),
 ]);
 
 export type ViewerHelloFrame = z.infer<typeof helloFrameSchema>;
 export type ViewerCommandFrame = z.infer<typeof commandFrameSchema>;
 export type ViewerFrame = ViewerHelloFrame | ViewerCommandFrame;
 
-export type RefusalCode = "unknown_chat" | "bad_hello";
+export type RefusalCode = "unknown_chat" | "bad_hello" | "bad_key";
 
 export type DaemonFrame =
   | { readonly type: "welcome"; readonly initial: ViewerCatchUp }
@@ -66,7 +128,8 @@ export type DaemonFrame =
       readonly steered: boolean;
     }
   | { readonly type: "answer.result"; readonly key: string; readonly result: AnswerResult }
-  | { readonly type: "cancel.result"; readonly result: CancelResult };
+  | { readonly type: "cancel.result"; readonly result: CancelResult }
+  | { readonly type: "resume.result"; readonly result: ResumeResult };
 
 export interface ChatLookup {
   get(chatId: ChatId): ChatSession | null;
@@ -125,7 +188,14 @@ export async function startChatViewerSocket(options: {
     mkdirSync(dir, { recursive: true, mode: 0o700 });
     chmodSync(dir, 0o700);
   }
+  assertPrivateChatDir(dir);
   await claimSocketPath(path);
+  const key = randomBytes(32).toString("base64url");
+  const keyPath = chatKeyPath(path);
+  const keyTemp = `${keyPath}.${process.pid}.tmp`;
+  writeFileSync(keyTemp, `${key}\n`, { mode: 0o600 });
+  chmodSync(keyTemp, 0o600);
+  renameSync(keyTemp, keyPath);
 
   let nextViewer = 1;
   const connections = new Set<Socket>();
@@ -154,6 +224,10 @@ export async function startChatViewerSocket(options: {
         return false;
       }
       // The brand is the only cast: the id is checked against the chats map next.
+      if (!sameKey(parsed.data.key, key)) {
+        refuse("bad_key");
+        return false;
+      }
       const found = options.chats.get(parsed.data.chatId as ChatId);
       if (found === null) {
         refuse("unknown_chat");
@@ -197,6 +271,8 @@ export async function startChatViewerSocket(options: {
           optionId: frame.optionId,
         });
         send({ type: "answer.result", key: frame.key, result });
+      } else if (frame.type === "resume") {
+        void target.resume().then((result) => send({ type: "resume.result", result }));
       } else {
         send({ type: "cancel.result", result: target.cancel() });
       }
@@ -253,6 +329,11 @@ export async function startChatViewerSocket(options: {
       new Promise<void>((resolve) => {
         for (const conn of connections) conn.destroy();
         server.close(() => {
+          try {
+            unlinkSync(keyPath);
+          } catch {
+            // Already gone.
+          }
           try {
             unlinkSync(path);
           } catch {

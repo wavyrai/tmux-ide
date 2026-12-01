@@ -1,5 +1,15 @@
 import { spawn } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { connect, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -8,7 +18,12 @@ import { afterAll, afterEach, describe, expect, it } from "vitest";
 import { createFixtureReaper } from "./__fixtures__/fixture-reaper.js";
 import type { ChatId } from "./chat-model.js";
 import { createChatSession, type ChatSession } from "./chat-session.js";
-import { startChatViewerSocket, type ChatViewerSocket } from "./chat-viewer-socket.js";
+import {
+  chatKeyPath,
+  readChatKey,
+  startChatViewerSocket,
+  type ChatViewerSocket,
+} from "./chat-viewer-socket.js";
 
 const FIXTURE = fileURLToPath(new URL("./__fixtures__/fake-acp-agent.mjs", import.meta.url));
 
@@ -68,8 +83,12 @@ async function startSocket(
     chats: { get: (chatId: ChatId) => map.get(chatId) ?? null },
   });
   cleanups.push(() => server.close());
+  currentKey = readChatKey(server.path);
   return server;
 }
+
+/** The key of the socket a test started last; hello() sends it. */
+let currentKey = "";
 
 interface RawClient {
   readonly frames: Array<Record<string, unknown>>;
@@ -146,7 +165,7 @@ async function waitFor(
 }
 
 function hello(chatId: string, afterSeq: number | null = null): Record<string, unknown> {
-  return { type: "hello", version: 1, chatId, afterSeq };
+  return { type: "hello", version: 1, chatId, afterSeq, key: currentKey };
 }
 
 const isEvent =
@@ -356,6 +375,83 @@ describe("chat viewer socket", () => {
     expect(statSync(join(dir, "run")).mode & 0o777).toBe(0o700);
     await server.close();
     expect(existsSync(path)).toBe(false);
+  });
+
+  it("writes a fresh 0600 key beside the socket, and removes it on close", async () => {
+    const first = await startSocket([], socketPathIn(join(shortDir(), "a")));
+    const key = readChatKey(first.path);
+    expect(key).toMatch(/^[A-Za-z0-9_-]{43}$/u);
+    expect(statSync(chatKeyPath(first.path)).mode & 0o777).toBe(0o600);
+    const second = await startSocket([], socketPathIn(join(shortDir(), "b")));
+    expect(readChatKey(second.path)).not.toBe(key);
+    await first.close();
+    expect(existsSync(chatKeyPath(first.path))).toBe(false);
+  });
+
+  it("refuses a hello with the wrong key before it looks up any chat", async () => {
+    const session = await startFakeChat();
+    let lookups = 0;
+    const server = await startChatViewerSocket({
+      path: socketPathIn(shortDir()),
+      chats: {
+        get: () => {
+          lookups += 1;
+          return session;
+        },
+      },
+    });
+    cleanups.push(() => server.close());
+    const client = await rawClient(server.path);
+    client.send({
+      type: "hello",
+      version: 1,
+      chatId: session.chatId,
+      afterSeq: null,
+      key: "x".repeat(43),
+    });
+    await client.waitClosed();
+    expect(client.frames).toEqual([{ type: "refused", code: "bad_key" }]);
+    expect(lookups).toBe(0);
+  });
+
+  it.each([
+    ["group-readable", (dir: string) => chmodSync(dir, 0o750)],
+    ["world-readable", (dir: string) => chmodSync(dir, 0o705)],
+  ])("refuses a socket directory that is %s", async (_label, loosen) => {
+    const dir = join(shortDir(), "run");
+    mkdirSync(dir, { mode: 0o700 });
+    loosen(dir);
+    await expect(
+      startChatViewerSocket({ path: socketPathIn(dir), chats: { get: () => null } }),
+    ).rejects.toThrow(/only this user/u);
+  });
+
+  it("refuses a socket directory reached through a symlink", async () => {
+    const base = shortDir();
+    const real = join(base, "real");
+    mkdirSync(real, { mode: 0o700 });
+    symlinkSync(real, join(base, "link"));
+    await expect(
+      startChatViewerSocket({ path: socketPathIn(join(base, "link")), chats: { get: () => null } }),
+    ).rejects.toThrow(/only this user/u);
+  });
+
+  it("sends resume to the session's own resume", async () => {
+    const session = await startFakeChat();
+    let resumed = 0;
+    const original = session.resume.bind(session);
+    session.resume = async () => {
+      resumed += 1;
+      return original();
+    };
+    const server = await startSocket([session]);
+    const client = await rawClient(server.path);
+    client.send(hello(session.chatId));
+    await client.waitFor((frame) => frame.type === "welcome", "the welcome");
+    client.send({ type: "resume" });
+    const result = await client.waitFor((frame) => frame.type === "resume.result", "the result");
+    expect(result).toEqual({ type: "resume.result", result: { ok: true } });
+    expect(resumed).toBe(1);
   });
 
   it("replaces a stale socket file left by a dead server", async () => {

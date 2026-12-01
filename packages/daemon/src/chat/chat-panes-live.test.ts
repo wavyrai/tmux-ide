@@ -5,8 +5,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import type { ChatId } from "./chat-model.ts";
-import { CHAT_PANE_OPTION, chatOption } from "./chat-option.ts";
-import { ChatPaneWatcher, createChatPane, type TmuxRun } from "./chat-panes.ts";
+import { parseChatOption } from "../terminal/protocol/chat-option.ts";
+import { CHAT_PANE_OPTION, ChatPaneWatcher, createChatPane, type TmuxRun } from "./chat-panes.ts";
+
+/** S2's pid-tied parser, with the pid it accepted, so assertions show the whole stamp. */
+function chatOption(value: string, panePid: string) {
+  const badge = parseChatOption(value, panePid);
+  return badge === null ? null : { version: 1, pid: Number(panePid), ...badge };
+}
 
 const hasTmux = spawnSync("tmux", ["-V"], { stdio: "ignore" }).status === 0;
 
@@ -256,8 +262,8 @@ describe.skipIf(!hasTmux).sequential("chat panes, live tmux", () => {
       const found = watcher.discover();
       expect(found.sort((a, b) => a.pane.localeCompare(b.pane))).toEqual(
         [
-          { chatId: CHAT, harness: "claude-code", pane: first.pane, dead: false },
-          { chatId: SECOND, harness: "claude-code", pane: second.pane, dead: true },
+          { chatId: CHAT, harness: "claude-code", pane: first.pane, pid: first.pid, dead: false },
+          { chatId: SECOND, harness: "claude-code", pane: second.pane, pid: null, dead: true },
         ].sort((a, b) => a.pane.localeCompare(b.pane)),
       );
       for (const chat of found) watcher.track(chat.chatId, chat.harness, chat.pane);

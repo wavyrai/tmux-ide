@@ -7,6 +7,7 @@ import { execFileSync } from "node:child_process";
 import process from "node:process";
 import type { ChatPaneTarget } from "../chat-panes.js";
 import { ChatRuntime } from "../chat-runtime.js";
+import { ChatService } from "../chat-service.js";
 
 interface HostConfig {
   readonly root: string;
@@ -22,22 +23,24 @@ interface HostConfig {
 
 const config = JSON.parse(process.env.CHAT_HOST_CONFIG ?? "") as HostConfig;
 const runtime = await ChatRuntime.start({
-  root: config.root,
+  service: new ChatService({
+    root: config.root,
+    harnesses: [
+      {
+        id: "custom",
+        launch: (env) => ({
+          command: config.agent.command,
+          args: config.agent.args,
+          env: { ...env, ...config.agentEnv },
+        }),
+      },
+    ],
+  }),
   socketPath: config.socketPath,
   run: (args) =>
     execFileSync("tmux", ["-S", config.tmuxSocket, ...args], { encoding: "utf8", timeout: 5000 }),
   cli: config.cli,
   paneEnv: config.paneEnv,
-  harnesses: [
-    {
-      id: "custom",
-      launch: (env) => ({
-        command: config.agent.command,
-        args: config.agent.args,
-        env: { ...env, ...config.agentEnv },
-      }),
-    },
-  ],
   watchIntervalMs: 100,
 });
 const created = await runtime.createChat({

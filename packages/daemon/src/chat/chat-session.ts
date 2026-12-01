@@ -94,6 +94,9 @@ export type AnswerResult =
       readonly ok: false;
       readonly reason: "unknown_permission" | "already_answered" | "not_pending" | "unknown_option";
     };
+export type ResumeResult =
+  | { readonly ok: true }
+  | { readonly ok: false; readonly reason: "not_started" | "agent_gone" | "closed" };
 export type CancelResult = { readonly ok: true } | { readonly ok: false; readonly reason: "idle" };
 
 export type ViewerCatchUp =
@@ -318,7 +321,7 @@ export class ChatSession {
     if (refused !== null) return Promise.resolve({ ok: false, reason: refused });
     return new Promise((resolve) => {
       this.chain = this.chain.then(async () => {
-        if (this.isDormant() && !(await this.resume())) {
+        if (this.isDormant() && !(await this.wake())) {
           resolve({ ok: false, reason: "agent_gone" });
           return;
         }
@@ -403,6 +406,24 @@ export class ChatSession {
   }
 
   /**
+   * Resume (#895, decision 9): start a restored chat's agent and load its
+   * session now, without a prompt. A chat whose agent is already running
+   * answers ok. Queued behind any prompt, like one.
+   */
+  resume(): Promise<ResumeResult> {
+    return new Promise((resolve) => {
+      this.chain = this.chain.then(async () => {
+        if (this.isDormant()) {
+          resolve((await this.wake()) ? { ok: true } : { ok: false, reason: "agent_gone" });
+          return;
+        }
+        const refused = this.promptRefusal();
+        resolve(refused === null ? { ok: true } : { ok: false, reason: refused });
+      });
+    });
+  }
+
+  /**
    * The daemon is going away; in v1 its agents go with it. Ends the agent
    * without writing an ending to the log, so the next daemon sees the turn
    * this one cut off and says so (`DAEMON_RESTART_NOTICE`).
@@ -447,7 +468,7 @@ export class ChatSession {
   }
 
   /** Starts the agent for a restored chat. On failure the chat stays dormant, so the next prompt tries again. */
-  private async resume(): Promise<boolean> {
+  private async wake(): Promise<boolean> {
     const from = this.resumeFrom!;
     this.transcript.setStatus({ phase: "starting" });
     const started = await this.launch(from);

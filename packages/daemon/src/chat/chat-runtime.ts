@@ -15,8 +15,8 @@ import {
 } from "./chat-panes.js";
 import { resolveCliCommand } from "../lib/cli-command.ts";
 import { resolveRuntimeNamespace, runtimeNamespaceEnvironment } from "../lib/runtime-namespace.ts";
-import { ChatService, defaultChatRoot, type ChatHarness } from "./chat-service.js";
-import type { ChatSession, ChatTimings } from "./chat-session.js";
+import type { ChatService } from "./chat-service.js";
+import type { ChatSession } from "./chat-session.js";
 import {
   defaultChatSocketPath,
   startChatViewerSocket,
@@ -24,8 +24,10 @@ import {
 } from "./chat-viewer-socket.js";
 
 /**
- * The daemon's chats as tmux panes (#893): one ChatService, the placeholder
- * panes that show each chat, and the socket the placeholders talk to.
+ * The daemon's chats as tmux panes (#893): the placeholder panes that show
+ * each chat, and the socket the placeholders talk to, over the daemon's one
+ * ChatService (the same instance S2's lane serves; the runtime never makes
+ * its own).
  *
  * - A chat is created together with its pane. The pane runs
  *   `tmux-ide chat <id>` and carries `@tmux_ide_chat` tied to that process.
@@ -37,9 +39,9 @@ import {
  */
 
 export interface ChatRuntimeOptions {
-  /** The chats directory, normally `<stateHome>/chats`. */
-  readonly root: string;
-  /** The placeholders' socket, normally `<runtimeDir>/chat.sock`. */
+  /** The daemon's one ChatService, shared with the chat lane. */
+  readonly service: ChatService;
+  /** The placeholders' socket, normally `<runtimeDir>/chat/chat.sock`. */
   readonly socketPath: string;
   /** The daemon's pinned tmux runner. */
   readonly run: TmuxRun;
@@ -47,9 +49,6 @@ export interface ChatRuntimeOptions {
   readonly cli: readonly string[];
   /** The placeholder pane's whole environment (runtime namespace, PATH, HOME…). */
   readonly paneEnv: Readonly<Record<string, string>>;
-  readonly harnesses?: readonly ChatHarness[];
-  readonly env?: NodeJS.ProcessEnv;
-  readonly timings?: Partial<ChatTimings>;
   readonly watchIntervalMs?: number;
   /** Where the runtime reports what it could not do; the daemon passes its log. */
   readonly log?: (message: string) => void;
@@ -91,22 +90,34 @@ export class ChatRuntime implements ChatPaneBackend {
     private readonly options: ChatRuntimeOptions,
     /** The chats taken up from an earlier daemon when this one started. */
     readonly restored: readonly ChatSession[],
+    private readonly bindings: Map<ChatId, number>,
   ) {}
+
+  /**
+   * Whether `panePid` is the placeholder this daemon started (or took up after
+   * a restart) for `chatId`. The `@tmux_ide_chat` stamp alone is not proof:
+   * any process of the user can stamp its own pane with its own pid. S2's
+   * badge asks this before it paints a chat.
+   */
+  isBoundChatPane(chatId: ChatId, panePid: number | string): boolean {
+    const bound = this.bindings.get(chatId);
+    return bound !== undefined && String(bound) === String(panePid);
+  }
 
   static async start(options: ChatRuntimeOptions): Promise<ChatRuntime> {
     const log = options.log ?? (() => {});
-    const service = new ChatService({
-      root: options.root,
-      ...(options.harnesses && { harnesses: options.harnesses }),
-      ...(options.env && { env: options.env }),
-      ...(options.timings && { timings: options.timings }),
-    });
+    const service = options.service;
+    const bindings = new Map<ChatId, number>();
     const panes = new ChatPaneWatcher({
       run: options.run,
       command: (chatId) => placeholderCommand(options.cli, chatId),
       env: () => options.paneEnv,
       cwd: (chatId) => service.get(chatId)?.cwd ?? homedir(),
+      onRespawned: (chatId, _pane, pid) => {
+        bindings.set(chatId, pid);
+      },
       onClosed: (chatId) => {
+        bindings.delete(chatId);
         void service.close(chatId).catch((error: unknown) => {
           log(`chat ${chatId}: close after its pane went away failed: ${String(error)}`);
         });
@@ -127,11 +138,13 @@ export class ChatRuntime implements ChatPaneBackend {
         continue;
       }
       panes.track(found.chatId, found.harness, found.pane);
+      // A dead pane is bound when the watcher respawns it.
+      if (found.pid !== null) bindings.set(found.chatId, found.pid);
       if (!restored.includes(session)) restored.push(session);
     }
     const socket = await startChatViewerSocket({ path: options.socketPath, chats: service });
     panes.start();
-    return new ChatRuntime(service, panes, socket, options, restored);
+    return new ChatRuntime(service, panes, socket, options, restored, bindings);
   }
 
   /** Starts a chat and splits its placeholder pane. A pane that can't be made closes the chat. */
@@ -155,6 +168,7 @@ export class ChatRuntime implements ChatPaneBackend {
         command: placeholderCommand(this.options.cli, chatId),
       });
       this.panes.track(chatId, request.harness, pane.pane);
+      this.bindings.set(chatId, pane.pid);
       return { ok: true, chatId, pane: pane.pane, session: pane.session, window: pane.window };
     } catch (error) {
       await this.service.close(chatId);
@@ -247,6 +261,7 @@ export class ChatRuntime implements ChatPaneBackend {
     if (this.disposed) return;
     this.disposed = true;
     this.panes.stop();
+    this.bindings.clear();
     await this.socket.close();
     await this.service.shutdown();
   }
@@ -273,7 +288,8 @@ const PANE_ENV_KEYS = [
  * run as `<this CLI> chat <id>`. Returns null, after logging why, when it
  * can't start; the daemon then runs without chats.
  */
-export async function startDaemonChatRuntime(options: {
+export async function startChatRuntime(options: {
+  readonly service: ChatService;
   readonly run: TmuxRun;
   readonly cli?: readonly string[];
   readonly log: (message: string) => void;
@@ -286,7 +302,7 @@ export async function startDaemonChatRuntime(options: {
       if (value !== undefined) paneEnv[key] = value;
     }
     return await ChatRuntime.start({
-      root: defaultChatRoot(),
+      service: options.service,
       socketPath: defaultChatSocketPath(),
       run: options.run,
       cli: options.cli ?? resolveCliCommand(),

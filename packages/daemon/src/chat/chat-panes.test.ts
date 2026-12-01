@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ChatId } from "./chat-model.ts";
-import { formatChatOption } from "./chat-option.ts";
+import { formatChatOption } from "../terminal/protocol/chat-option.ts";
 import { ChatPaneWatcher, createChatPane, type TmuxRun } from "./chat-panes.ts";
 
 const CHAT = "chat_AbCdEf012_-9" as ChatId;
@@ -19,7 +19,7 @@ function recorder(answers: Record<string, string | Error> = {}) {
 }
 
 const stampFor = (chatId: ChatId, pid: number) =>
-  formatChatOption({ version: 1, pid, chatId, harness: "claude-code" });
+  formatChatOption({ pid, chatId, harness: "claude-code" });
 
 function watcherWith(run: TmuxRun, intervalMs?: number, now?: () => number) {
   const onClosed = vi.fn();
@@ -293,8 +293,8 @@ describe("ChatPaneWatcher", () => {
     });
     const { watcher } = watcherWith(run);
     expect(watcher.discover()).toEqual([
-      { chatId: CHAT, harness: "claude-code", pane: "%1", dead: false },
-      { chatId: OTHER, harness: "claude-code", pane: "%2", dead: true },
+      { chatId: CHAT, harness: "claude-code", pane: "%1", pid: 10, dead: false },
+      { chatId: OTHER, harness: "claude-code", pane: "%2", pid: null, dead: true },
     ]);
   });
 });

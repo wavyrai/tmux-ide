@@ -538,11 +538,13 @@ describe("chat lane: commands", () => {
     expect(session.status().phase).toBe("stopped");
   });
 
-  it("answers resume and setMode as unsupported until the session has them, and an unknown chat as such", async () => {
+  it("answers resume on a running chat, setMode as unsupported, and an unknown chat as such", async () => {
     const { fixture, chatId } = await withChat();
     const lane = await open(fixture);
-    expect(await command(lane, chatId, "u1", { type: "resume" })).toMatchObject({
-      reason: "unsupported",
+    // #893 gave ChatSession its resume; a chat whose agent runs resumes as a no-op.
+    expect(await command(lane, chatId, "u1", { type: "resume" })).toEqual({
+      type: "result",
+      requestId: "u1",
     });
     expect(await command(lane, chatId, "u2", { type: "setMode", modeId: "plan" })).toMatchObject({
       reason: "unsupported",

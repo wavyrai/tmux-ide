@@ -5,13 +5,13 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { afterAll, afterEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { createFixtureReaper } from "./__fixtures__/fixture-reaper.js";
 import type { ChatId, ChatItem } from "./chat-model.js";
-import { CHAT_PANE_OPTION, chatOption } from "./chat-option.js";
-import type { TmuxRun } from "./chat-panes.js";
+import { formatChatOption, parseChatOption } from "../terminal/protocol/chat-option.ts";
+import { CHAT_PANE_OPTION, type TmuxRun } from "./chat-panes.js";
 import { ChatRuntime } from "./chat-runtime.js";
-import { DAEMON_RESTART_NOTICE, type ChatHarness } from "./chat-service.js";
+import { ChatService, DAEMON_RESTART_NOTICE, type ChatHarness } from "./chat-service.js";
 import type { ChatSession } from "./chat-session.js";
 
 /**
@@ -19,6 +19,12 @@ import type { ChatSession } from "./chat-session.js";
  * respawn, close by kill-pane, steering from the pane, and a daemon that dies
  * mid-turn and is replaced.
  */
+
+/** S2's pid-tied parser, with the pid it accepted, so assertions show the whole stamp. */
+function chatOption(value: string, panePid: string) {
+  const badge = parseChatOption(value, panePid);
+  return badge === null ? null : { version: 1, pid: Number(panePid), ...badge };
+}
 
 const hasTmux = spawnSync("tmux", ["-V"], { stdio: "ignore" }).status === 0;
 const FAKE_AGENT = fileURLToPath(new URL("./__fixtures__/fake-acp-agent.mjs", import.meta.url));
@@ -138,14 +144,17 @@ function bench(): Bench {
         .map((line) => JSON.parse(line) as Record<string, unknown>),
     grandchildPid: () => Number(readFileSync(pidFile, "utf8")),
     start: async () => {
-      const runtime = await ChatRuntime.start({
+      const service = new ChatService({
         root,
+        harnesses: [harness],
+        timings: { closeGraceMs: 300, termGraceMs: 300 },
+      });
+      const runtime = await ChatRuntime.start({
+        service,
         socketPath,
         run,
         cli,
         paneEnv,
-        harnesses: [harness],
-        timings: { closeGraceMs: 300, termGraceMs: 300 },
         watchIntervalMs: 100,
       });
       runtimes.push(runtime);
@@ -205,6 +214,7 @@ async function createChat(
 }
 
 describe.skipIf(!hasTmux).sequential("chat panes, live tmux", () => {
+  vi.setConfig({ testTimeout: 30_000 });
   it("creates a chat as a pane whose placeholder shows it and carries the pid-tied stamp", async () => {
     const b = bench();
     const runtime = await b.start();
@@ -222,6 +232,81 @@ describe.skipIf(!hasTmux).sequential("chat panes, live tmux", () => {
     type(b, pane, "stream");
     await waitFor(() => screen(b, pane).includes("Hello world"), "the streamed reply in the pane");
     expect(texts(runtime.service.get(chatId)!, "user")).toEqual(["stream"]);
+  });
+
+  it("runs on the ChatService it is given and makes no other", async () => {
+    const b = bench();
+    const service = new ChatService({ root: b.root, harnesses: [b.harness] });
+    const runtime = await ChatRuntime.start({
+      service,
+      socketPath: b.socketPath,
+      run: b.run,
+      cli: b.cli,
+      paneEnv: b.paneEnv,
+      watchIntervalMs: 100,
+    });
+    try {
+      expect(runtime.service).toBe(service);
+      const { chatId } = await createChat(b, runtime);
+      // The chat the pane shows is the one the lane would find in the shared service.
+      expect(service.list().map((session) => session.chatId)).toEqual([chatId]);
+      expect(service.get(chatId)).toBe(runtime.service.get(chatId));
+    } finally {
+      await runtime.dispose();
+    }
+  });
+
+  it("binds only the placeholder it started: a self-stamped pane is not a chat, a respawned one still is", async () => {
+    const b = bench();
+    const runtime = await b.start();
+    const { chatId, pane } = await createChat(b, runtime);
+    const real = paneFacts(b, pane);
+    expect(runtime.isBoundChatPane(chatId, real.pid)).toBe(true);
+
+    // Any process of the user can stamp its own pane with its own pid; S2's
+    // pid tie accepts that, the daemon's binding does not.
+    const shell = b
+      .run([
+        "split-window",
+        "-d",
+        "-t",
+        b.target.sourcePane,
+        "-P",
+        "-F",
+        "#{pane_id}\t#{pane_pid}",
+        "sleep",
+        "600",
+      ])
+      .trim()
+      .split("\t");
+    b.run([
+      "set-option",
+      "-p",
+      "-t",
+      shell[0]!,
+      CHAT_PANE_OPTION,
+      formatChatOption({ pid: Number(shell[1]), chatId, harness: "custom" }),
+    ]);
+    expect(parseChatOption(paneFacts(b, shell[0]!).option, shell[1]!)).not.toBeNull();
+    expect(runtime.isBoundChatPane(chatId, shell[1]!)).toBe(false);
+
+    process.kill(Number(real.pid), "SIGKILL");
+    await waitFor(() => {
+      const now = paneFacts(b, pane);
+      return !now.dead && now.pid !== real.pid;
+    }, "the respawned placeholder");
+    const respawned = paneFacts(b, pane).pid;
+    await waitFor(
+      () => runtime.isBoundChatPane(chatId, respawned),
+      "the binding to follow the respawn",
+    );
+    expect(runtime.isBoundChatPane(chatId, real.pid)).toBe(false);
+
+    b.run(["kill-pane", "-t", pane]);
+    await waitFor(
+      () => !runtime.isBoundChatPane(chatId, respawned),
+      "the binding to go with the pane",
+    );
   });
 
   it("steers a running turn with a line typed in the pane", async () => {
@@ -381,6 +466,8 @@ describe.skipIf(!hasTmux).sequential("chat panes, live tmux", () => {
 
     const runtime = await b.start();
     expect(runtime.restored.map((session) => session.chatId)).toEqual([chatId]);
+    // The new daemon binds the placeholder that outlived the old one.
+    expect(runtime.isBoundChatPane(chatId, paneFacts(b, pane).pid)).toBe(true);
     const session = runtime.service.get(chatId)!;
     expect(session.status().phase).toBe("stopped");
     expect(texts(session, "notice")).toEqual([DAEMON_RESTART_NOTICE]);
