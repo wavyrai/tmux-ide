@@ -63,6 +63,17 @@ describe("lane snapshot item bounds", () => {
       // The input's JSON, the output and both diff texts, as they were.
       originalChars: JSON.stringify(tool.input).length + 40 + 40 + 40,
     });
+    // Only the fields that were cut count toward the original size.
+    const onlyOutput = {
+      ...tool,
+      input: { a: 1 },
+      diff: [{ path: "b.ts", oldText: null, newText: "short" }],
+    };
+    expect(boundItemForWire(onlyOutput, MAX)).toMatchObject({
+      input: { a: 1 },
+      diff: [{ path: "b.ts", oldText: null, newText: "short" }],
+      originalChars: 40,
+    });
     const smallInput = { ...tool, input: { a: 1 }, output: "", diff: [] };
     expect(boundItemForWire(smallInput, MAX)).toBe(smallInput);
     const permission: ChatItem = {
