@@ -93,6 +93,71 @@ describe("lane snapshot item bounds", () => {
     });
   });
 
+  it("cuts a tool whose only long field is a diff side", () => {
+    const edit: ChatItem = {
+      ...base(8),
+      type: "tool",
+      toolCallId: "t",
+      kind: "edit",
+      title: "Edit",
+      status: "completed",
+      input: null,
+      output: "ok",
+      diff: [{ path: "big.ts", oldText: "o".repeat(40), newText: "short" }],
+    };
+    expect(boundItemForWire(edit, MAX)).toMatchObject({
+      output: "ok",
+      diff: [{ path: "big.ts", oldText: "o".repeat(MAX), newText: "short" }],
+      truncated: true,
+      originalChars: 40,
+    });
+  });
+
+  it("cuts long titles, option names and plan entries too", () => {
+    const tool: ChatItem = {
+      ...base(9),
+      type: "tool",
+      toolCallId: "t",
+      kind: "execute",
+      title: "t".repeat(30),
+      status: "pending",
+      input: null,
+      output: "",
+      diff: [],
+    };
+    expect(boundItemForWire(tool, MAX)).toMatchObject({
+      title: "t".repeat(MAX),
+      truncated: true,
+      originalChars: 30,
+    });
+    const permission: ChatItem = {
+      ...base(10),
+      type: "permission",
+      key: "p2" as Extract<ChatItem, { type: "permission" }>["key"],
+      toolCallId: null,
+      title: "T".repeat(20),
+      detail: "",
+      options: [{ optionId: "a", name: "n".repeat(15), kind: "allow_once" }],
+      state: { status: "pending" },
+    };
+    expect(boundItemForWire(permission, MAX)).toMatchObject({
+      title: "T".repeat(MAX),
+      options: [{ optionId: "a", name: "n".repeat(MAX), kind: "allow_once" }],
+      truncated: true,
+      originalChars: 35,
+    });
+    const plan: ChatItem = {
+      ...base(11),
+      type: "plan",
+      entries: [{ content: "e".repeat(50), status: "pending" }, { content: "fine" }],
+    };
+    expect(boundItemForWire(plan, MAX)).toMatchObject({
+      entries: [{ content: "e".repeat(MAX), status: "pending" }, { content: "fine" }],
+      truncated: true,
+      originalChars: 50,
+    });
+  });
+
   it("does not split a surrogate pair at the cut", () => {
     const item: ChatItem = { ...base(1), type: "agent_text", text: `${"a".repeat(MAX - 1)}😀tail` };
     const cut = boundItemForWire(item, MAX);
