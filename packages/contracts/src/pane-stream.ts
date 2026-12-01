@@ -1,3 +1,4 @@
+import { ChatPaneBadgeSchemaZ } from "./chat.ts";
 import { hasControlCharacter } from "./pane-reader.ts";
 import {
   TerminalSurfaceWatchSchemaZ,
@@ -308,6 +309,12 @@ export const PANE_STREAM_READER_CAPABILITY_VERSION = 118;
  * Sent only to a client offering 123; older clients refuse the field.
  */
 export const PANE_STREAM_BROWSER_KIND_CAPABILITY_VERSION = 123;
+/**
+ * #892: layout panes carry `chat` ({chatId, harness} or null), so a client
+ * can show a chat pane as a chat and open its lane. Sent only to a client
+ * offering 125; older clients refuse the field.
+ */
+export const PANE_STREAM_CHAT_BADGE_CAPABILITY_VERSION = 125;
 /**
  * The client keeps its stream when the session gains or loses a pane (#723):
  * the daemon sends a `topology` frame where it would otherwise close the
@@ -652,6 +659,8 @@ export const PaneStreamLayoutFrameSchemaZ = z
              * native controls, a plain one without them, or null.
              */
             browserKind: z.enum(["native", "plain"]).nullable().optional(),
+            /** Only with capability 125: a live chat pane's chat id and harness, or null. */
+            chat: ChatPaneBadgeSchemaZ.nullable().optional(),
             /** Only with capability 118: the Markdown reader's file name, never its path. */
             reader: z
               .object({
