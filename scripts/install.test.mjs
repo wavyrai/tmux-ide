@@ -249,9 +249,7 @@ test("an active installation lock prevents all mutations", (t) => {
   assert.equal(run().status, 0);
   const root = path.join(prefix, "share/tmux-ide");
   // A retired release that --prune --yes would remove without the lock.
-  const retired = fs.realpathSync(path.join(root, "current"));
-  assert.equal(run().status, 0);
-  assert.equal(run().status, 0);
+  const [retired] = addRetiredReleases(root, 1);
   const active = fs.readlinkSync(path.join(root, "current"));
   fs.mkdirSync(path.join(root, "install.lock"));
   for (const args of [[], ["--rollback"], ["--uninstall"], ["--prune", "--yes"]]) {
@@ -1233,7 +1231,8 @@ for (const args of [["--rollback"], ["--prune", "--yes"], ["--uninstall"]]) {
   test(`TMUX_IDE_NO_DAEMON_UPGRADE=1 in the environment does not block ${args.join(" ")}`, (t) => {
     const { prefix, run } = fixture(t);
     assert.equal(run().status, 0);
-    assert.equal(run().status, 0);
+    // Rollback needs a previous release.
+    if (args[0] === "--rollback") assert.equal(run().status, 0);
     const result = run({ TMUX_IDE_NO_DAEMON_UPGRADE: "1" }, args);
     assert.equal(result.status, 0, result.stderr);
     assert.doesNotMatch(result.stderr, /only valid when installing/);
