@@ -93,3 +93,37 @@ fn a_session_hears_back_from_its_lane_retry_after_the_lane_drops() {
         "the actor parked after the session's retry released the lane"
     );
 }
+
+/// A retry releases the kept lane only with no step in flight: the lane
+/// opens only then, and the retry has given up its timer. A retry that ran
+/// beside a registry read would leave the lane closed, with nothing to wake
+/// the actor.
+#[test]
+fn a_retry_waits_for_a_step_in_flight() {
+    for session in [false, true] {
+        let (mut local, _events) = window(session);
+        local
+            .sources
+            .install_test_lane(&online(), CatalogWatchWorker::detached(5));
+        local.selected_catalog_tick().unwrap();
+        local.sources.fail_test_lane(closed());
+        local.selected_catalog_tick().unwrap();
+        local.home.retry_now(Instant::now());
+        local.agents.lane.retry_now(Instant::now());
+        local.stage = Some(Stage::Machines { change: None });
+        local.submitted = true;
+        local.home_recovery_tick().unwrap();
+        assert!(
+            local.sources.test_held(),
+            "released beside a step: {session}"
+        );
+        assert!(
+            matches!(local.stage, Some(Stage::Machines { change: None })),
+            "{session}"
+        );
+        local.stage = None;
+        local.submitted = false;
+        local.home_recovery_tick().unwrap();
+        assert!(!local.sources.test_held(), "never released: {session}");
+    }
+}
