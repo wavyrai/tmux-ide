@@ -20,6 +20,10 @@ const CHECK_EVERY: Duration = Duration::from_secs(2);
 /// `herdr_client::tmux_daemon::PortForward`; tests use a fake.
 pub(super) trait Forwarded: Send {
     fn local_port(&self) -> u16;
+    /// What the forward holds, as a browser types it: "localhost:3000".
+    fn local_address(&self) -> String {
+        format!("localhost:{}", self.local_port())
+    }
     fn remote_port(&self) -> u16;
     /// False once the machine could not be reached and the forward closed.
     fn reachable(&self) -> bool;
@@ -30,6 +34,9 @@ pub(super) trait Forwarded: Send {
 impl Forwarded for herdr_client::tmux_daemon::PortForward {
     fn local_port(&self) -> u16 {
         Self::local_port(self)
+    }
+    fn local_address(&self) -> String {
+        Self::local_address(self)
     }
     fn remote_port(&self) -> u16 {
         Self::remote_port(self)
@@ -62,18 +69,15 @@ impl Drop for Entry {
 }
 
 impl Entry {
+    /// "localhost:3000 → box:3000", naming the address the forward holds.
     fn label(&self) -> String {
-        label(
-            self.forward.local_port(),
-            &self.machine,
-            self.forward.remote_port(),
+        format!(
+            "{} → {}:{}",
+            self.forward.local_address(),
+            self.machine,
+            self.forward.remote_port()
         )
     }
-}
-
-/// "localhost:3000 → box:3000".
-pub(super) fn label(local: u16, machine: &str, remote: u16) -> String {
-    format!("localhost:{local} → {machine}:{remote}")
 }
 
 /// The port the user typed: digits only, 1..65535.

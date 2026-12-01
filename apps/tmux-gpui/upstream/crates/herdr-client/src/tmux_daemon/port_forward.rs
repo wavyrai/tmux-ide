@@ -1,6 +1,8 @@
 //! Dev-server port forwarding (#899): "forward port N from this machine".
 //!
-//! One local listener per forwarded port, bound to `127.0.0.1` only. Each TCP
+//! One forwarded port listens on both loopbacks, `127.0.0.1` and `[::1]`, and
+//! nowhere else: `localhost` on the Mac tries `[::1]` first, so a port held on
+//! either one (or on a wildcard) by anyone else is not used. Each TCP
 //! connection a browser makes to it rides its own WebSocket to the daemon's
 //! `/api/v2/port?port=N`, through the machine's existing daemon forward and
 //! with the owner bearer the bridge uses. The daemon dials only its own
@@ -8,7 +10,7 @@
 //! sends can change where its bytes go.
 use super::{CatalogSource, Error, owner::Owner};
 use std::{
-    net::{Ipv4Addr, Shutdown, SocketAddr, SocketAddrV4, TcpListener, TcpStream},
+    net::{Ipv4Addr, Ipv6Addr, Shutdown, SocketAddr, TcpListener, TcpStream},
     sync::{
         Arc, Mutex, Weak,
         atomic::{AtomicBool, AtomicUsize, Ordering},
@@ -84,6 +86,8 @@ struct Shared {
     machine: String,
     remote_port: u16,
     local_port: u16,
+    /// The forward holds `[::1]` as well as `127.0.0.1`.
+    both: bool,
     stopped: AtomicBool,
     unreachable: AtomicBool,
     connections: AtomicUsize,
@@ -133,15 +137,14 @@ impl PortForward {
         if !offers_port_forward(&owner.post_resource(CAPABILITY_PATH, b"{}")?) {
             return Err(PortForwardError::Unsupported);
         }
-        let listener = bind(remote).map_err(PortForwardError::Listen)?;
-        let local_port = listener
-            .local_addr()
-            .map_err(PortForwardError::Listen)?
-            .port();
+        let listeners = bind(remote).map_err(PortForwardError::Listen)?;
+        let local_port = listeners.port;
+        let both = listeners.v6.is_some();
         let shared = Arc::new(Shared {
             machine,
             remote_port: remote,
             local_port,
+            both,
             stopped: AtomicBool::new(false),
             unreachable: AtomicBool::new(false),
             connections: AtomicUsize::new(0),
@@ -154,13 +157,10 @@ impl PortForward {
             room(&forwards, &shared.machine, remote)?;
             forwards.push(Arc::downgrade(&shared));
         }
-        listener
-            .set_nonblocking(true)
-            .map_err(PortForwardError::Listen)?;
         let accept = shared.clone();
         thread::Builder::new()
             .name("tmux-port-forward".into())
-            .spawn(move || serve(listener, &source, &accept, &policy))
+            .spawn(move || serve(listeners, &source, &accept, &policy))
             .map_err(PortForwardError::Listen)?;
         Ok(Self { shared })
     }
@@ -169,6 +169,16 @@ impl PortForward {
     }
     pub fn local_port(&self) -> u16 {
         self.shared.local_port
+    }
+    /// What the browser types: `localhost:P` when both loopbacks are this
+    /// forward's, `127.0.0.1:P` on a Mac without an IPv6 loopback.
+    pub fn local_address(&self) -> String {
+        let host = if self.shared.both {
+            "localhost"
+        } else {
+            "127.0.0.1"
+        };
+        format!("{host}:{}", self.shared.local_port)
     }
     pub fn state(&self) -> ForwardState {
         if self.shared.unreachable.load(Ordering::Acquire) {
@@ -218,11 +228,64 @@ fn room(forwards: &[Weak<Shared>], machine: &str, remote: u16) -> Result<(), Por
     Ok(())
 }
 
-/// The same port number on the Mac when it is free, so `localhost:3000`
-/// keeps its origin; otherwise any free port. Never anything but loopback.
-fn bind(remote: u16) -> std::io::Result<TcpListener> {
-    TcpListener::bind(SocketAddrV4::new(Ipv4Addr::LOCALHOST, remote))
-        .or_else(|_| TcpListener::bind(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0)))
+/// A forward's listeners: `127.0.0.1:port` and, where the Mac has one,
+/// `[::1]:port`. Both nonblocking.
+pub(super) struct Listeners {
+    pub(super) port: u16,
+    pub(super) v4: TcpListener,
+    pub(super) v6: Option<TcpListener>,
+}
+
+/// How long a probe waits for an existing listener to answer on loopback.
+const PROBE: Duration = Duration::from_millis(200);
+/// Free ports tried after the remote port's own number is taken.
+const FALLBACK_TRIES: usize = 16;
+
+/// The same port number on the Mac when it is free on both loopbacks, so
+/// `localhost:3000` keeps its origin; otherwise a port free on both. Never
+/// anything but loopback.
+pub(super) fn bind(remote: u16) -> std::io::Result<Listeners> {
+    if let Some(listeners) = claim(remote)? {
+        return Ok(listeners);
+    }
+    for _ in 0..FALLBACK_TRIES {
+        let port = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?
+            .local_addr()?
+            .port();
+        if let Some(listeners) = claim(port)? {
+            return Ok(listeners);
+        }
+    }
+    Err(std::io::ErrorKind::AddrInUse.into())
+}
+
+/// Both loopbacks of `port`, or `None` when anything already answers there.
+/// A listener on `[::1]`, `[::]`, `127.0.0.1` or `0.0.0.0` answers a connect
+/// to one of the two; std's listeners set `SO_REUSEADDR`, so a bind alone
+/// would succeed beside a wildcard listener and share the port with it.
+fn claim(port: u16) -> std::io::Result<Option<Listeners>> {
+    let v4_address = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
+    let v6_address = SocketAddr::from((Ipv6Addr::LOCALHOST, port));
+    if [v4_address, v6_address]
+        .iter()
+        .any(|address| TcpStream::connect_timeout(address, PROBE).is_ok())
+    {
+        return Ok(None);
+    }
+    let Ok(v4) = TcpListener::bind(v4_address) else {
+        return Ok(None);
+    };
+    let v6 = match TcpListener::bind(v6_address) {
+        Ok(v6) => Some(v6),
+        // No IPv6 loopback: `localhost` is 127.0.0.1 alone.
+        Err(error) if error.kind() == std::io::ErrorKind::AddrNotAvailable => None,
+        Err(_) => return Ok(None),
+    };
+    v4.set_nonblocking(true)?;
+    if let Some(v6) = &v6 {
+        v6.set_nonblocking(true)?;
+    }
+    Ok(Some(Listeners { port, v4, v6 }))
 }
 
 /// True when the capabilities answer offers port forwarding v1.
@@ -280,7 +343,7 @@ impl Bucket {
 }
 
 fn serve(
-    listener: TcpListener,
+    listeners: Listeners,
     source: &CatalogSource,
     shared: &Arc<Shared>,
     policy: &ForwardPolicy,
@@ -288,17 +351,16 @@ fn serve(
     let mut bucket = Bucket::new(policy.max_new_per_second);
     let mut next_id = 0u64;
     while shared.live() {
-        let (client, peer) = match listener.accept() {
-            Ok(accepted) => accepted,
-            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                thread::sleep(Duration::from_millis(20));
-                continue;
-            }
-            Err(_) => {
-                thread::sleep(Duration::from_millis(20));
-                continue;
-            }
+        let accepted = std::iter::once(&listeners.v4)
+            .chain(listeners.v6.as_ref())
+            .find_map(|listener| listener.accept().ok());
+        let Some((client, peer)) = accepted else {
+            thread::sleep(Duration::from_millis(20));
+            continue;
         };
+        if client.set_nonblocking(false).is_err() {
+            continue;
+        }
         // Over a limit, the connection closes at once: a page hammering the
         // port can't queue WebSockets or owner checks.
         if shared.connections.load(Ordering::Acquire) >= policy.max_connections
@@ -328,7 +390,7 @@ fn serve(
             shared.connections.fetch_sub(1, Ordering::AcqRel);
         }
     }
-    drop(listener);
+    drop(listeners);
     shared.stop();
 }
 

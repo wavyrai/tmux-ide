@@ -9,6 +9,7 @@ use std::time::Instant;
 #[derive(Clone, Default)]
 struct Fake {
     local: u16,
+    host: Option<&'static str>,
     remote: u16,
     unreachable: Arc<AtomicBool>,
     closed: Arc<AtomicBool>,
@@ -16,6 +17,12 @@ struct Fake {
 impl Forwarded for Fake {
     fn local_port(&self) -> u16 {
         self.local
+    }
+    fn local_address(&self) -> String {
+        match &self.host {
+            Some(host) => format!("{host}:{}", self.local),
+            None => format!("localhost:{}", self.local),
+        }
     }
     fn remote_port(&self) -> u16 {
         self.remote
@@ -83,6 +90,21 @@ fn a_forward_shows_in_the_header_of_the_pane_it_started_from() {
     assert!(forwards.labels_for(Some("other"), "p1").is_empty());
     // The same number on the Mac: nothing to explain.
     assert_eq!(forwards.notice(now), None);
+}
+
+#[test]
+fn the_header_names_the_address_the_forward_holds() {
+    let now = Instant::now();
+    let mut forwards = PortForwards::default();
+    let v4_only = Fake {
+        host: Some("127.0.0.1"),
+        ..fake(3000, 3000)
+    };
+    open(&mut forwards, "ssh:box|", &v4_only, now);
+    assert_eq!(
+        forwards.labels_for(Some("s"), "p1"),
+        vec![(3000, "127.0.0.1:3000 → box:3000".to_owned())]
+    );
 }
 
 #[test]

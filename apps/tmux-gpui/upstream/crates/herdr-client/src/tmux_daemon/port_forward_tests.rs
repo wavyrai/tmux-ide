@@ -279,23 +279,81 @@ fn two_connections_become_two_websockets_to_the_fixed_port() {
 }
 
 #[test]
-fn the_listener_binds_loopback_only_and_keeps_the_port_number_when_free() {
+fn a_free_port_is_held_on_both_loopbacks_and_nowhere_else() {
     let remote = u16::try_from(free_port()).unwrap();
-    let listener = bind(remote).unwrap();
+    let listeners = bind(remote).unwrap();
+    assert_eq!(listeners.port, remote);
     assert_eq!(
-        listener.local_addr().unwrap(),
+        listeners.v4.local_addr().unwrap(),
         SocketAddr::from((Ipv4Addr::LOCALHOST, remote))
     );
-    // Taken: another free port, still loopback.
+    // Every Mac and CI host this runs on has an IPv6 loopback.
+    let v6 = listeners.v6.as_ref().unwrap();
+    assert_eq!(
+        v6.local_addr().unwrap(),
+        SocketAddr::from((Ipv6Addr::LOCALHOST, remote))
+    );
+    // Held: a second claim of the same number moves to a port free on both.
     let moved = bind(remote).unwrap();
-    let address = moved.local_addr().unwrap();
-    assert!(address.ip().is_loopback());
-    assert_ne!(address.port(), remote);
+    assert_ne!(moved.port, remote);
+    assert!(moved.v4.local_addr().unwrap().ip().is_loopback());
+    assert!(moved.v6.is_some());
+}
+
+/// Another listener on any address `localhost:P` can reach: the forward must
+/// not take P, or the browser's first try (`[::1]`) or its only try reaches
+/// that listener and not the forward.
+fn assert_moves_off(foreign: &str) {
+    let port = u16::try_from(free_port()).unwrap();
+    let Ok(other) = TcpListener::bind(format!("{foreign}:{port}")) else {
+        return; // That address family is unavailable on this host.
+    };
+    let listeners = bind(port).unwrap();
+    assert_ne!(listeners.port, port, "{foreign}:{port} was shared");
+    drop(other);
+}
+
+#[test]
+fn a_port_held_on_the_ipv6_loopback_is_taken() {
+    assert_moves_off("[::1]");
+}
+
+#[test]
+fn a_port_held_on_the_ipv6_wildcard_is_taken() {
+    assert_moves_off("[::]");
+}
+
+#[test]
+fn a_port_held_on_the_ipv4_wildcard_or_loopback_is_taken() {
+    assert_moves_off("0.0.0.0");
+    assert_moves_off("127.0.0.1");
+}
+
+#[test]
+fn a_forward_answers_on_both_loopbacks_and_names_what_it_holds() {
     let daemon = fake_daemon();
-    let busy = listener.local_addr().unwrap().port();
-    let forward = PortForward::open(daemon.source.clone(), u32::from(busy), policy()).unwrap();
-    assert_ne!(forward.local_port(), busy);
-    assert_eq!(forward.remote_port(), busy);
+    let remote = free_port();
+    let forward = PortForward::open(daemon.source.clone(), remote, policy()).unwrap();
+    assert_eq!(u32::from(forward.local_port()), remote);
+    assert_eq!(forward.local_address(), format!("localhost:{remote}"));
+    for host in ["127.0.0.1", "[::1]"] {
+        let mut stream = TcpStream::connect(format!("{host}:{}", forward.local_port())).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        stream.write_all(b"hi").unwrap();
+        assert_eq!(read_some(&mut stream), "echo:hi", "{host}");
+    }
+    // A taken number: another port, still named for what the forward holds.
+    let taken = TcpListener::bind("[::1]:0").unwrap();
+    let busy = taken.local_addr().unwrap().port();
+    let moved = PortForward::open(daemon.source.clone(), u32::from(busy), policy()).unwrap();
+    assert_ne!(moved.local_port(), busy);
+    assert_eq!(moved.remote_port(), busy);
+    assert_eq!(
+        moved.local_address(),
+        format!("localhost:{}", moved.local_port())
+    );
 }
 
 #[test]
