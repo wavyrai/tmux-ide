@@ -25,6 +25,8 @@ const fixtures: Fixture[] = [];
 const targets: TcpServer[] = [];
 const sockets: WebSocket[] = [];
 const rawSockets: Socket[] = [];
+/** Target-side sockets, destroyed before their servers close. */
+const targetSockets: Socket[] = [];
 
 afterEach(async () => {
   for (const socket of sockets.splice(0)) socket.terminate();
@@ -34,6 +36,7 @@ afterEach(async () => {
     fixture.server.closeAllConnections();
     await new Promise<void>((resolve) => fixture.server.close(() => resolve()));
   }
+  for (const socket of targetSockets.splice(0)) socket.destroy();
   for (const target of targets.splice(0))
     await new Promise<void>((resolve) => target.close(() => resolve()));
 });
@@ -179,7 +182,16 @@ describe("port forward route", () => {
     await once(again, "open");
     again.send(Buffer.from("y"));
     await nextMessage(again);
+    // The target ended: the app hears it as an empty frame, ends its own side
+    // the way the app's pump does, and then both close.
+    const ended = new Promise<void>((resolve) =>
+      again.on("message", (data) => {
+        if (Buffer.from(data as Buffer).length === 0) resolve();
+      }),
+    );
     target.accepted[1]?.destroy();
+    await ended;
+    again.send(Buffer.alloc(0));
     await once(again, "close");
     await expect.poll(() => fixture.boundary.stats().connections).toBe(0);
   });
@@ -368,6 +380,95 @@ describe("port forward route", () => {
     fixture.boundary.close();
     await Promise.all([wsClosed, targetClosed]);
     await expect.poll(() => fixture.boundary.stats().connections).toBe(0);
+  });
+
+  it("keeps the app's bytes flowing to a target that ended its side first", async () => {
+    const fixture = await start();
+    const received: Buffer[] = [];
+    let closedTarget: Promise<unknown> = Promise.resolve();
+    const target = createTcpServer({ allowHalfOpen: true }, (socket) => {
+      closedTarget = once(socket, "close");
+      socket.on("data", (chunk) => received.push(chunk));
+      socket.on("end", () => socket.destroy());
+      socket.end("bye");
+    });
+    target.listen(0, "127.0.0.1");
+    await once(target, "listening");
+    targets.push(target);
+    const address = target.address();
+    if (!address || typeof address === "string") throw new Error("no target");
+    const ws = openAuthorized(fixture.port, address.port);
+    const frames: Buffer[] = [];
+    ws.on("message", (data) => frames.push(Buffer.from(data as Buffer)));
+    await once(ws, "open");
+    // "bye", then the empty frame that says the target ended its side.
+    await expect.poll(() => frames.length).toBe(2);
+    expect(frames[0]?.toString()).toBe("bye");
+    expect(frames[1]?.length).toBe(0);
+    ws.send(Buffer.from("late"));
+    ws.send(Buffer.alloc(0));
+    await expect.poll(() => Buffer.concat(received).toString()).toBe("late");
+    await closedTarget;
+  });
+
+  it("releases the dialed target when ws refuses a malformed upgrade itself", async () => {
+    const fixture = await start();
+    const target = await echoTarget();
+    const status = await upgradeStatus(fixture.port, `${PORT_FORWARD_PATH}?port=${target.port}`, {
+      Authorization: `Bearer ${OWNER}`,
+      "Sec-WebSocket-Protocol": PORT_FORWARD_SUBPROTOCOL,
+      "Sec-WebSocket-Key": "not-a-key",
+    });
+    expect(status).toBe(400);
+    await expect.poll(() => target.accepted.length).toBe(1);
+    const [accepted] = target.accepted;
+    if (!accepted) throw new Error("no target connection");
+    await expect.poll(() => accepted.destroyed || accepted.readableEnded).toBe(true);
+    await expect.poll(() => fixture.boundary.stats().connections).toBe(0);
+  });
+
+  it("stops reading the app while the target reads nothing", async () => {
+    const fixture = await start();
+    const target = createTcpServer((socket) => {
+      targetSockets.push(socket);
+      socket.on("error", () => {});
+      socket.pause();
+    });
+    target.listen(0, "127.0.0.1");
+    await once(target, "listening");
+    targets.push(target);
+    const address = target.address();
+    if (!address || typeof address === "string") throw new Error("no target");
+    const ws = openAuthorized(fixture.port, address.port);
+    await once(ws, "open");
+    const block = Buffer.alloc(1024 * 1024, 1);
+    for (let index = 0; index < 96; index += 1) ws.send(block);
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    // The daemon stopped reading, so most of it still waits on the app's side.
+    expect(ws.bufferedAmount).toBeGreaterThan(48 * 1024 * 1024);
+  });
+
+  it("stops reading the target while the app reads nothing", async () => {
+    const fixture = await start();
+    let source: Socket | null = null;
+    const target = createTcpServer((socket) => {
+      targetSockets.push(socket);
+      socket.on("error", () => {});
+      source = socket;
+      const block = Buffer.alloc(1024 * 1024, 2);
+      for (let index = 0; index < 96; index += 1) socket.write(block);
+    });
+    target.listen(0, "127.0.0.1");
+    await once(target, "listening");
+    targets.push(target);
+    const address = target.address();
+    if (!address || typeof address === "string") throw new Error("no target");
+    const ws = openAuthorized(fixture.port, address.port);
+    ws.on("open", () => ws.pause());
+    await once(ws, "open");
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    // The daemon paused the target, so most of it still waits on the target's side.
+    expect((source as Socket | null)?.writableLength ?? 0).toBeGreaterThan(48 * 1024 * 1024);
   });
 
   it("passes a large transfer through without loss", async () => {

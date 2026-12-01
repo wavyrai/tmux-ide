@@ -459,13 +459,21 @@ export function portForwardEnabled(env: NodeJS.ProcessEnv): boolean {
  * daemon's. A loopback-bound daemon trusts loopback peers on some routes, so
  * forwarding one to the Mac would hand any web page there a shell.
  */
-function daemonPorts(server: import("node:http").Server): number[] {
+export function daemonPorts(
+  server: import("node:http").Server,
+  canonicalPort: () => number | null = canonicalDaemonPort,
+): number[] {
   const ports: number[] = [];
   const address = server.address();
   if (address && typeof address !== "string") ports.push(address.port);
-  const canonical = inspectCanonicalDaemonInfo();
-  if (canonical.status === "valid") ports.push(canonical.info.port);
+  const canonical = canonicalPort();
+  if (canonical !== null) ports.push(canonical);
   return ports;
+}
+
+function canonicalDaemonPort(): number | null {
+  const canonical = inspectCanonicalDaemonInfo();
+  return canonical.status === "valid" ? canonical.info.port : null;
 }
 
 function isLoopbackBind(bindHostname: string | null | undefined): boolean {

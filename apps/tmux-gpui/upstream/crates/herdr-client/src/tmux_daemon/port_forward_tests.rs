@@ -4,8 +4,55 @@ use serde_json::{Value, json};
 use std::{
     io::{Cursor, Read, Write},
     os::unix::fs::OpenOptionsExt,
-    sync::mpsc,
+    sync::{atomic::AtomicUsize, mpsc},
 };
+
+/// What a flooding fake daemon tries to send: far more than every buffer
+/// between it and a client that reads nothing.
+const FLOOD_BYTES: usize = 128 << 20;
+/// What may sit in buffers when one side stops reading: the pump's own
+/// backlog and one frame, plus the kernel's socket buffers on the way.
+const BACKED_UP: usize = 48 << 20;
+
+/// What the fake daemon does on a port WebSocket.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    /// Echo small frames; answer a half-close with the byte count.
+    Echo,
+    /// Never read: the app's frames back up.
+    Stall,
+    /// Send as fast as the socket takes, counting into `Control::sent`.
+    Flood,
+}
+
+/// The test's handle on the fake daemon's behaviour.
+struct Control {
+    mode: Mutex<Mode>,
+    /// From this many `/identity` requests on, answer as another daemon...
+    impostor_from: AtomicUsize,
+    /// ...or replace the record before answering.
+    rotate_from: AtomicUsize,
+    identities: AtomicUsize,
+    /// Requests that carried an `Authorization` header.
+    authorized: AtomicUsize,
+    sent: AtomicUsize,
+    record: std::path::PathBuf,
+}
+impl Control {
+    fn mode(&self) -> Mode {
+        *self.mode.lock().unwrap()
+    }
+    fn set(&self, mode: Mode) {
+        *self.mode.lock().unwrap() = mode;
+    }
+    /// Arms `slot` to fire on the `nth` `/identity` request from now on.
+    fn arm(&self, slot: &AtomicUsize, nth: usize) {
+        slot.store(
+            self.identities.load(Ordering::Acquire) + nth,
+            Ordering::Release,
+        );
+    }
+}
 
 /// A fake daemon: answers identity proofs and the capabilities request, and
 /// echoes every port WebSocket with an `echo:` prefix on each frame.
@@ -16,6 +63,7 @@ struct Daemon {
     /// One line per port upgrade: its request path.
     upgrades: mpsc::Receiver<String>,
     stop: Arc<AtomicBool>,
+    control: Arc<Control>,
 }
 impl Drop for Daemon {
     fn drop(&mut self) {
@@ -51,6 +99,16 @@ fn daemon_offering(offer: Value) -> Daemon {
     let (seen, upgrades) = mpsc::channel();
     let stop = Arc::new(AtomicBool::new(false));
     let stopped = stop.clone();
+    let control = Arc::new(Control {
+        mode: Mutex::new(Mode::Echo),
+        impostor_from: AtomicUsize::new(usize::MAX),
+        rotate_from: AtomicUsize::new(usize::MAX),
+        identities: AtomicUsize::new(0),
+        authorized: AtomicUsize::new(0),
+        sent: AtomicUsize::new(0),
+        record: path.clone(),
+    });
+    let shared = control.clone();
     listener.set_nonblocking(true).unwrap();
     thread::spawn(move || {
         while !stopped.load(Ordering::Acquire) {
@@ -62,9 +120,13 @@ fn daemon_offering(offer: Value) -> Daemon {
                 }
             };
             socket.set_nonblocking(false).unwrap();
-            let (identity, capabilities, seen) =
-                (identity.clone(), capabilities.clone(), seen.clone());
-            thread::spawn(move || serve_daemon(socket, &identity, &capabilities, &seen));
+            let (identity, capabilities, seen, control) = (
+                identity.clone(),
+                capabilities.clone(),
+                seen.clone(),
+                shared.clone(),
+            );
+            thread::spawn(move || serve_daemon(socket, &identity, &capabilities, &seen, &control));
         }
     });
     Daemon {
@@ -73,6 +135,7 @@ fn daemon_offering(offer: Value) -> Daemon {
         _sandbox: sandbox,
         upgrades,
         stop,
+        control,
     }
 }
 
@@ -121,6 +184,7 @@ fn serve_daemon(
     identity: &Value,
     capabilities: &Value,
     seen: &mpsc::Sender<String>,
+    control: &Control,
 ) {
     socket
         .set_read_timeout(Some(Duration::from_secs(5)))
@@ -129,8 +193,33 @@ fn serve_daemon(
         let text = String::from_utf8(head.clone()).unwrap();
         let line = text.lines().next().unwrap_or_default().to_owned();
         let lower = text.to_ascii_lowercase();
+        if lower.contains("\r\nauthorization:") {
+            control.authorized.fetch_add(1, Ordering::AcqRel);
+        }
         if line.starts_with("GET /identity ") {
-            respond(&mut socket, identity, false);
+            let nth = control.identities.fetch_add(1, Ordering::AcqRel) + 1;
+            if nth >= control.rotate_from.load(Ordering::Acquire) {
+                // A new daemon generation's record, published mid-connection.
+                let mut record: Value =
+                    serde_json::from_slice(&std::fs::read(&control.record).unwrap()).unwrap();
+                record["authToken"] = format!("rotated-{nth}").into();
+                let _ = std::fs::remove_file(&control.record);
+                std::fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .mode(0o600)
+                    .open(&control.record)
+                    .unwrap()
+                    .write_all(record.to_string().as_bytes())
+                    .unwrap();
+            }
+            if nth >= control.impostor_from.load(Ordering::Acquire) {
+                let mut other = identity.clone();
+                other["instanceId"] = "00000000-0000-4000-8000-000000000000".into();
+                respond(&mut socket, &other, false);
+            } else {
+                respond(&mut socket, identity, false);
+            }
         } else if line.starts_with("POST /api/v2/capabilities?portForward=1 ") {
             let length = lower
                 .lines()
@@ -168,6 +257,32 @@ fn serve_daemon(
             .unwrap();
             let _ = seen.send(path);
             ws.get_mut().socket.set_read_timeout(None).unwrap();
+            match control.mode() {
+                Mode::Echo => {}
+                Mode::Stall => {
+                    // Hold the socket open, reading nothing.
+                    thread::sleep(Duration::from_secs(20));
+                    return;
+                }
+                Mode::Flood => {
+                    let chunk = vec![b'z'; 64 * 1024];
+                    ws.get_mut()
+                        .socket
+                        .set_write_timeout(Some(Duration::from_millis(500)))
+                        .unwrap();
+                    while control.sent.load(Ordering::Acquire) < FLOOD_BYTES {
+                        if ws
+                            .send(tungstenite::Message::Binary(chunk.clone().into()))
+                            .is_err()
+                        {
+                            break;
+                        }
+                        control.sent.fetch_add(chunk.len(), Ordering::AcqRel);
+                    }
+                    thread::sleep(Duration::from_secs(20));
+                    return;
+                }
+            }
             // Echo each frame; answer a half-close with a count, then close.
             let mut total = 0usize;
             loop {
@@ -527,6 +642,28 @@ fn an_unreachable_machine_closes_the_forward_and_says_so() {
 }
 
 #[test]
+fn one_failed_discovery_does_not_close_the_forward() {
+    let daemon = fake_daemon();
+    let forward = PortForward::open(daemon.source.clone(), free_port(), policy()).unwrap();
+    let record = std::fs::read(&daemon.path).unwrap();
+    std::fs::remove_file(&daemon.path).unwrap();
+    let mut client = connect(&forward);
+    client.write_all(b"x").unwrap();
+    // The record is back before the second try.
+    thread::sleep(Duration::from_millis(150));
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&daemon.path)
+        .unwrap()
+        .write_all(&record)
+        .unwrap();
+    assert_eq!(read_some(&mut client), "echo:x");
+    assert!(matches!(forward.state(), ForwardState::Open { .. }));
+}
+
+#[test]
 fn a_large_upload_and_a_half_close_pass_through() {
     let daemon = fake_daemon();
     let forward = PortForward::open(daemon.source.clone(), free_port(), policy()).unwrap();
@@ -551,6 +688,95 @@ fn the_daemon_side_ending_first_reaches_the_client_as_eof() {
     let mut reply = String::new();
     client.read_to_string(&mut reply).unwrap();
     assert_eq!(reply, "ok");
+}
+
+#[test]
+fn an_impostor_on_the_tunnel_port_gets_no_owner_bearer() {
+    let daemon = fake_daemon();
+    let forward = PortForward::open(daemon.source.clone(), free_port(), policy()).unwrap();
+    let before = daemon.control.authorized.load(Ordering::Acquire);
+    // Discovery and the endpoint each prove the daemon (1, 2); the third
+    // proof is on the very socket the bearer would go out on.
+    daemon.control.arm(&daemon.control.impostor_from, 3);
+    let mut client = connect(&forward);
+    let _ = client.write_all(b"x");
+    let mut buffer = [0u8; 16];
+    assert!(matches!(client.read(&mut buffer), Ok(0) | Err(_)));
+    assert!(
+        daemon
+            .upgrades
+            .recv_timeout(Duration::from_millis(500))
+            .is_err()
+    );
+    assert_eq!(daemon.control.authorized.load(Ordering::Acquire), before);
+    assert!(daemon.control.identities.load(Ordering::Acquire) >= 3);
+}
+
+#[test]
+fn a_record_replaced_before_the_upgrade_gets_no_owner_bearer() {
+    let daemon = fake_daemon();
+    let forward = PortForward::open(daemon.source.clone(), free_port(), policy()).unwrap();
+    let before = daemon.control.authorized.load(Ordering::Acquire);
+    // The socket's proof passes, then the record names a new generation.
+    daemon.control.arm(&daemon.control.rotate_from, 3);
+    let mut client = connect(&forward);
+    let _ = client.write_all(b"x");
+    let mut buffer = [0u8; 16];
+    assert!(matches!(client.read(&mut buffer), Ok(0) | Err(_)));
+    assert!(
+        daemon
+            .upgrades
+            .recv_timeout(Duration::from_millis(500))
+            .is_err()
+    );
+    assert_eq!(daemon.control.authorized.load(Ordering::Acquire), before);
+}
+
+#[test]
+fn a_client_that_reads_nothing_holds_the_daemon_back() {
+    let daemon = fake_daemon();
+    daemon.control.set(Mode::Flood);
+    let forward = PortForward::open(daemon.source.clone(), free_port(), policy()).unwrap();
+    let _client = connect(&forward);
+    assert!(daemon.upgrades.recv_timeout(Duration::from_secs(5)).is_ok());
+    // Let the flood run until the buffers on the way are full.
+    thread::sleep(Duration::from_millis(1500));
+    let sent = daemon.control.sent.load(Ordering::Acquire);
+    assert!(
+        sent < BACKED_UP,
+        "the app took {sent} bytes for a client that read none"
+    );
+}
+
+#[test]
+fn a_daemon_that_reads_nothing_holds_the_client_back() {
+    let daemon = fake_daemon();
+    daemon.control.set(Mode::Stall);
+    let forward = PortForward::open(daemon.source.clone(), free_port(), policy()).unwrap();
+    let mut client = connect(&forward);
+    assert!(daemon.upgrades.recv_timeout(Duration::from_secs(5)).is_ok());
+    client.set_nonblocking(true).unwrap();
+    let chunk = vec![b'y'; 64 * 1024];
+    let mut written = 0usize;
+    let deadline = Instant::now() + Duration::from_millis(1500);
+    while Instant::now() < deadline && written < FLOOD_BYTES {
+        match client.write(&chunk) {
+            Ok(n) => written += n,
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                thread::sleep(Duration::from_millis(5));
+            }
+            Err(error) => panic!("the forward dropped the client after {written} bytes: {error}"),
+        }
+    }
+    assert!(
+        written < BACKED_UP,
+        "the app took {written} bytes for a daemon that read none"
+    );
+    // Held back, not dropped: the connection is still open.
+    let mut buffer = [0u8; 16];
+    assert!(
+        matches!(client.read(&mut buffer), Err(e) if e.kind() == std::io::ErrorKind::WouldBlock)
+    );
 }
 
 #[test]
@@ -607,6 +833,62 @@ mod owner {
             ),
             Some(42)
         );
+    }
+
+    /// A stand-in `lsof`: a script that prints `output` and exits `code`,
+    /// after `sleep` seconds.
+    fn fake_lsof(
+        output: &str,
+        code: i32,
+        sleep: u32,
+    ) -> (super::super::super::tests::Sandbox, std::path::PathBuf) {
+        use std::os::unix::fs::PermissionsExt;
+        let sandbox = super::super::super::tests::Sandbox::new();
+        let path = sandbox.0.join("lsof");
+        let body = if sleep > 0 {
+            format!("#!/bin/sh\nexec /bin/sleep {sleep}\n")
+        } else {
+            format!("#!/bin/sh\nprintf '%s' '{output}'\nexit {code}\n")
+        };
+        std::fs::write(&path, body).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
+        (sandbox, path)
+    }
+
+    const CLIENT: &str = "127.0.0.1:52000";
+    const LISTENER: &str = "127.0.0.1:3000";
+
+    fn ask(program: std::path::PathBuf, deadline: std::time::Duration) -> bool {
+        LsofPeerOwner::with(program, deadline).is_own(addr(CLIENT), addr(LISTENER))
+    }
+
+    #[test]
+    fn this_users_socket_passes_and_any_other_user_is_refused() {
+        let uid = LsofPeerOwner::default().uid();
+        let line = |uid: u32| format!("p1\nu{uid}\nf9\nn{CLIENT}->{LISTENER}\n");
+        let (_own, own) = fake_lsof(&line(uid), 0, 0);
+        assert!(ask(own, std::time::Duration::from_secs(3)));
+        let (_other, other) = fake_lsof(&line(uid + 1), 0, 0);
+        assert!(!ask(other, std::time::Duration::from_secs(3)));
+    }
+
+    #[test]
+    fn an_lsof_that_is_missing_or_fails_refuses() {
+        let missing = std::path::PathBuf::from("/nonexistent/lsof");
+        assert!(!ask(missing, std::time::Duration::from_secs(3)));
+        // Exit 1, even with this user's line on stdout: not trusted.
+        let uid = LsofPeerOwner::default().uid();
+        let (_failed, failed) = fake_lsof(&format!("p1\nu{uid}\nn{CLIENT}->{LISTENER}\n"), 1, 0);
+        assert!(!ask(failed, std::time::Duration::from_secs(3)));
+    }
+
+    #[test]
+    fn an_lsof_past_its_deadline_refuses_within_it() {
+        let (_slow, slow) = fake_lsof("", 0, 10);
+        let started = std::time::Instant::now();
+        assert!(!ask(slow, std::time::Duration::from_millis(200)));
+        let elapsed = started.elapsed();
+        assert!(elapsed < std::time::Duration::from_secs(2), "{elapsed:?}");
     }
 
     #[cfg(target_os = "macos")]

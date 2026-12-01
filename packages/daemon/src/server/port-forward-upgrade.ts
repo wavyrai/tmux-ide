@@ -19,6 +19,8 @@ type LoopbackHost = (typeof LOOPBACK)[number];
 /** A target that reads slower than the app sends pauses the app's side above this. */
 const HIGH_WATER_BYTES = 1024 * 1024;
 const GOING_AWAY = 1001;
+/** How long a closing port connection waits for the app's close answer. */
+const CLOSE_GRACE_MS = 1000;
 
 export interface PortForwardLimits {
   readonly maxConnections?: number;
@@ -80,7 +82,8 @@ function requestedPort(url: string): number | null {
 
 export function dialLoopback(host: LoopbackHost, port: number, timeoutMs: number): Promise<Socket> {
   return new Promise((resolve, reject) => {
-    const socket = connect({ host, port, family: host === "::1" ? 6 : 4 });
+    // Half-open: a dev server that ends its side first still gets the app's bytes.
+    const socket = connect({ host, port, family: host === "::1" ? 6 : 4, allowHalfOpen: true });
     const timer = setTimeout(() => {
       socket.destroy();
       reject(Object.assign(new Error("dial timed out"), { code: "ETIMEDOUT" }));
@@ -159,6 +162,9 @@ export function attachPortForward(
       finished = true;
       target.destroy();
       if (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING) ws.close();
+      // A WebSocket held back for a slow target may never read the app's
+      // close answer: it goes at the latest after the grace.
+      setTimeout(() => ws.terminate(), CLOSE_GRACE_MS).unref?.();
     };
     ws.on("message", (data) => {
       const chunk = bytes(data);
@@ -241,6 +247,11 @@ export function attachPortForward(
         live.delete(entry);
       };
       target.once("close", release);
+      // `ws` can refuse the upgrade itself (a malformed key) without calling
+      // back: the dialed target and its slot go with the upgrade socket.
+      socket.once("close", () => {
+        if (!entry.ws) target.destroy();
+      });
       if (gone || closed || !options.enabled() || !options.isCurrent()) {
         target.destroy();
         return reject(socket, 410);

@@ -236,6 +236,8 @@ pub(super) struct Listeners {
     pub(super) v6: Option<TcpListener>,
 }
 
+/// How long a connection waits before it asks for the machine a second time.
+const REDISCOVER_AFTER: Duration = Duration::from_millis(500);
 /// How long a probe waits for an existing listener to answer on loopback.
 const PROBE: Duration = Duration::from_millis(200);
 /// Free ports tried after the remote port's own number is taken.
@@ -420,7 +422,12 @@ fn connection(
         return;
     }
     let cancelled = Arc::new(AtomicBool::new(false));
-    let daemon = match source.discover(&cancelled) {
+    // A route being replaced (a wake probe, a refresh) fails one discovery;
+    // only a second failure, a moment later, means the machine is gone.
+    let daemon = match source.discover(&cancelled).or_else(|_| {
+        thread::sleep(REDISCOVER_AFTER);
+        source.discover(&cancelled)
+    }) {
         Ok(daemon) => daemon,
         Err(_) => {
             // The machine is gone: the forward closes and says so.

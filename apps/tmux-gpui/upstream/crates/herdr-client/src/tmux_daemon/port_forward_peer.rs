@@ -4,6 +4,7 @@
 //! it. A connection whose owner can't be read is refused.
 use std::{
     net::SocketAddr,
+    path::PathBuf,
     process::{Command, Stdio},
     time::{Duration, Instant},
 };
@@ -20,44 +21,69 @@ pub trait PeerOwner: Send + Sync + 'static {
 /// never found and is refused.
 pub struct LsofPeerOwner {
     uid: u32,
+    program: PathBuf,
+    deadline: Duration,
 }
 
 impl Default for LsofPeerOwner {
     fn default() -> Self {
         Self {
             uid: rustix::process::getuid().as_raw(),
+            program: LSOF.into(),
+            deadline: LSOF_DEADLINE,
         }
     }
 }
 
 const LSOF: &str = "/usr/sbin/lsof";
+/// A connection waits at most this long for its owner check; one that can't
+/// be answered in time is refused and frees its slot.
 const LSOF_DEADLINE: Duration = Duration::from_secs(3);
 
+impl LsofPeerOwner {
+    /// Another `lsof` and deadline, for tests of the failure paths.
+    #[cfg(test)]
+    pub(super) fn with(program: PathBuf, deadline: Duration) -> Self {
+        Self {
+            program,
+            deadline,
+            ..Self::default()
+        }
+    }
+    #[cfg(test)]
+    pub(super) fn uid(&self) -> u32 {
+        self.uid
+    }
+}
+
 impl PeerOwner for LsofPeerOwner {
+    /// Fails closed: an `lsof` that is missing, fails, or misses the deadline
+    /// refuses the connection.
     fn is_own(&self, client: SocketAddr, listener: SocketAddr) -> bool {
-        let Some(output) = run_lsof(client) else {
+        let Some(output) = run_lsof(&self.program, self.deadline, client) else {
             return false;
         };
         owner_of(&output, client, listener) == Some(self.uid)
     }
 }
 
-fn run_lsof(client: SocketAddr) -> Option<String> {
+fn run_lsof(program: &PathBuf, deadline: Duration, client: SocketAddr) -> Option<String> {
     let selector = match client {
         SocketAddr::V4(address) => format!("-iTCP@{}:{}", address.ip(), address.port()),
         SocketAddr::V6(address) => format!("-iTCP@[{}]:{}", address.ip(), address.port()),
     };
-    let mut child = Command::new(LSOF)
+    let mut child = Command::new(program)
         .args(["-nP", &selector, "-F", "un"])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
         .ok()?;
-    let deadline = Instant::now() + LSOF_DEADLINE;
+    let deadline = Instant::now() + deadline;
     loop {
         match child.try_wait() {
-            Ok(Some(_)) => break,
+            Ok(Some(status)) if status.success() => break,
+            Ok(Some(_)) => return None,
             Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(5)),
             _ => {
                 let _ = child.kill();
