@@ -154,6 +154,7 @@ describe("chat viewer socket", () => {
     two.send(hello(session.chatId));
     const welcome = await one.waitFor((frame) => frame.type === "welcome", "the welcome");
     expect(welcome.initial).toMatchObject({ kind: "snapshot" });
+    expect(one.frames[0]).toBe(welcome);
     await two.waitFor((frame) => frame.type === "welcome", "the second welcome");
     await one.waitFor(
       isEvent((event) => event.type === "viewer.count" && event.count === 2),
@@ -222,6 +223,30 @@ describe("chat viewer socket", () => {
     );
     expect(stopped).toBeGreaterThanOrEqual(0);
     expect(JSON.stringify(client.frames)).not.toMatch(/busy/);
+  });
+
+  it.each([
+    ["waiting", "permission please"],
+    ["stopping", "hang on"],
+  ])("reports steered for a prompt sent while the chat is %s", async (phase, first) => {
+    const session = await startFakeChat();
+    const server = await startSocket([session]);
+    const client = await rawClient(server.path);
+    client.send(hello(session.chatId));
+    await client.waitFor((frame) => frame.type === "welcome", "the welcome");
+    client.send({ type: "prompt", text: first, clientMsgId: "first" });
+    if (phase === "stopping") {
+      await waitFor(() => session.status().phase === "running", "the hang turn");
+      client.send({ type: "cancel" });
+    }
+    await waitFor(() => session.status().phase === phase, `phase ${phase}`);
+    client.send({ type: "prompt", text: "next", clientMsgId: "second" });
+    expect(
+      await client.waitFor(
+        (frame) => frame.type === "prompt.result" && frame.clientMsgId === "second",
+        "the second result",
+      ),
+    ).toMatchObject({ steered: true, result: { ok: true, turn: 2 } });
   });
 
   it("answers a permission and cancels a turn over the socket", async () => {
