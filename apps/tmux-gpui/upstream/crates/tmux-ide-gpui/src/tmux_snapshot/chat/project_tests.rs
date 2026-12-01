@@ -343,6 +343,20 @@ fn a_missing_adapter_shows_the_not_installed_state() {
         ChatLink::Live,
     );
     assert_eq!(vm.install, Install::Found);
+    let denied = with(
+        head(2, "error"),
+        json!({"text": "The agent could not start: spawn claude-agent-acp EACCES"}),
+    );
+    let vm = project(
+        &[user.clone(), denied],
+        Some(&status("failed")),
+        ChatLink::Live,
+    );
+    assert_eq!(
+        vm.install,
+        Install::Found,
+        "found but not runnable is not missing"
+    );
     let crashed = with(
         head(2, "error"),
         json!({"text": "The agent exited with code 1."}),

@@ -578,3 +578,34 @@ fn a_streamed_token_renders_its_row_and_not_the_terminal(cx: &mut TestAppContext
         );
     }
 }
+
+/// The window opens a lane only while one of its panes follows a chat, and
+/// drops it when the last one goes.
+#[gpui::test]
+fn a_lane_is_kept_only_while_a_chat_is_followed(cx: &mut TestAppContext) {
+    let lane = FakeLane::default();
+    let spawn_lane = lane.clone();
+    let spawn: conn::Spawn = Rc::new(move |_, _| {
+        spawn_lane.0.borrow_mut().spawned += 1;
+        Some(Box::new(spawn_lane.clone()) as Box<dyn Lane>)
+    });
+    let mut chats = conn::Conn::new(spawn);
+    let source = || Some(CatalogSource::Local("/nonexistent/daemon.json".into()));
+    let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(|| {});
+    chats.sync(source(), Machine::this_mac(), wake.clone());
+    assert_eq!(lane.0.borrow().spawned, 0, "a lane with no chat to follow");
+    assert_eq!(chats.lane_state(), None);
+    cx.update(|cx| {
+        let theme = crate::tmux_snapshot::design::palette(&Theme::default());
+        cx.set_global(theme);
+    });
+    let (pane, _) = cx.add_window_view(|_, cx| ChatPane::new(opening(), cx));
+    chats.follow(chat_id(), ChatHarness::ClaudeCode, &pane);
+    chats.sync(source(), Machine::this_mac(), wake.clone());
+    assert_eq!(lane.0.borrow().spawned, 1);
+    assert!(lane.0.borrow().chats.contains_key(&chat_id()));
+    chats.unfollow(pane.entity_id());
+    assert_eq!(chats.follows(), 0);
+    chats.sync(source(), Machine::this_mac(), wake);
+    assert_eq!(chats.lane_state(), None, "the last chat went, and its lane");
+}
