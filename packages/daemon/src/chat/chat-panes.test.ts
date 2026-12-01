@@ -233,6 +233,13 @@ describe("ChatPaneWatcher", () => {
     expect(watcher.trackedPane(CHAT)).toBe("%7");
   });
 
+  it("makes no tmux call while no chat is tracked", () => {
+    const { calls, run } = recorder();
+    const { watcher } = watcherWith(run);
+    expect(watcher.tick()).toEqual({ respawned: [], closed: [], failed: [] });
+    expect(calls).toEqual([]);
+  });
+
   it("start() ticks on the interval, counts errors, and stop() ends it", () => {
     vi.useFakeTimers();
     const { run } = recorder({ "list-panes": new Error("no server running") });

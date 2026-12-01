@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -252,6 +252,28 @@ describe("chat restart recovery", () => {
     const ids = session.snapshot().items.map((item) => item.id);
     expect(new Set(ids).size).toBe(ids.length);
     expect(Math.max(...session.snapshot().items.map((item) => item.turn))).toBe(2);
+  });
+
+  it("never reads a chat directory outside the chats root", () => {
+    const host = machine({ loadSession: true });
+    const escape = "../outside" as ChatId;
+    const outside = join(host.root, escape);
+    mkdirSync(outside, { recursive: true });
+    writeFileSync(
+      join(outside, "meta.json"),
+      JSON.stringify({
+        version: 1,
+        chatId: escape,
+        harness: "custom",
+        cwd: host.cwd,
+        acpSessionId: null,
+      }),
+    );
+    writeFileSync(
+      join(outside, "events.jsonl"),
+      `${JSON.stringify({ seq: 1, type: "chat.state", status: { phase: "idle", harness: "custom", title: { text: "x", source: "default" }, login: null, lastStopReason: null, mode: null, usage: null } })}\n`,
+    );
+    expect(host.daemon().restore({ chatId: escape })).toBeNull();
   });
 
   it("restores nothing for a chat it has no record of", () => {

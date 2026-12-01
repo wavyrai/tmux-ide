@@ -317,6 +317,26 @@ describe.skipIf(!hasTmux).sequential("chat panes, live tmux", () => {
     ).rejects.toMatchObject({ code: "bad_request" });
   });
 
+  it("closes the chat when its pane cannot be made", async () => {
+    const b = bench();
+    const runtime = await b.start();
+    const created = await runtime.createChat({
+      harness: "custom",
+      target: { session: "$999", window: "@999", sourcePane: "%999" },
+      cwd: b.cwd,
+    });
+    expect(created).toMatchObject({ ok: false, stage: "pane" });
+    expect(runtime.service.list()).toEqual([]);
+    expect(b.agentLog().some((line) => line.method === "session/new")).toBe(true);
+    await waitFor(() => {
+      try {
+        return !alive(b.grandchildPid());
+      } catch {
+        return false;
+      }
+    }, "the orphaned chat's agent to end");
+  });
+
   it("after a daemon dies mid-turn, the next one shows the notice in the pane and resumes on the next line", async () => {
     const b = bench();
     // The first daemon is its own process, so it can die the way a daemon does.
@@ -379,5 +399,13 @@ describe.skipIf(!hasTmux).sequential("chat panes, live tmux", () => {
     expect(methods).toEqual(["initialize", "session/load", "session/prompt"]);
     expect(texts(session, "agent_text").join("")).not.toContain("replayed history");
     expect(texts(session, "user")).toEqual(["hang", "after the restart"]);
+
+    // The new daemon watches the pane it found: a dead placeholder comes back.
+    const placeholder = paneFacts(b, pane).pid;
+    process.kill(Number(placeholder), "SIGKILL");
+    await waitFor(() => {
+      const now = paneFacts(b, pane);
+      return !now.dead && now.pid !== placeholder && chatOption(now.option, now.pid) !== null;
+    }, "the restored chat's placeholder to respawn");
   });
 });
