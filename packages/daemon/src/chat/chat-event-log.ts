@@ -10,6 +10,7 @@ import {
   writeSync,
 } from "node:fs";
 import { join } from "node:path";
+import { z } from "zod";
 import {
   applyLoggedEvent,
   type ChatId,
@@ -17,6 +18,7 @@ import {
   type ChatLoggedEvent,
   type ChatSnapshot,
   type ChatStatus,
+  type HarnessId,
 } from "./chat-model.js";
 
 /**
@@ -28,6 +30,7 @@ import {
 
 export const EVENTS_FILE = "events.jsonl";
 export const SNAPSHOT_FILE = "snapshot.json";
+export const META_FILE = "meta.json";
 export const SNAPSHOT_BYTE_CAP = 4 * 1024 * 1024;
 
 export class ChatEventLog {
@@ -53,6 +56,14 @@ export class ChatEventLog {
     const path = join(this.dir, SNAPSHOT_FILE);
     const temp = `${path}.${process.pid}.tmp`;
     writeFileSync(temp, serializeSnapshot(snapshot, byteCap), { mode: 0o600 });
+    chmodSync(temp, 0o600);
+    renameSync(temp, path);
+  }
+
+  writeMeta(meta: ChatMeta): void {
+    const path = join(this.dir, META_FILE);
+    const temp = `${path}.${process.pid}.tmp`;
+    writeFileSync(temp, JSON.stringify(meta), { mode: 0o600 });
     chmodSync(temp, 0o600);
     renameSync(temp, path);
   }
@@ -112,4 +123,47 @@ export function loadChatFromDisk(options: { root: string; chatId: ChatId }): Loa
     else applyLoggedEvent(items, event);
   }
   return { seq, status, items, omittedItems: snapshot?.omittedItems ?? 0 };
+}
+
+/**
+ * What a later daemon needs to bring a chat back (#893): the harness and cwd
+ * to start the agent with, and the ACP session id to `session/load`.
+ */
+export interface ChatMeta {
+  readonly version: 1;
+  readonly chatId: ChatId;
+  readonly harness: HarnessId;
+  readonly cwd: string;
+  readonly acpSessionId: string | null;
+  /**
+   * The tmux pane id of the chat's placeholder, once the daemon made it. After
+   * a restart only that pane is taken up (#893 review, PM decision).
+   */
+  readonly pane: string | null;
+}
+
+const chatMetaSchema = z.object({
+  version: z.literal(1),
+  chatId: z.string(),
+  harness: z.enum(["claude-code", "custom"]),
+  cwd: z.string(),
+  acpSessionId: z.string().nullable(),
+  pane: z
+    .string()
+    .regex(/^%\d+$/u)
+    .nullable()
+    .default(null),
+});
+
+/** The chat's meta.json, or null when it is missing, unreadable or names another chat. */
+export function readChatMeta(options: { root: string; chatId: ChatId }): ChatMeta | null {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(readFileSync(join(options.root, options.chatId, META_FILE), "utf8"));
+  } catch {
+    return null;
+  }
+  const parsed = chatMetaSchema.safeParse(raw);
+  if (!parsed.success || parsed.data.chatId !== options.chatId) return null;
+  return { ...parsed.data, chatId: options.chatId };
 }

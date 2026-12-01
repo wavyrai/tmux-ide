@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import {
   ACP_PROTOCOL_VERSION,
   initializeResultSchema,
+  loadSessionResultSchema,
   newSessionResultSchema,
   promptResultSchema,
   requestPermissionParamsSchema,
@@ -16,7 +17,7 @@ import {
   type AgentExit,
   type AgentLaunch,
 } from "./agent-process.js";
-import { ChatEventLog } from "./chat-event-log.js";
+import { ChatEventLog, type ChatMeta, type LoadedChat } from "./chat-event-log.js";
 import {
   DEFAULT_TITLE,
   titleFromMessage,
@@ -54,6 +55,11 @@ export interface ChatTimings {
   readonly termGraceMs: number;
 }
 
+/** The notice a chat gets when a daemon restart cut off its running turn (#893). */
+export const DAEMON_RESTART_NOTICE = "Daemon restarted: the turn was interrupted";
+const NEW_SESSION_NOTICE =
+  "The agent cannot load its earlier session, so this chat goes on in a new session that does not remember the turns above.";
+
 const DEFAULT_TIMINGS: ChatTimings = { closeGraceMs: 2000, termGraceMs: 2000 };
 const DEFAULT_EVENT_RING = 4096;
 
@@ -70,6 +76,12 @@ export interface CreateChatSessionOptions {
   readonly eventRing?: number;
   /** The longest ACP message accepted from the agent; a longer one fails the chat. */
   readonly maxMessageChars?: number;
+  /**
+   * A chat an earlier daemon owned (#893), taken up from its log and meta.json.
+   * The session starts dormant, with no agent; the next prompt starts one and
+   * resumes the ACP session with `session/load` when the agent can.
+   */
+  readonly restore?: { readonly meta: ChatMeta; readonly loaded: LoadedChat };
 }
 
 export type StartResult = { readonly ok: true } | { readonly ok: false; readonly reason: string };
@@ -82,6 +94,9 @@ export type AnswerResult =
       readonly ok: false;
       readonly reason: "unknown_permission" | "already_answered" | "not_pending" | "unknown_option";
     };
+export type ResumeResult =
+  | { readonly ok: true }
+  | { readonly ok: false; readonly reason: "not_started" | "agent_gone" | "closed" };
 export type CancelResult = { readonly ok: true } | { readonly ok: false; readonly reason: "idle" };
 
 export type ViewerCatchUp =
@@ -134,7 +149,11 @@ export class ChatSession {
   private activeTurn: ActiveTurn | null = null;
   private turnCounter = 0;
   private nextPermission = 1;
-  private ending: "none" | "force_stop" | "close" = "none";
+  private ending: "none" | "force_stop" | "close" | "shutdown" = "none";
+  /** Set while the chat is dormant after a restore: the ACP session to load on the next prompt. */
+  private resumeFrom: { readonly acpSessionId: string | null } | null = null;
+  /** The tmux pane showing this chat, as recorded in meta.json. */
+  private pane: string | null = null;
   /** Why the daemon broke off the connection, when the agent broke the protocol. */
   private protocolFailure: string | null = null;
 
@@ -155,7 +174,11 @@ export class ChatSession {
       usage: null,
     };
     this.transcript = new ChatTranscript(status, (event) => this.publish(event));
-    this.transcript.announce();
+    if (options.restore === undefined) {
+      this.transcript.announce();
+    } else {
+      this.takeUp(options.restore.loaded, options.restore.meta);
+    }
   }
 
   status(): ChatStatus {
@@ -178,6 +201,14 @@ export class ChatSession {
   }
 
   async start(): Promise<StartResult> {
+    if (this.resumeFrom !== null) return { ok: false, reason: "restored chats start on a prompt" };
+    return this.launch(null);
+  }
+
+  /** Spawns the agent and opens its session; `resume` loads the session a restored chat had. */
+  private async launch(
+    resume: { readonly acpSessionId: string | null } | null,
+  ): Promise<StartResult> {
     if (this.agent !== null) return { ok: false, reason: "already started" };
     const agent = new AgentProcess(this.options.launch, this.cwd);
     this.agent = agent;
@@ -200,7 +231,7 @@ export class ChatSession {
       ? this.options.probeLogin().then((report) => this.transcript.setStatus({ login: report }))
       : Promise.resolve();
     try {
-      initializeResultSchema.parse(
+      const initialized = initializeResultSchema.parse(
         await rpc.request("initialize", {
           protocolVersion: ACP_PROTOCOL_VERSION,
           clientCapabilities: {
@@ -209,12 +240,42 @@ export class ChatSession {
           },
         }),
       );
-      const created = newSessionResultSchema.parse(
-        await rpc.request("session/new", { cwd: this.cwd, mcpServers: [] }),
-      );
-      this.sessionId = created.sessionId;
+      let mode: string | null = null;
+      const loadable =
+        resume?.acpSessionId != null && initialized.agentCapabilities?.loadSession === true
+          ? resume.acpSessionId
+          : null;
+      if (loadable !== null) {
+        // sessionId stays null until the load answers, so onNotification drops
+        // the agent's replay of the history: the log already has those turns.
+        try {
+          const loaded = loadSessionResultSchema.parse(
+            await rpc.request("session/load", {
+              sessionId: loadable,
+              cwd: this.cwd,
+              mcpServers: [],
+            }),
+          );
+          this.sessionId = loadable;
+          mode = loaded?.modes?.currentModeId ?? this.transcript.status.mode;
+        } catch (error) {
+          if (error instanceof JsonRpcClosedError) throw error;
+          // The agent refused the old session: fall through to a new one.
+        }
+      }
+      if (this.sessionId === null) {
+        const created = newSessionResultSchema.parse(
+          await rpc.request("session/new", { cwd: this.cwd, mcpServers: [] }),
+        );
+        this.sessionId = created.sessionId;
+        mode = created.modes?.currentModeId ?? null;
+        if (resume !== null) {
+          this.transcript.add(this.turnCounter, { type: "notice", text: NEW_SESSION_NOTICE });
+        }
+      }
+      this.writeMeta();
       await login;
-      this.transcript.setStatus({ phase: "idle", mode: created.modes?.currentModeId ?? null });
+      this.transcript.setStatus({ phase: "idle", mode });
       return { ok: true };
     } catch (error) {
       await login;
@@ -256,6 +317,10 @@ export class ChatSession {
     if (refused !== null) return Promise.resolve({ ok: false, reason: refused });
     return new Promise((resolve) => {
       this.chain = this.chain.then(async () => {
+        if (this.isDormant() && !(await this.wake())) {
+          resolve({ ok: false, reason: "agent_gone" });
+          return;
+        }
         if (this.activeTurn !== null) await this.steer(this.activeTurn, options.viewer);
         const late = this.promptRefusal();
         if (late !== null) {
@@ -336,6 +401,43 @@ export class ChatSession {
     this.log.close();
   }
 
+  /**
+   * Resume (#895, decision 9): start a restored chat's agent and load its
+   * session now, without a prompt. A chat whose agent is already running
+   * answers ok. Queued behind any prompt, like one.
+   */
+  resume(): Promise<ResumeResult> {
+    return new Promise((resolve) => {
+      this.chain = this.chain.then(async () => {
+        if (this.isDormant()) {
+          resolve((await this.wake()) ? { ok: true } : { ok: false, reason: "agent_gone" });
+          return;
+        }
+        const refused = this.promptRefusal();
+        resolve(refused === null ? { ok: true } : { ok: false, reason: refused });
+      });
+    });
+  }
+
+  /**
+   * The daemon is going away; in v1 its agents go with it. Ends the agent
+   * without writing an ending to the log, so the next daemon sees the turn
+   * this one cut off and says so (`DAEMON_RESTART_NOTICE`).
+   */
+  async shutdown(): Promise<void> {
+    const agent = this.agent;
+    if (this.ending === "none") this.ending = "shutdown";
+    if (agent !== null && !agent.hasExited) {
+      agent.closeStdin();
+      agent.signalGroup("SIGTERM");
+      if ((await waitWithTimeout(agent.exited, this.timings.termGraceMs)) === "timeout") {
+        agent.signalGroup("SIGKILL");
+      }
+      await this.exitHandled;
+    }
+    this.log.close();
+  }
+
   /** Resolves once no prompt is queued and no turn is running. */
   async settled(): Promise<void> {
     for (;;) {
@@ -350,10 +452,80 @@ export class ChatSession {
 
   private promptRefusal(): "not_started" | "agent_gone" | "closed" | null {
     if (this.ending === "close") return "closed";
+    if (this.isDormant()) return null;
     if (this.agent === null) return "not_started";
     if (this.agent.hasExited || this.rpc?.isClosed || this.ending !== "none") return "agent_gone";
     if (this.sessionId === null) return "not_started";
     return null;
+  }
+
+  /** Records the tmux pane that shows this chat, so a later daemon takes up only that pane. */
+  recordPane(pane: string | null): void {
+    this.pane = pane;
+    this.writeMeta();
+  }
+
+  /** The pane recorded for this chat (see `recordPane`). */
+  recordedPane(): string | null {
+    return this.pane;
+  }
+
+  private writeMeta(): void {
+    this.log.writeMeta({
+      version: 1,
+      chatId: this.chatId,
+      harness: this.options.harness,
+      cwd: this.cwd,
+      acpSessionId: this.sessionId ?? this.resumeFrom?.acpSessionId ?? null,
+      pane: this.pane,
+    });
+  }
+
+  private isDormant(): boolean {
+    return this.resumeFrom !== null && this.agent === null && this.ending === "none";
+  }
+
+  /** Starts the agent for a restored chat. On failure the chat stays dormant, so the next prompt tries again. */
+  private async wake(): Promise<boolean> {
+    const from = this.resumeFrom!;
+    this.transcript.setStatus({ phase: "starting" });
+    const started = await this.launch(from);
+    if (started.ok) {
+      this.resumeFrom = null;
+      return true;
+    }
+    await this.exitHandled;
+    this.agent = null;
+    this.rpc = null;
+    this.sessionId = null;
+    return false;
+  }
+
+  /**
+   * Takes up a chat an earlier daemon owned. Its agent died with that daemon,
+   * so a turn that was running is over: say so, and mark any permission it
+   * was waiting on as agent gone.
+   */
+  private takeUp(loaded: LoadedChat, meta: ChatMeta): void {
+    const status = loaded.status ?? this.transcript.status;
+    this.transcript.restore({ seq: loaded.seq, status, items: loaded.items });
+    for (const item of loaded.items) {
+      this.turnCounter = Math.max(this.turnCounter, item.turn);
+      if (item.type !== "permission") continue;
+      const number = /^p(\d+)$/u.exec(item.key);
+      if (number) this.nextPermission = Math.max(this.nextPermission, Number(number[1]) + 1);
+      if (item.state.status === "pending") {
+        this.transcript.setPermissionState(item.key, { status: "agent_gone" });
+      }
+    }
+    const phase = status.phase;
+    if (phase === "running" || phase === "waiting" || phase === "stopping") {
+      this.transcript.add(this.turnCounter, { type: "notice", text: DAEMON_RESTART_NOTICE });
+    }
+    if (phase !== "failed") this.transcript.setStatus({ phase: "stopped" });
+    this.resumeFrom = { acpSessionId: meta.acpSessionId };
+    this.pane = meta.pane;
+    this.log.writeSnapshot(this.snapshot());
   }
 
   /** A prompt during a turn steers it (owner, #895): deny a waiting permission, cancel, wait for the end. */
@@ -492,6 +664,10 @@ export class ChatSession {
   private onAgentExit(exit: AgentExit): void {
     // AgentProcess already sent the group its last SIGKILL in the exit handler.
     this.rpc?.close();
+    if (this.ending === "shutdown") {
+      this.transcript.endRun();
+      return;
+    }
     this.cancelPendingPermissions({ status: "agent_gone" });
     this.transcript.endRun();
     if (this.ending === "force_stop") {
