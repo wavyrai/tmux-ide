@@ -1,0 +1,281 @@
+import { isAbsolute } from "node:path";
+import { IdeError } from "../lib/errors.ts";
+import type { ChatId, HarnessId } from "./chat-model.ts";
+import { CHAT_PANE_OPTION, formatChatOption, parseChatStamp } from "./chat-option.ts";
+
+/** One synchronous tmux call on the daemon's pinned server; throws on failure. */
+export type TmuxRun = (args: readonly string[]) => string;
+
+export type ChatPaneTarget =
+  | { session: string; window: string; sourcePane: string }
+  | { session: string; newWindow: true };
+
+export interface CreateChatPaneOptions {
+  run: TmuxRun;
+  chatId: ChatId;
+  harness: HarnessId;
+  /** `session` is a tmux session id (`$N`); the readback must match it. */
+  target: ChatPaneTarget;
+  split?: "right" | "down";
+  /** Percent of the source pane, 1 to 99. Defaults to 50. */
+  size?: number;
+  cwd: string;
+  /** The placeholder's whole environment beyond what tmux supplies. */
+  env: Readonly<Record<string, string>>;
+  /** Run with tmux's direct exec: no shell parses it. */
+  command: readonly string[];
+}
+
+export interface ChatPaneResult {
+  pane: string;
+  session: string;
+  window: string;
+  pid: number;
+}
+
+const PANE_ID = /^%\d+$/u;
+const PID = /^[1-9]\d{0,9}$/u;
+const ENV_KEY = /^[A-Za-z_][A-Za-z0-9_]*$/u;
+
+function launchArgs(
+  cwd: string,
+  env: Readonly<Record<string, string>>,
+  command: readonly string[],
+): string[] {
+  if (!isAbsolute(cwd))
+    throw new IdeError("A chat pane needs an absolute working directory.", {
+      code: "CHAT_PANE_INVALID",
+    });
+  // tmux runs a single command argument through the shell, which would make
+  // the shell (not the placeholder) the pane's process and break the pid tie.
+  // Two or more arguments take tmux's direct exec path.
+  // An argument ending in ";" is tmux's command separator, not argv.
+  if (
+    command.length < 2 ||
+    command.some((part) => part.length === 0 || part.includes("\0") || part.endsWith(";"))
+  )
+    throw new IdeError("A chat pane needs an executable and its arguments.", {
+      code: "CHAT_PANE_INVALID",
+    });
+  const args = ["-c", cwd];
+  for (const [key, value] of Object.entries(env)) {
+    if (!ENV_KEY.test(key) || value.includes("\0"))
+      throw new IdeError(`Invalid environment variable for a chat pane: ${key}`, {
+        code: "CHAT_PANE_INVALID",
+      });
+    args.push("-e", `${key}=${value}`);
+  }
+  args.push(...command);
+  return args;
+}
+
+function stamp(run: TmuxRun, pane: string, pid: number, chatId: ChatId, harness: HarnessId) {
+  run([
+    "set-option",
+    "-p",
+    "-t",
+    pane,
+    CHAT_PANE_OPTION,
+    formatChatOption({ version: 1, pid, chatId, harness }),
+  ]);
+}
+
+/**
+ * Splits a pane (or opens a "Chat" window) running the chat's placeholder,
+ * keeps the pane when its process exits (`remain-on-exit on`, so the daemon
+ * can respawn it), and stamps `@tmux_ide_chat` with the placeholder's pid.
+ */
+export function createChatPane(options: CreateChatPaneOptions): ChatPaneResult {
+  const { run, chatId, harness, target } = options;
+  const size = options.size ?? 50;
+  if (!Number.isInteger(size) || size < 1 || size > 99)
+    throw new IdeError("A chat pane's size is a percentage from 1 to 99.", {
+      code: "CHAT_PANE_INVALID",
+    });
+  const format = "#{session_id}\t#{window_id}\t#{pane_id}\t#{pane_pid}";
+  const args =
+    "newWindow" in target
+      ? ["new-window", "-t", `${target.session}:`, "-n", "Chat"]
+      : [
+          "split-window",
+          options.split === "down" ? "-v" : "-h",
+          "-t",
+          `${target.session}:${target.window}.${target.sourcePane}`,
+          "-l",
+          `${size}%`,
+        ];
+  args.push("-P", "-F", format, ...launchArgs(options.cwd, options.env, options.command));
+  const [session, window, pane, pid] = run(args).trim().split("\t");
+  if (
+    !PANE_ID.test(pane ?? "") ||
+    session !== target.session ||
+    !/^@\d+$/u.test(window ?? "") ||
+    !PID.test(pid ?? "")
+  )
+    throw new IdeError("tmux did not return the created chat pane.", {
+      code: "CHAT_PANE_CREATE_FAILED",
+    });
+  run(["set-option", "-p", "-t", pane!, "remain-on-exit", "on"]);
+  stamp(run, pane!, Number(pid), chatId, harness);
+  return { pane: pane!, session: session!, window: window!, pid: Number(pid) };
+}
+
+interface ListedPane {
+  pane: string;
+  dead: boolean;
+  pid: string;
+  option: string;
+}
+
+const LIST_FORMAT = `#{pane_id}\t#{pane_dead}\t#{pane_pid}\t#{${CHAT_PANE_OPTION}}`;
+
+function listPanes(run: TmuxRun): Map<string, ListedPane> {
+  const panes = new Map<string, ListedPane>();
+  for (const line of run(["list-panes", "-a", "-F", LIST_FORMAT]).split("\n")) {
+    const [pane = "", dead = "", pid = "", ...rest] = line.split("\t");
+    if (!PANE_ID.test(pane)) continue;
+    // The option is JSON and carries no tab, but a hand-set value might:
+    // keep the remainder whole so it fails the parser rather than shifting.
+    panes.set(pane, { pane, dead: dead === "1", pid, option: rest.join("\t") });
+  }
+  return panes;
+}
+
+export interface DiscoveredChatPane {
+  chatId: ChatId;
+  harness: HarnessId;
+  pane: string;
+  dead: boolean;
+}
+
+export interface ChatPaneTickReport {
+  respawned: { chatId: ChatId; pane: string; pid: number }[];
+  closed: ChatId[];
+  /** Respawns or onClosed calls that threw; retried or dropped as noted. */
+  failed: { chatId: ChatId; error: string }[];
+}
+
+export interface ChatPaneWatcherOptions {
+  run: TmuxRun;
+  command(chatId: ChatId): readonly string[];
+  env(chatId: ChatId): Readonly<Record<string, string>>;
+  cwd(chatId: ChatId): string;
+  /** The user closed the chat: its pane is gone from a successful listing. */
+  onClosed(chatId: ChatId): void;
+  intervalMs?: number;
+}
+
+/**
+ * Keeps each tracked chat's placeholder pane alive and reports a pane that is
+ * gone as the user closing the chat. A dead pane (kept by `remain-on-exit`)
+ * is respawned with the same command and environment and stamped again with
+ * the new pid. Only a listing that succeeds and lacks the pane, or shows it
+ * carrying another chat's stamp, counts as closed: an unreachable tmux server
+ * closes nothing.
+ */
+export class ChatPaneWatcher {
+  private readonly tracked = new Map<ChatId, { harness: HarnessId; pane: string }>();
+  private timer: ReturnType<typeof setInterval> | null = null;
+  private errorCount = 0;
+
+  constructor(private readonly options: ChatPaneWatcherOptions) {}
+
+  /** Ticks that threw while running on the interval. */
+  get errors(): number {
+    return this.errorCount;
+  }
+
+  track(chatId: ChatId, harness: HarnessId, pane: string): void {
+    if (!PANE_ID.test(pane))
+      throw new IdeError(`Not a tmux pane id: ${pane}`, { code: "CHAT_PANE_INVALID" });
+    this.tracked.set(chatId, { harness, pane });
+  }
+
+  untrack(chatId: ChatId): void {
+    this.tracked.delete(chatId);
+  }
+
+  trackedPane(chatId: ChatId): string | undefined {
+    return this.tracked.get(chatId)?.pane;
+  }
+
+  /** One pass. Throws, and changes nothing, when tmux cannot be listed. */
+  tick(): ChatPaneTickReport {
+    const { run } = this.options;
+    const panes = listPanes(run);
+    const report: ChatPaneTickReport = { respawned: [], closed: [], failed: [] };
+    for (const [chatId, { harness, pane }] of [...this.tracked]) {
+      const listed = panes.get(pane);
+      const owner = listed === undefined ? null : parseChatStamp(listed.option);
+      if (listed === undefined || owner?.chatId !== chatId) {
+        this.tracked.delete(chatId);
+        report.closed.push(chatId);
+        try {
+          this.options.onClosed(chatId);
+        } catch (error) {
+          report.failed.push({ chatId, error: String(error) });
+        }
+        continue;
+      }
+      if (!listed.dead) continue;
+      try {
+        run([
+          "respawn-pane",
+          "-t",
+          pane,
+          ...launchArgs(
+            this.options.cwd(chatId),
+            this.options.env(chatId),
+            this.options.command(chatId),
+          ),
+        ]);
+        const pid = run(["display-message", "-p", "-t", pane, "#{pane_pid}"]).trim();
+        if (!PID.test(pid)) throw new Error(`tmux returned no pid for ${pane}`);
+        stamp(run, pane, Number(pid), chatId, harness);
+        report.respawned.push({ chatId, pane, pid: Number(pid) });
+      } catch (error) {
+        // Stays tracked: the next tick tries again.
+        report.failed.push({ chatId, error: String(error) });
+      }
+    }
+    return report;
+  }
+
+  /**
+   * Every pane carrying a well-formed chat stamp, dead or alive, without the
+   * pid tie: after a daemon restart a dead placeholder still marks a chat
+   * whose pane the user kept. The caller tracks the ones it restores.
+   */
+  discover(): DiscoveredChatPane[] {
+    const found: DiscoveredChatPane[] = [];
+    for (const listed of listPanes(this.options.run).values()) {
+      const stamp = parseChatStamp(listed.option);
+      if (stamp === null) continue;
+      found.push({
+        chatId: stamp.chatId,
+        harness: stamp.harness,
+        pane: listed.pane,
+        dead: listed.dead,
+      });
+    }
+    return found;
+  }
+
+  start(): void {
+    if (this.timer !== null) return;
+    this.timer = setInterval(() => {
+      try {
+        this.tick();
+      } catch {
+        this.errorCount += 1;
+      }
+    }, this.options.intervalMs ?? 1000);
+    this.timer.unref?.();
+  }
+
+  stop(): void {
+    if (this.timer === null) return;
+    clearInterval(this.timer);
+    this.timer = null;
+  }
+}
