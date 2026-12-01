@@ -535,7 +535,7 @@ fn a_shared_route_whose_forward_exited_is_dropped_by_the_next_discovery() {
 
 /// How a fixture daemon answers anything but its identity read.
 #[derive(Clone, Copy)]
-enum Answer {
+pub(super) enum Answer {
     /// `{}`, after this long.
     After(Duration),
     /// An error status at once.
@@ -546,12 +546,13 @@ enum Answer {
     Garbage,
     /// Bytes that are not HTTP, and the socket stays open.
     Junk,
-    /// The first request answers after this long, every later one at once.
-    SlowOnce(Duration),
+    /// The first request answers `{}` after this long; every later one
+    /// answers this status at once.
+    SlowOnce(Duration, u16),
 }
 /// A route whose daemon stays up and answers each identity read at once and
 /// every other request as `answer` says. Its ssh (a fixture process) runs.
-fn answering_fixture(answer: Answer) -> RemoteTransport {
+pub(super) fn answering_fixture(answer: Answer) -> RemoteTransport {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     let slowed = Arc::new(AtomicBool::new(false));
@@ -590,11 +591,13 @@ fn answering_fixture(answer: Answer) -> RemoteTransport {
                                 thread::sleep(Duration::from_secs(5));
                                 return;
                             }
-                            Answer::SlowOnce(delay) => {
-                                if !slowed.swap(true, Ordering::AcqRel) {
+                            Answer::SlowOnce(delay, later) => {
+                                if slowed.swap(true, Ordering::AcqRel) {
+                                    (later, serde_json::json!({}))
+                                } else {
                                     thread::sleep(delay);
+                                    (200, serde_json::json!({}))
                                 }
-                                (200, serde_json::json!({}))
                             }
                         }
                     };
@@ -732,115 +735,4 @@ fn a_probe_that_gets_no_real_answer_is_failed() {
         drop(lane);
         route.shutdown_fixture().unwrap();
     }
-}
-
-/// Card #886, review N1: after a wake or a network change every SSH route is
-/// probed at once (`probe_routes`). A route that answers is kept; one that
-/// answers with an error is replaced; one that misses (silent) is probed
-/// once more and kept if that answers, replaced if it misses again. The
-/// forks already handed out end with a replaced route, so their lanes
-/// reconnect through a new forward.
-#[test]
-fn a_wake_probe_replaces_a_route_only_on_a_failure_or_two_misses() {
-    let slow = Duration::from_secs(4);
-    for (label, answer, expected) in [
-        ("answers", Answer::After(Duration::ZERO), Probed::Kept),
-        (
-            "one miss, then answers",
-            Answer::SlowOnce(slow),
-            Probed::Kept,
-        ),
-        ("two misses", Answer::After(slow), Probed::Replaced),
-        ("an error status", Answer::Status(503), Probed::Replaced),
-        ("not HTTP", Answer::Junk, Probed::Replaced),
-    ] {
-        let slot: RouteSlot = Mutex::new(Some(answering_fixture(answer)));
-        let before = slot.lock().unwrap().as_ref().unwrap().generation();
-        let owner = slot.lock().unwrap().as_ref().unwrap().fork().unwrap();
-        assert_eq!(probe_route(&slot), expected, "{label}");
-        let now = slot
-            .lock()
-            .unwrap()
-            .as_ref()
-            .map(RemoteTransport::generation);
-        if expected == Probed::Kept {
-            assert_eq!(now, Some(before), "{label}");
-            assert!(owner.capability_route().is_ok(), "{label}");
-            drop(owner);
-            slot.lock()
-                .unwrap()
-                .take()
-                .unwrap()
-                .shutdown_fixture()
-                .unwrap();
-        } else {
-            assert_eq!(now, None, "{label}: the dead route was kept");
-            assert!(
-                owner.capability_route().is_err(),
-                "{label}: its lanes live on"
-            );
-        }
-    }
-    assert_eq!(probe_route(&Mutex::new(None)), Probed::Gone);
-}
-
-/// The wake probe runs every route side by side, so a slow machine does not
-/// hold up the others: two routes that each miss twice (about 5 s apiece)
-/// take about 5 s together.
-#[test]
-fn a_wake_probe_probes_every_route_side_by_side() {
-    let slow = Duration::from_secs(4);
-    let routes: Vec<SharedRoute> = [
-        Answer::After(Duration::ZERO),
-        Answer::After(slow),
-        Answer::After(slow),
-    ]
-    .into_iter()
-    .map(|answer| Arc::new(Mutex::new(Some(answering_fixture(answer)))))
-    .collect();
-    let started = std::time::Instant::now();
-    let probed = probe_each(&routes);
-    assert_eq!(probed, [Probed::Kept, Probed::Replaced, Probed::Replaced]);
-    assert!(
-        started.elapsed() < crate::tmux_ssh::PROOF_LIMIT * 3,
-        "one route at a time: {:?}",
-        started.elapsed()
-    );
-    routes[0]
-        .lock()
-        .unwrap()
-        .take()
-        .unwrap()
-        .shutdown_fixture()
-        .unwrap();
-}
-
-/// A route replaced while its wake probe ran (a discovery found it dead and
-/// opened another) is not the probe's to end: the probe leaves the new one.
-#[test]
-fn a_wake_probe_leaves_a_route_that_replaced_the_one_it_probed() {
-    let slot: SharedRoute = Arc::new(Mutex::new(Some(answering_fixture(Answer::After(
-        Duration::from_secs(4),
-    )))));
-    let swap = {
-        let slot = slot.clone();
-        thread::spawn(move || {
-            thread::sleep(Duration::from_secs(1));
-            let fresh = answering_fixture(Answer::After(Duration::ZERO));
-            slot.lock().unwrap().replace(fresh).unwrap()
-        })
-    };
-    assert_eq!(probe_route(&slot), Probed::Gone);
-    let old = swap.join().unwrap();
-    assert!(
-        slot.lock().unwrap().is_some(),
-        "the probe ended the new route"
-    );
-    old.shutdown_fixture().unwrap();
-    slot.lock()
-        .unwrap()
-        .take()
-        .unwrap()
-        .shutdown_fixture()
-        .unwrap();
 }

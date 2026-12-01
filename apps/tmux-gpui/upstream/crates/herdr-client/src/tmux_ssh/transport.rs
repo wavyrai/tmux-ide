@@ -187,7 +187,12 @@ impl RemoteTransport {
     /// (card #886). Only an exited ssh, a refused or closed connection, or an
     /// answer that is an error is [`Probe::Failed`].
     pub(crate) fn probe(&self) -> Probe {
-        let deadline = Instant::now() + PROOF_LIMIT;
+        self.probe_within(PROOF_LIMIT)
+    }
+    /// [`Self::probe`] with its own bound: a wake probe waits 15 s for any
+    /// answer before it counts a miss.
+    pub(crate) fn probe_within(&self, limit: Duration) -> Probe {
+        let deadline = Instant::now() + limit;
         if self.tunnel.check().is_err() {
             return Probe::Failed;
         }
