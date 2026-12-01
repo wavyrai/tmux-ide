@@ -110,7 +110,7 @@ describe("chat contract round-trips", () => {
   });
 
   it("keeps an item's truncated mark, and only as true", () => {
-    const cut = { ...items[2]!, truncated: true as const, originalChars: 90_000 };
+    const cut = { ...items[2]!, truncated: true as const, originalLength: 90_000 };
     expect(ChatSnapshotSchemaZ.parse(wire({ ...snapshot, items: [cut] })).items[0]).toEqual(cut);
     expect(
       ChatSnapshotSchemaZ.safeParse(
