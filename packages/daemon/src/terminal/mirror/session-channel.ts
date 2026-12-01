@@ -786,6 +786,8 @@ export class SessionChannel {
     await this.captureAttachedSessionIdentity();
     this.io.send("refresh-client -B 'tmux-ide-browser-icon:%*:#{@tmux_ide_browser_icon}'");
     this.io.send("refresh-client -B 'tmux-ide-reader:%*:#{@tmux_ide_reader}'");
+    // #892: a chat pane's badge appears when `tmux-ide chat` stamps its pane.
+    this.io.send("refresh-client -B 'tmux-ide-chat:%*:#{@tmux_ide_chat}'");
     // #718: a browser's controls appear, or a plain terminal browser starts or exits.
     this.io.send(
       "refresh-client -B 'tmux-ide-browser-kind:%*:#{@tmux_ide_browser_control}#{m:terminal-browse*,#{pane_current_command}}'",
@@ -3117,6 +3119,7 @@ export class SessionChannel {
       name === "subscription-changed" &&
       (rest.startsWith("tmux-ide-browser-icon ") ||
         rest.startsWith("tmux-ide-reader ") ||
+        rest.startsWith("tmux-ide-chat ") ||
         rest.startsWith("tmux-ide-browser-kind "))
     ) {
       this.scheduleSync();
@@ -3553,6 +3556,7 @@ export class SessionChannel {
           browserIcon: pane?.descriptor?.browserIcon ?? null,
           browserKind: pane?.descriptor?.browserKind ?? null,
           reader: pane?.descriptor?.reader ?? null,
+          chat: pane?.descriptor?.chat ?? null,
           left: leaf.left,
           top: leaf.top,
           width: leaf.width,
