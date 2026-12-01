@@ -194,9 +194,9 @@ fn type_everything(
 ) -> Vec<String> {
     cx.update(|_, cx| cx.write_to_clipboard(ClipboardItem::new_string("rm -rf x".into())));
     receiver.try_iter().for_each(drop);
-    // Shift-PageUp scrolls a terminal pane's history (`Input::Scroll`),
-    // which `queue_input` does not refuse on its own.
-    cx.simulate_keystrokes("q enter ctrl-c alt-b space tab cmd-v shift-pageup");
+    // Shift-End scrolls a terminal pane back to its live screen
+    // (`Input::Scroll`), which `queue_input` does not refuse on its own.
+    cx.simulate_keystrokes("q enter ctrl-c alt-b space tab cmd-v shift-end");
     cx.update(|window, cx| {
         view.update(cx, |view, cx| {
             use gpui::EntityInputHandler as _;

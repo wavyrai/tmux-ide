@@ -358,7 +358,6 @@ fn escape_in_find_returns_the_keyboard_to_the_reader(cx: &mut TestAppContext) {
         );
     });
     cx.simulate_keystrokes("escape");
-    draw(cx);
     assert!(!snapshot.read_with(cx, |view, _| view.reader_find_open()));
     cx.update(|window, cx| {
         assert!(
