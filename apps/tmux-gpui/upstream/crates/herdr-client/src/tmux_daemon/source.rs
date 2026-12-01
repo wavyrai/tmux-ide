@@ -76,17 +76,27 @@ pub fn probe_routes() {
         let spawned = std::thread::Builder::new()
             .name("tmux-route-probe".into())
             .spawn(move || {
-                std::thread::scope(|scope| {
-                    for route in &routes {
-                        scope.spawn(|| probe_route(route));
-                    }
-                });
+                probe_each(&routes);
                 PROBING.store(false, Ordering::Release);
             });
         if spawned.is_err() {
             PROBING.store(false, Ordering::Release);
         }
     }
+}
+/// Probes every route side by side: a slow route doesn't hold up the others.
+#[cfg(unix)]
+fn probe_each(routes: &[SharedRoute]) -> Vec<Probed> {
+    std::thread::scope(|scope| {
+        let probes: Vec<_> = routes
+            .iter()
+            .map(|route| scope.spawn(|| probe_route(route)))
+            .collect();
+        probes
+            .into_iter()
+            .map(|probe| probe.join().unwrap_or(Probed::Gone))
+            .collect()
+    })
 }
 /// What a wake probe did with one route.
 #[cfg(unix)]

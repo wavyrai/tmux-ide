@@ -783,3 +783,64 @@ fn a_wake_probe_replaces_a_route_only_on_a_failure_or_two_misses() {
     }
     assert_eq!(probe_route(&Mutex::new(None)), Probed::Gone);
 }
+
+/// The wake probe runs every route side by side, so a slow machine does not
+/// hold up the others: two routes that each miss twice (about 5 s apiece)
+/// take about 5 s together.
+#[test]
+fn a_wake_probe_probes_every_route_side_by_side() {
+    let slow = Duration::from_secs(4);
+    let routes: Vec<SharedRoute> = [
+        Answer::After(Duration::ZERO),
+        Answer::After(slow),
+        Answer::After(slow),
+    ]
+    .into_iter()
+    .map(|answer| Arc::new(Mutex::new(Some(answering_fixture(answer)))))
+    .collect();
+    let started = std::time::Instant::now();
+    let probed = probe_each(&routes);
+    assert_eq!(probed, [Probed::Kept, Probed::Replaced, Probed::Replaced]);
+    assert!(
+        started.elapsed() < crate::tmux_ssh::PROOF_LIMIT * 3,
+        "one route at a time: {:?}",
+        started.elapsed()
+    );
+    routes[0]
+        .lock()
+        .unwrap()
+        .take()
+        .unwrap()
+        .shutdown_fixture()
+        .unwrap();
+}
+
+/// A route replaced while its wake probe ran (a discovery found it dead and
+/// opened another) is not the probe's to end: the probe leaves the new one.
+#[test]
+fn a_wake_probe_leaves_a_route_that_replaced_the_one_it_probed() {
+    let slot: SharedRoute = Arc::new(Mutex::new(Some(answering_fixture(Answer::After(
+        Duration::from_secs(4),
+    )))));
+    let swap = {
+        let slot = slot.clone();
+        thread::spawn(move || {
+            thread::sleep(Duration::from_secs(1));
+            let fresh = answering_fixture(Answer::After(Duration::ZERO));
+            slot.lock().unwrap().replace(fresh).unwrap()
+        })
+    };
+    assert_eq!(probe_route(&slot), Probed::Gone);
+    let old = swap.join().unwrap();
+    assert!(
+        slot.lock().unwrap().is_some(),
+        "the probe ended the new route"
+    );
+    old.shutdown_fixture().unwrap();
+    slot.lock()
+        .unwrap()
+        .take()
+        .unwrap()
+        .shutdown_fixture()
+        .unwrap();
+}
