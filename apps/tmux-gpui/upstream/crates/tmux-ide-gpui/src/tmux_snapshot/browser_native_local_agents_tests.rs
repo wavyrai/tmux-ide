@@ -38,6 +38,7 @@ pub(super) fn agent() -> ObservedAgent {
         }),
         interaction_endpoint: None,
         team: None,
+        chat: None,
     }
 }
 pub(super) fn ready() -> Gate {
@@ -646,4 +647,36 @@ fn a_click_on_a_moved_agent_in_a_workspace_says_so_in_the_status() {
     );
     assert_ne!(local.state.status, AGENT_MOVED);
     assert!(local.agents.refused_status.is_none());
+}
+
+/// Card #896: a chat's facts reach its row, its words cut to the roster's
+/// display bounds and an empty one dropped; a terminal agent's row has none.
+#[test]
+fn a_chats_facts_reach_its_row_within_the_display_bounds() {
+    let mut gate = ready();
+    assert_eq!(gate.publication().rows[0].chat, None, "a terminal agent");
+    let long = format!("Run\n{}", "x".repeat(200));
+    for (text, shown) in [
+        (
+            Some("Run pnpm build".to_owned()),
+            Some("Run pnpm build".to_owned()),
+        ),
+        (Some(long), Some(format!("Run{}", "x".repeat(157)))),
+        (Some("\n".to_owned()), None),
+        (None, None),
+    ] {
+        let Observed::Ready(observed) = &mut gate.slots[0].observed else {
+            panic!("ready");
+        };
+        observed.agents[0].chat = Some(herdr_client::tmux_daemon::ObservedChat {
+            status_text: text.clone(),
+        });
+        let roster = gate.publication();
+        assert!(roster.valid(), "{text:?}");
+        assert_eq!(
+            roster.rows[0].chat,
+            Some(home_agents::Chat { status_text: shown }),
+            "{text:?}"
+        );
+    }
 }

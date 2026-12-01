@@ -280,11 +280,31 @@ impl SnapshotView {
         } else {
             format!("{index}-{row}-{n}")
         };
-        let (chip_id, probe_id, asks_id) = (
+        let (chip_id, probe_id, asks_id, chat_id) = (
             format!("fleet-session-agent-{suffix}"),
             format!("fleet-session-agent-{suffix}"),
             format!("fleet-session-asks-{suffix}"),
+            format!("fleet-session-chat-{suffix}"),
         );
+        let mark = bezel_ui::icons::icon(bezel_ui::icons::Icon::asset(
+            crate::tmux_snapshot::pane_chrome::agent_icon_path(agent.harness.as_deref()),
+        ))
+        .size(px(CHIP_MARK))
+        .flex_none()
+        .text_color(if asks { rgb(ink).into() } else { bezel.text });
+        // A chat wears the chat badge on its agent's mark; a terminal agent
+        // keeps the bare mark (#895 decision 6).
+        let mark = match agent.chat {
+            Some(_) => div()
+                .debug_selector(move || chat_id.clone())
+                .relative()
+                .flex_none()
+                .size(px(CHIP_MARK))
+                .child(mark)
+                .child(crate::chat_kit::mark::chat_badge(CHIP_MARK, &bezel))
+                .into_any_element(),
+            None => mark.into_any_element(),
+        };
         div()
             .id(SharedString::from(chip_id.clone()))
             .debug_selector(move || chip_id.clone())
@@ -305,14 +325,7 @@ impl SnapshotView {
                     .text_color(rgb(ink)),
                 false => chip.border_color(bezel.border),
             })
-            .child(
-                bezel_ui::icons::icon(bezel_ui::icons::Icon::asset(
-                    crate::tmux_snapshot::pane_chrome::agent_icon_path(agent.harness.as_deref()),
-                ))
-                .size(px(12.))
-                .flex_none()
-                .text_color(if asks { rgb(ink).into() } else { bezel.text }),
-            )
+            .child(mark)
             .child(
                 div()
                     .max_w(px(CHIP_NAME_MAX))
@@ -332,20 +345,32 @@ impl SnapshotView {
                         }))
                         // Full strength, but tagged when it may be old (#362).
                         .map(|asks| {
-                            let words = if last_known {
-                                format!(
-                                    "· Needs input · {}",
-                                    crate::tmux_snapshot::agent_indicator::LAST_KNOWN
-                                )
-                            } else {
-                                "· Needs input".into()
+                            // A chat names the permission it waits on (#896).
+                            let mut words = match agent
+                                .chat
+                                .as_ref()
+                                .and_then(|chat| chat.status_text.as_deref())
+                            {
+                                Some(text) => format!("· Needs input: {text}"),
+                                None => "· Needs input".into(),
                             };
+                            if last_known {
+                                words.push_str(&format!(
+                                    " · {}",
+                                    crate::tmux_snapshot::agent_indicator::LAST_KNOWN
+                                ));
+                            }
                             let key = format!("fleet-session-asks-{suffix}");
                             asks.children(design::text_probe(move || key.clone(), words.clone()))
                                 .child(words)
                         }),
                 ),
-                false => chip.child(self.agent_chip_state(agent, unavailable, last_known)),
+                false => chip.child(self.agent_chip_state(
+                    agent,
+                    unavailable,
+                    last_known,
+                    format!("fleet-session-state-{suffix}"),
+                )),
             })
             .when(enabled, |line| {
                 line.cursor_pointer()
@@ -403,6 +428,9 @@ impl SnapshotView {
             .child(div().flex_none().w(px(HINT_WIDTH)))
     }
 }
+
+/// A chip's mark, a chat's badged one included: 12 pt.
+const CHIP_MARK: f32 = 12.;
 
 /// A needs-input chip's wash and the ink of its words: the attention
 /// colour at 14% over the canvas, and that colour moved only as far as it

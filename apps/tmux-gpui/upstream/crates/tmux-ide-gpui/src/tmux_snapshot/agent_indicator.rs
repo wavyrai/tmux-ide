@@ -53,6 +53,19 @@ fn label(row: &Row, unavailable: bool) -> &'static str {
         _ => "Idle",
     }
 }
+/// A Home chip's state words: a chat that is not waiting says why it
+/// stopped ("Agent exited") where an agent says "Failed" (#896).
+fn chip_words(row: &Row, unavailable: bool) -> String {
+    let words = label(row, unavailable);
+    match row
+        .chat
+        .as_ref()
+        .and_then(|chat| chat.status_text.as_deref())
+    {
+        Some(text) if !unavailable && words != "Needs input" => text.to_owned(),
+        _ => words.to_owned(),
+    }
+}
 /// The one colour "needs input" wears everywhere, in every theme: the agent's
 /// badge and Home's pill (#705).
 pub(super) fn attention_ink(theme: &crate::config::Theme) -> u32 {
@@ -256,13 +269,21 @@ impl SnapshotView {
         row: &Row,
         unavailable: bool,
         last_known: bool,
+        probe: String,
     ) -> AnyElement {
         let theme = self.theme();
-        let words = label(row, unavailable);
+        let words = chip_words(row, unavailable);
         let ink: Hsla = if !last_known && !unavailable && matches!(row.status, Status::Failed) {
             rgb(color(row, unavailable, &theme, Plate::Chrome)).into()
         } else {
             rgb(theme.ink(theme.muted)).into()
+        };
+        let spinning = animated(row, unavailable) && !last_known;
+        // The words as drawn: after the spinner, or after a dot.
+        let words = if spinning {
+            words
+        } else {
+            format!("· {words}")
         };
         let state = div()
             .debug_selector(|| "agent-badge".into())
@@ -270,15 +291,19 @@ impl SnapshotView {
             .flex()
             .items_center()
             .text_color(ink)
-            .children(super::design::ink_probe(|| "agent-chip-state".into()));
-        if animated(row, unavailable) && !last_known {
+            .children(super::design::ink_probe(|| "agent-chip-state".into()))
+            .children(super::design::text_probe(
+                move || probe.clone(),
+                words.clone(),
+            ));
+        if spinning {
             state
                 .gap(px(2.))
                 .child(self.agent_glyph(row, unavailable, last_known))
                 .child(words)
                 .into_any_element()
         } else {
-            state.child(format!("· {words}")).into_any_element()
+            state.child(words).into_any_element()
         }
     }
     /// A sidebar pane row's state (#746): the full pill only when the agent
@@ -357,6 +382,9 @@ impl SnapshotView {
             })
     }
 }
+#[cfg(test)]
+#[path = "chat_rows_tests.rs"]
+mod chat_rows_tests;
 #[cfg(test)]
 #[path = "agents_last_known_sites_tests.rs"]
 mod last_known_sites_tests;

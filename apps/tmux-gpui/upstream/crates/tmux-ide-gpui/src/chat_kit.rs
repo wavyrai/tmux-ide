@@ -15,7 +15,7 @@ pub(crate) mod fixtures;
 pub(crate) mod gallery;
 mod header;
 pub(crate) mod keys;
-mod mark;
+pub(crate) mod mark;
 pub(crate) mod model;
 mod not_installed;
 pub(crate) mod pane;
