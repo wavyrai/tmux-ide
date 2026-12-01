@@ -464,9 +464,12 @@ describe("chat lane: commands", () => {
     ]);
     const item = session.snapshot().items.find((candidate) => candidate.type === "permission");
     expect(item).toMatchObject({ state: { status: "answered", optionId: "reject" } });
-    expect(
-      item?.type === "permission" && item.state.status === "answered" && item.state.by,
-    ).toMatch(/^lane:/u);
+    const user = session.snapshot().items.find((candidate) => candidate.type === "user");
+    // Lane one sent the prompt and the winning answer, so both carry its viewer name.
+    expect(item?.type === "permission" && item.state.status === "answered" && item.state.by).toBe(
+      user?.type === "user" && user.by,
+    );
+    expect(user?.type === "user" && user.by).toMatch(/^lane:/u);
   });
 
   it("names each lane as a different viewer", async () => {
@@ -574,6 +577,21 @@ describe("chat lane: hostile and broken clients", () => {
     const { fixture, chatId } = await withChat();
     const lane = await open(fixture, { hello: false });
     lane.send({ type: "subscribe", chatId, afterSeq: null });
+    expect((await lane.closed).code).toBe(1008);
+    expect(lane.frames).toEqual([]);
+  });
+
+  it("keeps a lane that said hello open past the hello timeout", async () => {
+    const fixture = await start({ helloTimeoutMs: 50 });
+    const lane = await open(fixture);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(lane.ws.readyState).toBe(WebSocket.OPEN);
+  });
+
+  it("closes a lane on a binary frame even when it holds a valid frame", async () => {
+    const fixture = await start();
+    const lane = await open(fixture, { hello: false });
+    lane.ws.send(Buffer.from(JSON.stringify({ type: "hello", version: 1 })));
     expect((await lane.closed).code).toBe(1008);
     expect(lane.frames).toEqual([]);
   });
