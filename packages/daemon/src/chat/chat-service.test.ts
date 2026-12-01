@@ -1,0 +1,184 @@
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterAll, afterEach, describe, expect, it } from "vitest";
+import {
+  CLAUDE_HOST_SESSION,
+  DAEMON_PRIVATE,
+  KEPT,
+  OTHER_HOST,
+} from "./__fixtures__/agent-env-names.js";
+import { createFixtureReaper } from "./__fixtures__/fixture-reaper.js";
+import { ChatService, type ChatHarness } from "./chat-service.js";
+
+const FIXTURE = fileURLToPath(new URL("./__fixtures__/fake-acp-agent.mjs", import.meta.url));
+
+const fakeHarness: ChatHarness = {
+  id: "custom",
+  launch: (env) => ({ command: process.execPath, args: [FIXTURE], env: { ...env, ...reaper.env } }),
+  probeLogin: async () => ({ kind: "api_key", label: "Claude API key" }),
+};
+
+const missingHarness: ChatHarness = {
+  id: "claude-code",
+  launch: (env) => ({ command: "/nonexistent/claude-agent-acp-891", args: [], env }),
+};
+
+const dirs: string[] = [];
+const services: ChatService[] = [];
+const reaper = createFixtureReaper();
+
+function groupAlive(pgid: number): boolean {
+  try {
+    process.kill(-pgid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Force stops every chat a test started and waits until each agent's process group is gone. */
+async function stopEveryChat(): Promise<number[]> {
+  const sessions = services.splice(0).flatMap((chats) => chats.list());
+  const groups = sessions.flatMap((session) => {
+    const pid = session.agentPid();
+    return pid === null ? [] : [pid];
+  });
+  await Promise.all(
+    sessions.map((session) =>
+      Promise.race([session.forceStop(), new Promise((resolve) => setTimeout(resolve, 2000))]),
+    ),
+  );
+  const deadline = Date.now() + 5000;
+  while (groups.some(groupAlive) && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  return groups.filter(groupAlive);
+}
+
+afterEach(async () => {
+  let left: number[];
+  try {
+    left = await stopEveryChat();
+  } finally {
+    await reaper.reap();
+    while (dirs.length > 0) rmSync(dirs.pop()!, { recursive: true, force: true });
+  }
+  expect(left, "process groups still running after every chat was stopped").toEqual([]);
+});
+
+afterAll(() => {
+  const left = reaper.alive();
+  reaper.dispose();
+  expect(left).toEqual([]);
+});
+
+function service(): { service: ChatService; root: string; cwd: string } {
+  const dir = mkdtempSync(join(tmpdir(), "chat-891-svc-"));
+  dirs.push(dir);
+  const root = join(dir, "chats");
+  const chats = new ChatService({
+    root,
+    harnesses: [fakeHarness, missingHarness],
+    timings: { closeGraceMs: 500, termGraceMs: 500 },
+  });
+  services.push(chats);
+  return { service: chats, root, cwd: dir };
+}
+
+function isAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+describe("ChatService", () => {
+  it("creates a chat, finds it by id, and close stops the agent and keeps the history", async () => {
+    const { service: chats, root, cwd } = service();
+    const created = await chats.create({ harness: "custom", cwd });
+    if (!created.ok) throw new Error(created.reason);
+    const session = created.session;
+    expect(chats.get(session.chatId)).toBe(session);
+    expect(session.status()).toMatchObject({
+      phase: "idle",
+      login: { kind: "api_key", label: "Claude API key" },
+    });
+    await session.prompt({ viewer: "v", text: "hello" });
+    await session.settled();
+    const pid = session.agentPid()!;
+    await chats.closeAll();
+    expect(isAlive(pid)).toBe(false);
+    expect(session.status().phase).toBe("stopped");
+    expect(existsSync(join(root, session.chatId, "snapshot.json"))).toBe(true);
+    expect(await session.prompt({ viewer: "v", text: "again" })).toEqual({
+      ok: false,
+      reason: "closed",
+    });
+  });
+
+  it("fails a chat whose adapter is not installed, and installs nothing", async () => {
+    const { service: chats, cwd } = service();
+    const created = await chats.create({ harness: "claude-code", cwd });
+    expect(created.ok).toBe(false);
+    expect(created.session?.status().phase).toBe("failed");
+    const error = created.session?.snapshot().items.find((item) => item.type === "error");
+    expect(error).toMatchObject({ text: expect.stringContaining("could not start") });
+  });
+
+  it("refuses an unknown harness", async () => {
+    const { cwd } = service();
+    const narrow = new ChatService({ root: join(cwd, "other"), harnesses: [fakeHarness] });
+    services.push(narrow);
+    expect(await narrow.create({ harness: "claude-code", cwd })).toMatchObject({
+      ok: false,
+      session: null,
+    });
+  });
+
+  it("gives the agent and the probe the host env minus daemon secrets and Claude host-session variables", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "chat-891-env-"));
+    dirs.push(dir);
+    const logFile = join(dir, "agent.jsonl");
+    writeFileSync(logFile, "");
+    const probed: string[][] = [];
+    const harness: ChatHarness = {
+      id: "custom",
+      launch: (env) => ({
+        command: process.execPath,
+        args: [FIXTURE],
+        env: { ...env, ...reaper.env, FAKE_ACP_LOG: logFile },
+      }),
+      probeLogin: async (env) => {
+        probed.push(Object.keys(env));
+        return { kind: "signed_out", label: "Signed out" };
+      },
+    };
+    const stripped = [...DAEMON_PRIVATE, ...CLAUDE_HOST_SESSION, ...OTHER_HOST];
+    const chats = new ChatService({
+      root: join(dir, "chats"),
+      harnesses: [harness],
+      env: {
+        ...KEPT,
+        PATH: process.env.PATH ?? "",
+        HOME: dir,
+        ...Object.fromEntries(stripped.map((name) => [name, `planted-${name}`])),
+      },
+    });
+    services.push(chats);
+    const created = await chats.create({ harness: "custom", cwd: dir });
+    if (!created.ok) throw new Error(created.reason);
+    const first = JSON.parse(readFileSync(logFile, "utf8").split("\n")[0]!) as {
+      envKeys: string[];
+    };
+    expect(probed).toHaveLength(1);
+    for (const keys of [first.envKeys, probed[0]!]) {
+      expect(keys.filter((key) => stripped.includes(key))).toEqual([]);
+      expect(keys).toEqual(expect.arrayContaining(Object.keys(KEPT)));
+    }
+    await chats.closeAll();
+  });
+});
