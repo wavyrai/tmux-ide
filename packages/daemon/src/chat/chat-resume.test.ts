@@ -192,6 +192,24 @@ describe("chat restart recovery", () => {
     expect(session.agentPid()).not.toBeNull();
   });
 
+  it("resumes on Resume alone, with no prompt, and a second Resume is a no-op", async () => {
+    const host = machine({ loadSession: true });
+    const { chatId } = await chatInterruptedBy(
+      host,
+      "hang",
+      (session) => session.status().phase === "running",
+    );
+    const session = host.daemon().restore({ chatId })!;
+    const before = methods(host.agentLog());
+
+    expect(await session.resume()).toEqual({ ok: true });
+    expect(methods(host.agentLog()).slice(before.length)).toEqual(["initialize", "session/load"]);
+    expect(session.status().phase).toBe("idle");
+    expect(session.agentPid()).not.toBeNull();
+    expect(await session.resume()).toEqual({ ok: true });
+    expect(methods(host.agentLog()).slice(before.length)).toEqual(["initialize", "session/load"]);
+  });
+
   it("starts a new session and says so when the agent cannot load sessions", async () => {
     const host = machine({ loadSession: false });
     const { chatId } = await chatInterruptedBy(

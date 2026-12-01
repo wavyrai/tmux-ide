@@ -13,6 +13,8 @@ import {
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { WebSocket } from "ws";
+import { CHAT_LANE_PATH, CHAT_LANE_SUBPROTOCOL } from "@tmux-ide/contracts";
 import { startEmbeddedDaemon, type EmbeddedDaemonHandle } from "../daemon-embed.ts";
 
 /**
@@ -205,8 +207,44 @@ describe.skipIf(!hasTmux).sequential("chat panes through the daemon, live tmux",
       );
     });
 
+    // One ChatService: the lane serves the chat the action made, and a
+    // prompt sent on the lane shows in the pane.
+    const lane = new WebSocket(
+      `${handle.apiBaseUrl.replace(/^http/u, "ws")}${CHAT_LANE_PATH}`,
+      CHAT_LANE_SUBPROTOCOL,
+      { headers: { Authorization: `Bearer ${ownerToken}` } },
+    );
+    const laneFrames: Array<{ type: string; chatId?: string }> = [];
+    lane.on("message", (data) => laneFrames.push(JSON.parse(String(data)) as never));
+    await new Promise((resolve, reject) => {
+      lane.once("open", resolve);
+      lane.once("error", reject);
+    });
+    lane.send(JSON.stringify({ type: "hello", version: 1 }));
+    await waitFor(() => laneFrames.some((frame) => frame.type === "ready"), "the lane's ready");
+    lane.send(JSON.stringify({ type: "subscribe", chatId, afterSeq: null }));
+    await waitFor(
+      () => laneFrames.some((frame) => frame.type === "snapshot" && frame.chatId === chatId),
+      "the lane's snapshot of the action's chat",
+    );
+    lane.send(
+      JSON.stringify({
+        type: "command",
+        requestId: "r1",
+        chatId,
+        command: { type: "prompt", clientMsgId: "m1", text: "from the lane" },
+      }),
+    );
+    await waitFor(
+      () => screen(pane).includes("echo: from the lane"),
+      "the lane's turn in the pane",
+    );
+    lane.close();
+
+    const runningLines = () => screen(pane).split("[running]").length - 1;
+    const runningBefore = runningLines();
     type(pane, "hang");
-    await waitFor(() => screen(pane).includes("[running]"), "the hang turn");
+    await waitFor(() => runningLines() > runningBefore, "the hang turn");
     await handle.stop({ gracefulMs: 100 });
     handle = null;
     await waitFor(() => screen(pane).includes("daemon unavailable"), "the placeholder to notice");
