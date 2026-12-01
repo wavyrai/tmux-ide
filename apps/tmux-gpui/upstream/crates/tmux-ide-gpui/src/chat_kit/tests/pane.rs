@@ -22,6 +22,7 @@ fn open(
     cx.update(crate::chat_kit::style::install_theme);
     let (pane, cx) = cx.add_window_view(|window, cx| ChatPane::new(vm, window, cx));
     cx.simulate_resize(size(px(width), px(800.)));
+    draw(cx);
     let events: Events = Rc::default();
     let sink = events.clone();
     cx.update(|window, cx| {
@@ -33,6 +34,11 @@ fn open(
         window.focus(&field.focus_handle(cx), cx);
     });
     draw(cx);
+    let focused = cx.update(|window, cx| {
+        let field = pane.read(cx).field().clone();
+        field.focus_handle(cx).is_focused(window)
+    });
+    assert!(focused, "the composer's field has the keys");
     (pane, events, cx)
 }
 
@@ -106,6 +112,7 @@ fn cmd_return_allows_and_cmd_backspace_denies_from_the_composer(cx: &mut TestApp
     let (pane, events, cx) = open(cx, fixtures::state(2), 700.);
     assert!(shown(cx, "chat-permission"));
     cx.simulate_input("half a thought");
+    assert_eq!(text(&pane, cx), "half a thought");
     cx.simulate_keystrokes("cmd-backspace");
     // The field keeps its draft: the key went to the permission.
     assert_eq!(text(&pane, cx), "half a thought");
