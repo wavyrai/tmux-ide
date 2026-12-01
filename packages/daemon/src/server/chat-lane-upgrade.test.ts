@@ -831,45 +831,58 @@ describe("chat lane: hostile and broken clients", () => {
     expect(again.ws.readyState).toBe(WebSocket.OPEN);
   });
 
-  it("keeps at most one waiting subscribe per chat while the viewer is not reading", async () => {
-    const { fixture, session, chatId } = await withChat(
-      {},
-      { maxBufferedBytes: 64, itemTextMax: 10_000_000 },
-    );
-    for (let index = 0; index < 10; index += 1) {
-      await session.prompt({ viewer: "test", text: `echo ${"s".repeat(100_000)} ${index}` });
-      await session.settled();
-    }
+  it("keeps at most one waiting subscribe per chat while the send buffer is full", async () => {
+    const room = { value: true };
+    const { fixture, chatId } = await withChat({}, { catchUpRoom: () => room.value });
     const lane = await open(fixture);
-    // The client stops reading: the first snapshot (about 2 MB) stays in the send buffer.
-    lane.ws.pause();
+    lane.send({ type: "subscribe", chatId, afterSeq: null });
+    await until(lane, (frame) => frame.type === "snapshot");
+    // The buffer is full: 30 more asks for the same chat.
+    room.value = false;
     for (let index = 0; index < 30; index += 1) {
       lane.send({ type: "subscribe", chatId, afterSeq: null });
     }
-    const deadline = Date.now() + 5000;
-    while (fixture.boundary.stats().pending < 1 && Date.now() < deadline) {
-      await new Promise((resolve) => setTimeout(resolve, 10));
-    }
-    await new Promise((resolve) => setTimeout(resolve, 100));
-    // The later asks replaced the first subscription and each other: one waits.
+    // Frames are handled in order, so after this answer all 30 have been.
+    expect(await command(lane, chatId, "c1", { type: "cancel" })).toMatchObject({
+      type: "refused",
+    });
+    // They replaced the live subscription and each other: one waits.
     expect(fixture.boundary.stats()).toMatchObject({ subscriptions: 0, pending: 1 });
-    lane.ws.resume();
-    await until(
-      lane,
-      (frame) =>
-        frame.type === "snapshot" &&
-        lane.frames.filter((candidate) => candidate.type === "snapshot").length === 2,
-      10_000,
-    );
-    await new Promise((resolve) => setTimeout(resolve, 200));
-    // The first snapshot, then the one waiting subscribe: 30 asks cost two snapshots.
+    expect(lane.frames.filter((frame) => frame.type === "snapshot")).toHaveLength(1);
+    room.value = true;
+    // Any frame lets the waiting subscribe start.
+    lane.send({ type: "unsubscribe", chatId: "chat_other" });
+    await until(lane, () => lane.frames.filter((frame) => frame.type === "snapshot").length === 2);
+    expect(await command(lane, chatId, "c2", { type: "cancel" })).toMatchObject({
+      type: "refused",
+    });
     expect(lane.frames.filter((frame) => frame.type === "snapshot")).toHaveLength(2);
     expect(fixture.boundary.stats()).toMatchObject({ subscriptions: 1, pending: 0 });
-    // The chat counts this lane once: the replaced subscription was detached.
     const counts = lane.frames.flatMap((frame) =>
       frame.type === "event" && frame.event.type === "viewer.count" ? [frame.event.count] : [],
     );
     expect(counts.at(-1)).toBe(1);
+  });
+
+  it("counts waiting subscribes toward the cap, and drops one on unsubscribe", async () => {
+    const { fixture, chatId } = await withChat(
+      {},
+      { catchUpRoom: () => false, maxSubscriptions: 1 },
+    );
+    const second = await fakeChat();
+    fixture.chats.set(second.chatId, second);
+    const lane = await open(fixture);
+    lane.send({ type: "subscribe", chatId, afterSeq: null });
+    lane.send({ type: "subscribe", chatId: second.chatId, afterSeq: null });
+    expect(await until(lane, (frame) => frame.type === "subscribe.refused")).toMatchObject({
+      chatId: second.chatId,
+      reason: "too_many_subscriptions",
+    });
+    expect(fixture.boundary.stats()).toMatchObject({ subscriptions: 0, pending: 1 });
+    lane.send({ type: "unsubscribe", chatId });
+    await command(lane, chatId, "c1", { type: "cancel" });
+    expect(fixture.boundary.stats()).toMatchObject({ subscriptions: 0, pending: 0 });
+    expect(lane.frames.some((frame) => frame.type === "snapshot")).toBe(false);
   });
 
   it("closes every lane with 1001 when the daemon shuts the lane", async () => {

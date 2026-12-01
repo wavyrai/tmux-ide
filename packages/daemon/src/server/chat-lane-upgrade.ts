@@ -68,6 +68,11 @@ export interface ChatLaneOptions {
   readonly maxReplayBytes?: number;
   /** Each long text of an item in a snapshot keeps this many characters (`truncated`). */
   readonly itemTextMax?: number;
+  /**
+   * Whether a waiting subscribe may start, given the lane's send buffer.
+   * Defaults to "the buffer is at most maxBufferedBytes"; tests replace it.
+   */
+  readonly catchUpRoom?: (bufferedAmount: number) => boolean;
 }
 
 export interface ChatLaneBoundary {
@@ -164,6 +169,8 @@ export function attachChatLane(server: Server, options: ChatLaneOptions): ChatLa
   const maxReplayEvents = options.maxReplayEvents ?? CHAT_LANE_MAX_REPLAY_EVENTS;
   const maxReplayBytes = options.maxReplayBytes ?? CHAT_LANE_MAX_REPLAY_BYTES;
   const itemTextMax = options.itemTextMax ?? CHAT_SNAPSHOT_ITEM_TEXT_MAX_CHARS;
+  const catchUpRoom =
+    options.catchUpRoom ?? ((bufferedAmount: number) => bufferedAmount <= maxBuffered);
   const wss = new WebSocketServer({
     noServer: true,
     clientTracking: false,
@@ -250,7 +257,7 @@ export function attachChatLane(server: Server, options: ChatLaneOptions): ChatLa
 
     /** Starts waiting subscribes, oldest first, while the send buffer has room. */
     const pump = (): void => {
-      while (!ended && pending.size > 0 && ws.bufferedAmount <= maxBuffered) {
+      while (!ended && pending.size > 0 && catchUpRoom(ws.bufferedAmount)) {
         const [chatId, afterSeq] = pending.entries().next().value!;
         pending.delete(chatId);
         start(chatId, afterSeq);
@@ -328,7 +335,7 @@ export function attachChatLane(server: Server, options: ChatLaneOptions): ChatLa
       );
     };
 
-    ws.on("message", (data, binary) => {
+    const handleFrame = (data: RawData, binary: boolean): void => {
       const frame = parseFrame(data, binary);
       if (frame === null || !options.isCurrent() || greeted !== (frame.type !== "hello")) {
         shut(POLICY, "unexpected frame");
@@ -362,6 +369,11 @@ export function attachChatLane(server: Server, options: ChatLaneOptions): ChatLa
           return never;
         }
       }
+    };
+    ws.on("message", (data, binary) => {
+      handleFrame(data, binary);
+      // Any frame is a chance for a waiting subscribe whose turn has come.
+      pump();
     });
     ws.on("close", end);
     ws.on("error", end);
