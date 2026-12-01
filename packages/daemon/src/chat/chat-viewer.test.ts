@@ -145,6 +145,7 @@ describe("tmux-ide chat viewer over the socket", () => {
     expect(out).toContain("> stream please\n");
     expect(out).toContain("(thinking) thinking\n");
     expect(out).toContain("\nHello world\n");
+    expect(out.match(/Hel/g)).toHaveLength(1);
     expect(out).toContain("== stream please [running] ==");
     await viewer.waitForText("== stream please [idle] ==");
   });
@@ -202,6 +203,8 @@ describe("tmux-ide chat viewer over the socket", () => {
     const first = await startSocket(path, chats);
     const viewer = startViewer(path, session.chatId);
     await viewer.waitForText("[idle]");
+    viewer.type("before the outage");
+    await viewer.waitForText("echo: before the outage");
     await first.close();
     await viewer.waitForText("-- daemon unavailable, reconnecting\n", "the outage line");
     await session.prompt({ viewer: "test", text: "while you were away" });
@@ -214,6 +217,8 @@ describe("tmux-ide chat viewer over the socket", () => {
     await viewer.waitForText("echo: while you were away", "the missed turn");
     viewer.type("back again");
     await viewer.waitForText("echo: back again", "a prompt after the reconnect");
+    // afterSeq picks up where the viewer left off: nothing is printed twice.
+    expect(viewer.text().match(/echo: before the outage/g)).toHaveLength(1);
   });
 
   it("after a daemon restart, retries an unknown chat and reprints the restored transcript", async () => {
