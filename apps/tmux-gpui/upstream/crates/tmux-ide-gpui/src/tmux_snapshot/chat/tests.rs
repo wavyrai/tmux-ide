@@ -432,22 +432,17 @@ fn keys_in_the_composer_never_reach_the_pane_selected_after_it(cx: &mut TestAppC
             .any(|c| matches!(c, ChatCommand::Prompt { text, .. } if text == "ls")),
         "the composer still sent its message"
     );
-    // The chat closes: its panel and composer go, and the terminal of the
-    // selected pane takes the focus back. Only then do keys reach a pane,
-    // and only that one, never the chat's placeholder.
+    // The chat closes while its composer has the keyboard: the panel and
+    // the composer go, and input waits for a click (#865 round 2), so the
+    // next keys reach no pane at all.
     view.update(cx, |view, cx| {
         view.browser_state.chat_panes.clear();
         cx.notify();
     });
     draw(cx);
     assert!(view.read_with(cx, |view, _| view.panels.get("pane-a").is_none()));
-    let terminal = cx.update(|window, cx| view.read(cx).terminal_focus.is_focused(window));
-    cx.simulate_keystrokes("x");
-    let reached = inputs(&receiver);
-    match terminal {
-        true => assert_eq!(reached, ["pane-b:Text(\"x\")"]),
-        false => assert_eq!(reached, Vec::<String>::new()),
-    }
+    cx.simulate_keystrokes("x enter");
+    assert_eq!(inputs(&receiver), Vec::<String>::new());
 }
 
 /// With the terminal's focus on a selected chat pane, typing moves into the
