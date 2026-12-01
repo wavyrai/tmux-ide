@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+Installer:
+
+- An install or update no longer stops with "Eight retained releases reached". When eight releases are kept, `install.sh` and `tmux-ide update` remove the old ones by themselves, with the rules `--prune --yes` uses: the current and previous releases and any release a running process uses are kept. The installer prints how many it removed and goes on. It still stops, naming each release that blocks it, only when none can be removed safely. `--prune --yes` is unchanged.
+- `TMUX_IDE_NO_DAEMON_UPGRADE=1` in the environment no longer makes `--rollback`, `--prune --yes` and `--uninstall` fail with "--no-daemon-upgrade is only valid when installing". The variable applies to installs and updates only. The `--no-daemon-upgrade` flag is still refused with those actions.
+
 ## 2.9.29
 
 Daemon and CLI:
