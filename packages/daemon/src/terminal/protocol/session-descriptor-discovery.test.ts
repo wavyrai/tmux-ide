@@ -358,6 +358,58 @@ it("drops a reader whose file name has a C1 control character, keeping the pane"
   ).toMatchObject({ runtimePaneId: "%3", reader: null });
 });
 
+describe("chat panes (#892)", () => {
+  const option = (pid: number = process.pid, harness = "claude-code") =>
+    JSON.stringify({ version: 1, pid, chatId: "chat_abc", harness });
+  // tmux `qa` escapes the option as one argument.
+  const quoted = (value: string) => `"${value.replaceAll("\\", "\\\\").replaceAll('"', '\\"')}"`;
+  const record = (chat: string, panePid: number = process.pid) =>
+    `${line("%3")}\tmanual\t\t\t${panePid}\t\t0\t${chat}`;
+
+  it("reads @tmux_ide_chat as the last field, after the pane pid it is tied to", () => {
+    expect(
+      SESSION_PANE_DESCRIPTOR_FORMAT.endsWith("\t#{pane_floating_flag}\t#{qa:@tmux_ide_chat}"),
+    ).toBe(true);
+    expect(SESSION_PANE_DESCRIPTOR_FORMAT.split("\t")).toHaveLength(28);
+  });
+
+  it("gives a live chat pane its badge", () => {
+    expect(parseSessionPaneDescriptors([record(quoted(option()))])[0]).toMatchObject({
+      runtimePaneId: "%3",
+      floating: false,
+      chat: { chatId: "chat_abc", harness: "claude-code" },
+    });
+    expect(
+      parseSessionPaneDescriptors([record(quoted(option(process.pid, "custom")))])[0]?.chat,
+    ).toEqual({ chatId: "chat_abc", harness: "custom" });
+  });
+
+  it("gives no badge for an option another process set, a dead one or a malformed one", () => {
+    const dead = 2 ** 31 - 2;
+    for (const [chat, panePid] of [
+      [quoted(option()), process.pid + 1],
+      [quoted(option(dead)), dead],
+      [quoted(option(process.pid, "codex")), process.pid],
+      ["bad", process.pid],
+      ["", process.pid],
+    ] as const)
+      expect(parseSessionPaneDescriptors([record(chat, panePid)])[0]).toMatchObject({
+        runtimePaneId: "%3",
+        chat: null,
+      });
+  });
+
+  it("still reads an older reply without the field, with no badge", () => {
+    const older = `${line("%3")}\tmanual\t\t\t${process.pid}\t\t1`;
+    expect(older.split("\t")).toHaveLength(27);
+    expect(parseSessionPaneDescriptors([older])[0]).toMatchObject({
+      runtimePaneId: "%3",
+      floating: true,
+      chat: null,
+    });
+  });
+});
+
 describe("sameSessionPaneInventory (#730)", () => {
   const fields = SESSION_PANE_DESCRIPTOR_FORMAT.split("\t");
   const row = (change: Record<number, string> = {}) =>
@@ -395,7 +447,7 @@ describe("sameSessionPaneInventory (#730)", () => {
 
 describe("floating panes (#882)", () => {
   it("reads tmux's floating flag, and reads a tmux without it as tiled", () => {
-    expect(SESSION_PANE_DESCRIPTOR_FORMAT.endsWith("\t#{pane_floating_flag}")).toBe(true);
+    expect(SESSION_PANE_DESCRIPTOR_FORMAT.includes("\t#{pane_floating_flag}\t")).toBe(true);
     // line() ends at the 21st field; fields 22 to 26 stay empty here.
     const tiled = `${line("%1")}\t\t\t\t\t\t0`;
     const floating = `${line("%2")}\t\t\t\t\t\t1`;
@@ -406,6 +458,7 @@ describe("floating panes (#882)", () => {
       ["%2", true],
       ["%3", false],
     ]);
-    expect(parseSessionPaneDescriptors([`${line("%4")}\t\t\t\t\t\t1\textra`])).toEqual([]);
+    // One field past the last one the format has (#{qa:@tmux_ide_chat}).
+    expect(parseSessionPaneDescriptors([`${line("%4")}\t\t\t\t\t\t1\t\textra`])).toEqual([]);
   });
 });

@@ -1,5 +1,7 @@
 import { readManualPaneTeam } from "./manual-pane-team.ts";
-import type { PaneTeamMembership } from "@tmux-ide/contracts";
+import type { ChatHarness, PaneTeamMembership } from "@tmux-ide/contracts";
+import { parseChatOption } from "../protocol/chat-option.ts";
+import { decodeTmuxArgument } from "../protocol/session-descriptor-discovery.ts";
 import type { ClaudeTeamMembershipReader } from "./claude-team-names.ts";
 import type { ClaudeTeamNameReader } from "./claude-team-names.ts";
 import type { NativePaneIdentity } from "@tmux-ide/contracts";
@@ -50,6 +52,8 @@ export interface AgentStatusPaneFacts {
   readonly team?: PaneTeamMembership;
   /** Stable manifest id resolved from the pane hint, command, or process tree. */
   readonly agentKind: string | null;
+  /** #892: a live chat pane's harness, from `@tmux_ide_chat` tied to the pane's pid. */
+  readonly chatHarness?: ChatHarness;
   /** Raw `@agent_state` (`"<state>:<epoch>"`), or null when unset. */
   readonly agentStateRaw: string | null;
   /** Raw `@agent_status_text`, or null when unset. */
@@ -100,6 +104,7 @@ const AGENT_OPTIONS_FORMAT = [
   "#{@agent_hint}",
   "#{pane_pid}",
   "#{@tmux_ide_team}",
+  "#{qa:@tmux_ide_chat}",
   AGENT_LINE_SENTINEL,
 ].join(AGENT_FIELD_SEPARATOR);
 
@@ -125,6 +130,7 @@ const SCRAPE_CACHE_MAX_ENTRIES = 1024;
 
 interface RawPaneOptions {
   readonly team?: PaneTeamMembership;
+  readonly chatHarness?: ChatHarness;
   readonly stateRaw: string | null;
   readonly statusTextRaw: string | null;
   readonly displayNameRaw: string | null;
@@ -158,14 +164,17 @@ function parseAgentOptions(stdout: string): ReadonlyMap<string, RawPaneOptions> 
   for (const line of stdout.split("\n")) {
     if (line.length === 0) continue;
     const fields = line.split(AGENT_FIELD_SEPARATOR);
-    // paneId, state, statusText, displayName, hint, pid, sentinel
-    if (![7, 8].includes(fields.length) || fields.at(-1) !== AGENT_LINE_SENTINEL) continue;
+    // paneId, state, statusText, displayName, hint, pid, team, quoted chat, sentinel
+    if (![7, 8, 9].includes(fields.length) || fields.at(-1) !== AGENT_LINE_SENTINEL) continue;
     const runtimePaneId = fields[0]!;
     if (!RUNTIME_PANE_ID.test(runtimePaneId)) continue;
     const pidText = fields[5]!;
     const pid = /^[0-9]+$/u.test(pidText) ? Number(pidText) : null;
+    const chat =
+      fields.length === 9 ? parseChatOption(decodeTmuxArgument(fields[7]!), pidText) : null;
     result.set(runtimePaneId, {
-      team: fields.length === 8 ? readManualPaneTeam(fields[6], pid) : undefined,
+      team: fields.length >= 8 ? readManualPaneTeam(fields[6], pid) : undefined,
+      ...(chat ? { chatHarness: chat.harness } : {}),
       stateRaw: emptyToNull(fields[1]!),
       statusTextRaw: emptyToNull(fields[2]!),
       displayNameRaw: emptyToNull(fields[3]!),
@@ -314,6 +323,7 @@ export function createTmuxAgentStatusProbe(deps: TmuxAgentStatusProbeDeps): Agen
     ): void => {
       facts.set(pane.runtimePaneId, {
         ...(raw?.team ? { team: raw.team } : {}),
+        ...(raw?.chatHarness ? { chatHarness: raw.chatHarness } : {}),
         agentKind,
         agentStateRaw: raw?.stateRaw ?? null,
         agentStatusTextRaw: raw?.statusTextRaw ?? null,
