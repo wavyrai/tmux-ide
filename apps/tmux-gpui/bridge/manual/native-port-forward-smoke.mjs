@@ -160,7 +160,7 @@ try {
   if (opened.type !== "open") throw Error(`forward did not open: ${JSON.stringify(opened)}`);
   const forwarded = opened.localPort;
   let started = performance.now();
-  const page = await fetch(`http://127.0.0.1:${forwarded}/index.html`).then((r) => r.text());
+  const page = await fetch(`http://localhost:${forwarded}/index.html`).then((r) => r.text());
   const httpMs = +(performance.now() - started).toFixed(1);
   log({ step: "A http", page, httpMs });
   results.push({
@@ -169,7 +169,7 @@ try {
   });
   started = performance.now();
   const echoed = await new Promise((resolve, reject) => {
-    const ws = new WebSocket(`ws://127.0.0.1:${forwarded}/hmr`);
+    const ws = new WebSocket(`ws://[::1]:${forwarded}/hmr`);
     const timer = setTimeout(() => reject(Error("ws silent")), 10_000);
     ws.on("open", () => ws.send(`update ${nonce}`));
     ws.on("message", (data) => {
