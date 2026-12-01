@@ -263,7 +263,8 @@ impl Local {
             // Resume the kept catalog's lane; a full read only if it changed.
             self.submitted = false;
             self.state.status = self.home.status();
-            return self.publish();
+            self.publish()?;
+            return self.open_released_lane();
         }
         self.stage = Some(Stage::Servers);
         self.submitted = false;
@@ -331,7 +332,16 @@ impl Local {
             self.agents.lane = Recovery::default();
             return self.workspace_catalog_failed();
         }
-        Ok(())
+        self.open_released_lane()
+    }
+    /// A retry released the kept lane: open it in this turn, while no step is
+    /// in flight. The retry has taken its timer, so only the lane's worker
+    /// wakes the actor now. Left to a later turn's poll, the lane may never
+    /// open: a step (a registry read after a daemon restart) is in flight at
+    /// each poll, ends after it, and the actor parks with nothing to wake it
+    /// (card #888).
+    fn open_released_lane(&mut self) -> Result<(), Error> {
+        self.selected_catalog_tick()
     }
     /// A fresh catalog arrived. The kept list stays: the catalog replaces it
     /// row by row, and keeps row ids only for the same daemon identity
@@ -354,6 +364,9 @@ impl Local {
     }
 }
 
+#[cfg(test)]
+#[path = "browser_native_local_home_recovery_restart_tests.rs"]
+mod restart_tests;
 #[cfg(test)]
 #[path = "browser_native_local_home_recovery_tests.rs"]
 mod tests;

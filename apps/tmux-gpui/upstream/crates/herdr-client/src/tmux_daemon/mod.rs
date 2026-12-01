@@ -105,7 +105,7 @@ mod open_session;
 mod owner;
 mod source;
 pub use machines::{MachineChange, MachinePatch, SavedMachine, SavedMachineRegistry};
-pub use source::CatalogSource;
+pub use source::{CatalogSource, probe_routes, route_probe_rounds};
 mod record;
 mod servers;
 mod sessions;
