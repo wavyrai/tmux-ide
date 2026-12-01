@@ -190,6 +190,22 @@ describe("chat lane fixtures (#894)", () => {
     expect(missing).toContain(`tool kind "move": add a frame with it to fixtures/${VARIANTS}`);
   });
 
+  it("reads the variants inside events, catch-ups and snapshots, and names only the missing ones", () => {
+    const server = parseAll(rawVariants(), VARIANTS).server;
+    const holding = (type: ChatLaneServerFrame["type"]) =>
+      missingVariants(
+        server.filter((frame) => frame.type === type),
+        [],
+      );
+    const entry = (name: SetName, value: string) =>
+      `${name} "${value}": add a frame with it to fixtures/${VARIANTS}`;
+    const events = holding("event");
+    expect(events).not.toContain(entry("item type", "plan"));
+    expect(events).toContain(entry("item type", "notice"));
+    expect(holding("catchup")).not.toContain(entry("item type", "notice"));
+    expect(holding("snapshot")).not.toContain(entry("item type", "error"));
+  });
+
   it("refuses a frame the contract does not allow", () => {
     expect(() => parseAll({ server: [{ type: "hello", version: 1 }], client: [] }, "x")).toThrow(
       /x: server frame 0 does not parse/u,

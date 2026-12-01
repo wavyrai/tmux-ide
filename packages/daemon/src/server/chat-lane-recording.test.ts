@@ -367,7 +367,7 @@ describe("chat lane recording (#894)", () => {
         return;
       }
       const committed = JSON.parse(readFileSync(RECORDED, "utf8")) as Recording;
-      const say = (what: string) => `${what} differs from chat-lane-recorded.json; ${RERECORD}`;
+      const say = (what: string) => `${what}: not what chat-lane-recorded.json holds; ${RERECORD}`;
       expect(recording.client, say("the client frames")).toEqual(committed.client);
       expect(loggedView(recording.follow), say("follow's logged events")).toEqual(
         loggedView(committed.follow),
