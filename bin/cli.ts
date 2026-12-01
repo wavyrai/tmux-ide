@@ -970,7 +970,7 @@ try {
         )
           throw new IdeError(
             "Usage: tmux-ide daemon service install <absolute-stable-launcher> | status | restart | remove --yes [--json]",
-            { code: "USAGE", exitCode: 1 },
+            { code: "USAGE", exitCode: 2 },
           );
         const { manageDaemonService } =
           await import("../packages/daemon/src/lib/daemon-service.ts");
@@ -986,7 +986,7 @@ try {
         if (positionals.length !== 3 || (release && values.yes !== true))
           throw new IdeError(
             "Usage: tmux-ide daemon reserve-supervisor <id> [--json] | daemon release-supervisor <id> --yes [--json]",
-            { code: "USAGE", exitCode: 1 },
+            { code: "USAGE", exitCode: 2 },
           );
         const {
           reserveCanonicalDaemonSupervision,
@@ -1085,7 +1085,7 @@ try {
         if (positionals.length > 2 || (values.ssh?.length ?? 0) > 1)
           throw new IdeError(
             "Usage: tmux-ide servers upgrade [--socket-path PATH|--socket-name NAME] [--ssh HOST] [--yes] [--end-running-agents] [--no-resume-agents] [--dry-run] [--json]",
-            { code: "USAGE", exitCode: 1 },
+            { code: "USAGE", exitCode: 2 },
           );
         await (
           await import("../packages/daemon/src/tmux-upgrade/cli.ts")
@@ -1281,7 +1281,7 @@ try {
         if (positionals.length !== (assign ? 4 : 3))
           throw new IdeError(
             "Usage: tmux-ide team assign %PANE TEAM | team unassign %PANE [--socket-path PATH | --socket-name NAME]",
-            { code: "USAGE", exitCode: 1 },
+            { code: "USAGE", exitCode: 2 },
           );
         const { assignPaneTeam } = await import("../packages/daemon/src/pane-team.ts");
         const result = assignPaneTeam({
@@ -2404,7 +2404,7 @@ try {
         if (values["tui-binary"] || values.manifests || values["dry-run"] || positionals.length > 1)
           throw new IdeError(
             "update --daemon cannot be combined with other update modes or arguments",
-            { code: "USAGE", exitCode: 1 },
+            { code: "USAGE", exitCode: 2 },
           );
         const { inspectCanonicalDaemonInfo, isCanonicalDaemonAlive } =
           await import("../packages/daemon/src/lib/canonical-daemon.ts");
