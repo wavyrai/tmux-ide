@@ -166,10 +166,10 @@ pub struct ItemHead {
     /// cut text, and a whole upsert replaces it.
     #[serde(default, deserialize_with = "only_true")]
     pub truncated: bool,
-    /// With `truncated`: how many characters the cut fields held, so the
+    /// With `truncated`: how many characters the cut fields held (`originalLength`), so the
     /// view can say how much was trimmed.
-    #[serde(default, rename = "originalChars", deserialize_with = "safe_opt")]
-    pub original_chars: Option<u64>,
+    #[serde(default, rename = "originalLength", deserialize_with = "safe_opt")]
+    pub original_length: Option<u64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]

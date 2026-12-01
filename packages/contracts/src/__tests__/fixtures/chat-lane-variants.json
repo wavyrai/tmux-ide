@@ -1001,7 +1001,7 @@
             "type": "error",
             "text": "The agent exited with code 1",
             "truncated": true,
-            "originalChars": 40000
+            "originalLength": 40000
           }
         ]
       }

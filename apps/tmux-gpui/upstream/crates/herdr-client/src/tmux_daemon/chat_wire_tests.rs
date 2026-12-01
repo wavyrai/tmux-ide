@@ -166,7 +166,7 @@ fn a_cut_item_says_so_and_only_as_true() {
             ..
         })) => match *event {
             LoggedEvent::Upsert { item, .. } => {
-                Ok((item.head().truncated, item.head().original_chars))
+                Ok((item.head().truncated, item.head().original_length))
             }
             other => panic!("{other:?}"),
         },
@@ -180,13 +180,13 @@ fn a_cut_item_says_so_and_only_as_true() {
     );
     assert_eq!(
         truncated(parse(&agent_text(
-            json!({"truncated":true,"originalChars":40_000})
+            json!({"truncated":true,"originalLength":40_000})
         ))),
         Ok((true, Some(40_000)))
     );
     for bad in [json!(-1), json!(1.5), json!(9_007_199_254_740_992_u64)] {
         assert_eq!(
-            truncated(parse(&agent_text(json!({ "originalChars": bad })))),
+            truncated(parse(&agent_text(json!({ "originalLength": bad })))),
             Err(ChatWireError::Malformed)
         );
     }
@@ -447,7 +447,7 @@ fn the_app_reads_and_writes_every_frame_of_the_contract_fixtures() {
                     .snapshot
                     .items
                     .iter()
-                    .filter(|i| i.head().truncated && i.head().original_chars == Some(40_000))
+                    .filter(|i| i.head().truncated && i.head().original_length == Some(40_000))
                     .count();
             }
             Ok(_) => {}
@@ -480,6 +480,9 @@ fn the_wire_constants_are_the_contracts() {
         "export const CHAT_LANE_FEATURES = [\"subscribe\", \"commands\"] as const;",
         "export const CHAT_LANE_MAX_CLIENT_FRAME_BYTES = 256 * 1024;",
         "export const CHAT_PROMPT_MAX_CHARS = 100_000;",
+        // The item head's optional fields, which zod would strip if renamed.
+        "  truncated: z.literal(true).optional(),",
+        "  originalLength: countSchema.optional(),",
     ] {
         assert!(
             contract.lines().any(|l| l == line),
