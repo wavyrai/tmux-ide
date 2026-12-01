@@ -1,0 +1,567 @@
+import { randomBytes } from "node:crypto";
+import {
+  ACP_PROTOCOL_VERSION,
+  initializeResultSchema,
+  newSessionResultSchema,
+  promptResultSchema,
+  requestPermissionParamsSchema,
+  sessionUpdateParamsSchema,
+  sessionUpdateSchema,
+  type PermissionOutcome,
+  type StopReason,
+} from "./acp-schema.js";
+import {
+  AgentProcess,
+  waitWithTimeout,
+  type AgentExit,
+  type AgentLaunch,
+} from "./agent-process.js";
+import { ChatEventLog } from "./chat-event-log.js";
+import {
+  DEFAULT_TITLE,
+  titleFromMessage,
+  type ChatId,
+  type ChatItem,
+  type ChatLiveEvent,
+  type ChatLoggedEvent,
+  type ChatSnapshot,
+  type ChatStatus,
+  type HarnessId,
+  type PermissionKey,
+  type PermissionOption,
+  type PermissionState,
+  type ViewerId,
+} from "./chat-model.js";
+import { ChatTranscript } from "./chat-transcript.js";
+import {
+  JsonRpcClosedError,
+  JsonRpcConnection,
+  type RequestOutcome,
+  type RpcId,
+} from "./json-rpc.js";
+import type { LoginReport } from "./claude-login.js";
+
+/**
+ * One chat the daemon owns: an ACP agent child, its session, our items, the
+ * event log, the permission queue and the viewers. Viewers come and go; the
+ * agent and any waiting permission stay until the chat is stopped or closed.
+ */
+
+export interface ChatTimings {
+  /** Close: wait this long after closing stdin before SIGTERM to the group. */
+  readonly closeGraceMs: number;
+  /** Close: wait this long after SIGTERM before SIGKILL. */
+  readonly termGraceMs: number;
+}
+
+const DEFAULT_TIMINGS: ChatTimings = { closeGraceMs: 2000, termGraceMs: 2000 };
+const DEFAULT_EVENT_RING = 4096;
+
+export interface CreateChatSessionOptions {
+  readonly chatId?: ChatId;
+  readonly harness: HarnessId;
+  readonly cwd: string;
+  /** The chats directory, normally `~/.tmux-ide/chats`. */
+  readonly root: string;
+  readonly launch: AgentLaunch;
+  readonly probeLogin?: () => Promise<LoginReport>;
+  readonly timings?: Partial<ChatTimings>;
+  /** How many recent events a re-attaching viewer can catch up from before it gets a snapshot. */
+  readonly eventRing?: number;
+  /** The longest ACP message accepted from the agent; a longer one fails the chat. */
+  readonly maxMessageChars?: number;
+}
+
+export type StartResult = { readonly ok: true } | { readonly ok: false; readonly reason: string };
+export type PromptResult =
+  | { readonly ok: true; readonly turn: number }
+  | { readonly ok: false; readonly reason: "empty" | "not_started" | "agent_gone" | "closed" };
+export type AnswerResult =
+  | { readonly ok: true }
+  | {
+      readonly ok: false;
+      readonly reason: "unknown_permission" | "already_answered" | "not_pending" | "unknown_option";
+    };
+export type CancelResult = { readonly ok: true } | { readonly ok: false; readonly reason: "idle" };
+
+export type ViewerCatchUp =
+  | { readonly kind: "snapshot"; readonly snapshot: ChatSnapshot }
+  | { readonly kind: "events"; readonly events: readonly ChatLoggedEvent[] };
+
+export interface ViewerAttachment {
+  readonly initial: ViewerCatchUp;
+  readonly detach: () => void;
+}
+
+interface PendingPermission {
+  readonly options: readonly PermissionOption[];
+  readonly resolve: (outcome: PermissionOutcome) => void;
+}
+
+interface ActiveTurn {
+  readonly turn: number;
+  readonly done: Promise<void>;
+  cancelSent: boolean;
+}
+
+export function newChatId(): ChatId {
+  return `chat_${randomBytes(9).toString("base64url")}` as ChatId;
+}
+
+export function createChatSession(options: CreateChatSessionOptions): ChatSession {
+  return new ChatSession(options);
+}
+
+export class ChatSession {
+  readonly chatId: ChatId;
+  readonly cwd: string;
+  private readonly options: CreateChatSessionOptions;
+  private readonly timings: ChatTimings;
+  private readonly transcript: ChatTranscript;
+  private readonly log: ChatEventLog;
+  private readonly ring: ChatLoggedEvent[] = [];
+  private readonly ringSize: number;
+  private readonly viewers = new Map<
+    symbol,
+    { viewer: ViewerId; onEvent: (event: ChatLiveEvent) => void }
+  >();
+  private readonly permissions = new Map<PermissionKey, PendingPermission>();
+  private agent: AgentProcess | null = null;
+  private rpc: JsonRpcConnection | null = null;
+  private sessionId: string | null = null;
+  private exitHandled: Promise<void> = Promise.resolve();
+  private chain: Promise<void> = Promise.resolve();
+  private activeTurn: ActiveTurn | null = null;
+  private turnCounter = 0;
+  private nextPermission = 1;
+  private ending: "none" | "force_stop" | "close" = "none";
+  /** Why the daemon broke off the connection, when the agent broke the protocol. */
+  private protocolFailure: string | null = null;
+
+  constructor(options: CreateChatSessionOptions) {
+    this.options = options;
+    this.chatId = options.chatId ?? newChatId();
+    this.cwd = options.cwd;
+    this.timings = { ...DEFAULT_TIMINGS, ...options.timings };
+    this.ringSize = options.eventRing ?? DEFAULT_EVENT_RING;
+    this.log = new ChatEventLog(options.root, this.chatId);
+    const status: ChatStatus = {
+      phase: "starting",
+      harness: options.harness,
+      title: DEFAULT_TITLE,
+      login: null,
+      lastStopReason: null,
+      mode: null,
+      usage: null,
+    };
+    this.transcript = new ChatTranscript(status, (event) => this.publish(event));
+    this.transcript.announce();
+  }
+
+  status(): ChatStatus {
+    return this.transcript.status;
+  }
+
+  agentPid(): number | null {
+    return this.agent?.pid ?? null;
+  }
+
+  snapshot(): ChatSnapshot {
+    return {
+      version: 1,
+      chatId: this.chatId,
+      seq: this.transcript.seq,
+      status: this.transcript.status,
+      items: structuredClone(this.transcript.items) as ChatItem[],
+      omittedItems: 0,
+    };
+  }
+
+  async start(): Promise<StartResult> {
+    if (this.agent !== null) return { ok: false, reason: "already started" };
+    const agent = new AgentProcess(this.options.launch, this.cwd);
+    this.agent = agent;
+    const rpc = new JsonRpcConnection({
+      input: agent.child.stdout,
+      output: agent.child.stdin,
+      onNotification: (method, params) => this.onNotification(method, params),
+      onRequest: async (method, params, id) => this.onRequest(method, params, id),
+      onOverflow: (limit) => {
+        this.protocolFailure = `The agent sent a message longer than ${limit} characters, so the chat was stopped.`;
+        agent.signalGroup("SIGKILL");
+      },
+      ...(this.options.maxMessageChars !== undefined && {
+        maxLineChars: this.options.maxMessageChars,
+      }),
+    });
+    this.rpc = rpc;
+    this.exitHandled = agent.exited.then((exit) => this.onAgentExit(exit));
+    const login = this.options.probeLogin
+      ? this.options.probeLogin().then((report) => this.transcript.setStatus({ login: report }))
+      : Promise.resolve();
+    try {
+      initializeResultSchema.parse(
+        await rpc.request("initialize", {
+          protocolVersion: ACP_PROTOCOL_VERSION,
+          clientCapabilities: {
+            fs: { readTextFile: false, writeTextFile: false },
+            terminal: false,
+          },
+        }),
+      );
+      const created = newSessionResultSchema.parse(
+        await rpc.request("session/new", { cwd: this.cwd, mcpServers: [] }),
+      );
+      this.sessionId = created.sessionId;
+      await login;
+      this.transcript.setStatus({ phase: "idle", mode: created.modes?.currentModeId ?? null });
+      return { ok: true };
+    } catch (error) {
+      await login;
+      if (error instanceof JsonRpcClosedError) {
+        await this.exitHandled;
+        return { ok: false, reason: "the agent exited during start" };
+      }
+      const message = error instanceof Error ? error.message : String(error);
+      this.transcript.add(this.turnCounter, {
+        type: "error",
+        text: `Agent start failed: ${message}`,
+      });
+      this.transcript.setStatus({ phase: "failed" });
+      agent.signalGroup("SIGKILL");
+      return { ok: false, reason: message };
+    }
+  }
+
+  attach(options: {
+    viewer: ViewerId;
+    afterSeq: number | null;
+    onEvent: (event: ChatLiveEvent) => void;
+  }): ViewerAttachment {
+    const key = Symbol(options.viewer);
+    const initial = this.catchUp(options.afterSeq);
+    this.viewers.set(key, { viewer: options.viewer, onEvent: options.onEvent });
+    this.broadcastViewerCount();
+    return {
+      initial,
+      detach: () => {
+        if (this.viewers.delete(key)) this.broadcastViewerCount();
+      },
+    };
+  }
+
+  prompt(options: { viewer: ViewerId; text: string; clientMsgId?: string }): Promise<PromptResult> {
+    if (options.text.trim().length === 0) return Promise.resolve({ ok: false, reason: "empty" });
+    const refused = this.promptRefusal();
+    if (refused !== null) return Promise.resolve({ ok: false, reason: refused });
+    return new Promise((resolve) => {
+      this.chain = this.chain.then(async () => {
+        if (this.activeTurn !== null) await this.steer(this.activeTurn, options.viewer);
+        const late = this.promptRefusal();
+        if (late !== null) {
+          resolve({ ok: false, reason: late });
+          return;
+        }
+        resolve({
+          ok: true,
+          turn: this.beginTurn(options.viewer, options.text, options.clientMsgId ?? null),
+        });
+      });
+    });
+  }
+
+  answer(options: { viewer: ViewerId; key: PermissionKey; optionId: string }): AnswerResult {
+    const pending = this.permissions.get(options.key);
+    if (pending === undefined) {
+      const item = this.transcript.items.find(
+        (candidate) => candidate.type === "permission" && candidate.key === options.key,
+      );
+      if (item?.type !== "permission") return { ok: false, reason: "unknown_permission" };
+      return {
+        ok: false,
+        reason: item.state.status === "answered" ? "already_answered" : "not_pending",
+      };
+    }
+    if (!pending.options.some((option) => option.optionId === options.optionId)) {
+      return { ok: false, reason: "unknown_option" };
+    }
+    this.settlePermission(
+      options.key,
+      { outcome: "selected", optionId: options.optionId },
+      { status: "answered", optionId: options.optionId, by: options.viewer },
+    );
+    return { ok: true };
+  }
+
+  cancel(): CancelResult {
+    const turn = this.activeTurn;
+    if (turn === null) return { ok: false, reason: "idle" };
+    this.cancelPendingPermissions({ status: "cancelled" });
+    this.sendCancel(turn);
+    return { ok: true };
+  }
+
+  /** Kills the agent's process group now. The log stays; S3 resumes with session/load. */
+  async forceStop(): Promise<void> {
+    const agent = this.agent;
+    if (agent === null || agent.hasExited) return;
+    if (this.ending === "none") this.ending = "force_stop";
+    this.cancelPendingPermissions({ status: "cancelled" });
+    agent.signalGroup("SIGKILL");
+    await this.exitHandled;
+  }
+
+  /** Close the chat: cancel, close stdin, then SIGTERM and SIGKILL the group if it lingers. */
+  async close(): Promise<void> {
+    const agent = this.agent;
+    this.ending = "close";
+    if (agent !== null && !agent.hasExited) {
+      const turn = this.activeTurn;
+      if (turn !== null) {
+        this.cancelPendingPermissions({ status: "cancelled" });
+        this.sendCancel(turn);
+      }
+      agent.closeStdin();
+      if ((await waitWithTimeout(agent.exited, this.timings.closeGraceMs)) === "timeout") {
+        agent.signalGroup("SIGTERM");
+        if ((await waitWithTimeout(agent.exited, this.timings.termGraceMs)) === "timeout") {
+          agent.signalGroup("SIGKILL");
+        }
+      }
+      await this.exitHandled;
+    } else {
+      this.transcript.setStatus({ phase: "stopped" });
+    }
+    this.log.writeSnapshot(this.snapshot());
+    this.log.close();
+  }
+
+  /** Resolves once no prompt is queued and no turn is running. */
+  async settled(): Promise<void> {
+    for (;;) {
+      const chain = this.chain;
+      await chain;
+      const turn = this.activeTurn;
+      if (turn !== null) await turn.done;
+      if (chain === this.chain && this.activeTurn === null) break;
+    }
+    await (this.agent?.hasExited ? this.exitHandled : Promise.resolve());
+  }
+
+  private promptRefusal(): "not_started" | "agent_gone" | "closed" | null {
+    if (this.ending === "close") return "closed";
+    if (this.agent === null) return "not_started";
+    if (this.agent.hasExited || this.rpc?.isClosed || this.ending !== "none") return "agent_gone";
+    if (this.sessionId === null) return "not_started";
+    return null;
+  }
+
+  /** A prompt during a turn steers it (owner, #895): deny a waiting permission, cancel, wait for the end. */
+  private async steer(turn: ActiveTurn, viewer: ViewerId): Promise<void> {
+    for (const [key, pending] of [...this.permissions]) {
+      const reject =
+        pending.options.find((option) => option.kind === "reject_once") ??
+        pending.options.find((option) => option.kind === "reject_always");
+      if (reject === undefined) {
+        this.settlePermission(key, { outcome: "cancelled" }, { status: "cancelled" });
+      } else {
+        this.settlePermission(
+          key,
+          { outcome: "selected", optionId: reject.optionId },
+          { status: "answered", optionId: reject.optionId, by: viewer },
+        );
+      }
+    }
+    this.sendCancel(turn);
+    await turn.done;
+  }
+
+  private sendCancel(turn: ActiveTurn): void {
+    if (turn.cancelSent) return;
+    turn.cancelSent = true;
+    this.rpc?.notify("session/cancel", { sessionId: this.sessionId });
+    this.transcript.setStatus({ phase: "stopping" });
+  }
+
+  private beginTurn(viewer: ViewerId, text: string, clientMsgId: string | null): number {
+    const turn = ++this.turnCounter;
+    this.transcript.add(turn, { type: "user", text, clientMsgId, by: viewer });
+    if (this.transcript.status.title.source === "default") {
+      this.transcript.setStatus({
+        title: { text: titleFromMessage(text), source: "first_message" },
+      });
+    }
+    this.transcript.setStatus({ phase: "running" });
+    const rpc = this.rpc!;
+    const active: ActiveTurn = {
+      turn,
+      cancelSent: false,
+      done: (async () => {
+        try {
+          const result = promptResultSchema.parse(
+            await rpc.request("session/prompt", {
+              sessionId: this.sessionId,
+              prompt: [{ type: "text", text }],
+            }),
+          );
+          this.finishTurn(result.stopReason);
+        } catch (error) {
+          if (error instanceof JsonRpcClosedError) {
+            await this.exitHandled;
+          } else {
+            const message = error instanceof Error ? error.message : String(error);
+            this.transcript.add(turn, { type: "error", text: `Agent error: ${message}` });
+            this.finishTurn(null);
+          }
+        } finally {
+          if (this.activeTurn?.turn === turn) this.activeTurn = null;
+          this.log.writeSnapshot(this.snapshot());
+        }
+      })(),
+    };
+    this.activeTurn = active;
+    return turn;
+  }
+
+  private finishTurn(stopReason: StopReason | null): void {
+    this.transcript.endRun();
+    this.cancelPendingPermissions({ status: "cancelled" });
+    if (this.promptRefusal() !== null) return;
+    this.transcript.setStatus({ phase: "idle", lastStopReason: stopReason });
+  }
+
+  private onNotification(method: string, params: unknown): void {
+    if (method !== "session/update") return;
+    const envelope = sessionUpdateParamsSchema.safeParse(params);
+    if (!envelope.success || envelope.data.sessionId !== this.sessionId) return;
+    const update = sessionUpdateSchema.safeParse(envelope.data.update);
+    if (!update.success) return;
+    this.transcript.applyUpdate(this.activeTurn?.turn ?? this.turnCounter, update.data);
+  }
+
+  private onRequest(method: string, params: unknown, id: RpcId): RequestOutcome {
+    if (method !== "session/request_permission") return null;
+    const request = requestPermissionParamsSchema.parse(params);
+    const key = `p${this.nextPermission++}` as PermissionKey;
+    const options: PermissionOption[] = request.options.map((option) => ({
+      optionId: option.optionId,
+      name: option.name,
+      kind: option.kind,
+    }));
+    const turn = this.activeTurn;
+    this.transcript.addPermission(turn?.turn ?? this.turnCounter, {
+      key,
+      toolCallId: request.toolCall.toolCallId,
+      title: request.toolCall.title ?? "Permission",
+      detail: describeInput(request.toolCall.rawInput),
+      options,
+    });
+    if (turn === null || turn.cancelSent || this.ending !== "none") {
+      this.transcript.setPermissionState(key, { status: "cancelled" });
+      return { result: { outcome: { outcome: "cancelled" } } };
+    }
+    this.permissions.set(key, {
+      options,
+      resolve: (outcome) => this.rpc?.respond(id, { outcome }),
+    });
+    this.transcript.setStatus({ phase: "waiting" });
+    return { deferred: true };
+  }
+
+  private settlePermission(
+    key: PermissionKey,
+    outcome: PermissionOutcome,
+    state: PermissionState,
+  ): void {
+    const pending = this.permissions.get(key);
+    if (pending === undefined) return;
+    this.permissions.delete(key);
+    pending.resolve(outcome);
+    this.transcript.setPermissionState(key, state);
+    if (this.permissions.size === 0 && this.transcript.status.phase === "waiting") {
+      this.transcript.setStatus({ phase: "running" });
+    }
+  }
+
+  private cancelPendingPermissions(state: PermissionState): void {
+    for (const key of [...this.permissions.keys()]) {
+      this.settlePermission(key, { outcome: "cancelled" }, state);
+    }
+  }
+
+  private onAgentExit(exit: AgentExit): void {
+    // AgentProcess already sent the group its last SIGKILL in the exit handler.
+    this.rpc?.close();
+    this.cancelPendingPermissions({ status: "agent_gone" });
+    this.transcript.endRun();
+    if (this.ending === "force_stop") {
+      this.transcript.add(this.turnCounter, {
+        type: "notice",
+        text: "Force stopped: the agent's process group was killed.",
+      });
+      this.transcript.setStatus({ phase: "stopped" });
+    } else if (this.ending === "close") {
+      this.transcript.setStatus({ phase: "stopped" });
+    } else {
+      const tail = this.agent?.stderrTail() ?? [];
+      const head =
+        this.protocolFailure !== null
+          ? this.protocolFailure
+          : exit.kind === "spawn_failed"
+            ? `The agent could not start: ${exit.message}`
+            : `The agent exited with ${exit.code !== null ? `code ${exit.code}` : `signal ${exit.signal}`}.`;
+      this.transcript.add(this.turnCounter, {
+        type: "error",
+        text: tail.length > 0 ? `${head}\n${tail.join("\n")}` : head,
+      });
+      this.transcript.setStatus({ phase: "failed" });
+    }
+    this.log.writeSnapshot(this.snapshot());
+  }
+
+  private catchUp(afterSeq: number | null): ViewerCatchUp {
+    const seq = this.transcript.seq;
+    const oldest = this.ring[0]?.seq ?? seq + 1;
+    if (afterSeq !== null && afterSeq <= seq && afterSeq >= oldest - 1) {
+      return { kind: "events", events: this.ring.filter((event) => event.seq > afterSeq) };
+    }
+    return { kind: "snapshot", snapshot: this.snapshot() };
+  }
+
+  private publish(event: ChatLoggedEvent): void {
+    this.log.append(event);
+    this.ring.push(event);
+    if (this.ring.length > this.ringSize) this.ring.shift();
+    for (const viewer of [...this.viewers.values()]) {
+      try {
+        viewer.onEvent(event);
+      } catch {
+        // A broken viewer must not stop the chat.
+      }
+    }
+  }
+
+  private broadcastViewerCount(): void {
+    const event: ChatLiveEvent = { type: "viewer.count", count: this.viewers.size };
+    for (const viewer of [...this.viewers.values()]) {
+      try {
+        viewer.onEvent(event);
+      } catch {
+        // A broken viewer must not stop the chat.
+      }
+    }
+  }
+}
+
+function describeInput(input: unknown): string {
+  if (input === undefined || input === null) return "";
+  if (typeof input === "string") return input;
+  if (typeof input === "object" && "command" in input && typeof input.command === "string") {
+    return input.command;
+  }
+  try {
+    return JSON.stringify(input);
+  } catch {
+    return "";
+  }
+}
