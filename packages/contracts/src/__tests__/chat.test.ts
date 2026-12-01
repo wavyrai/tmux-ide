@@ -109,6 +109,16 @@ describe("chat contract round-trips", () => {
     expect(ChatSnapshotSchemaZ.parse(wire(snapshot))).toEqual(snapshot);
   });
 
+  it("keeps an item's truncated mark, and only as true", () => {
+    const cut = { ...items[2]!, truncated: true as const };
+    expect(ChatSnapshotSchemaZ.parse(wire({ ...snapshot, items: [cut] })).items[0]).toEqual(cut);
+    expect(
+      ChatSnapshotSchemaZ.safeParse(
+        wire({ ...snapshot, items: [{ ...items[2]!, truncated: false }] }),
+      ).success,
+    ).toBe(false);
+  });
+
   it("enumerates exactly the server frame kinds and commands", () => {
     const kinds = ChatLaneServerFrameSchemaZ.options.map((option) => option.shape.type.value);
     expect(kinds.sort()).toEqual([

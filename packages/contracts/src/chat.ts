@@ -23,6 +23,16 @@ export const CHAT_PROMPT_MAX_CHARS = 100_000;
 export const CHAT_LANE_MAX_SUBSCRIPTIONS = 64;
 /** Events a resubscribing viewer can catch up from before it gets a snapshot (S1's ring). */
 export const CHAT_EVENT_RING = 4096;
+/** The most events the lane replays on a resubscribe; a longer gap gets the snapshot. */
+export const CHAT_LANE_MAX_REPLAY_EVENTS = 1000;
+/** The most bytes of events the lane replays on a resubscribe; a larger gap gets the snapshot. */
+export const CHAT_LANE_MAX_REPLAY_BYTES = 2 * 1024 * 1024;
+/**
+ * In a lane snapshot, each long text field of an item keeps its first this
+ * many characters, and a tool input whose JSON is longer becomes null; the
+ * item is then marked `truncated`. The chat's own log keeps every body.
+ */
+export const CHAT_SNAPSHOT_ITEM_TEXT_MAX_CHARS = 32 * 1024;
 
 const ID_TEXT = /^[A-Za-z0-9_-]+$/u;
 const boundedId = (max: number) => z.string().min(1).max(max).regex(ID_TEXT);
@@ -125,6 +135,12 @@ const itemBase = {
   /** The event `seq` of the item's last change. */
   seq: seqSchema,
   turn: countSchema,
+  /**
+   * Only in a lane snapshot: some of the item's text was cut to
+   * CHAT_SNAPSHOT_ITEM_TEXT_MAX_CHARS. Appends that follow extend the cut
+   * text; the whole body needs a history read (S4/S5 follow-up).
+   */
+  truncated: z.literal(true).optional(),
 };
 
 export const ChatItemSchemaZ = z.discriminatedUnion("type", [

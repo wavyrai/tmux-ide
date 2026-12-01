@@ -6,7 +6,10 @@ import {
   CHAT_CONTRACT_VERSION,
   CHAT_LANE_FEATURES,
   CHAT_LANE_MAX_CLIENT_FRAME_BYTES,
+  CHAT_LANE_MAX_REPLAY_BYTES,
+  CHAT_LANE_MAX_REPLAY_EVENTS,
   CHAT_LANE_MAX_SUBSCRIPTIONS,
+  CHAT_SNAPSHOT_ITEM_TEXT_MAX_CHARS,
   CHAT_LANE_PATH,
   CHAT_LANE_SUBPROTOCOL,
   ChatLaneClientFrameSchemaZ,
@@ -17,7 +20,8 @@ import {
   type ChatLaneServerFrame,
   type ChatSnapshot,
 } from "@tmux-ide/contracts";
-import { serializeSnapshot, SNAPSHOT_BYTE_CAP } from "../chat/chat-event-log.ts";
+import { SNAPSHOT_BYTE_CAP } from "../chat/chat-event-log.ts";
+import { wireSnapshotText } from "./chat-lane-snapshot.ts";
 import type { ChatSession } from "../chat/chat-session.ts";
 import { ownerBearerMatches } from "../command-center/owner-authority.ts";
 import { daemonWebSocketHeartbeat, type WebSocketHeartbeat } from "./websocket-heartbeat.ts";
@@ -58,6 +62,12 @@ export interface ChatLaneOptions {
   readonly maxSubscriptions?: number;
   /** The largest snapshot the lane sends; older items are left out and counted. */
   readonly snapshotByteCap?: number;
+  /** A resubscribe whose gap holds more events than this gets the snapshot. */
+  readonly maxReplayEvents?: number;
+  /** A resubscribe whose gap is larger than this, as one frame, gets the snapshot. */
+  readonly maxReplayBytes?: number;
+  /** Each long text of an item in a snapshot keeps this many characters (`truncated`). */
+  readonly itemTextMax?: number;
 }
 
 export interface ChatLaneBoundary {
@@ -136,8 +146,9 @@ async function runCommand(
  * per app and machine, on the daemon connection like the bridge. After the
  * hello a viewer subscribes to chats by id and sends commands; each
  * subscription answers with the events after `afterSeq` or a snapshot, then
- * live events. A viewer that falls behind is closed, never sent a gap: it
- * resubscribes from the last seq it applied.
+ * live events. A catch-up past the replay caps is the bounded snapshot. A
+ * viewer whose live events overflow its buffer is closed with 1013, never sent
+ * a gap: it resubscribes from the last seq it applied.
  */
 export function attachChatLane(server: Server, options: ChatLaneOptions): ChatLaneBoundary {
   const heartbeat = options.heartbeat ?? daemonWebSocketHeartbeat();
@@ -145,6 +156,9 @@ export function attachChatLane(server: Server, options: ChatLaneOptions): ChatLa
   const maxBuffered = options.maxBufferedBytes ?? MAX_BUFFERED_BYTES;
   const maxSubscriptions = options.maxSubscriptions ?? CHAT_LANE_MAX_SUBSCRIPTIONS;
   const snapshotByteCap = options.snapshotByteCap ?? SNAPSHOT_BYTE_CAP;
+  const maxReplayEvents = options.maxReplayEvents ?? CHAT_LANE_MAX_REPLAY_EVENTS;
+  const maxReplayBytes = options.maxReplayBytes ?? CHAT_LANE_MAX_REPLAY_BYTES;
+  const itemTextMax = options.itemTextMax ?? CHAT_SNAPSHOT_ITEM_TEXT_MAX_CHARS;
   const wss = new WebSocketServer({
     noServer: true,
     clientTracking: false,
@@ -179,9 +193,14 @@ export function attachChatLane(server: Server, options: ChatLaneOptions): ChatLa
       end();
       ws.close(code, reason);
     };
-    const sendText = (text: string): void => {
+    /**
+     * A live event that would push the socket's buffer past the cap closes the
+     * viewer with 1013; it resubscribes from its last seq and catches up. The
+     * catch-up itself is bounded (a snapshot at most) and never closes it.
+     */
+    const sendText = (text: string, catchUp = false): void => {
       if (ended || ws.readyState !== WebSocket.OPEN) return;
-      if (ws.bufferedAmount + Buffer.byteLength(text) > maxBuffered) {
+      if (!catchUp && ws.bufferedAmount + Buffer.byteLength(text) > maxBuffered) {
         shut(TRY_AGAIN_LATER, "viewer behind; resubscribe");
         return;
       }
@@ -215,12 +234,19 @@ export function attachChatLane(server: Server, options: ChatLaneOptions): ChatLa
         },
       });
       subscriptions.set(chatId, attachment.detach);
+      // Subscribe-then-read: attach() registers this viewer and reads the
+      // catch-up in one synchronous step, and its live events are held until
+      // the catch-up is out, so none is lost or sent twice.
       const initial = attachment.initial;
       const snapshotText = (snapshot: ChatSnapshot): string =>
-        `{"type":"snapshot","chatId":${JSON.stringify(chatId)},"snapshot":${serializeSnapshot(snapshot, snapshotByteCap)}}`;
+        `{"type":"snapshot","chatId":${JSON.stringify(chatId)},"snapshot":${wireSnapshotText(snapshot, { byteCap: snapshotByteCap, itemTextMax })}}`;
       if (initial.kind === "snapshot") {
-        sendText(snapshotText(initial.snapshot));
+        // A first open, a cursor from the future, or one older than the ring holds.
+        sendText(snapshotText(initial.snapshot), true);
+      } else if (initial.events.length > maxReplayEvents) {
+        sendText(snapshotText(session.snapshot()), true);
       } else {
+        // An idle chat's own cursor gets an empty catch-up.
         const catchup: ChatLaneServerFrame = {
           type: "catchup",
           chatId,
@@ -228,15 +254,14 @@ export function attachChatLane(server: Server, options: ChatLaneOptions): ChatLa
           events: [...initial.events],
         };
         const text = JSON.stringify(catchup);
-        // A catch-up larger than a snapshot goes out as the capped snapshot, at
-        // the same seq: otherwise a viewer closed for falling behind would get
-        // the same oversized catch-up on every resubscribe and never resume.
         sendText(
-          Buffer.byteLength(text) > snapshotByteCap ? snapshotText(session.snapshot()) : text,
+          Buffer.byteLength(text) > maxReplayBytes ? snapshotText(session.snapshot()) : text,
+          true,
         );
       }
       live = true;
-      for (const frame of held) send(frame);
+      // Events held during attach go out with the catch-up, under the same rule.
+      for (const frame of held) sendText(JSON.stringify(frame), true);
     };
 
     const command = (frame: Extract<ChatLaneClientFrame, { type: "command" }>): void => {
