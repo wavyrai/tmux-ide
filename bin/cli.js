@@ -22942,8 +22942,8 @@ function listTmuxSessionsForWorkspaceRegistry(run) {
   }
 }
 function defaultListSessions() {
-  const { execFileSync: execFileSync33 } = __require("node:child_process");
-  return listTmuxSessionsForWorkspaceRegistry(execFileSync33);
+  const { execFileSync: execFileSync34 } = __require("node:child_process");
+  return listTmuxSessionsForWorkspaceRegistry(execFileSync34);
 }
 var RegistryFileSchemaZ2, WORKSPACE_REGISTRY_TMUX_TIMEOUT_MS, WorkspaceAlreadyExistsError, WorkspaceNotFoundError, WorkspaceRegistry, _default, _defaultNamespaceKey;
 var init_workspace_registry = __esm({
@@ -23156,8 +23156,8 @@ function boundedName(value) {
 function commandBasename(value) {
   const command3 = boundedName(value);
   if (!command3) return null;
-  const basename30 = command3.split("/").at(-1)?.trim() ?? "";
-  return basename30.length > 0 ? basename30 : null;
+  const basename31 = command3.split("/").at(-1)?.trim() ?? "";
+  return basename31.length > 0 ? basename31 : null;
 }
 function stableHash(value) {
   let hash = 2166136261;
@@ -33921,10 +33921,10 @@ function parseControlLine(line, insideReply) {
     const rest = line.slice("%extended-output ".length);
     const space = rest.indexOf(" ");
     const pane = space === -1 ? rest : rest.slice(0, space);
-    const tail = space === -1 ? "" : rest.slice(space + 1);
-    const sep15 = tail.indexOf(" : ");
-    const meta = sep15 === -1 ? tail : tail.slice(0, sep15);
-    const payload = sep15 === -1 ? "" : tail.slice(sep15 + 3);
+    const tail2 = space === -1 ? "" : rest.slice(space + 1);
+    const sep15 = tail2.indexOf(" : ");
+    const meta = sep15 === -1 ? tail2 : tail2.slice(0, sep15);
+    const payload = sep15 === -1 ? "" : tail2.slice(sep15 + 3);
     const age = Number(meta.trim().split(/\s+/)[0]);
     return {
       kind: "extended-output",
@@ -42027,8 +42027,8 @@ function launchCommandForHarness(harness) {
 }
 function paneStartHostsShell(startCommand) {
   const token2 = startCommand.trim().split(/\s+/u)[0] ?? "";
-  const basename30 = token2.replace(/^-/, "").replace(/\\/gu, "/").split("/").pop()?.toLowerCase() ?? "";
-  return basename30 === "" || SHELLS.has(basename30.replace(/\.exe$/u, ""));
+  const basename31 = token2.replace(/^-/, "").replace(/\\/gu, "/").split("/").pop()?.toLowerCase() ?? "";
+  return basename31 === "" || SHELLS.has(basename31.replace(/\.exe$/u, ""));
 }
 function interruptArgs2(paneId) {
   return ["send-keys", "-t", paneId, "C-c"];
@@ -43757,7 +43757,7 @@ var init_workspace_promotion2 = __esm({
 import { randomUUID as randomUUID25 } from "node:crypto";
 function createNativeTmuxSessionOpener(options) {
   let disposed = false;
-  let tail = Promise.resolve();
+  let tail2 = Promise.resolve();
   const pending = /* @__PURE__ */ new Map();
   const assertOpen = () => {
     options.assertOpen();
@@ -43845,9 +43845,9 @@ function createNativeTmuxSessionOpener(options) {
       const previous = pending.get(liveSessionId);
       if (previous) return previous;
       if (pending.size >= 16) throw new Error("Session admission capacity reached");
-      const operation = tail.then(() => open5(liveSessionId)).finally(() => pending.delete(liveSessionId));
+      const operation = tail2.then(() => open5(liveSessionId)).finally(() => pending.delete(liveSessionId));
       pending.set(liveSessionId, operation);
-      tail = operation.catch(() => {
+      tail2 = operation.catch(() => {
       });
       return operation;
     },
@@ -43857,19 +43857,19 @@ function createNativeTmuxSessionOpener(options) {
       assertOpen();
       if (pending.size >= 16) throw new Error("Session admission capacity reached");
       const key2 = randomUUID25();
-      const operation = tail.then(async () => {
+      const operation = tail2.then(async () => {
         const result2 = await open5(liveSessionId, observed);
         if (!result2.semanticPaneId) throw new Error("Agent admission returned no target");
         return { ...result2, semanticPaneId: result2.semanticPaneId };
       }).finally(() => pending.delete(key2));
       pending.set(key2, operation);
-      tail = operation.catch(() => {
+      tail2 = operation.catch(() => {
       });
       return operation;
     },
     async dispose() {
       disposed = true;
-      await tail;
+      await tail2;
     }
   };
 }
@@ -46557,14 +46557,14 @@ var init_semantic_mutation_executor = __esm({
             interactionContext
           )
         );
-        const tail = result2.then(
+        const tail2 = result2.then(
           () => void 0,
           () => void 0
         );
-        this.#tails.set(session, tail);
+        this.#tails.set(session, tail2);
         this.#remember(ledger2, operationId, fingerprint2, result2, intent.verb === "workspace.pane.read");
-        void tail.finally(() => {
-          if (this.#tails.get(session) === tail) this.#tails.delete(session);
+        void tail2.finally(() => {
+          if (this.#tails.get(session) === tail2) this.#tails.delete(session);
         });
         return result2;
       }
@@ -68692,10 +68692,10 @@ var init_terminal_delivery_hub = __esm({
         const full = target.state.snapshot;
         const baselineRecord = client.reseedRequired || client.baselineRevision < 0 ? void 0 : pane.revisions.get(client.baselineRevision);
         const baselineFull = baselineRecord?.state.snapshot ?? null;
-        const tail = full.modes.alternateScreen ? 0 : TERMINAL_DELIVERY_HISTORY_TAIL_ROWS;
+        const tail2 = full.modes.alternateScreen ? 0 : TERMINAL_DELIVERY_HISTORY_TAIL_ROWS;
         const loadedDepth = () => Math.max(
           0,
-          full.history.length - Math.max(tail, client.baselineRevision >= 0 ? client.historyLoadedRows : 0)
+          full.history.length - Math.max(tail2, client.baselineRevision >= 0 ? client.historyLoadedRows : 0)
         );
         let unloadedRows;
         let unloaded = null;
@@ -85118,9 +85118,9 @@ var init_pty_bridge = __esm({
       appendReplay(bytes) {
         if (this.ringBufferBytes <= 0 || bytes.byteLength === 0) return;
         if (bytes.byteLength >= this.ringBufferBytes) {
-          const tail = bytes.subarray(bytes.byteLength - this.ringBufferBytes);
-          this.replayChunks = [Buffer.from(tail)];
-          this.replayBytes = tail.byteLength;
+          const tail2 = bytes.subarray(bytes.byteLength - this.ringBufferBytes);
+          this.replayChunks = [Buffer.from(tail2)];
+          this.replayBytes = tail2.byteLength;
           return;
         }
         this.replayChunks.push(Buffer.from(bytes));
@@ -90828,7 +90828,8 @@ var init_chat_event_log = __esm({
       chatId: z132.string(),
       harness: z132.enum(["claude-code", "custom"]),
       cwd: z132.string(),
-      acpSessionId: z132.string().nullable()
+      acpSessionId: z132.string().nullable(),
+      pane: z132.string().regex(/^%\d+$/u).nullable().default(null)
     });
   }
 });
@@ -90839,6 +90840,17 @@ function head3(text2, max) {
   const code2 = text2.charCodeAt(max - 1);
   return text2.slice(0, code2 >= 55296 && code2 <= 56319 ? max - 1 : max);
 }
+function tail(text2, max) {
+  if (text2.length <= max) return text2;
+  let start3 = text2.length - max;
+  const newline = text2.indexOf("\n", start3);
+  if (newline !== -1 && newline + 1 < text2.length) start3 = newline + 1;
+  else {
+    const code2 = text2.charCodeAt(start3);
+    if (code2 >= 56320 && code2 <= 57343) start3 += 1;
+  }
+  return text2.slice(start3);
+}
 function jsonLength(value) {
   try {
     return JSON.stringify(value)?.length ?? 0;
@@ -90847,11 +90859,11 @@ function jsonLength(value) {
   }
 }
 function boundItemForWire(item, max) {
-  let originalChars = 0;
-  const text2 = (value) => {
+  let originalLength = 0;
+  const text2 = (value, keep = "start") => {
     if (value.length <= max) return value;
-    originalChars += value.length;
-    return head3(value, max);
+    originalLength += value.length;
+    return keep === "end" ? tail(value, max) : head3(value, max);
   };
   const bounded5 = (() => {
     switch (item.type) {
@@ -90871,12 +90883,13 @@ function boundItemForWire(item, max) {
       case "tool": {
         const inputChars = jsonLength(item.input);
         const longInput = inputChars > max;
-        if (longInput) originalChars += inputChars;
+        if (longInput) originalLength += inputChars;
         return {
           ...item,
+          toolCallId: text2(item.toolCallId),
           title: text2(item.title),
           input: longInput ? null : item.input,
-          output: text2(item.output),
+          output: text2(item.output, "end"),
           diff: item.diff.map((diff) => ({
             path: diff.path,
             oldText: diff.oldText === null ? null : text2(diff.oldText),
@@ -90895,7 +90908,7 @@ function boundItemForWire(item, max) {
       }
     }
   })();
-  return originalChars === 0 ? item : { ...bounded5, truncated: true, originalChars };
+  return originalLength === 0 ? item : { ...bounded5, truncated: true, originalLength };
 }
 function wireSnapshotText(snapshot3, options) {
   const items = snapshot3.items.map((item) => boundItemForWire(item, options.itemTextMax));
@@ -90971,6 +90984,9 @@ async function runCommand(session, viewer, command3) {
     }
   }
 }
+function defaultCatchUpRoom(maxBuffered) {
+  return (bufferedAmount) => bufferedAmount <= maxBuffered;
+}
 function attachChatLane(server, options) {
   const heartbeat = options.heartbeat ?? daemonWebSocketHeartbeat();
   const helloTimeoutMs = options.helloTimeoutMs ?? HELLO_TIMEOUT_MS2;
@@ -90980,6 +90996,7 @@ function attachChatLane(server, options) {
   const maxReplayEvents = options.maxReplayEvents ?? CHAT_LANE_MAX_REPLAY_EVENTS;
   const maxReplayBytes = options.maxReplayBytes ?? CHAT_LANE_MAX_REPLAY_BYTES;
   const itemTextMax = options.itemTextMax ?? CHAT_SNAPSHOT_ITEM_TEXT_MAX_CHARS;
+  const catchUpRoom = options.catchUpRoom ?? defaultCatchUpRoom(maxBuffered);
   const wss = new WebSocketServer5({
     noServer: true,
     clientTracking: false,
@@ -90993,7 +91010,8 @@ function attachChatLane(server, options) {
   const serve = (ws) => {
     const viewer = `lane:${randomBytes8(6).toString("base64url")}`;
     const subscriptions = /* @__PURE__ */ new Map();
-    open5.set(ws, subscriptions);
+    const pending = /* @__PURE__ */ new Map();
+    open5.set(ws, { subscriptions, pending });
     heartbeat.watch(ws, "chat-lane");
     let greeted = false;
     let ended = false;
@@ -91005,6 +91023,7 @@ function attachChatLane(server, options) {
       clearTimeout(timer);
       for (const detach of subscriptions.values()) detach();
       subscriptions.clear();
+      pending.clear();
       open5.delete(ws);
     };
     const shut = (code2, reason) => {
@@ -91013,7 +91032,11 @@ function attachChatLane(server, options) {
     };
     const sendText2 = (text2, catchUp = false) => {
       if (ended || ws.readyState !== WebSocket3.OPEN) return;
-      if (!catchUp && ws.bufferedAmount + Buffer.byteLength(text2) > maxBuffered) {
+      if (catchUp) {
+        ws.send(text2, () => pump());
+        return;
+      }
+      if (ws.bufferedAmount + Buffer.byteLength(text2) > maxBuffered) {
         shut(TRY_AGAIN_LATER, "viewer behind; resubscribe");
         return;
       }
@@ -91021,17 +91044,35 @@ function attachChatLane(server, options) {
     };
     const send2 = (frame) => sendText2(JSON.stringify(frame));
     const subscribe = (chatId, afterSeq) => {
+      if (options.chats.get(chatId) === null) {
+        send2({ type: "subscribe.refused", chatId, reason: "unknown_chat" });
+        return;
+      }
+      const known = subscriptions.has(chatId) || pending.has(chatId);
+      if (!known && subscriptions.size + pending.size >= maxSubscriptions) {
+        send2({ type: "subscribe.refused", chatId, reason: "too_many_subscriptions" });
+        return;
+      }
+      const previous = subscriptions.get(chatId);
+      subscriptions.delete(chatId);
+      previous?.();
+      pending.delete(chatId);
+      pending.set(chatId, afterSeq);
+      pump();
+    };
+    const pump = () => {
+      while (!ended && pending.size > 0 && catchUpRoom(ws.bufferedAmount)) {
+        const [chatId, afterSeq] = pending.entries().next().value;
+        pending.delete(chatId);
+        start3(chatId, afterSeq);
+      }
+    };
+    const start3 = (chatId, afterSeq) => {
       const session = options.chats.get(chatId);
       if (session === null) {
         send2({ type: "subscribe.refused", chatId, reason: "unknown_chat" });
         return;
       }
-      const previous = subscriptions.get(chatId);
-      if (previous === void 0 && subscriptions.size >= maxSubscriptions) {
-        send2({ type: "subscribe.refused", chatId, reason: "too_many_subscriptions" });
-        return;
-      }
-      previous?.();
       let live = false;
       const held = [];
       const attachment = session.attach({
@@ -91080,7 +91121,7 @@ function attachChatLane(server, options) {
         () => send2({ type: "refused", requestId: frame.requestId, reason: "agent_gone" })
       );
     };
-    ws.on("message", (data, binary) => {
+    const handleFrame = (data, binary) => {
       const frame = parseFrame(data, binary);
       if (frame === null || !options.isCurrent() || greeted !== (frame.type !== "hello")) {
         shut(POLICY2, "unexpected frame");
@@ -91102,6 +91143,7 @@ function attachChatLane(server, options) {
         case "unsubscribe": {
           const detach = subscriptions.get(frame.chatId);
           subscriptions.delete(frame.chatId);
+          pending.delete(frame.chatId);
           detach?.();
           return;
         }
@@ -91113,6 +91155,10 @@ function attachChatLane(server, options) {
           return never;
         }
       }
+    };
+    ws.on("message", (data, binary) => {
+      handleFrame(data, binary);
+      pump();
     });
     ws.on("close", end);
     ws.on("error", end);
@@ -91136,18 +91182,23 @@ function attachChatLane(server, options) {
     close: () => {
       closed = true;
       server.off("upgrade", upgrade);
-      for (const [ws, subscriptions] of [...open5]) {
-        for (const detach of subscriptions.values()) detach();
-        subscriptions.clear();
+      for (const [ws, lane] of [...open5]) {
+        for (const detach of lane.subscriptions.values()) detach();
+        lane.subscriptions.clear();
+        lane.pending.clear();
         open5.delete(ws);
         ws.close(GOING_AWAY2, "daemon-shutdown");
       }
       wss.close();
     },
-    stats: () => ({
-      connections: open5.size,
-      subscriptions: [...open5.values()].reduce((sum, subs) => sum + subs.size, 0)
-    })
+    stats: () => {
+      const lanes = [...open5.values()];
+      return {
+        connections: open5.size,
+        subscriptions: lanes.reduce((sum, lane) => sum + lane.subscriptions.size, 0),
+        pending: lanes.reduce((sum, lane) => sum + lane.pending.size, 0)
+      };
+    }
   };
 }
 var MAX_BUFFERED_BYTES2, HELLO_TIMEOUT_MS2, POLICY2, GOING_AWAY2, TRY_AGAIN_LATER;
@@ -91888,6 +91939,8 @@ var init_chat_session = __esm({
       ending = "none";
       /** Set while the chat is dormant after a restore: the ACP session to load on the next prompt. */
       resumeFrom = null;
+      /** The tmux pane showing this chat, as recorded in meta.json. */
+      pane = null;
       /** Why the daemon broke off the connection, when the agent broke the protocol. */
       protocolFailure = null;
       constructor(options) {
@@ -91991,13 +92044,7 @@ var init_chat_session = __esm({
               this.transcript.add(this.turnCounter, { type: "notice", text: NEW_SESSION_NOTICE });
             }
           }
-          this.log.writeMeta({
-            version: 1,
-            chatId: this.chatId,
-            harness: this.options.harness,
-            cwd: this.cwd,
-            acpSessionId: this.sessionId
-          });
+          this.writeMeta();
           await login;
           this.transcript.setStatus({ phase: "idle", mode });
           return { ok: true };
@@ -92168,6 +92215,25 @@ var init_chat_session = __esm({
         if (this.sessionId === null) return "not_started";
         return null;
       }
+      /** Records the tmux pane that shows this chat, so a later daemon takes up only that pane. */
+      recordPane(pane) {
+        this.pane = pane;
+        this.writeMeta();
+      }
+      /** The pane recorded for this chat (see `recordPane`). */
+      recordedPane() {
+        return this.pane;
+      }
+      writeMeta() {
+        this.log.writeMeta({
+          version: 1,
+          chatId: this.chatId,
+          harness: this.options.harness,
+          cwd: this.cwd,
+          acpSessionId: this.sessionId ?? this.resumeFrom?.acpSessionId ?? null,
+          pane: this.pane
+        });
+      }
       isDormant() {
         return this.resumeFrom !== null && this.agent === null && this.ending === "none";
       }
@@ -92209,6 +92275,7 @@ var init_chat_session = __esm({
         }
         if (phase !== "failed") this.transcript.setStatus({ phase: "stopped" });
         this.resumeFrom = { acpSessionId: meta.acpSessionId };
+        this.pane = meta.pane;
         this.log.writeSnapshot(this.snapshot());
       }
       /** A prompt during a turn steers it (owner, #895): deny a waiting permission, cancel, wait for the end. */
@@ -92347,12 +92414,12 @@ var init_chat_session = __esm({
         } else if (this.ending === "close") {
           this.transcript.setStatus({ phase: "stopped" });
         } else {
-          const tail = this.agent?.stderrTail() ?? [];
+          const tail2 = this.agent?.stderrTail() ?? [];
           const head4 = this.protocolFailure !== null ? this.protocolFailure : exit.kind === "spawn_failed" ? `The agent could not start: ${exit.message}` : `The agent exited with ${exit.code !== null ? `code ${exit.code}` : `signal ${exit.signal}`}.`;
           this.transcript.add(this.turnCounter, {
             type: "error",
-            text: tail.length > 0 ? `${head4}
-${tail.join("\n")}` : head4
+            text: tail2.length > 0 ? `${head4}
+${tail2.join("\n")}` : head4
           });
           this.transcript.setStatus({ phase: "failed" });
         }
@@ -92568,6 +92635,11 @@ var init_chat_service = __esm({
         });
         this.sessions.set(session.chatId, session);
         return session;
+      }
+      /** The placeholder pane a chat's meta.json records, without restoring the chat. */
+      recordedPane(chatId) {
+        if (!CHAT_ID.test(chatId)) return null;
+        return readChatMeta({ root: this.options.root, chatId })?.pane ?? null;
       }
       /** Closes one chat (its pane is gone) and forgets it. */
       async close(chatId) {
@@ -93049,10 +93121,10 @@ function readWindow(path2, size) {
     const head4 = Buffer.alloc(Math.min(size, READ_WINDOW_BYTES));
     const headRead = readSync4(fd, head4, 0, head4.length, 0);
     if (size <= READ_WINDOW_BYTES) return head4.subarray(0, headRead).toString("utf8");
-    const tail = Buffer.alloc(READ_WINDOW_BYTES);
-    const tailRead = readSync4(fd, tail, 0, tail.length, size - READ_WINDOW_BYTES);
+    const tail2 = Buffer.alloc(READ_WINDOW_BYTES);
+    const tailRead = readSync4(fd, tail2, 0, tail2.length, size - READ_WINDOW_BYTES);
     return `${head4.subarray(0, headRead).toString("utf8")}
-${tail.subarray(0, tailRead).toString("utf8")}`;
+${tail2.subarray(0, tailRead).toString("utf8")}`;
   } finally {
     closeSync10(fd);
   }
@@ -93753,8 +93825,28 @@ var init_chat_viewer_socket = __esm({
 });
 
 // packages/daemon/src/chat/chat-runtime.ts
+import { execFileSync as execFileSync22 } from "node:child_process";
 import { homedir as homedir6 } from "node:os";
-import { isAbsolute as isAbsolute28 } from "node:path";
+import { basename as basename18, isAbsolute as isAbsolute28 } from "node:path";
+function psCommandLine(pid) {
+  try {
+    const out = execFileSync22("ps", ["-ww", "-o", "command=", "-p", String(pid)], {
+      encoding: "utf8",
+      timeout: 2e3,
+      stdio: ["ignore", "pipe", "ignore"]
+    }).trim();
+    return out.length > 0 ? out : null;
+  } catch {
+    return null;
+  }
+}
+function isPlaceholderFor(commandLine, cli, chatId) {
+  if (commandLine === null || !commandLine.endsWith(` chat ${chatId}`)) return false;
+  const entry = basename18(cli.at(-1) ?? "");
+  if (entry.length === 0) return false;
+  const words = commandLine.slice(0, -` chat ${chatId}`.length).split(" ");
+  return words.some((word) => basename18(word) === entry);
+}
 function placeholderCommand(cli, chatId) {
   return [...cli, "chat", chatId];
 }
@@ -93860,7 +93952,16 @@ var init_chat_runtime = __esm({
           log(`chat panes: tmux could not be listed, so no chat was restored: ${String(error)}`);
         }
         const restored = [];
+        const commandLine = options.commandLine ?? psCommandLine;
         for (const found of discovered) {
+          if (service.recordedPane(found.chatId) !== found.pane) {
+            log(`chat pane ${found.pane}: not the pane recorded for ${found.chatId}; left alone`);
+            continue;
+          }
+          if (found.pid !== null && !isPlaceholderFor(commandLine(found.pid), options.cli, found.chatId)) {
+            log(`chat pane ${found.pane}: its process is not the placeholder of ${found.chatId}`);
+            continue;
+          }
           const session = service.restore({ chatId: found.chatId });
           if (session === null) {
             log(`chat pane ${found.pane}: no record of ${found.chatId} on this machine`);
@@ -93895,6 +93996,7 @@ var init_chat_runtime = __esm({
             command: placeholderCommand(this.options.cli, chatId)
           });
           this.panes.track(chatId, request3.harness, pane.pane);
+          created.session.recordPane(pane.pane);
           this.bindings.bind(chatId, pane.pid);
           return { ok: true, chatId, pane: pane.pane, session: pane.session, window: pane.window };
         } catch (error) {
@@ -94106,7 +94208,7 @@ var init_plugin_log = __esm({
 
 // packages/daemon/src/plugins/exec-sandbox.ts
 import { accessSync as accessSync10, constants as constants17, existsSync as existsSync31, readdirSync as readdirSync7, realpathSync as realpathSync23, statSync as statSync25 } from "node:fs";
-import { basename as basename18, delimiter as delimiter4, dirname as dirname39, isAbsolute as isAbsolute29, join as join50 } from "node:path";
+import { basename as basename19, delimiter as delimiter4, dirname as dirname39, isAbsolute as isAbsolute29, join as join50 } from "node:path";
 function isDirectory(path2) {
   try {
     return statSync25(path2).isDirectory();
@@ -94117,7 +94219,7 @@ function isDirectory(path2) {
 function realPath(path2) {
   if (existsSync31(path2)) return realpathSync23(path2);
   const parent = dirname39(path2);
-  return parent === path2 ? path2 : join50(realPath(parent), basename18(path2));
+  return parent === path2 ? path2 : join50(realPath(parent), basename19(path2));
 }
 function sbplPrefixRegex(prefix) {
   const escaped = prefix.replace(/[\\^$.*+?()[\]{}|"]/gu, (char) => `\\${char}`);
@@ -94133,7 +94235,7 @@ function immovable(paths) {
 }
 function existingWithPrefix(prefix) {
   const dir = dirname39(prefix);
-  const name = basename18(prefix);
+  const name = basename19(prefix);
   try {
     return readdirSync7(dir).filter((entry) => entry.startsWith(name)).map((entry) => join50(dir, entry));
   } catch {
@@ -94144,7 +94246,7 @@ function sbplString(value) {
   return `"${value.replace(/\\/gu, "\\\\").replace(/"/gu, '\\"')}"`;
 }
 function writablePath(paths, resolve47 = realPath) {
-  return join50(resolve47(dirname39(paths.writable)), basename18(paths.writable));
+  return join50(resolve47(dirname39(paths.writable)), basename19(paths.writable));
 }
 function darwinProfile(paths, resolve47 = realPath) {
   return [
@@ -96011,7 +96113,7 @@ var init_supervisor = __esm({
 });
 
 // packages/daemon/src/plugins/daemon-plugins.ts
-import { basename as basename19, dirname as dirname41, extname as extname3, join as join54 } from "node:path";
+import { basename as basename20, dirname as dirname41, extname as extname3, join as join54 } from "node:path";
 import { fileURLToPath as fileURLToPath10 } from "node:url";
 async function notifyTmuxClients(tmux8, plugin, text2, level) {
   const prefix = level === "info" ? "" : `${level}: `;
@@ -96027,7 +96129,7 @@ function pluginsEnabled(env = process.env) {
   return env.TMUX_IDE_PLUGINS !== "0";
 }
 function resolvePluginHostCommand(here = fileURLToPath10(import.meta.url), runtime = process) {
-  if (basename19(here) === "cli.js") return [runtime.execPath, here, "__plugin-host"];
+  if (basename20(here) === "cli.js") return [runtime.execPath, here, "__plugin-host"];
   const entry = join54(dirname41(here), "host", `entry${extname3(here)}`);
   return [runtime.execPath, ...runtime.execArgv, entry];
 }
@@ -96036,7 +96138,7 @@ async function tmuxSocketDirs(tmux8, env = process.env, uid = process.getuid?.()
   if (env.TMUX_TMPDIR) dirs.add(join54("/tmp", `tmux-${uid}`));
   try {
     const socket = (await tmux8(["list-sessions", "-F", "#{socket_path}"])).split("\n")[0]?.trim();
-    if (socket?.startsWith("/") && basename19(dirname41(socket)).startsWith("tmux"))
+    if (socket?.startsWith("/") && basename20(dirname41(socket)).startsWith("tmux"))
       dirs.add(dirname41(socket));
   } catch {
   }
@@ -98053,7 +98155,7 @@ import {
   writeFileSync as writeFileSync25,
   watch
 } from "node:fs";
-import { basename as basename20, dirname as dirname42, join as join56 } from "node:path";
+import { basename as basename21, dirname as dirname42, join as join56 } from "node:path";
 function savedMachinesPath() {
   return runtimeOwnedPath(join56(resolveRuntimeNamespace().registryDir, "machines.json"));
 }
@@ -98087,7 +98189,7 @@ function watchSavedMachines(onChange, onError, path2 = savedMachinesPath()) {
   };
   mkdirSync30(dirname42(path2), { recursive: true, mode: 448 });
   const watcher = watch(dirname42(path2), (_event, file) => {
-    if (stopped || file !== null && file.toString() !== basename20(path2)) return;
+    if (stopped || file !== null && file.toString() !== basename21(path2)) return;
     if (pending) clearTimeout(pending);
     pending = setTimeout(refresh, 50);
     pending.unref();
@@ -101923,7 +102025,7 @@ __export(detect_exports, {
   detectStack: () => detectStack,
   suggestConfig: () => suggestConfig
 });
-import { resolve as resolve34, basename as basename21 } from "node:path";
+import { resolve as resolve34, basename as basename22 } from "node:path";
 import { readFileSync as readFileSync38, existsSync as existsSync37 } from "node:fs";
 function fileExists(dir, name) {
   return existsSync37(resolve34(dir, name));
@@ -102025,7 +102127,7 @@ function detectStack(dir) {
   return detected2;
 }
 function suggestConfig(dir, detected2) {
-  const name = basename21(dir);
+  const name = basename22(dir);
   const pm = detected2.packageManager ?? "npm";
   const run = pm === "npm" ? "npm run" : pm;
   const config2 = {
@@ -102329,7 +102431,7 @@ var init_workspace_resource_ids = __esm({
 
 // packages/daemon/src/command-center/resources/workspace-files-authority.ts
 import { lstatSync as lstatSync17, readdirSync as readdirSync10, readFileSync as readFileSync39, realpathSync as realpathSync27 } from "node:fs";
-import { basename as basename22, dirname as dirname46, resolve as resolvePath, sep as sep14 } from "node:path";
+import { basename as basename23, dirname as dirname46, resolve as resolvePath, sep as sep14 } from "node:path";
 import ignore from "ignore";
 function extensionOf(name) {
   const dot = name.lastIndexOf(".");
@@ -102582,7 +102684,7 @@ var init_workspace_files_authority = __esm({
           if (WorkspaceFileEntrySafe(entry)) entries.push(entry);
         }
         const truncated = totalEntries > entries.length;
-        const rootLabel = safeName(basename22(realRoot), "workspace");
+        const rootLabel = safeName(basename23(realRoot), "workspace");
         const revision = filesRevision(
           JSON.stringify({ dir: relPath, entries: entries.map((e) => `${e.name}:${e.kind}`) })
         );
@@ -102592,7 +102694,7 @@ var init_workspace_files_authority = __esm({
         }
         const directory2 = relPath === "" ? { id: rootId, name: rootLabel, relativePath: null, parentId: null } : {
           id: targetId,
-          name: safeName(basename22(relPath), rootLabel),
+          name: safeName(basename23(relPath), rootLabel),
           relativePath: relPath,
           parentId: this.parentId(rootId, relPath)
         };
@@ -102685,7 +102787,7 @@ var init_workspace_files_authority = __esm({
             "The requested file is unavailable."
           );
         }
-        if (!isWithin2(realRoot, resolvePath(realParent, basename22(abs)))) {
+        if (!isWithin2(realRoot, resolvePath(realParent, basename23(abs)))) {
           return this.previewUnavailable(
             fileId,
             "outside-workspace",
@@ -102695,7 +102797,7 @@ var init_workspace_files_authority = __esm({
         if (stat3.isDirectory() || !stat3.isFile()) {
           return this.previewUnavailable(fileId, "not-a-file", "The resource is not a regular file.");
         }
-        const name = basename22(relPath);
+        const name = basename23(relPath);
         const catalogRevision = filesRevision(`${relPath}:${stat3.size}:${stat3.mtimeMs}`);
         const totalBytes = stat3.size;
         if (totalBytes > WORKSPACE_FILE_PREVIEW_MAX_CHARACTERS) {
@@ -103003,7 +103105,7 @@ var init_workspace_changes_git = __esm({
 // packages/daemon/src/command-center/resources/workspace-changes-authority.ts
 import { spawnSync } from "node:child_process";
 import { readFileSync as readFileSync40, realpathSync as realpathSync28, statSync as statSync29 } from "node:fs";
-import { basename as basename23, isAbsolute as isAbsolute35, relative as relative11, resolve as resolvePath2 } from "node:path";
+import { basename as basename24, isAbsolute as isAbsolute35, relative as relative11, resolve as resolvePath2 } from "node:path";
 function runGit(args, cwd) {
   const result2 = spawnSync("git", args, {
     cwd,
@@ -103057,7 +103159,7 @@ function buildChangeEntry(raw, displayPath, originPath, counts) {
     id: changeResourceId(raw.group, displayPath),
     group: raw.group,
     status: raw.status,
-    name: basename23(displayPath),
+    name: basename24(displayPath),
     relativePath: displayPath,
     originPath: carriesOrigin ? originPath ?? null : null,
     binary: counts.binary,
@@ -105600,7 +105702,7 @@ __export(server_exports2, {
 import { execFile as execFile15 } from "node:child_process";
 import { promisify as promisify4 } from "node:util";
 import { existsSync as existsSync40, readdirSync as readdirSync12 } from "node:fs";
-import { join as join62, dirname as dirname47, basename as basename24 } from "node:path";
+import { join as join62, dirname as dirname47, basename as basename25 } from "node:path";
 import { fileURLToPath as fileURLToPath12 } from "node:url";
 import { Hono as Hono3 } from "hono";
 import { streamSSE as streamSSE3 } from "hono/streaming";
@@ -106079,7 +106181,7 @@ function createApp(options = {}) {
   app.post("/api/workspaces", zValidator("json", AddWorkspaceRequestSchemaZ), async (c) => {
     const body = c.req.valid("json");
     const registry = getDefaultWorkspaceRegistry();
-    const name = body.name ?? basename24(body.projectDir);
+    const name = body.name ?? basename25(body.projectDir);
     if (!name || name.length === 0) {
       return c.json({ error: "Cannot derive workspace name from projectDir" }, 400);
     }
@@ -107073,7 +107175,7 @@ var init_types = __esm({
 
 // packages/daemon/src/lib/daemon-embed.ts
 import { dirname as dirname48, join as join63 } from "node:path";
-import { execFileSync as execFileSync22 } from "node:child_process";
+import { execFileSync as execFileSync23 } from "node:child_process";
 import { randomBytes as randomBytes13, randomUUID as randomUUID52 } from "node:crypto";
 import { createWriteStream } from "node:fs";
 import { createServer as createServer3 } from "node:http";
@@ -107096,7 +107198,7 @@ function resolveDaemonProductVersion(explicit, loadPackage = loadBundledPackage)
   return "0.0.0";
 }
 function tmux6(...args) {
-  return execFileSync22("tmux", runtimeTmuxArgs(args), {
+  return execFileSync23("tmux", runtimeTmuxArgs(args), {
     encoding: "utf-8",
     // Pipe stdio explicitly. Inheriting (the default) inherits the parent's
     // file descriptors; when the daemon is launched detached (nohup, disown,
@@ -107772,7 +107874,7 @@ async function startEmbeddedDaemonGeneration(opts) {
     }
     const tmuxAuthority = resolveWorkspacePaneTmuxAuthority();
     requireSupportedTmuxVersion(
-      execFileSync22(tmuxAuthority.executablePath, ["-V"], { encoding: "utf8", timeout: 3e3 })
+      execFileSync23(tmuxAuthority.executablePath, ["-V"], { encoding: "utf8", timeout: 3e3 })
     );
     const readTeamMemberships = createClaudeTeamMembershipReader(
       join63(resolveRuntimeNamespace().claudeDir, "teams")
@@ -109900,7 +110002,7 @@ import {
   readdirSync as readdirSync13,
   copyFileSync as copyFileSync2
 } from "node:fs";
-import { resolve as resolve36, join as join65, basename as basename25, dirname as dirname49 } from "node:path";
+import { resolve as resolve36, join as join65, basename as basename26, dirname as dirname49 } from "node:path";
 import { fileURLToPath as fileURLToPath13 } from "node:url";
 function copyTemplateSkills(targetDir) {
   const created = [];
@@ -110002,7 +110104,7 @@ async function init({
       outputError(`Template "${template}" not found`, "NOT_FOUND");
     }
     let content = readFileSync42(templatePath, "utf-8");
-    const name2 = basename25(dir);
+    const name2 = basename26(dir);
     content = content.replace(/^name: .+/m, `name: ${name2}`);
     const yaml6 = (await import("js-yaml")).default;
     const workspace = WorkspaceConfigV1SchemaZ.parse(yaml6.load(content));
@@ -110031,7 +110133,7 @@ async function init({
     return;
   }
   const detected2 = detectStack(dir);
-  const name = basename25(dir);
+  const name = basename26(dir);
   if (detected2.frameworks.length > 0) {
     const config2 = suggestConfig(dir, detected2);
     writeConfig(dir, config2);
@@ -111633,7 +111735,7 @@ __export(doctor_exports, {
   tmuxServerSocketRow: () => tmuxServerSocketRow,
   workspaceConfigRow: () => workspaceConfigRow
 });
-import { execSync as execSync3, execFileSync as execFileSync23 } from "node:child_process";
+import { execSync as execSync3, execFileSync as execFileSync24 } from "node:child_process";
 import { accessSync as accessSync13, constants as constants22, existsSync as existsSync43, mkdtempSync, realpathSync as realpathSync34, rmSync as rmSync8 } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter as delimiter6, resolve as resolve41, dirname as dirname52, join as join70 } from "node:path";
@@ -111831,7 +111933,7 @@ function liveServerStartMs() {
   try {
     const server = doctorTmuxServer();
     const seconds = Number(
-      execFileSync23(resolveTmuxExecutable(), [...server, "display-message", "-p", "#{start_time}"], {
+      execFileSync24(resolveTmuxExecutable(), [...server, "display-message", "-p", "#{start_time}"], {
         encoding: "utf8",
         stdio: ["ignore", "pipe", "pipe"],
         timeout: 3e3
@@ -111845,7 +111947,7 @@ function liveServerStartMs() {
 function liveListableSessions() {
   try {
     const server = doctorTmuxServer();
-    return execFileSync23(
+    return execFileSync24(
       resolveTmuxExecutable(),
       [...server, "list-sessions", "-F", "#{session_name}"],
       { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 3e3 }
@@ -111856,7 +111958,7 @@ function liveListableSessions() {
   }
 }
 function runTmuxFeatureProbes(executable) {
-  const run = (prefix) => (args) => execFileSync23(executable, [...prefix, ...args], {
+  const run = (prefix) => (args) => execFileSync24(executable, [...prefix, ...args], {
     encoding: "utf8",
     stdio: ["ignore", "pipe", "pipe"],
     timeout: 3e3
@@ -111947,7 +112049,7 @@ async function doctor({
   checks.push(
     check("tmux version \u2265 3.7", () => {
       const executable = resolveTmuxExecutable();
-      const version = execFileSync23(executable, ["-V"], { encoding: "utf8", timeout: 3e3 }).trim();
+      const version = execFileSync24(executable, ["-V"], { encoding: "utf8", timeout: 3e3 }).trim();
       requireSupportedTmuxVersion(version);
       return `${version} (${executable})`;
     })
@@ -112541,17 +112643,17 @@ function failure3(message2, code2 = "unavailable") {
   return new SshConnectionError(message2, code2);
 }
 function observeSshFailure(child) {
-  let tail = "";
+  let tail2 = "";
   let code2 = "unavailable";
   child.stderr?.on("data", (chunk) => {
-    tail = (tail + chunk.toString("utf8")).slice(-4096);
-    if (/Host key verification failed|REMOTE HOST IDENTIFICATION HAS CHANGED/i.test(tail))
+    tail2 = (tail2 + chunk.toString("utf8")).slice(-4096);
+    if (/Host key verification failed|REMOTE HOST IDENTIFICATION HAS CHANGED/i.test(tail2))
       code2 = "ssh-host-key";
-    else if (/Permission denied \((?:publickey|password|keyboard-interactive)[^)]*\)/i.test(tail))
+    else if (/Permission denied \((?:publickey|password|keyboard-interactive)[^)]*\)/i.test(tail2))
       code2 = "ssh-authentication";
   });
   child.once("close", () => {
-    tail = "";
+    tail2 = "";
   });
   return () => code2;
 }
@@ -113124,7 +113226,7 @@ var init_plan = __esm({
 });
 
 // packages/daemon/src/tmux-upgrade/io.ts
-import { execFileSync as execFileSync24, spawn as spawn15 } from "node:child_process";
+import { execFileSync as execFileSync25, spawn as spawn15 } from "node:child_process";
 import {
   closeSync as closeSync15,
   fsyncSync as fsyncSync2,
@@ -113168,7 +113270,7 @@ function sameFile2(a, b) {
   }
 }
 function tmux7(client, socket, args) {
-  return execFileSync24(client, ["-S", socket, ...args], {
+  return execFileSync25(client, ["-S", socket, ...args], {
     encoding: "utf8",
     stdio: ["ignore", "pipe", "pipe"],
     timeout: 1e4,
@@ -113190,7 +113292,7 @@ function processExecutable(pid) {
   try {
     if (process.platform === "linux") return procExePath(readlinkSync6(`/proc/${pid}/exe`));
     const lsof = executableFromLsof(
-      execFileSync24("/usr/sbin/lsof", ["-a", "-p", String(pid), "-d", "txt", "-Fn"], {
+      execFileSync25("/usr/sbin/lsof", ["-a", "-p", String(pid), "-d", "txt", "-Fn"], {
         encoding: "utf8",
         stdio: ["ignore", "pipe", "ignore"],
         timeout: 5e3
@@ -113200,7 +113302,7 @@ function processExecutable(pid) {
   } catch {
   }
   try {
-    const comm = execFileSync24("/bin/ps", ["-o", "comm=", "-p", String(pid)], {
+    const comm = execFileSync25("/bin/ps", ["-o", "comm=", "-p", String(pid)], {
       encoding: "utf8",
       stdio: ["ignore", "pipe", "ignore"],
       timeout: 3e3
@@ -113227,7 +113329,7 @@ function ancestry() {
     pids.push(pid);
     try {
       pid = Number(
-        execFileSync24("/bin/ps", ["-o", "ppid=", "-p", String(pid)], {
+        execFileSync25("/bin/ps", ["-o", "ppid=", "-p", String(pid)], {
           encoding: "utf8",
           stdio: ["ignore", "pipe", "ignore"],
           timeout: 3e3
@@ -113331,7 +113433,7 @@ function createUpgradeIo(options) {
         );
       }
       if (!executable) return null;
-      const version = execFileSync24(executable, ["-V"], {
+      const version = execFileSync25(executable, ["-V"], {
         encoding: "utf8",
         timeout: 3e3,
         env: withBundledTmuxResources(executable, process.env)
@@ -113372,7 +113474,7 @@ function createUpgradeIo(options) {
     scratchFeatures(client) {
       const scratch = mkdtempSync2(join71(tmpdir2(), "tmi-upgrade-"));
       const at = join71(scratch, "s");
-      const run = (args) => execFileSync24(client, ["-S", at, "-f", "/dev/null", ...args], {
+      const run = (args) => execFileSync25(client, ["-S", at, "-f", "/dev/null", ...args], {
         encoding: "utf8",
         stdio: ["ignore", "pipe", "pipe"],
         timeout: 5e3,
@@ -113527,7 +113629,7 @@ The restart continues in the background. Log: ${handle.log}`);
           if (NO_SERVER.test(stderrOf(error))) return true;
         }
         if (Date.now() > deadline) return false;
-        execFileSync24("/bin/sleep", ["0.1"]);
+        execFileSync25("/bin/sleep", ["0.1"]);
       }
     },
     async restore({ client, socket: at, snapshotPath: snapshotPath2, resumeAgents }) {
@@ -114878,11 +114980,11 @@ var migrate_exports = {};
 __export(migrate_exports, {
   migrate: () => migrate
 });
-import { execFileSync as execFileSync25 } from "node:child_process";
+import { execFileSync as execFileSync26 } from "node:child_process";
 import { dirname as dirname55, resolve as resolve44 } from "node:path";
 function gitIgnoresWorkspace(dir) {
   try {
-    execFileSync25("git", ["-C", dir, "check-ignore", "-q", ".tmux-ide/workspace.yml"], {
+    execFileSync26("git", ["-C", dir, "check-ignore", "-q", ".tmux-ide/workspace.yml"], {
       stdio: "ignore"
     });
     return true;
@@ -115292,7 +115394,7 @@ __export(automation_exports, {
   runAutomationCli: () => runAutomationCli
 });
 import { z as z155 } from "zod";
-import { execFileSync as execFileSync26 } from "node:child_process";
+import { execFileSync as execFileSync27 } from "node:child_process";
 import { parseArgs } from "node:util";
 function invokingPaneCredential(env = process.env) {
   const tmux8 = env.TMUX;
@@ -115301,7 +115403,7 @@ function invokingPaneCredential(env = process.env) {
   const match = /^(\/[^\0\r\n]+),\d+,\d+$/u.exec(tmux8);
   if (!match) return void 0;
   try {
-    const value = execFileSync26(
+    const value = execFileSync27(
       "tmux",
       ["-S", match[1], "show-option", "-p", "-v", "-t", pane, PANE_SOURCE_CREDENTIAL_OPTION],
       {
@@ -115869,7 +115971,7 @@ __export(cli_exports2, {
   runPluginCommandLine: () => runPluginCommandLine,
   terminalSafeIo: () => terminalSafeIo
 });
-import { execFileSync as execFileSync27 } from "node:child_process";
+import { execFileSync as execFileSync28 } from "node:child_process";
 import {
   closeSync as closeSync16,
   existsSync as existsSync44,
@@ -115881,7 +115983,7 @@ import {
   statSync as statSync33,
   writeFileSync as writeFileSync34
 } from "node:fs";
-import { basename as basename26, join as join73 } from "node:path";
+import { basename as basename27, join as join73 } from "node:path";
 import { parseArgs as parseArgs2 } from "node:util";
 function terminalSafeIo(io) {
   return {
@@ -116025,7 +116127,7 @@ ${LUA_USAGE}`, 2);
           throw new PluginCliError(`Name a file, - for stdin, or use -e.
 ${LUA_USAGE}`, 2);
         code2 = file === "-" ? io.readStdin() : io.readFile(file);
-        chunkName = file === "-" ? "=stdin" : `@${basename26(file)}`;
+        chunkName = file === "-" ? "=stdin" : `@${basename27(file)}`;
       }
       let budgetMs;
       if (values2.timeout !== void 0) {
@@ -116089,7 +116191,7 @@ function givesFullControl(program, path2 = process.env.PATH ?? "") {
   const found = findOnPath(program, path2);
   if (!found) return false;
   try {
-    return !NOT_FULL_CONTROL_PROGRAMS.has(basename26(realpathSync36(found)));
+    return !NOT_FULL_CONTROL_PROGRAMS.has(basename27(realpathSync36(found)));
   } catch {
     return true;
   }
@@ -116309,7 +116411,7 @@ async function defaultPluginCliIo() {
     tmuxPane: () => process.env.TMUX_PANE || void 0,
     tmuxSession: (pane) => {
       try {
-        const name = execFileSync27(
+        const name = execFileSync28(
           "tmux",
           ["display-message", "-p", "-t", pane, "#{session_name}"],
           {
@@ -116758,9 +116860,9 @@ var pane_team_exports = {};
 __export(pane_team_exports, {
   assignPaneTeam: () => assignPaneTeam
 });
-import { execFileSync as execFileSync28 } from "node:child_process";
+import { execFileSync as execFileSync29 } from "node:child_process";
 import { isAbsolute as isAbsolute39 } from "node:path";
-function assignPaneTeam(options, run = (args) => execFileSync28("tmux", args, { encoding: "utf8", timeout: 5e3 })) {
+function assignPaneTeam(options, run = (args) => execFileSync29("tmux", args, { encoding: "utf8", timeout: 5e3 })) {
   if (!/^%\d+$/u.test(options.paneId)) throw new Error("Use an exact pane ID such as %3");
   if (options.socketPath && options.socketName) throw new Error("Choose one tmux socket selector");
   if (options.socketPath && !isAbsolute39(options.socketPath))
@@ -117002,7 +117104,7 @@ import {
   accessSync as accessSync14,
   constants as constants23
 } from "node:fs";
-import { basename as basename27, delimiter as delimiter7, dirname as dirname56, join as join74 } from "node:path";
+import { basename as basename28, delimiter as delimiter7, dirname as dirname56, join as join74 } from "node:path";
 function isOptOut(value) {
   if (value === false || value === 0) return true;
   return typeof value === "string" && /^\s*(0|false|off|no)\s*$/iu.test(value);
@@ -117073,7 +117175,7 @@ function readSettings2(path2) {
 }
 function existingBackup(settingsPath) {
   const dir = dirname56(settingsPath);
-  const prefix = `${basename27(settingsPath)}${BACKUP_INFIX}`;
+  const prefix = `${basename28(settingsPath)}${BACKUP_INFIX}`;
   try {
     const found = readdirSync14(dir).find((name) => name.startsWith(prefix));
     return found ? join74(dir, found) : null;
@@ -117092,7 +117194,7 @@ function writeSettings(path2, settings, exists) {
       copyFileSync3(path2, backup);
     }
   }
-  const temporary = join74(dirname56(path2), `.${basename27(path2)}.tmux-ide-${process.pid}.tmp`);
+  const temporary = join74(dirname56(path2), `.${basename28(path2)}.tmux-ide-${process.pid}.tmp`);
   try {
     writeFileSync35(temporary, `${JSON.stringify(settings, null, 2)}
 `, { mode: 384 });
@@ -117233,8 +117335,8 @@ __export(worktree_exports, {
   worktreePath: () => worktreePath,
   worktreeSessionName: () => worktreeSessionName
 });
-import { execFileSync as execFileSync29 } from "node:child_process";
-import { basename as basename28, dirname as dirname57, isAbsolute as isAbsolute40, join as join75, resolve as resolve45 } from "node:path";
+import { execFileSync as execFileSync30 } from "node:child_process";
+import { basename as basename29, dirname as dirname57, isAbsolute as isAbsolute40, join as join75, resolve as resolve45 } from "node:path";
 function sanitizeForTmux(part) {
   return part.replace(/[.:/\s]+/g, "-");
 }
@@ -117243,7 +117345,7 @@ function worktreeSessionName(project, branch) {
 }
 function defaultWorktreeBaseDir(repoDir) {
   const abs = resolve45(repoDir);
-  return join75(dirname57(abs), `${basename28(abs)}-worktrees`);
+  return join75(dirname57(abs), `${basename29(abs)}-worktrees`);
 }
 function worktreePath(repoDir, branch, configuredDir) {
   const base2 = configuredDir && configuredDir.length > 0 ? isAbsolute40(configuredDir) ? configuredDir : resolve45(repoDir, configuredDir) : defaultWorktreeBaseDir(repoDir);
@@ -117382,7 +117484,7 @@ var init_worktree = __esm({
         this.name = "WorktreeError";
       }
     };
-    gitRunner = (repoDir, args) => execFileSync29("git", args, {
+    gitRunner = (repoDir, args) => execFileSync30("git", args, {
       cwd: repoDir,
       encoding: "utf-8",
       stdio: ["ignore", "pipe", "pipe"]
@@ -117415,7 +117517,7 @@ var init_update_daemon_outcome = __esm({
 import { mkdtempSync as mkdtempSync3, readFileSync as readFileSync50, realpathSync as realpathSync37, rmSync as rmSync10 } from "node:fs";
 import { dirname as dirname58, join as join76 } from "node:path";
 import { tmpdir as tmpdir3 } from "node:os";
-import { execFileSync as execFileSync30 } from "node:child_process";
+import { execFileSync as execFileSync31 } from "node:child_process";
 function managedInstallerPrefix(cliPath) {
   const match = /^(.*)\/share\/tmux-ide\/releases\/(install-[A-Za-z0-9]{6})\/npm\/lib\/node_modules\/tmux-ide\/bin$/.exec(
     cliPath
@@ -117438,7 +117540,7 @@ function managedInstallerPrefix(cliPath) {
     return null;
   }
 }
-function runManagedInstallerUpdate(prefix, channel, json3, execute2 = execFileSync30) {
+function runManagedInstallerUpdate(prefix, channel, json3, execute2 = execFileSync31) {
   const temporary = mkdtempSync3(join76(tmpdir3(), "tmux-ide-update-"));
   const script = join76(temporary, "install.sh");
   try {
@@ -117550,7 +117652,7 @@ __export(update_exports, {
 });
 import { realpathSync as realpathSync39 } from "node:fs";
 import { dirname as dirname60, join as join78 } from "node:path";
-import { execFileSync as execFileSync31 } from "node:child_process";
+import { execFileSync as execFileSync32 } from "node:child_process";
 function planUpdate(input) {
   const current = input.currentVersion ?? getCurrentVersion();
   const method = input.gitRoot ? "dev" : detectPackageManager(input.cliPath);
@@ -117641,7 +117743,7 @@ async function runUpdate({ cliDir, dryRun, json: json3 = false }, dependencies =
   } : planUpdate({ cliPath: source.path, gitRoot: source.gitRoot, currentVersion: current });
   if (plan.executable) {
     try {
-      const query = dependencies.query ?? ((executable, args) => execFileSync31(executable, args, {
+      const query = dependencies.query ?? ((executable, args) => execFileSync32(executable, args, {
         encoding: "utf8",
         timeout: 3e3,
         maxBuffer: 65536,
@@ -117670,7 +117772,7 @@ async function runUpdate({ cliDir, dryRun, json: json3 = false }, dependencies =
   let executed = false;
   if (!dryRun && plan.executable && plan.args) {
     try {
-      (dependencies.execute ?? execFileSync31)(plan.executable, plan.args, {
+      (dependencies.execute ?? execFileSync32)(plan.executable, plan.args, {
         stdio: json3 ? ["ignore", 2, 2] : "inherit"
       });
     } catch (error) {
@@ -117723,7 +117825,7 @@ __export(pane_widget_exports, {
   paneWidgetId: () => paneWidgetId,
   paneWidgetIdForFile: () => paneWidgetIdForFile
 });
-import { basename as basename29, extname as extname5 } from "node:path";
+import { basename as basename30, extname as extname5 } from "node:path";
 function imageMediaTypeFor(fileName) {
   return IMAGE_MEDIA_BY_EXTENSION.get(extname5(fileName).toLowerCase()) ?? null;
 }
@@ -117741,7 +117843,7 @@ function buildMarkdownAnnouncement(text2, title) {
   }
 }
 function buildImageAnnouncement(bytes, filePath) {
-  const name = basename29(filePath);
+  const name = basename30(filePath);
   const media = imageMediaTypeFor(name);
   if (media === null) {
     throw new PaneWidgetRefusal(
@@ -117795,7 +117897,7 @@ function paneWidgetIdForFile(fileName) {
   if ([".md", ".markdown"].includes(extension)) return "markdown";
   if (IMAGE_MEDIA_BY_EXTENSION.has(extension)) return "image";
   if (extension === ".json") return "card";
-  const name = basename29(fileName) || fileName || "input";
+  const name = basename30(fileName) || fileName || "input";
   throw new PaneWidgetRefusal(
     "unsupported-source",
     `tmux-ide cannot infer how to show "${name}". Supported: Markdown (.md, .markdown), raster images (${[...IMAGE_MEDIA_BY_EXTENSION.keys()].join(", ")}), and declarative cards (.json).`
@@ -118327,7 +118429,7 @@ init_src();
 init_tmux_client_execution();
 import { parseArgs as parseArgs4 } from "node:util";
 import { resolve as resolve46, dirname as dirname61, join as join79 } from "node:path";
-import { execFileSync as execFileSync32 } from "node:child_process";
+import { execFileSync as execFileSync33 } from "node:child_process";
 import { appendFileSync as appendFileSync3, existsSync as existsSync47, mkdirSync as mkdirSync40, writeFileSync as writeFileSync36 } from "node:fs";
 import { fileURLToPath as fileURLToPath17 } from "node:url";
 
@@ -118747,7 +118849,7 @@ Install bun (https://bun.sh) \u2014 the TUI surfaces run on it. Sources ship wit
   };
   try {
     if (launch2.mode === "bun") {
-      execFileSync32(launch2.bin, launch2.argv, {
+      execFileSync33(launch2.bin, launch2.argv, {
         stdio: "inherit",
         cwd: resolve46(__dirname5, ".."),
         env
@@ -118755,7 +118857,7 @@ Install bun (https://bun.sh) \u2014 the TUI surfaces run on it. Sources ship wit
       markChildExited();
       return;
     }
-    execFileSync32(launch2.bin, launch2.argv, {
+    execFileSync33(launch2.bin, launch2.argv, {
       stdio: "inherit",
       cwd: ensureCompiledTuiRuntimeDir(),
       env
@@ -118801,7 +118903,7 @@ Install bun (https://bun.sh) \u2014 the TUI surfaces run on it. Sources ship wit
   }
   let exists = true;
   try {
-    execFileSync32("tmux", hostExistsArgv(), { stdio: "ignore" });
+    execFileSync33("tmux", hostExistsArgv(), { stdio: "ignore" });
   } catch {
     exists = false;
   }
@@ -118819,10 +118921,10 @@ Install bun (https://bun.sh) \u2014 the TUI surfaces run on it. Sources ship wit
         tuiBin: process.env.TMUX_IDE_TUI_BIN
       })
     );
-    execFileSync32("tmux", hostCreateArgv({ cwd, commandLine }), { stdio: "ignore" });
+    execFileSync33("tmux", hostCreateArgv({ cwd, commandLine }), { stdio: "ignore" });
   }
-  for (const args of hostSetupArgvs()) execFileSync32("tmux", args, { stdio: "ignore" });
-  const rootBindings = execFileSync32("tmux", hostRootBindingsArgv(), {
+  for (const args of hostSetupArgvs()) execFileSync33("tmux", args, { stdio: "ignore" });
+  const rootBindings = execFileSync33("tmux", hostRootBindingsArgv(), {
     encoding: "utf8",
     stdio: ["ignore", "pipe", "ignore"],
     timeout: 1500,
@@ -118836,9 +118938,9 @@ Install bun (https://bun.sh) \u2014 the TUI surfaces run on it. Sources ship wit
     );
   }
   if (putAwayBinding === "absent") {
-    execFileSync32("tmux", hostPutAwayBindingArgv(), { stdio: "ignore" });
+    execFileSync33("tmux", hostPutAwayBindingArgv(), { stdio: "ignore" });
   }
-  execFileSync32("tmux", hostAttachArgv(Boolean(process.env.TMUX)), { stdio: "inherit" });
+  execFileSync33("tmux", hostAttachArgv(Boolean(process.env.TMUX)), { stdio: "inherit" });
 }
 async function printFleetJson() {
   const { createStatusTracker: createStatusTracker2 } = await Promise.resolve().then(() => (init_classify(), classify_exports));
@@ -119627,7 +119729,7 @@ try {
     case "adopt": {
       const { adoptSession: adoptSession2, adoptableSessionNames: adoptableSessionNames2 } = await Promise.resolve().then(() => (init_statusline(), statusline_exports));
       if (values.all) {
-        const raw = execFileSync32("tmux", ["list-sessions", "-F", "#{session_name}"], {
+        const raw = execFileSync33("tmux", ["list-sessions", "-F", "#{session_name}"], {
           encoding: "utf8",
           stdio: ["ignore", "pipe", "ignore"]
         }).trim();
@@ -119930,7 +120032,7 @@ install failed: ${e.message}`);
         const rawClient = typeof values.client === "string" ? values.client : "";
         let client = rawClient && !rawClient.includes("#{") ? rawClient : "";
         if (!client) {
-          const raw = execFileSync32(
+          const raw = execFileSync33(
             "tmux",
             ["list-clients", "-F", "#{client_activity} #{client_name}"],
             tmuxCap
@@ -119962,7 +120064,7 @@ install failed: ${e.message}`);
           ...position,
           ...buildMenu2(sessions, getAppConfig2().theme, getUpdateStatus2())
         ];
-        execFileSync32("tmux", args, { stdio: "ignore", timeout: 2e3 });
+        execFileSync33("tmux", args, { stdio: "ignore", timeout: 2e3 });
       } catch {
       }
       break;
@@ -119980,7 +120082,7 @@ Known panels: ${POPUP_WIDGETS2.join(", ")}.`,
       const scriptPath = resolve46(__dirname5, "../packages/daemon/src/widgets", widget, "index.tsx");
       let popupSession = "";
       try {
-        popupSession = execFileSync32("tmux", ["display-message", "-p", "#{session_name}"], {
+        popupSession = execFileSync33("tmux", ["display-message", "-p", "#{session_name}"], {
           encoding: "utf8",
           stdio: ["ignore", "pipe", "ignore"],
           timeout: 2e3
@@ -120004,7 +120106,7 @@ Known panels: ${POPUP_WIDGETS2.join(", ")}.`,
         let session = typeof values.session === "string" ? values.session.trim() : "";
         if (!session || session.includes("#{")) {
           try {
-            session = execFileSync32("tmux", ["display-message", "-p", "#{session_name}"], {
+            session = execFileSync33("tmux", ["display-message", "-p", "#{session_name}"], {
               encoding: "utf8",
               stdio: ["ignore", "pipe", "ignore"],
               timeout: 2e3
@@ -120338,7 +120440,7 @@ Known panels: ${POPUP_WIDGETS2.join(", ")}.`,
       } = await Promise.resolve().then(() => (init_pane_widget(), pane_widget_exports));
       const { publishWidgetAsset: publishWidgetAsset2, WidgetAssetStoreError: WidgetAssetStoreError2 } = await Promise.resolve().then(() => (init_widget_asset_store(), widget_asset_store_exports));
       const { readFileSync: readFileSync52, watchFile, unwatchFile } = await import("node:fs");
-      const { basename: basename30 } = await import("node:path");
+      const { basename: basename31 } = await import("node:path");
       const readStdin = async () => {
         const chunks = [];
         for await (const chunk of process.stdin) chunks.push(Buffer.from(chunk));
@@ -120359,9 +120461,9 @@ Known panels: ${POPUP_WIDGETS2.join(", ")}.`,
             const publish = () => {
               const asset = publishWidgetAsset2(readFileSync52(file), {
                 media: "text/markdown",
-                name: basename30(file)
+                name: basename31(file)
               });
-              return buildMarkdownAssetAnnouncement2(asset.assetId, basename30(file));
+              return buildMarkdownAssetAnnouncement2(asset.assetId, basename31(file));
             };
             announcement = publish();
             watchedFile = file;
@@ -120376,14 +120478,14 @@ Known panels: ${POPUP_WIDGETS2.join(", ")}.`,
             if (!media) {
               throw new PaneWidgetRefusal2(
                 "unsupported-media",
-                `"${basename30(file)}" is not a supported raster image.`
+                `"${basename31(file)}" is not a supported raster image.`
               );
             }
             const asset = publishWidgetAsset2(readFileSync52(file), {
               media,
-              name: basename30(file)
+              name: basename31(file)
             });
-            return buildImageAssetAnnouncement2(asset.assetId, { name: basename30(file) });
+            return buildImageAssetAnnouncement2(asset.assetId, { name: basename31(file) });
           };
           announcement = publish();
           watchedFile = file;
@@ -120489,7 +120591,7 @@ Known panels: ${POPUP_WIDGETS2.join(", ")}.`,
         const scriptPath = resolve46(__dirname5, "../packages/daemon/src/server/standalone.ts");
         const serverArgs = ["--experimental-strip-types", scriptPath];
         if (values.port) serverArgs.push("--port", values.port);
-        execFileSync32("node", serverArgs, { stdio: "inherit" });
+        execFileSync33("node", serverArgs, { stdio: "inherit" });
       } else {
         const { start: start3 } = await Promise.resolve().then(() => (init_server3(), server_exports3));
         await start3(values.port ? parseInt(values.port, 10) : void 0);
