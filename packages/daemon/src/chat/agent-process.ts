@@ -19,6 +19,9 @@ export type AgentExit =
     }
   | { readonly kind: "spawn_failed"; readonly message: string };
 
+/** How the process sends a signal; tests pass a recorder. Defaults to `process.kill`. */
+export type SignalSender = (target: number, signal: NodeJS.Signals) => void;
+
 const STDERR_LINES = 50;
 /** Each kept stderr line, and the unfinished one, is cut to this length. */
 const STDERR_LINE_CHARS = 2000;
@@ -29,8 +32,14 @@ export class AgentProcess {
   private readonly stderrLines: string[] = [];
   private stderrPartial = "";
   private exit: AgentExit | null = null;
+  /** Set once the group has had its last signal: the pid may then be reused. */
+  private groupReleased = false;
 
-  constructor(launch: AgentLaunch, cwd: string) {
+  constructor(
+    launch: AgentLaunch,
+    cwd: string,
+    private readonly sendSignal: SignalSender = (target, signal) => process.kill(target, signal),
+  ) {
     this.child = spawn(launch.command, [...launch.args], {
       cwd,
       env: launch.env,
@@ -49,6 +58,7 @@ export class AgentProcess {
       });
       this.child.once("exit", (code, signal) => {
         this.exit = { kind: "exited", code, signal };
+        this.releaseGroup();
         resolve(this.exit);
       });
     });
@@ -73,12 +83,33 @@ export class AgentProcess {
     if (!this.child.stdin.destroyed) this.child.stdin.end();
   }
 
-  /** Signals the whole group. A group whose leader exited may still hold children. */
+  /**
+   * Signals the whole group while the daemon still owns it. Once the leader's
+   * exit is observed this does nothing: its pid, and so the group id, may
+   * belong to an unrelated process by then.
+   */
   signalGroup(signal: NodeJS.Signals): void {
+    if (this.groupReleased) return;
+    this.sendToGroup(signal);
+  }
+
+  /**
+   * Runs in the leader's exit handler, in the same tick as Node reaps it: one
+   * SIGKILL to the group reaches whatever the agent left behind (a group that
+   * still has members keeps its id, so it cannot be reused before then). The
+   * group is never signalled again.
+   */
+  private releaseGroup(): void {
+    if (this.groupReleased) return;
+    this.sendToGroup("SIGKILL");
+    this.groupReleased = true;
+  }
+
+  private sendToGroup(signal: NodeJS.Signals): void {
     const pid = this.child.pid;
     if (pid === undefined) return;
     try {
-      process.kill(-pid, signal);
+      this.sendSignal(-pid, signal);
     } catch {
       // The group is already gone.
     }

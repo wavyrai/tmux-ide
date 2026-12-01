@@ -64,7 +64,8 @@ if (process.env.FAKE_ACP_GRANDCHILD_PID_FILE) {
     process.execPath,
     [
       "-e",
-      `${trap ? "process.on('SIGTERM', () => {});" : ""}` +
+      "/* fake-acp-grandchild */" +
+        `${trap ? " process.on('SIGTERM', () => {});" : ""}` +
         ` const runner = ${runner}; const parent = process.ppid; let orphaned = false;` +
         " const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };" +
         " setInterval(() => {" +

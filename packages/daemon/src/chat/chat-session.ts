@@ -490,8 +490,8 @@ export class ChatSession {
   }
 
   private onAgentExit(exit: AgentExit): void {
+    // AgentProcess already sent the group its last SIGKILL in the exit handler.
     this.rpc?.close();
-    this.agent?.signalGroup("SIGKILL");
     this.cancelPendingPermissions({ status: "agent_gone" });
     this.transcript.endRun();
     if (this.ending === "force_stop") {
