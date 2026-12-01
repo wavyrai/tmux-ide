@@ -94,6 +94,10 @@ const { positionals, values } = parseArgs({
     help: { type: "boolean", short: "h" },
     version: { type: "boolean", short: "v" },
     port: { type: "string" },
+    // command-center: the bind host (loopback unless given)
+    host: { type: "string" },
+    // server: the deprecated PTY server starts only with this flag
+    "allow-deprecated": { type: "boolean" },
     // setup command flags
     edit: { type: "boolean" },
     wizard: { type: "boolean" },
@@ -376,8 +380,8 @@ ${bold("Pane Messaging:")}
 
 ${bold("Server:")}
   ${cyan("tmux-ide serve")} [socket-path]         ${dim("Foreground owner-only local NDJSON control socket")}
-  ${cyan("tmux-ide command-center")} [--port N]    ${dim("Start the command-center HTTP API")}
-  ${cyan("tmux-ide server")} [--port N]            ${dim("Deprecated loopback-only PTY server")}
+  ${cyan("tmux-ide command-center")} [--port N] [--host H]  ${dim("Command-center HTTP API; loopback unless --host, which needs a token")}
+  ${cyan("tmux-ide server")} --allow-deprecated [--port N]  ${dim("Deprecated loopback PTY server; token required")}
 
 ${bold("Discover (in the TUI):")}
   ${dim("Bare")} ${cyan("tmux-ide")} ${dim("with no project config opens the HOME cockpit — the fleet home screen.")}
@@ -966,7 +970,7 @@ try {
         )
           throw new IdeError(
             "Usage: tmux-ide daemon service install <absolute-stable-launcher> | status | restart | remove --yes [--json]",
-            { code: "USAGE", exitCode: 2 },
+            { code: "USAGE", exitCode: 1 },
           );
         const { manageDaemonService } =
           await import("../packages/daemon/src/lib/daemon-service.ts");
@@ -982,7 +986,7 @@ try {
         if (positionals.length !== 3 || (release && values.yes !== true))
           throw new IdeError(
             "Usage: tmux-ide daemon reserve-supervisor <id> [--json] | daemon release-supervisor <id> --yes [--json]",
-            { code: "USAGE", exitCode: 2 },
+            { code: "USAGE", exitCode: 1 },
           );
         const {
           reserveCanonicalDaemonSupervision,
@@ -1081,7 +1085,7 @@ try {
         if (positionals.length > 2 || (values.ssh?.length ?? 0) > 1)
           throw new IdeError(
             "Usage: tmux-ide servers upgrade [--socket-path PATH|--socket-name NAME] [--ssh HOST] [--yes] [--end-running-agents] [--no-resume-agents] [--dry-run] [--json]",
-            { code: "USAGE", exitCode: 2 },
+            { code: "USAGE", exitCode: 1 },
           );
         await (
           await import("../packages/daemon/src/tmux-upgrade/cli.ts")
@@ -1277,7 +1281,7 @@ try {
         if (positionals.length !== (assign ? 4 : 3))
           throw new IdeError(
             "Usage: tmux-ide team assign %PANE TEAM | team unassign %PANE [--socket-path PATH | --socket-name NAME]",
-            { code: "USAGE", exitCode: 2 },
+            { code: "USAGE", exitCode: 1 },
           );
         const { assignPaneTeam } = await import("../packages/daemon/src/pane-team.ts");
         const result = assignPaneTeam({
@@ -2400,7 +2404,7 @@ try {
         if (values["tui-binary"] || values.manifests || values["dry-run"] || positionals.length > 1)
           throw new IdeError(
             "update --daemon cannot be combined with other update modes or arguments",
-            { code: "USAGE", exitCode: 2 },
+            { code: "USAGE", exitCode: 1 },
           );
         const { inspectCanonicalDaemonInfo, isCanonicalDaemonAlive } =
           await import("../packages/daemon/src/lib/canonical-daemon.ts");
@@ -2704,19 +2708,31 @@ try {
 
     case "command-center": {
       const { startCommandCenter } = await import("../packages/daemon/src/command-center/index.ts");
-      await startCommandCenter({ port: parseInt(values.port ?? "4000") });
+      await startCommandCenter({
+        port: parseInt(values.port ?? "4000"),
+        ...(values.host ? { hostname: values.host } : {}),
+      });
       break;
     }
 
     case "server": {
+      if (values["allow-deprecated"] !== true) {
+        throw new IdeError(
+          "`tmux-ide server` is deprecated and starts only with --allow-deprecated. Use `tmux-ide --headless` for the supported daemon.",
+          { code: "USAGE", exitCode: 1 },
+        );
+      }
       if ("bun" in process.versions) {
         const scriptPath = resolve(__dirname, "../packages/daemon/src/server/standalone.ts");
-        const serverArgs = ["--experimental-strip-types", scriptPath];
+        const serverArgs = ["--experimental-strip-types", scriptPath, "--allow-deprecated"];
         if (values.port) serverArgs.push("--port", values.port);
         execFileSync("node", serverArgs, { stdio: "inherit" });
       } else {
-        const { start } = await import("../packages/daemon/src/server/index.ts");
-        await start(values.port ? parseInt(values.port, 10) : undefined);
+        const { startDeprecatedServer } = await import("../packages/daemon/src/server/index.ts");
+        await startDeprecatedServer({
+          allowDeprecated: true,
+          ...(values.port ? { port: parseInt(values.port, 10) } : {}),
+        });
       }
       break;
     }
