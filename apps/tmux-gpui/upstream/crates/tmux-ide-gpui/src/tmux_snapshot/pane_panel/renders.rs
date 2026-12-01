@@ -238,3 +238,131 @@ fn a_terminal_frame_does_not_render_the_reader(cx: &mut TestAppContext) {
 fn a_terminal_frame_does_not_render_a_20000_line_reader(cx: &mut TestAppContext) {
     a_terminal_frame_leaves_the_reader(cx, 20_000);
 }
+
+/// An appearance whose colours differ from the default theme's.
+fn other_appearance() -> crate::tmux_snapshot::appearance::Appearance {
+    serde_json::from_value(serde_json::json!({
+        "selected": "paper", "system": "light",
+        "theme": {"canvas": 0xfafafa, "background": 0xffffff, "foreground": 0x111111,
+            "cursor": 0x111111, "surface": 0xeeeeee, "active": 0xdddddd, "muted": 0x777777,
+            "accent": 0x3366ff, "palette": vec![0x808080; 256]},
+        "options": [{"id": "paper", "name": "Paper"}], "error": null
+    }))
+    .unwrap()
+}
+
+fn body(
+    snapshot: &Entity<SnapshotView>,
+    cx: &mut VisualTestContext,
+) -> Entity<crate::tmux_snapshot::reader::view::ReaderPane> {
+    cx.update(|_, cx| snapshot.read(cx).reader_body("pane-a").unwrap())
+}
+
+/// A new appearance with the same publication draws the reader in it
+/// (review R9): the reader no longer reads the theme on every frame.
+#[gpui::test]
+fn a_theme_change_redraws_the_reader_in_it(cx: &mut TestAppContext) {
+    let (snapshot, cx) = open_reader(cx, long_doc(20));
+    let before = reader_renders(&snapshot, cx);
+    cx.update(|window, cx| {
+        snapshot.update(cx, |view, cx| {
+            view.browser_state.appearance = Some(other_appearance());
+            cx.notify();
+        });
+        window.draw(cx).clear(cx);
+    });
+    let (theme, wanted) = cx.update(|_, cx| {
+        let view = snapshot.read(cx);
+        let theme = view.reader_body("pane-a").unwrap().read(cx).theme.clone();
+        (theme, view.theme())
+    });
+    assert_ne!(
+        Some(&wanted),
+        Some(&Theme::default()),
+        "the fixture changes nothing"
+    );
+    assert_eq!(theme, Some(wanted), "the reader kept the old theme");
+    assert_eq!(reader_renders(&snapshot, cx), before + 1);
+}
+
+/// A reload clears the selection and says "Updated just now" (review R11,
+/// R12).
+#[gpui::test]
+fn a_reload_clears_the_selection_and_notes_the_update(cx: &mut TestAppContext) {
+    let (snapshot, cx) = open_reader(cx, long_doc(20));
+    let pane = body(&snapshot, cx);
+    cx.update(|_, cx| {
+        pane.update(cx, |pane, _| {
+            pane.selection = Some(bezel_markdown::Selection::new(
+                bezel_markdown::Cursor::new(1, bezel_markdown::Part::Body, 0),
+                bezel_markdown::Cursor::new(1, bezel_markdown::Part::Body, 4),
+            ));
+            assert!(pane.updated_at.is_none());
+        })
+    });
+    cx.update(|window, cx| {
+        snapshot.update(cx, |view, cx| {
+            view.browser_state
+                .readers
+                .insert("pane-a".into(), published(long_doc(21), 2));
+            cx.notify();
+        });
+        window.draw(cx).clear(cx);
+    });
+    cx.update(|_, cx| {
+        let pane = pane.read(cx);
+        assert!(pane.selection.is_none(), "a reload kept the selection");
+        assert!(pane.updated_at.is_some(), "no \"Updated just now\"");
+    });
+}
+
+/// A publication taken on the key path, by a key the reader does not use,
+/// is drawn on the next frame (review R14).
+#[gpui::test]
+fn a_reload_taken_by_a_key_is_drawn_on_the_next_frame(cx: &mut TestAppContext) {
+    let (snapshot, cx) = open_reader(cx, long_doc(20));
+    let before = reader_renders(&snapshot, cx);
+    let reload = published(long_doc(21), 2);
+    let key = crate::tmux_snapshot::fit_test_support::key_down("cmd-k");
+    cx.update(|window, cx| {
+        snapshot.update(cx, |view, cx| {
+            view.browser_state
+                .readers
+                .insert("pane-a".into(), reload.clone());
+            assert!(!view.panel_key(&key, window, cx), "the reader used cmd-k");
+        })
+    });
+    draw(cx);
+    assert_eq!(
+        reader_renders(&snapshot, cx),
+        before + 1,
+        "the reload was not drawn"
+    );
+    let pane = body(&snapshot, cx);
+    let shown = cx.update(|_, cx| pane.read(cx).published.clone());
+    assert!(shown.is_some_and(|shown| Arc::ptr_eq(&shown, &reload)));
+}
+
+/// Esc in the find field closes find and gives the keyboard back to the
+/// terminal's focus, where the reader's keys arrive (review F3).
+#[gpui::test]
+fn escape_in_find_returns_the_keyboard_to_the_reader(cx: &mut TestAppContext) {
+    let (snapshot, cx) = open_reader(cx, long_doc(20));
+    cx.simulate_keystrokes("cmd-f");
+    draw(cx);
+    assert!(snapshot.read_with(cx, |view, _| view.reader_find_open()));
+    cx.update(|window, cx| {
+        assert!(
+            !snapshot.read(cx).terminal_focus.is_focused(window),
+            "find has the keyboard"
+        );
+    });
+    cx.simulate_keystrokes("escape");
+    assert!(!snapshot.read_with(cx, |view, _| view.reader_find_open()));
+    cx.update(|window, cx| {
+        assert!(
+            snapshot.read(cx).terminal_focus.is_focused(window),
+            "the focus stayed in find"
+        );
+    });
+}

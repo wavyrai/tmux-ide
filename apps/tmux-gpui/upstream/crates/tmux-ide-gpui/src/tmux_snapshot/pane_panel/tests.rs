@@ -44,7 +44,13 @@ impl PanelKind for Stub {
 struct StubBody;
 impl Render for StubBody {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div().size_full().debug_selector(|| "stub-body".into())
+        let field = FIELD.with(|field| field.borrow().clone());
+        div()
+            .size_full()
+            .debug_selector(|| "stub-body".into())
+            // A stand-in for S5's composer: the field's focus is inside the
+            // body, so its keys bubble up through the terminal element.
+            .when_some(field, |body, field| body.track_focus(&field))
     }
 }
 
@@ -194,7 +200,9 @@ fn type_everything(
 ) -> Vec<String> {
     cx.update(|_, cx| cx.write_to_clipboard(ClipboardItem::new_string("rm -rf x".into())));
     receiver.try_iter().for_each(drop);
-    cx.simulate_keystrokes("q enter ctrl-c alt-b space tab cmd-v");
+    // Shift-End scrolls a terminal pane back to its live screen
+    // (`Input::Scroll`), which `queue_input` does not refuse on its own.
+    cx.simulate_keystrokes("q enter ctrl-c alt-b space tab cmd-v shift-end");
     cx.update(|window, cx| {
         view.update(cx, |view, cx| {
             use gpui::EntityInputHandler as _;
@@ -233,6 +241,11 @@ fn a_painted_panel_of_any_kind_keeps_all_input_from_its_pane(cx: &mut TestAppCon
     let keys = KEYS.with(|keys| keys.borrow().clone());
     assert!(keys.contains(&"ctrl-c".to_owned()), "{keys:?}");
     assert!(keys.contains(&"cmd-v".to_owned()), "{keys:?}");
+    // Cmd-V stops at the host though the panel did not take it (review K2).
+    let paste = crate::tmux_snapshot::fit_test_support::key_down("cmd-v");
+    let swallowed =
+        cx.update(|window, cx| view.update(cx, |view, cx| view.panel_key(&paste, window, cx)));
+    assert!(swallowed, "Cmd-V was not swallowed");
     draw(cx);
     assert_eq!(type_everything(&view, &receiver, cx), Vec::<String>::new());
 }
@@ -395,6 +408,14 @@ fn a_panel_with_its_own_field_keeps_its_keys_there(cx: &mut TestAppContext) {
     claim("pane-a", Some(Claim::Painted));
     view.update(cx, |_, cx| cx.notify());
     draw(cx);
+    // While the terminal's focus holds the keyboard, the panel's key handler
+    // gets the key and the host swallows it, field or not (review K10).
+    let key = crate::tmux_snapshot::fit_test_support::key_down("q");
+    let swallowed =
+        cx.update(|window, cx| view.update(cx, |view, cx| view.panel_key(&key, window, cx)));
+    assert!(swallowed, "the key was not swallowed");
+    assert_eq!(KEYS.with(|keys| keys.borrow().clone()), ["q"]);
+    KEYS.with(|keys| keys.borrow_mut().clear());
     let shell = cx.debug_bounds("stub:pane-a").unwrap();
     cx.simulate_mouse_down(shell.center(), MouseButton::Left, Modifiers::default());
     cx.simulate_mouse_up(shell.center(), MouseButton::Left, Modifiers::default());
@@ -408,6 +429,151 @@ fn a_panel_with_its_own_field_keeps_its_keys_there(cx: &mut TestAppContext) {
         "the stub's key handler ran"
     );
     assert_eq!(type_everything(&view, &receiver, cx), Vec::<String>::new());
+}
+
+/// Two panes side by side, `pane-b` selected.
+fn two_panes(view: &Entity<SnapshotView>, cx: &mut VisualTestContext) {
+    view.update(cx, |view, cx| {
+        view.browser_state.regions = serde_json::from_str(
+            r#"[{"id":"pane-a","left":0,"top":0,"width":5,"height":9},
+                {"id":"pane-b","left":6,"top":0,"width":5,"height":9}]"#,
+        )
+        .unwrap();
+        let mut b = view.browser_state.panes[0].clone();
+        b.id = "pane-b".into();
+        b.label = "pane-b".into();
+        view.browser_state.panes.push(b);
+        view.browser_state.selected_pane = Some("pane-b".into());
+        cx.notify();
+    });
+}
+
+/// A click in a panel over a pane that is not selected selects that pane,
+/// so the next keys go to the panel and not to the other pane (review F2).
+#[gpui::test]
+fn a_click_in_a_panel_selects_its_pane(cx: &mut TestAppContext) {
+    let (view, _receiver, cx) = open(cx);
+    claim("pane-a", Some(Claim::Painted));
+    two_panes(&view, cx);
+    draw(cx);
+    let shell = cx.debug_bounds("stub:pane-a").unwrap();
+    cx.simulate_mouse_down(shell.center(), MouseButton::Left, Modifiers::default());
+    cx.simulate_mouse_up(shell.center(), MouseButton::Left, Modifiers::default());
+    let selected = view.read_with(cx, |view, _| view.browser_state.selected_pane.clone());
+    assert_eq!(selected.as_deref(), Some("pane-a"));
+    assert!(view.read_with(cx, |view, _| view.panel_owns_input()));
+}
+
+/// A pane another kind now claims gets that kind's panel, also when the
+/// pane is not on screen (review T1).
+#[gpui::test]
+fn a_pane_claimed_by_another_kind_drops_the_old_panel(cx: &mut TestAppContext) {
+    let (view, _receiver, cx) = open(cx);
+    claim("pane-z", Some(Claim::Painted));
+    let key = crate::tmux_snapshot::fit_test_support::key_down("q");
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            // `pane-z` is in no card: only a key opens its panel.
+            view.browser_state.selected_pane = Some("pane-z".into());
+            assert!(view.panel_key(&key, window, cx));
+            assert_eq!(view.panels.get("pane-z").map(|p| p.kind()), Some("stub"));
+            view.browser_state.readers.insert(
+                "pane-z".into(),
+                Arc::new(crate::tmux_snapshot::reader::Published {
+                    name: "notes.md".into(),
+                    status: crate::tmux_snapshot::reader::Status::Ready,
+                    ..Default::default()
+                }),
+            );
+            view.browser_state.selected_pane = Some("pane-a".into());
+            cx.notify();
+        })
+    });
+    draw(cx);
+    assert!(
+        view.read_with(cx, |view, _| view.panels.get("pane-z").is_none()),
+        "the stub's panel outlived its claim"
+    );
+}
+
+/// What reached any pane from `keys` typed and committed IME text, with the
+/// focus wherever it is (no direct `queue_input`).
+fn typed(
+    view: &Entity<SnapshotView>,
+    receiver: &mpsc::Receiver<browser::Command>,
+    cx: &mut VisualTestContext,
+    keys: &str,
+) -> Vec<String> {
+    cx.update(|_, cx| cx.write_to_clipboard(ClipboardItem::new_string("rm -rf x".into())));
+    receiver.try_iter().for_each(drop);
+    cx.simulate_keystrokes(keys);
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            use gpui::EntityInputHandler as _;
+            view.replace_text_in_range(None, "漢字", window, cx);
+        })
+    });
+    receiver
+        .try_iter()
+        .filter_map(|c| match c {
+            browser::Command::Input { id, input, .. } if !matches!(input, Input::Resize { .. }) => {
+                Some(format!("{id}:{input:?}"))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+const FIELD_KEYS: &str = "enter backspace ctrl-c up tab escape cmd-v q";
+
+/// The selection moves to a terminal pane (a tmux-side pane change) while a
+/// panel's own field keeps the focus: nothing typed in the field reaches the
+/// terminal pane, and nothing does after the panel lets go of its pane
+/// either (review item 4).
+#[gpui::test]
+fn keys_in_a_panels_field_never_reach_the_pane_selected_after_it(cx: &mut TestAppContext) {
+    let (view, receiver, cx) = open(cx);
+    let field = cx.update(|_, cx| cx.focus_handle());
+    FIELD.with(|slot| *slot.borrow_mut() = Some(field.clone()));
+    claim("pane-a", Some(Claim::Painted));
+    two_panes(&view, cx);
+    view.update(cx, |view, cx| {
+        view.browser_state.selected_pane = Some("pane-a".into());
+        cx.notify();
+    });
+    draw(cx);
+    let shell = cx.debug_bounds("stub:pane-a").unwrap();
+    cx.simulate_mouse_down(shell.center(), MouseButton::Left, Modifiers::default());
+    cx.simulate_mouse_up(shell.center(), MouseButton::Left, Modifiers::default());
+    cx.update(|window, _| assert!(field.is_focused(window)));
+    assert_eq!(
+        typed(&view, &receiver, cx, FIELD_KEYS),
+        Vec::<String>::new()
+    );
+
+    view.update(cx, |view, cx| {
+        view.browser_state.selected_pane = Some("pane-b".into());
+        cx.notify();
+    });
+    draw(cx);
+    cx.update(|window, _| assert!(field.is_focused(window), "the field kept the focus"));
+    assert_eq!(
+        typed(&view, &receiver, cx, FIELD_KEYS),
+        Vec::<String>::new()
+    );
+
+    claim("pane-a", None);
+    view.update(cx, |_, cx| cx.notify());
+    draw(cx);
+    assert_eq!(
+        typed(&view, &receiver, cx, FIELD_KEYS),
+        Vec::<String>::new()
+    );
+
+    // The control: with the terminal's focus back, the same keys reach pane-b.
+    cx.update(|window, cx| view.update(cx, |view, cx| view.terminal_focus.focus(window, cx)));
+    let sent = typed(&view, &receiver, cx, "q");
+    assert!(sent.iter().any(|c| c.starts_with("pane-b:")), "{sent:?}");
 }
 
 #[path = "renders.rs"]

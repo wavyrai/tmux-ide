@@ -20,7 +20,7 @@ mod keys;
 #[path = "reader/policy.rs"]
 pub(super) mod policy;
 #[path = "reader/view.rs"]
-mod view;
+pub(super) mod view;
 #[path = "reader/work.rs"]
 pub(super) mod work;
 pub(super) use view::Kind;

@@ -96,14 +96,14 @@ pub(super) struct Find {
 /// One reader pane's body.
 pub(in crate::tmux_snapshot) struct ReaderPane {
     pub(super) pane: String,
-    pub(super) published: Option<Arc<Published>>,
-    pub(super) theme: Option<Theme>,
+    pub(in crate::tmux_snapshot) published: Option<Arc<Published>>,
+    pub(in crate::tmux_snapshot) theme: Option<Theme>,
     pub(in crate::tmux_snapshot) scroll: ScrollHandle,
     pub(super) layouts: BlockLayouts,
     pub(in crate::tmux_snapshot) selection: Option<Selection>,
     dragging: bool,
     pub(super) generation: u64,
-    pub(super) updated_at: Option<Instant>,
+    pub(in crate::tmux_snapshot) updated_at: Option<Instant>,
     pub(super) find: Option<Find>,
     /// Whether `find` is open, readable without the app.
     #[cfg(test)]

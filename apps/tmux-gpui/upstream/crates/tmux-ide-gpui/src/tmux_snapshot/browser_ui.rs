@@ -146,6 +146,12 @@ impl SnapshotView {
             self.panel_key(event, window, cx);
             return;
         }
+        // A key that bubbled up from a field inside the terminal element (a
+        // panel's own field, whose pane is no longer the selected one) is
+        // that field's, never the selected pane's (#865 review item 4).
+        if !self.terminal_focus.is_focused(window) {
+            return;
+        }
         self.cancel_tab_focus_restore();
         self.cancel_tab_selection_restore();
         // A split's hold takes keys while its stream is re-issued; so does
