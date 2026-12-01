@@ -28,9 +28,11 @@ export const CHAT_LANE_MAX_REPLAY_EVENTS = 1000;
 /** The most bytes of events the lane replays on a resubscribe; a larger gap gets the snapshot. */
 export const CHAT_LANE_MAX_REPLAY_BYTES = 2 * 1024 * 1024;
 /**
- * In a lane snapshot, each long text field of an item keeps its first this
- * many characters, and a tool input whose JSON is longer becomes null; the
- * item is then marked `truncated`. The chat's own log keeps every body.
+ * In a lane snapshot, each long text field of an item keeps this many
+ * characters: its start, except a tool's output, which keeps its end, cut just
+ * after a newline (errors and results are at the end). A tool input whose JSON
+ * is longer becomes null. The item is then marked `truncated` with its
+ * `originalLength`. The chat's own log keeps every body.
  */
 export const CHAT_SNAPSHOT_ITEM_TEXT_MAX_CHARS = 32 * 1024;
 
@@ -146,7 +148,7 @@ const itemBase = {
    * were cut (a dropped tool input counts as its JSON), so a view can say
    * "output trimmed" with the size.
    */
-  originalChars: countSchema.optional(),
+  originalLength: countSchema.optional(),
 };
 
 export const ChatItemSchemaZ = z.discriminatedUnion("type", [

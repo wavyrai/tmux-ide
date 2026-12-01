@@ -17,7 +17,7 @@ import {
 } from "@tmux-ide/contracts";
 import { createFixtureReaper } from "../chat/__fixtures__/fixture-reaper.ts";
 import { createChatSession, type ChatSession } from "../chat/chat-session.ts";
-import { attachChatLane, type ChatLaneOptions } from "./chat-lane-upgrade.ts";
+import { attachChatLane, defaultCatchUpRoom, type ChatLaneOptions } from "./chat-lane-upgrade.ts";
 
 const OWNER = "owner-token";
 const FIXTURE = fileURLToPath(new URL("../chat/__fixtures__/fake-acp-agent.mjs", import.meta.url));
@@ -513,7 +513,7 @@ describe("chat lane: subscribe", () => {
     // It says how long the reply was, so a view can show "trimmed" with the size.
     const whole = session.snapshot().items.find((item) => item.type === "agent_text");
     expect(whole?.type === "agent_text" && whole.text.length).toBeGreaterThanOrEqual(90_000);
-    expect(reply?.originalChars).toBe(whole?.type === "agent_text" ? whole.text.length : -1);
+    expect(reply?.originalLength).toBe(whole?.type === "agent_text" ? whole.text.length : -1);
     expect(reply?.type === "agent_text" && reply.text.length).toBe(32 * 1024);
   });
 
@@ -831,6 +831,65 @@ describe("chat lane: hostile and broken clients", () => {
     again.send({ type: "subscribe", chatId, afterSeq: 1 });
     await until(again, (frame) => frame.type === "catchup" || frame.type === "snapshot");
     expect(again.ws.readyState).toBe(WebSocket.OPEN);
+  });
+
+  it("keeps at most one waiting subscribe per chat while the send buffer is full", async () => {
+    const room = { value: true };
+    const { fixture, chatId } = await withChat({}, { catchUpRoom: () => room.value });
+    const lane = await open(fixture);
+    lane.send({ type: "subscribe", chatId, afterSeq: null });
+    await until(lane, (frame) => frame.type === "snapshot");
+    // The buffer is full: 30 more asks for the same chat.
+    room.value = false;
+    for (let index = 0; index < 30; index += 1) {
+      lane.send({ type: "subscribe", chatId, afterSeq: null });
+    }
+    // Frames are handled in order, so after this answer all 30 have been.
+    expect(await command(lane, chatId, "c1", { type: "cancel" })).toMatchObject({
+      type: "refused",
+    });
+    // They replaced the live subscription and each other: one waits.
+    expect(fixture.boundary.stats()).toMatchObject({ subscriptions: 0, pending: 1 });
+    expect(lane.frames.filter((frame) => frame.type === "snapshot")).toHaveLength(1);
+    room.value = true;
+    // Any frame lets the waiting subscribe start.
+    lane.send({ type: "unsubscribe", chatId: "chat_other" });
+    await until(lane, () => lane.frames.filter((frame) => frame.type === "snapshot").length === 2);
+    expect(await command(lane, chatId, "c2", { type: "cancel" })).toMatchObject({
+      type: "refused",
+    });
+    expect(lane.frames.filter((frame) => frame.type === "snapshot")).toHaveLength(2);
+    expect(fixture.boundary.stats()).toMatchObject({ subscriptions: 1, pending: 0 });
+    const counts = lane.frames.flatMap((frame) =>
+      frame.type === "event" && frame.event.type === "viewer.count" ? [frame.event.count] : [],
+    );
+    expect(counts.at(-1)).toBe(1);
+  });
+
+  it("by default lets a waiting subscribe start only while the send buffer is within the cap", () => {
+    const room = defaultCatchUpRoom(100);
+    expect([0, 100, 101, 10_000].map(room)).toEqual([true, true, false, false]);
+  });
+
+  it("counts waiting subscribes toward the cap, and drops one on unsubscribe", async () => {
+    const { fixture, chatId } = await withChat(
+      {},
+      { catchUpRoom: () => false, maxSubscriptions: 1 },
+    );
+    const second = await fakeChat();
+    fixture.chats.set(second.chatId, second);
+    const lane = await open(fixture);
+    lane.send({ type: "subscribe", chatId, afterSeq: null });
+    lane.send({ type: "subscribe", chatId: second.chatId, afterSeq: null });
+    expect(await until(lane, (frame) => frame.type === "subscribe.refused")).toMatchObject({
+      chatId: second.chatId,
+      reason: "too_many_subscriptions",
+    });
+    expect(fixture.boundary.stats()).toMatchObject({ subscriptions: 0, pending: 1 });
+    lane.send({ type: "unsubscribe", chatId });
+    await command(lane, chatId, "c1", { type: "cancel" });
+    expect(fixture.boundary.stats()).toMatchObject({ subscriptions: 0, pending: 0 });
+    expect(lane.frames.some((frame) => frame.type === "snapshot")).toBe(false);
   });
 
   it("closes every lane with 1001 when the daemon shuts the lane", async () => {
