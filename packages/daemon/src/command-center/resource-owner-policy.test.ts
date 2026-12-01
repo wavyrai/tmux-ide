@@ -55,6 +55,7 @@ async function get(
     readonly ownerToken: string | null;
     readonly bearer?: string;
     readonly origin?: string;
+    readonly base?: string;
   },
 ): Promise<Response> {
   const app = createApp({
@@ -70,7 +71,7 @@ async function get(
   });
   const query =
     path === "/api/resources/saved-machines/watch" ? `?expectedInstanceId=${INSTANCE}` : "";
-  return app.request(`http://localhost${path}${query}`, {
+  return app.request(`${options.base ?? "http://localhost"}${path}${query}`, {
     headers: {
       ...(options.bearer === undefined ? {} : { Authorization: `Bearer ${options.bearer}` }),
       ...(options.origin === undefined ? {} : { Origin: options.origin }),
@@ -91,13 +92,21 @@ describe("/api/resources/* owner policy", () => {
       const wrongBearer = await get(path, { ownerToken: OWNER, bearer: "wrong" });
       const noBearer = await get(path, { ownerToken: OWNER });
       const ownerless = await get(path, { ownerToken: null });
-      // A browser page holding the bearer: refused only where declared.
-      const fromBrowser = await get(path, {
+      // A page on another origin holding the bearer: refused on every route.
+      const fromForeignPage = await get(path, {
         ownerToken: OWNER,
         bearer: OWNER,
         origin: "http://localhost:3000",
       });
-      expect([path, fromBrowser.status]).toEqual([
+      expect([path, fromForeignPage.status]).toEqual([path, 403]);
+      // The daemon's own origin holding the bearer: refused only where declared.
+      const fromOwnOrigin = await get(path, {
+        ownerToken: OWNER,
+        bearer: OWNER,
+        base: "http://localhost:4000",
+        origin: "http://localhost:4000",
+      });
+      expect([path, fromOwnOrigin.status]).toEqual([
         path,
         policy === "owner-only-no-browser" ? 403 : 200,
       ]);
