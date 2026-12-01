@@ -173,12 +173,11 @@ describe.each(ROUTES)("legacy upgrade %s on a loopback daemon", (route) => {
       await connect(port, route, { Origin: `http://127.0.0.1:${port}`, ...bearer(BYPASS) }),
     ).toBe("open");
     expect(
-      await connect(
-        port,
-        route,
-        { Host: `localhost:${port}`, Origin: `http://localhost:${port}` },
-        `?token=${BYPASS}`,
-      ),
+      await connect(port, route, {
+        Host: `localhost:${port}`,
+        Origin: `http://localhost:${port}`,
+        ...bearer(BYPASS),
+      }),
     ).toBe("open");
   });
 
@@ -238,7 +237,11 @@ describe.each(ROUTES)("legacy upgrade %s on a loopback daemon", (route) => {
   it("accepts a client with no Origin and the bypass credential (TUI, CLI, app)", async () => {
     const { port } = await startDaemonSockets({ bindHostname: "127.0.0.1", authToken: null });
     expect(await connect(port, route, bearer(BYPASS))).toBe("open");
-    expect(await connect(port, route, {}, `?token=${BYPASS}`)).toBe("open");
+  });
+
+  it("never reads a credential from the URL, even the right one", async () => {
+    const { port } = await startDaemonSockets({ bindHostname: "127.0.0.1", authToken: null });
+    expect(await connect(port, route, {}, `?token=${BYPASS}`)).toBe("refused-by-policy");
   });
 });
 
@@ -248,7 +251,7 @@ describe.each(ROUTES)("legacy upgrade %s on a remote-bound daemon", (route) => {
     expect(await connect(port, route)).toBe("refused-by-policy");
     expect(await connect(port, route, bearer("wrong"))).toBe("refused-by-policy");
     expect(await connect(port, route, bearer(REMOTE))).toBe("open");
-    expect(await connect(port, route, {}, `?token=${REMOTE}`)).toBe("open");
+    expect(await connect(port, route, {}, `?token=${REMOTE}`)).toBe("refused-by-policy");
     expect(await connect(port, route, bearer(BYPASS))).toBe("open");
   });
 

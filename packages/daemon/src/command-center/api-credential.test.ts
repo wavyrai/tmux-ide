@@ -69,7 +69,15 @@ describe("/api credential on a loopback daemon", () => {
     const port = await serve(loopback);
     expect((await mintToken(port, bearer(BYPASS))).status).toBe(200);
     expect((await mintToken(port, bearer(OWNER))).status).toBe(200);
-    expect((await mintToken(port, {}, `?token=${BYPASS}`)).status).toBe(200);
+  });
+
+  it("never reads a credential from the URL, even the right one", async () => {
+    const port = await serve(loopback);
+    expect((await mintToken(port, {}, `?token=${BYPASS}`)).status).toBe(401);
+    expect((await mintToken(port, {}, `?token=${OWNER}`)).status).toBe(401);
+    const remotePort = await serve({ bindHostname: "0.0.0.0", token: REMOTE });
+    expect((await mintToken(remotePort, {}, `?token=${REMOTE}`)).status).toBe(401);
+    expect((await mintToken(remotePort, bearer(REMOTE))).status).toBe(200);
   });
 
   it("does not take a remote-access token on a loopback bind", async () => {

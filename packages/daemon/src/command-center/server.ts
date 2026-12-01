@@ -380,9 +380,9 @@ function requireAuth(
     // Only an app built with no credential at all (unit tests, embedders) is
     // open; both shipped entry points always configure one.
     if (credentials.length === 0) return next();
-    const url = new URL(c.req.url);
-    const suppliedToken =
-      bearerToken(c.req.header("Authorization")) ?? url.searchParams.get("token");
+    // Only the Authorization header: a token in the URL leaks into logs,
+    // history and Referer, so `?token=` is never read.
+    const suppliedToken = bearerToken(c.req.header("Authorization"));
     if (credentials.some((credential) => secretMatches(suppliedToken, credential))) {
       return next();
     }
