@@ -1,0 +1,1435 @@
+{
+  "about": "Recorded from the real daemon chat lane and chat session driving the fake ACP agent (packages/daemon/src/server/chat-lane-recording.test.ts); re-record with CHAT_LANE_RECORD=1 pnpm exec vitest run src/server/chat-lane-recording.test.ts (in packages/daemon).",
+  "chatId": "chat_recorded",
+  "client": [
+    {
+      "type": "hello",
+      "version": 1
+    },
+    {
+      "type": "subscribe",
+      "chatId": "chat_recorded",
+      "afterSeq": null
+    },
+    {
+      "type": "command",
+      "requestId": "r1",
+      "chatId": "chat_recorded",
+      "command": {
+        "type": "prompt",
+        "clientMsgId": "m1",
+        "text": "stream please"
+      }
+    },
+    {
+      "type": "command",
+      "requestId": "r2",
+      "chatId": "chat_recorded",
+      "command": {
+        "type": "prompt",
+        "clientMsgId": "m2",
+        "text": "diff please"
+      }
+    },
+    {
+      "type": "command",
+      "requestId": "r3",
+      "chatId": "chat_recorded",
+      "command": {
+        "type": "prompt",
+        "clientMsgId": "m3",
+        "text": "permission please"
+      }
+    },
+    {
+      "type": "command",
+      "requestId": "r4",
+      "chatId": "chat_recorded",
+      "command": {
+        "type": "answer",
+        "key": "p1",
+        "optionId": "allow"
+      }
+    },
+    {
+      "type": "command",
+      "requestId": "r5",
+      "chatId": "chat_recorded",
+      "command": {
+        "type": "prompt",
+        "clientMsgId": "m4",
+        "text": "title please"
+      }
+    },
+    {
+      "type": "command",
+      "requestId": "r6",
+      "chatId": "chat_recorded",
+      "command": {
+        "type": "prompt",
+        "clientMsgId": "m5",
+        "text": "hang please"
+      }
+    },
+    {
+      "type": "command",
+      "requestId": "r7",
+      "chatId": "chat_recorded",
+      "command": {
+        "type": "cancel"
+      }
+    },
+    {
+      "type": "command",
+      "requestId": "r8",
+      "chatId": "chat_recorded",
+      "command": {
+        "type": "answer",
+        "key": "p999",
+        "optionId": "allow"
+      }
+    },
+    {
+      "type": "command",
+      "requestId": "r9",
+      "chatId": "chat_recorded",
+      "command": {
+        "type": "setMode",
+        "modeId": "plan"
+      }
+    },
+    {
+      "type": "hello",
+      "version": 1
+    },
+    {
+      "type": "subscribe",
+      "chatId": "chat_recorded",
+      "afterSeq": 17
+    },
+    {
+      "type": "hello",
+      "version": 1
+    },
+    {
+      "type": "subscribe",
+      "chatId": "chat_recorded",
+      "afterSeq": null
+    },
+    {
+      "type": "subscribe",
+      "chatId": "chat_nosuch",
+      "afterSeq": null
+    }
+  ],
+  "follow": [
+    {
+      "type": "ready",
+      "version": 1,
+      "features": ["subscribe", "commands"]
+    },
+    {
+      "type": "snapshot",
+      "chatId": "chat_recorded",
+      "snapshot": {
+        "version": 1,
+        "chatId": "chat_recorded",
+        "seq": 3,
+        "status": {
+          "phase": "idle",
+          "harness": "claude-code",
+          "title": {
+            "text": "New chat",
+            "source": "default"
+          },
+          "login": {
+            "kind": "api_key",
+            "label": "Claude API key"
+          },
+          "lastStopReason": null,
+          "mode": null,
+          "usage": null
+        },
+        "items": [],
+        "omittedItems": 0
+      }
+    },
+    {
+      "type": "event",
+      "chatId": "chat_recorded",
+      "event": {
+        "type": "viewer.count",
+        "count": 1
+      }
+    },
+    {
+      "type": "event",
+      "chatId": "chat_recorded",
+      "event": {
+        "seq": 4,
+        "type": "item.upsert",
+        "item": {
+          "id": "i1",
+          "revision": 1,
+          "seq": 4,
+          "turn": 1,
+          "type": "user",
+          "text": "stream please",
+          "clientMsgId": "m1",
+          "by": "lane:follow"
+        }
+      }
+    },
+    {
+      "type": "event",
+      "chatId": "chat_recorded",
+      "event": {
+        "seq": 5,
+        "type": "chat.state",
+        "status": {
+          "phase": "idle",
+          "harness": "claude-code",
+          "title": {
+            "text": "stream please",
+            "source": "first_message"
+          },
+          "login": {
+            "kind": "api_key",
+            "label": "Claude API key"
+          },
+          "lastStopReason": null,
+          "mode": null,
+          "usage": null
+        }
+      }
+    },
+    {
+      "type": "event",
+      "chatId": "chat_recorded",
+      "event": {
+        "seq": 6,
+        "type": "chat.state",
+        "status": {
+          "phase": "running",
+          "harness": "claude-code",
+          "title": {
+            "text": "stream please",
+            "source": "first_message"
+          },
+          "login": {
+            "kind": "api_key",
+            "label": "Claude API key"
+          },
+          "lastStopReason": null,
+          "mode": null,
+          "usage": null
+        }
+      }
+    },
+    {
+      "type": "result",
+      "requestId": "r1",
+      "turn": 1
+    },
+    {
+      "type": "event",
+      "chatId": "chat_recorded",
+      "event": {
+        "seq": 7,
+        "type": "item.upsert",
+        "item": {
+          "id": "i2",
+          "revision": 1,
+          "seq": 7,
+          "turn": 1,
+          "type": "thought",
+          "text": "thinking"
+        }
+      }
+    },
+    {
+      "type": "event",
+      "chatId": "chat_recorded",
+      "event": {
+        "seq": 8,
+        "type": "item.upsert",
+        "item": {
+          "id": "i3",
+          "revision": 1,
+          "seq": 8,
+          "turn": 1,
+          "type": "agent_text",
+          "text": "Hel"
+        }
+      }
+    },
+    {
+      "type": "event",
+      "chatId": "chat_recorded",
+      "event": {
+        "seq": 9,
+        "type": "item.append",
+        "id": "i3",
+        "revision": 2,
+        "text": "lo "
+      }
+    },
+    {
+      "type": "event",
+      "chatId": "chat_recorded",
+      "event": {
+        "seq": 10,
+        "type": "item.append",
+        "id": "i3",
+        "revision": 3,
+        "text": "world"
+      }
+    },
+    {
+      "type": "event",
+      "chatId": "chat_recorded",
+      "event": {
+        "seq": 11,
+        "type": "chat.state",
+        "status": {
+          "phase": "idle",
+          "harness": "claude-code",
+          "title": {
+            "text": "stream please",
+            "source": "first_message"
+          },
+          "login": {
+            "kind": "api_key",
+            "label": "Claude API key"
+          },
+          "lastStopReason": "end_turn",
+          "mode": null,
+          "usage": null
+        }
+      }
+    },
+    {
+      "type": "event",
+      "chatId": "chat_recorded",
+      "event": {
+        "seq": 12,
+        "type": "item.upsert",
+        "item": {
+          "id": "i4",
+          "revision": 1,
+          "seq": 12,
+          "turn": 2,
+          "type": "user",
+          "text": "diff please",
+          "clientMsgId": "m2",
+          "by": "lane:follow"
+        }
+      }
+    },
+    {
+      "type": "event",
+      "chatId": "chat_recorded",
+      "event": {
+        "seq": 13,
+        "type": "chat.state",
+        "status": {
+          "phase": "running",
+          "harness": "claude-code",
+          "title": {
+            "text": "stream please",
+            "source": "first_message"
+          },
+          "login": {
+            "kind": "api_key",
+            "label": "Claude API key"
+          },
+          "lastStopReason": "end_turn",
+          "mode": null,
+          "usage": null
+        }
+      }
+    },
+    {
+      "type": "result",
+      "requestId": "r2",
+      "turn": 2
+    },
+    {
+      "type": "event",
+      "chatId": "chat_recorded",
+      "event": {
+        "seq": 14,
+        "type": "item.upsert",
+        "item": {
+          "id": "i5",
+          "revision": 1,
+          "seq": 14,
+          "turn": 2,
+          "type": "tool",
+          "toolCallId": "call-1",
+          "kind": "edit",
+          "title": "Edit src/a.ts",
+          "status": "in_progress",
+          "input": {
+            "path": "/work/src/a.ts"
+          },
+          "output": "",
+          "diff": [
+            {
+              "path": "/work/src/a.ts",
+              "oldText": "const a = 1;\n",
+              "newText": "const a = 2;\n"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "type": "event",
+      "chatId": "chat_recorded",
+      "event": {
+        "seq": 15,
+        "type": "item.upsert",
+        "item": {
+          "id": "i5",
+          "revision": 2,
+          "seq": 15,
+          "turn": 2,
+          "type": "tool",
+          "toolCallId": "call-1",
+          "kind": "edit",
+          "title": "Edit src/a.ts",
+          "status": "completed",
+          "input": {
+            "path": "/work/src/a.ts"
+          },
+          "output": "Applied 1 edit",
+          "diff": [
+            {
+              "path": "/work/src/a.ts",
+              "oldText": "const a = 1;\n",
+              "newText": "const a = 2;\n"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "type": "event",
+      "chatId": "chat_recorded",
+      "event": {
+        "seq": 16,
+        "type": "item.upsert",
+        "item": {
+          "id": "i5",
+          "revision": 3,
+          "seq": 16,
+          "turn": 2,
+          "type": "tool",
+          "toolCallId": "call-1",
+          "kind": "edit",
+          "title": "Edit src/a.ts",
+          "status": "completed",
+          "input": {
+            "path": "/work/src/a.ts"
+          },
+          "output": "Applied 1 edit",
+          "diff": [
+            {
+              "path": "/work/src/a.ts",
+              "oldText": "const a = 1;\n",
+              "newText": "const a = 2;\n"
+            },
+            {
+              "path": "/work/src/b.ts",
+              "oldText": null,
+              "newText": "export {};\n"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "type": "event",
+      "chatId": "chat_recorded",
+      "event": {
+        "seq": 17,
+        "type": "chat.state",
+        "status": {
+          "phase": "idle",
+          "harness": "claude-code",
+          "title": {
+            "text": "stream please",
+            "source": "first_message"
+          },
+          "login": {
+            "kind": "api_key",
+            "label": "Claude API key"
+          },
+          "lastStopReason": "end_turn",
+          "mode": null,
+          "usage": null
+        }
+      }
+    },
+    {
+      "type": "event",
+      "chatId": "chat_recorded",
+      "event": {
+        "seq": 18,
+        "type": "item.upsert",
+        "item": {
+          "id": "i6",
+          "revision": 1,
+          "seq": 18,
+          "turn": 3,
+          "type": "user",
+          "text": "permission please",
+          "clientMsgId": "m3",
+          "by": "lane:follow"
+        }
+      }
+    },
+    {
+      "type": "event",
+      "chatId": "chat_recorded",
+      "event": {
+        "seq": 19,
+        "type": "chat.state",
+        "status": {
+          "phase": "running",
+          "harness": "claude-code",
+          "title": {
+            "text": "stream please",
+            "source": "first_message"
+          },
+          "login": {
+            "kind": "api_key",
+            "label": "Claude API key"
+          },
+          "lastStopReason": "end_turn",
+          "mode": null,
+          "usage": null
+        }
+      }
+    },
+    {
+      "type": "result",
+      "requestId": "r3",
+      "turn": 3
+    },
+    {
+      "type": "event",
+      "chatId": "chat_recorded",
+      "event": {
+        "seq": 20,
+        "type": "item.upsert",
+        "item": {
+          "id": "i7",
+          "revision": 1,
+          "seq": 20,
+          "turn": 3,
+          "type": "permission",
+          "key": "p1",
+          "toolCallId": "call-2",
+          "title": "Run rm -rf build",
+          "detail": "rm -rf build",
+          "options": [
+            {
+              "optionId": "allow",
+              "name": "Allow once",
+              "kind": "allow_once"
+            },
+            {
+              "optionId": "allow-always",
+              "name": "Allow always",
+              "kind": "allow_always"
+            },
+            {
+              "optionId": "reject",
+              "name": "Reject",
+              "kind": "reject_once"
+            }
+          ],
+          "state": {
+            "status": "pending"
+          }
+        }
+      }
+    },
+    {
+      "type": "event",
+      "chatId": "chat_recorded",
+      "event": {
+        "seq": 21,
+        "type": "chat.state",
+        "status": {
+          "phase": "waiting",
+          "harness": "claude-code",
+          "title": {
+            "text": "stream please",
+            "source": "first_message"
+          },
+          "login": {
+            "kind": "api_key",
+            "label": "Claude API key"
+          },
+          "lastStopReason": "end_turn",
+          "mode": null,
+          "usage": null
+        }
+      }
+    },
+    {
+      "type": "event",
+      "chatId": "chat_recorded",
+      "event": {
+        "seq": 22,
+        "type": "item.upsert",
+        "item": {
+          "id": "i7",
+          "revision": 2,
+          "seq": 22,
+          "turn": 3,
+          "type": "permission",
+          "key": "p1",
+          "toolCallId": "call-2",
+          "title": "Run rm -rf build",
+          "detail": "rm -rf build",
+          "options": [
+            {
+              "optionId": "allow",
+              "name": "Allow once",
+              "kind": "allow_once"
+            },
+            {
+              "optionId": "allow-always",
+              "name": "Allow always",
+              "kind": "allow_always"
+            },
+            {
+              "optionId": "reject",
+              "name": "Reject",
+              "kind": "reject_once"
+            }
+          ],
+          "state": {
+            "status": "answered",
+            "optionId": "allow",
+            "by": "lane:follow"
+          }
+        }
+      }
+    },
+    {
+      "type": "event",
+      "chatId": "chat_recorded",
+      "event": {
+        "seq": 23,
+        "type": "chat.state",
+        "status": {
+          "phase": "running",
+          "harness": "claude-code",
+          "title": {
+            "text": "stream please",
+            "source": "first_message"
+          },
+          "login": {
+            "kind": "api_key",
+            "label": "Claude API key"
+          },
+          "lastStopReason": "end_turn",
+          "mode": null,
+          "usage": null
+        }
+      }
+    },
+    {
+      "type": "result",
+      "requestId": "r4"
+    },
+    {
+      "type": "event",
+      "chatId": "chat_recorded",
+      "event": {
+        "seq": 24,
+        "type": "item.upsert",
+        "item": {
+          "id": "i8",
+          "revision": 1,
+          "seq": 24,
+          "turn": 3,
+          "type": "agent_text",
+          "text": "answer selected:allow"
+        }
+      }
+    },
+    {
+      "type": "event",
+      "chatId": "chat_recorded",
+      "event": {
+        "seq": 25,
+        "type": "chat.state",
+        "status": {
+          "phase": "idle",
+          "harness": "claude-code",
+          "title": {
+            "text": "stream please",
+            "source": "first_message"
+          },
+          "login": {
+            "kind": "api_key",
+            "label": "Claude API key"
+          },
+          "lastStopReason": "end_turn",
+          "mode": null,
+          "usage": null
+        }
+      }
+    },
+    {
+      "type": "event",
+      "chatId": "chat_recorded",
+      "event": {
+        "seq": 26,
+        "type": "item.upsert",
+        "item": {
+          "id": "i9",
+          "revision": 1,
+          "seq": 26,
+          "turn": 4,
+          "type": "user",
+          "text": "title please",
+          "clientMsgId": "m4",
+          "by": "lane:follow"
+        }
+      }
+    },
+    {
+      "type": "event",
+      "chatId": "chat_recorded",
+      "event": {
+        "seq": 27,
+        "type": "chat.state",
+        "status": {
+          "phase": "running",
+          "harness": "claude-code",
+          "title": {
+            "text": "stream please",
+            "source": "first_message"
+          },
+          "login": {
+            "kind": "api_key",
+            "label": "Claude API key"
+          },
+          "lastStopReason": "end_turn",
+          "mode": null,
+          "usage": null
+        }
+      }
+    },
+    {
+      "type": "result",
+      "requestId": "r5",
+      "turn": 4
+    },
+    {
+      "type": "event",
+      "chatId": "chat_recorded",
+      "event": {
+        "seq": 28,
+        "type": "chat.state",
+        "status": {
+          "phase": "running",
+          "harness": "claude-code",
+          "title": {
+            "text": "Agent title",
+            "source": "agent"
+          },
+          "login": {
+            "kind": "api_key",
+            "label": "Claude API key"
+          },
+          "lastStopReason": "end_turn",
+          "mode": null,
+          "usage": null
+        }
+      }
+    },
+    {
+      "type": "event",
+      "chatId": "chat_recorded",
+      "event": {
+        "seq": 29,
+        "type": "chat.state",
+        "status": {
+          "phase": "idle",
+          "harness": "claude-code",
+          "title": {
+            "text": "Agent title",
+            "source": "agent"
+          },
+          "login": {
+            "kind": "api_key",
+            "label": "Claude API key"
+          },
+          "lastStopReason": "end_turn",
+          "mode": null,
+          "usage": null
+        }
+      }
+    },
+    {
+      "type": "event",
+      "chatId": "chat_recorded",
+      "event": {
+        "seq": 30,
+        "type": "item.upsert",
+        "item": {
+          "id": "i10",
+          "revision": 1,
+          "seq": 30,
+          "turn": 5,
+          "type": "user",
+          "text": "hang please",
+          "clientMsgId": "m5",
+          "by": "lane:follow"
+        }
+      }
+    },
+    {
+      "type": "event",
+      "chatId": "chat_recorded",
+      "event": {
+        "seq": 31,
+        "type": "chat.state",
+        "status": {
+          "phase": "running",
+          "harness": "claude-code",
+          "title": {
+            "text": "Agent title",
+            "source": "agent"
+          },
+          "login": {
+            "kind": "api_key",
+            "label": "Claude API key"
+          },
+          "lastStopReason": "end_turn",
+          "mode": null,
+          "usage": null
+        }
+      }
+    },
+    {
+      "type": "result",
+      "requestId": "r6",
+      "turn": 5
+    },
+    {
+      "type": "event",
+      "chatId": "chat_recorded",
+      "event": {
+        "seq": 32,
+        "type": "chat.state",
+        "status": {
+          "phase": "stopping",
+          "harness": "claude-code",
+          "title": {
+            "text": "Agent title",
+            "source": "agent"
+          },
+          "login": {
+            "kind": "api_key",
+            "label": "Claude API key"
+          },
+          "lastStopReason": "end_turn",
+          "mode": null,
+          "usage": null
+        }
+      }
+    },
+    {
+      "type": "result",
+      "requestId": "r7"
+    },
+    {
+      "type": "event",
+      "chatId": "chat_recorded",
+      "event": {
+        "seq": 33,
+        "type": "chat.state",
+        "status": {
+          "phase": "idle",
+          "harness": "claude-code",
+          "title": {
+            "text": "Agent title",
+            "source": "agent"
+          },
+          "login": {
+            "kind": "api_key",
+            "label": "Claude API key"
+          },
+          "lastStopReason": "cancelled",
+          "mode": null,
+          "usage": null
+        }
+      }
+    },
+    {
+      "type": "refused",
+      "requestId": "r8",
+      "reason": "unknown_permission"
+    },
+    {
+      "type": "refused",
+      "requestId": "r9",
+      "reason": "unsupported"
+    },
+    {
+      "type": "event",
+      "chatId": "chat_recorded",
+      "event": {
+        "type": "viewer.count",
+        "count": 2
+      }
+    },
+    {
+      "type": "event",
+      "chatId": "chat_recorded",
+      "event": {
+        "type": "viewer.count",
+        "count": 1
+      }
+    },
+    {
+      "type": "event",
+      "chatId": "chat_recorded",
+      "event": {
+        "type": "viewer.count",
+        "count": 2
+      }
+    }
+  ],
+  "resume": {
+    "afterSeq": 17,
+    "frames": [
+      {
+        "type": "ready",
+        "version": 1,
+        "features": ["subscribe", "commands"]
+      },
+      {
+        "type": "catchup",
+        "chatId": "chat_recorded",
+        "afterSeq": 17,
+        "events": [
+          {
+            "seq": 18,
+            "type": "item.upsert",
+            "item": {
+              "id": "i6",
+              "revision": 1,
+              "seq": 18,
+              "turn": 3,
+              "type": "user",
+              "text": "permission please",
+              "clientMsgId": "m3",
+              "by": "lane:follow"
+            }
+          },
+          {
+            "seq": 19,
+            "type": "chat.state",
+            "status": {
+              "phase": "running",
+              "harness": "claude-code",
+              "title": {
+                "text": "stream please",
+                "source": "first_message"
+              },
+              "login": {
+                "kind": "api_key",
+                "label": "Claude API key"
+              },
+              "lastStopReason": "end_turn",
+              "mode": null,
+              "usage": null
+            }
+          },
+          {
+            "seq": 20,
+            "type": "item.upsert",
+            "item": {
+              "id": "i7",
+              "revision": 1,
+              "seq": 20,
+              "turn": 3,
+              "type": "permission",
+              "key": "p1",
+              "toolCallId": "call-2",
+              "title": "Run rm -rf build",
+              "detail": "rm -rf build",
+              "options": [
+                {
+                  "optionId": "allow",
+                  "name": "Allow once",
+                  "kind": "allow_once"
+                },
+                {
+                  "optionId": "allow-always",
+                  "name": "Allow always",
+                  "kind": "allow_always"
+                },
+                {
+                  "optionId": "reject",
+                  "name": "Reject",
+                  "kind": "reject_once"
+                }
+              ],
+              "state": {
+                "status": "pending"
+              }
+            }
+          },
+          {
+            "seq": 21,
+            "type": "chat.state",
+            "status": {
+              "phase": "waiting",
+              "harness": "claude-code",
+              "title": {
+                "text": "stream please",
+                "source": "first_message"
+              },
+              "login": {
+                "kind": "api_key",
+                "label": "Claude API key"
+              },
+              "lastStopReason": "end_turn",
+              "mode": null,
+              "usage": null
+            }
+          },
+          {
+            "seq": 22,
+            "type": "item.upsert",
+            "item": {
+              "id": "i7",
+              "revision": 2,
+              "seq": 22,
+              "turn": 3,
+              "type": "permission",
+              "key": "p1",
+              "toolCallId": "call-2",
+              "title": "Run rm -rf build",
+              "detail": "rm -rf build",
+              "options": [
+                {
+                  "optionId": "allow",
+                  "name": "Allow once",
+                  "kind": "allow_once"
+                },
+                {
+                  "optionId": "allow-always",
+                  "name": "Allow always",
+                  "kind": "allow_always"
+                },
+                {
+                  "optionId": "reject",
+                  "name": "Reject",
+                  "kind": "reject_once"
+                }
+              ],
+              "state": {
+                "status": "answered",
+                "optionId": "allow",
+                "by": "lane:follow"
+              }
+            }
+          },
+          {
+            "seq": 23,
+            "type": "chat.state",
+            "status": {
+              "phase": "running",
+              "harness": "claude-code",
+              "title": {
+                "text": "stream please",
+                "source": "first_message"
+              },
+              "login": {
+                "kind": "api_key",
+                "label": "Claude API key"
+              },
+              "lastStopReason": "end_turn",
+              "mode": null,
+              "usage": null
+            }
+          },
+          {
+            "seq": 24,
+            "type": "item.upsert",
+            "item": {
+              "id": "i8",
+              "revision": 1,
+              "seq": 24,
+              "turn": 3,
+              "type": "agent_text",
+              "text": "answer selected:allow"
+            }
+          },
+          {
+            "seq": 25,
+            "type": "chat.state",
+            "status": {
+              "phase": "idle",
+              "harness": "claude-code",
+              "title": {
+                "text": "stream please",
+                "source": "first_message"
+              },
+              "login": {
+                "kind": "api_key",
+                "label": "Claude API key"
+              },
+              "lastStopReason": "end_turn",
+              "mode": null,
+              "usage": null
+            }
+          },
+          {
+            "seq": 26,
+            "type": "item.upsert",
+            "item": {
+              "id": "i9",
+              "revision": 1,
+              "seq": 26,
+              "turn": 4,
+              "type": "user",
+              "text": "title please",
+              "clientMsgId": "m4",
+              "by": "lane:follow"
+            }
+          },
+          {
+            "seq": 27,
+            "type": "chat.state",
+            "status": {
+              "phase": "running",
+              "harness": "claude-code",
+              "title": {
+                "text": "stream please",
+                "source": "first_message"
+              },
+              "login": {
+                "kind": "api_key",
+                "label": "Claude API key"
+              },
+              "lastStopReason": "end_turn",
+              "mode": null,
+              "usage": null
+            }
+          },
+          {
+            "seq": 28,
+            "type": "chat.state",
+            "status": {
+              "phase": "running",
+              "harness": "claude-code",
+              "title": {
+                "text": "Agent title",
+                "source": "agent"
+              },
+              "login": {
+                "kind": "api_key",
+                "label": "Claude API key"
+              },
+              "lastStopReason": "end_turn",
+              "mode": null,
+              "usage": null
+            }
+          },
+          {
+            "seq": 29,
+            "type": "chat.state",
+            "status": {
+              "phase": "idle",
+              "harness": "claude-code",
+              "title": {
+                "text": "Agent title",
+                "source": "agent"
+              },
+              "login": {
+                "kind": "api_key",
+                "label": "Claude API key"
+              },
+              "lastStopReason": "end_turn",
+              "mode": null,
+              "usage": null
+            }
+          },
+          {
+            "seq": 30,
+            "type": "item.upsert",
+            "item": {
+              "id": "i10",
+              "revision": 1,
+              "seq": 30,
+              "turn": 5,
+              "type": "user",
+              "text": "hang please",
+              "clientMsgId": "m5",
+              "by": "lane:follow"
+            }
+          },
+          {
+            "seq": 31,
+            "type": "chat.state",
+            "status": {
+              "phase": "running",
+              "harness": "claude-code",
+              "title": {
+                "text": "Agent title",
+                "source": "agent"
+              },
+              "login": {
+                "kind": "api_key",
+                "label": "Claude API key"
+              },
+              "lastStopReason": "end_turn",
+              "mode": null,
+              "usage": null
+            }
+          },
+          {
+            "seq": 32,
+            "type": "chat.state",
+            "status": {
+              "phase": "stopping",
+              "harness": "claude-code",
+              "title": {
+                "text": "Agent title",
+                "source": "agent"
+              },
+              "login": {
+                "kind": "api_key",
+                "label": "Claude API key"
+              },
+              "lastStopReason": "end_turn",
+              "mode": null,
+              "usage": null
+            }
+          },
+          {
+            "seq": 33,
+            "type": "chat.state",
+            "status": {
+              "phase": "idle",
+              "harness": "claude-code",
+              "title": {
+                "text": "Agent title",
+                "source": "agent"
+              },
+              "login": {
+                "kind": "api_key",
+                "label": "Claude API key"
+              },
+              "lastStopReason": "cancelled",
+              "mode": null,
+              "usage": null
+            }
+          }
+        ]
+      },
+      {
+        "type": "event",
+        "chatId": "chat_recorded",
+        "event": {
+          "type": "viewer.count",
+          "count": 2
+        }
+      }
+    ]
+  },
+  "fresh": [
+    {
+      "type": "ready",
+      "version": 1,
+      "features": ["subscribe", "commands"]
+    },
+    {
+      "type": "snapshot",
+      "chatId": "chat_recorded",
+      "snapshot": {
+        "version": 1,
+        "chatId": "chat_recorded",
+        "seq": 33,
+        "status": {
+          "phase": "idle",
+          "harness": "claude-code",
+          "title": {
+            "text": "Agent title",
+            "source": "agent"
+          },
+          "login": {
+            "kind": "api_key",
+            "label": "Claude API key"
+          },
+          "lastStopReason": "cancelled",
+          "mode": null,
+          "usage": null
+        },
+        "items": [
+          {
+            "id": "i1",
+            "revision": 1,
+            "seq": 4,
+            "turn": 1,
+            "type": "user",
+            "text": "stream please",
+            "clientMsgId": "m1",
+            "by": "lane:follow"
+          },
+          {
+            "id": "i2",
+            "revision": 1,
+            "seq": 7,
+            "turn": 1,
+            "type": "thought",
+            "text": "thinking"
+          },
+          {
+            "id": "i3",
+            "revision": 3,
+            "seq": 10,
+            "turn": 1,
+            "type": "agent_text",
+            "text": "Hello world"
+          },
+          {
+            "id": "i4",
+            "revision": 1,
+            "seq": 12,
+            "turn": 2,
+            "type": "user",
+            "text": "diff please",
+            "clientMsgId": "m2",
+            "by": "lane:follow"
+          },
+          {
+            "id": "i5",
+            "revision": 3,
+            "seq": 16,
+            "turn": 2,
+            "type": "tool",
+            "toolCallId": "call-1",
+            "kind": "edit",
+            "title": "Edit src/a.ts",
+            "status": "completed",
+            "input": {
+              "path": "/work/src/a.ts"
+            },
+            "output": "Applied 1 edit",
+            "diff": [
+              {
+                "path": "/work/src/a.ts",
+                "oldText": "const a = 1;\n",
+                "newText": "const a = 2;\n"
+              },
+              {
+                "path": "/work/src/b.ts",
+                "oldText": null,
+                "newText": "export {};\n"
+              }
+            ]
+          },
+          {
+            "id": "i6",
+            "revision": 1,
+            "seq": 18,
+            "turn": 3,
+            "type": "user",
+            "text": "permission please",
+            "clientMsgId": "m3",
+            "by": "lane:follow"
+          },
+          {
+            "id": "i7",
+            "revision": 2,
+            "seq": 22,
+            "turn": 3,
+            "type": "permission",
+            "key": "p1",
+            "toolCallId": "call-2",
+            "title": "Run rm -rf build",
+            "detail": "rm -rf build",
+            "options": [
+              {
+                "optionId": "allow",
+                "name": "Allow once",
+                "kind": "allow_once"
+              },
+              {
+                "optionId": "allow-always",
+                "name": "Allow always",
+                "kind": "allow_always"
+              },
+              {
+                "optionId": "reject",
+                "name": "Reject",
+                "kind": "reject_once"
+              }
+            ],
+            "state": {
+              "status": "answered",
+              "optionId": "allow",
+              "by": "lane:follow"
+            }
+          },
+          {
+            "id": "i8",
+            "revision": 1,
+            "seq": 24,
+            "turn": 3,
+            "type": "agent_text",
+            "text": "answer selected:allow"
+          },
+          {
+            "id": "i9",
+            "revision": 1,
+            "seq": 26,
+            "turn": 4,
+            "type": "user",
+            "text": "title please",
+            "clientMsgId": "m4",
+            "by": "lane:follow"
+          },
+          {
+            "id": "i10",
+            "revision": 1,
+            "seq": 30,
+            "turn": 5,
+            "type": "user",
+            "text": "hang please",
+            "clientMsgId": "m5",
+            "by": "lane:follow"
+          }
+        ],
+        "omittedItems": 0
+      }
+    },
+    {
+      "type": "event",
+      "chatId": "chat_recorded",
+      "event": {
+        "type": "viewer.count",
+        "count": 2
+      }
+    },
+    {
+      "type": "subscribe.refused",
+      "chatId": "chat_nosuch",
+      "reason": "unknown_chat"
+    }
+  ]
+}

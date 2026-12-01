@@ -35,6 +35,20 @@ pub use catalog_events::{
     CatalogEventEffect, CatalogEventError, CatalogEventIdentity, CatalogEvents,
 };
 pub use catalog_watch::{CatalogWatchError, CatalogWatchWorker, probe_all as probe_catalog_lanes};
+mod chat_lane;
+mod chat_store;
+mod chat_wire;
+pub use chat_lane::{
+    ChatLane, ChatLaneError, CommandOutcome, CommandRefusal, CommandReply, LaneState, SendError,
+};
+pub use chat_store::{ChatLink, ChatStore, MAX_STORE_BYTES as CHAT_STORE_MAX_BYTES};
+pub use chat_wire::{
+    ChatCommand, ChatHarness, ChatId, ChatItem, ChatPhase, ChatSnapshot, ChatStatus, ChatTitle,
+    ChatWireError, ItemHead, ItemId, LoginReport, MAX_PROMPT_UTF16 as CHAT_PROMPT_MAX_UTF16,
+    PermissionItem, PermissionKey, PermissionOption, PermissionOptionKind, PermissionState,
+    PlanEntry, PlanItem, RequestId, StopReason, TextItem, TitleSource, ToolDiff, ToolItem,
+    ToolKind, ToolStatus, Usage, UserItem,
+};
 mod remote_bridge;
 mod remote_bridge_wire;
 pub mod remote_clipboard;

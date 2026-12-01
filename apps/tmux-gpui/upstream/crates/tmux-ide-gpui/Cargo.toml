@@ -52,6 +52,9 @@ integration-test = ["objc2-app-kit/NSPasteboardItem"]
 qualification = []
 # Dev-only offscreen window screenshots (examples/capture_window.rs). Never in release.
 visual-capture = ["gpui_platform/test-support"]
+# Dev-only: the chat kit in a real window with a simulated chat
+# (examples/chat_playground.rs). Never in release.
+chat-playground = []
 
 [target.'cfg(unix)'.dependencies]
 rustix.workspace = true
@@ -94,3 +97,11 @@ required-features = ["visual-capture"]
 [[example]]
 name = "glyph_parity"
 required-features = ["visual-capture"]
+
+[[example]]
+name = "chat_gallery"
+required-features = ["visual-capture"]
+
+[[example]]
+name = "chat_playground"
+required-features = ["chat-playground"]

@@ -208,6 +208,14 @@ const REMOTE_BRIDGE_SINCE: [u64; 3] = [2, 9, 29];
 pub(super) fn knows_remote_bridge(product_version: Option<&str>) -> bool {
     release_at_least(product_version, REMOTE_BRIDGE_SINCE)
 }
+/// The first daemon release with the chat lane (#892): 2.9.30. 2.9.29
+/// ships without it. An earlier daemon is not asked for it at all.
+const CHAT_LANE_SINCE: [u64; 3] = [2, 9, 30];
+/// Whether the app may ask this daemon for the chat lane. The daemon's
+/// capabilities answer still decides whether it offers one.
+pub(super) fn knows_chat_lane(product_version: Option<&str>) -> bool {
+    release_at_least(product_version, CHAT_LANE_SINCE)
+}
 /// Whether `product_version` is a plain release number at least `since`.
 fn release_at_least(product_version: Option<&str>, since: [u64; 3]) -> bool {
     let Some(version) = product_version else {
