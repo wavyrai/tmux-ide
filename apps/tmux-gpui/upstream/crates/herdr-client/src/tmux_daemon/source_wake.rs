@@ -19,7 +19,13 @@ const MISS: Duration = Duration::from_secs(15);
 static ROUNDS: Rounds = Rounds::new();
 
 pub(super) fn probe_routes() {
-    wake(&ROUNDS, every_route, MISS);
+    let (rounds, routes, limit) = app();
+    wake(rounds, routes, limit);
+}
+/// What the app's wake probe runs with: the process's rounds, every shared
+/// route, and the 15 s miss. Tests check these without probing any route.
+fn app() -> (&'static Rounds, fn() -> Vec<SharedRoute>, Duration) {
+    (&ROUNDS, every_route, MISS)
 }
 fn every_route() -> Vec<SharedRoute> {
     ROUTES
@@ -93,6 +99,12 @@ impl Rounds {
         }
         *running = false;
         false
+    }
+    /// No round runs and none is asked for. Reads only: unlike `request`,
+    /// it never queues a round.
+    #[cfg(test)]
+    fn idle(&self) -> bool {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) == (false, false)
     }
     /// The rounds ended early (no thread, a panic): the next wake starts one.
     fn abandon(&self) {

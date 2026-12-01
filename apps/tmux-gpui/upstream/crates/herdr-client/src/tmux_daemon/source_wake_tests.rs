@@ -187,13 +187,7 @@ fn a_change_during_a_round_is_probed_after_it() {
         "the change during the round was never probed"
     );
     assert!(
-        eventually(Duration::from_secs(3), || {
-            let free = rounds.request();
-            if free {
-                rounds.abandon();
-            }
-            free
-        }),
+        eventually(Duration::from_secs(3), || rounds.idle()),
         "the rounds never ended"
     );
 }
@@ -214,13 +208,7 @@ fn a_round_that_times_out_or_panics_frees_the_next_wake() {
         "two misses did not replace the silent route"
     );
     assert!(
-        eventually(Duration::from_secs(3), || {
-            let free = rounds.request();
-            if free {
-                rounds.abandon();
-            }
-            free
-        }),
+        eventually(Duration::from_secs(3), || rounds.idle()),
         "a round that timed out blocks the next wake"
     );
     let panics = Rounds::new();
@@ -233,4 +221,55 @@ fn a_round_that_times_out_or_panics_frees_the_next_wake() {
         panics.request(),
         "a round that panicked blocks the next wake"
     );
+}
+
+/// Review of ccda81d81: the app's own wake probe runs with the 15 s miss,
+/// the process's rounds, and every shared route of the process. Checked
+/// without probing, so no other test's route is touched.
+#[test]
+fn the_apps_wake_probe_runs_with_the_fifteen_second_miss_and_every_route() {
+    let (rounds, routes, limit) = app();
+    assert_eq!(limit, Duration::from_secs(15), "the app's miss");
+    assert!(std::ptr::eq(rounds, &ROUNDS), "the app's rounds");
+    let source = super::super::CatalogSource::remote(
+        crate::tmux_ssh::SshTarget::parse("wake-wiring.invalid").unwrap(),
+        None,
+    );
+    let super::super::CatalogSource::Remote(remote) = &source else {
+        panic!("not remote")
+    };
+    assert!(
+        routes()
+            .iter()
+            .any(|route| Arc::ptr_eq(route, &remote.route)),
+        "the app's wake probe does not reach a shared route"
+    );
+}
+
+static BURST: OnceLock<SharedRoute> = OnceLock::new();
+static BURST_ROUNDS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+fn burst_route() -> Vec<SharedRoute> {
+    BURST_ROUNDS.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+    BURST.get().into_iter().cloned().collect()
+}
+/// Review of ccda81d81: a burst of three wakes during a round gives that
+/// round and exactly one more, never a round per wake.
+#[test]
+fn a_burst_of_wakes_runs_one_round_and_one_more() {
+    let rounds: &'static Rounds = Box::leak(Box::new(Rounds::new()));
+    let slot = BURST.get_or_init(|| route(Answer::After(Duration::from_secs(1))));
+    for _ in 0..3 {
+        wake(rounds, burst_route, Duration::from_secs(5));
+        thread::sleep(Duration::from_millis(100));
+    }
+    assert!(
+        eventually(Duration::from_secs(6), || rounds.idle()),
+        "the rounds never ended"
+    );
+    assert_eq!(
+        BURST_ROUNDS.load(std::sync::atomic::Ordering::Acquire),
+        2,
+        "a round per wake"
+    );
+    end(slot);
 }
