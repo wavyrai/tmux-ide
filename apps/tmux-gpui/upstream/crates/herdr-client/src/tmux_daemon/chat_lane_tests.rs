@@ -534,21 +534,28 @@ fn a_lane_that_was_live_starts_its_backoff_again() {
         ..fast()
     };
     let lane = ChatLane::spawn_with(fixture.source, timings, || {}).unwrap();
-    // Each entry into Down, sampled far faster than the 200 ms it lasts.
-    let mut downs = Vec::new();
-    let mut was_down = false;
-    until(|| {
-        match lane.state() {
-            LaneState::Down { failures } if !was_down => {
-                downs.push(failures);
-                was_down = true;
-            }
-            LaneState::Down { .. } => {}
-            _ => was_down = false,
-        }
-        (downs.len() >= 3).then_some(())
+    // The lane's own log of what it entered: Live and each Down, in order.
+    let seen = until(|| {
+        let seen: Vec<LaneState> = lane
+            .shared
+            .state()
+            .transitions
+            .iter()
+            .copied()
+            .filter(|state| matches!(state, LaneState::Live | LaneState::Down { .. }))
+            .collect();
+        (seen.len() >= 5).then_some(seen)
     });
-    assert_eq!(downs, [1, 1, 2]);
+    assert_eq!(
+        seen[..5],
+        [
+            LaneState::Live,
+            LaneState::Down { failures: 1 },
+            LaneState::Live,
+            LaneState::Down { failures: 1 },
+            LaneState::Down { failures: 2 },
+        ]
+    );
 }
 
 #[test]
