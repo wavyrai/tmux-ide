@@ -269,6 +269,127 @@ p$$
     esac
   done | sort -u
 }
+# Rollback, uninstall and prune, run by the installed Node.js. Prune keeps the
+# current and previous releases, any release a running process uses ($2, one
+# name per line) and anything not in this installer's release format. The
+# automatic prune prints "<removed> <kept in use>" for the caller to report.
+maintain() {
+  "$root/current/node/bin/node" --input-type=module - "$root" "$launcher" "$1" "$2" <<'JS'
+import fs from 'node:fs';
+import path from 'node:path';
+import { execFileSync } from 'node:child_process';
+const [root, launcher, action, inUse = ''] = process.argv.slice(2);
+const current = path.join(root, 'current');
+const previous = path.join(root, 'previous');
+const unlink = file => { try { fs.unlinkSync(file); } catch (e) { if (e.code !== 'ENOENT') throw e; } };
+const release = link => {
+  const target = fs.realpathSync(link);
+  if (path.dirname(target) !== fs.realpathSync(path.join(root, 'releases')) || !path.basename(target).startsWith('install-'))
+    throw new Error('Refusing to use a release outside this managed installation');
+  return target;
+};
+const switchLink = (target, link) => {
+  const temporary = `${link}.next`;
+  unlink(temporary);
+  fs.symlinkSync(target, temporary);
+  fs.renameSync(temporary, link);
+};
+if (action === 'rollback') {
+  const active = release(current);
+  let target;
+  try { target = release(previous); } catch { throw new Error('No valid previous release is available for rollback'); }
+  const pkg = path.join(target, 'npm/lib/node_modules/tmux-ide');
+  const version = JSON.parse(fs.readFileSync(path.join(pkg, 'package.json'), 'utf8')).version;
+  const actual = execFileSync(path.join(target, 'node/bin/node'), [path.join(pkg, 'bin/cli.js'), '--version'], {encoding: 'utf8', timeout: 30000}).trim();
+  if (actual !== `tmux-ide v${version}`) throw new Error('Previous release failed its version check; current installation unchanged');
+  switchLink(target, current);
+  try { switchLink(active, previous); } catch (error) { switchLink(active, current); throw error; }
+  console.log(`Rolled back to ${version}. Existing sessions are preserved. Reopen tmux-ide to use this release.`);
+} else if (action === 'prune' || action === 'auto-prune') {
+  const keep = new Set([release(current)]);
+  try { keep.add(release(previous)); } catch (error) { if (error.code !== 'ENOENT') throw error; }
+  const running = new Set(inUse.split('\n').filter(Boolean));
+  let removed = 0, kept = 0;
+  for (const entry of fs.readdirSync(path.join(root, 'releases'), {withFileTypes: true})) {
+    if (!entry.isDirectory() || !/^install-[A-Za-z0-9]{6}$/.test(entry.name)) continue;
+    const target = path.join(root, 'releases', entry.name);
+    if (keep.has(fs.realpathSync(target))) continue;
+    if (running.has(entry.name)) { kept++; continue; }
+    const marker = path.join(target, '.installer-release-v1');
+    try {
+      if (!fs.lstatSync(marker).isFile() || fs.readFileSync(marker, 'utf8') !== '1\n') continue;
+    } catch (error) { if (error.code === 'ENOENT') continue; throw error; }
+    fs.rmSync(target, {recursive: true});
+    removed++;
+  }
+  if (action === 'auto-prune') console.log(`${removed} ${kept}`);
+  else console.log(`Removed ${removed} retired release${removed === 1 ? '' : 's'}${kept ? `; kept ${kept} in use by a running process` : ''}; current, rollback and unrecognized files are preserved.`);
+} else {
+  release(current);
+  fs.unlinkSync(launcher);
+  fs.unlinkSync(current);
+  unlink(previous);
+  fs.unlinkSync(path.join(root, 'installer-v1'));
+  console.log(`Uninstalled the launcher. Sessions, settings and runtime files are preserved. After all tmux-ide processes have exited, you may remove ${path.join(root, 'releases')}.`);
+}
+JS
+}
+# Counts the marked releases that no running process uses ($1: the names in use).
+count_retained() {
+  retained=0
+  for retained_release in "$root"/releases/install-*; do
+    [ -d "$retained_release" ] && [ ! -L "$retained_release" ] && [ -f "$retained_release/.installer-release-v1" ] || continue
+    case "
+$1
+" in *"
+${retained_release##*/}
+"*) continue ;; esac
+    retained=$((retained + 1))
+  done
+}
+# Makes room for one more release. At the cap, removes what --prune would
+# remove and says how many; fails, removing nothing it cannot prove unused,
+# only when that frees no slot.
+make_room() {
+  if ! in_use=$(releases_in_use); then
+    # A probe that cannot tell counts every release, and nothing is removed.
+    count_retained ''
+    [ "$retained" -lt 8 ] || fail 'Eight retained releases reached, and the installer cannot tell which of them running processes use (/proc/<pid>/maps or lsof could not be read), so nothing was removed. Rerun when that can be read, or remove releases you no longer need from '"$root/releases"'.'
+    return 0
+  fi
+  count_retained "$in_use"
+  [ "$retained" -ge 8 ] || return 0
+  [ -x "$root/current/node/bin/node" ] && [ -f "$root/installer-v1" ] || fail 'Eight retained releases reached, and there is no current release to keep, so the installer will not choose which to remove. After all tmux-ide processes have exited, remove releases you no longer need from '"$root/releases"' and rerun.'
+  pruned=$(maintain auto-prune "$in_use") || fail 'Could not remove old releases; the existing installation is unchanged'
+  pruned_removed=${pruned%% *}
+  pruned_kept=${pruned#* }
+  if [ "$pruned_removed" -gt 0 ]; then
+    pruned_note=''
+    [ "$pruned_kept" -eq 0 ] || pruned_note="; kept $pruned_kept in use by a running process"
+    step "Removed $pruned_removed old release$([ "$pruned_removed" -eq 1 ] || echo s) to make room for this update$pruned_note."
+  fi
+  count_retained "$in_use"
+  [ "$retained" -ge 8 ] || return 0
+  current_real=$(cd "$root/current" && pwd -P)
+  previous_real=$(cd "$root/previous" 2>/dev/null && pwd -P) || previous_real=''
+  blocking=''
+  for retained_release in "$root"/releases/install-*; do
+    [ -d "$retained_release" ] && [ ! -L "$retained_release" ] && [ -f "$retained_release/.installer-release-v1" ] || continue
+    case "
+$in_use
+" in *"
+${retained_release##*/}
+"*) continue ;; esac
+    release_real=$(cd "$retained_release" && pwd -P)
+    if [ "$release_real" = "$current_real" ]; then role='current'
+    elif [ "$release_real" = "$previous_real" ]; then role='previous, for rollback'
+    else role='not recognised as a release this installer may remove'
+    fi
+    blocking="$blocking${blocking:+, }${retained_release##*/} ($role)"
+  done
+  in_use_names=$(printf '%s\n' "$in_use" | awk 'NF { printf "%s%s", sep, $0; sep = ", " }')
+  fail "Eight retained releases reached, and none of them can be removed safely: $blocking. Not counted, in use by a running process: ${in_use_names:-none}. Review the unrecognised ones in $root/releases by hand; the installer never removes them."
+}
 # Runs on every exit. Nothing here may stop the lock from being released.
 release() {
   set +e
@@ -300,7 +421,7 @@ main() {
       --yes) confirmed=true; shift ;;
       --no-claude-agent-teams) agent_teams=0; shift ;;
       --no-daemon-upgrade) daemon_upgrade=0; shift ;;
-      --help) printf 'Usage: install.sh [--version VERSION|beta|latest] [--prefix ABSOLUTE_PATH] [--no-claude-agent-teams] [--no-daemon-upgrade] [--rollback|--uninstall|--prune --yes]\nInstall enables Claude Code agent teams in ~/.claude/settings.json when Claude Code is present and you have not disabled them; opt out with --no-claude-agent-teams or TMUX_IDE_NO_CLAUDE_AGENT_TEAMS=1.\nInstall moves a running older daemon, and macOS launchd jobs that start an older tmux-ide copy, to this installation; tmux sessions keep running. Opt out with --no-daemon-upgrade or TMUX_IDE_NO_DAEMON_UPGRADE=1.\nPrune keeps the current and previous releases and any release a running process uses.\nRollback needs a previous successful install. Uninstall removes the launcher, preserves sessions and data, and retains runtime files for running processes.\n'; return ;;
+      --help) printf 'Usage: install.sh [--version VERSION|beta|latest] [--prefix ABSOLUTE_PATH] [--no-claude-agent-teams] [--no-daemon-upgrade] [--rollback|--uninstall|--prune --yes]\nInstall enables Claude Code agent teams in ~/.claude/settings.json when Claude Code is present and you have not disabled them; opt out with --no-claude-agent-teams or TMUX_IDE_NO_CLAUDE_AGENT_TEAMS=1.\nInstall moves a running older daemon, and macOS launchd jobs that start an older tmux-ide copy, to this installation; tmux sessions keep running. Opt out with --no-daemon-upgrade or TMUX_IDE_NO_DAEMON_UPGRADE=1.\nInstall and update remove old releases by themselves once eight are kept. Prune removes them now. Both keep the current and previous releases and any release a running process uses.\nRollback needs a previous successful install. Uninstall removes the launcher, preserves sessions and data, and retains runtime files for running processes.\n'; return ;;
       *) fail "Unknown option: $1" ;;
     esac
   done
@@ -329,81 +450,9 @@ main() {
     if [ "$action" = prune ] && ! in_use=$(releases_in_use); then
       fail 'Cannot tell which releases running processes use (/proc/<pid>/maps or lsof could not be read); nothing was removed.'
     fi
-    "$root/current/node/bin/node" --input-type=module - "$root" "$launcher" "$action" "$in_use" <<'JS'
-import fs from 'node:fs';
-import path from 'node:path';
-import { execFileSync } from 'node:child_process';
-const [root, launcher, action, inUse = ''] = process.argv.slice(2);
-const current = path.join(root, 'current');
-const previous = path.join(root, 'previous');
-const unlink = file => { try { fs.unlinkSync(file); } catch (e) { if (e.code !== 'ENOENT') throw e; } };
-const release = link => {
-  const target = fs.realpathSync(link);
-  if (path.dirname(target) !== fs.realpathSync(path.join(root, 'releases')) || !path.basename(target).startsWith('install-'))
-    throw new Error('Refusing to use a release outside this managed installation');
-  return target;
-};
-const switchLink = (target, link) => {
-  const temporary = `${link}.next`;
-  unlink(temporary);
-  fs.symlinkSync(target, temporary);
-  fs.renameSync(temporary, link);
-};
-if (action === 'rollback') {
-  const active = release(current);
-  let target;
-  try { target = release(previous); } catch { throw new Error('No valid previous release is available for rollback'); }
-  const pkg = path.join(target, 'npm/lib/node_modules/tmux-ide');
-  const version = JSON.parse(fs.readFileSync(path.join(pkg, 'package.json'), 'utf8')).version;
-  const actual = execFileSync(path.join(target, 'node/bin/node'), [path.join(pkg, 'bin/cli.js'), '--version'], {encoding: 'utf8', timeout: 30000}).trim();
-  if (actual !== `tmux-ide v${version}`) throw new Error('Previous release failed its version check; current installation unchanged');
-  switchLink(target, current);
-  try { switchLink(active, previous); } catch (error) { switchLink(active, current); throw error; }
-  console.log(`Rolled back to ${version}. Existing sessions are preserved. Reopen tmux-ide to use this release.`);
-} else if (action === 'prune') {
-  const keep = new Set([release(current)]);
-  try { keep.add(release(previous)); } catch (error) { if (error.code !== 'ENOENT') throw error; }
-  const running = new Set(inUse.split('\n').filter(Boolean));
-  let removed = 0, kept = 0;
-  for (const entry of fs.readdirSync(path.join(root, 'releases'), {withFileTypes: true})) {
-    if (!entry.isDirectory() || !/^install-[A-Za-z0-9]{6}$/.test(entry.name)) continue;
-    const target = path.join(root, 'releases', entry.name);
-    if (keep.has(fs.realpathSync(target))) continue;
-    if (running.has(entry.name)) { kept++; continue; }
-    const marker = path.join(target, '.installer-release-v1');
-    try {
-      if (!fs.lstatSync(marker).isFile() || fs.readFileSync(marker, 'utf8') !== '1\n') continue;
-    } catch (error) { if (error.code === 'ENOENT') continue; throw error; }
-    fs.rmSync(target, {recursive: true});
-    removed++;
-  }
-  console.log(`Removed ${removed} retired release${removed === 1 ? '' : 's'}${kept ? `; kept ${kept} in use by a running process` : ''}; current, rollback and unrecognized files are preserved.`);
-} else {
-  release(current);
-  fs.unlinkSync(launcher);
-  fs.unlinkSync(current);
-  unlink(previous);
-  fs.unlinkSync(path.join(root, 'installer-v1'));
-  console.log(`Uninstalled the launcher. Sessions, settings and runtime files are preserved. After all tmux-ide processes have exited, you may remove ${path.join(root, 'releases')}.`);
-}
-JS
+    maintain "$action" "$in_use"
     return
   fi
-  # Bound disk growth. A release that a running process uses (a tmux server or
-  # daemon started from it) is neither counted nor removed. Cleanup is explicit.
-  # A probe that cannot tell counts every release, as before; nothing is removed here.
-  in_use=$(releases_in_use) || in_use=''
-  retained=0
-  for retained_release in "$root"/releases/install-*; do
-    [ -d "$retained_release" ] && [ ! -L "$retained_release" ] && [ -f "$retained_release/.installer-release-v1" ] || continue
-    case "
-$in_use
-" in *"
-${retained_release##*/}
-"*) continue ;; esac
-    retained=$((retained + 1))
-  done
-  [ "$retained" -lt 8 ] || fail 'Eight retained releases reached. Remove the unused ones by rerunning this script with the same --prefix and --prune --yes; it keeps the current and previous releases and any release a running process uses.'
   case "$(uname -s)" in
     Darwin) os=darwin ;;
     Linux) os=linux; getconf GNU_LIBC_VERSION >/dev/null 2>&1 || fail 'Linux requires glibc (musl/Alpine is not supported)' ;;
@@ -413,6 +462,8 @@ ${retained_release##*/}
   [ "$os-$arch" != darwin-x64 ] || fail 'Intel Macs are not supported; tmux-ide on macOS requires Apple Silicon'
   for tool in curl tar gzip awk mktemp grep; do command -v "$tool" >/dev/null 2>&1 || fail "Missing required tool: $tool"; done
   command -v sha256sum >/dev/null 2>&1 || command -v shasum >/dev/null 2>&1 || fail 'A SHA-256 tool is required'
+  # Bound disk growth: at most eight marked releases that no running process uses.
+  make_room
   stage=$(mktemp -d "$root/releases/.install.XXXXXX")
   candidate="$root/releases/install-${stage##*.install.}"
   case "$os" in darwin) platform='macOS · Apple Silicon' ;; *) platform="Linux · $arch" ;; esac
