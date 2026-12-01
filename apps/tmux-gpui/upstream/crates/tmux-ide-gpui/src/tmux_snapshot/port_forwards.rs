@@ -157,9 +157,8 @@ impl PortForwards {
         if self.opening.is_some() {
             return None;
         }
-        if let Some(entry) = (self.forwards.iter()).find(|e| e.forward.remote_port() == port) {
-            let text = format!("Port {port} is already forwarded");
-            self.say(text, now);
+        if (self.forwards.iter()).any(|e| e.forward.remote_port() == port) {
+            self.say(format!("Port {port} is already forwarded"), now);
             return None;
         }
         self.generation += 1;
