@@ -4468,30 +4468,8 @@ var init_workspace_config = __esm({
   }
 });
 
-// packages/contracts/src/chat-actions.ts
-import { z as z22 } from "zod";
-var ChatHarnessIdSchemaZ, WorkspaceChatCreateArgumentsSchemaZ, WorkspaceChatCreateResultSchemaZ;
-var init_chat_actions = __esm({
-  "packages/contracts/src/chat-actions.ts"() {
-    "use strict";
-    ChatHarnessIdSchemaZ = /* @__PURE__ */ (() => z22.enum(["claude-code", "custom"]))();
-    WorkspaceChatCreateArgumentsSchemaZ = /* @__PURE__ */ (() => z22.object({
-      /** The pane the chat opens beside (or, for `window`, in whose session). */
-      target: z22.object({ pane: z22.string().regex(/^%\d{1,9}$/u) }).strict(),
-      harness: ChatHarnessIdSchemaZ,
-      placement: z22.enum(["right", "down", "window"]).default("right")
-    }).strict())();
-    WorkspaceChatCreateResultSchemaZ = /* @__PURE__ */ (() => z22.object({
-      chatId: z22.string().regex(/^chat_[A-Za-z0-9_-]{12}$/u),
-      pane: z22.string().regex(/^%\d+$/u),
-      session: z22.string().regex(/^\$\d+$/u),
-      window: z22.string().regex(/^@\d+$/u)
-    }).strict())();
-  }
-});
-
 // packages/contracts/src/workspace-pane-creation.ts
-import { z as z23 } from "zod";
+import { z as z22 } from "zod";
 function hasControlCharacters(value) {
   return [...value].some((character) => {
     const code2 = character.codePointAt(0) ?? 0;
@@ -4504,8 +4482,8 @@ var init_workspace_pane_creation = __esm({
     "use strict";
     init_desktop_workspace_name();
     init_workspace_config();
-    WorkspacePaneCreationReferenceSchemaZ = /* @__PURE__ */ (() => z23.string().min(1).max(160).refine((value) => value === value.trim(), "reference must not have outer whitespace").refine((value) => !hasControlCharacters(value), "reference must not contain controls").refine((value) => !/[\\/]/u.test(value), "reference must not be a filesystem path").refine((value) => !/^[%$@]/u.test(value), "reference must not use tmux target syntax"))();
-    WorkspacePaneCreationWorkspaceNameSchemaZ = /* @__PURE__ */ (() => z23.string().superRefine((raw, context) => {
+    WorkspacePaneCreationReferenceSchemaZ = /* @__PURE__ */ (() => z22.string().min(1).max(160).refine((value) => value === value.trim(), "reference must not have outer whitespace").refine((value) => !hasControlCharacters(value), "reference must not contain controls").refine((value) => !/[\\/]/u.test(value), "reference must not be a filesystem path").refine((value) => !/^[%$@]/u.test(value), "reference must not use tmux target syntax"))();
+    WorkspacePaneCreationWorkspaceNameSchemaZ = /* @__PURE__ */ (() => z22.string().superRefine((raw, context) => {
       const parsed = DesktopWorkspaceNameSchemaZ.safeParse(raw);
       if (!parsed.success) {
         context.addIssue({ code: "custom", message: "invalid desktop workspace name" });
@@ -4518,63 +4496,99 @@ var init_workspace_pane_creation = __esm({
         });
       }
     }).pipe(DesktopWorkspaceNameSchemaZ))();
-    WorkspacePaneDisplayTitleSchemaZ = /* @__PURE__ */ (() => z23.string().min(1).max(80).refine((value) => value === value.trim(), "display title must not have outer whitespace").refine((value) => !hasControlCharacters(value), "display title must not contain controls"))();
-    WorkspacePaneCreationPlacementSchemaZ = /* @__PURE__ */ (() => z23.discriminatedUnion("kind", [
-      z23.object({ kind: z23.literal("window") }).strict(),
-      z23.object({
-        kind: z23.literal("split"),
-        direction: z23.enum(["right", "down"]),
+    WorkspacePaneDisplayTitleSchemaZ = /* @__PURE__ */ (() => z22.string().min(1).max(80).refine((value) => value === value.trim(), "display title must not have outer whitespace").refine((value) => !hasControlCharacters(value), "display title must not contain controls"))();
+    WorkspacePaneCreationPlacementSchemaZ = /* @__PURE__ */ (() => z22.discriminatedUnion("kind", [
+      z22.object({ kind: z22.literal("window") }).strict(),
+      z22.object({
+        kind: z22.literal("split"),
+        direction: z22.enum(["right", "down"]),
         targetSemanticPaneId: WorkspacePaneCreationReferenceSchemaZ
       }).strict()
     ]))();
-    WorkspacePaneCreationBaseArgumentsSchemaZ = /* @__PURE__ */ (() => z23.object({
+    WorkspacePaneCreationBaseArgumentsSchemaZ = /* @__PURE__ */ (() => z22.object({
       workspaceName: WorkspacePaneCreationWorkspaceNameSchemaZ,
       displayTitle: WorkspacePaneDisplayTitleSchemaZ.optional(),
       placement: WorkspacePaneCreationPlacementSchemaZ.optional()
     }))();
     WorkspaceTerminalCreateArgumentsSchemaZ = /* @__PURE__ */ (() => WorkspacePaneCreationBaseArgumentsSchemaZ.extend({
-      kind: z23.literal("terminal")
+      kind: z22.literal("terminal")
     }).strict())();
     WorkspaceAgentCreateArgumentsSchemaZ = /* @__PURE__ */ (() => WorkspacePaneCreationBaseArgumentsSchemaZ.extend({
-      kind: z23.literal("agent"),
+      kind: z22.literal("agent"),
       harnessProfileId: WorkspacePaneCreationReferenceSchemaZ,
       role: WorkspaceAgentRoleSchemaZ,
       missionId: WorkspacePaneCreationReferenceSchemaZ.optional()
     }).strict())();
-    WorkspacePaneCreateArgumentsSchemaZ = /* @__PURE__ */ (() => z23.discriminatedUnion("kind", [
+    WorkspacePaneCreateArgumentsSchemaZ = /* @__PURE__ */ (() => z22.discriminatedUnion("kind", [
       WorkspaceTerminalCreateArgumentsSchemaZ,
       WorkspaceAgentCreateArgumentsSchemaZ
     ]))();
-    WorkspacePaneCreateMutationRequestSchemaZ = /* @__PURE__ */ (() => z23.object({
-      operationId: z23.uuid(),
-      expectedDaemonInstanceId: z23.uuid(),
+    WorkspacePaneCreateMutationRequestSchemaZ = /* @__PURE__ */ (() => z22.object({
+      operationId: z22.uuid(),
+      expectedDaemonInstanceId: z22.uuid(),
       intent: WorkspacePaneCreateArgumentsSchemaZ
     }).strict())();
-    WorkspacePaneCreatedResourceBaseSchemaZ = /* @__PURE__ */ (() => z23.object({
-      resourceVersion: z23.literal(1),
+    WorkspacePaneCreatedResourceBaseSchemaZ = /* @__PURE__ */ (() => z22.object({
+      resourceVersion: z22.literal(1),
       workspaceName: WorkspacePaneCreationWorkspaceNameSchemaZ,
       semanticPaneId: WorkspacePaneCreationReferenceSchemaZ,
       displayTitle: WorkspacePaneDisplayTitleSchemaZ
     }))();
-    WorkspacePaneCreatedResourceSchemaZ = /* @__PURE__ */ (() => z23.discriminatedUnion("kind", [
+    WorkspacePaneCreatedResourceSchemaZ = /* @__PURE__ */ (() => z22.discriminatedUnion("kind", [
       WorkspacePaneCreatedResourceBaseSchemaZ.extend({
-        kind: z23.literal("terminal"),
-        harnessProfileId: z23.null(),
-        role: z23.null(),
-        missionId: z23.null()
+        kind: z22.literal("terminal"),
+        harnessProfileId: z22.null(),
+        role: z22.null(),
+        missionId: z22.null()
       }).strict(),
       WorkspacePaneCreatedResourceBaseSchemaZ.extend({
-        kind: z23.literal("agent"),
+        kind: z22.literal("agent"),
         harnessProfileId: WorkspacePaneCreationReferenceSchemaZ,
         role: WorkspaceAgentRoleSchemaZ,
         missionId: WorkspacePaneCreationReferenceSchemaZ.nullable()
       }).strict()
     ]))();
-    WorkspacePaneCreateMutationResultSchemaZ = /* @__PURE__ */ (() => z23.object({
-      operationId: z23.uuid(),
-      daemonInstanceId: z23.uuid(),
-      outcome: z23.enum(["created", "replayed"]),
+    WorkspacePaneCreateMutationResultSchemaZ = /* @__PURE__ */ (() => z22.object({
+      operationId: z22.uuid(),
+      daemonInstanceId: z22.uuid(),
+      outcome: z22.enum(["created", "replayed"]),
       resource: WorkspacePaneCreatedResourceSchemaZ
+    }).strict())();
+  }
+});
+
+// packages/contracts/src/chat-actions.ts
+import { z as z23 } from "zod";
+var ChatHarnessIdSchemaZ, WorkspaceChatCreateArgumentsSchemaZ, WorkspaceChatCreateResultSchemaZ;
+var init_chat_actions = __esm({
+  "packages/contracts/src/chat-actions.ts"() {
+    "use strict";
+    init_semantic_identity();
+    init_workspace_pane_creation();
+    ChatHarnessIdSchemaZ = /* @__PURE__ */ (() => z23.enum(["claude-code", "custom"]))();
+    WorkspaceChatCreateArgumentsSchemaZ = /* @__PURE__ */ (() => z23.object({
+      /**
+       * The pane the chat opens beside (or, for `window`, in whose session):
+       * a tmux pane id, or a workspace's semantic pane, as the app and the TUI
+       * name panes (#922).
+       */
+      target: z23.union([
+        z23.object({ pane: z23.string().regex(/^%\d{1,9}$/u) }).strict(),
+        z23.object({
+          workspaceName: WorkspacePaneCreationWorkspaceNameSchemaZ,
+          semanticPaneId: TerminalAttachmentSemanticPaneIdSchemaZ
+        }).strict()
+      ]),
+      harness: ChatHarnessIdSchemaZ,
+      placement: z23.enum(["right", "down", "window"]).default("right")
+    }).strict())();
+    WorkspaceChatCreateResultSchemaZ = /* @__PURE__ */ (() => z23.object({
+      chatId: z23.string().regex(/^chat_[A-Za-z0-9_-]{12}$/u),
+      pane: z23.string().regex(/^%\d+$/u),
+      session: z23.string().regex(/^\$\d+$/u),
+      window: z23.string().regex(/^@\d+$/u),
+      /** The chat pane's `@tmux_ide_pane_id`, so a client can focus it (#922). */
+      semanticPaneId: TerminalAttachmentSemanticPaneIdSchemaZ
     }).strict())();
   }
 });
@@ -27179,7 +27193,7 @@ async function tryDispatchAction(name, input, options = {}) {
   if (operationId && !daemon.ownerToken) {
     return null;
   }
-  const operationSignal = timeoutSignal2(ACTION_OPERATION_TIMEOUT_MS);
+  const operationSignal = timeoutSignal2(OPERATION_TIMEOUT_MS[name] ?? ACTION_OPERATION_TIMEOUT_MS);
   const request3 = () => bridgeDeps.fetch(`${daemon.baseUrl}/api/v2/action/${encodeURIComponent(name)}`, {
     method: "POST",
     headers: {
@@ -27224,7 +27238,7 @@ async function resolveCanonicalDaemonEndpoint(options = {}) {
 function cliBridgeFetch() {
   return deps.fetch;
 }
-var FailureEnvelopeZ, RETRY_SAFE_OWNER_ACTIONS, ACTION_OPERATION_TIMEOUT_MS, deps, CliActionInvocationError, requireFromHere;
+var FailureEnvelopeZ, RETRY_SAFE_OWNER_ACTIONS, ACTION_OPERATION_TIMEOUT_MS, OPERATION_TIMEOUT_MS, deps, CliActionInvocationError, requireFromHere;
 var init_cli_action_bridge = __esm({
   "packages/daemon/src/lib/cli-action-bridge.ts"() {
     "use strict";
@@ -27254,9 +27268,13 @@ var init_cli_action_bridge = __esm({
       "workspace.pane.select",
       "workspace.pane.send",
       "workspace.pane.swap",
-      "workspace.pane.resize"
+      "workspace.pane.resize",
+      "workspace.chat.create"
     ]);
     ACTION_OPERATION_TIMEOUT_MS = 1e4;
+    OPERATION_TIMEOUT_MS = {
+      "workspace.chat.create": 6e4
+    };
     deps = {
       fetch,
       cwd: () => process.cwd(),
@@ -94380,14 +94398,15 @@ async function startChatRuntime(options) {
       run: options.run,
       cli: options.cli ?? resolveCliCommand(),
       paneEnv,
-      log: options.log
+      log: options.log,
+      ...options.workspaces && { workspaces: options.workspaces }
     });
   } catch (error) {
     options.log(`chats are off in this daemon: ${String(error)}`);
     return null;
   }
 }
-var PaneBindings, PaneStamps, REMEMBERED_OPERATIONS, ChatRuntime, PANE_ENV_KEYS;
+var SEMANTIC_PANE_OPTION5, PaneBindings, PaneStamps, REMEMBERED_OPERATIONS, ChatRuntime, PANE_ENV_KEYS;
 var init_chat_runtime = __esm({
   "packages/daemon/src/chat/chat-runtime.ts"() {
     "use strict";
@@ -94395,9 +94414,12 @@ var init_chat_runtime = __esm({
     init_chat_agent_state();
     init_chat_panes();
     init_cli_command();
+    init_workspace_pane_creation2();
+    init_workspace_registry();
     init_runtime_namespace();
     init_chat_option();
     init_chat_viewer_socket();
+    SEMANTIC_PANE_OPTION5 = "@tmux_ide_pane_id";
     PaneBindings = class {
       pids = /* @__PURE__ */ new Map();
       bind(chatId, pid) {
@@ -94563,6 +94585,24 @@ var init_chat_runtime = __esm({
             env: this.options.paneEnv,
             command: placeholderCommand(this.options.cli, chatId)
           });
+          if (request3.semanticPaneId !== void 0) {
+            try {
+              this.options.run([
+                "set-option",
+                "-p",
+                "-t",
+                pane.pane,
+                SEMANTIC_PANE_OPTION5,
+                request3.semanticPaneId
+              ]);
+            } catch (error) {
+              try {
+                this.options.run(["kill-pane", "-t", pane.pane]);
+              } catch {
+              }
+              throw error;
+            }
+          }
           this.panes.track(chatId, request3.harness, pane.pane);
           created.session.recordPane(pane.pane);
           this.bindings.bind(chatId, pane.pid);
@@ -94592,7 +94632,7 @@ var init_chat_runtime = __esm({
           }
           return held.result;
         }
-        const result2 = this.createForIntent(request3.intent);
+        const result2 = this.createForIntent(request3.intent, request3.operationId);
         this.operations.set(request3.operationId, { intent, result: result2 });
         while (this.operations.size > REMEMBERED_OPERATIONS) {
           this.operations.delete(this.operations.keys().next().value);
@@ -94604,28 +94644,50 @@ var init_chat_runtime = __esm({
         });
         return result2;
       }
-      async createForIntent(intent) {
+      async createForIntent(intent, operationId) {
+        const { target } = intent;
+        let workspace = null;
+        let targetPane;
+        if ("pane" in target) {
+          targetPane = target.pane;
+        } else {
+          workspace = (this.options.workspaces ?? getDefaultWorkspaceRegistry()).get(
+            target.workspaceName
+          );
+          if (workspace === null) {
+            throw new ChatPaneCreateError(
+              "bad_request",
+              `There is no workspace ${target.workspaceName}.`
+            );
+          }
+          targetPane = this.semanticPane(workspace.sessionName, target.semanticPaneId);
+        }
         let facts;
         try {
           facts = this.options.run([
             "display-message",
             "-p",
             "-t",
-            intent.target.pane,
-            "#{session_id}	#{window_id}	#{pane_id}	#{pane_current_path}"
+            targetPane,
+            "#{session_id}	#{window_id}	#{pane_id}	#{session_path}	#{pane_current_path}"
           ]).replace(/\n$/u, "").split("	");
         } catch {
-          throw new ChatPaneCreateError("bad_request", `There is no pane ${intent.target.pane}.`);
+          throw new ChatPaneCreateError("bad_request", `There is no pane ${targetPane}.`);
         }
-        const [session = "", window2 = "", pane = "", path2 = ""] = facts;
-        if (pane !== intent.target.pane || !/^\$\d+$/u.test(session) || !/^@\d+$/u.test(window2)) {
-          throw new ChatPaneCreateError("bad_request", `There is no pane ${intent.target.pane}.`);
+        const [session = "", window2 = "", pane = "", sessionPath = "", panePath = ""] = facts;
+        if (pane !== targetPane || !/^\$\d+$/u.test(session) || !/^@\d+$/u.test(window2)) {
+          throw new ChatPaneCreateError("bad_request", `There is no pane ${targetPane}.`);
         }
+        const cwd = [workspace?.projectDir, sessionPath, panePath].find(
+          (path2) => path2 !== void 0 && isAbsolute28(path2)
+        ) ?? homedir6();
+        const semanticPaneId3 = semanticPaneIdForOperation(operationId);
         const created = await this.createChat({
           harness: intent.harness,
           target: intent.placement === "window" ? { session, newWindow: true } : { session, window: window2, sourcePane: pane },
           split: intent.placement === "down" ? "down" : "right",
-          cwd: isAbsolute28(path2) ? path2 : homedir6()
+          cwd,
+          semanticPaneId: semanticPaneId3
         });
         if (!created.ok) {
           throw new ChatPaneCreateError(
@@ -94637,8 +94699,32 @@ var init_chat_runtime = __esm({
           chatId: created.chatId,
           pane: created.pane,
           session: created.session,
-          window: created.window
+          window: created.window,
+          semanticPaneId: semanticPaneId3
         };
+      }
+      /** The one pane in `sessionName` stamped `semanticPaneId`. */
+      semanticPane(sessionName, semanticPaneId3) {
+        let listing;
+        try {
+          listing = this.options.run([
+            "list-panes",
+            "-s",
+            "-t",
+            `=${sessionName}`,
+            "-F",
+            `#{pane_id}	#{${SEMANTIC_PANE_OPTION5}}`
+          ]);
+        } catch {
+          throw new ChatPaneCreateError("bad_request", `There is no session ${sessionName}.`);
+        }
+        const panes = new Set(
+          listing.split("\n").map((line) => line.split("	")).filter(([pane, stamp2]) => /^%\d+$/u.test(pane ?? "") && stamp2 === semanticPaneId3).map(([pane]) => pane)
+        );
+        if (panes.size !== 1) {
+          throw new ChatPaneCreateError("bad_request", `There is no pane ${semanticPaneId3}.`);
+        }
+        return [...panes][0];
       }
       /** The daemon is stopping. Agents end (v1); logs and panes stay for the next daemon. */
       async dispose() {
@@ -108577,6 +108663,7 @@ async function startEmbeddedDaemonGeneration(opts) {
     const chatRuntime = await startChatRuntime({
       service: chatService,
       run: nativeGenerationTmuxRunner,
+      workspaces: workspaceRegistry,
       ...opts.chatPlaceholderCli && { cli: opts.chatPlaceholderCli },
       log: (message2) => logger.warn("chat", message2)
     });
