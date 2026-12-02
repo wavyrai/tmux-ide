@@ -60,9 +60,18 @@ pub(crate) fn card(card: Card, handlers: Handlers, theme: &Theme) -> Div {
         .text_size(px(13.))
         .text_color(theme.text)
         .child(style::icon(glyph::TriangleAlert, 14., attention))
-        .child(permission.title.clone())
+        // The title shortens; the status beside it keeps its words.
+        .child(
+            div()
+                .debug_selector(|| "chat-permission-title".into())
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .child(permission.title.clone()),
+        )
         .children(status.map(|status| {
             div()
+                .flex_none()
                 .ml_auto()
                 .text_size(px(11.))
                 .font_weight(FontWeight::NORMAL)
@@ -136,6 +145,8 @@ fn answers(
         div()
             .id("chat-permission-always")
             .debug_selector(|| "chat-permission-always".into())
+            .min_w_0()
+            .overflow_hidden()
             .flex()
             .items_center()
             .gap(px(6.))
@@ -157,13 +168,18 @@ fn answers(
                     .flex()
                     .items_center()
                     .justify_center()
+                    .flex_none()
                     .when(always, |b| {
                         b.child(style::icon(glyph::Check, 11., theme.on_solid))
                     }),
             )
-            .child("Always allow")
+            .child(div().flex_none().child("Always allow"))
+            // What it covers shortens; "in this chat" is secondary and
+            // shortens away first (#929).
             .child(
                 div()
+                    .min_w_0()
+                    .truncate()
                     .px(px(4.))
                     .rounded(px(4.))
                     .border_1()
@@ -173,7 +189,13 @@ fn answers(
                     .text_size(px(11.5))
                     .child(what),
             )
-            .child("in this chat")
+            .child(
+                div()
+                    .min_w_0()
+                    .flex_shrink(10.)
+                    .truncate()
+                    .child("in this chat"),
+            )
     });
     let more = (!permission.more.is_empty()).then(|| {
         let toggle = toggle_more.clone();
@@ -192,12 +214,15 @@ fn answers(
         true => Answer::AllowAlways,
         false => Answer::Allow,
     };
-    div()
+    // Always allow on its own line, then the answers at the end of theirs,
+    // wrapping onto another line before any is cut (#929).
+    let buttons = div()
+        .debug_selector(|| "chat-permission-answers".into())
         .flex()
+        .flex_wrap()
+        .justify_end()
         .items_center()
         .gap(px(8.))
-        .children(check)
-        .child(div().flex_1())
         .children(more)
         .child(
             style::button("chat-permission-deny", Button::Plain, "Deny", theme)
@@ -208,7 +233,13 @@ fn answers(
             style::button("chat-permission-allow", Button::Primary, "Allow", theme)
                 .child(style::kbd("⌘↩", theme.on_solid))
                 .on_click(move |_, window, cx| allow(allow_answer.clone(), window, cx)),
-        )
+        );
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(8.))
+        .children(check)
+        .child(buttons)
 }
 
 /// The agent's other options, under More.

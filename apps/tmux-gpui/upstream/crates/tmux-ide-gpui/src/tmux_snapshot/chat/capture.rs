@@ -43,9 +43,43 @@ pub(in crate::tmux_snapshot) fn with_chat(
     state
 }
 
+/// What the captured chat is doing (#929).
+#[derive(Clone, Copy)]
+pub(in crate::tmux_snapshot) enum Scene {
+    /// An answer streams in.
+    Streaming,
+    /// A permission waits.
+    Permission,
+    /// The daemon restarted mid-turn: Resume.
+    Interrupted,
+    /// The turn is done (#925's captures).
+    Idle,
+}
+
+/// `+streaming`, `+permission` or `+interrupted`; otherwise idle.
+pub(in crate::tmux_snapshot) fn scene(extras: &[&str]) -> Scene {
+    if extras.contains(&"streaming") {
+        Scene::Streaming
+    } else if extras.contains(&"permission") {
+        Scene::Permission
+    } else if extras.contains(&"interrupted") {
+        Scene::Interrupted
+    } else {
+        Scene::Idle
+    }
+}
+
+/// `+w<N>`: a window N px wide.
+pub(in crate::tmux_snapshot) fn window_width(extras: &[&str]) -> Option<f32> {
+    extras
+        .iter()
+        .find_map(|extra| extra.strip_prefix('w')?.parse::<f32>().ok())
+        .filter(|width| (300. ..=4000.).contains(width))
+}
+
 /// Every window's lane is the fixed one.
-pub(in crate::tmux_snapshot) fn install(cx: &mut App) {
-    let spawn: Spawn = Rc::new(|_, _| Some(Box::new(Fixed::new()) as Box<dyn Lane>));
+pub(in crate::tmux_snapshot) fn install(scene: Scene, cx: &mut App) {
+    let spawn: Spawn = Rc::new(move |_, _| Some(Box::new(Fixed::new(scene)) as Box<dyn Lane>));
     cx.default_global::<Hub>().spawn = Some(spawn);
 }
 
@@ -55,9 +89,9 @@ struct Fixed {
 }
 
 impl Fixed {
-    fn new() -> Self {
+    fn new(scene: Scene) -> Self {
         let item = |value: serde_json::Value| serde_json::from_value::<ChatItem>(value).ok();
-        let items = [
+        let mut items = vec![
             item(
                 serde_json::json!({"id": "i1", "revision": 1, "seq": 1, "turn": 1,
                 "type": "user", "text": "Why does the reconnect test flake?",
@@ -75,7 +109,28 @@ impl Fixed {
                 "text": "The test waits a fixed **200 ms** for the lane to come back. Under load the backoff's first retry takes 2 s, so the wait should follow the lane's state instead."}),
             ),
         ];
-        let status = serde_json::from_value(serde_json::json!({"phase": "idle",
+        let phase = match scene {
+            Scene::Streaming => "running",
+            Scene::Permission => "waiting",
+            Scene::Interrupted => "stopped",
+            Scene::Idle => "idle",
+        };
+        match scene {
+            Scene::Permission => items.push(item(serde_json::json!({"id": "i4",
+                "revision": 1, "seq": 4, "turn": 1, "type": "permission", "key": "p1",
+                "toolCallId": null, "title": "Run cargo test -p herdr-client chat_lane",
+                "detail": "cargo test -p herdr-client chat_lane -- --test-threads 1",
+                "options": [
+                    {"optionId": "yes", "name": "Allow once", "kind": "allow_once"},
+                    {"optionId": "always", "name": "Always allow cargo test", "kind": "allow_always"},
+                    {"optionId": "no", "name": "Reject", "kind": "reject_once"}],
+                "state": {"status": "pending"}}))),
+            Scene::Interrupted => items.push(item(serde_json::json!({"id": "i4",
+                "revision": 1, "seq": 4, "turn": 1, "type": "notice",
+                "text": "Daemon restarted: the turn was interrupted"}))),
+            Scene::Streaming | Scene::Idle => {}
+        }
+        let status = serde_json::from_value(serde_json::json!({"phase": phase,
             "harness": "claude-code", "title": {"text": "Reconnect flake", "source": "agent"},
             "login": {"kind": "subscription", "plan": "max", "label": "Claude Max subscription"},
             "lastStopReason": null, "mode": null, "usage": {"used": 42000, "size": 200000}}))

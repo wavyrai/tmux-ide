@@ -49,6 +49,11 @@ pub(crate) struct ChatPane {
     menu_open: bool,
     /// Whether the pane was narrower than 620 px when it last painted.
     compact: Rc<Cell<bool>>,
+    /// Whether the pane was narrower than 440 px when it last painted.
+    narrow: Rc<Cell<bool>>,
+    /// The pane's own header shows the title and state: no title row here
+    /// (#929 C1: the title showed twice).
+    title_outside: bool,
     _field: Subscription,
     /// A message the chat could not send, put back in the composer: the hint
     /// says so while the draft is still that text.
@@ -106,6 +111,8 @@ impl ChatPane {
             more_open: false,
             menu_open: false,
             compact: Rc::default(),
+            narrow: Rc::default(),
+            title_outside: false,
             vm,
             _field: subscription,
             unsent: None,
@@ -189,6 +196,12 @@ impl ChatPane {
 
     pub(crate) fn primary(&self, cx: &App) -> Primary {
         self.vm.primary(self.draft_empty(cx))
+    }
+
+    /// The pane sits under a header that shows its title and state, so it
+    /// draws no title row of its own (#929 C1).
+    pub(crate) fn set_title_outside(&mut self, outside: bool) {
+        self.title_outside = outside;
     }
 
     /// Takes the fill of the card under the pane (#925). It does not notify:
@@ -476,6 +489,7 @@ impl ChatPane {
                     false => self.vm.hint(self.draft_empty(cx)),
                 },
                 off: self.vm.away(),
+                narrow: self.narrow.get(),
             },
             handlers,
             theme,
@@ -519,6 +533,7 @@ impl Render for ChatPane {
         let compact = self.compact.get();
         let menu_open = self.menu_open && compact;
         let measured = self.compact.clone();
+        let measured_narrow = self.narrow.clone();
         let pane = cx.entity_id();
         let meta = header::meta_row(
             &self.vm,
@@ -581,7 +596,10 @@ impl Render for ChatPane {
                 cx.stop_propagation();
             }))
             .capture_action(cx.listener(Self::paste))
-            .child(header::title_row(&self.vm, &theme))
+            .debug_selector(|| "chat-pane".into())
+            .when(!self.title_outside, |pane| {
+                pane.child(header::title_row(&self.vm, &theme))
+            })
             .child(meta)
             .children(banner)
             .child(body)
@@ -589,9 +607,11 @@ impl Render for ChatPane {
             .child(
                 canvas(
                     move |bounds, _, cx| {
-                        let narrow = model::compact(bounds.size.width);
-                        if measured.get() != narrow {
-                            measured.set(narrow);
+                        let compact = model::compact(bounds.size.width);
+                        let narrow = model::narrow(bounds.size.width);
+                        if measured.get() != compact || measured_narrow.get() != narrow {
+                            measured.set(compact);
+                            measured_narrow.set(narrow);
                             cx.notify(pane);
                         }
                     },

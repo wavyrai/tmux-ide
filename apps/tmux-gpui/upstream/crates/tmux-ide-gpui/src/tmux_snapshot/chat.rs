@@ -54,7 +54,12 @@ impl PanelKind for Kind {
 
     fn open(&self, pane: &str, host: WeakEntity<SnapshotView>, cx: &mut App) -> Box<dyn Panel> {
         let conn = conn::Hub::conn(&host, cx);
-        let body = cx.new(|cx| ChatPane::new(opening(), cx));
+        let body = cx.new(|cx| {
+            let mut pane = ChatPane::new(opening(), cx);
+            // The pane's header shows the title and state (#929 C1).
+            pane.set_title_outside(true);
+            pane
+        });
         Box::new(ChatPanel {
             pane: pane.to_owned(),
             chat: None,
@@ -164,19 +169,29 @@ impl Panel for ChatPanel {
     }
 
     fn header(&self, host: &Host, cx: &mut App) -> Option<AnyElement> {
+        // The title, then what the chat is doing. The login is in the meta
+        // row under it: here it only squeezed the title (#929 C1). The title
+        // shortens first; the state is a word or two.
         let vm = self.body.read(cx).view_model();
         let ink = super::pane_chrome::header_ink(host.theme);
         let title = vm.title();
-        let login = vm.login.clone();
+        let state = vm.state_label();
         Some(
             div()
+                .debug_selector(|| "chat-header".into())
                 .flex()
                 .items_center()
                 .gap(px(bezel_theme::Theme::SPACE))
                 .flex_1()
                 .min_w_0()
+                .overflow_hidden()
                 .child(div().min_w_0().truncate().text_color(ink.text).child(title))
-                .children(login.map(|login| div().flex_none().text_color(ink.muted).child(login)))
+                .children(state.map(|state| {
+                    div()
+                        .flex_none()
+                        .text_color(ink.muted)
+                        .child(format!("· {state}"))
+                }))
                 .into_any_element(),
         )
     }
@@ -272,7 +287,11 @@ impl SnapshotView {
         });
         let mut conn = conn.borrow_mut();
         conn.sync(source, machine, wake);
-        conn.pump(cx);
+        // A new title or state shows in the pane's header, which the window
+        // draws: only then does the window draw again (#929 C1).
+        if conn.pump(cx) {
+            cx.notify();
+        }
     }
 }
 

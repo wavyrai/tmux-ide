@@ -66,6 +66,9 @@ pub(crate) struct Composer<'a> {
     pub hint: String,
     /// The machine is away: the field is dimmed and nothing sends.
     pub off: bool,
+    /// The pane is under 440 px: the buttons keep only their icon and the
+    /// hint goes (#929 C2).
+    pub narrow: bool,
 }
 
 pub(crate) fn view(composer: Composer, on: Handlers, theme: &Theme) -> Div {
@@ -75,6 +78,7 @@ pub(crate) fn view(composer: Composer, on: Handlers, theme: &Theme) -> Div {
         primary,
         hint,
         off,
+        narrow,
     } = composer;
     let Handlers {
         primary: press,
@@ -99,15 +103,21 @@ pub(crate) fn view(composer: Composer, on: Handlers, theme: &Theme) -> Div {
                 .on_click(move |_, window, cx| attach(window, cx))
                 .child(style::icon(glyph::Image, 14., theme.text_muted)),
         )
-        .child(
-            div()
+        // The hint is secondary: it shortens, and goes when the pane is
+        // narrow, before the button gives up its label.
+        .child(match narrow {
+            true => div().flex_1(),
+            false => div()
+                .debug_selector(|| "chat-hint".into())
                 .ml(px(4.))
+                .flex_1()
+                .min_w_0()
+                .truncate()
                 .text_size(px(11.))
                 .text_color(theme.text_faint)
                 .child(hint),
-        )
-        .child(div().flex_1())
-        .child(primary_button(primary, press, theme));
+        })
+        .child(primary_button(primary, press, narrow, theme));
     div().flex_none().px(px(12.)).pb(px(12.)).child(
         div()
             .debug_selector(|| "chat-composer".into())
@@ -129,11 +139,40 @@ pub(crate) fn view(composer: Composer, on: Handlers, theme: &Theme) -> Div {
 }
 
 /// The main button, as #895 decisions 7 and 9 pick it.
-fn primary_button(primary: Primary, press: OnClick, theme: &Theme) -> AnyElement {
+fn primary_button(primary: Primary, press: OnClick, narrow: bool, theme: &Theme) -> AnyElement {
     match primary {
+        Primary::Stop if narrow => style::icon_only(
+            "chat-stop",
+            Button::Plain,
+            |ink| {
+                div()
+                    .size(px(9.))
+                    .rounded(px(2.))
+                    .bg(ink)
+                    .into_any_element()
+            },
+            "Stop (esc)",
+            theme,
+        )
+        .debug_selector(|| "chat-primary-stop".into())
+        .h(px(26.))
+        .on_click(move |_, window, cx| press(window, cx))
+        .into_any_element(),
+        Primary::Resume if narrow => style::icon_only(
+            "chat-resume",
+            Button::Primary,
+            |ink| style::icon(glyph::RefreshCw, 13., ink).into_any_element(),
+            "Resume",
+            theme,
+        )
+        .debug_selector(|| "chat-primary-resume".into())
+        .h(px(26.))
+        .on_click(move |_, window, cx| press(window, cx))
+        .into_any_element(),
         Primary::Stop => div()
             .id("chat-stop")
             .debug_selector(|| "chat-primary-stop".into())
+            .flex_none()
             .h(px(26.))
             .pl(px(7.))
             .pr(px(9.))
@@ -173,6 +212,7 @@ fn primary_button(primary: Primary, press: OnClick, theme: &Theme) -> AnyElement
                 .into()
             })
             .size(px(26.))
+            .flex_none()
             .flex()
             .items_center()
             .justify_center()
