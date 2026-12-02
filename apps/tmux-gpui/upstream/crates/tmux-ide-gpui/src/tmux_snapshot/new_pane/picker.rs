@@ -1,0 +1,429 @@
+//! The picker's list and its chat step, as the approved mockup draws them
+//! ("new-pane", states 1 to 3): Terminal first and selected, number keys
+//! pick, typing filters, and text that matches nothing runs in a terminal.
+use super::super::{SnapshotView, browser, design};
+use crate::config::Theme;
+use gpui::{prelude::*, *};
+
+/// What the picker chose.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in crate::tmux_snapshot) enum Choice {
+    Terminal,
+    Run(String),
+    AgentInTerminal,
+    StartChat,
+}
+
+/// The list, or the chat's "Which agent?" step.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::tmux_snapshot) enum Step {
+    List,
+    Agent,
+}
+
+/// One row of the list.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in crate::tmux_snapshot) enum Row {
+    Run(String),
+    Terminal,
+    Chat,
+    AgentInTerminal,
+}
+
+impl Row {
+    fn name(&self) -> String {
+        match self {
+            Self::Run(text) => format!("Run {text} in a terminal"),
+            Self::Terminal => "Terminal".into(),
+            Self::Chat => "Chat with an agent".into(),
+            Self::AgentInTerminal => "Agent in a terminal".into(),
+        }
+    }
+    fn detail(&self, chat: bool) -> &'static str {
+        match self {
+            Self::Run(_) => "Types it into this pane's shell",
+            Self::Terminal => "The shell this split opened",
+            Self::Chat if chat => "Native chat with Claude Code",
+            Self::Chat => "This machine's daemon does not run agent chats",
+            Self::AgentInTerminal => "Runs claude in this pane's shell",
+        }
+    }
+}
+
+/// The rows for `query`: every row its words match, in order, or, when it
+/// matches none, a row that runs it, then Terminal.
+pub(in crate::tmux_snapshot) fn rows(query: &str) -> Vec<Row> {
+    let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
+    let all = [Row::Terminal, Row::Chat, Row::AgentInTerminal];
+    let found: Vec<Row> = all
+        .into_iter()
+        .filter(|row| {
+            let name = row.name().to_lowercase();
+            words.iter().all(|w| name.contains(w.as_str()))
+        })
+        .collect();
+    let text = query.trim();
+    if found.is_empty() && !text.is_empty() {
+        return vec![Row::Run(text.to_owned()), Row::Terminal];
+    }
+    found
+}
+
+/// The picker over one pane: its text, its cursor and its step.
+pub(in crate::tmux_snapshot) struct Picker {
+    pane: String,
+    host: WeakEntity<SnapshotView>,
+    pub(in crate::tmux_snapshot) query: String,
+    pub(in crate::tmux_snapshot) cursor: usize,
+    pub(in crate::tmux_snapshot) step: Step,
+    seeded: bool,
+    theme: Option<Theme>,
+    chat: bool,
+    machine: String,
+    folder: String,
+}
+
+impl Picker {
+    pub(super) fn new(pane: String, host: WeakEntity<SnapshotView>) -> Self {
+        Self {
+            pane,
+            host,
+            query: String::new(),
+            cursor: 0,
+            step: Step::List,
+            seeded: false,
+            theme: None,
+            chat: false,
+            machine: String::new(),
+            folder: String::new(),
+        }
+    }
+
+    /// Takes the publication: the text typed before the picker appeared
+    /// (once), whether chats run here, the machine and the session.
+    pub(super) fn sync(&mut self, state: &browser::State, theme: &Theme) -> bool {
+        let mut changed = false;
+        if !self.seeded {
+            self.seeded = true;
+            self.query = state.new_panes.get(&self.pane).cloned().unwrap_or_default();
+            changed = true;
+        }
+        let chat = crate::tmux_snapshot::chat::new_chat::offered(state);
+        let machine = match state.remote_copy.machine.trim() {
+            "" => "This Mac".to_owned(),
+            name => name.to_owned(),
+        };
+        let folder = state
+            .selected_session
+            .as_ref()
+            .and_then(|id| state.sessions.iter().find(|s| &s.id == id))
+            .map(|s| format!("The project of {}", s.label))
+            .unwrap_or_else(|| "The session's project".into());
+        if self.theme.as_ref() != Some(theme)
+            || chat != self.chat
+            || machine != self.machine
+            || folder != self.folder
+        {
+            self.theme = Some(theme.clone());
+            self.chat = chat;
+            self.machine = machine;
+            self.folder = folder;
+            changed = true;
+        }
+        changed
+    }
+
+    pub(in crate::tmux_snapshot) fn rows(&self) -> Vec<Row> {
+        rows(&self.query)
+    }
+
+    /// One key while the pane is selected. Every key is the picker's.
+    pub(super) fn key(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let stroke = &event.keystroke;
+        if stroke.modifiers.platform || stroke.modifiers.control {
+            return false;
+        }
+        let choice = match self.step {
+            Step::Agent => match stroke.key.as_str() {
+                "enter" => Some(Choice::StartChat),
+                "escape" => {
+                    self.step = Step::List;
+                    None
+                }
+                _ => None,
+            },
+            Step::List => self.list_key(stroke),
+        };
+        if let Some(choice) = choice {
+            self.choose(choice, window, cx);
+        }
+        cx.notify();
+        true
+    }
+
+    fn list_key(&mut self, stroke: &Keystroke) -> Option<Choice> {
+        let rows = self.rows();
+        match stroke.key.as_str() {
+            "escape" => return Some(Choice::Terminal),
+            "enter" => return rows.get(self.cursor).and_then(|row| self.pick(row)),
+            "up" => self.cursor = self.cursor.saturating_sub(1),
+            "down" => self.cursor = (self.cursor + 1).min(rows.len().saturating_sub(1)),
+            "backspace" => {
+                self.query.pop();
+                self.cursor = 0;
+            }
+            _ => {
+                let text = stroke.key_char.as_deref().filter(|t| !t.is_empty())?;
+                if self.query.is_empty()
+                    && let Some(row) = text
+                        .parse::<usize>()
+                        .ok()
+                        .filter(|n| *n >= 1)
+                        .and_then(|n| rows.get(n - 1))
+                {
+                    return self.pick(row);
+                }
+                if self.query.chars().count() < 512 && !text.chars().any(char::is_control) {
+                    self.query.push_str(text);
+                    self.cursor = 0;
+                }
+            }
+        }
+        None
+    }
+
+    /// What choosing `row` does: the chat asks which agent first.
+    fn pick(&mut self, row: &Row) -> Option<Choice> {
+        match row {
+            Row::Run(text) => Some(Choice::Run(text.clone())),
+            Row::Terminal => Some(Choice::Terminal),
+            Row::AgentInTerminal => Some(Choice::AgentInTerminal),
+            Row::Chat => {
+                self.step = Step::Agent;
+                None
+            }
+        }
+    }
+
+    /// Hands the choice to the window, after this key or click is done.
+    fn choose(&mut self, choice: Choice, window: &mut Window, cx: &mut Context<Self>) {
+        let (host, pane) = (self.host.clone(), self.pane.clone());
+        window.defer(cx, move |window, cx| {
+            let _ = host.update(cx, |view, cx| {
+                view.choose_new_pane(&pane, choice, window, cx)
+            });
+        });
+    }
+
+    fn click(&mut self, row: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let rows = self.rows();
+        if let Some(row) = rows.get(row)
+            && let Some(choice) = self.pick(row)
+        {
+            self.choose(choice, window, cx);
+        }
+        cx.notify();
+    }
+}
+
+impl Render for Picker {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let Some(theme) = self.theme.as_ref() else {
+            return div().into_any_element();
+        };
+        let palette = design::palette(theme);
+        let card = div()
+            .id("new-pane-picker")
+            .debug_selector(|| "new-pane-picker".into())
+            .w_full()
+            .max_w(px(460.))
+            .flex()
+            .flex_col()
+            .gap_2()
+            .p_3()
+            .rounded(px(10.))
+            .bg(palette.surface_card)
+            .border_1()
+            .border_color(palette.border)
+            .text_size(px(13.))
+            .text_color(palette.text);
+        let card = match self.step {
+            Step::List => self.list(card, &palette, cx),
+            Step::Agent => self.agent(card, &palette, cx),
+        };
+        div()
+            .size_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .p_4()
+            .bg(palette.bg)
+            .child(card)
+            .into_any_element()
+    }
+}
+
+impl Picker {
+    fn list(
+        &self,
+        card: Stateful<Div>,
+        p: &bezel_theme::Theme,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let query = if self.query.is_empty() {
+            div()
+                .text_color(p.text_muted)
+                .child("Choose a pane, or type a command")
+        } else {
+            div().child(self.query.clone())
+        };
+        let typed = !self.query.is_empty();
+        let rows = self.rows();
+        card.child(
+            div()
+                .flex()
+                .gap_2()
+                .pb_2()
+                .border_b_1()
+                .border_color(p.border_faint)
+                .child(query.flex_1())
+                .child(
+                    div()
+                        .text_color(p.text_faint)
+                        .child(format!("{} · {}", self.machine, "new pane")),
+                ),
+        )
+        .children(rows.iter().enumerate().map(|(index, row)| {
+            let on = index == self.cursor;
+            let dim = matches!(row, Row::Chat) && !self.chat;
+            let key = if on {
+                "↩".to_owned()
+            } else if typed {
+                String::new()
+            } else {
+                (index + 1).to_string()
+            };
+            div()
+                .id(("new-pane-row", index))
+                .debug_selector(move || format!("new-pane-row:{index}"))
+                .flex()
+                .items_center()
+                .gap_3()
+                .px_2()
+                .py_1()
+                .rounded(px(6.))
+                .cursor_pointer()
+                .when(on, |r| r.bg(p.element_active))
+                .when(dim, |r| r.text_color(p.text_faint))
+                .child(
+                    div().flex_1().flex().flex_col().child(row.name()).child(
+                        div()
+                            .text_size(px(11.5))
+                            .text_color(p.text_muted)
+                            .child(row.detail(self.chat)),
+                    ),
+                )
+                .child(div().text_color(p.text_faint).child(key))
+                .on_click(cx.listener(move |picker, _, window, cx| picker.click(index, window, cx)))
+        }))
+        .child(
+            div()
+                .pt_1()
+                .text_size(px(11.))
+                .text_color(p.text_faint)
+                .child("↑↓ move · 1–3 pick · ↩ open · esc terminal"),
+        )
+    }
+
+    fn agent(
+        &self,
+        card: Stateful<Div>,
+        p: &bezel_theme::Theme,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let field = |label: &'static str, value: String| {
+            div()
+                .flex()
+                .gap_3()
+                .child(div().w(px(90.)).text_color(p.text_muted).child(label))
+                .child(div().flex_1().child(value))
+        };
+        card.child(div().text_color(p.text_muted).child("‹ Chat with an agent"))
+            .child(div().text_size(px(15.)).child("Which agent?"))
+            .child(
+                div()
+                    .debug_selector(|| "new-pane-agent:claude-code".into())
+                    .p_2()
+                    .rounded(px(8.))
+                    .border_1()
+                    .border_color(p.accent)
+                    .child("Claude Code")
+                    .child(div().text_size(px(11.5)).text_color(p.text_muted).child(
+                        if self.chat {
+                            "Starts on this pane's machine"
+                        } else {
+                            "This machine's daemon does not run agent chats"
+                        },
+                    )),
+            )
+            .child(
+                div()
+                    .p_2()
+                    .rounded(px(8.))
+                    .border_1()
+                    .border_color(p.border_faint)
+                    .text_color(p.text_faint)
+                    .child("Codex")
+                    .child(
+                        div()
+                            .text_size(px(11.5))
+                            .child("Not available for chat yet"),
+                    ),
+            )
+            .child(field("Machine", self.machine.clone()))
+            .child(field("Folder", self.folder.clone()))
+            .child(field(
+                "Permissions",
+                "Ask before running commands and editing files".into(),
+            ))
+            .child(
+                div()
+                    .flex()
+                    .justify_end()
+                    .gap_2()
+                    .child(
+                        div()
+                            .id("new-pane-back")
+                            .debug_selector(|| "new-pane-back".into())
+                            .px_2()
+                            .py_1()
+                            .cursor_pointer()
+                            .child("Back  esc")
+                            .on_click(cx.listener(|picker, _, _, cx| {
+                                picker.step = Step::List;
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        div()
+                            .id("new-pane-start-chat")
+                            .debug_selector(|| "new-pane-start-chat".into())
+                            .px_2()
+                            .py_1()
+                            .rounded(px(6.))
+                            .bg(p.accent)
+                            .text_color(p.on_accent)
+                            .cursor_pointer()
+                            .child("Start chat  ↩")
+                            .on_click(cx.listener(|picker, _, window, cx| {
+                                picker.choose(Choice::StartChat, window, cx)
+                            })),
+                    ),
+            )
+    }
+}

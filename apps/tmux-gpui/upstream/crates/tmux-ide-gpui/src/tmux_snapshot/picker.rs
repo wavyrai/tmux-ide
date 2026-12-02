@@ -80,6 +80,18 @@ pub(super) struct Row {
     target: Target,
     label: String,
 }
+#[cfg(test)]
+impl Row {
+    pub(in crate::tmux_snapshot) fn label(&self) -> &str {
+        &self.label
+    }
+    pub(in crate::tmux_snapshot) fn command(&self) -> Option<Action> {
+        match &self.target {
+            Target::Command(action) => Some(*action),
+            _ => None,
+        }
+    }
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Mode {
     Font,
@@ -544,6 +556,7 @@ impl SnapshotView {
                     self.developer_mode.enabled,
                     self.cursor_motion.enabled,
                 );
+                rows.extend(commands::new_pane_rows(self.new_pane_asks(), ""));
                 rows.extend(port_forward::command_rows(&self.port_forwards, ""));
                 rows
             } else if mode == Mode::ForwardPort {
@@ -576,6 +589,7 @@ impl SnapshotView {
             self.cancel_palette();
         }
         let theme = self.theme();
+        let asks = self.new_pane_asks();
         let Some(picker) = &mut self.picker else {
             return;
         };
@@ -618,6 +632,7 @@ impl SnapshotView {
                 self.developer_mode.enabled,
                 self.cursor_motion.enabled,
             );
+            rows.extend(commands::new_pane_rows(asks, picker.search.read(cx).text()));
             rows.extend(port_forward::command_rows(
                 &self.port_forwards,
                 picker.search.read(cx).text(),
@@ -760,6 +775,7 @@ impl SnapshotView {
                 Action::ToggleSidebar
                     | Action::DeveloperMode(_)
                     | Action::CursorMotion(_)
+                    | Action::NewPaneAsks(_)
                     | Action::CopyDiagnostics
                     | Action::Shortcuts
                     | Action::Help
@@ -794,6 +810,10 @@ impl SnapshotView {
                 }
                 Action::CursorMotion(enabled) => {
                     self.set_cursor_motion(enabled, cx);
+                    self.open_picker_mode(Mode::Commands, window, cx);
+                }
+                Action::NewPaneAsks(ask) => {
+                    self.set_new_pane_asks(ask, cx);
                     self.open_picker_mode(Mode::Commands, window, cx);
                 }
                 Action::Fonts => self.open_picker_mode(Mode::Font, window, cx),

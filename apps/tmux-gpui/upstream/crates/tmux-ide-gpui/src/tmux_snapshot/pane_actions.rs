@@ -340,6 +340,7 @@ impl SnapshotView {
         self.close_pane_actions(window, cx);
         if split {
             self.hold_split_input();
+            self.arm_new_pane();
         }
         true
     }

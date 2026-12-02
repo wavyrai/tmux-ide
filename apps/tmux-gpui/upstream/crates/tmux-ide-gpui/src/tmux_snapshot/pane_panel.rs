@@ -25,7 +25,11 @@ use std::any::Any;
 use std::collections::BTreeMap;
 
 /// Every panel kind, in the order they are asked about a pane.
-const KINDS: &[&dyn PanelKind] = &[&super::reader::Kind, &super::chat::Kind];
+const KINDS: &[&dyn PanelKind] = &[
+    &super::reader::Kind,
+    &super::chat::Kind,
+    &super::new_pane::Kind,
+];
 
 /// What a kind does with a pane.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -320,6 +324,7 @@ impl SnapshotView {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
+        self.settle_new_panes();
         let Some(mut cards) = self.card_layout(width) else {
             self.sync_panels(window, cx);
             return Vec::new();

@@ -159,6 +159,9 @@ pub(super) struct State {
     /// The open workspace, when the window's daemon runs agent chats: New
     /// chat is offered, and names its pane in this workspace (#922).
     pub chat_workspace: Option<String>,
+    /// View-owned: panes the app just split that show the new-pane picker
+    /// (#922), with the text typed before it appeared. Workers never publish it.
+    pub new_panes: std::collections::BTreeMap<String, String>,
     pub readers: std::collections::BTreeMap<String, Arc<super::reader::Published>>,
     /// View-owned click awaiting the next observation; workers never publish it.
     pub browser_pending: Option<super::browser_toolbar::Pending>,
@@ -649,6 +652,7 @@ impl Reader {
             plain_browsers: Default::default(),
             chat_panes: Default::default(),
             chat_workspace: None,
+            new_panes: Default::default(),
             readers: Default::default(),
             browser_pending: None,
             diagnostics: p.diagnostics,

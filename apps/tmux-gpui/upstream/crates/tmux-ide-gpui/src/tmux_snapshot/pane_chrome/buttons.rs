@@ -241,9 +241,11 @@ impl SnapshotView {
                         )
                 })
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_click(cx.listener(move |view, _, window, cx| {
+                .on_click(cx.listener(move |view, event: &ClickEvent, window, cx| {
                     cx.stop_propagation();
                     if current_header(view, request, &frame, &regions, &id) {
+                        // ⌥ splits without the new-pane picker (#922).
+                        view.new_pane.plain = event.modifiers().alt;
                         view.header_controls.intent = intent;
                         view.activate_header_menu(&id, window, cx);
                     }

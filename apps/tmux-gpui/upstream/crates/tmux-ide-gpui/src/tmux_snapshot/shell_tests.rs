@@ -121,6 +121,7 @@ fn browser_fixture(
         sidebar_keyboard: Default::default(),
         developer_mode: Default::default(),
         cursor_motion: Default::default(),
+        new_pane: Default::default(),
         terminal_font: Default::default(),
         resize_gesture: Default::default(),
         last_resize: None,

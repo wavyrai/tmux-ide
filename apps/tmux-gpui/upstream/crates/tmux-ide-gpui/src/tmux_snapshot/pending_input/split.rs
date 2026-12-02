@@ -112,6 +112,25 @@ impl SnapshotView {
         pending.id = target.id;
         pending.token = target.token;
     }
+    /// Ends a split's hold for a pane that opens the new-pane picker
+    /// (#922): what was typed becomes the picker's text, never the shell's.
+    /// Only typed text is kept; a held key or paste is dropped.
+    pub(in crate::tmux_snapshot) fn take_split_text(&mut self) -> String {
+        let Some(pending) = self
+            .pending_input
+            .take_if(|p| matches!(p.kind, Kind::Split(_)))
+        else {
+            return String::new();
+        };
+        pending
+            .inputs
+            .into_iter()
+            .filter_map(|input| match input {
+                Input::Text(text) => Some(text),
+                _ => None,
+            })
+            .collect()
+    }
     #[cfg(test)]
     pub(in crate::tmux_snapshot) fn age_split_hold(&mut self, by: Duration) {
         if let Some(pending) = &mut self.pending_input {
