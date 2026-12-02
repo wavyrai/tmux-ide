@@ -362,12 +362,18 @@ describe("new pane: the palette list", () => {
       expect(owner.commands()).toEqual([{ kind: "new-pane", pane: "run", direction, text: "qzx" }]);
       owner.setQuery(">qzx");
       expect(owner.commands()).toEqual([{ kind: "new-pane", pane: "run", direction, text: "qzx" }]);
+      owner.setQuery(">chat");
+      expect(owner.commands()).toEqual([
+        { kind: "new-pane", pane: "run", direction, text: "chat" },
+      ]);
     },
   );
 
   it("forgets the split when the palette is opened again", () => {
     const owner = searchOwner(applicationPaletteCommands(null));
+    owner.setQuery("qzx");
     owner.openSplit("down");
+    expect(owner.query()).toBe("");
     owner.reset(0);
     owner.setQuery("qzx");
     expect(owner.commands()).toEqual([]);
@@ -458,6 +464,12 @@ describe("new pane: the palette list", () => {
     owner.handleKey(key("b"));
     expect(owner.query()).toBe(exact);
     expect(owner.commands()).toEqual([TOO_LONG]);
+    const pasted = searchOwner(applicationPaletteCommands(null));
+    pasted.openSplit("right");
+    pasted.handlePaste(Buffer.from(exact));
+    expect(pasted.commands()).toEqual([
+      { kind: "new-pane", pane: "run", direction: "right", text: exact },
+    ]);
   });
 
   it("never runs a > query the cap cut short, and says so in the split's direction", () => {
