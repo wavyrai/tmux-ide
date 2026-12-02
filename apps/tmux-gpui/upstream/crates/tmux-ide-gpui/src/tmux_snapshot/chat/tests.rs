@@ -914,3 +914,7 @@ fn tokens_between_terminal_frames_that_shrink_replay_the_rows_in_place(cx: &mut 
 
 #[path = "new_chat_tests.rs"]
 mod new_chat;
+
+/// #925: the chat's background follows its card's fill.
+#[path = "fill_tests.rs"]
+mod fill;

@@ -131,6 +131,28 @@ impl Panels {
     }
 }
 
+/// The fill of `pane`'s card, as the terminal's card layer paints it: the
+/// focused fill for the selected pane, the resting fill for the others
+/// (#746 v3, focus by fill). A panel paints over its card with it (#925).
+pub(in crate::tmux_snapshot) fn card_fill(
+    pane: &str,
+    state: &browser::State,
+    theme: &Theme,
+) -> Hsla {
+    let fills = super::pane_cards::render::CardFills::of(theme);
+    match state.selected_pane.as_deref() == Some(pane) {
+        true => fills.focused,
+        false => fills.rest,
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The fill each panel's shell last painted, by pane, for the tests.
+    pub(in crate::tmux_snapshot) static SHELL_FILLS: std::cell::RefCell<BTreeMap<String, Hsla>> =
+        Default::default();
+}
+
 /// Where a panel paints: its pane's content area, and whether it reaches the
 /// canvas's right or bottom edge instead of the grid's.
 struct Place {
@@ -393,7 +415,12 @@ impl SnapshotView {
             })
             .overflow_hidden()
             .occlude()
-            .bg(palette.terminal_bg)
+            .bg({
+                let fill = card_fill(pane, &self.browser_state, &self.theme());
+                #[cfg(test)]
+                SHELL_FILLS.with(|fills| fills.borrow_mut().insert(pane.to_owned(), fill));
+                fill
+            })
             .text_color(palette.text)
             .on_mouse_down(
                 MouseButton::Left,
