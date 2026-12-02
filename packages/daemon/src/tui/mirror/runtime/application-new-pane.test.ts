@@ -1,0 +1,393 @@
+import { describe, expect, it, vi } from "vitest";
+import { createRoot } from "solid-js";
+import { DaemonActionInvocationError } from "@tmux-ide/daemon-client/owner-action-client";
+
+import { createApplicationNewPane } from "./application-new-pane.ts";
+import { createApplicationPaletteSearchOwner } from "./application-palette-search-owner.ts";
+import { applicationPaletteCommands } from "./application-palette-input.ts";
+import { createApplicationPaletteCommandOwner } from "./application-palette-command-owner.ts";
+import { createApplicationPaneMenuOwner } from "./application-pane-menu-owner.ts";
+import {
+  applicationCommandDescription,
+  type ApplicationNewPanePaletteCommand,
+  type ApplicationPaletteCommand,
+} from "../workspace/application-command-description.ts";
+import { paletteSection } from "../workspace/palette-list-layout.ts";
+import {
+  PANE_ACTION_MENU_ITEMS,
+  paneMenuPaletteCommand,
+} from "../workspace/pane-action-menu-model.ts";
+
+type Command = { name: string; input: Record<string, unknown>; operationId?: string };
+
+function fixture(
+  options: {
+    focused?: string | null;
+    status?: string;
+    split?: (command: Command) => Promise<unknown>;
+    send?: (command: Command) => Promise<unknown>;
+  } = {},
+) {
+  const dispatch = vi.fn(async (command: Command) => {
+    if (command.name === "workspace.window.split") {
+      if (options.split) return options.split(command);
+      return {
+        kind: "owner-action",
+        operationId: command.operationId,
+        result: { semanticPaneId: "pane.new" },
+      };
+    }
+    if (options.send) return options.send(command);
+    return { kind: "owner-action", operationId: command.operationId, result: { applied: true } };
+  });
+  const generation = {
+    status: options.status ?? "live",
+    connection: { workspaceName: "workspace.alpha" },
+    client: { dispatch },
+  };
+  const selectPane = vi.fn();
+  const newChat = vi.fn(async (_placement: string) => "Started a chat");
+  let next = 0;
+  const newPane = createApplicationNewPane({
+    generation: () => generation as never,
+    focusedPane: () => (options.focused === undefined ? "pane.main" : options.focused),
+    selectPane,
+    newChat,
+    createOperationId: () => `op-${++next}`,
+  });
+  return { dispatch, selectPane, newChat, newPane };
+}
+
+const choice = (
+  pane: ApplicationNewPanePaletteCommand["pane"],
+  direction: "right" | "down" = "right",
+  text?: string,
+): ApplicationNewPanePaletteCommand => ({
+  kind: "new-pane",
+  pane,
+  direction,
+  ...(text === undefined ? {} : { text }),
+});
+
+describe("new pane: what each choice asks the daemon for", () => {
+  it.each(["right", "down"] as const)(
+    "Terminal splits the focused pane %s and focuses the new pane",
+    async (direction) => {
+      const f = fixture();
+      await expect(f.newPane(choice("terminal", direction))).resolves.toBe(
+        `split pane ${direction}`,
+      );
+      expect(f.dispatch.mock.calls.map(([command]) => command)).toEqual([
+        {
+          kind: "owner-action",
+          name: "workspace.window.split",
+          input: { workspaceName: "workspace.alpha", semanticPaneId: "pane.main", direction },
+          operationId: "op-1",
+        },
+      ]);
+      expect(f.selectPane).toHaveBeenCalledExactlyOnceWith("pane.new");
+    },
+  );
+
+  it.each(["right", "down"] as const)(
+    "Chat with an agent opens a chat %s of the focused pane",
+    async (direction) => {
+      const f = fixture();
+      await expect(f.newPane(choice("chat", direction))).resolves.toBe("Started a chat");
+      expect(f.newChat).toHaveBeenCalledExactlyOnceWith(direction);
+      expect(f.dispatch).not.toHaveBeenCalled();
+    },
+  );
+
+  it("Agent in a terminal splits, types claude and Enter in the new pane, then focuses it", async () => {
+    const f = fixture();
+    await expect(f.newPane(choice("agent", "down"))).resolves.toBe("Started claude in a terminal");
+    expect(f.dispatch.mock.calls.map(([command]) => command)).toEqual([
+      {
+        kind: "owner-action",
+        name: "workspace.window.split",
+        input: {
+          workspaceName: "workspace.alpha",
+          semanticPaneId: "pane.main",
+          direction: "down",
+        },
+        operationId: "op-1",
+      },
+      {
+        kind: "owner-action",
+        name: "workspace.pane.send",
+        input: {
+          workspaceName: "workspace.alpha",
+          semanticPaneId: "pane.new",
+          text: "claude",
+          submit: true,
+          origin: "tui",
+        },
+        operationId: "op-2",
+      },
+    ]);
+    expect(f.selectPane).toHaveBeenCalledExactlyOnceWith("pane.new");
+  });
+
+  it("Run <text> splits and runs the typed text in the new pane", async () => {
+    const f = fixture();
+    await expect(f.newPane(choice("run", "right", "npm run dev"))).resolves.toBe(
+      "Ran npm run dev in a terminal",
+    );
+    const send = f.dispatch.mock.calls[1]![0];
+    expect(send).toMatchObject({
+      name: "workspace.pane.send",
+      input: { semanticPaneId: "pane.new", text: "npm run dev", submit: true },
+    });
+    expect(f.selectPane).toHaveBeenCalledExactlyOnceWith("pane.new");
+  });
+
+  it("sends nothing without a focused pane", async () => {
+    const f = fixture({ focused: null });
+    await expect(f.newPane(choice("agent"))).resolves.toBe("New pane: select a pane first.");
+    expect(f.dispatch).not.toHaveBeenCalled();
+    expect(f.newChat).not.toHaveBeenCalled();
+  });
+
+  it("sends nothing while the session is not live", async () => {
+    const f = fixture({ status: "connecting" });
+    await expect(f.newPane(choice("terminal"))).resolves.toBe(
+      "New pane: open a live session first.",
+    );
+    expect(f.dispatch).not.toHaveBeenCalled();
+  });
+
+  it("shows a refused split and types nothing", async () => {
+    const f = fixture({
+      split: async () => {
+        throw new DaemonActionInvocationError({ code: "pane_not_found", message: "No pane." });
+      },
+    });
+    await expect(f.newPane(choice("agent"))).resolves.toBe("New pane failed: No pane.");
+    expect(f.dispatch).toHaveBeenCalledTimes(1);
+    expect(f.selectPane).not.toHaveBeenCalled();
+  });
+
+  it("types nothing when the split is not confirmed", async () => {
+    const f = fixture({ split: async () => ({ kind: "owner-action", result: null }) });
+    await expect(f.newPane(choice("run", "right", "ls"))).resolves.toBe(
+      "The daemon did not confirm the split.",
+    );
+    expect(f.dispatch).toHaveBeenCalledTimes(1);
+    expect(f.selectPane).not.toHaveBeenCalled();
+  });
+
+  it("keeps the new terminal focused and says so when the command could not be typed", async () => {
+    const f = fixture({
+      send: async () => {
+        throw new Error("socket closed");
+      },
+    });
+    await expect(f.newPane(choice("agent"))).resolves.toBe(
+      "Opened a terminal, but claude was not started: socket closed",
+    );
+    expect(f.selectPane).toHaveBeenCalledExactlyOnceWith("pane.new");
+  });
+
+  it("says so when the daemon does not confirm the typed command", async () => {
+    const f = fixture({ send: async () => ({ kind: "owner-action", result: null }) });
+    await expect(f.newPane(choice("agent"))).resolves.toBe(
+      "Opened a terminal, but claude was not confirmed.",
+    );
+    expect(f.selectPane).toHaveBeenCalledExactlyOnceWith("pane.new");
+  });
+});
+
+describe("new pane: the palette list", () => {
+  const searchOwner = (commands: readonly ApplicationPaletteCommand[]) =>
+    createRoot(() =>
+      createApplicationPaletteSearchOwner({
+        commands: () => commands,
+        open: () => true,
+        activate: vi.fn(),
+        close: vi.fn(),
+        onChange: vi.fn(),
+      }),
+    );
+
+  it("offers Terminal, Chat with an agent and Agent in a terminal, right and below, under New pane", () => {
+    const rows = applicationPaletteCommands(null).filter(
+      (command): command is ApplicationNewPanePaletteCommand =>
+        typeof command === "object" && command.kind === "new-pane",
+    );
+    expect(rows.map((row) => applicationCommandDescription(row).label)).toEqual([
+      "Terminal · split right",
+      "Chat with an agent · split right",
+      "Agent in a terminal · split right",
+      "Terminal · split down",
+      "Chat with an agent · split down",
+      "Agent in a terminal · split down",
+    ]);
+    expect(rows.map((row) => [row.pane, row.direction])).toEqual([
+      ["terminal", "right"],
+      ["chat", "right"],
+      ["agent", "right"],
+      ["terminal", "down"],
+      ["chat", "down"],
+      ["agent", "down"],
+    ]);
+    expect(new Set(rows.map(paletteSection))).toEqual(new Set(["New pane"]));
+    expect(new Set(rows.map((row) => applicationCommandDescription(row).id)).size).toBe(6);
+  });
+
+  it.each(["right", "down"] as const)(
+    "narrows to the three choices for split %s, Terminal first",
+    (direction) => {
+      const owner = searchOwner(applicationPaletteCommands(null));
+      owner.setQuery(`split ${direction}`);
+      expect(owner.commands().slice(0, 3)).toEqual([
+        { kind: "new-pane", pane: "terminal", direction },
+        { kind: "new-pane", pane: "chat", direction },
+        { kind: "new-pane", pane: "agent", direction },
+      ]);
+      expect(owner.commands()[owner.selection()]).toEqual({
+        kind: "new-pane",
+        pane: "terminal",
+        direction,
+      });
+    },
+  );
+
+  it("offers Run <text> in a terminal when the typed text matches nothing", () => {
+    const owner = searchOwner(applicationPaletteCommands(null));
+    owner.setQuery("  qzx --watch  ");
+    expect(owner.commands()).toEqual([
+      { kind: "new-pane", pane: "run", direction: "right", text: "qzx --watch" },
+      { kind: "new-pane", pane: "run", direction: "down", text: "qzx --watch" },
+    ]);
+    expect(applicationCommandDescription(owner.commands()[0]!).label).toBe(
+      "Run qzx --watch in a terminal · split right",
+    );
+  });
+
+  it("does not offer Run when something matches, or where no new pane is offered", () => {
+    const owner = searchOwner(applicationPaletteCommands(null));
+    owner.setQuery("chat");
+    expect(
+      owner
+        .commands()
+        .some((c) => typeof c === "object" && c.kind === "new-pane" && c.pane === "run"),
+    ).toBe(false);
+    const plain = searchOwner(["home", "help"]);
+    plain.setQuery("qzx");
+    expect(plain.commands()).toEqual([]);
+  });
+});
+
+describe("new pane: palette and pane-menu entries", () => {
+  const palette = (
+    overrides: Partial<Parameters<typeof createApplicationPaletteCommandOwner>[0]>,
+  ) =>
+    createRoot(() =>
+      createApplicationPaletteCommandOwner({
+        activeSurface: () => "terminals",
+        isOpen: () => true,
+        binding: {
+          openSurface: vi.fn(async () => true),
+          setPaletteOpen: vi.fn(async () => true),
+          activatePaletteSurface: vi.fn(async () => true),
+        },
+        commandSource: (kind, surface) => ({ kind, surface }),
+        setSurface: vi.fn(),
+        setNote: vi.fn(),
+        newWindow: vi.fn(async () => "created"),
+        splitPane: vi.fn(async () => "split"),
+        closePane: vi.fn(async () => "closed"),
+        openAgent: vi.fn(async () => true),
+        ...overrides,
+      }),
+    );
+
+  it("runs a chosen row through the new-pane runner, closes the palette and shows the note", async () => {
+    const newPane = vi.fn(async () => "Started claude in a terminal");
+    const splitPane = vi.fn(async () => "unexpected");
+    const setNote = vi.fn();
+    const setPaletteOpen = vi.fn(async () => true);
+    const owner = palette({
+      newPane,
+      splitPane,
+      setNote,
+      binding: {
+        setPaletteOpen,
+        openSurface: vi.fn(async () => true),
+        activatePaletteSurface: vi.fn(async () => true),
+      },
+    });
+    owner.activate(choice("agent", "down"), "keyboard");
+    await vi.waitFor(() => expect(owner.busy()).toBe(false));
+    expect(newPane).toHaveBeenCalledExactlyOnceWith(choice("agent", "down"));
+    expect(splitPane).not.toHaveBeenCalled();
+    expect(setNote).toHaveBeenCalledWith("Started claude in a terminal");
+    expect(setPaletteOpen).toHaveBeenCalledWith(false, expect.anything());
+  });
+
+  it("does not run a row while it is unavailable", () => {
+    const newPane = vi.fn(async () => "unexpected");
+    const setNote = vi.fn();
+    const owner = palette({ newPane, setNote, disabledReason: () => "Select a live pane first" });
+    owner.activate(choice("terminal"), "keyboard");
+    expect(newPane).not.toHaveBeenCalled();
+    expect(setNote).toHaveBeenCalledWith("Select a live pane first");
+  });
+
+  it.each([
+    ["split-right", "right"],
+    ["split-down", "down"],
+  ] as const)("the pane menu's %s opens the palette on the new-pane choices", (id, direction) => {
+    const setPaletteOpen = vi.fn(async () => true);
+    const splitPane = vi.fn(async () => "unexpected");
+    const owner = palette({
+      splitPane,
+      binding: {
+        setPaletteOpen,
+        openSurface: vi.fn(async () => true),
+        activatePaletteSurface: vi.fn(async () => true),
+      },
+    });
+    const command = paneMenuPaletteCommand(id);
+    owner.activate(command, "mouse", true);
+    expect(setPaletteOpen).toHaveBeenLastCalledWith(true, expect.anything());
+    expect(owner.query()).toBe(`split ${direction}`);
+    expect(splitPane).not.toHaveBeenCalled();
+  });
+
+  it("the pane menu's New chat (N) opens a chat to the right", async () => {
+    expect(PANE_ACTION_MENU_ITEMS.find((item) => item.id === "new-chat")).toEqual({
+      id: "new-chat",
+      label: "New chat",
+      shortcut: "N",
+      key: "n",
+    });
+    const newPane = vi.fn(async () => "Started a chat");
+    const owner = palette({ newPane });
+    const menu = createRoot(() =>
+      createApplicationPaneMenuOwner({
+        rendererEpoch: () => 1,
+        paneVisible: () => true,
+        onAction: (_pane, id) => owner.activate(paneMenuPaletteCommand(id), "mouse", true),
+      }),
+    );
+    menu.open({ paneId: "pane.main", displayName: "Shell", left: 0, top: 0 });
+    menu.handleKey("n");
+    await vi.waitFor(() => expect(newPane).toHaveBeenCalledOnce());
+    expect(newPane).toHaveBeenCalledWith(choice("chat", "right"));
+  });
+
+  it("passes the pane menu's other actions through unchanged", () => {
+    for (const id of ["zoom-pane", "rename-pane", "close-pane"] as const)
+      expect(paneMenuPaletteCommand(id)).toBe(id);
+  });
+
+  it("the shell view routes pane-menu actions through paneMenuPaletteCommand", async () => {
+    const { readFileSync } = await import("node:fs");
+    const source = readFileSync(new URL("./application-shell-view.tsx", import.meta.url), "utf8");
+    expect(source).toMatch(
+      /props\.onPaletteActivate\?\.\(\s*paneMenuPaletteCommand\(action\),\s*"mouse",\s*true\s*\)/u,
+    );
+  });
+});

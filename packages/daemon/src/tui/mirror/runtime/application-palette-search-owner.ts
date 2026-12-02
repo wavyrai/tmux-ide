@@ -7,6 +7,7 @@ import {
   applicationPaletteKeyboardDisposition,
   type ApplicationPaletteCommand,
 } from "./application-palette-input.ts";
+import { runInTerminalCommands } from "../workspace/new-pane-commands.ts";
 import {
   applicationPaneRenameKeyAction,
   applicationPaneRenamePaste,
@@ -28,15 +29,15 @@ export function createApplicationPaletteSearchOwner(options: {
   const [help, setHelp] = createSignal(false);
   const [query, setQuery] = createSignal("");
   const [selectedId, setSelectedId] = createSignal<string | null>(null);
-  const readCommands = () =>
-    filterApplicationCommands(
-      options
-        .commands()
-        .filter(
-          (c) => !localOnly() || typeof c === "string" || !c.fleet || c.fleet.machineId === "local",
-        ),
-      query(),
-    );
+  const readCommands = () => {
+    const offered = options
+      .commands()
+      .filter(
+        (c) => !localOnly() || typeof c === "string" || !c.fleet || c.fleet.machineId === "local",
+      );
+    const matched = filterApplicationCommands(offered, query());
+    return matched.length > 0 ? matched : runInTerminalCommands(offered, query());
+  };
   // Closed overlays must not subscribe to catalog churn. Explicit reads still
   // resolve current commands, including reset() before the open action commits.
   const activeCommands = createMemo(() => (options.open() ? readCommands() : null));

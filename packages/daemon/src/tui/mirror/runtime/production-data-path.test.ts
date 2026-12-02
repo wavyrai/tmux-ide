@@ -513,11 +513,14 @@ describe("production OpenTUI v2 data path", () => {
     expect(productionGraph.sourceByFile.get(pluginPaletteHelpers[1]!)).not.toMatch(
       /node:|\bfetch\s*\(|WebSocket|\bsetTimeout\s*\(/u,
     );
-    // New chat (#922) adds one module beneath the palette: it sends
-    // workspace.chat.create through the active generation's client and routes
-    // that one action past a tmux-server scope. It starts no workspace client,
-    // terminal lane, SSH transport or input path of its own.
-    const newChatHelpers = ["packages/daemon/src/tui/mirror/runtime/application-new-chat.ts"];
+    // New chat and the new-pane list (#922) add two modules beneath the
+    // palette: they send workspace.chat.create, workspace.window.split and
+    // workspace.pane.send through the active generation's client, and route the
+    // chat action past a tmux-server scope. They start no workspace client,
+    // terminal lane, SSH transport or input path of their own.
+    const newChatHelpers = ["application-new-chat.ts", "application-new-pane.ts"].map(
+      (name) => `packages/daemon/src/tui/mirror/runtime/${name}`,
+    );
     for (const path of newChatHelpers) {
       expect(authorityDataPathFiles).toContain(path);
       expect(productionGraph.sourceByFile.get(path)).not.toMatch(
