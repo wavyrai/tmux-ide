@@ -396,6 +396,28 @@ describe
       blankForeground = false;
     });
 
+    it("here counts a pane as busy when its foreground group can't be read (#922 review 3)", async () => {
+      const b = bench();
+      const runtime = await b.start({ foregroundGroup: () => null });
+      const idle = b
+        .run(["split-window", "-d", "-P", "-F", "#{pane_id}", "-t", b.target.sourcePane])
+        .trim();
+      await waitFor(
+        () =>
+          ["sh", "bash"].includes(
+            b.run(["display-message", "-p", "-t", idle, "#{pane_current_command}"]).trim(),
+          ),
+        "the idle shell",
+      );
+      await expect(
+        runtime.create({
+          operationId: "op-t3",
+          intent: { target: { pane: idle }, harness: "custom", placement: "here" },
+        }),
+      ).rejects.toMatchObject({ code: "bad_request" });
+      expect(runtime.service.list()).toEqual([]);
+    });
+
     it("here's failure paths leave the user's pane in place (#922 review)", async () => {
       const b = bench();
       const split = (): string =>

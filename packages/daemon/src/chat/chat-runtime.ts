@@ -63,6 +63,8 @@ export interface ChatRuntimeOptions {
    * pane (#922): the workspace's tmux session and its project directory.
    */
   readonly workspaces?: ChatWorkspaces;
+  /** A process's terminal foreground group (`ps -o tpgid=`), or null; tests pass their own. */
+  readonly foregroundGroup?: (pid: string) => string | null;
   /** A process's command line, for the take-up check; defaults to `ps`. Tests pass their own. */
   readonly commandLine?: (pid: number) => string | null;
   /** The clock and timer of the panes' agent stamps (S6); tests pass their own. */
@@ -500,17 +502,8 @@ export class ChatRuntime implements ChatPaneBackend {
     if (!this.isShell(foreground) || !/^[1-9]\d*$/u.test(panePid)) return false;
     const start = startCommand.trim().replace(/^"(.*)"$/u, "$1");
     if (start !== "" && !this.isShell(basename(start))) return false;
-    let group: string;
-    try {
-      group = execFileSync("ps", ["-o", "tpgid=", "-p", panePid], {
-        encoding: "utf8",
-        timeout: 2000,
-        stdio: ["ignore", "pipe", "ignore"],
-      }).trim();
-    } catch {
-      return false;
-    }
-    return group === panePid;
+    const group = (this.options.foregroundGroup ?? psForegroundGroup)(panePid);
+    return group !== null && group === panePid;
   }
 
   /** Whether `command` is a shell: the server's default shell, or a common one. */
@@ -564,6 +557,19 @@ export class ChatRuntime implements ChatPaneBackend {
     this.bindings.unbindAll();
     await this.socket.close();
     await this.service.shutdown();
+  }
+}
+
+/** The terminal foreground process group of `pid`, or null when `ps` can't say. */
+function psForegroundGroup(pid: string): string | null {
+  try {
+    return execFileSync("ps", ["-o", "tpgid=", "-p", pid], {
+      encoding: "utf8",
+      timeout: 2000,
+      stdio: ["ignore", "pipe", "ignore"],
+    }).trim();
+  } catch {
+    return null;
   }
 }
 
