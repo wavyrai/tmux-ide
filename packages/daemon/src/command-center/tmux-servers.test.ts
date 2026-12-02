@@ -443,6 +443,56 @@ it("uses enriched agent discovery for scoped shells so fleet statuses match pane
   }
 });
 
+it("sends a chat agent's chat field only to a client that asks with chats=1 (#896)", async () => {
+  const f = await fixture();
+  const owner = f.ownersCreated[0]!;
+  const now = Math.floor(Date.now() / 1000);
+  owner.discoverShell.mockResolvedValue({
+    name: "same",
+    runtimeSessionId: "$4",
+    catalogIssue: "missing-semantic-stamp" as const,
+    dir: "/private/project",
+    panes: [
+      {
+        runtimePaneId: "%0",
+        semanticPaneId: "pane.chat",
+        index: 0,
+        title: "host",
+        currentCommand: "node",
+        active: true,
+        windowPaneCount: 1,
+        role: null,
+        name: null,
+        type: null,
+        chatHarness: "claude-code",
+        agentStateRaw: `blocked:${now}`,
+        agentDisplayNameRaw: "Fix the flaky test",
+        agentStatusTextRaw: "Run rm -rf build",
+        agentScrapeState: null,
+      },
+    ],
+  });
+  const path =
+    f.scope(f.a) + `/application-shell/same?liveSessionId=live-session.${"a".repeat(20)}`;
+  try {
+    const asked = await (await f.request(`${path}&chats=1`)).json();
+    expect(asked.resource.workspace.sidebar.agents).toEqual([
+      expect.objectContaining({
+        name: "Fix the flaky test",
+        harness: "claude-code",
+        attention: true,
+        chat: { statusText: "Run rm -rf build" },
+      }),
+    ]);
+    for (const query of ["", "&chats=0", "&chats=true"]) {
+      const plain = await (await f.request(`${path}${query}`)).json();
+      expect(plain.resource.workspace.sidebar.agents[0], query).not.toHaveProperty("chat");
+    }
+  } finally {
+    await f.manager.dispose();
+  }
+});
+
 it("serves inventory version 2 with windows only when asked (#806)", async () => {
   const f = await fixture();
   const owner = f.ownersCreated[0]!;

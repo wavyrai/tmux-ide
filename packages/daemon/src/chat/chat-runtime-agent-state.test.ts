@@ -1,0 +1,238 @@
+import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterAll, afterEach, describe, expect, it } from "vitest";
+import { createFixtureReaper } from "./__fixtures__/fixture-reaper.js";
+import type { ChatId } from "./chat-model.js";
+import { ChatRuntime } from "./chat-runtime.js";
+import { ChatService, type ChatHarness } from "./chat-service.js";
+import type { ChatSession } from "./chat-session.js";
+import { formatChatOption } from "../terminal/protocol/chat-option.ts";
+
+/**
+ * S6 (#896): the chat runtime stamps each chat's pane with the standard agent
+ * options, so Home and the sidebar list a chat like any agent. tmux is a fake
+ * here: every call is recorded and answered, so the test reads the exact
+ * `set-option` argv the daemon sends.
+ */
+
+const FIXTURE = fileURLToPath(new URL("./__fixtures__/fake-acp-agent.mjs", import.meta.url));
+const reaper = createFixtureReaper();
+const cleanups: Array<() => Promise<void> | void> = [];
+
+afterEach(async () => {
+  try {
+    while (cleanups.length > 0) await cleanups.pop()!();
+  } finally {
+    await reaper.reap();
+  }
+});
+
+afterAll(() => {
+  const left = reaper.alive();
+  reaper.dispose();
+  expect(left).toEqual([]);
+});
+
+const PANE = "%7";
+const PID = 4242;
+
+interface Bench {
+  readonly runtime: ChatRuntime;
+  readonly calls: string[][];
+  /** The pane list the fake tmux reports; `null` means the chat's pane alive with its stamp. */
+  panes: string | null;
+  now: number;
+  readonly tick: () => void;
+  readonly chatId: ChatId;
+  readonly session: ChatSession;
+}
+
+async function bench(): Promise<Bench> {
+  // Short: the chat socket's path must fit in sun_path.
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "zz-s6-")));
+  const harness: ChatHarness = {
+    id: "custom",
+    launch: (env) => ({
+      command: process.execPath,
+      args: [FIXTURE],
+      env: { ...env, ...reaper.env },
+    }),
+  };
+  const service = new ChatService({
+    root: join(dir, "chats"),
+    harnesses: [harness],
+    timings: { closeGraceMs: 300, termGraceMs: 300 },
+  });
+  let chatId: ChatId | null = null;
+  let restamp: () => void = () => {};
+  const b = { calls: [] as string[][], panes: "", now: 1000 } as {
+    calls: string[][];
+    panes: string | null;
+    now: number;
+  };
+  const runtime = await ChatRuntime.start({
+    service,
+    socketPath: join(dir, "c.sock"),
+    cli: [process.execPath, "/opt/tmux-ide/bin/cli.js"],
+    paneEnv: { PATH: "/usr/bin:/bin" },
+    watchIntervalMs: 3_600_000,
+    run: (args) => {
+      b.calls.push([...args]);
+      switch (args[0]) {
+        case "split-window":
+          return `$1\t@2\t${PANE}\n`;
+        case "respawn-pane":
+          return `${PID}\n`;
+        case "list-panes":
+          if (b.panes !== null) return b.panes;
+          return `${PANE}\t0\t${PID}\t${formatChatOption({ pid: PID, chatId: chatId!, harness: "custom" })}\n`;
+        default:
+          return "";
+      }
+    },
+    agentStamps: {
+      nowSec: () => b.now,
+      every: (_ms, fn) => {
+        restamp = fn;
+        return () => {
+          restamp = () => {};
+        };
+      },
+    },
+  });
+  cleanups.push(async () => {
+    await runtime.dispose();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const created = await runtime.createChat({
+    harness: "custom",
+    target: { session: "$1", window: "@2", sourcePane: "%1" },
+    cwd: dir,
+  });
+  if (!created.ok) throw new Error(created.reason);
+  chatId = created.chatId;
+  b.panes = null;
+  return Object.assign(b, {
+    runtime,
+    chatId: created.chatId,
+    session: service.get(created.chatId)!,
+    tick: () => restamp(),
+  });
+}
+
+/** The agent-option writes since the last call, as argv. */
+function stamps(b: Bench): string[][] {
+  const out = b.calls.filter(
+    (args) => args[0] === "set-option" && args.some((arg) => arg.startsWith("@agent_")),
+  );
+  b.calls.length = 0;
+  return out;
+}
+
+async function waitFor(check: () => boolean, what: string, timeoutMs = 5000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (!check()) {
+    if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+}
+
+const set = (option: string, value: string) => ["set-option", "-p", "-t", PANE, option, value];
+const unset = (option: string) => ["set-option", "-p", "-u", "-t", PANE, option];
+const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+describe("a chat's pane carries the standard agent stamp (S6)", () => {
+  it("stamps working, blocked on the permission, done after an unviewed turn, idle once the app looks", async () => {
+    const b = await bench();
+    expect(stamps(b)).toEqual([
+      set("@agent_display_name", "New chat"),
+      unset("@agent_status_text"),
+      set("@agent_state", "idle:1000"),
+    ]);
+    // The placeholder pane's own viewer is always there; it is not the app looking.
+    b.session.attach({ viewer: "placeholder:1", afterSeq: null, onEvent: () => {} });
+
+    await b.session.prompt({ viewer: "placeholder:1", text: "permission please" });
+    await waitFor(() => b.session.status().phase === "waiting", "the permission request");
+    await tick();
+    expect(stamps(b)).toEqual([
+      set("@agent_display_name", "permission please"),
+      set("@agent_state", "working:1000"),
+      set("@agent_status_text", "Run rm -rf build"),
+      set("@agent_state", "blocked:1000"),
+    ]);
+
+    // A permission can wait longer than the 600 s guard: the stamp is renewed.
+    b.now = 1060;
+    b.tick();
+    expect(stamps(b)).toEqual([set("@agent_state", "blocked:1060")]);
+
+    const key = b.session.snapshot().items.find((item) => item.type === "permission");
+    if (key?.type !== "permission") throw new Error("no permission item");
+    b.session.answer({ viewer: "placeholder:1", key: key.key, optionId: "allow" });
+    await b.session.settled();
+    await tick();
+    expect(stamps(b)).toEqual([
+      unset("@agent_status_text"),
+      set("@agent_state", "working:1060"),
+      set("@agent_state", "done:1060"),
+    ]);
+
+    // Done and idle never go stale, so they are not renewed.
+    b.now = 1120;
+    b.tick();
+    expect(stamps(b)).toEqual([]);
+
+    b.session.attach({ viewer: "lane:app", afterSeq: null, onEvent: () => {} });
+    await tick();
+    expect(stamps(b)).toEqual([set("@agent_state", "idle:1120")]);
+  });
+
+  it("ends a turn the app watched as idle, not done", async () => {
+    const b = await bench();
+    stamps(b);
+    b.session.attach({ viewer: "lane:app", afterSeq: null, onEvent: () => {} });
+    await b.session.prompt({ viewer: "lane:app", text: "stream please" });
+    await b.session.settled();
+    await tick();
+    expect(stamps(b)).toEqual([
+      set("@agent_display_name", "stream please"),
+      set("@agent_state", "working:1000"),
+      set("@agent_state", "idle:1000"),
+    ]);
+  });
+
+  it("says Agent exited when the agent dies", async () => {
+    const b = await bench();
+    stamps(b);
+    await b.session.prompt({ viewer: "lane:app", text: "exit now" });
+    await waitFor(() => b.session.status().phase === "failed", "the agent's exit");
+    await tick();
+    expect(stamps(b).slice(-2)).toEqual([
+      set("@agent_status_text", "Agent exited"),
+      set("@agent_state", "idle:1000"),
+    ]);
+  });
+
+  it("stamps a respawned placeholder's pane again, and stops once the pane is gone", async () => {
+    const b = await bench();
+    stamps(b);
+    b.now = 1010;
+    b.panes = `${PANE}\t1\t\t${formatChatOption({ pid: PID, chatId: b.chatId, harness: "custom" })}\n`;
+    expect(b.runtime.panes.tick().respawned).toHaveLength(1);
+    expect(stamps(b)).toEqual([
+      set("@agent_display_name", "New chat"),
+      unset("@agent_status_text"),
+      set("@agent_state", "idle:1010"),
+    ]);
+
+    b.panes = "";
+    expect(b.runtime.panes.tick().closed).toEqual([b.chatId]);
+    b.now = 1070;
+    b.tick();
+    await tick();
+    expect(stamps(b)).toEqual([]);
+  });
+});

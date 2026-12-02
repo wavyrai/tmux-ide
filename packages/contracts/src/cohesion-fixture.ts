@@ -50,6 +50,8 @@ const AgentSidebarItemSchemaZ = z
     activity: AgentActivitySchemaZ,
     paneId: SemanticProductIdSchemaZ.nullable(),
     attention: z.boolean(),
+    /** S6 (#896): a chat agent's status text, sent only to a client that asks with `chats=1`. */
+    chat: z.object({ statusText: LabelSchemaZ.nullable() }).strict().optional(),
   })
   .strict();
 

@@ -6,6 +6,7 @@ import {
   ChatPaneCreateError,
   type ChatPaneBackend,
 } from "../command-center/actions/handlers/workspace-chat-create.ts";
+import { ChatAgentStamper } from "./chat-agent-state.js";
 import type { ChatId, HarnessId } from "./chat-model.js";
 import {
   ChatPaneWatcher,
@@ -56,6 +57,11 @@ export interface ChatRuntimeOptions {
   readonly log?: (message: string) => void;
   /** A process's command line, for the take-up check; defaults to `ps`. Tests pass their own. */
   readonly commandLine?: (pid: number) => string | null;
+  /** The clock and timer of the panes' agent stamps (S6); tests pass their own. */
+  readonly agentStamps?: {
+    readonly nowSec?: () => number;
+    readonly every?: (ms: number, fn: () => void) => () => void;
+  };
 }
 
 export interface CreateChatPaneRequest {
@@ -101,6 +107,56 @@ class PaneBindings {
   }
 }
 
+/**
+ * S6 (#896): each chat pane's agent stamp (`@agent_state` and its texts), so
+ * Home and the sidebar list the chat like any agent.
+ */
+class PaneStamps {
+  private readonly stampers = new Map<ChatId, ChatAgentStamper>();
+
+  constructor(private readonly options: ChatRuntimeOptions) {}
+
+  start(session: ChatSession, pane: string): void {
+    this.stop(session.chatId);
+    const log = this.options.log;
+    this.stampers.set(
+      session.chatId,
+      new ChatAgentStamper({
+        run: this.options.run,
+        pane,
+        facts: () => {
+          const status = session.status();
+          return {
+            phase: status.phase,
+            title: status.title.text,
+            pendingPermissionTitle: session.pendingPermissionTitle(),
+            turnEndedUnviewed: session.turnEndedUnviewed(),
+          };
+        },
+        subscribe: (listener) => session.onChange(listener),
+        ...(this.options.agentStamps?.nowSec && { nowSec: this.options.agentStamps.nowSec }),
+        ...(this.options.agentStamps?.every && { every: this.options.agentStamps.every }),
+        ...(log && { log: (message: string) => log(`chat ${session.chatId}: ${message}`) }),
+      }),
+    );
+  }
+
+  moveTo(chatId: ChatId, pane: string): void {
+    this.stampers.get(chatId)?.moveTo(pane);
+  }
+
+  stop(chatId: ChatId): void {
+    this.stampers.get(chatId)?.stop();
+    this.stampers.delete(chatId);
+  }
+
+  /** The daemon is stopping and its agents with it: every pane says idle. */
+  releaseAll(): void {
+    for (const stamper of this.stampers.values()) stamper.release();
+    this.stampers.clear();
+  }
+}
+
 /** How many recent `workspace.chat.create` operations a retry can replay. */
 const REMEMBERED_OPERATIONS = 64;
 
@@ -120,6 +176,7 @@ export class ChatRuntime implements ChatPaneBackend {
     readonly restored: readonly ChatSession[],
     /** The chats this runtime bound in S2's registry, so dispose can unbind them. */
     private readonly bindings: PaneBindings,
+    private readonly stamps: PaneStamps,
   ) {}
 
   /**
@@ -137,16 +194,19 @@ export class ChatRuntime implements ChatPaneBackend {
     const log = options.log ?? (() => {});
     const service = options.service;
     const bindings = new PaneBindings();
+    const stamps = new PaneStamps(options);
     const panes = new ChatPaneWatcher({
       run: options.run,
       command: (chatId) => placeholderCommand(options.cli, chatId),
       env: () => options.paneEnv,
       cwd: (chatId) => service.get(chatId)?.cwd ?? homedir(),
-      onRespawned: (chatId, _pane, pid) => {
+      onRespawned: (chatId, pane, pid) => {
         bindings.bind(chatId, pid);
+        stamps.moveTo(chatId, pane);
       },
       onClosed: (chatId) => {
         bindings.unbind(chatId);
+        stamps.stop(chatId);
         void service.close(chatId).catch((error: unknown) => {
           log(`chat ${chatId}: close after its pane went away failed: ${String(error)}`);
         });
@@ -160,6 +220,7 @@ export class ChatRuntime implements ChatPaneBackend {
       log(`chat panes: tmux could not be listed, so no chat was restored: ${String(error)}`);
     }
     const restored: ChatSession[] = [];
+    const taken: { session: ChatSession; pane: string }[] = [];
     const commandLine = options.commandLine ?? psCommandLine;
     for (const found of discovered) {
       // Take up only the pane this daemon recorded for the chat, and only
@@ -184,11 +245,13 @@ export class ChatRuntime implements ChatPaneBackend {
       panes.track(found.chatId, found.harness, found.pane);
       // A dead pane is bound when the watcher respawns it.
       if (found.pid !== null) bindings.bind(found.chatId, found.pid);
+      taken.push({ session, pane: found.pane });
       if (!restored.includes(session)) restored.push(session);
     }
     const socket = await startChatViewerSocket({ path: options.socketPath, chats: service });
+    for (const { session, pane } of taken) stamps.start(session, pane);
     panes.start();
-    return new ChatRuntime(service, panes, socket, options, restored, bindings);
+    return new ChatRuntime(service, panes, socket, options, restored, bindings, stamps);
   }
 
   /** Starts a chat and splits its placeholder pane. A pane that can't be made closes the chat. */
@@ -214,6 +277,7 @@ export class ChatRuntime implements ChatPaneBackend {
       this.panes.track(chatId, request.harness, pane.pane);
       created.session.recordPane(pane.pane);
       this.bindings.bind(chatId, pane.pid);
+      this.stamps.start(created.session, pane.pane);
       return { ok: true, chatId, pane: pane.pane, session: pane.session, window: pane.window };
     } catch (error) {
       await this.service.close(chatId);
@@ -306,6 +370,7 @@ export class ChatRuntime implements ChatPaneBackend {
     if (this.disposed) return;
     this.disposed = true;
     this.panes.stop();
+    this.stamps.releaseAll();
     this.bindings.unbindAll();
     await this.socket.close();
     await this.service.shutdown();
