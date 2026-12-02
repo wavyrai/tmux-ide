@@ -84485,6 +84485,9 @@ function isOwnHost(host, localPort, bindHostname) {
 function isWebOrigin(origin) {
   return origin === "null" || /^(https?|file):/iu.test(origin);
 }
+function isBrowserRequest(input) {
+  return input.origins.length > 0 || input.fetchSites.length > 0;
+}
 function classifyBrowserRequest(input) {
   const { origins, fetchSites } = input;
   if (origins.length > 1 || fetchSites.length > 1) return "foreign";
@@ -104378,10 +104381,14 @@ function ownerOnlyNonBrowserGuard(ownerToken) {
     mismatchMessage: "Plugins require owner authority"
   });
   const refuseBrowser = (c) => {
-    const headers2 = c.req.header();
-    const fromBrowser = Object.keys(headers2).some(
-      (name) => name === "origin" || name.startsWith("sec-fetch-")
-    );
+    const present = (name) => {
+      const value = c.req.raw.headers.get(name);
+      return value === null ? [] : [value];
+    };
+    const fromBrowser = isBrowserRequest({
+      origins: present("origin"),
+      fetchSites: present("sec-fetch-site")
+    });
     return fromBrowser ? c.json({ error: "Plugins cannot be used from a browser" }, 403) : null;
   };
   return (c) => refuseBrowser(c) ?? authorize(c);
@@ -104433,6 +104440,7 @@ var ReloadRequestZ, RunRequestZ;
 var init_plugin_routes = __esm({
   "packages/daemon/src/command-center/plugin-routes.ts"() {
     "use strict";
+    init_browser_origin_policy();
     init_owner_authority();
     ReloadRequestZ = z151.strictObject({ name: z151.string().min(1).max(64).optional() });
     RunRequestZ = z151.strictObject({

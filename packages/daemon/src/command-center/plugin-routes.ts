@@ -10,12 +10,15 @@
  * owner-only actions such as `project.launch`, which also run user code.
  *
  * None of these routes serve browsers: a request that carries `Origin` or
- * any `Sec-Fetch-*` header is refused before the credential is looked at,
- * so the daemon's permissive CORS policy cannot expose them to a web page.
+ * `Sec-Fetch-Site` is refused before the credential is looked at, whatever
+ * its origin, the daemon's own included. Other `Sec-Fetch-*` headers are not
+ * a browser's mark: Node's `fetch`, which the CLI uses, sends
+ * `Sec-Fetch-Mode` on every request (#923).
  */
 import type { Context, Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
+import { isBrowserRequest } from "./browser-origin-policy.ts";
 import { ownerAuthorityGate } from "./owner-authority.ts";
 import type { LuaRunResult, PluginSupervisorStatus } from "../plugins/supervisor.ts";
 
@@ -50,10 +53,14 @@ export function ownerOnlyNonBrowserGuard(
     mismatchMessage: "Plugins require owner authority",
   });
   const refuseBrowser = (c: Context): Response | null => {
-    const headers = c.req.header();
-    const fromBrowser = Object.keys(headers).some(
-      (name) => name === "origin" || name.startsWith("sec-fetch-"),
-    );
+    const present = (name: string): string[] => {
+      const value = c.req.raw.headers.get(name);
+      return value === null ? [] : [value];
+    };
+    const fromBrowser = isBrowserRequest({
+      origins: present("origin"),
+      fetchSites: present("sec-fetch-site"),
+    });
     return fromBrowser ? c.json({ error: "Plugins cannot be used from a browser" }, 403) : null;
   };
   return (c) => refuseBrowser(c) ?? authorize(c);
