@@ -77,18 +77,21 @@ export function newPaneDescription(command: ApplicationNewPanePaletteCommand): {
 /**
  * Typed text that matches no command can still be run: one row per direction,
  * offered only where the new-pane list is offered. Text the query's length cap
- * cut short never runs; one disabled row says why instead.
+ * cut short never runs; one disabled row says why instead. The palette asks
+ * only when it was opened from a split or the query starts with ">" (#922 PM).
  */
 export function runInTerminalCommands(
   offered: readonly unknown[],
   query: string,
   cut = false,
+  directions: readonly NewPaneDirection[] = ["right", "down"],
 ): ApplicationNewPanePaletteCommand[] {
   const text = query.trim();
-  if (!text || !offered.some(isNewPaneCommand)) return [];
+  const first = directions[0];
+  if (!text || !first || !offered.some(isNewPaneCommand)) return [];
   if (cut)
-    return [{ kind: "new-pane", pane: "run", direction: "right", disabledReason: RUN_TOO_LONG }];
-  return (["right", "down"] as const).map((direction) => ({
+    return [{ kind: "new-pane", pane: "run", direction: first, disabledReason: RUN_TOO_LONG }];
+  return directions.map((direction) => ({
     kind: "new-pane",
     pane: "run",
     direction,

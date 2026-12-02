@@ -207,6 +207,35 @@ describe("new pane: what each choice asks the daemon for", () => {
     expect(selectPane).not.toHaveBeenCalled();
   });
 
+  it("moves no focus when the workspace reconnected while the command was sent", async () => {
+    let generation = {
+      status: "live",
+      connection: { workspaceName: "workspace.alpha" },
+      client: { dispatch: vi.fn() },
+    };
+    const dispatch = vi.fn(async (command: Command) => {
+      if (command.name === "workspace.pane.send") generation = { ...generation };
+      return {
+        kind: "owner-action",
+        operationId: command.operationId,
+        result: { semanticPaneId: "pane.new" },
+      };
+    });
+    generation.client.dispatch = dispatch;
+    const selectPane = vi.fn();
+    const newPane = createApplicationNewPane({
+      generation: () => generation as never,
+      focusedPane: () => "pane.main",
+      selectPane,
+      createOperationId: () => "op",
+    });
+    await expect(newPane(choice("agent"))).resolves.toBe(
+      "Started claude in a terminal; the workspace reconnected, so the focus stays",
+    );
+    expect(dispatch).toHaveBeenCalledTimes(2);
+    expect(selectPane).not.toHaveBeenCalled();
+  });
+
   it("runs nothing for the too-long row", async () => {
     const f = fixture();
     await expect(
@@ -316,6 +345,35 @@ describe("new pane: the palette list", () => {
   });
 
   it.each(["right", "down"] as const)(
+    "opened from split %s, it lists that split's choices, and typed text that matches nothing runs there (#922 PM)",
+    (direction) => {
+      const owner = searchOwner(applicationPaletteCommands(null));
+      owner.openSplit(direction);
+      expect(owner.query()).toBe("");
+      expect(owner.commands()).toEqual([
+        { kind: "new-pane", pane: "terminal", direction },
+        { kind: "new-pane", pane: "chat", direction },
+        { kind: "new-pane", pane: "agent", direction },
+      ]);
+      owner.setQuery("chat");
+      expect(owner.commands()).toEqual([{ kind: "new-pane", pane: "chat", direction }]);
+      owner.setQuery("");
+      for (const name of ["q", "z", "x"]) owner.handleKey(key(name));
+      expect(owner.commands()).toEqual([{ kind: "new-pane", pane: "run", direction, text: "qzx" }]);
+      owner.setQuery(">qzx");
+      expect(owner.commands()).toEqual([{ kind: "new-pane", pane: "run", direction, text: "qzx" }]);
+    },
+  );
+
+  it("forgets the split when the palette is opened again", () => {
+    const owner = searchOwner(applicationPaletteCommands(null));
+    owner.openSplit("down");
+    owner.reset(0);
+    owner.setQuery("qzx");
+    expect(owner.commands()).toEqual([]);
+  });
+
+  it.each(["right", "down"] as const)(
     "narrows to the three choices for split %s, Terminal first",
     (direction) => {
       const owner = searchOwner(applicationPaletteCommands(null));
@@ -333,9 +391,17 @@ describe("new pane: the palette list", () => {
     },
   );
 
-  it("offers Run <text> in a terminal when the typed text matches nothing", () => {
+  it("in the palette, typed text that matches nothing is an empty list, not a Run row (#922 PM)", () => {
     const owner = searchOwner(applicationPaletteCommands(null));
-    owner.setQuery("  qzx --watch  ");
+    owner.setQuery("qzx --watch");
+    expect(owner.commands()).toEqual([]);
+    owner.setQuery(">");
+    expect(owner.commands()).toEqual([]);
+  });
+
+  it("in the palette, a query that starts with > offers Run <text> in a terminal, right and below (#922 PM)", () => {
+    const owner = searchOwner(applicationPaletteCommands(null));
+    owner.setQuery(">  qzx --watch  ");
     expect(owner.commands()).toEqual([
       { kind: "new-pane", pane: "run", direction: "right", text: "qzx --watch" },
       { kind: "new-pane", pane: "run", direction: "down", text: "qzx --watch" },
@@ -357,6 +423,7 @@ describe("new pane: the palette list", () => {
   it("never offers to run a pasted command that the query cut short", () => {
     expect([...LONG]).toHaveLength(92);
     const owner = searchOwner(applicationPaletteCommands(null));
+    owner.openSplit("right");
     owner.handlePaste(Buffer.from(LONG));
     expect([...owner.query()]).toHaveLength(80);
     expect(owner.commands()).toEqual([TOO_LONG]);
@@ -367,6 +434,7 @@ describe("new pane: the palette list", () => {
 
   it("keeps a cut query unrunnable while it is edited, until it is cleared", () => {
     const owner = searchOwner(applicationPaletteCommands(null));
+    owner.openSplit("right");
     owner.handlePaste(Buffer.from(LONG));
     owner.handleKey(key("backspace"));
     expect(owner.commands()).toEqual([TOO_LONG]);
@@ -378,6 +446,7 @@ describe("new pane: the palette list", () => {
   it("refuses a command typed past the limit, but runs one of exactly 80 characters", () => {
     const exact = `qzx ${"a".repeat(76)}`;
     const owner = searchOwner(applicationPaletteCommands(null));
+    owner.openSplit("right");
     for (const character of exact) owner.handleKey(key(character === " " ? "space" : character));
     expect(owner.query()).toBe(exact);
     expect(owner.commands()[0]).toEqual({
@@ -391,6 +460,15 @@ describe("new pane: the palette list", () => {
     expect(owner.commands()).toEqual([TOO_LONG]);
   });
 
+  it("never runs a > query the cap cut short, and says so in the split's direction", () => {
+    const owner = searchOwner(applicationPaletteCommands(null));
+    owner.handlePaste(Buffer.from(`>${LONG}`));
+    expect(owner.commands()).toEqual([TOO_LONG]);
+    owner.openSplit("down");
+    owner.handlePaste(Buffer.from(LONG));
+    expect(owner.commands()).toEqual([{ ...TOO_LONG, direction: "down" }]);
+  });
+
   it("does not offer Run when something matches, or where no new pane is offered", () => {
     const owner = searchOwner(applicationPaletteCommands(null));
     owner.setQuery("chat");
@@ -400,7 +478,7 @@ describe("new pane: the palette list", () => {
         .some((c) => typeof c === "object" && c.kind === "new-pane" && c.pane === "run"),
     ).toBe(false);
     const plain = searchOwner(["home", "help"]);
-    plain.setQuery("qzx");
+    plain.setQuery(">qzx");
     expect(plain.commands()).toEqual([]);
   });
 });
@@ -478,7 +556,14 @@ describe("new pane: palette and pane-menu entries", () => {
     const command = paneMenuPaletteCommand(id);
     owner.activate(command, "mouse", true);
     expect(setPaletteOpen).toHaveBeenLastCalledWith(true, expect.anything());
-    expect(owner.query()).toBe(`split ${direction}`);
+    expect(owner.query()).toBe("");
+    expect(owner.commands()).toEqual([
+      { kind: "new-pane", pane: "terminal", direction },
+      { kind: "new-pane", pane: "chat", direction },
+      { kind: "new-pane", pane: "agent", direction },
+    ]);
+    owner.handlePaste(Buffer.from("qzx"));
+    expect(owner.commands()).toEqual([{ kind: "new-pane", pane: "run", direction, text: "qzx" }]);
     expect(splitPane).not.toHaveBeenCalled();
   });
 

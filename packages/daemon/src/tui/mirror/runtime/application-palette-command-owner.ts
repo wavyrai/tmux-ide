@@ -2,10 +2,7 @@ import type { CommandSource } from "@tmux-ide/contracts";
 import { createSignal } from "solid-js";
 
 import type { ApplicationPaletteCommand } from "./application-palette-input.ts";
-import {
-  newPanePickerQuery,
-  type ApplicationNewPanePaletteCommand,
-} from "../workspace/new-pane-commands.ts";
+import type { ApplicationNewPanePaletteCommand } from "../workspace/new-pane-commands.ts";
 import type { ApplicationShellBinding } from "./application-shell-binding.ts";
 import { applicationPaletteCommands } from "./application-palette-input.ts";
 import { createApplicationPaletteSearchOwner } from "./application-palette-search-owner.ts";
@@ -132,7 +129,7 @@ export function createApplicationPaletteCommandOwner(options: {
     }
     if (command === "new-pane-right" || command === "new-pane-down") {
       setOpen(true, source);
-      search.setQuery(newPanePickerQuery(command === "new-pane-right" ? "right" : "down"));
+      search.openSplit(command === "new-pane-right" ? "right" : "down");
       return;
     }
     if (command === "appearance") {

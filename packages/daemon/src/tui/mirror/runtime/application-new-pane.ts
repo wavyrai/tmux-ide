@@ -83,6 +83,10 @@ export function createApplicationNewPane(options: {
       } catch (error) {
         note = `Opened a terminal, but ${text} was not ${choice.pane === "agent" ? "started" : "run"}: ${errorText(error)}`;
       }
+      // The same check after the send: the focus never moves into a
+      // workspace that replaced this one while the command was sent.
+      if (options.generation() !== active)
+        return `${note}; the workspace reconnected, so the focus stays`;
     }
     options.selectPane(created);
     return note;

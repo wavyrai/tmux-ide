@@ -7,7 +7,11 @@ import {
   applicationPaletteKeyboardDisposition,
   type ApplicationPaletteCommand,
 } from "./application-palette-input.ts";
-import { runInTerminalCommands } from "../workspace/new-pane-commands.ts";
+import {
+  isNewPaneCommand,
+  runInTerminalCommands,
+  type NewPaneDirection,
+} from "../workspace/new-pane-commands.ts";
 import {
   APPLICATION_PANE_NAME_MAX_LENGTH,
   applicationPaneRenameKeyAction,
@@ -33,15 +37,29 @@ export function createApplicationPaletteSearchOwner(options: {
   // The query lost typed or pasted characters to its length cap, so it must
   // never run as a command (#922). Cleared only when the query is emptied.
   const [cut, setCut] = createSignal(false);
+  // Opened from a pane's split (#922 PM): the list is that split's new-pane
+  // choices, and typed text that matches none of them runs there. Elsewhere
+  // only a query that starts with ">" offers to run its text.
+  const [split, setSplit] = createSignal<NewPaneDirection | null>(null);
   const [selectedId, setSelectedId] = createSignal<string | null>(null);
-  const readCommands = () => {
+  const readCommands = (): readonly ApplicationPaletteCommand[] => {
     const offered = options
       .commands()
       .filter(
         (c) => !localOnly() || typeof c === "string" || !c.fleet || c.fleet.machineId === "local",
       );
-    const matched = filterApplicationCommands(offered, query());
-    return matched.length > 0 ? matched : runInTerminalCommands(offered, query(), cut());
+    const direction = split();
+    const typed = query();
+    if (direction) {
+      const rows = offered.filter((c) => isNewPaneCommand(c) && c.direction === direction);
+      const command = typed.startsWith(">") ? typed.slice(1) : typed;
+      const matched = typed.startsWith(">") ? [] : filterApplicationCommands(rows, typed);
+      return matched.length > 0
+        ? matched
+        : runInTerminalCommands(rows, command, cut(), [direction]);
+    }
+    if (typed.startsWith(">")) return runInTerminalCommands(offered, typed.slice(1), cut());
+    return filterApplicationCommands(offered, typed);
   };
   // Closed overlays must not subscribe to catalog churn. Explicit reads still
   // resolve current commands, including reset() before the open action commits.
@@ -88,8 +106,17 @@ export function createApplicationPaletteSearchOwner(options: {
       setHelp(false);
       setQuery("");
       setCut(false);
+      setSplit(null);
       setSelectedId(null);
       select(index);
+    },
+    /** Show one split's new-pane choices, Terminal selected, with an empty query. */
+    openSplit(direction: NewPaneDirection) {
+      setQuery("");
+      setCut(false);
+      setSplit(direction);
+      setSelectedId(null);
+      select(0);
     },
     handleKey(event: Parameters<typeof applicationPaneRenameKeyAction>[0]) {
       if (!options.open()) return false;
