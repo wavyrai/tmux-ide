@@ -68,7 +68,7 @@ pub use port_forward::{
 mod create_pane;
 mod create_session;
 mod local_session;
-pub use capability::{IssueCode, TerminalSelection};
+pub use capability::{IssueCode, TerminalSelection, enable_chat_preview, enable_chat_preview_from};
 pub use create_pane::{
     AgentHarness, CreatedPane, CreatedPaneResource, NewPane, PaneCreateOutcome, PaneCreation,
     PaneKind,

@@ -5,6 +5,7 @@ use crate::{
     tmux_stream::{IssuedDescriptor, ViewerMode},
 };
 use serde::Deserialize;
+use std::sync::atomic::{AtomicBool, Ordering};
 use uuid::Uuid;
 
 /// A catalog-selected session/pane set, not authority by itself.
@@ -177,9 +178,26 @@ fn with_pipelining(mut versions: Vec<u32>, product_version: Option<&str>) -> Vec
     }
     versions
 }
+/// Capability 125 (#895): each layout pane carries its chat badge, so the
+/// app can paint a chat over a chat pane. Offered only on a header stream
+/// (a surface source has no panes to paint), and only to a daemon that has
+/// the chat lane: the badge and the lane ship together (#892), and a chat
+/// pane is no use without the lane. Any other daemon gets the offer
+/// unchanged, and shows its chat panes as terminals.
+fn with_chat_badge(
+    mut versions: Vec<u32>,
+    graphics: bool,
+    product_version: Option<&str>,
+) -> Vec<u32> {
+    if graphics && knows_chat_lane(product_version) && versions.len() < MAX_OFFERED_VERSIONS_2_9_26
+    {
+        versions.push(CHAT_BADGE);
+    }
+    versions
+}
 /// The protocol versions an issue request offers a daemon of this product
-/// version: the base offer, then 123 (#446), then 122, then 124, each only
-/// for a daemon that knows it.
+/// version: the base offer, then 123 (#446), then 122, then 124, then 125,
+/// each only for a daemon that knows it.
 fn issue_versions(
     graphics: bool,
     local_images: bool,
@@ -195,10 +213,11 @@ fn issue_versions(
         knows_topology_bundle(daemon_version),
     );
     let versions = with_browser_kind(versions, graphics, daemon_version);
-    with_pipelining(
+    let versions = with_pipelining(
         with_partial_history(versions, daemon_version),
         daemon_version,
-    )
+    );
+    with_chat_badge(versions, graphics, daemon_version)
 }
 /// The first daemon release with the per-machine bridge (remote copy): 2.9.29.
 /// 2.9.28 shipped without it. An earlier daemon is not asked for it at all.
@@ -214,7 +233,57 @@ const CHAT_LANE_SINCE: [u64; 3] = [2, 9, 30];
 /// Whether the app may ask this daemon for the chat lane. The daemon's
 /// capabilities answer still decides whether it offers one.
 pub(super) fn knows_chat_lane(product_version: Option<&str>) -> bool {
+    chat_lane_gate(product_version, CHAT_PREVIEW.load(Ordering::Relaxed))
+}
+/// [`knows_chat_lane`], with the dev try-out's preview on or off.
+fn chat_lane_gate(product_version: Option<&str>, preview: bool) -> bool {
     release_at_least(product_version, CHAT_LANE_SINCE)
+        || (preview && release_at_least(product_version, CHAT_PREVIEW_SINCE))
+}
+/// Capability 125: each layout pane carries its chat badge (#892, #895).
+const CHAT_BADGE: u32 = 125;
+/// A daemon built from source reports the last release's number: until
+/// 2.9.30 ships, one with the chat lane says 2.9.29. A dev try-out of the
+/// app against such a daemon turns this on ([`enable_chat_preview`]).
+static CHAT_PREVIEW: AtomicBool = AtomicBool::new(false);
+const CHAT_PREVIEW_SINCE: [u64; 3] = [2, 9, 29];
+/// Lets a 2.9.29 daemon be asked for the chat lane and the chat badge, for
+/// a dev try-out only: it takes effect only in a runtime mode other than
+/// production (`TMUX_IDE_RUNTIME_MODE`), and only with
+/// `TMUX_IDE_CHAT_PREVIEW=1`. The daemon's capabilities answer still
+/// decides, so a released 2.9.29 daemon, which has no lane, gets none.
+/// Returns whether it took effect.
+pub fn enable_chat_preview(runtime_mode: Option<&str>, flag: Option<&str>) -> bool {
+    enable_chat_preview_in(&CHAT_PREVIEW, runtime_mode, flag)
+}
+/// [`enable_chat_preview`] with the process's own environment, read through
+/// `var` (`std::env::var` in the app).
+pub fn enable_chat_preview_from(var: impl Fn(&str) -> Option<String>) -> bool {
+    let (mode, flag) = chat_preview_inputs(var);
+    enable_chat_preview(mode.as_deref(), flag.as_deref())
+}
+/// The two variables the preview reads: the runtime mode and its own flag.
+fn chat_preview_inputs(var: impl Fn(&str) -> Option<String>) -> (Option<String>, Option<String>) {
+    (var("TMUX_IDE_RUNTIME_MODE"), var("TMUX_IDE_CHAT_PREVIEW"))
+}
+fn enable_chat_preview_in(
+    gate: &AtomicBool,
+    runtime_mode: Option<&str>,
+    flag: Option<&str>,
+) -> bool {
+    let on = chat_preview_wanted(runtime_mode, flag);
+    if on {
+        gate.store(true, Ordering::Relaxed);
+    }
+    on
+}
+/// The runtime modes that isolate the app from the user's own state, as
+/// the runtime namespace lists them (`config_namespace.rs`). Anything else,
+/// production or a mode the namespace does not know, keeps the release gate.
+const ISOLATED_MODES: [&str; 5] = ["development", "test", "smoke", "testdrive", "performance"];
+fn chat_preview_wanted(runtime_mode: Option<&str>, flag: Option<&str>) -> bool {
+    let mode = runtime_mode.map(str::trim).unwrap_or_default();
+    ISOLATED_MODES.contains(&mode) && flag == Some("1")
 }
 /// Whether `product_version` is a plain release number at least `since`.
 fn release_at_least(product_version: Option<&str>, since: [u64; 3]) -> bool {

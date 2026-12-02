@@ -207,6 +207,7 @@ impl SnapshotView {
         self.flush_palette(cx);
         self.flush_kitty_graphics(cx);
         self.tick_remote_copy(cx);
+        self.tick_chat(cx);
         self.tick_port_forwards(cx);
         self.tick_agent_indicators(cx);
         if self.chrome.take_policy_change() {

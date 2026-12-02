@@ -51,6 +51,15 @@ pub struct LayoutPane {
         skip_serializing_if = "Option::is_none"
     )]
     pub browser_kind: Option<BrowserKind>,
+    /// A chat pane (#895), sent only under capability 125: which chat the
+    /// pane shows and its agent. A badge this app can't read is dropped,
+    /// and the pane shows as a terminal; the layout still stands.
+    #[serde(
+        default,
+        deserialize_with = "ChatBadge::lenient",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub chat: Option<ChatBadge>,
     pub display_name_source: Option<DisplayNameSource>,
     pub left: usize,
     pub top: usize,
@@ -67,6 +76,23 @@ pub enum BrowserKind {
     Plain,
 }
 impl BrowserKind {
+    fn lenient<'de, D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Option<Self>, D::Error> {
+        let value = Option::<serde_json::Value>::deserialize(deserializer)?;
+        Ok(value.and_then(|value| serde_json::from_value(value).ok()))
+    }
+}
+/// A chat pane's badge (contracts `ChatPaneBadgeSchemaZ`).
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ChatBadge {
+    pub chat_id: crate::tmux_daemon::ChatId,
+    pub harness: crate::tmux_daemon::ChatHarness,
+}
+impl ChatBadge {
+    /// Any malformed badge, or one for an agent this app does not know,
+    /// reads as no badge.
     fn lenient<'de, D: serde::Deserializer<'de>>(
         deserializer: D,
     ) -> Result<Option<Self>, D::Error> {

@@ -312,6 +312,46 @@ fn an_inactive_window_follows_its_streams_pane_set() {
         assert_eq!(local.state.selected_pane.as_deref(), Some("left"));
     }
 }
+/// #895: the panes the layout badges as chats reach the published state
+/// with their chat, a changed or dropped badge publishes the change, and a
+/// layout that names no chat publishes none.
+#[test]
+fn chat_panes_reach_the_state_and_follow_their_badge() {
+    let (mut local, events) = attached();
+    let with_chat = |chat: serde_json::Value| -> Layout {
+        let mut value = serde_json::to_value(layout()).unwrap();
+        value["panes"][0]["chat"] = chat;
+        serde_json::from_value(value).unwrap()
+    };
+    let badge = |id: &str| serde_json::json!({"chatId": id, "harness": "claude-code"});
+    local
+        .command(notice(&local, vec![with_chat(badge("chat_first"))]))
+        .unwrap();
+    assert!(events.try_recv().is_ok());
+    let chats: Vec<(&str, &str)> = (local.state.chat_panes.iter())
+        .map(|(pane, badge)| (pane.as_str(), badge.chat_id.as_str()))
+        .collect();
+    assert_eq!(chats, [("right", "chat_first")]);
+    local
+        .command(notice(&local, vec![with_chat(badge("chat_second"))]))
+        .unwrap();
+    assert!(events.try_recv().is_ok(), "the new chat was not published");
+    assert_eq!(
+        local.state.chat_panes["right"].chat_id.as_str(),
+        "chat_second"
+    );
+    local
+        .command(notice(&local, vec![with_chat(serde_json::Value::Null)]))
+        .unwrap();
+    assert!(
+        events.try_recv().is_ok(),
+        "the closed chat was not published"
+    );
+    assert!(local.state.chat_panes.is_empty());
+    local.command(notice(&local, vec![layout()])).unwrap();
+    assert!(events.try_recv().is_err());
+}
+
 /// #718: the panes the layout calls plain browsers reach the published state,
 /// and a later layout that changes a pane's kind publishes the change.
 #[test]

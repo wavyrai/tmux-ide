@@ -55,10 +55,10 @@ fn capture(cx: &mut VisualTestAppContext, n: usize, width: f32, path: &Path) -> 
                 show: false,
                 ..Default::default()
             },
-            |window, cx| {
+            |_, cx| {
                 let body = match n {
                     6 => Body::Marks,
-                    n => Body::Pane(cx.new(|cx| ChatPane::new(fixtures::state(n), window, cx))),
+                    n => Body::Pane(cx.new(|cx| ChatPane::new(fixtures::state(n), cx))),
                 };
                 cx.new(|_| Gallery { body })
             },

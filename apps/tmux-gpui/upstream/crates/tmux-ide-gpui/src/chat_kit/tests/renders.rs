@@ -24,8 +24,8 @@ fn hosted(
     });
     // The app's root caches the window's view, so the pane renders under a
     // cached ancestor; a row that is only `cached` would render with it.
-    let (host, cx) = cx.add_window_view(|window, cx| Host {
-        pane: cx.new(|cx| ChatPane::new(vm, window, cx)),
+    let (host, cx) = cx.add_window_view(|_, cx| Host {
+        pane: cx.new(|cx| ChatPane::new(vm, cx)),
         width: px(700.),
     });
     let pane = cx.update(|_, cx| host.read(cx).pane.clone());

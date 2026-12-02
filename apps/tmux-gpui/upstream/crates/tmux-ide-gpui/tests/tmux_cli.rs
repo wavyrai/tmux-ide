@@ -181,3 +181,30 @@ fn invalid_native_local_namespace_exits_before_window_or_personal_state() {
         );
     }
 }
+
+/// #895: the chat preview reads the process's own environment, and only an
+/// isolated runtime mode turns it on. A release run (production, or no mode)
+/// with the flag set says nothing and keeps the release gate.
+#[test]
+fn the_chat_preview_turns_on_only_in_an_isolated_runtime_mode() {
+    const ON: &str = "chat preview on";
+    let stderr = |env: &[(&str, &str)]| {
+        let out = cli_env(&["--version"], env);
+        assert!(out.status.success(), "{out:?}");
+        String::from_utf8(out.stderr).unwrap()
+    };
+    for mode in ["production", " production ", "Production"] {
+        let said = stderr(&[
+            ("TMUX_IDE_RUNTIME_MODE", mode),
+            ("TMUX_IDE_CHAT_PREVIEW", "1"),
+        ]);
+        assert!(!said.contains(ON), "{mode:?}: {said}");
+    }
+    assert!(!stderr(&[("TMUX_IDE_CHAT_PREVIEW", "1")]).contains(ON));
+    assert!(!stderr(&[("TMUX_IDE_RUNTIME_MODE", "test")]).contains(ON));
+    let said = stderr(&[
+        ("TMUX_IDE_RUNTIME_MODE", "test"),
+        ("TMUX_IDE_CHAT_PREVIEW", "1"),
+    ]);
+    assert!(said.contains(ON), "{said}");
+}
