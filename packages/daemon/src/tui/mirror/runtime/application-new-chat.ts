@@ -41,13 +41,6 @@ export function routeNewChatOwnerAction(
   };
 }
 
-/** The pane target the TUI can name: its own semantic pane id in the workspace. */
-interface NewChatInput {
-  readonly target: { readonly workspaceName: string; readonly semanticPaneId: string };
-  readonly harness: "claude-code";
-  readonly placement: "right";
-}
-
 function createdSemanticPaneId(result: unknown): string | null {
   return typeof result === "object" &&
     result !== null &&
@@ -84,7 +77,8 @@ export function createApplicationNewChat(options: {
       return "New chat: open a live session first.";
     const semanticPaneId = options.focusedPane();
     if (!semanticPaneId) return "New chat: select a pane first.";
-    const input: NewChatInput = {
+    // The TUI names panes by their semantic id in the workspace.
+    const input: ActionInput<typeof WORKSPACE_CHAT_CREATE_COMMAND_ID> = {
       target: { workspaceName, semanticPaneId },
       harness: "claude-code",
       placement: "right",
@@ -94,8 +88,7 @@ export function createApplicationNewChat(options: {
       const response = await active.client.dispatch({
         kind: "owner-action",
         name: WORKSPACE_CHAT_CREATE_COMMAND_ID,
-        // The semantic pane target joins the contract with #922's daemon change.
-        input: input as unknown as ActionInput<typeof WORKSPACE_CHAT_CREATE_COMMAND_ID>,
+        input,
         operationId: createOperationId(),
       });
       result = response.kind === "owner-action" ? response.result : null;
