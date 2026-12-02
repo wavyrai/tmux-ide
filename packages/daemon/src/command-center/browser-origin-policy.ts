@@ -72,6 +72,19 @@ function isWebOrigin(origin: string): boolean {
   return origin === "null" || /^(https?|file):/iu.test(origin);
 }
 
+/**
+ * Whether a browser sent the request at all, whatever its origin. A browser
+ * attaches `Origin` to every cross-origin request and `Sec-Fetch-Site` to
+ * every request. Other `Sec-Fetch-*` headers do not count: Node's `fetch`
+ * sends `Sec-Fetch-Mode` too, and the CLI runs under Node.
+ */
+export function isBrowserRequest(input: {
+  readonly origins: readonly string[];
+  readonly fetchSites: readonly string[];
+}): boolean {
+  return input.origins.length > 0 || input.fetchSites.length > 0;
+}
+
 export function classifyBrowserRequest(input: BrowserRequestHeaders): BrowserRequestVerdict {
   const { origins, fetchSites } = input;
   if (origins.length > 1 || fetchSites.length > 1) return "foreign";

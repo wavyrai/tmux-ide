@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { classifyBrowserRequest, type BrowserRequestHeaders } from "./browser-origin-policy.ts";
+import {
+  classifyBrowserRequest,
+  isBrowserRequest,
+  type BrowserRequestHeaders,
+} from "./browser-origin-policy.ts";
 
 const base: BrowserRequestHeaders = {
   origins: [],
@@ -113,5 +117,15 @@ describe("classifyBrowserRequest", () => {
     expect(
       verdict({ localPort: null, host: "127.0.0.1:4001", origins: ["http://127.0.0.1:4001"] }),
     ).toBe("own-origin");
+  });
+});
+
+describe("isBrowserRequest", () => {
+  it("is any Origin or any Sec-Fetch-Site, and nothing else", () => {
+    expect(isBrowserRequest({ origins: [], fetchSites: [] })).toBe(false);
+    expect(isBrowserRequest({ origins: ["tmux-ide://app"], fetchSites: [] })).toBe(true);
+    expect(isBrowserRequest({ origins: [""], fetchSites: [] })).toBe(true);
+    expect(isBrowserRequest({ origins: [], fetchSites: ["none"] })).toBe(true);
+    expect(isBrowserRequest({ origins: [], fetchSites: ["same-origin"] })).toBe(true);
   });
 });
