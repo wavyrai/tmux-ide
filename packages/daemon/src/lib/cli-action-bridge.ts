@@ -54,6 +54,7 @@ const RETRY_SAFE_OWNER_ACTIONS: ReadonlySet<ActionName> = new Set([
   "workspace.pane.send",
   "workspace.pane.swap",
   "workspace.pane.resize",
+  "workspace.chat.create",
 ]);
 
 // Local actions can briefly queue behind tmux and daemon lifecycle work during
@@ -61,6 +62,12 @@ const RETRY_SAFE_OWNER_ACTIONS: ReadonlySet<ActionName> = new Set([
 // queue without changing the fast path; the stable operation id still makes a
 // lost response safe to retry exactly once.
 const ACTION_OPERATION_TIMEOUT_MS = 10_000;
+// Creating a chat starts its agent and waits for its session (#922): seconds
+// on a warm machine, longer on a cold adapter. The operation id makes the
+// longer wait as safe to retry as the short one.
+const OPERATION_TIMEOUT_MS: Partial<Record<ActionName, number>> = {
+  "workspace.chat.create": 60_000,
+};
 
 interface CliActionBridgeDeps {
   fetch: typeof fetch;
@@ -210,7 +217,7 @@ export async function tryDispatchAction<Name extends ActionName>(
   }
   // One deadline covers both attempts. A retry never receives a fresh time
   // budget and always retains the exact same operation id.
-  const operationSignal = timeoutSignal(ACTION_OPERATION_TIMEOUT_MS);
+  const operationSignal = timeoutSignal(OPERATION_TIMEOUT_MS[name] ?? ACTION_OPERATION_TIMEOUT_MS);
   const request = (): Promise<Response> =>
     bridgeDeps.fetch(`${daemon.baseUrl}/api/v2/action/${encodeURIComponent(name)}`, {
       method: "POST",

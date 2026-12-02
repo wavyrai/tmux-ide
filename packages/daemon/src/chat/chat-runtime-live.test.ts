@@ -1,6 +1,6 @@
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -10,7 +10,7 @@ import { createFixtureReaper } from "./__fixtures__/fixture-reaper.js";
 import type { ChatId, ChatItem } from "./chat-model.js";
 import { formatChatOption, parseChatOption } from "../terminal/protocol/chat-option.ts";
 import { CHAT_PANE_OPTION, type TmuxRun } from "./chat-panes.js";
-import { ChatRuntime } from "./chat-runtime.js";
+import { ChatRuntime, type ChatRuntimeOptions } from "./chat-runtime.js";
 import { ChatService, DAEMON_RESTART_NOTICE, type ChatHarness } from "./chat-service.js";
 import type { ChatSession } from "./chat-session.js";
 
@@ -64,7 +64,7 @@ interface Bench {
   readonly agentLog: () => Array<Record<string, unknown>>;
   readonly grandchildPid: () => number;
   readonly harness: ChatHarness;
-  readonly start: () => Promise<ChatRuntime>;
+  readonly start: (extra?: Pick<ChatRuntimeOptions, "workspaces">) => Promise<ChatRuntime>;
 }
 
 /** A private tmux server, a chats root and a socket, all in one fresh temp dir; all removed after. */
@@ -143,7 +143,7 @@ function bench(): Bench {
         .filter((line) => line.length > 0)
         .map((line) => JSON.parse(line) as Record<string, unknown>),
     grandchildPid: () => Number(readFileSync(pidFile, "utf8")),
-    start: async () => {
+    start: async (extra = {}) => {
       const service = new ChatService({
         root,
         harnesses: [harness],
@@ -156,6 +156,7 @@ function bench(): Bench {
         cli,
         paneEnv,
         watchIntervalMs: 100,
+        ...extra,
       });
       runtimes.push(runtime);
       return runtime;
@@ -491,6 +492,76 @@ describe.skipIf(!hasTmux).sequential("chat panes, live tmux", () => {
     await expect(
       runtime.create({ operationId: "op-2", intent: { ...intent, target: { pane: "%999" } } }),
     ).rejects.toMatchObject({ code: "bad_request" });
+  });
+
+  it("workspace.chat.create finds a workspace's semantic pane, starts in its project and stamps the chat pane (#922)", async () => {
+    const b = bench();
+    const project = join(b.cwd, "project");
+    mkdirSync(project);
+    const sessionName = b
+      .run(["display-message", "-p", "-t", b.target.sourcePane, "#{session_name}"])
+      .trim();
+    b.run(["set-option", "-p", "-t", b.target.sourcePane, "@tmux_ide_pane_id", "pane.source"]);
+    const runtime = await b.start({
+      workspaces: {
+        get: (name) => (name === "demo" ? { sessionName, projectDir: project } : null),
+      },
+    });
+    const intent = {
+      target: { workspaceName: "demo", semanticPaneId: "pane.source" },
+      harness: "custom",
+      placement: "right",
+    } as const;
+    const first = await runtime.create({ operationId: "op-922", intent });
+    expect(first).toMatchObject({ session: b.target.session, window: b.target.window });
+    expect(first.pane).not.toBe(b.target.sourcePane);
+    expect(first.semanticPaneId).toBe("pane.op922");
+    expect(b.run(["display-message", "-p", "-t", first.pane, "#{@tmux_ide_pane_id}"]).trim()).toBe(
+      first.semanticPaneId,
+    );
+    expect(runtime.service.get(first.chatId as ChatId)!.cwd).toBe(project);
+    expect(await runtime.create({ operationId: "op-922", intent })).toEqual(first);
+    await expect(
+      runtime.create({
+        operationId: "op-923",
+        intent: { ...intent, target: { workspaceName: "other", semanticPaneId: "pane.source" } },
+      }),
+    ).rejects.toMatchObject({ code: "bad_request" });
+    await expect(
+      runtime.create({
+        operationId: "op-924",
+        intent: { ...intent, target: { workspaceName: "demo", semanticPaneId: "pane.gone" } },
+      }),
+    ).rejects.toMatchObject({ code: "bad_request" });
+    expect(runtime.service.list().map((session) => session.chatId)).toEqual([first.chatId]);
+  });
+
+  it("starts a chat in the session's directory, not wherever its pane has gone (#922)", async () => {
+    const b = bench();
+    const elsewhere = join(b.cwd, "elsewhere");
+    mkdirSync(elsewhere);
+    const wandered = b
+      .run([
+        "split-window",
+        "-d",
+        "-P",
+        "-F",
+        "#{pane_id}",
+        "-t",
+        b.target.sourcePane,
+        "-c",
+        elsewhere,
+        "sleep",
+        "600",
+      ])
+      .trim();
+    const runtime = await b.start();
+    const created = await runtime.create({
+      operationId: "op-925",
+      intent: { target: { pane: wandered }, harness: "custom", placement: "right" },
+    });
+    expect(runtime.service.get(created.chatId as ChatId)!.cwd).toBe(b.cwd);
+    expect(created.semanticPaneId).toBe("pane.op925");
   });
 
   it("closes the chat when its pane cannot be made", async () => {

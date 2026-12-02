@@ -16,6 +16,8 @@ import {
   type TmuxRun,
 } from "./chat-panes.js";
 import { resolveCliCommand } from "../lib/cli-command.ts";
+import { semanticPaneIdForOperation } from "../lib/workspace-pane-creation.ts";
+import { getDefaultWorkspaceRegistry } from "../lib/workspace-registry.ts";
 import { resolveRuntimeNamespace, runtimeNamespaceEnvironment } from "../lib/runtime-namespace.ts";
 import { bindChatPane, isBoundChatPane, unbindChatPane } from "../terminal/protocol/chat-option.ts";
 import type { ChatService } from "./chat-service.js";
@@ -55,6 +57,11 @@ export interface ChatRuntimeOptions {
   readonly watchIntervalMs?: number;
   /** Where the runtime reports what it could not do; the daemon passes its log. */
   readonly log?: (message: string) => void;
+  /**
+   * The daemon's workspaces, for a target named by workspace and semantic
+   * pane (#922): the workspace's tmux session and its project directory.
+   */
+  readonly workspaces?: ChatWorkspaces;
   /** A process's command line, for the take-up check; defaults to `ps`. Tests pass their own. */
   readonly commandLine?: (pid: number) => string | null;
   /** The clock and timer of the panes' agent stamps (S6); tests pass their own. */
@@ -64,8 +71,17 @@ export interface ChatRuntimeOptions {
   };
 }
 
+export interface ChatWorkspaces {
+  get(name: string): { readonly sessionName: string; readonly projectDir: string } | null;
+}
+
+/** The pane stamp every semantic route addresses a pane by. */
+const SEMANTIC_PANE_OPTION = "@tmux_ide_pane_id";
+
 export interface CreateChatPaneRequest {
   readonly harness: HarnessId;
+  /** Stamped on the new pane as `@tmux_ide_pane_id`, so clients can address it. */
+  readonly semanticPaneId?: string;
   readonly target: ChatPaneTarget;
   readonly split?: "right" | "down";
   readonly size?: number;
@@ -274,6 +290,25 @@ export class ChatRuntime implements ChatPaneBackend {
         env: this.options.paneEnv,
         command: placeholderCommand(this.options.cli, chatId),
       });
+      if (request.semanticPaneId !== undefined) {
+        try {
+          this.options.run([
+            "set-option",
+            "-p",
+            "-t",
+            pane.pane,
+            SEMANTIC_PANE_OPTION,
+            request.semanticPaneId,
+          ]);
+        } catch (error) {
+          try {
+            this.options.run(["kill-pane", "-t", pane.pane]);
+          } catch {
+            // The pane is gone already.
+          }
+          throw error;
+        }
+      }
       this.panes.track(chatId, request.harness, pane.pane);
       created.session.recordPane(pane.pane);
       this.bindings.bind(chatId, pane.pid);
@@ -307,7 +342,7 @@ export class ChatRuntime implements ChatPaneBackend {
       }
       return held.result;
     }
-    const result = this.createForIntent(request.intent);
+    const result = this.createForIntent(request.intent, request.operationId);
     this.operations.set(request.operationId, { intent, result });
     while (this.operations.size > REMEMBERED_OPERATIONS) {
       this.operations.delete(this.operations.keys().next().value!);
@@ -322,7 +357,25 @@ export class ChatRuntime implements ChatPaneBackend {
 
   private async createForIntent(
     intent: WorkspaceChatCreateArguments,
+    operationId: string,
   ): Promise<WorkspaceChatCreateResult> {
+    const { target } = intent;
+    let workspace: { readonly sessionName: string; readonly projectDir: string } | null = null;
+    let targetPane: string;
+    if ("pane" in target) {
+      targetPane = target.pane;
+    } else {
+      workspace = (this.options.workspaces ?? getDefaultWorkspaceRegistry()).get(
+        target.workspaceName,
+      );
+      if (workspace === null) {
+        throw new ChatPaneCreateError(
+          "bad_request",
+          `There is no workspace ${target.workspaceName}.`,
+        );
+      }
+      targetPane = this.semanticPane(workspace.sessionName, target.semanticPaneId);
+    }
     let facts: string[];
     try {
       facts = this.options
@@ -330,18 +383,25 @@ export class ChatRuntime implements ChatPaneBackend {
           "display-message",
           "-p",
           "-t",
-          intent.target.pane,
-          "#{session_id}\t#{window_id}\t#{pane_id}\t#{pane_current_path}",
+          targetPane,
+          "#{session_id}\t#{window_id}\t#{pane_id}\t#{session_path}\t#{pane_current_path}",
         ])
         .replace(/\n$/u, "")
         .split("\t");
     } catch {
-      throw new ChatPaneCreateError("bad_request", `There is no pane ${intent.target.pane}.`);
+      throw new ChatPaneCreateError("bad_request", `There is no pane ${targetPane}.`);
     }
-    const [session = "", window = "", pane = "", path = ""] = facts;
-    if (pane !== intent.target.pane || !/^\$\d+$/u.test(session) || !/^@\d+$/u.test(window)) {
-      throw new ChatPaneCreateError("bad_request", `There is no pane ${intent.target.pane}.`);
+    const [session = "", window = "", pane = "", sessionPath = "", panePath = ""] = facts;
+    if (pane !== targetPane || !/^\$\d+$/u.test(session) || !/^@\d+$/u.test(window)) {
+      throw new ChatPaneCreateError("bad_request", `There is no pane ${targetPane}.`);
     }
+    // The session's project (#922): the workspace's directory, else the
+    // directory tmux started the session in, else where the pane is now.
+    const cwd =
+      [workspace?.projectDir, sessionPath, panePath].find(
+        (path): path is string => path !== undefined && isAbsolute(path),
+      ) ?? homedir();
+    const semanticPaneId = semanticPaneIdForOperation(operationId);
     const created = await this.createChat({
       harness: intent.harness,
       target:
@@ -349,7 +409,8 @@ export class ChatRuntime implements ChatPaneBackend {
           ? { session, newWindow: true }
           : { session, window, sourcePane: pane },
       split: intent.placement === "down" ? "down" : "right",
-      cwd: isAbsolute(path) ? path : homedir(),
+      cwd,
+      semanticPaneId,
     });
     if (!created.ok) {
       throw new ChatPaneCreateError(
@@ -362,7 +423,36 @@ export class ChatRuntime implements ChatPaneBackend {
       pane: created.pane,
       session: created.session,
       window: created.window,
+      semanticPaneId,
     };
+  }
+
+  /** The one pane in `sessionName` stamped `semanticPaneId`. */
+  private semanticPane(sessionName: string, semanticPaneId: string): string {
+    let listing: string;
+    try {
+      listing = this.options.run([
+        "list-panes",
+        "-s",
+        "-t",
+        `=${sessionName}`,
+        "-F",
+        `#{pane_id}\t#{${SEMANTIC_PANE_OPTION}}`,
+      ]);
+    } catch {
+      throw new ChatPaneCreateError("bad_request", `There is no session ${sessionName}.`);
+    }
+    const panes = new Set(
+      listing
+        .split("\n")
+        .map((line) => line.split("\t"))
+        .filter(([pane, stamp]) => /^%\d+$/u.test(pane ?? "") && stamp === semanticPaneId)
+        .map(([pane]) => pane!),
+    );
+    if (panes.size !== 1) {
+      throw new ChatPaneCreateError("bad_request", `There is no pane ${semanticPaneId}.`);
+    }
+    return [...panes][0]!;
   }
 
   /** The daemon is stopping. Agents end (v1); logs and panes stay for the next daemon. */
@@ -435,6 +525,7 @@ export async function startChatRuntime(options: {
   readonly service: ChatService;
   readonly run: TmuxRun;
   readonly cli?: readonly string[];
+  readonly workspaces?: ChatWorkspaces;
   readonly log: (message: string) => void;
 }): Promise<ChatRuntime | null> {
   try {
@@ -451,6 +542,7 @@ export async function startChatRuntime(options: {
       cli: options.cli ?? resolveCliCommand(),
       paneEnv,
       log: options.log,
+      ...(options.workspaces && { workspaces: options.workspaces }),
     });
   } catch (error) {
     options.log(`chats are off in this daemon: ${String(error)}`);
