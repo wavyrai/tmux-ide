@@ -24,7 +24,7 @@ fn ran(receiver: &std::sync::mpsc::Receiver<browser::Command>) -> Vec<String> {
 
 #[gpui::test]
 fn a_long_paste_runs_exactly_as_pasted(cx: &mut TestAppContext) {
-    for len in [200, 300, 4000] {
+    for len in [200, 300, 4000, picker::MAX_TEXT] {
         let mut open = window(cx);
         split_and_land(&mut open, "cmd-d");
         let Open {
@@ -85,7 +85,12 @@ fn a_paste_with_a_line_break_is_refused(cx: &mut TestAppContext) {
         view, receiver, cx, ..
     } = open;
     receiver.try_iter().for_each(drop);
-    for text in ["echo one\nrm -rf /tmp/x", "echo one\r\necho two", "make\n"] {
+    for text in [
+        "echo one\nrm -rf /tmp/x",
+        "echo one\r\necho two",
+        "echo one\recho two",
+        "make\n",
+    ] {
         paste(cx, text);
         assert_eq!(picker(&view, cx).unwrap().0, "", "{text:?}");
     }
