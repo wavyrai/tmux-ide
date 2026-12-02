@@ -25,6 +25,8 @@ use herdr_client::tmux_daemon::ChatId;
 use pane_panel::{Claim, Host, Panel, PanelKind};
 use std::{cell::RefCell, rc::Rc, sync::Arc};
 
+#[cfg(feature = "visual-capture")]
+pub(super) mod capture;
 pub(super) mod conn;
 mod diff;
 pub(super) mod new_chat;
@@ -147,8 +149,12 @@ impl Panel for ChatPanel {
             }));
             self.chat = Some(chat);
         }
+        // The pane's background follows its card's: the focused fill while
+        // its pane is selected, the resting one otherwise (#925).
+        let fill = pane_panel::card_fill(&self.pane, state, theme);
+        let refilled = self.body.update(cx, |pane, _| pane.set_fill(fill));
         if self.theme.as_ref() == Some(theme) {
-            return false;
+            return refilled;
         }
         self.theme = Some(theme.clone());
         true
@@ -223,8 +229,8 @@ impl Panel for ChatPanel {
 pub(super) struct Chats {
     owner: Option<browser::NativeOwner>,
     pub(super) new_chat: new_chat::NewChat,
-    /// The machine a test window shows, with no owner.
-    #[cfg(test)]
+    /// The machine a test or capture window shows, with no owner.
+    #[cfg(any(test, feature = "visual-capture"))]
     pub(super) test_source: Option<herdr_client::tmux_daemon::CatalogSource>,
 }
 
@@ -233,7 +239,7 @@ impl Chats {
         Self {
             owner,
             new_chat: Default::default(),
-            #[cfg(test)]
+            #[cfg(any(test, feature = "visual-capture"))]
             test_source: None,
         }
     }
@@ -251,7 +257,7 @@ impl SnapshotView {
         let source = showing
             .then(|| self.chat.owner.as_ref()?.observation_source().ok())
             .flatten();
-        #[cfg(test)]
+        #[cfg(any(test, feature = "visual-capture"))]
         let source = source.or_else(|| showing.then(|| self.chat.test_source.clone()).flatten());
         let name = self.browser_state.remote_copy.machine.trim();
         let machine = match &source {

@@ -582,6 +582,13 @@ fn capture_theme(cx: &mut VisualTestAppContext, dir: &Path, id: &str) -> Result<
     } else {
         state
     };
+    // `+chat`: pane-b is a chat (#895), selected; `+rest` selects the
+    // terminal beside it instead, so the chat rests (#925).
+    let chat_pane = extras.contains(&"chat");
+    if chat_pane {
+        state = super::chat::capture::with_chat(state, !extras.contains(&"rest"));
+        cx.update(super::chat::capture::install);
+    }
     // `+reader`: pane-b is a Markdown reader with find open (#756).
     let reader_pane = extras.contains(&"reader");
     if reader_pane {
@@ -731,6 +738,9 @@ fn capture_theme(cx: &mut VisualTestAppContext, dir: &Path, id: &str) -> Result<
             |window, cx| {
                 let view = cx.new(|cx| {
                     let mut view = capture_view(window, cx, sender, state);
+                    if chat_pane {
+                        view.chat.test_source = Some(super::chat::capture::source());
+                    }
                     // `+sidebar` keeps Home's sidebar (#746).
                     view.sidebar_hidden = (home_b && !with_sidebar) || nosidebar;
                     if welcome || welcome_existing || whats_new {
@@ -813,6 +823,11 @@ fn capture_theme(cx: &mut VisualTestAppContext, dir: &Path, id: &str) -> Result<
     // Later frames see the measured strip and terminal geometry from earlier ones.
     for _ in 0..3 {
         cx.run_until_parked();
+        // A chat follows its store on the window's tick, after its panel
+        // opened on a frame.
+        if chat_pane && let Some(view) = root.borrow().clone() {
+            cx.update(|cx| view.update(cx, |view, cx| view.tick_chat(cx)));
+        }
         cx.update_window(handle.into(), |_, window, _| window.refresh())?;
     }
     // The mock's grid is cut both ways, so it fits again once its own cards
@@ -843,6 +858,11 @@ fn capture_theme(cx: &mut VisualTestAppContext, dir: &Path, id: &str) -> Result<
                     mock::with_mock_panes(state, cols.into(), rows.into(), glyphs)?
                 } else {
                     with_owner_split(state, cols.into(), rows.into())?
+                };
+                // The split selects pane-b again; `+rest` keeps the chat resting.
+                let state = match chat_pane {
+                    true => super::chat::capture::with_chat(state, !extras.contains(&"rest")),
+                    false => state,
                 };
                 view.frame = state.frame.clone();
                 view.browser_state = state;
