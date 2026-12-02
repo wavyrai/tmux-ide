@@ -135,36 +135,6 @@ describe("application palette command owner", () => {
     await vi.waitFor(() => expect(owner.busy()).toBe(false));
     expect(splitPane).toHaveBeenCalledTimes(2);
   });
-  it("runs New chat through its own action, closes the palette and shows the result", async () => {
-    const setNote = vi.fn();
-    const splitPane = vi.fn(async () => "unexpected");
-    const newChat = vi.fn(async () => "Started a chat");
-    const setPaletteOpen = vi.fn(async () => true);
-    const owner = testOwner({
-      setNote,
-      splitPane,
-      newChat,
-      binding: {
-        setPaletteOpen,
-        openSurface: vi.fn(async () => true),
-        activatePaletteSurface: vi.fn(async () => true),
-      },
-    });
-    owner.activate("new-chat", "keyboard");
-    await vi.waitFor(() => expect(owner.busy()).toBe(false));
-    expect(newChat).toHaveBeenCalledTimes(1);
-    expect(splitPane).not.toHaveBeenCalled();
-    expect(setNote).toHaveBeenCalledWith("Started a chat");
-    expect(setPaletteOpen).toHaveBeenCalledWith(false, expect.anything());
-  });
-  it("does not run New chat while it is unavailable", async () => {
-    const setNote = vi.fn();
-    const newChat = vi.fn(async () => "Started a chat");
-    const owner = testOwner({ setNote, newChat, disabledReason: () => "Select a live pane first" });
-    owner.activate("new-chat", "keyboard");
-    expect(newChat).not.toHaveBeenCalled();
-    expect(setNote).toHaveBeenCalledWith("Select a live pane first");
-  });
   it("does not close a newly opened palette when an older action settles", async () => {
     let finish!: (value: string) => void;
     const setPaletteOpen = vi.fn(async () => true);

@@ -4580,7 +4580,12 @@ var init_chat_actions = __esm({
         }).strict()
       ]),
       harness: ChatHarnessIdSchemaZ,
-      placement: z23.enum(["right", "down", "window"]).default("right")
+      /**
+       * Where the chat opens: split right or down of the target, a new window,
+       * or `here`, in the target pane itself, whose process it replaces (the
+       * app's new-pane picker, #922).
+       */
+      placement: z23.enum(["right", "down", "window", "here"]).default("right")
     }).strict())();
     WorkspaceChatCreateResultSchemaZ = /* @__PURE__ */ (() => z23.object({
       chatId: z23.string().regex(/^chat_[A-Za-z0-9_-]{12}$/u),
@@ -27208,8 +27213,10 @@ async function tryDispatchAction(name, input, options = {}) {
   const maximumAttempts = operationId ? 2 : 1;
   for (let attempt = 0; attempt < maximumAttempts; attempt += 1) {
     let body;
+    let status2;
     try {
       const response3 = await request3();
+      status2 = response3.status;
       body = await response3.json();
     } catch {
       if (operationSignal.aborted) break;
@@ -27221,6 +27228,14 @@ async function tryDispatchAction(name, input, options = {}) {
         code: failure4.data.error.code,
         message: failure4.data.error.message,
         details: failure4.data.error.details
+      });
+    }
+    const refusal = GuardRefusalZ.safeParse(body);
+    if (status2 >= 400 && status2 < 500 && refusal.success) {
+      throw new CliActionInvocationError({
+        code: "bad_request",
+        message: refusal.data.error,
+        details: { status: status2 }
       });
     }
     const success = z101.object({ ok: z101.literal(true), result: contract.result }).safeParse(body);
@@ -27238,7 +27253,7 @@ async function resolveCanonicalDaemonEndpoint(options = {}) {
 function cliBridgeFetch() {
   return deps.fetch;
 }
-var FailureEnvelopeZ, RETRY_SAFE_OWNER_ACTIONS, ACTION_OPERATION_TIMEOUT_MS, OPERATION_TIMEOUT_MS, deps, CliActionInvocationError, requireFromHere;
+var FailureEnvelopeZ, GuardRefusalZ, RETRY_SAFE_OWNER_ACTIONS, ACTION_OPERATION_TIMEOUT_MS, OPERATION_TIMEOUT_MS, deps, CliActionInvocationError, requireFromHere;
 var init_cli_action_bridge = __esm({
   "packages/daemon/src/lib/cli-action-bridge.ts"() {
     "use strict";
@@ -27256,6 +27271,7 @@ var init_cli_action_bridge = __esm({
         details: z101.unknown().optional()
       })
     });
+    GuardRefusalZ = z101.object({ error: z101.string().min(1) });
     RETRY_SAFE_OWNER_ACTIONS = /* @__PURE__ */ new Set([
       "workspace.pane.create",
       "workspace.open",
@@ -93912,6 +93928,7 @@ function createChatPane(options) {
       code: "CHAT_PANE_INVALID"
     });
   const launch2 = launchArgs(options.cwd, options.env, options.command);
+  if ("inPlace" in target) return takeOverPane(options, target, launch2);
   const format = "#{session_id}	#{window_id}	#{pane_id}";
   const args = "newWindow" in target ? ["new-window", "-t", `${target.session}:`, "-n", "Chat"] : [
     "split-window",
@@ -93937,6 +93954,28 @@ function createChatPane(options) {
   }
   stamp(run, pane, Number(pid), chatId, harness);
   return { pane, session, window: window2, pid: Number(pid) };
+}
+function takeOverPane(options, target, launch2) {
+  const { run, chatId, harness } = options;
+  run(["set-option", "-p", "-t", target.pane, "remain-on-exit", "on"]);
+  let pid;
+  try {
+    pid = respawnAndReadPid(run, target.pane, launch2, true);
+  } catch {
+    pid = "";
+  }
+  if (!PID.test(pid)) {
+    try {
+      run(["set-option", "-p", "-u", "-t", target.pane, "remain-on-exit"]);
+      run(["respawn-pane", "-k", "-t", target.pane, "-c", options.cwd]);
+    } catch {
+    }
+    throw new IdeError("tmux did not start the chat placeholder.", {
+      code: "CHAT_PANE_CREATE_FAILED"
+    });
+  }
+  stamp(run, target.pane, Number(pid), chatId, harness);
+  return { pane: target.pane, session: target.session, window: target.window, pid: Number(pid) };
 }
 function listPanes2(run) {
   const panes = /* @__PURE__ */ new Map();
@@ -94596,9 +94635,11 @@ var init_chat_runtime = __esm({
                 request3.semanticPaneId
               ]);
             } catch (error) {
-              try {
-                this.options.run(["kill-pane", "-t", pane.pane]);
-              } catch {
+              if (!("inPlace" in request3.target)) {
+                try {
+                  this.options.run(["kill-pane", "-t", pane.pane]);
+                } catch {
+                }
               }
               throw error;
             }
@@ -94669,25 +94710,46 @@ var init_chat_runtime = __esm({
             "-p",
             "-t",
             targetPane,
-            "#{session_id}	#{window_id}	#{pane_id}	#{session_path}	#{pane_current_path}"
+            [
+              "#{session_id}",
+              "#{window_id}",
+              "#{pane_id}",
+              "#{session_path}",
+              "#{pane_current_path}",
+              `#{${SEMANTIC_PANE_OPTION5}}`,
+              `#{${CHAT_PANE_OPTION}}`
+            ].join("	")
           ]).replace(/\n$/u, "").split("	");
         } catch {
           throw new ChatPaneCreateError("bad_request", `There is no pane ${targetPane}.`);
         }
-        const [session = "", window2 = "", pane = "", sessionPath = "", panePath = ""] = facts;
+        const [
+          session = "",
+          window2 = "",
+          pane = "",
+          sessionPath = "",
+          panePath = "",
+          paneStamp = "",
+          chatStamp = ""
+        ] = facts;
         if (pane !== targetPane || !/^\$\d+$/u.test(session) || !/^@\d+$/u.test(window2)) {
           throw new ChatPaneCreateError("bad_request", `There is no pane ${targetPane}.`);
         }
         const cwd = [workspace?.projectDir, sessionPath, panePath].find(
           (path2) => path2 !== void 0 && isAbsolute28(path2)
         ) ?? homedir6();
-        const semanticPaneId3 = semanticPaneIdForOperation(operationId);
+        const here = intent.placement === "here";
+        if (here && chatStamp !== "") {
+          throw new ChatPaneCreateError("bad_request", `Pane ${pane} is a chat already.`);
+        }
+        const kept = here && paneStamp !== "" ? paneStamp : null;
+        const semanticPaneId3 = kept ?? semanticPaneIdForOperation(operationId);
         const created = await this.createChat({
           harness: intent.harness,
-          target: intent.placement === "window" ? { session, newWindow: true } : { session, window: window2, sourcePane: pane },
+          target: here ? { session, window: window2, pane, inPlace: true } : intent.placement === "window" ? { session, newWindow: true } : { session, window: window2, sourcePane: pane },
           split: intent.placement === "down" ? "down" : "right",
           cwd,
-          semanticPaneId: semanticPaneId3
+          ...kept === null && { semanticPaneId: semanticPaneId3 }
         });
         if (!created.ok) {
           throw new ChatPaneCreateError(

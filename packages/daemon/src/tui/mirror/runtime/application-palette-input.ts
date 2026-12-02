@@ -22,7 +22,6 @@ const BASE_COMMANDS: readonly ApplicationPaletteCommand[] = [
   "terminals",
   "new-window",
   "new-agent",
-  "new-chat",
   "split-right",
   "split-down",
   "close-pane",
