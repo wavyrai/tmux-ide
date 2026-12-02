@@ -6,9 +6,11 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { Workspace } from "@tmux-ide/contracts";
 import type { FleetSessionFacts } from "../command-center/discovery.ts";
 import {
+  fleetAgentIdForPane,
   fleetCatalogRevisionForFacts,
   fleetSessionIdForName,
 } from "../command-center/resources/fleet-catalog.ts";
+import type { ChatPaneBadge } from "@tmux-ide/contracts";
 
 import {
   FleetLifecycleAuthority,
@@ -372,5 +374,82 @@ describe("FleetLifecycleAuthority", () => {
       "env -u NO_COLOR COLORTERM=truecolor COLORFGBG='15;0' claude",
     ]);
     expect(calls).toContainEqual(["kill-session", "-t", expect.stringMatching(/^review-/u)]);
+  });
+
+  it("refuses to stop or restart a chat pane, and still lets its pane be killed (#896)", async () => {
+    const cwd = root();
+    const nowSec = Math.floor(Date.now() / 1000);
+    const pane = (
+      runtimePaneId: string,
+      incarnation: number,
+      chat: ChatPaneBadge | null,
+    ): FleetSessionFacts["panes"][number] => ({
+      runtimePaneId,
+      semanticPaneId: `pane.${incarnation}`,
+      incarnation,
+      active: false,
+      currentCommand: chat ? "node" : "claude",
+      currentPath: cwd,
+      agentStateRaw: `idle:${nowSec}`,
+      agentStatusTextRaw: null,
+      agentDisplayNameRaw: chat ? "Fix the flaky test" : null,
+      agentHintRaw: chat ? null : "claude",
+      chat,
+    });
+    const chatPane = pane("%2", 202, {
+      chatId: "chat_abc123" as ChatPaneBadge["chatId"],
+      harness: "claude-code",
+    });
+    const terminalPane = pane("%3", 303, null);
+    const facts = (): FleetSessionFacts[] => [
+      { name: "demo", appCreated: true, cwd, panes: [chatPane, terminalPane] },
+    ];
+    const calls: string[][] = [];
+    const authority = new FleetLifecycleAuthority({
+      daemonInstanceId: GENERATION,
+      productVersion: "2.8.0",
+      startedAt: "2026-08-13T00:00:00.000Z",
+      registry: { list: () => [], add: () => ({}) as Workspace },
+      readFleet: facts,
+      runTmux: (args) => {
+        calls.push([...args]);
+        if (args[0] === "display-message") return "claude\t/tmp\n";
+        return "";
+      },
+    });
+    const input = (
+      target: FleetSessionFacts["panes"][number],
+      mutation: "stop" | "restart" | "kill",
+    ) => ({
+      expectedCatalogRevision: fleetCatalogRevisionForFacts(facts()),
+      fleetSessionId: fleetSessionIdForName("demo"),
+      agentId: fleetAgentIdForPane("demo", target),
+      mutation,
+    });
+    const operation = (n: number) =>
+      `31dbe843-d1e8-42e6-b6d3-d994d9d3f5${n.toString(16).padStart(2, "0")}`;
+
+    for (const [n, mutation] of (["stop", "restart"] as const).entries()) {
+      const refused = authority.mutateAgent(operation(n), GENERATION, input(chatPane, mutation));
+      await expect(refused).rejects.toBeInstanceOf(FleetLifecycleAuthorityError);
+      await expect(refused).rejects.toMatchObject({
+        code: "chat_pane",
+        message: "Chats are stopped from the chat itself.",
+      });
+    }
+    // Nothing reached the chat's pane: no interrupt, no respawn, no unset stamp.
+    expect(calls.filter((args) => args.includes("%2"))).toEqual([]);
+
+    // A terminal agent beside it is still stopped as before.
+    await expect(
+      authority.mutateAgent(operation(2), GENERATION, input(terminalPane, "stop")),
+    ).resolves.toMatchObject({ outcome: "applied", mutation: "stop" });
+    expect(calls.some((args) => args[0] === "send-keys" && args.includes("%3"))).toBe(true);
+
+    // Killing the chat's pane is its close path; the chat runtime sees the pane go.
+    await expect(
+      authority.mutateAgent(operation(3), GENERATION, input(chatPane, "kill")),
+    ).resolves.toMatchObject({ outcome: "applied", mutation: "kill" });
+    expect(calls).toContainEqual(["kill-pane", "-t", "%2"]);
   });
 });
