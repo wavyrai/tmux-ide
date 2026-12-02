@@ -191,6 +191,7 @@ impl Picker {
     }
 
     /// Where the pane went, on which machine: "Right of cargo test · This Mac".
+    #[cfg(test)]
     pub(super) fn where_line(&self) -> String {
         if self.place.is_empty() {
             self.machine.clone()
@@ -400,7 +401,7 @@ impl Picker {
                 .pb_2()
                 .border_b_1()
                 .border_color(p.border_faint)
-                .child(query.flex_1().flex_basis(px(0.)))
+                .child(query.flex_1())
                 .child(
                     div()
                         .debug_selector(|| "new-pane-where".into())
