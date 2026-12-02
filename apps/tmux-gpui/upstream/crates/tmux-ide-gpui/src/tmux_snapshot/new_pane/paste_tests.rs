@@ -116,21 +116,58 @@ fn a_paste_with_a_line_break_is_refused(cx: &mut TestAppContext) {
 /// that Return are dropped.
 #[gpui::test]
 fn an_early_return_after_a_refused_paste_runs_nothing(cx: &mut TestAppContext) {
+    // (what is typed after the refused paste, the picker's text then)
+    let after = [
+        ("", "rm -rf /tmp/a"),
+        ("x", "rm -rf /tmp/ax"),
+        ("backspace", "rm -rf /tmp/"),
+    ];
     for refused in [command(5000), "build\nrm -rf /tmp/x".to_owned()] {
-        let Open {
-            view, receiver, cx, ..
-        } = window(cx);
-        cx.simulate_keystrokes("cmd-d");
-        cx.simulate_keystrokes("r m space - r f space");
-        paste(cx, &refused);
-        cx.simulate_keystrokes("enter l s");
-        split_lands(&view, cx);
-        draw(cx);
-        assert_eq!(
-            picker(&view, cx).map(|p| p.0).as_deref(),
-            Some("rm -rf "),
-            "the picker stays open with the text before the paste"
-        );
-        assert_eq!(ran(&receiver), Vec::<String>::new(), "nothing ran");
+        for (keys, text) in after {
+            let Open {
+                view, receiver, cx, ..
+            } = window(cx);
+            cx.simulate_keystrokes("cmd-d");
+            cx.simulate_keystrokes("r m space - r f space / t m p / a");
+            paste(cx, &refused);
+            if !keys.is_empty() {
+                cx.simulate_keystrokes(keys);
+            }
+            cx.simulate_keystrokes("enter l s");
+            split_lands(&view, cx);
+            draw(cx);
+            assert_eq!(
+                ran(&receiver),
+                Vec::<String>::new(),
+                "{keys:?}: nothing ran"
+            );
+            assert_eq!(
+                picker(&view, cx),
+                Some((text.to_owned(), Step::List)),
+                "{keys:?}: the picker stays open on its list with the text typed"
+            );
+        }
+    }
+}
+
+/// The limit is 4,096 characters, counted with the text already typed: a
+/// paste that brings the text to 4,096 runs, one that brings it to 4,097 is
+/// refused (#922 review N1).
+#[gpui::test]
+fn the_limit_is_4096_characters_with_the_typed_text(cx: &mut TestAppContext) {
+    assert_eq!(picker::MAX_TEXT, 4096);
+    for (len, kept) in [(4093, true), (4094, false)] {
+        let mut open = window(cx);
+        split_and_land(&mut open, "cmd-d");
+        let Open { view, cx, .. } = open;
+        cx.simulate_keystrokes("l s space");
+        let text = "é".repeat(len);
+        paste(cx, &text);
+        let expected = if kept {
+            format!("ls {text}")
+        } else {
+            "ls ".to_owned()
+        };
+        assert_eq!(picker(&view, cx).unwrap().0, expected, "{len}");
     }
 }
