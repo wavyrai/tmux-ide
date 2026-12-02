@@ -502,6 +502,28 @@ describe.skipIf(!hasTmux).sequential("chat panes, live tmux", () => {
       .run(["display-message", "-p", "-t", b.target.sourcePane, "#{session_name}"])
       .trim();
     b.run(["set-option", "-p", "-t", b.target.sourcePane, "@tmux_ide_pane_id", "pane.source"]);
+    // Other stamped panes in the session: one in another window, and two that share a stamp.
+    const [otherWindow, otherPane] = b
+      .run([
+        "new-window",
+        "-d",
+        "-P",
+        "-F",
+        "#{window_id}\t#{pane_id}",
+        "-t",
+        b.target.session,
+        "sleep",
+        "600",
+      ])
+      .trim()
+      .split("\t");
+    b.run(["set-option", "-p", "-t", otherPane!, "@tmux_ide_pane_id", "pane.other"]);
+    for (const twin of [otherPane!, b.target.sourcePane]) {
+      const pane = b
+        .run(["split-window", "-d", "-P", "-F", "#{pane_id}", "-t", twin, "sleep", "600"])
+        .trim();
+      b.run(["set-option", "-p", "-t", pane, "@tmux_ide_pane_id", "pane.twin"]);
+    }
     const runtime = await b.start({
       workspaces: {
         get: (name) => (name === "demo" ? { sessionName, projectDir: project } : null),
@@ -514,6 +536,7 @@ describe.skipIf(!hasTmux).sequential("chat panes, live tmux", () => {
     } as const;
     const first = await runtime.create({ operationId: "op-922", intent });
     expect(first).toMatchObject({ session: b.target.session, window: b.target.window });
+    expect(otherWindow).not.toBe(b.target.window);
     expect(first.pane).not.toBe(b.target.sourcePane);
     expect(first.semanticPaneId).toBe("pane.op922");
     expect(b.run(["display-message", "-p", "-t", first.pane, "#{@tmux_ide_pane_id}"]).trim()).toBe(
@@ -531,6 +554,12 @@ describe.skipIf(!hasTmux).sequential("chat panes, live tmux", () => {
       runtime.create({
         operationId: "op-924",
         intent: { ...intent, target: { workspaceName: "demo", semanticPaneId: "pane.gone" } },
+      }),
+    ).rejects.toMatchObject({ code: "bad_request" });
+    await expect(
+      runtime.create({
+        operationId: "op-926",
+        intent: { ...intent, target: { workspaceName: "demo", semanticPaneId: "pane.twin" } },
       }),
     ).rejects.toMatchObject({ code: "bad_request" });
     expect(runtime.service.list().map((session) => session.chatId)).toEqual([first.chatId]);
