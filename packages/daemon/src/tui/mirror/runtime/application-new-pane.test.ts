@@ -89,6 +89,13 @@ describe("new pane: what each choice asks the daemon for", () => {
     },
   );
 
+  it("Terminal is a plain split: it types nothing, whatever the row carries", async () => {
+    const f = fixture();
+    await f.newPane(choice("terminal", "right", "rm -rf ."));
+    expect(f.dispatch).toHaveBeenCalledTimes(1);
+    expect(f.dispatch.mock.calls[0]![0].name).toBe("workspace.window.split");
+  });
+
   it.each(["right", "down"] as const)(
     "Chat with an agent opens a chat %s of the focused pane",
     async (direction) => {
