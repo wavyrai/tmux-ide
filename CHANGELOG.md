@@ -2,18 +2,36 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## 2.9.30
 
-Command center and deprecated server:
+Chat (preview):
 
-- `tmux-ide command-center` listens on 127.0.0.1 by default (it was 0.0.0.0). `--host <H>` picks another address. Every `/api` request needs a token, on loopback too: `TMUX_IDE_COMMAND_CENTER_TOKEN`, or one written to `~/.tmux-ide/command-center-token`. If you reached the command center from another machine, start it with `--host` and send the token.
-- The daemon's `/api/*` routes need a credential on loopback too: `Authorization: Bearer <authToken>` from `~/.tmux-ide/daemon.json`, as every shipped client already sends. A local script that called them without it now gets 401. A token in the URL (`?token=`) is no longer read anywhere.
-- `tmux-ide server` (deprecated) starts only with `--allow-deprecated`, and every `/ws/pty` connection needs the token it writes to `~/.tmux-ide/server-token`. Use `tmux-ide --headless` instead.
+- The daemon can run an agent chat in a tmux pane (#494, #500, #501, #511). A chat is started only through the daemon's action API, `workspace.chat.create` with the owner token and an operation id; no button or menu in the Mac app or the terminal app starts one yet, and `tmux-ide action run` can't either. The chat's agent is `claude-agent-acp`, run as a child of the daemon. The pane runs `tmux-ide chat <id>`, a plain-text view of the chat that sends typed lines as prompts. This command is for the pane and is not listed in `--help`. A chat's pane is shown as an agent: Home, the sidebar, `team --json` and the terminal app's cockpit show its title and whether it is working, waiting for an answer, done or idle. A chat outlives a daemon restart and resumes with its next prompt.
+- With daemon 2.9.30, Mac app 0.1.24 draws a chat pane as a native chat instead of the plain-text view (#503, #504, #510): the transcript with streamed replies, folded tool steps, diffs, a permission card with Allow, Always and Deny, and a composer that sends, steers a running turn and stops it. Home and the sidebar show a chat with the chat badge, its title and its state, and "Needs input: <permission title>" while a permission waits (#511). Stopping or restarting a chat as an agent is refused; close its pane, or use Stop in the chat. With an older daemon the app shows chat panes as terminals, and an older app shows them as terminals too.
+
+Security:
+
+- `/ws/events` and `/ws/pty` need a credential from every caller, loopback included (#505). A browser can connect only from the daemon's own address; a page on any other site gets 403. `/api` requests from a page on another site are refused too, and CORS answers only the daemon's own address instead of `*`. The CLI, the terminal app and the Mac app already send the credential and send no Origin, so they are unaffected.
+- Every `/api` request needs the daemon's local token, loopback included (#509): `Authorization: Bearer <authToken>` from `~/.tmux-ide/daemon.json`, as every shipped client already sends. A local script that called the API without it now gets 401. A token in the URL (`?token=`) is no longer accepted anywhere: not on `/api`, not on `/ws/events` or `/ws/pty`, and not by the deprecated server.
+- `tmux-ide command-center` listens on 127.0.0.1 by default instead of 0.0.0.0 (#508, #509). `--host <H>` picks another address. Every `/api` request needs a token, on loopback too: `TMUX_IDE_COMMAND_CENTER_TOKEN`, which must be at least 16 characters, or one the command generates and writes to `~/.tmux-ide/command-center-token` (mode 0600). The command prints the file's path, never the token. If you reached the command center from another machine, start it with `--host` and send the token.
+- `tmux-ide server` (deprecated) starts only with `--allow-deprecated` (#508). Each start writes a new token to `~/.tmux-ide/server-token` (mode 0600), and every `/ws/pty` connection needs it. Use `tmux-ide --headless` instead.
+- The remote-access QR code holds the address only, no longer the token (#509).
+
+Remote:
+
+- "Forward port…" in the Mac app's Commands opens a dev server on a remote machine at `http://localhost:<port>` on this Mac (#502, Mac app 0.1.24, needs daemon 2.9.30 on the remote machine). It uses the same port number when it is free on this Mac, otherwise a free one, and says so: "Port 3000 was taken; using 54012". The forward shows in its pane's header with a stop button, and belongs to the window that started it. It rides the existing connection to the machine, with no extra `ssh -L`. Only you can use it: a connection from another user on this Mac is closed. The daemon forwards only to its own machine's loopback, never to its own port, and `TMUX_IDE_PORT_FORWARD=off` turns it off.
+- A saved machine on a slow SSH link no longer flips to "Reconnecting…" on Home (#498, #886, Mac app 0.1.24). A slow answer keeps the connection; only an ssh that exited, a refused or closed connection, or a different machine answering replaces it. A check after waking the Mac or a network change waits 15 s, not 5 s, before it counts a miss, and replaces a connection only after two misses.
+- Home reconnects by itself after the local daemon restarts (#498, #888, Mac app 0.1.24). Before, it could stay on "Reconnecting… attempt 2" until a click.
 
 Installer:
 
-- An install or update no longer stops with "Eight retained releases reached". When eight releases are kept, `install.sh` and `tmux-ide update` remove the old ones by themselves, with the rules `--prune --yes` uses: the current and previous releases and any release a running process uses are kept. The installer prints how many it removed and goes on. It still stops, naming each release that blocks it, only when none can be removed safely. `--prune --yes` is unchanged.
-- `TMUX_IDE_NO_DAEMON_UPGRADE=1` in the environment no longer makes `--rollback`, `--prune --yes` and `--uninstall` fail with "--no-daemon-upgrade is only valid when installing". The variable applies to installs and updates only. The `--no-daemon-upgrade` flag is still refused with those actions.
+- An install or update no longer stops with "Eight retained releases reached" (#499). When eight releases are kept, `install.sh` and `tmux-ide update` remove the old ones by themselves, with the rules `--prune --yes` uses: the current and previous releases and any release a running process uses are kept. The installer prints how many it removed and goes on. It still stops, naming each release that blocks it, only when none can be removed safely. `--prune --yes` is unchanged.
+- `TMUX_IDE_NO_DAEMON_UPGRADE=1` in the environment no longer makes `--rollback`, `--prune --yes` and `--uninstall` fail with "--no-daemon-upgrade is only valid when installing" (#499). The variable applies to installs and updates only. The `--no-daemon-upgrade` flag is still refused with those actions.
+
+Fixes:
+
+- In the Mac app, a Markdown reader pane beside a busy terminal no longer slows the terminal's drawing (#507). A terminal frame next to a 20,000-line reader took 2.7 to 2.8 ms and now takes 0.5 ms, as with no reader.
+- An app test that could fail on a busy machine now reads every state the chat connection enters instead of sampling it (#506). #495 adds a test for Shift+click links.
 
 ## 2.9.29
 
