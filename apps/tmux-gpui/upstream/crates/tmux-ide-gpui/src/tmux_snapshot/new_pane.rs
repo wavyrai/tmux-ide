@@ -155,16 +155,24 @@ fn line(choice: &Choice) -> Option<String> {
 
 /// What the keys typed before the picker showed come to: its text so far,
 /// and, at a Return or Esc among them, the choice it makes and the keys
-/// typed after it (for the shell).
+/// typed after it (for the shell). After a paste or text the picker
+/// refused, a Return typed early chooses nothing: the picker opens with the
+/// text so far and the keys after the Return are dropped, so what was left
+/// of the command never runs unseen.
 fn seed(inputs: Vec<keys::Input>) -> (String, Option<Option<Choice>>, Vec<keys::Input>) {
     let mut text = String::new();
+    let mut refused = false;
     let mut inputs = inputs.into_iter();
     while let Some(input) = inputs.next() {
         match input {
             keys::Input::Text(typed) | keys::Input::Paste(typed) => {
-                if let Some(joined) = picker::joined(&text, &typed) {
-                    text = joined;
+                match picker::joined(&text, &typed) {
+                    Some(joined) => text = joined,
+                    None => refused = true,
                 }
+            }
+            keys::Input::Key(key) if key == "Enter" && refused => {
+                return (text, None, Vec::new());
             }
             keys::Input::Key(key) if key == "BSpace" => {
                 text.pop();

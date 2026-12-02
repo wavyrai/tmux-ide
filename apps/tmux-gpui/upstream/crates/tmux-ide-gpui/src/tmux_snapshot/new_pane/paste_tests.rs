@@ -104,3 +104,28 @@ fn a_paste_with_a_line_break_is_refused(cx: &mut TestAppContext) {
     assert_eq!(picker(&view, cx).unwrap().0, "ls");
     assert_eq!(ran(&receiver), Vec::<String>::new());
 }
+
+/// After a paste refused while the split lands, a Return typed early runs
+/// nothing: the text typed before the paste never runs on its own ("rm -rf "
+/// and a path too long to keep). The picker stays open, and the keys after
+/// that Return are dropped.
+#[gpui::test]
+fn an_early_return_after_a_refused_paste_runs_nothing(cx: &mut TestAppContext) {
+    for refused in [command(5000), "build\nrm -rf /tmp/x".to_owned()] {
+        let Open {
+            view, receiver, cx, ..
+        } = window(cx);
+        cx.simulate_keystrokes("cmd-d");
+        cx.simulate_keystrokes("r m space - r f space");
+        paste(cx, &refused);
+        cx.simulate_keystrokes("enter l s");
+        split_lands(&view, cx);
+        draw(cx);
+        assert_eq!(
+            picker(&view, cx).map(|p| p.0).as_deref(),
+            Some("rm -rf "),
+            "the picker stays open with the text before the paste"
+        );
+        assert_eq!(ran(&receiver), Vec::<String>::new(), "nothing ran");
+    }
+}
