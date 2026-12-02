@@ -409,7 +409,6 @@ impl Picker {
                         .debug_selector(|| "new-pane-where".into())
                         .flex()
                         .min_w_0()
-                        .max_w(relative(0.6))
                         .text_color(p.text_faint)
                         .children(place)
                         .child(machine),
