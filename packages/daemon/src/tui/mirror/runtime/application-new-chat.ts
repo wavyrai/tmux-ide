@@ -59,18 +59,21 @@ function refusalNote(error: unknown): string {
   return `New chat failed: ${error instanceof Error ? error.message : String(error)}`;
 }
 
+/** Where a chat opens: split right or down of the focused pane, or in it. */
+export type NewChatPlacement = "right" | "down" | "here";
+
 /**
- * "New chat": a Claude Code chat pane to the right of the focused pane, then
- * the focus on it so its line input has the keys. Returns the status note.
+ * A Claude Code chat beside the focused pane (or in it, for `here`), then the
+ * focus on the chat so its line input has the keys. Returns the status note.
  */
 export function createApplicationNewChat(options: {
   readonly generation: Accessor<OpenTuiGenerationHostSnapshot | null>;
   readonly focusedPane: Accessor<string | null>;
   readonly selectPane: (semanticPaneId: string) => void;
   readonly createOperationId?: () => string;
-}): () => Promise<string> {
+}): (placement: NewChatPlacement) => Promise<string> {
   const createOperationId = options.createOperationId ?? randomUUID;
-  return async () => {
+  return async (placement) => {
     const active = options.generation();
     const workspaceName = active?.connection?.workspaceName ?? null;
     if (active?.status !== "live" || !active.client || !workspaceName)
@@ -81,7 +84,7 @@ export function createApplicationNewChat(options: {
     const input: ActionInput<typeof WORKSPACE_CHAT_CREATE_COMMAND_ID> = {
       target: { workspaceName, semanticPaneId },
       harness: "claude-code",
-      placement: "right",
+      placement,
     };
     let result: unknown;
     try {
