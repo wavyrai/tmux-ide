@@ -3,6 +3,7 @@ import { parse } from "node:url";
 import { Hono } from "hono";
 import { getRequestListener } from "@hono/node-server";
 import { WebSocketServer } from "ws";
+import { classifyIncomingBrowserRequest } from "../command-center/browser-origin-policy.ts";
 import { handlePtyWebSocket, shutdownPtyBridges } from "./ws-route.ts";
 
 const DEFAULT_PORT = 6070;
@@ -43,6 +44,12 @@ export async function start(port?: number): Promise<StartedTmuxIdeServer> {
 
     if (!match) {
       socket.destroy();
+      return;
+    }
+    // This deprecated server spawns a shell per socket and has no credential.
+    // At least no web page may open one.
+    if (classifyIncomingBrowserRequest(req, SERVER_BIND_HOST) !== "not-browser") {
+      socket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
       return;
     }
 

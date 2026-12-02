@@ -41,7 +41,20 @@ describe("workspace open host capability", () => {
       body: JSON.stringify({ projectDir: "/tmp/project" }),
     });
 
-    expect(response.status).toBe(401);
+    // The page's origin is refused before the owner gate is consulted.
+    expect(response.status).toBe(403);
+    expect(open).not.toHaveBeenCalled();
+
+    // Without the page's origin, the owner gate still refuses it on loopback.
+    const noOrigin = await app.request("http://localhost/api/v2/action/workspace.open", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Tmux-Ide-Operation-Id": OPERATION_ID,
+      },
+      body: JSON.stringify({ projectDir: "/tmp/project" }),
+    });
+    expect(noOrigin.status).toBe(401);
     expect(open).not.toHaveBeenCalled();
   });
 
