@@ -915,3 +915,31 @@ fn tokens_between_terminal_frames_that_shrink_replay_the_rows_in_place(cx: &mut 
 /// #925: the chat's background follows its card's fill.
 #[path = "fill_tests.rs"]
 mod fill;
+
+/// #929 C1: the pane's header shows the chat's title and state, which the
+/// window draws. A change to either asks the window to draw again; a
+/// streamed token does not.
+#[gpui::test]
+fn a_new_title_or_state_redraws_the_header_and_a_token_does_not(cx: &mut TestAppContext) {
+    let mut open = open(cx, true);
+    live(&mut open);
+    let Open { view, lane, cx, .. } = open;
+    let pump = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| {
+            let conn = Hub::conn(&view.downgrade(), cx);
+            let mut conn = conn.borrow_mut();
+            conn.pump(cx)
+        })
+    };
+    assert!(!pump(cx), "nothing changed");
+    lane.edit(|chat| chat.items[1] = said(2, 2, "Hello"));
+    assert!(!pump(cx), "a token redrew the header");
+    lane.edit(|chat| chat.status = Some(status("idle")));
+    assert!(pump(cx), "Working ended and the header did not change");
+    // The daemon edits an item with a new revision.
+    lane.edit(|chat| {
+        chat.items[0] = item(json!({"id": "i1", "revision": 2, "seq": 5, "turn": 1,
+            "type": "user", "text": "a new first message", "clientMsgId": null, "by": "lane:x"}));
+    });
+    assert!(pump(cx), "the title changed and the header did not");
+}
