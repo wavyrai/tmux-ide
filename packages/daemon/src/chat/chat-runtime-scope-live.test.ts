@@ -2,7 +2,7 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import type { TmuxRun } from "./chat-panes.js";
-import { bench, hasTmux, useChatBenchHooks } from "./__fixtures__/chat-runtime-bench.ts";
+import { bench, hasTmux, useChatBenchHooks, waitFor } from "./__fixtures__/chat-runtime-bench.ts";
 
 useChatBenchHooks();
 
@@ -223,22 +223,66 @@ describe
       expect(runtime.service.list()).toEqual([]);
     });
 
+    it("here takes only a pane idle at its shell, and says a busy one is busy (#922 PM)", async () => {
+      const b = bench();
+      const runtime = await b.start();
+      const pid = (pane: string): string =>
+        b.run(["display-message", "-p", "-t", pane, "#{pane_pid}"]).trim();
+      const foreground = (pane: string): string =>
+        b.run(["display-message", "-p", "-t", pane, "#{pane_current_command}"]).trim();
+      // A pane running a program, and a shell with a job in the foreground.
+      const program = b
+        .run([
+          "split-window",
+          "-d",
+          "-P",
+          "-F",
+          "#{pane_id}",
+          "-t",
+          b.target.sourcePane,
+          "sleep",
+          "600",
+        ])
+        .trim();
+      const job = b
+        .run(["split-window", "-d", "-P", "-F", "#{pane_id}", "-t", b.target.sourcePane])
+        .trim();
+      b.run(["send-keys", "-t", job, "sleep 600", "Enter"]);
+      await waitFor(() => foreground(job) === "sleep", "the shell's foreground job");
+      for (const [operationId, pane] of [
+        ["op-b1", program],
+        ["op-b2", job],
+      ] as const) {
+        const before = pid(pane);
+        await expect(
+          runtime.create({
+            operationId,
+            intent: { target: { pane }, harness: "custom", placement: "here" },
+          }),
+        ).rejects.toMatchObject({
+          code: "bad_request",
+          message: "That pane is busy: sleep is running in it.",
+        });
+        expect(pid(pane)).toBe(before);
+        expect(foreground(pane)).toBe("sleep");
+      }
+      expect(runtime.service.list()).toEqual([]);
+      // An idle shell is taken (macOS runs /bin/sh as bash).
+      const idle = b
+        .run(["split-window", "-d", "-P", "-F", "#{pane_id}", "-t", b.target.sourcePane])
+        .trim();
+      await waitFor(() => ["sh", "bash"].includes(foreground(idle)), "the idle shell");
+      const created = await runtime.create({
+        operationId: "op-b3",
+        intent: { target: { pane: idle }, harness: "custom", placement: "here" },
+      });
+      expect(created.pane).toBe(idle);
+    });
+
     it("here's failure paths leave the user's pane in place (#922 review)", async () => {
       const b = bench();
       const split = (): string =>
-        b
-          .run([
-            "split-window",
-            "-d",
-            "-P",
-            "-F",
-            "#{pane_id}",
-            "-t",
-            b.target.sourcePane,
-            "sleep",
-            "600",
-          ])
-          .trim();
+        b.run(["split-window", "-d", "-P", "-F", "#{pane_id}", "-t", b.target.sourcePane]).trim();
       const alive = (pane: string): boolean =>
         b
           .run(["list-panes", "-s", "-t", b.target.session, "-F", "#{pane_id}"])

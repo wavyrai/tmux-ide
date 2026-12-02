@@ -27231,7 +27231,7 @@ async function tryDispatchAction(name, input, options = {}) {
       });
     }
     const refusal = GuardRefusalZ.safeParse(body);
-    if (status2 >= 400 && status2 < 500 && refusal.success) {
+    if (options.reportGuardRefusal && status2 >= 400 && status2 < 500 && refusal.success) {
       throw new CliActionInvocationError({
         code: "bad_request",
         message: refusal.data.error,
@@ -94460,7 +94460,7 @@ async function startChatRuntime(options) {
     return null;
   }
 }
-var SEMANTIC_PANE_OPTION5, SEMANTIC_PANE_ID, PaneBindings, PaneStamps, REMEMBERED_OPERATIONS, ChatRuntime, PANE_ENV_KEYS;
+var SEMANTIC_PANE_OPTION5, COMMON_SHELLS, SEMANTIC_PANE_ID, PaneBindings, PaneStamps, REMEMBERED_OPERATIONS, ChatRuntime, PANE_ENV_KEYS;
 var init_chat_runtime = __esm({
   "packages/daemon/src/chat/chat-runtime.ts"() {
     "use strict";
@@ -94474,6 +94474,21 @@ var init_chat_runtime = __esm({
     init_chat_option();
     init_chat_viewer_socket();
     SEMANTIC_PANE_OPTION5 = "@tmux_ide_pane_id";
+    COMMON_SHELLS = /* @__PURE__ */ new Set([
+      "sh",
+      "bash",
+      "zsh",
+      "fish",
+      "dash",
+      "ksh",
+      "mksh",
+      "tcsh",
+      "csh",
+      "nu",
+      "elvish",
+      "xonsh",
+      "pwsh"
+    ]);
     SEMANTIC_PANE_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/u;
     PaneBindings = class {
       pids = /* @__PURE__ */ new Map();
@@ -94732,6 +94747,7 @@ var init_chat_runtime = __esm({
               "#{pane_id}",
               "#{session_path}",
               "#{pane_current_path}",
+              "#{pane_current_command}",
               `#{${SEMANTIC_PANE_OPTION5}}`,
               `#{${CHAT_PANE_OPTION}}`
             ].join("	")
@@ -94745,6 +94761,7 @@ var init_chat_runtime = __esm({
           pane = "",
           sessionPath = "",
           panePath = "",
+          foreground = "",
           paneStamp = "",
           chatStamp = ""
         ] = facts;
@@ -94757,6 +94774,12 @@ var init_chat_runtime = __esm({
         const here = intent.placement === "here";
         if (here && chatStamp !== "") {
           throw new ChatPaneCreateError("bad_request", `Pane ${pane} is a chat already.`);
+        }
+        if (here && !this.isShell(foreground)) {
+          throw new ChatPaneCreateError(
+            "bad_request",
+            `That pane is busy: ${foreground || "a program"} is running in it.`
+          );
         }
         const kept = here && paneStamp !== "" ? paneStamp : null;
         const semanticPaneId3 = kept ?? semanticPaneIdForOperation(operationId);
@@ -94780,6 +94803,17 @@ var init_chat_runtime = __esm({
           window: created.window,
           semanticPaneId: semanticPaneId3
         };
+      }
+      /** Whether `command` is a shell: the server's default shell, or a common one. */
+      isShell(command3) {
+        let configured;
+        try {
+          configured = basename18(this.options.run(["show-options", "-gqv", "default-shell"]).trim());
+        } catch {
+          configured = "";
+        }
+        const name = command3.replace(/^-/u, "");
+        return name !== "" && (name === configured || COMMON_SHELLS.has(name));
       }
       /**
        * The one pane in `sessionName` stamped `semanticPaneId`. The session is
@@ -117229,7 +117263,9 @@ async function defaultPluginCliIo() {
       if (!ACTION_NAMES.includes(name))
         throw new PluginCliError(`No command named '${name}'.`);
       const { tryDispatchAction: tryDispatchAction2 } = await Promise.resolve().then(() => (init_cli_action_bridge(), cli_action_bridge_exports));
-      const result2 = await tryDispatchAction2(name, input);
+      const result2 = await tryDispatchAction2(name, input, {
+        reportGuardRefusal: true
+      });
       if (result2 === null) throw new PluginCliError("The daemon did not run the command.");
       return result2;
     },

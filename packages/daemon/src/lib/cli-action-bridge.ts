@@ -199,6 +199,12 @@ export async function tryDispatchAction<Name extends ActionName>(
     operationId?: string;
     autostart?: boolean;
     sourcePaneCredential?: string;
+    /**
+     * Throw a route guard's 4xx refusal (a credential or an operation id)
+     * with its words, instead of answering null. Only `tmux-ide action run`
+     * asks: other commands fall back to a local edit on null (#922).
+     */
+    reportGuardRefusal?: boolean;
   } = {},
 ): Promise<ActionResult<Name> | null> {
   const bridgeDeps = deps;
@@ -261,7 +267,7 @@ export async function tryDispatchAction<Name extends ActionName>(
     // A route guard (credential, operation id) refuses before the action runs,
     // with `{ error }` and a 4xx: say what it said (#922).
     const refusal = GuardRefusalZ.safeParse(body);
-    if (status >= 400 && status < 500 && refusal.success) {
+    if (options.reportGuardRefusal && status >= 400 && status < 500 && refusal.success) {
       throw new CliActionInvocationError({
         code: "bad_request",
         message: refusal.data.error,
