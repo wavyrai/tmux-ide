@@ -121,6 +121,7 @@ fn exercise(
         &ChatCreate {
             workspace_name: "fixture project".into(),
             pane: "pane.editor".into(),
+            placement: ChatPlacement::Right,
         },
         &Arc::new(AtomicBool::new(false)),
     );
@@ -223,6 +224,7 @@ fn the_target_names_a_tmux_pane_or_a_semantic_one_and_nothing_else() {
         body(&ChatCreate {
             workspace_name: "fixture".into(),
             pane: pane.into(),
+            placement: ChatPlacement::Right,
         })
         .map(|b| serde_json::from_slice::<serde_json::Value>(&b).unwrap()["target"].clone())
     };
@@ -237,6 +239,7 @@ fn the_target_names_a_tmux_pane_or_a_semantic_one_and_nothing_else() {
                 body(&ChatCreate {
                     workspace_name: workspace.into(),
                     pane: "pane-a.1".into(),
+                    placement: ChatPlacement::Right,
                 }),
                 Err(ChatCreateError::Input)
             ),
@@ -294,4 +297,27 @@ fn a_receipt_that_does_not_read_is_uncertain() {
         parse(&serde_json::to_vec(&refused).unwrap(), op),
         Err(ChatCreateError::Refused { message, .. }) if message == "The daemon could not start the chat."
     ));
+}
+
+#[test]
+fn each_placement_is_sent_as_the_daemon_names_it() {
+    for (placement, wire) in [
+        (ChatPlacement::Right, "right"),
+        (ChatPlacement::Down, "down"),
+        (ChatPlacement::Window, "window"),
+        (ChatPlacement::Here, "here"),
+    ] {
+        let sent = body(&ChatCreate {
+            workspace_name: "fixture".into(),
+            pane: "pane-a".into(),
+            placement,
+        })
+        .unwrap();
+        let sent: serde_json::Value = serde_json::from_slice(&sent).unwrap();
+        assert_eq!(
+            sent,
+            serde_json::json!({"target":{"workspaceName":"fixture","semanticPaneId":"pane-a"},
+                "harness":"claude-code","placement":wire})
+        );
+    }
 }

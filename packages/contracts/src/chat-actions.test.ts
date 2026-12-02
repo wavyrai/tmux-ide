@@ -26,6 +26,23 @@ describe("workspace.chat.create's contract (#922)", () => {
     ).toEqual({ workspaceName: "tmux-ide", semanticPaneId: "pane-7" });
   });
 
+  it("can ask for the chat in the target pane itself, for the new-pane picker", () => {
+    expect(
+      WorkspaceChatCreateArgumentsSchemaZ.parse({
+        target: { workspaceName: "tmux-ide", semanticPaneId: "pane-7" },
+        harness: "claude-code",
+        placement: "here",
+      }).placement,
+    ).toBe("here");
+    expect(
+      WorkspaceChatCreateArgumentsSchemaZ.safeParse({
+        target: { pane: "%3" },
+        harness: "claude-code",
+        placement: "over",
+      }).success,
+    ).toBe(false);
+  });
+
   it("refuses a target that mixes the two, or names only half of a semantic pane", () => {
     for (const target of [
       { pane: "%3", semanticPaneId: "pane-7" },

@@ -28,6 +28,27 @@ pub fn serves_chat(product_version: Option<&str>) -> bool {
 pub struct ChatCreate {
     pub workspace_name: String,
     pub pane: String,
+    pub placement: ChatPlacement,
+}
+
+/// Where the chat opens: split beside the pane, in a new window, or in the
+/// pane itself (`Here`: the pane becomes the chat and keeps its id).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChatPlacement {
+    Right,
+    Down,
+    Window,
+    Here,
+}
+impl ChatPlacement {
+    fn wire(self) -> &'static str {
+        match self {
+            Self::Right => "right",
+            Self::Down => "down",
+            Self::Window => "window",
+            Self::Here => "here",
+        }
+    }
 }
 
 /// The daemon's receipt: the chat, the semantic id it stamped on the new
@@ -145,7 +166,7 @@ pub(super) fn body(request: &ChatCreate) -> Result<Vec<u8>, ChatCreateError> {
     serde_json::to_vec(&serde_json::json!({
         "target": target,
         "harness": "claude-code",
-        "placement": "right",
+        "placement": request.placement.wire(),
     }))
     .map_err(|_| ChatCreateError::Input)
 }

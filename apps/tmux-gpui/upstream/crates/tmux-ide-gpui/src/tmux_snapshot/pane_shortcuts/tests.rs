@@ -7,7 +7,6 @@ fn only_exact_application_chords_are_reserved() {
         ("cmd-shift-enter", Shortcut::Zoom),
         ("cmd-d", Shortcut::SplitRight),
         ("cmd-shift-d", Shortcut::SplitDown),
-        ("cmd-shift-n", Shortcut::NewChat),
         ("cmd-t", Shortcut::NewWindow),
         ("cmd-w", Shortcut::Close),
         ("cmd-shift-[", Shortcut::Window(false)),
@@ -26,8 +25,6 @@ fn only_exact_application_chords_are_reserved() {
         "cmd-enter",
         "cmd-alt-shift-left",
         "ctrl-cmd-alt-left",
-        "cmd-n",
-        "cmd-alt-shift-n",
     ] {
         assert_eq!(shortcut(&Keystroke::parse(key).unwrap()), None);
     }

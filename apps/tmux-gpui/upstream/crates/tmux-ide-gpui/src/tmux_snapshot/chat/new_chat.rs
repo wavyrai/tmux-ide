@@ -1,17 +1,21 @@
-//! New chat (#922): the palette, the pane menu, the menu bar's Pane menu
-//! and ⌘⇧N all start a Claude Code chat to the right of the focused pane,
-//! through the daemon's `workspace.chat.create`.
+//! Starting a chat (#922): any entry (the new-pane picker first) asks for a
+//! Claude Code chat at a pane, through the daemon's `workspace.chat.create`:
+//! beside it, in a new window, or in the pane itself.
 //!
-//! - Offered only where the window's daemon runs agent chats
-//!   ([`offered`]); elsewhere the items are hidden and the key does nothing.
+//! - Offered only where the window's daemon runs agent chats ([`offered`]);
+//!   elsewhere nothing is sent.
 //! - One request at a time, under one operation id, never retried: an
 //!   answer that never came says the chat may have started.
 //! - The daemon answers with the chat's id. The pane whose chat badge names
 //!   it is selected, and once its panel is open the composer gets the
 //!   keyboard. A pane that shows up before its badge is left alone.
+// No entry calls this until the new-pane picker lands (#922, step 2).
+#![cfg_attr(not(test), allow(dead_code))]
 use super::super::{SnapshotView, browser, browser_ui::Selection, pane_actions};
 use gpui::*;
-use herdr_client::tmux_daemon::{ChatCreate, ChatCreateError, ChatId, CreatedChat, RefusalCode};
+use herdr_client::tmux_daemon::{
+    ChatCreate, ChatCreateError, ChatId, ChatPlacement, CreatedChat, RefusalCode,
+};
 use std::sync::{Arc, atomic::AtomicBool};
 
 /// The window's New chat: the request out, and the chat to land on.
@@ -65,11 +69,13 @@ impl SnapshotView {
         offered(&self.browser_state)
     }
 
-    /// Starts a chat beside the captured pane. False when nothing was sent:
-    /// not offered here, a chat already starting, or a stale target.
+    /// Starts a chat at the captured pane, placed as asked. False when
+    /// nothing was sent: not offered here, a chat already starting, or a
+    /// stale target.
     pub(in crate::tmux_snapshot) fn start_new_chat(
         &mut self,
         target: &pane_actions::Target,
+        placement: ChatPlacement,
         cx: &mut Context<Self>,
     ) -> bool {
         if !self.new_chat_offered()
@@ -85,6 +91,7 @@ impl SnapshotView {
         let request = ChatCreate {
             workspace_name,
             pane: target.pane_id().to_owned(),
+            placement,
         };
         self.chat.new_chat.busy = true;
         self.chat.new_chat.landing = None;
