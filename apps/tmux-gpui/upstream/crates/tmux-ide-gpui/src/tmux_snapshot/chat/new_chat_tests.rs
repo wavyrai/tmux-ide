@@ -178,9 +178,29 @@ fn a_chat_in_another_window_is_asked_for_once(cx: &mut TestAppContext) {
             );
         })
     });
+    let frame = view.read_with(cx, |view, _| view.frame.clone());
     for _ in 0..4 {
         cx.update(|_, cx| view.update(cx, |_, cx| cx.notify()));
         settle(&view, cx);
     }
-    assert_eq!(selected(&receiver), vec!["pane-c"]);
+    // The worker comes back on the same pane: it did not move to pane-c.
+    cx.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.frame = frame.clone();
+            view.browser_state.frame = frame;
+            view.browser_state.request = view.browser_request;
+            view.browser_state.selected_pane = Some("pane-a".into());
+            view.browser_state.input_ready = true;
+            cx.notify();
+        })
+    });
+    for _ in 0..4 {
+        cx.update(|_, cx| view.update(cx, |_, cx| cx.notify()));
+        settle(&view, cx);
+    }
+    assert_eq!(
+        selected(&receiver),
+        vec!["pane-c"],
+        "asked once, not on every frame"
+    );
 }
