@@ -9237,7 +9237,9 @@ var init_cohesion_fixture = __esm({
       harness: z61.enum(["codex", "claude-code", "custom"]),
       activity: AgentActivitySchemaZ,
       paneId: SemanticProductIdSchemaZ.nullable(),
-      attention: z61.boolean()
+      attention: z61.boolean(),
+      /** S6 (#896): a chat agent's status text, sent only to a client that asks with `chats=1`. */
+      chat: z61.object({ statusText: LabelSchemaZ.nullable() }).strict().optional()
     }).strict())();
     PaneActionSchemaZ = /* @__PURE__ */ (() => z61.object({
       id: z61.enum([
@@ -41686,7 +41688,7 @@ function deepFreeze2(value) {
   for (const child of Object.values(value)) deepFreeze2(child);
   return Object.freeze(value);
 }
-function projectApplicationShellResourceV1Core(session, paneIds, nowSec) {
+function projectApplicationShellResourceV1Core(session, paneIds, nowSec, chats = false) {
   const sessionName = label(session.name, "tmux session");
   const rootLabel = label(basename14(session.dir), sessionName);
   const projectId = semanticResourceId("project", session.dir);
@@ -41708,7 +41710,10 @@ function projectApplicationShellResourceV1Core(session, paneIds, nowSec) {
         ...pane.team ? { team: pane.team } : {},
         activity: presentation.activity,
         paneId,
-        attention: presentation.attention
+        attention: presentation.attention,
+        // S6 (#896): only for a client that asked (`chats=1`); the app decodes
+        // sidebar agents with deny_unknown_fields.
+        ...chats && pane.chatHarness ? { chat: { statusText: presentation.statusText ?? null } } : {}
       }
     ];
   });
@@ -41785,7 +41790,8 @@ function projectApplicationShellResource(session, opts = {}) {
   const core = projectApplicationShellResourceV1Core(
     session,
     identities.map(({ resourceId }) => resourceId),
-    nowSec
+    nowSec,
+    opts.chats === true
   );
   const focusedPaneId = core.focus.appFocusedPaneId;
   const terminalResources = session.panes.map((pane, index) => {
@@ -42296,6 +42302,11 @@ var init_fleet_lifecycle_authority = __esm({
           throw new FleetLifecycleAuthorityError(
             "agent_not_found",
             "Agent identity is no longer live."
+          );
+        if (pane.chat && input.mutation !== "kill")
+          throw new FleetLifecycleAuthorityError(
+            "chat_pane",
+            "Chats are stopped from the chat itself."
           );
         if (input.mutation === "stop") await this.#stopAgent(pane.runtimePaneId);
         else if (input.mutation === "restart") {
@@ -92211,6 +92222,9 @@ function newChatId() {
 function createChatSession(options) {
   return new ChatSession(options);
 }
+function isAppViewer(viewer) {
+  return !viewer.startsWith("placeholder:");
+}
 function describeInput(input) {
   if (input === void 0 || input === null) return "";
   if (typeof input === "string") return input;
@@ -92263,6 +92277,10 @@ var init_chat_session = __esm({
       pane = null;
       /** Why the daemon broke off the connection, when the agent broke the protocol. */
       protocolFailure = null;
+      /** Observers of every change that are not viewers (S6's pane stamp). */
+      changeListeners = /* @__PURE__ */ new Set();
+      /** The last turn ended with no app viewer attached, and none has attached since (S6). */
+      unviewedTurnEnd = false;
       constructor(options) {
         this.options = options;
         this.chatId = options.chatId ?? newChatId();
@@ -92388,6 +92406,7 @@ var init_chat_session = __esm({
         const key2 = Symbol(options.viewer);
         const initial = this.catchUp(options.afterSeq);
         this.viewers.set(key2, { viewer: options.viewer, onEvent: options.onEvent });
+        if (isAppViewer(options.viewer)) this.unviewedTurnEnd = false;
         this.broadcastViewerCount();
         return {
           initial,
@@ -92515,6 +92534,34 @@ var init_chat_session = __esm({
           await this.exitHandled;
         }
         this.log.close();
+      }
+      /**
+       * Calls `listener` after each published event and each viewer-count change,
+       * without counting as a viewer. Returns the unsubscribe.
+       */
+      onChange(listener) {
+        this.changeListeners.add(listener);
+        return () => {
+          this.changeListeners.delete(listener);
+        };
+      }
+      /** The oldest waiting permission's title, or null when none waits. */
+      pendingPermissionTitle() {
+        for (const key2 of this.permissions.keys()) {
+          const item = this.transcript.items.find(
+            (candidate) => candidate.type === "permission" && candidate.key === key2
+          );
+          if (item?.type === "permission") return item.title;
+        }
+        return null;
+      }
+      /**
+       * Whether the last turn ended while no app viewer was attached, with none
+       * attached since. The placeholder pane's own viewer does not count: it is
+       * always there.
+       */
+      turnEndedUnviewed() {
+        return this.unviewedTurnEnd;
       }
       /** Resolves once no prompt is queued and no turn is running. */
       async settled() {
@@ -92664,6 +92711,7 @@ var init_chat_session = __esm({
         this.transcript.endRun();
         this.cancelPendingPermissions({ status: "cancelled" });
         if (this.promptRefusal() !== null) return;
+        this.unviewedTurnEnd = ![...this.viewers.values()].some(({ viewer }) => isAppViewer(viewer));
         this.transcript.setStatus({ phase: "idle", lastStopReason: stopReason });
       }
       onNotification(method, params) {
@@ -92763,6 +92811,15 @@ ${tail2.join("\n")}` : head4
           } catch {
           }
         }
+        this.notifyChange();
+      }
+      notifyChange() {
+        for (const listener of [...this.changeListeners]) {
+          try {
+            listener();
+          } catch {
+          }
+        }
       }
       broadcastViewerCount() {
         const event = { type: "viewer.count", count: this.viewers.size };
@@ -92772,6 +92829,7 @@ ${tail2.join("\n")}` : head4
           } catch {
           }
         }
+        this.notifyChange();
       }
     };
   }
@@ -93628,6 +93686,144 @@ var init_workspace_chat_create = __esm({
   }
 });
 
+// packages/daemon/src/chat/chat-agent-state.ts
+function optionText(text2) {
+  const line = text2.replace(/[\x00-\x1f\x7f]/gu, " ").replace(/\s+/gu, " ").trim();
+  const clamped = line.length > TEXT_MAX ? `${line.slice(0, TEXT_MAX - 1)}\u2026` : line;
+  return clamped.endsWith(";") ? `${clamped.slice(0, -1)}\\;` : clamped;
+}
+function chatAgentStamp(facts) {
+  const displayName = optionText(facts.title) || DEFAULT_TITLE.text;
+  const stamp2 = (state, statusText = null) => ({
+    state,
+    displayName,
+    statusText: statusText === null ? null : optionText(statusText) || null
+  });
+  switch (facts.phase) {
+    case "running":
+    case "stopping":
+      return stamp2("working");
+    case "waiting":
+      return stamp2("blocked", facts.pendingPermissionTitle);
+    case "failed":
+      return stamp2("idle", AGENT_EXITED);
+    case "idle":
+      return stamp2(facts.turnEndedUnviewed ? "done" : "idle");
+    case "starting":
+    case "stopped":
+      return stamp2("idle");
+  }
+}
+function defaultEvery(ms, fn) {
+  const timer = setInterval(fn, ms);
+  timer.unref?.();
+  return () => clearInterval(timer);
+}
+var AGENT_EXITED, RESTAMP_INTERVAL_MS, TEXT_MAX, ChatAgentStamper;
+var init_chat_agent_state = __esm({
+  "packages/daemon/src/chat/chat-agent-state.ts"() {
+    "use strict";
+    init_chat_model();
+    AGENT_EXITED = "Agent exited";
+    RESTAMP_INTERVAL_MS = 6e4;
+    TEXT_MAX = 160;
+    ChatAgentStamper = class {
+      constructor(options) {
+        this.options = options;
+        this.pane = options.pane;
+        this.unsubscribe = options.subscribe(() => this.schedule());
+        this.cancelTimer = (options.every ?? defaultEvery)(RESTAMP_INTERVAL_MS, () => this.renew());
+        this.update();
+      }
+      options;
+      pane;
+      written = null;
+      scheduled = false;
+      stopped = false;
+      unsubscribe;
+      cancelTimer;
+      /** The chat's pane changed: stamp all of it there. */
+      moveTo(pane) {
+        if (this.stopped) return;
+        this.pane = pane;
+        this.written = null;
+        this.update();
+      }
+      /** Stops writing; the pane is gone or the chat closed. */
+      stop() {
+        if (this.stopped) return;
+        this.stopped = true;
+        this.unsubscribe();
+        this.cancelTimer();
+      }
+      /** The daemon is stopping and the agent goes with it: stamp idle, then stop. */
+      release() {
+        if (this.stopped) return;
+        const current = this.options.facts();
+        this.write({
+          state: "idle",
+          displayName: chatAgentStamp(current).displayName,
+          statusText: null
+        });
+        this.stop();
+      }
+      schedule() {
+        if (this.scheduled || this.stopped) return;
+        this.scheduled = true;
+        queueMicrotask(() => {
+          this.scheduled = false;
+          if (!this.stopped) this.update();
+        });
+      }
+      update() {
+        this.write(chatAgentStamp(this.options.facts()));
+      }
+      renew() {
+        if (this.stopped) return;
+        if (this.written === null) return this.update();
+        const { state } = this.written;
+        if (state !== "working" && state !== "blocked") return;
+        this.tryRun(this.stateArgs(state));
+      }
+      write(next) {
+        const before = this.written;
+        const commands2 = [];
+        if (before === null || before.displayName !== next.displayName) {
+          commands2.push(this.setArgs("@agent_display_name", next.displayName));
+        }
+        if (before === null || before.statusText !== next.statusText) {
+          commands2.push(
+            next.statusText === null ? ["set-option", "-p", "-u", "-t", this.pane, "@agent_status_text"] : this.setArgs("@agent_status_text", next.statusText)
+          );
+        }
+        if (before === null || before.state !== next.state) commands2.push(this.stateArgs(next.state));
+        if (commands2.length === 0) return;
+        this.written = null;
+        for (const command3 of commands2) if (!this.tryRun(command3)) return;
+        this.written = next;
+      }
+      stateArgs(state) {
+        const now = Math.floor(this.options.nowSec?.() ?? Date.now() / 1e3);
+        return this.setArgs("@agent_state", `${state}:${now}`);
+      }
+      setArgs(option, value) {
+        return ["set-option", "-p", "-t", this.pane, option, value];
+      }
+      tryRun(args) {
+        try {
+          this.options.run(args);
+          return true;
+        } catch (error) {
+          this.options.log?.(
+            `chat pane ${this.pane}: could not set ${args.find((arg) => arg.startsWith("@")) ?? args[0]}: ${String(error)}`
+          );
+          return false;
+        }
+      }
+    };
+  }
+});
+
 // packages/daemon/src/chat/chat-panes.ts
 import { isAbsolute as isAbsolute27 } from "node:path";
 function stampedChat(value) {
@@ -94191,11 +94387,12 @@ async function startChatRuntime(options) {
     return null;
   }
 }
-var PaneBindings, REMEMBERED_OPERATIONS, ChatRuntime, PANE_ENV_KEYS;
+var PaneBindings, PaneStamps, REMEMBERED_OPERATIONS, ChatRuntime, PANE_ENV_KEYS;
 var init_chat_runtime = __esm({
   "packages/daemon/src/chat/chat-runtime.ts"() {
     "use strict";
     init_workspace_chat_create();
+    init_chat_agent_state();
     init_chat_panes();
     init_cli_command();
     init_runtime_namespace();
@@ -94216,15 +94413,59 @@ var init_chat_runtime = __esm({
         for (const chatId of [...this.pids.keys()]) this.unbind(chatId);
       }
     };
+    PaneStamps = class {
+      constructor(options) {
+        this.options = options;
+      }
+      options;
+      stampers = /* @__PURE__ */ new Map();
+      start(session, pane) {
+        this.stop(session.chatId);
+        const log = this.options.log;
+        this.stampers.set(
+          session.chatId,
+          new ChatAgentStamper({
+            run: this.options.run,
+            pane,
+            facts: () => {
+              const status2 = session.status();
+              return {
+                phase: status2.phase,
+                title: status2.title.text,
+                pendingPermissionTitle: session.pendingPermissionTitle(),
+                turnEndedUnviewed: session.turnEndedUnviewed()
+              };
+            },
+            subscribe: (listener) => session.onChange(listener),
+            ...this.options.agentStamps?.nowSec && { nowSec: this.options.agentStamps.nowSec },
+            ...this.options.agentStamps?.every && { every: this.options.agentStamps.every },
+            ...log && { log: (message2) => log(`chat ${session.chatId}: ${message2}`) }
+          })
+        );
+      }
+      moveTo(chatId, pane) {
+        this.stampers.get(chatId)?.moveTo(pane);
+      }
+      stop(chatId) {
+        this.stampers.get(chatId)?.stop();
+        this.stampers.delete(chatId);
+      }
+      /** The daemon is stopping and its agents with it: every pane says idle. */
+      releaseAll() {
+        for (const stamper of this.stampers.values()) stamper.release();
+        this.stampers.clear();
+      }
+    };
     REMEMBERED_OPERATIONS = 64;
     ChatRuntime = class _ChatRuntime {
-      constructor(service, panes, socket, options, restored, bindings) {
+      constructor(service, panes, socket, options, restored, bindings, stamps) {
         this.service = service;
         this.panes = panes;
         this.socket = socket;
         this.options = options;
         this.restored = restored;
         this.bindings = bindings;
+        this.stamps = stamps;
       }
       service;
       panes;
@@ -94232,6 +94473,7 @@ var init_chat_runtime = __esm({
       options;
       restored;
       bindings;
+      stamps;
       disposed = false;
       operations = /* @__PURE__ */ new Map();
       /**
@@ -94249,16 +94491,19 @@ var init_chat_runtime = __esm({
         });
         const service = options.service;
         const bindings = new PaneBindings();
+        const stamps = new PaneStamps(options);
         const panes = new ChatPaneWatcher({
           run: options.run,
           command: (chatId) => placeholderCommand(options.cli, chatId),
           env: () => options.paneEnv,
           cwd: (chatId) => service.get(chatId)?.cwd ?? homedir6(),
-          onRespawned: (chatId, _pane, pid) => {
+          onRespawned: (chatId, pane, pid) => {
             bindings.bind(chatId, pid);
+            stamps.moveTo(chatId, pane);
           },
           onClosed: (chatId) => {
             bindings.unbind(chatId);
+            stamps.stop(chatId);
             void service.close(chatId).catch((error) => {
               log(`chat ${chatId}: close after its pane went away failed: ${String(error)}`);
             });
@@ -94272,6 +94517,7 @@ var init_chat_runtime = __esm({
           log(`chat panes: tmux could not be listed, so no chat was restored: ${String(error)}`);
         }
         const restored = [];
+        const taken = [];
         const commandLine = options.commandLine ?? psCommandLine;
         for (const found of discovered) {
           if (service.recordedPane(found.chatId) !== found.pane) {
@@ -94289,11 +94535,13 @@ var init_chat_runtime = __esm({
           }
           panes.track(found.chatId, found.harness, found.pane);
           if (found.pid !== null) bindings.bind(found.chatId, found.pid);
+          taken.push({ session, pane: found.pane });
           if (!restored.includes(session)) restored.push(session);
         }
         const socket = await startChatViewerSocket({ path: options.socketPath, chats: service });
+        for (const { session, pane } of taken) stamps.start(session, pane);
         panes.start();
-        return new _ChatRuntime(service, panes, socket, options, restored, bindings);
+        return new _ChatRuntime(service, panes, socket, options, restored, bindings, stamps);
       }
       /** Starts a chat and splits its placeholder pane. A pane that can't be made closes the chat. */
       async createChat(request3) {
@@ -94318,6 +94566,7 @@ var init_chat_runtime = __esm({
           this.panes.track(chatId, request3.harness, pane.pane);
           created.session.recordPane(pane.pane);
           this.bindings.bind(chatId, pane.pid);
+          this.stamps.start(created.session, pane.pane);
           return { ok: true, chatId, pane: pane.pane, session: pane.session, window: pane.window };
         } catch (error) {
           await this.service.close(chatId);
@@ -94396,6 +94645,7 @@ var init_chat_runtime = __esm({
         if (this.disposed) return;
         this.disposed = true;
         this.panes.stop();
+        this.stamps.releaseAll();
         this.bindings.unbindAll();
         await this.socket.close();
         await this.service.shutdown();
@@ -98092,7 +98342,7 @@ function mountTmuxServerRoutes(app, options) {
           (row) => row.sessionName === workspace.sessionName && row.liveSessionId === c.req.query("liveSessionId")
         ))
           throw new TmuxServerScopeError("stale-generation");
-        return snapshot3 ? projectApplicationShellResource(snapshot3) : null;
+        return snapshot3 ? projectApplicationShellResource(snapshot3, { chats: c.req.query("chats") === "1" }) : null;
       });
       return resource3 ? c.json({ version: 1, server, resource: resource3 }) : c.json({ error: { code: "workspace-not-found" } }, 404);
     })

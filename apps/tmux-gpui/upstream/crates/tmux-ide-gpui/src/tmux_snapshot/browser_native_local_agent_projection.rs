@@ -150,6 +150,13 @@ impl Gate {
                             AgentActivity::Disconnected => home_agents::Status::Disconnected,
                         },
                         attention: agent.attention,
+                        chat: agent.chat.as_ref().map(|chat| home_agents::Chat {
+                            status_text: chat
+                                .status_text
+                                .as_deref()
+                                .map(|text| display(text, 160))
+                                .filter(|text| !text.is_empty()),
+                        }),
                         // A last-known row is shown, not opened (card #885).
                         available: available(agent) && !slot.last_known,
                     }

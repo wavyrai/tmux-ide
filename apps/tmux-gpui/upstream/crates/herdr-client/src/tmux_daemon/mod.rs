@@ -7,7 +7,7 @@ pub use agent_observation_pool::{
 };
 mod agent_observation;
 pub use agent_observation::{
-    AgentActivity, AgentObservation, AgentSelection, ObservedAgent, ObservedHarness,
+    AgentActivity, AgentObservation, AgentSelection, ObservedAgent, ObservedChat, ObservedHarness,
     ObservedNativePane, ObservedPaneEndpoint, ObservedTeam, ObservedTeamSource, OpenedAgent,
 };
 mod attach;

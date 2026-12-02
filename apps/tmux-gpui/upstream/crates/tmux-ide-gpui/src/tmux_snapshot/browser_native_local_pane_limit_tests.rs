@@ -68,6 +68,7 @@ fn selection(local: &Local, target: &Target) -> AgentSelection {
             native_identity: None,
             interaction_endpoint: None,
             team: None,
+            chat: None,
         },
     }
 }

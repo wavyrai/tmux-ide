@@ -85,6 +85,8 @@ pub(in crate::tmux_snapshot) struct Row {
     /// a drop that showed its words, or the machine is away. The badge and
     /// the spoken label say "last known".
     pub last_known: bool,
+    /// A chat (#896): its kind tile's mark wears the chat badge.
+    pub chat: bool,
 }
 pub(in crate::tmux_snapshot) fn rows(state: &browser::State) -> Vec<Row> {
     rows_at(state, std::time::Instant::now())
@@ -305,6 +307,22 @@ pub(super) fn render_row(
                         .flex_none()
                         .when(tiled, |icon| icon.size(px(TILE_ICON)))
                         .text_color(rgb(if row.selected { label } else { muted }));
+                    // A chat's mark wears the chat badge (#896).
+                    let icon = match row.chat && tiled {
+                        true => div()
+                            .debug_selector(move || format!("tmux-sidebar-chat-{index}"))
+                            .relative()
+                            .flex_none()
+                            .size(px(TILE_ICON))
+                            .child(icon)
+                            .child(
+                                crate::chat_kit::mark::chat_badge(TILE_ICON, bezel).debug_selector(
+                                    move || format!("tmux-sidebar-chat-badge-{index}"),
+                                ),
+                            )
+                            .into_any_element(),
+                        false => icon.into_any_element(),
+                    };
                     if tiled {
                         // A pane's or agent's kind sits on a small tile, as in
                         // the mockup.
@@ -324,7 +342,7 @@ pub(super) fn render_row(
                             .child(icon)
                             .into_any_element()
                     } else {
-                        icon.into_any_element()
+                        icon
                     }
                 }),
         )

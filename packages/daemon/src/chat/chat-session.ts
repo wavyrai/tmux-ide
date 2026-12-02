@@ -156,6 +156,10 @@ export class ChatSession {
   private pane: string | null = null;
   /** Why the daemon broke off the connection, when the agent broke the protocol. */
   private protocolFailure: string | null = null;
+  /** Observers of every change that are not viewers (S6's pane stamp). */
+  private readonly changeListeners = new Set<() => void>();
+  /** The last turn ended with no app viewer attached, and none has attached since (S6). */
+  private unviewedTurnEnd = false;
 
   constructor(options: CreateChatSessionOptions) {
     this.options = options;
@@ -302,6 +306,7 @@ export class ChatSession {
     const key = Symbol(options.viewer);
     const initial = this.catchUp(options.afterSeq);
     this.viewers.set(key, { viewer: options.viewer, onEvent: options.onEvent });
+    if (isAppViewer(options.viewer)) this.unviewedTurnEnd = false;
     this.broadcastViewerCount();
     return {
       initial,
@@ -436,6 +441,37 @@ export class ChatSession {
       await this.exitHandled;
     }
     this.log.close();
+  }
+
+  /**
+   * Calls `listener` after each published event and each viewer-count change,
+   * without counting as a viewer. Returns the unsubscribe.
+   */
+  onChange(listener: () => void): () => void {
+    this.changeListeners.add(listener);
+    return () => {
+      this.changeListeners.delete(listener);
+    };
+  }
+
+  /** The oldest waiting permission's title, or null when none waits. */
+  pendingPermissionTitle(): string | null {
+    for (const key of this.permissions.keys()) {
+      const item = this.transcript.items.find(
+        (candidate) => candidate.type === "permission" && candidate.key === key,
+      );
+      if (item?.type === "permission") return item.title;
+    }
+    return null;
+  }
+
+  /**
+   * Whether the last turn ended while no app viewer was attached, with none
+   * attached since. The placeholder pane's own viewer does not count: it is
+   * always there.
+   */
+  turnEndedUnviewed(): boolean {
+    return this.unviewedTurnEnd;
   }
 
   /** Resolves once no prompt is queued and no turn is running. */
@@ -599,6 +635,7 @@ export class ChatSession {
     this.transcript.endRun();
     this.cancelPendingPermissions({ status: "cancelled" });
     if (this.promptRefusal() !== null) return;
+    this.unviewedTurnEnd = ![...this.viewers.values()].some(({ viewer }) => isAppViewer(viewer));
     this.transcript.setStatus({ phase: "idle", lastStopReason: stopReason });
   }
 
@@ -715,6 +752,17 @@ export class ChatSession {
         // A broken viewer must not stop the chat.
       }
     }
+    this.notifyChange();
+  }
+
+  private notifyChange(): void {
+    for (const listener of [...this.changeListeners]) {
+      try {
+        listener();
+      } catch {
+        // A broken observer must not stop the chat.
+      }
+    }
   }
 
   private broadcastViewerCount(): void {
@@ -726,7 +774,13 @@ export class ChatSession {
         // A broken viewer must not stop the chat.
       }
     }
+    this.notifyChange();
   }
+}
+
+/** The placeholder pane's viewer (`chat-viewer-socket.ts`) is always attached; the app's come and go. */
+function isAppViewer(viewer: ViewerId): boolean {
+  return !viewer.startsWith("placeholder:");
 }
 
 function describeInput(input: unknown): string {

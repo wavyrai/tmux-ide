@@ -9,7 +9,15 @@ use herdr_client::tmux_daemon::{
     AgentActivity, FleetCatalogSessions, ObservedHarness, ObservedNativePane, Session,
 };
 
-pub(super) type Drawn = (String, String, String, Option<String>, String, bool);
+pub(super) type Drawn = (
+    String,
+    String,
+    String,
+    Option<String>,
+    String,
+    bool,
+    Option<home_agents::Chat>,
+);
 pub(super) fn drawn(roster: &home_agents::Roster, machine: &str) -> Vec<Drawn> {
     roster
         .rows
@@ -23,6 +31,7 @@ pub(super) fn drawn(roster: &home_agents::Roster, machine: &str) -> Vec<Drawn> {
                 r.machine.clone(),
                 r.status.label().to_owned(),
                 r.available,
+                r.chat.clone(),
             )
         })
         .collect()
@@ -91,6 +100,7 @@ pub(super) fn observation(context: &Context) -> AgentObservation {
             }),
             interaction_endpoint: None,
             team: None,
+            chat: None,
         }],
     }
 }
@@ -226,6 +236,76 @@ fn the_status_says_updating_with_rows_and_discovering_without() {
     let shown = configure(&mut alone, spark, 0);
     assert!(shown.rows.is_empty());
     assert_eq!(shown.note.as_deref(), Some("Discovering agents…"));
+}
+
+/// Card #896: every session's agent is a chat. Alpha's starts waiting on a
+/// permission, then finishes: only alpha's row is drawn again, and the chat
+/// facts reach it.
+#[test]
+fn one_chats_change_rebuilds_its_row_and_no_other() {
+    let route = uuid::Uuid::new_v4();
+    let mut gate = Gate::default();
+    configure(&mut gate, view(&["alpha", "beta"], &["one"], route), 0);
+    let epoch = uuid::Uuid::new_v4();
+    gate.epoch = Some(epoch);
+    let chat = |context: &Context, activity, text: Option<&str>| {
+        let mut observed = observation(context);
+        let agent = &mut observed.agents[0];
+        agent.attention = activity == AgentActivity::Waiting;
+        agent.activity = activity;
+        agent.chat = Some(herdr_client::tmux_daemon::ObservedChat {
+            status_text: text.map(str::to_owned),
+        });
+        observed
+    };
+    let contexts: Vec<Context> = gate.slots.iter().map(|s| s.context.clone()).collect();
+    for context in &contexts {
+        gate.apply(
+            &context.key,
+            epoch,
+            Ok(chat(context, AgentActivity::Running, None)),
+        );
+    }
+    let mut shown = gate.publication();
+    assert_eq!(shown.rows.len(), 3);
+    assert!(shown.rows.iter().all(|r| r.chat.is_some()));
+    let alpha = contexts
+        .iter()
+        .find(|c| c.session_label == "alpha")
+        .unwrap();
+    let all = |roster: &home_agents::Roster| {
+        let mut rows = drawn(roster, "local");
+        rows.extend(drawn(roster, "spark"));
+        rows
+    };
+    for (step, activity, text, status) in [
+        (
+            "blocked",
+            AgentActivity::Waiting,
+            Some("Run pnpm build"),
+            "BLOCKED",
+        ),
+        ("done", AgentActivity::Complete, None, "DONE"),
+    ] {
+        assert!(gate.apply(&alpha.key, epoch, Ok(chat(alpha, activity, text))));
+        let next = gate.publication();
+        let (was, is) = (all(&shown), all(&next));
+        let gone: Vec<_> = was.iter().filter(|r| !is.contains(r)).collect();
+        let new: Vec<_> = is.iter().filter(|r| !was.contains(r)).collect();
+        assert_eq!((gone.len(), new.len()), (1, 1), "{step}: one row redrawn");
+        assert_eq!(new[0].0, gone[0].0, "{step}: the same row, by its key");
+        assert_eq!(new[0].1, "alpha agent", "{step}");
+        assert_eq!(new[0].4, status, "{step}");
+        assert_eq!(
+            new[0].6,
+            Some(home_agents::Chat {
+                status_text: text.map(str::to_owned)
+            }),
+            "{step}"
+        );
+        assert_eq!(rebuilt(&shown, &next, "spark"), 0, "{step}");
+        shown = next;
+    }
 }
 
 #[path = "browser_native_local_agents_away_tests.rs"]

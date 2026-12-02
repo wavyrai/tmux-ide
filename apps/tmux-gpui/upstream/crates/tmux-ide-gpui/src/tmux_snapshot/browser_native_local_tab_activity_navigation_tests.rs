@@ -22,6 +22,7 @@ fn badge_updates_do_not_rotate_navigation_and_activation_clears_unread() {
         }),
         interaction_endpoint: None,
         team: None,
+        chat: None,
     };
     tabs.rows[0]
         .activity

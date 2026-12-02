@@ -546,7 +546,9 @@ export function mountTmuxServerRoutes(app: Hono, options: TmuxServerRoutesOption
           )
         )
           throw new TmuxServerScopeError("stale-generation");
-        return snapshot ? projectApplicationShellResource(snapshot) : null;
+        return snapshot
+          ? projectApplicationShellResource(snapshot, { chats: c.req.query("chats") === "1" })
+          : null;
       });
       return resource
         ? c.json({ version: 1, server, resource })

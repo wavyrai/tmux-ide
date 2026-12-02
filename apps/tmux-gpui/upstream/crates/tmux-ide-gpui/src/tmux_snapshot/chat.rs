@@ -64,6 +64,20 @@ impl PanelKind for Kind {
     }
 }
 
+/// A chat badge's agent as the roster names a harness, for its mark in the
+/// sidebar before the daemon lists the chat's agent (#896).
+pub(super) fn harness(harness: herdr_client::tmux_daemon::ChatHarness) -> &'static str {
+    match harness {
+        herdr_client::tmux_daemon::ChatHarness::ClaudeCode => "claude-code",
+        herdr_client::tmux_daemon::ChatHarness::Custom => "custom",
+    }
+}
+
+/// A chat badge's agent's name, as the kit shows it ("Claude Code").
+pub(super) fn agent_name(harness: herdr_client::tmux_daemon::ChatHarness) -> String {
+    project::agent(harness).name
+}
+
 /// What a pane shows before its chat's store has anything.
 fn opening() -> ViewModel {
     use crate::chat_kit::model::{Agent, Install, Link, Turn};
