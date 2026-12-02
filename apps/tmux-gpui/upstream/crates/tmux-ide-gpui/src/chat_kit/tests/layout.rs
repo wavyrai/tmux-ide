@@ -49,10 +49,21 @@ fn interrupted() -> ViewModel {
     vm
 }
 
+/// A permission whose title and Always allow are long, as a command is.
+fn permission() -> ViewModel {
+    let mut vm = fixtures::state(2);
+    if let Some(request) = &mut vm.permission {
+        request.title =
+            "Claude Code asks: Run cargo test -p herdr-client chat_lane -- --test-threads 1".into();
+        request.always = Some("cargo test -p herdr-client chat_lane".into());
+    }
+    vm
+}
+
 fn states() -> [(&'static str, ViewModel, &'static str); 3] {
     [
         ("streaming", fixtures::state(1), "chat-primary-stop"),
-        ("permission", fixtures::state(2), "chat-primary-send"),
+        ("permission", permission(), "chat-primary-send"),
         ("interrupted", interrupted(), "chat-primary-resume"),
     ]
 }
@@ -110,8 +121,18 @@ fn nothing_passes_the_pane_at_any_width(cx: &mut TestAppContext) {
                 window.debug_bounds(button).is_some(),
                 "{name} at {width}: no {button}"
             );
-            // The hint goes before the button gives up its label (#929 C2).
-            let narrow = width < crate::chat_kit::model::NARROW_BELOW;
+            // The hint goes before the button gives up its label (#929 C2),
+            // below 440 px; there Stop and Resume keep only their icon.
+            let narrow = width < 440.;
+            if name != "permission" {
+                let main = window.debug_bounds(button).unwrap();
+                assert_eq!(
+                    f32::from(main.size.width) <= 40.,
+                    narrow,
+                    "{name} at {width}: {button} is {} px wide",
+                    f32::from(main.size.width)
+                );
+            }
             assert_eq!(
                 window.debug_bounds("chat-hint").is_none(),
                 narrow,
