@@ -228,8 +228,18 @@ describe("a chat's pane carries the standard agent stamp (S6)", () => {
       set("@agent_state", "idle:1010"),
     ]);
 
+    // A turn is running when the user closes the pane: closing it ends the
+    // turn and stops the chat, and none of that is stamped on a pane that is gone.
+    await b.session.prompt({ viewer: "lane:app", text: "hang please" });
+    await waitFor(() => b.session.status().phase === "running", "the running turn");
+    await tick();
+    expect(stamps(b)).toEqual([
+      set("@agent_display_name", "hang please"),
+      set("@agent_state", "working:1010"),
+    ]);
     b.panes = "";
     expect(b.runtime.panes.tick().closed).toEqual([b.chatId]);
+    await waitFor(() => b.session.status().phase === "stopped", "the closed chat");
     b.now = 1070;
     b.tick();
     await tick();
