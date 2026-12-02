@@ -19,7 +19,7 @@ pub(crate) mod mark;
 pub(crate) mod model;
 mod not_installed;
 pub(crate) mod pane;
-mod permission;
+pub(crate) mod permission;
 #[cfg(feature = "chat-playground")]
 pub(crate) mod playground;
 mod rows;
