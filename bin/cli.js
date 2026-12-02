@@ -93968,17 +93968,29 @@ function takeOverPane(options, target, launch2) {
     pid = "";
   }
   if (!PID.test(pid)) {
-    try {
-      run(["set-option", "-p", "-u", "-t", target.pane, "remain-on-exit"]);
-      run(["respawn-pane", "-k", "-t", target.pane, "-c", options.cwd]);
-    } catch {
-    }
+    giveBack(run, target.pane, chatId, options.cwd);
     throw new IdeError("tmux did not start the chat placeholder.", {
       code: "CHAT_PANE_CREATE_FAILED"
     });
   }
   stamp(run, target.pane, Number(pid), chatId, harness);
   return { pane: target.pane, session: target.session, window: target.window, pid: Number(pid) };
+}
+function giveBack(run, pane, chatId, cwd) {
+  try {
+    run(["set-option", "-p", "-u", "-t", pane, "remain-on-exit"]);
+    const [dead2 = "", start3 = ""] = run([
+      "display-message",
+      "-p",
+      "-t",
+      pane,
+      "#{pane_dead}	#{pane_start_command}"
+    ]).replace(/\n$/u, "").split("	");
+    if (dead2 !== "1" && !start3.includes(`chat ${chatId}`)) return;
+    const shell = run(["show-options", "-gqv", "default-shell"]).trim() || "/bin/sh";
+    run(["respawn-pane", "-k", "-t", pane, "-c", cwd, shell]);
+  } catch {
+  }
 }
 function listPanes2(run) {
   const panes = /* @__PURE__ */ new Map();
@@ -94448,7 +94460,7 @@ async function startChatRuntime(options) {
     return null;
   }
 }
-var SEMANTIC_PANE_OPTION5, PaneBindings, PaneStamps, REMEMBERED_OPERATIONS, ChatRuntime, PANE_ENV_KEYS;
+var SEMANTIC_PANE_OPTION5, SEMANTIC_PANE_ID, PaneBindings, PaneStamps, REMEMBERED_OPERATIONS, ChatRuntime, PANE_ENV_KEYS;
 var init_chat_runtime = __esm({
   "packages/daemon/src/chat/chat-runtime.ts"() {
     "use strict";
@@ -94462,6 +94474,7 @@ var init_chat_runtime = __esm({
     init_chat_option();
     init_chat_viewer_socket();
     SEMANTIC_PANE_OPTION5 = "@tmux_ide_pane_id";
+    SEMANTIC_PANE_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/u;
     PaneBindings = class {
       pids = /* @__PURE__ */ new Map();
       bind(chatId, pid) {
@@ -94768,24 +94781,30 @@ var init_chat_runtime = __esm({
           semanticPaneId: semanticPaneId3
         };
       }
-      /** The one pane in `sessionName` stamped `semanticPaneId`. */
+      /**
+       * The one pane in `sessionName` stamped `semanticPaneId`. The session is
+       * named exactly (`=name:`, so tmux never falls back to a prefix match), and
+       * tmux compares the stamps itself, so a stamp's text never reaches the
+       * output: only pane ids do (#922 review).
+       */
       semanticPane(sessionName, semanticPaneId3) {
+        if (!SEMANTIC_PANE_ID.test(semanticPaneId3)) {
+          throw new ChatPaneCreateError("bad_request", `There is no pane ${semanticPaneId3}.`);
+        }
         let listing;
         try {
           listing = this.options.run([
             "list-panes",
             "-s",
             "-t",
-            `=${sessionName}`,
+            `=${sessionName}:`,
             "-F",
-            `#{pane_id}	#{${SEMANTIC_PANE_OPTION5}}`
+            `#{?#{==:#{${SEMANTIC_PANE_OPTION5}},${semanticPaneId3}},#{pane_id},}`
           ]);
         } catch {
           throw new ChatPaneCreateError("bad_request", `There is no session ${sessionName}.`);
         }
-        const panes = new Set(
-          listing.split("\n").map((line) => line.split("	")).filter(([pane, stamp2]) => /^%\d+$/u.test(pane ?? "") && stamp2 === semanticPaneId3).map(([pane]) => pane)
-        );
+        const panes = new Set(listing.split("\n").filter((line) => /^%\d+$/u.test(line)));
         if (panes.size !== 1) {
           throw new ChatPaneCreateError("bad_request", `There is no pane ${semanticPaneId3}.`);
         }
