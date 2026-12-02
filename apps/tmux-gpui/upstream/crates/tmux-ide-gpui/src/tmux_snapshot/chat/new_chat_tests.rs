@@ -74,6 +74,11 @@ fn the_new_chat_is_selected_and_its_composer_takes_the_keyboard(cx: &mut TestApp
         })
     });
     settle(&view, cx);
+    // The window repaints while the worker has not answered yet.
+    for _ in 0..3 {
+        cx.update(|_, cx| view.update(cx, |_, cx| cx.notify()));
+        settle(&view, cx);
+    }
     assert_eq!(
         selected(&receiver),
         vec!["pane-b"],

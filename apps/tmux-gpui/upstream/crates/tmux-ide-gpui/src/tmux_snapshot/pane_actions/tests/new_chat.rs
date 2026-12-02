@@ -90,3 +90,31 @@ fn without_chats_the_menu_has_no_new_chat_and_focus_keeps_its_place(cx: &mut Tes
     cx.simulate_keystrokes("cmd-shift-n");
     assert!(sent(&view, cx).is_empty(), "the key does nothing");
 }
+
+#[gpui::test]
+fn with_new_chat_in_the_menu_the_focus_keys_still_move(cx: &mut TestAppContext) {
+    let (view, cx, receiver) = menu_view(cx, true);
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.browser_state.regions = serde_json::from_str(
+                r#"[{"id":"pane-a","left":6,"top":0,"width":5,"height":4},
+                    {"id":"pane-l","left":0,"top":0,"width":5,"height":4}]"#,
+            )
+            .unwrap();
+            view.browser_state.panes.push(choice("pane-l", "Left"));
+            view.open_pane_actions(window, cx);
+        });
+        window.draw(cx).clear(cx);
+    });
+    receiver.try_iter().for_each(drop);
+    cx.simulate_keystrokes("cmd-alt-left");
+    let selected: Vec<String> = receiver
+        .try_iter()
+        .filter_map(|c| match c {
+            browser::Command::Pane { id, .. } => Some(id),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(selected, vec!["pane-l"]);
+    assert!(sent(&view, cx).is_empty(), "no chat");
+}
