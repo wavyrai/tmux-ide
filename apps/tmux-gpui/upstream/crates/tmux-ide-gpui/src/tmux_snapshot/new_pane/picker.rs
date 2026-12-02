@@ -334,7 +334,6 @@ impl Render for Picker {
             .debug_selector(|| "new-pane-picker".into())
             .w_full()
             .max_w(px(BOX))
-            .min_w_0()
             .overflow_hidden()
             .flex()
             .flex_col()
@@ -442,7 +441,13 @@ impl Picker {
                         .min_w_0()
                         .flex()
                         .flex_col()
-                        .child(line("new-pane-row-name", row.name()))
+                        .child(
+                            div()
+                                .debug_selector(move || format!("new-pane-row-name:{index}"))
+                                .min_w_0()
+                                .truncate()
+                                .child(row.name()),
+                        )
                         .child(
                             line("new-pane-row-detail", row.detail(self.chat))
                                 .text_size(px(11.5))

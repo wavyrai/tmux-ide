@@ -65,7 +65,7 @@ fn parts(shown: Shown) -> Vec<&'static str> {
             "new-pane-machine",
             "new-pane-footer",
             "new-pane-row:0",
-            "new-pane-row-name",
+            "new-pane-row-name:0",
             "new-pane-row-detail",
         ],
         Shown::Agent => vec![
@@ -114,7 +114,8 @@ fn layout_at(
 
 #[gpui::test]
 fn the_picker_fits_and_centres_in_narrow_panes(cx: &mut TestAppContext) {
-    for width in [320., 400., 500., 800.] {
+    // The owner's sizes, and one narrower still, where the buttons wrap.
+    for width in [240., 320., 400., 500., 800.] {
         for shown in [Shown::List, Shown::Typed, Shown::Agent] {
             let (mut vcx, _) = layout(cx, width, shown);
             let card = vcx.debug_bounds("new-pane-picker").unwrap();
@@ -153,6 +154,13 @@ fn the_machine_shortens_before_the_place(cx: &mut TestAppContext) {
     assert!(
         machine > px(10.),
         "with room the machine shows: {machine:?}"
+    );
+    // Long typed text takes the room the where line leaves, not its room.
+    let (mut typed, _) = layout_at(cx, 800., Shown::Typed, "Right of cargo test");
+    let typed_place = typed.debug_bounds("new-pane-place").unwrap().size.width;
+    assert!(
+        typed_place >= place - px(0.5),
+        "{typed_place:?} of {place:?}"
     );
     assert!(narrow_machine < machine, "the machine shortens");
     assert!(
