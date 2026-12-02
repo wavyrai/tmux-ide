@@ -92,6 +92,48 @@ pub(crate) fn icon_button(
         .child(label.into())
 }
 
+/// A button that keeps only its icon, with its label in a tooltip: what a
+/// labelled button becomes where there is no room for the label (#929 C2).
+pub(crate) fn icon_only(
+    id: impl Into<ElementId>,
+    kind: Button,
+    mark: impl FnOnce(Hsla) -> AnyElement,
+    label: &'static str,
+    theme: &Theme,
+) -> Stateful<Div> {
+    let ink = ink(kind, theme);
+    frame(id, kind, theme)
+        .px(px(6.))
+        .child(mark(ink))
+        .tooltip(move |_, cx| tooltip(label, cx))
+}
+
+/// A plain tooltip with `text`.
+pub(crate) fn tooltip(text: impl Into<SharedString>, cx: &mut App) -> AnyView {
+    let text = text.into();
+    cx.new(|_| Tip(text)).into()
+}
+
+/// A plain tooltip: one line of text.
+struct Tip(SharedString);
+impl Render for Tip {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = theme(cx);
+        let text = self.0.clone();
+        div()
+            .debug_selector(move || format!("chat-tooltip:{text}"))
+            .px(px(8.))
+            .py(px(4.))
+            .rounded(px(5.))
+            .bg(theme.surface_overlay)
+            .border_1()
+            .border_color(theme.border_strong)
+            .text_size(px(12.))
+            .text_color(theme.text)
+            .child(self.0.clone())
+    }
+}
+
 fn ink(kind: Button, theme: &Theme) -> Hsla {
     match kind {
         Button::Primary => theme.on_solid,
