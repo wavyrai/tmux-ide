@@ -91,8 +91,14 @@ fn without_chats_the_menu_has_no_new_chat_and_focus_keeps_its_place(cx: &mut Tes
     assert!(sent(&view, cx).is_empty(), "the key does nothing");
 }
 
-#[gpui::test]
-fn with_new_chat_in_the_menu_the_focus_keys_still_move(cx: &mut TestAppContext) {
+/// pane-a with pane-l to its left, its menu open with New chat in it.
+fn menu_with_left_neighbour(
+    cx: &mut TestAppContext,
+) -> (
+    Entity<SnapshotView>,
+    &mut VisualTestContext,
+    mpsc::Receiver<browser::Command>,
+) {
     let (view, cx, receiver) = menu_view(cx, true);
     cx.update(|window, cx| {
         view.update(cx, |view, cx| {
@@ -107,14 +113,32 @@ fn with_new_chat_in_the_menu_the_focus_keys_still_move(cx: &mut TestAppContext) 
         window.draw(cx).clear(cx);
     });
     receiver.try_iter().for_each(drop);
-    cx.simulate_keystrokes("cmd-alt-left");
-    let selected: Vec<String> = receiver
+    (view, cx, receiver)
+}
+
+fn selected(receiver: &mpsc::Receiver<browser::Command>) -> Vec<String> {
+    receiver
         .try_iter()
         .filter_map(|c| match c {
             browser::Command::Pane { id, .. } => Some(id),
             _ => None,
         })
-        .collect();
-    assert_eq!(selected, vec!["pane-l"]);
+        .collect()
+}
+
+#[gpui::test]
+fn with_new_chat_in_the_menu_the_focus_key_still_moves(cx: &mut TestAppContext) {
+    let (view, cx, receiver) = menu_with_left_neighbour(cx);
+    cx.simulate_keystrokes("cmd-alt-left");
+    assert_eq!(selected(&receiver), vec!["pane-l"]);
+    assert!(sent(&view, cx).is_empty(), "no chat");
+}
+
+#[gpui::test]
+fn with_new_chat_in_the_menu_each_focus_item_still_moves(cx: &mut TestAppContext) {
+    let (view, cx, receiver) = menu_with_left_neighbour(cx);
+    let item = cx.debug_bounds("pane-actions/Focus pane left").unwrap();
+    cx.simulate_click(item.center(), Modifiers::default());
+    assert_eq!(selected(&receiver), vec!["pane-l"]);
     assert!(sent(&view, cx).is_empty(), "no chat");
 }

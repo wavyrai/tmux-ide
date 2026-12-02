@@ -140,3 +140,47 @@ fn another_chat_badge_is_not_the_new_one(cx: &mut TestAppContext) {
         assert!(view.chat.new_chat.landing().is_some(), "still waiting")
     });
 }
+
+/// A chat that opened in another tmux window is asked for once, however
+/// often the window repaints before the worker brings that window up.
+#[gpui::test]
+fn a_chat_in_another_window_is_asked_for_once(cx: &mut TestAppContext) {
+    let Open {
+        view, receiver, cx, ..
+    } = open(cx, false);
+    cx.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.browser_state.panes.push(browser::Choice {
+                id: "pane-c".into(),
+                label: "pane-c".into(),
+                pane_count: None,
+                window_id: Some("other".into()),
+                browser_icon: None,
+                display_name_source: None,
+                window_label: None,
+                largest_window: None,
+            });
+            view.browser_state.chat_panes.insert(
+                "pane-c".into(),
+                ChatBadge {
+                    chat_id: started(),
+                    harness: ChatHarness::ClaudeCode,
+                },
+            );
+            view.new_chat_answered(
+                Ok(CreatedChat {
+                    chat_id: started(),
+                    pane: "%9".into(),
+                    session: "$1".into(),
+                    window: "@2".into(),
+                }),
+                cx,
+            );
+        })
+    });
+    for _ in 0..4 {
+        cx.update(|_, cx| view.update(cx, |_, cx| cx.notify()));
+        settle(&view, cx);
+    }
+    assert_eq!(selected(&receiver), vec!["pane-c"]);
+}
