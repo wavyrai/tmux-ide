@@ -86,7 +86,9 @@ describe("compact terminal delivery cold process", () => {
     // best of three cold runs) and failed on CI at 60.58 ms in all three runs
     // (#733): on that path the gap is one slice plus garbage-collection pauses
     // while the rejected 7.5M-element array is built, both of which scale with
-    // the runner's speed. The CPU time of the longest slice stays bounded.
+    // the runner's speed. The longest slice's CPU time on the main thread
+    // stays bounded. It once counted the whole process's CPU time and failed
+    // on CI at 196 ms, most of it V8's helper threads (#921).
     expect(measurement.timerDelayRunsMs).toHaveLength(3);
     expect(measurement.denseYields).toBeGreaterThanOrEqual(
       Math.floor(measurement.denseRepresentationBytes / (16 * 1_024)),
