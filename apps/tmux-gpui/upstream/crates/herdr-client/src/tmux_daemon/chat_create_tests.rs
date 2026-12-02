@@ -321,3 +321,63 @@ fn each_placement_is_sent_as_the_daemon_names_it() {
         );
     }
 }
+
+/// A refusal's text is the daemon's, shown in a toast: trimmed, at most 300
+/// characters, and never with control characters (A5).
+#[test]
+fn a_refusal_shows_only_bounded_plain_text() {
+    let op = Uuid::new_v4();
+    let shown = |message: &str| match parse(
+        &serde_json::to_vec(
+            &serde_json::json!({"ok":false,"error":{"code":"bad_request","message":message}}),
+        )
+        .unwrap(),
+        op,
+    ) {
+        Err(ChatCreateError::Refused { message, .. }) => message,
+        other => panic!("{other:?}"),
+    };
+    let fallback = "The daemon could not start the chat.";
+    assert_eq!(shown("  No such pane.  "), "No such pane.");
+    assert_eq!(shown(&"x".repeat(300)), "x".repeat(300));
+    assert_eq!(shown(&"x".repeat(301)), fallback);
+    for bad in [
+        "line\nnext",
+        "bell\u{7}",
+        "esc\u{1b}[31mred",
+        "c1\u{85}mid",
+        "tab\there",
+        "",
+    ] {
+        assert_eq!(shown(bad), fallback, "{bad:?}");
+    }
+}
+
+/// An envelope that carries both a receipt and a refusal is neither: the
+/// chat may have started, so it is uncertain, whatever `ok` says (A9).
+#[test]
+fn a_receipt_beside_a_refusal_is_uncertain() {
+    let op = Uuid::new_v4();
+    let receipt = serde_json::json!({"chatId":"chat_abcdefABCD12","semanticPaneId":"pane-chat-1",
+        "pane":"%1","session":"$1","window":"@1"});
+    let refusal = serde_json::json!({"code":"bad_request","message":"No."});
+    for ok in [true, false] {
+        let both = serde_json::json!({"ok":ok,"result":receipt,"error":refusal});
+        assert!(
+            matches!(
+                parse(&serde_json::to_vec(&both).unwrap(), op),
+                Err(ChatCreateError::Uncertain { operation_id, .. }) if operation_id == op
+            ),
+            "ok: {ok}"
+        );
+    }
+}
+
+/// Starting the agent can take several seconds, so the request waits a
+/// minute, not the 10 s other actions get (A7). Pinned on the constant the
+/// call passes to `post_resource_with_options`: a socket test would have to
+/// hold a request open for over 10 s.
+#[test]
+fn the_request_waits_a_minute_for_the_agent() {
+    assert_eq!(TIMEOUT, Duration::from_secs(60));
+}

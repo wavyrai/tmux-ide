@@ -177,3 +177,21 @@ fn a_refusal_says_why_in_the_toast(cx: &mut TestAppContext) {
         });
     }
 }
+
+/// New chat is offered only in a workspace, even when the open route's
+/// daemon runs chats (A13): Home has no pane to start one at.
+#[test]
+fn new_chat_is_offered_only_in_a_workspace() {
+    use crate::tmux_snapshot::chat::new_chat::offered;
+    let mut state = browser::State {
+        chat_workspace: Some("fixture".into()),
+        surface: browser::Surface::Workspace,
+        ..Default::default()
+    };
+    assert!(offered(&state));
+    state.surface = browser::Surface::Home;
+    assert!(!offered(&state));
+    state.surface = browser::Surface::Workspace;
+    state.chat_workspace = None;
+    assert!(!offered(&state));
+}
