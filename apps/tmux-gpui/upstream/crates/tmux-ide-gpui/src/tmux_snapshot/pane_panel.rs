@@ -324,7 +324,7 @@ impl SnapshotView {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
-        self.settle_new_panes();
+        self.settle_new_panes(window, cx);
         let Some(mut cards) = self.card_layout(width) else {
             self.sync_panels(window, cx);
             return Vec::new();

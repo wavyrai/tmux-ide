@@ -51,6 +51,11 @@ fn window(cx: &mut TestAppContext) -> Open<'_> {
 fn split_lands(view: &Entity<SnapshotView>, cx: &mut VisualTestContext) {
     cx.update(|_, cx| {
         view.update(cx, |view, cx| {
+            // The split re-issues the stream: it goes away first.
+            let mut gone = view.browser_state.clone();
+            gone.request = view.browser_request;
+            gone.input_ready = false;
+            view.apply_browser_state(Some(gone), cx);
             let mut state = view.browser_state.clone();
             state.request = view.browser_request;
             state.pane_split = Some(PaneSplit {
@@ -114,19 +119,63 @@ fn a_split_opens_the_picker_and_esc_leaves_the_shell(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn alt_and_the_setting_skip_the_picker(cx: &mut TestAppContext) {
-    let mut open = window(cx);
-    split_and_land(&mut open, "cmd-alt-d");
-    assert!(marked(&open.view, open.cx).is_empty(), "⌥ splits plainly");
-    let mut open = window(cx);
-    open.cx.update(|_, cx| {
-        open.view
-            .update(cx, |view, _| view.new_pane.skip.enabled = true)
+    for (key, skip, direction, asks) in [
+        ("cmd-alt-d", false, "right", false),
+        ("cmd-alt-shift-d", false, "down", false),
+        ("cmd-d", true, "right", false),
+        ("cmd-shift-d", false, "down", true),
+    ] {
+        let open = window(cx);
+        let Open {
+            view, receiver, cx, ..
+        } = open;
+        view.update(cx, |view, _| view.new_pane.skip.enabled = skip);
+        receiver.try_iter().for_each(drop);
+        cx.simulate_keystrokes(key);
+        assert_eq!(
+            pane_actions(&receiver),
+            vec![serde_json::json!({"action":"split","direction":direction})],
+            "{key} splits"
+        );
+        split_lands(&view, cx);
+        let want: Vec<String> = if asks { vec!["pane-b".into()] } else { vec![] };
+        assert_eq!(marked(&view, cx), want, "{key}, setting off: {skip}");
+    }
+}
+
+/// An older split's answer, still in the state, marks nothing: only this
+/// split's receipt names its pane.
+#[gpui::test]
+fn only_this_splits_receipt_marks_a_pane(cx: &mut TestAppContext) {
+    let open = window(cx);
+    let Open { view, cx, .. } = open;
+    let old = PaneSplit {
+        nonce: uuid::Uuid::new_v4(),
+        created: Some("pane-b".into()),
+    };
+    view.update(cx, |view, _| {
+        view.browser_state.pane_split = Some(old.clone())
     });
-    split_and_land(&mut open, "cmd-d");
-    assert!(marked(&open.view, open.cx).is_empty(), "the setting is off");
+    cx.simulate_keystrokes("cmd-d");
+    cx.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            let mut state = view.browser_state.clone();
+            state.request = view.browser_request;
+            state.pane_split = Some(old.clone());
+            view.apply_browser_state(Some(state), cx);
+        })
+    });
+    assert!(marked(&view, cx).is_empty());
+}
+
+#[gpui::test]
+fn a_digit_after_text_is_text(cx: &mut TestAppContext) {
     let mut open = window(cx);
-    split_and_land(&mut open, "cmd-shift-d");
-    assert_eq!(marked(&open.view, open.cx), vec!["pane-b"], "⇧⌘D asks too");
+    split_and_land(&mut open, "cmd-d");
+    let Open { view, cx, .. } = open;
+    cx.simulate_keystrokes("p y 3");
+    assert_eq!(picker(&view, cx).unwrap().0, "py3");
+    assert_eq!(marked(&view, cx), vec!["pane-b"]);
 }
 
 #[gpui::test]
@@ -305,4 +354,118 @@ fn the_palette_turns_the_picker_off_and_on() {
         )]
     );
     assert!(row(true, "zzz").is_empty());
+}
+
+/// A "New pane" row of ⌘K, chosen on pane-a.
+fn palette_choice(
+    view: &Entity<SnapshotView>,
+    cx: &mut VisualTestContext,
+    kind: crate::tmux_snapshot::picker::new_pane_rows::Kind,
+    place: crate::tmux_snapshot::picker::new_pane_rows::Place,
+) {
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            let target =
+                crate::tmux_snapshot::pane_actions::Target::capture(&view.browser_state).unwrap();
+            view.choose_palette_new_pane(&target, kind, place, window, cx);
+        })
+    });
+}
+
+fn pane_actions(receiver: &std::sync::mpsc::Receiver<browser::Command>) -> Vec<serde_json::Value> {
+    receiver
+        .try_iter()
+        .filter(|c| matches!(c, browser::Command::PaneAction { .. }))
+        .map(|c| {
+            let mut value = serde_json::to_value(c).unwrap();
+            let object = value.as_object_mut().unwrap();
+            for key in ["type", "request", "id", "token"] {
+                object.remove(key);
+            }
+            value
+        })
+        .collect()
+}
+
+#[gpui::test]
+fn the_palette_makes_the_pane_and_does_the_choice_without_the_picker(cx: &mut TestAppContext) {
+    use crate::tmux_snapshot::picker::new_pane_rows::{Kind as K, Place};
+    let open = window(cx);
+    let Open {
+        view, receiver, cx, ..
+    } = open;
+    receiver.try_iter().for_each(drop);
+    palette_choice(&view, cx, K::AgentInTerminal, Place::Below);
+    assert_eq!(
+        pane_actions(&receiver),
+        vec![serde_json::json!({"action":"split","direction":"down"})]
+    );
+    split_lands(&view, cx);
+    draw(cx);
+    cx.run_until_parked();
+    assert!(marked(&view, cx).is_empty(), "no picker");
+    assert_eq!(
+        inputs(&receiver),
+        vec![
+            r#"pane-b:Text("claude")"#.to_owned(),
+            r#"pane-b:Key("Enter")"#.to_owned()
+        ]
+    );
+    let open = window(cx);
+    let Open {
+        view, receiver, cx, ..
+    } = open;
+    receiver.try_iter().for_each(drop);
+    palette_choice(&view, cx, K::Terminal, Place::Right);
+    assert_eq!(
+        pane_actions(&receiver),
+        vec![serde_json::json!({"action":"split","direction":"right"})]
+    );
+    split_lands(&view, cx);
+    assert!(marked(&view, cx).is_empty(), "a plain terminal");
+    assert_eq!(inputs(&receiver), Vec::<String>::new());
+    for (kind, action) in [
+        (K::Terminal, serde_json::json!({"action":"new-window"})),
+        (
+            K::AgentInTerminal,
+            serde_json::json!({"action":"new-agent","name":"Claude Code","harness":"claude"}),
+        ),
+    ] {
+        let open = window(cx);
+        let Open {
+            view, receiver, cx, ..
+        } = open;
+        receiver.try_iter().for_each(drop);
+        palette_choice(&view, cx, kind, Place::Window);
+        assert_eq!(pane_actions(&receiver), vec![action]);
+    }
+}
+
+#[gpui::test]
+fn a_chat_from_the_palette_is_placed_by_the_daemon(cx: &mut TestAppContext) {
+    use crate::tmux_snapshot::picker::new_pane_rows::{Kind as K, Place};
+    for (place, placement) in [
+        (Place::Right, ChatPlacement::Right),
+        (Place::Below, ChatPlacement::Down),
+        (Place::Window, ChatPlacement::Window),
+    ] {
+        let open = window(cx);
+        let Open {
+            view, receiver, cx, ..
+        } = open;
+        receiver.try_iter().for_each(drop);
+        palette_choice(&view, cx, K::Chat, place);
+        let sent = view.update(cx, |view, _| {
+            std::mem::take(view.chat.new_chat.sent.as_mut().unwrap())
+        });
+        assert_eq!(
+            sent,
+            vec![ChatCreate {
+                workspace_name: "fixture".into(),
+                pane: "pane-a".into(),
+                placement,
+            }]
+        );
+        assert!(pane_actions(&receiver).is_empty(), "the daemon splits");
+    }
 }

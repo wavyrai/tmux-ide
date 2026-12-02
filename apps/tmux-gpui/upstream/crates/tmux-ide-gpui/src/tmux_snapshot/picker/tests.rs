@@ -453,3 +453,5 @@ mod diagnostics;
 mod pane_shortcuts;
 
 mod new_chat;
+
+mod new_pane_rows;
