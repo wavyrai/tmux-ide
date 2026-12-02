@@ -185,6 +185,13 @@ describe("a chat's pane carries the standard agent stamp (S6)", () => {
     b.tick();
     expect(stamps(b)).toEqual([]);
 
+    // A placeholder attaching (a respawn, a daemon restart) is not the user
+    // looking: the turn stays done.
+    b.session.attach({ viewer: "placeholder:2", afterSeq: null, onEvent: () => {} });
+    await tick();
+    expect(stamps(b)).toEqual([]);
+    expect(b.session.turnEndedUnviewed()).toBe(true);
+
     b.session.attach({ viewer: "lane:app", afterSeq: null, onEvent: () => {} });
     await tick();
     expect(stamps(b)).toEqual([set("@agent_state", "idle:1120")]);
@@ -244,5 +251,94 @@ describe("a chat's pane carries the standard agent stamp (S6)", () => {
     b.tick();
     await tick();
     expect(stamps(b)).toEqual([]);
+  });
+
+  it("stamps a chat taken up after a daemon restart, and follows its next turn", async () => {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), "zz-s6r-")));
+    const harness: ChatHarness = {
+      id: "custom",
+      launch: (env) => ({
+        command: process.execPath,
+        args: [FIXTURE],
+        env: { ...env, ...reaper.env },
+      }),
+    };
+    const cli = [process.execPath, "/opt/tmux-ide/bin/cli.js"];
+    const service = () =>
+      new ChatService({
+        root: join(dir, "chats"),
+        harnesses: [harness],
+        timings: { closeGraceMs: 300, termGraceMs: 300 },
+      });
+    let chatId: ChatId | null = null;
+    let now = 1000;
+    const calls: string[][] = [];
+    const options = (chats: ChatService, socket: string) => ({
+      service: chats,
+      socketPath: join(dir, socket),
+      cli,
+      paneEnv: { PATH: "/usr/bin:/bin" },
+      watchIntervalMs: 3_600_000,
+      commandLine: () => (chatId === null ? null : `${cli.join(" ")} chat ${chatId}`),
+      run: (args: readonly string[]) => {
+        calls.push([...args]);
+        switch (args[0]) {
+          case "split-window":
+            return `$1\t@2\t${PANE}\n`;
+          case "respawn-pane":
+            return `${PID}\n`;
+          case "list-panes":
+            return chatId === null
+              ? ""
+              : `${PANE}\t0\t${PID}\t${formatChatOption({ pid: PID, chatId, harness: "custom" })}\n`;
+          default:
+            return "";
+        }
+      },
+      agentStamps: { nowSec: () => now, every: () => () => {} },
+    });
+    const first = await ChatRuntime.start(options(service(), "a.sock"));
+    let second: ChatRuntime | null = null;
+    cleanups.push(async () => {
+      await first.dispose();
+      await second?.dispose();
+      rmSync(dir, { recursive: true, force: true });
+    });
+    const created = await first.createChat({
+      harness: "custom",
+      target: { session: "$1", window: "@2", sourcePane: "%1" },
+      cwd: dir,
+    });
+    if (!created.ok) throw new Error(created.reason);
+    chatId = created.chatId;
+    await first.dispose();
+
+    calls.length = 0;
+    now = 2000;
+    const chats = service();
+    second = await ChatRuntime.start(options(chats, "b.sock"));
+    expect(second.restored.map((session) => session.chatId)).toEqual([chatId]);
+    const agentWrites = () => {
+      const out = calls.filter(
+        (args) => args[0] === "set-option" && args.some((arg) => arg.startsWith("@agent_")),
+      );
+      calls.length = 0;
+      return out;
+    };
+    expect(agentWrites()).toEqual([
+      set("@agent_display_name", "New chat"),
+      unset("@agent_status_text"),
+      set("@agent_state", "idle:2000"),
+    ]);
+
+    // The stamper follows the restored session itself, not a stale one.
+    const restored = chats.get(chatId)!;
+    await restored.prompt({ viewer: "lane:app", text: "hang please" });
+    await waitFor(() => restored.status().phase === "running", "the resumed turn");
+    await tick();
+    expect(agentWrites()).toEqual([
+      set("@agent_display_name", "hang please"),
+      set("@agent_state", "working:2000"),
+    ]);
   });
 });
