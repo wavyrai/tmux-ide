@@ -9,6 +9,15 @@ use bezel_ui::widgets::{ButtonStyle, Buttons as _};
 /// "Earlier" collects what came before versions were listed.
 pub(in crate::tmux_snapshot) const RELEASES: &[(&str, &[&str])] = &[
     (
+        "0.1.24",
+        &[
+            "Forward port… in Commands opens a remote dev server on this Mac.",
+            "Saved machines on a slow SSH link stay connected instead of reconnecting.",
+            "Home reconnects by itself after the local daemon restarts.",
+            "A Markdown reader beside a busy terminal no longer slows it down.",
+        ],
+    ),
+    (
         "0.1.23",
         &[
             "A copy made in a pane, on this Mac or another machine, lands on the Mac clipboard.",
