@@ -464,6 +464,52 @@ fn layout_panes_carry_the_browser_kind() {
     }
 }
 
+/// #895: with capability 125 a chat pane's layout entry names its chat and
+/// agent. A badge this app can't read (a bad chat id, an agent it does not
+/// know, unknown fields, the wrong type) reads as no badge, so the pane shows
+/// as a terminal, and the layout still stands.
+#[test]
+fn chat_badges_name_the_chat_or_read_as_none() {
+    let mut frame = frames()
+        .into_iter()
+        .find(|frame| frame["type"] == "layout-snapshot")
+        .unwrap();
+    frame["layouts"][0]["panes"][0]["chat"] =
+        json!({"chatId": "chat_AbCdEf012345", "harness": "claude-code"});
+    let mut state = topology(&frame);
+    let badge = state.layouts()["window-a"].panes[0].chat.clone().unwrap();
+    assert_eq!(badge.chat_id.as_str(), "chat_AbCdEf012345");
+    assert_eq!(badge.harness, crate::tmux_daemon::ChatHarness::ClaudeCode);
+    assert!(state.layouts()["window-a"].panes[1].chat.is_none());
+    for (value, read) in [
+        (json!({"chatId": "chat_x", "harness": "custom"}), true),
+        (json!(null), false),
+        (json!({"chatId": "chat_x", "harness": "codex-next"}), false),
+        (json!({"chatId": "x", "harness": "claude-code"}), false),
+        (
+            json!({"chatId": "chat_a b", "harness": "claude-code"}),
+            false,
+        ),
+        (json!({"chatId": "chat_x"}), false),
+        (
+            json!({"chatId": "chat_x", "harness": "custom", "pid": 4}),
+            false,
+        ),
+        (json!("chat_x"), false),
+    ] {
+        frame["topologyEpoch"] = json!(frame["topologyEpoch"].as_u64().unwrap() + 1);
+        frame["layouts"][0]["panes"][0]["chat"] = value.clone();
+        state
+            .apply_control(&to_raw_value(&frame).unwrap())
+            .unwrap_or_else(|error| panic!("{value}: {error}"));
+        assert_eq!(
+            state.layouts()["window-a"].panes[0].chat.is_some(),
+            read,
+            "{value}"
+        );
+    }
+}
+
 /// #806: a window stream's layout shows every window of the session, and a
 /// session streamed by window can have more windows than one stream has
 /// panes. Up to the 256 window links, the snapshot stands.

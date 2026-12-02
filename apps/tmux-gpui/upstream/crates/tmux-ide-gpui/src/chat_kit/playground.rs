@@ -125,10 +125,10 @@ struct Playground {
 }
 
 impl Playground {
-    fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(_: &mut Window, cx: &mut Context<Self>) -> Self {
         bind_keys(cx);
         let vm = live_start();
-        let pane = cx.new(|cx| ChatPane::new(vm.clone(), window, cx));
+        let pane = cx.new(|cx| ChatPane::new(vm.clone(), cx));
         let events = cx.subscribe(&pane, |playground, _, event: &Event, cx| {
             playground.on_event(event.clone(), cx);
         });

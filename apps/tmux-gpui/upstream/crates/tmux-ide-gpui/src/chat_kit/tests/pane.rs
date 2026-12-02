@@ -20,7 +20,7 @@ fn open(
     width: f32,
 ) -> (Entity<ChatPane>, Events, &mut VisualTestContext) {
     cx.update(crate::chat_kit::style::install_theme);
-    let (pane, cx) = cx.add_window_view(|window, cx| ChatPane::new(vm, window, cx));
+    let (pane, cx) = cx.add_window_view(|_, cx| ChatPane::new(vm, cx));
     cx.simulate_resize(size(px(width), px(800.)));
     draw(cx);
     let events: Events = Rc::default();

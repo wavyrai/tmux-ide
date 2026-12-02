@@ -92,11 +92,30 @@ impl Machine {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Link {
     Live,
+    /// The machine is connected, and the chat's own state is on its way
+    /// (a first subscribe, or a resubscribe after a reconnect). What shows
+    /// may be out of date, so a permission's answers stay hidden.
+    Opening,
+    /// The link to the machine is being opened: nothing can be sent yet,
+    /// and nothing typed is lost (the composer keeps it).
+    Connecting,
+    /// The machine refused this chat: the transcript is what was last known,
+    /// and the chat takes no messages or answers here.
+    Gone(Gone),
     /// Reconnecting: the transcript is last known and nothing can be sent.
     Away {
         attempt: u32,
         next_in: Duration,
     },
+}
+
+/// Why the machine refused a chat.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Gone {
+    /// The machine has no such chat (it was closed there).
+    UnknownChat,
+    /// The machine follows too many chats for this window already.
+    TooMany,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -296,10 +315,29 @@ impl ViewModel {
         matches!(self.link, Link::Away { .. })
     }
 
-    /// Whether the permission card shows its answers. While the machine is
-    /// away it shows the last known request with none (#895 decision 8).
+    /// Whether a message or a Stop can go out now: the link is up. While
+    /// it connects, is away, or the chat was refused, nothing is sent.
+    pub(crate) fn can_send(&self) -> bool {
+        matches!(self.link, Link::Live | Link::Opening)
+    }
+
+    /// Why the permission card shows no answers, when the link is the
+    /// reason (away has its own line, with the machine's name).
+    pub(crate) fn answers_held(&self) -> Option<&'static str> {
+        match self.link {
+            Link::Opening => Some("Checking this request is still waiting…"),
+            Link::Connecting => Some("Connecting… you can answer once it's connected."),
+            Link::Gone(_) => Some("This request can no longer be answered here."),
+            Link::Live | Link::Away { .. } => None,
+        }
+    }
+
+    /// Whether the permission card shows its answers: only while the chat
+    /// is live. While the machine is away it shows the last known request
+    /// with none (#895 decision 8), and likewise while the chat's state is
+    /// still on its way after a reconnect: the request may be answered.
     pub(crate) fn answers_shown(&self) -> bool {
-        self.permission.is_some() && !self.away()
+        self.permission.is_some() && self.link == Link::Live
     }
 
     /// The composer's placeholder.
@@ -309,6 +347,21 @@ impl ViewModel {
                 "{} is away. You can send again when it's back.",
                 self.machine.name
             );
+        }
+        match self.link {
+            Link::Connecting => {
+                return format!(
+                    "Connecting to {}… You can send once it's connected.",
+                    self.machine.name
+                );
+            }
+            Link::Gone(Gone::UnknownChat) => {
+                return format!("This chat is no longer on {}.", self.machine.name);
+            }
+            Link::Gone(Gone::TooMany) => {
+                return "Too many chats are open on this machine to follow this one.".into();
+            }
+            Link::Live | Link::Opening | Link::Away { .. } => {}
         }
         if self.permission.is_some() {
             return format!("Send a message to deny and redirect {}", self.agent.name);
@@ -329,6 +382,9 @@ impl ViewModel {
                 ),
             };
         }
+        if !self.can_send() && !self.away() {
+            return "Nothing is sent until the chat is connected".into();
+        }
         match (self.away(), self.turn) {
             (true, _) | (false, Turn::Idle) => PASTE_HINT.into(),
             (false, Turn::Running) => "Type to steer this turn".into(),
@@ -339,7 +395,7 @@ impl ViewModel {
     /// The composer's main button for a draft that is empty or not
     /// (#895 decisions 7 and 9).
     pub(crate) fn primary(&self, draft_empty: bool) -> Primary {
-        if self.away() {
+        if !self.can_send() {
             return Primary::Send { ready: false };
         }
         // A waiting permission pauses the turn: there is nothing to stop,
@@ -358,7 +414,7 @@ impl ViewModel {
 
     /// What sending a draft does now. `None` when nothing can be sent.
     pub(crate) fn send_kind(&self, draft_empty: bool) -> Option<SendKind> {
-        if self.away() || draft_empty {
+        if !self.can_send() || draft_empty {
             return None;
         }
         Some(if self.permission.is_some() {

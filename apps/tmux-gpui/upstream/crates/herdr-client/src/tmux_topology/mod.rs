@@ -7,8 +7,8 @@ use serde_json::value::RawValue;
 use std::collections::{BTreeMap, BTreeSet};
 pub(crate) use wire::identity as valid_identity;
 pub use wire::{
-    BorderStatus, BrowserKind, DisplayNameSource, Layout, LayoutPane, ModeKeys, ReaderBadge,
-    WindowLink, WindowLinks,
+    BorderStatus, BrowserKind, ChatBadge, DisplayNameSource, Layout, LayoutPane, ModeKeys,
+    ReaderBadge, WindowLink, WindowLinks,
 };
 
 #[derive(Debug, thiserror::Error)]
