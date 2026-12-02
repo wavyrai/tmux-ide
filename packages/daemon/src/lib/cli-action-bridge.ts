@@ -40,6 +40,8 @@ const FailureEnvelopeZ = z.object({
   }),
 });
 
+const GuardRefusalZ = z.object({ error: z.string().min(1) });
+
 /** Owner-only semantic mutations that are safe to retry with one stable operation id. */
 const RETRY_SAFE_OWNER_ACTIONS: ReadonlySet<ActionName> = new Set([
   "workspace.pane.create",
@@ -235,8 +237,10 @@ export async function tryDispatchAction<Name extends ActionName>(
   const maximumAttempts = operationId ? 2 : 1;
   for (let attempt = 0; attempt < maximumAttempts; attempt += 1) {
     let body: unknown;
+    let status: number;
     try {
       const response = await request();
+      status = response.status;
       body = await response.json();
     } catch {
       // A timeout or truncated body may occur after the daemon committed.
@@ -251,6 +255,17 @@ export async function tryDispatchAction<Name extends ActionName>(
         code: failure.data.error.code as ActionErrorCode,
         message: failure.data.error.message,
         details: failure.data.error.details,
+      });
+    }
+
+    // A route guard (credential, operation id) refuses before the action runs,
+    // with `{ error }` and a 4xx: say what it said (#922).
+    const refusal = GuardRefusalZ.safeParse(body);
+    if (status >= 400 && status < 500 && refusal.success) {
+      throw new CliActionInvocationError({
+        code: "bad_request",
+        message: refusal.data.error,
+        details: { status },
       });
     }
 

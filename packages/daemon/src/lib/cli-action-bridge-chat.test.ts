@@ -6,7 +6,11 @@ import {
   type WorkspaceChatCreateArguments,
 } from "@tmux-ide/contracts";
 
-import { __setCliActionBridgeDepsForTests, tryDispatchAction } from "./cli-action-bridge.ts";
+import {
+  __setCliActionBridgeDepsForTests,
+  CliActionInvocationError,
+  tryDispatchAction,
+} from "./cli-action-bridge.ts";
 import { createApp } from "../command-center/server.ts";
 import type { ChatPaneBackend } from "../command-center/actions/handlers/workspace-chat-create.ts";
 
@@ -72,6 +76,39 @@ describe("the CLI bridge and workspace.chat.create", () => {
     expect(calls).toHaveLength(1);
     expect(calls[0]!.operationId).toMatch(UUID);
     expect(calls[0]!.intent).toEqual(INPUT);
+  });
+
+  it("says what the daemon said when it refuses before running the action", async () => {
+    const create = vi.fn();
+    const app = createApp({
+      remoteAccess: { ownerToken: "owner-only-token" },
+      daemonIdentity: {
+        productVersion: "2.9.30",
+        instanceId: INSTANCE,
+        startedAt: "2026-12-02T00:00:00.000Z",
+      },
+      chatPaneBackend: { create },
+    });
+    const fetch = vi.fn((input: RequestInfo | URL, init?: RequestInit) =>
+      app.request(typeof input === "string" ? input : input.toString(), init),
+    );
+    const restore = __setCliActionBridgeDepsForTests({
+      fetch: fetch as typeof globalThis.fetch,
+      readCanonicalDaemonInfo: () => ({ ...CANONICAL, authToken: "not-the-owner" }),
+      isCanonicalDaemonAlive: async () => true,
+    });
+    try {
+      const refused = await tryDispatchAction("workspace.chat.create", INPUT, {
+        autostart: false,
+      }).catch((error: unknown) => error);
+      expect(refused).toBeInstanceOf(CliActionInvocationError);
+      expect((refused as CliActionInvocationError).message).toBe("A daemon credential is required");
+      expect((refused as CliActionInvocationError).details).toEqual({ status: 401 });
+    } finally {
+      restore();
+    }
+    expect(fetch).toHaveBeenCalledOnce();
+    expect(create).not.toHaveBeenCalled();
   });
 
   it("keeps one operation id and one deadline long enough for an agent to start", async () => {
