@@ -583,11 +583,13 @@ fn capture_theme(cx: &mut VisualTestAppContext, dir: &Path, id: &str) -> Result<
         state
     };
     // `+chat`: pane-b is a chat (#895), selected; `+rest` selects the
-    // terminal beside it instead, so the chat rests (#925).
+    // terminal beside it instead, so the chat rests (#925). `+permission`
+    // and `+interrupted` pick the chat's state, else it streams (#929).
     let chat_pane = extras.contains(&"chat");
     if chat_pane {
         state = super::chat::capture::with_chat(state, !extras.contains(&"rest"));
-        cx.update(super::chat::capture::install);
+        let scene = super::chat::capture::scene(&extras);
+        cx.update(|cx| super::chat::capture::install(scene, cx));
     }
     // `+reader`: pane-b is a Markdown reader with find open (#756).
     let reader_pane = extras.contains(&"reader");
@@ -720,10 +722,12 @@ fn capture_theme(cx: &mut VisualTestAppContext, dir: &Path, id: &str) -> Result<
     let root: Rc<RefCell<Option<Entity<SnapshotView>>>> = Default::default();
     let bounds = Bounds {
         origin: point(px(-10000.), px(-10000.)),
-        size: if owner {
-            size(px(OWNER_WIDTH), px(OWNER_HEIGHT))
-        } else {
-            size(px(width), px(height))
+        // `+w<N>`: the window N px wide, to size a split's panes (#929).
+        size: match (owner, super::chat::capture::window_width(&extras)) {
+            (true, Some(wide)) => size(px(wide), px(OWNER_HEIGHT)),
+            (true, None) => size(px(OWNER_WIDTH), px(OWNER_HEIGHT)),
+            (false, Some(wide)) => size(px(wide), px(height)),
+            (false, None) => size(px(width), px(height)),
         },
     };
     let handle = cx.update(|cx| {
@@ -873,6 +877,21 @@ fn capture_theme(cx: &mut VisualTestAppContext, dir: &Path, id: &str) -> Result<
             cx.run_until_parked();
             cx.update_window(handle.into(), |_, window, _| window.refresh())?;
         }
+    }
+    // The chat's pane width, so a capture can be named by it (#929).
+    if chat_pane && let Some(view) = root.borrow().clone() {
+        cx.update(|cx| {
+            let view = view.read(cx);
+            if let Some(width) = view.input_cell_width
+                && let Some(cards) = view.card_layout(width)
+                && let Some(region) = cards.regions.iter().find(|r| r.id == "pane-b")
+            {
+                eprintln!(
+                    "chat pane width {}",
+                    f32::from(cards.content(region).size.width)
+                );
+            }
+        });
     }
     if closing && let Some(view) = root.borrow().clone() {
         cx.update_window(handle.into(), |_, window, cx| {

@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { join } from "node:path";
 import { z } from "zod";
 
 /**
@@ -84,7 +85,38 @@ export interface ProbeClaudeLoginOptions {
   readonly timeoutMs?: number;
 }
 
-export function probeClaudeLogin(options: ProbeClaudeLoginOptions): Promise<LoginReport> {
+/**
+ * Where the `claude` CLI installs itself, after the PATH: the native
+ * installer's `~/.local/bin`, the older local install, and Homebrew. A
+ * daemon started by launchd or the app has a short PATH that often has
+ * none of them, and the user's own shell finds `claude` in one (#929 C4).
+ */
+export function claudeCommands(env: NodeJS.ProcessEnv): string[] {
+  const home = env.HOME?.trim();
+  const installs = home
+    ? [join(home, ".local/bin/claude"), join(home, ".claude/local/claude")]
+    : [];
+  return ["claude", ...installs, "/opt/homebrew/bin/claude", "/usr/local/bin/claude"];
+}
+
+/**
+ * The login of the first `claude` that runs: an explicit `command`, or else
+ * the PATH's, then each install place in turn. Only a command that cannot
+ * be run at all moves on to the next.
+ */
+export async function probeClaudeLogin(options: ProbeClaudeLoginOptions): Promise<LoginReport> {
+  const commands = options.command ? [options.command] : claudeCommands(options.env);
+  let report: LoginReport = unknown("claude CLI not found");
+  for (const command of commands) {
+    report = await probeOnce(command, options);
+    if (!(report.kind === "unknown" && report.reason.startsWith(NOT_RUNNABLE))) return report;
+  }
+  return report;
+}
+
+const NOT_RUNNABLE = "claude CLI not runnable";
+
+function probeOnce(command: string, options: ProbeClaudeLoginOptions): Promise<LoginReport> {
   const timeoutMs = options.timeoutMs ?? 10_000;
   return new Promise((resolve) => {
     let stdout = "";
@@ -95,7 +127,7 @@ export function probeClaudeLogin(options: ProbeClaudeLoginOptions): Promise<Logi
       clearTimeout(timer);
       resolve(report);
     };
-    const child = spawn(options.command ?? "claude", ["auth", "status", "--json"], {
+    const child = spawn(command, ["auth", "status", "--json"], {
       env: options.env,
       stdio: ["ignore", "pipe", "ignore"],
     });
@@ -107,7 +139,7 @@ export function probeClaudeLogin(options: ProbeClaudeLoginOptions): Promise<Logi
     child.stdout.on("data", (chunk: string) => {
       if (stdout.length < 64 * 1024) stdout += chunk;
     });
-    child.on("error", (error) => finish(unknown(`claude CLI not runnable: ${error.message}`)));
+    child.on("error", (error) => finish(unknown(`${NOT_RUNNABLE}: ${error.message}`)));
     child.on("close", () => {
       let json: unknown;
       try {
