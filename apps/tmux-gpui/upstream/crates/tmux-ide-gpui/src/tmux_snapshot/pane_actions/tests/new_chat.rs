@@ -18,7 +18,7 @@ fn menu_view(
     cx.simulate_resize(size(px(900.), px(600.)));
     cx.update(|window, cx| {
         view.update(cx, |view, cx| {
-            view.browser_state.chat_create = chat;
+            view.browser_state.chat_workspace = chat.then(|| "fixture".into());
             view.chat.new_chat.sent = Some(Vec::new());
             view.open_pane_actions(window, cx);
         });
@@ -53,6 +53,7 @@ fn the_menu_shows_new_chat_with_its_key_after_the_splits(cx: &mut TestAppContext
     assert_eq!(
         sent(&view, cx),
         vec![ChatCreate {
+            workspace_name: "fixture".into(),
             pane: "pane-a".into()
         }]
     );
@@ -68,6 +69,7 @@ fn the_new_chat_key_works_in_the_open_menu(cx: &mut TestAppContext) {
     assert_eq!(
         sent(&view, cx),
         vec![ChatCreate {
+            workspace_name: "fixture".into(),
             pane: "pane-a".into()
         }]
     );

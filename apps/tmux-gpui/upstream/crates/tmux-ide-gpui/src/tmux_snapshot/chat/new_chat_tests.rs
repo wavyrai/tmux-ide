@@ -50,6 +50,7 @@ fn the_new_chat_is_selected_and_its_composer_takes_the_keyboard(cx: &mut TestApp
             view.new_chat_answered(
                 Ok(CreatedChat {
                     chat_id: started(),
+                    semantic_pane_id: "pane-chat".into(),
                     pane: "%9".into(),
                     session: "$1".into(),
                     window: "@1".into(),
@@ -118,6 +119,7 @@ fn another_chat_badge_is_not_the_new_one(cx: &mut TestAppContext) {
             view.new_chat_answered(
                 Ok(CreatedChat {
                     chat_id: started(),
+                    semantic_pane_id: "pane-chat".into(),
                     pane: "%9".into(),
                     session: "$1".into(),
                     window: "@1".into(),
@@ -170,6 +172,7 @@ fn a_chat_in_another_window_is_asked_for_once(cx: &mut TestAppContext) {
             view.new_chat_answered(
                 Ok(CreatedChat {
                     chat_id: started(),
+                    semantic_pane_id: "pane-chat".into(),
                     pane: "%9".into(),
                     session: "$1".into(),
                     window: "@2".into(),

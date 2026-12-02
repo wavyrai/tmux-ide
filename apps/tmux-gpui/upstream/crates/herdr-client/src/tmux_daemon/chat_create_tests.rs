@@ -119,6 +119,7 @@ fn exercise(
     let result = source.create_chat(
         operation,
         &ChatCreate {
+            workspace_name: "fixture project".into(),
             pane: "pane.editor".into(),
         },
         &Arc::new(AtomicBool::new(false)),
@@ -138,7 +139,7 @@ fn a_chat_is_one_post_with_the_operation_id_and_its_receipt_reads() {
     let (operation, result, seen) = exercise(
         "2.9.30",
         Answer::Json(serde_json::json!({"ok":true,"result":{
-            "chatId":"chat_abcdefABCD12","pane":"%14","session":"$3","window":"@7"}})),
+            "chatId":"chat_abcdefABCD12","semanticPaneId":"pane-chat-1","pane":"%14","session":"$3","window":"@7"}})),
     );
     assert_eq!(seen.len(), 1, "one POST");
     assert_eq!(
@@ -149,12 +150,13 @@ fn a_chat_is_one_post_with_the_operation_id_and_its_receipt_reads() {
     assert!(seen[0].bearer, "with the owner's credential");
     assert_eq!(
         seen[0].body,
-        serde_json::json!({"target":{"semanticPane":"pane.editor"},"harness":"claude-code","placement":"right"})
+        serde_json::json!({"target":{"workspaceName":"fixture project","semanticPaneId":"pane.editor"},"harness":"claude-code","placement":"right"})
     );
     assert_eq!(
         result.unwrap(),
         CreatedChat {
             chat_id: ChatId::try_from("chat_abcdefABCD12".to_owned()).unwrap(),
+            semantic_pane_id: "pane-chat-1".into(),
             pane: "%14".into(),
             session: "$3".into(),
             window: "@7".into(),
@@ -218,14 +220,29 @@ fn a_daemon_without_chats_is_never_asked() {
 #[test]
 fn the_target_names_a_tmux_pane_or_a_semantic_one_and_nothing_else() {
     let target = |pane: &str| {
-        body(&ChatCreate { pane: pane.into() })
-            .map(|b| serde_json::from_slice::<serde_json::Value>(&b).unwrap()["target"].clone())
+        body(&ChatCreate {
+            workspace_name: "fixture".into(),
+            pane: pane.into(),
+        })
+        .map(|b| serde_json::from_slice::<serde_json::Value>(&b).unwrap()["target"].clone())
     };
     assert_eq!(target("%12").unwrap(), serde_json::json!({"pane":"%12"}));
     assert_eq!(
         target("pane-a.1").unwrap(),
-        serde_json::json!({"semanticPane":"pane-a.1"})
+        serde_json::json!({"workspaceName":"fixture","semanticPaneId":"pane-a.1"})
     );
+    for workspace in ["", " fixture", "fix\nture"] {
+        assert!(
+            matches!(
+                body(&ChatCreate {
+                    workspace_name: workspace.into(),
+                    pane: "pane-a.1".into(),
+                }),
+                Err(ChatCreateError::Input)
+            ),
+            "{workspace:?}"
+        );
+    }
     for bad in ["", "%", "%1x", "%1234567890", "a b", "../x", "__proto__"] {
         assert!(
             matches!(target(bad), Err(ChatCreateError::Input)),
@@ -238,11 +255,12 @@ fn the_target_names_a_tmux_pane_or_a_semantic_one_and_nothing_else() {
 fn a_receipt_that_does_not_read_is_uncertain() {
     let op = Uuid::new_v4();
     let good = serde_json::json!({"ok":true,"result":{
-        "chatId":"chat_abcdefABCD12","pane":"%1","session":"$1","window":"@1"}});
+        "chatId":"chat_abcdefABCD12","semanticPaneId":"pane-chat-1","pane":"%1","session":"$1","window":"@1"}});
     assert!(parse(&serde_json::to_vec(&good).unwrap(), op).is_ok());
     let mut cases = Vec::new();
     for (field, value) in [
         ("chatId", "abc"),
+        ("semanticPaneId", "%1"),
         ("pane", "pane.x"),
         ("session", "3"),
         ("window", "@"),
@@ -254,6 +272,12 @@ fn a_receipt_that_does_not_read_is_uncertain() {
     let mut extra = good.clone();
     extra["result"]["cwd"] = "/private".into();
     cases.push(extra);
+    let mut missing = good.clone();
+    missing["result"]
+        .as_object_mut()
+        .unwrap()
+        .remove("semanticPaneId");
+    cases.push(missing);
     cases.push(serde_json::json!({"ok":true}));
     cases.push(serde_json::json!({"ok":true,"error":{"code":"bad_request"}}));
     cases.push(serde_json::json!({"ok":false,"result":good["result"].clone()}));

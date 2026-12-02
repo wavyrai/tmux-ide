@@ -36,7 +36,7 @@ impl NewChat {
 /// Whether this window offers New chat: a workspace on a daemon that runs
 /// agent chats.
 pub(in crate::tmux_snapshot) fn offered(state: &browser::State) -> bool {
-    state.chat_create && state.surface == browser::Surface::Workspace
+    state.chat_workspace.is_some() && state.surface == browser::Surface::Workspace
 }
 
 const UNREACHED: &str = "Couldn't reach this machine's daemon. The chat did not start.";
@@ -79,7 +79,11 @@ impl SnapshotView {
         {
             return false;
         }
+        let Some(workspace_name) = self.browser_state.chat_workspace.clone() else {
+            return false;
+        };
         let request = ChatCreate {
+            workspace_name,
             pane: target.pane_id().to_owned(),
         };
         self.chat.new_chat.busy = true;

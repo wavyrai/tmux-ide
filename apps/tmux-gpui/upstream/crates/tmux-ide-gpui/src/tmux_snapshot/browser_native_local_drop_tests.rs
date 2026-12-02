@@ -312,7 +312,7 @@ fn home_publishes_the_service_version_only_while_its_catalog_is_live() {
 #[test]
 fn new_chat_is_offered_only_by_a_daemon_that_runs_chats() {
     let (mut local, events) = fixture();
-    local.state.surface = Surface::Workspace;
+    attached(&mut local);
     for (version, offered) in [
         (Some("2.9.30"), true),
         (Some("2.10.0"), true),
@@ -323,9 +323,10 @@ fn new_chat_is_offered_only_by_a_daemon_that_runs_chats() {
         snapshot.service_version = version.map(Into::into);
         local.receive_catalog(snapshot, false).unwrap();
         local.publish().unwrap();
+        let workspace = published(&events).unwrap().chat_workspace;
         assert_eq!(
-            published(&events).unwrap().chat_create,
-            offered,
+            workspace.as_deref(),
+            offered.then_some("fixture"),
             "{version:?}"
         );
     }

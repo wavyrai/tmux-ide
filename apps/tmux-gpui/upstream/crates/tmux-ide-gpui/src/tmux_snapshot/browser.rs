@@ -156,8 +156,9 @@ pub(super) struct State {
     /// Chat panes (#895, capability 125) by pane id, with the chat each
     /// shows. The chat panel paints over them.
     pub chat_panes: std::collections::BTreeMap<String, herdr_client::tmux_topology::ChatBadge>,
-    /// The window's daemon runs agent chats, so New chat is offered (#922).
-    pub chat_create: bool,
+    /// The open workspace, when the window's daemon runs agent chats: New
+    /// chat is offered, and names its pane in this workspace (#922).
+    pub chat_workspace: Option<String>,
     pub readers: std::collections::BTreeMap<String, Arc<super::reader::Published>>,
     /// View-owned click awaiting the next observation; workers never publish it.
     pub browser_pending: Option<super::browser_toolbar::Pending>,
@@ -647,7 +648,7 @@ impl Reader {
             reader_panes: Default::default(),
             plain_browsers: Default::default(),
             chat_panes: Default::default(),
-            chat_create: false,
+            chat_workspace: None,
             readers: Default::default(),
             browser_pending: None,
             diagnostics: p.diagnostics,

@@ -22,18 +22,20 @@ pub fn serves_chat(product_version: Option<&str>) -> bool {
     super::capability::knows_chat_lane(product_version)
 }
 
-/// The pane a new chat opens beside: a tmux id (`%12`) or the daemon's
-/// semantic pane id, which is what the app's panes carry.
+/// The pane a new chat opens beside: a tmux id (`%12`), or the daemon's
+/// semantic pane id (what the app's panes carry) in its workspace.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ChatCreate {
+    pub workspace_name: String,
     pub pane: String,
 }
 
-/// The daemon's receipt: the chat and the tmux pane, session and window it
-/// opened in.
+/// The daemon's receipt: the chat, the semantic id it stamped on the new
+/// pane, and the tmux pane, session and window it opened in.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CreatedChat {
     pub chat_id: ChatId,
+    pub semantic_pane_id: String,
     pub pane: String,
     pub session: String,
     pub window: String,
@@ -130,8 +132,13 @@ fn tmux_pane(pane: &str) -> bool {
 pub(super) fn body(request: &ChatCreate) -> Result<Vec<u8>, ChatCreateError> {
     let target = if tmux_pane(&request.pane) {
         serde_json::json!({"pane": request.pane})
-    } else if crate::tmux_stream::valid_pane(&request.pane) {
-        serde_json::json!({"semanticPane": request.pane})
+    } else if crate::tmux_stream::valid_pane(&request.pane)
+        && super::create_pane::workspace(&request.workspace_name)
+    {
+        serde_json::json!({
+            "workspaceName": request.workspace_name,
+            "semanticPaneId": request.pane,
+        })
     } else {
         return Err(ChatCreateError::Input);
     };
@@ -156,6 +163,7 @@ struct Envelope {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Receipt {
     chat_id: ChatId,
+    semantic_pane_id: String,
     pane: String,
     session: String,
     window: String,
@@ -197,9 +205,14 @@ pub(super) fn parse(bytes: &[u8], operation_id: Uuid) -> Result<CreatedChat, Cha
             ok: true,
             result: Some(r),
             error: None,
-        } if numbered(&r.pane, '%') && numbered(&r.session, '$') && numbered(&r.window, '@') => {
+        } if numbered(&r.pane, '%')
+            && numbered(&r.session, '$')
+            && numbered(&r.window, '@')
+            && crate::tmux_stream::valid_pane(&r.semantic_pane_id) =>
+        {
             Ok(CreatedChat {
                 chat_id: r.chat_id,
+                semantic_pane_id: r.semantic_pane_id,
                 pane: r.pane,
                 session: r.session,
                 window: r.window,

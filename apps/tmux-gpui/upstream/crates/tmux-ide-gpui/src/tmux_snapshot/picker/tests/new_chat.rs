@@ -23,7 +23,7 @@ fn window(
         view.update(cx, |view, _| {
             ready_pane(view, false);
             view.input_interrupted = false;
-            view.browser_state.chat_create = chat;
+            view.browser_state.chat_workspace = chat.then(|| "fixture".into());
             view.chat.new_chat.sent = Some(Vec::new());
         });
         window.draw(cx).clear(cx);
@@ -40,6 +40,7 @@ fn sent(view: &Entity<SnapshotView>, cx: &mut VisualTestContext) -> Vec<ChatCrea
 
 fn beside_pane_a() -> Vec<ChatCreate> {
     vec![ChatCreate {
+        workspace_name: "fixture".into(),
         pane: "pane-a".into(),
     }]
 }
@@ -135,6 +136,7 @@ fn one_chat_starts_at_a_time(cx: &mut TestAppContext) {
         cx,
         Ok(CreatedChat {
             chat_id: ChatId::try_from("chat_abcdefABCD12".to_owned()).unwrap(),
+            semantic_pane_id: "pane-chat".into(),
             pane: "%4".into(),
             session: "$1".into(),
             window: "@1".into(),
