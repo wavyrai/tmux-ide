@@ -445,6 +445,11 @@ describe("FleetLifecycleAuthority", () => {
       authority.mutateAgent(operation(2), GENERATION, input(terminalPane, "stop")),
     ).resolves.toMatchObject({ outcome: "applied", mutation: "stop" });
     expect(calls.some((args) => args[0] === "send-keys" && args.includes("%3"))).toBe(true);
+    // And still restarted.
+    await expect(
+      authority.mutateAgent(operation(4), GENERATION, input(terminalPane, "restart")),
+    ).resolves.toMatchObject({ outcome: "applied", mutation: "restart" });
+    expect(calls.some((args) => args[0] === "respawn-pane" && args.includes("%3"))).toBe(true);
 
     // Killing the chat's pane is its close path; the chat runtime sees the pane go.
     await expect(
