@@ -953,6 +953,12 @@ fn the_chat_background_follows_the_pane_focus_like_a_terminal(cx: &mut TestAppCo
         });
         draw(cx);
         assert_eq!(fill(cx), Some(chat_fill), "{selected} selected");
+        let painted = cx.update(|_, cx| chat.read(cx).painted);
+        assert_eq!(
+            painted,
+            Some(chat_fill),
+            "{selected} selected: the painted background"
+        );
         assert_eq!(
             terminal_fill("pane-a", cx),
             chat_fill,

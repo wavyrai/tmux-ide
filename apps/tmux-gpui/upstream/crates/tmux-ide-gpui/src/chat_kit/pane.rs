@@ -57,6 +57,9 @@ pub(crate) struct ChatPane {
     /// pane's (#925). Every surface that shows the pane's own background
     /// draws with it. `None` in the gallery: the theme's terminal background.
     fill: Option<Hsla>,
+    /// The background the pane's last render painted, for the tests.
+    #[cfg(test)]
+    pub(crate) painted: Option<Hsla>,
     /// How many times the pane rendered: the render-count tests read it.
     pub(crate) renders: usize,
     /// How many view models the pane took: a streamed token takes none.
@@ -107,6 +110,8 @@ impl ChatPane {
             _field: subscription,
             unsent: None,
             fill: None,
+            #[cfg(test)]
+            painted: None,
             renders: 0,
             #[cfg(test)]
             view_models: 0,
@@ -540,7 +545,13 @@ impl Render for ChatPane {
             .size_full()
             .flex()
             .flex_col()
-            .bg(theme.terminal_bg)
+            .bg({
+                #[cfg(test)]
+                {
+                    self.painted = Some(theme.terminal_bg);
+                }
+                theme.terminal_bg
+            })
             .text_color(theme.text)
             .on_action(cx.listener(|pane, _: &keys::AllowPermission, _, cx| {
                 pane.permission_key(PermissionKey::Allow, cx);
