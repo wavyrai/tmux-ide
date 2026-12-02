@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 import { DaemonActionInvocationError } from "@tmux-ide/daemon-client/owner-action-client";
 
@@ -229,6 +230,15 @@ describe("New chat transport", () => {
     );
     expect(scoped.dispatch).not.toHaveBeenCalled();
     expect(canonical.dispatch).not.toHaveBeenCalled();
+  });
+
+  it("installs the New chat route in the production generation bundle", () => {
+    // buildProductionBundle starts the real client, terminal lane and renderer
+    // adapter, and no test drives it; this pins its one owner-action line.
+    const source = readFileSync(new URL("./open-tui-generation-host.ts", import.meta.url), "utf8");
+    expect(source).toMatch(
+      /actions: routeNewChatOwnerAction\(\s*connection,\s*productionOwnerActions\(readDaemon\),\s*readDaemon,?\s*\)/u,
+    );
   });
 
   it("keeps the daemon port when there is no tmux-server scope", () => {
