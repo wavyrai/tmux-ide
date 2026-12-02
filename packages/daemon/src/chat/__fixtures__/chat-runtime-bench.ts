@@ -67,7 +67,9 @@ export interface Bench {
   readonly agentLog: () => Array<Record<string, unknown>>;
   readonly grandchildPid: () => number;
   readonly harness: ChatHarness;
-  readonly start: (extra?: Pick<ChatRuntimeOptions, "workspaces">) => Promise<ChatRuntime>;
+  readonly start: (
+    extra?: Pick<ChatRuntimeOptions, "workspaces" | "foregroundGroup">,
+  ) => Promise<ChatRuntime>;
 }
 
 /** A private tmux server, a chats root and a socket, all in one fresh temp dir; all removed after. */

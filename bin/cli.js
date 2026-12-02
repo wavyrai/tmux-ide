@@ -94432,6 +94432,17 @@ var init_chat_viewer_socket = __esm({
 import { execFileSync as execFileSync22 } from "node:child_process";
 import { homedir as homedir6 } from "node:os";
 import { basename as basename18, isAbsolute as isAbsolute28 } from "node:path";
+function psForegroundGroup(pid) {
+  try {
+    return execFileSync22("ps", ["-o", "tpgid=", "-p", pid], {
+      encoding: "utf8",
+      timeout: 2e3,
+      stdio: ["ignore", "pipe", "ignore"]
+    }).trim();
+  } catch {
+    return null;
+  }
+}
 function psCommandLine(pid) {
   try {
     const out = execFileSync22("ps", ["-ww", "-o", "command=", "-p", String(pid)], {
@@ -94765,7 +94776,9 @@ var init_chat_runtime = __esm({
               "#{pane_current_path}",
               "#{pane_current_command}",
               `#{${SEMANTIC_PANE_OPTION5}}`,
-              `#{${CHAT_PANE_OPTION}}`
+              `#{${CHAT_PANE_OPTION}}`,
+              "#{pane_pid}",
+              "#{pane_start_command}"
             ].join("	")
           ]).replace(/\n$/u, "").split("	");
         } catch {
@@ -94779,8 +94792,11 @@ var init_chat_runtime = __esm({
           panePath = "",
           foreground = "",
           paneStamp = "",
-          chatStamp = ""
+          chatStamp = "",
+          panePid = "",
+          ...startWords
         ] = facts;
+        const startCommand = startWords.join("	");
         if (pane !== targetPane || !/^\$\d+$/u.test(session) || !/^@\d+$/u.test(window2)) {
           throw new ChatPaneCreateError("bad_request", `There is no pane ${targetPane}.`);
         }
@@ -94791,7 +94807,7 @@ var init_chat_runtime = __esm({
         if (here && chatStamp !== "") {
           throw new ChatPaneCreateError("bad_request", `Pane ${pane} is a chat already.`);
         }
-        if (here && !this.isShell(foreground)) {
+        if (here && !this.isIdleShell(foreground, panePid, startCommand)) {
           throw new ChatPaneCreateError(
             "bad_request",
             `That pane is busy: ${foreground || "a program"} is running in it.`
@@ -94819,6 +94835,21 @@ var init_chat_runtime = __esm({
           window: created.window,
           semanticPaneId: semanticPaneId3
         };
+      }
+      /**
+       * Whether a pane is idle at its shell (#922 review 3): it was started as a
+       * shell (no command, or a bare shell name), its foreground is a shell, and
+       * the terminal's foreground process group is the shell itself, so no job
+       * it started runs in front. `bash -c '<script>'` as the start command, or
+       * a script typed at the prompt, is busy. A shell's background helpers (a
+       * prompt's status daemon) don't make it busy.
+       */
+      isIdleShell(foreground, panePid, startCommand) {
+        if (!this.isShell(foreground) || !/^[1-9]\d*$/u.test(panePid)) return false;
+        const start3 = startCommand.trim().replace(/^"(.*)"$/u, "$1");
+        if (start3 !== "" && !this.isShell(basename18(start3))) return false;
+        const group = (this.options.foregroundGroup ?? psForegroundGroup)(panePid);
+        return group !== null && group === panePid;
       }
       /** Whether `command` is a shell: the server's default shell, or a common one. */
       isShell(command3) {
