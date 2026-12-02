@@ -78,6 +78,23 @@ export interface ChatWorkspaces {
 
 /** The pane stamp every semantic route addresses a pane by. */
 const SEMANTIC_PANE_OPTION = "@tmux_ide_pane_id";
+/** Shells a pane idles at, for `placement: "here"` (a login shell shows as `-zsh`). */
+const COMMON_SHELLS: ReadonlySet<string> = new Set([
+  "sh",
+  "bash",
+  "zsh",
+  "fish",
+  "dash",
+  "ksh",
+  "mksh",
+  "tcsh",
+  "csh",
+  "nu",
+  "elvish",
+  "xonsh",
+  "pwsh",
+]);
+
 /** A semantic pane id's shape (the contract's portable id); safe inside a tmux format. */
 const SEMANTIC_PANE_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/u;
 
@@ -396,6 +413,7 @@ export class ChatRuntime implements ChatPaneBackend {
             "#{pane_id}",
             "#{session_path}",
             "#{pane_current_path}",
+            "#{pane_current_command}",
             `#{${SEMANTIC_PANE_OPTION}}`,
             `#{${CHAT_PANE_OPTION}}`,
           ].join("\t"),
@@ -411,6 +429,7 @@ export class ChatRuntime implements ChatPaneBackend {
       pane = "",
       sessionPath = "",
       panePath = "",
+      foreground = "",
       paneStamp = "",
       chatStamp = "",
     ] = facts;
@@ -426,6 +445,14 @@ export class ChatRuntime implements ChatPaneBackend {
     const here = intent.placement === "here";
     if (here && chatStamp !== "") {
       throw new ChatPaneCreateError("bad_request", `Pane ${pane} is a chat already.`);
+    }
+    // `here` replaces the pane's process, so it takes only a pane idle at its
+    // shell: the picker's fresh pane always is; a running program never is.
+    if (here && !this.isShell(foreground)) {
+      throw new ChatPaneCreateError(
+        "bad_request",
+        `That pane is busy: ${foreground || "a program"} is running in it.`,
+      );
     }
     // A pane taken over keeps the id it has; a new pane gets the split verb's.
     const kept = here && paneStamp !== "" ? paneStamp : null;
@@ -454,6 +481,18 @@ export class ChatRuntime implements ChatPaneBackend {
       window: created.window,
       semanticPaneId,
     };
+  }
+
+  /** Whether `command` is a shell: the server's default shell, or a common one. */
+  private isShell(command: string): boolean {
+    let configured: string;
+    try {
+      configured = basename(this.options.run(["show-options", "-gqv", "default-shell"]).trim());
+    } catch {
+      configured = "";
+    }
+    const name = command.replace(/^-/u, "");
+    return name !== "" && (name === configured || COMMON_SHELLS.has(name));
   }
 
   /**
