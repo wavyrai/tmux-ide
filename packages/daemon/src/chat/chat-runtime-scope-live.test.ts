@@ -1,0 +1,313 @@
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
+import { describe, expect, it, vi } from "vitest";
+import type { TmuxRun } from "./chat-panes.js";
+import { bench, hasTmux, useChatBenchHooks } from "./__fixtures__/chat-runtime-bench.ts";
+
+useChatBenchHooks();
+
+/**
+ * #922 review: a semantic chat target stays inside its workspace's session,
+ * and the stamp and takeover failure paths leave the user's panes alone.
+ */
+describe
+  .skipIf(!hasTmux)
+  .sequential("chat panes, target scope and failure paths, live tmux", () => {
+    vi.setConfig({ testTimeout: 30_000 });
+    it("a semantic target names a pane in the workspace's session only (#922 review)", async () => {
+      const b = bench();
+      const project = join(b.cwd, "project");
+      mkdirSync(project);
+      const sessionName = b
+        .run(["display-message", "-p", "-t", b.target.sourcePane, "#{session_name}"])
+        .trim();
+      b.run(["set-option", "-p", "-t", b.target.sourcePane, "@tmux_ide_pane_id", "pane.source"]);
+      // Near misses in the workspace's own session.
+      for (const stamp of ["pane.source2", "PANE.SOURCE"]) {
+        const pane = b
+          .run([
+            "split-window",
+            "-d",
+            "-P",
+            "-F",
+            "#{pane_id}",
+            "-t",
+            b.target.sourcePane,
+            "sleep",
+            "600",
+          ])
+          .trim();
+        b.run(["set-option", "-p", "-t", pane, "@tmux_ide_pane_id", stamp]);
+      }
+      // An unstamped neighbour in the chat's window.
+      const plain = b
+        .run([
+          "split-window",
+          "-d",
+          "-P",
+          "-F",
+          "#{pane_id}",
+          "-t",
+          b.target.sourcePane,
+          "sleep",
+          "600",
+        ])
+        .trim();
+      // Another session, outside every workspace: the same stamp, and one of its own.
+      const [, otherSource] = b
+        .run([
+          "new-session",
+          "-d",
+          "-s",
+          "other-session",
+          "-P",
+          "-F",
+          "#{session_id}\t#{pane_id}",
+          "sleep",
+          "600",
+        ])
+        .trim()
+        .split("\t");
+      b.run(["set-option", "-p", "-t", otherSource!, "@tmux_ide_pane_id", "pane.source"]);
+      const elsewhere = b
+        .run(["split-window", "-d", "-P", "-F", "#{pane_id}", "-t", otherSource!, "sleep", "600"])
+        .trim();
+      b.run(["set-option", "-p", "-t", elsewhere, "@tmux_ide_pane_id", "pane.elsewhere"]);
+      const runtime = await b.start({
+        workspaces: {
+          get: (name) =>
+            name === "demo"
+              ? { sessionName, projectDir: project }
+              : name === "ghost"
+                ? { sessionName: "other", projectDir: project }
+                : null,
+        },
+      });
+      const intent = {
+        target: { workspaceName: "demo", semanticPaneId: "pane.source" },
+        harness: "custom",
+        placement: "right",
+      } as const;
+      const first = await runtime.create({ operationId: "op-r1", intent });
+      expect(first).toMatchObject({ session: b.target.session, window: b.target.window });
+      expect(b.run(["display-message", "-p", "-t", plain, "#{@tmux_ide_pane_id}"]).trim()).toBe("");
+      for (const [operationId, target] of [
+        ["op-r2", { workspaceName: "demo", semanticPaneId: "pane.elsewhere" }],
+        ["op-r3", { workspaceName: "other-session", semanticPaneId: "pane.elsewhere" }],
+        ["op-r4", { workspaceName: "ghost", semanticPaneId: "pane.elsewhere" }],
+        ["op-r5", { workspaceName: "demo", semanticPaneId: "pane.sourc" }],
+        ["op-r6", { workspaceName: "demo", semanticPaneId: "pane.SOURCE" }],
+      ] as const) {
+        await expect(
+          runtime.create({ operationId, intent: { ...intent, target } }),
+        ).rejects.toMatchObject({
+          code: "bad_request",
+        });
+      }
+      expect(runtime.service.list().map((session) => session.chatId)).toEqual([first.chatId]);
+    });
+
+    it("a stamp's text cannot name a pane in another session (#922 review)", async () => {
+      const b = bench();
+      const sessionName = b
+        .run(["display-message", "-p", "-t", b.target.sourcePane, "#{session_name}"])
+        .trim();
+      const [, victim] = b
+        .run([
+          "new-session",
+          "-d",
+          "-s",
+          "victim",
+          "-P",
+          "-F",
+          "#{session_id}\t#{pane_id}",
+          "sleep",
+          "600",
+        ])
+        .trim()
+        .split("\t");
+      b.run([
+        "set-option",
+        "-p",
+        "-t",
+        b.target.sourcePane,
+        "@tmux_ide_pane_id",
+        `junk\n${victim}\tpane.forged`,
+      ]);
+      const runtime = await b.start({
+        workspaces: {
+          get: (name) => (name === "demo" ? { sessionName, projectDir: b.cwd } : null),
+        },
+      });
+      await expect(
+        runtime.create({
+          operationId: "op-f1",
+          intent: {
+            target: { workspaceName: "demo", semanticPaneId: "pane.forged" },
+            harness: "custom",
+            placement: "right",
+          },
+        }),
+      ).rejects.toMatchObject({ code: "bad_request" });
+      expect(runtime.service.list()).toEqual([]);
+    });
+
+    it("a stamp that cannot be set closes the chat and its pane (#922 review)", async () => {
+      const b = bench();
+      const runtime = await b.start();
+      const run = runtime["options"].run;
+      (runtime["options"] as { run: TmuxRun }).run = (args) => {
+        if (args[0] === "set-option" && args.includes("@tmux_ide_pane_id"))
+          throw new Error("no stamp");
+        return run(args);
+      };
+      const before = b.run(["list-panes", "-a", "-F", "#{pane_id}"]).trim();
+      await expect(
+        runtime.create({
+          operationId: "op-s1",
+          intent: { target: { pane: b.target.sourcePane }, harness: "custom", placement: "right" },
+        }),
+      ).rejects.toMatchObject({ code: "pane_creation_failed" });
+      expect(b.run(["list-panes", "-a", "-F", "#{pane_id}"]).trim()).toBe(before);
+      expect(runtime.service.list()).toEqual([]);
+    });
+
+    it("here never replaces a process in another session (#922 review)", async () => {
+      const b = bench();
+      const sessionName = b
+        .run(["display-message", "-p", "-t", b.target.sourcePane, "#{session_name}"])
+        .trim();
+      const [, victim] = b
+        .run([
+          "new-session",
+          "-d",
+          "-s",
+          "victim-session",
+          "-P",
+          "-F",
+          "#{session_id}\t#{pane_id}",
+          "sleep",
+          "600",
+        ])
+        .trim()
+        .split("\t");
+      b.run(["set-option", "-p", "-t", victim!, "@tmux_ide_pane_id", "pane.victim"]);
+      b.run([
+        "set-option",
+        "-p",
+        "-t",
+        b.target.sourcePane,
+        "@tmux_ide_pane_id",
+        `junk\n${victim}\tpane.forged`,
+      ]);
+      const victimPid = b.run(["display-message", "-p", "-t", victim!, "#{pane_pid}"]).trim();
+      const runtime = await b.start({
+        workspaces: {
+          get: (name) =>
+            name === "demo"
+              ? { sessionName, projectDir: b.cwd }
+              : name === "gone"
+                ? { sessionName: "victim", projectDir: b.cwd }
+                : null,
+        },
+      });
+      for (const [operationId, target] of [
+        ["op-h1", { workspaceName: "demo", semanticPaneId: "pane.forged" }],
+        ["op-h2", { workspaceName: "gone", semanticPaneId: "pane.victim" }],
+      ] as const) {
+        await runtime
+          .create({ operationId, intent: { target, harness: "custom", placement: "here" } })
+          .catch(() => undefined);
+      }
+      expect(b.run(["display-message", "-p", "-t", victim!, "#{pane_pid}"]).trim()).toBe(victimPid);
+      expect(runtime.service.list()).toEqual([]);
+    });
+
+    it("here's failure paths leave the user's pane in place (#922 review)", async () => {
+      const b = bench();
+      const split = (): string =>
+        b
+          .run([
+            "split-window",
+            "-d",
+            "-P",
+            "-F",
+            "#{pane_id}",
+            "-t",
+            b.target.sourcePane,
+            "sleep",
+            "600",
+          ])
+          .trim();
+      const alive = (pane: string): boolean =>
+        b
+          .run(["list-panes", "-s", "-t", b.target.session, "-F", "#{pane_id}"])
+          .split("\n")
+          .includes(pane);
+      const runtime = await b.start();
+      const run = runtime["options"].run;
+      let fail: ((args: readonly string[]) => "throw" | "empty" | null) | null = null;
+      (runtime["options"] as { run: TmuxRun }).run = (args) => {
+        const how = fail?.(args) ?? null;
+        if (how === "throw") throw new Error("injected");
+        const out = run(args);
+        return how === "empty" ? "" : out;
+      };
+      // window and right never touch the target pane's process.
+      const kept = split();
+      const keptPid = b.run(["display-message", "-p", "-t", kept, "#{pane_pid}"]).trim();
+      await runtime.create({
+        operationId: "op-w1",
+        intent: { target: { pane: kept }, harness: "custom", placement: "window" },
+      });
+      expect(b.run(["display-message", "-p", "-t", kept, "#{pane_pid}"]).trim()).toBe(keptPid);
+      // A taken-over pane keeps the pane on exit.
+      const taken = split();
+      await runtime.create({
+        operationId: "op-w2",
+        intent: { target: { pane: taken }, harness: "custom", placement: "here" },
+      });
+      expect(b.run(["show-options", "-p", "-v", "-t", taken, "remain-on-exit"]).trim()).toBe("on");
+      // The id stamp fails on a taken-over pane: the pane stays.
+      const unstamped = split();
+      fail = (args) =>
+        args[0] === "set-option" && args.includes("@tmux_ide_pane_id") ? "throw" : null;
+      await expect(
+        runtime.create({
+          operationId: "op-w3",
+          intent: { target: { pane: unstamped }, harness: "custom", placement: "here" },
+        }),
+      ).rejects.toMatchObject({ code: "pane_creation_failed" });
+      expect(alive(unstamped)).toBe(true);
+      // The placeholder's pid can't be read: the pane gets a shell back, without remain-on-exit.
+      const lost = split();
+      fail = (args) => (args[0] === "respawn-pane" && args.includes(";") ? "empty" : null);
+      await expect(
+        runtime.create({
+          operationId: "op-w4",
+          intent: { target: { pane: lost }, harness: "custom", placement: "here" },
+        }),
+      ).rejects.toMatchObject({ code: "pane_creation_failed" });
+      fail = null;
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      expect(alive(lost)).toBe(true);
+      expect(b.run(["show-options", "-p", "-v", "-t", lost, "remain-on-exit"]).trim()).toBe("");
+      // What it got back is a shell, not the closed chat's placeholder.
+      expect(b.run(["display-message", "-p", "-t", lost, "#{pane_start_command}"])).not.toMatch(
+        / chat chat_/u,
+      );
+      // The respawn itself fails: the pane's own process keeps running.
+      const busy = split();
+      const busyPid = b.run(["display-message", "-p", "-t", busy, "#{pane_pid}"]).trim();
+      fail = (args) => (args[0] === "respawn-pane" ? "throw" : null);
+      await expect(
+        runtime.create({
+          operationId: "op-w5",
+          intent: { target: { pane: busy }, harness: "custom", placement: "here" },
+        }),
+      ).rejects.toMatchObject({ code: "pane_creation_failed" });
+      fail = null;
+      expect(b.run(["display-message", "-p", "-t", busy, "#{pane_pid}"]).trim()).toBe(busyPid);
+      expect(b.run(["show-options", "-p", "-v", "-t", busy, "remain-on-exit"]).trim()).toBe("");
+    });
+  });
