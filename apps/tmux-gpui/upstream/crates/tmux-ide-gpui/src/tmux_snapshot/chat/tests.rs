@@ -911,3 +911,58 @@ fn tokens_between_terminal_frames_that_shrink_replay_the_rows_in_place(cx: &mut 
         );
     }
 }
+
+/// #925: the chat's background is its card's, as the terminal's card layer
+/// paints it: the focused fill while its pane is selected, the resting fill
+/// when the terminal beside it is. Moving the focus draws the chat pane
+/// again, but none of its rows.
+#[gpui::test]
+fn the_chat_background_follows_the_pane_focus_like_a_terminal(cx: &mut TestAppContext) {
+    let mut open = open(cx, true);
+    live(&mut open);
+    let Open { view, cx, .. } = open;
+    let fills = view.read_with(cx, |view, _| {
+        crate::tmux_snapshot::pane_cards::render::CardFills::of(&view.theme())
+    });
+    assert_ne!(
+        fills.focused, fills.rest,
+        "the default theme has a resting fill"
+    );
+    let chat = pane(&view, cx);
+    let fill = |cx: &mut VisualTestContext| cx.update(|_, cx| chat.read(cx).fill());
+    let rows = |cx: &mut VisualTestContext| -> Vec<usize> {
+        cx.update(|_, cx| {
+            let rows = chat.read(cx).rows().to_vec();
+            rows.iter().map(|row| row.read(cx).renders).collect()
+        })
+    };
+    // pane-a, the chat, is selected: the focused fill, as the terminal's
+    // card would have.
+    assert_eq!(fill(cx), Some(fills.focused));
+    let terminal_fill = |pane: &str, cx: &mut VisualTestContext| {
+        view.read_with(cx, |view, _| {
+            pane_panel::card_fill(pane, &view.browser_state, &view.theme())
+        })
+    };
+    assert_eq!(terminal_fill("pane-a", cx), fills.focused);
+    for (selected, chat_fill) in [("pane-b", fills.rest), ("pane-a", fills.focused)] {
+        let (before, pane_before) = (rows(cx), cx.update(|_, cx| chat.read(cx).renders));
+        view.update(cx, |view, cx| {
+            view.browser_state.selected_pane = Some(selected.into());
+            cx.notify();
+        });
+        draw(cx);
+        assert_eq!(fill(cx), Some(chat_fill), "{selected} selected");
+        assert_eq!(
+            terminal_fill("pane-a", cx),
+            chat_fill,
+            "{selected} selected"
+        );
+        assert_eq!(rows(cx), before, "a row drew for the focus change");
+        let drawn = cx.update(|_, cx| chat.read(cx).renders) - pane_before;
+        assert_eq!(
+            drawn, 1,
+            "the chat pane drew {drawn} times for the focus change"
+        );
+    }
+}
