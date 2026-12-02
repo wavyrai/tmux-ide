@@ -13,7 +13,7 @@ pub(in crate::tmux_snapshot) const RELEASES: &[(&str, &[&str])] = &[
         &[
             "Forward port… in Commands opens a remote dev server on this Mac.",
             "Saved machines on a slow SSH link stay connected instead of reconnecting.",
-            "Home reconnects by itself after the local daemon restarts.",
+            "Home reconnects by itself after this Mac's background service restarts.",
             "A Markdown reader beside a busy terminal no longer slows it down.",
         ],
     ),
