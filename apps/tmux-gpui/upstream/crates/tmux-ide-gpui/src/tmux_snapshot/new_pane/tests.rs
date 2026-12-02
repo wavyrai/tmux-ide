@@ -683,6 +683,9 @@ fn picker_text_takes_no_control_characters_and_backspace_resets_the_row(cx: &mut
     assert_eq!(cursor(&view, cx), 2);
     cx.simulate_keystrokes("backspace");
     assert_eq!(cursor(&view, cx), 0);
+    // A Control chord is not the picker's: Ctrl+Esc and Ctrl+Return choose nothing.
+    cx.simulate_keystrokes("ctrl-escape ctrl-enter");
+    assert_eq!(marked(&view, cx), vec!["pane-b"]);
 }
 
 fn cursor(view: &Entity<SnapshotView>, cx: &mut VisualTestContext) -> usize {
@@ -742,4 +745,38 @@ fn the_picker_says_where_and_the_chat_step_is_a_new_chat(cx: &mut TestAppContext
         cx.simulate_keystrokes("2");
         assert_eq!(body(&view, cx).1, "New chat");
     }
+}
+
+/// N3: ⌥ counts for its own split only: the next split, from F5, asks.
+#[gpui::test]
+fn an_option_split_leaves_no_option_for_the_next_one(cx: &mut TestAppContext) {
+    let mut open = window(cx);
+    split_and_land(&mut open, "cmd-alt-d");
+    let Open {
+        view, receiver, cx, ..
+    } = open;
+    assert!(marked(&view, cx).is_empty());
+    // pane-b now offers its own pane actions.
+    receiver.try_iter().for_each(drop);
+    cx.simulate_keystrokes("f5");
+    cx.simulate_input("split down");
+    cx.simulate_keystrokes("enter");
+    assert_eq!(
+        pane_actions(&receiver),
+        vec![serde_json::json!({"action":"split","direction":"down"})]
+    );
+    cx.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            let mut state = view.browser_state.clone();
+            state.request = view.browser_request;
+            state.pane_split = Some(PaneSplit {
+                nonce: uuid::Uuid::new_v4(),
+                created: Some("pane-a".into()),
+            });
+            state.selected_pane = Some("pane-a".into());
+            state.input_ready = true;
+            view.apply_browser_state(Some(state), cx);
+        })
+    });
+    assert_eq!(marked(&view, cx), vec!["pane-a"]);
 }

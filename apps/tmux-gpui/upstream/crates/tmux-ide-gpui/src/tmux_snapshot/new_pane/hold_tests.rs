@@ -259,3 +259,23 @@ fn a_paste_and_ime_text_go_into_the_open_picker(cx: &mut TestAppContext) {
     );
     assert_eq!(inputs(&receiver), Vec::<String>::new());
 }
+
+/// The picker waits for the hold: a publication on the new pane before the
+/// stream was seen to go away proves nothing yet, so the keys stay held and
+/// no picker shows until the re-issued stream binds them.
+#[gpui::test]
+fn the_picker_waits_until_the_hold_binds(cx: &mut TestAppContext) {
+    let Open {
+        view, receiver, cx, ..
+    } = window(cx);
+    cx.simulate_keystrokes("cmd-d");
+    cx.simulate_keystrokes("l s");
+    publish(&view, cx, |s| s.pane_split = receipt());
+    reissued(&view, cx);
+    assert!(marked(&view, cx).is_empty(), "not bound yet");
+    assert_eq!(inputs(&receiver), Vec::<String>::new());
+    reissuing(&view, cx, false);
+    reissued(&view, cx);
+    assert_eq!(picker(&view, cx).map(|p| p.0).as_deref(), Some("ls"));
+    assert_eq!(inputs(&receiver), Vec::<String>::new());
+}
