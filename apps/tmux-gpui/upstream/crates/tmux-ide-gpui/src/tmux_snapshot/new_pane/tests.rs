@@ -173,9 +173,97 @@ fn a_digit_after_text_is_text(cx: &mut TestAppContext) {
     let mut open = window(cx);
     split_and_land(&mut open, "cmd-d");
     let Open { view, cx, .. } = open;
-    cx.simulate_keystrokes("p y 3");
-    assert_eq!(picker(&view, cx).unwrap().0, "py3");
+    // "t" matches every row: a digit after it is still text, not a pick.
+    cx.simulate_keystrokes("t 1");
+    assert_eq!(picker(&view, cx).unwrap().0, "t1");
     assert_eq!(marked(&view, cx), vec!["pane-b"]);
+}
+
+/// A choice that arrives for a pane that is no longer selected types
+/// nothing: the line would go to the selected pane instead.
+#[gpui::test]
+fn a_choice_for_a_pane_not_selected_does_nothing(cx: &mut TestAppContext) {
+    let open = window(cx);
+    let Open {
+        view, receiver, cx, ..
+    } = open;
+    receiver.try_iter().for_each(drop);
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.browser_state
+                .new_panes
+                .insert("pane-b".into(), String::new());
+            view.choose_new_pane("pane-b", Choice::Run("ls".into()), window, cx);
+        })
+    });
+    assert_eq!(inputs(&receiver), Vec::<String>::new());
+    assert_eq!(marked(&view, cx), vec!["pane-b"]);
+}
+
+/// The worker's publications never carry the marks: the window keeps them.
+#[gpui::test]
+fn a_new_publication_keeps_the_picker(cx: &mut TestAppContext) {
+    let mut open = window(cx);
+    split_and_land(&mut open, "cmd-d");
+    let Open { view, cx, .. } = open;
+    cx.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            let mut state = view.browser_state.clone();
+            state.new_panes.clear();
+            state.pane_split = None;
+            view.apply_browser_state(Some(state), cx);
+        })
+    });
+    draw(cx);
+    assert_eq!(marked(&view, cx), vec!["pane-b"]);
+}
+
+/// A pane the palette split runs its command only once its shell takes
+/// input.
+#[gpui::test]
+fn the_palettes_command_waits_for_the_new_shell(cx: &mut TestAppContext) {
+    use crate::tmux_snapshot::picker::new_pane_rows::{Kind as K, Place};
+    let open = window(cx);
+    let Open {
+        view, receiver, cx, ..
+    } = open;
+    palette_choice(&view, cx, K::AgentInTerminal, Place::Right);
+    cx.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            let mut state = view.browser_state.clone();
+            state.request = view.browser_request;
+            state.pane_split = Some(PaneSplit {
+                nonce: uuid::Uuid::new_v4(),
+                created: Some("pane-b".into()),
+            });
+            state.selected_pane = Some("pane-b".into());
+            state.input_ready = false;
+            view.apply_browser_state(Some(state), cx);
+        })
+    });
+    draw(cx);
+    cx.run_until_parked();
+    assert_eq!(
+        inputs(&receiver),
+        Vec::<String>::new(),
+        "not before it is ready"
+    );
+    cx.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            let mut state = view.browser_state.clone();
+            state.input_ready = true;
+            view.apply_browser_state(Some(state), cx);
+        })
+    });
+    draw(cx);
+    cx.run_until_parked();
+    assert_eq!(
+        inputs(&receiver),
+        vec![
+            r#"pane-b:Text("claude")"#.to_owned(),
+            r#"pane-b:Key("Enter")"#.to_owned()
+        ]
+    );
 }
 
 #[gpui::test]

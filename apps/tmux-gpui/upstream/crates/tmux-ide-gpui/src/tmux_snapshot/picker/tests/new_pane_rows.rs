@@ -29,6 +29,8 @@ fn new_in_the_palette_offers_the_pane_kinds_and_tab_changes_where(cx: &mut TestA
     });
     receiver.try_iter().for_each(drop);
     cx.simulate_keystrokes("cmd-k");
+    cx.simulate_input("n");
+    cx.simulate_keystrokes("backspace");
     assert!(labels(&view, cx).is_empty(), "nothing new is asked yet");
     cx.simulate_input("new");
     assert_eq!(
