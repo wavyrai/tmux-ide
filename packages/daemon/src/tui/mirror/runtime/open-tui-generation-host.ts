@@ -39,6 +39,7 @@ import {
   type OpenTuiApplicationShellConnection,
 } from "../application-shell-daemon-connection.ts";
 import { DaemonAuthorityRebindCoordinator } from "./daemon-authority-rebind.ts";
+import { ownerActionTimeout, routeNewChatOwnerAction } from "./application-new-chat.ts";
 import type { OpenTuiRuntimeLayoutPresentation } from "./runtime-layout-presentation.ts";
 import { TerminalFastLaneRendererAdapter } from "./terminal-fast-lane-renderer-adapter.ts";
 import { CausalCellClientLedger } from "./causal-cell-client-ledger.ts";
@@ -186,8 +187,9 @@ export interface OpenTuiGenerationHost {
   dispose(): Promise<void>;
 }
 
-function productionOwnerActions(
+export function productionOwnerActions(
   readDaemon = readCanonicalDaemonInfo,
+  dispatch: typeof dispatchOwnerAction = dispatchOwnerAction,
 ): WorkspaceClientOwnerActionPort {
   return {
     async dispatch<Name extends ActionName>(request: {
@@ -198,13 +200,14 @@ function productionOwnerActions(
     }) {
       const daemon = readDaemon();
       if (!daemon || daemon.instanceId !== request.target.daemon.instanceId) return null;
-      return dispatchOwnerAction({
+      return dispatch({
         baseUrl: canonicalDaemonUrl("http", daemon.bindHostname, daemon.port),
         ownerToken: daemon.authToken ?? "",
         hostClientId: OPEN_TUI_HOST_CLIENT_ID,
         name: request.name,
         input: request.input,
         operationId: request.operationId,
+        ...ownerActionTimeout(request.name),
       });
     },
   };
@@ -321,7 +324,7 @@ function buildProductionBundle(
       requestTerminalRuntimeInventoryRefresh: () => {
         connection.transport.refreshTerminalRuntimeInventory();
       },
-      actions: connection.ownerActions ?? productionOwnerActions(readDaemon),
+      actions: routeNewChatOwnerAction(connection, productionOwnerActions(readDaemon), readDaemon),
     },
   });
   fastLane = createOpenTuiWorkspaceTerminalFastLane(

@@ -73,6 +73,17 @@ describe("pane menu interaction owner", () => {
     }
   });
 
+  it("offers New chat with the N accelerator", () => {
+    const f = fixture();
+    try {
+      f.owner.handleKey("n");
+      expect(f.onAction).toHaveBeenCalledExactlyOnceWith("pane.a", "new-chat", "Agent");
+      expect(f.owner.ownsInput()).toBe(false);
+    } finally {
+      f.dispose();
+    }
+  });
+
   it("retires stale menus when the pane disappears or the renderer generation changes", () => {
     const f = fixture();
     try {
