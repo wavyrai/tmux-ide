@@ -660,7 +660,24 @@ fn picker_text_takes_no_control_characters_and_backspace_resets_the_row(cx: &mut
     let mut open = window(cx);
     split_and_land(&mut open, "cmd-d");
     let Open { view, cx, .. } = open;
-    cx.simulate_keystrokes("a tab b");
+    cx.simulate_keystrokes("a tab ctrl-x b");
+    assert_eq!(picker(&view, cx).unwrap().0, "ab");
+    // A key whose text has a control character in it types nothing.
+    cx.update(|window, cx| {
+        let view = view.read(cx);
+        let panel = view.panels.get("pane-b").unwrap();
+        let panel = panel.as_any().downcast_ref::<PickerPanel>().unwrap();
+        let body = panel.body_entity().clone();
+        let mut keystroke = Keystroke::parse("x").unwrap();
+        keystroke.key_char = Some("x\u{7}".into());
+        let event = KeyDownEvent {
+            keystroke,
+            is_held: false,
+            prefer_character_input: false,
+            layout: None,
+        };
+        body.update(cx, |picker, cx| picker.key(&event, window, cx));
+    });
     assert_eq!(picker(&view, cx).unwrap().0, "ab");
     cx.simulate_keystrokes("backspace backspace t down down");
     assert_eq!(cursor(&view, cx), 2);

@@ -188,6 +188,39 @@ fn a_return_typed_early_runs_the_typed_command(cx: &mut TestAppContext) {
     );
 }
 
+/// Keys typed after an early Return go to the shell after the command; an
+/// early Return on "chat" opens the agent step; an early Esc keeps the
+/// shell, which gets the keys after it.
+#[gpui::test]
+fn keys_after_an_early_return_or_esc_go_where_it_chose(cx: &mut TestAppContext) {
+    for (typed, picker_after, shell) in [
+        ("l s enter p w d", None, "ls⏎pwd"),
+        ("c h a t enter", Some(Step::Agent), ""),
+        ("l s escape p w d", None, "pwd"),
+    ] {
+        let Open {
+            view, receiver, cx, ..
+        } = window(cx);
+        cx.simulate_keystrokes("cmd-d");
+        cx.simulate_keystrokes(typed);
+        reissuing(&view, cx, true);
+        reissued(&view, cx);
+        assert_eq!(picker(&view, cx).map(|p| p.1), picker_after, "{typed}");
+        let sent: String = receiver
+            .try_iter()
+            .filter_map(|c| match c {
+                browser::Command::Input { id, input, .. } if id == "pane-b" => match input {
+                    keys::Input::Text(t) => Some(t),
+                    keys::Input::Key(k) if k == "Enter" => Some("⏎".into()),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .collect();
+        assert_eq!(sent, shell, "{typed}");
+    }
+}
+
 /// PK3: a paste typed before the picker shows is its text.
 #[gpui::test]
 fn a_paste_typed_early_is_the_pickers_text(cx: &mut TestAppContext) {
