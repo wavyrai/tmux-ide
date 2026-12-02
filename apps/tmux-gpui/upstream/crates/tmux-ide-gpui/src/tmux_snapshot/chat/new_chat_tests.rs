@@ -203,4 +203,10 @@ fn a_chat_in_another_window_is_asked_for_once(cx: &mut TestAppContext) {
         vec!["pane-c"],
         "asked once, not on every frame"
     );
+    // Each pass that lands the chat before the worker moves asks nothing more.
+    for _ in 0..3 {
+        cx.update(|window, cx| view.update(cx, |view, cx| view.land_new_chat(window, cx)));
+        cx.run_until_parked();
+    }
+    assert!(selected(&receiver).is_empty(), "no second request");
 }
