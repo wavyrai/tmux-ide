@@ -61,6 +61,21 @@ describe("canonical workspace routing", () => {
     for (const [, init] of request.mock.calls) expect(init?.signal).toBeInstanceOf(AbortSignal);
   });
 
+  it("sends the daemon's credential on both catalog versions", async () => {
+    const withToken = { ...daemon, authToken: "owner-credential-0123456789" };
+    const request = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json(catalog))
+      .mockResolvedValueOnce(Response.json({ ...catalog, version: 3 }));
+    await fetchCanonicalWorkspaceRouting(withToken, request);
+    await fetchCanonicalLiveWorkspaceRouting(withToken, request);
+    for (const [, init] of request.mock.calls) {
+      expect(new Headers(init?.headers).get("Authorization")).toBe(
+        "Bearer owner-credential-0123456789",
+      );
+    }
+  });
+
   it("does not retry a non-timeout catalog failure", async () => {
     const request = vi.fn<typeof fetch>().mockRejectedValue(new TypeError("connection failed"));
 

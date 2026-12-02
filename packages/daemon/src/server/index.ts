@@ -83,16 +83,12 @@ export async function startDeprecatedServer(options: {
   return { ...running, tokenFile };
 }
 
-function bearerOrQueryToken(req: import("node:http").IncomingMessage): string | null {
+/** Only the Authorization header: a `?token=` in the URL is never read. */
+function bearerToken(req: import("node:http").IncomingMessage): string | null {
   const authorizations = rawHeaderValues(req, "authorization");
   if (authorizations.length > 1) return null;
   const header = authorizations[0];
-  if (header?.startsWith("Bearer ")) return header.slice("Bearer ".length);
-  try {
-    return new URL(req.url ?? "/", "http://localhost").searchParams.get("token");
-  } catch {
-    return null;
-  }
+  return header?.startsWith("Bearer ") ? header.slice("Bearer ".length) : null;
 }
 
 export async function start(
@@ -120,7 +116,7 @@ export async function start(
       return;
     }
 
-    if (!secretMatches(bearerOrQueryToken(req), options.token)) {
+    if (!secretMatches(bearerToken(req), options.token)) {
       socket.end("HTTP/1.1 401 Unauthorized\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
       return;
     }

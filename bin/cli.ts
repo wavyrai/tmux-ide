@@ -381,7 +381,7 @@ ${bold("Pane Messaging:")}
 
 ${bold("Server:")}
   ${cyan("tmux-ide serve")} [socket-path]         ${dim("Foreground owner-only local NDJSON control socket")}
-  ${cyan("tmux-ide command-center")} [--port N] [--host H]  ${dim("Command-center HTTP API; loopback unless --host, which needs a token")}
+  ${cyan("tmux-ide command-center")} [--port N] [--host H]  ${dim("Command-center HTTP API; loopback unless --host; token required")}
   ${cyan("tmux-ide server")} --allow-deprecated [--port N]  ${dim("Deprecated loopback PTY server; token required")}
 
 ${bold("Discover (in the TUI):")}

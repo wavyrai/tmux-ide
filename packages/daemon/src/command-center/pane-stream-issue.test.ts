@@ -25,7 +25,9 @@ const IDENTITY = {
 } as const;
 const OWNER_TOKEN = "owner-only-token";
 const REMOTE_TOKEN = "remotely-shared-token";
-const ORIGIN = "http://127.0.0.1:5173";
+// The app's renderer origin. A web page's origin (http, https, file, null)
+// is refused before the route by the daemon's browser-origin check (#913).
+const ORIGIN = "tmux-ide://app";
 const REQUEST_ID = "10000000-0000-4000-8000-000000000001";
 const roots: string[] = [];
 

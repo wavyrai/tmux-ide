@@ -1,7 +1,6 @@
 import { createServer, type Server } from "node:http";
 import { getRequestListener } from "@hono/node-server";
 import { createApp, type CreateAppOptions } from "./server.ts";
-import { isLoopbackBindHostname } from "./browser-origin-policy.ts";
 import { AuthService } from "../lib/auth/auth-service.ts";
 import type { AuthConfig } from "../lib/auth/types.ts";
 import {
@@ -10,13 +9,13 @@ import {
   writeAccessTokenFile,
 } from "../lib/local-access-token.ts";
 
-/** Read by a non-loopback command center as its access token, when set. */
+/** Read by the command center as its access token, when set. */
 export const COMMAND_CENTER_TOKEN_ENV = "TMUX_IDE_COMMAND_CENTER_TOKEN";
 const COMMAND_CENTER_TOKEN_FILE = "command-center-token";
 
 export interface CommandCenterOptions {
   port?: number;
-  /** Defaults to loopback. Any other host requires an access token. */
+  /** Defaults to loopback. */
   hostname?: string;
   /** The access token; else `TMUX_IDE_COMMAND_CENTER_TOKEN`; else generated. */
   token?: string;
@@ -30,8 +29,8 @@ export interface CommandCenterOptions {
 
 export interface CommandCenterAccess {
   readonly hostname: string;
-  /** null on loopback: the API then serves this machine only. */
-  readonly token: string | null;
+  /** Every /api request needs it, on loopback too. */
+  readonly token: string;
   /** Set when the token was generated and written to this file. */
   readonly tokenFile: string | null;
 }
@@ -61,15 +60,15 @@ export function commandCenterOptionsFromArgs(values: {
 }
 
 /**
- * The command center's access decision: loopback serves without a token; any
- * other host needs one, generated and written to a 0600 file if none is given.
+ * The command center's access decision. Every bind needs a token, loopback
+ * included, because any local account can reach loopback. One is generated
+ * and written to a 0600 file if none is given.
  */
 export function resolveCommandCenterAccess(
   options: Pick<CommandCenterOptions, "hostname" | "token" | "tokenFile">,
   env: NodeJS.ProcessEnv = process.env,
 ): CommandCenterAccess {
   const hostname = options.hostname ?? "127.0.0.1";
-  if (isLoopbackBindHostname(hostname)) return { hostname, token: null, tokenFile: null };
   // An empty value counts as unset; a blank or short one is refused.
   const given = options.token || env[COMMAND_CENTER_TOKEN_ENV] || null;
   if (given !== null && given.trim().length < MIN_GIVEN_TOKEN_LENGTH) {
@@ -89,7 +88,7 @@ export function commandCenterStartupLines(access: CommandCenterAccess, port: num
   if (access.tokenFile) {
     lines.push(`Access token written to ${access.tokenFile} (readable only by you).`);
     lines.push('Send it as "Authorization: Bearer <token>" on every /api request.');
-  } else if (access.token) {
+  } else {
     lines.push(
       `Send the token from ${COMMAND_CENTER_TOKEN_ENV} as "Authorization: Bearer <token>" on every /api request.`,
     );
@@ -105,8 +104,10 @@ export function createCommandCenterApp(
   const appOpts: CreateAppOptions = {
     remoteAccess: {
       bindHostname: access.hostname,
+      // The remote token counts only beyond loopback; the bypass slot makes
+      // the same token required on every bind.
       token: access.token,
-      localBypassToken: null,
+      localBypassToken: access.token,
       ownerToken: null,
     },
   };

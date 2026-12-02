@@ -20,7 +20,9 @@ const IDENTITY = {
 } as const;
 const OWNER_TOKEN = "owner-only-token";
 const REMOTE_TOKEN = "remotely-shared-token";
-const ORIGIN = "http://127.0.0.1:5173";
+// The app's renderer origin. A web page's origin (http, https, file, null)
+// is refused before the route by the daemon's browser-origin check (#913).
+const ORIGIN = "tmux-ide://app";
 const REQUEST_ID = "10000000-0000-4000-8000-000000000001";
 const roots: string[] = [];
 
@@ -143,8 +145,6 @@ describe("owner terminal attachment issue route", () => {
       `${TERMINAL_ATTACHMENT_ISSUE_PATH}?token=${REMOTE_TOKEN}`,
     ],
     ["missing Origin", { Origin: "" }, TERMINAL_ATTACHMENT_ISSUE_PATH],
-    ["opaque null Origin", { Origin: "null" }, TERMINAL_ATTACHMENT_ISSUE_PATH],
-    ["file Origin", { Origin: "file://" }, TERMINAL_ATTACHMENT_ISSUE_PATH],
     [
       "wrong request correlation",
       { "X-Tmux-Ide-Request-Id": crypto.randomUUID() },
@@ -162,6 +162,22 @@ describe("owner terminal attachment issue route", () => {
       }),
     );
     expect(result).toMatchObject({ status: "error" });
+    expect(issue).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["a web page", "http://127.0.0.1:5173"],
+    ["an opaque null Origin", "null"],
+    ["a file Origin", "file://"],
+  ])("refuses %s before the route, without invoking admission", async (_label, origin) => {
+    const issue = vi.fn();
+    const app = appWith({ issue });
+    const response = await app.request(TERMINAL_ATTACHMENT_ISSUE_PATH, {
+      method: "POST",
+      headers: headers({ Origin: origin }),
+      body: JSON.stringify(mutation()),
+    });
+    expect(response.status).toBe(403);
     expect(issue).not.toHaveBeenCalled();
   });
 

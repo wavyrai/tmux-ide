@@ -6,7 +6,8 @@ All notable changes to this project will be documented in this file.
 
 Command center and deprecated server:
 
-- `tmux-ide command-center` listens on 127.0.0.1 by default (it was 0.0.0.0). `--host <H>` picks another address; any address other than loopback needs a token on every `/api` request: `TMUX_IDE_COMMAND_CENTER_TOKEN`, or one written to `~/.tmux-ide/command-center-token`. If you reached the command center from another machine, start it with `--host` and send the token.
+- `tmux-ide command-center` listens on 127.0.0.1 by default (it was 0.0.0.0). `--host <H>` picks another address. Every `/api` request needs a token, on loopback too: `TMUX_IDE_COMMAND_CENTER_TOKEN`, or one written to `~/.tmux-ide/command-center-token`. If you reached the command center from another machine, start it with `--host` and send the token.
+- The daemon's `/api/*` routes need a credential on loopback too: `Authorization: Bearer <authToken>` from `~/.tmux-ide/daemon.json`, as every shipped client already sends. A local script that called them without it now gets 401. A token in the URL (`?token=`) is no longer read anywhere.
 - `tmux-ide server` (deprecated) starts only with `--allow-deprecated`, and every `/ws/pty` connection needs the token it writes to `~/.tmux-ide/server-token`. Use `tmux-ide --headless` instead.
 
 Installer:
