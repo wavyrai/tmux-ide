@@ -93,7 +93,9 @@ export interface ProbeClaudeLoginOptions {
  */
 export function claudeCommands(env: NodeJS.ProcessEnv): string[] {
   const home = env.HOME?.trim();
-  const installs = home ? [join(home, ".local/bin/claude"), join(home, ".claude/local/claude")] : [];
+  const installs = home
+    ? [join(home, ".local/bin/claude"), join(home, ".claude/local/claude")]
+    : [];
   return ["claude", ...installs, "/opt/homebrew/bin/claude", "/usr/local/bin/claude"];
 }
 
