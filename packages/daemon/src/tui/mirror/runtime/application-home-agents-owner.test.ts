@@ -279,6 +279,17 @@ describe("resident agent Home composition", () => {
     try {
       expect(navigation.paletteCommands.commands()).toContainEqual(terminal);
       expect(navigation.paletteCommands.disabledReason(terminal)).toBe("Select a live pane first");
+      // The pane menu's split still opens the list; its rows say why they are disabled.
+      expect(navigation.paletteCommands.disabledReason("new-pane-right")).toBeNull();
+      const tooLong = {
+        kind: "new-pane",
+        pane: "run",
+        direction: "right",
+        disabledReason: "Too long to run from here; paste it into a terminal",
+      } as const;
+      focused = "pane.exact";
+      expect(navigation.paletteCommands.disabledReason(tooLong)).toBe(tooLong.disabledReason);
+      focused = null;
       navigation.paletteCommands.activate(terminal, "keyboard");
       expect(dispatch).not.toHaveBeenCalled();
       focused = "pane.exact";

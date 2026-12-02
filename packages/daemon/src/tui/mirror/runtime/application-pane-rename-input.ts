@@ -13,14 +13,25 @@ export type ApplicationPaneRenameKeyAction =
   | { readonly kind: "cancel" }
   | { readonly kind: "block" };
 
-function appendBounded(current: string, input: string): string {
-  const clean = [...stripVTControlCharacters(input)]
+function printable(input: string): string {
+  return [...stripVTControlCharacters(input)]
     .filter((character) => {
       const codePoint = character.codePointAt(0);
       return codePoint !== undefined && codePoint > 0x1f && codePoint !== 0x7f;
     })
     .join("");
-  return [...`${current}${clean}`].slice(0, APPLICATION_PANE_NAME_MAX_LENGTH).join("");
+}
+
+function appendBounded(current: string, input: string): string {
+  return [...`${current}${printable(input)}`].slice(0, APPLICATION_PANE_NAME_MAX_LENGTH).join("");
+}
+
+/** Whether pasting `bytes` after `value` loses characters to the length cap. */
+export function applicationPaneRenamePasteOverflows(value: string, bytes: Uint8Array): boolean {
+  return (
+    [...value].length + [...printable(Buffer.from(bytes).toString("utf8"))].length >
+    APPLICATION_PANE_NAME_MAX_LENGTH
+  );
 }
 
 export function applicationPaneRenameKeyAction(

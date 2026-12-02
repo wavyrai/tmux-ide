@@ -9,8 +9,10 @@ import {
 } from "./application-palette-input.ts";
 import { runInTerminalCommands } from "../workspace/new-pane-commands.ts";
 import {
+  APPLICATION_PANE_NAME_MAX_LENGTH,
   applicationPaneRenameKeyAction,
   applicationPaneRenamePaste,
+  applicationPaneRenamePasteOverflows,
 } from "./application-pane-rename-input.ts";
 
 /** Query/selection/input only. No physical listeners or terminal subscriptions. */
@@ -28,6 +30,9 @@ export function createApplicationPaletteSearchOwner(options: {
   const [normal, setNormal] = createSignal(false);
   const [help, setHelp] = createSignal(false);
   const [query, setQuery] = createSignal("");
+  // The query lost typed or pasted characters to its length cap, so it must
+  // never run as a command (#922). Cleared only when the query is emptied.
+  const [cut, setCut] = createSignal(false);
   const [selectedId, setSelectedId] = createSignal<string | null>(null);
   const readCommands = () => {
     const offered = options
@@ -36,7 +41,7 @@ export function createApplicationPaletteSearchOwner(options: {
         (c) => !localOnly() || typeof c === "string" || !c.fleet || c.fleet.machineId === "local",
       );
     const matched = filterApplicationCommands(offered, query());
-    return matched.length > 0 ? matched : runInTerminalCommands(offered, query());
+    return matched.length > 0 ? matched : runInTerminalCommands(offered, query(), cut());
   };
   // Closed overlays must not subscribe to catalog churn. Explicit reads still
   // resolve current commands, including reset() before the open action commits.
@@ -54,6 +59,10 @@ export function createApplicationPaletteSearchOwner(options: {
     if (id !== selectedId()) options.onChange();
     setSelectedId(id);
   };
+  const edit = (value: string, overflowed: boolean) => {
+    setCut(value !== "" && (cut() || overflowed));
+    updateQuery(value);
+  };
   const updateQuery = (value: string) => {
     if (value === query()) return;
     options.onChange();
@@ -63,7 +72,7 @@ export function createApplicationPaletteSearchOwner(options: {
   return {
     query,
     setViewport,
-    setQuery: updateQuery,
+    setQuery: (value: string) => edit(value, false),
     keyboardHint: () =>
       (localOnly() ? "LOCAL ONLY · ^H all hosts · " : "") +
       (help()
@@ -78,6 +87,7 @@ export function createApplicationPaletteSearchOwner(options: {
       setNormal(false);
       setHelp(false);
       setQuery("");
+      setCut(false);
       setSelectedId(null);
       select(index);
     },
@@ -156,14 +166,22 @@ export function createApplicationPaletteSearchOwner(options: {
         if (!event.repeated && event.eventType !== "repeat")
           options.activate(action.command, "keyboard");
       } else {
-        const edit = applicationPaneRenameKeyAction(event, query());
-        if (edit.kind === "update") updateQuery(edit.value);
+        const change = applicationPaneRenameKeyAction(event, query());
+        // An unchanged update at the cap is a typed character the cap dropped.
+        if (change.kind === "update")
+          edit(
+            change.value,
+            change.value === query() && [...query()].length >= APPLICATION_PANE_NAME_MAX_LENGTH,
+          );
       }
       return true;
     },
     handlePaste(bytes: Uint8Array) {
       if (!options.open()) return false;
-      updateQuery(applicationPaneRenamePaste(query(), bytes));
+      edit(
+        applicationPaneRenamePaste(query(), bytes),
+        applicationPaneRenamePasteOverflows(query(), bytes),
+      );
       return true;
     },
   };

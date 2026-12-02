@@ -12,7 +12,11 @@ export interface ApplicationNewPanePaletteCommand {
   readonly direction: NewPaneDirection;
   /** The command a "Run <text> in a terminal" row types into the new pane. */
   readonly text?: string;
+  /** Set on the row shown instead of Run when the typed text was cut short. */
+  readonly disabledReason?: string;
 }
+
+export const RUN_TOO_LONG = "Too long to run from here; paste it into a terminal";
 
 const PICKED: readonly Exclude<NewPaneKind, "run">[] = ["terminal", "chat", "agent"];
 
@@ -53,6 +57,12 @@ export function newPaneDescription(command: ApplicationNewPanePaletteCommand): {
   label: string;
   detail: string;
 } {
+  if (command.disabledReason)
+    return {
+      id: JSON.stringify([command.kind, command.pane, command.direction, command.disabledReason]),
+      label: command.disabledReason,
+      detail: DETAIL[command.pane],
+    };
   const what =
     command.pane === "run"
       ? `Run ${terminalSafe(command.text ?? "", 200)} in a terminal`
@@ -66,14 +76,18 @@ export function newPaneDescription(command: ApplicationNewPanePaletteCommand): {
 
 /**
  * Typed text that matches no command can still be run: one row per direction,
- * offered only where the new-pane list is offered.
+ * offered only where the new-pane list is offered. Text the query's length cap
+ * cut short never runs; one disabled row says why instead.
  */
 export function runInTerminalCommands(
   offered: readonly unknown[],
   query: string,
+  cut = false,
 ): ApplicationNewPanePaletteCommand[] {
   const text = query.trim();
   if (!text || !offered.some(isNewPaneCommand)) return [];
+  if (cut)
+    return [{ kind: "new-pane", pane: "run", direction: "right", disabledReason: RUN_TOO_LONG }];
   return (["right", "down"] as const).map((direction) => ({
     kind: "new-pane",
     pane: "run",

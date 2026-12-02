@@ -37,6 +37,7 @@ export function createApplicationNewPane(options: {
   const createOperationId = options.createOperationId ?? randomUUID;
   const newChat = options.newChat ?? createApplicationNewChat(options);
   return async (choice) => {
+    if (choice.disabledReason) return choice.disabledReason;
     const active = options.generation();
     const workspaceName = active?.connection?.workspaceName ?? null;
     if (active?.status !== "live" || !active.client || !workspaceName)
@@ -58,6 +59,10 @@ export function createApplicationNewPane(options: {
     } catch (error) {
       return `New pane failed: ${errorText(error)}`;
     }
+    // As interaction.splitPane: a reconnect during the split retires this
+    // generation, so nothing is typed through it and no focus moves.
+    if (options.generation() !== active)
+      return "New pane not confirmed: terminal workspace reconnected";
     if (!created) return "The daemon did not confirm the split.";
     const text = choice.pane === "agent" ? AGENT_IN_A_TERMINAL_COMMAND : choice.text;
     let note = choice.pane === "terminal" ? `split pane ${choice.direction}` : "";

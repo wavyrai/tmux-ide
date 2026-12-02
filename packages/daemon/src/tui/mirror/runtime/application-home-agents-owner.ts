@@ -410,8 +410,13 @@ export function createApplicationHomeNavigationOwner(options: {
     targetKey: () =>
       `${applicationGenerationNavigationKey(options.sessionOwner()?.snapshot() ?? null)}:${options.focusedPane()}`,
     disabledReason: (command) => {
-      if (typeof command === "object" && command.kind === "plugin-form")
-        return command.disabledReason ?? null;
+      if (
+        typeof command === "object" &&
+        (command.kind === "plugin-form" || command.kind === "new-pane") &&
+        command.disabledReason
+      )
+        return command.disabledReason;
+      if (typeof command === "object" && command.kind === "plugin-form") return null;
       if (typeof command === "object" && command.fleet?.disabled)
         return "Machine or session unavailable";
       if (

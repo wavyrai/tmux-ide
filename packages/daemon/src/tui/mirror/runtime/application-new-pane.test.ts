@@ -149,6 +149,77 @@ describe("new pane: what each choice asks the daemon for", () => {
     expect(f.selectPane).toHaveBeenCalledExactlyOnceWith("pane.new");
   });
 
+  it("gives each action its own fresh UUID v4 operation id by default", async () => {
+    const dispatch = vi.fn(async (command: Command) => ({
+      kind: "owner-action",
+      operationId: command.operationId,
+      result: { semanticPaneId: "pane.new" },
+    }));
+    const generation = {
+      status: "live",
+      connection: { workspaceName: "workspace.alpha" },
+      client: { dispatch },
+    };
+    const newPane = createApplicationNewPane({
+      generation: () => generation as never,
+      focusedPane: () => "pane.main",
+      selectPane: () => undefined,
+    });
+    await newPane(choice("agent"));
+    await newPane(choice("terminal"));
+    const ids = dispatch.mock.calls.map(([command]) => command.operationId);
+    expect(dispatch.mock.calls.map(([command]) => command.name)).toEqual([
+      "workspace.window.split",
+      "workspace.pane.send",
+      "workspace.window.split",
+    ]);
+    for (const id of ids)
+      expect(id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u);
+    expect(new Set(ids).size).toBe(3);
+  });
+
+  it("types nothing and moves no focus when the workspace reconnected during the split", async () => {
+    let generation = {
+      status: "live",
+      connection: { workspaceName: "workspace.alpha" },
+      client: { dispatch: vi.fn() },
+    };
+    const dispatch = vi.fn(async (command: Command) => {
+      generation = { ...generation };
+      return {
+        kind: "owner-action",
+        operationId: command.operationId,
+        result: { semanticPaneId: "pane.new" },
+      };
+    });
+    generation.client.dispatch = dispatch;
+    const selectPane = vi.fn();
+    const newPane = createApplicationNewPane({
+      generation: () => generation as never,
+      focusedPane: () => "pane.main",
+      selectPane,
+      createOperationId: () => "op",
+    });
+    await expect(newPane(choice("agent"))).resolves.toBe(
+      "New pane not confirmed: terminal workspace reconnected",
+    );
+    expect(dispatch).toHaveBeenCalledTimes(1);
+    expect(selectPane).not.toHaveBeenCalled();
+  });
+
+  it("runs nothing for the too-long row", async () => {
+    const f = fixture();
+    await expect(
+      f.newPane({
+        kind: "new-pane",
+        pane: "run",
+        direction: "right",
+        disabledReason: "Too long to run from here; paste it into a terminal",
+      }),
+    ).resolves.toBe("Too long to run from here; paste it into a terminal");
+    expect(f.dispatch).not.toHaveBeenCalled();
+  });
+
   it("sends nothing without a focused pane", async () => {
     const f = fixture({ focused: null });
     await expect(f.newPane(choice("agent"))).resolves.toBe("New pane: select a pane first.");
@@ -204,6 +275,8 @@ describe("new pane: what each choice asks the daemon for", () => {
     expect(f.selectPane).toHaveBeenCalledExactlyOnceWith("pane.new");
   });
 });
+
+const key = (name: string) => ({ name, ctrl: false, meta: false, shift: false });
 
 describe("new pane: the palette list", () => {
   const searchOwner = (commands: readonly ApplicationPaletteCommand[]) =>
@@ -270,6 +343,52 @@ describe("new pane: the palette list", () => {
     expect(applicationCommandDescription(owner.commands()[0]!).label).toBe(
       "Run qzx --watch in a terminal · split right",
     );
+  });
+
+  const LONG =
+    "rm -rf /Users/someone/projects/website/build/output/static/assets/generated-thumbnails-cache";
+  const TOO_LONG = {
+    kind: "new-pane",
+    pane: "run",
+    direction: "right",
+    disabledReason: "Too long to run from here; paste it into a terminal",
+  };
+
+  it("never offers to run a pasted command that the query cut short", () => {
+    expect([...LONG]).toHaveLength(92);
+    const owner = searchOwner(applicationPaletteCommands(null));
+    owner.handlePaste(Buffer.from(LONG));
+    expect([...owner.query()]).toHaveLength(80);
+    expect(owner.commands()).toEqual([TOO_LONG]);
+    expect(applicationCommandDescription(owner.commands()[0]!).label).toBe(
+      "Too long to run from here; paste it into a terminal",
+    );
+  });
+
+  it("keeps a cut query unrunnable while it is edited, until it is cleared", () => {
+    const owner = searchOwner(applicationPaletteCommands(null));
+    owner.handlePaste(Buffer.from(LONG));
+    owner.handleKey(key("backspace"));
+    expect(owner.commands()).toEqual([TOO_LONG]);
+    owner.handleKey({ ...key("u"), ctrl: true });
+    owner.handlePaste(Buffer.from("qzx"));
+    expect(owner.commands()[0]).toMatchObject({ pane: "run", text: "qzx" });
+  });
+
+  it("refuses a command typed past the limit, but runs one of exactly 80 characters", () => {
+    const exact = `qzx ${"a".repeat(76)}`;
+    const owner = searchOwner(applicationPaletteCommands(null));
+    for (const character of exact) owner.handleKey(key(character === " " ? "space" : character));
+    expect(owner.query()).toBe(exact);
+    expect(owner.commands()[0]).toEqual({
+      kind: "new-pane",
+      pane: "run",
+      direction: "right",
+      text: exact,
+    });
+    owner.handleKey(key("b"));
+    expect(owner.query()).toBe(exact);
+    expect(owner.commands()).toEqual([TOO_LONG]);
   });
 
   it("does not offer Run when something matches, or where no new pane is offered", () => {
