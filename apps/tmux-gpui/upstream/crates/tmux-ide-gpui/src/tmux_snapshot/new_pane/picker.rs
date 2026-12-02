@@ -401,9 +401,11 @@ impl Picker {
                 .pb_2()
                 .border_b_1()
                 .border_color(p.border_faint)
-                .child(query.flex_1())
+                // The prompt or the typed text keeps its width; the where
+                // line, secondary, gives way first (#929).
+                .child(query.flex_grow(1.))
                 .child(
-                    div()
+                    shrinking(div(), 1000.)
                         .debug_selector(|| "new-pane-where".into())
                         .flex()
                         .min_w_0()

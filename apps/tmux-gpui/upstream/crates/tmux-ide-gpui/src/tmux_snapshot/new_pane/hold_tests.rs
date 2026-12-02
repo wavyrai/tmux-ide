@@ -195,6 +195,8 @@ fn a_return_typed_early_runs_the_typed_command(cx: &mut TestAppContext) {
 fn keys_after_an_early_return_or_esc_go_where_it_chose(cx: &mut TestAppContext) {
     for (typed, picker_after, shell) in [
         ("l s enter p w d", None, "ls⏎pwd"),
+        // A Backspace among the early keys edits the text, as in the picker.
+        ("l s s backspace enter", None, "ls⏎"),
         ("c h a t enter", Some(Step::Agent), ""),
         ("l s escape p w d", None, "pwd"),
     ] {

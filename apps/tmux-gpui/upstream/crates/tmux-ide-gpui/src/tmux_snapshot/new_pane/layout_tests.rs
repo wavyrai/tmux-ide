@@ -155,16 +155,51 @@ fn the_machine_shortens_before_the_place(cx: &mut TestAppContext) {
         machine > px(10.),
         "with room the machine shows: {machine:?}"
     );
-    // Long typed text takes the room the where line leaves, not its room.
-    let (mut typed, _) = layout_at(cx, 800., Shown::Typed, "Right of cargo test");
-    let typed_place = typed.debug_bounds("new-pane-place").unwrap().size.width;
-    assert!(
-        typed_place >= place - px(0.5),
-        "{typed_place:?} of {place:?}"
-    );
     assert!(narrow_machine < machine, "the machine shortens");
     assert!(
         narrow_machine < px(1.) || narrow_place >= place - px(0.5),
         "the place keeps its width while the machine still has some: {narrow_place:?} of {place:?}, machine {narrow_machine:?}"
     );
+}
+
+/// The prompt's width as one unbroken line in the window's font, at the
+/// picker's 13 px.
+fn natural(vcx: &mut VisualTestContext, text: &'static str) -> Pixels {
+    vcx.update(|window, _| {
+        let style = window.text_style();
+        let run = TextRun {
+            len: text.len(),
+            font: style.font(),
+            color: style.color,
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
+        window
+            .text_system()
+            .shape_line(text.into(), px(13.), &[run], None)
+            .width
+    })
+}
+
+/// #929's rule (review of #517, item 2): the where line is secondary, so in
+/// a narrow pane it gives way before the prompt, which shows whole.
+#[gpui::test]
+fn the_where_line_gives_way_before_the_prompt(cx: &mut TestAppContext) {
+    let (mut wide, _) = layout(cx, 800., Shown::List);
+    let full_where = wide.debug_bounds("new-pane-where").unwrap().size.width;
+    for width in [320., 400.] {
+        let (mut vcx, _) = layout(cx, width, Shown::List);
+        let prompt = natural(&mut vcx, "Choose a pane, or type a command");
+        let query = vcx.debug_bounds("new-pane-query").unwrap().size.width;
+        let place = vcx.debug_bounds("new-pane-where").unwrap().size.width;
+        assert!(
+            query >= prompt - px(0.5),
+            "{width}: the prompt shows whole, {query:?} of {prompt:?}"
+        );
+        assert!(
+            place < full_where,
+            "{width}: the where line gives way, {place:?} of {full_where:?}"
+        );
+    }
 }
