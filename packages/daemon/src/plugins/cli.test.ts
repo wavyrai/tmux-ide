@@ -504,4 +504,17 @@ describe("the real io's built-in dispatch", () => {
     );
     expect(bridge.tryDispatchAction).not.toHaveBeenCalled();
   });
+
+  it("asks the bridge for a guard's words, so action run can show them (#922)", async () => {
+    bridge.tryDispatchAction.mockResolvedValueOnce({ stopping: true } as never);
+    const io = await defaultPluginCliIo();
+    await expect(io.dispatchBuiltin("daemon.shutdown", {})).resolves.toEqual({ stopping: true });
+    expect(bridge.tryDispatchAction).toHaveBeenCalledWith(
+      "daemon.shutdown",
+      {},
+      {
+        reportGuardRefusal: true,
+      },
+    );
+  });
 });

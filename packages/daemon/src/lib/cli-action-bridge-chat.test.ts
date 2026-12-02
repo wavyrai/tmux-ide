@@ -100,6 +100,7 @@ describe("the CLI bridge and workspace.chat.create", () => {
     try {
       const refused = await tryDispatchAction("workspace.chat.create", INPUT, {
         autostart: false,
+        reportGuardRefusal: true,
       }).catch((error: unknown) => error);
       expect(refused).toBeInstanceOf(CliActionInvocationError);
       expect((refused as CliActionInvocationError).message).toBe("A daemon credential is required");
@@ -127,6 +128,7 @@ describe("the CLI bridge and workspace.chat.create", () => {
       try {
         const outcome = await tryDispatchAction("workspace.chat.create", INPUT, {
           autostart: false,
+          reportGuardRefusal: true,
         }).catch((error: unknown) => error);
         if (refused) {
           expect(outcome, String(status)).toBeInstanceOf(CliActionInvocationError);
@@ -138,6 +140,27 @@ describe("the CLI bridge and workspace.chat.create", () => {
       } finally {
         restore();
       }
+    }
+  });
+
+  it("leaves config set its local fallback: a guard's refusal is still null there (#922 PM)", async () => {
+    const fetch = vi.fn(async () =>
+      Response.json({ error: "A daemon credential is required" }, { status: 401 }),
+    );
+    const restore = __setCliActionBridgeDepsForTests({
+      fetch: fetch as typeof globalThis.fetch,
+      readCanonicalDaemonInfo: () => CANONICAL,
+      isCanonicalDaemonAlive: async () => true,
+    });
+    try {
+      await expect(
+        tryDispatchAction("config.set", { path: "name", value: "demo" }, { autostart: false }),
+      ).resolves.toBeNull();
+      await expect(
+        tryDispatchAction("workspace.chat.create", INPUT, { autostart: false }),
+      ).resolves.toBeNull();
+    } finally {
+      restore();
     }
   });
 

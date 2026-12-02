@@ -105,6 +105,8 @@ export function bench(): Bench {
   ])
     .trim()
     .split("\t");
+  // A pane split with no command runs this shell, idle: what `here` takes.
+  run(["set-option", "-g", "default-shell", "/bin/sh"]);
   const runtimes: ChatRuntime[] = [];
   cleanups.push(async () => {
     await Promise.all(runtimes.map((runtime) => runtime.dispose()));

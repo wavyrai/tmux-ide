@@ -411,17 +411,7 @@ describe.skipIf(!hasTmux).sequential("chat panes, live tmux", () => {
       .run(["display-message", "-p", "-t", b.target.sourcePane, "#{session_name}"])
       .trim();
     const picked = b
-      .run([
-        "split-window",
-        "-d",
-        "-P",
-        "-F",
-        "#{pane_id}",
-        "-t",
-        b.target.sourcePane,
-        "sleep",
-        "600",
-      ])
+      .run(["split-window", "-d", "-P", "-F", "#{pane_id}", "-t", b.target.sourcePane])
       .trim();
     b.run(["set-option", "-p", "-t", picked, "@tmux_ide_pane_id", "pane.picked"]);
     const runtime = await b.start({
