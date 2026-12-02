@@ -28,8 +28,6 @@ export function createApplicationPaletteCommandOwner(options: {
   readonly zoomPane?: () => Promise<string>;
   readonly newWindow: () => Promise<string>;
   readonly splitPane: (direction: "right" | "down") => Promise<string>;
-  /** Start a chat beside the focused pane; resolves to the status note. */
-  readonly newChat?: () => Promise<string>;
   readonly closePane: () => Promise<string>;
   readonly openAgent: (sessionName: string, paneId: string, source: Source) => Promise<boolean>;
   readonly openFleet?: (
@@ -214,9 +212,7 @@ export function createApplicationPaletteCommandOwner(options: {
             ? options.closePane()
             : command === "new-window"
               ? options.newWindow()
-              : command === "new-chat"
-                ? (options.newChat?.() ?? Promise.resolve("New chat is unavailable."))
-                : options.splitPane(command === "split-right" ? "right" : "down");
+              : options.splitPane(command === "split-right" ? "right" : "down");
     } catch {
       setBusy(false);
       options.setNote("Command failed. Check the live session and try again.");

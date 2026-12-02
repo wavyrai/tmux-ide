@@ -73,7 +73,6 @@ export type ApplicationPaletteCommand =
   | "appearance"
   | "zoom-pane"
   | "new-agent"
-  | "new-chat"
   | "new-window"
   | "split-right"
   | "split-down"
@@ -101,12 +100,6 @@ export function applicationCommandDescription(command: ApplicationPaletteCommand
       id: command,
       label: "New agent…",
       detail: "Named Claude or Codex agent in this workspace",
-    };
-  if (command === "new-chat")
-    return {
-      id: command,
-      label: "New chat",
-      detail: "Claude Code chat to the right of this pane",
     };
   if (command === "help")
     return { id: command, label: "Using tmux-ide", detail: "Help and getting started" };

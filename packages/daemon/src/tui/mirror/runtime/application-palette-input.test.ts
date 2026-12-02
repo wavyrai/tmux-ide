@@ -12,7 +12,6 @@ describe("live-session palette commands", () => {
       "terminals",
       "new-window",
       "new-agent",
-      "new-chat",
       "split-right",
       "split-down",
       "close-pane",
@@ -27,11 +26,11 @@ describe("live-session palette commands", () => {
 
   it("makes every exact catalog route reachable without a connected semantic shell", () => {
     const commands = applicationPaletteCommands(null, ["alpha", "beta workspace", "alpha"]);
-    expect(commands.slice(14)).toEqual([
+    expect(commands.slice(13)).toEqual([
       { kind: "open-session", label: "alpha", sessionName: "alpha" },
       { kind: "open-session", label: "beta workspace", sessionName: "beta workspace" },
     ]);
-    expect(applicationPaletteKeyAction({ name: "enter" }, true, 15, commands)).toEqual({
+    expect(applicationPaletteKeyAction({ name: "enter" }, true, 14, commands)).toEqual({
       kind: "activate",
       command: { kind: "open-session", label: "beta workspace", sessionName: "beta workspace" },
     });

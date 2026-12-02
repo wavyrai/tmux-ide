@@ -9,15 +9,6 @@ import {
   routeNewChatOwnerAction,
 } from "./application-new-chat.ts";
 import { productionOwnerActions } from "./open-tui-generation-host.ts";
-import { createRoot } from "solid-js";
-import { applicationPaletteCommands } from "./application-palette-input.ts";
-import { createApplicationPaletteCommandOwner } from "./application-palette-command-owner.ts";
-import { createApplicationPaneMenuOwner } from "./application-pane-menu-owner.ts";
-import {
-  applicationCommandDescription,
-  filterApplicationCommands,
-} from "../workspace/application-command-description.ts";
-import { PANE_ACTION_MENU_ITEMS } from "../workspace/pane-action-menu-model.ts";
 
 const CREATED = {
   chatId: "chat_abcdefghijkl",
@@ -65,7 +56,7 @@ const refusal = (code: string, message: string) => async () => {
 describe("New chat", () => {
   it("asks the daemon for a Claude Code chat to the right of the focused pane, with an operation id", async () => {
     const f = fixture();
-    await f.newChat();
+    await f.newChat("right");
     expect(f.dispatch).toHaveBeenCalledTimes(1);
     expect(f.dispatch).toHaveBeenCalledWith({
       kind: "owner-action",
@@ -79,10 +70,25 @@ describe("New chat", () => {
     });
   });
 
+  it.each(["down", "here"] as const)("asks for the %s placement it is given", async (placement) => {
+    const f = fixture();
+    await f.newChat(placement);
+    expect(f.dispatch).toHaveBeenCalledWith(
+      expect.objectContaining({
+        name: "workspace.chat.create",
+        input: {
+          target: { workspaceName: "workspace.alpha", semanticPaneId: "pane.main" },
+          harness: "claude-code",
+          placement,
+        },
+      }),
+    );
+  });
+
   it("sends a fresh operation id on each New chat", async () => {
     const f = fixture();
-    await f.newChat();
-    await f.newChat();
+    await f.newChat("right");
+    await f.newChat("right");
     const ids = f.dispatch.mock.calls.map(([command]) => command.operationId);
     expect(ids).toEqual(["op-1", "op-2"]);
   });
@@ -99,8 +105,8 @@ describe("New chat", () => {
       focusedPane: () => "pane.main",
       selectPane: () => undefined,
     });
-    await newChat();
-    await newChat();
+    await newChat("right");
+    await newChat("right");
     const ids = dispatch.mock.calls.map(
       ([command]) => (command as { operationId: string }).operationId,
     );
@@ -111,25 +117,25 @@ describe("New chat", () => {
 
   it("focuses the new chat pane after the daemon creates it", async () => {
     const f = fixture();
-    await expect(f.newChat()).resolves.toBe("Started a chat");
+    await expect(f.newChat("right")).resolves.toBe("Started a chat");
     expect(f.selectPane).toHaveBeenCalledWith("pane.chat");
   });
 
   it("sends nothing without a focused pane", async () => {
     const f = fixture({ focused: null });
-    await expect(f.newChat()).resolves.toBe("New chat: select a pane first.");
+    await expect(f.newChat("right")).resolves.toBe("New chat: select a pane first.");
     expect(f.dispatch).not.toHaveBeenCalled();
   });
 
   it("sends nothing while the session is not live", async () => {
     const f = fixture({ status: "connecting" });
-    await expect(f.newChat()).resolves.toBe("New chat: open a live session first.");
+    await expect(f.newChat("right")).resolves.toBe("New chat: open a live session first.");
     expect(f.dispatch).not.toHaveBeenCalled();
   });
 
   it("adds the doctor hint when no agent is installed", async () => {
     const f = fixture({ reply: refusal("harness_unavailable", "Claude Code is not installed.") });
-    await expect(f.newChat()).resolves.toBe(
+    await expect(f.newChat("right")).resolves.toBe(
       "Claude Code is not installed. Run tmux-ide doctor --agents.",
     );
     expect(f.selectPane).not.toHaveBeenCalled();
@@ -141,7 +147,7 @@ describe("New chat", () => {
     ["pane_creation_failed", "tmux did not return the created chat pane."],
   ])("shows the daemon's %s message as it is", async (code, message) => {
     const f = fixture({ reply: refusal(code, message) });
-    await expect(f.newChat()).resolves.toBe(message);
+    await expect(f.newChat("right")).resolves.toBe(message);
     expect(f.selectPane).not.toHaveBeenCalled();
   });
 
@@ -151,12 +157,12 @@ describe("New chat", () => {
         throw new Error("socket closed");
       },
     });
-    await expect(f.newChat()).resolves.toBe("New chat failed: socket closed");
+    await expect(f.newChat("right")).resolves.toBe("New chat failed: socket closed");
   });
 
   it("says the chat may have started when the daemon gives no answer", async () => {
     const f = fixture({ reply: async () => ({ kind: "owner-action", result: null }) });
-    await expect(f.newChat()).resolves.toBe(
+    await expect(f.newChat("right")).resolves.toBe(
       "The daemon did not answer. The chat may have started; check the session.",
     );
     expect(f.selectPane).not.toHaveBeenCalled();
@@ -246,85 +252,5 @@ describe("New chat transport", () => {
     expect(
       routeNewChatOwnerAction({}, canonical as never, () => ({ instanceId: "daemon-a" })),
     ).toBe(canonical);
-  });
-});
-
-describe("New chat entries", () => {
-  const paletteWith = (newChat: () => Promise<string>, setNote = vi.fn()) =>
-    createApplicationPaletteCommandOwner({
-      activeSurface: () => "terminals",
-      isOpen: () => true,
-      binding: {
-        openSurface: vi.fn(async () => true),
-        setPaletteOpen: vi.fn(async () => true),
-        activatePaletteSurface: vi.fn(async () => true),
-      },
-      commandSource: (kind, surface) => ({ kind, surface }),
-      setSurface: vi.fn(),
-      setNote,
-      newWindow: vi.fn(async () => "created"),
-      splitPane: vi.fn(async () => "split"),
-      closePane: vi.fn(async () => "closed"),
-      openAgent: vi.fn(async () => true),
-      newChat,
-    });
-
-  it("lists New chat in the palette, and choosing it starts a chat beside the focused pane", async () => {
-    const commands = applicationPaletteCommands(null);
-    const found = filterApplicationCommands(commands, "new chat")[0]!;
-    expect(found).toBe("new-chat");
-    expect(applicationCommandDescription(found)).toMatchObject({
-      id: "new-chat",
-      label: "New chat",
-    });
-    const f = fixture();
-    const setNote = vi.fn();
-    const palette = paletteWith(f.newChat, setNote);
-    palette.activate(found, "keyboard");
-    await vi.waitFor(() => expect(palette.busy()).toBe(false));
-    expect(f.dispatch).toHaveBeenCalledWith(
-      expect.objectContaining({
-        name: "workspace.chat.create",
-        operationId: "op-1",
-        input: {
-          target: { workspaceName: "workspace.alpha", semanticPaneId: "pane.main" },
-          harness: "claude-code",
-          placement: "right",
-        },
-      }),
-    );
-    expect(f.selectPane).toHaveBeenCalledWith("pane.chat");
-    expect(setNote).toHaveBeenCalledWith("Started a chat");
-  });
-
-  it("lists New chat in the pane menu, and choosing it starts the same chat", async () => {
-    expect(PANE_ACTION_MENU_ITEMS.find((item) => item.id === "new-chat")).toEqual({
-      id: "new-chat",
-      label: "New chat",
-      shortcut: "N",
-      key: "n",
-    });
-    const f = fixture();
-    const palette = paletteWith(f.newChat);
-    // The shell view hands every pane-menu action but rename and zoom to the palette.
-    const menu = createRoot(() =>
-      createApplicationPaneMenuOwner({
-        rendererEpoch: () => 1,
-        paneVisible: () => true,
-        onAction: (_pane, id) => palette.activate(id as never, "mouse", true),
-      }),
-    );
-    menu.open({ paneId: "pane.main", displayName: "Shell", left: 0, top: 0 });
-    menu.handleKey("n");
-    await vi.waitFor(() => expect(palette.busy()).toBe(false));
-    expect(f.dispatch).toHaveBeenCalledWith(
-      expect.objectContaining({
-        name: "workspace.chat.create",
-        input: expect.objectContaining({
-          target: { workspaceName: "workspace.alpha", semanticPaneId: "pane.main" },
-        }),
-      }),
-    );
-    expect(f.selectPane).toHaveBeenCalledWith("pane.chat");
   });
 });
