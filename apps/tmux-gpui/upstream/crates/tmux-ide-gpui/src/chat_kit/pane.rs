@@ -53,6 +53,13 @@ pub(crate) struct ChatPane {
     /// A message the chat could not send, put back in the composer: the hint
     /// says so while the draft is still that text.
     unsent: Option<String>,
+    /// The fill of the card the pane sits on: the focused pane's or a resting
+    /// pane's (#925). Every surface that shows the pane's own background
+    /// draws with it. `None` in the gallery: the theme's terminal background.
+    fill: Option<Hsla>,
+    /// The background the pane's last render painted, for the tests.
+    #[cfg(test)]
+    pub(crate) painted: Option<Hsla>,
     /// How many times the pane rendered: the render-count tests read it.
     pub(crate) renders: usize,
     /// How many view models the pane took: a streamed token takes none.
@@ -102,6 +109,9 @@ impl ChatPane {
             vm,
             _field: subscription,
             unsent: None,
+            fill: None,
+            #[cfg(test)]
+            painted: None,
             renders: 0,
             #[cfg(test)]
             view_models: 0,
@@ -179,6 +189,29 @@ impl ChatPane {
 
     pub(crate) fn primary(&self, cx: &App) -> Primary {
         self.vm.primary(self.draft_empty(cx))
+    }
+
+    /// Takes the fill of the card under the pane (#925). It does not notify:
+    /// the host draws the pane afresh on the frame the focus moved. Rows
+    /// never paint the pane's background, so none of them renders for it.
+    /// True when the fill changed.
+    pub(crate) fn set_fill(&mut self, fill: Hsla) -> bool {
+        let changed = self.fill != Some(fill);
+        self.fill = Some(fill);
+        changed
+    }
+
+    pub(crate) fn fill(&self) -> Option<Hsla> {
+        self.fill
+    }
+
+    /// The window's palette, with the pane's background as its card fill.
+    fn theme(&self, cx: &App) -> bezel_theme::Theme {
+        let mut theme = style::theme(cx);
+        if let Some(fill) = self.fill {
+            theme.terminal_bg = fill;
+        }
+        theme
     }
 
     /// A sent message that did not go out: it goes back in the composer,
@@ -277,7 +310,7 @@ impl ChatPane {
         let Some(request) = self.vm.permission.clone() else {
             return div().into_any_element();
         };
-        let theme = style::theme(cx);
+        let theme = self.theme(cx);
         let away = self.vm.away().then_some(self.vm.machine.name.as_str());
         let held = self.vm.answers_held();
         let this = cx.entity();
@@ -451,7 +484,7 @@ impl ChatPane {
     }
 
     fn not_installed(&self, missing: &model::Missing, cx: &mut Context<Self>) -> AnyElement {
-        let theme = style::theme(cx);
+        let theme = self.theme(cx);
         let this = cx.entity();
         let emit = |event: Event| -> permission::OnClick {
             let this = this.clone();
@@ -482,7 +515,7 @@ fn at_end(state: &ListState) -> bool {
 impl Render for ChatPane {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.renders += 1;
-        let theme = style::theme(cx);
+        let theme = self.theme(cx);
         let compact = self.compact.get();
         let menu_open = self.menu_open && compact;
         let measured = self.compact.clone();
@@ -512,7 +545,13 @@ impl Render for ChatPane {
             .size_full()
             .flex()
             .flex_col()
-            .bg(theme.terminal_bg)
+            .bg({
+                #[cfg(test)]
+                {
+                    self.painted = Some(theme.terminal_bg);
+                }
+                theme.terminal_bg
+            })
             .text_color(theme.text)
             .on_action(cx.listener(|pane, _: &keys::AllowPermission, _, cx| {
                 pane.permission_key(PermissionKey::Allow, cx);

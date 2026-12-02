@@ -31,7 +31,15 @@ pub(crate) struct Card<'a> {
     pub more_open: bool,
 }
 
+#[cfg(test)]
+thread_local! {
+    /// The fill the last permission card's body painted, for the tests.
+    pub(crate) static BODY_FILL: std::cell::Cell<Option<Hsla>> = const { std::cell::Cell::new(None) };
+}
+
 pub(crate) fn card(card: Card, handlers: Handlers, theme: &Theme) -> Div {
+    #[cfg(test)]
+    BODY_FILL.with(|fill| fill.set(Some(theme.terminal_bg)));
     let Card {
         permission,
         away,
