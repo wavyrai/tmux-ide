@@ -7,7 +7,6 @@ pub(in crate::tmux_snapshot) enum Action {
     Focus(usize),
     NewWindow,
     NewAgent,
-    NewChat,
     Close,
     Zoom(bool),
     SplitRight,
@@ -17,9 +16,7 @@ pub(in crate::tmux_snapshot) enum Action {
 impl Action {
     pub(super) fn wire(self) -> Option<pane_actions::Action> {
         Some(match self {
-            Self::Rename | Self::NewAgent | Self::NewChat | Self::Focus(_) | Self::OpenEditor => {
-                return None;
-            }
+            Self::Rename | Self::NewAgent | Self::Focus(_) | Self::OpenEditor => return None,
             Self::Close => pane_actions::Action::Close,
             Self::NewWindow => pane_actions::Action::NewWindow,
             Self::Zoom(true) => pane_actions::Action::Zoom {
@@ -50,7 +47,6 @@ pub(super) fn rows(state: &browser::State, query: &str) -> Vec<Row> {
         (Action::Rename, "Rename pane…"),
         (Action::NewWindow, "New terminal window"),
         (Action::NewAgent, "New agent…"),
-        (Action::NewChat, "New chat"),
         (Action::Close, "Close pane…"),
         (
             Action::Zoom(!zoomed),
@@ -66,9 +62,6 @@ pub(super) fn rows(state: &browser::State, query: &str) -> Vec<Row> {
     ]
     .into_iter()
     .filter(|(action, label)| {
-        if *action == Action::NewChat && !crate::tmux_snapshot::chat::new_chat::offered(state) {
-            return false;
-        }
         if let Action::Focus(direction) = action
             && !state.selected_pane.as_deref().is_some_and(|id| {
                 crate::tmux_snapshot::pane_shortcuts::neighbor(&state.regions, id, *direction)
@@ -130,12 +123,6 @@ impl SnapshotView {
                 self.begin_new_agent(captured.clone(), window, cx);
                 return;
             }
-            if matches!(action, Action::NewChat) {
-                if self.start_new_chat(captured, cx) {
-                    self.close_picker(window, cx);
-                }
-                return;
-            }
             if matches!(action, Action::Close) {
                 // The palette makes way for the anchored card (c1).
                 let captured = captured.clone();
@@ -182,7 +169,6 @@ impl SnapshotView {
             crate::tmux_snapshot::pane_shortcuts::Shortcut::SplitRight => Action::SplitRight,
             crate::tmux_snapshot::pane_shortcuts::Shortcut::SplitDown => Action::SplitDown,
             crate::tmux_snapshot::pane_shortcuts::Shortcut::NewWindow => Action::NewWindow,
-            crate::tmux_snapshot::pane_shortcuts::Shortcut::NewChat => Action::NewChat,
             crate::tmux_snapshot::pane_shortcuts::Shortcut::Close => Action::Close,
             crate::tmux_snapshot::pane_shortcuts::Shortcut::Window(_) => return true,
             crate::tmux_snapshot::pane_shortcuts::Shortcut::Focus(direction) => {

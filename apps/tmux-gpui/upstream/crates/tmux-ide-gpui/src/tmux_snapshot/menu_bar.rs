@@ -17,7 +17,6 @@ actions!(
         ToggleSidebar,
         SplitRight,
         SplitDown,
-        NewChat,
         ZoomPane,
         ClosePane,
         FocusPaneLeft,
@@ -44,7 +43,7 @@ pub(crate) const APP_NAME: &str = "Tmux IDE";
 pub(super) fn keystroke(action: &dyn Action) -> Option<&'static str> {
     use super::keymap::Id;
     let any = action.as_any();
-    let pairs: [(bool, Id); 18] = [
+    let pairs: [(bool, Id); 17] = [
         (any.is::<CommandPalette>(), Id::Commands),
         (any.is::<SessionsAndPanes>(), Id::SessionsAndPanes),
         (any.is::<ShowHome>(), Id::Home),
@@ -53,7 +52,6 @@ pub(super) fn keystroke(action: &dyn Action) -> Option<&'static str> {
         (any.is::<ToggleSidebar>(), Id::Sidebar),
         (any.is::<SplitRight>(), Id::SplitRight),
         (any.is::<SplitDown>(), Id::SplitDown),
-        (any.is::<NewChat>(), Id::NewChat),
         (any.is::<ZoomPane>(), Id::Zoom),
         (any.is::<ClosePane>(), Id::ClosePane),
         (any.is::<FocusPaneLeft>(), Id::FocusLeft),
@@ -109,7 +107,6 @@ pub(super) fn menus() -> Vec<Menu> {
         Menu::new("Pane").items([
             MenuItem::action("Split Right", SplitRight),
             MenuItem::action("Split Down", SplitDown),
-            MenuItem::action("New Chat", NewChat),
             MenuItem::action("Zoom", ZoomPane),
             MenuItem::action("Close Pane…", ClosePane),
             MenuItem::separator(),
@@ -189,12 +186,6 @@ impl SnapshotView {
             NextWindow,
             PreviousWindow
         );
-        // New Chat stays greyed out where the window's daemon runs no chats.
-        let body = if self.new_chat_offered() {
-            replay!(body, NewChat)
-        } else {
-            body
-        };
         body.on_action(
             cx.listener(|view, _: &ChooseTheme, window, cx| view.open_theme_picker(window, cx)),
         )
