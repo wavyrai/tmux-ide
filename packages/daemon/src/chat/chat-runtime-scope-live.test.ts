@@ -2,7 +2,14 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import type { TmuxRun } from "./chat-panes.js";
-import { bench, hasTmux, useChatBenchHooks, waitFor } from "./__fixtures__/chat-runtime-bench.ts";
+import {
+  bench,
+  hasTmux,
+  paneProcesses,
+  paneRuns,
+  useChatBenchHooks,
+  waitFor,
+} from "./__fixtures__/chat-runtime-bench.ts";
 
 useChatBenchHooks();
 
@@ -296,11 +303,13 @@ describe
           "bash -c 'sleep 600; echo done'",
         ])
         .trim();
+      // Wait until the script runs, not for a foreground name: on Linux the
+      // bench's /bin/sh is dash, so that name need not be "bash" (#513 CI).
       await waitFor(
-        () =>
-          b.run(["display-message", "-p", "-t", script, "#{pane_current_command}"]).trim() ===
-          "bash",
-        "the script's shell",
+        () => paneRuns(b, script, "sleep 600"),
+        "the script's sleep",
+        60_000,
+        () => `pane processes: ${JSON.stringify(paneProcesses(b, script))}`,
       );
       const before = pid(script);
       await runtime
@@ -311,7 +320,7 @@ describe
         .catch(() => undefined);
       expect(pid(script)).toBe(before);
       expect(runtime.service.list()).toEqual([]);
-    });
+    }, 90_000);
 
     it("here refuses a shell running a script it was asked to run (#922 review 3)", async () => {
       const b = bench();
@@ -322,11 +331,13 @@ describe
       b.run(["send-keys", "-t", shell, "bash -c 'sleep 600; echo done'", "Enter"]);
       await waitFor(
         () =>
+          paneRuns(b, shell, "sleep 600") &&
           b.run(["display-message", "-p", "-t", shell, "#{pane_current_command}"]).trim() ===
-          "bash",
+            "bash",
         "the script in the foreground",
+        60_000,
+        () => `pane processes: ${JSON.stringify(paneProcesses(b, shell))}`,
       );
-      await new Promise((resolve) => setTimeout(resolve, 300));
       const pid = b.run(["display-message", "-p", "-t", shell, "#{pane_pid}"]).trim();
       await runtime
         .create({
@@ -336,7 +347,7 @@ describe
         .catch(() => undefined);
       expect(b.run(["display-message", "-p", "-t", shell, "#{pane_pid}"]).trim()).toBe(pid);
       expect(runtime.service.list()).toEqual([]);
-    });
+    }, 90_000);
 
     it("the idle check's edges (#922 review 3)", async () => {
       const b = bench();

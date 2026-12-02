@@ -175,12 +175,44 @@ export async function waitFor(
   check: () => boolean,
   what: string,
   timeoutMs = 15_000,
+  explain?: () => string,
 ): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   while (!check()) {
-    if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
+    if (Date.now() > deadline)
+      throw new Error(`timed out waiting for ${what}${explain ? `; ${explain()}` : ""}`);
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
+}
+
+/**
+ * The commands of `pane`'s process and all its descendants, from `ps`. The
+ * same on macOS and Linux, whatever name tmux shows for the pane's
+ * foreground: /bin/sh is bash on one and dash on the other.
+ */
+export function paneProcesses(b: Bench, pane: string): string[] {
+  const root = b.run(["display-message", "-p", "-t", pane, "#{pane_pid}"]).trim();
+  const ps = spawnSync("ps", ["-A", "-o", "pid=,ppid=,command="], { encoding: "utf8" });
+  const rows = ps.stdout
+    .split("\n")
+    .map((line) => /^\s*(\d+)\s+(\d+)\s+(.*)$/u.exec(line))
+    .filter((match): match is RegExpExecArray => match !== null)
+    .map(([, pid, ppid, command]) => ({ pid: pid!, ppid: ppid!, command: command! }));
+  const tree = new Set([root]);
+  for (let grew = true; grew; ) {
+    grew = false;
+    for (const row of rows)
+      if (!tree.has(row.pid) && tree.has(row.ppid)) {
+        tree.add(row.pid);
+        grew = true;
+      }
+  }
+  return rows.filter((row) => tree.has(row.pid)).map((row) => row.command);
+}
+
+/** Whether `command` (a whole command line) runs in `pane`'s process tree. */
+export function paneRuns(b: Bench, pane: string, command: string): boolean {
+  return paneProcesses(b, pane).some((line) => line.trim() === command);
 }
 
 export function screen(b: Bench, pane: string): string {
