@@ -146,6 +146,13 @@ pub(in crate::tmux_snapshot) fn card_fill(
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// The fill each panel's shell last painted, by pane, for the tests.
+    pub(in crate::tmux_snapshot) static SHELL_FILLS: std::cell::RefCell<BTreeMap<String, Hsla>> =
+        Default::default();
+}
+
 /// Where a panel paints: its pane's content area, and whether it reaches the
 /// canvas's right or bottom edge instead of the grid's.
 struct Place {
@@ -398,7 +405,12 @@ impl SnapshotView {
             })
             .overflow_hidden()
             .occlude()
-            .bg(card_fill(pane, &self.browser_state, &self.theme()))
+            .bg({
+                let fill = card_fill(pane, &self.browser_state, &self.theme());
+                #[cfg(test)]
+                SHELL_FILLS.with(|fills| fills.borrow_mut().insert(pane.to_owned(), fill));
+                fill
+            })
             .text_color(palette.text)
             .on_mouse_down(
                 MouseButton::Left,

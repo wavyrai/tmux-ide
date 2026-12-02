@@ -920,6 +920,13 @@ fn tokens_between_terminal_frames_that_shrink_replay_the_rows_in_place(cx: &mut 
 fn the_chat_background_follows_the_pane_focus_like_a_terminal(cx: &mut TestAppContext) {
     let mut open = open(cx, true);
     live(&mut open);
+    // A waiting permission: its card's body shows the pane's background.
+    open.lane.edit(|chat| {
+        chat.items.push(waiting(3));
+        chat.status = Some(status("waiting"));
+    });
+    tick(&open.view, open.cx);
+    draw(open.cx);
     let Open { view, cx, .. } = open;
     let fills = view.read_with(cx, |view, _| {
         crate::tmux_snapshot::pane_cards::render::CardFills::of(&view.theme())
@@ -964,11 +971,89 @@ fn the_chat_background_follows_the_pane_focus_like_a_terminal(cx: &mut TestAppCo
             chat_fill,
             "{selected} selected"
         );
+        // The permission card's body (review item 1).
+        let body = crate::chat_kit::permission::BODY_FILL.with(std::cell::Cell::get);
+        assert_eq!(
+            body,
+            Some(chat_fill),
+            "{selected} selected: the card's body"
+        );
+        // The fill the terminal's card layer itself painted for pane-a (N1).
+        let card = crate::tmux_snapshot::pane_cards::render::painted::fills()
+            .into_iter()
+            .find(|(pane, _)| pane == "pane-a")
+            .map(|(_, fill)| fill);
+        assert_eq!(card, Some(chat_fill), "{selected} selected: the card layer");
         assert_eq!(rows(cx), before, "a row drew for the focus change");
         let drawn = cx.update(|_, cx| chat.read(cx).renders) - pane_before;
         assert_eq!(
             drawn, 1,
             "the chat pane drew {drawn} times for the focus change"
         );
+    }
+}
+
+/// #865's rule, with #925's fill (review item 3): a terminal frame does not
+/// draw the chat pane, also now that the pane takes its card's fill.
+#[gpui::test]
+fn terminal_frames_do_not_draw_the_chat(cx: &mut TestAppContext) {
+    let mut open = open(cx, true);
+    live(&mut open);
+    let Open { view, cx, .. } = open;
+    let chat = pane(&view, cx);
+    draw(cx);
+    let before = cx.update(|_, cx| chat.read(cx).renders);
+    for _ in 0..3 {
+        view.update(cx, |view, cx| {
+            view.frame = view.frame.clone();
+            cx.notify();
+        });
+        draw(cx);
+    }
+    let after = cx.update(|_, cx| chat.read(cx).renders);
+    assert_eq!(after, before, "terminal frames drew the chat");
+}
+
+/// #925 for the reader (review item 2): the reader paints no background of
+/// its own, so its panel's shell is its background. It rests while another
+/// pane is selected and takes the focused fill when selected, as the card
+/// layer paints that pane.
+#[gpui::test]
+fn a_reader_rests_on_its_card_fill(cx: &mut TestAppContext) {
+    let Open { view, cx, .. } = open(cx, false);
+    view.update(cx, |view, cx| {
+        view.browser_state
+            .reader_panes
+            .insert("pane-b".into(), "notes.md".into());
+        view.browser_state.readers.insert(
+            "pane-b".into(),
+            Arc::new(crate::tmux_snapshot::reader::Published {
+                name: "notes.md".into(),
+                folder: "docs".into(),
+                status: crate::tmux_snapshot::reader::Status::Ready,
+                doc: Some(Arc::new(bezel_markdown::parse("# Notes\n\nA line."))),
+                lossy: false,
+                generation: 1,
+            }),
+        );
+        cx.notify();
+    });
+    draw(cx);
+    let fills = view.read_with(cx, |view, _| {
+        crate::tmux_snapshot::pane_cards::render::CardFills::of(&view.theme())
+    });
+    for (selected, fill) in [("pane-a", fills.rest), ("pane-b", fills.focused)] {
+        view.update(cx, |view, cx| {
+            view.browser_state.selected_pane = Some(selected.into());
+            cx.notify();
+        });
+        draw(cx);
+        let shell = pane_panel::SHELL_FILLS.with(|fills| fills.borrow().get("pane-b").copied());
+        assert_eq!(shell, Some(fill), "{selected} selected: the reader's shell");
+        let card = crate::tmux_snapshot::pane_cards::render::painted::fills()
+            .into_iter()
+            .find(|(pane, _)| pane == "pane-b")
+            .map(|(_, fill)| fill);
+        assert_eq!(card, Some(fill), "{selected} selected: the card layer");
     }
 }
