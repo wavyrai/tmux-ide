@@ -128,9 +128,10 @@ fn a_full_pending_queue_refuses_commands_and_keeps_the_loop() {
         }
     });
     let wait_for_owner = || {
-        waiting
-            .recv_timeout(Duration::from_secs(5))
-            .expect("the loop never handed the owner a command");
+        assert!(
+            waiting.recv_timeout(Duration::from_secs(5)).is_ok(),
+            "the loop never handed the owner a command"
+        );
     };
     let fill = |commands: &mpsc::SyncSender<Command>, sent: &mut u64| loop {
         match commands.try_send(Command::Refresh { request: *sent }) {
