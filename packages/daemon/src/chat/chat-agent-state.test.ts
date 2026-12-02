@@ -60,9 +60,9 @@ describe("chatAgentStamp: a chat's phase as the standard agent stamp", () => {
   it("keeps a stamped text to one line tmux stores as given", () => {
     // Control characters become spaces; tmux drops a trailing ";" as a command
     // separator unless it is escaped.
-    expect(chatAgentStamp(facts({ title: "  run\tthe\u0000tests;  " })).displayName).toBe(
-      "run the tests\\;",
-    );
+    expect(
+      chatAgentStamp(facts({ title: "  run\tthe\u0000tests\u001bnow\u007f;  " })).displayName,
+    ).toBe("run the tests now \\;");
     expect(chatAgentStamp(facts({ title: "   " })).displayName).toBe("New chat");
     expect(
       chatAgentStamp(facts({ phase: "waiting", pendingPermissionTitle: "Run a;" })).statusText,

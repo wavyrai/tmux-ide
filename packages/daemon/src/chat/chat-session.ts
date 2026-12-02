@@ -593,7 +593,6 @@ export class ChatSession {
 
   private beginTurn(viewer: ViewerId, text: string, clientMsgId: string | null): number {
     const turn = ++this.turnCounter;
-    this.unviewedTurnEnd = false;
     this.transcript.add(turn, { type: "user", text, clientMsgId, by: viewer });
     if (this.transcript.status.title.source === "default") {
       this.transcript.setStatus({
