@@ -165,6 +165,15 @@ impl SnapshotView {
             .is_some_and(|pane| self.is_panel_pane(pane))
     }
 
+    /// Where the open panel on `pane` takes the keyboard, if it has a field.
+    pub(in crate::tmux_snapshot) fn panel_focus(
+        &self,
+        pane: &str,
+        cx: &App,
+    ) -> Option<FocusHandle> {
+        self.panels.open.get(pane)?.focus(cx)
+    }
+
     /// The header icon of a painted panel.
     pub(in crate::tmux_snapshot) fn panel_icon(&self, pane: &str) -> Option<&'static str> {
         self.painted_kind(pane)
@@ -321,6 +330,7 @@ impl SnapshotView {
             }
         }
         let fresh = self.sync_panels(window, cx);
+        self.land_new_chat(window, cx);
         // A divider drag shows its preview before tmux answers; panels
         // follow it as the headers do.
         if let Some(preview) = self.divider_content_preview() {

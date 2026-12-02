@@ -175,6 +175,8 @@ fn opening_menu_and_editor_does_not_resize_terminal_canvas(cx: &mut TestAppConte
 
 mod split;
 
+mod new_chat;
+
 #[gpui::test]
 fn editor_uses_captured_target_once_and_rejects_changed_selection(cx: &mut TestAppContext) {
     let (sender, receiver) = mpsc::sync_channel(64);

@@ -13,10 +13,10 @@ fn parse(key: &str) -> Keystroke {
 fn the_menus_take_their_key_equivalents_from_the_table() {
     use menu_bar::{
         Attention, ChooseTheme, ClosePane, CommandPalette, FocusPaneDown, FocusPaneLeft,
-        FocusPaneRight, FocusPaneUp, NewTerminalWindow, NextWindow, PreviousWindow,
+        FocusPaneRight, FocusPaneUp, NewChat, NewTerminalWindow, NextWindow, PreviousWindow,
         SessionsAndPanes, ShowHome, ShowTerminals, SplitDown, SplitRight, ToggleSidebar, ZoomPane,
     };
-    let actions: [(&dyn gpui::Action, Id); 17] = [
+    let actions: [(&dyn gpui::Action, Id); 18] = [
         (&CommandPalette, Id::Commands),
         (&SessionsAndPanes, Id::SessionsAndPanes),
         (&ShowHome, Id::Home),
@@ -25,6 +25,7 @@ fn the_menus_take_their_key_equivalents_from_the_table() {
         (&ToggleSidebar, Id::Sidebar),
         (&SplitRight, Id::SplitRight),
         (&SplitDown, Id::SplitDown),
+        (&NewChat, Id::NewChat),
         (&ZoomPane, Id::Zoom),
         (&ClosePane, Id::ClosePane),
         (&FocusPaneLeft, Id::FocusLeft),
@@ -49,6 +50,7 @@ fn the_window_answers_each_key_in_the_table() {
     let pane = |id: Id| shortcut(&parse(keystroke(id)));
     assert_eq!(pane(Id::SplitRight), Some(Shortcut::SplitRight));
     assert_eq!(pane(Id::SplitDown), Some(Shortcut::SplitDown));
+    assert_eq!(pane(Id::NewChat), Some(Shortcut::NewChat));
     assert_eq!(pane(Id::Zoom), Some(Shortcut::Zoom));
     assert_eq!(pane(Id::ClosePane), Some(Shortcut::Close));
     assert_eq!(pane(Id::NewWindow), Some(Shortcut::NewWindow));
@@ -83,6 +85,7 @@ fn the_keyboard_hints_read_the_table() {
     assert_eq!(kbd::ZOOM, symbols(keystroke(Id::Zoom)));
     assert_eq!(kbd::SPLIT_RIGHT, symbols(keystroke(Id::SplitRight)));
     assert_eq!(kbd::SPLIT_DOWN, symbols(keystroke(Id::SplitDown)));
+    assert_eq!(kbd::NEW_CHAT, symbols(keystroke(Id::NewChat)));
     for ((_, hint), id) in
         kbd::FOCUS
             .iter()
@@ -115,6 +118,23 @@ fn keyboard_shortcuts_lists_every_key_the_guide_teaches() {
         }
     }
     assert_eq!(GUIDE.len(), 8, "eight keys, as the design lists");
+}
+
+/// New chat (#922) is ⌘⇧N, which no other entry of the table takes.
+#[test]
+fn new_chat_is_its_own_key() {
+    assert_eq!(keystroke(Id::NewChat), "cmd-shift-n");
+    assert!(
+        KEYMAP
+            .iter()
+            .any(|(id, what, _)| *id == Id::NewChat && *what == "New chat")
+    );
+    let taken: Vec<_> = KEYMAP
+        .iter()
+        .filter(|(_, _, key)| matches(key, &parse("cmd-shift-n")))
+        .map(|(id, _, _)| *id)
+        .collect();
+    assert_eq!(taken, vec![Id::NewChat]);
 }
 
 #[test]

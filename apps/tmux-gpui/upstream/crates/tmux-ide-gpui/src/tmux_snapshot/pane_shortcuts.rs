@@ -6,6 +6,7 @@ pub(super) enum Shortcut {
     Zoom,
     SplitRight,
     SplitDown,
+    NewChat,
     NewWindow,
     Close,
     Window(bool),
@@ -20,6 +21,7 @@ pub(super) fn shortcut(key: &Keystroke) -> Option<Shortcut> {
         match (key.key.as_str(), m.shift) {
             ("d", false) => return Some(Shortcut::SplitRight),
             ("d", true) => return Some(Shortcut::SplitDown),
+            ("n", true) => return Some(Shortcut::NewChat),
             ("t", false) => return Some(Shortcut::NewWindow),
             ("w", false) => return Some(Shortcut::Close),
             ("[", true) | ("{", _) => return Some(Shortcut::Window(false)),
@@ -168,6 +170,11 @@ impl SnapshotView {
                 }
             }
             Shortcut::Focus(direction) => self.focus_neighbor(direction, window, cx),
+            Shortcut::NewChat => {
+                if let Some(target) = pane_actions::Target::capture(&self.browser_state) {
+                    self.start_new_chat(&target, cx);
+                }
+            }
             Shortcut::Zoom => {
                 let Some(target) = pane_actions::Target::capture(&self.browser_state) else {
                     return true;
