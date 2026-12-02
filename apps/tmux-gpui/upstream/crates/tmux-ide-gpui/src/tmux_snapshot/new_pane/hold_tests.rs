@@ -248,7 +248,7 @@ fn a_paste_and_ime_text_go_into_the_open_picker(cx: &mut TestAppContext) {
         view, receiver, cx, ..
     } = open;
     receiver.try_iter().for_each(drop);
-    cx.update(|_, cx| cx.write_to_clipboard(ClipboardItem::new_string("make\ttest\n".into())));
+    cx.update(|_, cx| cx.write_to_clipboard(ClipboardItem::new_string("make\ttest".into())));
     cx.simulate_keystrokes("cmd-v");
     cx.update(|window, cx| {
         view.update(cx, |view, cx| {
@@ -257,7 +257,7 @@ fn a_paste_and_ime_text_go_into_the_open_picker(cx: &mut TestAppContext) {
     });
     assert_eq!(
         picker(&view, cx).map(|p| p.0).as_deref(),
-        Some("maketest漢字")
+        Some("make test漢字")
     );
     assert_eq!(inputs(&receiver), Vec::<String>::new());
 }

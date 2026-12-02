@@ -71,9 +71,34 @@ pub(in crate::tmux_snapshot) fn on_return(query: &str) -> Option<Choice> {
     }
 }
 
-/// `text` without control characters, as the picker's text takes it.
-pub(in crate::tmux_snapshot) fn plain_text(text: &str) -> String {
-    text.chars().filter(|c| !c.is_control()).collect()
+/// The most characters the picker's text holds. Text that would pass it is
+/// refused whole, so "Run <text>" never runs a command cut short.
+pub(in crate::tmux_snapshot) const MAX_TEXT: usize = 4096;
+
+/// Text from a paste, the input method or an early key, as the picker takes
+/// it: `None` with a line break in it, which must not run or join lines
+/// before the user's Return. A tab reads as a space; other control
+/// characters are dropped.
+pub(in crate::tmux_snapshot) fn accepted_text(text: &str) -> Option<String> {
+    if text.contains(['\n', '\r']) {
+        return None;
+    }
+    Some(
+        text.chars()
+            .filter_map(|c| match c {
+                '\t' => Some(' '),
+                c if c.is_control() => None,
+                c => Some(c),
+            })
+            .collect(),
+    )
+}
+
+/// `text` joined to `query`, or `None` when it is refused or would pass
+/// [`MAX_TEXT`].
+pub(in crate::tmux_snapshot) fn joined(query: &str, text: &str) -> Option<String> {
+    let text = accepted_text(text)?;
+    (query.chars().count() + text.chars().count() <= MAX_TEXT).then(|| format!("{query}{text}"))
 }
 
 /// The rows for `query`: every row its words match, in order, or, when it
@@ -176,8 +201,10 @@ impl Picker {
         if self.step != Step::List {
             return false;
         }
-        let room = 512usize.saturating_sub(self.query.chars().count());
-        self.query.extend(plain_text(text).chars().take(room));
+        let Some(query) = joined(&self.query, text) else {
+            return false;
+        };
+        self.query = query;
         self.cursor = 0;
         true
     }
@@ -260,8 +287,10 @@ impl Picker {
                 {
                     return self.pick(row);
                 }
-                if self.query.chars().count() < 512 && !text.chars().any(char::is_control) {
-                    self.query.push_str(text);
+                if !text.chars().any(char::is_control)
+                    && let Some(query) = joined(&self.query, text)
+                {
+                    self.query = query;
                     self.cursor = 0;
                 }
             }

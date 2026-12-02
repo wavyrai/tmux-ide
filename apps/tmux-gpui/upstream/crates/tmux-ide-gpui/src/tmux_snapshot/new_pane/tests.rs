@@ -806,3 +806,6 @@ fn the_picker_reports_no_caret_for_the_hidden_shell(cx: &mut TestAppContext) {
     assert_eq!(marked(&view, cx), vec!["pane-b"]);
     assert_eq!(caret(&view, cx), None);
 }
+
+#[path = "paste_tests.rs"]
+mod paste;

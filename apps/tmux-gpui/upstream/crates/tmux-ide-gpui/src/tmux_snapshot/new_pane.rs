@@ -162,7 +162,9 @@ fn seed(inputs: Vec<keys::Input>) -> (String, Option<Option<Choice>>, Vec<keys::
     while let Some(input) = inputs.next() {
         match input {
             keys::Input::Text(typed) | keys::Input::Paste(typed) => {
-                text.push_str(&picker::plain_text(&typed));
+                if let Some(joined) = picker::joined(&text, &typed) {
+                    text = joined;
+                }
             }
             keys::Input::Key(key) if key == "BSpace" => {
                 text.pop();
