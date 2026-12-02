@@ -23,6 +23,7 @@ import type { OpenTuiSessionOwner } from "./open-tui-session-owner.ts";
 import type { ApplicationShellBinding } from "./application-shell-binding.ts";
 import type { createApplicationTerminalInteractionController } from "./application-terminal-interaction-controller.ts";
 import { createApplicationPaletteCommandOwner } from "./application-palette-command-owner.ts";
+import { createApplicationNewChat } from "./application-new-chat.ts";
 import type { ApplicationPluginCommands } from "./application-plugin-commands.ts";
 import { createApplicationPluginForm, pluginPaletteContext } from "./application-plugin-form.ts";
 import { createApplicationPaneRenameOwner } from "./application-pane-rename-owner.ts";
@@ -448,6 +449,11 @@ export function createApplicationHomeNavigationOwner(options: {
     zoomPane: options.zoomPane,
     newWindow: options.interaction.newWindow,
     splitPane: options.interaction.splitPane,
+    newChat: createApplicationNewChat({
+      generation: () => options.sessionOwner()?.snapshot() ?? null,
+      focusedPane: options.focusedPane,
+      selectPane: (semanticPaneId) => options.interaction.selectPane(semanticPaneId),
+    }),
     closePane: options.interaction.closePane,
     openAgent,
     openFleet: options.openFleet,
