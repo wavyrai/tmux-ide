@@ -296,10 +296,11 @@ describe
       expect(b.run(["display-message", "-p", "-t", lost, "#{pane_start_command}"])).not.toMatch(
         / chat chat_/u,
       );
-      // The respawn itself fails: the pane's own process keeps running.
+      // The placeholder's respawn itself fails: the pane's own process keeps
+      // running, and the give-back leaves it alone.
       const busy = split();
       const busyPid = b.run(["display-message", "-p", "-t", busy, "#{pane_pid}"]).trim();
-      fail = (args) => (args[0] === "respawn-pane" ? "throw" : null);
+      fail = (args) => (args[0] === "respawn-pane" && args.includes(";") ? "throw" : null);
       await expect(
         runtime.create({
           operationId: "op-w5",
