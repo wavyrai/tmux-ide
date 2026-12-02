@@ -279,6 +279,145 @@ describe
       expect(created.pane).toBe(idle);
     });
 
+    it("here refuses a pane whose shell is running a script (#922 review 3)", async () => {
+      const b = bench();
+      const runtime = await b.start();
+      const pid = (pane: string): string =>
+        b.run(["display-message", "-p", "-t", pane, "#{pane_pid}"]).trim();
+      const script = b
+        .run([
+          "split-window",
+          "-d",
+          "-P",
+          "-F",
+          "#{pane_id}",
+          "-t",
+          b.target.sourcePane,
+          "bash -c 'sleep 600; echo done'",
+        ])
+        .trim();
+      await waitFor(
+        () =>
+          b.run(["display-message", "-p", "-t", script, "#{pane_current_command}"]).trim() ===
+          "bash",
+        "the script's shell",
+      );
+      const before = pid(script);
+      await runtime
+        .create({
+          operationId: "op-r3",
+          intent: { target: { pane: script }, harness: "custom", placement: "here" },
+        })
+        .catch(() => undefined);
+      expect(pid(script)).toBe(before);
+      expect(runtime.service.list()).toEqual([]);
+    });
+
+    it("here refuses a shell running a script it was asked to run (#922 review 3)", async () => {
+      const b = bench();
+      const runtime = await b.start();
+      const shell = b
+        .run(["split-window", "-d", "-P", "-F", "#{pane_id}", "-t", b.target.sourcePane])
+        .trim();
+      b.run(["send-keys", "-t", shell, "bash -c 'sleep 600; echo done'", "Enter"]);
+      await waitFor(
+        () =>
+          b.run(["display-message", "-p", "-t", shell, "#{pane_current_command}"]).trim() ===
+          "bash",
+        "the script in the foreground",
+      );
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      const pid = b.run(["display-message", "-p", "-t", shell, "#{pane_pid}"]).trim();
+      await runtime
+        .create({
+          operationId: "op-r4",
+          intent: { target: { pane: shell }, harness: "custom", placement: "here" },
+        })
+        .catch(() => undefined);
+      expect(b.run(["display-message", "-p", "-t", shell, "#{pane_pid}"]).trim()).toBe(pid);
+      expect(runtime.service.list()).toEqual([]);
+    });
+
+    it("the idle check's edges (#922 review 3)", async () => {
+      const b = bench();
+      const runtime = await b.start();
+      const run = runtime["options"].run;
+      let blankShellOption = false;
+      let blankForeground = false;
+      (runtime["options"] as { run: TmuxRun }).run = (args) => {
+        if (blankShellOption && args[0] === "show-options" && args.includes("default-shell"))
+          throw new Error("injected");
+        const out = run(args);
+        if (
+          blankForeground &&
+          args[0] === "display-message" &&
+          String(args[4]).includes("#{pane_current_command}")
+        ) {
+          const fields = out.replace(/\n$/u, "").split("\t");
+          fields[5] = "";
+          return `${fields.join("\t")}\n`;
+        }
+        return out;
+      };
+      const split = (...command: string[]): string =>
+        b
+          .run([
+            "split-window",
+            "-d",
+            "-P",
+            "-F",
+            "#{pane_id}",
+            "-t",
+            b.target.sourcePane,
+            ...command,
+          ])
+          .trim();
+      const here = (operationId: string, pane: string) =>
+        runtime.create({
+          operationId,
+          intent: { target: { pane }, harness: "custom", placement: "here" },
+        });
+      // The default shell unreadable: a program is still busy.
+      blankShellOption = true;
+      await expect(here("op-e1", split("sleep", "600"))).rejects.toMatchObject({
+        code: "bad_request",
+      });
+      blankShellOption = false;
+      // A foreground tmux can't name is busy, not idle.
+      blankForeground = true;
+      await expect(here("op-e2", split())).rejects.toMatchObject({
+        code: "bad_request",
+        message: "That pane is busy: a program is running in it.",
+      });
+      // Neither readable: still busy.
+      blankShellOption = true;
+      await expect(here("op-e4", split())).rejects.toMatchObject({ code: "bad_request" });
+      blankShellOption = false;
+      blankForeground = false;
+    });
+
+    it("here counts a pane as busy when its foreground group can't be read (#922 review 3)", async () => {
+      const b = bench();
+      const runtime = await b.start({ foregroundGroup: () => null });
+      const idle = b
+        .run(["split-window", "-d", "-P", "-F", "#{pane_id}", "-t", b.target.sourcePane])
+        .trim();
+      await waitFor(
+        () =>
+          ["sh", "bash"].includes(
+            b.run(["display-message", "-p", "-t", idle, "#{pane_current_command}"]).trim(),
+          ),
+        "the idle shell",
+      );
+      await expect(
+        runtime.create({
+          operationId: "op-t3",
+          intent: { target: { pane: idle }, harness: "custom", placement: "here" },
+        }),
+      ).rejects.toMatchObject({ code: "bad_request" });
+      expect(runtime.service.list()).toEqual([]);
+    });
+
     it("here's failure paths leave the user's pane in place (#922 review)", async () => {
       const b = bench();
       const split = (): string =>

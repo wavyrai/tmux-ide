@@ -63,6 +63,8 @@ export interface ChatRuntimeOptions {
    * pane (#922): the workspace's tmux session and its project directory.
    */
   readonly workspaces?: ChatWorkspaces;
+  /** A process's terminal foreground group (`ps -o tpgid=`), or null; tests pass their own. */
+  readonly foregroundGroup?: (pid: string) => string | null;
   /** A process's command line, for the take-up check; defaults to `ps`. Tests pass their own. */
   readonly commandLine?: (pid: number) => string | null;
   /** The clock and timer of the panes' agent stamps (S6); tests pass their own. */
@@ -416,6 +418,8 @@ export class ChatRuntime implements ChatPaneBackend {
             "#{pane_current_command}",
             `#{${SEMANTIC_PANE_OPTION}}`,
             `#{${CHAT_PANE_OPTION}}`,
+            "#{pane_pid}",
+            "#{pane_start_command}",
           ].join("\t"),
         ])
         .replace(/\n$/u, "")
@@ -432,7 +436,10 @@ export class ChatRuntime implements ChatPaneBackend {
       foreground = "",
       paneStamp = "",
       chatStamp = "",
+      panePid = "",
+      ...startWords
     ] = facts;
+    const startCommand = startWords.join("\t");
     if (pane !== targetPane || !/^\$\d+$/u.test(session) || !/^@\d+$/u.test(window)) {
       throw new ChatPaneCreateError("bad_request", `There is no pane ${targetPane}.`);
     }
@@ -448,7 +455,7 @@ export class ChatRuntime implements ChatPaneBackend {
     }
     // `here` replaces the pane's process, so it takes only a pane idle at its
     // shell: the picker's fresh pane always is; a running program never is.
-    if (here && !this.isShell(foreground)) {
+    if (here && !this.isIdleShell(foreground, panePid, startCommand)) {
       throw new ChatPaneCreateError(
         "bad_request",
         `That pane is busy: ${foreground || "a program"} is running in it.`,
@@ -481,6 +488,22 @@ export class ChatRuntime implements ChatPaneBackend {
       window: created.window,
       semanticPaneId,
     };
+  }
+
+  /**
+   * Whether a pane is idle at its shell (#922 review 3): it was started as a
+   * shell (no command, or a bare shell name), its foreground is a shell, and
+   * the terminal's foreground process group is the shell itself, so no job
+   * it started runs in front. `bash -c '<script>'` as the start command, or
+   * a script typed at the prompt, is busy. A shell's background helpers (a
+   * prompt's status daemon) don't make it busy.
+   */
+  private isIdleShell(foreground: string, panePid: string, startCommand: string): boolean {
+    if (!this.isShell(foreground) || !/^[1-9]\d*$/u.test(panePid)) return false;
+    const start = startCommand.trim().replace(/^"(.*)"$/u, "$1");
+    if (start !== "" && !this.isShell(basename(start))) return false;
+    const group = (this.options.foregroundGroup ?? psForegroundGroup)(panePid);
+    return group !== null && group === panePid;
   }
 
   /** Whether `command` is a shell: the server's default shell, or a common one. */
@@ -534,6 +557,19 @@ export class ChatRuntime implements ChatPaneBackend {
     this.bindings.unbindAll();
     await this.socket.close();
     await this.service.shutdown();
+  }
+}
+
+/** The terminal foreground process group of `pid`, or null when `ps` can't say. */
+function psForegroundGroup(pid: string): string | null {
+  try {
+    return execFileSync("ps", ["-o", "tpgid=", "-p", pid], {
+      encoding: "utf8",
+      timeout: 2000,
+      stdio: ["ignore", "pipe", "ignore"],
+    }).trim();
+  } catch {
+    return null;
   }
 }
 
