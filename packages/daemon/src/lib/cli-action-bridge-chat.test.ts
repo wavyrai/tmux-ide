@@ -111,6 +111,36 @@ describe("the CLI bridge and workspace.chat.create", () => {
     expect(create).not.toHaveBeenCalled();
   });
 
+  it("passes a guard's 4xx words on, and treats a 5xx as no answer (#922 review N2)", async () => {
+    for (const [status, refused] of [
+      [400, true],
+      [499, true],
+      [500, false],
+      [503, false],
+    ] as const) {
+      const fetch = vi.fn(async () => Response.json({ error: "Guard says no" }, { status }));
+      const restore = __setCliActionBridgeDepsForTests({
+        fetch: fetch as typeof globalThis.fetch,
+        readCanonicalDaemonInfo: () => CANONICAL,
+        isCanonicalDaemonAlive: async () => true,
+      });
+      try {
+        const outcome = await tryDispatchAction("workspace.chat.create", INPUT, {
+          autostart: false,
+        }).catch((error: unknown) => error);
+        if (refused) {
+          expect(outcome, String(status)).toBeInstanceOf(CliActionInvocationError);
+          expect((outcome as CliActionInvocationError).message).toBe("Guard says no");
+          expect(fetch, String(status)).toHaveBeenCalledOnce();
+        } else {
+          expect(outcome, String(status)).toBeNull();
+        }
+      } finally {
+        restore();
+      }
+    }
+  });
+
   it("keeps one operation id and one deadline long enough for an agent to start", async () => {
     vi.useFakeTimers();
     const requests: RequestInit[] = [];

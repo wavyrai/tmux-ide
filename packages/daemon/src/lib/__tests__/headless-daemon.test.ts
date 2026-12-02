@@ -896,12 +896,23 @@ describe("bounded stop on a signal", () => {
     );
     try {
       await vi.waitFor(() => expect(f.harness.lines).toHaveLength(1));
+      // From the signal on, the stop runs on a fake clock: the steps settle
+      // exactly 20 ms apart and the watch looks every 5 ms. On wall time a
+      // loaded runner once fired one step's 20 ms timer more than 40 ms after
+      // the last, and the watch rightly gave up on the stop (#926).
+      vi.useFakeTimers({
+        toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "performance"],
+      });
       f.harness.signals.get("SIGTERM")?.();
+      // Eight steps take 160 ms, four deadlines; a watch that never renews
+      // gives up at 40 ms.
+      await vi.advanceTimersByTimeAsync(8 * 20 + 40);
       await expect(running).resolves.toBe("stopped");
       expect(settled).toBe(8);
       expect(f.exit).not.toHaveBeenCalled();
       expect(f.abandon).not.toHaveBeenCalled();
     } finally {
+      vi.useRealTimers();
       f.errors.mockRestore();
     }
   });

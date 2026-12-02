@@ -78,6 +78,8 @@ export interface ChatWorkspaces {
 
 /** The pane stamp every semantic route addresses a pane by. */
 const SEMANTIC_PANE_OPTION = "@tmux_ide_pane_id";
+/** A semantic pane id's shape (the contract's portable id); safe inside a tmux format. */
+const SEMANTIC_PANE_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/u;
 
 export interface CreateChatPaneRequest {
   readonly harness: HarnessId;
@@ -454,28 +456,30 @@ export class ChatRuntime implements ChatPaneBackend {
     };
   }
 
-  /** The one pane in `sessionName` stamped `semanticPaneId`. */
+  /**
+   * The one pane in `sessionName` stamped `semanticPaneId`. The session is
+   * named exactly (`=name:`, so tmux never falls back to a prefix match), and
+   * tmux compares the stamps itself, so a stamp's text never reaches the
+   * output: only pane ids do (#922 review).
+   */
   private semanticPane(sessionName: string, semanticPaneId: string): string {
+    if (!SEMANTIC_PANE_ID.test(semanticPaneId)) {
+      throw new ChatPaneCreateError("bad_request", `There is no pane ${semanticPaneId}.`);
+    }
     let listing: string;
     try {
       listing = this.options.run([
         "list-panes",
         "-s",
         "-t",
-        `=${sessionName}`,
+        `=${sessionName}:`,
         "-F",
-        `#{pane_id}\t#{${SEMANTIC_PANE_OPTION}}`,
+        `#{?#{==:#{${SEMANTIC_PANE_OPTION}},${semanticPaneId}},#{pane_id},}`,
       ]);
     } catch {
       throw new ChatPaneCreateError("bad_request", `There is no session ${sessionName}.`);
     }
-    const panes = new Set(
-      listing
-        .split("\n")
-        .map((line) => line.split("\t"))
-        .filter(([pane, stamp]) => /^%\d+$/u.test(pane ?? "") && stamp === semanticPaneId)
-        .map(([pane]) => pane!),
-    );
+    const panes = new Set(listing.split("\n").filter((line) => /^%\d+$/u.test(line)));
     if (panes.size !== 1) {
       throw new ChatPaneCreateError("bad_request", `There is no pane ${semanticPaneId}.`);
     }
