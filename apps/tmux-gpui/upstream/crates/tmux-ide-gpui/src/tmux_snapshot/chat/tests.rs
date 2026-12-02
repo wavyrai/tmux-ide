@@ -915,3 +915,36 @@ fn tokens_between_terminal_frames_that_shrink_replay_the_rows_in_place(cx: &mut 
 /// #925: the chat's background follows its card's fill.
 #[path = "fill_tests.rs"]
 mod fill;
+
+/// #929 C1 in the window: the pane's header reads the chat's title and what
+/// it is doing, the chat draws no title row of its own, and a new state
+/// reaches the header through the window's own tick.
+#[gpui::test]
+fn the_pane_header_shows_the_title_and_state_once(cx: &mut TestAppContext) {
+    let mut open = open(cx, true);
+    live(&mut open);
+    let Open { view, lane, cx, .. } = open;
+    draw(cx);
+    assert!(cx.debug_bounds("chat-header-title:hello").is_some());
+    assert!(cx.debug_bounds("chat-header-state:Working").is_some());
+    assert!(
+        cx.debug_bounds("chat-title-row").is_none(),
+        "the title showed twice"
+    );
+    lane.edit(|chat| {
+        chat.items.push(waiting(3));
+        chat.status = Some(status("waiting"));
+    });
+    tick(&view, cx);
+    draw(cx);
+    assert!(cx.debug_bounds("chat-header-state:Working").is_none());
+    assert!(cx.debug_bounds("chat-header-state:Needs input").is_some());
+    lane.edit(|chat| {
+        chat.items.truncate(2);
+        chat.status = Some(status("idle"));
+    });
+    tick(&view, cx);
+    draw(cx);
+    assert!(cx.debug_bounds("chat-header-state:Needs input").is_none());
+    assert!(cx.debug_bounds("chat-header-title:hello").is_some());
+}
