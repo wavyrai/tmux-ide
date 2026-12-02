@@ -35,6 +35,8 @@ pub use catalog_events::{
     CatalogEventEffect, CatalogEventError, CatalogEventIdentity, CatalogEvents,
 };
 pub use catalog_watch::{CatalogWatchError, CatalogWatchWorker, probe_all as probe_catalog_lanes};
+mod chat_create;
+pub use chat_create::{ChatCreate, ChatCreateError, CreatedChat, RefusalCode, serves_chat};
 mod chat_lane;
 mod chat_store;
 mod chat_wire;

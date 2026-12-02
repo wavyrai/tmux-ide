@@ -104,11 +104,17 @@ pub(super) struct Menu {
     cursor: bezel_ui::menu::Cursor,
     input: Option<Entity<SearchInput>>,
     error: Option<&'static str>,
+    /// New chat is offered: the window's daemon runs agent chats.
+    chat: bool,
 }
 impl Menu {
+    /// The path of the first Focus item: after New chat when it is there.
+    fn focus_base(&self) -> usize {
+        8 + usize::from(self.chat)
+    }
     fn items(&self) -> Vec<bezel_ui::menu::Item> {
         use bezel_ui::menu::Item;
-        vec![
+        let mut items = vec![
             Item::action("Rename"),
             Item::action(if self.target.actions.zoomed {
                 "Restore"
@@ -121,12 +127,17 @@ impl Menu {
             Item::Separator,
             Item::action("Split pane right").with_keystroke("⌘D"),
             Item::action("Split pane down").with_keystroke("⌘⇧D"),
-            Item::Separator,
-            Item::action(super::kbd::FOCUS[0].0).with_keystroke(super::kbd::FOCUS[0].1),
-            Item::action(super::kbd::FOCUS[1].0).with_keystroke(super::kbd::FOCUS[1].1),
-            Item::action(super::kbd::FOCUS[2].0).with_keystroke(super::kbd::FOCUS[2].1),
-            Item::action(super::kbd::FOCUS[3].0).with_keystroke(super::kbd::FOCUS[3].1),
-        ]
+        ];
+        if self.chat {
+            items.push(Item::action("New chat").with_keystroke(super::kbd::NEW_CHAT));
+        }
+        items.push(Item::Separator);
+        items.extend(
+            super::kbd::FOCUS
+                .iter()
+                .map(|(label, key)| Item::action(*label).with_keystroke(*key)),
+        );
+        items
     }
 }
 
@@ -157,6 +168,7 @@ impl SnapshotView {
             cursor: Default::default(),
             input: None,
             error: None,
+            chat: self.new_chat_offered(),
         });
         self.terminal_focus.focus(window, cx);
         cx.notify();
@@ -293,6 +305,15 @@ impl SnapshotView {
     ) {
         self.queue_pane_action(Action::Split { direction }, window, cx);
     }
+    fn new_chat_from_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.refresh_pane_actions(cx);
+        let Some(target) = self.pane_actions.as_ref().map(|m| m.target.clone()) else {
+            return;
+        };
+        if self.start_new_chat(&target, cx) {
+            self.close_pane_actions(window, cx);
+        }
+    }
     fn queue_pane_action(&mut self, action: Action, window: &mut Window, cx: &mut Context<Self>) {
         self.refresh_pane_actions(cx);
         let Some(menu) = self.pane_actions.as_ref() else {
@@ -374,11 +395,15 @@ impl SnapshotView {
                     super::pane_shortcuts::Shortcut::NewWindow
                     | super::pane_shortcuts::Shortcut::Close
                     | super::pane_shortcuts::Shortcut::Window(_) => {}
-                    super::pane_shortcuts::Shortcut::Focus(direction) => self.pane_menu_hit(
-                        bezel_ui::menu::Hit::Choose(vec![8 + direction]),
-                        window,
-                        cx,
-                    ),
+                    super::pane_shortcuts::Shortcut::Focus(direction) => {
+                        let path = vec![menu.focus_base() + direction];
+                        self.pane_menu_hit(bezel_ui::menu::Hit::Choose(path), window, cx)
+                    }
+                    super::pane_shortcuts::Shortcut::NewChat => {
+                        if menu.chat {
+                            self.pane_menu_hit(bezel_ui::menu::Hit::Choose(vec![7]), window, cx)
+                        }
+                    }
                 }
             }
             cx.stop_propagation();
@@ -425,6 +450,7 @@ impl SnapshotView {
         let Some(menu) = self.pane_actions.as_mut() else {
             return;
         };
+        let (chat, focus) = (menu.chat, menu.focus_base());
         match hit {
             bezel_ui::menu::Hit::Point(path) => {
                 menu.cursor.point_at(&menu.items(), &path);
@@ -437,8 +463,9 @@ impl SnapshotView {
                 [3] => self.open_pane_editor(window, cx),
                 [5] => self.split_pane(SplitDirection::Right, window, cx),
                 [6] => self.split_pane(SplitDirection::Down, window, cx),
-                [index @ 8..=11] => {
-                    let direction = index - 8;
+                [7] if chat => self.new_chat_from_menu(window, cx),
+                [index] if (focus..focus + 4).contains(index) => {
+                    let direction = index - focus;
                     self.close_pane_actions(window, cx);
                     self.focus_neighbor(direction, window, cx);
                 }
