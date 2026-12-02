@@ -242,16 +242,17 @@ fn chat_lane_gate(product_version: Option<&str>, preview: bool) -> bool {
 }
 /// Capability 125: each layout pane carries its chat badge (#892, #895).
 const CHAT_BADGE: u32 = 125;
-/// A daemon built from source reports the last release's number: until
-/// 2.9.30 ships, one with the chat lane says 2.9.29. A dev try-out of the
-/// app against such a daemon turns this on ([`enable_chat_preview`]).
+/// A daemon built from source reports the version in its package.json.
+/// Before 2.9.30, a source build with the chat lane said 2.9.29. A dev
+/// try-out of the app against such a daemon turns this on
+/// ([`enable_chat_preview`]); 2.9.30 and later need no preview.
 static CHAT_PREVIEW: AtomicBool = AtomicBool::new(false);
 const CHAT_PREVIEW_SINCE: [u64; 3] = [2, 9, 29];
 /// Lets a 2.9.29 daemon be asked for the chat lane and the chat badge, for
 /// a dev try-out only: it takes effect only in a runtime mode other than
 /// production (`TMUX_IDE_RUNTIME_MODE`), and only with
 /// `TMUX_IDE_CHAT_PREVIEW=1`. The daemon's capabilities answer still
-/// decides, so a released 2.9.29 daemon, which has no lane, gets none.
+/// decides, so the released 2.9.29 daemon, which has no lane, gets none.
 /// Returns whether it took effect.
 pub fn enable_chat_preview(runtime_mode: Option<&str>, flag: Option<&str>) -> bool {
     enable_chat_preview_in(&CHAT_PREVIEW, runtime_mode, flag)
