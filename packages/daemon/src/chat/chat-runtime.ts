@@ -416,6 +416,8 @@ export class ChatRuntime implements ChatPaneBackend {
             "#{pane_current_command}",
             `#{${SEMANTIC_PANE_OPTION}}`,
             `#{${CHAT_PANE_OPTION}}`,
+            "#{pane_pid}",
+            "#{pane_start_command}",
           ].join("\t"),
         ])
         .replace(/\n$/u, "")
@@ -432,7 +434,10 @@ export class ChatRuntime implements ChatPaneBackend {
       foreground = "",
       paneStamp = "",
       chatStamp = "",
+      panePid = "",
+      ...startWords
     ] = facts;
+    const startCommand = startWords.join("\t");
     if (pane !== targetPane || !/^\$\d+$/u.test(session) || !/^@\d+$/u.test(window)) {
       throw new ChatPaneCreateError("bad_request", `There is no pane ${targetPane}.`);
     }
@@ -448,7 +453,7 @@ export class ChatRuntime implements ChatPaneBackend {
     }
     // `here` replaces the pane's process, so it takes only a pane idle at its
     // shell: the picker's fresh pane always is; a running program never is.
-    if (here && !this.isShell(foreground)) {
+    if (here && !this.isIdleShell(foreground, panePid, startCommand)) {
       throw new ChatPaneCreateError(
         "bad_request",
         `That pane is busy: ${foreground || "a program"} is running in it.`,
@@ -481,6 +486,31 @@ export class ChatRuntime implements ChatPaneBackend {
       window: created.window,
       semanticPaneId,
     };
+  }
+
+  /**
+   * Whether a pane is idle at its shell (#922 review 3): it was started as a
+   * shell (no command, or a bare shell name), its foreground is a shell, and
+   * the terminal's foreground process group is the shell itself, so no job
+   * it started runs in front. `bash -c '<script>'` as the start command, or
+   * a script typed at the prompt, is busy. A shell's background helpers (a
+   * prompt's status daemon) don't make it busy.
+   */
+  private isIdleShell(foreground: string, panePid: string, startCommand: string): boolean {
+    if (!this.isShell(foreground) || !/^[1-9]\d*$/u.test(panePid)) return false;
+    const start = startCommand.trim().replace(/^"(.*)"$/u, "$1");
+    if (start !== "" && !this.isShell(basename(start))) return false;
+    let group: string;
+    try {
+      group = execFileSync("ps", ["-o", "tpgid=", "-p", panePid], {
+        encoding: "utf8",
+        timeout: 2000,
+        stdio: ["ignore", "pipe", "ignore"],
+      }).trim();
+    } catch {
+      return false;
+    }
+    return group === panePid;
   }
 
   /** Whether `command` is a shell: the server's default shell, or a common one. */
