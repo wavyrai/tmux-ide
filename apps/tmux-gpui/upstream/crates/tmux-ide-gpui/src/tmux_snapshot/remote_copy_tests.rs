@@ -235,6 +235,7 @@ fn the_pasteboard_is_read_only_by_the_paste_keys() {
             ("src/chat_kit/pane.rs".to_owned(), 1),
             ("src/search_input.rs".to_owned(), 1),
             ("src/tmux_snapshot/browser_ui.rs".to_owned(), 1),
+            ("src/tmux_snapshot/new_pane/picker.rs".to_owned(), 1),
         ]
     );
     // The chat composer reads it only in its Paste action (Cmd+V), for pictures.
@@ -252,6 +253,15 @@ fn the_pasteboard_is_read_only_by_the_paste_keys() {
     assert!(
         read - paste_key < 400,
         "the pasteboard read must follow the Cmd+V check"
+    );
+    // The new-pane picker (#922) reads it only for Cmd+V, into its text.
+    let picker =
+        std::fs::read_to_string(manifest.join("src/tmux_snapshot/new_pane/picker.rs")).unwrap();
+    let read = picker.find("read_from_clipboard").unwrap();
+    let paste_key = picker[..read].rfind("stroke.key == \"v\"").unwrap();
+    assert!(
+        read - paste_key < 200,
+        "the picker's pasteboard read must follow its Cmd+V check"
     );
 }
 

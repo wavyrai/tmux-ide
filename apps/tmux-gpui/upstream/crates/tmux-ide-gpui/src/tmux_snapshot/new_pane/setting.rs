@@ -13,9 +13,11 @@ impl SnapshotView {
             return;
         }
         self.new_pane.loading = true;
+        let path = developer_mode::config_path(FILE);
+        self.new_pane.skip_path = path.clone();
         let task = cx
             .background_executor()
-            .spawn(async { Setting::load(developer_mode::config_path(FILE)) });
+            .spawn(async { Setting::load(path) });
         cx.spawn(async move |view, cx| {
             let setting = task.await;
             let _ = view.update(cx, |view, cx| {
@@ -37,7 +39,7 @@ impl SnapshotView {
         if !setting.ready || setting.saving || setting.enabled != ask {
             return;
         }
-        let Some(path) = developer_mode::config_path(FILE) else {
+        let Some(path) = self.new_pane.skip_path.clone() else {
             setting.note = Some(SAVE_FAILED);
             cx.notify();
             return;

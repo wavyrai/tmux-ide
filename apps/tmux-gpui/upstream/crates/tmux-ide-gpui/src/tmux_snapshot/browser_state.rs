@@ -56,6 +56,7 @@ impl SnapshotView {
                 self.browser_state.browser_pending = pending;
                 self.browser_state.new_panes = new_panes;
                 self.observe_new_pane_split();
+                self.settle_new_panes();
                 // #366: the last-known mark is for the drop that showed it; a
                 // re-read clears it here, drawn or not.
                 if !self.browser_state.agents_last_known {

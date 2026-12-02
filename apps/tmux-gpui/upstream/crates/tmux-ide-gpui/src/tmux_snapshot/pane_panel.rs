@@ -88,6 +88,11 @@ pub(in crate::tmux_snapshot) trait Panel {
     }
     /// Whether one of the panel's own fields holds the keyboard: its
     /// [`Panel::focus`], or a field it shows in the header.
+    /// Text from a paste or the input method while this pane is selected
+    /// and no field of the panel's own has the keyboard. True when taken.
+    fn text(&mut self, _: &str, _: &mut App) -> bool {
+        false
+    }
     fn holds_focus(&self, window: &Window, cx: &App) -> bool {
         self.focus(cx)
             .is_some_and(|focus| focus.contains_focused(window, cx))
@@ -280,6 +285,26 @@ impl SnapshotView {
         handled
     }
 
+    /// Committed text for the selected pane's panel: true when the panel
+    /// took it. It never reaches the program below either way.
+    pub(in crate::tmux_snapshot) fn panel_text(
+        &mut self,
+        text: &str,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(pane) = self.browser_state.selected_pane.clone() else {
+            return false;
+        };
+        if !self.is_panel_pane(&pane) {
+            return false;
+        }
+        self.open_panel(&pane, cx);
+        self.panels
+            .open
+            .get_mut(&pane)
+            .is_some_and(|panel| panel.text(text, cx))
+    }
+
     /// Opens the panel for `pane` if its kind claims it and it is not open
     /// as that kind already.
     pub(in crate::tmux_snapshot) fn open_panel(&mut self, pane: &str, cx: &mut Context<Self>) {
@@ -346,7 +371,6 @@ impl SnapshotView {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
-        self.settle_new_panes(window, cx);
         let Some(mut cards) = self.card_layout(width) else {
             self.sync_panels(window, cx);
             return Vec::new();

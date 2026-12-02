@@ -133,7 +133,6 @@ impl SnapshotView {
                     cx,
                 );
                 if !sent {
-                    self.new_pane.plain = false;
                     self.new_pane.then = None;
                 }
                 sent

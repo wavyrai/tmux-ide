@@ -161,7 +161,7 @@ pub(super) struct State {
     pub chat_workspace: Option<String>,
     /// View-owned: panes the app just split that show the new-pane picker
     /// (#922), with the text typed before it appeared. Workers never publish it.
-    pub new_panes: std::collections::BTreeMap<String, String>,
+    pub new_panes: std::collections::BTreeMap<String, super::new_pane::Seed>,
     pub readers: std::collections::BTreeMap<String, Arc<super::reader::Published>>,
     /// View-owned click awaiting the next observation; workers never publish it.
     pub browser_pending: Option<super::browser_toolbar::Pending>,

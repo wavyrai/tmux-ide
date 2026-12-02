@@ -110,6 +110,14 @@ impl EntityInputHandler for SnapshotView {
         let committed = replacement(&self.marked, range, text);
         self.marked.clear();
         self.marked_selection = None;
+        // A panel that takes text (the new-pane picker) gets the commit.
+        if let Some((text, _)) = &committed
+            && !text.is_empty()
+            && self.panel_text(text, cx)
+        {
+            cx.notify();
+            return;
+        }
         if self.accepts_text(window, cx)
             && let Some((text, _)) = committed
             && !text.is_empty()

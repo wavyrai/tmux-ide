@@ -24,7 +24,7 @@ use std::collections::BTreeSet;
 
 mod picker;
 mod setting;
-pub(super) use picker::{Choice, Picker};
+pub(super) use picker::{Choice, Picker, Seed};
 
 /// The picker's panel kind, registered in `pane_panel::KINDS` after the
 /// chat, whose badge wins once a chat starts in the pane.
@@ -75,15 +75,16 @@ impl Panel for PickerPanel {
         self.body.clone().into()
     }
 
-    fn header(&self, host: &Host, _: &mut App) -> Option<AnyElement> {
+    fn header(&self, host: &Host, cx: &mut App) -> Option<AnyElement> {
         let ink = super::pane_chrome::header_ink(host.theme);
+        let title = self.body.read(cx).title();
         Some(
             div()
                 .flex_1()
                 .min_w_0()
                 .truncate()
                 .text_color(ink.text)
-                .child("New pane")
+                .child(title)
                 .into_any_element(),
         )
     }
@@ -91,6 +92,14 @@ impl Panel for PickerPanel {
     fn key(&mut self, event: &KeyDownEvent, _: &Host, window: &mut Window, cx: &mut App) -> bool {
         self.body
             .update(cx, |picker, cx| picker.key(event, window, cx))
+    }
+
+    fn text(&mut self, text: &str, cx: &mut App) -> bool {
+        self.body.update(cx, |picker, cx| {
+            let taken = picker.type_text(text);
+            cx.notify();
+            taken
+        })
     }
 
     #[cfg(any(test, feature = "visual-capture"))]
@@ -102,23 +111,76 @@ impl Panel for PickerPanel {
 /// The window's side of the picker.
 #[derive(Default)]
 pub(super) struct NewPanes {
-    /// A split the app sent that opens the picker: the split outcome that
-    /// was in the state when it went out, which is never this split's.
-    /// What to do with its pane without the picker, when the palette chose
-    /// already.
-    armed: Option<(Option<uuid::Uuid>, Option<Choice>)>,
-    /// The next split skips the picker (⌥ was held).
+    /// A split the app sent: the split outcome that was in the state when it
+    /// went out (never this split's), the choice the palette made already,
+    /// and where the pane goes.
+    armed: Option<Armed>,
+    /// The split's pane, once its receipt named it, until its stream is up
+    /// on it and the split's hold has bound there.
+    landing: Option<Landing>,
+    /// The next split skips the picker (⌥ was held on the split itself).
     pub(super) plain: bool,
     /// The next split's pane runs this choice at once (⌘K "new").
     pub(super) then: Option<Choice>,
-    /// A pane the palette split, and the choice to run once it is ready.
-    run: Option<(String, Choice)>,
     /// Marked panes that have been selected: leaving one leaves its shell.
     entered: BTreeSet<String>,
     /// "Ask what a new pane should be", saved as its opposite so that a
     /// missing file means on.
     pub(super) skip: super::opaque_window::Setting,
+    /// Where that setting is saved; `None` when there is no config folder.
+    pub(super) skip_path: Option<std::path::PathBuf>,
     loading: bool,
+}
+
+struct Armed {
+    seen: Option<uuid::Uuid>,
+    then: Option<Choice>,
+    place: String,
+}
+
+struct Landing {
+    pane: String,
+    then: Option<Choice>,
+    place: String,
+}
+
+/// The line a choice types into a shell, if it types one.
+fn line(choice: &Choice) -> Option<String> {
+    match choice {
+        Choice::Run(text) => Some(text.clone()),
+        Choice::AgentInTerminal => Some("claude".to_owned()),
+        Choice::Terminal | Choice::StartChat => None,
+    }
+}
+
+/// What the keys typed before the picker showed come to: its text so far,
+/// and, at a Return or Esc among them, the choice it makes and the keys
+/// typed after it (for the shell).
+fn seed(inputs: Vec<keys::Input>) -> (String, Option<Option<Choice>>, Vec<keys::Input>) {
+    let mut text = String::new();
+    let mut inputs = inputs.into_iter();
+    while let Some(input) = inputs.next() {
+        match input {
+            keys::Input::Text(typed) | keys::Input::Paste(typed) => {
+                text.push_str(&picker::plain_text(&typed));
+            }
+            keys::Input::Key(key) if key == "BSpace" => {
+                text.pop();
+            }
+            keys::Input::Key(key) if key == "Enter" => {
+                return (
+                    text.clone(),
+                    Some(picker::on_return(&text)),
+                    inputs.collect(),
+                );
+            }
+            keys::Input::Key(key) if key == "Escape" => {
+                return (text, Some(Some(Choice::Terminal)), inputs.collect());
+            }
+            _ => {}
+        }
+    }
+    (text, None, Vec::new())
 }
 
 impl SnapshotView {
@@ -127,23 +189,38 @@ impl SnapshotView {
         !self.new_pane.skip.enabled
     }
 
-    /// A split was sent: its pane opens the picker, unless ⌥ was held or
-    /// the setting is off. ⌥ counts for this split only.
-    pub(super) fn arm_new_pane(&mut self) {
-        let plain = std::mem::take(&mut self.new_pane.plain);
+    /// A split was sent from the selected pane: its pane opens the picker,
+    /// unless ⌥ was held on this split or the setting is off.
+    pub(super) fn arm_new_pane(
+        &mut self,
+        plain: bool,
+        direction: super::pane_actions::SplitDirection,
+    ) {
         let then = self.new_pane.then.take();
         let seen = self.browser_state.pane_split.as_ref().map(|s| s.nonce);
-        self.new_pane.armed =
-            (then.is_some() || (!plain && self.new_pane_asks())).then_some((seen, then));
+        let from = self.browser_state.selected_pane.as_ref().and_then(|id| {
+            self.browser_state
+                .panes
+                .iter()
+                .find(|p| &p.id == id)
+                .map(|p| p.label.clone())
+        });
+        let side = match direction {
+            super::pane_actions::SplitDirection::Right => "Right of",
+            super::pane_actions::SplitDirection::Down => "Below",
+        };
+        let place = from.map_or_else(String::new, |label| format!("{side} {label}"));
+        self.new_pane.armed = (then.is_some() || (!plain && self.new_pane_asks()))
+            .then_some(Armed { seen, then, place });
     }
 
-    /// After each publication: the armed split's receipt marks its pane, and
-    /// the keys typed since the click become the picker's text.
+    /// After each publication: the armed split's receipt names its pane,
+    /// which lands once its stream is up and the split's hold has bound
+    /// there ([`Self::land_new_pane`]).
     pub(super) fn observe_new_pane_split(&mut self) {
-        let Some((seen, _)) = &self.new_pane.armed else {
+        let Some(seen) = self.new_pane.armed.as_ref().map(|a| a.seen) else {
             return;
         };
-        let seen = *seen;
         let Some(split) = self
             .browser_state
             .pane_split
@@ -152,36 +229,62 @@ impl SnapshotView {
         else {
             return;
         };
-        let then = self.new_pane.armed.take().and_then(|(_, then)| then);
-        match (split.created, then) {
-            (Some(pane), Some(choice)) => self.new_pane.run = Some((pane, choice)),
-            (Some(pane), None) => {
-                let typed = self.take_split_text();
-                self.browser_state.new_panes.insert(pane, typed);
-            }
-            (None, _) => {}
-        }
+        let Some(armed) = self.new_pane.armed.take() else {
+            return;
+        };
+        self.new_pane.landing = split.created.map(|pane| Landing {
+            pane,
+            then: armed.then,
+            place: armed.place,
+        });
     }
 
-    /// Before the panels are drawn: a marked pane that was selected and no
-    /// longer is shows its shell, and one a chat took over is the chat's. A
-    /// pane the palette split runs its choice once its shell takes input.
-    pub(super) fn settle_new_panes(&mut self, window: &Window, cx: &mut Context<Self>) {
-        if let Some((pane, _)) = &self.new_pane.run
-            && self.browser_state.selected_pane.as_ref() == Some(pane)
-            && self.terminal_input_ready()
-            && let Some((pane, choice)) = self.new_pane.run.take()
+    /// The new pane's stream is up and selected, and the split's hold bound
+    /// there or ended: the keys it held go to the picker, which shows, or,
+    /// past a Return, to the choice they made. Never to another pane.
+    pub(super) fn land_new_pane(&mut self, cx: &mut Context<Self>) {
+        let Some(landing) = &self.new_pane.landing else {
+            return;
+        };
+        if self.browser_state.selected_pane.as_ref() != Some(&landing.pane)
+            || !self.terminal_input_ready()
+            || self.split_hold_waiting()
         {
-            let view = cx.entity().downgrade();
-            window.defer(cx, move |window, cx| {
-                let _ = view.update(cx, |view, cx| {
-                    view.browser_state
-                        .new_panes
-                        .insert(pane.clone(), String::new());
-                    view.choose_new_pane(&pane, choice, window, cx);
-                });
-            });
+            return;
         }
+        let Some(Landing { pane, then, place }) = self.new_pane.landing.take() else {
+            return;
+        };
+        let held = self.take_bound_split_inputs(&pane);
+        let (text, choice, rest) = match then {
+            Some(choice) => (String::new(), Some(Some(choice)), held),
+            None => seed(held),
+        };
+        match choice {
+            Some(Some(choice)) => {
+                let mut out: Vec<keys::Input> = line(&choice)
+                    .map(|line| vec![keys::Input::Text(line), keys::Input::Key("Enter".into())])
+                    .unwrap_or_default();
+                out.extend(rest);
+                for input in out {
+                    self.queue_input(input, cx);
+                }
+            }
+            Some(None) | None => {
+                let agent = choice.is_some();
+                // Selected now: leaving it later leaves its shell.
+                self.new_pane.entered.insert(pane.clone());
+                self.browser_state
+                    .new_panes
+                    .insert(pane, Seed { text, agent, place });
+            }
+        }
+        cx.notify();
+    }
+
+    /// After each publication: a marked pane that was selected and no longer
+    /// is shows its shell, and one a chat took over is the chat's.
+    pub(super) fn settle_new_panes(&mut self) {
         let selected = self.browser_state.selected_pane.clone();
         if let Some(pane) = selected
             .as_ref()
@@ -212,15 +315,11 @@ impl SnapshotView {
         {
             return;
         }
-        let line = match choice {
-            Choice::Terminal => None,
-            Choice::Run(text) => Some(text),
-            Choice::AgentInTerminal => Some("claude".to_owned()),
-            Choice::StartChat => {
-                self.start_chat_here(cx);
-                return;
-            }
-        };
+        if choice == Choice::StartChat {
+            self.start_chat_here(cx);
+            return;
+        }
+        let line = line(&choice);
         self.browser_state.new_panes.remove(pane);
         self.new_pane.entered.remove(pane);
         self.terminal_focus.focus(window, cx);

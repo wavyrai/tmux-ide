@@ -115,6 +115,7 @@ impl SnapshotView {
     }
     pub(super) fn perform_header_intent(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let intent = self.header_controls.intent;
+        let plain = self.header_controls.plain;
         self.header_controls = Default::default();
         let Some(target) = super::super::pane_actions::Target::capture(&self.browser_state) else {
             return;
@@ -130,6 +131,7 @@ impl SnapshotView {
                 } else {
                     super::super::pane_actions::SplitDirection::Down
                 };
+                self.new_pane.plain = plain;
                 self.dispatch_captured_pane_action(
                     &target,
                     super::super::pane_actions::Action::Split { direction },
@@ -245,7 +247,7 @@ impl SnapshotView {
                     cx.stop_propagation();
                     if current_header(view, request, &frame, &regions, &id) {
                         // ⌥ splits without the new-pane picker (#922).
-                        view.new_pane.plain = event.modifiers().alt;
+                        view.header_controls.plain = event.modifiers().alt;
                         view.header_controls.intent = intent;
                         view.activate_header_menu(&id, window, cx);
                     }

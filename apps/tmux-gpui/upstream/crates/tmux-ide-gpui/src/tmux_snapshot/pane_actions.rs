@@ -315,13 +315,18 @@ impl SnapshotView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        // ⌥ counts for the action it was held on, and only that one.
+        let plain = std::mem::take(&mut self.new_pane.plain);
         if self.browser_request != target.request
             || !self.presence.ready()
             || !target.current(&self.browser_state)
         {
             return false;
         }
-        let split = matches!(action, Action::Split { .. });
+        let split = match &action {
+            Action::Split { direction } => Some(*direction),
+            _ => None,
+        };
         let command = browser::Command::PaneAction {
             request: target.request,
             id: target.actions.id.clone(),
@@ -338,9 +343,9 @@ impl SnapshotView {
         // Admission consumes the one-use capability, not terminal input interruption.
         self.browser_state.pane_actions = None;
         self.close_pane_actions(window, cx);
-        if split {
+        if let Some(direction) = split {
             self.hold_split_input();
-            self.arm_new_pane();
+            self.arm_new_pane(plain, direction);
         }
         true
     }

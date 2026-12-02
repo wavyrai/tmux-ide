@@ -192,7 +192,7 @@ fn a_choice_for_a_pane_not_selected_does_nothing(cx: &mut TestAppContext) {
         view.update(cx, |view, cx| {
             view.browser_state
                 .new_panes
-                .insert("pane-b".into(), String::new());
+                .insert("pane-b".into(), Seed::default());
             view.choose_new_pane("pane-b", Choice::Run("ls".into()), window, cx);
         })
     });
@@ -372,16 +372,19 @@ fn chat_asks_which_agent_then_starts_in_the_pane_itself(cx: &mut TestAppContext)
         vec!["pane-b"],
         "the picker waits for the chat"
     );
+    // The worker publishes the chat's badge on the pane.
     cx.update(|_, cx| {
         view.update(cx, |view, cx| {
-            view.browser_state.chat_panes.insert(
+            let mut state = view.browser_state.clone();
+            state.request = view.browser_request;
+            state.chat_panes.insert(
                 "pane-b".into(),
                 ChatBadge {
                     chat_id: ChatId::try_from("chat_started00001".to_owned()).unwrap(),
                     harness: ChatHarness::ClaudeCode,
                 },
             );
-            cx.notify();
+            view.apply_browser_state(Some(state), cx);
         })
     });
     draw(cx);
@@ -394,13 +397,16 @@ fn leaving_the_new_pane_leaves_its_shell(cx: &mut TestAppContext) {
     let mut open = window(cx);
     split_and_land(&mut open, "cmd-d");
     let Open { view, cx, .. } = open;
+    // The worker's publication after the user selected pane-a: the marks
+    // settle there, not while the window draws (review of #517, N5).
     cx.update(|_, cx| {
         view.update(cx, |view, cx| {
-            view.browser_state.selected_pane = Some("pane-a".into());
-            cx.notify();
+            let mut state = view.browser_state.clone();
+            state.request = view.browser_request;
+            state.selected_pane = Some("pane-a".into());
+            view.apply_browser_state(Some(state), cx);
         })
     });
-    draw(cx);
     assert!(marked(&view, cx).is_empty());
 }
 
@@ -555,5 +561,168 @@ fn a_chat_from_the_palette_is_placed_by_the_daemon(cx: &mut TestAppContext) {
             }]
         );
         assert!(pane_actions(&receiver).is_empty(), "the daemon splits");
+    }
+}
+
+#[path = "hold_tests.rs"]
+mod hold;
+
+/// K3: ⌥-click on a header's split button splits without the picker; a
+/// plain click asks.
+#[gpui::test]
+fn an_option_click_on_the_split_button_skips_the_picker(cx: &mut TestAppContext) {
+    for (alt, asks) in [(true, false), (false, true)] {
+        let Open {
+            view, receiver, cx, ..
+        } = window(cx);
+        receiver.try_iter().for_each(drop);
+        let button = cx.debug_bounds("pane-split-right:pane-a").unwrap();
+        cx.simulate_click(
+            button.center(),
+            Modifiers {
+                alt,
+                ..Default::default()
+            },
+        );
+        assert_eq!(
+            pane_actions(&receiver),
+            vec![serde_json::json!({"action":"split","direction":"right"})],
+            "alt: {alt}"
+        );
+        split_lands(&view, cx);
+        let want: Vec<String> = if asks { vec!["pane-b".into()] } else { vec![] };
+        assert_eq!(marked(&view, cx), want, "alt: {alt}");
+    }
+}
+
+/// N3: ⌥ on a click that splits nothing is not kept for the next split.
+#[gpui::test]
+fn a_stale_option_never_skips_the_next_split(cx: &mut TestAppContext) {
+    let Open {
+        view, receiver, cx, ..
+    } = window(cx);
+    let close = cx.debug_bounds("pane-close:pane-a").unwrap();
+    cx.simulate_click(
+        close.center(),
+        Modifiers {
+            alt: true,
+            ..Default::default()
+        },
+    );
+    cx.simulate_keystrokes("escape");
+    draw(cx);
+    cx.simulate_keystrokes("f5");
+    cx.simulate_input("split right");
+    cx.simulate_keystrokes("enter");
+    assert_eq!(
+        pane_actions(&receiver),
+        vec![serde_json::json!({"action":"split","direction":"right"})]
+    );
+    split_lands(&view, cx);
+    assert_eq!(marked(&view, cx), vec!["pane-b"]);
+}
+
+/// N1: on a daemon that runs no chats, the chat step says so and asks for
+/// nothing.
+#[gpui::test]
+fn without_chats_start_chat_says_why(cx: &mut TestAppContext) {
+    let mut open = window(cx);
+    open.cx.update(|_, cx| {
+        open.view
+            .update(cx, |view, _| view.browser_state.chat_workspace = None)
+    });
+    split_and_land(&mut open, "cmd-d");
+    let Open { view, cx, .. } = open;
+    cx.simulate_keystrokes("2");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    let (sent, toast) = view.update(cx, |view, _| {
+        (
+            std::mem::take(view.chat.new_chat.sent.as_mut().unwrap()),
+            view.pointer
+                .moving
+                .toast
+                .as_ref()
+                .map(|t| t.text.to_string()),
+        )
+    });
+    assert!(sent.is_empty());
+    assert_eq!(
+        toast.as_deref(),
+        Some("This machine's daemon does not run agent chats.")
+    );
+}
+
+/// N2: control characters never enter the picker's text, and Backspace
+/// puts the cursor back on the first row.
+#[gpui::test]
+fn picker_text_takes_no_control_characters_and_backspace_resets_the_row(cx: &mut TestAppContext) {
+    let mut open = window(cx);
+    split_and_land(&mut open, "cmd-d");
+    let Open { view, cx, .. } = open;
+    cx.simulate_keystrokes("a tab b");
+    assert_eq!(picker(&view, cx).unwrap().0, "ab");
+    cx.simulate_keystrokes("backspace backspace t down down");
+    assert_eq!(cursor(&view, cx), 2);
+    cx.simulate_keystrokes("backspace");
+    assert_eq!(cursor(&view, cx), 0);
+}
+
+fn cursor(view: &Entity<SnapshotView>, cx: &mut VisualTestContext) -> usize {
+    cx.update(|_, cx| {
+        let view = view.read(cx);
+        let panel = view.panels.get("pane-b").unwrap();
+        let panel = panel.as_any().downcast_ref::<PickerPanel>().unwrap();
+        panel.body_entity().read(cx).cursor
+    })
+}
+
+/// S1, S2: turning the picker off saves "skip" and applies it; a reload
+/// reads it back; turning it on again saves and reloads the other way.
+#[gpui::test]
+fn the_setting_saves_and_reloads(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("gpui-new-pane-skip.json");
+    let Open { view, cx, .. } = window(cx);
+    view.update(cx, |view, _| {
+        view.new_pane.skip_path = Some(path.clone());
+        view.new_pane.skip = super::super::opaque_window::Setting::load(Some(path.clone()));
+    });
+    assert!(
+        view.read_with(cx, |view, _| view.new_pane_asks()),
+        "on by default"
+    );
+    for ask in [false, true] {
+        view.update(cx, |view, cx| view.set_new_pane_asks(ask, cx));
+        cx.run_until_parked();
+        assert_eq!(view.read_with(cx, |view, _| view.new_pane_asks()), ask);
+        let reloaded = super::super::opaque_window::Setting::load(Some(path.clone()));
+        assert_eq!(reloaded.enabled, !ask, "the file says skip: {}", !ask);
+    }
+}
+
+/// N4: the picker says where the pane went, and the chat step's title is
+/// "New chat", as the approved mockup has them.
+#[gpui::test]
+fn the_picker_says_where_and_the_chat_step_is_a_new_chat(cx: &mut TestAppContext) {
+    for (key, place) in [
+        ("cmd-d", "Right of pane-a"),
+        ("cmd-shift-d", "Below pane-a"),
+    ] {
+        let mut open = window(cx);
+        split_and_land(&mut open, key);
+        let Open { view, cx, .. } = open;
+        let body = |view: &Entity<SnapshotView>, cx: &mut VisualTestContext| {
+            cx.update(|_, cx| {
+                let view = view.read(cx);
+                let panel = view.panels.get("pane-b").unwrap();
+                let panel = panel.as_any().downcast_ref::<PickerPanel>().unwrap();
+                let body = panel.body_entity().read(cx);
+                (body.where_line(), body.title())
+            })
+        };
+        assert_eq!(body(&view, cx), (format!("{place} · This Mac"), "New pane"));
+        cx.simulate_keystrokes("2");
+        assert_eq!(body(&view, cx).1, "New chat");
     }
 }

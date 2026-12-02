@@ -245,6 +245,7 @@ impl SnapshotView {
         if self.pending_input.is_some() && !self.pending_input_ready() {
             self.cancel_pending_input(cx);
         }
+        self.land_new_pane(cx);
         self.arm_reconnect_hold_wake(cx);
     }
     pub(super) fn hold_pending_input(&mut self, input: Input, cx: &mut Context<Self>) {

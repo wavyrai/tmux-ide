@@ -50,6 +50,32 @@ impl Row {
     }
 }
 
+/// What a marked pane's picker starts from (review of #517): the text and
+/// the step the keys typed before it showed left it at, and where the pane
+/// went ("Right of cargo test").
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(in crate::tmux_snapshot) struct Seed {
+    pub(in crate::tmux_snapshot) text: String,
+    pub(in crate::tmux_snapshot) agent: bool,
+    pub(in crate::tmux_snapshot) place: String,
+}
+
+/// What Return does on `query`, with the first row selected: a choice, or
+/// the chat's agent step (`None`).
+pub(in crate::tmux_snapshot) fn on_return(query: &str) -> Option<Choice> {
+    match rows(query).into_iter().next()? {
+        Row::Run(text) => Some(Choice::Run(text)),
+        Row::Terminal => Some(Choice::Terminal),
+        Row::AgentInTerminal => Some(Choice::AgentInTerminal),
+        Row::Chat => None,
+    }
+}
+
+/// `text` without control characters, as the picker's text takes it.
+pub(in crate::tmux_snapshot) fn plain_text(text: &str) -> String {
+    text.chars().filter(|c| !c.is_control()).collect()
+}
+
 /// The rows for `query`: every row its words match, in order, or, when it
 /// matches none, a row that runs it, then Terminal.
 pub(in crate::tmux_snapshot) fn rows(query: &str) -> Vec<Row> {
@@ -77,6 +103,7 @@ pub(in crate::tmux_snapshot) struct Picker {
     pub(in crate::tmux_snapshot) cursor: usize,
     pub(in crate::tmux_snapshot) step: Step,
     seeded: bool,
+    place: String,
     theme: Option<Theme>,
     chat: bool,
     machine: String,
@@ -92,6 +119,7 @@ impl Picker {
             cursor: 0,
             step: Step::List,
             seeded: false,
+            place: String::new(),
             theme: None,
             chat: false,
             machine: String::new(),
@@ -105,7 +133,12 @@ impl Picker {
         let mut changed = false;
         if !self.seeded {
             self.seeded = true;
-            self.query = state.new_panes.get(&self.pane).cloned().unwrap_or_default();
+            let seed = state.new_panes.get(&self.pane).cloned().unwrap_or_default();
+            self.query = seed.text;
+            self.place = seed.place;
+            if seed.agent {
+                self.step = Step::Agent;
+            }
             changed = true;
         }
         let chat = crate::tmux_snapshot::chat::new_chat::offered(state);
@@ -137,6 +170,35 @@ impl Picker {
         rows(&self.query)
     }
 
+    /// Text from a paste or the input method joins the list's text, without
+    /// control characters.
+    pub(super) fn type_text(&mut self, text: &str) -> bool {
+        if self.step != Step::List {
+            return false;
+        }
+        let room = 512usize.saturating_sub(self.query.chars().count());
+        self.query.extend(plain_text(text).chars().take(room));
+        self.cursor = 0;
+        true
+    }
+
+    /// The pane's title: "New chat" once the chat is chosen.
+    pub(super) fn title(&self) -> &'static str {
+        match self.step {
+            Step::List => "New pane",
+            Step::Agent => "New chat",
+        }
+    }
+
+    /// Where the pane went, on which machine: "Right of cargo test · This Mac".
+    pub(super) fn where_line(&self) -> String {
+        if self.place.is_empty() {
+            self.machine.clone()
+        } else {
+            format!("{} · {}", self.place, self.machine)
+        }
+    }
+
     /// One key while the pane is selected. Every key is the picker's.
     pub(super) fn key(
         &mut self,
@@ -145,6 +207,15 @@ impl Picker {
         cx: &mut Context<Self>,
     ) -> bool {
         let stroke = &event.keystroke;
+        if stroke.modifiers.platform && !stroke.modifiers.control && stroke.key == "v" {
+            let pasted = cx.read_from_clipboard().and_then(|item| item.text());
+            if let Some(text) = pasted
+                && self.type_text(&text)
+            {
+                cx.notify();
+            }
+            return true;
+        }
         if stroke.modifiers.platform || stroke.modifiers.control {
             return false;
         }
@@ -292,11 +363,7 @@ impl Picker {
                 .border_b_1()
                 .border_color(p.border_faint)
                 .child(query.flex_1())
-                .child(
-                    div()
-                        .text_color(p.text_faint)
-                        .child(format!("{} · {}", self.machine, "new pane")),
-                ),
+                .child(div().text_color(p.text_faint).child(self.where_line())),
         )
         .children(rows.iter().enumerate().map(|(index, row)| {
             let on = index == self.cursor;

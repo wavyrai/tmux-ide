@@ -160,7 +160,6 @@ impl SnapshotView {
                 let Some(target) = pane_actions::Target::capture(&self.browser_state) else {
                     return true;
                 };
-                self.new_pane.plain = event.keystroke.modifiers.alt;
                 if shortcut == Shortcut::Close {
                     self.begin_pane_close(target, window, cx);
                 } else {
@@ -173,6 +172,7 @@ impl SnapshotView {
                         },
                         _ => pane_actions::Action::NewWindow,
                     };
+                    self.new_pane.plain = event.keystroke.modifiers.alt;
                     self.dispatch_captured_pane_action(&target, action, window, cx);
                 }
             }
