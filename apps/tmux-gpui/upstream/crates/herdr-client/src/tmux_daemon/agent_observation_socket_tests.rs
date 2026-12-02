@@ -47,7 +47,7 @@ fn exercise(changed: bool, cancel: bool) {
     let requests = peer.join().unwrap();
     assert!(!requests.contains("POST "));
     assert!(requests.contains(&format!(
-        "/application-shell/docs%2Fsite?liveSessionId=live-session.{} ",
+        "/application-shell/docs%2Fsite?liveSessionId=live-session.{}&chats=1 ",
         "a".repeat(20)
     )));
     assert_eq!(requests.matches("GET ").count(), if cancel { 4 } else { 5 });
@@ -123,6 +123,7 @@ fn changed_agent_open(after_admission: bool) {
             }),
             interaction_endpoint: None,
             team: None,
+            chat: None,
         },
     };
     assert!(matches!(

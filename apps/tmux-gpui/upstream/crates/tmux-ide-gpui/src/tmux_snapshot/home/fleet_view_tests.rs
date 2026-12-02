@@ -340,6 +340,13 @@ fn each_input_the_table_reads_moves_its_field_and_the_key(cx: &mut TestAppContex
         case!(agents, |view, _, _| {
             view.browser_state.home_agents = roster("DONE", "live")
         }),
+        // Card #896: a row's chat facts alone.
+        case!(agents, |view, _, _| {
+            view.browser_state.home_agents.as_mut().unwrap().rows[0].chat =
+                Some(browser::home_agents::Chat {
+                    status_text: Some("Run pnpm build".into()),
+                })
+        }),
         case!(agents_last_known, |view, _, cx| drop_the_link(view, cx)),
         case!(local_last_known, |view, _, cx| drop_the_link(view, cx)),
         case!(request, |view, _, _| view.browser_request += 1),

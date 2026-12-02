@@ -14,6 +14,7 @@ fn agent(activity: AgentActivity, birth: &str) -> ObservedAgent {
         }),
         interaction_endpoint: None,
         team: None,
+        chat: None,
     }
 }
 #[test]

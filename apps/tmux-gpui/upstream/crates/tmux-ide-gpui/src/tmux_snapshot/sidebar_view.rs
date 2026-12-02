@@ -495,6 +495,7 @@ fn row_hash(row: &sidebar::Row, hash: &mut DefaultHasher) {
         pane,
         away,
         last_known,
+        chat,
     } = row;
     (
         label, pane_count, selected, target, depth, machine, agent, icon,
@@ -505,6 +506,7 @@ fn row_hash(row: &sidebar::Row, hash: &mut DefaultHasher) {
     )
         .hash(hash);
     favicon.as_ref().map(std::sync::Arc::as_ptr).hash(hash);
+    chat.hash(hash);
 }
 
 pub(in crate::tmux_snapshot) fn agent_hash(
@@ -526,6 +528,7 @@ pub(in crate::tmux_snapshot) fn agent_hash(
         status,
         attention,
         available,
+        chat,
     } = agent;
     (
         key,
@@ -547,6 +550,7 @@ pub(in crate::tmux_snapshot) fn agent_hash(
     )
         .hash(hash);
     status.hash(hash);
+    chat.hash(hash);
 }
 
 #[cfg(test)]

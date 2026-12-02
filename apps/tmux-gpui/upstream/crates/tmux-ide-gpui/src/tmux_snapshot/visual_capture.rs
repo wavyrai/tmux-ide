@@ -613,6 +613,10 @@ fn capture_theme(cx: &mut VisualTestAppContext, dir: &Path, id: &str) -> Result<
     if mockhome {
         state = mock::with_mock_home(state)?;
     }
+    // `+chats`: the mockup's Home with chats among its agents (#896).
+    if mockhome && extras.contains(&"chats") {
+        state = mock::with_mock_chats(state)?;
+    }
     let home_b = extras.contains(&"home-b");
     if home_b {
         let fixture = if extras.contains(&"one") {
