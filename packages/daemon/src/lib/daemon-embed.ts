@@ -436,15 +436,9 @@ function bearerToken(authHeader: string | string[] | undefined): string | null {
   return value.slice("Bearer ".length);
 }
 
+/** Only the Authorization header: a `?token=` in the URL is never read. */
 function requestToken(req: import("node:http").IncomingMessage): string | null {
-  const headerToken = bearerToken(req.headers.authorization);
-  if (headerToken) return headerToken;
-  try {
-    const url = new URL(req.url ?? "/", "http://localhost");
-    return url.searchParams.get("token");
-  } catch {
-    return null;
-  }
+  return bearerToken(req.headers.authorization);
 }
 
 /**

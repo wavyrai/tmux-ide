@@ -111,18 +111,12 @@ describe("/api/resources/* owner policy", () => {
         policy === "owner-only-no-browser" ? 403 : 200,
       ]);
 
-      if (policy === "open") {
-        expect([path, wrongBearer.status]).toEqual([path, 200]);
-        expect([path, noBearer.status]).toEqual([path, 200]);
-        expect([path, ownerless.status]).toEqual([path, 200]);
-        continue;
-      }
-
+      // Every /api route needs a daemon credential (#913), "open" ones included.
       expect([path, wrongBearer.status]).toEqual([path, 401]);
       expect([path, noBearer.status]).toEqual([path, 401]);
       expect([path, ownerless.status]).toEqual([
         path,
-        policy === "owner-only-when-held" ? 200 : 503,
+        policy === "open" || policy === "owner-only-when-held" ? 200 : 503,
       ]);
     }
   });

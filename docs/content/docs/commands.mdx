@@ -312,7 +312,7 @@ the app.
 | `tmux-ide server --allow-deprecated [--port <N>]`        | Deprecated loopback-only PTY server; use `--headless`                             |
 
 `tmux-ide command-center` listens on loopback unless `--host` names another
-address. Off loopback every `/api` request needs a token, sent as
+address. Every `/api` request needs a token, loopback included, sent as
 `Authorization: Bearer <token>`: the value of `TMUX_IDE_COMMAND_CENTER_TOKEN`
 (at least 16 characters), or one the command generates and writes to
 `~/.tmux-ide/command-center-token` (mode 0600). The command prints the file's

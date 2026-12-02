@@ -92,11 +92,14 @@ describe("REST loopback bypass and browsers", () => {
     expect(response.status).toBe(403);
   });
 
-  it("serves the daemon's own origin, the app's scheme, and Origin-less clients", async () => {
+  it("serves the daemon's own origin, the app's scheme, and Origin-less clients with the credential", async () => {
     const port = await startLoopbackApp();
-    expect((await mintToken(port, { Origin: `http://127.0.0.1:${port}` })).status).toBe(200);
-    expect((await mintToken(port, { Origin: "tmux-ide://app" })).status).toBe(200);
-    expect((await mintToken(port, {})).status).toBe(200);
+    const auth = { Authorization: `Bearer ${BYPASS}` };
+    expect((await mintToken(port, { Origin: `http://127.0.0.1:${port}`, ...auth })).status).toBe(
+      200,
+    );
+    expect((await mintToken(port, { Origin: "tmux-ide://app", ...auth })).status).toBe(200);
+    expect((await mintToken(port, auth)).status).toBe(200);
   });
 
   it("refuses a browser request with a duplicated Host", async () => {
