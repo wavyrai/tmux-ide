@@ -105,15 +105,23 @@ pub(crate) fn icon_only(
     frame(id, kind, theme)
         .px(px(6.))
         .child(mark(ink))
-        .tooltip(move |_, cx| cx.new(|_| Tip(label)).into())
+        .tooltip(move |_, cx| tooltip(label, cx))
 }
 
-/// A plain tooltip: one short line.
-struct Tip(&'static str);
+/// A plain tooltip with `text`.
+pub(crate) fn tooltip(text: impl Into<SharedString>, cx: &mut App) -> AnyView {
+    let text = text.into();
+    cx.new(|_| Tip(text)).into()
+}
+
+/// A plain tooltip: one line of text.
+struct Tip(SharedString);
 impl Render for Tip {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = theme(cx);
+        let text = self.0.clone();
         div()
+            .debug_selector(move || format!("chat-tooltip:{text}"))
             .px(px(8.))
             .py(px(4.))
             .rounded(px(5.))
@@ -122,7 +130,7 @@ impl Render for Tip {
             .border_color(theme.border_strong)
             .text_size(px(12.))
             .text_color(theme.text)
-            .child(self.0)
+            .child(self.0.clone())
     }
 }
 

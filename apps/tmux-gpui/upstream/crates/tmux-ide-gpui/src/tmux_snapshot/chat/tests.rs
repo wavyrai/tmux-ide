@@ -916,30 +916,35 @@ fn tokens_between_terminal_frames_that_shrink_replay_the_rows_in_place(cx: &mut 
 #[path = "fill_tests.rs"]
 mod fill;
 
-/// #929 C1: the pane's header shows the chat's title and state, which the
-/// window draws. A change to either asks the window to draw again; a
-/// streamed token does not.
+/// #929 C1 in the window: the pane's header reads the chat's title and what
+/// it is doing, the chat draws no title row of its own, and a new state
+/// reaches the header through the window's own tick.
 #[gpui::test]
-fn a_new_title_or_state_redraws_the_header_and_a_token_does_not(cx: &mut TestAppContext) {
+fn the_pane_header_shows_the_title_and_state_once(cx: &mut TestAppContext) {
     let mut open = open(cx, true);
     live(&mut open);
     let Open { view, lane, cx, .. } = open;
-    let pump = |cx: &mut VisualTestContext| {
-        cx.update(|_, cx| {
-            let conn = Hub::conn(&view.downgrade(), cx);
-            let mut conn = conn.borrow_mut();
-            conn.pump(cx)
-        })
-    };
-    assert!(!pump(cx), "nothing changed");
-    lane.edit(|chat| chat.items[1] = said(2, 2, "Hello"));
-    assert!(!pump(cx), "a token redrew the header");
-    lane.edit(|chat| chat.status = Some(status("idle")));
-    assert!(pump(cx), "Working ended and the header did not change");
-    // The daemon edits an item with a new revision.
+    draw(cx);
+    assert!(cx.debug_bounds("chat-header-title:hello").is_some());
+    assert!(cx.debug_bounds("chat-header-state:Working").is_some());
+    assert!(
+        cx.debug_bounds("chat-title-row").is_none(),
+        "the title showed twice"
+    );
     lane.edit(|chat| {
-        chat.items[0] = item(json!({"id": "i1", "revision": 2, "seq": 5, "turn": 1,
-            "type": "user", "text": "a new first message", "clientMsgId": null, "by": "lane:x"}));
+        chat.items.push(waiting(3));
+        chat.status = Some(status("waiting"));
     });
-    assert!(pump(cx), "the title changed and the header did not");
+    tick(&view, cx);
+    draw(cx);
+    assert!(cx.debug_bounds("chat-header-state:Working").is_none());
+    assert!(cx.debug_bounds("chat-header-state:Needs input").is_some());
+    lane.edit(|chat| {
+        chat.items.truncate(2);
+        chat.status = Some(status("idle"));
+    });
+    tick(&view, cx);
+    draw(cx);
+    assert!(cx.debug_bounds("chat-header-state:Needs input").is_none());
+    assert!(cx.debug_bounds("chat-header-title:hello").is_some());
 }

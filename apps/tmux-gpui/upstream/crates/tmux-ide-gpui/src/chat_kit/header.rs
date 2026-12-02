@@ -15,6 +15,7 @@ use gpui::{prelude::*, *};
 /// The title row: the chat mark, the title and what the chat is doing.
 pub(crate) fn title_row(vm: &ViewModel, theme: &Theme) -> Div {
     div()
+        .debug_selector(|| "chat-title-row".into())
         .h(px(34.))
         .flex_none()
         .flex()
@@ -231,6 +232,7 @@ fn meter(vm: &ViewModel, theme: &Theme) -> Option<AnyElement> {
             .whitespace_nowrap()
             .child(
                 div()
+                    .debug_selector(|| "chat-meter-track".into())
                     .w(px(44.))
                     .h(px(4.))
                     .rounded(px(2.))
@@ -238,6 +240,7 @@ fn meter(vm: &ViewModel, theme: &Theme) -> Option<AnyElement> {
                     .overflow_hidden()
                     .child(
                         div()
+                            .debug_selector(|| "chat-meter-fill".into())
                             .h_full()
                             .w(relative(share))
                             .when(usage > 0, |fill| fill.min_w(px(4.)))

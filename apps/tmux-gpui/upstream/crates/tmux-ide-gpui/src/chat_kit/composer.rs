@@ -64,6 +64,9 @@ pub(crate) struct Composer<'a> {
     pub attachments: &'a [Attachment],
     pub primary: Primary,
     pub hint: String,
+    /// The hint is news the user must see (a message was not sent): it
+    /// stays at every width (#929 review item 2).
+    pub notice: bool,
     /// The machine is away: the field is dimmed and nothing sends.
     pub off: bool,
     /// The pane is under 440 px: the buttons keep only their icon and the
@@ -77,6 +80,7 @@ pub(crate) fn view(composer: Composer, on: Handlers, theme: &Theme) -> Div {
         attachments,
         primary,
         hint,
+        notice,
         off,
         narrow,
     } = composer;
@@ -103,19 +107,31 @@ pub(crate) fn view(composer: Composer, on: Handlers, theme: &Theme) -> Div {
                 .on_click(move |_, window, cx| attach(window, cx))
                 .child(style::icon(glyph::Image, 14., theme.text_muted)),
         )
-        // The hint is secondary: it shortens, and goes when the pane is
-        // narrow, before the button gives up its label.
-        .child(match narrow {
-            true => div().flex_1(),
-            false => div()
-                .debug_selector(|| "chat-hint".into())
-                .ml(px(4.))
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .text_size(px(11.))
-                .text_color(theme.text_faint)
-                .child(hint),
+        // The hint is secondary: it shortens, with its full text in a
+        // tooltip, and goes when the pane is narrow, before the button gives
+        // up its label. A notice stays at every width.
+        .child(match narrow && !notice {
+            true => div().flex_1().into_any_element(),
+            false => {
+                let full = SharedString::from(hint);
+                let tip = full.clone();
+                div()
+                    .id("chat-hint")
+                    .debug_selector(|| "chat-hint".into())
+                    .ml(px(4.))
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(px(11.))
+                    .text_color(if notice {
+                        theme.warning
+                    } else {
+                        theme.text_faint
+                    })
+                    .tooltip(move |_, cx| style::tooltip(tip.clone(), cx))
+                    .child(full)
+                    .into_any_element()
+            }
         })
         .child(primary_button(primary, press, narrow, theme));
     div().flex_none().px(px(12.)).pb(px(12.)).child(

@@ -203,9 +203,8 @@ impl Conn {
         (self.wake)();
     }
 
-    /// Brings every pane up to date with its store. True when a pane's title
-    /// or state changed, which the window's pane header shows (#929 C1).
-    pub(in crate::tmux_snapshot) fn pump(&mut self, cx: &mut App) -> bool {
+    /// Brings every pane up to date with its store.
+    pub(in crate::tmux_snapshot) fn pump(&mut self, cx: &mut App) {
         // A pane that went without its panel's drop reaching here (the
         // panel found the window's chats busy) stops following now.
         let gone: Vec<EntityId> = (self.follows.iter())
@@ -216,10 +215,9 @@ impl Conn {
             self.unfollow(pane);
         }
         let Some((_, lane)) = &self.lane else {
-            return false;
+            return;
         };
         let state = lane.state();
-        let mut header = false;
         for reply in lane.take_replies() {
             // A refusal changed nothing, and a lost command shows in the
             // chat's items or not at all: the transcript says what happened.
@@ -237,10 +235,9 @@ impl Conn {
             let machine = &self.machine;
             let chat = follow.chat.clone();
             lane.read(&chat, &mut |store| {
-                header |= update(follow, &pane, store, state, machine, cx);
+                update(follow, &pane, store, state, machine, cx);
             });
         }
-        header
     }
 
     /// What the user asked of a chat, sent on the lane. Returns a message
@@ -322,13 +319,13 @@ fn update(
     lane: LaneState,
     machine: &Machine,
     cx: &mut App,
-) -> bool {
+) {
     let seen = &mut follow.seen;
     if seen.version == Some(store.version)
         && seen.lane == Some(lane)
         && seen.machine.as_ref() == Some(machine)
     {
-        return false;
+        return;
     }
     let heads: Vec<(ItemId, u64)> = store
         .items
@@ -360,7 +357,6 @@ fn update(
             _ => None,
         }
         .is_some();
-    let mut retitled = false;
     if !appended {
         let vm = project::view_model(&Inputs {
             items: store.items,
@@ -371,14 +367,10 @@ fn update(
             harness: follow.harness,
             machine: machine.clone(),
         });
-        let header = |vm: &crate::chat_kit::model::ViewModel| (vm.title(), vm.state_label());
-        retitled = pane.update(cx, |pane, cx| {
-            let before = header(pane.view_model());
-            let after = header(&vm);
+        pane.update(cx, |pane, cx| {
             if *pane.view_model() != vm {
                 pane.set_view_model(vm, cx);
             }
-            before != after
         });
     }
     *seen = Seen {
@@ -389,7 +381,6 @@ fn update(
         heads,
         machine: Some(machine.clone()),
     };
-    retitled
 }
 
 /// Every window's chats, so a chat panel opened for a window finds them.

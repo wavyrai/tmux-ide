@@ -185,9 +185,18 @@ impl Panel for ChatPanel {
                 .flex_1()
                 .min_w_0()
                 .overflow_hidden()
-                .child(div().min_w_0().truncate().text_color(ink.text).child(title))
+                .child({
+                    let shown = title.clone();
+                    div()
+                        .debug_selector(move || format!("chat-header-title:{shown}"))
+                        .min_w_0()
+                        .truncate()
+                        .text_color(ink.text)
+                        .child(title)
+                })
                 .children(state.map(|state| {
                     div()
+                        .debug_selector(move || format!("chat-header-state:{state}"))
                         .flex_none()
                         .text_color(ink.muted)
                         .child(format!("· {state}"))
@@ -287,11 +296,10 @@ impl SnapshotView {
         });
         let mut conn = conn.borrow_mut();
         conn.sync(source, machine, wake);
-        // A new title or state shows in the pane's header, which the window
-        // draws: only then does the window draw again (#929 C1).
-        if conn.pump(cx) {
-            cx.notify();
-        }
+        // A new title or state reaches the pane's header without a notify
+        // here: a pane that takes a new view model notifies itself, which
+        // draws the window's views above it again (#929 review item 1).
+        conn.pump(cx);
     }
 }
 

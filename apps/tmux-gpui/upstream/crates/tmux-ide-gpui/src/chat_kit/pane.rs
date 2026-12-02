@@ -488,6 +488,7 @@ impl ChatPane {
                     }
                     false => self.vm.hint(self.draft_empty(cx)),
                 },
+                notice: self.shows_unsent(cx),
                 off: self.vm.away(),
                 narrow: self.narrow.get(),
             },
