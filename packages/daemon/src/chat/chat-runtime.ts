@@ -9,6 +9,7 @@ import {
 import { ChatAgentStamper } from "./chat-agent-state.js";
 import type { ChatId, HarnessId } from "./chat-model.js";
 import {
+  CHAT_PANE_OPTION,
   ChatPaneWatcher,
   createChatPane,
   type ChatPaneTarget,
@@ -301,10 +302,13 @@ export class ChatRuntime implements ChatPaneBackend {
             request.semanticPaneId,
           ]);
         } catch (error) {
-          try {
-            this.options.run(["kill-pane", "-t", pane.pane]);
-          } catch {
-            // The pane is gone already.
+          // A pane this chat split is removed; a pane it took over is the user's.
+          if (!("inPlace" in request.target)) {
+            try {
+              this.options.run(["kill-pane", "-t", pane.pane]);
+            } catch {
+              // The pane is gone already.
+            }
           }
           throw error;
         }
@@ -384,14 +388,30 @@ export class ChatRuntime implements ChatPaneBackend {
           "-p",
           "-t",
           targetPane,
-          "#{session_id}\t#{window_id}\t#{pane_id}\t#{session_path}\t#{pane_current_path}",
+          [
+            "#{session_id}",
+            "#{window_id}",
+            "#{pane_id}",
+            "#{session_path}",
+            "#{pane_current_path}",
+            `#{${SEMANTIC_PANE_OPTION}}`,
+            `#{${CHAT_PANE_OPTION}}`,
+          ].join("\t"),
         ])
         .replace(/\n$/u, "")
         .split("\t");
     } catch {
       throw new ChatPaneCreateError("bad_request", `There is no pane ${targetPane}.`);
     }
-    const [session = "", window = "", pane = "", sessionPath = "", panePath = ""] = facts;
+    const [
+      session = "",
+      window = "",
+      pane = "",
+      sessionPath = "",
+      panePath = "",
+      paneStamp = "",
+      chatStamp = "",
+    ] = facts;
     if (pane !== targetPane || !/^\$\d+$/u.test(session) || !/^@\d+$/u.test(window)) {
       throw new ChatPaneCreateError("bad_request", `There is no pane ${targetPane}.`);
     }
@@ -401,16 +421,23 @@ export class ChatRuntime implements ChatPaneBackend {
       [workspace?.projectDir, sessionPath, panePath].find(
         (path): path is string => path !== undefined && isAbsolute(path),
       ) ?? homedir();
-    const semanticPaneId = semanticPaneIdForOperation(operationId);
+    const here = intent.placement === "here";
+    if (here && chatStamp !== "") {
+      throw new ChatPaneCreateError("bad_request", `Pane ${pane} is a chat already.`);
+    }
+    // A pane taken over keeps the id it has; a new pane gets the split verb's.
+    const kept = here && paneStamp !== "" ? paneStamp : null;
+    const semanticPaneId = kept ?? semanticPaneIdForOperation(operationId);
     const created = await this.createChat({
       harness: intent.harness,
-      target:
-        intent.placement === "window"
+      target: here
+        ? { session, window, pane, inPlace: true }
+        : intent.placement === "window"
           ? { session, newWindow: true }
           : { session, window, sourcePane: pane },
       split: intent.placement === "down" ? "down" : "right",
       cwd,
-      semanticPaneId,
+      ...(kept === null && { semanticPaneId }),
     });
     if (!created.ok) {
       throw new ChatPaneCreateError(

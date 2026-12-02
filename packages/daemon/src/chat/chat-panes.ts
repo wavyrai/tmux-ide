@@ -33,7 +33,9 @@ export type TmuxRun = (args: readonly string[]) => string;
 
 export type ChatPaneTarget =
   | { session: string; window: string; sourcePane: string }
-  | { session: string; newWindow: true };
+  | { session: string; newWindow: true }
+  /** The pane itself becomes the chat; its process is replaced (#922). */
+  | { session: string; window: string; pane: string; inPlace: true };
 
 export interface CreateChatPaneOptions {
   run: TmuxRun;
@@ -151,6 +153,7 @@ export function createChatPane(options: CreateChatPaneOptions): ChatPaneResult {
   // dead pane for the watcher to respawn, instead of taking the pane with it
   // before a second tmux command could set the option.
   const launch = launchArgs(options.cwd, options.env, options.command);
+  if ("inPlace" in target) return takeOverPane(options, target, launch);
   const format = "#{session_id}\t#{window_id}\t#{pane_id}";
   const args =
     "newWindow" in target
@@ -179,6 +182,39 @@ export function createChatPane(options: CreateChatPaneOptions): ChatPaneResult {
   }
   stamp(run, pane!, Number(pid), chatId, harness);
   return { pane: pane!, session: session!, window: window!, pid: Number(pid) };
+}
+
+/**
+ * Runs the chat's placeholder in an existing pane (#922: the new-pane picker
+ * draws over a pane it just split). The pane keeps its id and options; a
+ * placeholder that can't start gives the pane a shell back.
+ */
+function takeOverPane(
+  options: CreateChatPaneOptions,
+  target: { session: string; window: string; pane: string },
+  launch: readonly string[],
+): ChatPaneResult {
+  const { run, chatId, harness } = options;
+  run(["set-option", "-p", "-t", target.pane, "remain-on-exit", "on"]);
+  let pid: string;
+  try {
+    pid = respawnAndReadPid(run, target.pane, launch, true);
+  } catch {
+    pid = "";
+  }
+  if (!PID.test(pid)) {
+    try {
+      run(["set-option", "-p", "-u", "-t", target.pane, "remain-on-exit"]);
+      run(["respawn-pane", "-k", "-t", target.pane, "-c", options.cwd]);
+    } catch {
+      // The pane is gone; nothing to give back.
+    }
+    throw new IdeError("tmux did not start the chat placeholder.", {
+      code: "CHAT_PANE_CREATE_FAILED",
+    });
+  }
+  stamp(run, target.pane, Number(pid), chatId, harness);
+  return { pane: target.pane, session: target.session, window: target.window, pid: Number(pid) };
 }
 
 interface ListedPane {

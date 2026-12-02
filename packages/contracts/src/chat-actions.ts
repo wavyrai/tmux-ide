@@ -29,7 +29,12 @@ export const WorkspaceChatCreateArgumentsSchemaZ = z
         .strict(),
     ]),
     harness: ChatHarnessIdSchemaZ,
-    placement: z.enum(["right", "down", "window"]).default("right"),
+    /**
+     * Where the chat opens: split right or down of the target, a new window,
+     * or `here`, in the target pane itself, whose process it replaces (the
+     * app's new-pane picker, #922).
+     */
+    placement: z.enum(["right", "down", "window", "here"]).default("right"),
   })
   .strict();
 

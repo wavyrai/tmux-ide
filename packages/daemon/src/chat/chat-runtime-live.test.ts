@@ -593,6 +593,58 @@ describe.skipIf(!hasTmux).sequential("chat panes, live tmux", () => {
     expect(created.semanticPaneId).toBe("pane.op925");
   });
 
+  it("placement here turns the picker's own pane into the chat, keeping its id (#922)", async () => {
+    const b = bench();
+    const sessionName = b
+      .run(["display-message", "-p", "-t", b.target.sourcePane, "#{session_name}"])
+      .trim();
+    const picked = b
+      .run([
+        "split-window",
+        "-d",
+        "-P",
+        "-F",
+        "#{pane_id}",
+        "-t",
+        b.target.sourcePane,
+        "sleep",
+        "600",
+      ])
+      .trim();
+    b.run(["set-option", "-p", "-t", picked, "@tmux_ide_pane_id", "pane.picked"]);
+    const runtime = await b.start({
+      workspaces: { get: (name) => (name === "demo" ? { sessionName, projectDir: b.cwd } : null) },
+    });
+    const panesBefore = b.run(["list-panes", "-s", "-t", b.target.session, "-F", "#{pane_id}"]);
+    const created = await runtime.create({
+      operationId: "op-930",
+      intent: {
+        target: { workspaceName: "demo", semanticPaneId: "pane.picked" },
+        harness: "custom",
+        placement: "here",
+      },
+    });
+    expect(created).toMatchObject({
+      pane: picked,
+      session: b.target.session,
+      window: b.target.window,
+      semanticPaneId: "pane.picked",
+    });
+    expect(b.run(["list-panes", "-s", "-t", b.target.session, "-F", "#{pane_id}"])).toBe(
+      panesBefore,
+    );
+    const facts = paneFacts(b, picked);
+    expect(chatOption(facts.option, facts.pid)).toMatchObject({ chatId: created.chatId });
+    await waitFor(() => screen(b, picked).includes("[idle]"), "the placeholder in the picked pane");
+    await expect(
+      runtime.create({
+        operationId: "op-931",
+        intent: { target: { pane: picked }, harness: "custom", placement: "here" },
+      }),
+    ).rejects.toMatchObject({ code: "bad_request" });
+    expect(runtime.service.list().map((session) => session.chatId)).toEqual([created.chatId]);
+  });
+
   it("closes the chat when its pane cannot be made", async () => {
     const b = bench();
     const runtime = await b.start();
