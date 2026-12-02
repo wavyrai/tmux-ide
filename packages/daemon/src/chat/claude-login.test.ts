@@ -1,8 +1,8 @@
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { parseClaudeAuthStatus, probeClaudeLogin } from "./claude-login.js";
+import { claudeCommands, parseClaudeAuthStatus, probeClaudeLogin } from "./claude-login.js";
 
 describe("parseClaudeAuthStatus", () => {
   it("names the subscription plan", () => {
@@ -102,6 +102,55 @@ describe("probeClaudeLogin", () => {
     expect(await probeClaudeLogin({ command, env: process.env })).toEqual({
       kind: "signed_out",
       label: "Signed out",
+    });
+  });
+
+  /** A home whose `~/.local/bin/claude` answers with `plan`, as the native installer puts it. */
+  function homeWithCli(plan: string): string {
+    const home = mkdtempSync(join(tmpdir(), "chat-929-home-"));
+    dirs.push(home);
+    mkdirSync(join(home, ".local/bin"), { recursive: true });
+    const path = join(home, ".local/bin/claude");
+    writeFileSync(path, `#!/bin/sh\necho '{"loggedIn":true,"subscriptionType":"${plan}"}'\n`);
+    chmodSync(path, 0o755);
+    return home;
+  }
+
+  it("looks for the CLI on the PATH, then where it installs itself (#929 C4)", () => {
+    expect(claudeCommands({ HOME: "/Users/someone" })).toEqual([
+      "claude",
+      "/Users/someone/.local/bin/claude",
+      "/Users/someone/.claude/local/claude",
+      "/opt/homebrew/bin/claude",
+      "/usr/local/bin/claude",
+    ]);
+    expect(claudeCommands({ HOME: " " })).toEqual([
+      "claude",
+      "/opt/homebrew/bin/claude",
+      "/usr/local/bin/claude",
+    ]);
+  });
+
+  it("finds a signed-in CLI in ~/.local/bin when the daemon's PATH has none (#929 C4)", async () => {
+    const home = homeWithCli("max");
+    expect(await probeClaudeLogin({ env: { HOME: home, PATH: "/nonexistent-929" } })).toEqual({
+      kind: "subscription",
+      plan: "max",
+      label: "Claude Max subscription",
+    });
+  });
+
+  it("takes the PATH's CLI first, and keeps its answer even when it is not JSON", async () => {
+    const home = homeWithCli("max");
+    const onPath = dirname(fakeCli('echo \'{"loggedIn":true,"subscriptionType":"pro"}\''));
+    expect(await probeClaudeLogin({ env: { HOME: home, PATH: onPath } })).toMatchObject({
+      plan: "pro",
+    });
+    const junk = dirname(fakeCli("echo not json"));
+    expect(await probeClaudeLogin({ env: { HOME: home, PATH: junk } })).toEqual({
+      kind: "unknown",
+      reason: "claude auth status printed no JSON",
+      label: "Claude login unknown",
     });
   });
 
