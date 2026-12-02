@@ -155,6 +155,12 @@ impl EntityInputHandler for SnapshotView {
         window: &mut Window,
         _: &mut Context<Self>,
     ) -> Option<Bounds<Pixels>> {
+        // A panel over the selected pane (the new-pane picker) hides that
+        // pane's shell: the system must not draw its text caret there
+        // (#929: the "⋮" at the pane's top left).
+        if self.panel_owns_input() {
+            return None;
+        }
         let (bounds, cursor) = self.input_geometry?;
         Some(self.painter.borrow().composition_bounds(
             &self.marked,

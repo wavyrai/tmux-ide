@@ -780,3 +780,29 @@ fn an_option_split_leaves_no_option_for_the_next_one(cx: &mut TestAppContext) {
     });
     assert_eq!(marked(&view, cx), vec!["pane-a"]);
 }
+
+#[path = "layout_tests.rs"]
+mod layout;
+
+/// P3 (#929): over the picker, the window reports no text caret for the
+/// shell it hides, so the system draws none at the pane's top left.
+#[gpui::test]
+fn the_picker_reports_no_caret_for_the_hidden_shell(cx: &mut TestAppContext) {
+    use gpui::EntityInputHandler as _;
+    let mut open = window(cx);
+    let caret = |view: &Entity<SnapshotView>, cx: &mut VisualTestContext| {
+        cx.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                view.bounds_for_range(0..0, Bounds::default(), window, cx)
+            })
+        })
+    };
+    assert!(
+        caret(&open.view, open.cx).is_some(),
+        "a terminal has its caret"
+    );
+    split_and_land(&mut open, "cmd-d");
+    let Open { view, cx, .. } = open;
+    assert_eq!(marked(&view, cx), vec!["pane-b"]);
+    assert_eq!(caret(&view, cx), None);
+}

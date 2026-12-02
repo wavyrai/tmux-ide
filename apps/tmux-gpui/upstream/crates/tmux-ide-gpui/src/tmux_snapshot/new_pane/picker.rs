@@ -111,7 +111,7 @@ pub(in crate::tmux_snapshot) struct Picker {
 }
 
 impl Picker {
-    pub(super) fn new(pane: String, host: WeakEntity<SnapshotView>) -> Self {
+    pub(in crate::tmux_snapshot) fn new(pane: String, host: WeakEntity<SnapshotView>) -> Self {
         Self {
             pane,
             host,
@@ -129,7 +129,7 @@ impl Picker {
 
     /// Takes the publication: the text typed before the picker appeared
     /// (once), whether chats run here, the machine and the session.
-    pub(super) fn sync(&mut self, state: &browser::State, theme: &Theme) -> bool {
+    pub(in crate::tmux_snapshot) fn sync(&mut self, state: &browser::State, theme: &Theme) -> bool {
         let mut changed = false;
         if !self.seeded {
             self.seeded = true;
@@ -302,6 +302,27 @@ impl Picker {
     }
 }
 
+/// The room the box keeps from the pane's edges (#929: at least 12 px).
+pub(in crate::tmux_snapshot) const EDGE: f32 = 12.;
+/// The box's width when the pane has room for it.
+const BOX: f32 = 460.;
+
+/// One line of text that shortens with an ellipsis when it runs out of room.
+fn line(selector: &'static str, text: impl Into<SharedString>) -> Div {
+    div()
+        .debug_selector(move || selector.into())
+        .min_w_0()
+        .truncate()
+        .child(text.into())
+}
+
+/// `div` with flex shrink `factor`: the where line's machine part gives way
+/// long before the pane it names (#929).
+fn shrinking(mut element: Div, factor: f32) -> Div {
+    element.style().flex_shrink = Some(factor);
+    element
+}
+
 impl Render for Picker {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(theme) = self.theme.as_ref() else {
@@ -312,7 +333,9 @@ impl Render for Picker {
             .id("new-pane-picker")
             .debug_selector(|| "new-pane-picker".into())
             .w_full()
-            .max_w(px(460.))
+            .max_w(px(BOX))
+            .min_w_0()
+            .overflow_hidden()
             .flex()
             .flex_col()
             .gap_2()
@@ -332,7 +355,9 @@ impl Render for Picker {
             .flex()
             .items_center()
             .justify_center()
-            .p_4()
+            .px(px(EDGE))
+            .py(px(EDGE))
+            .overflow_hidden()
             .bg(palette.bg)
             .child(card)
             .into_any_element()
@@ -347,23 +372,46 @@ impl Picker {
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let query = if self.query.is_empty() {
-            div()
-                .text_color(p.text_muted)
-                .child("Choose a pane, or type a command")
+            line("new-pane-query", "Choose a pane, or type a command").text_color(p.text_muted)
         } else {
-            div().child(self.query.clone())
+            line("new-pane-query", self.query.clone())
         };
         let typed = !self.query.is_empty();
         let rows = self.rows();
+        // The where line: "Right of <pane>", then the machine, which gives
+        // way first.
+        let place = (!self.place.is_empty())
+            .then(|| shrinking(line("new-pane-place", self.place.clone()), 1.));
+        let machine = shrinking(
+            line(
+                "new-pane-machine",
+                if self.place.is_empty() {
+                    self.machine.clone()
+                } else {
+                    format!(" · {}", self.machine)
+                },
+            ),
+            1000.,
+        );
         card.child(
             div()
                 .flex()
                 .gap_2()
+                .min_w_0()
                 .pb_2()
                 .border_b_1()
                 .border_color(p.border_faint)
-                .child(query.flex_1())
-                .child(div().text_color(p.text_faint).child(self.where_line())),
+                .child(query.flex_1().flex_basis(px(0.)))
+                .child(
+                    div()
+                        .debug_selector(|| "new-pane-where".into())
+                        .flex()
+                        .min_w_0()
+                        .max_w(relative(0.6))
+                        .text_color(p.text_faint)
+                        .children(place)
+                        .child(machine),
+                ),
         )
         .children(rows.iter().enumerate().map(|(index, row)| {
             let on = index == self.cursor;
@@ -381,6 +429,7 @@ impl Picker {
                 .flex()
                 .items_center()
                 .gap_3()
+                .min_w_0()
                 .px_2()
                 .py_1()
                 .rounded(px(6.))
@@ -388,22 +437,29 @@ impl Picker {
                 .when(on, |r| r.bg(p.element_active))
                 .when(dim, |r| r.text_color(p.text_faint))
                 .child(
-                    div().flex_1().flex().flex_col().child(row.name()).child(
-                        div()
-                            .text_size(px(11.5))
-                            .text_color(p.text_muted)
-                            .child(row.detail(self.chat)),
-                    ),
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .child(line("new-pane-row-name", row.name()))
+                        .child(
+                            line("new-pane-row-detail", row.detail(self.chat))
+                                .text_size(px(11.5))
+                                .text_color(p.text_muted),
+                        ),
                 )
-                .child(div().text_color(p.text_faint).child(key))
+                .child(div().flex_none().text_color(p.text_faint).child(key))
                 .on_click(cx.listener(move |picker, _, window, cx| picker.click(index, window, cx)))
         }))
         .child(
-            div()
-                .pt_1()
-                .text_size(px(11.))
-                .text_color(p.text_faint)
-                .child("↑↓ move · 1–3 pick · ↩ open · esc terminal"),
+            line(
+                "new-pane-footer",
+                "↑↓ move · 1–3 pick · ↩ open · esc terminal",
+            )
+            .pt_1()
+            .text_size(px(11.))
+            .text_color(p.text_faint),
         )
     }
 
@@ -417,40 +473,43 @@ impl Picker {
             div()
                 .flex()
                 .gap_3()
-                .child(div().w(px(90.)).text_color(p.text_muted).child(label))
-                .child(div().flex_1().child(value))
+                .min_w_0()
+                .child(
+                    div()
+                        .flex_none()
+                        .w(px(90.))
+                        .text_color(p.text_muted)
+                        .child(label),
+                )
+                .child(line("new-pane-field", value).flex_1())
         };
-        card.child(div().text_color(p.text_muted).child("‹ Chat with an agent"))
-            .child(div().text_size(px(15.)).child("Which agent?"))
+        let agent = |name: &'static str, note: &'static str| {
+            div()
+                .min_w_0()
+                .p_2()
+                .rounded(px(8.))
+                .border_1()
+                .child(line("new-pane-agent-name", name))
+                .child(line("new-pane-agent-note", note).text_size(px(11.5)))
+        };
+        card.child(line("new-pane-back-title", "‹ Chat with an agent").text_color(p.text_muted))
+            .child(line("new-pane-agent-title", "Which agent?").text_size(px(15.)))
             .child(
-                div()
-                    .debug_selector(|| "new-pane-agent:claude-code".into())
-                    .p_2()
-                    .rounded(px(8.))
-                    .border_1()
-                    .border_color(p.accent)
-                    .child("Claude Code")
-                    .child(div().text_size(px(11.5)).text_color(p.text_muted).child(
-                        if self.chat {
-                            "Starts on this pane's machine"
-                        } else {
-                            "This machine's daemon does not run agent chats"
-                        },
-                    )),
+                agent(
+                    "Claude Code",
+                    if self.chat {
+                        "Starts on this pane's machine"
+                    } else {
+                        "This machine's daemon does not run agent chats"
+                    },
+                )
+                .debug_selector(|| "new-pane-agent:claude-code".into())
+                .border_color(p.accent),
             )
             .child(
-                div()
-                    .p_2()
-                    .rounded(px(8.))
-                    .border_1()
+                agent("Codex", "Not available for chat yet")
                     .border_color(p.border_faint)
-                    .text_color(p.text_faint)
-                    .child("Codex")
-                    .child(
-                        div()
-                            .text_size(px(11.5))
-                            .child("Not available for chat yet"),
-                    ),
+                    .text_color(p.text_faint),
             )
             .child(field("Machine", self.machine.clone()))
             .child(field("Folder", self.folder.clone()))
@@ -461,6 +520,7 @@ impl Picker {
             .child(
                 div()
                     .flex()
+                    .flex_wrap()
                     .justify_end()
                     .gap_2()
                     .child(

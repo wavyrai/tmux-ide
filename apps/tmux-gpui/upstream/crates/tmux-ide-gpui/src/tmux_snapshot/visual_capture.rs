@@ -24,6 +24,8 @@ mod mock;
 pub mod parity;
 #[path = "visual_capture_perf.rs"]
 pub mod perf;
+#[path = "visual_capture_picker.rs"]
+pub mod picker;
 #[path = "visual_capture_reader.rs"]
 mod reader_fixture;
 
@@ -590,6 +592,17 @@ fn capture_theme(cx: &mut VisualTestAppContext, dir: &Path, id: &str) -> Result<
         state = super::chat::capture::with_chat(state, !extras.contains(&"rest"));
         let scene = super::chat::capture::scene(&extras);
         cx.update(|cx| super::chat::capture::install(scene, cx));
+    }
+    // `+picker`: pane-b shows the new-pane picker, selected (#922, #929).
+    if extras.contains(&"picker") {
+        state.new_panes.insert(
+            "pane-b".into(),
+            super::new_pane::Seed {
+                place: "Right of cargo test".into(),
+                ..Default::default()
+            },
+        );
+        state.selected_pane = Some("pane-b".into());
     }
     // `+reader`: pane-b is a Markdown reader with find open (#756).
     let reader_pane = extras.contains(&"reader");
