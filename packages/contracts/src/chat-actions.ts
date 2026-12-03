@@ -32,7 +32,12 @@ export const WorkspaceChatCreateArgumentsSchemaZ = z
     /**
      * Where the chat opens: split right or down of the target, a new window,
      * or `here`, in the target pane itself, whose process it replaces (the
-     * app's new-pane picker, #922).
+     * app's new-pane picker, #922). `here` takes only a pane idle at a bare
+     * shell, with no job in front and no stopped job ("That pane is busy:
+     * <program> is running in it."); a fresh pane's shell gets about 3 s to
+     * run its startup files. It does not see, and so ends, a running
+     * background job (`cmd &`, or `wait` on one), `read` at the prompt, and
+     * a loop of builtins in the shell itself.
      */
     placement: z.enum(["right", "down", "window", "here"]).default("right"),
   })

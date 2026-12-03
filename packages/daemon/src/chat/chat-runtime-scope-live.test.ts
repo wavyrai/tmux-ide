@@ -1,4 +1,5 @@
-import { mkdirSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import type { TmuxRun } from "./chat-panes.js";
@@ -434,6 +435,160 @@ describe
         }),
       ).rejects.toMatchObject({ code: "bad_request" });
     });
+
+    // PM decision 3 Dec (#922 review 4, item 3): a stopped job of the shell
+    // makes it busy, named; a running background job, `wait`, `read` and a
+    // builtin loop are known limits.
+    const hasCommand = (name: string): boolean =>
+      spawnSync("sh", ["-c", `command -v ${name}`], { stdio: "ignore" }).status === 0;
+    /** The `ps` state of the pane's descendants running `command`. */
+    const states = (b: ReturnType<typeof bench>, pane: string, command: string): string[] => {
+      const root = b.run(["display-message", "-p", "-t", pane, "#{pane_pid}"]).trim();
+      const rows = spawnSync("ps", ["-A", "-o", "pid=,ppid=,stat=,command="], { encoding: "utf8" })
+        .stdout.split("\n")
+        .map((line) => /^\s*(\d+)\s+(\d+)\s+(\S+)\s+(.*)$/u.exec(line))
+        .filter((match): match is RegExpExecArray => match !== null);
+      const tree = new Set([root]);
+      for (let grew = true; grew; ) {
+        grew = false;
+        for (const [, pid, ppid] of rows)
+          if (!tree.has(pid!) && tree.has(ppid!)) {
+            tree.add(pid!);
+            grew = true;
+          }
+      }
+      return rows
+        .filter(([, pid, , , line]) => tree.has(pid!) && line!.trim() === command)
+        .map(([, , , stat]) => stat!);
+    };
+
+    it.each([
+      ["sleep 600", "sleep"],
+      ["vim", "vim"],
+    ])(
+      "here refuses a shell with a stopped job (%s), and names it (#922 PM 3 Dec)",
+      async (command, program) => {
+        if (!hasCommand(program)) return;
+        const b = bench();
+        const runtime = await b.start();
+        const pane = b
+          .run(["split-window", "-d", "-P", "-F", "#{pane_id}", "-t", b.target.sourcePane])
+          .trim();
+        await waitForIdleShell(b, pane);
+        b.run(["send-keys", "-t", pane, command, "Enter"]);
+        await waitFor(() => paneRuns(b, pane, command), `${command} running`, 60_000);
+        b.run(["send-keys", "-t", pane, "C-z"]);
+        await waitFor(
+          () =>
+            states(b, pane, command).some((stat) => stat.startsWith("T")) &&
+            /^-?(sh|bash|dash|zsh)$/u.test(
+              b.run(["display-message", "-p", "-t", pane, "#{pane_current_command}"]).trim(),
+            ),
+          `${command} stopped, the shell in front`,
+          60_000,
+          () => `states ${JSON.stringify(states(b, pane, command))}`,
+        );
+        const pid = b.run(["display-message", "-p", "-t", pane, "#{pane_pid}"]).trim();
+        await expect(
+          runtime.create({
+            operationId: `op-z-${program}`,
+            intent: { target: { pane }, harness: "custom", placement: "here" },
+          }),
+        ).rejects.toMatchObject({
+          code: "bad_request",
+          message: `That pane is busy: ${program} is running in it.`,
+        });
+        expect(b.run(["display-message", "-p", "-t", pane, "#{pane_pid}"]).trim()).toBe(pid);
+        expect(states(b, pane, command).some((stat) => stat.startsWith("T"))).toBe(true);
+      },
+      120_000,
+    );
+
+    it("here takes a shell whose children only run in the background (a known limit, #922 PM 3 Dec)", async () => {
+      const b = bench();
+      const runtime = await b.start();
+      const pane = b
+        .run(["split-window", "-d", "-P", "-F", "#{pane_id}", "-t", b.target.sourcePane])
+        .trim();
+      await waitForIdleShell(b, pane);
+      b.run(["send-keys", "-t", pane, "sleep 600 &", "Enter"]);
+      await waitFor(() => paneRuns(b, pane, "sleep 600"), "the background job", 60_000);
+      const created = await runtime.create({
+        operationId: "op-bg",
+        intent: { target: { pane }, harness: "custom", placement: "here" },
+      });
+      expect(created.pane).toBe(pane);
+    }, 120_000);
+
+    it("here takes a zsh whose prompt runs a helper child (#922 PM 3 Dec)", async () => {
+      if (!hasCommand("zsh")) return;
+      const b = bench();
+      const zdotdir = join(b.cwd, "zdotdir");
+      mkdirSync(zdotdir);
+      // A prompt helper: a child of the shell that runs while it waits.
+      writeFileSync(join(zdotdir, ".zshrc"), "sleep 601 &!\nPROMPT='%# '\n");
+      b.run(["set-environment", "-g", "ZDOTDIR", zdotdir]);
+      b.run(["set-option", "-g", "default-command", "zsh"]);
+      const runtime = await b.start();
+      const pane = b
+        .run(["split-window", "-d", "-P", "-F", "#{pane_id}", "-t", b.target.sourcePane])
+        .trim();
+      await waitFor(() => paneRuns(b, pane, "sleep 601"), "the prompt helper", 60_000);
+      const created = await runtime.create({
+        operationId: "op-zsh",
+        intent: { target: { pane }, harness: "custom", placement: "here" },
+      });
+      expect(created.pane).toBe(pane);
+    }, 120_000);
+
+    it("here waits for a fresh shell's startup files, but not for a real job (#922 N4)", async () => {
+      const b = bench();
+      const rc = join(b.cwd, "slow-rc.sh");
+      // `set -m` first, so the rc's sleep runs in front of the shell, as
+      // Ubuntu's startup `locale` did in CI (#513).
+      writeFileSync(rc, "set -m\nsleep 1\n");
+      // Interactive sh (dash, or bash as sh) reads $ENV at startup.
+      b.run(["set-environment", "-g", "ENV", rc]);
+      const runtime = await b.start();
+      const split = (): string =>
+        b.run(["split-window", "-d", "-P", "-F", "#{pane_id}", "-t", b.target.sourcePane]).trim();
+      // Chat picked while the rc file still sleeps: taken, no refusal.
+      const fresh = split();
+      await waitFor(() => paneRuns(b, fresh, "sleep 1"), "the rc file's sleep", 60_000);
+      const created = await runtime.create({
+        operationId: "op-n4a",
+        intent: { target: { pane: fresh }, harness: "custom", placement: "here" },
+      });
+      expect(created.pane).toBe(fresh);
+      // A job the user starts in a fresh pane is still refused after the wait.
+      const busy = split();
+      b.run(["send-keys", "-t", busy, "sleep 600", "Enter"]);
+      await waitFor(() => paneRuns(b, busy, "sleep 600"), "the job", 60_000);
+      const pid = b.run(["display-message", "-p", "-t", busy, "#{pane_pid}"]).trim();
+      await expect(
+        runtime.create({
+          operationId: "op-n4b",
+          intent: { target: { pane: busy }, harness: "custom", placement: "here" },
+        }),
+      ).rejects.toMatchObject({ code: "bad_request" });
+      expect(b.run(["display-message", "-p", "-t", busy, "#{pane_pid}"]).trim()).toBe(pid);
+      expect(paneRuns(b, busy, "sleep 600")).toBe(true);
+    }, 120_000);
+
+    it("here counts a pane as busy when its stopped jobs can't be read (#922 PM 3 Dec)", async () => {
+      const b = bench();
+      const runtime = await b.start({ stoppedChild: () => undefined });
+      const idle = b
+        .run(["split-window", "-d", "-P", "-F", "#{pane_id}", "-t", b.target.sourcePane])
+        .trim();
+      await waitForIdleShell(b, idle);
+      await expect(
+        runtime.create({
+          operationId: "op-z-unknown",
+          intent: { target: { pane: idle }, harness: "custom", placement: "here" },
+        }),
+      ).rejects.toMatchObject({ code: "bad_request" });
+    }, 120_000);
 
     it("the idle check's edges (#922 review 3)", async () => {
       const b = bench();
