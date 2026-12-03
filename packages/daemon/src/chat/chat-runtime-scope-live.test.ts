@@ -768,6 +768,69 @@ describe
       expect(delay.max / 1e6).toBeLessThan(250);
     }, 120_000);
 
+    it("here's busy check never stalls the event loop, even when ps is slow, and polls at its pace (#922 review 6)", async () => {
+      const b = bench();
+      // A `ps` that takes 300 ms: a synchronous call would stall the loop by that much.
+      const shim = join(b.cwd, "slow-ps");
+      mkdirSync(shim);
+      writeFileSync(join(shim, "ps"), '#!/bin/sh\nsleep 0.3\nexec /bin/ps "$@"\n', { mode: 0o755 });
+      const rc = join(b.cwd, "slow-rc.sh");
+      writeFileSync(rc, "set -m\nsleep 1\n");
+      b.run(["set-environment", "-g", "ENV", rc]);
+      const factsReads: number[] = [];
+      const runtime = await b.start({
+        runAsync: (args) =>
+          new Promise((resolve, reject) => {
+            if (args[0] === "display-message") factsReads.push(Date.now());
+            execFile("tmux", ["-S", b.tmuxSocket, ...args], { encoding: "utf8" }, (error, out) =>
+              error ? reject(error) : resolve(out),
+            );
+          }),
+      });
+      const fresh = b
+        .run(["split-window", "-d", "-P", "-F", "#{pane_id}", "-t", b.target.sourcePane])
+        .trim();
+      await waitFor(() => paneRuns(b, fresh, "sleep 1"), "the rc file's sleep", 60_000);
+      const path = process.env.PATH;
+      process.env.PATH = `${shim}:${path ?? ""}`;
+      const delay = monitorEventLoopDelay({ resolution: 5 });
+      delay.enable();
+      try {
+        const created = await runtime.create({
+          operationId: "op-slow-ps",
+          intent: { target: { pane: fresh }, harness: "custom", placement: "here" },
+        });
+        expect(created.pane).toBe(fresh);
+      } finally {
+        delay.disable();
+        process.env.PATH = path;
+      }
+      expect(delay.max / 1e6).toBeLessThan(250);
+      // At most one re-read per 100 ms tick, not a tight loop.
+      const span = (factsReads.at(-1) ?? 0) - (factsReads[0] ?? 0);
+      expect(factsReads.length).toBeLessThanOrEqual(Math.ceil(span / 100) + 2);
+    }, 120_000);
+
+    it("here gives up on a busy fresh pane once its shell is about 3 s old (#922 review 6)", async () => {
+      const b = bench();
+      const runtime = await b.start();
+      const busy = b
+        .run(["split-window", "-d", "-P", "-F", "#{pane_id}", "-t", b.target.sourcePane])
+        .trim();
+      const split = Date.now();
+      b.run(["send-keys", "-t", busy, "sleep 600", "Enter"]);
+      await waitFor(() => paneRuns(b, busy, "sleep 600"), "the job", 60_000);
+      await expect(
+        runtime.create({
+          operationId: "op-bound",
+          intent: { target: { pane: busy }, harness: "custom", placement: "here" },
+        }),
+      ).rejects.toMatchObject({ code: "bad_request" });
+      // The window is the shell's first 3 s, not 3 s from the request.
+      expect(Date.now() - split).toBeLessThan(6000);
+      expect(paneRuns(b, busy, "sleep 600")).toBe(true);
+    }, 120_000);
+
     it("here counts a pane as busy when its stopped jobs can't be read (#922 PM 3 Dec)", async () => {
       const b = bench();
       const runtime = await b.start({ stoppedChild: () => undefined });
