@@ -4587,8 +4587,8 @@ var init_chat_actions = __esm({
        * shell, with no job in front and no stopped job ("That pane is busy:
        * <program> is running in it."); a fresh pane's shell gets about 3 s to
        * run its startup files. It does not see, and so ends, a running
-       * background job (`cmd &`, or `wait` on one), `read` at the prompt, and
-       * a loop of builtins in the shell itself, and a shell running a script
+       * background job (`cmd &`, or `wait` on one), `read` at the prompt, a
+       * loop of builtins in the shell itself, and a shell running a script
        * without job control (`exec bash < script.sh`).
        */
       placement: z23.enum(["right", "down", "window", "here"]).default("right")
