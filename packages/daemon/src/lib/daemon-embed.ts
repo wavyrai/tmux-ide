@@ -1437,6 +1437,9 @@ async function startEmbeddedDaemonGeneration(
     const chatRuntime = await startChatRuntime({
       service: chatService,
       run: nativeGenerationTmuxRunner,
+      // Reads only, on the same server: `here`'s busy check never blocks.
+      runAsync: (args) => fleetFactsTmuxRunner(args),
+      workspaces: workspaceRegistry,
       ...(opts.chatPlaceholderCli && { cli: opts.chatPlaceholderCli }),
       log: (message) => logger.warn("chat", message),
     });

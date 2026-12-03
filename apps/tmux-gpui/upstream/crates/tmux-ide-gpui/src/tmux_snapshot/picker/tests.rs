@@ -451,3 +451,5 @@ mod developer_mode;
 mod diagnostics;
 
 mod pane_shortcuts;
+
+mod new_chat;

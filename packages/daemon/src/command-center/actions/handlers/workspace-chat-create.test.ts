@@ -12,7 +12,13 @@ const INPUT: WorkspaceChatCreateArguments = {
   harness: "claude-code",
   placement: "right",
 };
-const RESULT = { chatId: "chat_AbCdEf012_-9", pane: "%9", session: "$1", window: "@2" };
+const RESULT = {
+  chatId: "chat_AbCdEf012_-9",
+  pane: "%9",
+  session: "$1",
+  window: "@2",
+  semanticPaneId: "pane.chat",
+};
 
 function backend(answer: () => Promise<typeof RESULT>) {
   const calls: Array<Parameters<ChatPaneBackend["create"]>[0]> = [];

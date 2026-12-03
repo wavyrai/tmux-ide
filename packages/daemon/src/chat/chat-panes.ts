@@ -33,7 +33,9 @@ export type TmuxRun = (args: readonly string[]) => string;
 
 export type ChatPaneTarget =
   | { session: string; window: string; sourcePane: string }
-  | { session: string; newWindow: true };
+  | { session: string; newWindow: true }
+  /** The pane itself becomes the chat; its process is replaced (#922). */
+  | { session: string; window: string; pane: string; inPlace: true };
 
 export interface CreateChatPaneOptions {
   run: TmuxRun;
@@ -151,6 +153,7 @@ export function createChatPane(options: CreateChatPaneOptions): ChatPaneResult {
   // dead pane for the watcher to respawn, instead of taking the pane with it
   // before a second tmux command could set the option.
   const launch = launchArgs(options.cwd, options.env, options.command);
+  if ("inPlace" in target) return takeOverPane(options, target, launch);
   const format = "#{session_id}\t#{window_id}\t#{pane_id}";
   const args =
     "newWindow" in target
@@ -179,6 +182,60 @@ export function createChatPane(options: CreateChatPaneOptions): ChatPaneResult {
   }
   stamp(run, pane!, Number(pid), chatId, harness);
   return { pane: pane!, session: session!, window: window!, pid: Number(pid) };
+}
+
+/**
+ * Runs the chat's placeholder in an existing pane (#922: the new-pane picker
+ * draws over a pane it just split). The pane keeps its id and options; a
+ * placeholder that can't start gives the pane a shell back.
+ */
+function takeOverPane(
+  options: CreateChatPaneOptions,
+  target: { session: string; window: string; pane: string },
+  launch: readonly string[],
+): ChatPaneResult {
+  const { run, chatId, harness } = options;
+  run(["set-option", "-p", "-t", target.pane, "remain-on-exit", "on"]);
+  let pid: string;
+  try {
+    pid = respawnAndReadPid(run, target.pane, launch, true);
+  } catch {
+    pid = "";
+  }
+  if (!PID.test(pid)) {
+    giveBack(run, target.pane, chatId, options.cwd);
+    throw new IdeError("tmux did not start the chat placeholder.", {
+      code: "CHAT_PANE_CREATE_FAILED",
+    });
+  }
+  stamp(run, target.pane, Number(pid), chatId, harness);
+  return { pane: target.pane, session: target.session, window: target.window, pid: Number(pid) };
+}
+
+/**
+ * After a takeover that failed: the pane gets a shell back only when what it
+ * runs is ours (the chat's placeholder) or nothing (dead). A pane whose own
+ * process still runs, because the respawn never happened, is left as it is.
+ * The shell is named, so tmux never reruns the placeholder (#922 review N3).
+ */
+function giveBack(run: TmuxRun, pane: string, chatId: ChatId, cwd: string): void {
+  try {
+    run(["set-option", "-p", "-u", "-t", pane, "remain-on-exit"]);
+    const [dead = "", start = ""] = run([
+      "display-message",
+      "-p",
+      "-t",
+      pane,
+      "#{pane_dead}\t#{pane_start_command}",
+    ])
+      .replace(/\n$/u, "")
+      .split("\t");
+    if (dead !== "1" && !start.includes(`chat ${chatId}`)) return;
+    const shell = run(["show-options", "-gqv", "default-shell"]).trim() || "/bin/sh";
+    run(["respawn-pane", "-k", "-t", pane, "-c", cwd, shell]);
+  } catch {
+    // The pane is gone; nothing to give back.
+  }
 }
 
 interface ListedPane {

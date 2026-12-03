@@ -306,3 +306,28 @@ fn home_publishes_the_service_version_only_while_its_catalog_is_live() {
     assert_eq!(local.service_version, None);
     assert_eq!(published(&events).unwrap().service_version, None);
 }
+
+/// #922: a workspace offers New chat only on a daemon that runs agent
+/// chats, as its catalog names the daemon's version.
+#[test]
+fn new_chat_is_offered_only_by_a_daemon_that_runs_chats() {
+    let (mut local, events) = fixture();
+    attached(&mut local);
+    for (version, offered) in [
+        (Some("2.9.30"), true),
+        (Some("2.10.0"), true),
+        (Some("2.9.29"), false),
+        (None, false),
+    ] {
+        let mut snapshot = catalog("instance-a");
+        snapshot.service_version = version.map(Into::into);
+        local.receive_catalog(snapshot, false).unwrap();
+        local.publish().unwrap();
+        let workspace = published(&events).unwrap().chat_workspace;
+        assert_eq!(
+            workspace.as_deref(),
+            offered.then_some("fixture"),
+            "{version:?}"
+        );
+    }
+}

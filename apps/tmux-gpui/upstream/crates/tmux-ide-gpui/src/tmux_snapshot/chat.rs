@@ -29,6 +29,7 @@ use std::{cell::RefCell, rc::Rc, sync::Arc};
 pub(super) mod capture;
 pub(super) mod conn;
 mod diff;
+pub(super) mod new_chat;
 mod project;
 
 /// The chat panel kind, registered in `pane_panel::KINDS`.
@@ -251,6 +252,7 @@ impl Panel for ChatPanel {
 #[derive(Default)]
 pub(super) struct Chats {
     owner: Option<browser::NativeOwner>,
+    pub(super) new_chat: new_chat::NewChat,
     /// The machine a test or capture window shows, with no owner.
     #[cfg(any(test, feature = "visual-capture"))]
     pub(super) test_source: Option<herdr_client::tmux_daemon::CatalogSource>,
@@ -260,6 +262,7 @@ impl Chats {
     pub(super) fn new(owner: Option<browser::NativeOwner>) -> Self {
         Self {
             owner,
+            new_chat: Default::default(),
             #[cfg(any(test, feature = "visual-capture"))]
             test_source: None,
         }
