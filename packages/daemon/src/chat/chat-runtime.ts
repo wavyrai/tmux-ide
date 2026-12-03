@@ -495,15 +495,33 @@ export class ChatRuntime implements ChatPaneBackend {
    * shell (no command, or a bare shell name), its foreground is a shell, and
    * the terminal's foreground process group is the shell itself, so no job
    * it started runs in front. `bash -c '<script>'` as the start command, or
-   * a script typed at the prompt, is busy. A shell's background helpers (a
+   * a script typed at the prompt, is busy. The pane's own command line must
+   * be a bare shell too, because `exec bash -c '<script>'` keeps the pane's
+   * pid and foreground group (#922 review 4). A shell's background helpers (a
    * prompt's status daemon) don't make it busy.
    */
   private isIdleShell(foreground: string, panePid: string, startCommand: string): boolean {
     if (!this.isShell(foreground) || !/^[1-9]\d*$/u.test(panePid)) return false;
-    const start = startCommand.trim().replace(/^"(.*)"$/u, "$1");
-    if (start !== "" && !this.isShell(basename(start))) return false;
+    if (startCommand.trim() !== "" && !this.isBareShell(startCommand)) return false;
+    const line = (this.options.commandLine ?? psCommandLine)(Number(panePid));
+    if (line === null || !this.isBareShell(line)) return false;
     const group = (this.options.foregroundGroup ?? psForegroundGroup)(panePid);
     return group !== null && group === panePid;
+  }
+
+  /**
+   * A shell with only options after it (`zsh -l`, `-zsh`, `bash --norc`):
+   * no script, no command, and no short option cluster holding `c`.
+   */
+  private isBareShell(commandLine: string): boolean {
+    const [first = "", ...rest] = commandLine
+      .trim()
+      .replace(/^"(.*)"$/u, "$1")
+      .split(/\s+/u);
+    return (
+      this.isShell(basename(first)) &&
+      rest.every((word) => /^--[a-z][a-z-]*$/u.test(word) || /^-[abd-z]+$/u.test(word))
+    );
   }
 
   /** Whether `command` is a shell: the server's default shell, or a common one. */

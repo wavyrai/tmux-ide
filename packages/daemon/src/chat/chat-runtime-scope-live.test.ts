@@ -350,6 +350,91 @@ describe
       expect(runtime.service.list()).toEqual([]);
     }, 90_000);
 
+    it("here refuses a shell that exec'd a script, or whose start command only ends in a shell's name (#922 review 4)", async () => {
+      const b = bench();
+      const runtime = await b.start();
+      const fmt = (pane: string, format: string): string =>
+        b.run(["display-message", "-p", "-t", pane, format]).trim();
+      const open = (...command: string[]): string =>
+        b
+          .run([
+            "split-window",
+            "-d",
+            "-P",
+            "-F",
+            "#{pane_id}",
+            "-t",
+            b.target.sourcePane,
+            ...command,
+          ])
+          .trim();
+      const here = (operationId: string, pane: string) =>
+        runtime.create({
+          operationId,
+          intent: { target: { pane }, harness: "custom", placement: "here" },
+        });
+      // `exec` keeps the shell's pid and foreground group, so only the pane's
+      // own command line shows the script.
+      const execd = open();
+      await waitForIdleShell(b, execd);
+      b.run(["send-keys", "-t", execd, "exec bash -c 'sleep 600; echo done'", "Enter"]);
+      await waitFor(() => paneRuns(b, execd, "sleep 600"), "the exec'd script's sleep", 60_000);
+      const execdPid = fmt(execd, "#{pane_pid}");
+      await expect(here("op-x1", execd)).rejects.toMatchObject({ code: "bad_request" });
+      expect(fmt(execd, "#{pane_pid}")).toBe(execdPid);
+      // A start command is a whole line, not a path: these end in "/bin/bash"
+      // or run a script through a shell's -c.
+      for (const [operationId, command] of [
+        ["op-x2", "sleep 600; ls /bin/bash"],
+        ["op-x4", "bash -lc 'sleep 600; echo done'"],
+      ] as const) {
+        const line = open(command);
+        await waitFor(() => paneRuns(b, line, "sleep 600"), "the line's sleep", 60_000);
+        const linePid = fmt(line, "#{pane_pid}");
+        await expect(here(operationId, line)).rejects.toMatchObject({ code: "bad_request" });
+        expect(fmt(line, "#{pane_pid}")).toBe(linePid);
+      }
+      expect(runtime.service.list()).toEqual([]);
+    }, 120_000);
+
+    it.each(["bash -l", "bash --norc", "/bin/bash -l"])(
+      "here takes a fresh pane whose default-command is %s (#922 review 4)",
+      async (command) => {
+        const b = bench();
+        b.run(["set-option", "-g", "default-command", command]);
+        const runtime = await b.start();
+        const fresh = b
+          .run(["split-window", "-d", "-P", "-F", "#{pane_id}", "-t", b.target.sourcePane])
+          .trim();
+        await waitFor(
+          () => paneProcesses(b, fresh).some((line) => line.trim() === command),
+          "the shell",
+          60_000,
+        );
+        await waitForIdleShell(b, fresh);
+        const created = await runtime.create({
+          operationId: "op-x3",
+          intent: { target: { pane: fresh }, harness: "custom", placement: "here" },
+        });
+        expect(created.pane).toBe(fresh);
+      },
+    );
+
+    it("here counts a pane as busy when its command line can't be read (#922 review 4)", async () => {
+      const b = bench();
+      const runtime = await b.start({ commandLine: () => null });
+      const idle = b
+        .run(["split-window", "-d", "-P", "-F", "#{pane_id}", "-t", b.target.sourcePane])
+        .trim();
+      await waitForIdleShell(b, idle);
+      await expect(
+        runtime.create({
+          operationId: "op-x5",
+          intent: { target: { pane: idle }, harness: "custom", placement: "here" },
+        }),
+      ).rejects.toMatchObject({ code: "bad_request" });
+    });
+
     it("the idle check's edges (#922 review 3)", async () => {
       const b = bench();
       const runtime = await b.start();
