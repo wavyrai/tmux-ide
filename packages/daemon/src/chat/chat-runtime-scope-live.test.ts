@@ -668,22 +668,31 @@ describe
       await waitForIdleShell(b, idle);
       const pid = b.run(["display-message", "-p", "-t", idle, "#{pane_pid}"]).trim();
       const child = String(Number(pid) + 1);
-      for (const [operationId, kids, ok] of [
-        ["op-k1", [{ pid: child, command: "bash -l" }], true],
-        ["op-k2", [], false],
+      // The accepted case runs last: its takeover turns the pane into a chat.
+      for (const [operationId, line, kids, ok] of [
+        ["op-k2", "sh -c bash -l", [], false],
         [
           "op-k3",
+          "sh -c bash -l",
           [
             { pid: child, command: "bash -l" },
             { pid: "1", command: "sleep 600" },
           ],
           false,
         ],
-        ["op-k4", [{ pid: child, command: "bash -lc true" }], false],
-        ["op-k5", null, false],
+        ["op-k4", "sh -c bash -l", [{ pid: child, command: "bash -lc true" }], false],
+        ["op-k5", "sh -c bash -l", null, false],
+        [
+          "op-k6",
+          "sh -c bash -l; sleep 600",
+          [{ pid: child, command: "bash -l; sleep 600" }],
+          false,
+        ],
+        ["op-k7", "python3 -c bash -l", [{ pid: child, command: "bash -l" }], false],
+        ["op-k1", "sh -c bash -l", [{ pid: child, command: "bash -l" }], true],
       ] as const) {
         const runtime = await b.start({
-          commandLine: (asked) => (String(asked) === pid ? "sh -c bash -l" : "bash -l"),
+          commandLine: (asked) => (String(asked) === pid ? line : "bash -l"),
           shellChildren: () => (kids === null ? null : [...kids]),
           foregroundGroup: () => child,
         });
@@ -692,9 +701,8 @@ describe
           intent: { target: { pane: idle }, harness: "custom", placement: "here" },
         });
         if (ok) await expect(create).resolves.toMatchObject({ pane: idle });
-        else await expect(create).rejects.toMatchObject({ code: "bad_request" });
+        else await expect(create, operationId).rejects.toMatchObject({ code: "bad_request" });
         await runtime.dispose();
-        if (ok) break;
       }
     }, 120_000);
 
