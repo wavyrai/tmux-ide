@@ -70,7 +70,12 @@ export interface Bench {
   readonly start: (
     extra?: Pick<
       ChatRuntimeOptions,
-      "workspaces" | "foregroundGroup" | "commandLine" | "stoppedChild" | "runAsync"
+      | "workspaces"
+      | "foregroundGroup"
+      | "commandLine"
+      | "stoppedChild"
+      | "runAsync"
+      | "shellChildren"
     >,
   ) => Promise<ChatRuntime>;
 }
@@ -222,8 +227,13 @@ export function paneProcesses(b: Bench, pane: string): string[] {
 export async function waitForIdleShell(b: Bench, pane: string): Promise<void> {
   const foreground = () =>
     b.run(["display-message", "-p", "-t", pane, "#{pane_current_command}"]).trim();
+  // One shell, or one shell under the `sh -c <shell>` that Ubuntu's dash
+  // forks it from instead of exec'ing it (#513 CI).
+  const oneShell = (processes: string[]): boolean =>
+    processes.length === 1 ||
+    (processes.length === 2 && processes[0]!.trim().endsWith(` -c ${processes[1]!.trim()}`));
   await waitFor(
-    () => paneProcesses(b, pane).length === 1 && /^-?(sh|bash|dash|zsh)$/u.test(foreground()),
+    () => oneShell(paneProcesses(b, pane)) && /^-?(sh|bash|dash|zsh)$/u.test(foreground()),
     `an idle shell in ${pane}`,
     60_000,
     () =>
