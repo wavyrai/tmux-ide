@@ -1,4 +1,5 @@
-import { spawnSync } from "node:child_process";
+import { execFile, spawnSync } from "node:child_process";
+import { monitorEventLoopDelay } from "node:perf_hooks";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
@@ -573,6 +574,68 @@ describe
       ).rejects.toMatchObject({ code: "bad_request" });
       expect(b.run(["display-message", "-p", "-t", busy, "#{pane_pid}"]).trim()).toBe(pid);
       expect(paneRuns(b, busy, "sleep 600")).toBe(true);
+    }, 120_000);
+
+    it("here refuses a shell given a long option with a value (#922 review 5)", async () => {
+      const b = bench();
+      // fish runs `--command=<cmd>`; only an option without a value is bare.
+      const runtime = await b.start({ commandLine: () => "fish --command=./job.sh" });
+      const idle = b
+        .run(["split-window", "-d", "-P", "-F", "#{pane_id}", "-t", b.target.sourcePane])
+        .trim();
+      await waitForIdleShell(b, idle);
+      await expect(
+        runtime.create({
+          operationId: "op-y3",
+          intent: { target: { pane: idle }, harness: "custom", placement: "here" },
+        }),
+      ).rejects.toMatchObject({ code: "bad_request" });
+    }, 120_000);
+
+    it("here's startup wait reads tmux asynchronously, so the event loop stays responsive (#922 PM)", async () => {
+      const b = bench();
+      const rc = join(b.cwd, "slow-rc.sh");
+      writeFileSync(rc, "set -m\nsleep 1\n");
+      b.run(["set-environment", "-g", "ENV", rc]);
+      const asyncReads: string[] = [];
+      const runtime = await b.start({
+        runAsync: (args) =>
+          new Promise((resolve, reject) => {
+            asyncReads.push(args[0] ?? "");
+            execFile("tmux", ["-S", b.tmuxSocket, ...args], { encoding: "utf8" }, (error, out) =>
+              error ? reject(error) : resolve(out),
+            );
+          }),
+      });
+      // Count the blocking reads of the pane's facts while `here` decides.
+      const run = runtime["options"].run;
+      let syncFactsReads = 0;
+      (runtime["options"] as { run: TmuxRun }).run = (args) => {
+        if (args[0] === "display-message" && String(args[4]).includes("#{pane_current_command}"))
+          syncFactsReads += 1;
+        return run(args);
+      };
+      const fresh = b
+        .run(["split-window", "-d", "-P", "-F", "#{pane_id}", "-t", b.target.sourcePane])
+        .trim();
+      await waitFor(() => paneRuns(b, fresh, "sleep 1"), "the rc file's sleep", 60_000);
+      const delay = monitorEventLoopDelay({ resolution: 5 });
+      delay.enable();
+      const started = Date.now();
+      const created = await runtime.create({
+        operationId: "op-async",
+        intent: { target: { pane: fresh }, harness: "custom", placement: "here" },
+      });
+      delay.disable();
+      expect(created.pane).toBe(fresh);
+      // It waited for the rc file, re-reading through runAsync...
+      expect(Date.now() - started).toBeGreaterThan(200);
+      expect(asyncReads.filter((verb) => verb === "display-message").length).toBeGreaterThan(1);
+      // ...and read the pane's facts synchronously only once, before the wait.
+      expect(syncFactsReads).toBe(1);
+      // No single stall of the loop while it waited (sync ps and tmux calls
+      // block for tens of ms each).
+      expect(delay.max / 1e6).toBeLessThan(250);
     }, 120_000);
 
     it("here counts a pane as busy when its stopped jobs can't be read (#922 PM 3 Dec)", async () => {
