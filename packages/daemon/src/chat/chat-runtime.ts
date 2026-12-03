@@ -1,6 +1,7 @@
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { homedir } from "node:os";
 import { basename, isAbsolute } from "node:path";
+import { promisify } from "node:util";
 import type { WorkspaceChatCreateArguments, WorkspaceChatCreateResult } from "@tmux-ide/contracts";
 import {
   ChatPaneCreateError,
@@ -74,6 +75,12 @@ export interface ChatRuntimeOptions {
   readonly stoppedChild?: (pid: string) => string | null | undefined;
   /** How long ago `pid` started, in ms, or null; defaults to `ps -o etime=`. */
   readonly processAgeMs?: (pid: string) => number | null;
+  /**
+   * The same tmux as `run`, without blocking: `here`'s busy check and its
+   * startup wait read through it, so they never stall other panes' streams.
+   * Without it those reads fall back to `run`.
+   */
+  readonly runAsync?: (args: readonly string[]) => Promise<string>;
   /** The clock and timer of the panes' agent stamps (S6); tests pass their own. */
   readonly agentStamps?: {
     readonly nowSec?: () => number;
@@ -408,31 +415,27 @@ export class ChatRuntime implements ChatPaneBackend {
       }
       targetPane = this.semanticPane(workspace.sessionName, target.semanticPaneId);
     }
-    const readFacts = (): string[] =>
-      this.options
-        .run([
-          "display-message",
-          "-p",
-          "-t",
-          targetPane,
-          [
-            "#{session_id}",
-            "#{window_id}",
-            "#{pane_id}",
-            "#{session_path}",
-            "#{pane_current_path}",
-            "#{pane_current_command}",
-            `#{${SEMANTIC_PANE_OPTION}}`,
-            `#{${CHAT_PANE_OPTION}}`,
-            "#{pane_pid}",
-            "#{pane_start_command}",
-          ].join("\t"),
-        ])
-        .replace(/\n$/u, "")
-        .split("\t");
+    const factsFormat = [
+      "display-message",
+      "-p",
+      "-t",
+      targetPane,
+      [
+        "#{session_id}",
+        "#{window_id}",
+        "#{pane_id}",
+        "#{session_path}",
+        "#{pane_current_path}",
+        "#{pane_current_command}",
+        `#{${SEMANTIC_PANE_OPTION}}`,
+        `#{${CHAT_PANE_OPTION}}`,
+        "#{pane_pid}",
+        "#{pane_start_command}",
+      ].join("\t"),
+    ];
     let facts: string[];
     try {
-      facts = readFacts();
+      facts = this.options.run(factsFormat).replace(/\n$/u, "").split("\t");
     } catch {
       throw new ChatPaneCreateError("bad_request", `There is no pane ${targetPane}.`);
     }
@@ -466,7 +469,7 @@ export class ChatRuntime implements ChatPaneBackend {
     // shell: the picker's fresh pane is, once its shell has started; a
     // running program never is.
     if (here) {
-      const busy = await this.settledBusyProgram(foreground, panePid, startCommand, readFacts);
+      const busy = await this.settledBusyProgram(foreground, panePid, startCommand, factsFormat);
       if (busy !== null) {
         throw new ChatPaneCreateError(
           "bad_request",
@@ -508,95 +511,96 @@ export class ChatRuntime implements ChatPaneBackend {
    * the pane's shell is younger than SHELL_START_MS its startup files may
    * still run in front (Ubuntu's `locale`, a slow rc), so the check is
    * re-read until the pane is idle or that time is up (#922 N4). The check
-   * itself is never skipped.
+   * itself is never skipped. Every read here is asynchronous (`runAsync`,
+   * `execFile`), so the wait never blocks the daemon's other panes.
    */
   private async settledBusyProgram(
     foreground: string,
     panePid: string,
     startCommand: string,
-    readFacts: () => string[],
+    format: readonly string[],
   ): Promise<string | null> {
-    let busy = this.busyProgram(foreground, panePid, startCommand);
+    let busy = await this.busyProgram(foreground, panePid, startCommand);
     if (busy === null) return null;
-    const age = (this.options.processAgeMs ?? psAgeMs)(panePid);
+    const age = this.options.processAgeMs
+      ? this.options.processAgeMs(panePid)
+      : await psAgeMs(panePid);
     if (age === null || age >= SHELL_START_MS) return busy;
     const deadline = Date.now() + SHELL_START_MS - age;
     while (busy !== null && Date.now() < deadline) {
       await new Promise((resolve) => setTimeout(resolve, 100));
       let facts: string[];
       try {
-        facts = readFacts();
+        facts = (await this.tmuxAsync(format)).replace(/\n$/u, "").split("\t");
       } catch {
         return busy;
       }
       const [, , , , , now = "", , , pid = "", ...start] = facts;
       if (pid !== panePid) return busy;
-      busy = this.busyProgram(now, panePid, start.join("\t"));
+      busy = await this.busyProgram(now, panePid, start.join("\t"));
     }
     return busy;
   }
 
-  /**
-   * The program that keeps a pane from being idle at its shell, or null. The
-   * shell must be idle by `isIdleShell`, and no job of it may be stopped: a
-   * suspended editor with unsaved work must never be killed (PM decision,
-   * 3 Dec). Known limits, which no process check can see or which the PM
-   * accepted: a running background job (`cmd &`, and `wait` on one), `read`
-   * at the prompt, and a loop of builtins in the shell itself. Prompt helpers
-   * (a zsh async worker) are running children too, and must not make a fresh
-   * pane busy.
-   */
-  private busyProgram(foreground: string, panePid: string, startCommand: string): string | null {
-    if (!this.isIdleShell(foreground, panePid, startCommand)) return foreground || "a program";
-    const stopped = (this.options.stoppedChild ?? psStoppedChild)(panePid);
-    if (stopped === undefined) return "a program";
-    return stopped;
+  /** A tmux read that never blocks: `runAsync` when the daemon gives one. */
+  private tmuxAsync(args: readonly string[]): Promise<string> {
+    if (this.options.runAsync) return this.options.runAsync(args);
+    return new Promise((resolve) => resolve(this.options.run(args)));
   }
 
   /**
-   * Whether a pane is idle at its shell (#922 review 3): it was started as a
-   * shell (no command, or a bare shell name), its foreground is a shell, and
+   * The program that keeps a pane from being idle at its shell, or null.
+   *
+   * A pane is idle at its shell (#922 reviews 3 and 4) when its foreground
+   * is a shell; it was started as a bare shell (no command, or a shell with
+   * only options); its own command line is a bare shell too, because
+   * `exec bash -c '<script>'` keeps the pane's pid and foreground group; and
    * the terminal's foreground process group is the shell itself, so no job
-   * it started runs in front. `bash -c '<script>'` as the start command, or
-   * a script typed at the prompt, is busy. The pane's own command line must
-   * be a bare shell too, because `exec bash -c '<script>'` keeps the pane's
-   * pid and foreground group (#922 review 4). A shell's background helpers (a
-   * prompt's status daemon) don't make it busy.
+   * it started runs in front. No job of it may be stopped either: a
+   * suspended editor with unsaved work must never be killed (PM decision,
+   * 3 Dec).
+   *
+   * Known limits, which no process check can see or which the PM accepted
+   * (3 Dec): a running background job (`cmd &`, and `wait` on one), `read`
+   * at the prompt, a loop of builtins in the shell itself, and a shell that
+   * runs a script without job control (`exec bash < script.sh`, a script as
+   * `ENV` of `exec sh`), whose children stay in the shell's own group.
+   * Prompt helpers (a zsh async worker, a helper an rc starts with `&`) are
+   * running children too, and must not make a fresh pane busy.
    */
-  private isIdleShell(foreground: string, panePid: string, startCommand: string): boolean {
-    if (!this.isShell(foreground) || !/^[1-9]\d*$/u.test(panePid)) return false;
-    if (startCommand.trim() !== "" && !this.isBareShell(startCommand)) return false;
-    const line = (this.options.commandLine ?? psCommandLine)(Number(panePid));
-    if (line === null || !this.isBareShell(line)) return false;
-    const group = (this.options.foregroundGroup ?? psForegroundGroup)(panePid);
-    return group !== null && group === panePid;
-  }
-
-  /**
-   * A shell with only options after it (`zsh -l`, `-zsh`, `bash --norc`):
-   * no script, no command, and no short option cluster holding `c`.
-   */
-  private isBareShell(commandLine: string): boolean {
-    const [first = "", ...rest] = commandLine
-      .trim()
-      .replace(/^"(.*)"$/u, "$1")
-      .split(/\s+/u);
-    return (
-      this.isShell(basename(first)) &&
-      rest.every((word) => /^--[a-z][a-z-]*$/u.test(word) || /^-[abd-z]+$/u.test(word))
-    );
-  }
-
-  /** Whether `command` is a shell: the server's default shell, or a common one. */
-  private isShell(command: string): boolean {
-    let configured: string;
+  private async busyProgram(
+    foreground: string,
+    panePid: string,
+    startCommand: string,
+  ): Promise<string | null> {
+    const busy = foreground || "a program";
+    let configured = "";
     try {
-      configured = basename(this.options.run(["show-options", "-gqv", "default-shell"]).trim());
+      configured = basename(
+        (await this.tmuxAsync(["show-options", "-gqv", "default-shell"])).trim(),
+      );
     } catch {
       configured = "";
     }
-    const name = command.replace(/^-/u, "");
-    return name !== "" && (name === configured || COMMON_SHELLS.has(name));
+    const isShell = (command: string): boolean => {
+      const name = command.replace(/^-/u, "");
+      return name !== "" && (name === configured || COMMON_SHELLS.has(name));
+    };
+    if (!isShell(foreground) || !/^[1-9]\d*$/u.test(panePid)) return busy;
+    if (startCommand.trim() !== "" && !isBareShell(startCommand, isShell)) return busy;
+    const line = this.options.commandLine
+      ? this.options.commandLine(Number(panePid))
+      : await psCommandLineAsync(Number(panePid));
+    if (line === null || !isBareShell(line, isShell)) return busy;
+    const group = this.options.foregroundGroup
+      ? this.options.foregroundGroup(panePid)
+      : await psForegroundGroupAsync(panePid);
+    if (group === null || group !== panePid) return busy;
+    const stopped = this.options.stoppedChild
+      ? this.options.stoppedChild(panePid)
+      : await psStoppedChildAsync(panePid);
+    if (stopped === undefined) return "a program";
+    return stopped;
   }
 
   /**
@@ -641,17 +645,52 @@ export class ChatRuntime implements ChatPaneBackend {
   }
 }
 
+const execFileAsync = promisify(execFile);
+
 /** How long a fresh pane's shell may run its startup files in front (#922 N4). */
 const SHELL_START_MS = 3000;
 
-/** How long ago `pid` started, from `ps -o etime=` ([[dd-]hh:]mm:ss), or null. */
-function psAgeMs(pid: string): number | null {
+/** `ps` with `args`, without blocking; null when it fails. */
+async function psAsync(args: readonly string[]): Promise<string | null> {
   try {
-    const out = execFileSync("ps", ["-o", "etime=", "-p", pid], {
-      encoding: "utf8",
-      timeout: 2000,
-      stdio: ["ignore", "pipe", "ignore"],
-    }).trim();
+    const { stdout } = await execFileAsync("ps", [...args], { encoding: "utf8", timeout: 2000 });
+    return stdout;
+  } catch {
+    return null;
+  }
+}
+
+/** `ps`'s command line for `pid`, or null when it has none. */
+async function psCommandLineAsync(pid: number): Promise<string | null> {
+  const out = (await psAsync(["-ww", "-o", "command=", "-p", String(pid)]))?.trim() ?? "";
+  return out.length > 0 ? out : null;
+}
+
+/** The terminal foreground process group of `pid`, or null when `ps` can't say. */
+async function psForegroundGroupAsync(pid: string): Promise<string | null> {
+  return (await psAsync(["-o", "tpgid=", "-p", pid]))?.trim() ?? null;
+}
+
+/**
+ * A shell with only options after it (`zsh -l`, `-zsh`, `bash --norc`):
+ * no script, no command, no short option cluster holding `c`, and no long
+ * option with a value (`--command=<cmd>`).
+ */
+function isBareShell(commandLine: string, isShell: (command: string) => boolean): boolean {
+  const [first = "", ...rest] = commandLine
+    .trim()
+    .replace(/^"(.*)"$/u, "$1")
+    .split(/\s+/u);
+  return (
+    isShell(basename(first)) &&
+    rest.every((word) => /^--[a-z][a-z-]*$/u.test(word) || /^-[abd-z]+$/u.test(word))
+  );
+}
+
+/** How long ago `pid` started, from `ps -o etime=` ([[dd-]hh:]mm:ss), or null. */
+async function psAgeMs(pid: string): Promise<number | null> {
+  try {
+    const out = ((await psAsync(["-o", "etime=", "-p", pid])) ?? "").trim();
     const match = /^(?:(\d+)-)?(?:(\d+):)?(\d+):(\d+)$/u.exec(out);
     if (!match) return null;
     const [, days = "0", hours = "0", minutes = "0", seconds = "0"] = match;
@@ -667,17 +706,9 @@ function psAgeMs(pid: string): number | null {
  * The name of a stopped process below `pid` (`ps` state T), null when none
  * is, undefined when `ps` can't say.
  */
-function psStoppedChild(pid: string): string | null | undefined {
-  let out: string;
-  try {
-    out = execFileSync("ps", ["-A", "-o", "pid=,ppid=,stat=,comm="], {
-      encoding: "utf8",
-      timeout: 2000,
-      stdio: ["ignore", "pipe", "ignore"],
-    });
-  } catch {
-    return undefined;
-  }
+async function psStoppedChildAsync(pid: string): Promise<string | null | undefined> {
+  const out = await psAsync(["-A", "-o", "pid=,ppid=,stat=,comm="]);
+  if (out === null) return undefined;
   const rows = out
     .split("\n")
     .map((line) => /^\s*(\d+)\s+(\d+)\s+(\S+)\s+(.*)$/u.exec(line))
@@ -695,19 +726,6 @@ function psStoppedChild(pid: string): string | null | undefined {
     ([, child = "", , stat = ""]) => child !== pid && below.has(child) && stat.startsWith("T"),
   );
   return stopped ? basename((stopped[4] ?? "").trim()) || "a program" : null;
-}
-
-/** The terminal foreground process group of `pid`, or null when `ps` can't say. */
-function psForegroundGroup(pid: string): string | null {
-  try {
-    return execFileSync("ps", ["-o", "tpgid=", "-p", pid], {
-      encoding: "utf8",
-      timeout: 2000,
-      stdio: ["ignore", "pipe", "ignore"],
-    }).trim();
-  } catch {
-    return null;
-  }
 }
 
 /** `ps`'s command line for `pid`, or null when it has none. */
@@ -767,6 +785,7 @@ const PANE_ENV_KEYS = [
 export async function startChatRuntime(options: {
   readonly service: ChatService;
   readonly run: TmuxRun;
+  readonly runAsync?: (args: readonly string[]) => Promise<string>;
   readonly cli?: readonly string[];
   readonly workspaces?: ChatWorkspaces;
   readonly log: (message: string) => void;
@@ -782,6 +801,7 @@ export async function startChatRuntime(options: {
       service: options.service,
       socketPath: defaultChatSocketPath(),
       run: options.run,
+      ...(options.runAsync && { runAsync: options.runAsync }),
       cli: options.cli ?? resolveCliCommand(),
       paneEnv,
       log: options.log,
