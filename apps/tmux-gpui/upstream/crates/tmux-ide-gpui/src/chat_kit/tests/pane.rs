@@ -251,6 +251,11 @@ fn the_composer_shows_no_image_button_or_hint(cx: &mut TestAppContext) {
     // A permission waits and the draft is empty: the hint would be the paste
     // hint.
     let (_, _, cx) = open(cx, fixtures::state(2), 700.);
+    let image_input = std::hint::black_box(composer::IMAGE_INPUT);
+    assert!(
+        !image_input,
+        "2.9.30 ships with no picture input; #900 turns it on"
+    );
     draw(cx);
     assert!(shown(cx, "chat-composer"));
     assert_eq!(shown(cx, "chat-attach"), composer::IMAGE_INPUT);
