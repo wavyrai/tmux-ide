@@ -2,7 +2,15 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import type { TmuxRun } from "./chat-panes.js";
-import { bench, hasTmux, useChatBenchHooks, waitFor } from "./__fixtures__/chat-runtime-bench.ts";
+import {
+  bench,
+  hasTmux,
+  paneProcesses,
+  paneRuns,
+  useChatBenchHooks,
+  waitFor,
+  waitForIdleShell,
+} from "./__fixtures__/chat-runtime-bench.ts";
 
 useChatBenchHooks();
 
@@ -13,7 +21,7 @@ useChatBenchHooks();
 describe
   .skipIf(!hasTmux)
   .sequential("chat panes, target scope and failure paths, live tmux", () => {
-    vi.setConfig({ testTimeout: 30_000 });
+    vi.setConfig({ testTimeout: 120_000 });
     it("a semantic target names a pane in the workspace's session only (#922 review)", async () => {
       const b = bench();
       const project = join(b.cwd, "project");
@@ -271,7 +279,7 @@ describe
       const idle = b
         .run(["split-window", "-d", "-P", "-F", "#{pane_id}", "-t", b.target.sourcePane])
         .trim();
-      await waitFor(() => ["sh", "bash"].includes(foreground(idle)), "the idle shell");
+      await waitForIdleShell(b, idle);
       const created = await runtime.create({
         operationId: "op-b3",
         intent: { target: { pane: idle }, harness: "custom", placement: "here" },
@@ -296,11 +304,13 @@ describe
           "bash -c 'sleep 600; echo done'",
         ])
         .trim();
+      // Wait until the script runs, not for a foreground name: on Linux the
+      // bench's /bin/sh is dash, so that name need not be "bash" (#513 CI).
       await waitFor(
-        () =>
-          b.run(["display-message", "-p", "-t", script, "#{pane_current_command}"]).trim() ===
-          "bash",
-        "the script's shell",
+        () => paneRuns(b, script, "sleep 600"),
+        "the script's sleep",
+        60_000,
+        () => `pane processes: ${JSON.stringify(paneProcesses(b, script))}`,
       );
       const before = pid(script);
       await runtime
@@ -311,7 +321,7 @@ describe
         .catch(() => undefined);
       expect(pid(script)).toBe(before);
       expect(runtime.service.list()).toEqual([]);
-    });
+    }, 90_000);
 
     it("here refuses a shell running a script it was asked to run (#922 review 3)", async () => {
       const b = bench();
@@ -322,11 +332,13 @@ describe
       b.run(["send-keys", "-t", shell, "bash -c 'sleep 600; echo done'", "Enter"]);
       await waitFor(
         () =>
+          paneRuns(b, shell, "sleep 600") &&
           b.run(["display-message", "-p", "-t", shell, "#{pane_current_command}"]).trim() ===
-          "bash",
+            "bash",
         "the script in the foreground",
+        60_000,
+        () => `pane processes: ${JSON.stringify(paneProcesses(b, shell))}`,
       );
-      await new Promise((resolve) => setTimeout(resolve, 300));
       const pid = b.run(["display-message", "-p", "-t", shell, "#{pane_pid}"]).trim();
       await runtime
         .create({
@@ -336,7 +348,7 @@ describe
         .catch(() => undefined);
       expect(b.run(["display-message", "-p", "-t", shell, "#{pane_pid}"]).trim()).toBe(pid);
       expect(runtime.service.list()).toEqual([]);
-    });
+    }, 90_000);
 
     it("the idle check's edges (#922 review 3)", async () => {
       const b = bench();
@@ -420,8 +432,13 @@ describe
 
     it("here's failure paths leave the user's pane in place (#922 review)", async () => {
       const b = bench();
-      const split = (): string =>
-        b.run(["split-window", "-d", "-P", "-F", "#{pane_id}", "-t", b.target.sourcePane]).trim();
+      const split = async (): Promise<string> => {
+        const pane = b
+          .run(["split-window", "-d", "-P", "-F", "#{pane_id}", "-t", b.target.sourcePane])
+          .trim();
+        await waitForIdleShell(b, pane);
+        return pane;
+      };
       const alive = (pane: string): boolean =>
         b
           .run(["list-panes", "-s", "-t", b.target.session, "-F", "#{pane_id}"])
@@ -437,7 +454,7 @@ describe
         return how === "empty" ? "" : out;
       };
       // window and right never touch the target pane's process.
-      const kept = split();
+      const kept = await split();
       const keptPid = b.run(["display-message", "-p", "-t", kept, "#{pane_pid}"]).trim();
       await runtime.create({
         operationId: "op-w1",
@@ -445,14 +462,14 @@ describe
       });
       expect(b.run(["display-message", "-p", "-t", kept, "#{pane_pid}"]).trim()).toBe(keptPid);
       // A taken-over pane keeps the pane on exit.
-      const taken = split();
+      const taken = await split();
       await runtime.create({
         operationId: "op-w2",
         intent: { target: { pane: taken }, harness: "custom", placement: "here" },
       });
       expect(b.run(["show-options", "-p", "-v", "-t", taken, "remain-on-exit"]).trim()).toBe("on");
       // The id stamp fails on a taken-over pane: the pane stays.
-      const unstamped = split();
+      const unstamped = await split();
       fail = (args) =>
         args[0] === "set-option" && args.includes("@tmux_ide_pane_id") ? "throw" : null;
       await expect(
@@ -463,7 +480,7 @@ describe
       ).rejects.toMatchObject({ code: "pane_creation_failed" });
       expect(alive(unstamped)).toBe(true);
       // The placeholder's pid can't be read: the pane gets a shell back, without remain-on-exit.
-      const lost = split();
+      const lost = await split();
       fail = (args) => (args[0] === "respawn-pane" && args.includes(";") ? "empty" : null);
       await expect(
         runtime.create({
@@ -481,7 +498,7 @@ describe
       );
       // The placeholder's respawn itself fails: the pane's own process keeps
       // running, and the give-back leaves it alone.
-      const busy = split();
+      const busy = await split();
       const busyPid = b.run(["display-message", "-p", "-t", busy, "#{pane_pid}"]).trim();
       fail = (args) => (args[0] === "respawn-pane" && args.includes(";") ? "throw" : null);
       await expect(
@@ -513,10 +530,7 @@ describe
           elsewhere,
         ])
         .trim();
-      await waitFor(
-        () => b.run(["display-message", "-p", "-t", pane, "#{pane_current_command}"]).trim() !== "",
-        "the shell",
-      );
+      await waitForIdleShell(b, pane);
       const runtime = await b.start();
       const run = runtime["options"].run;
       // The placeholder exits at once and its pid is never read: the pane is dead.
