@@ -45,6 +45,7 @@ import {
   PaneRenameDialog,
 } from "./application-shell-overlays.tsx";
 import { ApplicationCatalogShell } from "./application-shell-catalog.tsx";
+import { paneMenuPaletteCommand } from "../workspace/pane-action-menu-model.ts";
 export {
   applicationHomeBrandVariant,
   type ApplicationHomeBrandVariant,
@@ -646,7 +647,8 @@ export function ApplicationShellView(props: ApplicationShellViewProps): JSX.Elem
                         if (action === "rename-pane")
                           props.onBeginPaneRename?.(paneId, currentName);
                         else if (action === "zoom-pane") props.onZoomPane?.(paneId);
-                        else props.onPaletteActivate?.(action, "mouse", true);
+                        else
+                          props.onPaletteActivate?.(paneMenuPaletteCommand(action), "mouse", true);
                       }}
                       onResizePreview={props.onResizePreview}
                       onResizePane={props.onResizePane}

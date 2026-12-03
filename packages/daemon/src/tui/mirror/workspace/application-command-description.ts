@@ -3,6 +3,8 @@ import { terminalSafe, type CommandParam, type TmuxServerScope } from "@tmux-ide
 import { fuzzyTermsMatch as commandSearchMatch } from "../../team/fuzzy.ts";
 export { fuzzyTermsMatch as commandSearchMatch } from "../../team/fuzzy.ts";
 import { PANE_ACTION_MENU_ITEMS } from "./pane-action-menu-model.ts";
+import { newPaneDescription, type ApplicationNewPanePaletteCommand } from "./new-pane-commands.ts";
+export type { ApplicationNewPanePaletteCommand } from "./new-pane-commands.ts";
 export interface FleetPaletteTarget {
   readonly server?: TmuxServerScope;
   readonly machineId: string;
@@ -77,6 +79,10 @@ export type ApplicationPaletteCommand =
   | "split-right"
   | "split-down"
   | "close-pane"
+  /** The pane menu's entries into the new-pane list (#922); not listed themselves. */
+  | "new-pane-right"
+  | "new-pane-down"
+  | ApplicationNewPanePaletteCommand
   | ApplicationMachinePaletteCommand
   | ApplicationAgentPaletteCommand
   | ApplicationSessionPaletteCommand
@@ -129,6 +135,8 @@ export function applicationCommandDescription(command: ApplicationPaletteCommand
       ),
       detail: terminalSafe(`${command.category} · ${command.plugin} plugin`, 200),
     };
+  if (typeof command === "object" && command.kind === "new-pane")
+    return newPaneDescription(command);
   if (typeof command === "object" && command.kind === "plugin-form")
     return {
       id: JSON.stringify([command.kind, command.key]),
@@ -182,9 +190,11 @@ export function applicationCommandDescription(command: ApplicationPaletteCommand
       pane?.label ??
       (command === "appearance"
         ? "Appearance…"
-        : command === "zoom-pane"
-          ? "Zoom / unzoom pane"
-          : undefined) ??
+        : command === "new-pane-right" || command === "new-pane-down"
+          ? `New pane · split ${command === "new-pane-right" ? "right" : "down"}…`
+          : command === "zoom-pane"
+            ? "Zoom / unzoom pane"
+            : undefined) ??
       (command === "home" ? "Home" : command === "terminals" ? "Terminals" : "New terminal window"),
     shortcut:
       command === "home"

@@ -1,7 +1,7 @@
 {
   "width": 504,
   "height": 254.8,
-  "sprite": "/tui-figures.svg?v=d70b266902",
+  "sprite": "/tui-figures.svg?v=d8757b23ee",
   "figures": {
     "names": {
       "label": "Renaming an agent's pane so the team can refer to it by name",
