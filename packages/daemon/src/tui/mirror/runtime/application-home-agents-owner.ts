@@ -298,7 +298,13 @@ export function createApplicationHomeNavigationOwner(options: {
   readonly startGeneration: ReturnType<typeof createApplicationGenerationStarter>;
   readonly interaction: Pick<
     ReturnType<typeof createApplicationTerminalInteractionController>,
-    "selectPane" | "renamePane" | "newWindow" | "newAgent" | "splitPane" | "closePane"
+    | "selectPane"
+    | "selectCreatedPane"
+    | "renamePane"
+    | "newWindow"
+    | "newAgent"
+    | "splitPane"
+    | "closePane"
   >;
   readonly openSessions?: () => void;
   readonly openAppearance?: () => void;
@@ -459,7 +465,8 @@ export function createApplicationHomeNavigationOwner(options: {
     newPane: createApplicationNewPane({
       generation: () => options.sessionOwner()?.snapshot() ?? null,
       focusedPane: options.focusedPane,
-      selectPane: (semanticPaneId) => options.interaction.selectPane(semanticPaneId),
+      // The split's pane is selected once the layout lists it (#518 CI).
+      selectPane: (semanticPaneId) => void options.interaction.selectCreatedPane(semanticPaneId),
     }),
     closePane: options.interaction.closePane,
     openAgent,

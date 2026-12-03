@@ -237,6 +237,7 @@ describe("resident agent Home composition", () => {
       client: { dispatch },
     } as unknown as OpenTuiGenerationHostSnapshot;
     const selectPane = vi.fn();
+    const selectCreatedPane = vi.fn(async () => "selected" as const);
     const setNote = vi.fn();
     let dispose!: () => void;
     const navigation = createRoot((close) => {
@@ -262,6 +263,7 @@ describe("resident agent Home composition", () => {
         startGeneration: r.startGeneration,
         interaction: {
           selectPane,
+          selectCreatedPane,
           renamePane: vi.fn(async () => "renamed"),
           newWindow: vi.fn(async () => "created"),
           newAgent: vi.fn(async () => "created"),
@@ -306,7 +308,8 @@ describe("resident agent Home composition", () => {
           },
         }),
       );
-      expect(selectPane).toHaveBeenLastCalledWith("pane.split");
+      // A pane just created is selected once the layout lists it.
+      expect(selectCreatedPane).toHaveBeenLastCalledWith("pane.split");
       navigation.paletteCommands.activate(chat, "keyboard");
       await vi.waitFor(() => expect(setNote).toHaveBeenLastCalledWith("Started a chat"));
       expect(dispatch).toHaveBeenLastCalledWith(
@@ -320,7 +323,7 @@ describe("resident agent Home composition", () => {
           },
         }),
       );
-      expect(selectPane).toHaveBeenLastCalledWith("pane.chat");
+      expect(selectCreatedPane).toHaveBeenLastCalledWith("pane.chat");
     } finally {
       dispose();
       binding.dispose();
