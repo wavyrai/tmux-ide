@@ -94458,6 +94458,18 @@ function isBareShell2(commandLine, isShell) {
   const [first = "", ...rest] = commandLine.trim().replace(/^"(.*)"$/u, "$1").split(/\s+/u);
   return isShell(basename18(first)) && rest.every((word) => /^--[a-z][a-z-]*$/u.test(word) || /^-[abd-z]+$/u.test(word));
 }
+function wrappedShell(line, isShell) {
+  const match = /^(\S+) -c (.+)$/u.exec(line.trim());
+  if (!match) return null;
+  const [, runner = "", command3 = ""] = match;
+  if (!isShell(basename18(runner))) return null;
+  return isBareShell2(command3, isShell) ? command3.trim() : null;
+}
+async function psChildrenAsync(pid) {
+  const out = await psAsync(["-A", "-ww", "-o", "pid=,ppid=,command="]);
+  if (out === null) return null;
+  return out.split("\n").map((row) => /^\s*(\d+)\s+(\d+)\s+(.*)$/u.exec(row)).filter((match) => match !== null && match[2] === pid).map(([, child = "", , command3 = ""]) => ({ pid: child, command: command3 }));
+}
 async function psAgeMs(pid) {
   try {
     const out = (await psAsync(["-o", "etime=", "-p", pid]) ?? "").trim();
@@ -94955,9 +94967,19 @@ var init_chat_runtime = __esm({
         if (!isShell(foreground) || !/^[1-9]\d*$/u.test(panePid)) return busy;
         if (startCommand.trim() !== "" && !isBareShell2(startCommand, isShell)) return busy;
         const line = this.options.commandLine ? this.options.commandLine(Number(panePid)) : await psCommandLineAsync(Number(panePid));
-        if (line === null || !isBareShell2(line, isShell)) return busy;
-        const group = this.options.foregroundGroup ? this.options.foregroundGroup(panePid) : await psForegroundGroupAsync(panePid);
-        if (group === null || group !== panePid) return busy;
+        if (line === null) return busy;
+        let shellPid = panePid;
+        if (!isBareShell2(line, isShell)) {
+          const shell = wrappedShell(line, isShell);
+          if (shell === null) return busy;
+          const children = this.options.shellChildren ? this.options.shellChildren(panePid) : await psChildrenAsync(panePid);
+          if (children === null || children.length !== 1) return busy;
+          const [child] = children;
+          if (!child || child.command.trim() !== shell || !/^[1-9]\d*$/u.test(child.pid)) return busy;
+          shellPid = child.pid;
+        }
+        const group = this.options.foregroundGroup ? this.options.foregroundGroup(shellPid) : await psForegroundGroupAsync(shellPid);
+        if (group === null || group !== shellPid) return busy;
         const stopped = this.options.stoppedChild ? this.options.stoppedChild(panePid) : await psStoppedChildAsync(panePid);
         if (stopped === void 0) return "a program";
         return stopped;

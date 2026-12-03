@@ -576,6 +576,128 @@ describe
       expect(paneRuns(b, busy, "sleep 600")).toBe(true);
     }, 120_000);
 
+    // Ubuntu's dash forks the command tmux gives it with -c instead of
+    // exec'ing it, so a default-command shell runs as the only child of
+    // `sh -c <shell>` (#513 CI). This wrapper does the same on any system.
+    const forkingShell = (b: ReturnType<typeof bench>): string | null => {
+      const source = join(b.cwd, "fsh.c");
+      const binary = join(b.cwd, "fsh");
+      writeFileSync(
+        source,
+        [
+          "#include <stdlib.h>",
+          "#include <string.h>",
+          "#include <sys/wait.h>",
+          "#include <unistd.h>",
+          "int main(int argc, char **argv) {",
+          '  if (argc == 3 && strcmp(argv[1], "-c") == 0) {',
+          "    pid_t child = fork();",
+          '    if (child == 0) { execl("/bin/sh", "sh", "-c", argv[2], (char *)0); _exit(127); }',
+          "    int status = 0;",
+          "    waitpid(child, &status, 0);",
+          "    return WIFEXITED(status) ? WEXITSTATUS(status) : 1;",
+          "  }",
+          '  execv("/bin/sh", argv);',
+          "  return 127;",
+          "}",
+          "",
+        ].join("\n"),
+      );
+      return spawnSync("cc", ["-o", binary, source], { stdio: "ignore" }).status === 0
+        ? binary
+        : null;
+    };
+
+    it.each(["bash -l", "bash --norc"])(
+      "here takes a fresh pane whose shell (%s) runs under a forking sh -c (#513 CI, Linux dash)",
+      async (command) => {
+        const b = bench();
+        const wrapper = forkingShell(b);
+        if (wrapper === null) return;
+        b.run(["set-option", "-g", "default-shell", wrapper]);
+        b.run(["set-option", "-g", "default-command", command]);
+        const runtime = await b.start();
+        const fresh = b
+          .run(["split-window", "-d", "-P", "-F", "#{pane_id}", "-t", b.target.sourcePane])
+          .trim();
+        await waitFor(
+          () => paneProcesses(b, fresh).some((line) => line.trim() === command),
+          "the shell under the wrapper",
+          60_000,
+        );
+        // As on Ubuntu: the wrapper stays, with the shell as its one child.
+        expect(paneProcesses(b, fresh)).toEqual([`fsh -c ${command}`, command]);
+        await waitForIdleShell(b, fresh);
+        const created = await runtime.create({
+          operationId: "op-fsh",
+          intent: { target: { pane: fresh }, harness: "custom", placement: "here" },
+        });
+        expect(created.pane).toBe(fresh);
+      },
+      120_000,
+    );
+
+    it("here still refuses a forking sh -c that runs more than a bare shell (#513 CI)", async () => {
+      const b = bench();
+      const wrapper = forkingShell(b);
+      if (wrapper === null) return;
+      b.run(["set-option", "-g", "default-shell", wrapper]);
+      b.run(["set-option", "-g", "default-command", "bash -l; sleep 600"]);
+      const runtime = await b.start();
+      const pane = b
+        .run(["split-window", "-d", "-P", "-F", "#{pane_id}", "-t", b.target.sourcePane])
+        .trim();
+      await waitFor(
+        () => paneProcesses(b, pane).some((line) => line.trim() === "bash -l"),
+        "the shell",
+        60_000,
+      );
+      await expect(
+        runtime.create({
+          operationId: "op-fsh-busy",
+          intent: { target: { pane }, harness: "custom", placement: "here" },
+        }),
+      ).rejects.toMatchObject({ code: "bad_request" });
+    }, 120_000);
+
+    it("here refuses a sh -c wrapper unless its one child is that bare shell (#513 CI)", async () => {
+      const b = bench();
+      const idle = b
+        .run(["split-window", "-d", "-P", "-F", "#{pane_id}", "-t", b.target.sourcePane])
+        .trim();
+      await waitForIdleShell(b, idle);
+      const pid = b.run(["display-message", "-p", "-t", idle, "#{pane_pid}"]).trim();
+      const child = String(Number(pid) + 1);
+      for (const [operationId, kids, ok] of [
+        ["op-k1", [{ pid: child, command: "bash -l" }], true],
+        ["op-k2", [], false],
+        [
+          "op-k3",
+          [
+            { pid: child, command: "bash -l" },
+            { pid: "1", command: "sleep 600" },
+          ],
+          false,
+        ],
+        ["op-k4", [{ pid: child, command: "bash -lc true" }], false],
+        ["op-k5", null, false],
+      ] as const) {
+        const runtime = await b.start({
+          commandLine: (asked) => (String(asked) === pid ? "sh -c bash -l" : "bash -l"),
+          shellChildren: () => (kids === null ? null : [...kids]),
+          foregroundGroup: () => child,
+        });
+        const create = runtime.create({
+          operationId,
+          intent: { target: { pane: idle }, harness: "custom", placement: "here" },
+        });
+        if (ok) await expect(create).resolves.toMatchObject({ pane: idle });
+        else await expect(create).rejects.toMatchObject({ code: "bad_request" });
+        await runtime.dispose();
+        if (ok) break;
+      }
+    }, 120_000);
+
     it("here refuses a shell given a long option with a value (#922 review 5)", async () => {
       const b = bench();
       // fish runs `--command=<cmd>`; only an option without a value is bare.

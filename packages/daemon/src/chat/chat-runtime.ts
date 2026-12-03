@@ -73,6 +73,8 @@ export interface ChatRuntimeOptions {
    * there is none, undefined when `ps` can't say. Defaults to `ps`.
    */
   readonly stoppedChild?: (pid: string) => string | null | undefined;
+  /** The children of `pid` with their command lines, or null; defaults to `ps`. */
+  readonly shellChildren?: (pid: string) => Array<{ pid: string; command: string }> | null;
   /** How long ago `pid` started, in ms, or null; defaults to `ps -o etime=`. */
   readonly processAgeMs?: (pid: string) => number | null;
   /**
@@ -591,11 +593,26 @@ export class ChatRuntime implements ChatPaneBackend {
     const line = this.options.commandLine
       ? this.options.commandLine(Number(panePid))
       : await psCommandLineAsync(Number(panePid));
-    if (line === null || !isBareShell(line, isShell)) return busy;
+    if (line === null) return busy;
+    // The shell itself: the pane's process, or the one child of the
+    // `sh -c <shell>` that Ubuntu's dash forks it from instead of exec'ing
+    // it (#513 CI). That child must be the very bare shell the wrapper runs.
+    let shellPid = panePid;
+    if (!isBareShell(line, isShell)) {
+      const shell = wrappedShell(line, isShell);
+      if (shell === null) return busy;
+      const children = this.options.shellChildren
+        ? this.options.shellChildren(panePid)
+        : await psChildrenAsync(panePid);
+      if (children === null || children.length !== 1) return busy;
+      const [child] = children;
+      if (!child || child.command.trim() !== shell || !/^[1-9]\d*$/u.test(child.pid)) return busy;
+      shellPid = child.pid;
+    }
     const group = this.options.foregroundGroup
-      ? this.options.foregroundGroup(panePid)
-      : await psForegroundGroupAsync(panePid);
-    if (group === null || group !== panePid) return busy;
+      ? this.options.foregroundGroup(shellPid)
+      : await psForegroundGroupAsync(shellPid);
+    if (group === null || group !== shellPid) return busy;
     const stopped = this.options.stoppedChild
       ? this.options.stoppedChild(panePid)
       : await psStoppedChildAsync(panePid);
@@ -685,6 +702,32 @@ function isBareShell(commandLine: string, isShell: (command: string) => boolean)
     isShell(basename(first)) &&
     rest.every((word) => /^--[a-z][a-z-]*$/u.test(word) || /^-[abd-z]+$/u.test(word))
   );
+}
+
+/**
+ * The bare shell a `<shell> -c <bare shell>` line runs, or null: tmux runs a
+ * default-command through the default shell's -c, and Ubuntu's dash forks
+ * it as a child instead of exec'ing it (#513 CI).
+ */
+function wrappedShell(line: string, isShell: (command: string) => boolean): string | null {
+  const match = /^(\S+) -c (.+)$/u.exec(line.trim());
+  if (!match) return null;
+  const [, runner = "", command = ""] = match;
+  if (!isShell(basename(runner))) return null;
+  return isBareShell(command, isShell) ? command.trim() : null;
+}
+
+/** The children of `pid` with their command lines, or null when `ps` can't say. */
+async function psChildrenAsync(
+  pid: string,
+): Promise<Array<{ pid: string; command: string }> | null> {
+  const out = await psAsync(["-A", "-ww", "-o", "pid=,ppid=,command="]);
+  if (out === null) return null;
+  return out
+    .split("\n")
+    .map((row) => /^\s*(\d+)\s+(\d+)\s+(.*)$/u.exec(row))
+    .filter((match): match is RegExpExecArray => match !== null && match[2] === pid)
+    .map(([, child = "", , command = ""]) => ({ pid: child, command }));
 }
 
 /** How long ago `pid` started, from `ps -o etime=` ([[dd-]hh:]mm:ss), or null. */
