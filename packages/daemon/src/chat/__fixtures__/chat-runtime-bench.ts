@@ -70,7 +70,7 @@ export interface Bench {
   readonly start: (
     extra?: Pick<
       ChatRuntimeOptions,
-      "workspaces" | "foregroundGroup" | "commandLine" | "stoppedChild"
+      "workspaces" | "foregroundGroup" | "commandLine" | "stoppedChild" | "runAsync"
     >,
   ) => Promise<ChatRuntime>;
 }

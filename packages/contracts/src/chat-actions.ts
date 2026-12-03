@@ -37,7 +37,8 @@ export const WorkspaceChatCreateArgumentsSchemaZ = z
      * <program> is running in it."); a fresh pane's shell gets about 3 s to
      * run its startup files. It does not see, and so ends, a running
      * background job (`cmd &`, or `wait` on one), `read` at the prompt, and
-     * a loop of builtins in the shell itself.
+     * a loop of builtins in the shell itself, and a shell running a script
+     * without job control (`exec bash < script.sh`).
      */
     placement: z.enum(["right", "down", "window", "here"]).default("right"),
   })
