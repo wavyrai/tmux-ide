@@ -592,7 +592,9 @@ describe
           "int main(int argc, char **argv) {",
           '  if (argc == 3 && strcmp(argv[1], "-c") == 0) {',
           "    pid_t child = fork();",
-          '    if (child == 0) { execl("/bin/sh", "sh", "-c", argv[2], (char *)0); _exit(127); }',
+          // bash execs a single command, so the tree is `fsh -c X`, `X` even
+          // where /bin/sh is dash, which would fork once more (#513 CI).
+          '    if (child == 0) { execl("/bin/bash", "bash", "-c", argv[2], (char *)0); _exit(127); }',
           "    int status = 0;",
           "    waitpid(child, &status, 0);",
           "    return WIFEXITED(status) ? WEXITSTATUS(status) : 1;",
