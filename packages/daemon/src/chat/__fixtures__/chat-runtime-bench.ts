@@ -210,6 +210,24 @@ export function paneProcesses(b: Bench, pane: string): string[] {
   return rows.filter((row) => tree.has(row.pid)).map((row) => row.command);
 }
 
+/**
+ * Waits until `pane` is a shell with nothing running in it: its process tree
+ * is the shell alone and tmux names a shell in its foreground. A fresh pane's
+ * shell runs its startup files first (Ubuntu's runs `locale`), and `here`
+ * rightly refuses a pane while anything runs (#513 CI).
+ */
+export async function waitForIdleShell(b: Bench, pane: string): Promise<void> {
+  const foreground = () =>
+    b.run(["display-message", "-p", "-t", pane, "#{pane_current_command}"]).trim();
+  await waitFor(
+    () => paneProcesses(b, pane).length === 1 && /^-?(sh|bash|dash|zsh)$/u.test(foreground()),
+    `an idle shell in ${pane}`,
+    60_000,
+    () =>
+      `foreground ${JSON.stringify(foreground())}, pane processes: ${JSON.stringify(paneProcesses(b, pane))}`,
+  );
+}
+
 /** Whether `command` (a whole command line) runs in `pane`'s process tree. */
 export function paneRuns(b: Bench, pane: string, command: string): boolean {
   return paneProcesses(b, pane).some((line) => line.trim() === command);

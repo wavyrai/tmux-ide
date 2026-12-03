@@ -23,6 +23,7 @@ import {
   type,
   useChatBenchHooks,
   waitFor,
+  waitForIdleShell,
 } from "./__fixtures__/chat-runtime-bench.ts";
 
 useChatBenchHooks();
@@ -414,6 +415,7 @@ describe.skipIf(!hasTmux).sequential("chat panes, live tmux", () => {
       .run(["split-window", "-d", "-P", "-F", "#{pane_id}", "-t", b.target.sourcePane])
       .trim();
     b.run(["set-option", "-p", "-t", picked, "@tmux_ide_pane_id", "pane.picked"]);
+    await waitForIdleShell(b, picked);
     const runtime = await b.start({
       workspaces: { get: (name) => (name === "demo" ? { sessionName, projectDir: b.cwd } : null) },
     });

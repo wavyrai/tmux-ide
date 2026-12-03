@@ -9,6 +9,7 @@ import {
   paneRuns,
   useChatBenchHooks,
   waitFor,
+  waitForIdleShell,
 } from "./__fixtures__/chat-runtime-bench.ts";
 
 useChatBenchHooks();
@@ -20,7 +21,7 @@ useChatBenchHooks();
 describe
   .skipIf(!hasTmux)
   .sequential("chat panes, target scope and failure paths, live tmux", () => {
-    vi.setConfig({ testTimeout: 30_000 });
+    vi.setConfig({ testTimeout: 120_000 });
     it("a semantic target names a pane in the workspace's session only (#922 review)", async () => {
       const b = bench();
       const project = join(b.cwd, "project");
@@ -278,7 +279,7 @@ describe
       const idle = b
         .run(["split-window", "-d", "-P", "-F", "#{pane_id}", "-t", b.target.sourcePane])
         .trim();
-      await waitFor(() => ["sh", "bash"].includes(foreground(idle)), "the idle shell");
+      await waitForIdleShell(b, idle);
       const created = await runtime.create({
         operationId: "op-b3",
         intent: { target: { pane: idle }, harness: "custom", placement: "here" },
@@ -431,8 +432,13 @@ describe
 
     it("here's failure paths leave the user's pane in place (#922 review)", async () => {
       const b = bench();
-      const split = (): string =>
-        b.run(["split-window", "-d", "-P", "-F", "#{pane_id}", "-t", b.target.sourcePane]).trim();
+      const split = async (): Promise<string> => {
+        const pane = b
+          .run(["split-window", "-d", "-P", "-F", "#{pane_id}", "-t", b.target.sourcePane])
+          .trim();
+        await waitForIdleShell(b, pane);
+        return pane;
+      };
       const alive = (pane: string): boolean =>
         b
           .run(["list-panes", "-s", "-t", b.target.session, "-F", "#{pane_id}"])
@@ -448,7 +454,7 @@ describe
         return how === "empty" ? "" : out;
       };
       // window and right never touch the target pane's process.
-      const kept = split();
+      const kept = await split();
       const keptPid = b.run(["display-message", "-p", "-t", kept, "#{pane_pid}"]).trim();
       await runtime.create({
         operationId: "op-w1",
@@ -456,14 +462,14 @@ describe
       });
       expect(b.run(["display-message", "-p", "-t", kept, "#{pane_pid}"]).trim()).toBe(keptPid);
       // A taken-over pane keeps the pane on exit.
-      const taken = split();
+      const taken = await split();
       await runtime.create({
         operationId: "op-w2",
         intent: { target: { pane: taken }, harness: "custom", placement: "here" },
       });
       expect(b.run(["show-options", "-p", "-v", "-t", taken, "remain-on-exit"]).trim()).toBe("on");
       // The id stamp fails on a taken-over pane: the pane stays.
-      const unstamped = split();
+      const unstamped = await split();
       fail = (args) =>
         args[0] === "set-option" && args.includes("@tmux_ide_pane_id") ? "throw" : null;
       await expect(
@@ -474,7 +480,7 @@ describe
       ).rejects.toMatchObject({ code: "pane_creation_failed" });
       expect(alive(unstamped)).toBe(true);
       // The placeholder's pid can't be read: the pane gets a shell back, without remain-on-exit.
-      const lost = split();
+      const lost = await split();
       fail = (args) => (args[0] === "respawn-pane" && args.includes(";") ? "empty" : null);
       await expect(
         runtime.create({
@@ -492,7 +498,7 @@ describe
       );
       // The placeholder's respawn itself fails: the pane's own process keeps
       // running, and the give-back leaves it alone.
-      const busy = split();
+      const busy = await split();
       const busyPid = b.run(["display-message", "-p", "-t", busy, "#{pane_pid}"]).trim();
       fail = (args) => (args[0] === "respawn-pane" && args.includes(";") ? "throw" : null);
       await expect(
@@ -524,10 +530,7 @@ describe
           elsewhere,
         ])
         .trim();
-      await waitFor(
-        () => b.run(["display-message", "-p", "-t", pane, "#{pane_current_command}"]).trim() !== "",
-        "the shell",
-      );
+      await waitForIdleShell(b, pane);
       const runtime = await b.start();
       const run = runtime["options"].run;
       // The placeholder exits at once and its pid is never read: the pane is dead.
