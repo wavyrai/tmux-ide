@@ -113,7 +113,7 @@
     "packages/daemon/src/tui/mirror/workspace/application-shell-view.tsx": "feab13c0a544153e",
     "packages/daemon/src/tui/mirror/workspace/application-shell.ts": "8c46127f355fe99d",
     "packages/daemon/src/tui/mirror/workspace/application-shortcuts.ts": "5b31e2295eb53e33",
-    "packages/daemon/src/tui/mirror/workspace/new-pane-commands.ts": "ec8a991e6d609f7d",
+    "packages/daemon/src/tui/mirror/workspace/new-pane-commands.ts": "e3c0380aa0464db7",
     "packages/daemon/src/tui/mirror/workspace/palette-list-layout.ts": "7edff31a68b9e31c",
     "packages/daemon/src/tui/mirror/workspace/pane-action-menu-model.ts": "3273f4e3c2e2b826",
     "packages/daemon/src/tui/mirror/workspace/pane-action-menu.tsx": "b6b9e107e965e1e4",
