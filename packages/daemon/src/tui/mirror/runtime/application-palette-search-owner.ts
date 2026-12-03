@@ -9,9 +9,11 @@ import {
 } from "./application-palette-input.ts";
 import {
   isNewPaneCommand,
+  newPaneRowsMatching,
   RUN_SEVERAL_LINES,
   RUN_TOO_LONG,
   runInTerminalCommands,
+  type ApplicationNewPanePaletteCommand,
   type NewPaneDirection,
 } from "../workspace/new-pane-commands.ts";
 import {
@@ -54,9 +56,12 @@ export function createApplicationPaletteSearchOwner(options: {
     const direction = split();
     const typed = query();
     if (direction) {
-      const rows = offered.filter((c) => isNewPaneCommand(c) && c.direction === direction);
+      const rows = offered.filter(
+        (c): c is ApplicationNewPanePaletteCommand =>
+          isNewPaneCommand(c) && c.direction === direction,
+      );
       const command = typed.startsWith(">") ? typed.slice(1) : typed;
-      const matched = typed.startsWith(">") ? [] : filterApplicationCommands(rows, typed);
+      const matched = typed.startsWith(">") ? [] : newPaneRowsMatching(rows, typed);
       return matched.length > 0
         ? matched
         : runInTerminalCommands(rows, command, refused(), [direction]);

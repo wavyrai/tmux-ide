@@ -408,6 +408,37 @@ describe("new pane: the palette list", () => {
     },
   );
 
+  it.each(["right", "down"] as const)(
+    "from split %s, a typed word picks a row only at a word start, so a command runs (#922 PM)",
+    (direction) => {
+      for (const command of ["ls", "top", "htop", "rm", "w", "at", "in"]) {
+        const owner = searchOwner(applicationPaletteCommands(null));
+        owner.openSplit(direction);
+        owner.setQuery(command);
+        expect(owner.commands(), command).toEqual([
+          { kind: "new-pane", pane: "run", direction, text: command },
+        ]);
+        expect(owner.commands()[owner.selection()], command).toMatchObject({ pane: "run" });
+      }
+      for (const [typed, pane] of [
+        ["te", "terminal"],
+        ["term", "terminal"],
+        ["ch", "chat"],
+        ["agent", "chat"],
+        ["ag te", "agent"],
+      ] as const) {
+        const owner = searchOwner(applicationPaletteCommands(null));
+        owner.openSplit(direction);
+        owner.setQuery(typed);
+        expect(owner.commands()[owner.selection()], typed).toEqual({
+          kind: "new-pane",
+          pane,
+          direction,
+        });
+      }
+    },
+  );
+
   it("forgets the split when the palette is opened again", () => {
     const owner = searchOwner(applicationPaletteCommands(null));
     owner.setQuery("qzx");

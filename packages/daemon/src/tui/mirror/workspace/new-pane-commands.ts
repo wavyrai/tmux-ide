@@ -48,6 +48,27 @@ export function isNewPaneCommand(command: unknown): command is ApplicationNewPan
   );
 }
 
+/**
+ * The rows `query` picks, in order (#922 PM): each typed word must start a
+ * word of the row's title, filler words left out. So a command that is part
+ * of a title ("rm" in "Terminal", "w" in "with") picks nothing and can run,
+ * while "te" picks Terminal and "ch" picks Chat.
+ */
+export function newPaneRowsMatching<Row extends ApplicationNewPanePaletteCommand>(
+  rows: readonly Row[],
+  query: string,
+): Row[] {
+  const words = query.toLowerCase().split(/\s+/u).filter(Boolean);
+  return rows.filter((row) => {
+    if (row.pane === "run") return false;
+    const keys = TITLE[row.pane]
+      .toLowerCase()
+      .split(/\s+/u)
+      .filter((word) => !["a", "an", "in", "with"].includes(word));
+    return words.every((word) => keys.some((key) => key.startsWith(word)));
+  });
+}
+
 /** The palette query that narrows the list to one direction's choices. */
 export function newPanePickerQuery(direction: NewPaneDirection): string {
   return `split ${direction}`;
