@@ -58,7 +58,7 @@ fn a_message_while_a_permission_waits_denies_and_redirects() {
     assert_eq!(vm.turn, Turn::Running);
     assert_eq!(vm.primary(true), Primary::Send { ready: false });
     assert_eq!(vm.primary(false), Primary::Send { ready: true });
-    assert_eq!(vm.hint(true), "Paste or drop images");
+    assert_eq!(vm.hint(true), idle_hint());
     assert_eq!(
         vm.hint(false),
         "Sending denies the request and redirects Claude Code"
@@ -85,7 +85,7 @@ fn an_away_machine_sends_nothing_and_hides_the_answers() {
         vm.placeholder(),
         "spark is away. You can send again when it's back."
     );
-    assert_eq!(vm.hint(true), "Paste or drop images");
+    assert_eq!(vm.hint(true), idle_hint());
 }
 
 /// Decision 2: Cmd+Return allows, Cmd+Backspace denies, only while the
@@ -225,4 +225,13 @@ fn the_caret_is_lit_for_the_first_half_of_each_blink() {
     assert!(caret_lit(Duration::from_millis(499), period));
     assert!(!caret_lit(Duration::from_millis(500), period));
     assert!(caret_lit(Duration::from_millis(1000), period));
+}
+
+/// The idle hint for this build: the paste hint only while the composer
+/// takes pictures (`composer::IMAGE_INPUT`, #900).
+fn idle_hint() -> &'static str {
+    match crate::chat_kit::composer::IMAGE_INPUT {
+        true => "Paste or drop images",
+        false => "",
+    }
 }

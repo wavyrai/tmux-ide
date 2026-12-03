@@ -1,7 +1,7 @@
 //! The pane in a test window: its main button, the permission keys, the
 //! 620 px fold and picture paste.
 use crate::chat_kit::{
-    fixtures,
+    composer, fixtures,
     model::{Answer, SendKind, ViewModel},
     pane::ChatPane,
     pane::Event,
@@ -227,11 +227,34 @@ fn a_pasted_picture_becomes_an_attachment_not_text(cx: &mut TestAppContext) {
     assert_eq!(text(&pane, cx), "");
     cx.simulate_keystrokes("enter");
     let events = events.borrow();
+    if !composer::IMAGE_INPUT {
+        // 2.9.30 takes no pictures (#900): the paste adds nothing to send.
+        assert!(
+            !events
+                .iter()
+                .any(|event| matches!(event, Event::Send { .. })),
+            "a picture paste was taken: {events:?}"
+        );
+        return;
+    }
     let Some(Event::Send { images, text, .. }) = events.last() else {
         panic!("nothing sent: {events:?}");
     };
     assert_eq!(images.len(), 1);
     assert_eq!(text, "");
+}
+
+/// 2.9.30 shows no image button and no "Paste or drop images" hint, because
+/// nothing sends a chat's pictures yet (owner decision, 3 Dec; #900).
+#[gpui::test]
+fn the_composer_shows_no_image_button_or_hint(cx: &mut TestAppContext) {
+    // A permission waits and the draft is empty: the hint would be the paste
+    // hint.
+    let (_, _, cx) = open(cx, fixtures::state(2), 700.);
+    draw(cx);
+    assert!(shown(cx, "chat-composer"));
+    assert_eq!(shown(cx, "chat-attach"), composer::IMAGE_INPUT);
+    assert_eq!(shown(cx, "chat-hint"), composer::IMAGE_INPUT);
 }
 
 #[gpui::test]

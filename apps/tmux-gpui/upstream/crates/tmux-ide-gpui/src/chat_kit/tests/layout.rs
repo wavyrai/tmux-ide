@@ -133,9 +133,11 @@ fn nothing_passes_the_pane_at_any_width(cx: &mut TestAppContext) {
                     f32::from(main.size.width)
                 );
             }
+            // A state without a hint (the paste hint, while the composer
+            // takes no pictures) draws none at any width.
             assert_eq!(
-                window.debug_bounds("chat-hint").is_none(),
-                narrow,
+                window.debug_bounds("chat-hint").is_some(),
+                !narrow && !vm.hint(true).is_empty(),
                 "{name} at {width}: the hint"
             );
         }
