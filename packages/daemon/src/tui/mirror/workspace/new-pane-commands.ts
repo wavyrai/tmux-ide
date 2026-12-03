@@ -17,6 +17,7 @@ export interface ApplicationNewPanePaletteCommand {
 }
 
 export const RUN_TOO_LONG = "Too long to run from here; paste it into a terminal";
+export const RUN_SEVERAL_LINES = "Several lines can't run from here; paste them into a terminal";
 
 const PICKED: readonly Exclude<NewPaneKind, "run">[] = ["terminal", "chat", "agent"];
 
@@ -76,21 +77,23 @@ export function newPaneDescription(command: ApplicationNewPanePaletteCommand): {
 
 /**
  * Typed text that matches no command can still be run: one row per direction,
- * offered only where the new-pane list is offered. Text the query's length cap
- * cut short never runs; one disabled row says why instead. The palette asks
- * only when it was opened from a split or the query starts with ">" (#922 PM).
+ * offered only where the new-pane list is offered. Text that is not what the
+ * user gave (cut short by the query's length cap, or pasted lines joined into
+ * one) never runs; one disabled row says why instead (`refused`). The palette
+ * asks only when it was opened from a split or the query starts with ">"
+ * (#922 PM).
  */
 export function runInTerminalCommands(
   offered: readonly unknown[],
   query: string,
-  cut = false,
+  refused: string | null = null,
   directions: readonly NewPaneDirection[] = ["right", "down"],
 ): ApplicationNewPanePaletteCommand[] {
   const text = query.trim();
   const first = directions[0];
   if (!text || !first || !offered.some(isNewPaneCommand)) return [];
-  if (cut)
-    return [{ kind: "new-pane", pane: "run", direction: first, disabledReason: RUN_TOO_LONG }];
+  if (refused)
+    return [{ kind: "new-pane", pane: "run", direction: first, disabledReason: refused }];
   return directions.map((direction) => ({
     kind: "new-pane",
     pane: "run",

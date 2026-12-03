@@ -9,6 +9,8 @@ import {
 } from "./application-palette-input.ts";
 import {
   isNewPaneCommand,
+  RUN_SEVERAL_LINES,
+  RUN_TOO_LONG,
   runInTerminalCommands,
   type NewPaneDirection,
 } from "../workspace/new-pane-commands.ts";
@@ -34,9 +36,10 @@ export function createApplicationPaletteSearchOwner(options: {
   const [normal, setNormal] = createSignal(false);
   const [help, setHelp] = createSignal(false);
   const [query, setQuery] = createSignal("");
-  // The query lost typed or pasted characters to its length cap, so it must
-  // never run as a command (#922). Cleared only when the query is emptied.
-  const [cut, setCut] = createSignal(false);
+  // Why the query must never run as a command (#922), or null: the length cap
+  // dropped typed or pasted characters, or a paste's lines were joined.
+  // Cleared only when the query is emptied.
+  const [refused, setRefused] = createSignal<string | null>(null);
   // Opened from a pane's split (#922 PM): the list is that split's new-pane
   // choices, and typed text that matches none of them runs there. Elsewhere
   // only a query that starts with ">" offers to run its text.
@@ -56,9 +59,9 @@ export function createApplicationPaletteSearchOwner(options: {
       const matched = typed.startsWith(">") ? [] : filterApplicationCommands(rows, typed);
       return matched.length > 0
         ? matched
-        : runInTerminalCommands(rows, command, cut(), [direction]);
+        : runInTerminalCommands(rows, command, refused(), [direction]);
     }
-    if (typed.startsWith(">")) return runInTerminalCommands(offered, typed.slice(1), cut());
+    if (typed.startsWith(">")) return runInTerminalCommands(offered, typed.slice(1), refused());
     return filterApplicationCommands(offered, typed);
   };
   // Closed overlays must not subscribe to catalog churn. Explicit reads still
@@ -77,8 +80,8 @@ export function createApplicationPaletteSearchOwner(options: {
     if (id !== selectedId()) options.onChange();
     setSelectedId(id);
   };
-  const edit = (value: string, overflowed: boolean) => {
-    setCut(value !== "" && (cut() || overflowed));
+  const edit = (value: string, reason: string | null) => {
+    setRefused(value === "" ? null : (refused() ?? reason));
     updateQuery(value);
   };
   const updateQuery = (value: string) => {
@@ -90,7 +93,7 @@ export function createApplicationPaletteSearchOwner(options: {
   return {
     query,
     setViewport,
-    setQuery: (value: string) => edit(value, false),
+    setQuery: (value: string) => edit(value, null),
     keyboardHint: () =>
       (localOnly() ? "LOCAL ONLY · ^H all hosts · " : "") +
       (help()
@@ -105,7 +108,7 @@ export function createApplicationPaletteSearchOwner(options: {
       setNormal(false);
       setHelp(false);
       setQuery("");
-      setCut(false);
+      setRefused(null);
       setSplit(null);
       setSelectedId(null);
       select(index);
@@ -113,7 +116,7 @@ export function createApplicationPaletteSearchOwner(options: {
     /** Show one split's new-pane choices, Terminal selected, with an empty query. */
     openSplit(direction: NewPaneDirection) {
       setQuery("");
-      setCut(false);
+      setRefused(null);
       setSplit(direction);
       setSelectedId(null);
       select(0);
@@ -198,16 +201,28 @@ export function createApplicationPaletteSearchOwner(options: {
         if (change.kind === "update")
           edit(
             change.value,
-            change.value === query() && [...query()].length >= APPLICATION_PANE_NAME_MAX_LENGTH,
+            change.value === query() && [...query()].length >= APPLICATION_PANE_NAME_MAX_LENGTH
+              ? RUN_TOO_LONG
+              : null,
           );
       }
       return true;
     },
     handlePaste(bytes: Uint8Array) {
       if (!options.open()) return false;
+      // One trailing line break ends a paste; any other one would join lines
+      // into a single command, so it refuses Run. A tab reads as a space.
+      const text = Buffer.from(bytes)
+        .toString("utf8")
+        .replace(/(?:\r\n|\r|\n)$/u, "");
+      const pasted = Buffer.from(text.replaceAll("\t", " "));
       edit(
-        applicationPaneRenamePaste(query(), bytes),
-        applicationPaneRenamePasteOverflows(query(), bytes),
+        applicationPaneRenamePaste(query(), pasted),
+        applicationPaneRenamePasteOverflows(query(), pasted)
+          ? RUN_TOO_LONG
+          : /[\r\n]/u.test(text)
+            ? RUN_SEVERAL_LINES
+            : null,
       );
       return true;
     },

@@ -185,7 +185,11 @@ describe("new pane: what each choice asks the daemon for", () => {
       client: { dispatch: vi.fn() },
     };
     const dispatch = vi.fn(async (command: Command) => {
-      generation = { ...generation };
+      generation = {
+        ...generation,
+        connection: { workspaceName: "workspace.alpha" },
+        client: { dispatch: vi.fn() },
+      };
       return {
         kind: "owner-action",
         operationId: command.operationId,
@@ -214,7 +218,12 @@ describe("new pane: what each choice asks the daemon for", () => {
       client: { dispatch: vi.fn() },
     };
     const dispatch = vi.fn(async (command: Command) => {
-      if (command.name === "workspace.pane.send") generation = { ...generation };
+      if (command.name === "workspace.pane.send")
+        generation = {
+          ...generation,
+          connection: { workspaceName: "workspace.alpha" },
+          client: { dispatch: vi.fn() },
+        };
       return {
         kind: "owner-action",
         operationId: command.operationId,
@@ -234,6 +243,36 @@ describe("new pane: what each choice asks the daemon for", () => {
     );
     expect(dispatch).toHaveBeenCalledTimes(2);
     expect(selectPane).not.toHaveBeenCalled();
+  });
+
+  it("still focuses the new pane when the split only swapped the runtime (#518 review 2)", async () => {
+    // The split adds a pane, and the client swaps in a runtime for the new
+    // inventory: the host publishes new snapshot objects, with the same
+    // client and connection. That is not a reconnect.
+    let generation = {
+      status: "live",
+      connection: { workspaceName: "workspace.alpha" },
+      client: { dispatch: vi.fn() },
+    };
+    const dispatch = vi.fn(async (command: Command) => {
+      generation = { ...generation };
+      return {
+        kind: "owner-action",
+        operationId: command.operationId,
+        result: { semanticPaneId: "pane.new", applied: true },
+      };
+    });
+    generation.client.dispatch = dispatch;
+    const selectPane = vi.fn();
+    const newPane = createApplicationNewPane({
+      generation: () => generation as never,
+      focusedPane: () => "pane.main",
+      selectPane,
+      createOperationId: () => "op",
+    });
+    await expect(newPane(choice("agent"))).resolves.toBe("Started claude in a terminal");
+    expect(dispatch).toHaveBeenCalledTimes(2);
+    expect(selectPane).toHaveBeenCalledExactlyOnceWith("pane.new");
   });
 
   it("runs nothing for the too-long row", async () => {
@@ -470,6 +509,59 @@ describe("new pane: the palette list", () => {
     expect(pasted.commands()).toEqual([
       { kind: "new-pane", pane: "run", direction: "right", text: exact },
     ]);
+  });
+
+  const LINES = {
+    kind: "new-pane",
+    pane: "run",
+    direction: "right",
+    disabledReason: "Several lines can't run from here; paste them into a terminal",
+  };
+
+  it("never runs a paste with a line break as one joined command (#518 review 2)", () => {
+    for (const text of ["rm -rf build/\ncache", "make clean\rmake", "echo one\r\necho two"]) {
+      const owner = searchOwner(applicationPaletteCommands(null));
+      owner.openSplit("right");
+      owner.handlePaste(Buffer.from(text));
+      expect(owner.commands(), JSON.stringify(text)).toEqual([LINES]);
+      owner.handlePaste(Buffer.from("x"));
+      expect(owner.commands(), "still refused after more text").toEqual([LINES]);
+      const general = searchOwner(applicationPaletteCommands(null));
+      general.handlePaste(Buffer.from(`>${text}`));
+      expect(general.commands(), `>${JSON.stringify(text)}`).toEqual([LINES]);
+    }
+  });
+
+  it("runs a paste whose only line break ends it, and reads a tab as a space (#518 review 2)", () => {
+    const owner = searchOwner(applicationPaletteCommands(null));
+    owner.openSplit("right");
+    owner.handlePaste(Buffer.from("qzx --watch\n"));
+    expect(owner.commands()).toEqual([
+      { kind: "new-pane", pane: "run", direction: "right", text: "qzx --watch" },
+    ]);
+    owner.setQuery("");
+    owner.handlePaste(Buffer.from("echo a\tb"));
+    expect(owner.commands()).toEqual([
+      { kind: "new-pane", pane: "run", direction: "right", text: "echo a b" },
+    ]);
+  });
+
+  it("counts a paste's overflow with the text already typed, to the character (#518 review 2)", () => {
+    const at81 = searchOwner(applicationPaletteCommands(null));
+    at81.openSplit("right");
+    at81.handlePaste(Buffer.from(`qzx ${"a".repeat(77)}`));
+    expect(at81.commands()).toEqual([TOO_LONG]);
+    const prefixed = searchOwner(applicationPaletteCommands(null));
+    prefixed.openSplit("right");
+    for (const name of ["r", "m", "space", "-", "r", "f", "space"]) prefixed.handleKey(key(name));
+    prefixed.handlePaste(Buffer.from("a".repeat(75)));
+    expect(prefixed.commands()).toEqual([TOO_LONG]);
+  });
+
+  it("offers Run only for a query that starts with >, not one that holds it (#518 review 2)", () => {
+    const owner = searchOwner(applicationPaletteCommands(null));
+    owner.setQuery("git log > out.txt");
+    expect(owner.commands()).toEqual([]);
   });
 
   it("never runs a > query the cap cut short, and says so in the split's direction", () => {

@@ -22,6 +22,19 @@ function splitPaneId(result: unknown): string | null {
 }
 
 /**
+ * Whether `now` is still `before`'s workspace connection. A reconnect or a
+ * session switch replaces the client and the connection; the runtime swap a
+ * split's new pane inventory causes publishes new snapshot objects but keeps
+ * both (#518 review 2).
+ */
+function sameWorkspace(
+  before: OpenTuiGenerationHostSnapshot,
+  now: OpenTuiGenerationHostSnapshot | null,
+): boolean {
+  return now?.client === before.client && now.connection === before.connection;
+}
+
+/**
  * Runs one choice of the new-pane list (#922). Terminal is a plain split of
  * the focused pane; Chat asks the daemon for a chat beside it; Agent and Run
  * split, then type their command and Enter into the new shell. The new pane
@@ -61,7 +74,7 @@ export function createApplicationNewPane(options: {
     }
     // As interaction.splitPane: a reconnect during the split retires this
     // generation, so nothing is typed through it and no focus moves.
-    if (options.generation() !== active)
+    if (!sameWorkspace(active, options.generation()))
       return "New pane not confirmed: terminal workspace reconnected";
     if (!created) return "The daemon did not confirm the split.";
     const text = choice.pane === "agent" ? AGENT_IN_A_TERMINAL_COMMAND : choice.text;
@@ -85,7 +98,7 @@ export function createApplicationNewPane(options: {
       }
       // The same check after the send: the focus never moves into a
       // workspace that replaced this one while the command was sent.
-      if (options.generation() !== active)
+      if (!sameWorkspace(active, options.generation()))
         return `${note}; the workspace reconnected, so the focus stays`;
     }
     options.selectPane(created);
