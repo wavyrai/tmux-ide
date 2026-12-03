@@ -68,7 +68,10 @@ export interface Bench {
   readonly grandchildPid: () => number;
   readonly harness: ChatHarness;
   readonly start: (
-    extra?: Pick<ChatRuntimeOptions, "workspaces" | "foregroundGroup">,
+    extra?: Pick<
+      ChatRuntimeOptions,
+      "workspaces" | "foregroundGroup" | "commandLine" | "stoppedChild"
+    >,
   ) => Promise<ChatRuntime>;
 }
 

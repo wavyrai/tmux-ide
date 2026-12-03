@@ -67,6 +67,13 @@ export interface ChatRuntimeOptions {
   readonly foregroundGroup?: (pid: string) => string | null;
   /** A process's command line, for the take-up check; defaults to `ps`. Tests pass their own. */
   readonly commandLine?: (pid: number) => string | null;
+  /**
+   * The name of a stopped process below `pid` (a Ctrl-Z'd job), null when
+   * there is none, undefined when `ps` can't say. Defaults to `ps`.
+   */
+  readonly stoppedChild?: (pid: string) => string | null | undefined;
+  /** How long ago `pid` started, in ms, or null; defaults to `ps -o etime=`. */
+  readonly processAgeMs?: (pid: string) => number | null;
   /** The clock and timer of the panes' agent stamps (S6); tests pass their own. */
   readonly agentStamps?: {
     readonly nowSec?: () => number;
@@ -401,9 +408,8 @@ export class ChatRuntime implements ChatPaneBackend {
       }
       targetPane = this.semanticPane(workspace.sessionName, target.semanticPaneId);
     }
-    let facts: string[];
-    try {
-      facts = this.options
+    const readFacts = (): string[] =>
+      this.options
         .run([
           "display-message",
           "-p",
@@ -424,6 +430,9 @@ export class ChatRuntime implements ChatPaneBackend {
         ])
         .replace(/\n$/u, "")
         .split("\t");
+    let facts: string[];
+    try {
+      facts = readFacts();
     } catch {
       throw new ChatPaneCreateError("bad_request", `There is no pane ${targetPane}.`);
     }
@@ -454,12 +463,16 @@ export class ChatRuntime implements ChatPaneBackend {
       throw new ChatPaneCreateError("bad_request", `Pane ${pane} is a chat already.`);
     }
     // `here` replaces the pane's process, so it takes only a pane idle at its
-    // shell: the picker's fresh pane always is; a running program never is.
-    if (here && !this.isIdleShell(foreground, panePid, startCommand)) {
-      throw new ChatPaneCreateError(
-        "bad_request",
-        `That pane is busy: ${foreground || "a program"} is running in it.`,
-      );
+    // shell: the picker's fresh pane is, once its shell has started; a
+    // running program never is.
+    if (here) {
+      const busy = await this.settledBusyProgram(foreground, panePid, startCommand, readFacts);
+      if (busy !== null) {
+        throw new ChatPaneCreateError(
+          "bad_request",
+          `That pane is busy: ${busy} is running in it.`,
+        );
+      }
     }
     // A pane taken over keeps the id it has; a new pane gets the split verb's.
     const kept = here && paneStamp !== "" ? paneStamp : null;
@@ -491,19 +504,87 @@ export class ChatRuntime implements ChatPaneBackend {
   }
 
   /**
+   * What keeps a pane from being taken over, or null when it is idle. While
+   * the pane's shell is younger than SHELL_START_MS its startup files may
+   * still run in front (Ubuntu's `locale`, a slow rc), so the check is
+   * re-read until the pane is idle or that time is up (#922 N4). The check
+   * itself is never skipped.
+   */
+  private async settledBusyProgram(
+    foreground: string,
+    panePid: string,
+    startCommand: string,
+    readFacts: () => string[],
+  ): Promise<string | null> {
+    let busy = this.busyProgram(foreground, panePid, startCommand);
+    if (busy === null) return null;
+    const age = (this.options.processAgeMs ?? psAgeMs)(panePid);
+    if (age === null || age >= SHELL_START_MS) return busy;
+    const deadline = Date.now() + SHELL_START_MS - age;
+    while (busy !== null && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      let facts: string[];
+      try {
+        facts = readFacts();
+      } catch {
+        return busy;
+      }
+      const [, , , , , now = "", , , pid = "", ...start] = facts;
+      if (pid !== panePid) return busy;
+      busy = this.busyProgram(now, panePid, start.join("\t"));
+    }
+    return busy;
+  }
+
+  /**
+   * The program that keeps a pane from being idle at its shell, or null. The
+   * shell must be idle by `isIdleShell`, and no job of it may be stopped: a
+   * suspended editor with unsaved work must never be killed (PM decision,
+   * 3 Dec). Known limits, which no process check can see or which the PM
+   * accepted: a running background job (`cmd &`, and `wait` on one), `read`
+   * at the prompt, and a loop of builtins in the shell itself. Prompt helpers
+   * (a zsh async worker) are running children too, and must not make a fresh
+   * pane busy.
+   */
+  private busyProgram(foreground: string, panePid: string, startCommand: string): string | null {
+    if (!this.isIdleShell(foreground, panePid, startCommand)) return foreground || "a program";
+    const stopped = (this.options.stoppedChild ?? psStoppedChild)(panePid);
+    if (stopped === undefined) return "a program";
+    return stopped;
+  }
+
+  /**
    * Whether a pane is idle at its shell (#922 review 3): it was started as a
    * shell (no command, or a bare shell name), its foreground is a shell, and
    * the terminal's foreground process group is the shell itself, so no job
    * it started runs in front. `bash -c '<script>'` as the start command, or
-   * a script typed at the prompt, is busy. A shell's background helpers (a
+   * a script typed at the prompt, is busy. The pane's own command line must
+   * be a bare shell too, because `exec bash -c '<script>'` keeps the pane's
+   * pid and foreground group (#922 review 4). A shell's background helpers (a
    * prompt's status daemon) don't make it busy.
    */
   private isIdleShell(foreground: string, panePid: string, startCommand: string): boolean {
     if (!this.isShell(foreground) || !/^[1-9]\d*$/u.test(panePid)) return false;
-    const start = startCommand.trim().replace(/^"(.*)"$/u, "$1");
-    if (start !== "" && !this.isShell(basename(start))) return false;
+    if (startCommand.trim() !== "" && !this.isBareShell(startCommand)) return false;
+    const line = (this.options.commandLine ?? psCommandLine)(Number(panePid));
+    if (line === null || !this.isBareShell(line)) return false;
     const group = (this.options.foregroundGroup ?? psForegroundGroup)(panePid);
     return group !== null && group === panePid;
+  }
+
+  /**
+   * A shell with only options after it (`zsh -l`, `-zsh`, `bash --norc`):
+   * no script, no command, and no short option cluster holding `c`.
+   */
+  private isBareShell(commandLine: string): boolean {
+    const [first = "", ...rest] = commandLine
+      .trim()
+      .replace(/^"(.*)"$/u, "$1")
+      .split(/\s+/u);
+    return (
+      this.isShell(basename(first)) &&
+      rest.every((word) => /^--[a-z][a-z-]*$/u.test(word) || /^-[abd-z]+$/u.test(word))
+    );
   }
 
   /** Whether `command` is a shell: the server's default shell, or a common one. */
@@ -558,6 +639,62 @@ export class ChatRuntime implements ChatPaneBackend {
     await this.socket.close();
     await this.service.shutdown();
   }
+}
+
+/** How long a fresh pane's shell may run its startup files in front (#922 N4). */
+const SHELL_START_MS = 3000;
+
+/** How long ago `pid` started, from `ps -o etime=` ([[dd-]hh:]mm:ss), or null. */
+function psAgeMs(pid: string): number | null {
+  try {
+    const out = execFileSync("ps", ["-o", "etime=", "-p", pid], {
+      encoding: "utf8",
+      timeout: 2000,
+      stdio: ["ignore", "pipe", "ignore"],
+    }).trim();
+    const match = /^(?:(\d+)-)?(?:(\d+):)?(\d+):(\d+)$/u.exec(out);
+    if (!match) return null;
+    const [, days = "0", hours = "0", minutes = "0", seconds = "0"] = match;
+    return (
+      (((Number(days) * 24 + Number(hours)) * 60 + Number(minutes)) * 60 + Number(seconds)) * 1000
+    );
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The name of a stopped process below `pid` (`ps` state T), null when none
+ * is, undefined when `ps` can't say.
+ */
+function psStoppedChild(pid: string): string | null | undefined {
+  let out: string;
+  try {
+    out = execFileSync("ps", ["-A", "-o", "pid=,ppid=,stat=,comm="], {
+      encoding: "utf8",
+      timeout: 2000,
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+  } catch {
+    return undefined;
+  }
+  const rows = out
+    .split("\n")
+    .map((line) => /^\s*(\d+)\s+(\d+)\s+(\S+)\s+(.*)$/u.exec(line))
+    .filter((match): match is RegExpExecArray => match !== null);
+  const below = new Set([pid]);
+  for (let grew = true; grew; ) {
+    grew = false;
+    for (const [, child = "", parent = ""] of rows)
+      if (!below.has(child) && below.has(parent)) {
+        below.add(child);
+        grew = true;
+      }
+  }
+  const stopped = rows.find(
+    ([, child = "", , stat = ""]) => child !== pid && below.has(child) && stat.startsWith("T"),
+  );
+  return stopped ? basename((stopped[4] ?? "").trim()) || "a program" : null;
 }
 
 /** The terminal foreground process group of `pid`, or null when `ps` can't say. */
