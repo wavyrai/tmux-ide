@@ -101,8 +101,17 @@ pub(in crate::tmux_snapshot) fn joined(query: &str, text: &str) -> Option<String
     (query.chars().count() + text.chars().count() <= MAX_TEXT).then(|| format!("{query}{text}"))
 }
 
-/// The rows for `query`: every row its words match, in order, or, when it
-/// matches none, a row that runs it, then Terminal.
+/// The words a typed word can start (#922 PM): a row's name without its
+/// filler words, so "w" or "in" is a command to run, not "with" or "in".
+fn name_words(name: &str) -> Vec<&str> {
+    name.split_whitespace()
+        .filter(|word| !matches!(*word, "a" | "an" | "in" | "with"))
+        .collect()
+}
+
+/// The rows for `query`: in order, every row where each typed word starts a
+/// word of its name, or, when it matches none, a row that runs it, then
+/// Terminal.
 pub(in crate::tmux_snapshot) fn rows(query: &str) -> Vec<Row> {
     let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
     let all = [Row::Terminal, Row::Chat, Row::AgentInTerminal];
@@ -110,7 +119,10 @@ pub(in crate::tmux_snapshot) fn rows(query: &str) -> Vec<Row> {
         .into_iter()
         .filter(|row| {
             let name = row.name().to_lowercase();
-            words.iter().all(|w| name.contains(w.as_str()))
+            let keys = name_words(&name);
+            words
+                .iter()
+                .all(|w| keys.iter().any(|key| key.starts_with(w.as_str())))
         })
         .collect();
     let text = query.trim();

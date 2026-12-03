@@ -679,8 +679,9 @@ fn picker_text_takes_no_control_characters_and_backspace_resets_the_row(cx: &mut
         body.update(cx, |picker, cx| picker.key(&event, window, cx));
     });
     assert_eq!(picker(&view, cx).unwrap().0, "ab");
-    cx.simulate_keystrokes("backspace backspace t down down");
-    assert_eq!(cursor(&view, cx), 2);
+    // "t" starts "Terminal" and "terminal" in "Agent in a terminal".
+    cx.simulate_keystrokes("backspace backspace t down");
+    assert_eq!(cursor(&view, cx), 1);
     cx.simulate_keystrokes("backspace");
     assert_eq!(cursor(&view, cx), 0);
     // A Control chord is not the picker's: Ctrl+Esc and Ctrl+Return choose nothing.
@@ -809,3 +810,32 @@ fn the_picker_reports_no_caret_for_the_hidden_shell(cx: &mut TestAppContext) {
 
 #[path = "paste_tests.rs"]
 mod paste;
+
+/// A typed word matches a row only as the start of a word in its name
+/// (#922 PM): a command that is part of a name ("rm" in "terminal", "at" in
+/// "chat") runs; the start of a name picks its row.
+#[test]
+fn typed_words_match_a_row_only_at_a_word_start() {
+    for command in ["rm", "w", "at", "ls", "top", "htop", "in"] {
+        assert_eq!(
+            picker::rows(command),
+            vec![Row::Run(command.into()), Row::Terminal],
+            "{command}"
+        );
+        assert_eq!(
+            picker::on_return(command),
+            Some(Choice::Run(command.into())),
+            "{command}"
+        );
+    }
+    for (typed, first) in [
+        ("te", Row::Terminal),
+        ("term", Row::Terminal),
+        ("ch", Row::Chat),
+        ("agent", Row::Chat),
+        ("ag te", Row::AgentInTerminal),
+    ] {
+        assert_eq!(picker::rows(typed).first(), Some(&first), "{typed}");
+    }
+    assert_eq!(picker::on_return("te"), Some(Choice::Terminal));
+}
