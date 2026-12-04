@@ -2,6 +2,14 @@
 
 All notable changes to this project will be documented in this file.
 
+## 2.9.31
+
+Chat (preview):
+
+- Chat works on a fresh install (#933). 2.9.30 started Claude Code's chat agent as the command `claude-agent-acp` but didn't install it, so a chat failed with "the agent exited during start". tmux-ide now ships the agent, `@agentclientprotocol/claude-agent-acp` 0.114.0, as a dependency and runs it with its own Node. A `claude-agent-acp` on the PATH is used only when tmux-ide's copy is missing. The agent brings a native Claude Code binary, so an install takes about 400 MB more disk.
+- When the chat agent doesn't start, the chat says why and names the fix (#933): "Chat couldn't start Claude Code's chat agent: it isn't installed. Run: npm i -g @agentclientprotocol/claude-agent-acp", or that it exited with a code before it answered. A turn that Claude Code refuses because it isn't logged in adds "Claude Code isn't logged in. Run claude in a terminal and log in, then send your message again."
+- `tmux-ide doctor --agents` checks only the agents (#933): which chat agent a chat runs, whether it starts and answers, and the Claude login chats use. The Mac app's "Run tmux-ide doctor --agents" hint now names a real command. `tmux-ide doctor` shows the same rows.
+
 ## 2.9.30
 
 Chat (preview):

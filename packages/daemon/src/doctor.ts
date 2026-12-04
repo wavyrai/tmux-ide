@@ -19,6 +19,16 @@ import { readNotificationPrefs, resolveNativeMacosNotifierPath } from "./tui/chr
 import { resolveConfig } from "./lib/resolved-config.ts";
 import { MINIMUM_NODE_MAJOR, isSupportedNodeVersion } from "./lib/node-requirement.ts";
 import {
+  CLAUDE_AGENT_START_HELP,
+  probeClaudeAgent,
+  resolveClaudeAgentCommand,
+  type ClaudeAgentAnswer,
+  type ClaudeAgentCommand,
+} from "./chat/claude-agent-command.ts";
+import { startFailureText } from "./chat/chat-session.ts";
+import { agentEnvironment } from "./chat/agent-env.ts";
+import { probeClaudeLogin, type LoginReport } from "./chat/claude-login.ts";
+import {
   collectDaemonProvenanceReport,
   type DaemonProvenanceReport,
 } from "./lib/daemon-provenance.ts";
@@ -66,6 +76,74 @@ export function agentIntegrationRows(agents: DiscoveredAgent[]): CheckResult[] {
       optional: true,
     };
   });
+}
+
+/**
+ * PURE — the chat agent row (#933): which Claude Code chat agent a chat runs,
+ * and whether it starts and answers. Optional: chat is a preview.
+ */
+export function chatAgentRow(resolved: ClaudeAgentCommand, answer: ClaudeAgentAnswer): CheckResult {
+  const label = "chat agent (Claude Code)";
+  const which =
+    resolved.source === "bundled"
+      ? `claude-agent-acp ${resolved.version}, shipped with tmux-ide (${resolved.args[0]})`
+      : "claude-agent-acp from the PATH";
+  switch (answer.kind) {
+    case "answered":
+      return { label, pass: true, detail: `${which} — starts and answers`, optional: true };
+    case "silent":
+      return {
+        label,
+        pass: false,
+        detail: `${which} — started but didn't answer in ${Math.round(answer.afterMs / 1000)} s`,
+        optional: true,
+      };
+    case "not_started": {
+      const failure = startFailureText(CLAUDE_AGENT_START_HELP, answer.exit);
+      return {
+        label,
+        pass: false,
+        detail: answer.stderr ? `${failure} It said: ${answer.stderr}` : failure,
+        optional: true,
+      };
+    }
+  }
+}
+
+/**
+ * PURE — the Claude login row: chats use the login of the user's own
+ * `claude`. Optional: chat is a preview.
+ */
+export function claudeLoginRow(report: LoginReport): CheckResult {
+  const label = "Claude login for chat";
+  switch (report.kind) {
+    case "signed_out":
+      return {
+        label,
+        pass: false,
+        detail: "signed out — run claude and log in, then start a new chat",
+        optional: true,
+      };
+    case "unknown":
+      return {
+        label,
+        pass: false,
+        detail: `${report.reason} — chats need Claude Code installed and logged in`,
+        optional: true,
+      };
+    default:
+      return { label, pass: true, detail: report.label, optional: true };
+  }
+}
+
+async function chatAgentRows(): Promise<CheckResult[]> {
+  const env = agentEnvironment(process.env);
+  const resolved = resolveClaudeAgentCommand();
+  const [answer, login] = await Promise.all([
+    probeClaudeAgent(resolved, { env, cwd: tmpdir() }),
+    probeClaudeLogin({ env }),
+  ]);
+  return [chatAgentRow(resolved, answer), claudeLoginRow(login)];
 }
 
 /**
@@ -472,10 +550,18 @@ export async function workspaceConfigRow(projectDir: string): Promise<CheckResul
 
 export async function doctor({
   json,
+  agents,
 }: {
   json?: boolean;
+  /** Only the agent checks: the chat agent, the Claude login and the integrations. */
+  agents?: boolean;
 } = {}): Promise<void> {
   const checks: CheckResult[] = [];
+  if (agents) {
+    checks.push(...(await chatAgentRows()), ...agentIntegrationRows(discoverAgents()));
+    report(checks, json);
+    return;
+  }
 
   checks.push(
     check("tmux version ≥ 3.7", () => {
@@ -661,9 +747,15 @@ export async function doctor({
     checks.push(notifierRow(resolveNativeMacosNotifierPath() !== null));
   }
 
+  checks.push(...(await chatAgentRows()));
+
   // Agent integrations: one row per agent discovered on PATH (absent → no row).
   checks.push(...agentIntegrationRows(discoverAgents()));
 
+  report(checks, json);
+}
+
+function report(checks: CheckResult[], json: boolean | undefined): void {
   const allPass = checks.every((c) => c.pass || c.optional);
 
   if (json) {
