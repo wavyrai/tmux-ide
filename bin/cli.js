@@ -109109,7 +109109,10 @@ async function startEmbeddedDaemonGeneration(opts) {
       tmuxAuthority,
       io: { runTmux: nativeGenerationTmuxRunner }
     });
-    const chatService = new ChatService({ root: defaultChatRoot() });
+    const chatService = new ChatService({
+      root: defaultChatRoot(),
+      ...opts.chatHarnesses && { harnesses: opts.chatHarnesses }
+    });
     const chatRuntime = await startChatRuntime({
       service: chatService,
       run: nativeGenerationTmuxRunner,
