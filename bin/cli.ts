@@ -68,6 +68,7 @@ const { positionals, values } = parseArgs({
   strict: false,
   options: {
     json: { type: "boolean" },
+    agents: { type: "boolean" },
     headless: { type: "boolean" },
     supervised: { type: "string" },
     yes: { type: "boolean" },
@@ -341,6 +342,7 @@ ${bold("Usage:")}
   ${cyan("tmux-ide status")} [--json]    ${dim("Show session status")}
   ${cyan("tmux-ide inspect")} [--json]   ${dim("Show effective config and runtime state")}
   ${cyan("tmux-ide doctor")}             ${dim("Check system requirements")}
+  ${cyan("tmux-ide doctor --agents")}    ${dim("Check the chat agent and the Claude login")}
   ${cyan("tmux-ide app --server <id>")} [session] [--ssh HOST] ${dim("Select an exact registered tmux server")}
   ${cyan("tmux-ide servers")} list|sessions <id>|remove <id> [--ssh HOST] [--json]
   ${cyan("tmux-ide servers create <id>")} --session-name NAME [--dir PATH] [--ssh HOST] [--json]
@@ -1069,7 +1071,12 @@ try {
       break;
 
     case "doctor":
-      await (await import("../packages/daemon/src/doctor.ts")).doctor({ json });
+      await (
+        await import("../packages/daemon/src/doctor.ts")
+      ).doctor({
+        json,
+        agents: values.agents === true,
+      });
       break;
 
     case "remote-daemon-info": {

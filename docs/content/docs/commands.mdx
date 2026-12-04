@@ -14,8 +14,9 @@ Version `2.9.21` added the `plugin`, `action` and `lua` commands and
 `worktree create --plain`. Version `2.9.22` added `servers upgrade`,
 `restore --from` and Markdown files in `tmux-ide open`. Versions `2.9.23` to
 `2.9.30` add no commands you run yourself; `2.9.30` adds `--allow-deprecated`
-to `tmux-ide server` and `--host` to `tmux-ide command-center`. See the
-[2.9.30 release notes](/docs/release-2-9-30).
+to `tmux-ide server` and `--host` to `tmux-ide command-center`. Version
+`2.9.31` adds `tmux-ide doctor --agents`. See the
+[2.9.31 release notes](/docs/release-2-9-31).
 
 ## Open a browser pane
 
@@ -103,6 +104,7 @@ native resume command (Claude Code, Codex, opencode, Cursor and Copilot). See
 | `tmux-ide settings`                                                                 | Open the standalone config manager                     |
 | `tmux-ide inspect [path] [--json]`                                                  | Show the effective config and live runtime state       |
 | `tmux-ide doctor [--json]`                                                          | Check the local installation and requirements          |
+| `tmux-ide doctor --agents [--json]`                                                 | Check the chat agent and the Claude login chats use    |
 | `tmux-ide validate [path] [--json]`                                                 | Validate the resolved workspace config                 |
 | `tmux-ide detect [path] [--json]`                                                   | Detect the project stack and show a suggested layout   |
 | `tmux-ide detect [path] --write`                                                    | Write the detected layout to `.tmux-ide/workspace.yml` |

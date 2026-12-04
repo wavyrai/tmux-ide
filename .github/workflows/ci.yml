@@ -160,6 +160,9 @@ jobs:
           TMUX_IDE_PACK_NATIVE_MODE: system-fallback
         run: pnpm test:pack-installed
 
+      - name: Installed tarball starts its own chat agent
+        run: pnpm test:pack-chat-agent
+
   opentui_package_qualification:
     name: OpenTUI package qualification (Linux)
     runs-on: ubuntu-latest

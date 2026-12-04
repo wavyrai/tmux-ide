@@ -10,7 +10,7 @@ import {
   OTHER_HOST,
 } from "./__fixtures__/agent-env-names.js";
 import { createFixtureReaper } from "./__fixtures__/fixture-reaper.js";
-import { ChatService, type ChatHarness } from "./chat-service.js";
+import { CLAUDE_CODE_HARNESS, ChatService, type ChatHarness } from "./chat-service.js";
 
 const FIXTURE = fileURLToPath(new URL("./__fixtures__/fake-acp-agent.mjs", import.meta.url));
 
@@ -23,6 +23,18 @@ const fakeHarness: ChatHarness = {
 const missingHarness: ChatHarness = {
   id: "claude-code",
   launch: (env) => ({ command: "/nonexistent/claude-agent-acp-891", args: [], env }),
+  startHelp: CLAUDE_CODE_HARNESS.startHelp,
+};
+
+/** Claude Code's chat agent, found but gone before it answers `initialize`. */
+const quittingHarness: ChatHarness = {
+  id: "claude-code",
+  launch: (env) => ({
+    command: process.execPath,
+    args: ["-e", "console.error('adapter broke'); process.exit(3)"],
+    env,
+  }),
+  startHelp: CLAUDE_CODE_HARNESS.startHelp,
 };
 
 const dirs: string[] = [];
@@ -127,6 +139,62 @@ describe("ChatService", () => {
     expect(created.session?.status().phase).toBe("failed");
     const error = created.session?.snapshot().items.find((item) => item.type === "error");
     expect(error).toMatchObject({ text: expect.stringContaining("could not start") });
+  });
+
+  it("names the install command when Claude Code's chat agent is missing (#933)", async () => {
+    const { service: chats, cwd } = service();
+    const created = await chats.create({ harness: "claude-code", cwd });
+    expect(created).toMatchObject({
+      ok: false,
+      reason:
+        "Chat couldn't start Claude Code's chat agent: it isn't installed. Run: npm i -g @agentclientprotocol/claude-agent-acp",
+    });
+    // The app's not-installed state reads the first line; the plain-text view shows both.
+    const error = created.session?.snapshot().items.find((item) => item.type === "error");
+    const lines = error?.type === "error" ? error.text.split("\n") : [];
+    expect(lines[0]).toMatch(/^The agent could not start: spawn \S+ ENOENT$/u);
+    expect(lines).toContain(
+      "Chat couldn't start Claude Code's chat agent: it isn't installed. Run: npm i -g @agentclientprotocol/claude-agent-acp",
+    );
+  });
+
+  it("says Claude Code's chat agent exited before it answered (#933)", async () => {
+    const { cwd } = service();
+    const chats = new ChatService({ root: join(cwd, "quitting"), harnesses: [quittingHarness] });
+    services.push(chats);
+    const created = await chats.create({ harness: "claude-code", cwd });
+    expect(created).toMatchObject({
+      ok: false,
+      reason:
+        "Chat couldn't start Claude Code's chat agent: it exited with code 3 before it answered.",
+    });
+    expect(created.session?.status().phase).toBe("failed");
+    const error = created.session?.snapshot().items.find((item) => item.type === "error");
+    expect(error).toMatchObject({ text: expect.stringContaining("adapter broke") });
+  });
+
+  it("says how to log in when Claude Code refuses a turn as signed out (#933)", async () => {
+    const { cwd } = service();
+    const chats = new ChatService({
+      root: join(cwd, "signedout"),
+      harnesses: [{ ...fakeHarness, startHelp: CLAUDE_CODE_HARNESS.startHelp }],
+    });
+    services.push(chats);
+    const created = await chats.create({ harness: "custom", cwd });
+    if (!created.ok) throw new Error(created.reason);
+    await created.session.prompt({ viewer: "v", text: "refuse please" });
+    await created.session.settled();
+    await created.session.prompt({ viewer: "v", text: "signedout please" });
+    await created.session.settled();
+    await created.session.prompt({ viewer: "v", text: "exit now" });
+    await created.session.settled();
+    const errors = created.session.snapshot().items.filter((item) => item.type === "error");
+    expect(errors.map((item) => (item.type === "error" ? item.text : ""))).toEqual([
+      "Agent error: Internal error",
+      "Agent error: Authentication required\nClaude Code isn't logged in. Run claude in a terminal and log in, then send your message again.",
+      // The agent had answered: a later exit is no start failure, and names no install.
+      "The agent exited with code 3.\nfatal: fake agent crashed",
+    ]);
   });
 
   it("refuses an unknown harness", async () => {

@@ -5,13 +5,16 @@ import type { AgentLaunch } from "./agent-process.js";
 import type { ChatId, HarnessId } from "./chat-model.js";
 import { loadChatFromDisk, readChatMeta } from "./chat-event-log.js";
 import { createChatSession, type ChatSession, type ChatTimings } from "./chat-session.js";
+import { CLAUDE_AGENT_START_HELP, resolveClaudeAgentCommand } from "./claude-agent-command.js";
 import { probeClaudeLogin, type LoginReport } from "./claude-login.js";
+import type { StartHelp } from "./chat-session.js";
 
 /**
  * The daemon's chats on this machine. S2 puts the lane and the actions on top;
  * S3 adds the placeholder pane and restart recovery; S8 adds adapter
- * detection. Nothing here installs an adapter: a missing command fails the
- * chat with the spawn error.
+ * detection. Nothing here installs an adapter: Claude Code's ships with
+ * tmux-ide (#933), and a missing one fails the chat with a message naming
+ * the fix.
  */
 
 export interface ChatHarness {
@@ -19,13 +22,23 @@ export interface ChatHarness {
   /** Receives the filtered agent environment (`agentEnvironment`), never the daemon's own. */
   readonly launch: (env: NodeJS.ProcessEnv) => AgentLaunch;
   readonly probeLogin?: (env: NodeJS.ProcessEnv) => Promise<LoginReport>;
+  /** What a chat says when the agent doesn't start. */
+  readonly startHelp?: StartHelp;
 }
 
-/** The Claude Code ACP adapter's command, run with the user's own `claude` login. */
+/**
+ * The Claude Code ACP adapter that ships with tmux-ide, run with the daemon's
+ * Node and the user's own `claude` login; `claude-agent-acp` on the PATH when
+ * tmux-ide's copy can't be found.
+ */
 export const CLAUDE_CODE_HARNESS: ChatHarness = {
   id: "claude-code",
-  launch: (env) => ({ command: "claude-agent-acp", args: [], env }),
+  launch: (env) => {
+    const { command, args } = resolveClaudeAgentCommand();
+    return { command, args, env };
+  },
   probeLogin: (env) => probeClaudeLogin({ env }),
+  startHelp: CLAUDE_AGENT_START_HELP,
 };
 
 export { DAEMON_RESTART_NOTICE } from "./chat-session.js";
@@ -70,6 +83,7 @@ export class ChatService {
       root: this.options.root,
       launch: harness.launch(env),
       ...(probe && { probeLogin: () => probe(env) }),
+      ...(harness.startHelp && { startHelp: harness.startHelp }),
       ...(this.options.timings && { timings: this.options.timings }),
     });
     this.sessions.set(session.chatId, session);
@@ -102,6 +116,7 @@ export class ChatService {
       root: this.options.root,
       launch: harness.launch(env),
       ...(probe && { probeLogin: () => probe(env) }),
+      ...(harness.startHelp && { startHelp: harness.startHelp }),
       ...(this.options.timings && { timings: this.options.timings }),
       restore: { meta, loaded },
     });

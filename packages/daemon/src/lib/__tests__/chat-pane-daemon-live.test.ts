@@ -15,6 +15,7 @@ import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { WebSocket } from "ws";
 import { CHAT_LANE_PATH, CHAT_LANE_SUBPROTOCOL } from "@tmux-ide/contracts";
+import { CLAUDE_CODE_HARNESS } from "../../chat/chat-service.ts";
 import { startEmbeddedDaemon, type EmbeddedDaemonHandle } from "../daemon-embed.ts";
 
 /**
@@ -94,6 +95,13 @@ describe.skipIf(!hasTmux).sequential("chat panes through the daemon, live tmux",
       silent: true,
       // This worker runs the CLI's source under vitest; the pane runs the built CLI.
       chatPlaceholderCli: [process.execPath, BUILT_CLI],
+      // tmux-ide ships the real agent (#933); this test drives the scripted one.
+      chatHarnesses: [
+        {
+          ...CLAUDE_CODE_HARNESS,
+          launch: (env) => ({ command: join(bin, "claude-agent-acp"), args: [], env }),
+        },
+      ],
     });
   const createChat = (operationId: string, token: string | null) =>
     fetch(`${handle!.apiBaseUrl}/api/v2/action/workspace.chat.create`, {
@@ -111,7 +119,7 @@ describe.skipIf(!hasTmux).sequential("chat panes through the daemon, live tmux",
     mkdirSync(bin);
     writeFileSync(agentLog, "");
     writeFileSync(registry, "");
-    // The daemon starts `claude-agent-acp` from PATH and probes `claude auth status`.
+    // The daemon starts this `claude-agent-acp` and probes `claude auth status` from PATH.
     writeFileSync(
       join(bin, "claude-agent-acp"),
       `#!/bin/sh\nFAKE_ACP_LOG='${agentLog}' FAKE_ACP_REGISTRY='${registry}' FAKE_ACP_LOAD_SESSION=1 exec '${process.execPath}' '${FAKE_AGENT}'\n`,

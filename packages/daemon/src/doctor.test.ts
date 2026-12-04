@@ -5,6 +5,8 @@
 import { describe, expect, it } from "vitest";
 import {
   agentIntegrationRows,
+  chatAgentRow,
+  claudeLoginRow,
   daemonProvenanceRow,
   hooksTargetRow,
   tmuxServerSocketRow,
@@ -24,6 +26,66 @@ const agent = (over: Partial<DiscoveredAgent>): DiscoveredAgent => ({
   capture: null,
   captureActive: false,
   ...over,
+});
+
+describe("chat agent rows (#933)", () => {
+  const bundled = {
+    source: "bundled",
+    command: "/opt/node/bin/node",
+    args: ["/install/node_modules/@agentclientprotocol/claude-agent-acp/dist/index.js"],
+    version: "0.114.0",
+  } as const;
+  const onPath = { source: "path", command: "claude-agent-acp", args: [] } as const;
+
+  it("says which agent a chat runs when it answers", () => {
+    expect(chatAgentRow(bundled, { kind: "answered", agent: "claude-agent-acp 0.114.0" })).toEqual({
+      label: "chat agent (Claude Code)",
+      pass: true,
+      detail:
+        "claude-agent-acp 0.114.0, shipped with tmux-ide (/install/node_modules/@agentclientprotocol/claude-agent-acp/dist/index.js) — starts and answers",
+      optional: true,
+    });
+  });
+
+  it("names the install command when the agent is missing", () => {
+    const row = chatAgentRow(onPath, {
+      kind: "not_started",
+      exit: { kind: "spawn_failed", message: "spawn claude-agent-acp ENOENT" },
+      stderr: null,
+    });
+    expect(row).toMatchObject({
+      pass: false,
+      detail:
+        "Chat couldn't start Claude Code's chat agent: it isn't installed. Run: npm i -g @agentclientprotocol/claude-agent-acp",
+    });
+  });
+
+  it("quotes the agent when it exits before it answers, and flags silence", () => {
+    expect(
+      chatAgentRow(bundled, {
+        kind: "not_started",
+        exit: { kind: "exited", code: 1, signal: null },
+        stderr: "SyntaxError: bad",
+      }).detail,
+    ).toBe(
+      "Chat couldn't start Claude Code's chat agent: it exited with code 1 before it answered. It said: SyntaxError: bad",
+    );
+    expect(chatAgentRow(onPath, { kind: "silent", afterMs: 15_000 })).toMatchObject({
+      pass: false,
+      detail: "claude-agent-acp from the PATH — started but didn't answer in 15 s",
+    });
+  });
+
+  it("says how to log in when Claude is signed out", () => {
+    expect(claudeLoginRow({ kind: "signed_out", label: "Signed out" })).toMatchObject({
+      label: "Claude login for chat",
+      pass: false,
+      detail: "signed out — run claude and log in, then start a new chat",
+    });
+    expect(
+      claudeLoginRow({ kind: "subscription", plan: "max", label: "Claude Max subscription" }),
+    ).toMatchObject({ pass: true, detail: "Claude Max subscription" });
+  });
 });
 
 describe("agentIntegrationRows", () => {
