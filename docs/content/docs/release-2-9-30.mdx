@@ -1,0 +1,147 @@
+---
+title: tmux-ide 2.9.30
+metaTitle: "What's new in 2.9.30"
+description: "The daemon needs a credential on every request, a new pane asks what it should be, and remote dev servers open on your Mac."
+---
+
+`2.9.30` is a CLI/daemon release. It closes the daemon's API and terminal
+sockets to callers without a credential, also on this Mac, and makes the
+command center listen on this Mac only by default. It adds no commands you run
+yourself. Native Mac alpha 0.1.24 comes with it: a split asks what the new
+pane should be, "Forward port…" opens a remote dev server on your Mac, and
+saved machines on slow SSH links stay connected.
+
+## Security
+
+These changes can break a script that called the daemon without a credential.
+The CLI, the terminal app and the Mac app already send one, so nothing changes
+for them.
+
+- Every `/api` request needs the daemon's local token, also from this Mac.
+  Send `Authorization: Bearer <authToken>`, with the `authToken` from
+  `~/.tmux-ide/daemon.json`. Without it the daemon answers 401.
+- `/ws/events` and `/ws/pty` need the same credential. Being on this Mac no
+  longer counts as one.
+- A token in the URL (`?token=`) is no longer accepted anywhere. A token in a
+  URL ends up in logs, shell history and Referer headers.
+- A web page can reach the daemon only from the daemon's own address. A page
+  on any other site gets 403, and CORS answers only the daemon's own address.
+- `tmux-ide command-center` listens on 127.0.0.1 unless you pass `--host`.
+  Every request needs a token, also on 127.0.0.1: set
+  `TMUX_IDE_COMMAND_CENTER_TOKEN` (at least 16 characters), or let the command
+  generate one into `~/.tmux-ide/command-center-token`. The command prints
+  that file's path, never the token.
+- `tmux-ide server` is deprecated and starts only with `--allow-deprecated`.
+  Each start writes a new token to `~/.tmux-ide/server-token`, and every
+  terminal connection needs it. Use `tmux-ide --headless` instead.
+- The remote-access QR code holds the address only. It no longer contains the
+  token.
+
+## Forward a remote dev server
+
+In the Mac app 0.1.24, open Commands in a window that shows a remote machine
+and choose "Forward port…". Type the port your dev server listens on, for
+example 3000, and open `http://localhost:3000` on this Mac.
+
+- The forward uses the same port number on this Mac when it is free. When it
+  isn't, it picks a free one and says so, for example "Port 3000 was taken;
+  using 54012".
+- The forward shows in its pane's header, with a button that stops it. It
+  belongs to the window that started it.
+- It rides the app's existing connection to the machine. There is no extra
+  `ssh -L` to run.
+- Only you can use it: a connection from another user on this Mac is closed.
+  The remote daemon connects only to its own machine's loopback, and never to
+  its own port.
+
+The remote machine needs daemon 2.9.30. Set `TMUX_IDE_PORT_FORWARD=off` for
+the daemon to turn forwarding off.
+
+## Slow links and restarts
+
+In the Mac app 0.1.24:
+
+- A saved machine on a slow SSH link no longer flips to "Reconnecting…" on
+  Home. A slow answer keeps the connection. Only an ssh that exited, a refused
+  or closed connection, or a different machine answering replaces it.
+- After the Mac wakes or the network changes, each machine's connection is
+  checked. A connection is replaced only after two checks of 15 seconds with
+  no answer.
+- Home reconnects by itself after the local daemon restarts. Before, it could
+  stay on "Reconnecting… attempt 2" until you clicked.
+
+## Choose what a new pane is
+
+In the Mac app 0.1.24, split a pane with ⌘D, ⇧⌘D or a split button in the
+pane header. The new pane asks what it should be:
+
+- **Terminal**, the default: press Return or Esc, or just click elsewhere.
+- **Chat with an agent**: choose Claude Code, then Start chat. The pane
+  becomes a chat, with its composer ready.
+- **Agent in a terminal**: runs `claude` in the new pane's shell.
+- **A command**: type it, for example `npm test`, and press Return.
+
+Number keys pick a row. A typed word picks a row only when it starts a word
+of the row's name ("te" for Terminal, "ch" for Chat), so `ls` or `rm -rf
+build` run as commands. A paste with a line break is refused, and nothing
+runs until you press Return.
+
+⌘K, then "new", shows the same list. Tab chooses where the pane goes: right,
+below or a new window. Hold ⌥ while splitting to skip the list, or turn it
+off in Commands.
+
+In the terminal app, the pane menu's Split pane right and Split pane down
+open the same list in the palette. In the palette, start a query with `>` to
+run it in a new pane.
+
+Chat needs daemon 2.9.30 on the machine.
+
+## Agent chats (preview)
+
+The daemon can run an agent chat in a tmux pane, and the Mac app 0.1.24 draws
+that pane as a native chat. This is a preview. Start a chat from the new-pane
+list above, or with `tmux-ide action run workspace.chat.create`.
+
+- The chat's agent is `claude-agent-acp`, run by the daemon.
+- In the Mac app, a chat pane shows the transcript as it streams, folded tool
+  steps, diffs, and a permission card with Allow, Always and Deny. The composer
+  sends a message, steers a running turn, or stops it.
+- Home and the sidebar list a chat with a chat badge, its title and its state.
+  While a permission waits, it reads "Needs input:" and the permission's title.
+- Elsewhere, and with an older app, the pane shows a plain-text view of the
+  chat that sends what you type as a prompt.
+- A chat survives a daemon restart and resumes with its next prompt.
+- Pictures in chat come in a later release: the composer has no image button
+  yet.
+
+## Installer
+
+- An update no longer stops at "Eight retained releases reached". The
+  installer and `tmux-ide update` remove old releases by themselves, with the
+  rules `--prune --yes` uses: the current and previous releases and any release
+  a running process uses are kept. It prints how many it removed and goes on.
+  It still stops, and names each blocking release, when none can be removed
+  safely.
+- `TMUX_IDE_NO_DAEMON_UPGRADE=1` in the environment no longer makes
+  `--rollback`, `--prune --yes` and `--uninstall` fail.
+
+## Fixes
+
+- In the Mac app, a Markdown reader pane beside a busy terminal no longer slows
+  the terminal's drawing.
+- `tmux-ide action`, `tmux-ide plugin` and `tmux-ide lua` work when the CLI
+  runs under Node. They were refused with 403.
+- In the Mac app, an unfocused chat pane rests like an unfocused terminal.
+- Chat panes fit narrow panes: the title shows once, the composer's hint
+  shortens, and a permission card's answers wrap before any is cut.
+
+## Updating
+
+Update with `tmux-ide update` or rerun the installer. A running older daemon
+restarts on 2.9.30 by itself; your tmux sessions keep running. Update remote
+machines too: port forwarding needs 2.9.30 on the machine that runs the dev
+server. If a script of yours calls the daemon's API, add the
+`Authorization` header first.
+
+Full list of changes:
+[CHANGELOG.md](https://github.com/wavyrai/tmux-ide/blob/main/CHANGELOG.md).
