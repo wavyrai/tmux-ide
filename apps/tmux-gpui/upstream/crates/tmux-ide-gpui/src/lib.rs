@@ -53,6 +53,9 @@ pub use tmux_snapshot::visual_capture::parity::glyph_parity;
 #[cfg(feature = "visual-capture")]
 #[doc(hidden)]
 pub use tmux_snapshot::visual_capture::perf::{AllocCounter, SCENARIOS, perf_bench};
+#[cfg(feature = "visual-capture")]
+#[doc(hidden)]
+pub use tmux_snapshot::visual_capture::picker::capture_new_pane_gallery;
 
 pub fn run_tmux() -> std::process::ExitCode {
     // A dev try-out of chat panes against a daemon built from source (#895).

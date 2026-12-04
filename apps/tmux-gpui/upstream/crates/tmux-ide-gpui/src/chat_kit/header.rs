@@ -15,6 +15,7 @@ use gpui::{prelude::*, *};
 /// The title row: the chat mark, the title and what the chat is doing.
 pub(crate) fn title_row(vm: &ViewModel, theme: &Theme) -> Div {
     div()
+        .debug_selector(|| "chat-title-row".into())
         .h(px(34.))
         .flex_none()
         .flex()
@@ -92,6 +93,7 @@ pub(crate) fn meta_row(
         .border_t_1()
         .border_b_1()
         .border_color(theme.border)
+        .overflow_hidden()
         .text_size(px(11.5))
         .text_color(theme.text_muted);
     let row = match compact {
@@ -215,8 +217,13 @@ fn meter(vm: &ViewModel, theme: &Theme) -> Option<AnyElement> {
         80.. => theme.warning,
         _ => theme.text_muted,
     };
+    // A sliver of a fill at a few percent, rounded inside a track that did
+    // not show, read as a stray "‹" (#929 C3): the track shows, and any use
+    // shows at least a dot.
+    let share = f32::from(usage.min(100)) / 100.;
     Some(
         div()
+            .debug_selector(|| "chat-meter".into())
             .ml_auto()
             .flex()
             .flex_none()
@@ -225,15 +232,19 @@ fn meter(vm: &ViewModel, theme: &Theme) -> Option<AnyElement> {
             .whitespace_nowrap()
             .child(
                 div()
+                    .debug_selector(|| "chat-meter-track".into())
                     .w(px(44.))
                     .h(px(4.))
                     .rounded(px(2.))
-                    .bg(theme.surface_raised)
+                    .bg(theme.border)
                     .overflow_hidden()
                     .child(
                         div()
+                            .debug_selector(|| "chat-meter-fill".into())
                             .h_full()
-                            .w(relative(f32::from(usage.min(100)) / 100.))
+                            .w(relative(share))
+                            .when(usage > 0, |fill| fill.min_w(px(4.)))
+                            .rounded(px(2.))
                             .bg(ink),
                     ),
             )

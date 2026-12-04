@@ -10,7 +10,13 @@ import { createApp } from "./server.ts";
 const OWNER = "owner-capability-secret";
 const OPERATION = "10000000-0000-4000-8000-000000000001";
 const INTENT = { target: { pane: "%3" }, harness: "claude-code" };
-const RESULT = { chatId: "chat_AbCdEf012_-9", pane: "%9", session: "$1", window: "@2" };
+const RESULT = {
+  chatId: "chat_AbCdEf012_-9",
+  pane: "%9",
+  session: "$1",
+  window: "@2",
+  semanticPaneId: "pane.chat",
+};
 
 function appWith(create: ReturnType<typeof vi.fn>, token: string | null = null) {
   return createApp({

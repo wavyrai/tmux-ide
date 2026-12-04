@@ -25,8 +25,11 @@ use herdr_client::tmux_daemon::ChatId;
 use pane_panel::{Claim, Host, Panel, PanelKind};
 use std::{cell::RefCell, rc::Rc, sync::Arc};
 
+#[cfg(feature = "visual-capture")]
+pub(super) mod capture;
 pub(super) mod conn;
 mod diff;
+pub(super) mod new_chat;
 mod project;
 
 /// The chat panel kind, registered in `pane_panel::KINDS`.
@@ -52,7 +55,12 @@ impl PanelKind for Kind {
 
     fn open(&self, pane: &str, host: WeakEntity<SnapshotView>, cx: &mut App) -> Box<dyn Panel> {
         let conn = conn::Hub::conn(&host, cx);
-        let body = cx.new(|cx| ChatPane::new(opening(), cx));
+        let body = cx.new(|cx| {
+            let mut pane = ChatPane::new(opening(), cx);
+            // The pane's header shows the title and state (#929 C1).
+            pane.set_title_outside(true);
+            pane
+        });
         Box::new(ChatPanel {
             pane: pane.to_owned(),
             chat: None,
@@ -146,8 +154,12 @@ impl Panel for ChatPanel {
             }));
             self.chat = Some(chat);
         }
+        // The pane's background follows its card's: the focused fill while
+        // its pane is selected, the resting one otherwise (#925).
+        let fill = pane_panel::card_fill(&self.pane, state, theme);
+        let refilled = self.body.update(cx, |pane, _| pane.set_fill(fill));
         if self.theme.as_ref() == Some(theme) {
-            return false;
+            return refilled;
         }
         self.theme = Some(theme.clone());
         true
@@ -158,19 +170,38 @@ impl Panel for ChatPanel {
     }
 
     fn header(&self, host: &Host, cx: &mut App) -> Option<AnyElement> {
+        // The title, then what the chat is doing. The login is in the meta
+        // row under it: here it only squeezed the title (#929 C1). The title
+        // shortens first; the state is a word or two.
         let vm = self.body.read(cx).view_model();
         let ink = super::pane_chrome::header_ink(host.theme);
         let title = vm.title();
-        let login = vm.login.clone();
+        let state = vm.state_label();
         Some(
             div()
+                .debug_selector(|| "chat-header".into())
                 .flex()
                 .items_center()
                 .gap(px(bezel_theme::Theme::SPACE))
                 .flex_1()
                 .min_w_0()
-                .child(div().min_w_0().truncate().text_color(ink.text).child(title))
-                .children(login.map(|login| div().flex_none().text_color(ink.muted).child(login)))
+                .overflow_hidden()
+                .child({
+                    let shown = title.clone();
+                    div()
+                        .debug_selector(move || format!("chat-header-title:{shown}"))
+                        .min_w_0()
+                        .truncate()
+                        .text_color(ink.text)
+                        .child(title)
+                })
+                .children(state.map(|state| {
+                    div()
+                        .debug_selector(move || format!("chat-header-state:{state}"))
+                        .flex_none()
+                        .text_color(ink.muted)
+                        .child(format!("· {state}"))
+                }))
                 .into_any_element(),
         )
     }
@@ -221,8 +252,9 @@ impl Panel for ChatPanel {
 #[derive(Default)]
 pub(super) struct Chats {
     owner: Option<browser::NativeOwner>,
-    /// The machine a test window shows, with no owner.
-    #[cfg(test)]
+    pub(super) new_chat: new_chat::NewChat,
+    /// The machine a test or capture window shows, with no owner.
+    #[cfg(any(test, feature = "visual-capture"))]
     pub(super) test_source: Option<herdr_client::tmux_daemon::CatalogSource>,
 }
 
@@ -230,7 +262,8 @@ impl Chats {
     pub(super) fn new(owner: Option<browser::NativeOwner>) -> Self {
         Self {
             owner,
-            #[cfg(test)]
+            new_chat: Default::default(),
+            #[cfg(any(test, feature = "visual-capture"))]
             test_source: None,
         }
     }
@@ -248,7 +281,7 @@ impl SnapshotView {
         let source = showing
             .then(|| self.chat.owner.as_ref()?.observation_source().ok())
             .flatten();
-        #[cfg(test)]
+        #[cfg(any(test, feature = "visual-capture"))]
         let source = source.or_else(|| showing.then(|| self.chat.test_source.clone()).flatten());
         let name = self.browser_state.remote_copy.machine.trim();
         let machine = match &source {
@@ -266,13 +299,16 @@ impl SnapshotView {
         });
         let mut conn = conn.borrow_mut();
         conn.sync(source, machine, wake);
+        // A new title or state reaches the pane's header without a notify
+        // here: a pane that takes a new view model notifies itself, which
+        // draws the window's views above it again (#929 review item 1).
         conn.pump(cx);
     }
 }
 
 #[cfg(test)]
 #[path = "chat/tests.rs"]
-mod tests;
+pub(super) mod tests;
 
 #[cfg(test)]
 #[path = "chat/lane_tests.rs"]

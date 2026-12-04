@@ -107,64 +107,89 @@ fn delayed_catalog_cannot_replace_a_newer_navigation() {
 
 /// Commands pile up while the owner is slow. Past the bound the newest are refused
 /// with a notice; the terminal loop and its mailbox stay alive.
+///
+/// The owner blocks on every command until the test opens its gate, and says
+/// when it does. While it blocks, the loop takes no commands, so the test
+/// fills the command channel to the brim before each step. The queue grows by
+/// a full channel per step whatever the scheduler does (#918).
 #[test]
 fn a_full_pending_queue_refuses_commands_and_keeps_the_loop() {
     let (_events, receiver) = mpsc::sync_channel(8);
     let (gate, opened) = mpsc::channel::<()>();
+    let (entered, waiting) = mpsc::channel::<()>();
     let (seen, forwarded) = mpsc::channel();
     let bridge = start_events(Default::default(), receiver, true, move || {
-        let mut first = true;
         move |command| {
-            if first {
-                first = false;
-                let _ = opened.recv_timeout(Duration::from_secs(5));
-            }
+            let _ = entered.send(());
+            // Once the test drops the gate this returns at once.
+            let _ = opened.recv();
             let _ = seen.send(command);
             Ok(())
         }
     });
-    let commands = bridge.commands.clone();
-    let sender = std::thread::spawn(move || {
-        for request in 0..400 {
-            if commands.send(Command::Refresh { request }).is_err() {
-                break;
-            }
+    let wait_for_owner = || {
+        assert!(
+            waiting.recv_timeout(Duration::from_secs(5)).is_ok(),
+            "the loop never handed the owner a command"
+        );
+    };
+    let fill = |commands: &mpsc::SyncSender<Command>, sent: &mut u64| loop {
+        match commands.try_send(Command::Refresh { request: *sent }) {
+            Ok(()) => *sent += 1,
+            Err(mpsc::TrySendError::Full(_)) => break,
+            Err(mpsc::TrySendError::Disconnected(_)) => panic!("the terminal loop exited"),
         }
-    });
-    std::thread::sleep(Duration::from_millis(200));
-    // On failure the loop may already be gone, taking the gate with it.
-    let _ = gate.send(());
-    let deadline = Instant::now() + Duration::from_secs(5);
+    };
+    let mut sent = 0;
+    bridge
+        .commands
+        .send(Command::Refresh { request: sent })
+        .unwrap();
+    sent += 1;
+    wait_for_owner();
     let mut refused = false;
-    while !refused && Instant::now() < deadline {
-        // Never sleep while holding the mailbox: the loop publishes through it.
+    // Each step queues a full channel and admits one command, so the queue
+    // passes MAX_PENDING within a few steps.
+    for _ in 0..MAX_PENDING {
+        fill(&bridge.commands, &mut sent);
+        gate.send(()).unwrap();
+        // The next command reaches the owner only after the loop published
+        // the step that admitted this one. A refusal is published one step
+        // after it happens, so later steps may refuse more.
+        wait_for_owner();
         let next = bridge.mailbox.lock().unwrap().take();
         match next {
-            Some(Some(state)) => {
-                refused =
-                    state.status == "Terminal busy — input refused. Retype when it catches up.";
-            }
+            Some(Some(state)) => refused = state.status == PENDING_REFUSED,
             Some(None) => panic!("the terminal loop exited"),
-            None => std::thread::sleep(Duration::from_millis(5)),
+            None => {}
+        }
+        if refused {
+            break;
         }
     }
     assert!(refused, "no refusal notice was published");
-    sender.join().unwrap();
-    // Admitted commands keep flowing to the owner after the refusal.
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while forwarded.try_recv().is_ok() {}
+    drop(gate);
+    // The loop admitted a command after the step that refused, so the queue
+    // has room for one more, and it reaches the owner after everything kept.
     bridge
         .commands
         .send(Command::Refresh { request: 999 })
         .unwrap();
-    let mut delivered = false;
-    while !delivered && Instant::now() < deadline {
-        delivered = matches!(
-            forwarded.recv_timeout(Duration::from_millis(50)),
-            Ok(Command::Refresh { request: 999 })
-        );
+    let mut delivered = Vec::new();
+    loop {
+        match forwarded.recv_timeout(Duration::from_secs(5)) {
+            Ok(Command::Refresh { request: 999 }) => break,
+            Ok(Command::Refresh { request }) => delivered.push(request),
+            Ok(_) => panic!("the owner got a command that was never sent"),
+            Err(_) => panic!("the loop stopped forwarding after the refusal"),
+        }
     }
-    assert!(delivered, "the loop stopped forwarding after the refusal");
+    // Some were refused, the rest arrive in the order they were sent, and the
+    // refused ones are the newest: every command up to a full queue is kept.
+    assert!(delivered.len() < usize::try_from(sent).unwrap());
+    assert!(delivered.windows(2).all(|pair| pair[0] < pair[1]));
+    let kept = u64::try_from(MAX_PENDING).unwrap();
+    assert_eq!(&delivered[..=MAX_PENDING], (0..=kept).collect::<Vec<_>>());
     assert!(!matches!(bridge.mailbox.lock().unwrap().take(), Some(None)));
 }
 

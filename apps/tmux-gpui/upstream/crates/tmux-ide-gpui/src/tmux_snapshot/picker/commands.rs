@@ -5,6 +5,8 @@ pub(in crate::tmux_snapshot) enum Action {
     Fonts,
     DeveloperMode(bool),
     CursorMotion(bool),
+    /// "Ask what a new pane should be" (#922), on or off.
+    NewPaneAsks(bool),
     CopyDiagnostics,
     Shortcuts,
     Help,
@@ -145,4 +147,24 @@ pub(in crate::tmux_snapshot) fn shortcut(key: &gpui::Keystroke) -> bool {
         && !key.modifiers.control
         && !key.modifiers.alt
         && !key.modifiers.shift
+}
+
+/// The palette's row that turns the picker off, or back on.
+pub(in crate::tmux_snapshot) fn new_pane_rows(asks: bool, query: &str) -> Vec<Row> {
+    let label = if asks {
+        "Stop asking what a new pane should be"
+    } else {
+        "Ask what a new pane should be"
+    };
+    let lower = label.to_lowercase();
+    query
+        .to_lowercase()
+        .split_whitespace()
+        .all(|word| lower.contains(word))
+        .then(|| Row {
+            target: Target::Command(Action::NewPaneAsks(!asks)),
+            label: label.into(),
+        })
+        .into_iter()
+        .collect()
 }

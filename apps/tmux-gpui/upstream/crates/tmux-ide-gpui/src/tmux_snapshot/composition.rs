@@ -110,6 +110,14 @@ impl EntityInputHandler for SnapshotView {
         let committed = replacement(&self.marked, range, text);
         self.marked.clear();
         self.marked_selection = None;
+        // A panel that takes text (the new-pane picker) gets the commit.
+        if let Some((text, _)) = &committed
+            && !text.is_empty()
+            && self.panel_text(text, cx)
+        {
+            cx.notify();
+            return;
+        }
         if self.accepts_text(window, cx)
             && let Some((text, _)) = committed
             && !text.is_empty()
@@ -147,6 +155,12 @@ impl EntityInputHandler for SnapshotView {
         window: &mut Window,
         _: &mut Context<Self>,
     ) -> Option<Bounds<Pixels>> {
+        // A panel over the selected pane (the new-pane picker) hides that
+        // pane's shell: the system must not draw its text caret there
+        // (#929: the "⋮" at the pane's top left).
+        if self.panel_owns_input() {
+            return None;
+        }
         let (bounds, cursor) = self.input_geometry?;
         Some(self.painter.borrow().composition_bounds(
             &self.marked,

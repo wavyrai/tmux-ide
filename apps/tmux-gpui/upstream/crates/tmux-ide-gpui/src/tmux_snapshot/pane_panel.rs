@@ -25,7 +25,11 @@ use std::any::Any;
 use std::collections::BTreeMap;
 
 /// Every panel kind, in the order they are asked about a pane.
-const KINDS: &[&dyn PanelKind] = &[&super::reader::Kind, &super::chat::Kind];
+const KINDS: &[&dyn PanelKind] = &[
+    &super::reader::Kind,
+    &super::chat::Kind,
+    &super::new_pane::Kind,
+];
 
 /// What a kind does with a pane.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -84,6 +88,11 @@ pub(in crate::tmux_snapshot) trait Panel {
     }
     /// Whether one of the panel's own fields holds the keyboard: its
     /// [`Panel::focus`], or a field it shows in the header.
+    /// Text from a paste or the input method while this pane is selected
+    /// and no field of the panel's own has the keyboard. True when taken.
+    fn text(&mut self, _: &str, _: &mut App) -> bool {
+        false
+    }
     fn holds_focus(&self, window: &Window, cx: &App) -> bool {
         self.focus(cx)
             .is_some_and(|focus| focus.contains_focused(window, cx))
@@ -131,6 +140,28 @@ impl Panels {
     }
 }
 
+/// The fill of `pane`'s card, as the terminal's card layer paints it: the
+/// focused fill for the selected pane, the resting fill for the others
+/// (#746 v3, focus by fill). A panel paints over its card with it (#925).
+pub(in crate::tmux_snapshot) fn card_fill(
+    pane: &str,
+    state: &browser::State,
+    theme: &Theme,
+) -> Hsla {
+    let fills = super::pane_cards::render::CardFills::of(theme);
+    match state.selected_pane.as_deref() == Some(pane) {
+        true => fills.focused,
+        false => fills.rest,
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The fill each panel's shell last painted, by pane, for the tests.
+    pub(in crate::tmux_snapshot) static SHELL_FILLS: std::cell::RefCell<BTreeMap<String, Hsla>> =
+        Default::default();
+}
+
 /// Where a panel paints: its pane's content area, and whether it reaches the
 /// canvas's right or bottom edge instead of the grid's.
 struct Place {
@@ -163,6 +194,15 @@ impl SnapshotView {
             .selected_pane
             .as_deref()
             .is_some_and(|pane| self.is_panel_pane(pane))
+    }
+
+    /// Where the open panel on `pane` takes the keyboard, if it has a field.
+    pub(in crate::tmux_snapshot) fn panel_focus(
+        &self,
+        pane: &str,
+        cx: &App,
+    ) -> Option<FocusHandle> {
+        self.panels.open.get(pane)?.focus(cx)
     }
 
     /// The header icon of a painted panel.
@@ -245,6 +285,26 @@ impl SnapshotView {
         handled
     }
 
+    /// Committed text for the selected pane's panel: true when the panel
+    /// took it. It never reaches the program below either way.
+    pub(in crate::tmux_snapshot) fn panel_text(
+        &mut self,
+        text: &str,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(pane) = self.browser_state.selected_pane.clone() else {
+            return false;
+        };
+        if !self.is_panel_pane(&pane) {
+            return false;
+        }
+        self.open_panel(&pane, cx);
+        self.panels
+            .open
+            .get_mut(&pane)
+            .is_some_and(|panel| panel.text(text, cx))
+    }
+
     /// Opens the panel for `pane` if its kind claims it and it is not open
     /// as that kind already.
     pub(in crate::tmux_snapshot) fn open_panel(&mut self, pane: &str, cx: &mut Context<Self>) {
@@ -321,6 +381,7 @@ impl SnapshotView {
             }
         }
         let fresh = self.sync_panels(window, cx);
+        self.land_new_chat(window, cx);
         // A divider drag shows its preview before tmux answers; panels
         // follow it as the headers do.
         if let Some(preview) = self.divider_content_preview() {
@@ -383,7 +444,12 @@ impl SnapshotView {
             })
             .overflow_hidden()
             .occlude()
-            .bg(palette.terminal_bg)
+            .bg({
+                let fill = card_fill(pane, &self.browser_state, &self.theme());
+                #[cfg(test)]
+                SHELL_FILLS.with(|fills| fills.borrow_mut().insert(pane.to_owned(), fill));
+                fill
+            })
             .text_color(palette.text)
             .on_mouse_down(
                 MouseButton::Left,

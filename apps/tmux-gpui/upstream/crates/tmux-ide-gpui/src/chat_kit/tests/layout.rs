@@ -1,0 +1,267 @@
+//! #929: nothing in the chat pane passes the pane's bounds, at pane widths
+//! from 320 to 800 px, while streaming, with a permission waiting, and
+//! interrupted with Resume. Text shortens, the hint goes first, and the main
+//! button keeps its label or its icon.
+use crate::chat_kit::{
+    fixtures,
+    model::{Turn, ViewModel},
+    pane::ChatPane,
+};
+use core::prelude::v1::test;
+use gpui::*;
+
+const WIDTHS: [f32; 7] = [320., 400., 436., 440., 444., 500., 800.];
+
+/// Everything the pane draws that could run past it.
+const PARTS: [&str; 15] = [
+    "chat-permission-title",
+    "chat-permission-always",
+    "chat-permission-answers",
+    "chat-meta-full",
+    "chat-meta-compact",
+    "chat-meter",
+    "chat-login",
+    "chat-permission",
+    "chat-composer",
+    "chat-hint",
+    "chat-primary-stop",
+    "chat-primary-resume",
+    "chat-primary-send",
+    "chat-primary-send-ready",
+    "chat-permission-held",
+];
+
+struct Host {
+    pane: Entity<ChatPane>,
+    width: Pixels,
+}
+impl Render for Host {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .size_full()
+            .child(div().w(self.width).h_full().child(self.pane.clone()))
+    }
+}
+
+fn interrupted() -> ViewModel {
+    let mut vm = fixtures::state(1);
+    vm.turn = Turn::Interrupted;
+    vm
+}
+
+/// A permission whose title and Always allow are long, as a command is.
+fn permission() -> ViewModel {
+    let mut vm = fixtures::state(2);
+    if let Some(request) = &mut vm.permission {
+        request.title =
+            "Claude Code asks: Run cargo test -p herdr-client chat_lane -- --test-threads 1".into();
+        request.always = Some("cargo test -p herdr-client chat_lane".into());
+    }
+    vm
+}
+
+fn states() -> [(&'static str, ViewModel, &'static str); 3] {
+    [
+        ("streaming", fixtures::state(1), "chat-primary-stop"),
+        ("permission", permission(), "chat-primary-send"),
+        ("interrupted", interrupted(), "chat-primary-resume"),
+    ]
+}
+
+fn contains(outer: Bounds<Pixels>, inner: Bounds<Pixels>) -> bool {
+    let slack = px(0.5);
+    inner.origin.x >= outer.origin.x - slack
+        && inner.origin.y >= outer.origin.y - slack
+        && inner.origin.x + inner.size.width <= outer.origin.x + outer.size.width + slack
+        && inner.origin.y + inner.size.height <= outer.origin.y + outer.size.height + slack
+}
+
+#[gpui::test]
+fn nothing_passes_the_pane_at_any_width(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        cx.set_reduce_motion(true);
+        crate::chat_kit::style::install_theme(cx);
+    });
+    for (name, vm, button) in states() {
+        for width in WIDTHS {
+            let mut cx = cx.clone();
+            let (_, window) = cx.add_window_view(|_, cx| {
+                let pane = cx.new(|cx| {
+                    let mut pane = ChatPane::new(vm.clone(), cx);
+                    pane.set_title_outside(true);
+                    pane
+                });
+                Host {
+                    pane,
+                    width: px(width),
+                }
+            });
+            window.simulate_resize(size(px(width), px(720.)));
+            // The width is measured on one frame and used on the next.
+            for _ in 0..3 {
+                window.update(|window, cx| window.draw(cx).clear(cx));
+            }
+            let pane = window
+                .debug_bounds("chat-pane")
+                .unwrap_or_else(|| panic!("{name} at {width}: no pane"));
+            assert_eq!(f32::from(pane.size.width), width, "{name} at {width}");
+            let mut seen = 0;
+            for part in PARTS {
+                let Some(bounds) = window.debug_bounds(part) else {
+                    continue;
+                };
+                seen += 1;
+                assert!(
+                    contains(pane, bounds),
+                    "{name} at {width}: {part} {bounds:?} passes the pane {pane:?}"
+                );
+            }
+            assert!(seen >= 4, "{name} at {width}: only {seen} parts drawn");
+            assert!(
+                window.debug_bounds(button).is_some(),
+                "{name} at {width}: no {button}"
+            );
+            // The hint goes before the button gives up its label (#929 C2),
+            // below 440 px; there Stop and Resume keep only their icon.
+            let narrow = width < 440.;
+            if name != "permission" {
+                let main = window.debug_bounds(button).unwrap();
+                assert_eq!(
+                    f32::from(main.size.width) <= 40.,
+                    narrow,
+                    "{name} at {width}: {button} is {} px wide",
+                    f32::from(main.size.width)
+                );
+            }
+            // A state without a hint (the paste hint, while the composer
+            // takes no pictures) draws none at any width.
+            assert_eq!(
+                window.debug_bounds("chat-hint").is_some(),
+                !narrow && !vm.hint(true).is_empty(),
+                "{name} at {width}: the hint"
+            );
+        }
+    }
+}
+
+/// Opens the pane `width` px wide, in a window that has drawn it.
+fn pane_at(
+    cx: &mut TestAppContext,
+    vm: ViewModel,
+    width: f32,
+) -> (Entity<ChatPane>, VisualTestContext) {
+    let mut cx = cx.clone();
+    cx.update(|cx| {
+        cx.set_reduce_motion(true);
+        crate::chat_kit::style::install_theme(cx);
+    });
+    let (host, window) = cx.add_window_view(|_, cx| {
+        let pane = cx.new(|cx| {
+            let mut pane = ChatPane::new(vm, cx);
+            pane.set_title_outside(true);
+            pane
+        });
+        Host {
+            pane,
+            width: px(width),
+        }
+    });
+    window.simulate_resize(size(px(width), px(720.)));
+    for _ in 0..3 {
+        window.update(|window, cx| window.draw(cx).clear(cx));
+    }
+    let pane = window.update(|_, cx| host.read(cx).pane.clone());
+    (pane, window.clone())
+}
+
+fn hover_tooltip(window: &mut VisualTestContext, target: &'static str) -> Vec<&'static str> {
+    let bounds = window
+        .debug_bounds(target)
+        .unwrap_or_else(|| panic!("no {target}"));
+    window.simulate_mouse_move(bounds.center(), None, Modifiers::default());
+    window
+        .executor()
+        .advance_clock(std::time::Duration::from_secs(2));
+    window.run_until_parked();
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    [
+        ("chat-tooltip:Resume", "Resume"),
+        ("chat-tooltip:Stop (esc)", "Stop (esc)"),
+        (
+            "chat-tooltip:Resume, or send a message to carry on",
+            "Resume, or send a message to carry on",
+        ),
+    ]
+    .into_iter()
+    .filter(|(selector, _)| window.debug_bounds(selector).is_some())
+    .map(|(_, label)| label)
+    .collect()
+}
+
+/// #929 review item 2: below 440 px Stop and Resume keep only their icon,
+/// and their label shows in a tooltip; a shortened hint shows its whole
+/// text in one.
+#[gpui::test]
+fn icon_buttons_and_a_short_hint_say_the_rest_in_a_tooltip(cx: &mut TestAppContext) {
+    let (_, mut window) = pane_at(cx, interrupted(), 320.);
+    assert_eq!(
+        hover_tooltip(&mut window, "chat-primary-resume"),
+        ["Resume"]
+    );
+    let (_, mut window) = pane_at(cx, fixtures::state(1), 320.);
+    assert_eq!(
+        hover_tooltip(&mut window, "chat-primary-stop"),
+        ["Stop (esc)"]
+    );
+    let (_, mut window) = pane_at(cx, interrupted(), 500.);
+    assert_eq!(
+        hover_tooltip(&mut window, "chat-hint"),
+        ["Resume, or send a message to carry on"]
+    );
+}
+
+/// #929 review item 2: a message the chat could not send comes back with a
+/// notice, at every width: below 440 px too, where the hint goes. A long
+/// notice shortens inside the pane.
+#[gpui::test]
+fn the_not_sent_notice_shows_at_every_width(cx: &mut TestAppContext) {
+    for width in WIDTHS {
+        let (pane, mut window) = pane_at(cx, interrupted(), width);
+        window.update(|_, cx| pane.update(cx, |pane, cx| pane.restore_draft("hi", cx)));
+        for _ in 0..2 {
+            window.update(|window, cx| window.draw(cx).clear(cx));
+        }
+        let notice = window
+            .debug_bounds("chat-hint")
+            .unwrap_or_else(|| panic!("at {width}: no notice"));
+        let whole = window.debug_bounds("chat-pane").unwrap();
+        assert!(
+            contains(whole, notice),
+            "at {width}: the notice passes the pane"
+        );
+        let button = window.debug_bounds("chat-primary-send-ready").unwrap();
+        assert!(contains(whole, button), "at {width}: Send passes the pane");
+        assert!(
+            notice.origin.x + notice.size.width <= button.origin.x + px(0.5),
+            "at {width}: the notice runs under Send"
+        );
+    }
+}
+
+/// #929 C3: a few percent of context shows as a dot of at least 4 px inside
+/// the meter's track, not as a sliver that reads as "‹".
+#[gpui::test]
+fn a_little_context_shows_as_a_dot_in_the_meter(cx: &mut TestAppContext) {
+    for usage in [1, 3] {
+        let mut vm = fixtures::state(1);
+        vm.usage = Some(usage);
+        let (_, mut window) = pane_at(cx, vm, 800.);
+        let track = window.debug_bounds("chat-meter-track").unwrap();
+        let fill = window.debug_bounds("chat-meter-fill").unwrap();
+        assert!(f32::from(fill.size.width) >= 4., "{usage} %: {fill:?}");
+        assert!(
+            contains(track, fill),
+            "{usage} %: {fill:?} outside {track:?}"
+        );
+    }
+}

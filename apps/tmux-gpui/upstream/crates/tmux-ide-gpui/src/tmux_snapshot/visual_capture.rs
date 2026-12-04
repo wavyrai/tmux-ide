@@ -24,6 +24,8 @@ mod mock;
 pub mod parity;
 #[path = "visual_capture_perf.rs"]
 pub mod perf;
+#[path = "visual_capture_picker.rs"]
+pub mod picker;
 #[path = "visual_capture_reader.rs"]
 mod reader_fixture;
 
@@ -264,6 +266,7 @@ fn capture_view(
         sidebar_keyboard: Default::default(),
         developer_mode: Default::default(),
         cursor_motion: Default::default(),
+        new_pane: Default::default(),
         terminal_font: Default::default(),
         resize_gesture: Default::default(),
         last_resize: None,
@@ -581,6 +584,26 @@ fn capture_theme(cx: &mut VisualTestAppContext, dir: &Path, id: &str) -> Result<
     } else {
         state
     };
+    // `+chat`: pane-b is a chat (#895), selected; `+rest` selects the
+    // terminal beside it instead, so the chat rests (#925). `+permission`
+    // and `+interrupted` pick the chat's state, else it streams (#929).
+    let chat_pane = extras.contains(&"chat");
+    if chat_pane {
+        state = super::chat::capture::with_chat(state, !extras.contains(&"rest"));
+        let scene = super::chat::capture::scene(&extras);
+        cx.update(|cx| super::chat::capture::install(scene, cx));
+    }
+    // `+picker`: pane-b shows the new-pane picker, selected (#922, #929).
+    if extras.contains(&"picker") {
+        state.new_panes.insert(
+            "pane-b".into(),
+            super::new_pane::Seed {
+                place: "Right of cargo test".into(),
+                ..Default::default()
+            },
+        );
+        state.selected_pane = Some("pane-b".into());
+    }
     // `+reader`: pane-b is a Markdown reader with find open (#756).
     let reader_pane = extras.contains(&"reader");
     if reader_pane {
@@ -712,10 +735,12 @@ fn capture_theme(cx: &mut VisualTestAppContext, dir: &Path, id: &str) -> Result<
     let root: Rc<RefCell<Option<Entity<SnapshotView>>>> = Default::default();
     let bounds = Bounds {
         origin: point(px(-10000.), px(-10000.)),
-        size: if owner {
-            size(px(OWNER_WIDTH), px(OWNER_HEIGHT))
-        } else {
-            size(px(width), px(height))
+        // `+w<N>`: the window N px wide, to size a split's panes (#929).
+        size: match (owner, super::chat::capture::window_width(&extras)) {
+            (true, Some(wide)) => size(px(wide), px(OWNER_HEIGHT)),
+            (true, None) => size(px(OWNER_WIDTH), px(OWNER_HEIGHT)),
+            (false, Some(wide)) => size(px(wide), px(height)),
+            (false, None) => size(px(width), px(height)),
         },
     };
     let handle = cx.update(|cx| {
@@ -730,6 +755,9 @@ fn capture_theme(cx: &mut VisualTestAppContext, dir: &Path, id: &str) -> Result<
             |window, cx| {
                 let view = cx.new(|cx| {
                     let mut view = capture_view(window, cx, sender, state);
+                    if chat_pane {
+                        view.chat.test_source = Some(super::chat::capture::source());
+                    }
                     // `+sidebar` keeps Home's sidebar (#746).
                     view.sidebar_hidden = (home_b && !with_sidebar) || nosidebar;
                     if welcome || welcome_existing || whats_new {
@@ -812,6 +840,11 @@ fn capture_theme(cx: &mut VisualTestAppContext, dir: &Path, id: &str) -> Result<
     // Later frames see the measured strip and terminal geometry from earlier ones.
     for _ in 0..3 {
         cx.run_until_parked();
+        // A chat follows its store on the window's tick, after its panel
+        // opened on a frame.
+        if chat_pane && let Some(view) = root.borrow().clone() {
+            cx.update(|cx| view.update(cx, |view, cx| view.tick_chat(cx)));
+        }
         cx.update_window(handle.into(), |_, window, _| window.refresh())?;
     }
     // The mock's grid is cut both ways, so it fits again once its own cards
@@ -843,6 +876,11 @@ fn capture_theme(cx: &mut VisualTestAppContext, dir: &Path, id: &str) -> Result<
                 } else {
                     with_owner_split(state, cols.into(), rows.into())?
                 };
+                // The split selects pane-b again; `+rest` keeps the chat resting.
+                let state = match chat_pane {
+                    true => super::chat::capture::with_chat(state, !extras.contains(&"rest")),
+                    false => state,
+                };
                 view.frame = state.frame.clone();
                 view.browser_state = state;
                 Ok(())
@@ -852,6 +890,21 @@ fn capture_theme(cx: &mut VisualTestAppContext, dir: &Path, id: &str) -> Result<
             cx.run_until_parked();
             cx.update_window(handle.into(), |_, window, _| window.refresh())?;
         }
+    }
+    // The chat's pane width, so a capture can be named by it (#929).
+    if chat_pane && let Some(view) = root.borrow().clone() {
+        cx.update(|cx| {
+            let view = view.read(cx);
+            if let Some(width) = view.input_cell_width
+                && let Some(cards) = view.card_layout(width)
+                && let Some(region) = cards.regions.iter().find(|r| r.id == "pane-b")
+            {
+                eprintln!(
+                    "chat pane width {}",
+                    f32::from(cards.content(region).size.width)
+                );
+            }
+        });
     }
     if closing && let Some(view) = root.borrow().clone() {
         cx.update_window(handle.into(), |_, window, cx| {

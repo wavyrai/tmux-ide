@@ -24,7 +24,7 @@ describe("palette section layout", () => {
   it("shows clear sections and removes decorative rows during search or at tiny sizes", () => {
     expect(
       paletteListLayout(commands, 0, 40, true).flatMap((row) => (row.heading ? [row.heading] : [])),
-    ).toEqual(["Navigation", "Panes", "Appearance", "Help", "Sessions"]);
+    ).toEqual(["Navigation", "Panes", "New pane", "Appearance", "Help", "Sessions"]);
     for (const rows of [
       paletteListLayout(commands, 4, 4, true),
       paletteListLayout(commands, 4, 20, false),

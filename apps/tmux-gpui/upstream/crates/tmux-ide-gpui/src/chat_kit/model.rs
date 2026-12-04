@@ -7,7 +7,14 @@ use std::time::Duration;
 /// Below this pane width the agent, machine and login row folds into one
 /// compact menu (#895 decision 3).
 pub(crate) const COMPACT_BELOW: f32 = 620.;
-const PASTE_HINT: &str = "Paste or drop images";
+/// Below this pane width the composer's buttons keep only their icon, with
+/// the label in a tooltip, and the hint beside them goes (#929 C2).
+pub(crate) const NARROW_BELOW: f32 = 440.;
+/// The idle hint: none while the composer takes no pictures (`IMAGE_INPUT`).
+const PASTE_HINT: &str = match super::composer::IMAGE_INPUT {
+    true => "Paste or drop images",
+    false => "",
+};
 /// The longest title taken from the first message, in characters.
 const TITLE_MAX: usize = 60;
 /// A chat's name until its first message is sent (#895 decision 11).
@@ -311,6 +318,22 @@ impl ViewModel {
         !self.machine.local || self.machines_connected > 1
     }
 
+    /// What the chat is doing, in a word or two, for a header beside the
+    /// title. `None` when it waits for nothing.
+    pub(crate) fn state_label(&self) -> Option<&'static str> {
+        if matches!(self.install, Install::Missing(_)) {
+            return Some("Not installed");
+        }
+        if self.permission.is_some() {
+            return Some("Needs input");
+        }
+        match self.turn {
+            Turn::Running => Some("Working"),
+            Turn::Interrupted => Some("Interrupted"),
+            Turn::Idle => None,
+        }
+    }
+
     pub(crate) fn away(&self) -> bool {
         matches!(self.link, Link::Away { .. })
     }
@@ -455,6 +478,11 @@ pub(crate) enum SendKind {
 /// Whether a pane this wide folds the meta row into the compact menu.
 pub(crate) fn compact(width: Pixels) -> bool {
     f32::from(width) < COMPACT_BELOW
+}
+
+/// Whether a pane this wide keeps only the icon on the composer's buttons.
+pub(crate) fn narrow(width: Pixels) -> bool {
+    f32::from(width) < NARROW_BELOW
 }
 
 /// "3 steps · read 2 files, searched once".

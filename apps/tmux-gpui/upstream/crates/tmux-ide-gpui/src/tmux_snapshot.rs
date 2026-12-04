@@ -51,6 +51,7 @@ mod menu_bar;
 mod motion;
 mod native_quit;
 mod navigation;
+mod new_pane;
 mod new_session;
 mod opaque_window;
 mod pane_actions;
@@ -396,6 +397,7 @@ fn show_owned(
                         sidebar_keyboard: Default::default(),
                         developer_mode: Default::default(),
                         cursor_motion: Default::default(),
+                        new_pane: Default::default(),
                         terminal_font: terminal_font::Settings::pending(),
                         resize_gesture: Default::default(),
                         last_resize: None,
@@ -500,6 +502,7 @@ struct SnapshotView {
     sidebar_keyboard: browser_ui::SidebarKeyboard,
     developer_mode: developer_mode::Settings,
     cursor_motion: cursor_motion::Setting,
+    new_pane: new_pane::NewPanes,
     terminal_font: terminal_font::Settings,
     resize_gesture: divider::Owner,
     last_resize: Option<(u64, u16, u16)>,

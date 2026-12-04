@@ -147,17 +147,17 @@ impl Render for Root {
     }
 }
 
-struct Open<'a> {
-    view: Entity<SnapshotView>,
-    receiver: mpsc::Receiver<browser::Command>,
+pub(in crate::tmux_snapshot) struct Open<'a> {
+    pub(in crate::tmux_snapshot) view: Entity<SnapshotView>,
+    pub(in crate::tmux_snapshot) receiver: mpsc::Receiver<browser::Command>,
     lane: FakeLane,
-    cx: &'a mut VisualTestContext,
+    pub(in crate::tmux_snapshot) cx: &'a mut VisualTestContext,
 }
 
 /// The app's window (cached under its root) with a 60 and a 19 by 9 pane: a chat
 /// on `pane-a` when `chat`, a terminal on `pane-b`. `pane-a` is selected and
 /// clicked into, as a terminal.
-fn open(cx: &mut TestAppContext, chat: bool) -> Open<'_> {
+pub(in crate::tmux_snapshot) fn open(cx: &mut TestAppContext, chat: bool) -> Open<'_> {
     let lane = FakeLane::default();
     let spawn_lane = lane.clone();
     cx.update(|cx| {
@@ -273,17 +273,17 @@ fn stage(view: &mut SnapshotView, window: &mut Window, cx: &mut Context<Snapshot
     );
 }
 
-fn draw(cx: &mut VisualTestContext) {
+pub(in crate::tmux_snapshot) fn draw(cx: &mut VisualTestContext) {
     cx.update(|window, cx| window.draw(cx).clear(cx));
 }
 
 /// One pass of the window's UI task, as a lane's wake runs it.
-fn tick(view: &Entity<SnapshotView>, cx: &mut VisualTestContext) {
+pub(in crate::tmux_snapshot) fn tick(view: &Entity<SnapshotView>, cx: &mut VisualTestContext) {
     cx.update(|_, cx| view.update(cx, |view, cx| view.tick_chat(cx)));
 }
 
 /// What reached any pane's program, as `pane:input`.
-fn inputs(receiver: &mpsc::Receiver<browser::Command>) -> Vec<String> {
+pub(in crate::tmux_snapshot) fn inputs(receiver: &mpsc::Receiver<browser::Command>) -> Vec<String> {
     receiver
         .try_iter()
         .filter_map(|c| match c {
@@ -910,4 +910,44 @@ fn tokens_between_terminal_frames_that_shrink_replay_the_rows_in_place(cx: &mut 
             matches!(vm.items.last(), Some(Item::Assistant { markdown, .. }) if *markdown == text)
         );
     }
+}
+
+#[path = "new_chat_tests.rs"]
+mod new_chat;
+
+/// #925: the chat's background follows its card's fill.
+#[path = "fill_tests.rs"]
+mod fill;
+
+/// #929 C1 in the window: the pane's header reads the chat's title and what
+/// it is doing, the chat draws no title row of its own, and a new state
+/// reaches the header through the window's own tick.
+#[gpui::test]
+fn the_pane_header_shows_the_title_and_state_once(cx: &mut TestAppContext) {
+    let mut open = open(cx, true);
+    live(&mut open);
+    let Open { view, lane, cx, .. } = open;
+    draw(cx);
+    assert!(cx.debug_bounds("chat-header-title:hello").is_some());
+    assert!(cx.debug_bounds("chat-header-state:Working").is_some());
+    assert!(
+        cx.debug_bounds("chat-title-row").is_none(),
+        "the title showed twice"
+    );
+    lane.edit(|chat| {
+        chat.items.push(waiting(3));
+        chat.status = Some(status("waiting"));
+    });
+    tick(&view, cx);
+    draw(cx);
+    assert!(cx.debug_bounds("chat-header-state:Working").is_none());
+    assert!(cx.debug_bounds("chat-header-state:Needs input").is_some());
+    lane.edit(|chat| {
+        chat.items.truncate(2);
+        chat.status = Some(status("idle"));
+    });
+    tick(&view, cx);
+    draw(cx);
+    assert!(cx.debug_bounds("chat-header-state:Needs input").is_none());
+    assert!(cx.debug_bounds("chat-header-title:hello").is_some());
 }

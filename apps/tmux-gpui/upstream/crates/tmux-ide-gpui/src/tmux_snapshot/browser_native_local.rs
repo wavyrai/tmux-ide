@@ -347,6 +347,10 @@ impl Local {
         // Shown on Home only, and only while the list that reported it is
         // live: a terminal names its own service, which may be another
         // machine's.
+        // New chat goes to this window's daemon, as its chats' lane does.
+        state.chat_workspace = (self.active.as_ref())
+            .filter(|_| herdr_client::tmux_daemon::serves_chat(self.service_version.as_deref()))
+            .map(|route| route.workspace.clone());
         state.service_version = self.service_version.clone().filter(|_| {
             state.surface == Surface::Home
                 && state.home_phase == HomePhase::Live

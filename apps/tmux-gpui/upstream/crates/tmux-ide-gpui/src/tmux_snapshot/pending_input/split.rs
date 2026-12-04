@@ -112,6 +112,15 @@ impl SnapshotView {
         pending.id = target.id;
         pending.token = target.token;
     }
+    /// Ends a split's hold that bound to `pane` and returns what it held,
+    /// for the new-pane picker (#922) to take instead of the shell. Any other
+    /// hold stays, and nothing is returned.
+    pub(in crate::tmux_snapshot) fn take_bound_split_inputs(&mut self, pane: &str) -> Vec<Input> {
+        self.pending_input
+            .take_if(|p| matches!(&p.kind, Kind::Split(hold) if hold.bound) && p.id == pane)
+            .map(|pending| pending.inputs)
+            .unwrap_or_default()
+    }
     #[cfg(test)]
     pub(in crate::tmux_snapshot) fn age_split_hold(&mut self, by: Duration) {
         if let Some(pending) = &mut self.pending_input {

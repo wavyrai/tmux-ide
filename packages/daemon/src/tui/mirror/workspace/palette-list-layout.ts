@@ -6,6 +6,7 @@ export function paletteSection(command: ApplicationPaletteCommand): string {
   if (typeof command === "object" && command.kind === "plugin-command")
     return terminalSafe(command.category, 80);
   if (typeof command === "object" && command.kind === "plugin-form") return "Choose";
+  if (typeof command === "object" && command.kind === "new-pane") return "New pane";
   if (typeof command === "object")
     return command.kind === "jump-agent"
       ? "Agents"

@@ -35,6 +35,8 @@ use std::sync::Arc;
 pub(super) struct Controls {
     pending: Option<(u64, String, String)>,
     intent: HeaderIntent,
+    /// ⌥ was held on the button: a split skips the new-pane picker (#922).
+    plain: bool,
 }
 #[derive(Clone, Copy, Default)]
 enum HeaderIntent {

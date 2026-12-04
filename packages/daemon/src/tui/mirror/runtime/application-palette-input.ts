@@ -11,6 +11,7 @@ import type {
   ApplicationPaletteCommand,
   ApplicationSessionPaletteCommand,
 } from "../workspace/application-command-description.ts";
+import { NEW_PANE_COMMANDS } from "../workspace/new-pane-commands.ts";
 export type {
   ApplicationPaletteCommand,
   ApplicationSessionPaletteCommand,
@@ -22,10 +23,10 @@ const BASE_COMMANDS: readonly ApplicationPaletteCommand[] = [
   "terminals",
   "new-window",
   "new-agent",
-  "split-right",
-  "split-down",
   "close-pane",
   "zoom-pane",
+  // The new-pane list (#922) replaces the plain split rows; Terminal is that split.
+  ...NEW_PANE_COMMANDS,
   "appearance",
   "help",
   "shortcuts",

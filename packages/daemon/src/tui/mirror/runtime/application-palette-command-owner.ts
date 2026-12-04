@@ -2,6 +2,7 @@ import type { CommandSource } from "@tmux-ide/contracts";
 import { createSignal } from "solid-js";
 
 import type { ApplicationPaletteCommand } from "./application-palette-input.ts";
+import type { ApplicationNewPanePaletteCommand } from "../workspace/new-pane-commands.ts";
 import type { ApplicationShellBinding } from "./application-shell-binding.ts";
 import { applicationPaletteCommands } from "./application-palette-input.ts";
 import { createApplicationPaletteSearchOwner } from "./application-palette-search-owner.ts";
@@ -28,6 +29,8 @@ export function createApplicationPaletteCommandOwner(options: {
   readonly zoomPane?: () => Promise<string>;
   readonly newWindow: () => Promise<string>;
   readonly splitPane: (direction: "right" | "down") => Promise<string>;
+  /** Open the chosen new pane (#922); resolves to the status note. */
+  readonly newPane?: (choice: ApplicationNewPanePaletteCommand) => Promise<string>;
   readonly closePane: () => Promise<string>;
   readonly openAgent: (sessionName: string, paneId: string, source: Source) => Promise<boolean>;
   readonly openFleet?: (
@@ -124,6 +127,11 @@ export function createApplicationPaletteCommandOwner(options: {
       options.toggleSidebar?.();
       return;
     }
+    if (command === "new-pane-right" || command === "new-pane-down") {
+      setOpen(true, source);
+      search.openSplit(command === "new-pane-right" ? "right" : "down");
+      return;
+    }
     if (command === "appearance") {
       setOpen(false, source);
       options.openAppearance?.();
@@ -206,13 +214,15 @@ export function createApplicationPaletteCommandOwner(options: {
     let operation: Promise<string>;
     try {
       operation =
-        command === "zoom-pane"
-          ? (options.zoomPane?.() ?? Promise.resolve("Zoom unavailable"))
-          : command === "close-pane"
-            ? options.closePane()
-            : command === "new-window"
-              ? options.newWindow()
-              : options.splitPane(command === "split-right" ? "right" : "down");
+        typeof command === "object" && command.kind === "new-pane"
+          ? (options.newPane?.(command) ?? Promise.resolve("New pane is unavailable."))
+          : command === "zoom-pane"
+            ? (options.zoomPane?.() ?? Promise.resolve("Zoom unavailable"))
+            : command === "close-pane"
+              ? options.closePane()
+              : command === "new-window"
+                ? options.newWindow()
+                : options.splitPane(command === "split-right" ? "right" : "down");
     } catch {
       setBusy(false);
       options.setNote("Command failed. Check the live session and try again.");

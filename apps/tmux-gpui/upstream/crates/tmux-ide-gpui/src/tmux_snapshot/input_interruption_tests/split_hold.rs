@@ -52,6 +52,9 @@ fn ready(view: &mut SnapshotView) {
 fn split(view: &mut SnapshotView, window: &mut Window, cx: &mut Context<SnapshotView>) {
     let target = ActionTarget::capture(&view.browser_state).unwrap();
     let direction = SplitDirection::Right;
+    // An ⌥ split: these tests pin the hold of a split that skips the
+    // new-pane picker (#922), whose keys go to the new shell.
+    view.new_pane.plain = true;
     assert!(view.dispatch_captured_pane_action(&target, Action::Split { direction }, window, cx));
 }
 /// The worker's answer for this split: the pane it created, or `None` when

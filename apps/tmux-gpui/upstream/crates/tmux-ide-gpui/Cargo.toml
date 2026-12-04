@@ -103,5 +103,9 @@ name = "chat_gallery"
 required-features = ["visual-capture"]
 
 [[example]]
+name = "new_pane_gallery"
+required-features = ["visual-capture"]
+
+[[example]]
 name = "chat_playground"
 required-features = ["chat-playground"]
