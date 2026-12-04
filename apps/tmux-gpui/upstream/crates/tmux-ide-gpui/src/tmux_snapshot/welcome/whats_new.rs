@@ -12,7 +12,6 @@ pub(in crate::tmux_snapshot) const RELEASES: &[(&str, &[&str])] = &[
         "0.1.24",
         &[
             "Split with ⌘D and choose what the new pane is: a terminal, a chat, or a command you type.",
-            "⌘K, then \"new\", opens the same list to the right, below or in a new window.",
             "Chat panes (preview) fit narrow panes. Pictures in chat come in a later version.",
             "Forward port… in Commands opens a remote dev server on this Mac.",
             "Saved machines on slow SSH links stay connected, and Home reconnects after a restart.",
