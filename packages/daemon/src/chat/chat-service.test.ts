@@ -182,13 +182,18 @@ describe("ChatService", () => {
     services.push(chats);
     const created = await chats.create({ harness: "custom", cwd });
     if (!created.ok) throw new Error(created.reason);
+    await created.session.prompt({ viewer: "v", text: "refuse please" });
+    await created.session.settled();
     await created.session.prompt({ viewer: "v", text: "signedout please" });
     await created.session.settled();
+    await created.session.prompt({ viewer: "v", text: "exit now" });
+    await created.session.settled();
     const errors = created.session.snapshot().items.filter((item) => item.type === "error");
-    expect(errors).toMatchObject([
-      {
-        text: "Agent error: Authentication required\nClaude Code isn't logged in. Run claude in a terminal and log in, then send your message again.",
-      },
+    expect(errors.map((item) => (item.type === "error" ? item.text : ""))).toEqual([
+      "Agent error: Internal error",
+      "Agent error: Authentication required\nClaude Code isn't logged in. Run claude in a terminal and log in, then send your message again.",
+      // The agent had answered: a later exit is no start failure, and names no install.
+      "The agent exited with code 3.\nfatal: fake agent crashed",
     ]);
   });
 

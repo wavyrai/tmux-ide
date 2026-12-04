@@ -13,6 +13,7 @@
 //   allowonly   asks for a permission offering only allow options
 //   flood       writes 2 MiB of JSON with no newline
 //   signedout   refuses the turn with ACP's authRequired error (-32000)
+//   refuse      refuses the turn with an internal error (-32603)
 //   (other)     echoes the prompt text
 // FAKE_ACP_LOG: append every message received as one JSON line, and a
 // {"sent":"prompt-result"} line just before each turn's result goes out.
@@ -276,6 +277,10 @@ async function handle(message) {
       .join("");
     if (text.split(" ")[0] === "signedout") {
       send({ id: message.id, error: { code: -32000, message: "Authentication required" } });
+      return;
+    }
+    if (text.split(" ")[0] === "refuse") {
+      send({ id: message.id, error: { code: -32603, message: "Internal error" } });
       return;
     }
     const stopReason = await runTurn(text);

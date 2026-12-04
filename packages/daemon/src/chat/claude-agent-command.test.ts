@@ -1,20 +1,31 @@
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, sep } from "node:path";
-import { pathToFileURL } from "node:url";
-import { afterEach, describe, expect, it } from "vitest";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { afterAll, afterEach, describe, expect, it } from "vitest";
+import { createFixtureReaper } from "./__fixtures__/fixture-reaper.js";
 import { CLAUDE_CODE_HARNESS } from "./chat-service.js";
 import {
   CLAUDE_AGENT_BIN,
   CLAUDE_AGENT_PACKAGE,
+  probeClaudeAgent,
   resolveClaudeAgentCommand,
 } from "./claude-agent-command.js";
 
 const repoRoot = new URL("../../../../", import.meta.url);
+const FIXTURE = fileURLToPath(new URL("./__fixtures__/fake-acp-agent.mjs", import.meta.url));
 const dirs: string[] = [];
+const reaper = createFixtureReaper();
 
-afterEach(() => {
+afterEach(async () => {
+  await reaper.reap();
   while (dirs.length > 0) rmSync(dirs.pop()!, { recursive: true, force: true });
+});
+
+afterAll(() => {
+  const left = reaper.alive();
+  reaper.dispose();
+  expect(left).toEqual([]);
 });
 
 describe("Claude Code's chat agent (#933)", () => {
@@ -63,5 +74,33 @@ describe("Claude Code's chat agent (#933)", () => {
     const cli = readFileSync(new URL("bin/cli.js", repoRoot), "utf8");
     expect(cli).toContain(CLAUDE_AGENT_PACKAGE);
     expect(cli).not.toContain("useBundledClaudeCli");
+  });
+
+  it("doctor's probe: an agent that answers initialize, and one that isn't there", async () => {
+    const env = { ...process.env, ...reaper.env };
+    const cwd = tmpdir();
+    expect(
+      await probeClaudeAgent(
+        { source: "bundled", command: process.execPath, args: [FIXTURE], version: "0.0.0" },
+        { env, cwd },
+      ),
+    ).toEqual({ kind: "answered", agent: null });
+    expect(
+      await probeClaudeAgent(
+        { source: "path", command: CLAUDE_AGENT_BIN, args: [] },
+        { env: { PATH: "/nonexistent" }, cwd },
+      ),
+    ).toMatchObject({ kind: "not_started", exit: { kind: "spawn_failed" } });
+    expect(
+      await probeClaudeAgent(
+        {
+          source: "bundled",
+          command: process.execPath,
+          args: ["-e", "setTimeout(() => {}, 5000)"],
+          version: "0.0.0",
+        },
+        { env, cwd, timeoutMs: 200 },
+      ),
+    ).toEqual({ kind: "silent", afterMs: 200 });
   });
 });
