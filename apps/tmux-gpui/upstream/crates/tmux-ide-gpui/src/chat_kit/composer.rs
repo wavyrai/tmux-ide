@@ -50,6 +50,13 @@ fn is_image(path: &std::path::Path) -> bool {
         .is_some_and(|e| IMAGE_EXTENSIONS.contains(&e.to_ascii_lowercase().as_str()))
 }
 
+/// Whether the composer takes pictures: the attach button, the paste and
+/// drop hint, and image pastes. Off for 2.9.30, because nothing sends a
+/// chat's pictures yet (owner decision, 3 Dec: "yes lets first get this
+/// release out and then ship it after that, its also still an alpa"). #900
+/// turns it back on.
+pub(crate) const IMAGE_INPUT: bool = false;
+
 /// Takes the attachment at an index back off.
 pub(crate) type OnRemove = Rc<dyn Fn(usize, &mut Window, &mut App)>;
 
@@ -89,13 +96,13 @@ pub(crate) fn view(composer: Composer, on: Handlers, theme: &Theme) -> Div {
         attach,
         remove,
     } = on;
-    let row = div()
-        .flex()
-        .items_center()
-        .gap(px(4.))
-        .child(
+    let row = div().flex().items_center().gap(px(4.));
+    let row = match IMAGE_INPUT {
+        false => row,
+        true => row.child(
             div()
                 .id("chat-attach")
+                .debug_selector(|| "chat-attach".into())
                 .w(px(26.))
                 .h(px(24.))
                 .flex()
@@ -106,11 +113,13 @@ pub(crate) fn view(composer: Composer, on: Handlers, theme: &Theme) -> Div {
                 .hover(|b| b.bg(theme.element_hover))
                 .on_click(move |_, window, cx| attach(window, cx))
                 .child(style::icon(glyph::Image, 14., theme.text_muted)),
-        )
-        // The hint is secondary: it shortens, with its full text in a
-        // tooltip, and goes when the pane is narrow, before the button gives
-        // up its label. A notice stays at every width.
-        .child(match narrow && !notice {
+        ),
+    };
+    // The hint is secondary: it shortens, with its full text in a tooltip,
+    // and goes when the pane is narrow, before the button gives up its
+    // label, or when there is none. A notice stays at every width.
+    let row = row
+        .child(match (narrow || hint.is_empty()) && !notice {
             true => div().flex_1().into_any_element(),
             false => {
                 let full = SharedString::from(hint);

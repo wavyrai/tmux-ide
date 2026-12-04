@@ -10,6 +10,7 @@ mod machine_edit;
 mod machine_remove;
 mod navigation_commands;
 mod new_agent;
+pub(super) mod new_pane_rows;
 pub(super) mod palette;
 mod pane_commands;
 pub(super) mod plugins;
@@ -47,6 +48,11 @@ pub(super) enum Target {
         captured: Option<super::pane_actions::Target>,
         action: pane_commands::Action,
     },
+    NewPane {
+        captured: Option<super::pane_actions::Target>,
+        kind: new_pane_rows::Kind,
+        place: new_pane_rows::Place,
+    },
     Machine {
         id: String,
         revision: u64,
@@ -79,6 +85,18 @@ pub(super) enum Target {
 pub(super) struct Row {
     target: Target,
     label: String,
+}
+#[cfg(test)]
+impl Row {
+    pub(in crate::tmux_snapshot) fn label(&self) -> &str {
+        &self.label
+    }
+    pub(in crate::tmux_snapshot) fn command(&self) -> Option<Action> {
+        match &self.target {
+            Target::Command(action) => Some(*action),
+            _ => None,
+        }
+    }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Mode {
@@ -117,6 +135,7 @@ pub(super) struct Picker {
     selected: usize,
     request: u64,
     scroll: ScrollHandle,
+    place: new_pane_rows::Place,
 }
 fn rows(state: &browser::State, query: &str) -> Vec<Row> {
     let query: String = query.chars().take(256).collect();
@@ -273,7 +292,7 @@ fn current(state: &browser::State, target: &Target) -> bool {
                 && p.roster.available(key)
                 && p.roster.rows.iter().any(|r| r.key == *key && r.attention)
         }),
-        Target::PaneAction { captured, .. } => captured
+        Target::PaneAction { captured, .. } | Target::NewPane { captured, .. } => captured
             .as_ref()
             .is_some_and(|target| target.current(state)),
         Target::FleetServer(token) => token.as_ref().is_some_and(|token| {
@@ -544,6 +563,7 @@ impl SnapshotView {
                     self.developer_mode.enabled,
                     self.cursor_motion.enabled,
                 );
+                rows.extend(commands::new_pane_rows(self.new_pane_asks(), ""));
                 rows.extend(port_forward::command_rows(&self.port_forwards, ""));
                 rows
             } else if mode == Mode::ForwardPort {
@@ -560,6 +580,7 @@ impl SnapshotView {
             selected: 0,
             request: self.browser_request,
             scroll: ScrollHandle::new(),
+            place: Default::default(),
         });
         if let Some(picker) = &mut self.picker {
             navigation_commands::retain_palette_scope(&mut picker.rows, self.palette.active);
@@ -576,6 +597,7 @@ impl SnapshotView {
             self.cancel_palette();
         }
         let theme = self.theme();
+        let asks = self.new_pane_asks();
         let Some(picker) = &mut self.picker else {
             return;
         };
@@ -618,6 +640,7 @@ impl SnapshotView {
                 self.developer_mode.enabled,
                 self.cursor_motion.enabled,
             );
+            rows.extend(commands::new_pane_rows(asks, picker.search.read(cx).text()));
             rows.extend(port_forward::command_rows(
                 &self.port_forwards,
                 picker.search.read(cx).text(),
@@ -634,7 +657,10 @@ impl SnapshotView {
         } else if let Some(session) = picker.plugins.as_ref() {
             plugins::rows(session, picker.search.read(cx).text())
         } else {
-            rows(&self.browser_state, picker.search.read(cx).text())
+            let text = picker.search.read(cx).text();
+            let mut found = rows(&self.browser_state, text);
+            found.extend(new_pane_rows::rows(&self.browser_state, text, picker.place));
+            found
         };
         navigation_commands::retain_palette_scope(&mut picker.rows, self.palette.active);
         navigation_commands::bind(&mut picker.rows, picker.search.entity_id());
@@ -744,6 +770,15 @@ impl SnapshotView {
             self.choose_pane_command(captured.as_ref(), *action, window, cx);
             return;
         }
+        if let Target::NewPane {
+            captured: Some(captured),
+            kind,
+            place,
+        } = &target
+        {
+            self.choose_palette_new_pane(captured, *kind, *place, window, cx);
+            return;
+        }
         if let Target::FleetServer(Some(token)) = &target {
             if self
                 .picker
@@ -760,6 +795,7 @@ impl SnapshotView {
                 Action::ToggleSidebar
                     | Action::DeveloperMode(_)
                     | Action::CursorMotion(_)
+                    | Action::NewPaneAsks(_)
                     | Action::CopyDiagnostics
                     | Action::Shortcuts
                     | Action::Help
@@ -794,6 +830,10 @@ impl SnapshotView {
                 }
                 Action::CursorMotion(enabled) => {
                     self.set_cursor_motion(enabled, cx);
+                    self.open_picker_mode(Mode::Commands, window, cx);
+                }
+                Action::NewPaneAsks(ask) => {
+                    self.set_new_pane_asks(ask, cx);
                     self.open_picker_mode(Mode::Commands, window, cx);
                 }
                 Action::Fonts => self.open_picker_mode(Mode::Font, window, cx),
@@ -887,6 +927,7 @@ impl SnapshotView {
                 | Target::Font(_)
                 | Target::FleetServer(_)
                 | Target::PaneAction { .. }
+                | Target::NewPane { .. }
                 | Target::Attention { .. }
                 | Target::Theme(_)
                 | Target::Command(_)

@@ -25,7 +25,11 @@ use std::any::Any;
 use std::collections::BTreeMap;
 
 /// Every panel kind, in the order they are asked about a pane.
-const KINDS: &[&dyn PanelKind] = &[&super::reader::Kind, &super::chat::Kind];
+const KINDS: &[&dyn PanelKind] = &[
+    &super::reader::Kind,
+    &super::chat::Kind,
+    &super::new_pane::Kind,
+];
 
 /// What a kind does with a pane.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -84,6 +88,11 @@ pub(in crate::tmux_snapshot) trait Panel {
     }
     /// Whether one of the panel's own fields holds the keyboard: its
     /// [`Panel::focus`], or a field it shows in the header.
+    /// Text from a paste or the input method while this pane is selected
+    /// and no field of the panel's own has the keyboard. True when taken.
+    fn text(&mut self, _: &str, _: &mut App) -> bool {
+        false
+    }
     fn holds_focus(&self, window: &Window, cx: &App) -> bool {
         self.focus(cx)
             .is_some_and(|focus| focus.contains_focused(window, cx))
@@ -274,6 +283,26 @@ impl SnapshotView {
             window.prevent_default();
         }
         handled
+    }
+
+    /// Committed text for the selected pane's panel: true when the panel
+    /// took it. It never reaches the program below either way.
+    pub(in crate::tmux_snapshot) fn panel_text(
+        &mut self,
+        text: &str,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(pane) = self.browser_state.selected_pane.clone() else {
+            return false;
+        };
+        if !self.is_panel_pane(&pane) {
+            return false;
+        }
+        self.open_panel(&pane, cx);
+        self.panels
+            .open
+            .get_mut(&pane)
+            .is_some_and(|panel| panel.text(text, cx))
     }
 
     /// Opens the panel for `pane` if its kind claims it and it is not open

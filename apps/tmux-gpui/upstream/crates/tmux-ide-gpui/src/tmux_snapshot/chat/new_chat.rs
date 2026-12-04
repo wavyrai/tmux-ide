@@ -9,8 +9,6 @@
 //! - The daemon answers with the chat's id. The pane whose chat badge names
 //!   it is selected, and once its panel is open the composer gets the
 //!   keyboard. A pane that shows up before its badge is left alone.
-// No entry calls this until the new-pane picker lands (#922, step 2).
-#![cfg_attr(not(test), allow(dead_code))]
 use super::super::{SnapshotView, browser, browser_ui::Selection, pane_actions};
 use gpui::*;
 use herdr_client::tmux_daemon::{

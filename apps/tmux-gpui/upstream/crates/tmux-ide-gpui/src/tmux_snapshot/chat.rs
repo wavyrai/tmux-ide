@@ -308,7 +308,7 @@ impl SnapshotView {
 
 #[cfg(test)]
 #[path = "chat/tests.rs"]
-mod tests;
+pub(super) mod tests;
 
 #[cfg(test)]
 #[path = "chat/lane_tests.rs"]

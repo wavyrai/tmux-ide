@@ -10,7 +10,11 @@ pub(crate) const COMPACT_BELOW: f32 = 620.;
 /// Below this pane width the composer's buttons keep only their icon, with
 /// the label in a tooltip, and the hint beside them goes (#929 C2).
 pub(crate) const NARROW_BELOW: f32 = 440.;
-const PASTE_HINT: &str = "Paste or drop images";
+/// The idle hint: none while the composer takes no pictures (`IMAGE_INPUT`).
+const PASTE_HINT: &str = match super::composer::IMAGE_INPUT {
+    true => "Paste or drop images",
+    false => "",
+};
 /// The longest title taken from the first message, in characters.
 const TITLE_MAX: usize = 60;
 /// A chat's name until its first message is sent (#895 decision 11).

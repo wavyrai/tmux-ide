@@ -147,17 +147,17 @@ impl Render for Root {
     }
 }
 
-struct Open<'a> {
-    view: Entity<SnapshotView>,
-    receiver: mpsc::Receiver<browser::Command>,
+pub(in crate::tmux_snapshot) struct Open<'a> {
+    pub(in crate::tmux_snapshot) view: Entity<SnapshotView>,
+    pub(in crate::tmux_snapshot) receiver: mpsc::Receiver<browser::Command>,
     lane: FakeLane,
-    cx: &'a mut VisualTestContext,
+    pub(in crate::tmux_snapshot) cx: &'a mut VisualTestContext,
 }
 
 /// The app's window (cached under its root) with a 60 and a 19 by 9 pane: a chat
 /// on `pane-a` when `chat`, a terminal on `pane-b`. `pane-a` is selected and
 /// clicked into, as a terminal.
-fn open(cx: &mut TestAppContext, chat: bool) -> Open<'_> {
+pub(in crate::tmux_snapshot) fn open(cx: &mut TestAppContext, chat: bool) -> Open<'_> {
     let lane = FakeLane::default();
     let spawn_lane = lane.clone();
     cx.update(|cx| {
@@ -273,17 +273,17 @@ fn stage(view: &mut SnapshotView, window: &mut Window, cx: &mut Context<Snapshot
     );
 }
 
-fn draw(cx: &mut VisualTestContext) {
+pub(in crate::tmux_snapshot) fn draw(cx: &mut VisualTestContext) {
     cx.update(|window, cx| window.draw(cx).clear(cx));
 }
 
 /// One pass of the window's UI task, as a lane's wake runs it.
-fn tick(view: &Entity<SnapshotView>, cx: &mut VisualTestContext) {
+pub(in crate::tmux_snapshot) fn tick(view: &Entity<SnapshotView>, cx: &mut VisualTestContext) {
     cx.update(|_, cx| view.update(cx, |view, cx| view.tick_chat(cx)));
 }
 
 /// What reached any pane's program, as `pane:input`.
-fn inputs(receiver: &mpsc::Receiver<browser::Command>) -> Vec<String> {
+pub(in crate::tmux_snapshot) fn inputs(receiver: &mpsc::Receiver<browser::Command>) -> Vec<String> {
     receiver
         .try_iter()
         .filter_map(|c| match c {

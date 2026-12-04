@@ -294,6 +294,9 @@ impl ChatPane {
     /// Pictures on the clipboard become attachments; anything else is the
     /// field's to paste.
     fn paste(&mut self, _: &input::Paste, _: &mut Window, cx: &mut Context<Self>) {
+        if !composer::IMAGE_INPUT {
+            return;
+        }
         let Some(item) = cx.read_from_clipboard() else {
             return;
         };
