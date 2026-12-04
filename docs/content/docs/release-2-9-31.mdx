@@ -1,0 +1,43 @@
+---
+title: tmux-ide 2.9.31
+metaTitle: "What's new in 2.9.31"
+description: "Chat works on a fresh install: tmux-ide ships Claude Code's chat agent, and a chat that can't start says how to fix it."
+---
+
+`2.9.31` is a CLI/daemon fix release for agent chats. In 2.9.30 a chat needed
+Claude Code's chat agent, and nothing installed it, so on a fresh install every
+chat stopped and said the agent exited. 2.9.31 ships the agent with tmux-ide.
+
+## Agent chats (preview)
+
+- tmux-ide installs Claude Code's chat agent,
+  `@agentclientprotocol/claude-agent-acp` 0.114.0, with itself. The daemon runs
+  it with tmux-ide's own Node. You no longer need
+  `npm i -g @agentclientprotocol/claude-agent-acp`.
+- A `claude-agent-acp` on your PATH is used only when tmux-ide's own copy is
+  missing.
+- The agent comes with its own Claude Code binary, so an install takes about
+  400 MB more disk.
+- Chats still use your own Claude login. Log in with `claude` first.
+- When the agent can't start, the chat says why and names the fix, for example
+  "Chat couldn't start Claude Code's chat agent: it isn't installed. Run: npm i
+  -g @agentclientprotocol/claude-agent-acp".
+- When Claude Code refuses a message because it isn't logged in, the chat adds
+  "Claude Code isn't logged in. Run claude in a terminal and log in, then send
+  your message again."
+
+## doctor --agents
+
+`tmux-ide doctor --agents` checks only the agents: which chat agent a chat
+runs, whether it starts and answers, and the Claude login chats use. The Mac
+app already suggests this command when a chat can't start. `tmux-ide doctor`
+shows the same rows.
+
+## Updating
+
+Update with `tmux-ide update` or rerun the installer, on each machine that runs
+tmux. A running older daemon restarts on 2.9.31 by itself; your tmux sessions
+keep running.
+
+Full list of changes:
+[CHANGELOG.md](https://github.com/wavyrai/tmux-ide/blob/main/CHANGELOG.md).
