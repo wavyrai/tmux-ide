@@ -1,0 +1,44 @@
+# Rebuilds tmux-ide.com when the open repo publishes a release or changes
+# what the site reads from it (docs and release notes, installers, version,
+# README install command, SKILL.md). The site resolves the open repo's main
+# at build time, so the rebuild picks the change up.
+#
+# The deploy hook URL lives only in the open repo's Actions secret
+# WEBSITE_DEPLOY_HOOK_URL (Vercel: project Settings > Git > Deploy Hooks).
+# Nothing here names the site's repository.
+name: Website rebuild
+
+on:
+  release:
+    types: [published]
+  push:
+    branches: [main]
+    paths:
+      - "docs/**"
+      - "package.json"
+      - "README.md"
+      - "skill/SKILL.md"
+
+permissions: {}
+
+concurrency:
+  group: website-rebuild
+  cancel-in-progress: false
+
+jobs:
+  rebuild:
+    name: Request a website rebuild
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Call the deploy hook
+        env:
+          WEBSITE_DEPLOY_HOOK_URL: ${{ secrets.WEBSITE_DEPLOY_HOOK_URL }}
+        run: |
+          if [ -z "$WEBSITE_DEPLOY_HOOK_URL" ]; then
+            echo "::warning::WEBSITE_DEPLOY_HOOK_URL is not set; the website was not rebuilt."
+            exit 0
+          fi
+          curl --fail --silent --show-error --retry 3 --max-time 30 \
+            -X POST "$WEBSITE_DEPLOY_HOOK_URL" > /dev/null
+          echo "Website rebuild requested for ${GITHUB_EVENT_NAME} at ${GITHUB_SHA}."
