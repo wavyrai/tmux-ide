@@ -1,5 +1,4 @@
 import type { BaseLayoutProps } from "fumadocs-ui/layouts/shared";
-import { AsciiWordmark } from "@/components/ascii-wordmark";
 
 export const gitConfig = {
   user: "wavyrai",
@@ -9,16 +8,7 @@ export const gitConfig = {
 
 export function baseOptions(): BaseLayoutProps {
   return {
-    nav: {
-      // Wordmark only; the app icon stays for the favicon and social cards.
-      // The link's accessible name reads "tmux-ide home".
-      title: (
-        <span className="flex items-center">
-          <AsciiWordmark size="nav" />
-          <span className="sr-only"> home</span>
-        </span>
-      ),
-    },
+    nav: { title: "tmux-ide docs", url: "/docs" },
     githubUrl: `https://github.com/${gitConfig.user}/${gitConfig.repo}`,
   };
 }

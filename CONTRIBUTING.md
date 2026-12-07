@@ -52,7 +52,7 @@ resource bounds and evidence requirements.
 - `pnpm test:daemon-bun` and `pnpm test:tui-renderer` select their separate Bun suites.
 - `pnpm typecheck:workspace` checks package types; `pnpm build` bundles the CLI.
 - Live tests require their declared tmux/native prerequisites; a skipped platform case is not a qualification pass.
-- `pnpm docs:build` validates the docs app production build.
+- `pnpm docs:build` builds the docs preview app.
 
 Run a focused Vitest test from its owning package so that its configuration and
 runner exclusions apply. An unconfigured repository-root `vitest` search can
@@ -99,11 +99,11 @@ instance within this worktree.
 
 ## Docs and demo
 
-- The website lives in `docs/`; `pnpm docs:build` builds it and runs every site
-  check. Follow [the writing guide](docs/contributing/writing-guide.md) and keep
-  [the product-truth ledger](docs/contributing/product-truth-ledger.md) current.
-- `pnpm demo:tui` regenerates the animated demo from the production components;
-  the docs build fails when it is out of date.
+- The docs pages live in `docs/content/docs`. tmux-ide.com builds them from
+  this repo's `main`, so a merged docs change ships on the next website build.
+- `pnpm docs` serves a local preview of the docs at `http://localhost:3000/docs`;
+  `pnpm docs:build` builds it. Follow [the writing guide](docs/contributing/writing-guide.md)
+  and keep [the product-truth ledger](docs/contributing/product-truth-ledger.md) current.
 - `pnpm gallery:tui` opens real app components over fixture data, without
   touching your daemon or tmux sessions. See
   [the gallery guide](scripts/tui-gallery/README.md).

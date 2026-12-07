@@ -1,39 +1,41 @@
 # Docs
 
-This is the documentation app for `tmux-ide`. It is a Next.js site built with Fumadocs and published as the project docs surface.
+This folder holds the tmux-ide documentation and a small app to preview it.
 
-## Commands
+- `content/docs/`: the docs pages and release notes, as MDX. The sidebar order
+  is in `content/docs/meta.json`.
+- `public/install.sh` and `public/install-native-alpha.sh`: the installers
+  served at `tmux-ide.com/install.sh` and `tmux-ide.com/install-native-alpha.sh`.
+  Release PRs update the pins in them.
+- `public/tui-demo.svg` and `public/tui-demo-light.svg`: the animated app demo
+  that the root README and the demo page show.
+- `adr/`, `contributing/`, `guides/`, `product/`: repo docs for contributors.
+  The website does not serve them.
+
+tmux-ide.com is built outside this repo. Each website build pulls
+`content/docs`, the installers and a few root files from this repo's `main`,
+so a merged docs change ships on the next website build. The website renders
+the pages in its own design; the preview app here is for checking content.
+
+## Preview the docs
 
 ```bash
 pnpm install --frozen-lockfile
-pnpm docs
-pnpm docs:build
+pnpm docs          # dev server at http://localhost:3000/docs
+pnpm docs:build    # production build of the preview app
 ```
 
-Open the local site at `http://localhost:3000` after starting `pnpm docs`.
+The preview app is a minimal Fumadocs site:
 
-## Maintenance Notes
+| Path                      | What it is                                                    |
+| ------------------------- | ------------------------------------------------------------- |
+| `app/docs`                | The docs layout and pages                                     |
+| `app/llms.mdx`            | The markdown twin of each page (`/docs/<page>.mdx`)           |
+| `app/api/search/route.ts` | Search                                                        |
+| `source.config.ts`        | Frontmatter schema and MDX options                            |
+| `lib/source.ts`           | The content source, and the MDX-to-markdown conversion        |
+| `mdx-components.tsx`      | The components pages can use (`CopyAgentPrompt`, the figures) |
+| `components/`             | Those components, the page actions and the icon sprite        |
 
-- Content pages live under `content/docs/`.
-- The docs navigation is defined in `content/docs/meta.json`.
-- Root-level `pnpm docs:build` delegates to this app's production build and is part of the release check path.
-- Keep docs changes aligned with CLI behavior changes in the main package.
-
-## Explore
-
-In the project, you can see:
-
-- `lib/source.ts`: Code for content source adapter, [`loader()`](https://fumadocs.dev/docs/headless/source-api) provides the interface to access your content.
-- `lib/layout.shared.tsx`: Shared options for layouts, optional but preferred to keep.
-
-| Route                     | Description                                            |
-| ------------------------- | ------------------------------------------------------ |
-| `app/(home)`              | The route group for your landing page and other pages. |
-| `app/docs`                | The documentation layout and pages.                    |
-| `app/api/search/route.ts` | The Route Handler for search.                          |
-
-### Fumadocs MDX
-
-A `source.config.ts` config file is included for frontmatter and content-source behavior.
-
-Read the [Introduction](https://fumadocs.dev/docs/mdx) for further details.
+Third-party icons and marks in `components/` and `public/marks/` are listed in
+`THIRD_PARTY_NOTICES.md`.

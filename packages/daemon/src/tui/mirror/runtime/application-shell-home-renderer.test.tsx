@@ -3,8 +3,7 @@ import type { InteractionReceipt } from "@tmux-ide/contracts";
 import { MouseButtons } from "@opentui/core/testing";
 import { describe, expect, it } from "bun:test";
 import { createSignal } from "solid-js";
-import { readFileSync } from "node:fs";
-import { APPLICATION_HOME_WORDMARK } from "../ui/home-wordmark.ts";
+import { APPLICATION_HOME_WORDMARK, APPLICATION_HOME_WORDMARK_WIDTH } from "../ui/home-wordmark.ts";
 
 import { createSemanticThemeSnapshot } from "../theme.ts";
 import { clipTerminal } from "../terminal-text.ts";
@@ -39,15 +38,9 @@ function homeProps(
 }
 
 describe("compact production Home presentation", () => {
-  it("reuses the exact marketing-site ASCII wordmark", () => {
-    const svg = readFileSync(
-      new URL("../../../../../../docs/public/ascii-wordmark.svg", import.meta.url),
-      "utf8",
-    );
-    const rows = [...svg.matchAll(/<text x="0" y="\d+">([^<]*)<\/text>/gu)].map(
-      (match) => match[1],
-    );
-    expect(APPLICATION_HOME_WORDMARK).toEqual(rows);
+  it("sizes the ASCII wordmark layout by its widest row", () => {
+    const widest = Math.max(...APPLICATION_HOME_WORDMARK.map((row) => [...row].length));
+    expect(APPLICATION_HOME_WORDMARK_WIDTH).toBe(widest);
   });
   it("reserves the ASCII logo for an observed empty fleet, not loading or search results", async () => {
     for (const [phase, query, expected] of [

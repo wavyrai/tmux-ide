@@ -145,7 +145,7 @@ agents created from the app also start it (`lib/fleet-lifecycle-authority.ts`).
 
 ## Enforcement
 
-`docs/scripts/check-product-docs.mjs` (run by `pnpm docs:build`) checks:
+The website's build runs a product-docs check against these pages. It checks:
 
 - `commands.mdx`, `templates.mdx` and the current release page name the package version;
 - every public command in `tmux-ide --help` appears in `commands.mdx`;
