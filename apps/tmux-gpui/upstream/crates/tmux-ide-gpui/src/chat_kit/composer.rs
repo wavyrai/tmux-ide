@@ -53,8 +53,9 @@ fn is_image(path: &std::path::Path) -> bool {
 /// Whether the composer takes pictures: the attach button, the paste and
 /// drop hint, and image pastes. Off for 2.9.30, because nothing sends a
 /// chat's pictures yet (owner decision, 3 Dec: "yes lets first get this
-/// release out and then ship it after that, its also still an alpa"). #900
-/// turns it back on.
+/// release out and then ship it after that, its also still an alpa"). The
+/// chat-images cards after #900 turn it back on; #900 itself only uploads
+/// terminal pastes and drops.
 pub(crate) const IMAGE_INPUT: bool = false;
 
 /// Takes the attachment at an index back off.
