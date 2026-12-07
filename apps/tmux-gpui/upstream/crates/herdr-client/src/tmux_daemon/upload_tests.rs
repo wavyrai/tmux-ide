@@ -328,8 +328,11 @@ fn a_413_is_too_large_and_other_statuses_are_refused() {
 fn an_answer_that_fails_validation_is_malformed() {
     type Edit = fn(&mut Value, &[u8]);
     let id = sha(PNG);
-    let cases: [(&str, Edit); 14] = [
+    let cases: [(&str, Edit); 15] = [
         ("status", |v, _| v["status"] = "error".into()),
+        ("id not the file's", |v, _| {
+            v["upload"]["id"] = sha(b"other").into()
+        }),
         ("sha of other bytes", |v, _| {
             let other = sha(b"other");
             v["upload"]["id"] = other.clone().into();
