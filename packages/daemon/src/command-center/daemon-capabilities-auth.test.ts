@@ -204,4 +204,30 @@ describe("daemon capability negotiation", () => {
     const bare = createApp({ remoteAccess: { ownerToken: OWNER } });
     expect((await read(bare, "?chatLane=1")).capabilities).not.toHaveProperty("chatLane");
   });
+  it("advertises uploads only on opt-in, only where the route is mounted, only with an owner token", async () => {
+    const read = async (target: ReturnType<typeof createApp>, query: string) =>
+      target.request(`/api/v2/capabilities${query}`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${OWNER}`, "Content-Type": "application/json" },
+        body: "{}",
+      });
+    const app = createApp({ remoteAccess: { ownerToken: OWNER }, uploads: {} });
+    expect((await (await read(app, "")).json()).capabilities).not.toHaveProperty("uploads");
+    expect((await (await read(app, "?uploads=1")).json()).capabilities.uploads).toEqual({
+      version: 1,
+      path: "/api/v2/uploads",
+      maxBytes: 32 * 1024 * 1024,
+    });
+    expect(
+      (await (await read(app, "?uploads=1&portForward=1")).json()).capabilities.uploads,
+    ).toBeDefined();
+    const bare = createApp({ remoteAccess: { ownerToken: OWNER } });
+    expect((await (await read(bare, "?uploads=1")).json()).capabilities).not.toHaveProperty(
+      "uploads",
+    );
+    const ownerless = createApp({ remoteAccess: { ownerToken: null }, uploads: {} });
+    const refused = await read(ownerless, "?uploads=1");
+    expect(refused.status).toBe(503);
+    expect(await refused.text()).not.toContain("uploads");
+  });
 });
