@@ -16,7 +16,8 @@ itself, once per machine.
   `~/.local/share/tmux-ide/agents/claude-acp`, or
   `$XDG_DATA_HOME/tmux-ide/agents/claude-acp` when `XDG_DATA_HOME` is set.
   That takes a few seconds, and the chat shows "Installing Claude Code's chat
-  agent…". Later chats, and later tmux-ide versions, use the same copy.
+  agent…". Later chats, and later tmux-ide versions, use the same copy. Each
+  agent version gets its own folder there.
 - The copy is about 76 MB. It leaves out the agent's own Claude Code binary, and
   the tmux-ide package itself doesn't grow.
 - You no longer need `npm i -g @agentclientprotocol/claude-agent-acp`. A

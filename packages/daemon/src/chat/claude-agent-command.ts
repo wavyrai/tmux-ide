@@ -1,5 +1,14 @@
 import { execFile, spawn } from "node:child_process";
-import { existsSync, readFileSync, realpathSync, renameSync, rmSync, mkdirSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  statSync,
+} from "node:fs";
 import { delimiter, dirname, isAbsolute, join, resolve } from "node:path";
 import { z } from "zod";
 import { ACP_PROTOCOL_VERSION } from "./acp-schema.js";
@@ -10,7 +19,9 @@ import { claudeCommands } from "./claude-login.js";
  * Claude Code's chat agent (the ACP adapter), #933. tmux-ide doesn't ship it:
  * the daemon installs one pinned copy per machine into a shared directory
  * outside the release folders, without the adapter's own Claude Code binary
- * (`--omit=optional`), and runs it with the daemon's own Node. The adapter
+ * (`--omit=optional`), and runs it with the daemon's own Node. Each version
+ * has its own subdirectory, so a new pin never replaces files under an
+ * adapter that is running. The adapter
  * then uses the user's own `claude` (CLAUDE_CODE_EXECUTABLE), which must be
  * new enough. When the shared copy is missing and can't be installed, a
  * `claude-agent-acp` on the PATH runs instead.
@@ -36,7 +47,10 @@ export type ClaudeAgentCommand =
 
 const PATH_COMMAND: ClaudeAgentCommand = { source: "path", command: CLAUDE_AGENT_BIN, args: [] };
 
-/** PURE: the machine's one shared copy, `$XDG_DATA_HOME/tmux-ide/agents/claude-acp`. */
+/**
+ * PURE: the machine's shared copies, `$XDG_DATA_HOME/tmux-ide/agents/claude-acp`,
+ * one subdirectory per adapter version.
+ */
 export function claudeAgentDir(env: NodeJS.ProcessEnv): string {
   const xdg = env.XDG_DATA_HOME?.trim();
   const data =
@@ -50,7 +64,7 @@ const manifestSchema = z.object({
 });
 
 export interface ResolveClaudeAgentOptions {
-  /** The shared copy's directory (`claudeAgentDir`). */
+  /** The shared copies' directory (`claudeAgentDir`). */
   readonly dir: string;
   /** The Node that runs the adapter. */
   readonly execPath?: string;
@@ -58,26 +72,59 @@ export interface ResolveClaudeAgentOptions {
   readonly runtimeIsNode?: boolean;
 }
 
-/** Which adapter a chat runs: the shared copy, else `claude-agent-acp` from the PATH. */
-export function resolveClaudeAgentCommand(options: ResolveClaudeAgentOptions): ClaudeAgentCommand {
-  if (!(options.runtimeIsNode ?? process.versions.bun === undefined)) return PATH_COMMAND;
+const VERSION_DIR = /^\d+\.\d+\.\d+$/u;
+
+/** The adapter's script in one installed copy (`npm --prefix <copy>`), or null when it isn't whole. */
+function installedScript(copy: string): { script: string; version: string } | null {
   try {
-    const manifestPath = join(options.dir, "node_modules", CLAUDE_AGENT_PACKAGE, "package.json");
+    const manifestPath = join(copy, "node_modules", CLAUDE_AGENT_PACKAGE, "package.json");
     const manifest = manifestSchema.parse(JSON.parse(readFileSync(manifestPath, "utf8")));
     const bin = typeof manifest.bin === "string" ? manifest.bin : manifest.bin[CLAUDE_AGENT_BIN];
-    if (bin === undefined) return PATH_COMMAND;
+    if (bin === undefined) return null;
     const script = resolve(dirname(manifestPath), bin);
-    if (!existsSync(script)) return PATH_COMMAND;
+    if (!existsSync(script)) return null;
+    return { script, version: manifest.version };
+  } catch {
+    return null;
+  }
+}
+
+function compareVersions(a: string, b: string): number {
+  const x = a.split(".").map(Number);
+  const y = b.split(".").map(Number);
+  for (let i = 0; i < 3; i += 1) {
+    if (x[i]! !== y[i]!) return x[i]! - y[i]!;
+  }
+  return 0;
+}
+
+/**
+ * Which adapter a chat runs: the pinned version's shared copy, else the
+ * newest other whole copy, else `claude-agent-acp` from the PATH.
+ */
+export function resolveClaudeAgentCommand(options: ResolveClaudeAgentOptions): ClaudeAgentCommand {
+  if (!(options.runtimeIsNode ?? process.versions.bun === undefined)) return PATH_COMMAND;
+  let others: string[] = [];
+  try {
+    others = readdirSync(options.dir)
+      .filter((name) => VERSION_DIR.test(name) && name !== CLAUDE_AGENT_VERSION)
+      .sort((a, b) => compareVersions(b, a));
+  } catch {
+    // No shared copies yet.
+  }
+  for (const name of [CLAUDE_AGENT_VERSION, ...others]) {
+    const copy = join(options.dir, name);
+    const found = installedScript(copy);
+    if (found === null) continue;
     return {
       source: "shared",
       command: options.execPath ?? process.execPath,
-      args: [script],
-      version: manifest.version,
-      dir: options.dir,
+      args: [found.script],
+      version: found.version,
+      dir: copy,
     };
-  } catch {
-    return PATH_COMMAND;
   }
+  return PATH_COMMAND;
 }
 
 /** PURE: the first `x.y.z` in `claude --version`'s output. */
@@ -86,12 +133,7 @@ export function parseClaudeVersion(output: string): string | null {
 }
 
 function versionAtLeast(version: string, minimum: string): boolean {
-  const have = version.split(".").map(Number);
-  const need = minimum.split(".").map(Number);
-  for (let i = 0; i < need.length; i += 1) {
-    if (have[i]! !== need[i]!) return have[i]! > need[i]!;
-  }
-  return true;
+  return compareVersions(version, minimum) >= 0;
 }
 
 /** What `claude --version` said, for the first `claude` that runs. */
@@ -153,9 +195,13 @@ export function claudeCandidates(env: NodeJS.ProcessEnv): string[] {
   });
 }
 
-function runVersion(path: string, env: NodeJS.ProcessEnv): Promise<string | null> {
+function runVersion(
+  path: string,
+  env: NodeJS.ProcessEnv,
+  timeoutMs: number,
+): Promise<string | null> {
   return new Promise((settle) => {
-    execFile(path, ["--version"], { env, timeout: 10_000 }, (error, stdout) => {
+    execFile(path, ["--version"], { env, timeout: timeoutMs }, (error, stdout) => {
       settle(error && stdout === "" ? null : stdout);
     });
   });
@@ -166,9 +212,12 @@ function runVersion(path: string, env: NodeJS.ProcessEnv): Promise<string | null
  * CLAUDE_CODE_EXECUTABLE when set, else the PATH's `claude`, then the places
  * Claude Code installs itself.
  */
-export async function findClaude(env: NodeJS.ProcessEnv): Promise<ClaudeFound> {
+export async function findClaude(
+  env: NodeJS.ProcessEnv,
+  options: { readonly timeoutMs?: number } = {},
+): Promise<ClaudeFound> {
   for (const path of claudeCandidates(env)) {
-    const output = await runVersion(path, env);
+    const output = await runVersion(path, env, options.timeoutMs ?? 10_000);
     if (output !== null) return { kind: "found", path, output };
   }
   return { kind: "missing" };
@@ -177,6 +226,7 @@ export async function findClaude(env: NodeJS.ProcessEnv): Promise<ClaudeFound> {
 export type InstallResult = { readonly ok: true } | { readonly ok: false; readonly reason: string };
 
 export interface InstallClaudeAgentOptions {
+  /** The shared copies' directory (`claudeAgentDir`); the pinned version goes in its own subdirectory. */
   readonly dir: string;
   readonly env: NodeJS.ProcessEnv;
   /** npm's command line; defaults to the npm next to the daemon's Node. */
@@ -216,9 +266,10 @@ export function installArgs(prefix: string): string[] {
 const installing = new Map<string, Promise<InstallResult>>();
 
 /**
- * Installs the pinned adapter into `dir`: npm installs it beside `dir`, and
- * only a finished install replaces the old copy. One install per directory
- * at a time in this process.
+ * Installs the pinned adapter into `<dir>/<version>`: npm installs it beside
+ * that, and only a finished, whole install is renamed into place. Other
+ * versions' copies are left alone, so an adapter that runs keeps its files.
+ * One install per directory at a time in this process.
  */
 export function installClaudeAgent(options: InstallClaudeAgentOptions): Promise<InstallResult> {
   const held = installing.get(options.dir);
@@ -228,9 +279,35 @@ export function installClaudeAgent(options: InstallClaudeAgentOptions): Promise<
   return run;
 }
 
+/** How old a `.partial-*` directory must be before an install treats it as abandoned. */
+const ABANDONED_MS = 60 * 60 * 1000;
+
+/** Removes partial installs a killed daemon or doctor left behind. */
+function removeAbandoned(dir: string): void {
+  let names: string[];
+  try {
+    names = readdirSync(dir);
+  } catch {
+    return;
+  }
+  for (const name of names) {
+    if (!/\.(partial|old)-/u.test(name)) continue;
+    const path = join(dir, name);
+    try {
+      if (Date.now() - statSync(path).mtimeMs > ABANDONED_MS) {
+        rmSync(path, { recursive: true, force: true });
+      }
+    } catch {
+      // Gone already, or not ours to remove.
+    }
+  }
+}
+
 async function runInstall(options: InstallClaudeAgentOptions): Promise<InstallResult> {
+  removeAbandoned(options.dir);
+  const target = join(options.dir, CLAUDE_AGENT_VERSION);
   const suffix = `${process.pid}-${Date.now().toString(36)}`;
-  const partial = `${options.dir}.partial-${suffix}`;
+  const partial = `${target}.partial-${suffix}`;
   const fail = (why: string): InstallResult => {
     rmSync(partial, { recursive: true, force: true });
     return {
@@ -280,13 +357,14 @@ async function runInstall(options: InstallClaudeAgentOptions): Promise<InstallRe
     const last = outcome.stderr.trim().split("\n").at(-1)?.trim();
     return fail(`npm exited with code ${outcome.code}${last ? ` (${last})` : ""}`);
   }
-  if (resolveClaudeAgentCommand({ dir: partial, runtimeIsNode: true }).source !== "shared") {
+  if (installedScript(partial) === null) {
     return fail("npm finished, but the adapter isn't there");
   }
-  const old = `${options.dir}.old-${suffix}`;
+  // Only a broken copy of this version is in the way: a whole one isn't reinstalled.
+  const old = `${target}.old-${suffix}`;
   try {
-    if (existsSync(options.dir)) renameSync(options.dir, old);
-    renameSync(partial, options.dir);
+    if (existsSync(target)) renameSync(target, old);
+    renameSync(partial, target);
   } catch (error) {
     return fail(error instanceof Error ? error.message : String(error));
   } finally {
@@ -314,6 +392,8 @@ export interface PrepareClaudeAgentOptions {
   readonly install?: ((dir: string) => Promise<InstallResult>) | null;
   /** Progress a person can see, such as a chat notice. */
   readonly note?: (text: string) => void;
+  /** How long each `claude --version` may take. */
+  readonly versionTimeoutMs?: number;
 }
 
 export const INSTALLING_NOTICE = `Installing Claude Code's chat agent (${CLAUDE_AGENT_PACKAGE} ${CLAUDE_AGENT_VERSION}), once for this machine…`;
@@ -326,7 +406,11 @@ export const INSTALLING_NOTICE = `Installing Claude Code's chat agent (${CLAUDE_
 export async function prepareClaudeAgent(
   options: PrepareClaudeAgentOptions,
 ): Promise<PreparedClaudeAgent> {
-  const claude = checkClaudeVersion(await findClaude(options.env));
+  const claude = checkClaudeVersion(
+    await findClaude(options.env, {
+      ...(options.versionTimeoutMs !== undefined && { timeoutMs: options.versionTimeoutMs }),
+    }),
+  );
   if (!claude.ok) return claude;
   const dir = options.dir ?? claudeAgentDir(options.env);
   const resolveFrom = (): ClaudeAgentCommand =>

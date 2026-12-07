@@ -10,6 +10,7 @@ import {
   OTHER_HOST,
 } from "./__fixtures__/agent-env-names.js";
 import { createFixtureReaper } from "./__fixtures__/fixture-reaper.js";
+import type { AgentLaunch } from "./agent-process.js";
 import { CLAUDE_CODE_HARNESS, ChatService, type ChatHarness } from "./chat-service.js";
 
 const FIXTURE = fileURLToPath(new URL("./__fixtures__/fake-acp-agent.mjs", import.meta.url));
@@ -241,6 +242,61 @@ describe("ChatService", () => {
     expect(created.session.snapshot().items).toContainEqual(
       expect.objectContaining({ type: "notice", text: "Installing the agent…" }),
     );
+  });
+
+  /** A harness whose preparer waits until the test lets it go, then names `launch`. */
+  function heldHarness(launch: AgentLaunch) {
+    let release!: () => void;
+    const held = new Promise<void>((settle) => (release = settle));
+    let calls = 0;
+    const harness: ChatHarness = {
+      id: "custom",
+      launch: () => async () => {
+        calls += 1;
+        await held;
+        return { ok: true, launch };
+      },
+    };
+    return { harness, release, calls: () => calls };
+  }
+
+  /** An agent that only leaves a mark that it ran. */
+  const marking = (marker: string): AgentLaunch => ({
+    command: process.execPath,
+    args: ["-e", `require("node:fs").writeFileSync(${JSON.stringify(marker)}, "ran")`],
+    env: {},
+  });
+
+  it("starts no agent for a chat closed while its launch was prepared (#933)", async () => {
+    const { cwd } = service();
+    const marker = join(cwd, "agent-ran");
+    const { harness, release } = heldHarness(marking(marker));
+    const chats = new ChatService({ root: join(cwd, "closed"), harnesses: [harness] });
+    services.push(chats);
+    const creating = chats.create({ harness: "custom", cwd });
+    const session = chats.list()[0]!;
+    await chats.close(session.chatId);
+    release();
+    expect(await creating).toMatchObject({ ok: false, reason: "closed" });
+    await new Promise((settle) => setTimeout(settle, 300));
+    expect(existsSync(marker)).toBe(false);
+  });
+
+  it("refuses a second start while the launch is prepared (#933)", async () => {
+    const { cwd } = service();
+    const { harness, release, calls } = heldHarness({
+      command: process.execPath,
+      args: [FIXTURE],
+      env: { ...process.env, ...reaper.env },
+    });
+    const chats = new ChatService({ root: join(cwd, "twice"), harnesses: [harness] });
+    services.push(chats);
+    const creating = chats.create({ harness: "custom", cwd });
+    const again = chats.list()[0]!.start();
+    release();
+    expect(await again).toEqual({ ok: false, reason: "already started" });
+    expect((await creating).ok).toBe(true);
+    expect(calls()).toBe(1);
   });
 
   it("refuses an unknown harness", async () => {

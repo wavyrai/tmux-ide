@@ -2,10 +2,15 @@
  * Unit tests for the doctor's pure "agent integrations" row builder. The row
  * text depends only on a DiscoveredAgent[], so no io is needed here.
  */
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import type { AgentLaunch } from "./chat/agent-process.ts";
 import {
   agentIntegrationRows,
   chatAgentRow,
+  chatAgentRows,
   claudeCodeRow,
   claudeLoginRow,
   daemonProvenanceRow,
@@ -124,6 +129,101 @@ describe("chat agent rows (#933)", () => {
     expect(
       claudeLoginRow({ kind: "subscription", plan: "max", label: "Claude Max subscription" }),
     ).toMatchObject({ pass: true, detail: "Claude Max subscription" });
+  });
+});
+
+describe("the doctor's chat checks, end to end (#933)", () => {
+  /** A machine with `claude` only on the PATH, no CLAUDE_CODE_EXECUTABLE, and no shared copy. */
+  function machine() {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "doctor-933-")));
+    const bin = join(root, "bin");
+    mkdirSync(bin);
+    const claude = join(bin, "claude");
+    writeFileSync(claude, "#!/bin/sh\necho '2.1.334 (Claude Code)'\n");
+    chmodSync(claude, 0o755);
+    const env = { HOME: join(root, "home"), PATH: `${bin}:/usr/bin:/bin` };
+    return { root, claude, env, dir: join(root, "claude-acp") };
+  }
+  const layOut = (copy: string) => {
+    const pkg = join(copy, "node_modules", "@agentclientprotocol", "claude-agent-acp");
+    mkdirSync(join(pkg, "dist"), { recursive: true });
+    writeFileSync(
+      join(pkg, "package.json"),
+      JSON.stringify({ version: "0.114.0", bin: "dist/index.js" }),
+    );
+    writeFileSync(join(pkg, "dist", "index.js"), "");
+  };
+
+  it("--fix installs, then probes the new copy with CLAUDE_CODE_EXECUTABLE set", async () => {
+    const { root, claude, env, dir } = machine();
+    try {
+      const probed: AgentLaunch[] = [];
+      const rows = await chatAgentRows({
+        fix: true,
+        env,
+        dir,
+        install: async (target) => {
+          layOut(join(target, "0.114.0"));
+          return { ok: true };
+        },
+        probe: async (launch) => {
+          probed.push(launch);
+          return { kind: "ready", agent: null };
+        },
+        probeLogin: async () => ({ kind: "api_key", label: "Claude API key" }),
+      });
+      expect(probed).toHaveLength(1);
+      expect(probed[0]!.env.CLAUDE_CODE_EXECUTABLE).toBe(claude);
+      expect(probed[0]!.args[0]).toBe(
+        join(
+          dir,
+          "0.114.0",
+          "node_modules",
+          "@agentclientprotocol",
+          "claude-agent-acp",
+          "dist",
+          "index.js",
+        ),
+      );
+      expect(rows.map((row) => [row.label, row.pass, row.detail])).toEqual([
+        ["Claude Code for chat", true, `${claude} 2.1.334`],
+        [
+          "chat agent (Claude Code)",
+          true,
+          `claude-agent-acp 0.114.0 (${join(dir, "0.114.0")}) — starts a session`,
+        ],
+        ["Claude login for chat", true, "Claude API key"],
+      ]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("without --fix installs nothing and names the fix", async () => {
+    const { root, env, dir } = machine();
+    try {
+      const rows = await chatAgentRows({
+        fix: false,
+        env,
+        dir,
+        install: async () => {
+          throw new Error("must not install");
+        },
+        probe: async () => ({
+          kind: "not_started",
+          exit: { kind: "spawn_failed", message: "spawn claude-agent-acp ENOENT" },
+          stderr: null,
+        }),
+        probeLogin: async () => ({ kind: "api_key", label: "Claude API key" }),
+      });
+      expect(rows[1]).toMatchObject({
+        pass: false,
+        detail:
+          "Chat couldn't start Claude Code's chat agent: it isn't installed. Run: tmux-ide doctor --agents --fix",
+      });
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });
 

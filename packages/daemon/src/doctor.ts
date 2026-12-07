@@ -36,6 +36,7 @@ import {
 } from "./chat/claude-agent-command.ts";
 import { startFailureText } from "./chat/chat-session.ts";
 import { agentEnvironment } from "./chat/agent-env.ts";
+import type { AgentLaunch } from "./chat/agent-process.ts";
 import { probeClaudeLogin, type LoginReport } from "./chat/claude-login.ts";
 import {
   collectDaemonProvenanceReport,
@@ -167,28 +168,44 @@ export function claudeLoginRow(report: LoginReport): CheckResult {
   }
 }
 
+export interface ChatAgentRowsOptions {
+  /** Install or update the shared copy first. */
+  readonly fix: boolean;
+  /** The agent environment (`agentEnvironment`). */
+  readonly env: NodeJS.ProcessEnv;
+  readonly dir?: string;
+  readonly install?: (dir: string) => Promise<InstallResult>;
+  readonly probe?: (launch: AgentLaunch) => Promise<ClaudeAgentAnswer>;
+  readonly probeLogin?: (env: NodeJS.ProcessEnv) => Promise<LoginReport>;
+}
+
 /**
  * The chat rows: the user's `claude`, the adapter (installed first with
- * `fix` when it is missing or another version), and the login.
+ * `fix` when it is missing or another version), and the login. The probe
+ * runs the adapter as a chat would: with CLAUDE_CODE_EXECUTABLE set.
  */
-async function chatAgentRows(fix: boolean): Promise<CheckResult[]> {
-  const env = agentEnvironment(process.env);
-  const dir = claudeAgentDir(env);
+export async function chatAgentRows(options: ChatAgentRowsOptions): Promise<CheckResult[]> {
+  const { env } = options;
+  const dir = options.dir ?? claudeAgentDir(env);
+  const install = options.install ?? ((target: string) => installClaudeAgent({ dir: target, env }));
+  const probe =
+    options.probe ?? ((launch: AgentLaunch) => probeClaudeAgent(launch, { cwd: tmpdir() }));
   const before = resolveClaudeAgentCommand({ dir });
   const current = before.source === "shared" && before.version === CLAUDE_AGENT_VERSION;
-  const install = fix && !current ? await installClaudeAgent({ dir, env }) : null;
+  const installed = options.fix && !current ? await install(dir) : null;
   const claude = checkClaudeVersion(await findClaude(env));
   const resolved = resolveClaudeAgentCommand({ dir });
   const [answer, login] = await Promise.all([
     claude.ok
-      ? probeClaudeAgent(
-          { command: resolved.command, args: resolved.args, env: claudeAgentEnv(env, claude.path) },
-          { cwd: tmpdir() },
-        )
+      ? probe({
+          command: resolved.command,
+          args: resolved.args,
+          env: claudeAgentEnv(env, claude.path),
+        })
       : Promise.resolve(null),
-    probeClaudeLogin({ env }),
+    (options.probeLogin ?? ((loginEnv) => probeClaudeLogin({ env: loginEnv })))(env),
   ]);
-  return [claudeCodeRow(claude), chatAgentRow(resolved, answer, install), claudeLoginRow(login)];
+  return [claudeCodeRow(claude), chatAgentRow(resolved, answer, installed), claudeLoginRow(login)];
 }
 
 /**
@@ -606,7 +623,10 @@ export async function doctor({
 } = {}): Promise<void> {
   const checks: CheckResult[] = [];
   if (agents) {
-    checks.push(...(await chatAgentRows(fix === true)), ...agentIntegrationRows(discoverAgents()));
+    checks.push(
+      ...(await chatAgentRows({ fix: fix === true, env: agentEnvironment(process.env) })),
+      ...agentIntegrationRows(discoverAgents()),
+    );
     report(checks, json);
     return;
   }
@@ -795,7 +815,7 @@ export async function doctor({
     checks.push(notifierRow(resolveNativeMacosNotifierPath() !== null));
   }
 
-  checks.push(...(await chatAgentRows(false)));
+  checks.push(...(await chatAgentRows({ fix: false, env: agentEnvironment(process.env) })));
 
   // Agent integrations: one row per agent discovered on PATH (absent → no row).
   checks.push(...agentIntegrationRows(discoverAgents()));

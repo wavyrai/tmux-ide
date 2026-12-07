@@ -1,15 +1,16 @@
 import {
   chmodSync,
-  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
   realpathSync,
   rmSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, afterEach, describe, expect, it } from "vitest";
 import { createFixtureReaper } from "./__fixtures__/fixture-reaper.js";
@@ -53,9 +54,13 @@ function scratch(): string {
   return dir;
 }
 
-/** Lays out an installed adapter under `dir`, as npm --prefix does. */
-function fakeShared(dir: string, version = CLAUDE_AGENT_VERSION): string {
-  const pkg = join(dir, "node_modules", ...CLAUDE_AGENT_PACKAGE.split("/"));
+/** Lays out an installed adapter, as npm --prefix does: in `<dir>/<version>`, or `prefix` itself. */
+function fakeShared(
+  dir: string,
+  version = CLAUDE_AGENT_VERSION,
+  prefix = join(dir, version),
+): string {
+  const pkg = join(prefix, "node_modules", ...CLAUDE_AGENT_PACKAGE.split("/"));
   mkdirSync(join(pkg, "dist"), { recursive: true });
   writeFileSync(
     join(pkg, "package.json"),
@@ -107,10 +112,34 @@ describe("which adapter a chat runs (#933)", () => {
       command: "/opt/node",
       args: [script],
       version: CLAUDE_AGENT_VERSION,
-      dir,
+      dir: join(dir, CLAUDE_AGENT_VERSION),
     });
     const resolved = resolveClaudeAgentCommand({ dir });
     expect(resolved.command).toBe(process.execPath);
+  });
+
+  it("prefers the pinned version, else the newest other whole copy", () => {
+    const dir = join(scratch(), "claude-acp");
+    fakeShared(dir, "0.9.0");
+    const newest = fakeShared(dir, "0.100.0");
+    fakeShared(dir, "0.20.0");
+    // Not a version directory: an install in progress.
+    fakeShared(dir, "0.200.0", join(dir, "0.200.0.partial-1-x"));
+    expect(resolveClaudeAgentCommand({ dir })).toMatchObject({
+      version: "0.100.0",
+      args: [newest],
+    });
+    const pinned = fakeShared(dir);
+    expect(resolveClaudeAgentCommand({ dir })).toMatchObject({
+      version: CLAUDE_AGENT_VERSION,
+      args: [pinned],
+    });
+  });
+
+  it("treats a half-written copy as missing", () => {
+    const dir = join(scratch(), "claude-acp");
+    rmSync(fakeShared(dir));
+    expect(resolveClaudeAgentCommand({ dir }).source).toBe("path");
   });
 
   it("falls back to claude-agent-acp on the PATH when there is no shared copy", () => {
@@ -140,7 +169,14 @@ describe("which adapter a chat runs (#933)", () => {
 describe("the Claude Code version gate (#933)", () => {
   it("passes the minimum version and newer", () => {
     expect(MINIMUM_CLAUDE_VERSION).toBe("2.1.328");
-    for (const said of ["2.1.328 (Claude Code)", "2.1.334 (Claude Code)", "2.2.0", "3.0.1"]) {
+    for (const said of [
+      "2.1.328 (Claude Code)",
+      "2.1.334 (Claude Code)",
+      "2.1.1000",
+      "2.2.0",
+      "2.10.0",
+      "3.0.1",
+    ]) {
       expect(checkClaudeVersion({ kind: "found", path: "/u/claude", output: said })).toMatchObject({
         ok: true,
         path: "/u/claude",
@@ -155,6 +191,7 @@ describe("the Claude Code version gate (#933)", () => {
     for (const [said, version] of [
       ["2.1.325 (Claude Code)", "2.1.325"],
       ["2.1.327", "2.1.327"],
+      ["2.1.40", "2.1.40"],
       ["2.0.999", "2.0.999"],
       ["1.9.400", "1.9.400"],
     ] as const) {
@@ -197,6 +234,22 @@ describe("the Claude Code version gate (#933)", () => {
     expect(await findClaude({ HOME: join(root, "nobody"), PATH: "/nonexistent" })).toEqual({
       kind: "missing",
     });
+  });
+
+  it("gives up on a claude that doesn't answer --version in time", async () => {
+    const root = scratch();
+    const slow = join(root, "slow", "claude");
+    mkdirSync(dirname(slow));
+    writeFileSync(slow, "#!/bin/sh\nsleep 5\necho '2.1.400 (Claude Code)'\n");
+    chmodSync(slow, 0o755);
+    const started = Date.now();
+    expect(
+      await findClaude(
+        { HOME: join(root, "home"), CLAUDE_CODE_EXECUTABLE: slow },
+        { timeoutMs: 200 },
+      ),
+    ).toEqual({ kind: "missing" });
+    expect(Date.now() - started).toBeLessThan(3000);
   });
 });
 
@@ -262,19 +315,47 @@ describe("the adapter's environment (#933)", () => {
     fakeClaude(join(root, "bin"), "2.1.334 (Claude Code)");
     const env = { HOME: join(root, "home"), PATH: `${join(root, "bin")}:/usr/bin:/bin` };
     const notes: string[] = [];
+    const installs: string[] = [];
     const install = async (target: string) => {
+      installs.push(target);
       fakeShared(target);
       return { ok: true } as const;
     };
     const first = await prepareClaudeAgent({ env, dir, install, note: (t) => notes.push(t) });
     expect(notes).toEqual([INSTALLING_NOTICE]);
     expect(first.ok && first.resolved.source).toBe("shared");
-    fakeShared(dir, "0.100.0");
-    const second = await prepareClaudeAgent({ env, dir, install, note: (t) => notes.push(t) });
-    expect(notes).toHaveLength(2);
+    // Installed now: the next chat installs nothing.
+    await prepareClaudeAgent({ env, dir, install, note: (t) => notes.push(t) });
+    expect(installs).toEqual([dir]);
+    // Only another version is there: install the pinned one.
+    const older = join(root, "older");
+    fakeShared(older, "0.100.0");
+    const second = await prepareClaudeAgent({ env, dir: older, install });
     expect(second.ok && second.resolved.source === "shared" && second.resolved.version).toBe(
       CLAUDE_AGENT_VERSION,
     );
+    // A half-written pinned copy counts as missing.
+    const broken = join(root, "broken");
+    rmSync(fakeShared(broken));
+    await prepareClaudeAgent({ env, dir: broken, install });
+    expect(installs).toEqual([dir, older, broken]);
+  });
+
+  it("runs an older shared copy when the install fails", async () => {
+    const root = scratch();
+    const dir = join(root, "claude-acp");
+    const script = fakeShared(dir, "0.100.0");
+    fakeClaude(join(root, "bin"), "2.1.334 (Claude Code)");
+    const prepared = await prepareClaudeAgent({
+      env: { HOME: join(root, "home"), PATH: join(root, "bin") },
+      dir,
+      install: async () => ({ ok: false, reason: "no network" }),
+    });
+    expect(prepared).toMatchObject({
+      ok: true,
+      launch: { args: [script] },
+      resolved: { source: "shared", version: "0.100.0" },
+    });
   });
 
   it("says why when the install fails and nothing else can run", async () => {
@@ -341,28 +422,41 @@ describe("installing the shared copy (#933)", () => {
     ]);
   });
 
-  it("installs beside the directory and swaps it in only when npm succeeded", async () => {
-    const root = scratch();
-    const dir = join(root, "agents", "claude-acp");
-    fakeShared(dir, "0.100.0");
-    // A stand-in npm: lays out the adapter under --prefix, or fails.
+  /**
+   * A stand-in npm: lays out the adapter under --prefix. NPM_MODE=fail exits 1,
+   * empty exits 0 having laid out nothing, sleep writes its pid and hangs.
+   */
+  function standInNpm(root: string): string[] {
     const npm = join(root, "npm.mjs");
     writeFileSync(
       npm,
       `import { mkdirSync, writeFileSync } from "node:fs";
        import { join } from "node:path";
        const args = process.argv.slice(2);
-       if (process.env.FAIL) { console.error("npm error code E404"); process.exit(1); }
-       const prefix = args[args.indexOf("--prefix") + 1];
-       const pkg = join(prefix, "node_modules", "@agentclientprotocol", "claude-agent-acp");
-       mkdirSync(join(pkg, "dist"), { recursive: true });
-       writeFileSync(join(pkg, "package.json"), JSON.stringify({ version: "0.114.0", bin: "dist/index.js" }));
-       writeFileSync(join(pkg, "dist", "index.js"), "");`,
+       const mode = process.env.NPM_MODE;
+       if (mode === "fail") { console.error("npm error code E404"); process.exit(1); }
+       if (mode === "empty") process.exit(0);
+       if (mode === "sleep") { writeFileSync(process.env.NPM_PID, String(process.pid)); setTimeout(() => {}, 30000); }
+       else {
+         const prefix = args[args.indexOf("--prefix") + 1];
+         const pkg = join(prefix, "node_modules", "@agentclientprotocol", "claude-agent-acp");
+         mkdirSync(join(pkg, "dist"), { recursive: true });
+         writeFileSync(join(pkg, "package.json"), JSON.stringify({ version: "0.114.0", bin: "dist/index.js" }));
+         writeFileSync(join(pkg, "dist", "index.js"), "");
+       }`,
     );
+    return [process.execPath, npm];
+  }
+
+  it("installs beside the pinned directory and renames it in only when npm succeeded", async () => {
+    const root = scratch();
+    const dir = join(root, "agents", "claude-acp");
+    fakeShared(dir, "0.100.0");
+    const npm = standInNpm(root);
     const failed = await installClaudeAgent({
       dir,
-      env: { ...process.env, FAIL: "1" },
-      npm: [process.execPath, npm],
+      env: { ...process.env, NPM_MODE: "fail" },
+      npm,
     });
     expect(failed).toEqual({
       ok: false,
@@ -370,16 +464,69 @@ describe("installing the shared copy (#933)", () => {
         "Couldn't install Claude Code's chat agent: npm exited with code 1 (npm error code E404). Run in a terminal: tmux-ide doctor --agents --fix",
     });
     expect(resolveClaudeAgentCommand({ dir })).toMatchObject({ version: "0.100.0" });
-    expect(
-      await installClaudeAgent({ dir, env: process.env, npm: [process.execPath, npm] }),
-    ).toEqual({ ok: true });
+    expect(await installClaudeAgent({ dir, env: process.env, npm })).toEqual({ ok: true });
     expect(resolveClaudeAgentCommand({ dir })).toMatchObject({
       source: "shared",
       version: "0.114.0",
+      dir: join(dir, "0.114.0"),
     });
-    // Nothing is left beside it.
-    const { readdirSync } = await import("node:fs");
-    expect(readdirSync(join(root, "agents"))).toEqual(["claude-acp"]);
+    // The older copy stays for any adapter still running it; nothing else is left.
+    expect(readdirSync(dir).sort()).toEqual(["0.100.0", "0.114.0"]);
+  });
+
+  it("keeps the working copy when npm succeeds without installing the adapter", async () => {
+    const root = scratch();
+    const dir = join(root, "claude-acp");
+    fakeShared(dir, "0.100.0");
+    expect(
+      await installClaudeAgent({
+        dir,
+        env: { ...process.env, NPM_MODE: "empty" },
+        npm: standInNpm(root),
+      }),
+    ).toEqual({
+      ok: false,
+      reason:
+        "Couldn't install Claude Code's chat agent: npm finished, but the adapter isn't there. Run in a terminal: tmux-ide doctor --agents --fix",
+    });
+    expect(resolveClaudeAgentCommand({ dir })).toMatchObject({ version: "0.100.0" });
+    expect(readdirSync(dir)).toEqual(["0.100.0"]);
+  });
+
+  it("stops npm when it takes too long, and leaves nothing behind", async () => {
+    const root = scratch();
+    const dir = join(root, "claude-acp");
+    const pidFile = join(root, "npm.pid");
+    const result = await installClaudeAgent({
+      dir,
+      env: { ...process.env, NPM_MODE: "sleep", NPM_PID: pidFile },
+      npm: standInNpm(root),
+      timeoutMs: 1000,
+    });
+    expect(result).toEqual({
+      ok: false,
+      reason:
+        "Couldn't install Claude Code's chat agent: npm took longer than 1 s. Run in a terminal: tmux-ide doctor --agents --fix",
+    });
+    const pid = Number(readFileSync(pidFile, "utf8"));
+    await new Promise((settle) => setTimeout(settle, 100));
+    expect(() => process.kill(pid, 0)).toThrow();
+    expect(readdirSync(dir)).toEqual([]);
+  });
+
+  it("removes partial installs left an hour ago, and not newer ones", async () => {
+    const root = scratch();
+    const dir = join(root, "claude-acp");
+    const stale = join(dir, "0.114.0.partial-1-a");
+    const fresh = join(dir, "0.114.0.partial-2-b");
+    mkdirSync(stale, { recursive: true });
+    mkdirSync(fresh);
+    const hourAgo = new Date(Date.now() - 2 * 60 * 60 * 1000);
+    utimesSync(stale, hourAgo, hourAgo);
+    expect(await installClaudeAgent({ dir, env: process.env, npm: standInNpm(root) })).toEqual({
+      ok: true,
+    });
+    expect(readdirSync(dir).sort()).toEqual(["0.114.0", "0.114.0.partial-2-b"]);
   });
 
   it("says when npm itself can't run", async () => {
@@ -387,7 +534,7 @@ describe("installing the shared copy (#933)", () => {
     expect(
       await installClaudeAgent({ dir, env: process.env, npm: ["/nonexistent/npm"] }),
     ).toMatchObject({ ok: false, reason: expect.stringContaining("ENOENT") });
-    expect(existsSync(dir)).toBe(false);
+    expect(readdirSync(dir)).toEqual([]);
   });
 });
 

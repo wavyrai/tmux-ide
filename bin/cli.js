@@ -93039,7 +93039,16 @@ var init_claude_login = __esm({
 
 // packages/daemon/src/chat/claude-agent-command.ts
 import { execFile as execFile15, spawn as spawn11 } from "node:child_process";
-import { existsSync as existsSync29, readFileSync as readFileSync30, realpathSync as realpathSync22, renameSync as renameSync17, rmSync as rmSync4, mkdirSync as mkdirSync26 } from "node:fs";
+import {
+  existsSync as existsSync29,
+  mkdirSync as mkdirSync26,
+  readdirSync as readdirSync6,
+  readFileSync as readFileSync30,
+  realpathSync as realpathSync22,
+  renameSync as renameSync17,
+  rmSync as rmSync4,
+  statSync as statSync22
+} from "node:fs";
 import { delimiter as delimiter4, dirname as dirname35, isAbsolute as isAbsolute27, join as join45, resolve as resolve26 } from "node:path";
 import { z as z137 } from "zod";
 function claudeAgentDir(env) {
@@ -93047,36 +93056,53 @@ function claudeAgentDir(env) {
   const data = xdg && isAbsolute27(xdg) ? xdg : join45(env.HOME?.trim() || "/nonexistent", ".local", "share");
   return join45(data, "tmux-ide", "agents", "claude-acp");
 }
-function resolveClaudeAgentCommand(options) {
-  if (!(options.runtimeIsNode ?? process.versions.bun === void 0)) return PATH_COMMAND;
+function installedScript(copy) {
   try {
-    const manifestPath = join45(options.dir, "node_modules", CLAUDE_AGENT_PACKAGE, "package.json");
+    const manifestPath = join45(copy, "node_modules", CLAUDE_AGENT_PACKAGE, "package.json");
     const manifest = manifestSchema.parse(JSON.parse(readFileSync30(manifestPath, "utf8")));
     const bin = typeof manifest.bin === "string" ? manifest.bin : manifest.bin[CLAUDE_AGENT_BIN];
-    if (bin === void 0) return PATH_COMMAND;
+    if (bin === void 0) return null;
     const script = resolve26(dirname35(manifestPath), bin);
-    if (!existsSync29(script)) return PATH_COMMAND;
+    if (!existsSync29(script)) return null;
+    return { script, version: manifest.version };
+  } catch {
+    return null;
+  }
+}
+function compareVersions(a, b) {
+  const x = a.split(".").map(Number);
+  const y = b.split(".").map(Number);
+  for (let i = 0; i < 3; i += 1) {
+    if (x[i] !== y[i]) return x[i] - y[i];
+  }
+  return 0;
+}
+function resolveClaudeAgentCommand(options) {
+  if (!(options.runtimeIsNode ?? process.versions.bun === void 0)) return PATH_COMMAND;
+  let others = [];
+  try {
+    others = readdirSync6(options.dir).filter((name) => VERSION_DIR.test(name) && name !== CLAUDE_AGENT_VERSION).sort((a, b) => compareVersions(b, a));
+  } catch {
+  }
+  for (const name of [CLAUDE_AGENT_VERSION, ...others]) {
+    const copy = join45(options.dir, name);
+    const found = installedScript(copy);
+    if (found === null) continue;
     return {
       source: "shared",
       command: options.execPath ?? process.execPath,
-      args: [script],
-      version: manifest.version,
-      dir: options.dir
+      args: [found.script],
+      version: found.version,
+      dir: copy
     };
-  } catch {
-    return PATH_COMMAND;
   }
+  return PATH_COMMAND;
 }
 function parseClaudeVersion(output) {
   return /\b(\d+\.\d+\.\d+)\b/u.exec(output)?.[1] ?? null;
 }
 function versionAtLeast(version, minimum2) {
-  const have = version.split(".").map(Number);
-  const need = minimum2.split(".").map(Number);
-  for (let i = 0; i < need.length; i += 1) {
-    if (have[i] !== need[i]) return have[i] > need[i];
-  }
-  return true;
+  return compareVersions(version, minimum2) >= 0;
 }
 function checkClaudeVersion(found) {
   if (found.kind === "missing") {
@@ -93121,16 +93147,16 @@ function claudeCandidates(env) {
     return found === null ? [] : [found];
   });
 }
-function runVersion(path2, env) {
+function runVersion(path2, env, timeoutMs) {
   return new Promise((settle) => {
-    execFile15(path2, ["--version"], { env, timeout: 1e4 }, (error, stdout) => {
+    execFile15(path2, ["--version"], { env, timeout: timeoutMs }, (error, stdout) => {
       settle(error && stdout === "" ? null : stdout);
     });
   });
 }
-async function findClaude(env) {
+async function findClaude(env, options = {}) {
   for (const path2 of claudeCandidates(env)) {
-    const output = await runVersion(path2, env);
+    const output = await runVersion(path2, env, options.timeoutMs ?? 1e4);
     if (output !== null) return { kind: "found", path: path2, output };
   }
   return { kind: "missing" };
@@ -93166,9 +93192,29 @@ function installClaudeAgent(options) {
   installing.set(options.dir, run);
   return run;
 }
+function removeAbandoned(dir) {
+  let names;
+  try {
+    names = readdirSync6(dir);
+  } catch {
+    return;
+  }
+  for (const name of names) {
+    if (!/\.(partial|old)-/u.test(name)) continue;
+    const path2 = join45(dir, name);
+    try {
+      if (Date.now() - statSync22(path2).mtimeMs > ABANDONED_MS) {
+        rmSync4(path2, { recursive: true, force: true });
+      }
+    } catch {
+    }
+  }
+}
 async function runInstall(options) {
+  removeAbandoned(options.dir);
+  const target = join45(options.dir, CLAUDE_AGENT_VERSION);
   const suffix = `${process.pid}-${Date.now().toString(36)}`;
-  const partial = `${options.dir}.partial-${suffix}`;
+  const partial = `${target}.partial-${suffix}`;
   const fail5 = (why) => {
     rmSync4(partial, { recursive: true, force: true });
     return {
@@ -93218,13 +93264,13 @@ async function runInstall(options) {
     const last = outcome.stderr.trim().split("\n").at(-1)?.trim();
     return fail5(`npm exited with code ${outcome.code}${last ? ` (${last})` : ""}`);
   }
-  if (resolveClaudeAgentCommand({ dir: partial, runtimeIsNode: true }).source !== "shared") {
+  if (installedScript(partial) === null) {
     return fail5("npm finished, but the adapter isn't there");
   }
-  const old = `${options.dir}.old-${suffix}`;
+  const old = `${target}.old-${suffix}`;
   try {
-    if (existsSync29(options.dir)) renameSync17(options.dir, old);
-    renameSync17(partial, options.dir);
+    if (existsSync29(target)) renameSync17(target, old);
+    renameSync17(partial, target);
   } catch (error) {
     return fail5(error instanceof Error ? error.message : String(error));
   } finally {
@@ -93233,7 +93279,11 @@ async function runInstall(options) {
   return { ok: true };
 }
 async function prepareClaudeAgent(options) {
-  const claude = checkClaudeVersion(await findClaude(options.env));
+  const claude = checkClaudeVersion(
+    await findClaude(options.env, {
+      ...options.versionTimeoutMs !== void 0 && { timeoutMs: options.versionTimeoutMs }
+    })
+  );
   if (!claude.ok) return claude;
   const dir = options.dir ?? claudeAgentDir(options.env);
   const resolveFrom = () => resolveClaudeAgentCommand({
@@ -93363,7 +93413,7 @@ function probeClaudeAgent(launch2, options) {
     });
   });
 }
-var CLAUDE_AGENT_PACKAGE, CLAUDE_AGENT_VERSION, CLAUDE_AGENT_BIN, MINIMUM_CLAUDE_VERSION, CLAUDE_AGENT_FIX, CLAUDE_INSTALL, PATH_COMMAND, manifestSchema, installing, INSTALLING_NOTICE, CLAUDE_AGENT_START_HELP, initializeAnswerSchema, sessionAnswerSchema;
+var CLAUDE_AGENT_PACKAGE, CLAUDE_AGENT_VERSION, CLAUDE_AGENT_BIN, MINIMUM_CLAUDE_VERSION, CLAUDE_AGENT_FIX, CLAUDE_INSTALL, PATH_COMMAND, manifestSchema, VERSION_DIR, installing, ABANDONED_MS, INSTALLING_NOTICE, CLAUDE_AGENT_START_HELP, initializeAnswerSchema, sessionAnswerSchema;
 var init_claude_agent_command = __esm({
   "packages/daemon/src/chat/claude-agent-command.ts"() {
     "use strict";
@@ -93380,7 +93430,9 @@ var init_claude_agent_command = __esm({
       version: z137.string(),
       bin: z137.union([z137.string(), z137.record(z137.string(), z137.string())])
     });
+    VERSION_DIR = /^\d+\.\d+\.\d+$/u;
     installing = /* @__PURE__ */ new Map();
+    ABANDONED_MS = 60 * 60 * 1e3;
     INSTALLING_NOTICE = `Installing Claude Code's chat agent (${CLAUDE_AGENT_PACKAGE} ${CLAUDE_AGENT_VERSION}), once for this machine\u2026`;
     CLAUDE_AGENT_START_HELP = {
       agent: "Claude Code's chat agent",
@@ -93620,11 +93672,11 @@ import {
   fstatSync as fstatSync7,
   lstatSync as lstatSync14,
   openSync as openSync10,
-  readdirSync as readdirSync6,
+  readdirSync as readdirSync7,
   readlinkSync as readlinkSync5,
   readSync as readSync4,
   realpathSync as realpathSync23,
-  statSync as statSync22
+  statSync as statSync23
 } from "node:fs";
 import { join as join48, resolve as resolve27 } from "node:path";
 function classifySupervisor(facts) {
@@ -93674,7 +93726,7 @@ function describeStream(stat3, path2, isTTY) {
 }
 function defaultNullDevice() {
   try {
-    const stat3 = statSync22("/dev/null");
+    const stat3 = statSync23("/dev/null");
     return { dev: Number(stat3.dev), ino: Number(stat3.ino) };
   } catch {
     return null;
@@ -94020,7 +94072,7 @@ function discoverLogFiles(options) {
   for (const dir of options.directories) {
     let entries;
     try {
-      entries = readdirSync6(dir, { withFileTypes: true });
+      entries = readdirSync7(dir, { withFileTypes: true });
     } catch (error) {
       const code2 = error.code;
       if (code2 !== "ENOENT") warnings.push(`cannot list ${dir} (${errorMessage(error)})`);
@@ -94603,7 +94655,7 @@ import {
   mkdirSync as mkdirSync28,
   readFileSync as readFileSync32,
   renameSync as renameSync18,
-  statSync as statSync23,
+  statSync as statSync24,
   unlinkSync as unlinkSync7,
   writeFileSync as writeFileSync24
 } from "node:fs";
@@ -94636,7 +94688,7 @@ function sameKey(given, expected) {
 }
 async function claimSocketPath2(path2) {
   if (!existsSync30(path2)) return;
-  if (!statSync23(path2).isSocket()) {
+  if (!statSync24(path2).isSocket()) {
     throw new IdeError(`${path2} exists and is not a socket; refusing to remove it.`, {
       code: "USAGE"
     });
@@ -95515,7 +95567,7 @@ var init_daemon_stop_progress = __esm({
 });
 
 // packages/daemon/src/plugins/plugin-log.ts
-import { appendFileSync as appendFileSync2, existsSync as existsSync31, mkdirSync as mkdirSync29, readFileSync as readFileSync33, renameSync as renameSync19, statSync as statSync24 } from "node:fs";
+import { appendFileSync as appendFileSync2, existsSync as existsSync31, mkdirSync as mkdirSync29, readFileSync as readFileSync33, renameSync as renameSync19, statSync as statSync25 } from "node:fs";
 import { dirname as dirname39, join as join51 } from "node:path";
 function pluginLogPath(stateHome2) {
   return join51(stateHome2, "logs", "plugins.log");
@@ -95523,7 +95575,7 @@ function pluginLogPath(stateHome2) {
 function appendPluginLog(path2, entry) {
   try {
     mkdirSync29(dirname39(path2), { recursive: true, mode: 448 });
-    if (existsSync31(path2) && statSync24(path2).size > PLUGIN_LOG_MAX_BYTES) {
+    if (existsSync31(path2) && statSync25(path2).size > PLUGIN_LOG_MAX_BYTES) {
       renameSync19(path2, `${path2}.1`);
     }
     appendFileSync2(path2, `${JSON.stringify(entry)}
@@ -95566,11 +95618,11 @@ var init_plugin_log = __esm({
 });
 
 // packages/daemon/src/plugins/exec-sandbox.ts
-import { accessSync as accessSync10, constants as constants17, existsSync as existsSync32, readdirSync as readdirSync7, realpathSync as realpathSync24, statSync as statSync25 } from "node:fs";
+import { accessSync as accessSync10, constants as constants17, existsSync as existsSync32, readdirSync as readdirSync8, realpathSync as realpathSync24, statSync as statSync26 } from "node:fs";
 import { basename as basename19, delimiter as delimiter5, dirname as dirname40, isAbsolute as isAbsolute30, join as join52 } from "node:path";
 function isDirectory(path2) {
   try {
-    return statSync25(path2).isDirectory();
+    return statSync26(path2).isDirectory();
   } catch {
     return false;
   }
@@ -95596,7 +95648,7 @@ function existingWithPrefix(prefix) {
   const dir = dirname40(prefix);
   const name = basename19(prefix);
   try {
-    return readdirSync7(dir).filter((entry) => entry.startsWith(name)).map((entry) => join52(dir, entry));
+    return readdirSync8(dir).filter((entry) => entry.startsWith(name)).map((entry) => join52(dir, entry));
   } catch {
     return [];
   }
@@ -95647,7 +95699,7 @@ function findOnPath(name, path2 = process.env.PATH ?? "") {
     if (!dir || !isAbsolute30(dir)) continue;
     const candidate = join52(dir, name);
     try {
-      if (statSync25(candidate).isFile()) {
+      if (statSync26(candidate).isFile()) {
         accessSync10(candidate, constants17.X_OK);
         return candidate;
       }
@@ -95818,7 +95870,7 @@ var init_safe_files = __esm({
 
 // packages/daemon/src/plugins/plugin-exec.ts
 import { spawn as nodeSpawn } from "node:child_process";
-import { existsSync as existsSync33, statSync as statSync26 } from "node:fs";
+import { existsSync as existsSync33, statSync as statSync27 } from "node:fs";
 import { isAbsolute as isAbsolute31 } from "node:path";
 import { z as z139 } from "zod";
 function fail2(message2) {
@@ -95872,7 +95924,7 @@ async function prepareExec(raw, deps2) {
     if (!isAbsolute31(request3.cwd)) fail2("E_INVALID: ide.exec cwd must be an absolute path");
     cwd = request3.cwd;
   }
-  if (!existsSync33(cwd) || !statSync26(cwd).isDirectory())
+  if (!existsSync33(cwd) || !statSync27(cwd).isDirectory())
     fail2(`E_NOT_FOUND: ide.exec cwd ${cwd} is not a directory`);
   try {
     ensureRealDirectory(deps2.sandbox.writable);
@@ -96632,7 +96684,7 @@ var init_manifest2 = __esm({
 });
 
 // packages/daemon/src/plugins/discovery.ts
-import { existsSync as existsSync34, readFileSync as readFileSync34, readdirSync as readdirSync8, realpathSync as realpathSync25, statSync as statSync27 } from "node:fs";
+import { existsSync as existsSync34, readFileSync as readFileSync34, readdirSync as readdirSync9, realpathSync as realpathSync25, statSync as statSync28 } from "node:fs";
 import { isAbsolute as isAbsolute32, join as join55, relative as relative10 } from "node:path";
 function pluginPaths(stateHome2) {
   return {
@@ -96654,7 +96706,7 @@ function discoverPlugins(stateHome2) {
   const consent = readConsent(stateHome2);
   let entries;
   try {
-    entries = readdirSync8(paths.plugins).sort();
+    entries = readdirSync9(paths.plugins).sort();
   } catch {
     entries = [];
   }
@@ -96663,7 +96715,7 @@ function discoverPlugins(stateHome2) {
     const dir = join55(paths.plugins, dirName);
     const problem = (error) => problems.push({ name: dirName, path: dir, error });
     try {
-      if (!statSync27(dir).isDirectory()) continue;
+      if (!statSync28(dir).isDirectory()) continue;
     } catch {
       continue;
     }
@@ -96678,7 +96730,7 @@ function discoverPlugins(stateHome2) {
     const manifestPath = join55(dir, "manifest.json");
     let raw;
     try {
-      if (statSync27(manifestPath).size > MAX_MANIFEST_BYTES) {
+      if (statSync28(manifestPath).size > MAX_MANIFEST_BYTES) {
         problem("manifest.json is larger than 64 KiB");
         continue;
       }
@@ -103347,7 +103399,7 @@ var init_inspect = __esm({
 });
 
 // packages/daemon/src/lib/filesystem-browser.ts
-import { realpathSync as realpathSync27, readdirSync as readdirSync9, statSync as statSync28 } from "node:fs";
+import { realpathSync as realpathSync27, readdirSync as readdirSync10, statSync as statSync29 } from "node:fs";
 import { homedir as homedir9 } from "node:os";
 import { isAbsolute as isAbsolute34, join as join62, resolve as resolve34, sep as sep13 } from "node:path";
 function isUnderRoot(canonical, root) {
@@ -103789,7 +103841,7 @@ var init_workspace_resource_ids = __esm({
 });
 
 // packages/daemon/src/command-center/resources/workspace-files-authority.ts
-import { lstatSync as lstatSync17, readdirSync as readdirSync10, readFileSync as readFileSync40, realpathSync as realpathSync28 } from "node:fs";
+import { lstatSync as lstatSync17, readdirSync as readdirSync11, readFileSync as readFileSync40, realpathSync as realpathSync28 } from "node:fs";
 import { basename as basename23, dirname as dirname47, resolve as resolvePath, sep as sep14 } from "node:path";
 import ignore from "ignore";
 function extensionOf(name) {
@@ -103848,7 +103900,7 @@ function compareDirents(a, b) {
 }
 function directoryHasChildren(absDir) {
   try {
-    return readdirSync10(absDir).length > 0;
+    return readdirSync11(absDir).length > 0;
   } catch {
     return false;
   }
@@ -104007,7 +104059,7 @@ var init_workspace_files_authority = __esm({
           if (!stat3.isDirectory()) {
             return this.catalogUnavailable("directory-not-found", "The resource is not a directory.");
           }
-          dirents = readdirSync10(absReal, { withFileTypes: true });
+          dirents = readdirSync11(absReal, { withFileTypes: true });
         } catch (error) {
           const code2 = error.code;
           if (code2 === "EACCES" || code2 === "EPERM") {
@@ -104090,7 +104142,7 @@ var init_workspace_files_authority = __esm({
         let dirents;
         try {
           if (!lstatSync17(realRoot).isDirectory()) return null;
-          dirents = readdirSync10(realRoot, { withFileTypes: true });
+          dirents = readdirSync11(realRoot, { withFileTypes: true });
         } catch {
           return null;
         }
@@ -104463,7 +104515,7 @@ var init_workspace_changes_git = __esm({
 
 // packages/daemon/src/command-center/resources/workspace-changes-authority.ts
 import { spawnSync } from "node:child_process";
-import { readFileSync as readFileSync41, realpathSync as realpathSync29, statSync as statSync29 } from "node:fs";
+import { readFileSync as readFileSync41, realpathSync as realpathSync29, statSync as statSync30 } from "node:fs";
 import { basename as basename24, isAbsolute as isAbsolute36, relative as relative11, resolve as resolvePath2 } from "node:path";
 function runGit(args, cwd) {
   const result2 = spawnSync("git", args, {
@@ -104718,7 +104770,7 @@ var init_workspace_changes_authority = __esm({
       untrackedDiff(changeId, base2, absPath) {
         let buffer;
         try {
-          const stat3 = statSync29(absPath);
+          const stat3 = statSync30(absPath);
           if (stat3.size > DIFF_MAX_BYTES) {
             return this.diffParse(changeId, {
               status: "too-large",
@@ -106906,7 +106958,7 @@ import {
   lstatSync as lstatSync18,
   mkdirSync as mkdirSync34,
   readFileSync as readFileSync42,
-  readdirSync as readdirSync11,
+  readdirSync as readdirSync12,
   renameSync as renameSync24,
   rmSync as rmSync7,
   writeFileSync as writeFileSync28
@@ -106958,7 +107010,7 @@ function parseMetadata(raw) {
   }
 }
 function pruneAssets(root, now = Date.now()) {
-  const metadataFiles = readdirSync11(root).filter((name) => /^[0-9a-f]{64}\.json$/u.test(name)).map((name) => {
+  const metadataFiles = readdirSync12(root).filter((name) => /^[0-9a-f]{64}\.json$/u.test(name)).map((name) => {
     const path2 = join63(root, name);
     try {
       const stat3 = lstatSync18(path2);
@@ -107064,7 +107116,7 @@ __export(server_exports2, {
 });
 import { execFile as execFile17 } from "node:child_process";
 import { promisify as promisify5 } from "node:util";
-import { existsSync as existsSync41, readdirSync as readdirSync12 } from "node:fs";
+import { existsSync as existsSync41, readdirSync as readdirSync13 } from "node:fs";
 import { join as join64, dirname as dirname48, basename as basename25 } from "node:path";
 import { fileURLToPath as fileURLToPath12 } from "node:url";
 import { Hono as Hono3 } from "hono";
@@ -108412,7 +108464,7 @@ function listAvailableTemplates() {
       description: "Mission-driven layout with planner, validator, and researcher"
     }
   };
-  const entries = readdirSync12(templatesDir).filter((f) => f.endsWith(".yml"));
+  const entries = readdirSync13(templatesDir).filter((f) => f.endsWith(".yml"));
   return entries.map((file) => {
     const id2 = file.replace(/\.yml$/, "");
     const meta = labels[id2];
@@ -111423,7 +111475,7 @@ import {
   readFileSync as readFileSync43,
   writeFileSync as writeFileSync30,
   mkdirSync as mkdirSync35,
-  readdirSync as readdirSync13,
+  readdirSync as readdirSync14,
   copyFileSync as copyFileSync2
 } from "node:fs";
 import { resolve as resolve37, join as join67, basename as basename26, dirname as dirname50 } from "node:path";
@@ -111433,7 +111485,7 @@ function copyTemplateSkills(targetDir) {
   const templateSkillsDir = resolve37(__dirname4, "..", "..", "..", "templates", "skills");
   if (!existsSync42(templateSkillsDir)) return created;
   mkdirSync35(targetDir, { recursive: true });
-  for (const file of readdirSync13(templateSkillsDir)) {
+  for (const file of readdirSync14(templateSkillsDir)) {
     if (!file.endsWith(".md")) continue;
     const destination = join67(targetDir, file);
     copyFileSync2(join67(templateSkillsDir, file), destination);
@@ -111649,7 +111701,7 @@ __export(open_browser_exports, {
   resolveTerminalBrowser: () => resolveTerminalBrowser,
   validateBrowserOpen: () => validateBrowserOpen
 });
-import { accessSync as accessSync11, constants as constants20, realpathSync as realpathSync32, statSync as statSync30 } from "node:fs";
+import { accessSync as accessSync11, constants as constants20, realpathSync as realpathSync32, statSync as statSync31 } from "node:fs";
 import { delimiter as delimiter6, isAbsolute as isAbsolute38, join as join68, resolve as resolve39 } from "node:path";
 import { homedir as homedir11 } from "node:os";
 function resolveTerminalBrowser(environment = process.env, platform2 = process.platform) {
@@ -111678,7 +111730,7 @@ function resolveTerminalBrowser(environment = process.env, platform2 = process.p
       if (!isAbsolute38(candidate)) continue;
       accessSync11(candidate, constants20.X_OK);
       const path2 = realpathSync32(candidate);
-      if (statSync30(path2).isFile()) return path2;
+      if (statSync31(path2).isFile()) return path2;
     } catch {
     }
   }
@@ -111892,11 +111944,11 @@ __export(open_reader_exports, {
   createReaderPane: () => createReaderPane,
   openReader: () => openReader
 });
-import { realpathSync as realpathSync33, statSync as statSync31 } from "node:fs";
+import { realpathSync as realpathSync33, statSync as statSync32 } from "node:fs";
 import { relative as relative12, resolve as resolve40 } from "node:path";
 function classifyOpenTarget(arg, cwd, fs2 = {
   realpath: (path2) => realpathSync33(path2),
-  isFile: (path2) => statSync31(path2).isFile()
+  isFile: (path2) => statSync32(path2).isFile()
 }) {
   if (arg === void 0 || SCHEME_URL.test(arg) || !MARKDOWN_ARGUMENT.test(arg))
     return { kind: "browser" };
@@ -113149,6 +113201,7 @@ var doctor_exports = {};
 __export(doctor_exports, {
   agentIntegrationRows: () => agentIntegrationRows,
   chatAgentRow: () => chatAgentRow,
+  chatAgentRows: () => chatAgentRows,
   claudeCodeRow: () => claudeCodeRow,
   claudeLoginRow: () => claudeLoginRow,
   daemonProvenanceRow: () => daemonProvenanceRow,
@@ -113239,22 +113292,25 @@ function claudeLoginRow(report3) {
       return { label: label4, pass: true, detail: report3.label, optional: true };
   }
 }
-async function chatAgentRows(fix) {
-  const env = agentEnvironment(process.env);
-  const dir = claudeAgentDir(env);
+async function chatAgentRows(options) {
+  const { env } = options;
+  const dir = options.dir ?? claudeAgentDir(env);
+  const install = options.install ?? ((target) => installClaudeAgent({ dir: target, env }));
+  const probe = options.probe ?? ((launch2) => probeClaudeAgent(launch2, { cwd: tmpdir() }));
   const before = resolveClaudeAgentCommand({ dir });
   const current = before.source === "shared" && before.version === CLAUDE_AGENT_VERSION;
-  const install = fix && !current ? await installClaudeAgent({ dir, env }) : null;
+  const installed = options.fix && !current ? await install(dir) : null;
   const claude = checkClaudeVersion(await findClaude(env));
   const resolved2 = resolveClaudeAgentCommand({ dir });
   const [answer, login] = await Promise.all([
-    claude.ok ? probeClaudeAgent(
-      { command: resolved2.command, args: resolved2.args, env: claudeAgentEnv(env, claude.path) },
-      { cwd: tmpdir() }
-    ) : Promise.resolve(null),
-    probeClaudeLogin({ env })
+    claude.ok ? probe({
+      command: resolved2.command,
+      args: resolved2.args,
+      env: claudeAgentEnv(env, claude.path)
+    }) : Promise.resolve(null),
+    (options.probeLogin ?? ((loginEnv) => probeClaudeLogin({ env: loginEnv })))(env)
   ]);
-  return [claudeCodeRow(claude), chatAgentRow(resolved2, answer, install), claudeLoginRow(login)];
+  return [claudeCodeRow(claude), chatAgentRow(resolved2, answer, installed), claudeLoginRow(login)];
 }
 function hooksTargetRow(facts) {
   const label4 = "Claude hooks target writable";
@@ -113545,7 +113601,10 @@ async function doctor({
 } = {}) {
   const checks = [];
   if (agents) {
-    checks.push(...await chatAgentRows(fix === true), ...agentIntegrationRows(discoverAgents()));
+    checks.push(
+      ...await chatAgentRows({ fix: fix === true, env: agentEnvironment(process.env) }),
+      ...agentIntegrationRows(discoverAgents())
+    );
     report(checks, json3);
     return;
   }
@@ -113693,7 +113752,7 @@ async function doctor({
   if (process.platform === "darwin" && readNotificationPrefs().macos) {
     checks.push(notifierRow(resolveNativeMacosNotifierPath() !== null));
   }
-  checks.push(...await chatAgentRows(false));
+  checks.push(...await chatAgentRows({ fix: false, env: agentEnvironment(process.env) }));
   checks.push(...agentIntegrationRows(discoverAgents()));
   report(checks, json3);
 }
@@ -116150,7 +116209,7 @@ var machines_exports = {};
 __export(machines_exports, {
   machines: () => machines
 });
-import { readFileSync as readFileSync48, statSync as statSync32 } from "node:fs";
+import { readFileSync as readFileSync48, statSync as statSync33 } from "node:fs";
 import { randomUUID as randomUUID55 } from "node:crypto";
 async function machines(command3, argument, options) {
   const current = loadSavedMachines();
@@ -116227,7 +116286,7 @@ async function machines(command3, argument, options) {
   }
   let incoming;
   if (command3 === "import" && argument) {
-    if (statSync32(argument).size > 64 * 1024) throw new Error("Machine directory exceeds 64 KiB");
+    if (statSync33(argument).size > 64 * 1024) throw new Error("Machine directory exceeds 64 KiB");
     incoming = SavedMachineRegistrySchema.parse(JSON.parse(readFileSync48(argument, "utf8")));
   } else if (command3 === "add" && argument) {
     const existing = current.machines.find((machine) => machine.sshTarget === argument);
@@ -117491,7 +117550,7 @@ import {
   openSync as openSync16,
   readFileSync as readFileSync49,
   readSync as readSync6,
-  statSync as statSync33,
+  statSync as statSync34,
   writeFileSync as writeFileSync34
 } from "node:fs";
 import { basename as basename27, join as join75 } from "node:path";
@@ -117669,12 +117728,12 @@ ${LUA_USAGE}`, 2);
   }
 }
 async function followLog(path2, plugin, io) {
-  let offset = existsSync45(path2) ? statSync33(path2).size : 0;
+  let offset = existsSync45(path2) ? statSync34(path2).size : 0;
   let pending = "";
   for (; ; ) {
     await io.sleep(500);
     if (!existsSync45(path2)) continue;
-    const size = statSync33(path2).size;
+    const size = statSync34(path2).size;
     if (size < offset) offset = 0;
     if (size === offset) continue;
     const fd = openSync16(path2, "r");
@@ -118608,9 +118667,9 @@ import {
   existsSync as existsSync46,
   mkdirSync as mkdirSync40,
   readFileSync as readFileSync50,
-  readdirSync as readdirSync14,
+  readdirSync as readdirSync15,
   renameSync as renameSync27,
-  statSync as statSync34,
+  statSync as statSync35,
   copyFileSync as copyFileSync3,
   unlinkSync as unlinkSync11,
   writeFileSync as writeFileSync35,
@@ -118666,7 +118725,7 @@ function claudeOnPath2(path2 = process.env.PATH ?? "") {
   return path2.split(delimiter8).filter(Boolean).some((dir) => {
     try {
       accessSync14(join76(dir, "claude"), constants23.X_OK);
-      return statSync34(join76(dir, "claude")).isFile();
+      return statSync35(join76(dir, "claude")).isFile();
     } catch {
       return false;
     }
@@ -118690,7 +118749,7 @@ function existingBackup(settingsPath) {
   const dir = dirname57(settingsPath);
   const prefix = `${basename28(settingsPath)}${BACKUP_INFIX}`;
   try {
-    const found = readdirSync14(dir).find((name) => name.startsWith(prefix));
+    const found = readdirSync15(dir).find((name) => name.startsWith(prefix));
     return found ? join76(dir, found) : null;
   } catch {
     return null;
@@ -118711,7 +118770,7 @@ function writeSettings(path2, settings, exists) {
   try {
     writeFileSync35(temporary, `${JSON.stringify(settings, null, 2)}
 `, { mode: 384 });
-    if (exists) chmodSync10(temporary, statSync34(path2).mode & 511);
+    if (exists) chmodSync10(temporary, statSync35(path2).mode & 511);
     renameSync27(temporary, path2);
   } catch (error) {
     try {
@@ -121328,7 +121387,7 @@ try {
       break;
     }
     case "events": {
-      const { readFileSync: readFileSync53, existsSync: existsSync49, statSync: statSync35, openSync: openSync18, readSync: readSync7, closeSync: closeSync18 } = await import("node:fs");
+      const { readFileSync: readFileSync53, existsSync: existsSync49, statSync: statSync36, openSync: openSync18, readSync: readSync7, closeSync: closeSync18 } = await import("node:fs");
       const { eventsPath: eventsPath2, formatEventLine: formatEventLine2 } = await Promise.resolve().then(() => (init_events(), events_exports));
       const path2 = eventsPath2();
       const paintStatus = (status2, text2) => {
@@ -121375,12 +121434,12 @@ try {
       const allLines = readFileSync53(path2, "utf8").split("\n").filter((l) => l.trim().length > 0);
       for (const line of allLines.slice(-50)) printLine(line);
       if (!values.follow) break;
-      let offset = statSync35(path2).size;
+      let offset = statSync36(path2).size;
       let leftover = "";
       const timer = setInterval(() => {
         let size;
         try {
-          size = statSync35(path2).size;
+          size = statSync36(path2).size;
         } catch {
           return;
         }

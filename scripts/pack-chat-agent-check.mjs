@@ -164,7 +164,8 @@ try {
     return { claude: row("Claude Code for chat"), agent: row("chat agent (Claude Code)") };
   };
 
-  const shared = join(data, "tmux-ide", "agents", "claude-acp");
+  // Each adapter version has its own directory under the shared one.
+  const shared = join(data, "tmux-ide", "agents", "claude-acp", PINNED);
   const none = join(scratch, "no-claude");
   const first = doctor({ args: ["--fix"], env: { CLAUDE_CODE_EXECUTABLE: join(none, "claude") } });
   const adapterManifest = join(shared, "node_modules", ADAPTER, "package.json");
@@ -182,6 +183,11 @@ try {
         `shared copy ${ADAPTER} ${version} in ${shared}: ${sizeMiB(shared)} MiB, no Claude Code binary`,
       );
   }
+  // The row names the copy --fix just installed, not what was there before.
+  const named = `claude-agent-acp ${PINNED} (${shared}) — not checked`;
+  if (!first.agent.detail.startsWith(named)) {
+    fail(`after --fix, the chat agent row says: ${first.agent.detail}`);
+  } else ok(`after --fix: ${first.agent.detail}`);
   if (first.claude.pass || !first.claude.detail.includes("2.1.328 or newer")) {
     fail(`with no claude, the Claude Code row says: ${first.claude.detail}`);
   } else ok(`no claude: ${first.claude.detail}`);
@@ -201,6 +207,18 @@ try {
       `with a stand-in claude, the rows say: ${standIn.claude.detail} / ${standIn.agent.detail}`,
     );
   } else ok(`stand-in claude reaches session/new: ${standIn.agent.detail}`);
+
+  // The usual setup: claude only on the PATH. The doctor must still hand the
+  // adapter CLAUDE_CODE_EXECUTABLE, or session/new says "native binary not found".
+  const onPath = doctor({
+    args: [],
+    env: { PATH: `${dirname(stand)}:${dirname(process.execPath)}:/usr/bin:/bin` },
+  });
+  if (!onPath.claude.detail.startsWith(stand) || !onPath.agent.detail.startsWith(reached)) {
+    fail(
+      `with claude only on the PATH, the rows say: ${onPath.claude.detail} / ${onPath.agent.detail}`,
+    );
+  } else ok(`claude only on the PATH reaches session/new: ${onPath.agent.detail}`);
 
   const real = process.env.TMUX_IDE_CHECK_REAL_CLAUDE;
   if (real) {
