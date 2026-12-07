@@ -411,6 +411,20 @@ fn the_upload_timeout_grows_with_the_size_up_to_a_ceiling() {
     assert_eq!(upload_timeout(usize::MAX), Duration::from_secs(180));
 }
 
+/// A daemon that takes longer than the ordinary 2.5 s post bound to store an
+/// upload still answers it: the upload uses its own, longer timeout.
+#[test]
+fn a_slow_daemon_outlasts_the_ordinary_post_timeout() {
+    let daemon = fake_daemon(offer(), |body| {
+        thread::sleep(Duration::from_millis(3500));
+        (200, stored(body))
+    });
+    assert_eq!(
+        upload_bytes(&daemon.source, PNG, Some("png")).unwrap().id,
+        sha(PNG)
+    );
+}
+
 /// The SSH route's post: a caller's Content-Type replaces the JSON default,
 /// and a caller without one still sends JSON.
 #[test]

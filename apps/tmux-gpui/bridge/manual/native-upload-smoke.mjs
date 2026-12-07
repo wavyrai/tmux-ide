@@ -1,14 +1,17 @@
 // Uploads (#900) over a real SSH route. Everything is owned by the run: a
 // private tmux server, a private daemon (scratch TMUX_IDE_* dirs and HOME), a
-// private loopback sshd (owned SSH fixture, never ~/.ssh). The app side is the
-// upload_probe example on a remote source ("target" through the fixture's ssh),
-// which discovers the daemon, opens the app's tunnel and uploads exactly as the
-// app does. The "remote" is this Mac, so the stored file is checked in place.
+// private loopback sshd (owned SSH fixture, never ~/.ssh) and the app's own
+// tunnel through it. The app side is the upload_probe example, which reads a
+// private daemon.json whose port is the tunnel's local end and uploads exactly
+// as the app does. The "remote" is this Mac, so the stored file is checked in
+// place. (The probe also takes an SSH target, TMUX_IDE_UPLOAD_PROBE_TARGET, for
+// a real machine; the owned fixture's discovery expects another command form.)
 //
 //   cargo build -p herdr-client --example upload_probe
 //   node --import tsx apps/tmux-gpui/bridge/manual/native-upload-smoke.mjs \
 //     --repo $PWD --probe <target>/debug/examples/upload_probe
 import { spawn } from "node:child_process";
+import { createServer, connect } from "node:net";
 import { createHash, randomBytes } from "node:crypto";
 import { basename, dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -82,12 +85,12 @@ function png() {
 }
 
 /** Runs the probe once on `file`; resolves with its JSON line. */
-function upload(env, file, extension) {
+function upload(env, recordPath, file, extension) {
   return new Promise((resolve, reject) => {
     const child = spawn(args.probe, [], {
       env: {
         ...env,
-        TMUX_IDE_UPLOAD_PROBE_TARGET: "target",
+        TMUX_IDE_UPLOAD_PROBE_RECORD: recordPath,
         TMUX_IDE_UPLOAD_PROBE_FILE: file,
         ...(extension ? { TMUX_IDE_UPLOAD_PROBE_EXTENSION: extension } : {}),
       },
@@ -123,7 +126,7 @@ function stored(root, path, bytes) {
   };
 }
 
-let fleet, daemon, ssh;
+let fleet, daemon, ssh, tunnel;
 const results = [];
 try {
   fleet = await createScratchFleet({ sessions: 1, slug: "upld", windowsPerSession: 1 });
@@ -132,6 +135,58 @@ try {
   const env = { ...process.env, ...fleet.environment };
   ssh = await createNativeGuiSsh({ repo: args.repo, fleet, daemon, env });
   log({ step: "sshd", target: ssh.host.sshTarget });
+
+  // The app's tunnel (tmux_ssh::tunnel_command) through the private sshd; the
+  // probe reads a private daemon.json whose port is the tunnel's local end.
+  const localPort = await new Promise((resolve) => {
+    const server = createServer().listen(0, "127.0.0.1", () => {
+      const { port } = server.address();
+      server.close(() => resolve(port));
+    });
+  });
+  tunnel = spawn(
+    "ssh",
+    [
+      "-N",
+      "-T",
+      "-o",
+      "BatchMode=yes",
+      "-o",
+      "ControlMaster=no",
+      "-o",
+      "ControlPath=none",
+      "-o",
+      "ForkAfterAuthentication=no",
+      "-o",
+      "ExitOnForwardFailure=yes",
+      "-o",
+      "ServerAliveInterval=15",
+      "-o",
+      "ServerAliveCountMax=3",
+      "-L",
+      `127.0.0.1:${localPort}:127.0.0.1:${daemon.record.port}`,
+      "--",
+      ssh.host.sshTarget,
+    ],
+    { env: ssh.environment, stdio: ["ignore", "ignore", "pipe"] },
+  );
+  for (let i = 0; ; i++) {
+    const open = await new Promise((resolve) => {
+      const socket = connect(localPort, "127.0.0.1", () => (socket.destroy(), resolve(true)));
+      socket.on("error", () => resolve(false));
+    });
+    if (open) break;
+    if (i > 100 || tunnel.exitCode !== null) throw Error("tunnel did not open");
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  const recordDir = join(fleet.root, "tunnel-record");
+  mkdirSync(recordDir, { mode: 0o700 });
+  const recordPath = join(recordDir, "daemon.json");
+  writeFileSync(recordPath, JSON.stringify({ ...daemon.record, port: localPort }), {
+    mode: 0o600,
+    flag: "wx",
+  });
+  log({ step: "tunnel", localPort, daemonPort: daemon.record.port, sshPid: tunnel.pid });
   const scratch = join(fleet.root, "upload-inputs");
   mkdirSync(scratch, { mode: 0o700 });
 
@@ -147,7 +202,7 @@ try {
   for (const { name, bytes, file, ext } of cases) {
     const path = join(scratch, file);
     writeFileSync(path, bytes, { mode: 0o600, flag: "wx" });
-    const answer = await upload(ssh.environment, path, ext);
+    const answer = await upload(ssh.environment, recordPath, path, ext);
     const held = stored(fleet.root, answer.path, bytes);
     log({ step: name, answer, held });
     const want = ext ? `${sha256(bytes)}.${ext}` : `${sha256(bytes)}.png`;
@@ -171,7 +226,7 @@ try {
   // C: over the app's cap: refused before anything is sent.
   const big = join(scratch, "big.bin");
   writeFileSync(big, Buffer.alloc((32 << 20) + 1, 7), { mode: 0o600, flag: "wx" });
-  const refused = await upload(ssh.environment, big, "bin");
+  const refused = await upload(ssh.environment, recordPath, big, "bin");
   log({ step: "C over the cap", refused });
   results.push({
     case: "C a file over 32 MiB is refused as too large",
@@ -193,6 +248,7 @@ try {
   results.push({ case: "D the daemon answers 413 over its cap", pass: status === 413 });
   ssh.check();
 } finally {
+  if (tunnel && tunnel.exitCode === null) tunnel.kill("SIGTERM");
   await ssh?.dispose().catch((e) => log({ step: "ssh-dispose-failed", error: String(e) }));
   await daemon?.stop().catch((e) => log({ step: "daemon-stop-failed", error: String(e) }));
   await fleet?.dispose().catch((e) => log({ step: "fleet-dispose-failed", error: String(e) }));
