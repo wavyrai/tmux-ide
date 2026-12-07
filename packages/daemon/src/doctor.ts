@@ -19,6 +19,26 @@ import { readNotificationPrefs, resolveNativeMacosNotifierPath } from "./tui/chr
 import { resolveConfig } from "./lib/resolved-config.ts";
 import { MINIMUM_NODE_MAJOR, isSupportedNodeVersion } from "./lib/node-requirement.ts";
 import {
+  CLAUDE_AGENT_FIX,
+  CLAUDE_AGENT_START_HELP,
+  CLAUDE_AGENT_VERSION,
+  checkClaudeVersion,
+  claudeAgentDir,
+  claudeAgentEnv,
+  findClaude,
+  installClaudeAgent,
+  probeClaudeAgent,
+  resolveClaudeAgentCommand,
+  type ClaudeAgentAnswer,
+  type ClaudeAgentCommand,
+  type ClaudeCheck,
+  type InstallResult,
+} from "./chat/claude-agent-command.ts";
+import { startFailureText } from "./chat/chat-session.ts";
+import { agentEnvironment } from "./chat/agent-env.ts";
+import type { AgentLaunch } from "./chat/agent-process.ts";
+import { probeClaudeLogin, type LoginReport } from "./chat/claude-login.ts";
+import {
   collectDaemonProvenanceReport,
   type DaemonProvenanceReport,
 } from "./lib/daemon-provenance.ts";
@@ -66,6 +86,126 @@ export function agentIntegrationRows(agents: DiscoveredAgent[]): CheckResult[] {
       optional: true,
     };
   });
+}
+
+/**
+ * PURE — the Claude Code row (#933): chat runs the user's own `claude`, and
+ * the adapter needs a recent one. Optional: chat is a preview.
+ */
+export function claudeCodeRow(check: ClaudeCheck): CheckResult {
+  const label = "Claude Code for chat";
+  return check.ok
+    ? { label, pass: true, detail: `${check.path} ${check.version}`, optional: true }
+    : { label, pass: false, detail: check.reason, optional: true };
+}
+
+/**
+ * PURE — the chat agent row (#933): which adapter a chat runs, and how far it
+ * got: `session/new` answered, or why not. `answer` is null when there is no
+ * usable `claude` to check it with; `install` is what --fix did.
+ */
+export function chatAgentRow(
+  resolved: ClaudeAgentCommand,
+  answer: ClaudeAgentAnswer | null,
+  install: InstallResult | null = null,
+): CheckResult {
+  const label = "chat agent (Claude Code)";
+  const fail = (detail: string): CheckResult => ({ label, pass: false, detail, optional: true });
+  if (install !== null && !install.ok) return fail(install.reason);
+  const which =
+    resolved.source === "shared"
+      ? `claude-agent-acp ${resolved.version} (${resolved.dir})`
+      : "claude-agent-acp from the PATH";
+  const stale =
+    resolved.source === "shared" && resolved.version !== CLAUDE_AGENT_VERSION
+      ? `; ${CLAUDE_AGENT_FIX} installs ${CLAUDE_AGENT_VERSION}`
+      : "";
+  if (answer === null) return fail(`${which} — not checked: chat needs Claude Code first${stale}`);
+  switch (answer.kind) {
+    case "ready":
+      return {
+        label,
+        pass: true,
+        detail: `${which} — starts a session${stale}`,
+        optional: true,
+      };
+    case "session_refused":
+      return fail(`${which} — started, but refused a session: ${answer.message}${stale}`);
+    case "silent":
+      return fail(
+        `${which} — didn't answer ${answer.step === "initialize" ? "initialize" : "session/new"} in ${Math.round(answer.afterMs / 1000)} s${stale}`,
+      );
+    case "not_started": {
+      const failure = startFailureText(CLAUDE_AGENT_START_HELP, answer.exit);
+      return fail(answer.stderr ? `${failure} It said: ${answer.stderr}` : failure);
+    }
+  }
+}
+
+/**
+ * PURE — the Claude login row: chats use the login of the user's own
+ * `claude`. Optional: chat is a preview.
+ */
+export function claudeLoginRow(report: LoginReport): CheckResult {
+  const label = "Claude login for chat";
+  switch (report.kind) {
+    case "signed_out":
+      return {
+        label,
+        pass: false,
+        detail: "signed out — run claude and log in, then start a new chat",
+        optional: true,
+      };
+    case "unknown":
+      return {
+        label,
+        pass: false,
+        detail: `${report.reason} — chats need Claude Code installed and logged in`,
+        optional: true,
+      };
+    default:
+      return { label, pass: true, detail: report.label, optional: true };
+  }
+}
+
+export interface ChatAgentRowsOptions {
+  /** Install or update the shared copy first. */
+  readonly fix: boolean;
+  /** The agent environment (`agentEnvironment`). */
+  readonly env: NodeJS.ProcessEnv;
+  readonly dir?: string;
+  readonly install?: (dir: string) => Promise<InstallResult>;
+  readonly probe?: (launch: AgentLaunch) => Promise<ClaudeAgentAnswer>;
+  readonly probeLogin?: (env: NodeJS.ProcessEnv) => Promise<LoginReport>;
+}
+
+/**
+ * The chat rows: the user's `claude`, the adapter (installed first with
+ * `fix` when it is missing or another version), and the login. The probe
+ * runs the adapter as a chat would: with CLAUDE_CODE_EXECUTABLE set.
+ */
+export async function chatAgentRows(options: ChatAgentRowsOptions): Promise<CheckResult[]> {
+  const { env } = options;
+  const dir = options.dir ?? claudeAgentDir(env);
+  const install = options.install ?? ((target: string) => installClaudeAgent({ dir: target, env }));
+  const probe =
+    options.probe ?? ((launch: AgentLaunch) => probeClaudeAgent(launch, { cwd: tmpdir() }));
+  const before = resolveClaudeAgentCommand({ dir });
+  const current = before.source === "shared" && before.version === CLAUDE_AGENT_VERSION;
+  const installed = options.fix && !current ? await install(dir) : null;
+  const claude = checkClaudeVersion(await findClaude(env));
+  const resolved = resolveClaudeAgentCommand({ dir });
+  const [answer, login] = await Promise.all([
+    claude.ok
+      ? probe({
+          command: resolved.command,
+          args: resolved.args,
+          env: claudeAgentEnv(env, claude.path),
+        })
+      : Promise.resolve(null),
+    (options.probeLogin ?? ((loginEnv) => probeClaudeLogin({ env: loginEnv })))(env),
+  ]);
+  return [claudeCodeRow(claude), chatAgentRow(resolved, answer, installed), claudeLoginRow(login)];
 }
 
 /**
@@ -472,10 +612,24 @@ export async function workspaceConfigRow(projectDir: string): Promise<CheckResul
 
 export async function doctor({
   json,
+  agents,
+  fix,
 }: {
   json?: boolean;
+  /** Only the agent checks: Claude Code, the chat agent, the login and the integrations. */
+  agents?: boolean;
+  /** With `agents`: install the chat agent's shared copy when it is missing or out of date. */
+  fix?: boolean;
 } = {}): Promise<void> {
   const checks: CheckResult[] = [];
+  if (agents) {
+    checks.push(
+      ...(await chatAgentRows({ fix: fix === true, env: agentEnvironment(process.env) })),
+      ...agentIntegrationRows(discoverAgents()),
+    );
+    report(checks, json);
+    return;
+  }
 
   checks.push(
     check("tmux version ≥ 3.7", () => {
@@ -661,9 +815,15 @@ export async function doctor({
     checks.push(notifierRow(resolveNativeMacosNotifierPath() !== null));
   }
 
+  checks.push(...(await chatAgentRows({ fix: false, env: agentEnvironment(process.env) })));
+
   // Agent integrations: one row per agent discovered on PATH (absent → no row).
   checks.push(...agentIntegrationRows(discoverAgents()));
 
+  report(checks, json);
+}
+
+function report(checks: CheckResult[], json: boolean | undefined): void {
   const allPass = checks.every((c) => c.pass || c.optional);
 
   if (json) {
