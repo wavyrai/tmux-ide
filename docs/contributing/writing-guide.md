@@ -110,7 +110,7 @@ as `prefix h`, with the `⌥` key as the secondary form.
 ### Banned filler
 
 Cut these words and phrases, or replace them with something specific.
-`check-product-docs.mjs` fails the docs build on the clearest ones (simply,
+The website's product-docs check fails its build on the clearest ones (simply,
 seamless, powerful, leverage, utilize, in order to, and similar):
 
 - just, simply, easily, seamlessly, effortlessly, of course, obviously
@@ -137,7 +137,7 @@ with them (Claude Code, Codex, tmux, iTerm2).
 - H1 comes from the frontmatter `title`. Start the body at H2. Don't skip
   levels.
 - Keep headings stable. Other pages link to their anchors, and
-  `check-product-docs.mjs` fails on a broken anchor.
+  the website's product-docs check fails on a broken anchor.
 
 ## Frontmatter
 

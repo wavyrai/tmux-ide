@@ -1,7 +1,7 @@
 import "./pane-figure.css";
 import type { ReactNode } from "react";
 import { SPRITE } from "@/components/icons/sprite-url";
-import { TuiCursor } from "@/components/marketing/tui-cursor";
+import { TuiCursor } from "@/components/figures/tui-cursor";
 
 /**
  * A figure drawn as a tmux-ide session: a top bar with window tabs, pane

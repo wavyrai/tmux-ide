@@ -1,7 +1,7 @@
 # Third-party notices
 
-The tmux-ide website includes a small number of icons and marks from the
-open-source projects below. Product names and marks are trademarks of their
+The docs preview app in this folder includes a small number of icons and marks
+from the open-source projects below. Product names and marks are trademarks of their
 respective owners and are used only to identify the tools they name; their use
 does not imply endorsement.
 

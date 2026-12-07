@@ -14,7 +14,7 @@ import "./tui-cursor.css";
  *
  * A cursor's track is a layer the size of its container, so `translate()`
  * percentages are percentages of the figure, matching the points
- * `pnpm demo:tui` records for each action.
+ * the website's demo renderer records for each action.
  */
 type Point = readonly number[];
 const pct = ([x = 0, y = 0]: Point) => [`${x}%`, `${y}%`] as const;
