@@ -111,6 +111,33 @@ and you typed into it in the last 2 seconds. Otherwise the pane's header shows
 - It needs tmux-ide 2.9.29 or later on that machine. With an older daemon,
   nothing changes.
 
+## Paste a screenshot or drop a file
+
+In the native Mac app, Cmd-V in a terminal pane with an image on the Mac
+clipboard (a screenshot, for example) puts the image on the pane's machine and
+pastes its path, so a coding agent there, such as Claude Code, can open it.
+Dropping a file on the selected pane does the same. The file goes over the
+same SSH connection as the pane, through the daemon on that machine.
+
+- The daemon stores it as `~/.tmux-ide/uploads/<sha256>.<ext>`, readable only
+  by you (the directory is `0700`, the file `0600`). It names the file itself;
+  the same bytes always get the same path.
+- The image type comes from the bytes: PNG, JPEG, GIF and WebP keep their type.
+  The app converts a Mac TIFF or a BMP to PNG first. Any other file keeps a
+  lowercase extension of up to 16 letters and digits; otherwise, and when an
+  image extension names bytes that aren't an image, it is stored as `.bin`.
+- Files over 32 MB are refused, and so are folders.
+- A file dropped on a pane of this Mac is pasted by its own path; nothing is
+  copied.
+- When the clipboard holds text, Cmd-V pastes the text, as before.
+- If the upload fails, or you switch panes before it finishes, the pane says so
+  and nothing is pasted.
+- It needs tmux-ide 2.9.31 or later on that machine, and Mac app
+  0.1.25. With an older daemon, the pane says "Update the daemon on my-server to paste images
+  and files".
+- Uploaded files are not deleted yet; remove `~/.tmux-ide/uploads` on that
+  machine when you no longer need them.
+
 ## Save and manage machines
 
 Save an SSH target so the app connects to it on every run. Each command

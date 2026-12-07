@@ -1059,6 +1059,8 @@ async function startHttpServer({
       serverOwners.isDefaultCurrent(),
     chatLaneAvailable: () =>
       chatLane !== null && !!localBypassToken && serverOwners.isDefaultCurrent(),
+    // `POST /api/v2/uploads` (#900) into `<stateHome>/uploads`, owner bearer only.
+    uploads: {},
     applicationShellInventoryBackend: terminalInventoryRuntime,
     startupReadinessAttachmentBackend: terminalInventoryRuntime,
     catalogLiveSessions,

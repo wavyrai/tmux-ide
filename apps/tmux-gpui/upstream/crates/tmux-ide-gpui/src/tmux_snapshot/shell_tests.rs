@@ -131,6 +131,7 @@ fn browser_fixture(
         remote_copy: Default::default(),
         chat: Default::default(),
         port_forwards: Default::default(),
+        pane_uploads: Default::default(),
         marked: String::new(),
         marked_selection: None,
         input_geometry: None,

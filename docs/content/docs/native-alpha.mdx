@@ -31,6 +31,12 @@ discovers it from the standard native installation. The pane header provides
 back/forward, reload/stop and a Cmd-L address editor. The optional upstream
 `action` automation helper is not bundled.
 
+In 0.1.25 (not released yet), Cmd-V with a screenshot on the clipboard, or a file dropped on
+the selected terminal pane, puts it on that pane's machine and pastes its path, so a coding
+agent there can open it. It needs CLI/daemon 2.9.31 or later on that machine; with an
+older one, the pane says to update the daemon. See
+[Paste a screenshot or drop a file](/docs/remote-machines#paste-a-screenshot-or-drop-a-file).
+
 In 0.1.24, a split with ⌘D asks what the new pane is: a terminal, a chat, or a command you type.
 Chat panes are a preview and fit narrow panes; pictures in chat come in a later version.
 "Forward port…" in Commands opens a remote dev server on this Mac. Saved machines on slow SSH

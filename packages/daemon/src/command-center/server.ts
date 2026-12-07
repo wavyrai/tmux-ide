@@ -8,6 +8,9 @@ import {
   REMOTE_BRIDGE_PATH,
   REMOTE_BRIDGE_VERSION,
   TERMINAL_SURFACE_CAPABILITY_VERSION,
+  UPLOAD_MAX_BYTES,
+  UPLOADS_PATH,
+  UPLOADS_VERSION,
 } from "@tmux-ide/contracts";
 import { mountAutomationRoutes } from "./automation.ts";
 import { mountTmuxServerRoutes } from "./tmux-servers.ts";
@@ -15,6 +18,7 @@ import { streamBoundedLogs } from "./log-stream.ts";
 import { mountWorkspaceAdmissionRoute } from "./resources/workspace-admission-route.ts";
 import { mountFleetPreviewRoute } from "./resources/fleet-preview-route.ts";
 import { mountSavedMachineRoute } from "./resources/saved-machine-route.ts";
+import { mountUploadRoute } from "./upload-route.ts";
 import { mountFleetClientStateRoute } from "./resources/fleet-client-state-route.ts";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -228,6 +232,11 @@ export interface CreateAppOptions {
   remoteBridgeAvailable?: () => boolean;
   /** True while `/api/v2/port` is attached and switched on. */
   portForwardAvailable?: () => boolean;
+  /**
+   * Mounts `POST /api/v2/uploads` (#900). Absent: no upload route. `dir`
+   * defaults to `<stateHome>/uploads`.
+   */
+  uploads?: { readonly dir?: string };
   /** True while `/api/v2/chat`, the chat lane (#892), is attached to this daemon's HTTP server. */
   chatLaneAvailable?: () => boolean;
   applicationShellInventoryBackend?: {
@@ -723,6 +732,13 @@ export function createApp(options: CreateAppOptions = {}): Hono {
     return c.json({ error: err.message }, 500);
   });
 
+  // Owner bearer only, checked by the route itself behind the shared gate.
+  const uploads = options.uploads
+    ? mountUploadRoute(app, {
+        ownerToken: options.remoteAccess?.ownerToken ?? null,
+        ...(options.uploads.dir !== undefined && { dir: options.uploads.dir }),
+      })
+    : null;
   mountSavedMachineRoute(app, {
     daemon: daemonInstanceIdentity,
     ownerToken: options.remoteAccess?.ownerToken ?? null,
@@ -852,6 +868,16 @@ export function createApp(options: CreateAppOptions = {}): Hono {
           // Feature detection for dev-server port forwarding (#899); older apps never ask.
           ...(c.req.query("portForward") === "1" && options.portForwardAvailable?.() === true
             ? { portForward: { version: PORT_FORWARD_VERSION, path: PORT_FORWARD_PATH } }
+            : {}),
+          // Feature detection for uploads (#900); older apps never ask.
+          ...(c.req.query("uploads") === "1" && uploads?.available() === true
+            ? {
+                uploads: {
+                  version: UPLOADS_VERSION,
+                  path: UPLOADS_PATH,
+                  maxBytes: UPLOAD_MAX_BYTES,
+                },
+              }
             : {}),
           appWindowMutation:
             appWindowCommandRegistered && options.appWindowMutationBackend !== undefined

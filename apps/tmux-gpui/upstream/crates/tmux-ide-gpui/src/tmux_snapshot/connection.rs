@@ -742,21 +742,14 @@ impl SnapshotView {
         }
     }
 
-    /// In the pane the keys were typed in, on glass: "N keys not sent…" from
-    /// the first key a reconnect could not deliver until the stream is back;
-    /// otherwise, from 2 s into a drop, "Reconnecting…" with "Retry now".
-    pub(super) fn not_sent_toast(&self, width: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let refused = self.key_refused();
-        let words = self.pane_notice()?;
-        // Over the selected pane's card, or over the whole terminal without cards.
+    /// Where a pane's toast sits: over the selected pane's card, or over the
+    /// whole terminal without cards.
+    pub(super) fn toast_area(&self, width: f32) -> Div {
         let rect = self.card_layout(width).and_then(|cards| {
             let selected = self.browser_state.selected_pane.as_ref()?;
             let region = cards.regions.iter().find(|r| &r.id == selected)?;
             Some(cards.content(region))
         });
-        use bezel_ui::surface::Surfaced as _;
-        let bezel = bezel_theme::Theme::of(cx).clone();
-        let ink = toast_ink(&bezel);
         let area = match rect {
             Some(rect) => div()
                 .left(rect.origin.x)
@@ -765,8 +758,20 @@ impl SnapshotView {
                 .h(rect.size.height),
             None => div().inset_0(),
         };
+        area.absolute()
+    }
+
+    /// In the pane the keys were typed in, on glass: "N keys not sent…" from
+    /// the first key a reconnect could not deliver until the stream is back;
+    /// otherwise, from 2 s into a drop, "Reconnecting…" with "Retry now".
+    pub(super) fn not_sent_toast(&self, width: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let refused = self.key_refused();
+        let words = self.pane_notice()?;
+        use bezel_ui::surface::Surfaced as _;
+        let bezel = bezel_theme::Theme::of(cx).clone();
+        let ink = toast_ink(&bezel);
         Some(
-            area.absolute()
+            self.toast_area(width)
                 .flex()
                 .items_end()
                 .justify_center()

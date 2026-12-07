@@ -194,8 +194,10 @@ impl VerifiedConnection {
         let mut request = self
             .agent
             .post(self.endpoint(path)?)
-            .header("Authorization", self.descriptor.authorization())
-            .header("Content-Type", "application/json");
+            .header("Authorization", self.descriptor.authorization());
+        if !crate::tmux_daemon::has_content_type(headers) {
+            request = request.header("Content-Type", "application/json");
+        }
         for (name, value) in headers {
             request = request.header(*name, *value);
         }

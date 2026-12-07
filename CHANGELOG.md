@@ -11,6 +11,10 @@ Chat (preview):
 - When the chat agent doesn't start, the chat says why and names the fix (#933): "Chat couldn't start Claude Code's chat agent: it isn't installed. Run: tmux-ide doctor --agents --fix", or that it exited with a code before it answered. A failed install names npm's error. A turn that Claude Code refuses because it isn't logged in adds "Claude Code isn't logged in. Run claude in a terminal and log in, then send your message again."
 - `tmux-ide doctor --agents` checks only the agents (#933): the `claude` chats use and its version, which chat agent a chat runs and whether it starts a session (the check goes as far as ACP `session/new`, which starts `claude`), and the Claude login. `--fix` installs or updates the shared copy first. The Mac app's "Run tmux-ide doctor --agents" hint now names a real command. `tmux-ide doctor` shows the same rows.
 
+Remote:
+
+- Paste a screenshot to an agent on another machine (#900; with Mac app 0.1.25). In the Mac app, Cmd-V in a terminal pane with an image and no text on the clipboard uploads the image to the pane's machine and pastes its path; dropping a file on the selected pane does the same. The daemon stores it as `~/.tmux-ide/uploads/<sha256>.<ext>` (directory 0700, file 0600) through a new owner-only route, `POST /api/v2/uploads`, which it advertises in its capabilities. It names the file itself, takes an image's type from its bytes, and refuses uploads over 32 MB. The app converts a Mac TIFF or a BMP to PNG first. A file dropped on a pane of this Mac is pasted by its own path. With an older daemon the pane says to update it; a failed upload, or a pane that changed before the upload finished, is a notice over the pane and nothing is pasted.
+
 ## 2.9.30
 
 Chat (preview):

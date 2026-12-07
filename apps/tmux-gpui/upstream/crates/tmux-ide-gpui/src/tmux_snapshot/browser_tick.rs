@@ -165,6 +165,7 @@ impl SnapshotView {
             self.images_lost.due_at(),
             self.remote_copy.due_at(),
             self.port_forwards.due_at(),
+            self.pane_uploads.due_at(),
             self.graphics.store.waiting().then_some(now + IMAGE_POLL),
             #[cfg(test)]
             self.idle_tick.deadline,
@@ -209,6 +210,7 @@ impl SnapshotView {
         self.tick_remote_copy(cx);
         self.tick_chat(cx);
         self.tick_port_forwards(cx);
+        self.tick_pane_uploads(cx);
         self.tick_agent_indicators(cx);
         if self.chrome.take_policy_change() {
             cx.notify();
