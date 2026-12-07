@@ -132,8 +132,8 @@ same SSH connection as the pane, through the daemon on that machine.
 - When the clipboard holds text, Cmd-V pastes the text, as before.
 - If the upload fails, or you switch panes before it finishes, the pane says so
   and nothing is pasted.
-- It needs a tmux-ide CLI/daemon on that machine that offers uploads. With an
-  older daemon, the pane says "Update the daemon on my-server to paste images
+- It needs tmux-ide 2.9.31 or later on that machine, and the Mac app after
+  0.1.24. With an older daemon, the pane says "Update the daemon on my-server to paste images
   and files".
 - Uploaded files are not deleted yet; remove `~/.tmux-ide/uploads` on that
   machine when you no longer need them.

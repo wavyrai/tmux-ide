@@ -1,13 +1,14 @@
 ---
 title: tmux-ide 2.9.31
 metaTitle: "What's new in 2.9.31"
-description: "Chat works on a fresh install: the daemon installs Claude Code's chat agent once per machine, and a chat that can't start says how to fix it."
+description: "Chat works on a fresh install: the daemon installs Claude Code's chat agent once per machine, and a chat that can't start says how to fix it. Paste a screenshot or drop a file on a pane on another machine."
 ---
 
 `2.9.31` is a CLI/daemon fix release for agent chats. In 2.9.30 a chat needed
 Claude Code's chat agent, and nothing installed it, so on a fresh install every
 chat stopped and said the agent exited. In 2.9.31 the daemon installs the agent
-itself, once per machine.
+itself, once per machine. It also takes screenshots and files pasted or dropped
+on a terminal pane in the Mac app, for the agent on that pane's machine.
 
 ## Agent chats (preview)
 
@@ -35,6 +36,27 @@ itself, once per machine.
 - When Claude Code refuses a message because it isn't logged in, the chat adds
   "Claude Code isn't logged in. Run claude in a terminal and log in, then send
   your message again."
+
+## Paste a screenshot or drop a file
+
+With the next Mac app (after 0.1.24), Cmd-V in a terminal pane with a
+screenshot on the clipboard and no text puts the image on that pane's machine
+and pastes its path, so a coding agent there, such as Claude Code, can open it.
+Dropping a file on the selected pane does the same.
+
+- The daemon on that machine stores it as `~/.tmux-ide/uploads/<sha256>.<ext>`,
+  readable only by you, through a new owner-only route. It names the file itself
+  and takes an image's type from its bytes.
+- The app converts a Mac TIFF or a BMP to PNG first. Files over 32 MB, and
+  folders, are refused.
+- A file dropped on a pane of this Mac is pasted by its own path; nothing is
+  copied.
+- It needs 2.9.31 on the pane's machine. With an older daemon, the pane says
+  "Update the daemon on <machine> to paste images and files" and pastes
+  nothing.
+
+See
+[Paste a screenshot or drop a file](/docs/remote-machines#paste-a-screenshot-or-drop-a-file).
 
 ## doctor --agents
 
