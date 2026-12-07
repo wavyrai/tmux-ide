@@ -61,6 +61,7 @@ mod pane_close;
 mod pane_move;
 mod pane_panel;
 mod pane_shortcuts;
+mod pane_upload;
 mod pending_input;
 mod picker;
 mod pointer;
@@ -407,6 +408,7 @@ fn show_owned(
                         remote_copy: remote_copy::RemoteCopy::new(owner.clone()),
                         chat: chat::Chats::new(owner.clone()),
                         port_forwards: port_forwards::PortForwards::new(owner.clone()),
+                        pane_uploads: pane_upload::PaneUploads::new(owner.clone()),
                         marked: String::new(),
                         marked_selection: None,
                         input_geometry: None,
@@ -513,6 +515,8 @@ struct SnapshotView {
     /// The window's chats and its chat lane (#895).
     chat: chat::Chats,
     port_forwards: port_forwards::PortForwards,
+    /// Screenshot paste and file drop onto a pane (#900).
+    pane_uploads: pane_upload::PaneUploads,
     marked: String,
     marked_selection: Option<std::ops::Range<usize>>,
     input_cell_width: Option<f32>,

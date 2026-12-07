@@ -301,7 +301,14 @@ impl SnapshotView {
             && key.key == "v";
         let input = if paste {
             cx.stop_propagation();
-            let text = cx.read_from_clipboard().and_then(|item| item.text());
+            let item = cx.read_from_clipboard();
+            // An image and no text: it goes to the pane's machine, and its
+            // path is pasted when the upload answers (#900).
+            if let Some(image) = item.as_ref().and_then(super::pane_upload::clipboard_image) {
+                self.paste_image(image, cx);
+                return;
+            }
+            let text = item.and_then(|item| item.text());
             let input = text.and_then(super::keys::clipboard_text);
             if input.is_none() {
                 self.browser_state.status =
@@ -490,6 +497,9 @@ impl SnapshotView {
                 .on_mouse_up_out(MouseButton::Left, cx.listener(Self::terminal_release))
                 .on_key_down(cx.listener(Self::terminal_key))
                 .on_scroll_wheel(cx.listener(Self::terminal_wheel))
+                .on_drop(cx.listener(|view, paths: &ExternalPaths, window, cx| {
+                    view.drop_files(paths.paths(), Some(window.mouse_position()), cx);
+                }))
                 .child(self.terminal_render(window, cx))
         });
         let home = is_home.then(|| self.home_render(window, cx));
