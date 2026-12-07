@@ -9,6 +9,15 @@ use bezel_ui::widgets::{ButtonStyle, Buttons as _};
 /// "Earlier" collects what came before versions were listed.
 pub(in crate::tmux_snapshot) const RELEASES: &[(&str, &[&str])] = &[
     (
+        "0.1.25",
+        &[
+            "⌘V pastes a screenshot into a terminal pane on any machine, so an agent there can open it.",
+            "Drop a file on the selected pane to paste it the same way.",
+            "Both need tmux-ide 2.9.31 on the pane's machine.",
+            "Chat installs its agent by itself, once per machine, with tmux-ide 2.9.31.",
+        ],
+    ),
+    (
         "0.1.24",
         &[
             "Split with ⌘D and choose what the new pane is: a terminal, a chat, or a command you type.",
