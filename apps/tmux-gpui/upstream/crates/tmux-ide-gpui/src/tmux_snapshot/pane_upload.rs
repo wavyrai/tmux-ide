@@ -56,6 +56,8 @@ pub(super) enum Failure {
     },
     #[error("Couldn't paste: the path has characters a terminal can't take")]
     Unpastable,
+    #[error("Couldn't paste: the paths are longer than one paste may be")]
+    PasteTooLong,
     #[error("Couldn't paste: {0}")]
     Upload(#[source] UploadError),
 }
@@ -129,10 +131,21 @@ impl PaneUploads {
 /// The image on the clipboard, when it holds one and no text: text pastes
 /// as it always has.
 pub(super) fn clipboard_image(item: &ClipboardItem) -> Option<Image> {
-    if item.text().is_some_and(|text| !text.is_empty()) {
+    image_entry(item.entries())
+}
+
+/// [`clipboard_image`] over the entries. A file copied in Finder counts as
+/// text, as `ClipboardItem::text` reads it: its Mac path pastes as before.
+fn image_entry(entries: &[ClipboardEntry]) -> Option<Image> {
+    let text = entries.iter().any(|entry| match entry {
+        ClipboardEntry::String(string) => !string.text.is_empty(),
+        ClipboardEntry::ExternalPaths(paths) => !paths.paths().is_empty(),
+        ClipboardEntry::Image(_) => false,
+    });
+    if text {
         return None;
     }
-    item.entries().iter().find_map(|entry| match entry {
+    entries.iter().find_map(|entry| match entry {
         ClipboardEntry::Image(image) => Some(image.clone()),
         _ => None,
     })
@@ -356,7 +369,7 @@ impl SnapshotView {
         self.pane_uploads.notice = None;
         let text = result.and_then(|paths| paste_text(&paths));
         let input = match text {
-            Ok(text) => keys::clipboard_text(text).ok_or(Failure::Unpastable),
+            Ok(text) => keys::clipboard_text(text).ok_or(Failure::PasteTooLong),
             Err(failure) => Err(failure),
         };
         match input {

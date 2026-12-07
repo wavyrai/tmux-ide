@@ -385,6 +385,21 @@ fn the_clipboard_image_is_taken_only_without_text() {
         clipboard_image(&empty).is_none(),
         "no image, nothing to upload"
     );
+    let caption = ClipboardEntry::String(gpui::ClipboardString::new("caption".into()));
+    let picture = ClipboardEntry::Image(image);
+    assert!(
+        image_entry(&[caption, picture.clone()]).is_none(),
+        "text beside an image pastes as text, as before"
+    );
+    let finder = ClipboardEntry::ExternalPaths(gpui::ExternalPaths(
+        vec![PathBuf::from("/Users/me/shot.png")].into(),
+    ));
+    assert!(
+        image_entry(&[finder, picture.clone()]).is_none(),
+        "a Finder copy pastes its path, as before"
+    );
+    let blank = ClipboardEntry::String(gpui::ClipboardString::new(String::new()));
+    assert!(image_entry(&[blank, picture]).is_some());
 }
 
 #[test]
@@ -424,6 +439,39 @@ fn paths_paste_as_shell_words_and_control_characters_are_refused() {
             "{bad:?}"
         );
     }
+}
+
+/// 16 files whose machine paths are just over 4 KiB each paste past the terminal's
+/// 64 KiB paste limit: refused whole, never cut.
+#[gpui::test]
+fn a_paste_past_the_terminal_limit_is_refused_whole(cx: &mut TestAppContext) {
+    let dir = Scratch::new();
+    let files: Vec<PathBuf> = (0..16)
+        .map(|n| {
+            let file = dir.path().join(format!("{n}.txt"));
+            std::fs::write(&file, b"x").unwrap();
+            file
+        })
+        .collect();
+    let (open, _) = window(cx, true, None);
+    let Open {
+        view, receiver, cx, ..
+    } = open;
+    let long: UploadFn = Arc::new(|bytes: &[u8], _: Option<&str>| {
+        Ok(uploaded(&format!("/{}.txt", "a".repeat(4092)), bytes))
+    });
+    cx.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.pane_uploads.fake = Some((long, true));
+            view.drop_files(&files, None, cx);
+        })
+    });
+    settle(cx);
+    assert_eq!(inputs(&receiver), Vec::<String>::new());
+    assert_eq!(
+        notice(&view, cx).as_deref(),
+        Some("Couldn't paste: the paths are longer than one paste may be")
+    );
 }
 
 #[test]
