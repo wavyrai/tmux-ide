@@ -138,7 +138,6 @@
   "license": "MIT",
   "packageManager": "pnpm@10.21.0",
   "dependencies": {
-    "@agentclientprotocol/claude-agent-acp": "0.114.0",
     "@hono/node-server": "^2.1.0",
     "@hono/zod-validator": "^0.7.6",
     "@modelcontextprotocol/server": "2.1.0",

@@ -70,7 +70,8 @@ export interface CreateChatSessionOptions {
   readonly cwd: string;
   /** The chats directory, normally `~/.tmux-ide/chats`. */
   readonly root: string;
-  readonly launch: AgentLaunch;
+  /** The agent's command, or what works it out each time the agent starts (#933). */
+  readonly launch: AgentLaunch | LaunchPreparer;
   readonly probeLogin?: () => Promise<LoginReport>;
   /** Names the agent and its install command when it doesn't start (#933). */
   readonly startHelp?: StartHelp;
@@ -94,6 +95,17 @@ export interface StartHelp {
   /** Added to a turn the agent refuses with ACP's authRequired error. */
   readonly signedOut?: string;
 }
+
+/**
+ * Works out the agent's command just before it starts, and may refuse with a
+ * reason a person can act on. `note` adds a notice to the chat (progress).
+ */
+export type LaunchPreparer = (
+  note: (text: string) => void,
+) => Promise<
+  | { readonly ok: true; readonly launch: AgentLaunch }
+  | { readonly ok: false; readonly reason: string }
+>;
 
 /** ACP's JSON-RPC error code for authRequired: the agent's login is missing or expired. */
 const AUTH_REQUIRED_CODE = -32000;
@@ -185,6 +197,8 @@ export class ChatSession {
   private protocolFailure: string | null = null;
   /** The running agent answered `initialize`: a later exit is not a start failure. */
   private answered = false;
+  /** The launch is being worked out (`LaunchPreparer`): no agent yet, and none may start. */
+  private preparing = false;
   /** Observers of every change that are not viewers (S6's pane stamp). */
   private readonly changeListeners = new Set<() => void>();
   /** The last turn ended with no app viewer attached, and none has attached since (S6). */
@@ -242,8 +256,30 @@ export class ChatSession {
   private async launch(
     resume: { readonly acpSessionId: string | null } | null,
   ): Promise<StartResult> {
-    if (this.agent !== null) return { ok: false, reason: "already started" };
-    const agent = new AgentProcess(this.options.launch, this.cwd);
+    if (this.agent !== null || this.preparing) return { ok: false, reason: "already started" };
+    let launch: AgentLaunch;
+    if (typeof this.options.launch === "function") {
+      this.preparing = true;
+      try {
+        const prepared = await this.options.launch((text) =>
+          this.transcript.add(this.turnCounter, { type: "notice", text }),
+        );
+        // Closed or shut down while the launch was worked out: start nothing.
+        if (this.ending !== "none") return { ok: false, reason: "closed" };
+        if (!prepared.ok) {
+          this.transcript.add(this.turnCounter, { type: "error", text: prepared.reason });
+          this.transcript.setStatus({ phase: "failed" });
+          this.log.writeSnapshot(this.snapshot());
+          return { ok: false, reason: prepared.reason };
+        }
+        launch = prepared.launch;
+      } finally {
+        this.preparing = false;
+      }
+    } else {
+      launch = this.options.launch;
+    }
+    const agent = new AgentProcess(launch, this.cwd);
     this.agent = agent;
     this.answered = false;
     const rpc = new JsonRpcConnection({

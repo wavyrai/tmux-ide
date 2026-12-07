@@ -22,6 +22,7 @@
 // FAKE_ACP_TRAP: the agent and its grandchild ignore SIGTERM and stdin EOF; the
 // agent logs {"gotTerm":true} when SIGTERM arrives.
 // FAKE_ACP_BAD_INIT: answer initialize with a result that is not ACP.
+// FAKE_ACP_NEW_SESSION_ERROR: refuse session/new with this text as the error's details.
 // FAKE_ACP_LOAD_SESSION: advertise loadSession and answer session/load for
 // "fake-session-1", first replaying the history as session/update
 // notifications ("replayed history") as a real agent does.
@@ -254,6 +255,17 @@ async function handle(message) {
     return;
   }
   if (message.method === "session/new") {
+    if (process.env.FAKE_ACP_NEW_SESSION_ERROR) {
+      send({
+        id: message.id,
+        error: {
+          code: -32603,
+          message: "Internal error",
+          data: { details: process.env.FAKE_ACP_NEW_SESSION_ERROR },
+        },
+      });
+      return;
+    }
     send({ id: message.id, result: { sessionId } });
     return;
   }

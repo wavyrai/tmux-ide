@@ -19,11 +19,20 @@ import { readNotificationPrefs, resolveNativeMacosNotifierPath } from "./tui/chr
 import { resolveConfig } from "./lib/resolved-config.ts";
 import { MINIMUM_NODE_MAJOR, isSupportedNodeVersion } from "./lib/node-requirement.ts";
 import {
+  CLAUDE_AGENT_FIX,
   CLAUDE_AGENT_START_HELP,
+  CLAUDE_AGENT_VERSION,
+  checkClaudeVersion,
+  claudeAgentDir,
+  claudeAgentEnv,
+  findClaude,
+  installClaudeAgent,
   probeClaudeAgent,
   resolveClaudeAgentCommand,
   type ClaudeAgentAnswer,
   type ClaudeAgentCommand,
+  type ClaudeCheck,
+  type InstallResult,
 } from "./chat/claude-agent-command.ts";
 import { startFailureText } from "./chat/chat-session.ts";
 import { agentEnvironment } from "./chat/agent-env.ts";
@@ -79,33 +88,55 @@ export function agentIntegrationRows(agents: DiscoveredAgent[]): CheckResult[] {
 }
 
 /**
- * PURE — the chat agent row (#933): which Claude Code chat agent a chat runs,
- * and whether it starts and answers. Optional: chat is a preview.
+ * PURE — the Claude Code row (#933): chat runs the user's own `claude`, and
+ * the adapter needs a recent one. Optional: chat is a preview.
  */
-export function chatAgentRow(resolved: ClaudeAgentCommand, answer: ClaudeAgentAnswer): CheckResult {
+export function claudeCodeRow(check: ClaudeCheck): CheckResult {
+  const label = "Claude Code for chat";
+  return check.ok
+    ? { label, pass: true, detail: `${check.path} ${check.version}`, optional: true }
+    : { label, pass: false, detail: check.reason, optional: true };
+}
+
+/**
+ * PURE — the chat agent row (#933): which adapter a chat runs, and how far it
+ * got: `session/new` answered, or why not. `answer` is null when there is no
+ * usable `claude` to check it with; `install` is what --fix did.
+ */
+export function chatAgentRow(
+  resolved: ClaudeAgentCommand,
+  answer: ClaudeAgentAnswer | null,
+  install: InstallResult | null = null,
+): CheckResult {
   const label = "chat agent (Claude Code)";
+  const fail = (detail: string): CheckResult => ({ label, pass: false, detail, optional: true });
+  if (install !== null && !install.ok) return fail(install.reason);
   const which =
-    resolved.source === "bundled"
-      ? `claude-agent-acp ${resolved.version}, shipped with tmux-ide (${resolved.args[0]})`
+    resolved.source === "shared"
+      ? `claude-agent-acp ${resolved.version} (${resolved.dir})`
       : "claude-agent-acp from the PATH";
+  const stale =
+    resolved.source === "shared" && resolved.version !== CLAUDE_AGENT_VERSION
+      ? `; ${CLAUDE_AGENT_FIX} installs ${CLAUDE_AGENT_VERSION}`
+      : "";
+  if (answer === null) return fail(`${which} — not checked: chat needs Claude Code first${stale}`);
   switch (answer.kind) {
-    case "answered":
-      return { label, pass: true, detail: `${which} — starts and answers`, optional: true };
-    case "silent":
+    case "ready":
       return {
         label,
-        pass: false,
-        detail: `${which} — started but didn't answer in ${Math.round(answer.afterMs / 1000)} s`,
+        pass: true,
+        detail: `${which} — starts a session${stale}`,
         optional: true,
       };
+    case "session_refused":
+      return fail(`${which} — started, but refused a session: ${answer.message}${stale}`);
+    case "silent":
+      return fail(
+        `${which} — didn't answer ${answer.step === "initialize" ? "initialize" : "session/new"} in ${Math.round(answer.afterMs / 1000)} s${stale}`,
+      );
     case "not_started": {
       const failure = startFailureText(CLAUDE_AGENT_START_HELP, answer.exit);
-      return {
-        label,
-        pass: false,
-        detail: answer.stderr ? `${failure} It said: ${answer.stderr}` : failure,
-        optional: true,
-      };
+      return fail(answer.stderr ? `${failure} It said: ${answer.stderr}` : failure);
     }
   }
 }
@@ -136,14 +167,28 @@ export function claudeLoginRow(report: LoginReport): CheckResult {
   }
 }
 
-async function chatAgentRows(): Promise<CheckResult[]> {
+/**
+ * The chat rows: the user's `claude`, the adapter (installed first with
+ * `fix` when it is missing or another version), and the login.
+ */
+async function chatAgentRows(fix: boolean): Promise<CheckResult[]> {
   const env = agentEnvironment(process.env);
-  const resolved = resolveClaudeAgentCommand();
+  const dir = claudeAgentDir(env);
+  const before = resolveClaudeAgentCommand({ dir });
+  const current = before.source === "shared" && before.version === CLAUDE_AGENT_VERSION;
+  const install = fix && !current ? await installClaudeAgent({ dir, env }) : null;
+  const claude = checkClaudeVersion(await findClaude(env));
+  const resolved = resolveClaudeAgentCommand({ dir });
   const [answer, login] = await Promise.all([
-    probeClaudeAgent(resolved, { env, cwd: tmpdir() }),
+    claude.ok
+      ? probeClaudeAgent(
+          { command: resolved.command, args: resolved.args, env: claudeAgentEnv(env, claude.path) },
+          { cwd: tmpdir() },
+        )
+      : Promise.resolve(null),
     probeClaudeLogin({ env }),
   ]);
-  return [chatAgentRow(resolved, answer), claudeLoginRow(login)];
+  return [claudeCodeRow(claude), chatAgentRow(resolved, answer, install), claudeLoginRow(login)];
 }
 
 /**
@@ -551,14 +596,17 @@ export async function workspaceConfigRow(projectDir: string): Promise<CheckResul
 export async function doctor({
   json,
   agents,
+  fix,
 }: {
   json?: boolean;
-  /** Only the agent checks: the chat agent, the Claude login and the integrations. */
+  /** Only the agent checks: Claude Code, the chat agent, the login and the integrations. */
   agents?: boolean;
+  /** With `agents`: install the chat agent's shared copy when it is missing or out of date. */
+  fix?: boolean;
 } = {}): Promise<void> {
   const checks: CheckResult[] = [];
   if (agents) {
-    checks.push(...(await chatAgentRows()), ...agentIntegrationRows(discoverAgents()));
+    checks.push(...(await chatAgentRows(fix === true)), ...agentIntegrationRows(discoverAgents()));
     report(checks, json);
     return;
   }
@@ -747,7 +795,7 @@ export async function doctor({
     checks.push(notifierRow(resolveNativeMacosNotifierPath() !== null));
   }
 
-  checks.push(...(await chatAgentRows()));
+  checks.push(...(await chatAgentRows(false)));
 
   // Agent integrations: one row per agent discovered on PATH (absent → no row).
   checks.push(...agentIntegrationRows(discoverAgents()));

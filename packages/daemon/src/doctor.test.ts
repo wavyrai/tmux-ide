@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 import {
   agentIntegrationRows,
   chatAgentRow,
+  claudeCodeRow,
   claudeLoginRow,
   daemonProvenanceRow,
   hooksTargetRow,
@@ -29,25 +30,53 @@ const agent = (over: Partial<DiscoveredAgent>): DiscoveredAgent => ({
 });
 
 describe("chat agent rows (#933)", () => {
-  const bundled = {
-    source: "bundled",
+  const shared = {
+    source: "shared",
     command: "/opt/node/bin/node",
-    args: ["/install/node_modules/@agentclientprotocol/claude-agent-acp/dist/index.js"],
+    args: ["/d/node_modules/@agentclientprotocol/claude-agent-acp/dist/index.js"],
     version: "0.114.0",
+    dir: "/d",
   } as const;
   const onPath = { source: "path", command: "claude-agent-acp", args: [] } as const;
 
-  it("says which agent a chat runs when it answers", () => {
-    expect(chatAgentRow(bundled, { kind: "answered", agent: "claude-agent-acp 0.114.0" })).toEqual({
-      label: "chat agent (Claude Code)",
+  it("names the claude a chat runs, or why it can't", () => {
+    expect(claudeCodeRow({ ok: true, path: "/u/.local/bin/claude", version: "2.1.334" })).toEqual({
+      label: "Claude Code for chat",
       pass: true,
-      detail:
-        "claude-agent-acp 0.114.0, shipped with tmux-ide (/install/node_modules/@agentclientprotocol/claude-agent-acp/dist/index.js) — starts and answers",
+      detail: "/u/.local/bin/claude 2.1.334",
       optional: true,
+    });
+    expect(claudeCodeRow({ ok: false, reason: "too old" })).toMatchObject({
+      pass: false,
+      detail: "too old",
     });
   });
 
-  it("names the install command when the agent is missing", () => {
+  it("passes only once the agent starts a session", () => {
+    expect(chatAgentRow(shared, { kind: "ready", agent: "claude-agent-acp 0.114.0" })).toEqual({
+      label: "chat agent (Claude Code)",
+      pass: true,
+      detail: "claude-agent-acp 0.114.0 (/d) — starts a session",
+      optional: true,
+    });
+    expect(
+      chatAgentRow(shared, {
+        kind: "session_refused",
+        agent: null,
+        message: "Claude native binary not found",
+      }),
+    ).toMatchObject({
+      pass: false,
+      detail:
+        "claude-agent-acp 0.114.0 (/d) — started, but refused a session: Claude native binary not found",
+    });
+    expect(chatAgentRow(shared, null)).toMatchObject({
+      pass: false,
+      detail: "claude-agent-acp 0.114.0 (/d) — not checked: chat needs Claude Code first",
+    });
+  });
+
+  it("names the fix when the agent is missing, out of date, or its install failed", () => {
     const row = chatAgentRow(onPath, {
       kind: "not_started",
       exit: { kind: "spawn_failed", message: "spawn claude-agent-acp ENOENT" },
@@ -56,13 +85,21 @@ describe("chat agent rows (#933)", () => {
     expect(row).toMatchObject({
       pass: false,
       detail:
-        "Chat couldn't start Claude Code's chat agent: it isn't installed. Run: npm i -g @agentclientprotocol/claude-agent-acp",
+        "Chat couldn't start Claude Code's chat agent: it isn't installed. Run: tmux-ide doctor --agents --fix",
     });
+    expect(
+      chatAgentRow({ ...shared, version: "0.100.0" }, { kind: "ready", agent: null }).detail,
+    ).toBe(
+      "claude-agent-acp 0.100.0 (/d) — starts a session; tmux-ide doctor --agents --fix installs 0.114.0",
+    );
+    expect(
+      chatAgentRow(onPath, { kind: "ready", agent: null }, { ok: false, reason: "npm failed" }),
+    ).toMatchObject({ pass: false, detail: "npm failed" });
   });
 
   it("quotes the agent when it exits before it answers, and flags silence", () => {
     expect(
-      chatAgentRow(bundled, {
+      chatAgentRow(shared, {
         kind: "not_started",
         exit: { kind: "exited", code: 1, signal: null },
         stderr: "SyntaxError: bad",
@@ -70,9 +107,11 @@ describe("chat agent rows (#933)", () => {
     ).toBe(
       "Chat couldn't start Claude Code's chat agent: it exited with code 1 before it answered. It said: SyntaxError: bad",
     );
-    expect(chatAgentRow(onPath, { kind: "silent", afterMs: 15_000 })).toMatchObject({
+    expect(
+      chatAgentRow(onPath, { kind: "silent", afterMs: 15_000, step: "session" }),
+    ).toMatchObject({
       pass: false,
-      detail: "claude-agent-acp from the PATH — started but didn't answer in 15 s",
+      detail: "claude-agent-acp from the PATH — didn't answer session/new in 15 s",
     });
   });
 

@@ -69,6 +69,7 @@ const { positionals, values } = parseArgs({
   options: {
     json: { type: "boolean" },
     agents: { type: "boolean" },
+    fix: { type: "boolean" },
     headless: { type: "boolean" },
     supervised: { type: "string" },
     yes: { type: "boolean" },
@@ -342,7 +343,7 @@ ${bold("Usage:")}
   ${cyan("tmux-ide status")} [--json]    ${dim("Show session status")}
   ${cyan("tmux-ide inspect")} [--json]   ${dim("Show effective config and runtime state")}
   ${cyan("tmux-ide doctor")}             ${dim("Check system requirements")}
-  ${cyan("tmux-ide doctor --agents")}    ${dim("Check the chat agent and the Claude login")}
+  ${cyan("tmux-ide doctor --agents")} [--fix] ${dim("Check Claude Code, the chat agent and the login; --fix installs the chat agent")}
   ${cyan("tmux-ide app --server <id>")} [session] [--ssh HOST] ${dim("Select an exact registered tmux server")}
   ${cyan("tmux-ide servers")} list|sessions <id>|remove <id> [--ssh HOST] [--json]
   ${cyan("tmux-ide servers create <id>")} --session-name NAME [--dir PATH] [--ssh HOST] [--json]
@@ -1076,6 +1077,7 @@ try {
       ).doctor({
         json,
         agents: values.agents === true,
+        fix: values.fix === true,
       });
       break;
 

@@ -147,14 +147,14 @@ describe("ChatService", () => {
     expect(created).toMatchObject({
       ok: false,
       reason:
-        "Chat couldn't start Claude Code's chat agent: it isn't installed. Run: npm i -g @agentclientprotocol/claude-agent-acp",
+        "Chat couldn't start Claude Code's chat agent: it isn't installed. Run: tmux-ide doctor --agents --fix",
     });
     // The app's not-installed state reads the first line; the plain-text view shows both.
     const error = created.session?.snapshot().items.find((item) => item.type === "error");
     const lines = error?.type === "error" ? error.text.split("\n") : [];
     expect(lines[0]).toMatch(/^The agent could not start: spawn \S+ ENOENT$/u);
     expect(lines).toContain(
-      "Chat couldn't start Claude Code's chat agent: it isn't installed. Run: npm i -g @agentclientprotocol/claude-agent-acp",
+      "Chat couldn't start Claude Code's chat agent: it isn't installed. Run: tmux-ide doctor --agents --fix",
     );
   });
 
@@ -195,6 +195,52 @@ describe("ChatService", () => {
       // The agent had answered: a later exit is no start failure, and names no install.
       "The agent exited with code 3.\nfatal: fake agent crashed",
     ]);
+  });
+
+  it("refuses a chat whose launch can't be prepared, with the reason (#933)", async () => {
+    const { cwd } = service();
+    const reason =
+      "Chat needs Claude Code 2.1.328 or newer, and /u/claude is 2.1.325. Update it with: claude update";
+    const chats = new ChatService({
+      root: join(cwd, "refused"),
+      harnesses: [{ id: "claude-code", launch: () => async () => ({ ok: false, reason }) }],
+    });
+    services.push(chats);
+    const created = await chats.create({ harness: "claude-code", cwd });
+    expect(created).toMatchObject({ ok: false, reason });
+    expect(created.session?.status().phase).toBe("failed");
+    const error = created.session?.snapshot().items.find((item) => item.type === "error");
+    expect(error).toMatchObject({ text: reason });
+  });
+
+  it("starts the agent a preparer names, after its notices (#933)", async () => {
+    const { cwd } = service();
+    const chats = new ChatService({
+      root: join(cwd, "prepared"),
+      harnesses: [
+        {
+          id: "custom",
+          launch: (env) => async (note) => {
+            note("Installing the agent…");
+            return {
+              ok: true,
+              launch: {
+                command: process.execPath,
+                args: [FIXTURE],
+                env: { ...env, ...reaper.env },
+              },
+            };
+          },
+        },
+      ],
+    });
+    services.push(chats);
+    const created = await chats.create({ harness: "custom", cwd });
+    if (!created.ok) throw new Error(created.reason);
+    expect(created.session.status().phase).toBe("idle");
+    expect(created.session.snapshot().items).toContainEqual(
+      expect.objectContaining({ type: "notice", text: "Installing the agent…" }),
+    );
   });
 
   it("refuses an unknown harness", async () => {
