@@ -114,6 +114,14 @@ list above, or with `tmux-ide action run workspace.chat.create`.
 - Pictures in chat come in a later release: the composer has no image button
   yet.
 
+Chat needs Claude Code's chat agent, and 2.9.30 doesn't install it. Without
+it, a chat stops and says the agent exited. Install it on each machine that
+runs tmux, then start a new chat:
+
+```bash
+npm i -g @agentclientprotocol/claude-agent-acp
+```
+
 ## Installer
 
 - An update no longer stops at "Eight retained releases reached". The
