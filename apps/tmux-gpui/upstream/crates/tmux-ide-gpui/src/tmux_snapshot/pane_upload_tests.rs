@@ -474,6 +474,47 @@ fn a_paste_past_the_terminal_limit_is_refused_whole(cx: &mut TestAppContext) {
     );
 }
 
+/// Every ASCII character a shell reads specially comes out escaped, so a
+/// file named `$(cmd).png` is pasted as a name, never run (review item 1).
+#[test]
+fn every_shell_special_character_is_escaped() {
+    for c in "$`;|&<>\\\"'!*?[]#~{}() ^".chars() {
+        assert_eq!(
+            paste_text(&[format!("/a{c}b")]).unwrap(),
+            format!("/a\\{c}b "),
+            "{c:?}"
+        );
+    }
+    assert_eq!(
+        paste_text(&["/tmp/$(touch x).png"]).unwrap(),
+        "/tmp/\\$\\(touch\\ x\\).png "
+    );
+}
+
+#[gpui::test]
+fn a_drop_on_a_pane_not_taking_keys_is_refused(cx: &mut TestAppContext) {
+    let dir = Scratch::new();
+    let file = dir.path().join("a.txt");
+    std::fs::write(&file, b"a").unwrap();
+    let (open, sent) = window(cx, true, None);
+    let Open {
+        view, receiver, cx, ..
+    } = open;
+    cx.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.browser_state.input_ready = false;
+            view.drop_files(std::slice::from_ref(&file), None, cx);
+        })
+    });
+    settle(cx);
+    assert!(sent.lock().unwrap().is_empty(), "nothing uploaded");
+    assert_eq!(inputs(&receiver), Vec::<String>::new());
+    assert_eq!(
+        notice(&view, cx).as_deref(),
+        Some("The pane isn't ready for input yet; drop the file again")
+    );
+}
+
 #[test]
 fn a_dropped_file_over_the_cap_is_refused_before_reading() {
     let dir = Scratch::new();

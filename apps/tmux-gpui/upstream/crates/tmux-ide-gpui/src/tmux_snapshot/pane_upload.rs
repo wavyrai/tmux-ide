@@ -255,7 +255,8 @@ pub(super) fn run(
                     return Err(Failure::NotAFile { name });
                 }
                 if !remote {
-                    pasted.push(path.to_string_lossy().into_owned());
+                    // A name that isn't UTF-8 can't be pasted as the same path.
+                    pasted.push(path.to_str().ok_or(Failure::Unpastable)?.to_owned());
                     continue;
                 }
                 if meta.len() > MAX_UPLOAD_BYTES as u64 {
@@ -304,6 +305,15 @@ impl SnapshotView {
     ) {
         let now = cx.background_executor().now();
         if paths.is_empty() {
+            return;
+        }
+        // The same gate as typing and Cmd-V: no upload for a pane not taking keys.
+        if !self.browser_state.input_ready && !self.pending_input_ready() {
+            self.pane_uploads.say(
+                "The pane isn't ready for input yet; drop the file again".into(),
+                now,
+            );
+            cx.notify();
             return;
         }
         if position.is_some_and(|at| {

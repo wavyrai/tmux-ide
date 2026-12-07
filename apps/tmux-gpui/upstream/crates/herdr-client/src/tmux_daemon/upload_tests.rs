@@ -328,7 +328,7 @@ fn a_413_is_too_large_and_other_statuses_are_refused() {
 fn an_answer_that_fails_validation_is_malformed() {
     type Edit = fn(&mut Value, &[u8]);
     let id = sha(PNG);
-    let cases: [(&str, Edit); 15] = [
+    let cases: [(&str, Edit); 16] = [
         ("status", |v, _| v["status"] = "error".into()),
         ("id not the file's", |v, _| {
             v["upload"]["id"] = sha(b"other").into()
@@ -352,6 +352,9 @@ fn an_answer_that_fails_validation_is_malformed() {
         }),
         ("escape in path", |v, b| {
             v["upload"]["path"] = format!("/state/\x1b[2J/{}.png", sha(b)).into()
+        }),
+        ("C1 control (CSI) in path", |v, b| {
+            v["upload"]["path"] = format!("/state/\u{9b}2J/{}.png", sha(b)).into()
         }),
         ("nul in path", |v, b| {
             v["upload"]["path"] = format!("/state/\0/{}.png", sha(b)).into()

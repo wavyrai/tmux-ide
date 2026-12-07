@@ -84,6 +84,8 @@ function send(
     body?: Buffer | Buffer[];
     chunked?: boolean;
     path?: string;
+    /** Waits this long between writes, so each piece reaches the route as its own read. */
+    pauseMs?: number;
   },
 ): Promise<Reply> {
   return new Promise((resolve, reject) => {
@@ -112,8 +114,13 @@ function send(
     req.on("error", (error: NodeJS.ErrnoException) => {
       if (error.code !== "EPIPE" && error.code !== "ECONNRESET") reject(error);
     });
-    for (const chunk of chunks) req.write(chunk);
-    req.end();
+    void (async () => {
+      for (const chunk of chunks) {
+        req.write(chunk);
+        if (options.pauseMs) await new Promise((wait) => setTimeout(wait, options.pauseMs));
+      }
+      req.end();
+    })();
   });
 }
 
@@ -309,6 +316,85 @@ describe("POST /api/v2/uploads", () => {
     expect(JSON.parse(fits.text).upload.bytes).toBe(64 * 1024);
   });
 
+  it("refuses a chunked body that never ends as soon as it passes the cap", async () => {
+    const port = await listen(routeApp({ maxBytes: 64 * 1024 }));
+    const socket = connect(port, "127.0.0.1");
+    const answer = await new Promise<string>((resolve, reject) => {
+      const parts: Buffer[] = [];
+      const timer = setTimeout(() => {
+        socket.destroy();
+        resolve(Buffer.concat(parts).toString("latin1") || "NO ANSWER");
+      }, 3000);
+      socket.on("data", (chunk) => {
+        parts.push(chunk);
+        if (Buffer.concat(parts).includes("\r\n\r\n")) {
+          clearTimeout(timer);
+          resolve(Buffer.concat(parts).toString("latin1"));
+        }
+      });
+      socket.on("error", reject);
+      socket.write(
+        `POST /api/v2/uploads HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer ${OWNER}\r\n` +
+          `Transfer-Encoding: chunked\r\n\r\n`,
+      );
+      // 5 × 16 KiB, past the 64 KiB cap, and never the closing chunk.
+      const piece = Buffer.alloc(16 * 1024, 7);
+      for (let index = 0; index < 5; index += 1)
+        socket.write(Buffer.concat([Buffer.from("4000\r\n"), piece, Buffer.from("\r\n")]));
+    });
+    socket.destroy();
+    expect(answer).toMatch(/^HTTP\/1\.1 413 /);
+    expect(entries(dir)).toEqual([]);
+  });
+
+  it("takes a Content-Length exactly at the cap", async () => {
+    const port = await listen(routeApp({ maxBytes: 1024 }));
+    const body = Buffer.alloc(1024, 3);
+    const reply = await send(port, { headers: owner, body });
+    expect(reply.status, reply.text).toBe(200);
+    expect(JSON.parse(reply.text).upload.bytes).toBe(1024);
+  });
+
+  it("names and types a body that arrives in pieces by all of its bytes", async () => {
+    const port = await listen(routeApp());
+    const png = Buffer.concat([PNG, Buffer.alloc(20_000, 5), Buffer.from("tail")]);
+    const reply = await send(port, {
+      headers: owner,
+      chunked: true,
+      body: [png.subarray(0, 3), png.subarray(3, 20_003), png.subarray(20_003)],
+      pauseMs: 30,
+    });
+    expect(reply.status, reply.text).toBe(200);
+    const answer = UploadResponseSchemaZ.parse(JSON.parse(reply.text));
+    expect(answer.upload).toEqual({
+      id: sha(png),
+      path: join(dir, `${sha(png)}.png`),
+      bytes: png.length,
+      type: "image/png",
+    });
+    expect(readFileSync(answer.upload.path).equals(png)).toBe(true);
+  });
+
+  it("types near-miss signatures as plain bytes", async () => {
+    const port = await listen(routeApp());
+    const junk = Buffer.from("0123456789abcdef");
+    const nearMisses = [
+      Buffer.concat([Buffer.from("RIFF1234WAVEfmt "), junk]),
+      Buffer.concat([Buffer.from([0xff, 0xd8, 0x00]), junk]),
+      Buffer.concat([Buffer.from("GIF88a", "latin1"), junk]),
+      Buffer.concat([PNG.subarray(0, 4), junk]),
+    ];
+    for (const body of nearMisses) {
+      const reply = await send(port, { headers: owner, body });
+      expect(reply.status, reply.text).toBe(200);
+      const { upload } = JSON.parse(reply.text) as { upload: { path: string; type: string } };
+      expect([upload.type, upload.path], body.subarray(0, 8).toString("hex")).toEqual([
+        "application/octet-stream",
+        join(dir, `${sha(body)}.bin`),
+      ]);
+    }
+  });
+
   it("stops a chunked body over the default 32 MiB cap", async () => {
     const port = await listen(routeApp());
     const chunk = Buffer.alloc(1024 * 1024, 1);
@@ -375,9 +461,11 @@ describe("POST /api/v2/uploads", () => {
     const port = await listen(routeApp());
     const { writeFileSync } = await import("node:fs");
     writeFileSync(dir, "not a dir");
+    chmodSync(dir, 0o644);
     const reply = await send(port, { headers: owner, body: PNG });
     expect(reply.status).toBe(500);
     expect(readFileSync(dir, "utf8")).toBe("not a dir");
+    expect(mode(dir), "the file is left as it was").toBe(0o644);
   });
 
   it("tightens a pre-existing 0755 uploads dir to 0700", async () => {

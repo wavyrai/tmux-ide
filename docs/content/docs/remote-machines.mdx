@@ -123,8 +123,9 @@ same SSH connection as the pane, through the daemon on that machine.
   by you (the directory is `0700`, the file `0600`). It names the file itself;
   the same bytes always get the same path.
 - The image type comes from the bytes: PNG, JPEG, GIF and WebP keep their type.
-  The app converts a Mac TIFF or a BMP to PNG first. Any other file keeps its
-  extension.
+  The app converts a Mac TIFF or a BMP to PNG first. Any other file keeps a
+  lowercase extension of up to 16 letters and digits; otherwise, and when an
+  image extension names bytes that aren't an image, it is stored as `.bin`.
 - Files over 32 MB are refused, and so are folders.
 - A file dropped on a pane of this Mac is pasted by its own path; nothing is
   copied.
