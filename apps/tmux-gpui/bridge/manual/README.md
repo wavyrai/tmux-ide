@@ -24,6 +24,7 @@ from the repository root with `node --import tsx apps/tmux-gpui/bridge/manual/<f
 - `native-recovery-smoke.mjs`: daemon replacement in the same running app, with a signal file.
 - `native-ssh-smoke.mjs`: runs the ignored Rust OpenSSH tests against an owned sshd.
 - `native-theme-smoke.mjs`: the GUI theme picker saves to an isolated config and keeps unrelated keys.
+- `native-upload-smoke.mjs`: a pasted PNG and a dropped `.md` file (#900) uploaded through the `upload_probe` example over an owned sshd land byte-identical in the daemon's uploads directory (file 0600, directory 0700); a file over 32 MiB is refused, and the daemon answers 413 over its cap.
 - `native-visual-smoke.mjs`: visual capture of the native app; `--prepare-only` only prepares the tmux screen.
 - `native-window-nav-smoke.mjs`: GUI window navigation with a narrow window and long labels.
 - `packaged-app-smoke.mjs`: type into a packaged app and check the pane capture.

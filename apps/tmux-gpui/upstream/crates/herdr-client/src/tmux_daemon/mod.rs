@@ -69,6 +69,8 @@ pub use port_forward::{
     ForwardPolicy, ForwardState, LsofPeerOwner, MAX_CONNECTIONS_PER_FORWARD,
     MAX_FORWARDS_PER_MACHINE, MAX_NEW_PER_SECOND, PeerOwner, PortForward, PortForwardError,
 };
+mod upload;
+pub use upload::{MAX_UPLOAD_BYTES, UploadError, Uploaded, upload_bytes};
 mod create_pane;
 mod create_session;
 mod local_session;
@@ -396,9 +398,10 @@ impl LocalDaemon {
         } else {
             self.agent.post(endpoint.as_str())
         };
-        let mut request = request
-            .header("Authorization", self.record.authorization()?)
-            .header("Content-Type", "application/json");
+        let mut request = request.header("Authorization", self.record.authorization()?);
+        if !has_content_type(headers) {
+            request = request.header("Content-Type", "application/json");
+        }
         for (name, value) in headers {
             request = request.header(*name, *value);
         }
@@ -508,6 +511,13 @@ fn disprove(fingerprint: &[u8; 32]) {
             proof.proven = None;
         }
     }
+}
+/// Whether a caller's headers name their own Content-Type, which then
+/// replaces the JSON default of the post paths (an upload sends raw bytes).
+pub(crate) fn has_content_type(headers: &[(&str, &str)]) -> bool {
+    headers
+        .iter()
+        .any(|(name, _)| name.eq_ignore_ascii_case("content-type"))
 }
 /// `kill(pid, 0)`: only "no such process" counts as gone; a pid owned by
 /// another user still exists.
