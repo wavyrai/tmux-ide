@@ -13,7 +13,7 @@ Chat (preview):
 
 Remote:
 
-- Paste a screenshot to an agent on another machine (#900; with the Mac app after 0.1.24). In the Mac app, Cmd-V in a terminal pane with an image and no text on the clipboard uploads the image to the pane's machine and pastes its path; dropping a file on the selected pane does the same. The daemon stores it as `~/.tmux-ide/uploads/<sha256>.<ext>` (directory 0700, file 0600) through a new owner-only route, `POST /api/v2/uploads`, which it advertises in its capabilities. It names the file itself, takes an image's type from its bytes, and refuses uploads over 32 MB. The app converts a Mac TIFF or a BMP to PNG first. A file dropped on a pane of this Mac is pasted by its own path. With an older daemon the pane says to update it; a failed upload, or a pane that changed before the upload finished, is a notice over the pane and nothing is pasted.
+- Paste a screenshot to an agent on another machine (#900; with Mac app 0.1.25). In the Mac app, Cmd-V in a terminal pane with an image and no text on the clipboard uploads the image to the pane's machine and pastes its path; dropping a file on the selected pane does the same. The daemon stores it as `~/.tmux-ide/uploads/<sha256>.<ext>` (directory 0700, file 0600) through a new owner-only route, `POST /api/v2/uploads`, which it advertises in its capabilities. It names the file itself, takes an image's type from its bytes, and refuses uploads over 32 MB. The app converts a Mac TIFF or a BMP to PNG first. A file dropped on a pane of this Mac is pasted by its own path. With an older daemon the pane says to update it; a failed upload, or a pane that changed before the upload finished, is a notice over the pane and nothing is pasted.
 
 ## 2.9.30
 
