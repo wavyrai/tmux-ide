@@ -117,8 +117,8 @@ function send(
   });
 }
 
-/** Sends only a request head, never a body, and reads whatever answer comes within the time limit. */
-function sendHeadOnly(port: number, head: string, timeoutMs = 3000): Promise<string> {
+/** Writes raw request bytes and reads the answer head that comes within the time limit. */
+function sendRaw(port: number, head: string, timeoutMs = 3000): Promise<string> {
   return new Promise((resolve, reject) => {
     const socket = connect(port, "127.0.0.1");
     const parts: Buffer[] = [];
@@ -269,7 +269,7 @@ describe("POST /api/v2/uploads", () => {
 
   it("answers 413 to a Content-Length over the cap before any body arrives", async () => {
     const port = await listen(routeApp());
-    const answer = await sendHeadOnly(
+    const answer = await sendRaw(
       port,
       `POST /api/v2/uploads HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer ${OWNER}\r\n` +
         `Content-Length: ${UPLOAD_MAX_BYTES + 1}\r\nConnection: close\r\n\r\n`,
@@ -280,7 +280,7 @@ describe("POST /api/v2/uploads", () => {
 
   it("answers 413 to a Content-Length over an injected cap", async () => {
     const port = await listen(routeApp({ maxBytes: 8 }));
-    const answer = await sendHeadOnly(
+    const answer = await sendRaw(
       port,
       `POST /api/v2/uploads HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer ${OWNER}\r\n` +
         `Content-Length: 9\r\nConnection: close\r\n\r\n`,
@@ -324,7 +324,20 @@ describe("POST /api/v2/uploads", () => {
   it("refuses an empty body with 400", async () => {
     const port = await listen(routeApp());
     expect((await send(port, { headers: owner })).status).toBe(400);
-    expect((await send(port, { headers: owner, chunked: true, body: [] })).status).toBe(400);
+    // A chunked body that ends at once carries no Content-Length to check first.
+    const chunkedEmpty = await sendRaw(
+      port,
+      `POST /api/v2/uploads HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer ${OWNER}\r\n` +
+        `Transfer-Encoding: chunked\r\nConnection: close\r\n\r\n0\r\n\r\n`,
+    );
+    expect(chunkedEmpty).toMatch(/^HTTP\/1\.1 400 /);
+    const streamed = await routeApp().request("http://localhost/api/v2/uploads", {
+      method: "POST",
+      headers: owner,
+      body: new ReadableStream({ start: (controller) => controller.close() }),
+      duplex: "half",
+    } as RequestInit);
+    expect(streamed.status).toBe(400);
     expect(entries(dir)).toEqual([]);
   });
 
