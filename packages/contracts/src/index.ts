@@ -34,6 +34,7 @@ export * from "./terminal-attachments.ts";
 export * from "./pane-stream.ts";
 export * from "./remote-bridge.ts";
 export * from "./port-forward.ts";
+export * from "./uploads.ts";
 export * from "./control.ts";
 export * from "./commands.ts";
 export * from "./command-catalog.ts";
