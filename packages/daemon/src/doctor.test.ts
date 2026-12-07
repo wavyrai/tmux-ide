@@ -2,9 +2,17 @@
  * Unit tests for the doctor's pure "agent integrations" row builder. The row
  * text depends only on a DiscoveredAgent[], so no io is needed here.
  */
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import type { AgentLaunch } from "./chat/agent-process.ts";
 import {
   agentIntegrationRows,
+  chatAgentRow,
+  chatAgentRows,
+  claudeCodeRow,
+  claudeLoginRow,
   daemonProvenanceRow,
   hooksTargetRow,
   tmuxServerSocketRow,
@@ -24,6 +32,226 @@ const agent = (over: Partial<DiscoveredAgent>): DiscoveredAgent => ({
   capture: null,
   captureActive: false,
   ...over,
+});
+
+describe("chat agent rows (#933)", () => {
+  const shared = {
+    source: "shared",
+    command: "/opt/node/bin/node",
+    args: ["/d/node_modules/@agentclientprotocol/claude-agent-acp/dist/index.js"],
+    version: "0.114.0",
+    dir: "/d",
+  } as const;
+  const onPath = { source: "path", command: "claude-agent-acp", args: [] } as const;
+
+  it("names the claude a chat runs, or why it can't", () => {
+    expect(claudeCodeRow({ ok: true, path: "/u/.local/bin/claude", version: "2.1.334" })).toEqual({
+      label: "Claude Code for chat",
+      pass: true,
+      detail: "/u/.local/bin/claude 2.1.334",
+      optional: true,
+    });
+    expect(claudeCodeRow({ ok: false, reason: "too old" })).toMatchObject({
+      pass: false,
+      detail: "too old",
+    });
+  });
+
+  it("passes only once the agent starts a session", () => {
+    expect(chatAgentRow(shared, { kind: "ready", agent: "claude-agent-acp 0.114.0" })).toEqual({
+      label: "chat agent (Claude Code)",
+      pass: true,
+      detail: "claude-agent-acp 0.114.0 (/d) — starts a session",
+      optional: true,
+    });
+    expect(
+      chatAgentRow(shared, {
+        kind: "session_refused",
+        agent: null,
+        message: "Claude native binary not found",
+      }),
+    ).toMatchObject({
+      pass: false,
+      detail:
+        "claude-agent-acp 0.114.0 (/d) — started, but refused a session: Claude native binary not found",
+    });
+    expect(chatAgentRow(shared, null)).toMatchObject({
+      pass: false,
+      detail: "claude-agent-acp 0.114.0 (/d) — not checked: chat needs Claude Code first",
+    });
+  });
+
+  it("names the fix when the agent is missing, out of date, or its install failed", () => {
+    const row = chatAgentRow(onPath, {
+      kind: "not_started",
+      exit: { kind: "spawn_failed", message: "spawn claude-agent-acp ENOENT" },
+      stderr: null,
+    });
+    expect(row).toMatchObject({
+      pass: false,
+      detail:
+        "Chat couldn't start Claude Code's chat agent: it isn't installed. Run: tmux-ide doctor --agents --fix",
+    });
+    expect(
+      chatAgentRow({ ...shared, version: "0.100.0" }, { kind: "ready", agent: null }).detail,
+    ).toBe(
+      "claude-agent-acp 0.100.0 (/d) — starts a session; tmux-ide doctor --agents --fix installs 0.114.0",
+    );
+    expect(
+      chatAgentRow(onPath, { kind: "ready", agent: null }, { ok: false, reason: "npm failed" }),
+    ).toMatchObject({ pass: false, detail: "npm failed" });
+  });
+
+  it("quotes the agent when it exits before it answers, and flags silence", () => {
+    expect(
+      chatAgentRow(shared, {
+        kind: "not_started",
+        exit: { kind: "exited", code: 1, signal: null },
+        stderr: "SyntaxError: bad",
+      }).detail,
+    ).toBe(
+      "Chat couldn't start Claude Code's chat agent: it exited with code 1 before it answered. It said: SyntaxError: bad",
+    );
+    expect(
+      chatAgentRow(onPath, { kind: "silent", afterMs: 15_000, step: "session" }),
+    ).toMatchObject({
+      pass: false,
+      detail: "claude-agent-acp from the PATH — didn't answer session/new in 15 s",
+    });
+  });
+
+  it("says how to log in when Claude is signed out", () => {
+    expect(claudeLoginRow({ kind: "signed_out", label: "Signed out" })).toMatchObject({
+      label: "Claude login for chat",
+      pass: false,
+      detail: "signed out — run claude and log in, then start a new chat",
+    });
+    expect(
+      claudeLoginRow({ kind: "subscription", plan: "max", label: "Claude Max subscription" }),
+    ).toMatchObject({ pass: true, detail: "Claude Max subscription" });
+  });
+});
+
+describe("the doctor's chat checks, end to end (#933)", () => {
+  /** A machine with `claude` only on the PATH, no CLAUDE_CODE_EXECUTABLE, and no shared copy. */
+  function machine() {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "doctor-933-")));
+    const bin = join(root, "bin");
+    mkdirSync(bin);
+    const claude = join(bin, "claude");
+    writeFileSync(claude, "#!/bin/sh\necho '2.1.334 (Claude Code)'\n");
+    chmodSync(claude, 0o755);
+    const env = { HOME: join(root, "home"), PATH: `${bin}:/usr/bin:/bin` };
+    return { root, claude, env, dir: join(root, "claude-acp") };
+  }
+  const layOut = (copy: string) => {
+    const pkg = join(copy, "node_modules", "@agentclientprotocol", "claude-agent-acp");
+    mkdirSync(join(pkg, "dist"), { recursive: true });
+    writeFileSync(
+      join(pkg, "package.json"),
+      JSON.stringify({ version: "0.114.0", bin: "dist/index.js" }),
+    );
+    writeFileSync(join(pkg, "dist", "index.js"), "");
+  };
+
+  it("--fix installs, then probes the new copy with CLAUDE_CODE_EXECUTABLE set", async () => {
+    const { root, claude, env, dir } = machine();
+    try {
+      const probed: AgentLaunch[] = [];
+      const rows = await chatAgentRows({
+        fix: true,
+        env,
+        dir,
+        install: async (target) => {
+          layOut(join(target, "0.114.0"));
+          return { ok: true };
+        },
+        probe: async (launch) => {
+          probed.push(launch);
+          return { kind: "ready", agent: null };
+        },
+        probeLogin: async () => ({ kind: "api_key", label: "Claude API key" }),
+      });
+      expect(probed).toHaveLength(1);
+      expect(probed[0]!.env.CLAUDE_CODE_EXECUTABLE).toBe(claude);
+      expect(probed[0]!.args[0]).toBe(
+        join(
+          dir,
+          "0.114.0",
+          "node_modules",
+          "@agentclientprotocol",
+          "claude-agent-acp",
+          "dist",
+          "index.js",
+        ),
+      );
+      expect(rows.map((row) => [row.label, row.pass, row.detail])).toEqual([
+        ["Claude Code for chat", true, `${claude} 2.1.334`],
+        [
+          "chat agent (Claude Code)",
+          true,
+          `claude-agent-acp 0.114.0 (${join(dir, "0.114.0")}) — starts a session`,
+        ],
+        ["Claude login for chat", true, "Claude API key"],
+      ]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("--fix leaves a current copy alone, and an old claude isn't probed", async () => {
+    const { root, claude, env, dir } = machine();
+    try {
+      layOut(join(dir, "0.114.0"));
+      writeFileSync(claude, "#!/bin/sh\necho '2.1.325 (Claude Code)'\n");
+      const rows = await chatAgentRows({
+        fix: true,
+        env,
+        dir,
+        install: async () => {
+          throw new Error("must not reinstall a current copy");
+        },
+        probe: async () => {
+          throw new Error("must not probe without a usable claude");
+        },
+        probeLogin: async () => ({ kind: "api_key", label: "Claude API key" }),
+      });
+      expect(rows[0]).toMatchObject({ pass: false, detail: expect.stringContaining("is 2.1.325") });
+      expect(rows[1]).toMatchObject({
+        pass: false,
+        detail: `claude-agent-acp 0.114.0 (${join(dir, "0.114.0")}) — not checked: chat needs Claude Code first`,
+      });
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("without --fix installs nothing and names the fix", async () => {
+    const { root, env, dir } = machine();
+    try {
+      const rows = await chatAgentRows({
+        fix: false,
+        env,
+        dir,
+        install: async () => {
+          throw new Error("must not install");
+        },
+        probe: async () => ({
+          kind: "not_started",
+          exit: { kind: "spawn_failed", message: "spawn claude-agent-acp ENOENT" },
+          stderr: null,
+        }),
+        probeLogin: async () => ({ kind: "api_key", label: "Claude API key" }),
+      });
+      expect(rows[1]).toMatchObject({
+        pass: false,
+        detail:
+          "Chat couldn't start Claude Code's chat agent: it isn't installed. Run: tmux-ide doctor --agents --fix",
+      });
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
 });
 
 describe("agentIntegrationRows", () => {

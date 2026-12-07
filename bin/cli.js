@@ -163,7 +163,7 @@ function runTmuxBinaryAsync(executable, args, options = {}) {
   if (DEBUG || globalThis.__tmuxIdeVerbose) {
     console.error(`  [tmux] ${args.join(" ")}`);
   }
-  return new Promise((resolve47, reject4) => {
+  return new Promise((resolve48, reject4) => {
     execFile(
       executable,
       args,
@@ -175,7 +175,7 @@ function runTmuxBinaryAsync(executable, args, options = {}) {
       },
       (error, stdout) => {
         if (error) reject4(classifyTmuxError(error));
-        else resolve47(stdout);
+        else resolve48(stdout);
       }
     );
   });
@@ -1714,7 +1714,7 @@ async function acquirePrivateOperationLock(lock, waitMs) {
       if (Date.now() >= deadline)
         throw new Error("timed out waiting for another private operation");
       await new Promise(
-        (resolve47) => setTimeout(resolve47, Math.min(50, Math.max(0, deadline - Date.now())))
+        (resolve48) => setTimeout(resolve48, Math.min(50, Math.max(0, deadline - Date.now())))
       );
     }
   } catch (error) {
@@ -13329,7 +13329,7 @@ async function readWithRetries(fetchImpl, url, maxBytes, policy, log) {
       }
       const message2 = error instanceof Error ? error.message : String(error);
       log(`download attempt ${attempt}/${policy.maxAttempts} failed (${message2}); retrying`);
-      await new Promise((resolve47) => setTimeout(resolve47, delayMs));
+      await new Promise((resolve48) => setTimeout(resolve48, delayMs));
     }
   }
 }
@@ -15009,9 +15009,9 @@ function resolveSource(kind, name, roots) {
 }
 async function settleBefore(promise, deadline) {
   let timer;
-  const late = new Promise((resolve47) => {
+  const late = new Promise((resolve48) => {
     timer = setTimeout(
-      () => resolve47({ status: "late", value: void 0 }),
+      () => resolve48({ status: "late", value: void 0 }),
       Math.max(0, deadline - performance.now())
     );
   });
@@ -15269,7 +15269,7 @@ var init_lua_state = __esm({
               } else if (result2.resultCount > 0) {
                 throw new Error(FOREIGN_YIELD_MESSAGE);
               } else {
-                await new Promise((resolve47) => setImmediate(resolve47));
+                await new Promise((resolve48) => setImmediate(resolve48));
                 if (performance.now() > wallDeadline) throw new Error(WALL_CLOCK_MESSAGE);
               }
               continue;
@@ -15517,8 +15517,8 @@ var init_main = __esm({
       /** Ask the daemon to run a host function for `plugin`; resolves with its JSON result. */
       #call(plugin, method, args, origin) {
         const id2 = randomUUID3();
-        return new Promise((resolve47, reject4) => {
-          this.#calls.set(id2, { resolve: resolve47, reject: reject4 });
+        return new Promise((resolve48, reject4) => {
+          this.#calls.set(id2, { resolve: resolve48, reject: reject4 });
           this.#emit({
             type: "call",
             id: id2,
@@ -15687,7 +15687,7 @@ var require_package = __commonJS({
   "package.json"(exports, module) {
     module.exports = {
       name: "tmux-ide",
-      version: "2.9.30",
+      version: "2.9.31",
       description: "The open-source workspace for coding agents: run Claude Code, Codex and other agents in tmux with live status",
       type: "module",
       bin: {
@@ -15753,6 +15753,7 @@ var require_package = __commonJS({
         "pack:check": "pnpm test:installer && pnpm test:workflow-contracts && node scripts/pack-tui-check.mjs",
         "test:workflow-contracts": "node --test scripts/lib/npm-release-tag.test.mjs scripts/lib/tap-bump-gate.test.mjs scripts/lib/macos-ssh-account.test.mjs scripts/lib/apt-dns-fallback.test.mjs scripts/lib/usvg-pin.test.mjs",
         "test:pack-installed": "node scripts/pack-check-run.mjs",
+        "test:pack-chat-agent": "node scripts/pack-chat-agent-check.mjs",
         "release:opentui:check": "node scripts/opentui-release-check.mjs",
         "check:native-deps": "node packages/daemon/scripts/check-native-deps.mjs",
         check: "pnpm run lint:workspace && pnpm run check:control-bytes && pnpm run format:check && pnpm run typecheck:workspace && pnpm run test:postinstall && pnpm run test:portable-release-contract && pnpm run test:spark-qualification && pnpm run test:benchmark-comparative && pnpm run test:contracts-initializer-purity && pnpm run test:unit && pnpm run test:tui-testdrive && pnpm run test:product-test-rig && pnpm run test:daemon-bun && pnpm run test:tui-renderer && pnpm run typecheck:tui-gallery && pnpm run test:tui-gallery && pnpm run test:workbench-dock-package && pnpm run test:pane-frame-package && pnpm run docs:build && pnpm run pack:check && pnpm run test:pack-installed && pnpm run check:native-deps",
@@ -16647,7 +16648,7 @@ function readProcessTable() {
   }
 }
 function readProcessTableAsync(signal) {
-  return new Promise((resolve47) => {
+  return new Promise((resolve48) => {
     execFile3(
       "ps",
       ["-axo", "pid=,ppid=,command="],
@@ -16656,7 +16657,7 @@ function readProcessTableAsync(signal) {
         timeout: 2e3,
         signal
       },
-      (error, stdout) => resolve47(error ? [] : parsePsOutput(stdout))
+      (error, stdout) => resolve48(error ? [] : parsePsOutput(stdout))
     );
   });
 }
@@ -21210,11 +21211,11 @@ function renderReport(r, opts = {}) {
   return out.join("\n");
 }
 function agentExplain(target, opts = {}) {
-  const report2 = buildReport(target);
+  const report3 = buildReport(target);
   if (opts.json) {
-    console.log(JSON.stringify(report2, null, 2));
+    console.log(JSON.stringify(report3, null, 2));
   } else {
-    console.log(renderReport(report2));
+    console.log(renderReport(report3));
   }
 }
 var AUTHORITY_STALE_SECONDS2, STATUS_COLOR;
@@ -22153,7 +22154,7 @@ var init_contract = __esm({
 import { execFile as execFile4 } from "node:child_process";
 function boundedTmuxRead(executable, args, options) {
   if (options.signal?.aborted) return Promise.reject(new Error("Tmux read cancelled"));
-  return new Promise((resolve47, reject4) => {
+  return new Promise((resolve48, reject4) => {
     let output = "";
     let failure4 = null;
     let escalation = null;
@@ -22181,7 +22182,7 @@ function boundedTmuxRead(executable, args, options) {
       if (abandon) clearTimeout(abandon);
       options.signal?.removeEventListener("abort", stop3);
       if (failure4) reject4(failure4);
-      else resolve47(output);
+      else resolve48(output);
     };
     const stop3 = () => {
       failure4 ??= new Error("Tmux read cancelled or deadline exceeded");
@@ -26363,11 +26364,11 @@ var init_bootstrap_coordinator = __esm({
         this.cause = options.cause;
       }
     };
-    defaultSleep = (milliseconds) => new Promise((resolve47) => {
+    defaultSleep = (milliseconds) => new Promise((resolve48) => {
       const releaseTimer = acquireRuntimeResource("runtime-timer");
       setTimeout(() => {
         releaseTimer();
-        resolve47();
+        resolve48();
       }, milliseconds);
     });
     defaultPollMs = (poll) => Math.min(25 * 2 ** poll, 200);
@@ -26943,10 +26944,10 @@ async function reconcilePaneSourceCredentialsAtStartup(authority2, sessions, tim
   const reconciliation = Promise.allSettled(
     uniqueSessions.map((session) => authority2.reconcileSessionAsync(session, controller.signal))
   );
-  const deadline = new Promise((resolve47) => {
+  const deadline = new Promise((resolve48) => {
     timeout = setTimeout(() => {
       controller.abort();
-      resolve47("timed-out");
+      resolve48("timed-out");
     }, timeoutMs);
   });
   const result2 = await Promise.race([reconciliation.then(() => "complete"), deadline]);
@@ -27236,11 +27237,11 @@ async function tryDispatchAction(name, input, options = {}) {
         details: failure4.data.error.details
       });
     }
-    const refusal = GuardRefusalZ.safeParse(body);
-    if (options.reportGuardRefusal && status2 >= 400 && status2 < 500 && refusal.success) {
+    const refusal2 = GuardRefusalZ.safeParse(body);
+    if (options.reportGuardRefusal && status2 >= 400 && status2 < 500 && refusal2.success) {
       throw new CliActionInvocationError({
         code: "bad_request",
-        message: refusal.data.error,
+        message: refusal2.data.error,
         details: { status: status2 }
       });
     }
@@ -27786,12 +27787,12 @@ var init_agent_lifecycle = __esm({
 // packages/daemon/src/control/lifecycle.ts
 import { execFile as execFile6 } from "node:child_process";
 function tmuxRun(args) {
-  return new Promise((resolve47, reject4) => {
+  return new Promise((resolve48, reject4) => {
     execFile6(
       "tmux",
       runtimeTmuxArgs(args),
       { env: sanitizeTmuxClientEnvironment() },
-      (err, stdout) => err ? reject4(err) : resolve47(stdout.trimEnd())
+      (err, stdout) => err ? reject4(err) : resolve48(stdout.trimEnd())
     );
   });
 }
@@ -27988,11 +27989,11 @@ async function claimSocketPath(path2) {
       { code: "USAGE", exitCode: 1 }
     );
   }
-  const alive = await new Promise((resolve47) => {
+  const alive = await new Promise((resolve48) => {
     const probe = connect(path2);
     const done = (result2) => {
       probe.destroy();
-      resolve47(result2);
+      resolve48(result2);
     };
     probe.once("connect", () => done(true));
     probe.once("error", () => done(false));
@@ -28074,7 +28075,7 @@ async function startControlServer(opts = {}) {
     conn.on("error", () => {
     });
   });
-  await new Promise((resolve47, reject4) => {
+  await new Promise((resolve48, reject4) => {
     server.once("error", (err) => {
       if ((err.code === "EINVAL" || err.code === "ENAMETOOLONG") && socketPath.length > 100) {
         reject4(
@@ -28090,14 +28091,14 @@ Pass a shorter path: tmux-ide serve --socket /tmp/tmux-ide-control.sock`,
     });
     server.listen(socketPath, () => {
       server.removeAllListeners("error");
-      resolve47();
+      resolve48();
     });
   });
   chmodSync5(socketPath, 384);
   log(`listening on ${socketPath}`);
   return {
     socketPath,
-    close: () => new Promise((resolve47) => {
+    close: () => new Promise((resolve48) => {
       if (timer) clearInterval(timer);
       timer = null;
       for (const conn of connections) conn.destroy();
@@ -28106,7 +28107,7 @@ Pass a shorter path: tmux-ide serve --socket /tmp/tmux-ide-control.sock`,
           unlinkSync5(socketPath);
         } catch {
         }
-        resolve47();
+        resolve48();
       });
     })
   };
@@ -28137,12 +28138,12 @@ __export(client_exports, {
 import { connect as connect2 } from "node:net";
 function connectControl(opts = {}) {
   const path2 = opts.socketPath ?? defaultControlSocketPath();
-  return new Promise((resolve47, reject4) => {
+  return new Promise((resolve48, reject4) => {
     const socket = connect2(path2);
     socket.once("error", reject4);
     socket.once("connect", () => {
       socket.removeListener("error", reject4);
-      resolve47(wrap(socket));
+      resolve48(wrap(socket));
     });
   });
 }
@@ -28194,12 +28195,12 @@ function wrap(socket) {
   });
   const request3 = (verb, params) => {
     const id2 = nextId++;
-    return new Promise((resolve47, reject4) => {
+    return new Promise((resolve48, reject4) => {
       if (socket.destroyed) {
         reject4(new ControlRequestError("disconnected", "control socket closed"));
         return;
       }
-      pending.set(id2, { resolve: resolve47, reject: reject4 });
+      pending.set(id2, { resolve: resolve48, reject: reject4 });
       socket.write(encodeFrame({ v: CONTROL_PROTOCOL_VERSION, id: id2, verb, params }));
     });
   };
@@ -28481,7 +28482,7 @@ function createBoundedDevelopmentLog(path2, options = {}) {
   let flight = null;
   const queue = [];
   const append = options.write ?? ((fd2, data) => new Promise(
-    (resolve47, reject4) => write(fd2, data, (error, written) => error ? reject4(error) : resolve47(written))
+    (resolve48, reject4) => write(fd2, data, (error, written) => error ? reject4(error) : resolve48(written))
   ));
   const drain = async () => {
     try {
@@ -28489,7 +28490,7 @@ function createBoundedDevelopmentLog(path2, options = {}) {
         const data = queue[0];
         if (size + data.length > limit) {
           await new Promise(
-            (resolve47, reject4) => ftruncate(fd, 0, (error) => error ? reject4(error) : resolve47())
+            (resolve48, reject4) => ftruncate(fd, 0, (error) => error ? reject4(error) : resolve48())
           );
           size = 0;
         }
@@ -28546,12 +28547,12 @@ function createBoundedDevelopmentLog(path2, options = {}) {
       accepting = false;
       let timer;
       const closing = (flight ?? Promise.resolve()).then(
-        () => new Promise((resolve47) => close(fd, () => resolve47()))
+        () => new Promise((resolve48) => close(fd, () => resolve48()))
       );
       await Promise.race([
         closing,
-        new Promise((resolve47) => {
-          timer = setTimeout(resolve47, 1e3);
+        new Promise((resolve48) => {
+          timer = setTimeout(resolve48, 1e3);
         })
       ]);
       if (timer) clearTimeout(timer);
@@ -29297,7 +29298,7 @@ async function nativeBrowserRpc(endpoint, command3, signal) {
     cmd: payload ? "native/1/command" : "native/1/state",
     ...payload ? { payload } : {}
   }) + "\n";
-  return new Promise((resolve47, reject4) => {
+  return new Promise((resolve48, reject4) => {
     const socket = connect3(target.socket);
     let finished = false;
     let size = 0;
@@ -29309,7 +29310,7 @@ async function nativeBrowserRpc(endpoint, command3, signal) {
       signal.removeEventListener("abort", abort);
       socket.destroy();
       if (error) reject4(error);
-      else resolve47(state);
+      else resolve48(state);
     };
     const abort = () => finish(new NativeBrowserUnavailable());
     const timer = setTimeout(abort, 1500);
@@ -30954,7 +30955,7 @@ function defaultWaiter(authority2, bufferName) {
 }
 function waitForBlockingTmuxClient(executable, args, signal, killGraceMs = BLOCKING_CLIENT_KILL_GRACE_MS) {
   if (signal.aborted) return Promise.resolve();
-  return new Promise((resolve47, reject4) => {
+  return new Promise((resolve48, reject4) => {
     let settled = false;
     let failure4 = null;
     let escalation = null;
@@ -30971,7 +30972,7 @@ function waitForBlockingTmuxClient(executable, args, signal, killGraceMs = BLOCK
       settled = true;
       if (escalation) clearTimeout(escalation);
       signal.removeEventListener("abort", cancel);
-      if (!failure4 || signal.aborted) resolve47();
+      if (!failure4 || signal.aborted) resolve48();
       else reject4(failure4);
     };
     const cancel = () => {
@@ -30993,12 +30994,12 @@ function waitForBlockingTmuxClient(executable, args, signal, killGraceMs = BLOCK
 }
 function abortableDelay(milliseconds, signal) {
   if (signal.aborted) return Promise.resolve();
-  return new Promise((resolve47) => {
+  return new Promise((resolve48) => {
     const timer = setTimeout(done, milliseconds);
     function done() {
       signal.removeEventListener("abort", done);
       clearTimeout(timer);
-      resolve47();
+      resolve48();
     }
     signal.addEventListener("abort", done, { once: true });
   });
@@ -34151,7 +34152,7 @@ var init_native_grid_reader = __esm({
           return Promise.resolve({ status: "unsupported" });
         if (!/^%\d+$/.test(runtimePaneId) || this.pending.size >= 64)
           return Promise.resolve({ status: "unavailable" });
-        return new Promise((resolve47) => {
+        return new Promise((resolve48) => {
           let settled = false;
           let timer;
           const finish = (result2) => {
@@ -34159,7 +34160,7 @@ var init_native_grid_reader = __esm({
             settled = true;
             clearTimeout(timer);
             if (result2.status !== "timeout") this.pending.delete(retire2);
-            resolve47(result2);
+            resolve48(result2);
           };
           const retire2 = () => finish({ status: "retired" });
           this.pending.add(retire2);
@@ -35043,8 +35044,8 @@ var init_session_channel = __esm({
       /** Settles once the FIRST identity join lands (or is proven impossible), so
        *  `start()` returns a channel whose semantic ids are subscribable. */
       resolveFirstJoin = null;
-      firstJoin = new Promise((resolve47) => {
-        this.resolveFirstJoin = resolve47;
+      firstJoin = new Promise((resolve48) => {
+        this.resolveFirstJoin = resolve48;
       });
       input = new InputCoalescer(
         (action) => {
@@ -35335,12 +35336,12 @@ var init_session_channel = __esm({
           if (!listing && !resize) throw new Error("Invalid resize control command");
           const pinned = listing ? [...args.slice(0, 3), identity4.runtimeSessionId, ...args.slice(4)] : args;
           const command3 = pinned.map((arg, index) => resize && index === 5 ? ";" : tmuxSingleQuote(arg)).join(" ");
-          const lines = listing ? await this.io.request(command3) : await new Promise((resolve47, reject4) => {
+          const lines = listing ? await this.io.request(command3) : await new Promise((resolve48, reject4) => {
             this.io.commandListInline(
               command3,
               2,
               1,
-              (reply) => reply.ok ? resolve47(reply.lines) : reject4(new Error("Resize control command failed"))
+              (reply) => reply.ok ? resolve48(reply.lines) : reject4(new Error("Resize control command failed"))
             );
           });
           assertCurrent();
@@ -35401,8 +35402,8 @@ var init_session_channel = __esm({
       }
       /** One guarded resize on this control connection, for a stock tmux server. */
       stockSplitCommand(command3) {
-        return new Promise((resolve47, reject4) => {
-          const onReply = (reply) => reply.ok ? resolve47(reply.lines) : reject4(new Error("Stock split command failed"));
+        return new Promise((resolve48, reject4) => {
+          const onReply = (reply) => reply.ok ? resolve48(reply.lines) : reject4(new Error("Stock split command failed"));
           const limits = { maxBytes: 16 * 1024, maxLines: 4 };
           if (this.io.commandListBoundedInline)
             this.io.commandListBoundedInline(command3, 3, 2, limits, onReply);
@@ -35443,8 +35444,8 @@ var init_session_channel = __esm({
             () => true,
             () => false
           ),
-          new Promise((resolve47) => {
-            timer = setTimeout(() => resolve47(false), 2e3);
+          new Promise((resolve48) => {
+            timer = setTimeout(() => resolve48(false), 2e3);
           })
         ]).finally(() => {
           if (timer !== void 0) clearTimeout(timer);
@@ -35510,10 +35511,10 @@ var init_session_channel = __esm({
             () => !sub.closed && sub.pane === pane && this.panesBySemantic.get(semanticPaneId3) === pane
           ),
           requestNativeHistory: (request3) => this.requestNativeHistory(sub, request3),
-          readHistorySize: () => new Promise((resolve47) => {
+          readHistorySize: () => new Promise((resolve48) => {
             const current = () => !this.disposed && !sub.closed && !sub.frozen && this.panesByRuntime.get(pane.runtimeId) === pane;
             if (!current()) {
-              resolve47(null);
+              resolve48(null);
               return;
             }
             this.io.commandInline(
@@ -35521,7 +35522,7 @@ var init_session_channel = __esm({
               (reply) => {
                 const value = reply.lines[0]?.trim() ?? "";
                 const size = Number(value);
-                resolve47(
+                resolve48(
                   current() && reply.ok && /^[0-9]+$/u.test(value) && Number.isSafeInteger(size) ? size : null
                 );
               }
@@ -39019,7 +39020,7 @@ var init_pane_source_discovery = __esm({
             if (counts.get(session) !== 1) this.#fingerprints.delete(session);
         });
         this.#tail = work.catch(() => void 0);
-        return new Promise((resolve47, reject4) => {
+        return new Promise((resolve48, reject4) => {
           const abort = () => reject4(bounded5.reason);
           if (bounded5.aborted) {
             reject4(bounded5.reason);
@@ -39029,7 +39030,7 @@ var init_pane_source_discovery = __esm({
           void work.then(
             () => {
               bounded5.removeEventListener("abort", abort);
-              resolve47();
+              resolve48();
             },
             (error) => {
               bounded5.removeEventListener("abort", abort);
@@ -40446,11 +40447,11 @@ function fenceNativeTmuxCommand(args, expected) {
   if (firstCommand === args.length) throw new Error("Missing tmux command");
   const condition = `#{&&:#{==:#{pid},${pid}},#{==:#{start_time},${startTime}}}`;
   const command3 = args.slice(firstCommand).map((arg) => arg === ";" ? ";" : shellEscape(arg)).join(" ");
-  const refusal = `tmux-server-stale.${randomUUID22()}`;
+  const refusal2 = `tmux-server-stale.${randomUUID22()}`;
   return {
-    argv: [...globalFlags, "if-shell", "-F", condition, command3, `display-message -p '${refusal}'`],
+    argv: [...globalFlags, "if-shell", "-F", condition, command3, `display-message -p '${refusal2}'`],
     verify(output) {
-      if (output.trimEnd() === refusal)
+      if (output.trimEnd() === refusal2)
         throw new Error("Tmux server generation changed before command execution");
       return output;
     }
@@ -40537,10 +40538,10 @@ var init_native_journal_control_connection = __esm({
             { stdio: ["pipe", "pipe", "pipe"], env: { ...process.env, TMUX: "" } }
           );
           this.#process = child;
-          this.#exited = new Promise((resolve47) => {
+          this.#exited = new Promise((resolve48) => {
             child.once("close", () => {
               this.#fail("Native journal peer closed");
-              resolve47();
+              resolve48();
             });
           });
           child.once("error", () => this.#fail("Native journal peer failed to start"));
@@ -40591,8 +40592,8 @@ var init_native_journal_control_connection = __esm({
         const abort = () => this.#fail("Native journal request cancelled");
         signal.addEventListener("abort", abort, { once: true });
         try {
-          return await new Promise((resolve47, reject4) => {
-            this.#pending = { flags, phase: "begin", maxLines, resolve: resolve47, reject: reject4 };
+          return await new Promise((resolve48, reject4) => {
+            this.#pending = { flags, phase: "begin", maxLines, resolve: resolve48, reject: reject4 };
             this.#armPhaseDeadline();
             try {
               write2();
@@ -40693,8 +40694,8 @@ var init_native_journal_control_connection = __esm({
             try {
               return await Promise.race([
                 this.#exited.then(() => true),
-                new Promise((resolve47) => {
-                  timer = setTimeout(() => resolve47(false), ms);
+                new Promise((resolve48) => {
+                  timer = setTimeout(() => resolve48(false), ms);
                 })
               ]);
             } finally {
@@ -40724,7 +40725,7 @@ function freezeMetadata2(value) {
   Object.freeze(value);
 }
 function delay(milliseconds, signal) {
-  return new Promise((resolve47, reject4) => {
+  return new Promise((resolve48, reject4) => {
     if (signal.aborted) {
       reject4(signal.reason);
       return;
@@ -40735,7 +40736,7 @@ function delay(milliseconds, signal) {
     };
     const timer = setTimeout(() => {
       signal.removeEventListener("abort", abort);
-      resolve47();
+      resolve48();
     }, milliseconds);
     signal.addEventListener("abort", abort, { once: true });
   });
@@ -41267,8 +41268,8 @@ var init_owner_interaction_observation = __esm({
         try {
           const completed = await Promise.race([
             this.start().then(() => true),
-            new Promise((resolve47) => {
-              timer = setTimeout(() => resolve47(false), 6e3);
+            new Promise((resolve48) => {
+              timer = setTimeout(() => resolve48(false), 6e3);
             })
           ]);
           if (!completed) {
@@ -42176,7 +42177,7 @@ var init_fleet_lifecycle_authority = __esm({
     init_fleet_agent_lifecycle();
     init_tmux_terminal_color();
     MAX_REPLAY_OPERATIONS = 128;
-    sleep2 = (milliseconds) => new Promise((resolve47) => setTimeout(resolve47, milliseconds));
+    sleep2 = (milliseconds) => new Promise((resolve48) => setTimeout(resolve48, milliseconds));
     FleetLifecycleAuthorityError = class extends Error {
       constructor(code2, message2) {
         super(message2);
@@ -42516,8 +42517,8 @@ var init_fleet_lifecycle_authority = __esm({
       async #exclusive(run) {
         const predecessor = this.#tail;
         let release;
-        this.#tail = new Promise((resolve47) => {
-          release = resolve47;
+        this.#tail = new Promise((resolve48) => {
+          release = resolve48;
         });
         await predecessor;
         try {
@@ -44321,15 +44322,15 @@ function mirrorControlAttachArgs(options, pauseAfterSeconds = DEFAULT_PAUSE_AFTE
 }
 function waitForExit(proc, timeoutMs) {
   if (proc.exitCode !== null || proc.signalCode !== null) return Promise.resolve(true);
-  return new Promise((resolve47) => {
+  return new Promise((resolve48) => {
     const timer = setTimeout(() => {
       proc.off("exit", onExit);
-      resolve47(false);
+      resolve48(false);
     }, timeoutMs);
     timer.unref?.();
     const onExit = () => {
       clearTimeout(timer);
-      resolve47(true);
+      resolve48(true);
     };
     proc.once("exit", onExit);
   });
@@ -45101,13 +45102,13 @@ var init_control_channel = __esm({
           this.core.fail("control channel exited");
           this.noteExit(null);
         });
-        return new Promise((resolve47, reject4) => {
+        return new Promise((resolve48, reject4) => {
           let timer;
           const settle = (error) => {
             if (timer) clearTimeout(timer);
             this.guardedStart = null;
             if (error) reject4(error);
-            else resolve47();
+            else resolve48();
           };
           if (this.opts.nativeServerIdentity) {
             this.guardedStart = { resolve: () => settle(), reject: (error) => settle(error) };
@@ -45195,7 +45196,7 @@ var init_control_channel = __esm({
         this.viewerHandshakeStarted = true;
         this.viewerConfig = config2;
         this.unsubscribeNativeViewerReady();
-        return new Promise((resolve47) => {
+        return new Promise((resolve48) => {
           let settled = false;
           const finish = (identity4) => {
             if (settled) return;
@@ -45208,7 +45209,7 @@ var init_control_channel = __esm({
             } catch {
               this.retireNativeViewer();
             }
-            resolve47();
+            resolve48();
           };
           const timer = setTimeout(() => finish(null), 1e3);
           timer.unref?.();
@@ -45264,8 +45265,8 @@ var init_control_channel = __esm({
       request(cmd) {
         const proc = this.proc;
         if (!proc?.stdin?.writable) return Promise.reject(new Error("control channel not running"));
-        return new Promise((resolve47, reject4) => {
-          this.core.push({ kind: "promise", resolve: resolve47, reject: reject4, lines: [] });
+        return new Promise((resolve48, reject4) => {
+          this.core.push({ kind: "promise", resolve: resolve48, reject: reject4, lines: [] });
           proc.stdin.write(`${cmd}
 `);
         });
@@ -46109,14 +46110,14 @@ var init_mirror_service = __esm({
                   throw new Error("Window link mutation requires a pinned socket authority");
                 if (this.opts.resolveSocketPath) this.opts.resolveSocketPath();
                 const socket = revalidateUnixSocketIdentity(mutationSocketIdentity);
-                return new Promise((resolve47) => {
+                return new Promise((resolve48) => {
                   execFile9(
                     executable,
                     ["-N", "-u", "-S", socket, ...args],
                     { timeout: 5e3, maxBuffer: 65536, encoding: "utf8", env: environment },
                     (error, stdout) => {
                       const status2 = !error ? 0 : typeof error.code === "number" && !error.killed ? error.code : null;
-                      resolve47({ status: status2, stdout });
+                      resolve48({ status: status2, stdout });
                     }
                   );
                 });
@@ -46742,8 +46743,8 @@ var init_semantic_mutation_executor = __esm({
         if (needsTmuxObservation) {
           let settleObservation;
           let rejectObservation;
-          observed = new Promise((resolve47, reject4) => {
-            settleObservation = resolve47;
+          observed = new Promise((resolve48, reject4) => {
+            settleObservation = resolve48;
             rejectObservation = reject4;
           });
           let sessionPending = this.#pending.get(session);
@@ -53341,7 +53342,7 @@ ${stackTraceFormattedLines.join("\n")}
       }
       Event2.fromDOMEventEmitter = fromDOMEventEmitter;
       function toPromise(event) {
-        return new Promise((resolve47) => once(event)(resolve47));
+        return new Promise((resolve48) => once(event)(resolve48));
       }
       Event2.toPromise = toPromise;
       function fromPromise(promise) {
@@ -56193,12 +56194,12 @@ ${stackTraceFormattedLines.join("\n")}
         if (!this._protocols[this._activeProtocol].restrict(e)) {
           return false;
         }
-        const report2 = this._encodings[this._activeEncoding](e);
-        if (report2) {
+        const report3 = this._encodings[this._activeEncoding](e);
+        if (report3) {
           if (this._activeEncoding === "DEFAULT") {
-            this._coreService.triggerBinaryEvent(report2);
+            this._coreService.triggerBinaryEvent(report3);
           } else {
-            this._coreService.triggerDataEvent(report2, true);
+            this._coreService.triggerDataEvent(report3, true);
           }
         }
         this._lastEvent = e;
@@ -64203,7 +64204,7 @@ var init_xterm_terminal_interpreter_backend = __esm({
         return this.#terminal.buffer.active.baseY;
       }
       write(data) {
-        return new Promise((resolve47) => this.#terminal.write(data, resolve47));
+        return new Promise((resolve48) => this.#terminal.write(data, resolve48));
       }
       canImportNativeGrid() {
         const buffer = this.#terminal.buffer.active._buffer;
@@ -65484,8 +65485,8 @@ var init_terminal_replica_interpreter = __esm({
         this.#attachKitty(this.#backend);
         this.#attachClipboard(this.#backend);
         this.#snapshot = blankTerminalReplicaSnapshot(options.cols, options.rows);
-        this.#seedReady = new Promise((resolve47, reject4) => {
-          this.#resolveSeedReady = resolve47;
+        this.#seedReady = new Promise((resolve48, reject4) => {
+          this.#resolveSeedReady = resolve48;
           this.#rejectSeedReady = reject4;
         });
         void this.#seedReady.catch(() => void 0);
@@ -65508,8 +65509,8 @@ var init_terminal_replica_interpreter = __esm({
             flushQueued: false,
             trace
           };
-          const promise = new Promise((resolve47, reject4) => {
-            group.entries.push({ data, offset: 0, resolve: resolve47, reject: reject4 });
+          const promise = new Promise((resolve48, reject4) => {
+            group.entries.push({ data, offset: 0, resolve: resolve48, reject: reject4 });
             group.bytes += data.length;
           });
           if (!group.scheduled && !group.flushQueued) {
@@ -67455,8 +67456,8 @@ var init_terminal_delivery_hub = __esm({
           const pane = await this.#ensurePane(semanticPaneId3);
           if (this.#closed) throw new Error("Terminal delivery hub is closed");
           let resolveClosed;
-          const closed = new Promise((resolve47) => {
-            resolveClosed = resolve47;
+          const closed = new Promise((resolve48) => {
+            resolveClosed = resolve48;
           });
           const client = {
             deliveryWorkspaceName: address,
@@ -67869,13 +67870,13 @@ var init_terminal_delivery_hub = __esm({
       }
       #yieldCanonical(pane) {
         if (this.#scheduler.nowMs() - pane.canonicalYieldStartedAt < 2) return Promise.resolve();
-        return new Promise((resolve47) => {
+        return new Promise((resolve48) => {
           let timer;
           const finish = () => {
             timer?.cancel();
             pane.canonicalYieldStartedAt = this.#scheduler.nowMs();
             pane.canonicalAbort.signal.removeEventListener("abort", finish);
-            resolve47();
+            resolve48();
           };
           pane.canonicalAbort.signal.addEventListener("abort", finish, { once: true });
           if (pane.canonicalAbort.signal.aborted) finish();
@@ -68302,13 +68303,13 @@ var init_terminal_delivery_hub = __esm({
       }
       #yieldEncoding(job) {
         if (this.#scheduler.nowMs() - job.yieldStartedAt < 2) return Promise.resolve();
-        return new Promise((resolve47) => {
+        return new Promise((resolve48) => {
           let timer;
           const finish = () => {
             timer?.cancel();
             job.yieldStartedAt = this.#scheduler.nowMs();
             job.abort.signal.removeEventListener("abort", finish);
-            resolve47();
+            resolve48();
           };
           job.abort.signal.addEventListener("abort", finish, { once: true });
           if (job.abort.signal.aborted) finish();
@@ -69612,10 +69613,10 @@ import { z as z118 } from "zod";
 async function abortable(promise, signal) {
   if (!signal) return promise;
   signal.throwIfAborted();
-  return new Promise((resolve47, reject4) => {
+  return new Promise((resolve48, reject4) => {
     const onAbort = () => reject4(signal.reason);
     signal.addEventListener("abort", onAbort, { once: true });
-    void promise.then(resolve47, reject4).then(
+    void promise.then(resolve48, reject4).then(
       () => signal.removeEventListener("abort", onAbort),
       () => signal.removeEventListener("abort", onAbort)
     );
@@ -75279,8 +75280,8 @@ var init_pty_tmux_attachment_launcher = __esm({
         const lifecycleEpoch = this.#lifecycleEpoch;
         const attemptId = randomUUID32();
         let resolveOutcome;
-        const outcome = new Promise((resolve47) => {
-          resolveOutcome = resolve47;
+        const outcome = new Promise((resolve48) => {
+          resolveOutcome = resolve48;
         });
         const earlyFrames = [];
         let earlyBytes = 0;
@@ -75704,7 +75705,7 @@ function defaultCommandExecutor(executable, argv, options) {
   });
 }
 function defaultReadCommandExecutor(executable, argv, options) {
-  return new Promise((resolve47, reject4) => {
+  return new Promise((resolve48, reject4) => {
     execFile10(
       executable,
       [...argv],
@@ -75717,7 +75718,7 @@ function defaultReadCommandExecutor(executable, argv, options) {
         signal: options.signal,
         windowsHide: true
       },
-      (error, stdout) => error ? reject4(error) : resolve47(stdout)
+      (error, stdout) => error ? reject4(error) : resolve48(stdout)
     );
   });
 }
@@ -76311,7 +76312,7 @@ var init_native_runtime = __esm({
     ].join(WIRE_SEPARATOR);
     INVENTORY_FENCE_ATTEMPTS = 4;
     INVENTORY_STALE_RETRIES = 4;
-    settleDelay = (attempt) => new Promise((resolve47) => setTimeout(resolve47, 25 * 2 ** (attempt - 1)));
+    settleDelay = (attempt) => new Promise((resolve48) => setTimeout(resolve48, 25 * 2 ** (attempt - 1)));
     NativeTerminalAttachmentGeometryResolver = class {
       #catalog;
       #runner;
@@ -77629,13 +77630,13 @@ function createTmuxAgentStatusProbe(deps2) {
       );
       if (!signal) return result2;
       if (signal.aborted) return Promise.reject(signal.reason);
-      return new Promise((resolve47, reject4) => {
+      return new Promise((resolve48, reject4) => {
         const aborted = () => reject4(signal.reason);
         signal.addEventListener("abort", aborted, { once: true });
         void result2.then(
           (value) => {
             signal.removeEventListener("abort", aborted);
-            resolve47(value);
+            resolve48(value);
           },
           (error) => {
             signal.removeEventListener("abort", aborted);
@@ -78058,8 +78059,8 @@ async function compressGraphicsChunk(header, bytes2) {
   if (!likelyCompressible(bytes2)) return null;
   active++;
   try {
-    const encoded = await new Promise((resolve47) => {
-      deflate(bytes2, { level: 1 }, (error, result2) => resolve47(error ? null : result2));
+    const encoded = await new Promise((resolve48) => {
+      deflate(bytes2, { level: 1 }, (error, result2) => resolve48(error ? null : result2));
     });
     if (!encoded || encoded.length + 128 > bytes2.length * 0.875) return null;
     return encodeTerminalGraphicsCompressed(
@@ -79227,7 +79228,7 @@ var init_pane_stream_websocket = __esm({
         this.#ledger.forceReturnClient(this.#clientId);
         this.#sendQueue.length = 0;
         for (const waiters of this.#semanticDrainWaiters.values())
-          for (const resolve47 of waiters) resolve47();
+          for (const resolve48 of waiters) resolve48();
         this.#semanticDrainWaiters.clear();
         this.#socket.off("message", this.#onMessage);
         this.#socket.off("close", this.#onSocketClose);
@@ -79353,7 +79354,7 @@ var init_pane_stream_websocket = __esm({
               attempt: attempt + 1,
               error: (error instanceof Error ? error.message : String(error)).slice(0, 300)
             });
-            await new Promise((resolve47) => setTimeout(resolve47, delayMs));
+            await new Promise((resolve48) => setTimeout(resolve48, delayMs));
             if (this.#closed) throw error;
           }
         }
@@ -79534,13 +79535,13 @@ var init_pane_stream_websocket = __esm({
             attempt: index + 1,
             error: errorText(error)
           });
-          await new Promise((resolve47) => {
+          await new Promise((resolve48) => {
             const wait = {
               timer: setTimeout(() => {
                 this.#deferralWaits.delete(wait);
-                resolve47();
+                resolve48();
               }, delayMs),
-              wake: resolve47
+              wake: resolve48
             };
             wait.timer.unref?.();
             this.#deferralWaits.add(wait);
@@ -79970,7 +79971,7 @@ var init_pane_stream_websocket = __esm({
             for (let offset = 0; offset < total; offset += TERMINAL_GRAPHICS_BLOB_CHUNK_BYTES) {
               while ((this.#socket.bufferedAmount ?? 0) > GRAPHICS_SEND_WINDOW_BYTES) {
                 if (this.#closed || channel.closed) return;
-                await new Promise((resolve47) => setTimeout(resolve47, 5));
+                await new Promise((resolve48) => setTimeout(resolve48, 5));
               }
               if (this.#closed || channel.closed) return;
               if (offset > 0 && graphics.image(digest3) !== image) break;
@@ -80037,9 +80038,9 @@ var init_pane_stream_websocket = __esm({
       }
       #awaitSemanticCredit(pane) {
         if (!this.#ledger.isStalled(this.#clientId, pane)) return Promise.resolve();
-        return new Promise((resolve47) => {
+        return new Promise((resolve48) => {
           const waiters = this.#semanticDrainWaiters.get(pane) ?? [];
-          waiters.push(resolve47);
+          waiters.push(resolve48);
           this.#semanticDrainWaiters.set(pane, waiters);
           this.#ensureDrainTick();
         });
@@ -80269,11 +80270,11 @@ var init_pane_stream_websocket = __esm({
       }
       #nextTopologySnapshot() {
         if (this.#topologyPending) return Promise.resolve(this.#topologyPending);
-        return new Promise((resolve47) => {
+        return new Promise((resolve48) => {
           const finish = () => {
             clearTimeout(timer);
             this.#topologyWaiter = null;
-            resolve47(this.#topologyPending);
+            resolve48(this.#topologyPending);
           };
           const timer = setTimeout(finish, PANE_STREAM_TOPOLOGY_SETTLE_MS);
           timer.unref?.();
@@ -80591,7 +80592,7 @@ var init_pane_stream_websocket = __esm({
           const waiters = this.#semanticDrainWaiters.get(pane);
           if (waiters && this.#ledger.shouldResume(this.#clientId, pane)) {
             this.#semanticDrainWaiters.delete(pane);
-            for (const resolve47 of waiters) resolve47();
+            for (const resolve48 of waiters) resolve48();
           }
         }
       }
@@ -81314,8 +81315,8 @@ var init_pane_stream_websocket = __esm({
               return;
             }
             const timers = [];
-            const wait = (ms) => new Promise((resolve47) => {
-              const timer = setTimeout(resolve47, ms);
+            const wait = (ms) => new Promise((resolve48) => {
+              const timer = setTimeout(resolve48, ms);
               timer.unref?.();
               timers.push(timer);
             });
@@ -81324,8 +81325,8 @@ var init_pane_stream_websocket = __esm({
               // Without a read to wait on, poll instead of spinning.
               read ? read.catch(() => wait(25)) : wait(25),
               wait(left),
-              new Promise((resolve47) => {
-                this.#ownershipWake = resolve47;
+              new Promise((resolve48) => {
+                this.#ownershipWake = resolve48;
               })
             ]);
             this.#ownershipWake = null;
@@ -81678,7 +81679,7 @@ async function evictOrphanedControlClients(io, ownPid, selector) {
 }
 function orphanedControlClientIo() {
   return {
-    listProcesses: () => new Promise((resolve47, reject4) => {
+    listProcesses: () => new Promise((resolve48, reject4) => {
       execFile11(
         "/bin/ps",
         ["-xww", "-o", "pid=,ppid=,command="],
@@ -81688,7 +81689,7 @@ function orphanedControlClientIo() {
           maxBuffer: 16 * 1024 * 1024,
           env: { LC_ALL: "C", PATH: "/usr/bin:/bin" }
         },
-        (error, stdout) => error ? reject4(error) : resolve47(parseProcessTable(stdout))
+        (error, stdout) => error ? reject4(error) : resolve48(parseProcessTable(stdout))
       );
     }),
     kill: (pid, signal) => {
@@ -81702,7 +81703,7 @@ function orphanedControlClientIo() {
         return error.code === "EPERM";
       }
     },
-    delay: (ms) => new Promise((resolve47) => setTimeout(resolve47, ms))
+    delay: (ms) => new Promise((resolve48) => setTimeout(resolve48, ms))
   };
 }
 function createOrphanedControlClientWatch(options) {
@@ -82878,8 +82879,8 @@ function describeError2(error) {
   return (error instanceof Error ? error.message : String(error)).slice(0, 300);
 }
 function unrefDelay(milliseconds) {
-  return new Promise((resolve47) => {
-    setTimeout(resolve47, milliseconds).unref?.();
+  return new Promise((resolve48) => {
+    setTimeout(resolve48, milliseconds).unref?.();
   });
 }
 var MAX_TMUX_SERVER_OWNERS, TmuxServerSelectorSchemaZ, TmuxServerRegistrationSchemaZ, OBSERVE_MIN_INTERVAL_MS, OBSERVE_MAX_WAIT_MS, CREATE_RETRY_BASE_MS, CREATE_RETRY_MAX_MS, RETIREMENT_OF, TmuxServerScopeError, TmuxServerOwners;
@@ -83376,13 +83377,13 @@ async function tmuxServerProcessReplaced(identity4) {
   }
 }
 function unixSocketRefusesConnections(path2, timeoutMs = SOCKET_CONNECT_TIMEOUT_MS) {
-  return new Promise((resolve47) => {
+  return new Promise((resolve48) => {
     const socket = createConnection({ path: path2 });
     const settle = (refused3) => {
       socket.removeAllListeners();
       socket.on("error", () => void 0);
       socket.destroy();
-      resolve47(refused3);
+      resolve48(refused3);
     };
     socket.setTimeout(timeoutMs, () => settle(false));
     socket.once("connect", () => settle(false));
@@ -83695,7 +83696,7 @@ function attachPaneStreamWebSocket(server, coordinator, redemptionPath = PANE_ST
     close: async () => {
       server.off("upgrade", upgrade);
       await coordinator.shutdown();
-      await new Promise((resolve47) => wss.close(() => resolve47()));
+      await new Promise((resolve48) => wss.close(() => resolve48()));
     }
   };
 }
@@ -84440,7 +84441,7 @@ function createRuntimeTraceWriter(stream, identity4, closeTimeoutMs = 1e3) {
       if (closing) return closing;
       closed = true;
       if (incomplete) failed = true;
-      closing = new Promise((resolve47, reject4) => {
+      closing = new Promise((resolve48, reject4) => {
         let settled = false;
         const finish = (error) => {
           if (settled) return;
@@ -84453,7 +84454,7 @@ function createRuntimeTraceWriter(stream, identity4, closeTimeoutMs = 1e3) {
             failed = true;
             stream.destroy();
             reject4(error);
-          } else resolve47();
+          } else resolve48();
         };
         const prematureClose = () => finish(new Error("Runtime trace closed before final summary completion"));
         const end = () => {
@@ -84784,14 +84785,14 @@ function parseDaemonMonitorPanes(raw) {
   });
 }
 function execMonitorCommandAsync(executable, args, signal) {
-  return new Promise((resolve47, reject4) => {
+  return new Promise((resolve48, reject4) => {
     execFile14(
       executable,
       [...args],
       { encoding: "utf8", maxBuffer: 1024 * 1024, signal },
       (error, stdout) => {
         if (error) reject4(error);
-        else resolve47(stdout.trim());
+        else resolve48(stdout.trim());
       }
     );
   });
@@ -85947,8 +85948,8 @@ var init_daemon_fleet_facts_observer = __esm({
           }
         }
         let resolveReady;
-        const ready = new Promise((resolve47) => {
-          resolveReady = resolve47;
+        const ready = new Promise((resolve48) => {
+          resolveReady = resolve48;
         });
         const waiter = { demands: unique, resolve: resolveReady };
         this.#unchangedTicks = 0;
@@ -86078,8 +86079,8 @@ var init_daemon_fleet_facts_observer = __esm({
         }
         let done;
         let timedOut = false;
-        const cancelled = new Promise((resolve47) => {
-          done = () => resolve47(null);
+        const cancelled = new Promise((resolve48) => {
+          done = () => resolve48(null);
         });
         const controller = new AbortController();
         const abort = () => {
@@ -90468,7 +90469,7 @@ function attachTerminalAttachmentWebSocket(server, coordinatorOrProvider) {
     close: async () => {
       server.off("upgrade", upgrade);
       await coordinator(false)?.shutdown();
-      await new Promise((resolve47) => wss.close(() => resolve47()));
+      await new Promise((resolve48) => wss.close(() => resolve48()));
     }
   };
 }
@@ -90864,7 +90865,7 @@ function requestedPort(url) {
   return parseForwardPort(query.slice("?port=".length));
 }
 function dialLoopback(host, port, timeoutMs) {
-  return new Promise((resolve47, reject4) => {
+  return new Promise((resolve48, reject4) => {
     const socket = connect4({ host, port, family: host === "::1" ? 6 : 4, allowHalfOpen: true });
     const timer = setTimeout(() => {
       socket.destroy();
@@ -90874,7 +90875,7 @@ function dialLoopback(host, port, timeoutMs) {
     socket.once("connect", () => {
       clearTimeout(timer);
       socket.removeAllListeners("error");
-      resolve47(socket);
+      resolve48(socket);
     });
     socket.once("error", (error) => {
       clearTimeout(timer);
@@ -91747,11 +91748,11 @@ var init_acp_schema = __esm({
 // packages/daemon/src/chat/agent-process.ts
 import { spawn as spawn9 } from "node:child_process";
 function waitWithTimeout(promise, ms) {
-  return new Promise((resolve47) => {
-    const timer = setTimeout(() => resolve47("timeout"), ms);
+  return new Promise((resolve48) => {
+    const timer = setTimeout(() => resolve48("timeout"), ms);
     void promise.then((value) => {
       clearTimeout(timer);
-      resolve47(value);
+      resolve48(value);
     });
   });
 }
@@ -91774,17 +91775,17 @@ var init_agent_process = __esm({
         this.child.stderr.on("data", (chunk) => this.collectStderr(chunk));
         this.child.stdin.on("error", () => {
         });
-        this.exited = new Promise((resolve47) => {
+        this.exited = new Promise((resolve48) => {
           this.child.once("error", (error) => {
             if (this.child.pid === void 0) {
               this.exit = { kind: "spawn_failed", message: error.message };
-              resolve47(this.exit);
+              resolve48(this.exit);
             }
           });
           this.child.once("exit", (code2, signal) => {
             this.exit = { kind: "exited", code: code2, signal };
             this.releaseGroup();
-            resolve47(this.exit);
+            resolve48(this.exit);
           });
         });
       }
@@ -92144,8 +92145,8 @@ var init_json_rpc = __esm({
       request(method, params) {
         if (this.closed) return Promise.reject(new JsonRpcClosedError());
         const id2 = this.nextId++;
-        return new Promise((resolve47, reject4) => {
-          this.pending.set(id2, { resolve: resolve47, reject: reject4 });
+        return new Promise((resolve48, reject4) => {
+          this.pending.set(id2, { resolve: resolve48, reject: reject4 });
           this.write({ jsonrpc: "2.0", id: id2, method, params });
         });
       }
@@ -92259,6 +92260,14 @@ var init_json_rpc = __esm({
 
 // packages/daemon/src/chat/chat-session.ts
 import { randomBytes as randomBytes9 } from "node:crypto";
+function startFailureText(help, exit) {
+  const head4 = `Chat couldn't start ${help.agent}`;
+  if (exit.kind === "spawn_failed") {
+    return /\bENOENT\b/u.test(exit.message) ? `${head4}: it isn't installed. Run: ${help.install}` : `${head4}: ${exit.message}.`;
+  }
+  const how = exit.code !== null ? `exited with code ${exit.code}` : `was stopped by ${exit.signal}`;
+  return `${head4}: it ${how} before it answered.`;
+}
 function newChatId() {
   return `chat_${randomBytes9(9).toString("base64url")}`;
 }
@@ -92280,7 +92289,7 @@ function describeInput(input) {
     return "";
   }
 }
-var DAEMON_RESTART_NOTICE, NEW_SESSION_NOTICE, DEFAULT_TIMINGS, DEFAULT_EVENT_RING, ChatSession;
+var DAEMON_RESTART_NOTICE, NEW_SESSION_NOTICE, DEFAULT_TIMINGS, DEFAULT_EVENT_RING, AUTH_REQUIRED_CODE, ChatSession;
 var init_chat_session = __esm({
   "packages/daemon/src/chat/chat-session.ts"() {
     "use strict";
@@ -92294,6 +92303,7 @@ var init_chat_session = __esm({
     NEW_SESSION_NOTICE = "The agent cannot load its earlier session, so this chat goes on in a new session that does not remember the turns above.";
     DEFAULT_TIMINGS = { closeGraceMs: 2e3, termGraceMs: 2e3 };
     DEFAULT_EVENT_RING = 4096;
+    AUTH_REQUIRED_CODE = -32e3;
     ChatSession = class {
       chatId;
       cwd;
@@ -92320,6 +92330,10 @@ var init_chat_session = __esm({
       pane = null;
       /** Why the daemon broke off the connection, when the agent broke the protocol. */
       protocolFailure = null;
+      /** The running agent answered `initialize`: a later exit is not a start failure. */
+      answered = false;
+      /** The launch is being worked out (`LaunchPreparer`): no agent yet, and none may start. */
+      preparing = false;
       /** Observers of every change that are not viewers (S6's pane stamp). */
       changeListeners = /* @__PURE__ */ new Set();
       /** The last turn ended with no app viewer attached, and none has attached since (S6). */
@@ -92369,9 +92383,31 @@ var init_chat_session = __esm({
       }
       /** Spawns the agent and opens its session; `resume` loads the session a restored chat had. */
       async launch(resume) {
-        if (this.agent !== null) return { ok: false, reason: "already started" };
-        const agent = new AgentProcess(this.options.launch, this.cwd);
+        if (this.agent !== null || this.preparing) return { ok: false, reason: "already started" };
+        let launch2;
+        if (typeof this.options.launch === "function") {
+          this.preparing = true;
+          try {
+            const prepared = await this.options.launch(
+              (text2) => this.transcript.add(this.turnCounter, { type: "notice", text: text2 })
+            );
+            if (this.ending !== "none") return { ok: false, reason: "closed" };
+            if (!prepared.ok) {
+              this.transcript.add(this.turnCounter, { type: "error", text: prepared.reason });
+              this.transcript.setStatus({ phase: "failed" });
+              this.log.writeSnapshot(this.snapshot());
+              return { ok: false, reason: prepared.reason };
+            }
+            launch2 = prepared.launch;
+          } finally {
+            this.preparing = false;
+          }
+        } else {
+          launch2 = this.options.launch;
+        }
+        const agent = new AgentProcess(launch2, this.cwd);
         this.agent = agent;
+        this.answered = false;
         const rpc = new JsonRpcConnection({
           input: agent.child.stdout,
           output: agent.child.stdin,
@@ -92387,7 +92423,7 @@ var init_chat_session = __esm({
         });
         this.rpc = rpc;
         this.exitHandled = agent.exited.then((exit) => this.onAgentExit(exit));
-        const login = this.options.probeLogin ? this.options.probeLogin().then((report2) => this.transcript.setStatus({ login: report2 })) : Promise.resolve();
+        const login = this.options.probeLogin ? this.options.probeLogin().then((report3) => this.transcript.setStatus({ login: report3 })) : Promise.resolve();
         try {
           const initialized2 = initializeResultSchema.parse(
             await rpc.request("initialize", {
@@ -92398,6 +92434,7 @@ var init_chat_session = __esm({
               }
             })
           );
+          this.answered = true;
           let mode = null;
           const loadable = resume?.acpSessionId != null && initialized2.agentCapabilities?.loadSession === true ? resume.acpSessionId : null;
           if (loadable !== null) {
@@ -92433,7 +92470,11 @@ var init_chat_session = __esm({
           await login;
           if (error instanceof JsonRpcClosedError) {
             await this.exitHandled;
-            return { ok: false, reason: "the agent exited during start" };
+            const help = this.answered ? void 0 : this.options.startHelp;
+            return {
+              ok: false,
+              reason: help ? startFailureText(help, await agent.exited) : "the agent exited during start"
+            };
           }
           const message2 = error instanceof Error ? error.message : String(error);
           this.transcript.add(this.turnCounter, {
@@ -92462,19 +92503,19 @@ var init_chat_session = __esm({
         if (options.text.trim().length === 0) return Promise.resolve({ ok: false, reason: "empty" });
         const refused3 = this.promptRefusal();
         if (refused3 !== null) return Promise.resolve({ ok: false, reason: refused3 });
-        return new Promise((resolve47) => {
+        return new Promise((resolve48) => {
           this.chain = this.chain.then(async () => {
             if (this.isDormant() && !await this.wake()) {
-              resolve47({ ok: false, reason: "agent_gone" });
+              resolve48({ ok: false, reason: "agent_gone" });
               return;
             }
             if (this.activeTurn !== null) await this.steer(this.activeTurn, options.viewer);
             const late = this.promptRefusal();
             if (late !== null) {
-              resolve47({ ok: false, reason: late });
+              resolve48({ ok: false, reason: late });
               return;
             }
-            resolve47({
+            resolve48({
               ok: true,
               turn: this.beginTurn(options.viewer, options.text, options.clientMsgId ?? null)
             });
@@ -92549,14 +92590,14 @@ var init_chat_session = __esm({
        * answers ok. Queued behind any prompt, like one.
        */
       resume() {
-        return new Promise((resolve47) => {
+        return new Promise((resolve48) => {
           this.chain = this.chain.then(async () => {
             if (this.isDormant()) {
-              resolve47(await this.wake() ? { ok: true } : { ok: false, reason: "agent_gone" });
+              resolve48(await this.wake() ? { ok: true } : { ok: false, reason: "agent_gone" });
               return;
             }
             const refused3 = this.promptRefusal();
-            resolve47(refused3 === null ? { ok: true } : { ok: false, reason: refused3 });
+            resolve48(refused3 === null ? { ok: true } : { ok: false, reason: refused3 });
           });
         });
       }
@@ -92738,7 +92779,12 @@ var init_chat_session = __esm({
                 await this.exitHandled;
               } else {
                 const message2 = error instanceof Error ? error.message : String(error);
-                this.transcript.add(turn, { type: "error", text: `Agent error: ${message2}` });
+                const signedOut = error instanceof JsonRpcError && error.code === AUTH_REQUIRED_CODE ? this.options.startHelp?.signedOut : void 0;
+                this.transcript.add(turn, {
+                  type: "error",
+                  text: signedOut ? `Agent error: ${message2}
+${signedOut}` : `Agent error: ${message2}`
+                });
                 this.finishTurn(null);
               }
             } finally {
@@ -92827,11 +92873,9 @@ var init_chat_session = __esm({
         } else {
           const tail2 = this.agent?.stderrTail() ?? [];
           const head4 = this.protocolFailure !== null ? this.protocolFailure : exit.kind === "spawn_failed" ? `The agent could not start: ${exit.message}` : `The agent exited with ${exit.code !== null ? `code ${exit.code}` : `signal ${exit.signal}`}.`;
-          this.transcript.add(this.turnCounter, {
-            type: "error",
-            text: tail2.length > 0 ? `${head4}
-${tail2.join("\n")}` : head4
-          });
+          const help = this.protocolFailure === null && !this.answered ? this.options.startHelp : void 0;
+          const lines = [head4, ...tail2, ...help ? [startFailureText(help, exit)] : []];
+          this.transcript.add(this.turnCounter, { type: "error", text: lines.join("\n") });
           this.transcript.setStatus({ phase: "failed" });
         }
         this.log.writeSnapshot(this.snapshot());
@@ -92928,23 +92972,23 @@ function claudeCommands(env) {
 }
 async function probeClaudeLogin(options) {
   const commands2 = options.command ? [options.command] : claudeCommands(options.env);
-  let report2 = unknown("claude CLI not found");
+  let report3 = unknown("claude CLI not found");
   for (const command3 of commands2) {
-    report2 = await probeOnce(command3, options);
-    if (!(report2.kind === "unknown" && report2.reason.startsWith(NOT_RUNNABLE))) return report2;
+    report3 = await probeOnce(command3, options);
+    if (!(report3.kind === "unknown" && report3.reason.startsWith(NOT_RUNNABLE))) return report3;
   }
-  return report2;
+  return report3;
 }
 function probeOnce(command3, options) {
   const timeoutMs = options.timeoutMs ?? 1e4;
-  return new Promise((resolve47) => {
+  return new Promise((resolve48) => {
     let stdout = "";
     let settled = false;
-    const finish = (report2) => {
+    const finish = (report3) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      resolve47(report2);
+      resolve48(report3);
     };
     const child = spawn10(command3, ["auth", "status", "--json"], {
       env: options.env,
@@ -92993,10 +93037,432 @@ var init_claude_login = __esm({
   }
 });
 
+// packages/daemon/src/chat/claude-agent-command.ts
+import { execFile as execFile15, spawn as spawn11 } from "node:child_process";
+import {
+  existsSync as existsSync29,
+  mkdirSync as mkdirSync26,
+  readdirSync as readdirSync6,
+  readFileSync as readFileSync30,
+  realpathSync as realpathSync22,
+  renameSync as renameSync17,
+  rmSync as rmSync4,
+  statSync as statSync22
+} from "node:fs";
+import { delimiter as delimiter4, dirname as dirname35, isAbsolute as isAbsolute27, join as join45, resolve as resolve26 } from "node:path";
+import { z as z137 } from "zod";
+function claudeAgentDir(env) {
+  const xdg = env.XDG_DATA_HOME?.trim();
+  const data = xdg && isAbsolute27(xdg) ? xdg : join45(env.HOME?.trim() || "/nonexistent", ".local", "share");
+  return join45(data, "tmux-ide", "agents", "claude-acp");
+}
+function installedScript(copy) {
+  try {
+    const manifestPath = join45(copy, "node_modules", CLAUDE_AGENT_PACKAGE, "package.json");
+    const manifest = manifestSchema.parse(JSON.parse(readFileSync30(manifestPath, "utf8")));
+    const bin = typeof manifest.bin === "string" ? manifest.bin : manifest.bin[CLAUDE_AGENT_BIN];
+    if (bin === void 0) return null;
+    const script = resolve26(dirname35(manifestPath), bin);
+    if (!existsSync29(script)) return null;
+    return { script, version: manifest.version };
+  } catch {
+    return null;
+  }
+}
+function compareVersions(a, b) {
+  const x = a.split(".").map(Number);
+  const y = b.split(".").map(Number);
+  for (let i = 0; i < 3; i += 1) {
+    if (x[i] !== y[i]) return x[i] - y[i];
+  }
+  return 0;
+}
+function resolveClaudeAgentCommand(options) {
+  if (!(options.runtimeIsNode ?? process.versions.bun === void 0)) return PATH_COMMAND;
+  let others = [];
+  try {
+    others = readdirSync6(options.dir).filter((name) => VERSION_DIR.test(name) && name !== CLAUDE_AGENT_VERSION).sort((a, b) => compareVersions(b, a));
+  } catch {
+  }
+  for (const name of [CLAUDE_AGENT_VERSION, ...others]) {
+    const copy = join45(options.dir, name);
+    const found = installedScript(copy);
+    if (found === null) continue;
+    return {
+      source: "shared",
+      command: options.execPath ?? process.execPath,
+      args: [found.script],
+      version: found.version,
+      dir: copy
+    };
+  }
+  return PATH_COMMAND;
+}
+function parseClaudeVersion(output) {
+  return /\b(\d+\.\d+\.\d+)\b/u.exec(output)?.[1] ?? null;
+}
+function versionAtLeast(version, minimum2) {
+  return compareVersions(version, minimum2) >= 0;
+}
+function checkClaudeVersion(found) {
+  if (found.kind === "missing") {
+    return {
+      ok: false,
+      reason: `Chat needs Claude Code ${MINIMUM_CLAUDE_VERSION} or newer, and no claude was found. Install it with: ${CLAUDE_INSTALL}`
+    };
+  }
+  const version = parseClaudeVersion(found.output);
+  if (version === null) {
+    const said = found.output.trim().split("\n")[0]?.slice(0, 200) || "nothing";
+    return {
+      ok: false,
+      reason: `Chat needs Claude Code ${MINIMUM_CLAUDE_VERSION} or newer, and ${found.path} --version said: ${said}. Update it with: claude update`
+    };
+  }
+  if (!versionAtLeast(version, MINIMUM_CLAUDE_VERSION)) {
+    return {
+      ok: false,
+      reason: `Chat needs Claude Code ${MINIMUM_CLAUDE_VERSION} or newer, and ${found.path} is ${version}. Update it with: claude update`
+    };
+  }
+  return { ok: true, path: found.path, version };
+}
+function claudeAgentEnv(env, claude) {
+  return { ...env, CLAUDE_CODE_EXECUTABLE: claude };
+}
+function onPath(name, env) {
+  for (const dir of (env.PATH ?? "").split(delimiter4)) {
+    if (dir === "") continue;
+    const candidate = join45(dir, name);
+    if (existsSync29(candidate)) return candidate;
+  }
+  return null;
+}
+function claudeCandidates(env) {
+  const own = env.CLAUDE_CODE_EXECUTABLE?.trim();
+  if (own) return [own];
+  return claudeCommands(env).flatMap((command3) => {
+    if (isAbsolute27(command3)) return existsSync29(command3) ? [command3] : [];
+    const found = onPath(command3, env);
+    return found === null ? [] : [found];
+  });
+}
+function runVersion(path2, env, timeoutMs) {
+  return new Promise((settle) => {
+    execFile15(path2, ["--version"], { env, timeout: timeoutMs }, (error, stdout) => {
+      settle(error && stdout === "" ? null : stdout);
+    });
+  });
+}
+async function findClaude(env, options = {}) {
+  for (const path2 of claudeCandidates(env)) {
+    const output = await runVersion(path2, env, options.timeoutMs ?? 1e4);
+    if (output !== null) return { kind: "found", path: path2, output };
+  }
+  return { kind: "missing" };
+}
+function defaultNpm() {
+  const beside = join45(dirname35(process.execPath), "npm");
+  if (existsSync29(beside)) {
+    try {
+      return [process.execPath, realpathSync22(beside)];
+    } catch {
+    }
+  }
+  return ["npm"];
+}
+function installArgs(prefix) {
+  return [
+    "install",
+    "--prefix",
+    prefix,
+    "--omit=optional",
+    "--ignore-scripts",
+    "--save-exact",
+    "--no-audit",
+    "--no-fund",
+    "--loglevel=error",
+    `${CLAUDE_AGENT_PACKAGE}@${CLAUDE_AGENT_VERSION}`
+  ];
+}
+function installClaudeAgent(options) {
+  const held = installing.get(options.dir);
+  if (held !== void 0) return held;
+  const run = runInstall(options).finally(() => installing.delete(options.dir));
+  installing.set(options.dir, run);
+  return run;
+}
+function removeAbandoned(dir) {
+  let names;
+  try {
+    names = readdirSync6(dir);
+  } catch {
+    return;
+  }
+  for (const name of names) {
+    if (!/\.(partial|old)-/u.test(name)) continue;
+    const path2 = join45(dir, name);
+    try {
+      if (Date.now() - statSync22(path2).mtimeMs > ABANDONED_MS) {
+        rmSync4(path2, { recursive: true, force: true });
+      }
+    } catch {
+    }
+  }
+}
+async function runInstall(options) {
+  removeAbandoned(options.dir);
+  const target = join45(options.dir, CLAUDE_AGENT_VERSION);
+  const suffix = `${process.pid}-${Date.now().toString(36)}`;
+  const partial = `${target}.partial-${suffix}`;
+  const fail5 = (why) => {
+    rmSync4(partial, { recursive: true, force: true });
+    return {
+      ok: false,
+      reason: `Couldn't install Claude Code's chat agent: ${why}. Run in a terminal: ${CLAUDE_AGENT_FIX}`
+    };
+  };
+  try {
+    mkdirSync26(partial, { recursive: true });
+  } catch (error) {
+    return fail5(error instanceof Error ? error.message : String(error));
+  }
+  const [command3, ...head4] = options.npm ?? defaultNpm();
+  const env = {
+    ...options.env,
+    PATH: [dirname35(process.execPath), options.env.PATH].filter(Boolean).join(delimiter4),
+    npm_config_update_notifier: "false"
+  };
+  const timeoutMs = options.timeoutMs ?? 45e3;
+  const outcome = await new Promise(
+    (settle) => {
+      const child = spawn11(command3, [...head4, ...installArgs(partial)], {
+        env,
+        stdio: ["ignore", "ignore", "pipe"]
+      });
+      let stderr = "";
+      child.stderr.setEncoding("utf8");
+      child.stderr.on("data", (chunk) => {
+        stderr = (stderr + chunk).slice(-4e3);
+      });
+      const timer = setTimeout(() => {
+        child.kill("SIGKILL");
+        settle({ code: null, error: `npm took longer than ${timeoutMs / 1e3} s`, stderr });
+      }, timeoutMs);
+      child.once("error", (error) => {
+        clearTimeout(timer);
+        settle({ code: null, error: error.message, stderr });
+      });
+      child.once("exit", (code2) => {
+        clearTimeout(timer);
+        settle({ code: code2, error: null, stderr });
+      });
+    }
+  );
+  if (outcome.error !== null) return fail5(outcome.error);
+  if (outcome.code !== 0) {
+    const last = outcome.stderr.trim().split("\n").at(-1)?.trim();
+    return fail5(`npm exited with code ${outcome.code}${last ? ` (${last})` : ""}`);
+  }
+  if (installedScript(partial) === null) {
+    return fail5("npm finished, but the adapter isn't there");
+  }
+  if (installedScript(target) !== null) {
+    rmSync4(partial, { recursive: true, force: true });
+    return { ok: true };
+  }
+  const old = `${target}.old-${suffix}`;
+  try {
+    if (existsSync29(target)) renameSync17(target, old);
+    renameSync17(partial, target);
+  } catch (error) {
+    return fail5(error instanceof Error ? error.message : String(error));
+  } finally {
+    rmSync4(old, { recursive: true, force: true });
+  }
+  return { ok: true };
+}
+async function prepareClaudeAgent(options) {
+  const claude = checkClaudeVersion(
+    await findClaude(options.env, {
+      ...options.versionTimeoutMs !== void 0 && { timeoutMs: options.versionTimeoutMs }
+    })
+  );
+  if (!claude.ok) return claude;
+  const dir = options.dir ?? claudeAgentDir(options.env);
+  const resolveFrom = () => resolveClaudeAgentCommand({
+    dir,
+    ...options.execPath !== void 0 && { execPath: options.execPath },
+    ...options.runtimeIsNode !== void 0 && { runtimeIsNode: options.runtimeIsNode }
+  });
+  let resolved2 = resolveFrom();
+  const runsShared = options.runtimeIsNode ?? process.versions.bun === void 0;
+  const install = options.install === void 0 ? (target) => installClaudeAgent({ dir: target, env: options.env }) : options.install;
+  const current = resolved2.source === "shared" && resolved2.version === CLAUDE_AGENT_VERSION;
+  if (runsShared && !current && install !== null) {
+    options.note?.(INSTALLING_NOTICE);
+    const installed = await install(dir);
+    resolved2 = resolveFrom();
+    if (!installed.ok && resolved2.source === "path" && onPath(CLAUDE_AGENT_BIN, options.env) === null) {
+      return installed;
+    }
+  }
+  return {
+    ok: true,
+    launch: {
+      command: resolved2.command,
+      args: resolved2.args,
+      env: claudeAgentEnv(options.env, claude.path)
+    },
+    resolved: resolved2,
+    claude: { path: claude.path, version: claude.version }
+  };
+}
+function refusal(error) {
+  const data = error.data;
+  if (data !== null && typeof data === "object" && "details" in data) {
+    const details = data.details;
+    if (typeof details === "string" && details.length > 0) return details;
+  }
+  return error.message;
+}
+function probeClaudeAgent(launch2, options) {
+  const timeoutMs = options.timeoutMs ?? 15e3;
+  return new Promise((settle) => {
+    const child = spawn11(launch2.command, [...launch2.args], {
+      cwd: options.cwd,
+      env: launch2.env,
+      stdio: ["pipe", "pipe", "pipe"],
+      detached: true
+    });
+    let stdout = "";
+    let stderr = "";
+    let done = false;
+    let agent = null;
+    let step = "initialize";
+    const send2 = (message2) => {
+      child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", ...message2 })}
+`);
+    };
+    const finish = (answer) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      if (child.pid !== void 0) {
+        try {
+          process.kill(-child.pid, "SIGKILL");
+        } catch {
+        }
+      }
+      settle(answer);
+    };
+    const timer = setTimeout(() => finish({ kind: "silent", afterMs: timeoutMs, step }), timeoutMs);
+    child.stdin.on("error", () => {
+    });
+    child.stdout.setEncoding("utf8");
+    child.stderr.setEncoding("utf8");
+    child.stderr.on("data", (chunk) => {
+      stderr = (stderr + chunk).slice(-2e3);
+    });
+    child.stdout.on("data", (chunk) => {
+      stdout += chunk;
+      for (let at = stdout.indexOf("\n"); at >= 0; at = stdout.indexOf("\n")) {
+        const line = stdout.slice(0, at);
+        stdout = stdout.slice(at + 1);
+        let parsed;
+        try {
+          parsed = JSON.parse(line);
+        } catch {
+          continue;
+        }
+        const initialized2 = initializeAnswerSchema.safeParse(parsed);
+        if (initialized2.success && step === "initialize") {
+          const info = initialized2.data.result.agentInfo;
+          agent = info ? `${info.name} ${info.version}` : null;
+          step = "session";
+          send2({ id: 1, method: "session/new", params: { cwd: options.cwd, mcpServers: [] } });
+          continue;
+        }
+        const session = sessionAnswerSchema.safeParse(parsed);
+        if (session.success && step === "session") {
+          finish(
+            "result" in session.data ? { kind: "ready", agent } : { kind: "session_refused", agent, message: refusal(session.data.error) }
+          );
+        }
+      }
+    });
+    child.once("error", (error) => {
+      if (child.pid === void 0) {
+        finish({
+          kind: "not_started",
+          exit: { kind: "spawn_failed", message: error.message },
+          stderr: null
+        });
+      }
+    });
+    child.once("exit", (code2, signal) => {
+      const tail2 = stderr.trim().split("\n").at(-1) ?? "";
+      finish({ kind: "not_started", exit: { kind: "exited", code: code2, signal }, stderr: tail2 || null });
+    });
+    send2({
+      id: 0,
+      method: "initialize",
+      params: {
+        protocolVersion: ACP_PROTOCOL_VERSION,
+        clientCapabilities: {
+          fs: { readTextFile: false, writeTextFile: false },
+          terminal: false
+        }
+      }
+    });
+  });
+}
+var CLAUDE_AGENT_PACKAGE, CLAUDE_AGENT_VERSION, CLAUDE_AGENT_BIN, MINIMUM_CLAUDE_VERSION, CLAUDE_AGENT_FIX, CLAUDE_INSTALL, PATH_COMMAND, manifestSchema, VERSION_DIR, installing, ABANDONED_MS, INSTALLING_NOTICE, CLAUDE_AGENT_START_HELP, initializeAnswerSchema, sessionAnswerSchema;
+var init_claude_agent_command = __esm({
+  "packages/daemon/src/chat/claude-agent-command.ts"() {
+    "use strict";
+    init_acp_schema();
+    init_claude_login();
+    CLAUDE_AGENT_PACKAGE = "@agentclientprotocol/claude-agent-acp";
+    CLAUDE_AGENT_VERSION = "0.114.0";
+    CLAUDE_AGENT_BIN = "claude-agent-acp";
+    MINIMUM_CLAUDE_VERSION = "2.1.328";
+    CLAUDE_AGENT_FIX = "tmux-ide doctor --agents --fix";
+    CLAUDE_INSTALL = "curl -fsSL https://claude.ai/install.sh | bash";
+    PATH_COMMAND = { source: "path", command: CLAUDE_AGENT_BIN, args: [] };
+    manifestSchema = z137.object({
+      version: z137.string(),
+      bin: z137.union([z137.string(), z137.record(z137.string(), z137.string())])
+    });
+    VERSION_DIR = /^\d+\.\d+\.\d+$/u;
+    installing = /* @__PURE__ */ new Map();
+    ABANDONED_MS = 60 * 60 * 1e3;
+    INSTALLING_NOTICE = `Installing Claude Code's chat agent (${CLAUDE_AGENT_PACKAGE} ${CLAUDE_AGENT_VERSION}), once for this machine\u2026`;
+    CLAUDE_AGENT_START_HELP = {
+      agent: "Claude Code's chat agent",
+      install: CLAUDE_AGENT_FIX,
+      signedOut: "Claude Code isn't logged in. Run claude in a terminal and log in, then send your message again."
+    };
+    initializeAnswerSchema = z137.object({
+      id: z137.literal(0),
+      result: z137.looseObject({
+        agentInfo: z137.looseObject({ name: z137.string(), version: z137.string() }).optional()
+      })
+    });
+    sessionAnswerSchema = z137.union([
+      z137.object({ id: z137.literal(1), result: z137.looseObject({ sessionId: z137.string() }) }),
+      z137.object({
+        id: z137.literal(1),
+        error: z137.looseObject({ message: z137.string(), data: z137.unknown().optional() })
+      })
+    ]);
+  }
+});
+
 // packages/daemon/src/chat/chat-service.ts
-import { join as join45 } from "node:path";
+import { join as join46 } from "node:path";
 function defaultChatRoot() {
-  return join45(resolveRuntimeNamespace().stateHome, "chats");
+  return join46(resolveRuntimeNamespace().stateHome, "chats");
 }
 var CLAUDE_CODE_HARNESS, CHAT_ID, ChatService;
 var init_chat_service = __esm({
@@ -93006,12 +93472,14 @@ var init_chat_service = __esm({
     init_agent_env();
     init_chat_event_log();
     init_chat_session();
+    init_claude_agent_command();
     init_claude_login();
     init_chat_session();
     CLAUDE_CODE_HARNESS = {
       id: "claude-code",
-      launch: (env) => ({ command: "claude-agent-acp", args: [], env }),
-      probeLogin: (env) => probeClaudeLogin({ env })
+      launch: (env) => (note) => prepareClaudeAgent({ env, note }),
+      probeLogin: (env) => probeClaudeLogin({ env }),
+      startHelp: CLAUDE_AGENT_START_HELP
     };
     CHAT_ID = /^chat_[A-Za-z0-9_-]{12}$/u;
     ChatService = class {
@@ -93036,6 +93504,7 @@ var init_chat_service = __esm({
           root: this.options.root,
           launch: harness.launch(env),
           ...probe && { probeLogin: () => probe(env) },
+          ...harness.startHelp && { startHelp: harness.startHelp },
           ...this.options.timings && { timings: this.options.timings }
         });
         this.sessions.set(session.chatId, session);
@@ -93067,6 +93536,7 @@ var init_chat_service = __esm({
           root: this.options.root,
           launch: harness.launch(env),
           ...probe && { probeLogin: () => probe(env) },
+          ...harness.startHelp && { startHelp: harness.startHelp },
           ...this.options.timings && { timings: this.options.timings },
           restore: { meta, loaded }
         });
@@ -93128,14 +93598,14 @@ var init_active_projects = __esm({
 
 // packages/daemon/src/lib/environment-identity.ts
 import { randomUUID as randomUUID43 } from "node:crypto";
-import { linkSync as linkSync3, mkdirSync as mkdirSync26, readFileSync as readFileSync30, rmSync as rmSync4, writeFileSync as writeFileSync23 } from "node:fs";
-import { dirname as dirname35, join as join46 } from "node:path";
+import { linkSync as linkSync3, mkdirSync as mkdirSync27, readFileSync as readFileSync31, rmSync as rmSync5, writeFileSync as writeFileSync23 } from "node:fs";
+import { dirname as dirname36, join as join47 } from "node:path";
 function environmentIdentityPath() {
-  return runtimeOwnedPath(join46(stateHome(), "environment.json"));
+  return runtimeOwnedPath(join47(stateHome(), "environment.json"));
 }
 function readPersistedEnvironmentId(path2) {
   try {
-    const parsed = JSON.parse(readFileSync30(path2, "utf-8"));
+    const parsed = JSON.parse(readFileSync31(path2, "utf-8"));
     if (!parsed || typeof parsed !== "object") return null;
     const id2 = parsed.environmentId;
     return typeof id2 === "string" && UUID_PATTERN.test(id2) ? id2 : null;
@@ -93146,7 +93616,7 @@ function readPersistedEnvironmentId(path2) {
 function persistEnvironmentId(path2, environmentId) {
   const temporary = `${path2}.${process.pid}.${randomUUID43()}.tmp`;
   try {
-    mkdirSync26(dirname35(path2), { recursive: true });
+    mkdirSync27(dirname36(path2), { recursive: true });
     writeFileSync23(
       temporary,
       `${JSON.stringify({ environmentId, mintedAt: (/* @__PURE__ */ new Date()).toISOString() }, null, 2)}
@@ -93157,7 +93627,7 @@ function persistEnvironmentId(path2, environmentId) {
   } catch {
   } finally {
     try {
-      rmSync4(temporary, { force: true });
+      rmSync5(temporary, { force: true });
     } catch {
     }
   }
@@ -93167,7 +93637,7 @@ function readOrMintEnvironmentId() {
   const existing = readPersistedEnvironmentId(path2);
   if (existing) return existing;
   try {
-    rmSync4(path2, { force: true });
+    rmSync5(path2, { force: true });
   } catch {
   }
   const minted = randomUUID43();
@@ -93206,13 +93676,13 @@ import {
   fstatSync as fstatSync7,
   lstatSync as lstatSync14,
   openSync as openSync10,
-  readdirSync as readdirSync6,
+  readdirSync as readdirSync7,
   readlinkSync as readlinkSync5,
   readSync as readSync4,
-  realpathSync as realpathSync22,
-  statSync as statSync22
+  realpathSync as realpathSync23,
+  statSync as statSync23
 } from "node:fs";
-import { join as join47, resolve as resolve26 } from "node:path";
+import { join as join48, resolve as resolve27 } from "node:path";
 function classifySupervisor(facts) {
   if (facts.launcher === "embedded")
     return { kind: "embedded", evidence: "startEmbeddedDaemon host" };
@@ -93260,7 +93730,7 @@ function describeStream(stat3, path2, isTTY) {
 }
 function defaultNullDevice() {
   try {
-    const stat3 = statSync22("/dev/null");
+    const stat3 = statSync23("/dev/null");
     return { dev: Number(stat3.dev), ino: Number(stat3.ino) };
   } catch {
     return null;
@@ -93476,10 +93946,10 @@ function buildDaemonProvenanceReport(input) {
   const logFiles = input.files.map((file) => classifyFile(file, daemon, input.pidLiveness)).sort((a, b) => Date.parse(b.lastWriteAt) - Date.parse(a.lastWriteAt));
   return { generatedAt, status: status2, namespace: input.namespace, record: record2, daemon, logFiles, warnings };
 }
-function formatDaemonProvenanceReport(report2) {
+function formatDaemonProvenanceReport(report3) {
   const lines = [];
-  const d = report2.daemon;
-  switch (report2.status) {
+  const d = report3.daemon;
+  switch (report3.status) {
     case "running":
       lines.push(`Canonical daemon: running (pid ${d.pid}, v${d.productVersion})`);
       break;
@@ -93490,16 +93960,16 @@ function formatDaemonProvenanceReport(report2) {
       break;
     case "not-running":
       lines.push(
-        report2.record.status === "reserved" ? `Canonical daemon: not running (namespace reserved for supervisor ${report2.record.supervisionId})` : "Canonical daemon: not running (no record)"
+        report3.record.status === "reserved" ? `Canonical daemon: not running (namespace reserved for supervisor ${report3.record.supervisionId})` : "Canonical daemon: not running (no record)"
       );
       break;
     case "record-invalid":
       lines.push(
-        `Canonical daemon: record invalid (${report2.record.status === "invalid" ? report2.record.reason : "unknown"})`
+        `Canonical daemon: record invalid (${report3.record.status === "invalid" ? report3.record.reason : "unknown"})`
       );
       break;
   }
-  lines.push(`  record: ${report2.namespace.recordPath}`);
+  lines.push(`  record: ${report3.namespace.recordPath}`);
   if (d) {
     lines.push(`  instance: ${d.instanceId}`);
     lines.push(
@@ -93513,9 +93983,9 @@ function formatDaemonProvenanceReport(report2) {
       lines.push(`        stderr \u2192 ${describeLogDestination(d.logs.stderr, d.supervisor)}`);
     }
   }
-  if (report2.logFiles.length) {
+  if (report3.logFiles.length) {
     lines.push("Log files:");
-    for (const file of report2.logFiles) {
+    for (const file of report3.logFiles) {
       const who = file.pid !== void 0 ? ` pid ${file.pid}${file.pidLiveness ? ` (${file.pidLiveness})` : ""}` : "";
       lines.push(
         `  [${file.status}] ${file.path} \u2014 ${file.bytes} bytes, last write ${file.lastWriteAt}${who}`
@@ -93525,7 +93995,7 @@ function formatDaemonProvenanceReport(report2) {
   } else {
     lines.push("Log files: none discovered");
   }
-  for (const warning of report2.warnings) lines.push(`warning: ${warning}`);
+  for (const warning of report3.warnings) lines.push(`warning: ${warning}`);
   return lines;
 }
 function lastMatch(pattern, text2) {
@@ -93595,7 +94065,7 @@ function discoverLogFiles(options) {
   const consider = (path2) => {
     let key2 = path2;
     try {
-      key2 = realpathSync22(path2);
+      key2 = realpathSync23(path2);
     } catch {
     }
     if (seen.has(key2) || files.length >= MAX_DISCOVERED_FILES) return;
@@ -93606,7 +94076,7 @@ function discoverLogFiles(options) {
   for (const dir of options.directories) {
     let entries;
     try {
-      entries = readdirSync6(dir, { withFileTypes: true });
+      entries = readdirSync7(dir, { withFileTypes: true });
     } catch (error) {
       const code2 = error.code;
       if (code2 !== "ENOENT") warnings.push(`cannot list ${dir} (${errorMessage(error)})`);
@@ -93614,10 +94084,10 @@ function discoverLogFiles(options) {
     }
     for (const entry of entries) {
       if (!entry.isFile() || !LOG_FILE_NAME.test(entry.name)) continue;
-      consider(join47(dir, entry.name));
+      consider(join48(dir, entry.name));
     }
   }
-  for (const path2 of options.extraPaths ?? []) consider(resolve26(path2));
+  for (const path2 of options.extraPaths ?? []) consider(resolve27(path2));
   if (files.length >= MAX_DISCOVERED_FILES)
     warnings.push(`log discovery capped at ${MAX_DISCOVERED_FILES} files`);
   return { files, warnings };
@@ -93884,7 +94354,7 @@ var init_chat_agent_state = __esm({
 });
 
 // packages/daemon/src/chat/chat-panes.ts
-import { isAbsolute as isAbsolute27 } from "node:path";
+import { isAbsolute as isAbsolute28 } from "node:path";
 function stampedChat(value) {
   let pid;
   try {
@@ -93901,7 +94371,7 @@ function stampedChat(value) {
   );
 }
 function launchArgs(cwd, env, command3) {
-  if (!isAbsolute27(cwd))
+  if (!isAbsolute28(cwd))
     throw new IdeError("A chat pane needs an absolute working directory.", {
       code: "CHAT_PANE_INVALID"
     });
@@ -94064,8 +94534,8 @@ var init_chat_panes = __esm({
       /** One pass. Throws, and changes nothing, when tmux cannot be listed. */
       tick() {
         const { run } = this.options;
-        const report2 = { respawned: [], closed: [], failed: [] };
-        if (this.tracked.size === 0) return report2;
+        const report3 = { respawned: [], closed: [], failed: [] };
+        if (this.tracked.size === 0) return report3;
         const panes = listPanes2(run);
         for (const [chatId, { harness, pane }] of [...this.tracked]) {
           const listed = panes.get(pane);
@@ -94073,11 +94543,11 @@ var init_chat_panes = __esm({
           if (listed === void 0 || owner?.chatId !== chatId) {
             this.tracked.delete(chatId);
             this.respawns.delete(chatId);
-            report2.closed.push(chatId);
+            report3.closed.push(chatId);
             try {
               this.options.onClosed(chatId);
             } catch (error) {
-              report2.failed.push({ chatId, error: String(error) });
+              report3.failed.push({ chatId, error: String(error) });
             }
             continue;
           }
@@ -94088,7 +94558,7 @@ var init_chat_panes = __esm({
           );
           this.respawns.set(chatId, recent);
           if (recent.length >= RESPAWN_LIMIT.count) {
-            report2.failed.push({
+            report3.failed.push({
               chatId,
               error: `the placeholder kept exiting: ${recent.length} respawns in ${RESPAWN_LIMIT.windowMs / 1e3} s`
             });
@@ -94108,13 +94578,13 @@ var init_chat_panes = __esm({
             );
             if (!PID.test(pid)) throw new Error(`tmux returned no pid for ${pane}`);
             stamp(run, pane, Number(pid), chatId, harness);
-            report2.respawned.push({ chatId, pane, pid: Number(pid) });
+            report3.respawned.push({ chatId, pane, pid: Number(pid) });
             this.options.onRespawned?.(chatId, pane, Number(pid));
           } catch (error) {
-            report2.failed.push({ chatId, error: String(error) });
+            report3.failed.push({ chatId, error: String(error) });
           }
         }
-        return report2;
+        return report3;
       }
       /**
        * Every pane carrying a well-formed chat stamp, dead or alive, without the
@@ -94157,11 +94627,11 @@ var init_chat_panes = __esm({
 });
 
 // packages/daemon/src/lib/cli-command.ts
-import { basename as basename17, dirname as dirname36, extname as extname2, join as join48 } from "node:path";
+import { basename as basename17, dirname as dirname37, extname as extname2, join as join49 } from "node:path";
 import { fileURLToPath as fileURLToPath9 } from "node:url";
 function resolveCliCommand(here = fileURLToPath9(import.meta.url), runtime = process) {
   if (basename17(here) === "cli.js") return [runtime.execPath, here];
-  const cli = join48(dirname36(here), "..", "..", "..", "..", "bin", `cli${extname2(here)}`);
+  const cli = join49(dirname37(here), "..", "..", "..", "..", "bin", `cli${extname2(here)}`);
   return [runtime.execPath, ...runtime.execArgv, cli];
 }
 var init_cli_command = __esm({
@@ -94184,23 +94654,23 @@ __export(chat_viewer_socket_exports, {
 import { randomBytes as randomBytes10, timingSafeEqual as timingSafeEqual7 } from "node:crypto";
 import {
   chmodSync as chmodSync8,
-  existsSync as existsSync29,
+  existsSync as existsSync30,
   lstatSync as lstatSync15,
-  mkdirSync as mkdirSync27,
-  readFileSync as readFileSync31,
-  renameSync as renameSync17,
-  statSync as statSync23,
+  mkdirSync as mkdirSync28,
+  readFileSync as readFileSync32,
+  renameSync as renameSync18,
+  statSync as statSync24,
   unlinkSync as unlinkSync7,
   writeFileSync as writeFileSync24
 } from "node:fs";
 import { connect as connect5, createServer as createServer2 } from "node:net";
-import { dirname as dirname37, join as join49 } from "node:path";
-import { z as z137 } from "zod";
+import { dirname as dirname38, join as join50 } from "node:path";
+import { z as z138 } from "zod";
 function defaultChatSocketPath() {
-  return runtimeOwnedPath(join49(resolveRuntimeNamespace().runtimeDir, "chat", "chat.sock"));
+  return runtimeOwnedPath(join50(resolveRuntimeNamespace().runtimeDir, "chat", "chat.sock"));
 }
 function chatKeyPath(socketPath) {
-  return join49(dirname37(socketPath), "chat.key");
+  return join50(dirname38(socketPath), "chat.key");
 }
 function assertPrivateChatDir(dir) {
   const stat3 = lstatSync15(dir);
@@ -94212,8 +94682,8 @@ function assertPrivateChatDir(dir) {
   }
 }
 function readChatKey(socketPath) {
-  assertPrivateChatDir(dirname37(socketPath));
-  return readFileSync31(chatKeyPath(socketPath), "utf8").trim();
+  assertPrivateChatDir(dirname38(socketPath));
+  return readFileSync32(chatKeyPath(socketPath), "utf8").trim();
 }
 function sameKey(given, expected) {
   const a = Buffer.from(given);
@@ -94221,17 +94691,17 @@ function sameKey(given, expected) {
   return a.length === b.length && timingSafeEqual7(a, b);
 }
 async function claimSocketPath2(path2) {
-  if (!existsSync29(path2)) return;
-  if (!statSync23(path2).isSocket()) {
+  if (!existsSync30(path2)) return;
+  if (!statSync24(path2).isSocket()) {
     throw new IdeError(`${path2} exists and is not a socket; refusing to remove it.`, {
       code: "USAGE"
     });
   }
-  const alive = await new Promise((resolve47) => {
+  const alive = await new Promise((resolve48) => {
     const probe = connect5(path2);
     const done = (result2) => {
       probe.destroy();
-      resolve47(result2);
+      resolve48(result2);
     };
     probe.once("connect", () => done(true));
     probe.once("error", () => done(false));
@@ -94255,9 +94725,9 @@ function isTurnRunning(session) {
 }
 async function startChatViewerSocket(options) {
   const path2 = options.path;
-  const dir = dirname37(path2);
-  if (!existsSync29(dir)) {
-    mkdirSync27(dir, { recursive: true, mode: 448 });
+  const dir = dirname38(path2);
+  if (!existsSync30(dir)) {
+    mkdirSync28(dir, { recursive: true, mode: 448 });
     chmodSync8(dir, 448);
   }
   assertPrivateChatDir(dir);
@@ -94268,7 +94738,7 @@ async function startChatViewerSocket(options) {
   writeFileSync24(keyTemp, `${key2}
 `, { mode: 384 });
   chmodSync8(keyTemp, 384);
-  renameSync17(keyTemp, keyPath);
+  renameSync18(keyTemp, keyPath);
   let nextViewer = 1;
   const connections = /* @__PURE__ */ new Set();
   const server = createServer2((conn) => {
@@ -94375,17 +94845,17 @@ async function startChatViewerSocket(options) {
     conn.on("error", () => {
     });
   });
-  await new Promise((resolve47, reject4) => {
+  await new Promise((resolve48, reject4) => {
     server.once("error", reject4);
     server.listen(path2, () => {
       server.removeListener("error", reject4);
-      resolve47();
+      resolve48();
     });
   });
   chmodSync8(path2, 384);
   return {
     path: path2,
-    close: () => new Promise((resolve47) => {
+    close: () => new Promise((resolve48) => {
       for (const conn of connections) conn.destroy();
       server.close(() => {
         try {
@@ -94396,7 +94866,7 @@ async function startChatViewerSocket(options) {
           unlinkSync7(path2);
         } catch {
         }
-        resolve47();
+        resolve48();
       });
     })
   };
@@ -94410,34 +94880,34 @@ var init_chat_viewer_socket = __esm({
     init_runtime_namespace();
     CHAT_VIEWER_PROTOCOL_VERSION = 1;
     MAX_VIEWER_FRAME_CHARS = 1024 * 1024;
-    helloFrameSchema = z137.object({
-      type: z137.literal("hello"),
-      version: z137.literal(CHAT_VIEWER_PROTOCOL_VERSION),
-      chatId: z137.string().min(1).max(200),
-      afterSeq: z137.number().int().nonnegative().nullable(),
-      key: z137.string().min(1).max(200)
+    helloFrameSchema = z138.object({
+      type: z138.literal("hello"),
+      version: z138.literal(CHAT_VIEWER_PROTOCOL_VERSION),
+      chatId: z138.string().min(1).max(200),
+      afterSeq: z138.number().int().nonnegative().nullable(),
+      key: z138.string().min(1).max(200)
     });
-    commandFrameSchema = z137.discriminatedUnion("type", [
-      z137.object({
-        type: z137.literal("prompt"),
-        text: z137.string(),
-        clientMsgId: z137.string().min(1).max(200)
+    commandFrameSchema = z138.discriminatedUnion("type", [
+      z138.object({
+        type: z138.literal("prompt"),
+        text: z138.string(),
+        clientMsgId: z138.string().min(1).max(200)
       }),
-      z137.object({
-        type: z137.literal("answer"),
-        key: z137.string().min(1).max(200),
-        optionId: z137.string().max(1e3)
+      z138.object({
+        type: z138.literal("answer"),
+        key: z138.string().min(1).max(200),
+        optionId: z138.string().max(1e3)
       }),
-      z137.object({ type: z137.literal("cancel") }),
-      z137.object({ type: z137.literal("resume") })
+      z138.object({ type: z138.literal("cancel") }),
+      z138.object({ type: z138.literal("resume") })
     ]);
   }
 });
 
 // packages/daemon/src/chat/chat-runtime.ts
-import { execFile as execFile15, execFileSync as execFileSync22 } from "node:child_process";
+import { execFile as execFile16, execFileSync as execFileSync22 } from "node:child_process";
 import { homedir as homedir6 } from "node:os";
-import { basename as basename18, isAbsolute as isAbsolute28 } from "node:path";
+import { basename as basename18, isAbsolute as isAbsolute29 } from "node:path";
 import { promisify as promisify4 } from "node:util";
 async function psAsync(args) {
   try {
@@ -94859,7 +95329,7 @@ var init_chat_runtime = __esm({
           throw new ChatPaneCreateError("bad_request", `There is no pane ${targetPane}.`);
         }
         const cwd = [workspace?.projectDir, sessionPath, panePath].find(
-          (path2) => path2 !== void 0 && isAbsolute28(path2)
+          (path2) => path2 !== void 0 && isAbsolute29(path2)
         ) ?? homedir6();
         const here = intent.placement === "here";
         if (here && chatStamp !== "") {
@@ -94912,7 +95382,7 @@ var init_chat_runtime = __esm({
         if (age === null || age >= SHELL_START_MS) return busy;
         const deadline = Date.now() + SHELL_START_MS - age;
         while (busy !== null && Date.now() < deadline) {
-          await new Promise((resolve47) => setTimeout(resolve47, 100));
+          await new Promise((resolve48) => setTimeout(resolve48, 100));
           let facts;
           try {
             facts = (await this.tmuxAsync(format)).replace(/\n$/u, "").split("	");
@@ -94928,7 +95398,7 @@ var init_chat_runtime = __esm({
       /** A tmux read that never blocks: `runAsync` when the daemon gives one. */
       tmuxAsync(args) {
         if (this.options.runAsync) return this.options.runAsync(args);
-        return new Promise((resolve47) => resolve47(this.options.run(args)));
+        return new Promise((resolve48) => resolve48(this.options.run(args)));
       }
       /**
        * The program that keeps a pane from being idle at its shell, or null.
@@ -95024,7 +95494,7 @@ var init_chat_runtime = __esm({
         await this.service.shutdown();
       }
     };
-    execFileAsync2 = promisify4(execFile15);
+    execFileAsync2 = promisify4(execFile16);
     SHELL_START_MS = 3e3;
     PANE_ENV_KEYS = [
       "PATH",
@@ -95101,16 +95571,16 @@ var init_daemon_stop_progress = __esm({
 });
 
 // packages/daemon/src/plugins/plugin-log.ts
-import { appendFileSync as appendFileSync2, existsSync as existsSync30, mkdirSync as mkdirSync28, readFileSync as readFileSync32, renameSync as renameSync18, statSync as statSync24 } from "node:fs";
-import { dirname as dirname38, join as join50 } from "node:path";
+import { appendFileSync as appendFileSync2, existsSync as existsSync31, mkdirSync as mkdirSync29, readFileSync as readFileSync33, renameSync as renameSync19, statSync as statSync25 } from "node:fs";
+import { dirname as dirname39, join as join51 } from "node:path";
 function pluginLogPath(stateHome2) {
-  return join50(stateHome2, "logs", "plugins.log");
+  return join51(stateHome2, "logs", "plugins.log");
 }
 function appendPluginLog(path2, entry) {
   try {
-    mkdirSync28(dirname38(path2), { recursive: true, mode: 448 });
-    if (existsSync30(path2) && statSync24(path2).size > PLUGIN_LOG_MAX_BYTES) {
-      renameSync18(path2, `${path2}.1`);
+    mkdirSync29(dirname39(path2), { recursive: true, mode: 448 });
+    if (existsSync31(path2) && statSync25(path2).size > PLUGIN_LOG_MAX_BYTES) {
+      renameSync19(path2, `${path2}.1`);
     }
     appendFileSync2(path2, `${JSON.stringify(entry)}
 `, { mode: 384 });
@@ -95123,7 +95593,7 @@ function readPluginLog(path2, options = {}) {
   for (const file of [`${path2}.1`, path2]) {
     let text2;
     try {
-      text2 = readFileSync32(file, "utf8");
+      text2 = readFileSync33(file, "utf8");
     } catch {
       continue;
     }
@@ -95152,19 +95622,19 @@ var init_plugin_log = __esm({
 });
 
 // packages/daemon/src/plugins/exec-sandbox.ts
-import { accessSync as accessSync10, constants as constants17, existsSync as existsSync31, readdirSync as readdirSync7, realpathSync as realpathSync23, statSync as statSync25 } from "node:fs";
-import { basename as basename19, delimiter as delimiter4, dirname as dirname39, isAbsolute as isAbsolute29, join as join51 } from "node:path";
+import { accessSync as accessSync10, constants as constants17, existsSync as existsSync32, readdirSync as readdirSync8, realpathSync as realpathSync24, statSync as statSync26 } from "node:fs";
+import { basename as basename19, delimiter as delimiter5, dirname as dirname40, isAbsolute as isAbsolute30, join as join52 } from "node:path";
 function isDirectory(path2) {
   try {
-    return statSync25(path2).isDirectory();
+    return statSync26(path2).isDirectory();
   } catch {
     return false;
   }
 }
 function realPath(path2) {
-  if (existsSync31(path2)) return realpathSync23(path2);
-  const parent = dirname39(path2);
-  return parent === path2 ? path2 : join51(realPath(parent), basename19(path2));
+  if (existsSync32(path2)) return realpathSync24(path2);
+  const parent = dirname40(path2);
+  return parent === path2 ? path2 : join52(realPath(parent), basename19(path2));
 }
 function sbplPrefixRegex(prefix) {
   const escaped = prefix.replace(/[\\^$.*+?()[\]{}|"]/gu, (char) => `\\${char}`);
@@ -95173,16 +95643,16 @@ function sbplPrefixRegex(prefix) {
 function immovable(paths) {
   const out = /* @__PURE__ */ new Set();
   for (const path2 of paths) {
-    for (let current = path2; current !== dirname39(current); current = dirname39(current))
+    for (let current = path2; current !== dirname40(current); current = dirname40(current))
       out.add(current);
   }
   return [...out];
 }
 function existingWithPrefix(prefix) {
-  const dir = dirname39(prefix);
+  const dir = dirname40(prefix);
   const name = basename19(prefix);
   try {
-    return readdirSync7(dir).filter((entry) => entry.startsWith(name)).map((entry) => join51(dir, entry));
+    return readdirSync8(dir).filter((entry) => entry.startsWith(name)).map((entry) => join52(dir, entry));
   } catch {
     return [];
   }
@@ -95190,27 +95660,27 @@ function existingWithPrefix(prefix) {
 function sbplString(value) {
   return `"${value.replace(/\\/gu, "\\\\").replace(/"/gu, '\\"')}"`;
 }
-function writablePath(paths, resolve47 = realPath) {
-  return join51(resolve47(dirname39(paths.writable)), basename19(paths.writable));
+function writablePath(paths, resolve48 = realPath) {
+  return join52(resolve48(dirname40(paths.writable)), basename19(paths.writable));
 }
-function darwinProfile(paths, resolve47 = realPath) {
+function darwinProfile(paths, resolve48 = realPath) {
   return [
     "(version 1)",
     "(allow default)",
-    `(deny file-write* (subpath ${sbplString(resolve47(paths.stateHome))}))`,
-    `(allow file-write* (subpath ${sbplString(writablePath(paths, resolve47))}))`,
+    `(deny file-write* (subpath ${sbplString(resolve48(paths.stateHome))}))`,
+    `(allow file-write* (subpath ${sbplString(writablePath(paths, resolve48))}))`,
     ...(paths.unreadable ?? []).map(
-      (path2) => `(deny file-read* file-write* (regex ${sbplPrefixRegex(resolve47(path2))}))`
+      (path2) => `(deny file-read* file-write* (regex ${sbplPrefixRegex(resolve48(path2))}))`
     ),
     ...(paths.tmuxSockets ?? []).flatMap((dir) => {
-      const inside2 = sbplPrefixRegex(`${resolve47(dir)}/`);
+      const inside2 = sbplPrefixRegex(`${resolve48(dir)}/`);
       return [
         `(deny network-outbound (remote unix-socket (path-regex ${inside2})))`,
         `(deny file-read* file-write* (regex ${inside2}))`
       ];
     }),
     ...(paths.privateSockets ?? []).map(
-      (path2) => `(deny network-outbound (remote unix-socket (path-regex ${sbplPrefixRegex(resolve47(path2))})))`
+      (path2) => `(deny network-outbound (remote unix-socket (path-regex ${sbplPrefixRegex(resolve48(path2))})))`
     ),
     // A path rule is only as good as the path: the state home, the private
     // files, the socket directories, the control socket and every directory
@@ -95223,17 +95693,17 @@ function darwinProfile(paths, resolve47 = realPath) {
         ...paths.unreadable ?? [],
         ...paths.tmuxSockets ?? [],
         ...paths.privateSockets ?? []
-      ].map(resolve47)
+      ].map(resolve48)
     ).map((path2) => `(deny file-write* (literal ${sbplString(path2)}))`),
     ...(paths.daemonPorts ?? []).filter((port) => Number.isInteger(port) && port > 0 && port < 65536).map((port) => `(deny network-outbound (remote ip "*:${port}"))`)
   ].join("");
 }
 function findOnPath(name, path2 = process.env.PATH ?? "") {
-  for (const dir of path2.split(delimiter4)) {
-    if (!dir || !isAbsolute29(dir)) continue;
-    const candidate = join51(dir, name);
+  for (const dir of path2.split(delimiter5)) {
+    if (!dir || !isAbsolute30(dir)) continue;
+    const candidate = join52(dir, name);
     try {
-      if (statSync25(candidate).isFile()) {
+      if (statSync26(candidate).isFile()) {
         accessSync10(candidate, constants17.X_OK);
         return candidate;
       }
@@ -95245,12 +95715,12 @@ function findOnPath(name, path2 = process.env.PATH ?? "") {
 function sandboxedArgv(command3, paths, options = {}) {
   const platform2 = options.platform ?? process.platform;
   const find = options.find ?? ((name) => findOnPath(name));
-  const exists = options.exists ?? existsSync31;
-  const resolve47 = options.resolve ?? realPath;
+  const exists = options.exists ?? existsSync32;
+  const resolve48 = options.resolve ?? realPath;
   if (platform2 === "darwin") {
     const tool = "/usr/bin/sandbox-exec";
     if (!exists(tool)) return { ok: false, reason: "sandbox-exec is missing" };
-    return { ok: true, argv: [tool, "-p", darwinProfile(paths, resolve47), ...command3] };
+    return { ok: true, argv: [tool, "-p", darwinProfile(paths, resolve48), ...command3] };
   }
   if (platform2 === "linux") {
     const optIn = options.linuxOptIn ?? process.env[LINUX_EXEC_OPT_IN] === "1";
@@ -95265,9 +95735,9 @@ function sandboxedArgv(command3, paths, options = {}) {
         ok: false,
         reason: "running programs from plugins needs bubblewrap (bwrap) on Linux"
       };
-    const home = resolve47(paths.stateHome);
-    const writable = writablePath(paths, resolve47);
-    const hidden = (paths.unreadable ?? []).map(resolve47).flatMap(
+    const home = resolve48(paths.stateHome);
+    const writable = writablePath(paths, resolve48);
+    const hidden = (paths.unreadable ?? []).map(resolve48).flatMap(
       (prefix) => (exists(prefix) ? [prefix] : []).concat(
         existingWithPrefix(prefix).filter((path2) => path2 !== prefix)
       )
@@ -95291,7 +95761,7 @@ function sandboxedArgv(command3, paths, options = {}) {
           (path2) => isDirectory(path2) ? ["--tmpfs", path2] : ["--ro-bind", "/dev/null", path2]
         ),
         // tmux socket directories become empty: no tmux server to reach.
-        ...(paths.tmuxSockets ?? []).map(resolve47).filter((dir) => exists(dir) && isDirectory(dir)).flatMap((dir) => ["--tmpfs", dir]),
+        ...(paths.tmuxSockets ?? []).map(resolve48).filter((dir) => exists(dir) && isDirectory(dir)).flatMap((dir) => ["--tmpfs", dir]),
         // Its own PIDs and /proc: the daemon's /proc/<pid> (environ, root,
         // fds) is out of sight. Its own IPC and session (no TIOCSTI into
         // the daemon's terminal), and it dies with the daemon.
@@ -95323,14 +95793,14 @@ import {
   constants as constants18,
   fstatSync as fstatSync8,
   lstatSync as lstatSync16,
-  mkdirSync as mkdirSync29,
+  mkdirSync as mkdirSync30,
   openSync as openSync11,
   readSync as readSync5,
-  renameSync as renameSync19,
-  rmSync as rmSync5,
+  renameSync as renameSync20,
+  rmSync as rmSync6,
   writeSync as writeSync4
 } from "node:fs";
-import { dirname as dirname40 } from "node:path";
+import { dirname as dirname41 } from "node:path";
 function readRegularFile(path2, maxBytes) {
   let fd;
   try {
@@ -95360,7 +95830,7 @@ function readRegularFile(path2, maxBytes) {
   }
 }
 function writeFileAtomic(path2, text2, temporaryName = () => `${path2}.${randomBytes11(12).toString("hex")}.tmp`) {
-  mkdirSync29(dirname40(path2), { recursive: true, mode: 448 });
+  mkdirSync30(dirname41(path2), { recursive: true, mode: 448 });
   const temporary = temporaryName();
   const fd = openSync11(
     temporary,
@@ -95376,16 +95846,16 @@ function writeFileAtomic(path2, text2, temporaryName = () => `${path2}.${randomB
     } finally {
       closeSync11(fd);
     }
-    renameSync19(temporary, path2);
+    renameSync20(temporary, path2);
     renamed = true;
   } finally {
-    if (!renamed) rmSync5(temporary, { force: true });
+    if (!renamed) rmSync6(temporary, { force: true });
   }
 }
 function ensureRealDirectory(path2) {
-  mkdirSync29(dirname40(path2), { recursive: true, mode: 448 });
+  mkdirSync30(dirname41(path2), { recursive: true, mode: 448 });
   try {
-    mkdirSync29(path2, { mode: 448 });
+    mkdirSync30(path2, { mode: 448 });
   } catch (error) {
     if (error.code !== "EEXIST") throw error;
   }
@@ -95404,9 +95874,9 @@ var init_safe_files = __esm({
 
 // packages/daemon/src/plugins/plugin-exec.ts
 import { spawn as nodeSpawn } from "node:child_process";
-import { existsSync as existsSync32, statSync as statSync26 } from "node:fs";
-import { isAbsolute as isAbsolute30 } from "node:path";
-import { z as z138 } from "zod";
+import { existsSync as existsSync33, statSync as statSync27 } from "node:fs";
+import { isAbsolute as isAbsolute31 } from "node:path";
+import { z as z139 } from "zod";
 function fail2(message2) {
   throw new ExecError(message2);
 }
@@ -95455,10 +95925,10 @@ async function prepareExec(raw, deps2) {
     cwd = pane.cwd;
   }
   if (request3.cwd !== void 0) {
-    if (!isAbsolute30(request3.cwd)) fail2("E_INVALID: ide.exec cwd must be an absolute path");
+    if (!isAbsolute31(request3.cwd)) fail2("E_INVALID: ide.exec cwd must be an absolute path");
     cwd = request3.cwd;
   }
-  if (!existsSync32(cwd) || !statSync26(cwd).isDirectory())
+  if (!existsSync33(cwd) || !statSync27(cwd).isDirectory())
     fail2(`E_NOT_FOUND: ide.exec cwd ${cwd} is not a directory`);
   try {
     ensureRealDirectory(deps2.sandbox.writable);
@@ -95490,12 +95960,12 @@ async function runPluginExec(raw, deps2) {
   const prepared = await prepareExec(raw, deps2);
   if (deps2.stillAllowed && !deps2.stillAllowed())
     throw new ExecError("E_UNAVAILABLE: the plugin was stopped before its program started");
-  const spawn17 = deps2.spawn ?? nodeSpawn;
+  const spawn18 = deps2.spawn ?? nodeSpawn;
   const [file, ...args] = prepared.argv;
-  return new Promise((resolve47, reject4) => {
+  return new Promise((resolve48, reject4) => {
     let child;
     try {
-      child = spawn17(file, args, {
+      child = spawn18(file, args, {
         cwd: prepared.cwd,
         env: prepared.env,
         stdio: ["pipe", "pipe", "pipe"],
@@ -95530,7 +96000,7 @@ async function runPluginExec(raw, deps2) {
       clearTimeout(timer);
       forget();
       const secrets2 = deps2.secrets();
-      resolve47({
+      resolve48({
         code: code2,
         signal,
         stdout: redactText(stdout.text(), secrets2),
@@ -95555,19 +96025,19 @@ var init_plugin_exec = __esm({
     PROGRAM_NAME = /^[\w.+-]{1,64}$/u;
     ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/u;
     ALLOWED_ENV = /^(?:LANG|LANGUAGE|LC_[A-Z]+|TZ|TERM|COLORTERM|NO_COLOR|FORCE_COLOR|CLICOLOR|CLICOLOR_FORCE|COLUMNS|LINES|PLUGIN_[A-Z0-9_]+)$/u;
-    ExecRequestSchemaZ = z138.object({
-      cmd: z138.string().min(1).max(64 * 1024),
-      args: z138.array(z138.string().max(64 * 1024)).max(256).default([]),
-      cwd: z138.string().min(1).max(4096).optional(),
-      env: z138.record(z138.string().regex(ENV_NAME), z138.string().max(64 * 1024)).optional(),
-      stdin: z138.string().max(1024 * 1024).optional(),
-      timeout_ms: z138.number().int().min(1).max(EXEC_MAX_TIMEOUT_MS).optional(),
+    ExecRequestSchemaZ = z139.object({
+      cmd: z139.string().min(1).max(64 * 1024),
+      args: z139.array(z139.string().max(64 * 1024)).max(256).default([]),
+      cwd: z139.string().min(1).max(4096).optional(),
+      env: z139.record(z139.string().regex(ENV_NAME), z139.string().max(64 * 1024)).optional(),
+      stdin: z139.string().max(1024 * 1024).optional(),
+      timeout_ms: z139.number().int().min(1).max(EXEC_MAX_TIMEOUT_MS).optional(),
       /** A tmux pane id like `%12`: run as if typed there. */
-      context: z138.string().regex(
+      context: z139.string().regex(
         /^%\d{1,9}$/u,
         "must be a tmux pane id like %3; ctx.pane is set only when the caller knows one"
       ).optional(),
-      shell: z138.boolean().optional()
+      shell: z139.boolean().optional()
     }).strict();
     ExecError = class extends Error {
     };
@@ -95630,9 +96100,9 @@ var init_plugin_exec = __esm({
 });
 
 // packages/daemon/src/plugins/plugin-store.ts
-import { join as join52 } from "node:path";
+import { join as join53 } from "node:path";
 function pluginStorePath(stateHome2, plugin) {
-  return join52(stateHome2, "plugin-store", `${plugin}.json`);
+  return join53(stateHome2, "plugin-store", `${plugin}.json`);
 }
 var STORE_MAX_BYTES, STORE_MAX_KEYS, PluginStoreError, PluginStore;
 var init_plugin_store = __esm({
@@ -95698,9 +96168,9 @@ var init_plugin_store = __esm({
 });
 
 // packages/daemon/src/plugins/worktree-calls.ts
-import { spawn as spawn11 } from "node:child_process";
+import { spawn as spawn12 } from "node:child_process";
 import { homedir as homedir7 } from "node:os";
-import { z as z139 } from "zod";
+import { z as z140 } from "zod";
 function fail3(message2) {
   throw new WorktreeCallError(message2);
 }
@@ -95757,9 +96227,9 @@ async function worktreeCall(operation, raw, deps2) {
   }
 }
 function cliRunner(command3, timeoutMs = 6e4) {
-  return (args, env) => new Promise((resolve47, reject4) => {
+  return (args, env) => new Promise((resolve48, reject4) => {
     const [file, ...prefix] = command3;
-    const child = spawn11(file, [...prefix, ...args], {
+    const child = spawn12(file, [...prefix, ...args], {
       cwd: homedir7(),
       env,
       stdio: ["ignore", "pipe", "pipe"]
@@ -95779,7 +96249,7 @@ function cliRunner(command3, timeoutMs = 6e4) {
     });
     child.on("close", (code2) => {
       clearTimeout(timer);
-      resolve47({ code: code2, stdout, stderr });
+      resolve48({ code: code2, stdout, stderr });
     });
   });
 }
@@ -95788,12 +96258,12 @@ var init_worktree_calls = __esm({
   "packages/daemon/src/plugins/worktree-calls.ts"() {
     "use strict";
     WORKTREE_OPERATIONS = ["list", "create", "open", "remove"];
-    REF = z139.string().min(1).max(200).regex(/^[A-Za-z0-9_][A-Za-z0-9._/-]*$/u, "must be letters, digits and . _ / - only").refine(
+    REF = z140.string().min(1).max(200).regex(/^[A-Za-z0-9_][A-Za-z0-9._/-]*$/u, "must be letters, digits and . _ / - only").refine(
       (ref) => !ref.includes("..") && !ref.includes("//") && !ref.endsWith("/") && !ref.endsWith(".") && !ref.endsWith(".lock") && !ref.split("/").some((part) => part.startsWith(".")),
       "is not a valid git branch name"
     );
-    SESSION = z139.string().min(1).max(200).regex(/^[\p{L}\p{N}_@+][\p{L}\p{N} _@+,-]*$/u, "is not a plain tmux session name");
-    RequestSchemaZ = z139.object({
+    SESSION = z140.string().min(1).max(200).regex(/^[\p{L}\p{N}_@+][\p{L}\p{N} _@+,-]*$/u, "is not a plain tmux session name");
+    RequestSchemaZ = z140.object({
       session: SESSION,
       branch: REF.optional(),
       from: REF.optional()
@@ -95806,8 +96276,8 @@ var init_worktree_calls = __esm({
 
 // packages/daemon/src/plugins/host-calls.ts
 import { randomUUID as randomUUID44 } from "node:crypto";
-import { join as join53 } from "node:path";
-import { z as z140 } from "zod";
+import { join as join54 } from "node:path";
+import { z as z141 } from "zod";
 function daemonPort(endpoint) {
   if (!endpoint) return [];
   try {
@@ -95897,7 +96367,7 @@ function createHostCallHandler(deps2) {
         policy,
         sandbox: {
           stateHome: deps2.stateHome,
-          writable: join53(deps2.stateHome, "plugin-data", caller.plugin),
+          writable: join54(deps2.stateHome, "plugin-data", caller.plugin),
           unreadable: deps2.unreadable?.() ?? [],
           tmuxSockets: caller.capabilities.panes ? [] : await deps2.tmuxSocketDirs?.() ?? [],
           privateSockets: deps2.privateSockets?.() ?? [],
@@ -95999,7 +96469,7 @@ function createHostCallHandler(deps2) {
         return await fn(caller, args);
       } catch (error) {
         if (error instanceof HostCallError) throw error;
-        if (error instanceof z140.ZodError) fail4(`E_INVALID: bad arguments to ${method.slice(1)}`);
+        if (error instanceof z141.ZodError) fail4(`E_INVALID: bad arguments to ${method.slice(1)}`);
         throw new HostCallError(error.message);
       }
     }
@@ -96032,27 +96502,27 @@ var init_host_calls = __esm({
     HostCallError = class extends Error {
     };
     EndpointArgZ = AutomationPaneEndpointSchemaZ;
-    PaneReadArgsZ = z140.tuple([EndpointArgZ]);
-    PaneSendArgsZ = z140.tuple([
+    PaneReadArgsZ = z141.tuple([EndpointArgZ]);
+    PaneSendArgsZ = z141.tuple([
       EndpointArgZ,
-      z140.string().min(1).max(16 * 1024),
-      z140.boolean()
+      z141.string().min(1).max(16 * 1024),
+      z141.boolean()
     ]);
-    ActionArgsZ = z140.tuple([z140.string(), z140.record(z140.string(), z140.json())]);
-    NotifyArgsZ = z140.tuple([
-      z140.string().min(1).max(1e4),
-      z140.enum(["info", "warn", "error"]).optional()
+    ActionArgsZ = z141.tuple([z141.string(), z141.record(z141.string(), z141.json())]);
+    NotifyArgsZ = z141.tuple([
+      z141.string().min(1).max(1e4),
+      z141.enum(["info", "warn", "error"]).optional()
     ]);
-    StoreKeyZ = z140.string().min(1).max(200);
-    ActionEnvelopeZ = z140.discriminatedUnion("ok", [
-      z140.object({ ok: z140.literal(true), result: z140.unknown().optional() }),
-      z140.object({ ok: z140.literal(false), error: z140.object({ message: z140.string() }) })
+    StoreKeyZ = z141.string().min(1).max(200);
+    ActionEnvelopeZ = z141.discriminatedUnion("ok", [
+      z141.object({ ok: z141.literal(true), result: z141.unknown().optional() }),
+      z141.object({ ok: z141.literal(false), error: z141.object({ message: z141.string() }) })
     ]);
   }
 });
 
 // packages/daemon/src/plugins/action-catalog.ts
-import { z as z141 } from "zod";
+import { z as z142 } from "zod";
 function pluginCommandId(plugin, action) {
   return `plugin.${plugin}.${action}`;
 }
@@ -96066,17 +96536,17 @@ var init_action_catalog = __esm({
     "use strict";
     init_src2();
     init_actions_prelude();
-    PublishedActionSchemaZ = z141.object({
+    PublishedActionSchemaZ = z142.object({
       // "plugin." + a 63-character plugin name + "." + 80 = 151, under the
       // catalog's 160-character id limit.
-      id: z141.string().regex(/^[a-z][a-z0-9-]*(?:\.[a-z0-9-]+)*$/u).max(MAX_LOCAL_ACTION_ID),
+      id: z142.string().regex(/^[a-z][a-z0-9-]*(?:\.[a-z0-9-]+)*$/u).max(MAX_LOCAL_ACTION_ID),
       title: plainTextSchema(1, 160),
       category: plainTextSchema(1, 80),
       description: plainTextSchema(1, 500).optional(),
-      dangerous: z141.boolean(),
-      params: z141.array(CommandParamSchemaZ).max(32)
+      dangerous: z142.boolean(),
+      params: z142.array(CommandParamSchemaZ).max(32)
     }).strict();
-    PublishedActionsSchemaZ = z141.array(PublishedActionSchemaZ).max(MAX_ACTIONS_PER_PLUGIN);
+    PublishedActionsSchemaZ = z142.array(PublishedActionSchemaZ).max(MAX_ACTIONS_PER_PLUGIN);
     PluginActionCatalog = class {
       #byPlugin = /* @__PURE__ */ new Map();
       #onChange;
@@ -96165,7 +96635,7 @@ var init_action_catalog = __esm({
 });
 
 // packages/daemon/src/plugins/manifest.ts
-import { z as z142 } from "zod";
+import { z as z143 } from "zod";
 function apiSatisfies(range, hostVersion = PLUGIN_API_VERSION) {
   const wanted = /^\^?(\d+)\.(\d+)$/u.exec(range);
   const have = /^(\d+)\.(\d+)$/u.exec(hostVersion);
@@ -96185,52 +96655,52 @@ var init_manifest2 = __esm({
     "use strict";
     init_src2();
     init_protocol();
-    SettingSchemaZ = z142.object({
-      type: z142.enum(["string", "integer", "number", "boolean"]),
-      default: z142.union([z142.string(), z142.number(), z142.boolean()]).optional(),
+    SettingSchemaZ = z143.object({
+      type: z143.enum(["string", "integer", "number", "boolean"]),
+      default: z143.union([z143.string(), z143.number(), z143.boolean()]).optional(),
       description: plainTextSchema(0, 500).optional(),
-      optional: z142.boolean().optional(),
-      minimum: z142.number().optional(),
-      maximum: z142.number().optional()
+      optional: z143.boolean().optional(),
+      minimum: z143.number().optional(),
+      maximum: z143.number().optional()
     }).strict();
-    PluginManifestSchemaZ = z142.object({
+    PluginManifestSchemaZ = z143.object({
       name: PluginNameSchemaZ,
-      version: z142.string().regex(/^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/u, "version must be semver"),
+      version: z143.string().regex(/^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/u, "version must be semver"),
       description: plainTextSchema(0, 500).optional(),
       /** The Lua API versions this plugin works with: `^1.0` or `1.0`. */
-      api: z142.string().regex(/^\^?\d+\.\d+$/u, "api must look like ^1.0"),
-      entry: z142.string().regex(/^[\w-]+(?:\/[\w-]+)*\.lua$/u, "entry must be a relative .lua path").default("init.lua"),
-      capabilities: z142.object({
-        exec: z142.array(z142.string().regex(/^[\w.+-]{1,64}$/u)).max(32).optional(),
-        sidebar: z142.boolean().optional(),
-        status: z142.boolean().optional(),
-        keys: z142.boolean().optional(),
+      api: z143.string().regex(/^\^?\d+\.\d+$/u, "api must look like ^1.0"),
+      entry: z143.string().regex(/^[\w-]+(?:\/[\w-]+)*\.lua$/u, "entry must be a relative .lua path").default("init.lua"),
+      capabilities: z143.object({
+        exec: z143.array(z143.string().regex(/^[\w.+-]{1,64}$/u)).max(32).optional(),
+        sidebar: z143.boolean().optional(),
+        status: z143.boolean().optional(),
+        keys: z143.boolean().optional(),
         /** Run any shell command line (ide.exec with shell = true). */
-        shell: z142.boolean().optional(),
+        shell: z143.boolean().optional(),
         /** Type into panes (pane:send) and run programs in one (ide.exec context). */
-        "panes.send": z142.boolean().optional(),
+        "panes.send": z143.boolean().optional(),
         /** ide.worktree: create, open and remove git worktrees and their sessions. */
-        worktree: z142.boolean().optional()
+        worktree: z143.boolean().optional()
       }).strict().default({}),
-      settings: z142.record(z142.string().regex(/^[a-z_][a-z0-9_]{0,63}$/u), SettingSchemaZ).default({})
+      settings: z143.record(z143.string().regex(/^[a-z_][a-z0-9_]{0,63}$/u), SettingSchemaZ).default({})
     }).strict();
   }
 });
 
 // packages/daemon/src/plugins/discovery.ts
-import { existsSync as existsSync33, readFileSync as readFileSync33, readdirSync as readdirSync8, realpathSync as realpathSync24, statSync as statSync27 } from "node:fs";
-import { isAbsolute as isAbsolute31, join as join54, relative as relative10 } from "node:path";
+import { existsSync as existsSync34, readFileSync as readFileSync34, readdirSync as readdirSync9, realpathSync as realpathSync25, statSync as statSync28 } from "node:fs";
+import { isAbsolute as isAbsolute32, join as join55, relative as relative10 } from "node:path";
 function pluginPaths(stateHome2) {
   return {
-    init: join54(stateHome2, "init.lua"),
-    plugins: join54(stateHome2, "plugins"),
-    lua: join54(stateHome2, "lua"),
-    logs: join54(stateHome2, "logs")
+    init: join55(stateHome2, "init.lua"),
+    plugins: join55(stateHome2, "plugins"),
+    lua: join55(stateHome2, "lua"),
+    logs: join55(stateHome2, "logs")
   };
 }
 function inside(child, parent) {
   const rel = relative10(parent, child);
-  return rel !== "" && !rel.startsWith("..") && !isAbsolute31(rel);
+  return rel !== "" && !rel.startsWith("..") && !isAbsolute32(rel);
 }
 function discoverPlugins(stateHome2) {
   const paths = pluginPaths(stateHome2);
@@ -96240,16 +96710,16 @@ function discoverPlugins(stateHome2) {
   const consent = readConsent(stateHome2);
   let entries;
   try {
-    entries = readdirSync8(paths.plugins).sort();
+    entries = readdirSync9(paths.plugins).sort();
   } catch {
     entries = [];
   }
   for (const dirName of entries) {
     if (dirName.startsWith(".")) continue;
-    const dir = join54(paths.plugins, dirName);
+    const dir = join55(paths.plugins, dirName);
     const problem = (error) => problems.push({ name: dirName, path: dir, error });
     try {
-      if (!statSync27(dir).isDirectory()) continue;
+      if (!statSync28(dir).isDirectory()) continue;
     } catch {
       continue;
     }
@@ -96261,17 +96731,17 @@ function discoverPlugins(stateHome2) {
       problem(`'${dirName}' is reserved for tmux-ide's own use; rename the directory`);
       continue;
     }
-    const manifestPath = join54(dir, "manifest.json");
+    const manifestPath = join55(dir, "manifest.json");
     let raw;
     try {
-      if (statSync27(manifestPath).size > MAX_MANIFEST_BYTES) {
+      if (statSync28(manifestPath).size > MAX_MANIFEST_BYTES) {
         problem("manifest.json is larger than 64 KiB");
         continue;
       }
-      raw = JSON.parse(readFileSync33(manifestPath, "utf8"));
+      raw = JSON.parse(readFileSync34(manifestPath, "utf8"));
     } catch (error) {
       problem(
-        existsSync33(manifestPath) ? `manifest.json is not valid JSON: ${error.message}` : "manifest.json is missing"
+        existsSync34(manifestPath) ? `manifest.json is not valid JSON: ${error.message}` : "manifest.json is missing"
       );
       continue;
     }
@@ -96292,10 +96762,10 @@ function discoverPlugins(stateHome2) {
       problem(`needs Lua API ${manifest.api}, this tmux-ide provides a different version`);
       continue;
     }
-    const entry = join54(dir, manifest.entry);
+    const entry = join55(dir, manifest.entry);
     try {
-      const realDir = realpathSync24(dir);
-      const realEntry = realpathSync24(entry);
+      const realDir = realpathSync25(dir);
+      const realEntry = realpathSync25(entry);
       if (!inside(realEntry, realDir)) {
         problem(`entry '${manifest.entry}' resolves outside the plugin directory`);
         continue;
@@ -96333,7 +96803,7 @@ function discoverPlugins(stateHome2) {
       }
     });
   }
-  if (existsSync33(paths.init)) {
+  if (existsSync34(paths.init)) {
     specs.push({
       name: INIT_PLUGIN_NAME,
       kind: "init",
@@ -96358,10 +96828,10 @@ var init_discovery2 = __esm({
 });
 
 // packages/daemon/src/plugins/supervisor.ts
-import { spawn as spawn12 } from "node:child_process";
+import { spawn as spawn13 } from "node:child_process";
 import { randomUUID as randomUUID45 } from "node:crypto";
 import { createInterface as createInterface2 } from "node:readline";
-import { z as z143 } from "zod";
+import { z as z144 } from "zod";
 function minimalHostEnv(env = process.env) {
   const out = {};
   for (const key2 of HOST_ENV_ALLOWLIST) {
@@ -96412,9 +96882,9 @@ var init_supervisor = __esm({
       "TEMP",
       "TMP"
     ]);
-    ParamOptionsReplySchemaZ = z143.object({
-      choices: z143.array(CommandChoiceSchemaZ).max(500).optional(),
-      default: z143.union([z143.string().max(1e4), z143.number(), z143.boolean()]).optional()
+    ParamOptionsReplySchemaZ = z144.object({
+      choices: z144.array(CommandChoiceSchemaZ).max(500).optional(),
+      default: z144.union([z144.string().max(1e4), z144.number(), z144.boolean()]).optional()
     }).strip();
     defaultRestartDelay = (attempt) => Math.min(1e3 * 2 ** attempt, 6e4);
     PluginSupervisor = class {
@@ -96505,7 +96975,7 @@ var init_supervisor = __esm({
         const budget2 = this.#options.limits.callbackBudgetMs + this.#options.helloTimeoutMs;
         await Promise.race([
           Promise.all(waits),
-          new Promise((resolve47) => setTimeout(resolve47, budget2).unref())
+          new Promise((resolve48) => setTimeout(resolve48, budget2).unref())
         ]);
         return this.status();
       }
@@ -96559,11 +97029,11 @@ var init_supervisor = __esm({
         if (!this.#host) this.#spawn();
         const id2 = randomUUID45();
         const budgetMs = options.budgetMs ?? 5e3;
-        return new Promise((resolve47) => {
+        return new Promise((resolve48) => {
           const timer = setTimeout(
             () => {
               this.#runs.delete(id2);
-              resolve47({ ok: false, error: "E_TIMEOUT: the host did not answer", logs: [] });
+              resolve48({ ok: false, error: "E_TIMEOUT: the host did not answer", logs: [] });
             },
             Math.max(this.#options.limits.wallClockMs, budgetMs * 2) + this.#options.heartbeatTimeoutMs + this.#options.helloTimeoutMs
           );
@@ -96571,7 +97041,7 @@ var init_supervisor = __esm({
           this.#runs.set(id2, (result2) => {
             clearTimeout(timer);
             this.#runs.delete(id2);
-            resolve47(result2);
+            resolve48(result2);
           });
           this.#send({
             type: "run",
@@ -96662,11 +97132,11 @@ var init_supervisor = __esm({
         if (!this.#host)
           return Promise.resolve({ ok: false, error: "E_UNAVAILABLE: the plugin host is not running" });
         const requestId = randomUUID45();
-        return new Promise((resolve47) => {
+        return new Promise((resolve48) => {
           const timer = setTimeout(
             () => {
               this.#requests.delete(requestId);
-              resolve47({ ok: false, error: "E_TIMEOUT: the plugin did not answer" });
+              resolve48({ ok: false, error: "E_TIMEOUT: the plugin did not answer" });
             },
             this.#options.limits.wallClockMs + this.#options.heartbeatTimeoutMs + 1e3
           );
@@ -96674,7 +97144,7 @@ var init_supervisor = __esm({
           this.#requests.set(requestId, (reply) => {
             clearTimeout(timer);
             this.#requests.delete(requestId);
-            resolve47(reply);
+            resolve48(reply);
           });
           this.#send(build(requestId));
         });
@@ -96688,15 +97158,15 @@ var init_supervisor = __esm({
         this.#host = null;
         this.#failRuns("E_UNAVAILABLE: plugins stopped");
         if (!host) return;
-        await new Promise((resolve47) => {
+        await new Promise((resolve48) => {
           const timer = setTimeout(() => {
             host.child.kill("SIGKILL");
-            resolve47();
+            resolve48();
           }, 2e3);
           timer.unref();
           host.child.once("exit", () => {
             clearTimeout(timer);
-            resolve47();
+            resolve48();
           });
           try {
             host.child.stdin.end(`${JSON.stringify({ type: "shutdown" })}
@@ -96721,16 +97191,16 @@ var init_supervisor = __esm({
         return new Set([...this.#options.secrets()].filter((secret) => secret.length >= 8));
       }
       #waitLoaded(name) {
-        return new Promise((resolve47) => {
+        return new Promise((resolve48) => {
           const list = this.#loadWaiters.get(name) ?? [];
-          list.push(resolve47);
+          list.push(resolve48);
           this.#loadWaiters.set(name, list);
         });
       }
       #settleLoad(name) {
         const list = this.#loadWaiters.get(name);
         this.#loadWaiters.delete(name);
-        for (const resolve47 of list ?? []) resolve47();
+        for (const resolve48 of list ?? []) resolve48();
       }
       #send(command3) {
         const host = this.#host;
@@ -96748,7 +97218,7 @@ var init_supervisor = __esm({
       #spawn() {
         const [command3, ...args] = this.#options.hostCommand;
         if (!command3) throw new Error("plugin host command is empty");
-        const child = spawn12(command3, args, {
+        const child = spawn13(command3, args, {
           stdio: ["pipe", "pipe", "pipe", "pipe"],
           env: this.#options.hostEnv
         });
@@ -96871,8 +97341,8 @@ var init_supervisor = __esm({
             );
             return;
           case "run-result": {
-            const resolve47 = this.#runs.get(event.id);
-            if (!resolve47) return;
+            const resolve48 = this.#runs.get(event.id);
+            if (!resolve48) return;
             let values2;
             if (event.values !== void 0) {
               try {
@@ -96884,7 +97354,7 @@ var init_supervisor = __esm({
             }
             if (!event.ok) this.#stopPrograms(RUN_STATE_NAME);
             const secrets2 = this.#secretSet();
-            resolve47({
+            resolve48({
               ok: event.ok,
               ...values2 ? { values: values2.map((value) => redactLogValue(value, secrets2)) } : {},
               ...event.error ? { error: redactText(event.error, secrets2) } : {},
@@ -97014,9 +97484,9 @@ var init_supervisor = __esm({
         this.#watchdog = null;
       }
       #failRuns(error) {
-        for (const resolve47 of [...this.#runs.values()]) resolve47({ ok: false, error, logs: [] });
+        for (const resolve48 of [...this.#runs.values()]) resolve48({ ok: false, error, logs: [] });
         this.#runs.clear();
-        for (const resolve47 of [...this.#requests.values()]) resolve47({ ok: false, error });
+        for (const resolve48 of [...this.#requests.values()]) resolve48({ ok: false, error });
         this.#requests.clear();
         this.#actions.clear();
         this.#stopPrograms();
@@ -97058,7 +97528,7 @@ var init_supervisor = __esm({
 });
 
 // packages/daemon/src/plugins/daemon-plugins.ts
-import { basename as basename20, dirname as dirname41, extname as extname3, join as join55 } from "node:path";
+import { basename as basename20, dirname as dirname42, extname as extname3, join as join56 } from "node:path";
 import { fileURLToPath as fileURLToPath10 } from "node:url";
 async function notifyTmuxClients(tmux8, plugin, text2, level) {
   const prefix = level === "info" ? "" : `${level}: `;
@@ -97075,27 +97545,27 @@ function pluginsEnabled(env = process.env) {
 }
 function resolvePluginHostCommand(here = fileURLToPath10(import.meta.url), runtime = process) {
   if (basename20(here) === "cli.js") return [runtime.execPath, here, "__plugin-host"];
-  const entry = join55(dirname41(here), "host", `entry${extname3(here)}`);
+  const entry = join56(dirname42(here), "host", `entry${extname3(here)}`);
   return [runtime.execPath, ...runtime.execArgv, entry];
 }
 async function tmuxSocketDirs(tmux8, env = process.env, uid = process.getuid?.() ?? 0) {
-  const dirs = /* @__PURE__ */ new Set([join55(env.TMUX_TMPDIR || "/tmp", `tmux-${uid}`)]);
-  if (env.TMUX_TMPDIR) dirs.add(join55("/tmp", `tmux-${uid}`));
+  const dirs = /* @__PURE__ */ new Set([join56(env.TMUX_TMPDIR || "/tmp", `tmux-${uid}`)]);
+  if (env.TMUX_TMPDIR) dirs.add(join56("/tmp", `tmux-${uid}`));
   try {
     const socket = (await tmux8(["list-sessions", "-F", "#{socket_path}"])).split("\n")[0]?.trim();
-    if (socket?.startsWith("/") && basename20(dirname41(socket)).startsWith("tmux"))
-      dirs.add(dirname41(socket));
+    if (socket?.startsWith("/") && basename20(dirname42(socket)).startsWith("tmux"))
+      dirs.add(dirname42(socket));
   } catch {
   }
   return [...dirs];
 }
 function daemonPrivateFiles(home, daemonInfoPath = getCanonicalDaemonInfoPath()) {
-  const infoDir = dirname41(daemonInfoPath);
+  const infoDir = dirname42(daemonInfoPath);
   return [
     daemonInfoPath,
-    join55(infoDir, "daemon.claim"),
-    join55(home, "consent"),
-    join55(home, "plugin-store"),
+    join56(infoDir, "daemon.claim"),
+    join56(home, "consent"),
+    join56(home, "plugin-store"),
     appSettingsPath()
   ];
 }
@@ -97248,7 +97718,7 @@ var init_automation_operation_registry = __esm({
 
 // packages/daemon/src/command-center/automation.ts
 import { stripVTControlCharacters as stripVTControlCharacters2 } from "node:util";
-import { z as z144 } from "zod";
+import { z as z145 } from "zod";
 async function boundedJson(request3) {
   if (!request3.body) throw new AutomationRequestError("invalid-request");
   const reader = request3.body.getReader();
@@ -97289,7 +97759,7 @@ function mountAutomationRoutes(app, options) {
     try {
       return await work(c);
     } catch (error) {
-      const code2 = error instanceof AutomationRequestError ? error.code : error instanceof z144.ZodError || error instanceof SyntaxError || error instanceof TypeError ? "invalid-request" : "server-unavailable";
+      const code2 = error instanceof AutomationRequestError ? error.code : error instanceof z145.ZodError || error instanceof SyntaxError || error instanceof TypeError ? "invalid-request" : "server-unavailable";
       return c.json(
         { error: { code: code2 } },
         code2 === "invalid-request" ? 400 : code2 === "capacity" ? 429 : code2 === "server-unavailable" ? 503 : 409
@@ -97687,9 +98157,9 @@ function streamTmuxInteractions(c, server, journal, after, assertCurrent, observ
           cursor2 = next;
           continue;
         }
-        await new Promise((resolve47) => {
-          wake = resolve47;
-          if (dirty || stopped) resolve47();
+        await new Promise((resolve48) => {
+          wake = resolve48;
+          if (dirty || stopped) resolve48();
         });
         wake = null;
       }
@@ -97852,7 +98322,7 @@ var init_tmux_server_reader = __esm({
 // packages/daemon/src/lib/session-favicon.ts
 import { constants as constants19 } from "node:fs";
 import { lstat as lstat4, open as open4 } from "node:fs/promises";
-import { extname as extname4, isAbsolute as isAbsolute32, join as join56 } from "node:path";
+import { extname as extname4, isAbsolute as isAbsolute33, join as join57 } from "node:path";
 async function lstatOrNull(io, path2) {
   try {
     return await io.lstat(path2);
@@ -97884,7 +98354,7 @@ function createSessionFaviconResolver(options = {}) {
           const directory2 = parts.slice(0, index).join("/");
           let known = directories.get(directory2);
           if (known === void 0) {
-            const stats2 = await lstatOrNull(io, join56(sessionPath, directory2));
+            const stats2 = await lstatOrNull(io, join57(sessionPath, directory2));
             known = stats2 !== null && stats2.isDirectory() && !stats2.isSymbolicLink();
             directories.set(directory2, known);
           }
@@ -97892,7 +98362,7 @@ function createSessionFaviconResolver(options = {}) {
         }
         if (!real) continue;
       }
-      const file = join56(sessionPath, candidate);
+      const file = join57(sessionPath, candidate);
       const stats = await lstatOrNull(io, file);
       if (!stats || !stats.isFile() || stats.size > TMUX_SERVER_SESSION_FAVICON_MAX_BYTES) continue;
       const bytes2 = await io.readNoFollow(file, TMUX_SERVER_SESSION_FAVICON_MAX_BYTES);
@@ -97908,7 +98378,7 @@ function createSessionFaviconResolver(options = {}) {
     return { kind: "miss", at: now() };
   };
   return async (sessionPath) => {
-    if (!sessionPath || !isAbsolute32(sessionPath) || sessionPath.includes("\0")) return null;
+    if (!sessionPath || !isAbsolute33(sessionPath) || sessionPath.includes("\0")) return null;
     const cached2 = cache3.get(sessionPath);
     if (cached2?.kind === "miss" && now() - cached2.at < missTtlMs) {
       remember2(sessionPath, cached2);
@@ -98166,7 +98636,7 @@ var init_pane_stream_issue = __esm({
 });
 
 // packages/daemon/src/command-center/tmux-server-attach.ts
-import { z as z145 } from "zod";
+import { z as z146 } from "zod";
 function chooseAttachSelection(inventory, preferredPane, maxPanes) {
   const panes = inventory.semanticPaneIds;
   if (panes.length === 0) return null;
@@ -98188,14 +98658,14 @@ var TmuxServerAttachRequestSchemaZ;
 var init_tmux_server_attach = __esm({
   "packages/daemon/src/command-center/tmux-server-attach.ts"() {
     "use strict";
-    TmuxServerAttachRequestSchemaZ = z145.object({
-      version: z145.literal(1),
-      preferredPane: z145.string().min(1).max(128).nullable(),
-      maxPanes: z145.number().int().min(1).max(256),
-      issue: z145.object({
-        expectedDaemonInstanceId: z145.uuid(),
-        stream: z145.record(z145.string(), z145.unknown())
-      }).catchall(z145.unknown())
+    TmuxServerAttachRequestSchemaZ = z146.object({
+      version: z146.literal(1),
+      preferredPane: z146.string().min(1).max(128).nullable(),
+      maxPanes: z146.number().int().min(1).max(256),
+      issue: z146.object({
+        expectedDaemonInstanceId: z146.uuid(),
+        stream: z146.record(z146.string(), z146.unknown())
+      }).catchall(z146.unknown())
     }).strict();
   }
 });
@@ -98275,7 +98745,7 @@ var init_terminal_runtime_inventory2 = __esm({
 // packages/daemon/src/command-center/tmux-servers.ts
 import { Hono as Hono2 } from "hono";
 import { streamSSE as streamSSE2 } from "hono/streaming";
-import { z as z146 } from "zod";
+import { z as z147 } from "zod";
 async function boundedJson2(request3, limit = 64 * 1024) {
   if (!request3.body) throw new TypeError("Missing body");
   const reader = request3.body.getReader();
@@ -98315,7 +98785,7 @@ function failure(c, error) {
     return c.json({ error: { code: "harness_unavailable" } }, 409);
   if (error instanceof WorkspaceMultiplexerError)
     return c.json({ error: { code: error.code } }, 409);
-  if (error instanceof z146.ZodError || error instanceof SyntaxError || error instanceof TypeError)
+  if (error instanceof z147.ZodError || error instanceof SyntaxError || error instanceof TypeError)
     return c.json({ error: { code: "invalid-request" } }, 400);
   const code2 = error?.code;
   logger.warn("tmux-server-routes", "request failed as server-unavailable", {
@@ -98455,9 +98925,9 @@ function mountTmuxServerRoutes(app, options) {
     `${scoped}/sessions/create`,
     route(async (c) => {
       const server = scope2(c);
-      const request3 = z146.object({
-        operationId: z146.uuid(),
-        expectedDaemonInstanceId: z146.uuid(),
+      const request3 = z147.object({
+        operationId: z147.uuid(),
+        expectedDaemonInstanceId: z147.uuid(),
         intent: WorkspaceSessionCreateArgumentsSchemaZ
       }).strict().parse(await boundedJson2(c.req.raw));
       if (request3.expectedDaemonInstanceId !== server.generation || request3.intent.expectedDaemonInstanceId && request3.intent.expectedDaemonInstanceId !== server.generation)
@@ -98791,11 +99261,11 @@ function mountTmuxServerRoutes(app, options) {
           let sent = revision;
           let nextIdentityCheck = Date.now() + 5e3;
           while (!stopped) {
-            await new Promise((resolve47) => {
-              const timer = setTimeout(resolve47, 1e3);
+            await new Promise((resolve48) => {
+              const timer = setTimeout(resolve48, 1e3);
               wake = () => {
                 clearTimeout(timer);
-                resolve47();
+                resolve48();
               };
               if (stopped || revision !== sent) wake();
             });
@@ -98925,7 +99395,7 @@ var init_tmux_servers = __esm({
     init_terminal_runtime_inventory2();
     SESSIONS_RESOURCE_FAVICON_BUDGET_BYTES = 512 * 1024;
     registrationSchema = TmuxServerRegistrationSchemaZ.omit({ serverId: true }).strict();
-    workspaceSchema = z146.string().min(1).max(160).refine((value) => !/[\0\r\n]/u.test(value));
+    workspaceSchema = z147.string().min(1).max(160).refine((value) => !/[\0\r\n]/u.test(value));
   }
 });
 
@@ -99023,13 +99493,13 @@ async function streamBoundedLogs(stream, options) {
     while (!closed) {
       const item = queue[0];
       if (!item) {
-        await new Promise((resolve47) => {
-          wake = resolve47;
+        await new Promise((resolve48) => {
+          wake = resolve48;
         });
         continue;
       }
-      const cancelled = new Promise((resolve47) => {
-        cancelWrite = resolve47;
+      const cancelled = new Promise((resolve48) => {
+        cancelWrite = resolve48;
       });
       timer = setTimeout(abort, options.writeTimeoutMs ?? 5e3);
       timer.unref?.();
@@ -99092,17 +99562,17 @@ import { randomUUID as randomUUID47 } from "node:crypto";
 import {
   closeSync as closeSync12,
   fstatSync as fstatSync9,
-  mkdirSync as mkdirSync30,
+  mkdirSync as mkdirSync31,
   openSync as openSync12,
-  readFileSync as readFileSync34,
-  renameSync as renameSync20,
+  readFileSync as readFileSync35,
+  renameSync as renameSync21,
   unlinkSync as unlinkSync8,
   writeFileSync as writeFileSync25,
   watch
 } from "node:fs";
-import { basename as basename21, dirname as dirname42, join as join57 } from "node:path";
+import { basename as basename21, dirname as dirname43, join as join58 } from "node:path";
 function savedMachinesPath() {
-  return runtimeOwnedPath(join57(resolveRuntimeNamespace().registryDir, "machines.json"));
+  return runtimeOwnedPath(join58(resolveRuntimeNamespace().registryDir, "machines.json"));
 }
 function loadSavedMachines(path2 = savedMachinesPath()) {
   let fd;
@@ -99115,7 +99585,7 @@ function loadSavedMachines(path2 = savedMachinesPath()) {
   try {
     if (fstatSync9(fd).size > MAX_REGISTRY_BYTES)
       throw new Error("Saved machine registry exceeds size limit");
-    return SavedMachineRegistrySchema.parse(JSON.parse(readFileSync34(fd, "utf8")));
+    return SavedMachineRegistrySchema.parse(JSON.parse(readFileSync35(fd, "utf8")));
   } finally {
     closeSync12(fd);
   }
@@ -99132,8 +99602,8 @@ function watchSavedMachines(onChange, onError, path2 = savedMachinesPath()) {
       onError();
     }
   };
-  mkdirSync30(dirname42(path2), { recursive: true, mode: 448 });
-  const watcher = watch(dirname42(path2), (_event, file) => {
+  mkdirSync31(dirname43(path2), { recursive: true, mode: 448 });
+  const watcher = watch(dirname43(path2), (_event, file) => {
     if (stopped || file !== null && file.toString() !== basename21(path2)) return;
     if (pending) clearTimeout(pending);
     pending = setTimeout(refresh, 50);
@@ -99157,11 +99627,11 @@ function persistSavedMachines(registry, path2) {
   const contents = JSON.stringify(registry, null, 2) + "\n";
   if (Buffer.byteLength(contents) > MAX_REGISTRY_BYTES)
     throw new Error("Saved machine registry exceeds size limit");
-  mkdirSync30(dirname42(path2), { recursive: true });
+  mkdirSync31(dirname43(path2), { recursive: true });
   const temporary = `${path2}.${randomUUID47()}.tmp`;
   try {
     writeFileSync25(temporary, contents, { flag: "wx", mode: 384 });
-    renameSync20(temporary, path2);
+    renameSync21(temporary, path2);
   } catch (error) {
     try {
       unlinkSync8(temporary);
@@ -99200,7 +99670,7 @@ var init_saved_machines3 = __esm({
 
 // packages/daemon/src/command-center/resources/saved-machine-watch.ts
 import { createHash as createHash29 } from "node:crypto";
-import { z as z147 } from "zod";
+import { z as z148 } from "zod";
 function snapshot2(value) {
   const registry = SavedMachineRegistrySchema.parse(value);
   return {
@@ -99232,7 +99702,7 @@ function mountSavedMachineWatch(app, options) {
       if (query.data.after !== initial.revision)
         return c.json({ daemon: options.daemon, ...initial });
       const signal = c.req.raw.signal;
-      const result2 = await new Promise((resolve47) => {
+      const result2 = await new Promise((resolve48) => {
         let settled = false;
         let stop3 = () => {
         };
@@ -99244,7 +99714,7 @@ function mountSavedMachineWatch(app, options) {
           try {
             stop3();
           } finally {
-            resolve47(result3);
+            resolve48(result3);
           }
         };
         const aborted = () => finish({ status: 408 });
@@ -99306,16 +99776,16 @@ var init_saved_machine_watch = __esm({
     init_owner_authority();
     SAVED_MACHINE_WATCH_WAIT_MS = 2e4;
     MAX_WATCHERS = 32;
-    Query = z147.strictObject({
-      expectedInstanceId: z147.uuid(),
-      after: z147.string().regex(/^[a-f0-9]{64}$/u).optional()
+    Query = z148.strictObject({
+      expectedInstanceId: z148.uuid(),
+      after: z148.string().regex(/^[a-f0-9]{64}$/u).optional()
     });
   }
 });
 
 // packages/daemon/src/command-center/resources/saved-machine-route.ts
 import { bodyLimit as bodyLimit2 } from "hono/body-limit";
-import { z as z148 } from "zod";
+import { z as z149 } from "zod";
 function mountSavedMachineRoute(app, options) {
   mountSavedMachineWatch(app, options);
   const authorize = ownerAuthorityGate(options.ownerToken, {
@@ -99398,12 +99868,12 @@ var init_saved_machine_route = __esm({
     init_saved_machines();
     init_saved_machines3();
     init_owner_authority();
-    Request2 = z148.strictObject({
-      expectedInstanceId: z148.uuid(),
+    Request2 = z149.strictObject({
+      expectedInstanceId: z149.uuid(),
       registry: SavedMachineRegistrySchema
     });
-    MutationRequest = z148.strictObject({
-      expectedInstanceId: z148.uuid(),
+    MutationRequest = z149.strictObject({
+      expectedInstanceId: z149.uuid(),
       change: SavedMachineMutationSchema
     });
   }
@@ -99413,17 +99883,17 @@ var init_saved_machine_route = __esm({
 import {
   closeSync as closeSync13,
   fstatSync as fstatSync10,
-  mkdirSync as mkdirSync31,
+  mkdirSync as mkdirSync32,
   openSync as openSync13,
-  readFileSync as readFileSync35,
-  renameSync as renameSync21,
+  readFileSync as readFileSync36,
+  renameSync as renameSync22,
   unlinkSync as unlinkSync9,
   writeFileSync as writeFileSync26
 } from "node:fs";
 import { randomUUID as randomUUID48 } from "node:crypto";
-import { dirname as dirname43, join as join58 } from "node:path";
+import { dirname as dirname44, join as join59 } from "node:path";
 function fleetClientStatePath() {
-  return runtimeOwnedPath(join58(resolveRuntimeNamespace().registryDir, "fleet-view.json"));
+  return runtimeOwnedPath(join59(resolveRuntimeNamespace().registryDir, "fleet-view.json"));
 }
 function loadFleetClientState(path2 = fleetClientStatePath()) {
   let fd;
@@ -99435,7 +99905,7 @@ function loadFleetClientState(path2 = fleetClientStatePath()) {
   }
   try {
     if (fstatSync10(fd).size > MAX_BYTES3) throw new Error();
-    return FleetClientStateSchema.parse(JSON.parse(readFileSync35(fd, "utf8")));
+    return FleetClientStateSchema.parse(JSON.parse(readFileSync36(fd, "utf8")));
   } catch {
     throw new Error("Fleet view state is invalid; the existing file was preserved");
   } finally {
@@ -99450,11 +99920,11 @@ function updateFleetClientState(change, path2 = fleetClientStatePath()) {
   const contents = JSON.stringify(state);
   if (Buffer.byteLength(contents) > MAX_BYTES3)
     throw new Error("Fleet view state exceeds its size limit");
-  mkdirSync31(dirname43(path2), { recursive: true });
+  mkdirSync32(dirname44(path2), { recursive: true });
   const temporary = `${path2}.${randomUUID48()}.tmp`;
   try {
     writeFileSync26(temporary, contents, { flag: "wx", mode: 384 });
-    renameSync21(temporary, path2);
+    renameSync22(temporary, path2);
   } finally {
     try {
       unlinkSync9(temporary);
@@ -99580,99 +100050,99 @@ var init_semantic_multiplexer_actions = __esm({
 });
 
 // packages/daemon/src/command-center/schemas.ts
-import { z as z149 } from "zod";
+import { z as z150 } from "zod";
 var updateTaskSchema, createTaskSchema, savePlanSchema, savePlanContentSchema, sendCommandSchema, createMilestoneSchema, updateMilestoneSchema, updateAssertionSchema, triggerResearchSchema, launchSchema, stopSchema, skillNameRegex, createSkillSchema, updateSkillSchema;
 var init_schemas = __esm({
   "packages/daemon/src/command-center/schemas.ts"() {
     "use strict";
-    updateTaskSchema = z149.object({
-      status: z149.enum(["todo", "in-progress", "review", "done"]).optional(),
-      assignee: z149.string().optional(),
-      title: z149.string().optional(),
-      description: z149.string().optional(),
-      priority: z149.number().optional()
+    updateTaskSchema = z150.object({
+      status: z150.enum(["todo", "in-progress", "review", "done"]).optional(),
+      assignee: z150.string().optional(),
+      title: z150.string().optional(),
+      description: z150.string().optional(),
+      priority: z150.number().optional()
     });
-    createTaskSchema = z149.object({
-      title: z149.string().trim().min(1, "Title is required"),
-      description: z149.string().optional(),
-      priority: z149.number().optional(),
-      goal: z149.string().optional(),
-      tags: z149.array(z149.string()).optional()
+    createTaskSchema = z150.object({
+      title: z150.string().trim().min(1, "Title is required"),
+      description: z150.string().optional(),
+      priority: z150.number().optional(),
+      goal: z150.string().optional(),
+      tags: z150.array(z150.string()).optional()
     });
-    savePlanSchema = z149.object({
-      content: z149.string().max(1e6, "Plan content is too large")
+    savePlanSchema = z150.object({
+      content: z150.string().max(1e6, "Plan content is too large")
     });
-    savePlanContentSchema = z149.object({
-      content: z149.string().max(1e6, "Plan content is too large")
+    savePlanContentSchema = z150.object({
+      content: z150.string().max(1e6, "Plan content is too large")
     });
-    sendCommandSchema = z149.object({
-      target: z149.string().min(1, "Target pane is required"),
-      message: z149.string().min(1, "Message is required"),
-      noEnter: z149.boolean().optional()
+    sendCommandSchema = z150.object({
+      target: z150.string().min(1, "Target pane is required"),
+      message: z150.string().min(1, "Message is required"),
+      noEnter: z150.boolean().optional()
     });
-    createMilestoneSchema = z149.object({
-      title: z149.string().trim().min(1, "Title is required"),
-      sequence: z149.number().int().positive(),
-      description: z149.string().optional()
+    createMilestoneSchema = z150.object({
+      title: z150.string().trim().min(1, "Title is required"),
+      sequence: z150.number().int().positive(),
+      description: z150.string().optional()
     });
-    updateMilestoneSchema = z149.object({
-      status: z149.enum(["locked", "active", "done", "validating"]).optional(),
-      title: z149.string().optional(),
-      description: z149.string().optional()
+    updateMilestoneSchema = z150.object({
+      status: z150.enum(["locked", "active", "done", "validating"]).optional(),
+      title: z150.string().optional(),
+      description: z150.string().optional()
     });
-    updateAssertionSchema = z149.object({
-      status: z149.enum(["pending", "passing", "failing", "blocked"]),
-      evidence: z149.string().optional(),
-      verifiedBy: z149.string().optional()
+    updateAssertionSchema = z150.object({
+      status: z150.enum(["pending", "passing", "failing", "blocked"]),
+      evidence: z150.string().optional(),
+      verifiedBy: z150.string().optional()
     });
-    triggerResearchSchema = z149.object({
-      type: z149.string().trim().min(1, "Research type is required")
+    triggerResearchSchema = z150.object({
+      type: z150.string().trim().min(1, "Research type is required")
     });
-    launchSchema = z149.object({
-      attach: z149.boolean().optional()
+    launchSchema = z150.object({
+      attach: z150.boolean().optional()
     }).optional();
-    stopSchema = z149.object({}).optional();
+    stopSchema = z150.object({}).optional();
     skillNameRegex = /^[A-Za-z0-9._ -]+$/;
-    createSkillSchema = z149.object({
-      name: z149.string().trim().min(1, "Skill name is required").regex(
+    createSkillSchema = z150.object({
+      name: z150.string().trim().min(1, "Skill name is required").regex(
         skillNameRegex,
         "Skill name may only contain letters, digits, dot, dash, underscore, or space"
       ),
-      role: z149.string().trim().optional(),
-      description: z149.string().optional(),
-      specialties: z149.array(z149.string()).optional(),
-      body: z149.string().optional()
+      role: z150.string().trim().optional(),
+      description: z150.string().optional(),
+      specialties: z150.array(z150.string()).optional(),
+      body: z150.string().optional()
     });
-    updateSkillSchema = z149.object({
-      role: z149.string().trim().optional(),
-      description: z149.string().optional(),
-      specialties: z149.array(z149.string()).optional(),
-      body: z149.string().optional()
+    updateSkillSchema = z150.object({
+      role: z150.string().trim().optional(),
+      description: z150.string().optional(),
+      specialties: z150.array(z150.string()).optional(),
+      body: z150.string().optional()
     });
   }
 });
 
 // packages/daemon/src/lib/terminals-store.ts
 import { createHash as createHash30 } from "node:crypto";
-import { realpathSync as realpathSync25 } from "node:fs";
-import { existsSync as existsSync34, mkdirSync as mkdirSync32, readFileSync as readFileSync36, renameSync as renameSync22, writeFileSync as writeFileSync27 } from "node:fs";
-import { dirname as dirname44, join as join59 } from "node:path";
+import { realpathSync as realpathSync26 } from "node:fs";
+import { existsSync as existsSync35, mkdirSync as mkdirSync33, readFileSync as readFileSync37, renameSync as renameSync23, writeFileSync as writeFileSync27 } from "node:fs";
+import { dirname as dirname45, join as join60 } from "node:path";
 function path(dir) {
   const namespace = resolveRuntimeNamespace();
   if (namespace.development) {
-    const identity4 = createHash30("sha256").update(realpathSync25(dir)).digest("hex");
-    return runtimeOwnedPath(join59(namespace.stateHome, "projects", identity4, "terminals.json"));
+    const identity4 = createHash30("sha256").update(realpathSync26(dir)).digest("hex");
+    return runtimeOwnedPath(join60(namespace.stateHome, "projects", identity4, "terminals.json"));
   }
-  return join59(dir, TERMINALS_FILE);
+  return join60(dir, TERMINALS_FILE);
 }
 function ensureDir(dir) {
-  mkdirSync32(dirname44(path(dir)), { recursive: true });
+  mkdirSync33(dirname45(path(dir)), { recursive: true });
 }
 function loadTerminals(dir) {
   const file = path(dir);
-  if (!existsSync34(file)) return [];
+  if (!existsSync35(file)) return [];
   try {
-    const body = readFileSync36(file, "utf-8");
+    const body = readFileSync37(file, "utf-8");
     const parsed = JSON.parse(body);
     if (!parsed.terminals || !Array.isArray(parsed.terminals)) return [];
     return parsed.terminals.filter((t) => isTerminal(t)).map((t) => ({ ...t }));
@@ -99690,7 +100160,7 @@ function writeAtomic(dir, terminals) {
   const file = path(dir);
   const tmp = `${file}.tmp`;
   writeFileSync27(tmp, JSON.stringify({ terminals }, null, 2) + "\n");
-  renameSync22(tmp, file);
+  renameSync23(tmp, file);
 }
 function upsertTerminal(dir, input) {
   if (!SAFE_ID.test(input.id)) {
@@ -99753,8 +100223,8 @@ __export(auth_service_exports, {
   AuthService: () => AuthService
 });
 import * as crypto2 from "node:crypto";
-import { readFileSync as readFileSync37, existsSync as existsSync35 } from "node:fs";
-import { join as join60 } from "node:path";
+import { readFileSync as readFileSync38, existsSync as existsSync36 } from "node:fs";
+import { join as join61 } from "node:path";
 import { homedir as homedir8 } from "node:os";
 function base64url(buf) {
   const b = typeof buf === "string" ? Buffer.from(buf) : buf;
@@ -99900,9 +100370,9 @@ var init_auth_service = __esm({
         if (resolveRuntimeNamespace().development) return false;
         try {
           const home = userId === process.env.USER ? homedir8() : `/home/${userId}`;
-          const authKeysPath = join60(home, ".ssh", "authorized_keys");
-          if (!existsSync35(authKeysPath)) return false;
-          const authorizedKeys = readFileSync37(authKeysPath, "utf-8");
+          const authKeysPath = join61(home, ".ssh", "authorized_keys");
+          if (!existsSync36(authKeysPath)) return false;
+          const authorizedKeys = readFileSync38(authKeysPath, "utf-8");
           const parts = publicKey.trim().split(" ");
           const keyData = parts.length > 1 ? parts[1] : parts[0];
           return authorizedKeys.includes(keyData);
@@ -100017,7 +100487,7 @@ var init_sizes = __esm({
 });
 
 // packages/daemon/src/lib/launch-plan.ts
-import { resolve as resolve27 } from "node:path";
+import { resolve as resolve28 } from "node:path";
 import { createHash as createHash31 } from "node:crypto";
 function semanticWindowIdForSession(session) {
   const digest3 = createHash31("sha256").update("tmux-ide.launch.window.v1\0", "utf8").update(session, "utf8").digest("hex").slice(0, 20);
@@ -100095,7 +100565,7 @@ function collectPaneStartupPlan(rows, paneMap, firstPanesOfRows, dir) {
         paneType
       };
       if (pane.dir && firstPanesOfRows.has(tmuxPane)) {
-        action.chdir = resolve27(dir, pane.dir);
+        action.chdir = resolve28(dir, pane.dir);
       }
       if (pane.env && typeof pane.env === "object") {
         action.exports = Object.entries(pane.env).map(
@@ -100258,7 +100728,7 @@ __export(validate_exports, {
   validate: () => validate,
   validateConfig: () => validateConfig
 });
-import { resolve as resolve28 } from "node:path";
+import { resolve as resolve29 } from "node:path";
 function validateConfig(config2) {
   if (config2 == null || typeof config2 !== "object" || Array.isArray(config2)) {
     return ["config must be an object"];
@@ -100382,7 +100852,7 @@ function mapZodIssue(issue, config2) {
   return `${display}: ${issue.message ?? "invalid value"}`;
 }
 async function validate(targetDir, { json: json3 } = {}) {
-  const dir = resolve28(targetDir ?? ".");
+  const dir = resolve29(targetDir ?? ".");
   const resolved2 = await resolveConfig(dir);
   const config2 = resolved2.launchConfig;
   if (!config2) {
@@ -100436,13 +100906,13 @@ __export(resolve_exports, {
   resolveWidgetCommand: () => resolveWidgetCommand,
   resolveWidgetSpawn: () => resolveWidgetSpawn
 });
-import { resolve as resolve29, dirname as dirname45 } from "node:path";
-import { existsSync as existsSync36 } from "node:fs";
+import { resolve as resolve30, dirname as dirname46 } from "node:path";
+import { existsSync as existsSync37 } from "node:fs";
 import { fileURLToPath as fileURLToPath11 } from "node:url";
 function widgetEntryPath(entry) {
-  const sibling = resolve29(__dirname3, entry);
-  if (existsSync36(sibling)) return sibling;
-  return resolve29(__dirname3, "../packages/daemon/src/widgets", entry);
+  const sibling = resolve30(__dirname3, entry);
+  if (existsSync37(sibling)) return sibling;
+  return resolve30(__dirname3, "../packages/daemon/src/widgets", entry);
 }
 function widgetArgs(opts) {
   const args = [`--session=${opts.session}`, `--dir=${opts.dir}`];
@@ -100497,7 +100967,7 @@ var init_resolve = __esm({
     "use strict";
     init_shell();
     init_compiled();
-    __dirname3 = dirname45(fileURLToPath11(import.meta.url));
+    __dirname3 = dirname46(fileURLToPath11(import.meta.url));
     WIDGET_ENTRY_POINTS = {
       explorer: "explorer/index.tsx",
       changes: "changes/index.tsx",
@@ -100506,7 +100976,7 @@ var init_resolve = __esm({
       config: "config/index.tsx",
       sidebar: "sidebar/index.tsx"
     };
-    REPO_ROOT = existsSync36(resolve29(__dirname3, "explorer/index.tsx")) ? resolve29(__dirname3, "../../../..") : resolve29(__dirname3, "..");
+    REPO_ROOT = existsSync37(resolve30(__dirname3, "explorer/index.tsx")) ? resolve30(__dirname3, "../../../..") : resolve30(__dirname3, "..");
     WIDGET_TYPES = Object.keys(WIDGET_ENTRY_POINTS);
   }
 });
@@ -100519,7 +100989,7 @@ __export(launch_exports, {
   launchRuntimeDir: () => launchRuntimeDir,
   waitForPaneCommand: () => waitForPaneCommand
 });
-import { resolve as resolve30 } from "node:path";
+import { resolve as resolve31 } from "node:path";
 import { execSync } from "node:child_process";
 import { createHash as createHash32 } from "node:crypto";
 function stripWidgetPanes(rows) {
@@ -100579,7 +101049,7 @@ function buildPaneMap(rows, dir, rootPaneId, splitPaneFn) {
     for (let paneIdx = 1; paneIdx < panes.length; paneIdx++) {
       const pane = panes[paneIdx];
       const targetPane = rowPanes[paneIdx - 1];
-      const paneDir = pane.dir ? resolve30(dir, pane.dir) : dir;
+      const paneDir = pane.dir ? resolve31(dir, pane.dir) : dir;
       const newPaneId = splitPaneFn({
         targetPane,
         direction: "horizontal",
@@ -100637,7 +101107,7 @@ async function launch(targetDir, {
   attach: attach2 = true,
   sessionName
 } = {}) {
-  const inputDir = resolve30(targetDir ?? ".");
+  const inputDir = resolve31(targetDir ?? ".");
   const context = await resolveProjectConfigContext(inputDir);
   const dir = launchRuntimeDir(context);
   const config2 = await loadLaunchConfig(context, json3);
@@ -100971,9 +101441,9 @@ var restart_exports = {};
 __export(restart_exports, {
   restart: () => restart
 });
-import { resolve as resolve31 } from "node:path";
+import { resolve as resolve32 } from "node:path";
 async function restart(targetDir, { json: json3, attach: attach2 } = {}) {
-  const dir = resolve31(targetDir ?? ".");
+  const dir = resolve32(targetDir ?? ".");
   const { sessionName: session } = await resolveProjectConfigContext(dir);
   stopSessionMonitor(session);
   const result2 = killSession(session);
@@ -101146,7 +101616,7 @@ __export(config_exports, {
   configSetValue: () => configSetValue,
   mutateConfig: () => mutateConfig
 });
-import { resolve as resolve32 } from "node:path";
+import { resolve as resolve33 } from "node:path";
 function readConfigSafe(dir) {
   let cfg;
   try {
@@ -101280,7 +101750,7 @@ function configDisableTeam(dir) {
   }).config;
 }
 async function config(targetDir, { json: json3, action, args } = {}) {
-  const dir = resolve32(targetDir ?? ".");
+  const dir = resolve33(targetDir ?? ".");
   if (await tryDispatchConfigAction(dir, { json: json3, action, args: args ?? [] })) return;
   const configContext = await resolveProjectConfigContext(dir);
   if (!configContext.configExists) {
@@ -102771,7 +103241,7 @@ var init_dispatcher = __esm({
 });
 
 // packages/daemon/src/lib/project-init-runner.ts
-import { spawn as spawn13 } from "node:child_process";
+import { spawn as spawn14 } from "node:child_process";
 function lineStreamer(onChunk) {
   let pending = "";
   return {
@@ -102793,7 +103263,7 @@ function lineStreamer(onChunk) {
   };
 }
 async function runInit(options) {
-  const spawnFn = options.spawnFn ?? spawn13;
+  const spawnFn = options.spawnFn ?? spawn14;
   const command3 = options.command ?? "tmux-ide";
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS2;
   const args = ["init"];
@@ -102870,72 +103340,72 @@ var init_project_init_runner = __esm({
 });
 
 // packages/daemon/src/schemas/inspect.ts
-import { z as z150 } from "zod";
+import { z as z151 } from "zod";
 var ProjectInspectDetectedSchemaZ, ProjectInspectSchemaZ, InspectFilesystemRequestSchemaZ, OnboardProjectRequestSchemaZ;
 var init_inspect = __esm({
   "packages/daemon/src/schemas/inspect.ts"() {
     "use strict";
-    ProjectInspectDetectedSchemaZ = z150.object({
+    ProjectInspectDetectedSchemaZ = z151.object({
       /** Detected package manager from lockfile, or `null`. */
-      packageManager: z150.enum(["pnpm", "npm", "yarn", "bun"]).nullable(),
+      packageManager: z151.enum(["pnpm", "npm", "yarn", "bun"]).nullable(),
       /** Detected frameworks (e.g. `["next", "convex"]`). Empty array when none. */
-      frameworks: z150.array(z150.string()),
+      frameworks: z151.array(z151.string()),
       /** Suggested dev command (e.g. `pnpm dev`). `null` if no dev script found. */
-      devCommand: z150.string().nullable(),
+      devCommand: z151.string().nullable(),
       /** Suggested test command (e.g. `pnpm test`). `null` if no test script found. */
-      testCommand: z150.string().nullable()
+      testCommand: z151.string().nullable()
     });
-    ProjectInspectSchemaZ = z150.object({
+    ProjectInspectSchemaZ = z151.object({
       /** Sanitized basename of the directory — safe to use as a tmux session name. */
-      name: z150.string(),
+      name: z151.string(),
       /** Absolute, canonical path to the directory. */
-      dir: z150.string(),
+      dir: z151.string(),
       /** Whether `<dir>/ide.yml` exists. Legacy compatibility fact. */
-      hasIdeYml: z150.boolean(),
+      hasIdeYml: z151.boolean(),
       /** Whether `.tmux-ide/workspace.yml` exists or wins discovery. */
-      hasWorkspaceConfig: z150.boolean().optional(),
+      hasWorkspaceConfig: z151.boolean().optional(),
       /** Generalized winning config kind. Added without replacing `hasIdeYml`. */
-      configKind: z150.enum(["workspace", "legacy", "none"]).optional(),
+      configKind: z151.enum(["workspace", "legacy", "none"]).optional(),
       /** Generalized winning config path. Added without replacing legacy path facts. */
-      configPath: z150.string().nullable().optional(),
+      configPath: z151.string().nullable().optional(),
       /** Legacy config path when an `ide.yml` is present. */
-      ideConfigPath: z150.string().nullable().optional(),
+      ideConfigPath: z151.string().nullable().optional(),
       /** Git remote origin URL, or `null` if not a git repo / no origin / probe failed. */
-      gitOrigin: z150.string().nullable(),
+      gitOrigin: z151.string().nullable(),
       /** Current git branch, or `null` if not a git repo / detached HEAD / probe failed. */
-      gitBranch: z150.string().nullable(),
+      gitBranch: z151.string().nullable(),
       /** Detected stack signals (reuses `tmux-ide detect` logic). */
       detected: ProjectInspectDetectedSchemaZ
     });
-    InspectFilesystemRequestSchemaZ = z150.object({
-      dir: z150.string().min(1)
+    InspectFilesystemRequestSchemaZ = z151.object({
+      dir: z151.string().min(1)
     });
-    OnboardProjectRequestSchemaZ = z150.object({
-      dir: z150.string().min(1),
+    OnboardProjectRequestSchemaZ = z151.object({
+      dir: z151.string().min(1),
       /** Optional override for the project name — defaults to inspect.name. */
-      name: z150.string().min(1).optional(),
+      name: z151.string().min(1).optional(),
       /** 1, 2, or 3 — how many Claude panes to scaffold in the top row. */
-      agents: z150.number().int().min(1).max(3),
+      agents: z151.number().int().min(1).max(3),
       /**
        * Optional per-agent pane titles. When provided, length must equal
        * `agents`; the server uses these as `title:` for the Claude panes
        * instead of the canonical `Lead`/`Teammate N`/`Claude N` defaults.
        */
-      agentNames: z150.array(z150.string().min(1)).optional(),
+      agentNames: z151.array(z151.string().min(1)).optional(),
       /** Dev server command (e.g. `pnpm dev`). Omit / null to skip the dev pane. */
-      devCommand: z150.string().min(1).nullable().optional(),
+      devCommand: z151.string().min(1).nullable().optional(),
       /** Test command (e.g. `pnpm test`). Currently informational; stored for later. */
-      testCommand: z150.string().min(1).nullable().optional(),
+      testCommand: z151.string().min(1).nullable().optional(),
       /** Lint command (e.g. `pnpm lint`). Currently informational; stored for later. */
-      lintCommand: z150.string().min(1).nullable().optional()
+      lintCommand: z151.string().min(1).nullable().optional()
     });
   }
 });
 
 // packages/daemon/src/lib/filesystem-browser.ts
-import { realpathSync as realpathSync26, readdirSync as readdirSync9, statSync as statSync28 } from "node:fs";
+import { realpathSync as realpathSync27, readdirSync as readdirSync10, statSync as statSync29 } from "node:fs";
 import { homedir as homedir9 } from "node:os";
-import { isAbsolute as isAbsolute33, join as join61, resolve as resolve33, sep as sep13 } from "node:path";
+import { isAbsolute as isAbsolute34, join as join62, resolve as resolve34, sep as sep13 } from "node:path";
 function isUnderRoot(canonical, root) {
   if (canonical === root) return true;
   const prefix = root.endsWith(sep13) ? root : root + sep13;
@@ -102970,14 +103440,14 @@ __export(detect_exports, {
   detectStack: () => detectStack,
   suggestConfig: () => suggestConfig
 });
-import { resolve as resolve34, basename as basename22 } from "node:path";
-import { readFileSync as readFileSync38, existsSync as existsSync37 } from "node:fs";
+import { resolve as resolve35, basename as basename22 } from "node:path";
+import { readFileSync as readFileSync39, existsSync as existsSync38 } from "node:fs";
 function fileExists(dir, name) {
-  return existsSync37(resolve34(dir, name));
+  return existsSync38(resolve35(dir, name));
 }
 function readJson(dir, name) {
   try {
-    return JSON.parse(readFileSync38(resolve34(dir, name), "utf-8"));
+    return JSON.parse(readFileSync39(resolve35(dir, name), "utf-8"));
   } catch {
     return null;
   }
@@ -103039,7 +103509,7 @@ function detectStack(dir) {
     detected2.language = detected2.language ?? "python";
     detected2.reasons.push('Detected Python from "pyproject.toml" or "requirements.txt".');
     try {
-      const pyproject = readFileSync38(resolve34(dir, "pyproject.toml"), "utf-8");
+      const pyproject = readFileSync39(resolve35(dir, "pyproject.toml"), "utf-8");
       if (pyproject.includes("fastapi"))
         pushFramework(detected2, "fastapi", 'Found "fastapi" in pyproject.toml.');
       else if (pyproject.includes("django"))
@@ -103127,7 +103597,7 @@ function suggestConfig(dir, detected2) {
   return config2;
 }
 async function detect(targetDir, { json: json3, write: write2 } = {}) {
-  const inputDir = resolve34(targetDir ?? ".");
+  const inputDir = resolve35(targetDir ?? ".");
   const context = write2 ? await resolveProjectConfigContext(inputDir) : null;
   const dir = context?.configWriteRoot ?? inputDir;
   const detected2 = detectStack(dir);
@@ -103178,8 +103648,8 @@ var init_detect = __esm({
 });
 
 // packages/daemon/src/lib/project-inspect.ts
-import { existsSync as existsSync38 } from "node:fs";
-import { isAbsolute as isAbsolute34, resolve as resolve35 } from "node:path";
+import { existsSync as existsSync39 } from "node:fs";
+import { isAbsolute as isAbsolute35, resolve as resolve36 } from "node:path";
 function narrowPackageManager(raw) {
   if (!raw) return null;
   return KNOWN_PACKAGE_MANAGERS.has(raw) ? raw : null;
@@ -103189,8 +103659,8 @@ function inferTestCommand(packageManager) {
   return packageManager === "npm" ? "npm test" : `${packageManager} test`;
 }
 async function inspectProject(dir, io = {}) {
-  const exists = io.exists ?? existsSync38;
-  const absoluteDir = isAbsolute34(dir) ? dir : resolve35(dir);
+  const exists = io.exists ?? existsSync39;
+  const absoluteDir = isAbsolute35(dir) ? dir : resolve36(dir);
   if (!exists(absoluteDir)) {
     throw new InspectDirNotFoundError(absoluteDir);
   }
@@ -103375,8 +103845,8 @@ var init_workspace_resource_ids = __esm({
 });
 
 // packages/daemon/src/command-center/resources/workspace-files-authority.ts
-import { lstatSync as lstatSync17, readdirSync as readdirSync10, readFileSync as readFileSync39, realpathSync as realpathSync27 } from "node:fs";
-import { basename as basename23, dirname as dirname46, resolve as resolvePath, sep as sep14 } from "node:path";
+import { lstatSync as lstatSync17, readdirSync as readdirSync11, readFileSync as readFileSync40, realpathSync as realpathSync28 } from "node:fs";
+import { basename as basename23, dirname as dirname47, resolve as resolvePath, sep as sep14 } from "node:path";
 import ignore from "ignore";
 function extensionOf(name) {
   const dot = name.lastIndexOf(".");
@@ -103434,7 +103904,7 @@ function compareDirents(a, b) {
 }
 function directoryHasChildren(absDir) {
   try {
-    return readdirSync10(absDir).length > 0;
+    return readdirSync11(absDir).length > 0;
   } catch {
     return false;
   }
@@ -103442,7 +103912,7 @@ function directoryHasChildren(absDir) {
 function buildIgnore(root) {
   const ig = ignore();
   try {
-    ig.add(readFileSync39(resolvePath(root, ".gitignore"), "utf8"));
+    ig.add(readFileSync40(resolvePath(root, ".gitignore"), "utf8"));
   } catch {
   }
   return ig;
@@ -103544,7 +104014,7 @@ var init_workspace_files_authority = __esm({
       catalog(directoryId) {
         let realRoot;
         try {
-          realRoot = realpathSync27(this.root);
+          realRoot = realpathSync28(this.root);
         } catch {
           return this.catalogUnavailable(
             "workspace-unavailable",
@@ -103570,7 +104040,7 @@ var init_workspace_files_authority = __esm({
         const absCandidate = relPath === "" ? realRoot : resolvePath(realRoot, relPath);
         let absReal;
         try {
-          absReal = realpathSync27(absCandidate);
+          absReal = realpathSync28(absCandidate);
         } catch (error) {
           const code2 = error.code;
           if (code2 === "EACCES" || code2 === "EPERM") {
@@ -103593,7 +104063,7 @@ var init_workspace_files_authority = __esm({
           if (!stat3.isDirectory()) {
             return this.catalogUnavailable("directory-not-found", "The resource is not a directory.");
           }
-          dirents = readdirSync10(absReal, { withFileTypes: true });
+          dirents = readdirSync11(absReal, { withFileTypes: true });
         } catch (error) {
           const code2 = error.code;
           if (code2 === "EACCES" || code2 === "EPERM") {
@@ -103669,14 +104139,14 @@ var init_workspace_files_authority = __esm({
       rootEntryCount() {
         let realRoot;
         try {
-          realRoot = realpathSync27(this.root);
+          realRoot = realpathSync28(this.root);
         } catch {
           return null;
         }
         let dirents;
         try {
           if (!lstatSync17(realRoot).isDirectory()) return null;
-          dirents = readdirSync10(realRoot, { withFileTypes: true });
+          dirents = readdirSync11(realRoot, { withFileTypes: true });
         } catch {
           return null;
         }
@@ -103692,7 +104162,7 @@ var init_workspace_files_authority = __esm({
       preview(fileId) {
         let realRoot;
         try {
-          realRoot = realpathSync27(this.root);
+          realRoot = realpathSync28(this.root);
         } catch {
           return this.previewWorkspaceUnavailable(fileId);
         }
@@ -103724,7 +104194,7 @@ var init_workspace_files_authority = __esm({
         }
         let realParent;
         try {
-          realParent = realpathSync27(dirname46(abs));
+          realParent = realpathSync28(dirname47(abs));
         } catch {
           return this.previewUnavailable(
             fileId,
@@ -103759,7 +104229,7 @@ var init_workspace_files_authority = __esm({
         }
         let buffer;
         try {
-          buffer = readFileSync39(abs);
+          buffer = readFileSync40(abs);
         } catch (error) {
           const code2 = error.code;
           if (code2 === "EACCES" || code2 === "EPERM") {
@@ -104049,8 +104519,8 @@ var init_workspace_changes_git = __esm({
 
 // packages/daemon/src/command-center/resources/workspace-changes-authority.ts
 import { spawnSync } from "node:child_process";
-import { readFileSync as readFileSync40, realpathSync as realpathSync28, statSync as statSync29 } from "node:fs";
-import { basename as basename24, isAbsolute as isAbsolute35, relative as relative11, resolve as resolvePath2 } from "node:path";
+import { readFileSync as readFileSync41, realpathSync as realpathSync29, statSync as statSync30 } from "node:fs";
+import { basename as basename24, isAbsolute as isAbsolute36, relative as relative11, resolve as resolvePath2 } from "node:path";
 function runGit(args, cwd) {
   const result2 = spawnSync("git", args, {
     cwd,
@@ -104094,7 +104564,7 @@ function confineToWorkspace(realRoot, repoRoot, gitPath) {
   if (gitPath.length === 0 || gitPath.includes("\0")) return null;
   const abs = resolvePath2(repoRoot, gitPath);
   const rel = relative11(realRoot, abs);
-  if (rel.length === 0 || rel.startsWith("..") || isAbsolute35(rel)) return null;
+  if (rel.length === 0 || rel.startsWith("..") || isAbsolute36(rel)) return null;
   const display = rel.split(/[\\/]+/u).join("/");
   return WorkspaceRelativeDisplayPathSchemaZ.safeParse(display).success ? display : null;
 }
@@ -104304,7 +104774,7 @@ var init_workspace_changes_authority = __esm({
       untrackedDiff(changeId, base2, absPath) {
         let buffer;
         try {
-          const stat3 = statSync29(absPath);
+          const stat3 = statSync30(absPath);
           if (stat3.size > DIFF_MAX_BYTES) {
             return this.diffParse(changeId, {
               status: "too-large",
@@ -104313,7 +104783,7 @@ var init_workspace_changes_authority = __esm({
               limitBytes: DIFF_MAX_BYTES
             });
           }
-          buffer = readFileSync40(absPath);
+          buffer = readFileSync41(absPath);
         } catch {
           return this.diffUnavailable(changeId, "io-error", "The file could not be read.");
         }
@@ -104356,7 +104826,7 @@ var init_workspace_changes_authority = __esm({
       resolveRepo() {
         let realRoot;
         try {
-          realRoot = realpathSync28(this.root);
+          realRoot = realpathSync29(this.root);
         } catch {
           return {
             reason: "workspace-unavailable",
@@ -104445,7 +104915,7 @@ var init_workspace_changes_authority = __esm({
       countsFor(raw, repoRoot, staged, unstaged) {
         if (raw.group === "untracked") {
           try {
-            const buffer = readFileSync40(resolvePath2(repoRoot, raw.path));
+            const buffer = readFileSync41(resolvePath2(repoRoot, raw.path));
             if (looksBinary(buffer)) return { additions: null, deletions: null, binary: true };
             const text2 = buffer.toString("utf8");
             const lines = text2.length === 0 ? 0 : text2.replace(/\n$/u, "").split("\n").length;
@@ -104745,7 +105215,7 @@ var init_application_shell_app_windows = __esm({
 
 // packages/daemon/src/command-center/plugin-routes.ts
 import { bodyLimit as bodyLimit3 } from "hono/body-limit";
-import { z as z151 } from "zod";
+import { z as z152 } from "zod";
 function ownerOnlyNonBrowserGuard(ownerToken) {
   const authorize = ownerAuthorityGate(ownerToken, {
     whenOwnerless: "unavailable",
@@ -104814,11 +105284,11 @@ var init_plugin_routes = __esm({
     "use strict";
     init_browser_origin_policy();
     init_owner_authority();
-    ReloadRequestZ = z151.strictObject({ name: z151.string().min(1).max(64).optional() });
-    RunRequestZ = z151.strictObject({
-      code: z151.string().max(1024 * 1024),
-      chunkName: z151.string().min(1).max(200).regex(/^[=@][^\0\n]*$/u).optional(),
-      budgetMs: z151.number().int().min(10).max(6e5).optional()
+    ReloadRequestZ = z152.strictObject({ name: z152.string().min(1).max(64).optional() });
+    RunRequestZ = z152.strictObject({
+      code: z152.string().max(1024 * 1024),
+      chunkName: z152.string().min(1).max(200).regex(/^[=@][^\0\n]*$/u).optional(),
+      budgetMs: z152.number().int().min(10).max(6e5).optional()
     });
   }
 });
@@ -106488,22 +106958,22 @@ __export(widget_asset_store_exports, {
 import { createHash as createHash35, randomUUID as randomUUID50 } from "node:crypto";
 import {
   chmodSync as chmodSync9,
-  existsSync as existsSync39,
+  existsSync as existsSync40,
   lstatSync as lstatSync18,
-  mkdirSync as mkdirSync33,
-  readFileSync as readFileSync41,
-  readdirSync as readdirSync11,
-  renameSync as renameSync23,
-  rmSync as rmSync6,
+  mkdirSync as mkdirSync34,
+  readFileSync as readFileSync42,
+  readdirSync as readdirSync12,
+  renameSync as renameSync24,
+  rmSync as rmSync7,
   writeFileSync as writeFileSync28
 } from "node:fs";
-import { join as join62 } from "node:path";
+import { join as join63 } from "node:path";
 function assetRoot() {
-  return runtimeOwnedPath(join62(stateHome(), ASSET_DIRECTORY));
+  return runtimeOwnedPath(join63(stateHome(), ASSET_DIRECTORY));
 }
 function ensureAssetRoot() {
   const root = assetRoot();
-  mkdirSync33(root, { recursive: true, mode: 448 });
+  mkdirSync34(root, { recursive: true, mode: 448 });
   chmodSync9(root, 448);
   return root;
 }
@@ -106519,8 +106989,8 @@ function safeName2(name) {
 }
 function assetPaths(root, assetId) {
   return {
-    data: join62(root, `${assetId}.bin`),
-    metadata: join62(root, `${assetId}.json`)
+    data: join63(root, `${assetId}.bin`),
+    metadata: join63(root, `${assetId}.json`)
   };
 }
 function parseMetadata(raw) {
@@ -106544,8 +107014,8 @@ function parseMetadata(raw) {
   }
 }
 function pruneAssets(root, now = Date.now()) {
-  const metadataFiles = readdirSync11(root).filter((name) => /^[0-9a-f]{64}\.json$/u.test(name)).map((name) => {
-    const path2 = join62(root, name);
+  const metadataFiles = readdirSync12(root).filter((name) => /^[0-9a-f]{64}\.json$/u.test(name)).map((name) => {
+    const path2 = join63(root, name);
     try {
       const stat3 = lstatSync18(path2);
       return stat3.isFile() && !stat3.isSymbolicLink() ? { name, mtimeMs: stat3.mtimeMs } : null;
@@ -106556,8 +107026,8 @@ function pruneAssets(root, now = Date.now()) {
   for (const [index, entry] of metadataFiles.entries()) {
     if (index < MAX_ASSET_FILES && now - entry.mtimeMs <= WIDGET_ASSET_RETENTION_MS) continue;
     const assetId = entry.name.slice(0, -".json".length);
-    rmSync6(join62(root, `${assetId}.json`), { force: true });
-    rmSync6(join62(root, `${assetId}.bin`), { force: true });
+    rmSync7(join63(root, `${assetId}.json`), { force: true });
+    rmSync7(join63(root, `${assetId}.bin`), { force: true });
   }
 }
 function publishWidgetAsset(bytes2, options) {
@@ -106585,15 +107055,15 @@ function publishWidgetAsset(bytes2, options) {
     byteLength: bytes2.byteLength,
     createdAt: (/* @__PURE__ */ new Date()).toISOString()
   };
-  if (!existsSync39(paths.data)) {
-    const temporary = join62(root, `.${assetId}.${randomUUID50()}.bin`);
+  if (!existsSync40(paths.data)) {
+    const temporary = join63(root, `.${assetId}.${randomUUID50()}.bin`);
     writeFileSync28(temporary, bytes2, { mode: 384, flag: "wx" });
-    renameSync23(temporary, paths.data);
+    renameSync24(temporary, paths.data);
   }
-  const metadataTemporary = join62(root, `.${assetId}.${randomUUID50()}.json`);
+  const metadataTemporary = join63(root, `.${assetId}.${randomUUID50()}.json`);
   writeFileSync28(metadataTemporary, `${JSON.stringify(metadata)}
 `, { mode: 384, flag: "wx" });
-  renameSync23(metadataTemporary, paths.metadata);
+  renameSync24(metadataTemporary, paths.metadata);
   pruneAssets(root);
   return metadata;
 }
@@ -106608,11 +107078,11 @@ function readWidgetAsset(assetIdInput) {
     if (metadataStat.isSymbolicLink() || dataStat.isSymbolicLink() || !metadataStat.isFile() || !dataStat.isFile() || dataStat.size < 1 || dataStat.size > WIDGET_ASSET_MAX_BYTES) {
       return null;
     }
-    const metadata = parseMetadata(readFileSync41(paths.metadata, "utf8"));
+    const metadata = parseMetadata(readFileSync42(paths.metadata, "utf8"));
     if (!metadata || metadata.assetId !== parsedId.data || metadata.byteLength !== dataStat.size || Date.now() - Date.parse(metadata.createdAt) > WIDGET_ASSET_RETENTION_MS) {
       return null;
     }
-    const bytes2 = readFileSync41(paths.data);
+    const bytes2 = readFileSync42(paths.data);
     if (createHash35("sha256").update(bytes2).digest("hex") !== parsedId.data) return null;
     return { ...metadata, bytes: bytes2 };
   } catch {
@@ -106648,19 +107118,19 @@ __export(server_exports2, {
   getCompatibilityMetrics: () => getCompatibilityMetrics,
   getSseMetrics: () => getSseMetrics
 });
-import { execFile as execFile16 } from "node:child_process";
+import { execFile as execFile17 } from "node:child_process";
 import { promisify as promisify5 } from "node:util";
-import { existsSync as existsSync40, readdirSync as readdirSync12 } from "node:fs";
-import { join as join63, dirname as dirname47, basename as basename25 } from "node:path";
+import { existsSync as existsSync41, readdirSync as readdirSync13 } from "node:fs";
+import { join as join64, dirname as dirname48, basename as basename25 } from "node:path";
 import { fileURLToPath as fileURLToPath12 } from "node:url";
 import { Hono as Hono3 } from "hono";
 import { streamSSE as streamSSE3 } from "hono/streaming";
 import { cors } from "hono/cors";
 import { zValidator } from "@hono/zod-validator";
-import { z as z152 } from "zod";
-import { realpathSync as realpathSync29 } from "node:fs";
+import { z as z153 } from "zod";
+import { realpathSync as realpathSync30 } from "node:fs";
 import { homedir as homedir10 } from "node:os";
-import { isAbsolute as isAbsolute36, resolve as pathResolve } from "node:path";
+import { isAbsolute as isAbsolute37, resolve as pathResolve } from "node:path";
 import { randomUUID as randomUUID51 } from "node:crypto";
 function bearerToken(authHeader) {
   if (!authHeader?.startsWith("Bearer ")) return null;
@@ -106740,7 +107210,7 @@ function requireHostCapability(ownerToken) {
       if (denied) return denied;
       markActionOwnerAuthorized(c);
     }
-    if (requirement === "owner-and-operation-id" && !z152.uuid().safeParse(c.req.header("X-Tmux-Ide-Operation-Id")).success) {
+    if (requirement === "owner-and-operation-id" && !z153.uuid().safeParse(c.req.header("X-Tmux-Ide-Operation-Id")).success) {
       return c.json({ error: "A stable host operation id is required" }, 400);
     }
     return next();
@@ -106803,13 +107273,13 @@ function sandboxResolveDir(rawDir) {
   } else if (candidate.startsWith("~/")) {
     candidate = `${home.replace(/\/+$/, "")}/${candidate.slice(2)}`;
   }
-  if (!isAbsolute36(candidate)) {
+  if (!isAbsolute37(candidate)) {
     return { error: "invalid-path", message: "Path must be absolute", status: 400 };
   }
   const resolved2 = pathResolve(candidate);
   let canonical;
   try {
-    canonical = realpathSync29(resolved2);
+    canonical = realpathSync30(resolved2);
   } catch (err) {
     const code2 = err.code;
     if (code2 === "ENOENT" || code2 === "ENOTDIR") {
@@ -106952,7 +107422,7 @@ function createApp(options = {}) {
       } catch {
         return c.json({ error: "Invalid capability request" }, 400);
       }
-      if (!z152.object({}).strict().safeParse(body).success) {
+      if (!z153.object({}).strict().safeParse(body).success) {
         return c.json({ error: "Invalid capability request" }, 400);
       }
       const appWindowCommandRegistered = daemonActionCommandRegistry.descriptors().some(({ id: id2 }) => id2 === "workspace.app-window.mutate");
@@ -107679,7 +108149,7 @@ function createApp(options = {}) {
       return c.json({ error: "Failed to write workspace config", detail: message2 }, 500);
     }
   });
-  const execFileAsync3 = promisify5(execFile16);
+  const execFileAsync3 = promisify5(execFile17);
   app.post("/api/project/:name/restart", async (c) => {
     const name = c.req.param("name");
     const session = lookupSession(name);
@@ -107858,7 +108328,7 @@ function createApp(options = {}) {
     if (!parsed.success) {
       return c.json({ error: "Invalid request", details: parsed.error.issues }, 400);
     }
-    if (!existsSync40(parsed.data.dir)) {
+    if (!existsSync41(parsed.data.dir)) {
       return c.json({ error: `Directory "${parsed.data.dir}" does not exist` }, 400);
     }
     const jobId = randomUUID51();
@@ -107964,10 +108434,10 @@ function createApp(options = {}) {
 }
 function listAvailableTemplates() {
   const __filename = fileURLToPath12(import.meta.url);
-  const __dir = dirname47(__filename);
+  const __dir = dirname48(__filename);
   const configuredTemplatesDir = process.env.TMUX_IDE_TEMPLATES_DIR;
-  const templatesDir = configuredTemplatesDir && isAbsolute36(configuredTemplatesDir) ? configuredTemplatesDir : join63(__dir, "..", "..", "..", "..", "templates");
-  if (!existsSync40(templatesDir)) return [];
+  const templatesDir = configuredTemplatesDir && isAbsolute37(configuredTemplatesDir) ? configuredTemplatesDir : join64(__dir, "..", "..", "..", "..", "templates");
+  if (!existsSync41(templatesDir)) return [];
   const labels = {
     default: { label: "Default", description: "Single Claude pane + dev/shell row" },
     nextjs: {
@@ -107998,7 +108468,7 @@ function listAvailableTemplates() {
       description: "Mission-driven layout with planner, validator, and researcher"
     }
   };
-  const entries = readdirSync12(templatesDir).filter((f) => f.endsWith(".yml"));
+  const entries = readdirSync13(templatesDir).filter((f) => f.endsWith(".yml"));
   return entries.map((file) => {
     const id2 = file.replace(/\.yml$/, "");
     const meta = labels[id2];
@@ -108147,7 +108617,7 @@ var init_types = __esm({
 });
 
 // packages/daemon/src/lib/daemon-embed.ts
-import { dirname as dirname48, join as join64 } from "node:path";
+import { dirname as dirname49, join as join65 } from "node:path";
 import { execFileSync as execFileSync23 } from "node:child_process";
 import { randomBytes as randomBytes13, randomUUID as randomUUID52 } from "node:crypto";
 import { createWriteStream } from "node:fs";
@@ -108234,13 +108704,13 @@ async function retireTerminalAttachmentTransport(runtime, boundary2) {
 }
 async function pickFreePort(hostname5) {
   const probe = createServer3();
-  return await new Promise((resolve47, reject4) => {
+  return await new Promise((resolve48, reject4) => {
     probe.once("error", reject4);
     probe.listen(0, hostname5, () => {
       const address = probe.address();
       const port = typeof address === "object" && address ? address.port : null;
       probe.close(() => {
-        if (port) resolve47(port);
+        if (port) resolve48(port);
         else reject4(new DaemonStartupError("Could not allocate daemon port", "bind_failed"));
       });
     });
@@ -108352,21 +108822,21 @@ function attachWebSockets(server, opts) {
           ws.terminate();
         }
       }
-      const closeWss = (wss) => Promise.race([new Promise((resolve47) => wss.close(() => resolve47())), delay2(100)]);
+      const closeWss = (wss) => Promise.race([new Promise((resolve48) => wss.close(() => resolve48())), delay2(100)]);
       await Promise.all([closeWss(eventsWss), closeWss(ptyWss)]);
     }
   };
 }
 function waitForServerClose(server) {
-  return new Promise((resolve47, reject4) => {
+  return new Promise((resolve48, reject4) => {
     server.close((err) => {
       if (err) reject4(err);
-      else resolve47();
+      else resolve48();
     });
   });
 }
 function delay2(ms) {
-  return new Promise((resolve47) => setTimeout(resolve47, ms));
+  return new Promise((resolve48) => setTimeout(resolve48, ms));
 }
 function generateLocalBypassToken() {
   return randomBytes13(32).toString("base64url");
@@ -108399,13 +108869,13 @@ function assertTakeoverDeadline(deadline, message2) {
 async function waitForTakeoverPoll(deadline) {
   assertTakeoverDeadline(deadline, "Canonical daemon did not quiesce before the takeover deadline");
   const waitMs = Math.min(TAKEOVER_POLL_MS, deadline.remainingMs());
-  await new Promise((resolve47) => {
+  await new Promise((resolve48) => {
     const timer = setTimeout(finish, waitMs);
     const onAbort = () => finish();
     function finish() {
       clearTimeout(timer);
       deadline.signal.removeEventListener("abort", onAbort);
-      resolve47();
+      resolve48();
     }
     deadline.signal.addEventListener("abort", onAbort, { once: true });
   });
@@ -108747,7 +109217,7 @@ async function startHttpServer({
   };
   serverOwners.attach(server);
   try {
-    await new Promise((resolve47, reject4) => {
+    await new Promise((resolve48, reject4) => {
       const onError = (err) => {
         server.off("listening", onListening);
         if (err.code === "EADDRINUSE") {
@@ -108773,7 +109243,7 @@ async function startHttpServer({
             `[daemon] Command Center on http://${bindHostname}:${requestedPort2} (session: ${sessionName})`
           );
         }
-        resolve47();
+        resolve48();
       };
       server.once("error", onError);
       server.once("listening", onListening);
@@ -108879,7 +109349,7 @@ async function startEmbeddedDaemonGeneration(opts) {
       execFileSync23(tmuxAuthority.executablePath, ["-V"], { encoding: "utf8", timeout: 3e3 })
     );
     const readTeamMemberships = createClaudeTeamMembershipReader(
-      join64(resolveRuntimeNamespace().claudeDir, "teams")
+      join65(resolveRuntimeNamespace().claudeDir, "teams")
     );
     const catalogTmuxRunner = createPinnedWorkspaceTmuxRunner(tmuxAuthority);
     const initialTmuxProof = captureTmuxServerProof(catalogTmuxRunner);
@@ -108953,7 +109423,10 @@ async function startEmbeddedDaemonGeneration(opts) {
       tmuxAuthority,
       io: { runTmux: nativeGenerationTmuxRunner }
     });
-    const chatService = new ChatService({ root: defaultChatRoot() });
+    const chatService = new ChatService({
+      root: defaultChatRoot(),
+      ...opts.chatHarnesses && { harnesses: opts.chatHarnesses }
+    });
     const chatRuntime = await startChatRuntime({
       service: chatService,
       run: nativeGenerationTmuxRunner,
@@ -109315,7 +109788,7 @@ async function startEmbeddedDaemonGeneration(opts) {
               );
             }
             const semanticPaneId3 = layout.panes.find((pane) => pane.semanticPaneId === preferredPaneId)?.semanticPaneId ?? layout.panes.find((pane) => pane.active)?.semanticPaneId ?? layout.panes[0].semanticPaneId;
-            const seed = await new Promise((resolve47, reject4) => {
+            const seed = await new Promise((resolve48, reject4) => {
               const timeout = setTimeout(
                 () => reject4(new Error("Timed out awaiting first coherent terminal seed.")),
                 5e3
@@ -109323,7 +109796,7 @@ async function startEmbeddedDaemonGeneration(opts) {
               void consumer.subscribeReplica(semanticPaneId3, (update) => {
                 if (update.type !== "terminal.seed") return;
                 clearTimeout(timeout);
-                resolve47({ revision: update.revision, stateHash: update.stateHash });
+                resolve48({ revision: update.revision, stateHash: update.stateHash });
               }).catch((error) => {
                 clearTimeout(timeout);
                 reject4(error);
@@ -109426,7 +109899,7 @@ async function startEmbeddedDaemonGeneration(opts) {
       };
       const peekTerminalAttachmentRuntime = () => terminalAttachmentRuntime;
       if (process.platform !== "win32") {
-        const root = dirname48(getCanonicalDaemonInfoPath());
+        const root = dirname49(getCanonicalDaemonInfoPath());
         try {
           if (existingCanonical.status === "valid") {
             await cleanupLocalImageOwner({
@@ -110491,7 +110964,7 @@ async function findLiveCanonicalDaemon(deps2, options, predecessor) {
   return existing.info;
 }
 function delay3(ms) {
-  return new Promise((resolve47) => setTimeout(resolve47, ms));
+  return new Promise((resolve48) => setTimeout(resolve48, ms));
 }
 function ownServerProofRetry(error, state) {
   if (!(error instanceof DaemonBootstrapError) || error.reason !== "tmux-server-unproven" || state.restarts >= OWN_SERVER_PROOF_RESTARTS)
@@ -110720,8 +111193,8 @@ async function runHeadlessDaemonGeneration(options, deps2, restoreTmuxWorkspaces
       });
     }
     let resolveStopped;
-    const stopped = new Promise((resolve47) => {
-      resolveStopped = resolve47;
+    const stopped = new Promise((resolve48) => {
+      resolveStopped = resolve48;
     });
     let stopFailure;
     let ownedPublication;
@@ -110906,8 +111379,8 @@ __export(development_owner_exports, {
   runManagedDevelopmentOwner: () => runManagedDevelopmentOwner,
   verifyManagedDevelopmentAdmission: () => verifyManagedDevelopmentAdmission
 });
-import { realpathSync as realpathSync30, writeFileSync as writeFileSync29 } from "node:fs";
-import { join as join65 } from "node:path";
+import { realpathSync as realpathSync31, writeFileSync as writeFileSync29 } from "node:fs";
+import { join as join66 } from "node:path";
 async function claimManagedDevelopmentLaunch(instance, attempt) {
   if (!/^[a-f0-9-]{36}$/u.test(attempt)) throw new Error("Invalid development launch attempt");
   const owner = readDevelopmentOwner(instance);
@@ -110915,7 +111388,7 @@ async function claimManagedDevelopmentLaunch(instance, attempt) {
     throw new Error("A live or unknown managed owner is protected");
   requireDevelopmentNotSuspended(instance);
   writeFileSync29(
-    join65(instance.root, `launch-${attempt}.json`),
+    join66(instance.root, `launch-${attempt}.json`),
     JSON.stringify({ version: 1, attempt, pid: process.pid }),
     { flag: "wx", mode: 384 }
   );
@@ -110924,7 +111397,7 @@ async function claimManagedDevelopmentLaunch(instance, attempt) {
 function verifyManagedDevelopmentAdmission(instance, attempt, expected) {
   requireDevelopmentNotSuspended(instance);
   const current = readPrivateDevelopmentRecord(
-    join65(instance.root, "startup.json")
+    join66(instance.root, "startup.json")
   );
   if (!current || current.attempt !== attempt || current.attempt !== expected.attempt || current.generation !== expected.generation || current.manifestHash !== expected.manifestHash)
     throw new Error("Managed owner admission changed before startup");
@@ -110935,17 +111408,17 @@ async function runManagedDevelopmentOwner() {
   if (!instance) throw new Error("Managed development owner requires a development namespace");
   const identity4 = await readDevelopmentIdentity(instance);
   const attempt = process.env.TMUX_IDE_DEVELOPMENT_ATTEMPT;
-  const pending = readPrivateDevelopmentRecord(join65(instance.root, "startup.json"));
+  const pending = readPrivateDevelopmentRecord(join66(instance.root, "startup.json"));
   const build = readDevelopmentBuild(instance);
   if (!identity4 || identity4.capability !== namespace.cleanupToken || !attempt || pending?.attempt !== attempt || pending.generation !== build.generation || pending.manifestHash !== process.env.TMUX_IDE_DEVELOPMENT_BUILD_HASH)
     throw new Error("Development launch admission does not match owner");
-  if (!process.argv[1] || realpathSync30(process.argv[1]) !== build.cli || realpathSync30(process.execPath) !== build.tools.node)
+  if (!process.argv[1] || realpathSync31(process.argv[1]) !== build.cli || realpathSync31(process.execPath) !== build.tools.node)
     throw new Error("Managed owner executable is not the selected build");
   const incarnation = await developmentProcessIdentity(process.pid);
   if (!incarnation) throw new Error("Cannot establish managed owner incarnation");
   await claimManagedDevelopmentLaunch(instance, attempt);
   verifyManagedDevelopmentAdmission(instance, attempt, pending);
-  const log = createBoundedDevelopmentLog(join65(instance.root, "logs/owner.log"));
+  const log = createBoundedDevelopmentLog(join66(instance.root, "logs/owner.log"));
   const originalOut = process.stdout.write;
   const originalErr = process.stderr.write;
   const writer = ((chunk, encodingOrCallback, callback) => {
@@ -110962,7 +111435,7 @@ async function runManagedDevelopmentOwner() {
       json: true,
       expectedVersion: build.packageVersion,
       onOwnedReady: () => {
-        writeDevelopmentRecord(join65(instance.root, "owner.json"), {
+        writeDevelopmentRecord(join66(instance.root, "owner.json"), {
           version: 1,
           attempt,
           pid: process.pid,
@@ -111002,45 +111475,45 @@ __export(init_exports, {
   init: () => init
 });
 import {
-  existsSync as existsSync41,
-  readFileSync as readFileSync42,
+  existsSync as existsSync42,
+  readFileSync as readFileSync43,
   writeFileSync as writeFileSync30,
-  mkdirSync as mkdirSync34,
-  readdirSync as readdirSync13,
+  mkdirSync as mkdirSync35,
+  readdirSync as readdirSync14,
   copyFileSync as copyFileSync2
 } from "node:fs";
-import { resolve as resolve36, join as join66, basename as basename26, dirname as dirname49 } from "node:path";
+import { resolve as resolve37, join as join67, basename as basename26, dirname as dirname50 } from "node:path";
 import { fileURLToPath as fileURLToPath13 } from "node:url";
 function copyTemplateSkills(targetDir) {
   const created = [];
-  const templateSkillsDir = resolve36(__dirname4, "..", "..", "..", "templates", "skills");
-  if (!existsSync41(templateSkillsDir)) return created;
-  mkdirSync34(targetDir, { recursive: true });
-  for (const file of readdirSync13(templateSkillsDir)) {
+  const templateSkillsDir = resolve37(__dirname4, "..", "..", "..", "templates", "skills");
+  if (!existsSync42(templateSkillsDir)) return created;
+  mkdirSync35(targetDir, { recursive: true });
+  for (const file of readdirSync14(templateSkillsDir)) {
     if (!file.endsWith(".md")) continue;
-    const destination = join66(targetDir, file);
-    copyFileSync2(join66(templateSkillsDir, file), destination);
+    const destination = join67(targetDir, file);
+    copyFileSync2(join67(templateSkillsDir, file), destination);
     created.push(destination);
   }
   return created;
 }
 function scaffoldLibraryStubs(dir) {
   const created = [];
-  const libraryDir = join66(dir, ".tmux-ide", "library");
-  if (!existsSync41(libraryDir)) {
-    mkdirSync34(libraryDir, { recursive: true });
+  const libraryDir = join67(dir, ".tmux-ide", "library");
+  if (!existsSync42(libraryDir)) {
+    mkdirSync35(libraryDir, { recursive: true });
     created.push(libraryDir);
   }
-  const archPath = join66(libraryDir, "architecture.md");
-  if (!existsSync41(archPath)) {
+  const archPath = join67(libraryDir, "architecture.md");
+  if (!existsSync42(archPath)) {
     writeFileSync30(
       archPath,
       "# Architecture\n\n<!-- Describe your project's architecture here. This context is injected into agent dispatch prompts. -->\n"
     );
     created.push(archPath);
   }
-  const learningsPath = join66(libraryDir, "learnings.md");
-  if (!existsSync41(learningsPath)) {
+  const learningsPath = join67(libraryDir, "learnings.md");
+  if (!existsSync42(learningsPath)) {
     writeFileSync30(
       learningsPath,
       "# Learnings\n\n<!-- Task summaries are automatically appended here by the orchestrator. -->\n"
@@ -111051,12 +111524,12 @@ function scaffoldLibraryStubs(dir) {
 }
 function scaffoldValidationContract(dir) {
   const created = [];
-  const tasksDir = join66(dir, ".tasks");
-  if (!existsSync41(tasksDir)) {
-    mkdirSync34(tasksDir, { recursive: true });
+  const tasksDir = join67(dir, ".tasks");
+  if (!existsSync42(tasksDir)) {
+    mkdirSync35(tasksDir, { recursive: true });
   }
-  const contractPath = join66(tasksDir, "validation-contract.md");
-  if (!existsSync41(contractPath)) {
+  const contractPath = join67(tasksDir, "validation-contract.md");
+  if (!existsSync42(contractPath)) {
     writeFileSync30(
       contractPath,
       "# Validation Contract\n\n<!-- Define assertions that the validator agent will verify. Example: -->\n<!-- - VAL-001: All tests pass -->\n<!-- - VAL-002: No TypeScript errors -->\n<!-- - VAL-003: Lint passes with zero warnings -->\n"
@@ -111067,11 +111540,11 @@ function scaffoldValidationContract(dir) {
 }
 function scaffoldAgentsMd(dir, name) {
   const created = [];
-  const agentsTemplatePath = resolve36(__dirname4, "..", "..", "..", "templates", "AGENTS.md");
-  if (existsSync41(agentsTemplatePath)) {
-    const agentsPath = join66(dir, "AGENTS.md");
-    if (!existsSync41(agentsPath)) {
-      const content = readFileSync42(agentsTemplatePath, "utf-8").replace(/{{name}}/g, name);
+  const agentsTemplatePath = resolve37(__dirname4, "..", "..", "..", "templates", "AGENTS.md");
+  if (existsSync42(agentsTemplatePath)) {
+    const agentsPath = join67(dir, "AGENTS.md");
+    if (!existsSync42(agentsPath)) {
+      const content = readFileSync43(agentsTemplatePath, "utf-8").replace(/{{name}}/g, name);
       writeFileSync30(agentsPath, content);
       created.push(agentsPath);
     }
@@ -111090,7 +111563,7 @@ function scaffoldTeamWorkspace(dir, name) {
 }
 function scaffoldMissionsWorkspace(dir, name) {
   const created = [];
-  const skillsDir = join66(dir, ".tmux-ide", "skills");
+  const skillsDir = join67(dir, ".tmux-ide", "skills");
   created.push(...copyTemplateSkills(skillsDir));
   created.push(...scaffoldTeamWorkspace(dir, name));
   return created;
@@ -111106,11 +111579,11 @@ async function init({
     outputError(`workspace config already exists at ${context.configPath}`, "EXISTS");
   }
   if (template) {
-    const templatePath = resolve36(__dirname4, "..", "..", "..", "templates", `${template}.yml`);
-    if (!existsSync41(templatePath)) {
+    const templatePath = resolve37(__dirname4, "..", "..", "..", "templates", `${template}.yml`);
+    if (!existsSync42(templatePath)) {
       outputError(`Template "${template}" not found`, "NOT_FOUND");
     }
-    let content = readFileSync42(templatePath, "utf-8");
+    let content = readFileSync43(templatePath, "utf-8");
     const name2 = basename26(dir);
     content = content.replace(/^name: .+/m, `name: ${name2}`);
     const yaml6 = (await import("js-yaml")).default;
@@ -111122,11 +111595,11 @@ async function init({
       created = scaffoldMissionsWorkspace(dir, name2);
     } else if (isTeamTemplate(template)) {
       created = [
-        ...copyTemplateSkills(join66(dir, ".tmux-ide", "skills")),
+        ...copyTemplateSkills(join67(dir, ".tmux-ide", "skills")),
         ...scaffoldTeamWorkspace(dir, name2)
       ];
     } else {
-      created = copyTemplateSkills(join66(dir, ".tmux-ide", "skills"));
+      created = copyTemplateSkills(join67(dir, ".tmux-ide", "skills"));
     }
     if (json3) {
       console.log(JSON.stringify({ created: true, template, name: name2, paths: created }));
@@ -111153,8 +111626,8 @@ async function init({
       console.log("Edit it to customize, then run: tmux-ide");
     }
   } else {
-    const templatePath = resolve36(__dirname4, "..", "..", "..", "templates", "default.yml");
-    let content = readFileSync42(templatePath, "utf-8");
+    const templatePath = resolve37(__dirname4, "..", "..", "..", "templates", "default.yml");
+    let content = readFileSync43(templatePath, "utf-8");
     content = content.replace(/^name: .+/m, `name: ${name}`);
     const yaml6 = (await import("js-yaml")).default;
     const workspace = WorkspaceConfigV1SchemaZ.parse(yaml6.load(content));
@@ -111168,8 +111641,8 @@ async function init({
       console.log("Edit it to configure your workspace, then run: tmux-ide");
     }
   }
-  const skillsDir = join66(dir, ".tmux-ide", "skills");
-  if (!existsSync41(skillsDir)) {
+  const skillsDir = join67(dir, ".tmux-ide", "skills");
+  if (!existsSync42(skillsDir)) {
     const created = copyTemplateSkills(skillsDir);
     if (created.length > 0 && !json3) {
       console.log("Copied built-in skill templates to .tmux-ide/skills/");
@@ -111186,7 +111659,7 @@ var init_init = __esm({
     init_legacy_config_migration();
     init_config_context();
     init_src2();
-    __dirname4 = dirname49(fileURLToPath13(import.meta.url));
+    __dirname4 = dirname50(fileURLToPath13(import.meta.url));
   }
 });
 
@@ -111195,9 +111668,9 @@ var stop_exports = {};
 __export(stop_exports, {
   stop: () => stop
 });
-import { resolve as resolve37 } from "node:path";
+import { resolve as resolve38 } from "node:path";
 async function stop(targetDir, { json: json3 } = {}) {
-  const dir = resolve37(targetDir ?? ".");
+  const dir = resolve38(targetDir ?? ".");
   const { sessionName: session } = await resolveProjectConfigContext(dir);
   stopSessionMonitor(session);
   const result2 = killSession(session);
@@ -111232,14 +111705,14 @@ __export(open_browser_exports, {
   resolveTerminalBrowser: () => resolveTerminalBrowser,
   validateBrowserOpen: () => validateBrowserOpen
 });
-import { accessSync as accessSync11, constants as constants20, realpathSync as realpathSync31, statSync as statSync30 } from "node:fs";
-import { delimiter as delimiter5, isAbsolute as isAbsolute37, join as join67, resolve as resolve38 } from "node:path";
+import { accessSync as accessSync11, constants as constants20, realpathSync as realpathSync32, statSync as statSync31 } from "node:fs";
+import { delimiter as delimiter6, isAbsolute as isAbsolute38, join as join68, resolve as resolve39 } from "node:path";
 import { homedir as homedir11 } from "node:os";
 function resolveTerminalBrowser(environment = process.env, platform2 = process.platform) {
   const configured = environment.TMUX_IDE_TERMINAL_BROWSER_BIN;
   const home = environment.HOME ?? homedir11();
-  const bundled = platform2 === "darwin" && isAbsolute37(home) ? [
-    join67(
+  const bundled = platform2 === "darwin" && isAbsolute38(home) ? [
+    join68(
       home,
       "Library",
       "Application Support",
@@ -111254,14 +111727,14 @@ function resolveTerminalBrowser(environment = process.env, platform2 = process.p
   ] : [];
   const candidates = configured ? [configured] : [
     ...bundled,
-    ...(environment.PATH ?? "").split(delimiter5).filter(isAbsolute37).map((dir) => join67(dir, "terminal-browser"))
+    ...(environment.PATH ?? "").split(delimiter6).filter(isAbsolute38).map((dir) => join68(dir, "terminal-browser"))
   ];
   for (const candidate of candidates) {
     try {
-      if (!isAbsolute37(candidate)) continue;
+      if (!isAbsolute38(candidate)) continue;
       accessSync11(candidate, constants20.X_OK);
-      const path2 = realpathSync31(candidate);
-      if (statSync30(path2).isFile()) return path2;
+      const path2 = realpathSync32(candidate);
+      if (statSync31(path2).isFile()) return path2;
     } catch {
     }
   }
@@ -111377,7 +111850,7 @@ function openPaneArgs(target, options, environment, cwd, namespace, command3, fo
     "-l",
     `${options.size ?? "50"}%`
   ];
-  args.push("-c", resolve38(cwd), "-P", "-F", format);
+  args.push("-c", resolve39(cwd), "-P", "-F", format);
   const childEnvironment = { ...namespace };
   for (const key2 of [
     "PATH",
@@ -111475,15 +111948,15 @@ __export(open_reader_exports, {
   createReaderPane: () => createReaderPane,
   openReader: () => openReader
 });
-import { realpathSync as realpathSync32, statSync as statSync31 } from "node:fs";
-import { relative as relative12, resolve as resolve39 } from "node:path";
+import { realpathSync as realpathSync33, statSync as statSync32 } from "node:fs";
+import { relative as relative12, resolve as resolve40 } from "node:path";
 function classifyOpenTarget(arg, cwd, fs2 = {
-  realpath: (path2) => realpathSync32(path2),
-  isFile: (path2) => statSync31(path2).isFile()
+  realpath: (path2) => realpathSync33(path2),
+  isFile: (path2) => statSync32(path2).isFile()
 }) {
   if (arg === void 0 || SCHEME_URL.test(arg) || !MARKDOWN_ARGUMENT.test(arg))
     return { kind: "browser" };
-  const named = resolve39(cwd, arg);
+  const named = resolve40(cwd, arg);
   const display = relative12(cwd, named) || named;
   let path2;
   try {
@@ -111574,9 +112047,9 @@ var attach_exports = {};
 __export(attach_exports, {
   attach: () => attach
 });
-import { resolve as resolve40 } from "node:path";
+import { resolve as resolve41 } from "node:path";
 async function attach(targetDir, { json: _json } = {}) {
-  const dir = resolve40(targetDir ?? ".");
+  const dir = resolve41(targetDir ?? ".");
   const { sessionName: session } = await resolveProjectConfigContext(dir);
   const state = getSessionState(session);
   if (!state.running) {
@@ -111595,7 +112068,7 @@ var init_attach = __esm({
 });
 
 // packages/daemon/src/lib/daemon-service-manager.ts
-import { execFile as execFile17 } from "node:child_process";
+import { execFile as execFile18 } from "node:child_process";
 function createDaemonServiceManager(plan, run = runCommand2) {
   const launchd = plan.manager === "launchd";
   const file = launchd ? "/bin/launchctl" : "systemctl";
@@ -111691,8 +112164,8 @@ var runCommand2, DaemonServiceManagerError;
 var init_daemon_service_manager = __esm({
   "packages/daemon/src/lib/daemon-service-manager.ts"() {
     "use strict";
-    runCommand2 = (file, args) => new Promise((resolve47) => {
-      execFile17(
+    runCommand2 = (file, args) => new Promise((resolve48) => {
+      execFile18(
         file,
         [...args],
         {
@@ -111701,7 +112174,7 @@ var init_daemon_service_manager = __esm({
           maxBuffer: 256 * 1024,
           env: { ...process.env, LC_ALL: "C", LANG: "C" }
         },
-        (error, stdout, stderr) => resolve47({
+        (error, stdout, stderr) => resolve48({
           code: error ? typeof error.code === "number" ? error.code : null : 0,
           stdout,
           stderr
@@ -111724,7 +112197,7 @@ var init_daemon_service_manager = __esm({
 
 // packages/daemon/src/lib/daemon-service-plan.ts
 import { createHash as createHash36 } from "node:crypto";
-import { isAbsolute as isAbsolute38, join as join68 } from "node:path";
+import { isAbsolute as isAbsolute39, join as join69 } from "node:path";
 function safeValue(value, name) {
   if (!value || [...value].some((char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127))
     throw new TypeError(`${name} must be nonempty and contain no control characters`);
@@ -111732,7 +112205,7 @@ function safeValue(value, name) {
 }
 function absolute(value, name) {
   safeValue(value, name);
-  if (!isAbsolute38(value)) throw new TypeError(`${name} must be an absolute path`);
+  if (!isAbsolute39(value)) throw new TypeError(`${name} must be an absolute path`);
   return value;
 }
 function xml(value) {
@@ -111756,8 +112229,8 @@ function planDaemonService(options) {
   const executable = absolute(options.executable, "Stable CLI executable");
   const identity4 = createHash36("sha256").update(absolute(namespace.daemonInfoDir, "Daemon state directory")).digest("hex").slice(0, 24);
   const supervisionId = `tmux-ide.${identity4}`;
-  const stdoutPath = join68(namespace.daemonInfoDir, "service.stdout.log");
-  const stderrPath = join68(namespace.daemonInfoDir, "service.stderr.log");
+  const stdoutPath = join69(namespace.daemonInfoDir, "service.stdout.log");
+  const stderrPath = join69(namespace.daemonInfoDir, "service.stderr.log");
   const environment = {
     HOME: home,
     PATH: safeValue(options.path, "Service PATH"),
@@ -111774,7 +112247,7 @@ function planDaemonService(options) {
   const shared2 = {
     supervisionId,
     executable,
-    recordPath: join68(namespace.daemonInfoDir, "service.json"),
+    recordPath: join69(namespace.daemonInfoDir, "service.json"),
     stdoutPath,
     stderrPath
   };
@@ -111785,7 +112258,7 @@ function planDaemonService(options) {
       ...shared2,
       manager: "launchd",
       target: `gui/${options.uid}/${label4}`,
-      unitPath: join68(home, "Library", "LaunchAgents", `${label4}.plist`),
+      unitPath: join69(home, "Library", "LaunchAgents", `${label4}.plist`),
       contents: `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
@@ -111804,14 +112277,14 @@ function planDaemonService(options) {
 `
     });
   }
-  const configHome = absolute(options.configHome ?? join68(home, ".config"), "Config directory");
+  const configHome = absolute(options.configHome ?? join69(home, ".config"), "Config directory");
   const target = `${supervisionId}.service`;
   const workingDirectory = `${home.replace(/%/gu, "%%")}/.`;
   return Object.freeze({
     ...shared2,
     manager: "systemd",
     target,
-    unitPath: join68(configHome, "systemd", "user", target),
+    unitPath: join69(configHome, "systemd", "user", target),
     contents: `[Unit]
 Description=tmux-ide canonical user daemon
 StartLimitIntervalSec=60
@@ -111853,19 +112326,19 @@ import {
   openSync as openSync14,
   closeSync as closeSync14,
   fstatSync as fstatSync11,
-  mkdirSync as mkdirSync35,
-  readFileSync as readFileSync43,
+  mkdirSync as mkdirSync36,
+  readFileSync as readFileSync44,
   unlinkSync as unlinkSync10,
   writeFileSync as writeFileSync31,
-  renameSync as renameSync24,
-  rmSync as rmSync7,
-  realpathSync as realpathSync33,
+  renameSync as renameSync25,
+  rmSync as rmSync8,
+  realpathSync as realpathSync34,
   linkSync as linkSync4
 } from "node:fs";
 import { randomUUID as randomUUID53 } from "node:crypto";
-import { dirname as dirname50, join as join69 } from "node:path";
+import { dirname as dirname51, join as join70 } from "node:path";
 import { homedir as homedir12 } from "node:os";
-import { z as z153 } from "zod";
+import { z as z154 } from "zod";
 function defaults() {
   const namespace = resolveRuntimeNamespace();
   return {
@@ -111883,7 +112356,7 @@ function defaults() {
     reserve: reserveCanonicalDaemonSupervision,
     release: releaseCanonicalDaemonSupervision,
     probe: probeCanonicalDaemonIdentity,
-    recordPath: join69(dirname50(getCanonicalDaemonInfoPath()), "service.json"),
+    recordPath: join70(dirname51(getCanonicalDaemonInfoPath()), "service.json"),
     waitMs: 3e4
   };
 }
@@ -111897,7 +112370,7 @@ function ownedFile(path2) {
     const stat3 = fstatSync11(descriptor);
     if (!stat3.isFile() || stat3.uid !== process.getuid?.() || (stat3.mode & 18) !== 0 || stat3.size > 128 * 1024)
       refused(`Service file is not a bounded, user-owned regular file: ${path2}`);
-    return readFileSync43(descriptor, "utf8");
+    return readFileSync44(descriptor, "utf8");
   } catch (error) {
     if (error.code === "ENOENT") return null;
     throw error;
@@ -111936,7 +112409,7 @@ async function manageDaemonService(action, executable, deps2 = defaults()) {
   };
   const inspectManager = async () => {
     const state = await manager.inspect();
-    if (state.loaded && (!state.definitionPath || realpathSync33(state.definitionPath) !== realpathSync33(plan.unitPath)))
+    if (state.loaded && (!state.definitionPath || realpathSync34(state.definitionPath) !== realpathSync34(plan.unitPath)))
       refused("The service manager loaded a different definition; refusing to control it");
     return state;
   };
@@ -111958,7 +112431,7 @@ async function manageDaemonService(action, executable, deps2 = defaults()) {
             instanceId: state.info.instanceId
           };
       }
-      await new Promise((resolve47) => setTimeout(resolve47, 100));
+      await new Promise((resolve48) => setTimeout(resolve48, 100));
     } while (Date.now() < deadline);
     refused(
       "Service did not publish a verified daemon before the deadline; inspect service logs, then retry restart or remove"
@@ -112003,7 +112476,7 @@ async function manageDaemonService(action, executable, deps2 = defaults()) {
         { flag: "wx", mode: 384 }
       );
       wroteRecord = true;
-      mkdirSync35(dirname50(plan.unitPath), { recursive: true, mode: 448 });
+      mkdirSync36(dirname51(plan.unitPath), { recursive: true, mode: 448 });
       const unitStage = `${plan.unitPath}.${randomUUID53()}.tmp`;
       writeFileSync31(unitStage, contents, { flag: "wx", mode: 384 });
       try {
@@ -112021,7 +112494,7 @@ async function manageDaemonService(action, executable, deps2 = defaults()) {
       let stopped = await inspectManager();
       const stopDeadline = Date.now() + deps2.waitMs;
       while ((stopped.active || stopped.pid !== null) && Date.now() < stopDeadline) {
-        await new Promise((resolve47) => setTimeout(resolve47, 100));
+        await new Promise((resolve48) => setTimeout(resolve48, 100));
         stopped = await inspectManager();
       }
       if (stopped.active || stopped.pid !== null)
@@ -112033,9 +112506,9 @@ async function manageDaemonService(action, executable, deps2 = defaults()) {
       try {
         if (ownedFile(plan.recordPath) !== previousRecord)
           refused("Service ownership record changed during removal");
-        renameSync24(temporaryRecord, plan.recordPath);
+        renameSync25(temporaryRecord, plan.recordPath);
       } finally {
-        rmSync7(temporaryRecord, { force: true });
+        rmSync8(temporaryRecord, { force: true });
       }
       if (ownedFile(plan.unitPath) !== null) unlinkSync10(plan.unitPath);
       await manager.reload();
@@ -112075,11 +112548,11 @@ var init_daemon_service = __esm({
     init_runtime_namespace();
     init_errors2();
     init_private_operation_lock();
-    RecordSchema = z153.strictObject({
-      version: z153.literal(1),
-      removing: z153.boolean().optional(),
-      executable: z153.string().min(1),
-      contents: z153.string().min(1).max(64 * 1024)
+    RecordSchema = z154.strictObject({
+      version: z154.literal(1),
+      removing: z154.boolean().optional(),
+      executable: z154.string().min(1),
+      contents: z154.string().min(1).max(64 * 1024)
     });
   }
 });
@@ -112100,11 +112573,11 @@ async function restartCanonicalDaemon(options = {}, deps2 = defaults2) {
   );
   const timer = setTimeout(() => controller.abort(timeout), timeoutMs);
   const signal = controller.signal;
-  const wait = (operation) => new Promise((resolve47, reject4) => {
+  const wait = (operation) => new Promise((resolve48, reject4) => {
     const abort = () => reject4(signal.reason);
     if (signal.aborted) return abort();
     signal.addEventListener("abort", abort, { once: true });
-    operation.then(resolve47, reject4).finally(() => signal.removeEventListener("abort", abort));
+    operation.then(resolve48, reject4).finally(() => signal.removeEventListener("abort", abort));
   });
   const verified = async (info) => {
     const read = async (path2) => {
@@ -112210,14 +112683,14 @@ var init_restart_canonical_daemon = __esm({
     defaults2 = {
       inspect: inspectCanonicalDaemonInfo,
       fetch,
-      sleep: (ms, signal) => new Promise((resolve47, reject4) => {
+      sleep: (ms, signal) => new Promise((resolve48, reject4) => {
         const abort = () => {
           clearTimeout(timer);
           reject4(signal.reason);
         };
         const timer = setTimeout(() => {
           signal.removeEventListener("abort", abort);
-          resolve47();
+          resolve48();
         }, ms);
         if (signal.aborted) abort();
         else signal.addEventListener("abort", abort, { once: true });
@@ -112656,27 +113129,27 @@ __export(skill_sync_exports, {
   syncSkill: () => syncSkill,
   versionMarker: () => versionMarker
 });
-import { existsSync as existsSync42, mkdirSync as mkdirSync36, readFileSync as readFileSync44, writeFileSync as writeFileSync32 } from "node:fs";
-import { dirname as dirname51, join as join70 } from "node:path";
+import { existsSync as existsSync43, mkdirSync as mkdirSync37, readFileSync as readFileSync45, writeFileSync as writeFileSync32 } from "node:fs";
+import { dirname as dirname52, join as join71 } from "node:path";
 import { fileURLToPath as fileURLToPath14 } from "node:url";
 function claudeDir() {
   return resolveRuntimeNamespace().claudeDir;
 }
 function skillTargetDir() {
-  return runtimeOwnedPath(join70(claudeDir(), "skills", "tmux-ide"));
+  return runtimeOwnedPath(join71(claudeDir(), "skills", "tmux-ide"));
 }
 function skillTargetFile() {
-  return join70(skillTargetDir(), "SKILL.md");
+  return join71(skillTargetDir(), "SKILL.md");
 }
 function defaultSkillSource() {
-  const here = dirname51(fileURLToPath14(import.meta.url));
+  const here = dirname52(fileURLToPath14(import.meta.url));
   const candidates = [
-    join70(here, "../skill/SKILL.md"),
+    join71(here, "../skill/SKILL.md"),
     // bundled bin/cli.js → repo root
-    join70(here, "../../../../skill/SKILL.md")
+    join71(here, "../../../../skill/SKILL.md")
     // dev src/lib → repo root
   ];
-  return candidates.find((c) => existsSync42(c)) ?? candidates[0];
+  return candidates.find((c) => existsSync43(c)) ?? candidates[0];
 }
 function versionMarker(version) {
   return `<!-- tmux-ide-skill-version: ${version} -->`;
@@ -112690,10 +113163,10 @@ function rewriteVersionMarker(content, version) {
   return content.replace(VERSION_MARKER_RE, versionMarker(version));
 }
 function installedSkillVersion(dir = skillTargetDir()) {
-  const file = join70(dir, "SKILL.md");
-  if (!existsSync42(file)) return null;
+  const file = join71(dir, "SKILL.md");
+  if (!existsSync43(file)) return null;
   try {
-    return parseSkillVersion(readFileSync44(file, "utf-8"));
+    return parseSkillVersion(readFileSync45(file, "utf-8"));
   } catch {
     return null;
   }
@@ -112704,14 +113177,14 @@ function syncSkill({
 } = {}) {
   if (resolveRuntimeNamespace().development)
     throw new Error("Automatic skill sync is disabled in development instances");
-  const rendered = rewriteVersionMarker(readFileSync44(source, "utf-8"), version);
+  const rendered = rewriteVersionMarker(readFileSync45(source, "utf-8"), version);
   const dir = skillTargetDir();
-  const target = join70(dir, "SKILL.md");
-  const existing = existsSync42(target) ? readFileSync44(target, "utf-8") : null;
+  const target = join71(dir, "SKILL.md");
+  const existing = existsSync43(target) ? readFileSync45(target, "utf-8") : null;
   if (existing === rendered) {
     return { action: "unchanged", path: target, to: version };
   }
-  mkdirSync36(dir, { recursive: true });
+  mkdirSync37(dir, { recursive: true });
   writeFileSync32(target, rendered, "utf-8");
   if (existing === null) return { action: "installed", path: target, to: version };
   return { action: "updated", path: target, from: parseSkillVersion(existing), to: version };
@@ -112731,6 +113204,10 @@ var init_skill_sync = __esm({
 var doctor_exports = {};
 __export(doctor_exports, {
   agentIntegrationRows: () => agentIntegrationRows,
+  chatAgentRow: () => chatAgentRow,
+  chatAgentRows: () => chatAgentRows,
+  claudeCodeRow: () => claudeCodeRow,
+  claudeLoginRow: () => claudeLoginRow,
   daemonProvenanceRow: () => daemonProvenanceRow,
   doctor: () => doctor,
   hooksTargetRow: () => hooksTargetRow,
@@ -112743,9 +113220,9 @@ __export(doctor_exports, {
   workspaceConfigRow: () => workspaceConfigRow
 });
 import { execSync as execSync3, execFileSync as execFileSync24 } from "node:child_process";
-import { accessSync as accessSync13, constants as constants22, existsSync as existsSync43, mkdtempSync, realpathSync as realpathSync34, rmSync as rmSync8 } from "node:fs";
+import { accessSync as accessSync13, constants as constants22, existsSync as existsSync44, mkdtempSync, realpathSync as realpathSync35, rmSync as rmSync9 } from "node:fs";
 import { tmpdir } from "node:os";
-import { delimiter as delimiter6, resolve as resolve41, dirname as dirname52, join as join71 } from "node:path";
+import { delimiter as delimiter7, resolve as resolve42, dirname as dirname53, join as join72 } from "node:path";
 import { fileURLToPath as fileURLToPath15 } from "node:url";
 function agentIntegrationRows(agents) {
   return presentAgents(agents).map((agent) => {
@@ -112766,6 +113243,78 @@ function agentIntegrationRows(agents) {
       optional: true
     };
   });
+}
+function claudeCodeRow(check2) {
+  const label4 = "Claude Code for chat";
+  return check2.ok ? { label: label4, pass: true, detail: `${check2.path} ${check2.version}`, optional: true } : { label: label4, pass: false, detail: check2.reason, optional: true };
+}
+function chatAgentRow(resolved2, answer, install = null) {
+  const label4 = "chat agent (Claude Code)";
+  const fail5 = (detail) => ({ label: label4, pass: false, detail, optional: true });
+  if (install !== null && !install.ok) return fail5(install.reason);
+  const which = resolved2.source === "shared" ? `claude-agent-acp ${resolved2.version} (${resolved2.dir})` : "claude-agent-acp from the PATH";
+  const stale = resolved2.source === "shared" && resolved2.version !== CLAUDE_AGENT_VERSION ? `; ${CLAUDE_AGENT_FIX} installs ${CLAUDE_AGENT_VERSION}` : "";
+  if (answer === null) return fail5(`${which} \u2014 not checked: chat needs Claude Code first${stale}`);
+  switch (answer.kind) {
+    case "ready":
+      return {
+        label: label4,
+        pass: true,
+        detail: `${which} \u2014 starts a session${stale}`,
+        optional: true
+      };
+    case "session_refused":
+      return fail5(`${which} \u2014 started, but refused a session: ${answer.message}${stale}`);
+    case "silent":
+      return fail5(
+        `${which} \u2014 didn't answer ${answer.step === "initialize" ? "initialize" : "session/new"} in ${Math.round(answer.afterMs / 1e3)} s${stale}`
+      );
+    case "not_started": {
+      const failure4 = startFailureText(CLAUDE_AGENT_START_HELP, answer.exit);
+      return fail5(answer.stderr ? `${failure4} It said: ${answer.stderr}` : failure4);
+    }
+  }
+}
+function claudeLoginRow(report3) {
+  const label4 = "Claude login for chat";
+  switch (report3.kind) {
+    case "signed_out":
+      return {
+        label: label4,
+        pass: false,
+        detail: "signed out \u2014 run claude and log in, then start a new chat",
+        optional: true
+      };
+    case "unknown":
+      return {
+        label: label4,
+        pass: false,
+        detail: `${report3.reason} \u2014 chats need Claude Code installed and logged in`,
+        optional: true
+      };
+    default:
+      return { label: label4, pass: true, detail: report3.label, optional: true };
+  }
+}
+async function chatAgentRows(options) {
+  const { env } = options;
+  const dir = options.dir ?? claudeAgentDir(env);
+  const install = options.install ?? ((target) => installClaudeAgent({ dir: target, env }));
+  const probe = options.probe ?? ((launch2) => probeClaudeAgent(launch2, { cwd: tmpdir() }));
+  const before = resolveClaudeAgentCommand({ dir });
+  const current = before.source === "shared" && before.version === CLAUDE_AGENT_VERSION;
+  const installed = options.fix && !current ? await install(dir) : null;
+  const claude = checkClaudeVersion(await findClaude(env));
+  const resolved2 = resolveClaudeAgentCommand({ dir });
+  const [answer, login] = await Promise.all([
+    claude.ok ? probe({
+      command: resolved2.command,
+      args: resolved2.args,
+      env: claudeAgentEnv(env, claude.path)
+    }) : Promise.resolve(null),
+    (options.probeLogin ?? ((loginEnv) => probeClaudeLogin({ env: loginEnv })))(env)
+  ]);
+  return [claudeCodeRow(claude), chatAgentRow(resolved2, answer, installed), claudeLoginRow(login)];
 }
 function hooksTargetRow(facts) {
   const label4 = "Claude hooks target writable";
@@ -112801,12 +113350,12 @@ function notifierRow(present) {
     optional: true
   };
 }
-function daemonProvenanceRow(report2) {
+function daemonProvenanceRow(report3) {
   const label4 = "canonical daemon";
-  const historical = report2.logFiles.filter((f) => f.status === "historical").length;
+  const historical = report3.logFiles.filter((f) => f.status === "historical").length;
   const suffix = historical ? ` \u2014 ${historical} historical log file${historical === 1 ? "" : "s"} (see \`tmux-ide daemon info\`)` : "";
-  const d = report2.daemon;
-  switch (report2.status) {
+  const d = report3.daemon;
+  switch (report3.status) {
     case "running":
       return {
         label: label4,
@@ -112825,14 +113374,14 @@ function daemonProvenanceRow(report2) {
       return {
         label: label4,
         pass: false,
-        detail: `record invalid (${report2.record.status === "invalid" ? report2.record.reason : "unknown"})${suffix}`,
+        detail: `record invalid (${report3.record.status === "invalid" ? report3.record.reason : "unknown"})${suffix}`,
         optional: true
       };
     default:
       return {
         label: label4,
         pass: true,
-        detail: report2.record.status === "reserved" ? `not running (reserved for supervisor ${report2.record.supervisionId})${suffix}` : `not running${suffix}`,
+        detail: report3.record.status === "reserved" ? `not running (reserved for supervisor ${report3.record.supervisionId})${suffix}` : `not running${suffix}`,
         optional: true
       };
   }
@@ -112912,12 +113461,12 @@ function snapshotRow(snapshot3, liveSessions2, nowMs, serverStartMs = null) {
   return { label: label4, pass: true, detail: `${age}, covers every running session`, optional: true };
 }
 function firstOnPath(name) {
-  for (const directory2 of (process.env.PATH ?? "").split(delimiter6)) {
+  for (const directory2 of (process.env.PATH ?? "").split(delimiter7)) {
     if (!directory2) continue;
-    const candidate = join71(directory2, name);
+    const candidate = join72(directory2, name);
     try {
       accessSync13(candidate, constants22.X_OK);
-      return realpathSync34(candidate);
+      return realpathSync35(candidate);
     } catch {
     }
   }
@@ -112926,7 +113475,7 @@ function firstOnPath(name) {
 function safeBundledTmux() {
   try {
     const bundled = resolveBundledTmux();
-    return bundled ? realpathSync34(bundled) : null;
+    return bundled ? realpathSync35(bundled) : null;
   } catch {
     return null;
   }
@@ -112978,14 +113527,14 @@ function runTmuxFeatureProbes(executable) {
     let scratch = null;
     return (args) => {
       scratch ??= (() => {
-        const dir = mkdtempSync(join71(tmpdir(), "tmi-doctor-"));
-        const prefix = ["-S", join71(dir, "s"), "-f", "/dev/null"];
+        const dir = mkdtempSync(join72(tmpdir(), "tmi-doctor-"));
+        const prefix = ["-S", join72(dir, "s"), "-f", "/dev/null"];
         cleanups.push(() => {
           try {
             run(prefix)(["kill-server"]);
           } catch {
           }
-          rmSync8(dir, { recursive: true, force: true });
+          rmSync9(dir, { recursive: true, force: true });
         });
         run(prefix)(["new-session", "-d", "-s", "probe"]);
         return { dir, prefix };
@@ -113000,12 +113549,12 @@ function runTmuxFeatureProbes(executable) {
   }
 }
 function tmuxServerSocketRow(environment, uid) {
-  const defaultDirectory = join71("/tmp", `tmux-${String(uid)}`);
+  const defaultDirectory = join72("/tmp", `tmux-${String(uid)}`);
   const explicitPath = environment[TMUX_SOCKET_PATH_ENV];
   const explicitName = environment.TMUX_IDE_TMUX_SOCKET_NAME;
-  const daemonSocket = explicitPath ? explicitPath : join71(defaultDirectory, explicitName ? explicitName : "default");
+  const daemonSocket = explicitPath ? explicitPath : join72(defaultDirectory, explicitName ? explicitName : "default");
   const insideTmux = /^(.*),[0-9]+,[0-9]+$/u.exec(environment.TMUX ?? "")?.[1];
-  const shellSocket = insideTmux ?? join71(environment.TMUX_TMPDIR || "/tmp", `tmux-${String(uid)}`, "default");
+  const shellSocket = insideTmux ?? join72(environment.TMUX_TMPDIR || "/tmp", `tmux-${String(uid)}`, "default");
   const same7 = (left, right) => left.replace(/^\/private\/tmp\//u, "/tmp/") === right.replace(/^\/private\/tmp\//u, "/tmp/");
   if (explicitPath || explicitName || same7(shellSocket, daemonSocket))
     return {
@@ -113050,9 +113599,19 @@ async function workspaceConfigRow(projectDir) {
   }
 }
 async function doctor({
-  json: json3
+  json: json3,
+  agents,
+  fix
 } = {}) {
   const checks = [];
+  if (agents) {
+    checks.push(
+      ...await chatAgentRows({ fix: fix === true, env: agentEnvironment(process.env) }),
+      ...agentIntegrationRows(discoverAgents())
+    );
+    report(checks, json3);
+    return;
+  }
   checks.push(
     check("tmux version \u2265 3.7", () => {
       const executable = resolveTmuxExecutable();
@@ -113081,16 +113640,16 @@ async function doctor({
       { optional: true }
     )
   );
-  checks.push(await workspaceConfigRow(resolve41(".")));
+  checks.push(await workspaceConfigRow(resolve42(".")));
   checks.push(
     check(
       "TUI surfaces (cockpit / widgets)",
       () => {
-        const here = dirname52(fileURLToPath15(import.meta.url));
+        const here = dirname53(fileURLToPath15(import.meta.url));
         const checkoutEntry = [
-          resolve41(here, "../packages/daemon/src/tui/team/index.tsx"),
-          resolve41(here, "tui/team/index.tsx")
-        ].find(existsSync43);
+          resolve42(here, "../packages/daemon/src/tui/team/index.tsx"),
+          resolve42(here, "tui/team/index.tsx")
+        ].find(existsSync44);
         const binary = findCompiledTui();
         if (checkoutEntry && hasDevelopmentTuiSource(checkoutEntry) && isBunAvailable()) {
           return "dev checkout (bun)";
@@ -113132,10 +113691,10 @@ async function doctor({
   checks.push(
     (() => {
       const settingsPath = claudeSettingsPath();
-      const fileExists2 = existsSync43(settingsPath);
-      let probe = fileExists2 ? settingsPath : dirname52(settingsPath);
-      while (!existsSync43(probe)) {
-        const parent = dirname52(probe);
+      const fileExists2 = existsSync44(settingsPath);
+      let probe = fileExists2 ? settingsPath : dirname53(settingsPath);
+      while (!existsSync44(probe)) {
+        const parent = dirname53(probe);
         if (parent === probe) break;
         probe = parent;
       }
@@ -113197,7 +113756,11 @@ async function doctor({
   if (process.platform === "darwin" && readNotificationPrefs().macos) {
     checks.push(notifierRow(resolveNativeMacosNotifierPath() !== null));
   }
+  checks.push(...await chatAgentRows({ fix: false, env: agentEnvironment(process.env) }));
   checks.push(...agentIntegrationRows(discoverAgents()));
+  report(checks, json3);
+}
+function report(checks, json3) {
   const allPass = checks.every((c) => c.pass || c.optional);
   if (json3) {
     console.log(JSON.stringify({ ok: allPass, checks }, null, 2));
@@ -113229,6 +113792,10 @@ var init_doctor = __esm({
     init_notify();
     init_resolved_config();
     init_node_requirement();
+    init_claude_agent_command();
+    init_chat_session();
+    init_agent_env();
+    init_claude_login();
     init_daemon_provenance();
     DAY_MS = 24 * 60 * 60 * 1e3;
   }
@@ -113295,8 +113862,8 @@ async function createSshDaemonRelay(options) {
   const requests = /* @__PURE__ */ new Set();
   let disposed = false, starting = false, listenerClosed = false, pending = 0, admitted = 0;
   let finish;
-  const closed = new Promise((resolve47) => {
-    finish = resolve47;
+  const closed = new Promise((resolve48) => {
+    finish = resolve48;
   });
   const maybeClosed = () => {
     if (disposed && listenerClosed && sockets.size === 0 && pending === 0 && requests.size === 0)
@@ -113351,7 +113918,7 @@ async function createSshDaemonRelay(options) {
   const authenticate = async (lease) => {
     const timer = setTimeout(() => lease.controller.abort(), probeTimeout);
     try {
-      const actual = await new Promise((resolve47, reject4) => {
+      const actual = await new Promise((resolve48, reject4) => {
         const req = ownRequest(
           lease,
           request(
@@ -113380,7 +113947,7 @@ async function createSshDaemonRelay(options) {
                 try {
                   if (response3.statusCode !== 200 || !response3.complete || response3.headers.connection === "close")
                     throw refused2();
-                  resolve47(
+                  resolve48(
                     DaemonIdentitySchema.parse(JSON.parse(Buffer.concat(chunks).toString("utf8")))
                   );
                 } catch {
@@ -113394,7 +113961,7 @@ async function createSshDaemonRelay(options) {
         req.end();
       });
       if (!sameIdentity(actual, expected)) throw new IdentityMismatch();
-      await new Promise((resolve47) => setImmediate(resolve47));
+      await new Promise((resolve48) => setImmediate(resolve48));
       if (lease.retired || lease.controller.signal.aborted || !lease.agent.socket || lease.agent.socket.destroyed || lease.agent.socket.readableLength !== 0)
         throw refused2();
     } finally {
@@ -113568,13 +114135,13 @@ ${lines.join("")}\r
     throw refused2();
   }
   try {
-    await new Promise((resolve47, reject4) => {
+    await new Promise((resolve48, reject4) => {
       const cancelled = () => done(refused2());
       const done = (error) => {
         options.signal?.removeEventListener("abort", cancelled);
         server.removeListener("error", done);
         if (error) reject4(error);
-        else resolve47();
+        else resolve48();
       };
       server.once("error", done);
       options.signal?.addEventListener("abort", cancelled, { once: true });
@@ -113643,9 +114210,9 @@ __export(ssh_daemon_transport_exports, {
   openSshDaemonTransport: () => openSshDaemonTransport,
   probeSshDaemonIdentity: () => probeSshDaemonIdentity
 });
-import { spawn as spawn14 } from "node:child_process";
+import { spawn as spawn15 } from "node:child_process";
 import { createServer as createServer5 } from "node:net";
-import { z as z154 } from "zod";
+import { z as z155 } from "zod";
 function failure3(message2, code2 = "unavailable") {
   return new SshConnectionError(message2, code2);
 }
@@ -113676,7 +114243,7 @@ function stop2(child) {
 }
 async function allocatePort() {
   const server = createServer5();
-  return new Promise((resolve47, reject4) => {
+  return new Promise((resolve48, reject4) => {
     server.once("error", reject4);
     server.listen(0, "127.0.0.1", () => {
       const address = server.address();
@@ -113685,7 +114252,7 @@ async function allocatePort() {
         reject4(failure3("could not allocate local port"));
         return;
       }
-      server.close((error) => error ? reject4(error) : resolve47(address.port));
+      server.close((error) => error ? reject4(error) : resolve48(address.port));
     });
   });
 }
@@ -113730,16 +114297,16 @@ async function probeSshDaemonIdentity(baseUrl, daemon, signal, request3 = fetch)
   return parsed.success && parsed.data.status === "ok" && matches(parsed.data.daemon);
 }
 function cancellable(work, signal) {
-  return new Promise((resolve47, reject4) => {
+  return new Promise((resolve48, reject4) => {
     const abort = () => reject4(failure3("cancelled or timed out"));
     signal.addEventListener("abort", abort, { once: true });
-    work.then(resolve47, reject4).finally(() => signal.removeEventListener("abort", abort));
+    work.then(resolve48, reject4).finally(() => signal.removeEventListener("abort", abort));
     if (signal.aborted) abort();
   });
 }
 function discover(child, signal) {
   const sshFailure = observeSshFailure(child);
-  return new Promise((resolve47, reject4) => {
+  return new Promise((resolve48, reject4) => {
     const chunks = [];
     let bytes2 = 0;
     let settled = false;
@@ -113751,7 +114318,7 @@ function discover(child, signal) {
       if (error) {
         stop2(child);
         reject4(error);
-      } else resolve47(daemon);
+      } else resolve48(daemon);
     };
     const abort = () => finish(failure3("cancelled or timed out"));
     child.stdout?.on("data", (chunk) => {
@@ -113799,11 +114366,11 @@ function discover(child, signal) {
   });
 }
 function delay4(signal) {
-  return new Promise((resolve47) => {
+  return new Promise((resolve48) => {
     const done = () => {
       clearTimeout(timer);
       signal.removeEventListener("abort", done);
-      resolve47();
+      resolve48();
     };
     const timer = setTimeout(done, 50);
     signal.addEventListener("abort", done, { once: true });
@@ -113878,14 +114445,14 @@ async function openSshDaemonTransport(options, dependencies = defaults3) {
     child.stdout?.resume();
     const sshFailure = observeSshFailure(child);
     child.once("exit", dispose2);
-    const tunnelClosed = new Promise((resolve47) => {
+    const tunnelClosed = new Promise((resolve48) => {
       child.once("close", () => {
         dispose2();
-        resolve47();
+        resolve48();
       });
       child.once("error", () => {
         dispose2();
-        resolve47();
+        resolve48();
       });
     });
     relay = await (dependencies.relay ?? createSshDaemonRelay)({
@@ -113926,16 +114493,16 @@ var init_ssh_daemon_transport = __esm({
     init_remote_tmux_command();
     init_ssh_daemon_relay();
     init_src2();
-    RemoteDaemonHandshakeSchema = z154.object({
-      version: z154.literal(1),
+    RemoteDaemonHandshakeSchema = z155.object({
+      version: z155.literal(1),
       daemon: CanonicalDaemonInfoSchema.strict().extend({
-        bindHostname: z154.enum(["127.0.0.1", "localhost", "::1", "0.0.0.0", "::"]),
-        authToken: z154.string().min(1).max(4096)
+        bindHostname: z155.enum(["127.0.0.1", "localhost", "::1", "0.0.0.0", "::"]),
+        authToken: z155.string().min(1).max(4096)
       })
     }).strict();
-    RemoteDaemonHandshakeFailureSchema = z154.strictObject({
-      version: z154.literal(1),
-      error: z154.strictObject({ code: z154.enum(["daemon-missing", "incompatible", "unavailable"]) })
+    RemoteDaemonHandshakeFailureSchema = z155.strictObject({
+      version: z155.literal(1),
+      error: z155.strictObject({ code: z155.enum(["daemon-missing", "incompatible", "unavailable"]) })
     });
     SshConnectionError = class extends Error {
       constructor(message2, code2 = "unavailable") {
@@ -113949,7 +114516,7 @@ var init_ssh_daemon_transport = __esm({
     };
     stoppedChildren = /* @__PURE__ */ new WeakSet();
     defaults3 = {
-      spawn: (args) => spawn14("ssh", args, { stdio: ["ignore", "pipe", "pipe"] }),
+      spawn: (args) => spawn15("ssh", args, { stdio: ["ignore", "pipe", "pipe"] }),
       allocatePort,
       probe: probeSshDaemonIdentity
     };
@@ -114233,45 +114800,45 @@ var init_plan = __esm({
 });
 
 // packages/daemon/src/tmux-upgrade/io.ts
-import { execFileSync as execFileSync25, spawn as spawn15 } from "node:child_process";
+import { execFileSync as execFileSync25, spawn as spawn16 } from "node:child_process";
 import {
   closeSync as closeSync15,
   fsyncSync as fsyncSync2,
-  mkdirSync as mkdirSync37,
+  mkdirSync as mkdirSync38,
   mkdtempSync as mkdtempSync2,
   openSync as openSync15,
-  readFileSync as readFileSync45,
+  readFileSync as readFileSync46,
   readlinkSync as readlinkSync6,
-  realpathSync as realpathSync35,
-  renameSync as renameSync25,
-  rmSync as rmSync9,
+  realpathSync as realpathSync36,
+  renameSync as renameSync26,
+  rmSync as rmSync10,
   writeFileSync as writeFileSync33,
   writeSync as writeSync5
 } from "node:fs";
 import { hostname as hostname4, tmpdir as tmpdir2 } from "node:os";
-import { dirname as dirname53, join as join72 } from "node:path";
+import { dirname as dirname54, join as join73 } from "node:path";
 import { createInterface as createInterface3 } from "node:readline/promises";
-import { z as z155 } from "zod";
+import { z as z156 } from "zod";
 function targetSocket(target, environment = process.env) {
   if (target.socketPath && target.socketName)
     throw new IdeError("Pass --socket-path or --socket-name, not both.", {
       code: "USAGE",
       exitCode: 2
     });
-  const directory2 = join72(environment.TMUX_TMPDIR || "/tmp", `tmux-${process.getuid?.() ?? 0}`);
+  const directory2 = join73(environment.TMUX_TMPDIR || "/tmp", `tmux-${process.getuid?.() ?? 0}`);
   if (target.socketPath) return target.socketPath;
-  if (target.socketName) return join72(directory2, target.socketName);
+  if (target.socketName) return join73(directory2, target.socketName);
   const envPath = environment.TMUX_IDE_TMUX_SOCKET_PATH?.trim();
   if (envPath) return envPath;
   const envName = environment.TMUX_IDE_TMUX_SOCKET_NAME?.trim();
-  if (envName) return join72(directory2, envName);
+  if (envName) return join73(directory2, envName);
   const inside2 = environment.TMUX?.split(",")[0];
   if (inside2) return inside2;
-  return join72(directory2, "default");
+  return join73(directory2, "default");
 }
 function sameFile2(a, b) {
   try {
-    return realpathSync35(a) === realpathSync35(b);
+    return realpathSync36(a) === realpathSync36(b);
   } catch {
     return a === b;
   }
@@ -114374,7 +114941,7 @@ function answerIsYes(answer) {
   return answer !== null && /^y(es)?$/iu.test(answer.trim());
 }
 function writeDurably(path2, text2) {
-  mkdirSync37(dirname53(path2), { recursive: true, mode: 448 });
+  mkdirSync38(dirname54(path2), { recursive: true, mode: 448 });
   const fd = openSync15(path2, "wx", 384);
   try {
     writeSync5(fd, text2);
@@ -114383,7 +114950,7 @@ function writeDurably(path2, text2) {
     closeSync15(fd);
   }
   try {
-    const dir = openSync15(dirname53(path2), "r");
+    const dir = openSync15(dirname54(path2), "r");
     try {
       fsyncSync2(dir);
     } finally {
@@ -114394,14 +114961,14 @@ function writeDurably(path2, text2) {
 }
 function newUpgradeDirectory(now = /* @__PURE__ */ new Date()) {
   const stamp2 = now.toISOString().replace(/[:.]/gu, "-");
-  return join72(resolveRuntimeNamespace().stateHome, "upgrades", stamp2);
+  return join73(resolveRuntimeNamespace().stateHome, "upgrades", stamp2);
 }
 function parseWorkerState(text2) {
   return WorkerStateSchemaZ.parse(JSON.parse(text2));
 }
 function readWorkerResult(path2) {
   try {
-    return WorkerResultSchemaZ.parse(JSON.parse(readFileSync45(path2, "utf8")));
+    return WorkerResultSchemaZ.parse(JSON.parse(readFileSync46(path2, "utf8")));
   } catch {
     return null;
   }
@@ -114412,7 +114979,7 @@ function writeWorkerResult(path2, result2) {
   writeFileSync33(temporary, JSON.stringify({ status: status2, message: message2, restored, failed }) + "\n", {
     mode: 384
   });
-  renameSync25(temporary, path2);
+  renameSync26(temporary, path2);
 }
 function processAlive4(pid) {
   try {
@@ -114479,8 +115046,8 @@ function createUpgradeIo(options) {
       return answer === "no-server" ? "unknown" : answer;
     },
     scratchFeatures(client) {
-      const scratch = mkdtempSync2(join72(tmpdir2(), "tmi-upgrade-"));
-      const at = join72(scratch, "s");
+      const scratch = mkdtempSync2(join73(tmpdir2(), "tmi-upgrade-"));
+      const at = join73(scratch, "s");
       const run = (args) => execFileSync25(client, ["-S", at, "-f", "/dev/null", ...args], {
         encoding: "utf8",
         stdio: ["ignore", "pipe", "pipe"],
@@ -114498,7 +115065,7 @@ function createUpgradeIo(options) {
           run(["kill-server"]);
         } catch {
         }
-        rmSync9(scratch, { recursive: true, force: true });
+        rmSync10(scratch, { recursive: true, force: true });
       }
     },
     endingPanes(client, at) {
@@ -114533,7 +115100,7 @@ function createUpgradeIo(options) {
       })
     ),
     saveSnapshot(snapshot3) {
-      const path2 = join72(runDirectory(), "snapshot.json");
+      const path2 = join73(runDirectory(), "snapshot.json");
       writeDurably(path2, JSON.stringify(snapshot3, null, 2) + "\n");
       return path2;
     },
@@ -114571,14 +115138,14 @@ function createUpgradeIo(options) {
     }),
     startWorker(work) {
       const folder = runDirectory();
-      const statePath = join72(folder, "worker.json");
+      const statePath = join73(folder, "worker.json");
       writeDurably(statePath, JSON.stringify(work, null, 2) + "\n");
-      const log = join72(folder, "log");
-      const resultPath = join72(folder, "result.json");
+      const log = join73(folder, "log");
+      const resultPath = join73(folder, "result.json");
       const fd = openSync15(log, "a", 384);
       let pid;
       try {
-        const child = spawn15(
+        const child = spawn16(
           process.execPath,
           [options.cliEntry, "servers", "upgrade", "--continue", statePath],
           // A session of its own and no terminal: a closing pane, a hangup or
@@ -114610,7 +115177,7 @@ The restart continues in the background. Log: ${handle.log}`);
           if (!processAlive4(handle.pid) || Date.now() > deadline) {
             return readWorkerResult(handle.resultPath);
           }
-          await new Promise((resolve47) => setTimeout(resolve47, 200));
+          await new Promise((resolve48) => setTimeout(resolve48, 200));
         }
       } finally {
         process.off("SIGINT", onSignal);
@@ -114683,23 +115250,23 @@ var init_io = __esm({
     init_plan();
     UPGRADE_HOLD_SESSION = "_tmux-ide-upgrade";
     NO_SERVER = /no server running|error connecting|failed to connect|connection refused/u;
-    ServerIdentitySchemaZ = z155.object({
-      host: z155.string(),
-      socketPath: z155.string().min(1),
-      pid: z155.number().int().positive(),
-      startTime: z155.number().int().nonnegative(),
-      version: z155.string(),
-      executable: z155.string(),
-      features: z155.enum(["full", "stock", "older", "partial", "unknown"])
+    ServerIdentitySchemaZ = z156.object({
+      host: z156.string(),
+      socketPath: z156.string().min(1),
+      pid: z156.number().int().positive(),
+      startTime: z156.number().int().nonnegative(),
+      version: z156.string(),
+      executable: z156.string(),
+      features: z156.enum(["full", "stock", "older", "partial", "unknown"])
     }).strict();
-    WorkerStateSchemaZ = z155.object({
+    WorkerStateSchemaZ = z156.object({
       server: ServerIdentitySchemaZ,
-      client: z155.string().min(1),
-      snapshotPath: z155.string().min(1),
-      resumeAgents: z155.boolean()
+      client: z156.string().min(1),
+      snapshotPath: z156.string().min(1),
+      resumeAgents: z156.boolean()
     }).strict();
-    WorkerResultSchemaZ = z155.object({
-      status: z155.enum([
+    WorkerResultSchemaZ = z156.object({
+      status: z156.enum([
         "already-full",
         "preview",
         "declined",
@@ -114708,9 +115275,9 @@ var init_io = __esm({
         "upgraded",
         "failed"
       ]),
-      message: z155.string(),
-      restored: z155.array(z155.string()).optional(),
-      failed: z155.array(z155.string()).optional()
+      message: z156.string(),
+      restored: z156.array(z156.string()).optional(),
+      failed: z156.array(z156.string()).optional()
     });
   }
 });
@@ -114928,8 +115495,8 @@ __export(cli_exports, {
   runUpgradeCli: () => runUpgradeCli
 });
 import { spawnSync as spawnSync2 } from "node:child_process";
-import { readFileSync as readFileSync46 } from "node:fs";
-import { dirname as dirname54, join as join73 } from "node:path";
+import { readFileSync as readFileSync47 } from "node:fs";
+import { dirname as dirname55, join as join74 } from "node:path";
 function forwardedUpgradeArgs(options) {
   const args = [];
   if (options.yes) args.push("--yes");
@@ -114941,7 +115508,7 @@ function forwardedUpgradeArgs(options) {
   if (options.socketName) args.push("--socket-name", options.socketName);
   return args;
 }
-function report(result2, json3) {
+function report2(result2, json3) {
   if (json3) {
     process.stdout.write(`${JSON.stringify(result2)}
 `);
@@ -114976,7 +115543,7 @@ async function runUpgradeCli(options) {
     return;
   }
   if (options.continueFrom !== void 0) {
-    const work = parseWorkerState(readFileSync46(options.continueFrom, "utf8"));
+    const work = parseWorkerState(readFileSync47(options.continueFrom, "utf8"));
     const io2 = createUpgradeIo({
       target: { socketPath: work.server.socketPath },
       cliEntry: options.cliEntry,
@@ -114994,7 +115561,7 @@ async function runUpgradeCli(options) {
       };
     }
     console.log(`${(/* @__PURE__ */ new Date()).toISOString()} ${result3.status}: ${result3.message}`);
-    writeWorkerResult(join73(dirname54(options.continueFrom), "result.json"), result3);
+    writeWorkerResult(join74(dirname55(options.continueFrom), "result.json"), result3);
     process.exitCode = EXIT[result3.status];
     return;
   }
@@ -115004,7 +115571,7 @@ async function runUpgradeCli(options) {
     json: options.json
   });
   const result2 = await upgradeServer(io, options);
-  report(result2, options.json);
+  report2(result2, options.json);
   process.exitCode = EXIT[result2.status];
 }
 var EXIT;
@@ -115575,7 +116142,7 @@ var remote_daemon_lifecycle_exports = {};
 __export(remote_daemon_lifecycle_exports, {
   startInstalledRemoteDaemon: () => startInstalledRemoteDaemon
 });
-import { spawn as spawn16 } from "node:child_process";
+import { spawn as spawn17 } from "node:child_process";
 async function startInstalledRemoteDaemon(alias, options = {}) {
   SavedMachineSchema.shape.sshTarget.parse(alias);
   const signal = AbortSignal.any([
@@ -115583,8 +116150,8 @@ async function startInstalledRemoteDaemon(alias, options = {}) {
     AbortSignal.timeout(3e4)
   ]);
   if (signal.aborted) throw new Error("Remote daemon start cancelled");
-  await new Promise((resolve47, reject4) => {
-    const child = (options.spawn ?? spawn16)(
+  await new Promise((resolve48, reject4) => {
+    const child = (options.spawn ?? spawn17)(
       "ssh",
       [
         "-T",
@@ -115606,7 +116173,7 @@ async function startInstalledRemoteDaemon(alias, options = {}) {
       if (settled) return;
       settled = true;
       signal.removeEventListener("abort", abort);
-      if (ok2) resolve47();
+      if (ok2) resolve48();
       else
         reject4(
           new Error(
@@ -115646,7 +116213,7 @@ var machines_exports = {};
 __export(machines_exports, {
   machines: () => machines
 });
-import { readFileSync as readFileSync47, statSync as statSync32 } from "node:fs";
+import { readFileSync as readFileSync48, statSync as statSync33 } from "node:fs";
 import { randomUUID as randomUUID55 } from "node:crypto";
 async function machines(command3, argument, options) {
   const current = loadSavedMachines();
@@ -115723,8 +116290,8 @@ async function machines(command3, argument, options) {
   }
   let incoming;
   if (command3 === "import" && argument) {
-    if (statSync32(argument).size > 64 * 1024) throw new Error("Machine directory exceeds 64 KiB");
-    incoming = SavedMachineRegistrySchema.parse(JSON.parse(readFileSync47(argument, "utf8")));
+    if (statSync33(argument).size > 64 * 1024) throw new Error("Machine directory exceeds 64 KiB");
+    incoming = SavedMachineRegistrySchema.parse(JSON.parse(readFileSync48(argument, "utf8")));
   } else if (command3 === "add" && argument) {
     const existing = current.machines.find((machine) => machine.sshTarget === argument);
     incoming = {
@@ -115768,9 +116335,9 @@ var status_exports = {};
 __export(status_exports, {
   status: () => status
 });
-import { resolve as resolve42 } from "node:path";
+import { resolve as resolve43 } from "node:path";
 async function status(targetDir, { json: json3 } = {}) {
-  const dir = resolve42(targetDir ?? ".");
+  const dir = resolve43(targetDir ?? ".");
   const context = await resolveProjectConfigContext(dir);
   const session = context.sessionName;
   const state = getSessionState(session);
@@ -115833,7 +116400,7 @@ __export(inspect_exports, {
   buildInspection: () => buildInspection,
   inspect: () => inspect
 });
-import { resolve as resolve43 } from "node:path";
+import { resolve as resolve44 } from "node:path";
 function buildInspection(dir, {
   config: config2,
   configPath,
@@ -115891,7 +116458,7 @@ function buildInspection(dir, {
   };
 }
 async function inspect(targetDir, { json: json3 } = {}) {
-  const dir = resolve43(targetDir ?? ".");
+  const dir = resolve44(targetDir ?? ".");
   let config2;
   let configPath;
   let configKind;
@@ -115988,7 +116555,7 @@ __export(migrate_exports, {
   migrate: () => migrate
 });
 import { execFileSync as execFileSync26 } from "node:child_process";
-import { dirname as dirname55, resolve as resolve44 } from "node:path";
+import { dirname as dirname56, resolve as resolve45 } from "node:path";
 function gitIgnoresWorkspace(dir) {
   try {
     execFileSync26("git", ["-C", dir, "check-ignore", "-q", ".tmux-ide/workspace.yml"], {
@@ -116034,7 +116601,7 @@ async function migrate(targetDir, {
   write: write2,
   onAfterRead
 } = {}) {
-  const dir = resolve44(targetDir ?? ".");
+  const dir = resolve45(targetDir ?? ".");
   if (!dryRun && !write2) dryRun = true;
   if (dryRun && write2) outputError("Use either --dry-run or --write, not both", "USAGE");
   try {
@@ -116046,7 +116613,7 @@ async function migrate(targetDir, {
       outputError("No resolved legacy ide.yml found to migrate", "CONFIG_NOT_FOUND");
     }
     const legacyPath = resolution.config.path;
-    const writeRoot = dirname55(legacyPath);
+    const writeRoot = dirname56(legacyPath);
     const workspacePath = workspaceConfigPath(writeRoot);
     const { raw, config: config2 } = readLegacyForMigration(legacyPath);
     await onAfterRead?.();
@@ -116117,8 +116684,8 @@ function subscribeTmuxServerInteractions(options) {
   const lifetime = new AbortController();
   let resolveReady;
   let rejectReady;
-  const ready = new Promise((resolve47, reject4) => {
-    resolveReady = resolve47;
+  const ready = new Promise((resolve48, reject4) => {
+    resolveReady = resolve48;
     rejectReady = reject4;
   });
   void ready.catch(() => void 0);
@@ -116400,7 +116967,7 @@ __export(automation_exports, {
   resolveAutomationIntent: () => resolveAutomationIntent,
   runAutomationCli: () => runAutomationCli
 });
-import { z as z156 } from "zod";
+import { z as z157 } from "zod";
 import { execFileSync as execFileSync27 } from "node:child_process";
 import { parseArgs } from "node:util";
 function invokingPaneCredential(env = process.env) {
@@ -116567,7 +117134,7 @@ var init_automation2 = __esm({
         return { ...super.toJSON(), handle: this.handle };
       }
     };
-    AutomationInvocationIntentSchemaZ = z156.discriminatedUnion("kind", [
+    AutomationInvocationIntentSchemaZ = z157.discriminatedUnion("kind", [
       AutomationOperationIntentSchemaZ.options[0].extend({
         source: AutomationOperationIntentSchemaZ.options[0].shape.source.optional()
       }),
@@ -116981,16 +117548,16 @@ __export(cli_exports2, {
 import { execFileSync as execFileSync28 } from "node:child_process";
 import {
   closeSync as closeSync16,
-  existsSync as existsSync44,
-  realpathSync as realpathSync36,
-  mkdirSync as mkdirSync38,
+  existsSync as existsSync45,
+  realpathSync as realpathSync37,
+  mkdirSync as mkdirSync39,
   openSync as openSync16,
-  readFileSync as readFileSync48,
+  readFileSync as readFileSync49,
   readSync as readSync6,
-  statSync as statSync33,
+  statSync as statSync34,
   writeFileSync as writeFileSync34
 } from "node:fs";
-import { basename as basename27, join as join74 } from "node:path";
+import { basename as basename27, join as join75 } from "node:path";
 import { parseArgs as parseArgs2 } from "node:util";
 function terminalSafeIo(io) {
   return {
@@ -117165,12 +117732,12 @@ ${LUA_USAGE}`, 2);
   }
 }
 async function followLog(path2, plugin, io) {
-  let offset = existsSync44(path2) ? statSync33(path2).size : 0;
+  let offset = existsSync45(path2) ? statSync34(path2).size : 0;
   let pending = "";
   for (; ; ) {
     await io.sleep(500);
-    if (!existsSync44(path2)) continue;
-    const size = statSync33(path2).size;
+    if (!existsSync45(path2)) continue;
+    const size = statSync34(path2).size;
     if (size < offset) offset = 0;
     if (size === offset) continue;
     const fd = openSync16(path2, "r");
@@ -117198,7 +117765,7 @@ function givesFullControl(program, path2 = process.env.PATH ?? "") {
   const found = findOnPath(program, path2);
   if (!found) return false;
   try {
-    return !NOT_FULL_CONTROL_PROGRAMS.has(basename27(realpathSync36(found)));
+    return !NOT_FULL_CONTROL_PROGRAMS.has(basename27(realpathSync37(found)));
   } catch {
     return true;
   }
@@ -117335,16 +117902,16 @@ ${PLUGIN_USAGE}`, 2);
           `No example plugin named '${name}'. See \`tmux-ide plugin example\`.`,
           2
         );
-      const dir = join74(pluginPaths(io.stateHome()).plugins, name);
-      if (existsSync44(dir))
+      const dir = join75(pluginPaths(io.stateHome()).plugins, name);
+      if (existsSync45(dir))
         throw new PluginCliError(
           `${dir} already exists. Remove it first to install the example again.`
         );
-      mkdirSync38(dir, { recursive: true, mode: 493 });
-      writeFileSync34(join74(dir, "manifest.json"), `${JSON.stringify(example.manifest, null, 2)}
+      mkdirSync39(dir, { recursive: true, mode: 493 });
+      writeFileSync34(join75(dir, "manifest.json"), `${JSON.stringify(example.manifest, null, 2)}
 `);
       for (const [file, text2] of Object.entries(example.files))
-        writeFileSync34(join74(dir, file), text2);
+        writeFileSync34(join75(dir, file), text2);
       io.out(
         [
           `Copied the ${name} example to ${dir}.`,
@@ -117408,12 +117975,12 @@ async function defaultPluginCliIo() {
 `),
     err: (text2) => process.stderr.write(`${text2}
 `),
-    readFile: (path2) => readFileSync48(path2, "utf8"),
-    readStdin: () => readFileSync48(0, "utf8"),
+    readFile: (path2) => readFileSync49(path2, "utf8"),
+    readStdin: () => readFileSync49(0, "utf8"),
     daemon: () => resolveCanonicalDaemonEndpoint2(),
     fetch: (...args) => cliBridgeFetch2()(...args),
     stateHome: stateHome2,
-    sleep: (ms) => new Promise((resolve47) => setTimeout(resolve47, ms)),
+    sleep: (ms) => new Promise((resolve48) => setTimeout(resolve48, ms)),
     interactive: () => Boolean(process.stdin.isTTY && process.stdout.isTTY),
     tmuxPane: () => process.env.TMUX_PANE || void 0,
     tmuxSession: (pane) => {
@@ -117728,7 +118295,7 @@ __export(mcp_exports, {
 });
 import { McpServer } from "@modelcontextprotocol/server";
 import { serveStdio, StdioServerTransport } from "@modelcontextprotocol/server/stdio";
-import { z as z157 } from "zod";
+import { z as z158 } from "zod";
 async function call(work) {
   try {
     return result(await work());
@@ -117751,7 +118318,7 @@ function createTmuxIdeMcpServer(client) {
     "tmux_panes",
     {
       description: "Discover current panes across this daemon's tmux servers. Use returned endpoint objects unchanged; names and native pane numbers are not unique identities.",
-      inputSchema: z157.object({}).strict(),
+      inputSchema: z158.object({}).strict(),
       annotations: { readOnlyHint: true, idempotentHint: true }
     },
     async (_args, context) => call(() => client.discover({ signal: context.mcpReq.signal }))
@@ -117760,7 +118327,7 @@ function createTmuxIdeMcpServer(client) {
     "tmux_prepare",
     {
       description: "Prepare a read or send and receive a generation-fenced operation handle. This does not send input. Save the handle before executing. Omit source to resolve this MCP process\u2019s verified pane automatically, or use source:null for an unbound caller. Save the returned intent unchanged with the handle.",
-      inputSchema: z157.object({ intent: AutomationInvocationIntentSchemaZ }).strict(),
+      inputSchema: z158.object({ intent: AutomationInvocationIntentSchemaZ }).strict(),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false }
     },
     async ({ intent }, context) => call(async () => {
@@ -117777,7 +118344,7 @@ function createTmuxIdeMcpServer(client) {
     "tmux_execute",
     {
       description: "Execute a prepared read or send using its exact handle and unchanged intent. Sends may run terminal commands. On uncertainty, check status or retry this same handle; never prepare another operation. Read text is returned once; replay returns metadata only. A completed send is command completion, not proof the recipient consumed it.",
-      inputSchema: z157.object({
+      inputSchema: z158.object({
         handle: AutomationOperationHandleSchemaZ,
         intent: AutomationOperationIntentSchemaZ
       }).strict(),
@@ -117789,7 +118356,7 @@ function createTmuxIdeMcpServer(client) {
     "tmux_operation_status",
     {
       description: "Look up a prepared operation without repeating its effect. Status contains no sent or captured text. Outcome-unknown includes expired retention and must not be interpreted as not executed.",
-      inputSchema: z157.object({ handle: AutomationOperationHandleSchemaZ }).strict(),
+      inputSchema: z158.object({ handle: AutomationOperationHandleSchemaZ }).strict(),
       annotations: { readOnlyHint: true, idempotentHint: true }
     },
     async ({ handle }, context) => call(() => client.status(handle, { signal: context.mcpReq.signal }))
@@ -117798,16 +118365,16 @@ function createTmuxIdeMcpServer(client) {
     "tmux_interactions",
     {
       description: "Read at most one batch of scoped interaction metadata, optionally waiting for new events. Carry the returned cursor into the next call. Gaps explicitly mean missing history; these events contain no terminal contents.",
-      inputSchema: z157.object({
+      inputSchema: z158.object({
         resume: TmuxInteractionCursorSchemaZ,
-        waitMs: z157.number().int().min(1).max(3e4).default(1e3)
+        waitMs: z158.number().int().min(1).max(3e4).default(1e3)
       }).strict(),
       annotations: { readOnlyHint: true, idempotentHint: true }
     },
     async ({ resume, waitMs }, context) => call(async () => {
       let resolveBatch;
-      const first = new Promise((resolve47) => {
-        resolveBatch = resolve47;
+      const first = new Promise((resolve48) => {
+        resolveBatch = resolve48;
       });
       const subscription = client.subscribe({
         server: resume.server,
@@ -117870,11 +118437,11 @@ __export(pane_team_exports, {
   assignPaneTeam: () => assignPaneTeam
 });
 import { execFileSync as execFileSync29 } from "node:child_process";
-import { isAbsolute as isAbsolute39 } from "node:path";
+import { isAbsolute as isAbsolute40 } from "node:path";
 function assignPaneTeam(options, run = (args) => execFileSync29("tmux", args, { encoding: "utf8", timeout: 5e3 })) {
   if (!/^%\d+$/u.test(options.paneId)) throw new Error("Use an exact pane ID such as %3");
   if (options.socketPath && options.socketName) throw new Error("Choose one tmux socket selector");
-  if (options.socketPath && !isAbsolute39(options.socketPath))
+  if (options.socketPath && !isAbsolute40(options.socketPath))
     throw new Error("Socket path must be absolute");
   if (options.socketName && !/^[a-zA-Z0-9_.-]+$/u.test(options.socketName))
     throw new Error("Invalid socket name");
@@ -117943,8 +118510,8 @@ async function waitForAgentStatusViaReceipts(session, want, opts = {}) {
   try {
     const alive = await Promise.race([
       probeAlive(info),
-      new Promise((resolve47) => {
-        probeTimer = setTimeout(() => resolve47(null), remaining());
+      new Promise((resolve48) => {
+        probeTimer = setTimeout(() => resolve48(null), remaining());
         probeTimer.unref?.();
       })
     ]);
@@ -117970,7 +118537,7 @@ async function waitForAgentStatusViaReceipts(session, want, opts = {}) {
   } catch {
     return null;
   }
-  return new Promise((resolve47) => {
+  return new Promise((resolve48) => {
     let settled = false;
     let subscribed = false;
     let ready = false;
@@ -117988,7 +118555,7 @@ async function waitForAgentStatusViaReceipts(session, want, opts = {}) {
         socket.close();
       } catch {
       }
-      resolve47(result2);
+      resolve48(result2);
     };
     const refreshStatus = () => {
       if (settled) return;
@@ -118101,19 +118668,19 @@ __export(claude_agent_teams_exports, {
 });
 import {
   chmodSync as chmodSync10,
-  existsSync as existsSync45,
-  mkdirSync as mkdirSync39,
-  readFileSync as readFileSync49,
-  readdirSync as readdirSync14,
-  renameSync as renameSync26,
-  statSync as statSync34,
+  existsSync as existsSync46,
+  mkdirSync as mkdirSync40,
+  readFileSync as readFileSync50,
+  readdirSync as readdirSync15,
+  renameSync as renameSync27,
+  statSync as statSync35,
   copyFileSync as copyFileSync3,
   unlinkSync as unlinkSync11,
   writeFileSync as writeFileSync35,
   accessSync as accessSync14,
   constants as constants23
 } from "node:fs";
-import { basename as basename28, delimiter as delimiter7, dirname as dirname56, join as join75 } from "node:path";
+import { basename as basename28, delimiter as delimiter8, dirname as dirname57, join as join76 } from "node:path";
 function isOptOut(value) {
   if (value === false || value === 0) return true;
   return typeof value === "string" && /^\s*(0|false|off|no)\s*$/iu.test(value);
@@ -118159,19 +118726,19 @@ function agentTeamsPaths() {
   return { settingsPath: namespace.claudeSettingsPath, claudeDir: namespace.claudeDir };
 }
 function claudeOnPath2(path2 = process.env.PATH ?? "") {
-  return path2.split(delimiter7).filter(Boolean).some((dir) => {
+  return path2.split(delimiter8).filter(Boolean).some((dir) => {
     try {
-      accessSync14(join75(dir, "claude"), constants23.X_OK);
-      return statSync34(join75(dir, "claude")).isFile();
+      accessSync14(join76(dir, "claude"), constants23.X_OK);
+      return statSync35(join76(dir, "claude")).isFile();
     } catch {
       return false;
     }
   });
 }
 function readSettings2(path2) {
-  if (!existsSync45(path2)) return { settings: {}, exists: false };
+  if (!existsSync46(path2)) return { settings: {}, exists: false };
   try {
-    const parsed = JSON.parse(readFileSync49(path2, "utf8"));
+    const parsed = JSON.parse(readFileSync50(path2, "utf8"));
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed))
       throw new Error("not an object");
     envOf(parsed);
@@ -118183,17 +118750,17 @@ function readSettings2(path2) {
   }
 }
 function existingBackup(settingsPath) {
-  const dir = dirname56(settingsPath);
+  const dir = dirname57(settingsPath);
   const prefix = `${basename28(settingsPath)}${BACKUP_INFIX}`;
   try {
-    const found = readdirSync14(dir).find((name) => name.startsWith(prefix));
-    return found ? join75(dir, found) : null;
+    const found = readdirSync15(dir).find((name) => name.startsWith(prefix));
+    return found ? join76(dir, found) : null;
   } catch {
     return null;
   }
 }
 function writeSettings(path2, settings, exists) {
-  mkdirSync39(dirname56(path2), { recursive: true });
+  mkdirSync40(dirname57(path2), { recursive: true });
   let backup = null;
   if (exists) {
     backup = existingBackup(path2);
@@ -118203,12 +118770,12 @@ function writeSettings(path2, settings, exists) {
       copyFileSync3(path2, backup);
     }
   }
-  const temporary = join75(dirname56(path2), `.${basename28(path2)}.tmux-ide-${process.pid}.tmp`);
+  const temporary = join76(dirname57(path2), `.${basename28(path2)}.tmux-ide-${process.pid}.tmp`);
   try {
     writeFileSync35(temporary, `${JSON.stringify(settings, null, 2)}
 `, { mode: 384 });
-    if (exists) chmodSync10(temporary, statSync34(path2).mode & 511);
-    renameSync26(temporary, path2);
+    if (exists) chmodSync10(temporary, statSync35(path2).mode & 511);
+    renameSync27(temporary, path2);
   } catch (error) {
     try {
       unlinkSync11(temporary);
@@ -118218,8 +118785,8 @@ function writeSettings(path2, settings, exists) {
   }
   return backup;
 }
-function detected(paths, onPath) {
-  return existsSync45(paths.claudeDir) || onPath();
+function detected(paths, onPath2) {
+  return existsSync46(paths.claudeDir) || onPath2();
 }
 function guarded(paths) {
   if (!paths && resolveRuntimeNamespace().development)
@@ -118228,11 +118795,11 @@ function guarded(paths) {
   runtimeOwnedPath(resolved2.settingsPath);
   return resolved2;
 }
-function enableClaudeAgentTeams(paths, onPath = () => claudeOnPath2(), { overrideOptOut = false } = {}) {
+function enableClaudeAgentTeams(paths, onPath2 = () => claudeOnPath2(), { overrideOptOut = false } = {}) {
   const resolved2 = guarded(paths);
   const { settingsPath } = resolved2;
   const base2 = { settingsPath, changes: [], backup: null };
-  if (!detected(resolved2, onPath))
+  if (!detected(resolved2, onPath2))
     return {
       ...base2,
       action: "skipped",
@@ -118296,8 +118863,8 @@ function disableClaudeAgentTeams(paths) {
     message: `Disabled Claude Code agent teams in ${settingsPath} (${next.changes.join(", ")}${backup ? `; backup: ${backup}` : ""}). Re-enable: tmux-ide integration agent-teams enable`
   };
 }
-function claudeAgentTeamsStatus(paths = agentTeamsPaths(), onPath = () => claudeOnPath2()) {
-  const claudeDetected = detected(paths, onPath);
+function claudeAgentTeamsStatus(paths = agentTeamsPaths(), onPath2 = () => claudeOnPath2()) {
+  const claudeDetected = detected(paths, onPath2);
   try {
     const { settings } = readSettings2(paths.settingsPath);
     const mode = settings.teammateMode;
@@ -118345,7 +118912,7 @@ __export(worktree_exports, {
   worktreeSessionName: () => worktreeSessionName
 });
 import { execFileSync as execFileSync30 } from "node:child_process";
-import { basename as basename29, dirname as dirname57, isAbsolute as isAbsolute40, join as join76, resolve as resolve45 } from "node:path";
+import { basename as basename29, dirname as dirname58, isAbsolute as isAbsolute41, join as join77, resolve as resolve46 } from "node:path";
 function sanitizeForTmux(part) {
   return part.replace(/[.:/\s]+/g, "-");
 }
@@ -118353,12 +118920,12 @@ function worktreeSessionName(project, branch) {
   return `${sanitizeForTmux(project)}@${sanitizeForTmux(branch)}`;
 }
 function defaultWorktreeBaseDir(repoDir) {
-  const abs = resolve45(repoDir);
-  return join76(dirname57(abs), `${basename29(abs)}-worktrees`);
+  const abs = resolve46(repoDir);
+  return join77(dirname58(abs), `${basename29(abs)}-worktrees`);
 }
 function worktreePath(repoDir, branch, configuredDir) {
-  const base2 = configuredDir && configuredDir.length > 0 ? isAbsolute40(configuredDir) ? configuredDir : resolve45(repoDir, configuredDir) : defaultWorktreeBaseDir(repoDir);
-  return join76(base2, branch);
+  const base2 = configuredDir && configuredDir.length > 0 ? isAbsolute41(configuredDir) ? configuredDir : resolve46(repoDir, configuredDir) : defaultWorktreeBaseDir(repoDir);
+  return join77(base2, branch);
 }
 function parseWorktreeList(porcelain) {
   const entries = [];
@@ -118523,8 +119090,8 @@ var init_update_daemon_outcome = __esm({
 });
 
 // packages/daemon/src/lib/managed-installer-update.ts
-import { mkdtempSync as mkdtempSync3, readFileSync as readFileSync50, realpathSync as realpathSync37, rmSync as rmSync10 } from "node:fs";
-import { dirname as dirname58, join as join77 } from "node:path";
+import { mkdtempSync as mkdtempSync3, readFileSync as readFileSync51, realpathSync as realpathSync38, rmSync as rmSync11 } from "node:fs";
+import { dirname as dirname59, join as join78 } from "node:path";
 import { tmpdir as tmpdir3 } from "node:os";
 import { execFileSync as execFileSync31 } from "node:child_process";
 function managedInstallerPrefix(cliPath) {
@@ -118533,16 +119100,16 @@ function managedInstallerPrefix(cliPath) {
   );
   if (!match) return null;
   const prefix = match[1] || "/";
-  const root = join77(prefix, "share/tmux-ide");
-  const release = join77(root, "releases", match[2]);
+  const root = join78(prefix, "share/tmux-ide");
+  const release = join78(root, "releases", match[2]);
   try {
-    if (realpathSync37(join77(root, "current")) !== release) return null;
-    if (realpathSync37(release) !== release) return null;
-    if (readFileSync50(join77(root, "installer-v1"), "utf8") !== "1\n") return null;
-    if (readFileSync50(join77(release, ".installer-release-v1"), "utf8") !== "1\n") return null;
-    if (!readFileSync50(join77(prefix, "bin/tmux-ide"), "utf8").split("\n").includes("# tmux-ide universal installer v1"))
+    if (realpathSync38(join78(root, "current")) !== release) return null;
+    if (realpathSync38(release) !== release) return null;
+    if (readFileSync51(join78(root, "installer-v1"), "utf8") !== "1\n") return null;
+    if (readFileSync51(join78(release, ".installer-release-v1"), "utf8") !== "1\n") return null;
+    if (!readFileSync51(join78(prefix, "bin/tmux-ide"), "utf8").split("\n").includes("# tmux-ide universal installer v1"))
       return null;
-    if (JSON.parse(readFileSync50(join77(dirname58(cliPath), "package.json"), "utf8")).name !== "tmux-ide")
+    if (JSON.parse(readFileSync51(join78(dirname59(cliPath), "package.json"), "utf8")).name !== "tmux-ide")
       return null;
     return prefix;
   } catch {
@@ -118550,8 +119117,8 @@ function managedInstallerPrefix(cliPath) {
   }
 }
 function runManagedInstallerUpdate(prefix, channel, json3, execute2 = execFileSync31) {
-  const temporary = mkdtempSync3(join77(tmpdir3(), "tmux-ide-update-"));
-  const script = join77(temporary, "install.sh");
+  const temporary = mkdtempSync3(join78(tmpdir3(), "tmux-ide-update-"));
+  const script = join78(temporary, "install.sh");
   try {
     execute2(
       "curl",
@@ -118574,14 +119141,14 @@ function runManagedInstallerUpdate(prefix, channel, json3, execute2 = execFileSy
       ],
       { stdio: ["ignore", 2, 2] }
     );
-    if (!readFileSync50(script, "utf8").startsWith("#!/bin/sh\n"))
+    if (!readFileSync51(script, "utf8").startsWith("#!/bin/sh\n"))
       throw new Error("Installer download was not a shell script; installation unchanged");
     execute2("/bin/sh", ["-n", script], { stdio: ["ignore", 2, 2] });
     execute2("/bin/sh", [script, "--prefix", prefix, "--version", channel], {
       stdio: json3 ? ["ignore", 2, 2] : "inherit"
     });
   } finally {
-    rmSync10(temporary, { recursive: true, force: true });
+    rmSync11(temporary, { recursive: true, force: true });
   }
 }
 var MANAGED_INSTALLER_URL;
@@ -118593,8 +119160,8 @@ var init_managed_installer_update = __esm({
 });
 
 // packages/daemon/src/lib/install-origin.ts
-import { existsSync as existsSync46, readFileSync as readFileSync51, realpathSync as realpathSync38 } from "node:fs";
-import { dirname as dirname59, join as join78 } from "node:path";
+import { existsSync as existsSync47, readFileSync as readFileSync52, realpathSync as realpathSync39 } from "node:fs";
+import { dirname as dirname60, join as join79 } from "node:path";
 import { fileURLToPath as fileURLToPath16 } from "node:url";
 function detectPackageManager(path2) {
   if (/\/share\/tmux-ide\/releases\/install-[^/]+\/npm\/lib\/node_modules\/tmux-ide\/bin$/.test(path2))
@@ -118611,30 +119178,30 @@ function findGitCheckoutRoot(startDir) {
   let dir = startDir;
   for (; ; ) {
     if (dir.endsWith("/node_modules")) return null;
-    if (existsSync46(join78(dir, ".git"))) {
+    if (existsSync47(join79(dir, ".git"))) {
       try {
-        if (JSON.parse(readFileSync51(join78(dir, "package.json"), "utf8")).name === "tmux-ide")
+        if (JSON.parse(readFileSync52(join79(dir, "package.json"), "utf8")).name === "tmux-ide")
           return dir;
       } catch {
       }
       return null;
     }
-    const parent = dirname59(dir);
+    const parent = dirname60(dir);
     if (parent === dir) return null;
     dir = parent;
   }
 }
-function installOrigin(cliDir = dirname59(fileURLToPath16(import.meta.url))) {
+function installOrigin(cliDir = dirname60(fileURLToPath16(import.meta.url))) {
   let path2;
   try {
-    path2 = realpathSync38(cliDir);
+    path2 = realpathSync39(cliDir);
   } catch {
     return { origin: "unknown", path: cliDir, gitRoot: null };
   }
   let detected2 = detectPackageManager(path2);
   if (detected2 === "npm" || detected2 === "pnpm" || detected2 === "bun") {
     try {
-      if (JSON.parse(readFileSync51(join78(path2, "../package.json"), "utf8")).name !== "tmux-ide")
+      if (JSON.parse(readFileSync52(join79(path2, "../package.json"), "utf8")).name !== "tmux-ide")
         detected2 = "unknown";
     } catch {
       detected2 = "unknown";
@@ -118659,8 +119226,8 @@ __export(update_exports, {
   renderPlan: () => renderPlan2,
   runUpdate: () => runUpdate
 });
-import { realpathSync as realpathSync39 } from "node:fs";
-import { dirname as dirname60, join as join79 } from "node:path";
+import { realpathSync as realpathSync40 } from "node:fs";
+import { dirname as dirname61, join as join80 } from "node:path";
 import { execFileSync as execFileSync32 } from "node:child_process";
 function planUpdate(input) {
   const current = input.currentVersion ?? getCurrentVersion();
@@ -118763,7 +119330,7 @@ async function runUpdate({ cliDir, dryRun, json: json3 = false }, dependencies =
         plan.executable === "bun" ? ["pm", "bin", "-g"] : ["root", "-g"]
       ).trim();
       if (!root.startsWith("/")) throw new Error("invalid manager path");
-      const target = plan.executable === "bun" ? dirname60(realpathSync39(join79(root, "tmux-ide"))) : realpathSync39(join79(root, "tmux-ide", "bin"));
+      const target = plan.executable === "bun" ? dirname61(realpathSync40(join80(root, "tmux-ide"))) : realpathSync40(join80(root, "tmux-ide", "bin"));
       if (target !== source.path) throw new Error("different installation");
     } catch {
       plan = {
@@ -118951,7 +119518,7 @@ __export(chat_viewer_exports, {
 import { randomBytes as randomBytes14 } from "node:crypto";
 import { connect as connect6 } from "node:net";
 import { createInterface as createInterface4 } from "node:readline";
-import { z as z158 } from "zod";
+import { z as z159 } from "zod";
 function statusLine(status2) {
   return `== ${status2.title.text} [${status2.phase}] ==`;
 }
@@ -119001,8 +119568,8 @@ async function runChatViewer(options) {
   let stopped = false;
   let wakeStop = () => {
   };
-  const stopPromise = new Promise((resolve47) => {
-    wakeStop = resolve47;
+  const stopPromise = new Promise((resolve48) => {
+    wakeStop = resolve48;
   });
   const stop3 = () => {
     if (stopped) return;
@@ -119079,12 +119646,12 @@ async function runChatViewer(options) {
         return;
     }
   };
-  const connectOnce = () => new Promise((resolve47) => {
+  const connectOnce = () => new Promise((resolve48) => {
     let key2;
     try {
       key2 = readChatKey(options.socketPath);
     } catch {
-      resolve47(null);
+      resolve48(null);
       return;
     }
     const conn = connect6(options.socketPath);
@@ -119129,7 +119696,7 @@ async function runChatViewer(options) {
       welcomed = false;
       if (socket === conn) socket = null;
       out.flush();
-      resolve47(refused3);
+      resolve48(refused3);
     });
   });
   let exitCode = 0;
@@ -119151,8 +119718,8 @@ async function runChatViewer(options) {
     let timer;
     await Promise.race([
       stopPromise,
-      new Promise((resolve47) => {
-        timer = setTimeout(resolve47, reconnectDelayMs);
+      new Promise((resolve48) => {
+        timer = setTimeout(resolve48, reconnectDelayMs);
       })
     ]);
     clearTimeout(timer);
@@ -119171,26 +119738,26 @@ var init_chat_viewer = __esm({
     THROTTLE_MS = 250;
     DEFAULT_RECONNECT_MS = 1e3;
     isRecord3 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
-    daemonFrameSchema = z158.discriminatedUnion("type", [
-      z158.object({ type: z158.literal("welcome"), initial: z158.custom(isRecord3) }),
-      z158.object({
-        type: z158.literal("refused"),
-        code: z158.custom((value) => typeof value === "string")
+    daemonFrameSchema = z159.discriminatedUnion("type", [
+      z159.object({ type: z159.literal("welcome"), initial: z159.custom(isRecord3) }),
+      z159.object({
+        type: z159.literal("refused"),
+        code: z159.custom((value) => typeof value === "string")
       }),
-      z158.object({ type: z158.literal("event"), event: z158.custom(isRecord3) }),
-      z158.object({
-        type: z158.literal("prompt.result"),
-        clientMsgId: z158.string(),
-        result: z158.custom(isRecord3),
-        steered: z158.boolean()
+      z159.object({ type: z159.literal("event"), event: z159.custom(isRecord3) }),
+      z159.object({
+        type: z159.literal("prompt.result"),
+        clientMsgId: z159.string(),
+        result: z159.custom(isRecord3),
+        steered: z159.boolean()
       }),
-      z158.object({
-        type: z158.literal("answer.result"),
-        key: z158.string(),
-        result: z158.custom(isRecord3)
+      z159.object({
+        type: z159.literal("answer.result"),
+        key: z159.string(),
+        result: z159.custom(isRecord3)
       }),
-      z158.object({ type: z158.literal("cancel.result"), result: z158.custom(isRecord3) }),
-      z158.object({ type: z158.literal("resume.result"), result: z158.custom(isRecord3) })
+      z159.object({ type: z159.literal("cancel.result"), result: z159.custom(isRecord3) }),
+      z159.object({ type: z159.literal("resume.result"), result: z159.custom(isRecord3) })
     ]);
     PROMPT_REFUSALS = {
       empty: "the message is empty",
@@ -119323,16 +119890,16 @@ var init_chat_viewer = __esm({
 
 // packages/daemon/src/lib/local-access-token.ts
 import { randomBytes as randomBytes15 } from "node:crypto";
-import { closeSync as closeSync17, constants as constants24, fchmodSync as fchmodSync2, mkdirSync as mkdirSync40, openSync as openSync17, writeSync as writeSync6 } from "node:fs";
-import { dirname as dirname61, join as join80 } from "node:path";
+import { closeSync as closeSync17, constants as constants24, fchmodSync as fchmodSync2, mkdirSync as mkdirSync41, openSync as openSync17, writeSync as writeSync6 } from "node:fs";
+import { dirname as dirname62, join as join81 } from "node:path";
 function generateAccessToken() {
   return randomBytes15(32).toString("base64url");
 }
 function accessTokenPath(name) {
-  return runtimeOwnedPath(join80(stateHome(), name));
+  return runtimeOwnedPath(join81(stateHome(), name));
 }
 function writeAccessTokenFile(path2, token2) {
-  mkdirSync40(dirname61(path2), { recursive: true, mode: 448 });
+  mkdirSync41(dirname62(path2), { recursive: true, mode: 448 });
   const fd = openSync17(
     path2,
     constants24.O_WRONLY | constants24.O_CREAT | constants24.O_TRUNC | constants24.O_NOFOLLOW,
@@ -119421,14 +119988,14 @@ async function startCommandCenter(options = {}) {
   const app = createCommandCenterApp(access, options);
   const listener = getRequestListener(app.fetch);
   const server = createServer6(listener);
-  return new Promise((resolve47, reject4) => {
+  return new Promise((resolve48, reject4) => {
     server.once("error", reject4);
     server.listen(port, access.hostname, () => {
       server.off("error", reject4);
       const address = server.address();
       const boundPort = typeof address === "object" && address ? address.port : port;
       for (const line of commandCenterStartupLines(access, boundPort)) log(line);
-      resolve47(server);
+      resolve48(server);
     });
   });
 }
@@ -119554,11 +120121,11 @@ async function start2(port, options) {
       handlePtyWebSocket(ws, id2);
     });
   });
-  await new Promise((resolve47, reject4) => {
+  await new Promise((resolve48, reject4) => {
     server.once("error", reject4);
     server.listen(resolvedPort, SERVER_BIND_HOST, () => {
       server.off("error", reject4);
-      resolve47();
+      resolve48();
     });
   });
   console.warn(
@@ -119568,10 +120135,10 @@ async function start2(port, options) {
   return {
     port: resolvedPort,
     server,
-    close: () => new Promise((resolve47, reject4) => {
+    close: () => new Promise((resolve48, reject4) => {
       shutdownPtyBridges();
       ptyWss.close();
-      server.close((err) => err ? reject4(err) : resolve47());
+      server.close((err) => err ? reject4(err) : resolve48());
     })
   };
 }
@@ -119610,9 +120177,9 @@ if (message !== null) {
 init_src();
 init_tmux_client_execution();
 import { parseArgs as parseArgs4 } from "node:util";
-import { resolve as resolve46, dirname as dirname62, join as join81 } from "node:path";
+import { resolve as resolve47, dirname as dirname63, join as join82 } from "node:path";
 import { execFileSync as execFileSync33 } from "node:child_process";
-import { appendFileSync as appendFileSync3, existsSync as existsSync47, mkdirSync as mkdirSync41, writeFileSync as writeFileSync36 } from "node:fs";
+import { appendFileSync as appendFileSync3, existsSync as existsSync48, mkdirSync as mkdirSync42, writeFileSync as writeFileSync36 } from "node:fs";
 import { fileURLToPath as fileURLToPath17 } from "node:url";
 
 // packages/daemon/src/tui/team/entry.ts
@@ -119637,14 +120204,16 @@ if (process.argv[2] === "__plugin-host") {
   await new Promise(() => {
   });
 }
-var __dirname5 = dirname62(fileURLToPath17(import.meta.url));
+var __dirname5 = dirname63(fileURLToPath17(import.meta.url));
 var selfPath = fileURLToPath17(import.meta.url);
-var nodeCliPath = selfPath.endsWith(".js") ? selfPath : resolve46(__dirname5, "cli.js");
+var nodeCliPath = selfPath.endsWith(".js") ? selfPath : resolve47(__dirname5, "cli.js");
 var { positionals, values } = parseArgs4({
   allowPositionals: true,
   strict: false,
   options: {
     json: { type: "boolean" },
+    agents: { type: "boolean" },
+    fix: { type: "boolean" },
     headless: { type: "boolean" },
     supervised: { type: "string" },
     yes: { type: "boolean" },
@@ -119900,6 +120469,7 @@ ${bold3("Usage:")}
   ${cyan2("tmux-ide status")} [--json]    ${dim3("Show session status")}
   ${cyan2("tmux-ide inspect")} [--json]   ${dim3("Show effective config and runtime state")}
   ${cyan2("tmux-ide doctor")}             ${dim3("Check system requirements")}
+  ${cyan2("tmux-ide doctor --agents")} [--fix] ${dim3("Check Claude Code, the chat agent and the login; --fix installs the chat agent")}
   ${cyan2("tmux-ide app --server <id>")} [session] [--ssh HOST] ${dim3("Select an exact registered tmux server")}
   ${cyan2("tmux-ide servers")} list|sessions <id>|remove <id> [--ssh HOST] [--json]
   ${cyan2("tmux-ide servers create <id>")} --session-name NAME [--dir PATH] [--ssh HOST] [--json]
@@ -119987,9 +120557,9 @@ Install bun (https://bun.sh) \u2014 the TUI surfaces run on it. Sources ship wit
   let automaticDiagnosticLog;
   if (surface === "app" && !process.env.TMUX_IDE_TUI_PERF_LOG && !process.env.TMUX_IDE_TUI_LOG) {
     try {
-      const logDirectory = join81(stateHome(), "logs");
-      mkdirSync41(logDirectory, { recursive: true, mode: 448 });
-      automaticDiagnosticLog = join81(logDirectory, "tui-latest.jsonl");
+      const logDirectory = join82(stateHome(), "logs");
+      mkdirSync42(logDirectory, { recursive: true, mode: 448 });
+      automaticDiagnosticLog = join82(logDirectory, "tui-latest.jsonl");
       writeFileSync36(
         automaticDiagnosticLog,
         `${JSON.stringify({
@@ -120036,7 +120606,7 @@ Install bun (https://bun.sh) \u2014 the TUI surfaces run on it. Sources ship wit
     if (launch2.mode === "bun") {
       execFileSync33(launch2.bin, launch2.argv, {
         stdio: "inherit",
-        cwd: resolve46(__dirname5, ".."),
+        cwd: resolve47(__dirname5, ".."),
         env
       });
       markChildExited();
@@ -120093,7 +120663,7 @@ Install bun (https://bun.sh) \u2014 the TUI surfaces run on it. Sources ship wit
     exists = false;
   }
   if (!exists) {
-    const cwd = launch2.mode === "bun" ? resolve46(__dirname5, "..") : ensureCompiledTuiRuntimeDir();
+    const cwd = launch2.mode === "bun" ? resolve47(__dirname5, "..") : ensureCompiledTuiRuntimeDir();
     const commandLine = hostedCommandLine(
       launch2.bin,
       launch2.argv,
@@ -120155,8 +120725,8 @@ async function waitOverSocket(params) {
     client.close();
   }
 }
-var teamScriptPath = resolve46(__dirname5, "../packages/daemon/src/tui/team/index.tsx");
-var appScriptPath = resolve46(__dirname5, "../packages/daemon/src/tui/mirror/app.tsx");
+var teamScriptPath = resolve47(__dirname5, "../packages/daemon/src/tui/team/index.tsx");
+var appScriptPath = resolve47(__dirname5, "../packages/daemon/src/tui/mirror/app.tsx");
 async function launchTeamCockpit() {
   await execBunWidget("team", teamScriptPath, [], "team");
 }
@@ -120316,8 +120886,8 @@ try {
         } catch {
         }
       }
-      const targetDir = resolve46(startTargetDir || ".");
-      if (startTargetDir && !existsSync47(targetDir)) {
+      const targetDir = resolve47(startTargetDir || ".");
+      if (startTargetDir && !existsSync48(targetDir)) {
         throw new IdeError(
           `No workspace config found in ${targetDir}. Run "tmux-ide init" or "tmux-ide detect --write" to create one.`,
           { code: "CONFIG_NOT_FOUND", exitCode: 1 }
@@ -120440,9 +121010,9 @@ try {
             exitCode: 2
           });
         const { collectDaemonProvenanceReport: collectDaemonProvenanceReport2, formatDaemonProvenanceReport: formatDaemonProvenanceReport2 } = await Promise.resolve().then(() => (init_daemon_provenance(), daemon_provenance_exports));
-        const report2 = collectDaemonProvenanceReport2();
-        if (json2) console.log(JSON.stringify(report2, null, 2));
-        else for (const line of formatDaemonProvenanceReport2(report2)) console.log(line);
+        const report3 = collectDaemonProvenanceReport2();
+        if (json2) console.log(JSON.stringify(report3, null, 2));
+        else for (const line of formatDaemonProvenanceReport2(report3)) console.log(line);
         break;
       }
       if (positionals[1] !== "restart" || positionals.length !== 2)
@@ -120472,7 +121042,11 @@ try {
       await (await Promise.resolve().then(() => (init_ls(), ls_exports))).ls({ json: json2 });
       break;
     case "doctor":
-      await (await Promise.resolve().then(() => (init_doctor(), doctor_exports))).doctor({ json: json2 });
+      await (await Promise.resolve().then(() => (init_doctor(), doctor_exports))).doctor({
+        json: json2,
+        agents: values.agents === true,
+        fix: values.fix === true
+      });
       break;
     case "remote-daemon-info": {
       if (!json2 || positionals.length !== 1)
@@ -120589,11 +121163,11 @@ try {
         action = "disable-team";
         configArgs = [];
       } else if (sub === "edit") {
-        const scriptPath = resolve46(__dirname5, "../packages/daemon/src/widgets/setup/index.tsx");
+        const scriptPath = resolve47(__dirname5, "../packages/daemon/src/widgets/setup/index.tsx");
         await execBunWidget(
           "setup",
           scriptPath,
-          ["--dir=" + resolve46(startTargetDir || "."), "--edit"],
+          ["--dir=" + resolve47(startTargetDir || "."), "--edit"],
           "config edit"
         );
         break;
@@ -120602,8 +121176,8 @@ try {
       break;
     }
     case "setup": {
-      const scriptPath = resolve46(__dirname5, "../packages/daemon/src/widgets/setup/index.tsx");
-      const setupArgs = ["--dir=" + resolve46(startTargetDir || ".")];
+      const scriptPath = resolve47(__dirname5, "../packages/daemon/src/widgets/setup/index.tsx");
+      const setupArgs = ["--dir=" + resolve47(startTargetDir || ".")];
       if (positionals[1] === "--edit" || values.edit) setupArgs.push("--edit");
       if (positionals[1] === "--wizard" || values.wizard) setupArgs.push("--wizard");
       await execBunWidget("setup", scriptPath, setupArgs, "setup");
@@ -120636,18 +121210,18 @@ try {
       const messageStart = values.to ? 1 : 2;
       let message2 = positionals.slice(messageStart).join(" ");
       if (!message2 && !process.stdin.isTTY) {
-        const { readFileSync: readFileSync52 } = await import("node:fs");
-        message2 = readFileSync52(0, "utf-8").trim();
+        const { readFileSync: readFileSync53 } = await import("node:fs");
+        message2 = readFileSync53(0, "utf-8").trim();
       }
       await (await Promise.resolve().then(() => (init_send(), send_exports))).send(null, { json: json2, to: target, message: message2, noEnter: values["no-enter"] });
       break;
     }
     case "settings": {
-      const scriptPath = resolve46(__dirname5, "../packages/daemon/src/widgets/config/index.tsx");
+      const scriptPath = resolve47(__dirname5, "../packages/daemon/src/widgets/config/index.tsx");
       await execBunWidget(
         "config",
         scriptPath,
-        ["--dir=" + resolve46(startTargetDir || ".")],
+        ["--dir=" + resolve47(startTargetDir || ".")],
         "settings"
       );
       break;
@@ -120817,7 +121391,7 @@ try {
       break;
     }
     case "events": {
-      const { readFileSync: readFileSync52, existsSync: existsSync48, statSync: statSync35, openSync: openSync18, readSync: readSync7, closeSync: closeSync18 } = await import("node:fs");
+      const { readFileSync: readFileSync53, existsSync: existsSync49, statSync: statSync36, openSync: openSync18, readSync: readSync7, closeSync: closeSync18 } = await import("node:fs");
       const { eventsPath: eventsPath2, formatEventLine: formatEventLine2 } = await Promise.resolve().then(() => (init_events(), events_exports));
       const path2 = eventsPath2();
       const paintStatus = (status2, text2) => {
@@ -120842,8 +121416,8 @@ try {
           socketPath: typeof socketFlag === "string" ? socketFlag : void 0
         }).catch(() => null);
         if (client) {
-          if (existsSync48(path2)) {
-            const backlog = readFileSync52(path2, "utf8").split("\n").filter((l) => l.trim().length > 0);
+          if (existsSync49(path2)) {
+            const backlog = readFileSync53(path2, "utf8").split("\n").filter((l) => l.trim().length > 0);
             for (const line of backlog.slice(-50)) printLine(line);
           }
           await client.subscribe((frame) => {
@@ -120857,19 +121431,19 @@ try {
           break;
         }
       }
-      if (!existsSync48(path2)) {
+      if (!existsSync49(path2)) {
         console.log("no events yet \u2014 is a session adopted? (the chrome updater writes events)");
         break;
       }
-      const allLines = readFileSync52(path2, "utf8").split("\n").filter((l) => l.trim().length > 0);
+      const allLines = readFileSync53(path2, "utf8").split("\n").filter((l) => l.trim().length > 0);
       for (const line of allLines.slice(-50)) printLine(line);
       if (!values.follow) break;
-      let offset = statSync35(path2).size;
+      let offset = statSync36(path2).size;
       let leftover = "";
       const timer = setInterval(() => {
         let size;
         try {
-          size = statSync35(path2).size;
+          size = statSync36(path2).size;
         } catch {
           return;
         }
@@ -121050,13 +121624,13 @@ try {
             console.log(forcedKey);
             act(forcedKey);
           } else {
-            const key2 = await new Promise((resolve47) => {
+            const key2 = await new Promise((resolve48) => {
               try {
                 process.stdin.setRawMode?.(true);
                 process.stdin.resume();
-                process.stdin.once("data", (data) => resolve47(data.toString()));
+                process.stdin.once("data", (data) => resolve48(data.toString()));
               } catch {
-                resolve47("");
+                resolve48("");
               }
             });
             try {
@@ -121264,7 +121838,7 @@ Known panels: ${POPUP_WIDGETS2.join(", ")}.`,
           { code: "USAGE", exitCode: 1 }
         );
       }
-      const scriptPath = resolve46(__dirname5, "../packages/daemon/src/widgets", widget, "index.tsx");
+      const scriptPath = resolve47(__dirname5, "../packages/daemon/src/widgets", widget, "index.tsx");
       let popupSession = "";
       try {
         popupSession = execFileSync33("tmux", ["display-message", "-p", "#{session_name}"], {
@@ -121624,7 +122198,7 @@ Known panels: ${POPUP_WIDGETS2.join(", ")}.`,
         paneWidgetIdForFile: paneWidgetIdForFile2
       } = await Promise.resolve().then(() => (init_pane_widget(), pane_widget_exports));
       const { publishWidgetAsset: publishWidgetAsset2, WidgetAssetStoreError: WidgetAssetStoreError2 } = await Promise.resolve().then(() => (init_widget_asset_store(), widget_asset_store_exports));
-      const { readFileSync: readFileSync52, watchFile, unwatchFile } = await import("node:fs");
+      const { readFileSync: readFileSync53, watchFile, unwatchFile } = await import("node:fs");
       const { basename: basename31 } = await import("node:path");
       const readStdin = async () => {
         const chunks = [];
@@ -121644,7 +122218,7 @@ Known panels: ${POPUP_WIDGETS2.join(", ")}.`,
         if (id2 === "markdown") {
           if (file) {
             const publish = () => {
-              const asset = publishWidgetAsset2(readFileSync52(file), {
+              const asset = publishWidgetAsset2(readFileSync53(file), {
                 media: "text/markdown",
                 name: basename31(file)
               });
@@ -121666,7 +122240,7 @@ Known panels: ${POPUP_WIDGETS2.join(", ")}.`,
                 `"${basename31(file)}" is not a supported raster image.`
               );
             }
-            const asset = publishWidgetAsset2(readFileSync52(file), {
+            const asset = publishWidgetAsset2(readFileSync53(file), {
               media,
               name: basename31(file)
             });
@@ -121676,7 +122250,7 @@ Known panels: ${POPUP_WIDGETS2.join(", ")}.`,
           watchedFile = file;
           refreshAnnouncement = publish;
         } else {
-          const source = file ? readFileSync52(file, "utf8") : await readStdin();
+          const source = file ? readFileSync53(file, "utf8") : await readStdin();
           announcement = buildCardAnnouncement2(JSON.parse(source));
         }
       } catch (error) {
@@ -121781,7 +122355,7 @@ Known panels: ${POPUP_WIDGETS2.join(", ")}.`,
     case "server": {
       const { deprecatedServerArgv: deprecatedServerArgv2, deprecatedServerOptions: deprecatedServerOptions2 } = await Promise.resolve().then(() => (init_deprecated_server_args(), deprecated_server_args_exports));
       if ("bun" in process.versions) {
-        const scriptPath = resolve46(__dirname5, "../packages/daemon/src/server/standalone.ts");
+        const scriptPath = resolve47(__dirname5, "../packages/daemon/src/server/standalone.ts");
         execFileSync33(
           "node",
           ["--experimental-strip-types", scriptPath, ...deprecatedServerArgv2(values)],

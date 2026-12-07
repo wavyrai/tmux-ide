@@ -37,6 +37,7 @@ import { ChatTranscript } from "./chat-transcript.js";
 import {
   JsonRpcClosedError,
   JsonRpcConnection,
+  JsonRpcError,
   type RequestOutcome,
   type RpcId,
 } from "./json-rpc.js";
@@ -69,8 +70,11 @@ export interface CreateChatSessionOptions {
   readonly cwd: string;
   /** The chats directory, normally `~/.tmux-ide/chats`. */
   readonly root: string;
-  readonly launch: AgentLaunch;
+  /** The agent's command, or what works it out each time the agent starts (#933). */
+  readonly launch: AgentLaunch | LaunchPreparer;
   readonly probeLogin?: () => Promise<LoginReport>;
+  /** Names the agent and its install command when it doesn't start (#933). */
+  readonly startHelp?: StartHelp;
   readonly timings?: Partial<ChatTimings>;
   /** How many recent events a re-attaching viewer can catch up from before it gets a snapshot. */
   readonly eventRing?: number;
@@ -82,6 +86,41 @@ export interface CreateChatSessionOptions {
    * resumes the ACP session with `session/load` when the agent can.
    */
   readonly restore?: { readonly meta: ChatMeta; readonly loaded: LoadedChat };
+}
+
+/** How a chat names its agent, and the command that installs it, when the agent doesn't start. */
+export interface StartHelp {
+  readonly agent: string;
+  readonly install: string;
+  /** Added to a turn the agent refuses with ACP's authRequired error. */
+  readonly signedOut?: string;
+}
+
+/**
+ * Works out the agent's command just before it starts, and may refuse with a
+ * reason a person can act on. `note` adds a notice to the chat (progress).
+ */
+export type LaunchPreparer = (
+  note: (text: string) => void,
+) => Promise<
+  | { readonly ok: true; readonly launch: AgentLaunch }
+  | { readonly ok: false; readonly reason: string }
+>;
+
+/** ACP's JSON-RPC error code for authRequired: the agent's login is missing or expired. */
+const AUTH_REQUIRED_CODE = -32000;
+
+/** PURE: what a chat says when its agent never answered `initialize`. */
+export function startFailureText(help: StartHelp, exit: AgentExit): string {
+  const head = `Chat couldn't start ${help.agent}`;
+  if (exit.kind === "spawn_failed") {
+    return /\bENOENT\b/u.test(exit.message)
+      ? `${head}: it isn't installed. Run: ${help.install}`
+      : `${head}: ${exit.message}.`;
+  }
+  const how =
+    exit.code !== null ? `exited with code ${exit.code}` : `was stopped by ${exit.signal}`;
+  return `${head}: it ${how} before it answered.`;
 }
 
 export type StartResult = { readonly ok: true } | { readonly ok: false; readonly reason: string };
@@ -156,6 +195,10 @@ export class ChatSession {
   private pane: string | null = null;
   /** Why the daemon broke off the connection, when the agent broke the protocol. */
   private protocolFailure: string | null = null;
+  /** The running agent answered `initialize`: a later exit is not a start failure. */
+  private answered = false;
+  /** The launch is being worked out (`LaunchPreparer`): no agent yet, and none may start. */
+  private preparing = false;
   /** Observers of every change that are not viewers (S6's pane stamp). */
   private readonly changeListeners = new Set<() => void>();
   /** The last turn ended with no app viewer attached, and none has attached since (S6). */
@@ -213,9 +256,32 @@ export class ChatSession {
   private async launch(
     resume: { readonly acpSessionId: string | null } | null,
   ): Promise<StartResult> {
-    if (this.agent !== null) return { ok: false, reason: "already started" };
-    const agent = new AgentProcess(this.options.launch, this.cwd);
+    if (this.agent !== null || this.preparing) return { ok: false, reason: "already started" };
+    let launch: AgentLaunch;
+    if (typeof this.options.launch === "function") {
+      this.preparing = true;
+      try {
+        const prepared = await this.options.launch((text) =>
+          this.transcript.add(this.turnCounter, { type: "notice", text }),
+        );
+        // Closed or shut down while the launch was worked out: start nothing.
+        if (this.ending !== "none") return { ok: false, reason: "closed" };
+        if (!prepared.ok) {
+          this.transcript.add(this.turnCounter, { type: "error", text: prepared.reason });
+          this.transcript.setStatus({ phase: "failed" });
+          this.log.writeSnapshot(this.snapshot());
+          return { ok: false, reason: prepared.reason };
+        }
+        launch = prepared.launch;
+      } finally {
+        this.preparing = false;
+      }
+    } else {
+      launch = this.options.launch;
+    }
+    const agent = new AgentProcess(launch, this.cwd);
     this.agent = agent;
+    this.answered = false;
     const rpc = new JsonRpcConnection({
       input: agent.child.stdout,
       output: agent.child.stdin,
@@ -244,6 +310,7 @@ export class ChatSession {
           },
         }),
       );
+      this.answered = true;
       let mode: string | null = null;
       const loadable =
         resume?.acpSessionId != null && initialized.agentCapabilities?.loadSession === true
@@ -285,7 +352,13 @@ export class ChatSession {
       await login;
       if (error instanceof JsonRpcClosedError) {
         await this.exitHandled;
-        return { ok: false, reason: "the agent exited during start" };
+        const help = this.answered ? undefined : this.options.startHelp;
+        return {
+          ok: false,
+          reason: help
+            ? startFailureText(help, await agent.exited)
+            : "the agent exited during start",
+        };
       }
       const message = error instanceof Error ? error.message : String(error);
       this.transcript.add(this.turnCounter, {
@@ -618,7 +691,14 @@ export class ChatSession {
             await this.exitHandled;
           } else {
             const message = error instanceof Error ? error.message : String(error);
-            this.transcript.add(turn, { type: "error", text: `Agent error: ${message}` });
+            const signedOut =
+              error instanceof JsonRpcError && error.code === AUTH_REQUIRED_CODE
+                ? this.options.startHelp?.signedOut
+                : undefined;
+            this.transcript.add(turn, {
+              type: "error",
+              text: signedOut ? `Agent error: ${message}\n${signedOut}` : `Agent error: ${message}`,
+            });
             this.finishTurn(null);
           }
         } finally {
@@ -723,10 +803,10 @@ export class ChatSession {
           : exit.kind === "spawn_failed"
             ? `The agent could not start: ${exit.message}`
             : `The agent exited with ${exit.code !== null ? `code ${exit.code}` : `signal ${exit.signal}`}.`;
-      this.transcript.add(this.turnCounter, {
-        type: "error",
-        text: tail.length > 0 ? `${head}\n${tail.join("\n")}` : head,
-      });
+      const help =
+        this.protocolFailure === null && !this.answered ? this.options.startHelp : undefined;
+      const lines = [head, ...tail, ...(help ? [startFailureText(help, exit)] : [])];
+      this.transcript.add(this.turnCounter, { type: "error", text: lines.join("\n") });
       this.transcript.setStatus({ phase: "failed" });
     }
     this.log.writeSnapshot(this.snapshot());

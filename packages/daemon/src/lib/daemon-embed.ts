@@ -171,7 +171,7 @@ import { attachNativeSurfaceProvider } from "../server/native-surface-provider-u
 import { attachRemoteBridge, type RemoteBridgeBoundary } from "../server/remote-bridge-upgrade.ts";
 import { attachPortForward, type PortForwardBoundary } from "../server/port-forward-upgrade.ts";
 import { attachChatLane, type ChatLaneBoundary } from "../server/chat-lane-upgrade.ts";
-import { ChatService, defaultChatRoot } from "../chat/chat-service.ts";
+import { ChatService, defaultChatRoot, type ChatHarness } from "../chat/chat-service.ts";
 import { daemonRemoteClipboardHub } from "../terminal/remote-bridge/clipboard-hub.ts";
 import {
   attachPaneStreamWebSocket,
@@ -295,6 +295,11 @@ export interface EmbeddedDaemonOptions {
    * to this CLI; tests whose process can't re-run the CLI pass the built one.
    */
   chatPlaceholderCli?: readonly string[];
+  /**
+   * @internal The chat agents (#933). Defaults to Claude Code's, which ships
+   * with tmux-ide; live tests pass a scripted one.
+   */
+  chatHarnesses?: readonly ChatHarness[];
   /** @deprecated Use bindHostname. */
   hostname?: string;
 }
@@ -1435,7 +1440,10 @@ async function startEmbeddedDaemonGeneration(
     // daemon come back here, dormant until their next prompt.
     // The daemon's chats (#891, #893): one ChatService for the lane and the
     // chat panes. Nothing starts until a chat is created or restored.
-    const chatService = new ChatService({ root: defaultChatRoot() });
+    const chatService = new ChatService({
+      root: defaultChatRoot(),
+      ...(opts.chatHarnesses && { harnesses: opts.chatHarnesses }),
+    });
     const chatRuntime = await startChatRuntime({
       service: chatService,
       run: nativeGenerationTmuxRunner,

@@ -43,8 +43,10 @@ Chat panes are a preview and fit narrow panes; pictures in chat come in a later 
 links stay connected, and Home reconnects by itself after the local daemon restarts. Chat and
 port forwarding need CLI/daemon 2.9.30 on the machine that runs tmux.
 Chat also needs Claude Code's chat agent on that machine, and 2.9.30 doesn't install it. Without
-it, a chat stops and says the agent exited. Install it with
-`npm i -g @agentclientprotocol/claude-agent-acp`.
+it, a chat stops and says the agent exited. On 2.9.30, install it with
+`npm i -g @agentclientprotocol/claude-agent-acp`. From 2.9.31 the daemon installs it once per
+machine when the first chat starts (or run `tmux-ide doctor --agents --fix`), and chat needs
+Claude Code 2.1.328 or newer.
 
 In 0.1.23, Home and the sidebar keep their rows when another machine changes, and a machine
 that restarts reconnects by itself. The setup guide adds your machines, and Shift-click opens
