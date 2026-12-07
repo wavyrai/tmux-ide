@@ -360,7 +360,12 @@ async function runInstall(options: InstallClaudeAgentOptions): Promise<InstallRe
   if (installedScript(partial) === null) {
     return fail("npm finished, but the adapter isn't there");
   }
-  // Only a broken copy of this version is in the way: a whole one isn't reinstalled.
+  // Another install may have finished this version meanwhile: keep it, it may be running.
+  if (installedScript(target) !== null) {
+    rmSync(partial, { recursive: true, force: true });
+    return { ok: true };
+  }
+  // Only a broken copy of this version is in the way.
   const old = `${target}.old-${suffix}`;
   try {
     if (existsSync(target)) renameSync(target, old);

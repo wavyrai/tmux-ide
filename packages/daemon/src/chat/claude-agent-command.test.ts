@@ -120,6 +120,7 @@ describe("which adapter a chat runs (#933)", () => {
 
   it("prefers the pinned version, else the newest other whole copy", () => {
     const dir = join(scratch(), "claude-acp");
+    fakeShared(dir, "0.1.0");
     fakeShared(dir, "0.9.0");
     const newest = fakeShared(dir, "0.100.0");
     fakeShared(dir, "0.20.0");
@@ -472,6 +473,33 @@ describe("installing the shared copy (#933)", () => {
     });
     // The older copy stays for any adapter still running it; nothing else is left.
     expect(readdirSync(dir).sort()).toEqual(["0.100.0", "0.114.0"]);
+  });
+
+  it("repairs a half-written pinned copy, leaving only the new one", async () => {
+    const root = scratch();
+    const dir = join(root, "claude-acp");
+    rmSync(fakeShared(dir));
+    expect(await installClaudeAgent({ dir, env: process.env, npm: standInNpm(root) })).toEqual({
+      ok: true,
+    });
+    expect(resolveClaudeAgentCommand({ dir })).toMatchObject({
+      source: "shared",
+      version: CLAUDE_AGENT_VERSION,
+      dir: join(dir, CLAUDE_AGENT_VERSION),
+    });
+    expect(readdirSync(dir)).toEqual([CLAUDE_AGENT_VERSION]);
+  });
+
+  it("keeps a whole pinned copy another install finished meanwhile", async () => {
+    const root = scratch();
+    const dir = join(root, "claude-acp");
+    const kept = fakeShared(dir);
+    writeFileSync(kept, "// the running copy");
+    expect(await installClaudeAgent({ dir, env: process.env, npm: standInNpm(root) })).toEqual({
+      ok: true,
+    });
+    expect(readFileSync(kept, "utf8")).toBe("// the running copy");
+    expect(readdirSync(dir)).toEqual([CLAUDE_AGENT_VERSION]);
   });
 
   it("keeps the working copy when npm succeeds without installing the adapter", async () => {

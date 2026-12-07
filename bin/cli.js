@@ -93267,6 +93267,10 @@ async function runInstall(options) {
   if (installedScript(partial) === null) {
     return fail5("npm finished, but the adapter isn't there");
   }
+  if (installedScript(target) !== null) {
+    rmSync4(partial, { recursive: true, force: true });
+    return { ok: true };
+  }
   const old = `${target}.old-${suffix}`;
   try {
     if (existsSync29(target)) renameSync17(target, old);
