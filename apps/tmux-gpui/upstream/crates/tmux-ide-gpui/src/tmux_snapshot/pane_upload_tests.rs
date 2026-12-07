@@ -2,7 +2,7 @@
 use super::*;
 use crate::tmux_snapshot::chat::tests::{Open, draw, inputs, open};
 use core::prelude::v1::test;
-use gpui::{Entity, TestAppContext, VisualTestContext};
+use gpui::{Entity, TestAppContext, VisualTestContext, point, px};
 use std::sync::Mutex;
 
 /// What the fake daemon got: one entry per upload, bytes and extension.
@@ -243,6 +243,27 @@ fn the_path_is_not_pasted_when_the_pane_changed(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_second_paste_while_one_is_out_is_refused_aloud(cx: &mut TestAppContext) {
+    let (open, sent) = window(cx, true, None);
+    let Open {
+        view, receiver, cx, ..
+    } = open;
+    cx.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.paste_image(Image::from_bytes(ImageFormat::Png, png()), cx);
+            view.paste_image(Image::from_bytes(ImageFormat::Png, png()), cx);
+        })
+    });
+    assert_eq!(
+        notice(&view, cx).as_deref(),
+        Some("Still uploading the last paste; try again")
+    );
+    settle(cx);
+    assert_eq!(sent.lock().unwrap().len(), 1, "one upload at a time");
+    assert_eq!(inputs(&receiver).len(), 1);
+}
+
+#[gpui::test]
 fn a_dropped_file_on_a_remote_pane_is_uploaded_and_pasted(cx: &mut TestAppContext) {
     let dir = Scratch::new();
     let file = dir.path().join("Notes.MD");
@@ -260,6 +281,31 @@ fn a_dropped_file_on_a_remote_pane_is_uploaded_and_pasted(cx: &mut TestAppContex
     assert_eq!(
         inputs(&receiver),
         vec![r#"pane-a:Paste("/home/me/.tmux-ide/uploads/1.md ")"#.to_owned()]
+    );
+}
+
+/// A drop the window gets from the platform, over the terminal.
+#[gpui::test]
+fn a_file_dropped_on_the_window_reaches_the_terminal(cx: &mut TestAppContext) {
+    let dir = Scratch::new();
+    let file = dir.path().join("log.txt");
+    std::fs::write(&file, b"line\n").unwrap();
+    let (open, sent) = window(cx, true, None);
+    let Open { receiver, cx, .. } = open;
+    let position = point(px(450.), px(350.));
+    cx.simulate_event(gpui::FileDropEvent::Entered {
+        position,
+        paths: gpui::ExternalPaths(vec![file].into()),
+    });
+    cx.simulate_event(gpui::FileDropEvent::Submit { position });
+    settle(cx);
+    assert_eq!(
+        *sent.lock().unwrap(),
+        vec![(b"line\n".to_vec(), Some("txt".to_owned()))]
+    );
+    assert_eq!(
+        inputs(&receiver),
+        vec![r#"pane-a:Paste("/home/me/.tmux-ide/uploads/1.txt ")"#.to_owned()]
     );
 }
 
