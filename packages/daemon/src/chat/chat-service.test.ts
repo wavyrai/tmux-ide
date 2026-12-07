@@ -299,6 +299,30 @@ describe("ChatService", () => {
     expect(calls()).toBe(1);
   });
 
+  it("names no install when the agent answered and then exited during start (#933)", async () => {
+    const { cwd } = service();
+    // Answers initialize, then exits when asked for a session.
+    const agent = `process.stdin.on("data", (d) => { for (const line of String(d).split("\\n")) {
+      if (!line) continue; const m = JSON.parse(line);
+      if (m.method === "initialize") process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: m.id, result: { protocolVersion: 1 } }) + "\\n");
+      else process.exit(4); } });`;
+    const chats = new ChatService({
+      root: join(cwd, "answered"),
+      harnesses: [
+        {
+          id: "claude-code",
+          launch: (env) => ({ command: process.execPath, args: ["-e", agent], env }),
+          startHelp: CLAUDE_CODE_HARNESS.startHelp,
+        },
+      ],
+    });
+    services.push(chats);
+    expect(await chats.create({ harness: "claude-code", cwd })).toMatchObject({
+      ok: false,
+      reason: "the agent exited during start",
+    });
+  });
+
   it("refuses an unknown harness", async () => {
     const { cwd } = service();
     const narrow = new ChatService({ root: join(cwd, "other"), harnesses: [fakeHarness] });

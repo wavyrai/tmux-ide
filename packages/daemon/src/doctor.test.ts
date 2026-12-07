@@ -199,6 +199,33 @@ describe("the doctor's chat checks, end to end (#933)", () => {
     }
   });
 
+  it("--fix leaves a current copy alone, and an old claude isn't probed", async () => {
+    const { root, claude, env, dir } = machine();
+    try {
+      layOut(join(dir, "0.114.0"));
+      writeFileSync(claude, "#!/bin/sh\necho '2.1.325 (Claude Code)'\n");
+      const rows = await chatAgentRows({
+        fix: true,
+        env,
+        dir,
+        install: async () => {
+          throw new Error("must not reinstall a current copy");
+        },
+        probe: async () => {
+          throw new Error("must not probe without a usable claude");
+        },
+        probeLogin: async () => ({ kind: "api_key", label: "Claude API key" }),
+      });
+      expect(rows[0]).toMatchObject({ pass: false, detail: expect.stringContaining("is 2.1.325") });
+      expect(rows[1]).toMatchObject({
+        pass: false,
+        detail: `claude-agent-acp 0.114.0 (${join(dir, "0.114.0")}) — not checked: chat needs Claude Code first`,
+      });
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it("without --fix installs nothing and names the fix", async () => {
     const { root, env, dir } = machine();
     try {
