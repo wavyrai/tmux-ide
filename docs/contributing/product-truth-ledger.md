@@ -158,5 +158,6 @@ The website's build runs a product-docs check against these pages. It checks:
   the unbound legacy keys (`F3`, `F4`, `F11`, `F12`);
 - `index.mdx` and `getting-started.mdx` never present a quarantined surface in bold;
 - no page uses an unrendered `mermaid` block;
+- every `icon:` key in a page's frontmatter or `meta.json` is one the website defines;
 - every internal `/docs/...` link and `#anchor` resolves to an existing page and heading;
 - no page uses the banned filler listed in the [writing guide](./writing-guide.md).
