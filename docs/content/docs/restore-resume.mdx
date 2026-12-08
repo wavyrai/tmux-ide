@@ -1,21 +1,32 @@
 ---
-title: tmux resume and restore
-metaTitle: "tmux resume: restore sessions and agent chats"
-description: Resume tmux sessions after a crash or reboot. tmux-ide restore rebuilds windows, layouts and directories and reopens Claude Code and Codex chats.
+title: How to resume a tmux session
+metaTitle: "How to resume a tmux session and agent chats"
+description: "To resume a running tmux session, run tmux attach -t <name>. After a crash or reboot, tmux-ide restore rebuilds it and can reopen agent chats."
 ---
 
-If your tmux server crashes or your machine reboots, `tmux-ide restore` rebuilds
-your tmux sessions from the last snapshot: windows, split layouts, working
-directories and pane titles. With `--resume-agents`, Claude Code, Codex, Cursor
-and opencode panes can reopen their previous conversation.
+To resume a tmux session that is still running, reattach to it with
+`tmux attach -t <name>`; `tmux ls` lists the names. If the tmux server crashed
+or your machine rebooted, the sessions are gone, and `tmux-ide restore` rebuilds
+them from the last snapshot: windows, split layouts, working directories and
+pane titles. With `--resume-agents`, Claude Code, Codex, Cursor and opencode
+panes can reopen their previous conversation: Claude Code and opencode once
+their integration is installed (`tmux-ide integration install claude` or
+`opencode`), Codex and Cursor if a session was adopted while they ran. See
+[Support per agent](#support-per-agent).
 
-It works from a snapshot at `~/.tmux-ide/snapshot.json`, which the
-[background updater](/docs/the-dock#the-background-updater) writes about every
-30 seconds. The updater runs once any session is adopted or created from the
-app, so a snapshot exists only if it was running before the crash. A server
-started by a script or a plain `tmux` has no updater; `tmux-ide doctor` shows
-how old the snapshot is. `--from FILE` restores from another snapshot file,
-such as the one [`tmux-ide servers upgrade`](/docs/tmux-upgrade) keeps.
+```bash
+tmux ls                  # sessions on the running server
+tmux attach -t work      # reattach to the session named work
+tmux-ide restore         # after a crash or reboot: rebuild from the snapshot
+```
+
+The snapshot is `~/.tmux-ide/snapshot.json`. While tmux-ide's background
+service runs, it saves your default tmux server's sessions there about every 30
+seconds after a change, also for a server you started with a plain `tmux`. While
+a session is adopted, the [background updater](/docs/the-dock#the-background-updater)
+writes it instead. `tmux-ide doctor` shows how old the snapshot is. `--from FILE`
+restores from another snapshot file, such as the one
+[`tmux-ide servers upgrade`](/docs/tmux-upgrade) keeps.
 
 ## What restore rebuilds
 

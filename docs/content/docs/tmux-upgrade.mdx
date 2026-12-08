@@ -1,18 +1,26 @@
 ---
-title: Move to tmux-ide's own tmux
-metaTitle: "Restart tmux without losing sessions"
-description: tmux-ide servers upgrade restarts a tmux server on tmux-ide's own tmux and restores its sessions. How it works, and recovery after a kill-server.
+title: Restart the tmux server
+metaTitle: "Restart the tmux server and keep your sessions"
+description: To restart the tmux server, run tmux kill-server, which ends every session. tmux-ide restore then rebuilds them from the last snapshot.
 ---
 
-`tmux-ide servers upgrade` moves a running tmux server onto tmux-ide's own tmux.
-It saves a snapshot of every session, checks the snapshot, asks you, restarts
-the server and rebuilds your sessions on the new one. Use it when
-`tmux-ide doctor` reports "stock tmux: reduced features" or "older tmux-ide
-tmux".
+To restart a tmux server, end it with `tmux kill-server` and start a new one
+with `tmux`. That ends every session and every program running in them. If you
+only changed `~/.tmux.conf`, you don't need a restart: reload the file with
+`tmux source-file ~/.tmux.conf`.
 
-Restarting a tmux server ends every program in it. The command brings back
-the layout and your agents' conversations, never the running processes. Read
-what it lists before you answer.
+After the restart, `tmux-ide restore --resume-agents` rebuilds your sessions
+from the last snapshot. [Check how old the snapshot is](#recover-after-an-accidental-kill-server)
+before you end the server.
+
+When `tmux-ide doctor` reports "stock tmux: reduced features" or "older tmux-ide
+tmux", run `tmux-ide servers upgrade` instead. It saves a snapshot of every
+session, checks the snapshot, asks you, moves the server to tmux-ide's own tmux
+and brings your sessions back. On a server that already runs the current
+tmux-ide tmux, it changes nothing.
+
+`servers upgrade` brings back the layout and your agents' conversations, never
+the running processes. Read what it lists before you answer.
 
 ## Run it
 
