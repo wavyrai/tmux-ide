@@ -87,9 +87,10 @@ while it is shown; see [Markdown reader](/docs/markdown-reader#keys).
 | `tmux-ide restore [--from FILE] [--dry-run] [--run-commands] [--resume-agents] [--json]` | Rebuild the fleet from the last snapshot, or from `FILE`                             |
 
 Restore does not replay recorded commands unless `--run-commands` is present.
-`--resume-agents` reopens each agent's conversation with that agent's own resume
-command. tmux-ide records the conversation id for Codex and Cursor on its own,
-and for Claude Code and opencode once their integration is installed. Copilot
+`--resume-agents` can reopen each agent's conversation with that agent's own
+resume command. tmux-ide records the conversation id for Codex and Cursor while
+a session is adopted, and for Claude Code and opencode once their integration is
+installed. Copilot
 resumes only when it recorded its own id. See
 [Restore and resume](/docs/restore-resume#support-per-agent).
 
