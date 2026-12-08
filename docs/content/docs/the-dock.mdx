@@ -1,20 +1,20 @@
 ---
 title: tmux agent sidebar and status bar
-metaTitle: tmux status bar and sidebar for agents
-description: "A tmux status bar and sidebar for coding agents: tmux-ide adopt adds live agent status glyphs, prefix keys, menus and alerts to plain tmux sessions."
+metaTitle: "tmux agent sidebar: live status in plain tmux"
+description: "Add an agent sidebar to tmux: tmux-ide adopt gives any tmux session a sidebar on prefix b and a status bar with live agent status, keys and menus."
 ---
 
-**tmux chrome** is the status bar, keys and menus that `tmux-ide adopt` adds to a
-tmux session, so you see agent status in a plain tmux client: `tmux attach`, a
-phone over SSH, another terminal. It is built from tmux options and is separate
-from [the app](/docs/app-surfaces); nothing it draws appears inside the app.
+`tmux-ide adopt <session>` adds an agent sidebar and a status bar to a plain tmux
+session. Press `prefix b` to open the sidebar, a pane on the left that lists
+your projects, sessions and windows with each agent's live status. The status
+bar shows a tab per session with the same status glyphs.
 
-`tmux-ide adopt <session>` adds the chrome to any existing session: a status
-bar (the dock) with a tab per session and live agent-status glyphs, plus keys,
-menus and popups for the fleet home, the cheat sheet and session switching. Everything it draws is a tmux
-option, so it renders on the server and shows up on every client (including SSH).
-`unadopt` removes it from that session. The keys and mouse bindings are
-server-wide, so unadopting one session also removes them for the other adopted
+Together with its keys, menus and popups for the fleet home, the cheat sheet
+and session switching, this is **tmux chrome**. It is made of tmux options, so
+every tmux client shows it: `tmux attach`, a phone over SSH, another terminal.
+It is separate from [the app](/docs/app-surfaces); nothing it draws appears
+inside the app. `unadopt` removes it from that session. The keys and mouse
+bindings are server-wide, so unadopting one session also removes them for the other adopted
 sessions; run `tmux-ide adopt` on one of those to restore them.
 
 ## Agent sidebar for tmux
