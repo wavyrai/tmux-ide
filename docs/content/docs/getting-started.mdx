@@ -1,12 +1,32 @@
 ---
 title: Getting started
+icon: getting-started
 metaTitle: Install tmux-ide on macOS and Linux
 description: Install tmux-ide with one command on macOS or Linux, no sudo. Open your first agent-aware tmux session and learn the keys that move between agents.
 ---
 
-This guide installs tmux-ide 2.9.4, opens your first session in the app, and
-lists its keyboard shortcuts. Installing takes one command on macOS or glibc
-Linux, needs no sudo, and leaves any tmux sessions you already run untouched.
+<InstallCards>
+<InstallCard platform="mac-app" title="Mac app">
+Apple Silicon, macOS 26 or later. A public alpha: its one-command setup also
+installs the command-line tool it runs on. See [Mac app setup](/docs/native-alpha).
+</InstallCard>
+<InstallCard platform="cli" title="Command line on macOS and Linux">
+One command, no sudo, installed under `~/.local`. The second line opens the app:
+
+```bash
+curl -fsSL https://tmux-ide.com/install.sh | sh
+tmux-ide app
+```
+</InstallCard>
+<InstallCard platform="linux" title="Linux and Windows (WSL)">
+glibc Linux on arm64 or x64, Ubuntu 24.04 or newer. On Windows, run the command
+above in a Linux distribution inside WSL. Alpine (musl) is not supported.
+</InstallCard>
+</InstallCards>
+
+This guide installs tmux-ide, opens your first session in the app, and lists
+its keyboard shortcuts. Installing takes one command on macOS or glibc Linux,
+needs no sudo, and leaves any tmux sessions you already run untouched.
 
 ## Requirements
 
@@ -25,10 +45,8 @@ with `TMUX_IDE_TUI_SOURCE=1`.
 
 ## Install
 
-```bash
-curl -fsSL https://tmux-ide.com/install.sh | sh
-tmux-ide app
-```
+The command-line card above is the whole install. This section covers what it
+does, upgrades, and other ways to install.
 
 You don't need to install tmux first: both the installer and the npm package
 bundle tmux 3.7c.
@@ -47,17 +65,18 @@ backup of its definition. To keep the running daemon and update it yourself, pas
 such as a global npm install, comes first on your PATH, the installer names it and
 prints the command that removes it.
 
-To choose a version or a different user-owned location:
+To choose a version or a different user-owned location, set `VERSION` to a
+release from the [release notes](/changelog):
 
 ```bash
 curl -fsSL https://tmux-ide.com/install.sh -o install.sh
-sh install.sh --version 2.9.4 --prefix "$HOME/.local"
+sh install.sh --version "$VERSION" --prefix "$HOME/.local"
 ```
 
 Claude Code [agent teams](/docs/claude-code-agent-teams) can
 open each teammate as a tmux split pane; that page shows the two settings to
-add. Since 2.9.4 the installer adds them for you when
-Claude Code is installed. It only adds missing keys, keeps a backup, and never
+add. The installer adds them for you when Claude Code is
+installed. It only adds missing keys, keeps a backup, and never
 overrides a value you set. To skip it, pass `--no-claude-agent-teams` to
 `install.sh` or set `TMUX_IDE_NO_CLAUDE_AGENT_TEAMS=1`; to turn it off later,
 run `tmux-ide integration agent-teams disable`. If the step fails, the install

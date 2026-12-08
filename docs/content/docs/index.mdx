@@ -1,43 +1,44 @@
 ---
 title: Overview
+icon: overview
 metaTitle: "What is tmux-ide? Docs overview"
-description: tmux-ide is an open-source terminal app for running Claude Code, Codex and other coding agents in tmux, locally and over SSH. See what ships in 2.9.31.
+description: tmux-ide is an open-source terminal app for running Claude Code, Codex and other coding agents in tmux, locally and over SSH. See what it does and where to start.
 ---
 
 tmux-ide is an open-source terminal app for running coding agents such as
-Claude Code and Codex in ordinary tmux sessions. Home shows every agent across
-your local and SSH machines and which ones are working or need you. Terminals
-lets you drive the live session with the mouse and keyboard. tmux stays the
-authority for processes, PTYs, layout, persistence and SSH.
+Claude Code and Codex in ordinary tmux sessions. tmux stays the authority for
+processes, PTYs, layout, persistence and SSH; tmux-ide shows you every agent
+and lets you drive any session from one place.
 
-```bash
-curl -fsSL https://tmux-ide.com/install.sh | sh
-tmux-ide app
-```
+## What it does
 
-It runs on Apple Silicon macOS and glibc Linux (use WSL on Windows). The installer bundles
-tmux 3.7c and a private Node.js runtime and needs no sudo. Full requirements are
-in [Getting started](/docs/getting-started#requirements).
+**Home** shows every agent across your local and SSH machines. Search them,
+filter by machine, and see which are working and which need you. See the
+[App tour](/docs/app-surfaces).
 
-## What ships in 2.9
+**Terminals** drives the live tmux session: window tabs, pane headers and agent
+state, with the mouse and keyboard for focus, splits, resizing and renaming,
+all as real tmux operations. See [every key](/docs/getting-started#keyboard-shortcuts).
 
-The app has two main views:
+**Agent status** comes from the agent itself. Claude Code hooks or any agent's
+self-report give exact working, blocked and done states, with a transparent
+fallback. See [Agent status detection](/docs/agent-detection).
 
-| View                 | What it does                                                                                         |
-| -------------------- | ---------------------------------------------------------------------------------------------------- |
-| **Home** (`F1`)      | Agents across your machines with search, a machine filter, and All / Working / Needs attention views |
-| **Terminals** (`F2`) | The selected tmux session, mirrored live with window tabs, pane headers and agent state              |
+**Remote machines** work like local ones. Add a machine over SSH, run agents
+there and drive them from your app. See [Remote machines](/docs/remote-machines).
 
-Around them:
+**Automation** lets scripts and agents send, wait and read from the CLI, run
+teams of agents, and use scoped access over MCP and the SDK. See
+[Agent automation](/docs/automation) and [Multi-agent teams](/docs/multi-agent-teams).
 
-- **Commands** (`F5`) — new windows and agents, splits, zoom, appearance, help.
-- **Sessions** (`F6`) and **Attention** (`F7`) — switch sessions across machines.
-- **Sidebar** (`F10`) — machines, sessions and agents; add SSH machines.
-- Mouse and keyboard control for focus, splitting, resizing, renaming and
-  confirmed closing — all real tmux operations, not a parallel layout model.
+**Markdown** opens in a reader pane beside your terminal, with live reload:
+`tmux-ide open notes.md`. See [Markdown reader](/docs/markdown-reader).
 
-See [App tour](/docs/app-surfaces) for the full tour and
-[Getting started](/docs/getting-started) for every key.
+**Restore** rebuilds your sessions after a tmux crash or a reboot, and can
+reopen agent conversations. See [How to resume a tmux session](/docs/restore-resume).
+
+**Your workspace** is yours to shape with layouts, themes, plugins and
+templates. See [Configuration](/docs/configuration) and [Themes](/docs/theming).
 
 ## Why tmux-ide is built on tmux
 
@@ -52,29 +53,4 @@ disconnects and SSH. tmux-ide does not replace it:
 
 If the app or daemon stops, your sessions remain ordinary tmux sessions.
 
-## What else tmux-ide does
-
-- [Agent detection](/docs/agent-detection) — ground-truth status from Claude
-  Code hooks or any agent's self-report, with a transparent fallback.
-- [Agent automation](/docs/automation) and [multi-agent teams](/docs/multi-agent-teams)
-  — send, wait and read from the CLI, with scoped reads and sends over MCP and
-  the SDK.
-- [tmux chrome](/docs/the-dock) — `tmux-ide adopt` adds a status bar, keys and
-  notifications to sessions you use from a plain tmux client.
-- [Restore after a tmux crash](/docs/restore-resume) and
-  [run agents on parallel git worktrees](/docs/worktrees).
-- [Remote machines over SSH](/docs/remote-machines) — run agents on other
-  machines and drive them from your app.
-- [CLI reference](/docs/commands) — every command, most with `--json` output.
-- [Workspace layouts and config](/docs/configuration) — the optional
-  `.tmux-ide/workspace.yml` and global settings.
-- [Themes](/docs/theming) — 24 presets and automatic contrast.
-
-## Not in this release
-
-Mission profiles in `workspace.yml` are validated but not run, and
-`tmux-ide web` is not available in 2.9.
-
-Continue with [Getting started](/docs/getting-started), read the
-[2.9.31 release notes](/docs/release-2-9-31), or watch the
-[app demo](/docs/demo).
+[Install tmux-ide](/docs/getting-started) to get started.
