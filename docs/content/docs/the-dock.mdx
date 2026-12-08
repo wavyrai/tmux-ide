@@ -10,12 +10,13 @@ your projects, sessions and windows with each agent's live status. The status
 bar shows a tab per session with the same status glyphs.
 
 Together with its keys, menus and popups for the fleet home, the cheat sheet
-and session switching, this is **tmux chrome**. It is made of tmux options, so
-every tmux client shows it: `tmux attach`, a phone over SSH, another terminal.
-It is separate from [the app](/docs/app-surfaces); nothing it draws appears
-inside the app. `unadopt` removes it from that session. The keys and mouse
-bindings are server-wide, so unadopting one session also removes them for the other adopted
-sessions; run `tmux-ide adopt` on one of those to restore them.
+and session switching, this is **tmux chrome**. The status bar and keys are tmux
+options and the sidebar is a tmux pane, so every tmux client shows them:
+`tmux attach`, a phone over SSH, another terminal. tmux chrome is separate from
+[the app](/docs/app-surfaces); nothing it draws appears inside the app.
+`unadopt` removes it from that session. The keys and mouse bindings are
+server-wide: they stay while another session on the server is adopted, and go
+with the last one.
 
 ## Agent sidebar for tmux
 
@@ -178,8 +179,8 @@ tmux-ide unadopt <session>
 ```
 
 The session keeps running as ordinary tmux. The chrome keys and mouse bindings
-are server-wide, so this also removes them for your other adopted sessions. Run
-`tmux-ide adopt <session>` on one of them to bring the keys back.
+are server-wide: they stay while another session on the server is adopted, and
+go when you unadopt the last one.
 
 ## See also
 

@@ -1,7 +1,7 @@
 ---
 title: How to resume a tmux session
 metaTitle: "How to resume a tmux session and agent chats"
-description: "To resume a tmux session that is still running, run tmux attach -t <name>. After a crash or reboot, tmux-ide restore rebuilds it and reopens agent chats."
+description: "To resume a running tmux session, run tmux attach -t <name>. After a crash or reboot, tmux-ide restore rebuilds it and can reopen agent chats."
 ---
 
 To resume a tmux session that is still running, reattach to it with
@@ -9,7 +9,10 @@ To resume a tmux session that is still running, reattach to it with
 or your machine rebooted, the sessions are gone, and `tmux-ide restore` rebuilds
 them from the last snapshot: windows, split layouts, working directories and
 pane titles. With `--resume-agents`, Claude Code, Codex, Cursor and opencode
-panes reopen their previous conversation.
+panes can reopen their previous conversation: Claude Code and opencode once
+their integration is installed (`tmux-ide integration install claude` or
+`opencode`), Codex and Cursor if a session was adopted while they ran. See
+[Support per agent](#support-per-agent).
 
 ```bash
 tmux ls                  # sessions on the running server
