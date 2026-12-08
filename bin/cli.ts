@@ -303,7 +303,7 @@ ${bold("Usage:")}
   ${cyan("tmux-ide restart")}            ${dim("Stop and relaunch the IDE session")}
   ${cyan("tmux-ide restore")} [--from FILE] [--dry-run] [--run-commands] [--resume-agents] [--json]
                               ${dim("Rebuild the fleet from the last snapshot after a tmux crash")}
-                              ${dim("(--resume-agents resumes Claude Code, Codex, opencode, Cursor and Copilot sessions by their captured ids)")}
+                              ${dim("(--resume-agents resumes Claude Code, Codex, opencode and Cursor sessions by their captured ids, Copilot by a self-reported id)")}
   ${cyan("tmux-ide open")} [url|file.md]  ${dim("Open a URL in terminal-browser, or a Markdown file in a reader pane")}
   ${cyan("tmux-ide attach")}             ${dim("Reattach to a running session")}
   ${cyan("tmux-ide team assign")} %PANE TEAM ${dim("Group a pane; unassign removes membership")}

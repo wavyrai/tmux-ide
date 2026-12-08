@@ -189,8 +189,8 @@ description: Resume tmux sessions after a crash or reboot. tmux-ide restore rebu
 ## Landing copy and README
 
 The same rules apply, with shorter sentences. Use concrete nouns and real key
-names, not abstractions. The tagline is "The open-source workspace for coding
-agents." Don't use numbers that aren't measured and sourced.
+names, not abstractions. The tagline is "The open-source tmux workspace for
+coding agents." Don't use numbers that aren't measured and sourced.
 
 ## Checklist before you commit
 
