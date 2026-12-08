@@ -120612,7 +120612,7 @@ ${bold3("Usage:")}
   ${cyan2("tmux-ide restart")}            ${dim3("Stop and relaunch the IDE session")}
   ${cyan2("tmux-ide restore")} [--from FILE] [--dry-run] [--run-commands] [--resume-agents] [--json]
                               ${dim3("Rebuild the fleet from the last snapshot after a tmux crash")}
-                              ${dim3("(--resume-agents resumes Claude Code, Codex, opencode, Cursor and Copilot sessions by their captured ids)")}
+                              ${dim3("(--resume-agents resumes Claude Code, Codex, opencode and Cursor sessions by their captured ids, Copilot by a self-reported id)")}
   ${cyan2("tmux-ide open")} [url|file.md]  ${dim3("Open a URL in terminal-browser, or a Markdown file in a reader pane")}
   ${cyan2("tmux-ide attach")}             ${dim3("Reattach to a running session")}
   ${cyan2("tmux-ide team assign")} %PANE TEAM ${dim3("Group a pane; unassign removes membership")}
