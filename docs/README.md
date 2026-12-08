@@ -3,7 +3,11 @@
 This folder holds the tmux-ide documentation and a small app to preview it.
 
 - `content/docs/`: the docs pages and release notes, as MDX. The sidebar order
-  is in `content/docs/meta.json`.
+  and its groups (Start, Use, Customize, Automate, Reference) are in
+  `content/docs/meta.json`. Release notes are not listed there: the sidebar
+  links to the changelog, and each release page keeps its URL. A page's
+  `icon:` frontmatter names an icon key that tmux-ide.com draws; this preview
+  app shows no icons.
 - `public/install.sh` and `public/install-native-alpha.sh`: the installers
   served at `tmux-ide.com/install.sh` and `tmux-ide.com/install-native-alpha.sh`.
   Release PRs update the pins in them.
@@ -27,15 +31,15 @@ pnpm docs:build    # production build of the preview app
 
 The preview app is a minimal Fumadocs site:
 
-| Path                      | What it is                                                    |
-| ------------------------- | ------------------------------------------------------------- |
-| `app/docs`                | The docs layout and pages                                     |
-| `app/llms.mdx`            | The markdown twin of each page (`/docs/<page>.mdx`)           |
-| `app/api/search/route.ts` | Search                                                        |
-| `source.config.ts`        | Frontmatter schema and MDX options                            |
-| `lib/source.ts`           | The content source, and the MDX-to-markdown conversion        |
-| `mdx-components.tsx`      | The components pages can use (`CopyAgentPrompt`, the figures) |
-| `components/`             | Those components, the page actions and the icon sprite        |
+| Path                      | What it is                                                                       |
+| ------------------------- | -------------------------------------------------------------------------------- |
+| `app/docs`                | The docs layout and pages                                                        |
+| `app/llms.mdx`            | The markdown twin of each page (`/docs/<page>.mdx`)                              |
+| `app/api/search/route.ts` | Search                                                                           |
+| `source.config.ts`        | Frontmatter schema and MDX options                                               |
+| `lib/source.ts`           | The content source, and the MDX-to-markdown conversion                           |
+| `mdx-components.tsx`      | The components pages can use (`CopyAgentPrompt`, the figures, the install cards) |
+| `components/`             | Those components, the page actions and the icon sprite                           |
 
 Third-party icons and marks in `components/` and `public/marks/` are listed in
 `THIRD_PARTY_NOTICES.md`.
