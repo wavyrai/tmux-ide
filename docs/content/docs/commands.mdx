@@ -13,22 +13,23 @@ Commands that list `--json` print JSON; interactive commands do not.
 ## Open tmux-ide
 
 <CommandEntry signature="tmux-ide [--team]">
-Opens the visual app when the folder has no workspace config, and launches the
-project layout when it has one.
+Opens the visual app, whether or not the folder has a workspace config. To
+launch a folder's layout, run `tmux-ide start` or `tmux-ide <path>`.
 
-| Flag     | Description                                   |
-| -------- | --------------------------------------------- |
-| `--team` | Open the fleet home even when a config exists |
+| Flag     | Description                            |
+| -------- | -------------------------------------- |
+| `--team` | Open the fleet home instead of the app |
 
 </CommandEntry>
 
 <CommandEntry signature="tmux-ide <path>" id="cmd-path">
-  Does the same from another directory: opens a configured workspace there, or the visual app for
-  that folder.
+  Launches the workspace layout configured in that directory. With no config there, it opens the
+  visual app for that folder.
 </CommandEntry>
 
 <CommandEntry signature="tmux-ide start [path]">
-  Launches the declarative project layout, with no visual app in between.
+  Launches the declarative project layout of the current folder, or of `path`. With no workspace
+  config there, it opens the visual app instead.
 </CommandEntry>
 
 <CommandEntry signature="tmux-ide app [session] [--detachable] [--hosted]">
@@ -42,7 +43,7 @@ Opens Home, or skips Home and opens a live session when you name one.
 
 </CommandEntry>
 
-<CommandEntry signature="tmux-ide app --ssh <host>">
+<CommandEntry signature="tmux-ide app --ssh <host>" id="cmd-app-ssh">
 Opens an existing remote daemon through your SSH configuration. The remote
 daemon must already be running; see [Remote machines](/docs/remote-machines).
 
@@ -52,7 +53,7 @@ daemon must already be running; see [Remote machines](/docs/remote-machines).
 
 </CommandEntry>
 
-<CommandEntry signature="tmux-ide app --server <id> [session] [--ssh HOST]">
+<CommandEntry signature="tmux-ide app --server <id> [session] [--ssh HOST]" id="cmd-app-server">
 Opens the app on one exact registered tmux server. It opens in the foreground
 and cannot be combined with detachable or headless mode.
 
@@ -85,10 +86,11 @@ Opens the compact session picker. Adopted sessions open it in a popup with `⌥p
 
 <CommandEntry signature="tmux-ide open [url|file.md] [--session NAME] [--pane %ID] [--split right|down] [--size 10..90] [--window] [--json]">
 Opens `terminal-browser` in a new pane beside the current one, at a URL, a
-localhost address or an HTML file, or at its start page with no argument. A
-`.md` or `.markdown` file that exists opens in a reader pane instead: the Mac
-app paints its native [Markdown reader](/docs/markdown-reader) over it, and
-other clients see the terminal rendering of `tmux-ide show`.
+localhost address or an HTML file, or at its start page with no argument. An
+existing file whose name ends in `.md` or `.markdown`, in any case, opens in a
+reader pane instead: the Mac app paints its native
+[Markdown reader](/docs/markdown-reader) over it, up to 4 MiB, and other
+clients see the terminal rendering of `tmux-ide show`.
 
 The browser must be on `PATH`, or set `TMUX_IDE_TERMINAL_BROWSER_BIN` to its
 absolute path; tmux-ide does not download one. A missing Markdown file fails
@@ -348,7 +350,7 @@ presses Enter.
 
 </CommandEntry>
 
-<CommandEntry signature="tmux-ide send --to <target> <message> [--no-enter] [--json]">
+<CommandEntry signature="tmux-ide send --to <target> <message> [--no-enter] [--json]" id="cmd-send-to">
 The same, with the target named by a flag.
 
 | Flag            | Description                       |
@@ -425,13 +427,14 @@ and the SDK.
 <CommandEntry signature="tmux-ide automation <command> --json">
 Scoped pane discovery, reads, sends, status and events: `panes`, `reserve`,
 `execute`, `read`, `send`, `status GENERATION OPERATION_ID` and `events`.
-`reserve` and `execute` take their intent on stdin; save the reserved handle
-before executing when delivery recovery matters, and never send again with a
-new handle after an uncertain response.
+`reserve`, `read` and `send` read an intent from stdin, and `execute` a saved
+handle with its intent. Save the reserved handle before executing when delivery
+recovery matters, and never send again with a new handle after an uncertain
+response.
 
-| Flag     | Description                   |
-| -------- | ----------------------------- |
-| `--json` | Required: every reply is JSON |
+| Flag     | Description                                         |
+| -------- | --------------------------------------------------- |
+| `--json` | Every reply is JSON; the flag states it for scripts |
 
 </CommandEntry>
 
@@ -454,8 +457,8 @@ Adds tmux-ide's live status bar and agent tracking to a session.
 </CommandEntry>
 
 <CommandEntry signature="tmux-ide unadopt <session>">
-  Removes tmux chrome without killing the session. It also removes the server-wide chrome keys for
-  every adopted session.
+  Removes tmux chrome without killing the session. The server-wide chrome keys go when the last
+  adopted session is unadopted.
 </CommandEntry>
 
 <CommandEntry signature="tmux-ide cheatsheet">
@@ -511,7 +514,8 @@ on the receiving computer first.
 </CommandEntry>
 
 <CommandEntry signature="tmux-ide machines add <alias> [--write] [--json]">
-Saves an SSH target from your SSH configuration.
+Saves an SSH alias or host as a machine profile, or reuses the profile that
+already has it.
 
 | Flag      | Description              |
 | --------- | ------------------------ |
@@ -762,7 +766,7 @@ unknown origins get instructions instead.
 
 </CommandEntry>
 
-<CommandEntry signature="tmux-ide update --daemon [--if-running] [--json]">
+<CommandEntry signature="tmux-ide update --daemon [--if-running] [--json]" id="cmd-update-daemon">
 Starts or upgrades the local daemon to the installed version and keeps tmux
 sessions. It does not update a remote machine: install the same version there
 and run it in that machine's shell.
@@ -775,7 +779,7 @@ and run it in that machine's shell.
 
 </CommandEntry>
 
-<CommandEntry signature="tmux-ide update --tui-binary [--json]">
+<CommandEntry signature="tmux-ide update --tui-binary [--json]" id="cmd-update-tui-binary">
 Downloads and verifies this version's compiled app runtime.
 
 | Flag           | Description                       |
@@ -785,7 +789,7 @@ Downloads and verifies this version's compiled app runtime.
 
 </CommandEntry>
 
-<CommandEntry signature="tmux-ide update --manifests [--json]">
+<CommandEntry signature="tmux-ide update --manifests [--json]" id="cmd-update-manifests">
 Fetches the latest agent-detection manifest pack. Your local overrides still
 win.
 
@@ -809,18 +813,18 @@ Refreshes the bundled Claude Code skill in `~/.claude/skills/tmux-ide`.
 
 These are for process hosts, not the usual way to open the app.
 
-<CommandEntry signature="tmux-ide --headless [--port <N>] [--supervised <id>] [--json]">
+<CommandEntry signature="tmux-ide --headless [--port <N>] [--supervised <id>] [--json]" id="cmd-headless">
 Runs the canonical daemon in this foreground process, with no tmux workspace or
 app. It publishes `~/.tmux-ide/daemon.json`, owner-only; a host should wait
 until `/identity` matches it and `/health` reports a compatible protocol. Stop
 it with `SIGINT` or `SIGTERM`, and don't wrap it in a second daemonizer.
 
-| Flag                | Description                                     |
-| ------------------- | ----------------------------------------------- |
-| `--headless`        | Run only the daemon in this process             |
-| `--port <N>`        | The port to listen on                           |
-| `--supervised <id>` | Run only with a matching supervisor reservation |
-| `--json`            | Print the startup result as JSON                |
+| Flag                | Description                                           |
+| ------------------- | ----------------------------------------------------- |
+| `--headless`        | Run only the daemon in this process                   |
+| `--port <N>`        | The port to listen on                                 |
+| `--supervised <id>` | Run only with a matching supervisor reservation       |
+| `--json`            | Print the ready status, PID, port and API URL as JSON |
 
 </CommandEntry>
 
