@@ -5,382 +5,940 @@ metaTitle: "CLI reference: commands and flags"
 description: "Every tmux-ide command and flag: open the app, adopt tmux sessions, restore after a crash, send to and wait on agents, with JSON output for scripts."
 ---
 
-The `tmux-ide` command opens the app, adds tmux chrome to existing sessions,
-reports agent state, messages and waits on agents, and rebuilds sessions after a tmux
-crash. This page lists every public command in `2.9.31`, matching
-`tmux-ide --help`. Scripting commands that list `--json` below print JSON;
-interactive commands do not.
-
-Version `2.9.21` added the `plugin`, `action` and `lua` commands and
-`worktree create --plain`. Version `2.9.22` added `servers upgrade`,
-`restore --from` and Markdown files in `tmux-ide open`. Versions `2.9.23` to
-`2.9.30` add no commands you run yourself; `2.9.30` adds `--allow-deprecated`
-to `tmux-ide server` and `--host` to `tmux-ide command-center`. Version
-`2.9.31` adds `tmux-ide doctor --agents [--fix]`. See the
-[2.9.31 release notes](/docs/release-2-9-31).
-
-## Open a browser pane
-
-```sh
-tmux-ide open                         # Browser start page beside the current pane
-tmux-ide open http://localhost:3000    # URL in a new pane
-tmux-ide open ./preview.html --split down --size 40
-tmux-ide open https://example.com --session Website --window
-```
-
-The command requires `terminal-browser` on PATH. It creates and selects a new
-pane in the current tmux session, leaving the original terminal running. Outside
-tmux, select an existing session with `--session NAME`; `--pane %ID` selects an
-exact split target. `--window` creates a separate tmux window instead of a split.
-The default split is right, using 50% of the available space. `--size` accepts
-10–90 percent. URLs and file paths are passed as literal arguments.
-
-tmux-ide does not download a browser. To use a `terminal-browser` that is not on
-PATH, set `TMUX_IDE_TERMINAL_BROWSER_BIN` to the absolute path of its executable.
-
-`--json` returns `{ "pane": "%3", "session": "$0", "window": "@1", "status": "created" }`.
-This confirms that the pane exists, not that the page has finished loading.
-Missing executables and invalid targets fail before creating a pane.
-
-## Open a Markdown file
-
-```sh
-tmux-ide open notes.md                # Reader pane beside the current pane
-tmux-ide open docs/README.markdown --split down --size 40
-```
-
-An argument that ends in `.md` or `.markdown` (in any case), has no `scheme://`
-and names an existing file opens in a reader pane instead of the browser. The
-pane runs `tmux-ide show <file>`, so a plain terminal shows the terminal
-rendering, and the Mac app paints its native [Markdown reader](/docs/markdown-reader)
-over the pane. A missing Markdown file fails with `FILE_NOT_FOUND` and creates no
-pane. `--split`, `--size`, `--pane`, `--session` and `--window` work as they do
-for the browser. The reader shows files up to 4 MiB and takes the pane's keys
-while it is shown; see [Markdown reader](/docs/markdown-reader#keys).
-
-`--json` returns `{ "pane": "%3", "session": "$0", "window": "@1", "status": "created", "kind": "reader" }`.
+This page lists every public command of the `tmux-ide` CLI, one entry per
+signature, as `tmux-ide --help` writes it. Open an entry for what the command
+does and a table of its flags; link to it with the `#` beside its name.
+Commands that list `--json` print JSON; interactive commands do not.
 
 ## Open tmux-ide
 
-| Command                     | What it does                                                                                           |
-| --------------------------- | ------------------------------------------------------------------------------------------------------ |
-| `tmux-ide`                  | Open the visual app when no workspace config is present; launch the project layout when one is present |
-| `tmux-ide <path>`           | Open or launch from a particular directory                                                             |
-| `tmux-ide start [path]`     | Explicitly launch the declarative project layout                                                       |
-| `tmux-ide app [session]`    | Open Home, or bypass Home and open a live session                                                      |
-| `tmux-ide app --detachable` | Host the app in `_tmux-ide-app`; `Ctrl+Q` detaches and the viewer survives                             |
-| `tmux-ide app --hosted`     | Alias for `--detachable`                                                                               |
-| `tmux-ide team [--json]`    | Open the fleet home from tmux chrome, or print fleet state as JSON                                     |
-| `tmux-ide --team`           | Force the fleet home for a bare invocation                                                             |
+<CommandEntry signature="tmux-ide [--team]">
+Opens the visual app, whether or not the folder has a workspace config. To
+launch a folder's layout, run `tmux-ide start` or `tmux-ide <path>`.
 
+| Flag     | Description                            |
+| -------- | -------------------------------------- |
+| `--team` | Open the fleet home instead of the app |
+
+</CommandEntry>
+
+<CommandEntry signature="tmux-ide <path>" id="cmd-path">
+  Launches the workspace layout configured in that directory. With no config there, it opens the
+  visual app for that folder.
+</CommandEntry>
+
+<CommandEntry signature="tmux-ide start [path]">
+  Launches the declarative project layout of the current folder, or of `path`. With no workspace
+  config there, it opens the visual app instead.
+</CommandEntry>
+
+<CommandEntry signature="tmux-ide app [session] [--detachable] [--hosted]">
+Opens Home, or skips Home and opens a live session when you name one.
 `app.detachable` in `~/.tmux-ide/config.json` makes detachable mode the default.
+
+| Flag           | Description                                                                        |
+| -------------- | ---------------------------------------------------------------------------------- |
+| `--detachable` | Host the app in `_tmux-ide-app` and attach; `Ctrl+Q` detaches and it keeps running |
+| `--hosted`     | Alias for `--detachable`                                                           |
+
+</CommandEntry>
+
+<CommandEntry signature="tmux-ide app --ssh <host>" id="cmd-app-ssh">
+Opens an existing remote daemon through your SSH configuration. The remote
+daemon must already be running; see [Remote machines](/docs/remote-machines).
+
+| Flag           | Description                         |
+| -------------- | ----------------------------------- |
+| `--ssh <host>` | The SSH host or alias to connect to |
+
+</CommandEntry>
+
+<CommandEntry signature="tmux-ide app --server <id> [session] [--ssh HOST]" id="cmd-app-server">
+Opens the app on one exact registered tmux server. It opens in the foreground
+and cannot be combined with detachable or headless mode.
+
+| Flag            | Description                                |
+| --------------- | ------------------------------------------ |
+| `--server <id>` | The server ID from `tmux-ide servers list` |
+| `--ssh HOST`    | Select the server on a remote machine      |
+
+</CommandEntry>
+
+<CommandEntry signature="tmux-ide team [--json]">
+Opens the fleet home over all tmux sessions, or prints the fleet state.
+
+| Flag     | Description                   |
+| -------- | ----------------------------- |
+| `--json` | Print the fleet state as JSON |
+
+</CommandEntry>
+
+<CommandEntry signature="tmux-ide switcher [--client <name>]">
+Opens the compact session picker. Adopted sessions open it in a popup with `⌥p`.
+
+| Flag              | Description                           |
+| ----------------- | ------------------------------------- |
+| `--client <name>` | The tmux client to open the picker on |
+
+</CommandEntry>
+
+## Browser and Markdown panes
+
+<CommandEntry signature="tmux-ide open [url|file.md] [--session NAME] [--pane %ID] [--split right|down] [--size 10..90] [--window] [--json]">
+Opens `terminal-browser` in a new pane beside the current one, at a URL, a
+localhost address or an HTML file, or at its start page with no argument. An
+existing file whose name ends in `.md` or `.markdown`, in any case, opens in a
+reader pane instead: the Mac app paints its native
+[Markdown reader](/docs/markdown-reader) over it, up to 4 MiB, and other
+clients see the terminal rendering of `tmux-ide show`.
+
+The browser must be on `PATH`, or set `TMUX_IDE_TERMINAL_BROWSER_BIN` to its
+absolute path; tmux-ide does not download one. A missing Markdown file fails
+with `FILE_NOT_FOUND`. `--json` returns `{ "pane": "%3", "session": "$0", "window": "@1", "status": "created" }`,
+with `"kind": "reader"` for a Markdown file; it confirms the pane exists, not
+that the page has loaded.
+
+| Flag                  | Description                                                 |
+| --------------------- | ----------------------------------------------------------- |
+| `--session NAME`      | The session to open in when you run it outside tmux         |
+| `--pane %ID`          | The exact pane to split                                     |
+| `--split right\|down` | Where the new pane goes; right by default                   |
+| `--size 10..90`       | The new pane's share of the space in percent; 50 by default |
+| `--window`            | Open a new tmux window instead of a split                   |
+| `--json`              | Print the new pane's IDs                                    |
+
+</CommandEntry>
 
 ## Sessions and recovery
 
-| Command                                                                                  | What it does                                                                         |
-| ---------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
-| `tmux-ide init [--template <name>] [--json]`                                             | Scaffold `.tmux-ide/workspace.yml`; auto-detect the stack unless a template is named |
-| `tmux-ide stop [session] [--json]`                                                       | Kill the resolved project session or the named session                               |
-| `tmux-ide restart [session] [--json]`                                                    | Stop and relaunch the session                                                        |
-| `tmux-ide attach [session] [--json]`                                                     | Reattach to a running session                                                        |
-| `tmux-ide ls [--json]`                                                                   | List tmux sessions                                                                   |
-| `tmux-ide status [session] [--json]`                                                     | Show session status                                                                  |
-| `tmux-ide restore [--from FILE] [--dry-run] [--run-commands] [--resume-agents] [--json]` | Rebuild the fleet from the last snapshot, or from `FILE`                             |
+<CommandEntry signature="tmux-ide init [--template <name>] [--json]">
+Writes `.tmux-ide/workspace.yml` for the current folder. Without a template it
+detects the project's stack.
 
-Restore does not replay recorded commands unless `--run-commands` is present.
-`--resume-agents` can reopen each agent's conversation with that agent's own
-resume command. tmux-ide records the conversation id for Codex and Cursor while
-a session is adopted, and for Claude Code and opencode once their integration is
-installed. Copilot
-resumes only when it recorded its own id. See
-[Restore and resume](/docs/restore-resume#support-per-agent).
+| Flag                | Description                                                   |
+| ------------------- | ------------------------------------------------------------- |
+| `--template <name>` | Start from a named template; see [Templates](/docs/templates) |
+| `--json`            | Print the result as JSON                                      |
+
+</CommandEntry>
+
+<CommandEntry signature="tmux-ide stop [session] [--json]">
+Kills the project's session, or the session you name.
+
+| Flag     | Description              |
+| -------- | ------------------------ |
+| `--json` | Print the result as JSON |
+
+</CommandEntry>
+
+<CommandEntry signature="tmux-ide restart [session] [--json]">
+Stops and relaunches the session, including its pane commands. To restart the
+daemon instead, use `tmux-ide daemon restart`.
+
+| Flag     | Description              |
+| -------- | ------------------------ |
+| `--json` | Print the result as JSON |
+
+</CommandEntry>
+
+<CommandEntry signature="tmux-ide attach [session] [--json]">
+Reattaches to a running session.
+
+| Flag     | Description              |
+| -------- | ------------------------ |
+| `--json` | Print the result as JSON |
+
+</CommandEntry>
+
+<CommandEntry signature="tmux-ide ls [--json]">
+Lists the tmux sessions.
+
+| Flag     | Description            |
+| -------- | ---------------------- |
+| `--json` | Print the list as JSON |
+
+</CommandEntry>
+
+<CommandEntry signature="tmux-ide status [session] [--json]">
+Shows the session's status.
+
+| Flag     | Description              |
+| -------- | ------------------------ |
+| `--json` | Print the status as JSON |
+
+</CommandEntry>
+
+<CommandEntry signature="tmux-ide restore [--from FILE] [--dry-run] [--run-commands] [--resume-agents] [--json]">
+Rebuilds the fleet from the last snapshot after a tmux crash. It does not run
+the recorded pane commands again unless you ask. tmux-ide records each agent's
+conversation ID for Codex and Cursor while a session is adopted, and for Claude
+Code and opencode once their integration is installed; Copilot resumes only
+when it recorded its own ID. See [Restore and resume](/docs/restore-resume#support-per-agent).
+
+| Flag              | Description                                                       |
+| ----------------- | ----------------------------------------------------------------- |
+| `--from FILE`     | Restore from this snapshot instead of the last one                |
+| `--dry-run`       | Print the plan without touching tmux                              |
+| `--run-commands`  | Run each pane's recorded command again                            |
+| `--resume-agents` | Reopen each agent's conversation with that agent's resume command |
+| `--json`          | Print the plan or the result as JSON                              |
+
+</CommandEntry>
 
 ## Inspect and edit a workspace
 
-| Command                                                                             | What it does                                           |
-| ----------------------------------------------------------------------------------- | ------------------------------------------------------ |
-| `tmux-ide setup`                                                                    | Open the interactive setup wizard                      |
-| `tmux-ide setup --edit`                                                             | Open the config tree editor                            |
-| `tmux-ide settings`                                                                 | Open the standalone config manager                     |
-| `tmux-ide inspect [path] [--json]`                                                  | Show the effective config and live runtime state       |
-| `tmux-ide doctor [--json]`                                                          | Check the local installation and requirements          |
-| `tmux-ide doctor --agents [--fix] [--json]`                                         | Check chat's agent; `--fix` installs it                |
-| `tmux-ide validate [path] [--json]`                                                 | Validate the resolved workspace config                 |
-| `tmux-ide detect [path] [--json]`                                                   | Detect the project stack and show a suggested layout   |
-| `tmux-ide detect [path] --write`                                                    | Write the detected layout to `.tmux-ide/workspace.yml` |
-| `tmux-ide migrate [path] --dry-run [--json]`                                        | Preview migration from legacy `ide.yml`                |
-| `tmux-ide migrate [path] --write [--json]`                                          | Create `.tmux-ide/workspace.yml` from `ide.yml`        |
-| `tmux-ide config [--json]`                                                          | Print the resolved launch projection                   |
-| `tmux-ide config set <path> <value>`                                                | Set a workspace value by dot path                      |
-| `tmux-ide config add-pane --row <N> --title <T> [--command <C>] [--size <percent>]` | Add a pane                                             |
-| `tmux-ide config remove-pane --row <N> --pane <M>`                                  | Remove a pane                                          |
-| `tmux-ide config add-row [--size <percent>]`                                        | Add a row containing a shell pane                      |
+<CommandEntry signature="tmux-ide setup [--edit]">
+Opens the interactive setup wizard.
 
-Row and pane indexes are zero-based. Config mutations preserve
-WorkspaceConfigV1 and refuse legacy-only fields rather than silently losing
-them.
+| Flag     | Description                         |
+| -------- | ----------------------------------- |
+| `--edit` | Open the config tree editor instead |
+
+</CommandEntry>
+
+<CommandEntry signature="tmux-ide settings">Opens the standalone config manager.</CommandEntry>
+
+<CommandEntry signature="tmux-ide inspect [path] [--json]">
+Shows the effective config and the live runtime state.
+
+| Flag     | Description        |
+| -------- | ------------------ |
+| `--json` | Print both as JSON |
+
+</CommandEntry>
+
+<CommandEntry signature="tmux-ide doctor [--agents] [--fix] [--json]">
+Checks the local installation and its requirements, and the daemon's identity
+and log destination in one row.
+
+| Flag       | Description                                             |
+| ---------- | ------------------------------------------------------- |
+| `--agents` | Check Claude Code, the chat agent and the login instead |
+| `--fix`    | With `--agents`, install the chat agent                 |
+| `--json`   | Print the checks as JSON                                |
+
+</CommandEntry>
+
+<CommandEntry signature="tmux-ide validate [path] [--json]">
+Validates the resolved workspace config.
+
+| Flag     | Description                |
+| -------- | -------------------------- |
+| `--json` | Print the findings as JSON |
+
+</CommandEntry>
+
+<CommandEntry signature="tmux-ide detect [path] [--write] [--json]">
+Detects the project's stack and shows a suggested layout.
+
+| Flag      | Description                                   |
+| --------- | --------------------------------------------- |
+| `--write` | Write the layout to `.tmux-ide/workspace.yml` |
+| `--json`  | Print the detection as JSON                   |
+
+</CommandEntry>
+
+<CommandEntry signature="tmux-ide migrate [path] --dry-run|--write [--json]">
+Moves a legacy `ide.yml` to `.tmux-ide/workspace.yml`.
+
+| Flag        | Description                      |
+| ----------- | -------------------------------- |
+| `--dry-run` | Preview the migration            |
+| `--write`   | Create `.tmux-ide/workspace.yml` |
+| `--json`    | Print the result as JSON         |
+
+</CommandEntry>
+
+<CommandEntry signature="tmux-ide config [--json]">
+Prints the resolved launch projection of the workspace config.
+
+| Flag     | Description      |
+| -------- | ---------------- |
+| `--json` | Print it as JSON |
+
+</CommandEntry>
+
+<CommandEntry signature="tmux-ide config set <path> <value>">
+  Sets one workspace value by its dot path. Config changes keep WorkspaceConfigV1 and refuse
+  legacy-only fields rather than drop them.
+</CommandEntry>
+
+<CommandEntry signature="tmux-ide config add-pane --row <N> --title <T> [--command <C>] [--size <percent>]">
+Adds a pane to a row. Row and pane indexes start at zero.
+
+| Flag               | Description                 |
+| ------------------ | --------------------------- |
+| `--row <N>`        | The row to add the pane to  |
+| `--title <T>`      | The pane's title            |
+| `--command <C>`    | The command the pane runs   |
+| `--size <percent>` | The pane's share of the row |
+
+</CommandEntry>
+
+<CommandEntry signature="tmux-ide config remove-pane --row <N> --pane <M>">
+Removes a pane.
+
+| Flag         | Description            |
+| ------------ | ---------------------- |
+| `--row <N>`  | The row of the pane    |
+| `--pane <M>` | The pane's index in it |
+
+</CommandEntry>
+
+<CommandEntry signature="tmux-ide config add-row [--size <percent>]">
+Adds a row with a shell pane.
+
+| Flag               | Description                   |
+| ------------------ | ----------------------------- |
+| `--size <percent>` | The row's share of the height |
+
+</CommandEntry>
 
 ## Agent status and messaging
 
 See [Agent detection](/docs/agent-detection) for how agent states are decided.
 
-| Command                                                                           | What it does                                                                    |
-| --------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
-| `tmux-ide integration install claude`                                             | Install Claude Code lifecycle hooks and refresh the bundled Claude skill        |
-| `tmux-ide integration install opencode`                                           | Install session-ID capture for future opencode sessions                         |
-| `tmux-ide integration uninstall <claude\|opencode>`                               | Remove only tmux-ide's integration entries                                      |
-| `tmux-ide integration status [--json]`                                            | Show discovered agents, integration state, and resume-ID capture                |
-| `tmux-ide integration agent-teams [enable\|disable\|status] [--json]`             | Turn Claude Code agent teams on or off in `~/.claude/settings.json`             |
-| `tmux-ide agent explain <pane\|session> [--json]`                                 | Explain exactly how an agent state was classified                               |
-| `tmux-ide send <target> <message> [--no-enter] [--json]`                          | Type into a pane selected by ID, title, semantic name, or supported legacy role |
-| `tmux-ide send --to <target> <message> [--no-enter] [--json]`                     | Equivalent explicit target form                                                 |
-| `tmux-ide events [--follow] [--json]`                                             | Read recent agent-state transitions or follow them                              |
-| `tmux-ide events --follow --socket[=<path>]`                                      | Follow pushed events from a running control server                              |
-| `tmux-ide wait agent-status <session> --status <state> [--timeout <ms>] [--json]` | Wait for a session status; exit 0 on match and 1 on timeout                     |
-| `tmux-ide wait output <pane\|session> --match <regex> [--timeout <ms>] [--json]`  | Wait until visible pane output matches                                          |
-| `tmux-ide team assign <%pane> <team> [--json]`                                    | Group a pane under a named team in Home and the sidebar                         |
-| `tmux-ide team unassign <%pane> [--json]`                                         | Remove a pane's manual team membership                                          |
-| `tmux-ide serve [socket-path]`                                                    | Run the foreground, owner-only local NDJSON control socket                      |
+<CommandEntry signature="tmux-ide integration install claude|opencode">
+  `claude` installs the Claude Code lifecycle hooks and refreshes the bundled tmux-ide skill.
+  `opencode` installs session-ID capture for future opencode sessions, for `restore
+  --resume-agents`.
+</CommandEntry>
 
-`team assign` and `team unassign` take `--socket-name` or `--socket-path` to
-select another tmux server; see [Multi-agent teams](/docs/multi-agent-teams).
-`serve` defaults to `~/.tmux-ide/control.sock`. The wait commands use it when
-requested and otherwise fall back to direct polling.
+<CommandEntry signature="tmux-ide integration uninstall <claude|opencode>">
+  Removes only tmux-ide's own entries and keeps unrelated hooks.
+</CommandEntry>
 
-Claude integration status distinguishes registration, script freshness and
-user-settings readiness from runtime delivery. Check `/hooks` in the affected
-Claude session, then use `tmux-ide agent explain <pane> --json` on that machine to
-inspect its actual state stamp. Project or managed settings may override user
-settings. Repair preserves unrelated hooks and an explicit `disableAllHooks`
-preference. Permission/input notifications report blocked; idle notifications do
-not override a completed turn.
+<CommandEntry signature="tmux-ide integration status [--json]">
+Shows the agents found, each integration's state and resume-ID capture. For
+Claude Code it tells registration, script freshness and user-settings
+readiness apart from delivery: check `/hooks` in the Claude session, then run
+`tmux-ide agent explain <pane> --json`.
+
+| Flag     | Description              |
+| -------- | ------------------------ |
+| `--json` | Print the status as JSON |
+
+</CommandEntry>
+
+<CommandEntry signature="tmux-ide integration agent-teams [enable|disable|status] [--json]">
+Turns Claude Code agent teams on or off in `~/.claude/settings.json`. The
+installer turns them on and respects an opt-out.
+
+| Flag     | Description              |
+| -------- | ------------------------ |
+| `--json` | Print the result as JSON |
+
+</CommandEntry>
+
+<CommandEntry signature="tmux-ide agent explain <pane|session> [--json]">
+Explains how a pane's agent state was classified.
+
+| Flag     | Description                   |
+| -------- | ----------------------------- |
+| `--json` | Print the explanation as JSON |
+
+</CommandEntry>
+
+<CommandEntry signature="tmux-ide send <target> <message> [--no-enter] [--json]">
+Types a message into a pane chosen by ID, title, name or legacy role, then
+presses Enter.
+
+| Flag         | Description                 |
+| ------------ | --------------------------- |
+| `--no-enter` | Type the text without Enter |
+| `--json`     | Print the result as JSON    |
+
+</CommandEntry>
+
+<CommandEntry signature="tmux-ide send --to <target> <message> [--no-enter] [--json]" id="cmd-send-to">
+The same, with the target named by a flag.
+
+| Flag            | Description                       |
+| --------------- | --------------------------------- |
+| `--to <target>` | The pane: ID, title, name or role |
+| `--no-enter`    | Type the text without Enter       |
+| `--json`        | Print the result as JSON          |
+
+</CommandEntry>
+
+<CommandEntry signature="tmux-ide events [--follow] [--json] [--socket[=<path>]]">
+Prints recent agent-state transitions, or follows them.
+
+| Flag                | Description                                        |
+| ------------------- | -------------------------------------------------- |
+| `--follow`          | Keep printing new transitions                      |
+| `--socket[=<path>]` | Follow events pushed by a running `tmux-ide serve` |
+| `--json`            | Print one JSON object per transition               |
+
+</CommandEntry>
+
+<CommandEntry signature="tmux-ide wait agent-status <session> --status <s> [--timeout <ms>] [--json]">
+Blocks until a session reaches a status. It exits 0 on a match and 1 on a
+timeout.
+
+| Flag             | Description                          |
+| ---------------- | ------------------------------------ |
+| `--status <s>`   | The status to wait for               |
+| `--timeout <ms>` | Give up after this many milliseconds |
+| `--json`         | Print the result as JSON             |
+
+</CommandEntry>
+
+<CommandEntry signature="tmux-ide wait output <pane|session> --match <regex> [--timeout <ms>] [--json]">
+Blocks until a pane's visible output matches a regular expression. It exits 0
+on a match and 1 on a timeout.
+
+| Flag              | Description                          |
+| ----------------- | ------------------------------------ |
+| `--match <regex>` | The expression to wait for           |
+| `--timeout <ms>`  | Give up after this many milliseconds |
+| `--json`          | Print the result as JSON             |
+
+</CommandEntry>
+
+<CommandEntry signature="tmux-ide team assign <%pane> <team> [--json]">
+Groups a pane under a named team in Home and the sidebar. `team unassign <%pane>`
+removes it. Both take `--socket-name` or `--socket-path` to select another tmux
+server; see [Multi-agent teams](/docs/multi-agent-teams).
+
+| Flag     | Description              |
+| -------- | ------------------------ |
+| `--json` | Print the result as JSON |
+
+</CommandEntry>
+
+<CommandEntry signature="tmux-ide serve [socket-path] [--socket <path>]">
+Runs the local control socket in the foreground, owner-only: NDJSON verbs and
+pushed events, at the path you give or `~/.tmux-ide/control.sock`. `wait` uses it when
+asked and otherwise polls.
+
+| Flag              | Description                |
+| ----------------- | -------------------------- |
+| `--socket <path>` | The socket path, as a flag |
+
+</CommandEntry>
 
 ## Agent automation
 
-These commands require a running daemon of the same version.
+These commands need a running daemon of the same version. See
+[Agent automation](/docs/automation) for request formats, credentials, retries
+and the SDK.
 
-| Command                                                     | What it does                                        |
-| ----------------------------------------------------------- | --------------------------------------------------- |
-| `tmux-ide automation panes --json`                          | Discover scoped pane endpoints                      |
-| `tmux-ide automation reserve --json`                        | Reserve the read or send intent supplied on stdin   |
-| `tmux-ide automation execute --json`                        | Execute a saved handle and intent supplied on stdin |
-| `tmux-ide automation read --json`                           | Reserve and execute a read intent from stdin        |
-| `tmux-ide automation send --json`                           | Reserve and execute a send intent from stdin        |
-| `tmux-ide automation status GENERATION OPERATION_ID --json` | Query an existing operation without repeating it    |
-| `tmux-ide mcp`                                              | Serve the same automation API over MCP stdio        |
+<CommandEntry signature="tmux-ide automation <command> --json">
+Scoped pane discovery, reads, sends, status and events: `panes`, `reserve`,
+`execute`, `read`, `send`, `status GENERATION OPERATION_ID` and `events`.
+`reserve`, `read` and `send` read an intent from stdin, and `execute` a saved
+handle with its intent. Save the reserved handle before executing when delivery
+recovery matters, and never send again with a new handle after an uncertain
+response.
 
-Persist the reserved handle before executing when delivery recovery matters.
-An uncertain response is not permission to send again with a new handle. See
-[Agent automation](/docs/automation) for request formats, source credentials,
-retry rules, and SDK usage.
+| Flag     | Description                                         |
+| -------- | --------------------------------------------------- |
+| `--json` | Every reply is JSON; the flag states it for scripts |
+
+</CommandEntry>
+
+<CommandEntry signature="tmux-ide mcp">
+  Serves the same automation API as tools over MCP on stdio.
+</CommandEntry>
 
 ## tmux chrome: adopt existing sessions
 
-| Command                                      | What it does                                                                                                       |
-| -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
-| `tmux-ide adopt <session>`                   | Add tmux-ide's server-side status bar and agent tracking                                                           |
-| `tmux-ide adopt --all`                       | Adopt every live non-internal session                                                                              |
-| `tmux-ide unadopt <session>`                 | Remove tmux chrome without killing the session; also removes the server-wide chrome keys for every adopted session |
-| `tmux-ide switcher [--client <name>]`        | Open the compact session picker                                                                                    |
-| `tmux-ide cheatsheet`                        | Print the complete key sheet                                                                                       |
-| `tmux-ide menu [--client <name>]`            | Open the contextual tmux actions menu                                                                              |
-| `tmux-ide popup <explorer\|changes\|config>` | Open a widget in a tmux popup                                                                                      |
-| `tmux-ide sidebar-toggle [--session <name>]` | Toggle the tmux chrome sidebar column                                                                              |
+These commands drive [tmux chrome](/docs/the-dock) for plain tmux clients; that
+page lists the matching tmux bindings.
 
-These commands drive [tmux chrome](/docs/the-dock) for plain tmux clients; see
-that page for the matching tmux bindings.
+<CommandEntry signature="tmux-ide adopt <session> [--all]">
+Adds tmux-ide's live status bar and agent tracking to a session.
+
+| Flag    | Description                                  |
+| ------- | -------------------------------------------- |
+| `--all` | Adopt every live session that isn't internal |
+
+</CommandEntry>
+
+<CommandEntry signature="tmux-ide unadopt <session>">
+  Removes tmux chrome without killing the session. The server-wide chrome keys go when the last
+  adopted session is unadopted.
+</CommandEntry>
+
+<CommandEntry signature="tmux-ide cheatsheet">
+  Prints the full key sheet. In an adopted session, `⌥k` shows it in a popup.
+</CommandEntry>
+
+<CommandEntry signature="tmux-ide menu [--client N]">
+Opens the right-click actions menu. In an adopted session, `⌥m` or a right-click
+on a pane or the bar opens it.
+
+| Flag         | Description                         |
+| ------------ | ----------------------------------- |
+| `--client N` | The tmux client to open the menu on |
+
+</CommandEntry>
+
+<CommandEntry signature="tmux-ide popup <widget>">
+  Opens a widget as a floating panel: `explorer`, `changes` or `config` (`⌥e`, `⌥g`, `⌥,`).
+</CommandEntry>
+
+<CommandEntry signature="tmux-ide sidebar-toggle [--session S]">
+Shows or hides the tmux chrome sidebar column (`⌥b`).
+
+| Flag          | Description                         |
+| ------------- | ----------------------------------- |
+| `--session S` | The session whose sidebar to toggle |
+
+</CommandEntry>
 
 ## Saved SSH machines
 
-| Command                                                                                    | What it does                                                     |
-| ------------------------------------------------------------------------------------------ | ---------------------------------------------------------------- |
-| `tmux-ide machines ls [--json]`                                                            | List saved machine profiles                                      |
-| `tmux-ide machines export [--json]`                                                        | Print the portable profile registry                              |
-| `tmux-ide machines import <file> [--write] [--json]`                                       | Preview an add-only import, then save explicitly with `--write`  |
-| `tmux-ide machines add <alias> [--write] [--json]`                                         | Preview or save an SSH target                                    |
-| `tmux-ide machines edit <id-or-label> [--name <label>] [--ssh <alias>] [--write] [--json]` | Preview or edit an existing profile, preserving its ID           |
-| `tmux-ide machines start <alias> [--write] [--json]`                                       | Preview or explicitly start the already-installed remote daemon  |
-| `tmux-ide machines enable\|disable\|remove <id-or-label> [--write] [--json]`               | Preview or apply enabling, disabling or removing a saved profile |
+Profiles don't grant SSH access or copy credentials. Without `--write`, the
+commands that change profiles print a preview.
 
-Profiles do not grant SSH access or copy credentials. Review aliases on the
-receiving computer before applying an import. An ordinary SSH connection expects
-the remote daemon to be running; package installation remains explicit.
+<CommandEntry signature="tmux-ide machines ls|export [--json]">
+`ls` lists the saved machine profiles; `export` prints the portable registry.
+
+| Flag     | Description      |
+| -------- | ---------------- |
+| `--json` | Print it as JSON |
+
+</CommandEntry>
+
+<CommandEntry signature="tmux-ide machines import <file> [--write] [--json]">
+Adds the profiles in a file and never changes existing ones. Review the aliases
+on the receiving computer first.
+
+| Flag      | Description              |
+| --------- | ------------------------ |
+| `--write` | Save the import          |
+| `--json`  | Print the result as JSON |
+
+</CommandEntry>
+
+<CommandEntry signature="tmux-ide machines add <alias> [--write] [--json]">
+Saves an SSH alias or host as a machine profile, or reuses the profile that
+already has it.
+
+| Flag      | Description              |
+| --------- | ------------------------ |
+| `--write` | Save the profile         |
+| `--json`  | Print the result as JSON |
+
+</CommandEntry>
+
+<CommandEntry signature="tmux-ide machines edit <id-or-label> [--name <label>] [--ssh <alias>] [--write]">
+Changes a saved profile and keeps its ID.
+
+| Flag             | Description       |
+| ---------------- | ----------------- |
+| `--name <label>` | The new label     |
+| `--ssh <alias>`  | The new SSH alias |
+| `--write`        | Save the change   |
+
+</CommandEntry>
+
+<CommandEntry signature="tmux-ide machines enable|disable|remove <id-or-label> [--write] [--json]">
+Enables, disables or removes a saved profile.
+
+| Flag      | Description              |
+| --------- | ------------------------ |
+| `--write` | Apply the change         |
+| `--json`  | Print the result as JSON |
+
+</CommandEntry>
+
+<CommandEntry signature="tmux-ide machines start <alias> --write">
+Starts the remote daemon that is already installed on that machine. An
+ordinary SSH connection expects it to be running; installing it stays
+explicit.
+
+| Flag      | Description                     |
+| --------- | ------------------------------- |
+| `--write` | Start it; without, print a plan |
+
+</CommandEntry>
 
 ## Multiple tmux servers
 
-tmux-ide can register several tmux servers on one machine. List
-registrations to get the opaque server ID, then use it to select a server:
+tmux-ide can register several tmux servers on one machine. Registering doesn't
+start a tmux server, and removing a registration doesn't kill its sessions. An
+offline server stays listed until you remove it. With `--ssh HOST`, socket
+names and paths are resolved on that machine.
 
-```bash
-tmux-ide servers list --json
-tmux-ide servers add --socket-name work --name Work --json
-tmux-ide servers add --socket-path /absolute/path/to/socket --name Custom --json
-tmux-ide servers sessions <server-id> --json
-tmux-ide servers create <server-id> --session-name Work --dir /project/path --json
-tmux-ide app --server <server-id> [session]
-tmux-ide servers remove <server-id> --json
-```
+<CommandEntry signature="tmux-ide servers list|sessions <id>|remove <id> [--ssh HOST] [--json]">
+`list` prints the registered servers and their IDs, `sessions` a server's
+sessions, and `remove` drops a registration.
 
-Move a running server onto tmux-ide's own tmux. The command snapshots every
+| Flag         | Description              |
+| ------------ | ------------------------ |
+| `--ssh HOST` | Act on a remote machine  |
+| `--json`     | Print the result as JSON |
+
+</CommandEntry>
+
+<CommandEntry signature="tmux-ide servers create <id> --session-name NAME [--dir PATH] [--ssh HOST] [--json]">
+Creates a session on a registered server.
+
+| Flag                  | Description                     |
+| --------------------- | ------------------------------- |
+| `--session-name NAME` | The new session's name          |
+| `--dir PATH`          | The session's working directory |
+| `--ssh HOST`          | Act on a remote machine         |
+| `--json`              | Print the result as JSON        |
+
+</CommandEntry>
+
+<CommandEntry signature="tmux-ide servers add --socket-name NAME|--socket-path /PATH [--name LABEL] [--ssh HOST]">
+Registers a tmux server by its socket name or path.
+
+| Flag                  | Description                          |
+| --------------------- | ------------------------------------ |
+| `--socket-name NAME`  | A server started with `tmux -L NAME` |
+| `--socket-path /PATH` | A server on this socket path         |
+| `--name LABEL`        | The label to show for it             |
+| `--ssh HOST`          | Register it on a remote machine      |
+
+</CommandEntry>
+
+<CommandEntry signature="tmux-ide servers upgrade [--socket-path PATH|--socket-name NAME] [--ssh HOST] [--yes] [--end-running-agents] [--no-resume-agents] [--dry-run] [--json]">
+Moves a running tmux server onto tmux-ide's own tmux: it snapshots every
 session, asks, restarts the server and restores the sessions. See
 [Restart the tmux server](/docs/tmux-upgrade).
 
-```bash
-tmux-ide servers upgrade [--socket-path PATH|--socket-name NAME] [--ssh HOST] [--yes] [--end-running-agents] [--no-resume-agents] [--dry-run] [--json]
-```
+| Flag                   | Description                                              |
+| ---------------------- | -------------------------------------------------------- |
+| `--socket-path PATH`   | Upgrade the server on this socket                        |
+| `--socket-name NAME`   | Upgrade the server started with `tmux -L NAME`           |
+| `--ssh HOST`           | Upgrade that machine's server                            |
+| `--yes`                | Skip the question; refused while an agent may be at work |
+| `--end-running-agents` | With `--yes`, end those agents and programs too          |
+| `--no-resume-agents`   | Don't reopen agent conversations after the restart       |
+| `--dry-run`            | Print the plan and stop                                  |
+| `--json`               | Print one JSON result; without `--yes` it is a dry run   |
 
-Add `--ssh HOST` to manage a remote machine's registrations or open its app.
-Socket names and paths are resolved on that remote machine. Registration does
-not create a native tmux server, and removing a registration does not kill its
-sessions. An offline server remains visible until removed.
-
-The app groups sessions by machine and server. A single server uses a compact
-view. Saved tabs retain the exact server and session incarnation; a replacement
-session requires selecting it again. Explicit `--server` opens in foreground
-mode and cannot be combined with hosted or headless mode. An older daemon
-without the server API reports an unsupported capability instead of selecting
-its default server.
+</CommandEntry>
 
 ## Worktrees
 
-| Command                                                                                    | What it does                                                  |
-| ------------------------------------------------------------------------------------------ | ------------------------------------------------------------- |
-| `tmux-ide worktree create <branch> [--from <ref>] [--dir <path>] [--no-session] [--plain]` | Add a worktree and, by default, open an adopted session in it |
-| `tmux-ide worktree open <branch>`                                                          | Open or switch to the worktree's session                      |
-| `tmux-ide worktree list [--json]`                                                          | Join git worktrees with their live session status             |
-| `tmux-ide worktree remove <branch> [--force]`                                              | Remove the worktree, then kill only its derived session       |
+See [Worktrees](/docs/worktrees).
 
-Removal refuses a dirty worktree unless `--force` is explicit.
+<CommandEntry signature="tmux-ide worktree create <branch> [--from <ref>] [--dir <path>] [--no-session] [--plain]">
+Adds a git worktree on a new branch and opens an adopted session in it.
+
+| Flag           | Description                                            |
+| -------------- | ------------------------------------------------------ |
+| `--from <ref>` | Base the branch on `<ref>` instead of the current head |
+| `--dir <path>` | Where to check the worktree out                        |
+| `--no-session` | Create the worktree only                               |
+| `--plain`      | Open a plain session, not the worktree's own layout    |
+
+</CommandEntry>
+
+<CommandEntry signature="tmux-ide worktree open <branch>">
+  Opens the session for an existing worktree, or switches to it.
+</CommandEntry>
+
+<CommandEntry signature="tmux-ide worktree list [--json]">
+Lists the git worktrees with their live session status.
+
+| Flag     | Description            |
+| -------- | ---------------------- |
+| `--json` | Print the list as JSON |
+
+</CommandEntry>
+
+<CommandEntry signature="tmux-ide worktree remove <branch> [--force]">
+Removes the worktree, then kills only its own session. It refuses a worktree
+with changes.
+
+| Flag      | Description                 |
+| --------- | --------------------------- |
+| `--force` | Remove it even with changes |
+
+</CommandEntry>
 
 ## Plugins and the command catalog
 
-| Command                                                | What it does                                                     |
-| ------------------------------------------------------ | ---------------------------------------------------------------- |
-| `tmux-ide plugin list [--json]`                        | Show the plugin host and each plugin's state                     |
-| `tmux-ide plugin reload [name]`                        | Discover plugins again and reload all, or one                    |
-| `tmux-ide plugin logs [name] [-n <lines>] [-f]`        | Show or follow the plugin log                                    |
-| `tmux-ide plugin consent <name> [--yes]`               | Review a plugin's capabilities and allow it to run               |
-| `tmux-ide plugin revoke <name>`                        | Stop a plugin and withdraw consent                               |
-| `tmux-ide plugin example [name]`                       | List the example plugins, or copy one into `~/.tmux-ide/plugins` |
-| `tmux-ide action list [--json]`                        | List built-in and plugin commands                                |
-| `tmux-ide action run <id> [--arg name=value]… [--yes]` | Run a plugin command; dangerous ones ask to confirm              |
-| `tmux-ide action run <id> --input '<json>'`            | Run a built-in command with its JSON input                       |
-| `tmux-ide lua run <file>` / `-e <code>`                | Run Lua against the daemon, with init.lua's permissions          |
-| `tmux-ide lua api` / `tmux-ide lua describe <name>`    | List the plugin API, or describe one function                    |
-
 See [Plugins](/docs/plugins) for consent, capabilities and limits.
+
+<CommandEntry signature="tmux-ide plugin list|reload [name] [--json]">
+`list` shows the plugin host and each plugin's state. `reload` discovers
+plugins again and reloads all of them, or the one you name.
+
+| Flag     | Description              |
+| -------- | ------------------------ |
+| `--json` | Print the result as JSON |
+
+</CommandEntry>
+
+<CommandEntry signature="tmux-ide plugin logs [name] [-n <lines>] [-f]">
+Shows `~/.tmux-ide/logs/plugins.log`, or one plugin's lines in it.
+
+| Flag         | Description                           |
+| ------------ | ------------------------------------- |
+| `-n <lines>` | How many lines to show; 50 by default |
+| `-f`         | Keep printing new lines               |
+
+</CommandEntry>
+
+<CommandEntry signature="tmux-ide plugin consent|revoke <name> [--yes]">
+`consent` shows a plugin's capabilities and allows it to run. `revoke` stops it
+and withdraws consent.
+
+| Flag    | Description                                     |
+| ------- | ----------------------------------------------- |
+| `--yes` | Consent without a prompt, as outside a terminal |
+
+</CommandEntry>
+
+<CommandEntry signature="tmux-ide plugin example [name]">
+  Lists the example plugins, or copies one into `~/.tmux-ide/plugins`.
+</CommandEntry>
+
+<CommandEntry signature="tmux-ide action list [--json]">
+Lists the command catalog: built-in commands and plugin commands.
+
+| Flag     | Description            |
+| -------- | ---------------------- |
+| `--json` | Print the list as JSON |
+
+</CommandEntry>
+
+<CommandEntry signature="tmux-ide action run <id> [--arg name=value]… [--input '<json>'] [--session <name>] [--pane <id>] [--yes] [--json]">
+Runs a command from the catalog in this pane, from `$TMUX_PANE`. A plugin
+command takes `--arg` values and asks before a dangerous one; a built-in
+command takes its JSON input.
+
+| Flag               | Description                                  |
+| ------------------ | -------------------------------------------- |
+| `--arg name=value` | A plugin command's argument; repeat it       |
+| `--input '<json>'` | A built-in command's input                   |
+| `--session <name>` | Act in this session                          |
+| `--pane <id>`      | Act in this pane                             |
+| `--yes`            | Confirm a dangerous command without a prompt |
+| `--json`           | Print the result as JSON                     |
+
+</CommandEntry>
+
+<CommandEntry signature="tmux-ide lua run <file|-> [-e <code>] [--timeout <ms>] [--json]">
+Runs Lua once against the daemon, from a file, stdin or `-e`, with the
+permissions of `init.lua`.
+
+| Flag             | Description                       |
+| ---------------- | --------------------------------- |
+| `-e <code>`      | Run this source instead of a file |
+| `--timeout <ms>` | Stop after this many milliseconds |
+| `--json`         | Print the result as JSON          |
+
+</CommandEntry>
+
+<CommandEntry signature="tmux-ide lua api|describe <name> [--json]">
+`api` lists the Lua API; `describe` explains one entry, such as `ide.log.info`.
+
+| Flag     | Description      |
+| -------- | ---------------- |
+| `--json` | Print it as JSON |
+
+</CommandEntry>
 
 ## Rich pane content
 
-| Command                           | What it does                                                  |
-| --------------------------------- | ------------------------------------------------------------- |
-| `tmux-ide show <file>`            | Select Markdown or raster-image rendering from the file type  |
-| `tmux-ide widget markdown [file]` | Render Markdown from a file or stdin                          |
-| `tmux-ide widget image <file>`    | Render PNG, JPEG, GIF, WebP, or AVIF content                  |
-| `tmux-ide widget card [file]`     | Render the structured card JSON contract from a file or stdin |
+<CommandEntry signature="tmux-ide show <file>">
+  Shows Markdown, images and GIFs, or cards, chosen by the file's type.
+</CommandEntry>
 
-File-backed widgets refresh when their source changes. `Ctrl+C` restores the
-ordinary terminal surface.
+<CommandEntry signature="tmux-ide widget <markdown|image|card> [file]">
+  Renders rich content in the current pane: Markdown from a file or stdin, a PNG, JPEG, GIF, WebP or
+  AVIF image, or a card from its JSON. A file-backed widget refreshes when the file changes;
+  `Ctrl+C` gives the pane back.
+</CommandEntry>
 
 ## Updates
 
-| Command                                            | What it does                                                                      |
-| -------------------------------------------------- | --------------------------------------------------------------------------------- |
-| `tmux-ide update [--dry-run] [--json]`             | Update according to the detected install method, or print the plan                |
-| `tmux-ide update --daemon [--if-running] [--json]` | Start or upgrade the local daemon to the installed version, keeping tmux sessions |
-| `tmux-ide update --tui-binary [--json]`            | Download and verify the matching compiled app runtime                             |
-| `tmux-ide update --manifests [--json]`             | Refresh the agent-detection manifest pack; local overrides still win              |
-| `tmux-ide skill-sync [--json]`                     | Refresh the managed Claude Code skill in `~/.claude/skills/tmux-ide`              |
+<CommandEntry signature="tmux-ide update [--dry-run] [--json]">
+Updates tmux-ide the way it was installed. Prerelease installs follow the
+`beta` channel and stable installs `latest`. Automatic updates need a verified
+npm, pnpm or Bun global install; Homebrew, Yarn, npx, development checkouts and
+unknown origins get instructions instead.
 
-Prerelease installs follow the `beta` channel; stable installs follow `latest`.
-Automatic updates require a verified npm, pnpm or Bun global installation and a
-matching active package-manager destination. Homebrew, Yarn, npx, development
-checkouts and unknown origins receive instructions for their installation method.
-A dry run reports the plan without installing or synchronizing skills.
+| Flag        | Description                                     |
+| ----------- | ----------------------------------------------- |
+| `--dry-run` | Print the plan; install nothing, sync no skills |
+| `--json`    | Print the result as JSON                        |
+
+</CommandEntry>
+
+<CommandEntry signature="tmux-ide update --daemon [--if-running] [--json]" id="cmd-update-daemon">
+Starts or upgrades the local daemon to the installed version and keeps tmux
+sessions. It does not update a remote machine: install the same version there
+and run it in that machine's shell.
+
+| Flag           | Description                          |
+| -------------- | ------------------------------------ |
+| `--daemon`     | Start or upgrade the local daemon    |
+| `--if-running` | Do nothing when no daemon is running |
+| `--json`       | Print the result as JSON             |
+
+</CommandEntry>
+
+<CommandEntry signature="tmux-ide update --tui-binary [--json]" id="cmd-update-tui-binary">
+Downloads and verifies this version's compiled app runtime.
+
+| Flag           | Description                       |
+| -------------- | --------------------------------- |
+| `--tui-binary` | Download the compiled app runtime |
+| `--json`       | Print the result as JSON          |
+
+</CommandEntry>
+
+<CommandEntry signature="tmux-ide update --manifests [--json]" id="cmd-update-manifests">
+Fetches the latest agent-detection manifest pack. Your local overrides still
+win.
+
+| Flag          | Description              |
+| ------------- | ------------------------ |
+| `--manifests` | Fetch the manifest pack  |
+| `--json`      | Print the result as JSON |
+
+</CommandEntry>
+
+<CommandEntry signature="tmux-ide skill-sync [--json]">
+Refreshes the bundled Claude Code skill in `~/.claude/skills/tmux-ide`.
+
+| Flag     | Description              |
+| -------- | ------------------------ |
+| `--json` | Print the result as JSON |
+
+</CommandEntry>
 
 ## Daemon and server entry points
 
-These are integration surfaces for process hosts, not the normal way to open
-the app.
+These are for process hosts, not the usual way to open the app.
 
-| Command                                                  | What it does                                                                      |
-| -------------------------------------------------------- | --------------------------------------------------------------------------------- |
-| `tmux-ide --headless [--port <N>] [--json]`              | Own the canonical daemon in the foreground without opening tmux or a TUI          |
-| `tmux-ide daemon reserve-supervisor <id> [--json]`       | Explicitly reserve a stopped daemon namespace before installing a supervisor      |
-| `tmux-ide --headless --supervised <id>`                  | Run the foreground owner only with a matching preinstalled reservation            |
-| `tmux-ide daemon release-supervisor <id> --yes [--json]` | Release the reservation after removing the service and proving its owners stopped |
-| `tmux-ide daemon restart [--json]`                       | Reset the existing daemon runtime in its supervising process; preserve tmux panes |
-| `tmux-ide daemon info [--json]`                          | Identity, supervisor and actual log destination of the daemon; labels stale logs  |
-| `tmux-ide command-center [--port <N>] [--host <H>]`      | Start the command-center HTTP API (default 127.0.0.1:4000)                        |
-| `tmux-ide server --allow-deprecated [--port <N>]`        | Deprecated loopback-only PTY server; use `--headless`                             |
+<CommandEntry signature="tmux-ide --headless [--port <N>] [--supervised <id>] [--json]" id="cmd-headless">
+Runs the canonical daemon in this foreground process, with no tmux workspace or
+app. It publishes `~/.tmux-ide/daemon.json`, owner-only; a host should wait
+until `/identity` matches it and `/health` reports a compatible protocol. Stop
+it with `SIGINT` or `SIGTERM`, and don't wrap it in a second daemonizer.
 
-`tmux-ide command-center` listens on loopback unless `--host` names another
-address. Every `/api` request needs a token, loopback included, sent as
-`Authorization: Bearer <token>`: the value of `TMUX_IDE_COMMAND_CENTER_TOKEN`
-(at least 16 characters), or one the command generates and writes to
-`~/.tmux-ide/command-center-token` (mode 0600). The command prints the file's
+| Flag                | Description                                           |
+| ------------------- | ----------------------------------------------------- |
+| `--headless`        | Run only the daemon in this process                   |
+| `--port <N>`        | The port to listen on                                 |
+| `--supervised <id>` | Run only with a matching supervisor reservation       |
+| `--json`            | Print the ready status, PID, port and API URL as JSON |
+
+</CommandEntry>
+
+<CommandEntry signature="tmux-ide daemon reserve-supervisor <id> [--json]">
+Reserves the daemon namespace for an external supervisor, after stopping its
+current owner. IDs are 1–128 characters: a letter or digit, then letters,
+digits, periods, underscores or hyphens.
+
+| Flag     | Description              |
+| -------- | ------------------------ |
+| `--json` | Print the result as JSON |
+
+</CommandEntry>
+
+<CommandEntry signature="tmux-ide daemon release-supervisor <id> --yes [--json]">
+Releases the reservation, after you remove the service and its owners stop.
+
+| Flag     | Description              |
+| -------- | ------------------------ |
+| `--yes`  | Confirm the release      |
+| `--json` | Print the result as JSON |
+
+</CommandEntry>
+
+<CommandEntry signature="tmux-ide daemon service install <absolute-launcher>">
+  Opts into a launchd or systemd user service that runs a stable CLI launcher. `daemon service
+  status` inspects it, `daemon service restart` loads the installed version in a new process, and
+  `daemon service remove --yes` removes it before you uninstall the launcher. See [supervised daemon
+  upgrades](/docs/remote-machines#run-the-daemon-as-a-service).
+</CommandEntry>
+
+<CommandEntry signature="tmux-ide daemon service <status|restart|remove> [--yes] [--json]">
+Inspects, restarts or removes the user service that `daemon service install`
+created. `remove` needs `--yes`.
+
+| Flag     | Description              |
+| -------- | ------------------------ |
+| `--yes`  | Confirm `remove`         |
+| `--json` | Print the result as JSON |
+
+</CommandEntry>
+
+<CommandEntry signature="tmux-ide daemon restart [--json]">
+Replaces the daemon's runtime inside the running process. It keeps the
+listening configuration, the process ID and tmux sessions, and checks the new
+identity. It doesn't load newly installed code; for that, use `update --daemon`.
+A missing daemon is an error.
+
+| Flag     | Description              |
+| -------- | ------------------------ |
+| `--json` | Print the result as JSON |
+
+</CommandEntry>
+
+<CommandEntry signature="tmux-ide daemon info [--json]">
+Reports the daemon's instance ID, version, process and liveness, how it was
+launched (manual, launchd, systemd or embedded) and where its output actually
+goes. Other log files under the state home are listed as `historical` or
+`unattributed`; only the live destination is `current`. It never prints the
+auth token.
+
+| Flag     | Description              |
+| -------- | ------------------------ |
+| `--json` | Print the report as JSON |
+
+</CommandEntry>
+
+<CommandEntry signature="tmux-ide command-center [--port N] [--host H]">
+Starts the command-center HTTP API, on `127.0.0.1:4000` by default. Every `/api`
+request needs `Authorization: Bearer <token>`, loopback included: the value of
+`TMUX_IDE_COMMAND_CENTER_TOKEN` (16 characters or more), or a token the command
+writes to `~/.tmux-ide/command-center-token` (mode 0600). It prints the file's
 path, never the token. `/health`, `/healthz` and `/identity` answer without it.
 
-`tmux-ide server` starts only with `--allow-deprecated`. Each start writes a
-new token to `~/.tmux-ide/server-token` (mode 0600), and every `/ws/pty`
-upgrade must send it as `Authorization: Bearer <token>`. A second start
-replaces the file, so only the newest server's token is in it.
+| Flag       | Description                             |
+| ---------- | --------------------------------------- |
+| `--port N` | The port to listen on                   |
+| `--host H` | The address to bind; loopback otherwise |
 
-The headless owner publishes `~/.tmux-ide/daemon.json` with owner-only
-permissions. A host should wait until both `/identity` matches that record and
-`/health` reports a compatible protocol before considering the child ready.
-Stop it with `SIGINT` or `SIGTERM`; do not wrap it in a second daemonizer.
+</CommandEntry>
 
-## Restart versus upgrade
+<CommandEntry signature="tmux-ide server --allow-deprecated [--port N]">
+The deprecated loopback PTY server; use `--headless` instead. Each start
+writes a new token to `~/.tmux-ide/server-token` (mode 0600), and every
+`/ws/pty` upgrade must send it as `Authorization: Bearer <token>`.
 
-`tmux-ide daemon restart --json` replaces the runtime generation inside the
-existing daemon process. It preserves the listening configuration, process PID
-and tmux sessions, and verifies the replacement identity. It does not load newly
-installed code. A missing daemon is an error.
+| Flag                 | Description                      |
+| -------------------- | -------------------------------- |
+| `--allow-deprecated` | Required: it starts only with it |
+| `--port N`           | The port to listen on            |
 
-`tmux-ide restart` instead stops and relaunches a tmux session, including its pane
-commands.
-
-## Identity and log provenance
-
-`tmux-ide daemon service install <absolute-stable-launcher> --json` opts into a
-launchd or systemd user service. Use `daemon service status --json` to inspect it,
-`daemon service restart --json` to load the activated installation in a new
-process, and `daemon service remove --yes --json` before uninstalling the launcher.
-See [supervised daemon upgrades](/docs/remote-machines#run-the-daemon-as-a-service) for
-namespace ownership, failure recovery and session preservation.
-
-`tmux-ide daemon info --json` reports the current daemon instance id, version,
-pid and liveness, how it was launched (manual, launchd, systemd or embedded in a
-host) and where its stdout/stderr actually go. The destination is stamped into
-the daemon record by the running process at startup, so the report does not
-guess from file names. Any other log-like file discovered under the state home
-is listed with its last write time and the pid it mentions, labeled
-`historical` or `unattributed`; only the live destination is `current`. The
-report never contains the auth token. `tmux-ide doctor` shows the same summary
-as one row.
-
-## Upgrade the local daemon
-
-`tmux-ide update --daemon` starts or upgrades the local daemon to the installed
-version, preserving tmux sessions. Add `--if-running` to leave fresh installs
-idle, and `--json` for structured status. This command does not update a remote
-machine; install the same version there and run the command in its shell.
+</CommandEntry>
 
 ## Global flags
 
-| Flag              | Meaning                                                        |
+| Flag              | Description                                                    |
 | ----------------- | -------------------------------------------------------------- |
 | `-h`, `--help`    | Print built-in help                                            |
 | `-v`, `--version` | Print the installed version                                    |
 | `--verbose`       | Log tmux commands; `TMUX_IDE_DEBUG=1` is equivalent            |
 | `--json`          | Request structured output where the command lists JSON support |
-| `--headless`      | Run only the canonical daemon in this process                  |
 
-Command-specific flags are documented with their command above.
+## Version history
+
+This page describes `2.9.31`. Version `2.9.21` added the `plugin`, `action`
+and `lua` commands and `worktree create --plain`. Version `2.9.22` added
+`servers upgrade`, `restore --from` and Markdown files in `tmux-ide open`.
+Versions `2.9.23` to `2.9.29` add no commands you run yourself; `2.9.30` adds
+`--allow-deprecated` to `tmux-ide server` and `--host` to
+`tmux-ide command-center`. Version `2.9.31` adds `tmux-ide doctor --agents [--fix]`.
+See the [release notes](/changelog).
 
 ## See also
 
-- [Getting started](/docs/getting-started) — install and first run
-- [Troubleshooting](/docs/troubleshooting) — the command for each common problem
-- [Configuration](/docs/configuration) — the files these commands read and write
+- [Getting started](/docs/getting-started): install and first run
+- [Troubleshooting](/docs/troubleshooting): the command for each common problem
+- [Configuration](/docs/configuration): the files these commands read and write
