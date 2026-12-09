@@ -23,11 +23,17 @@ const TABLE_HEADER = ["Key", "Type", "Default", "Description"];
 const NO_DEFAULT = "—";
 
 /**
- * Blocks the release validates but does not read. The page documents each as
- * one key ("Validated, but this release does not …") instead of listing the
- * keys inside it, so the schema walk stops at them.
+ * workspace.yml blocks the schema validates but this release does not read:
+ * nothing launches harnesses, agents or missions, and the app ignores
+ * `app.views`. The public page documents only what the release reads, so these
+ * and every key inside them get no row and no mention (owner, 9 Dec 2026).
+ * When code starts reading one, take it out of this list: the test then fails
+ * until the page documents it.
  */
-const NOT_READ_BLOCKS = new Set(["app", "harnesses", "agents", "missions"]);
+const UNREAD_WORKSPACE_KEYS = ["app", "harnesses", "agents", "missions"];
+
+const isUnder = (path: string, root: string) =>
+  path === root || path.startsWith(`${root}.`) || path.startsWith(`${root}[]`);
 
 interface KeySet {
   /** Every key path the source names, containers included. */
@@ -77,7 +83,7 @@ function schemaKeyPaths(schema: AnySchema): string[] {
       for (const [key, child] of Object.entries(def.shape)) {
         const path = `${prefix}${key}`;
         paths.push(path);
-        if (prefix === "" && NOT_READ_BLOCKS.has(key)) continue;
+        if (prefix === "" && UNREAD_WORKSPACE_KEYS.includes(key)) continue;
         walk(child, `${path}.`);
       }
     } else if (def.type === "array" && def.element) {
@@ -175,6 +181,8 @@ interface FileSpec {
   keys: KeySet;
   /** The parsed defaults; each row's Default cell must show its value. */
   defaults?: unknown;
+  /** Keys the source validates but the release does not read: no rows. */
+  unread?: string[];
 }
 
 /** Everything the page gets wrong about the files' keys. */
@@ -187,6 +195,13 @@ function referenceProblems(page: string, files: FileSpec[]): string[] {
     for (const row of documented) {
       if (seen.has(row.key)) problems.push(`${file.section}: \`${row.key}\` has two rows`);
       seen.add(row.key);
+      const unread = file.unread?.find((root) => isUnder(row.key, root));
+      if (unread !== undefined) {
+        problems.push(
+          `${file.section}: \`${row.key}\` is in \`${unread}\`, which this release does not read, so it gets no row`,
+        );
+        continue;
+      }
       if (!file.keys.all.has(row.key)) {
         problems.push(`${file.section}: \`${row.key}\` is not a key tmux-ide reads`);
         continue;
@@ -212,7 +227,10 @@ function referenceProblems(page: string, files: FileSpec[]): string[] {
   return problems;
 }
 
-const workspaceKeys = keySet(schemaKeyPaths(WorkspaceConfigV1SchemaZ));
+const workspacePaths = schemaKeyPaths(WorkspaceConfigV1SchemaZ);
+const workspaceKeys = keySet(
+  workspacePaths.filter((path) => !UNREAD_WORKSPACE_KEYS.some((root) => isUnder(path, root))),
+);
 const globalKeys = keySet([
   ...readKeyPaths(parseAppConfig),
   ...readKeyPaths(parseNotificationPrefs),
@@ -222,7 +240,7 @@ const globalDefaults = {
   notifications: parseNotificationPrefs(undefined),
 };
 const files: FileSpec[] = [
-  { section: "Workspace file", keys: workspaceKeys },
+  { section: "Workspace file", keys: workspaceKeys, unread: UNREAD_WORKSPACE_KEYS },
   { section: "Global config", keys: globalKeys, defaults: globalDefaults },
 ];
 
@@ -242,6 +260,11 @@ describe("configuration reference (docs/content/docs/configuration-reference.mdx
     expect(referenceProblems(readPage(referencePath), files)).toEqual([]);
   });
 
+  it("keeps the unread list to top-level workspace.yml keys the schema has", () => {
+    const topLevel = workspacePaths.filter((path) => !/[.[]/u.test(path));
+    for (const key of UNREAD_WORKSPACE_KEYS) expect(topLevel, key).toContain(key);
+  });
+
   it("is linked from the guide's first paragraph, and links back", () => {
     expect(firstParagraph(readPage(guidePath))).toContain("](/docs/configuration-reference)");
     expect(firstParagraph(readPage(referencePath))).toContain("](/docs/configuration)");
@@ -255,11 +278,14 @@ describe("configuration reference (docs/content/docs/configuration-reference.mdx
       "terminal.rows[].size",
       "terminal.rows[].panes[].env",
       "terminal.theme.accent",
-      "missions",
     ])
       expect(workspaceKeys.all, key).toContain(key);
     expect(workspaceKeys.leaves).not.toContain("terminal.rows");
-    expect([...workspaceKeys.all].filter((key) => key.startsWith("missions."))).toEqual([]);
+    expect(
+      [...workspaceKeys.all].filter((key) =>
+        UNREAD_WORKSPACE_KEYS.some((root) => isUnder(key, root)),
+      ),
+    ).toEqual([]);
     for (const key of [
       "app.kittyKeys",
       "theme.preset",
@@ -290,8 +316,16 @@ describe("configuration reference (docs/content/docs/configuration-reference.mdx
       "`theme.preset` shows the default",
     );
     expect(drift(page.replace("| Key ", "| Name "))).toContain("has the header Name");
+    const terminalRow = /^\| `terminal` .*\n/mu;
+    expect(page).toMatch(terminalRow);
+    expect(
+      drift(page.replace(terminalRow, "$&| `missions` | object | — | Mission defaults. |\n")),
+    ).toContain("`missions` is in `missions`, which this release does not read, so it gets no row");
+    expect(
+      drift(page.replace(terminalRow, "$&| `app.views` | list | — | App views. |\n")),
+    ).toContain("`app.views` is in `app`, which this release does not read");
 
-    // A key the sources gain needs a row.
+    // A key the sources gain, or one taken off the unread list, needs a row.
     const grown: FileSpec[] = [
       { ...files[0]!, keys: keySet([...workspaceKeys.all, "terminal.rows[].panes[].shell"]) },
       files[1]!,
@@ -299,5 +333,14 @@ describe("configuration reference (docs/content/docs/configuration-reference.mdx
     expect(referenceProblems(page, grown).join("\n")).toContain(
       "`terminal.rows[].panes[].shell` has no row",
     );
+    const missionsRead: FileSpec[] = [
+      {
+        ...files[0]!,
+        keys: keySet([...workspaceKeys.all, "missions"]),
+        unread: UNREAD_WORKSPACE_KEYS.filter((key) => key !== "missions"),
+      },
+      files[1]!,
+    ];
+    expect(referenceProblems(page, missionsRead).join("\n")).toContain("`missions` has no row");
   });
 });

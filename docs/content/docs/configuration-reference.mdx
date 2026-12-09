@@ -17,16 +17,12 @@ key it doesn't know.
 
 ### Top level
 
-| Key         | Type   | Default                   | Description                                                                               |
-| ----------- | ------ | ------------------------- | ----------------------------------------------------------------------------------------- |
-| `version`   | `1`    | —                         | Required. The file format version.                                                        |
-| `name`      | string | the project folder's name | The tmux session name.                                                                    |
-| `before`    | string | —                         | A shell command run in the project folder before the layout launches; 60 seconds at most. |
-| `terminal`  | object | —                         | The tmux layout: rows of panes and the session's colors.                                  |
-| `app`       | object | —                         | App views. Validated, but this release does not read it.                                  |
-| `harnesses` | map    | —                         | Agent command profiles. Validated, but this release does not run them.                    |
-| `agents`    | map    | —                         | Agent role profiles. Validated, but this release does not run them.                       |
-| `missions`  | object | —                         | Mission defaults. Validated, but this release does not read them.                         |
+| Key        | Type   | Default                   | Description                                                                               |
+| ---------- | ------ | ------------------------- | ----------------------------------------------------------------------------------------- |
+| `version`  | `1`    | —                         | Required. The file format version.                                                        |
+| `name`     | string | the project folder's name | The tmux session name.                                                                    |
+| `before`   | string | —                         | A shell command run in the project folder before the layout launches; 60 seconds at most. |
+| `terminal` | object | —                         | The tmux layout: rows of panes and the session's colors.                                  |
 
 ### Rows and colors
 
