@@ -1,0 +1,138 @@
+---
+title: Configuration reference
+icon: config-reference
+metaTitle: "Configuration reference: every key"
+description: "Every key of .tmux-ide/workspace.yml and ~/.tmux-ide/config.json, with its type, default and effect."
+---
+
+This page lists every key tmux-ide reads from its two configuration files, with
+its type, its default and what it does. For how to write a workspace file, with
+examples, see [Configuration](/docs/configuration).
+
+## Workspace file
+
+`.tmux-ide/workspace.yml` describes one project's tmux layout. Every key is
+optional except `version`. The file is strict: `tmux-ide validate` reports any
+key it doesn't know.
+
+### Top level
+
+| Key         | Type   | Default                   | Description                                                                               |
+| ----------- | ------ | ------------------------- | ----------------------------------------------------------------------------------------- |
+| `version`   | `1`    | —                         | Required. The file format version.                                                        |
+| `name`      | string | the project folder's name | The tmux session name.                                                                    |
+| `before`    | string | —                         | A shell command run in the project folder before the layout launches; 60 seconds at most. |
+| `terminal`  | object | —                         | The tmux layout: rows of panes and the session's colors.                                  |
+| `app`       | object | —                         | App views. Validated, but this release does not read it.                                  |
+| `harnesses` | map    | —                         | Agent command profiles. Validated, but this release does not run them.                    |
+| `agents`    | map    | —                         | Agent role profiles. Validated, but this release does not run them.                       |
+| `missions`  | object | —                         | Mission defaults. Validated, but this release does not read them.                         |
+
+### Rows and colors
+
+| Key                     | Type    | Default        | Description                                                        |
+| ----------------------- | ------- | -------------- | ------------------------------------------------------------------ |
+| `terminal.rows`         | list    | —              | Required in `terminal`. The rows, top to bottom; at least one.     |
+| `terminal.rows[].size`  | percent | an equal share | Row height, such as `70%`. Rows without a size share what is left. |
+| `terminal.rows[].panes` | list    | —              | Required. The row's panes, left to right; at least one.            |
+| `terminal.theme`        | object  | —              | tmux colors for this session, such as `colour75` or `#7aa2f7`.     |
+| `terminal.theme.accent` | string  | `colour75`     | The active pane's border and the status bar's session label.       |
+| `terminal.theme.border` | string  | `colour238`    | Inactive pane borders.                                             |
+| `terminal.theme.bg`     | string  | `colour235`    | Status bar background.                                             |
+| `terminal.theme.fg`     | string  | `colour248`    | Status bar text.                                                   |
+
+### Panes
+
+Each item of `terminal.rows[].panes`:
+
+| Key                               | Type    | Default        | Description                                                                                                |
+| --------------------------------- | ------- | -------------- | ---------------------------------------------------------------------------------------------------------- |
+| `terminal.rows[].panes[].id`      | string  | —              | A stable pane ID, unique in the file: letters, digits, `.`, `_` and `-`.                                   |
+| `terminal.rows[].panes[].title`   | string  | —              | The pane's border label.                                                                                   |
+| `terminal.rows[].panes[].command` | string  | —              | A command to run in the pane. Without one, the pane opens a shell.                                         |
+| `terminal.rows[].panes[].size`    | percent | an equal share | Pane width, such as `50%`. Panes without a size share what is left.                                        |
+| `terminal.rows[].panes[].dir`     | string  | the project    | The pane's working folder, relative to the project or absolute.                                            |
+| `terminal.rows[].panes[].focus`   | boolean | `false`        | Focus this pane when the layout launches. Otherwise the first pane has focus.                              |
+| `terminal.rows[].panes[].env`     | map     | —              | Environment variables for the pane. Values are strings or numbers.                                         |
+| `terminal.rows[].panes[].type`    | string  | —              | Run a [widget](/docs/configuration#widget-panes): `explorer`, `changes`, `preview`, `config` or `sidebar`. |
+| `terminal.rows[].panes[].target`  | string  | —              | The path a widget starts from, such as `src/` for `explorer`.                                              |
+
+## Global config
+
+`~/.tmux-ide/config.json` holds your user-wide settings. Set `TMUX_IDE_CONFIG`
+to read another file. Every key is optional: a missing or mistyped value falls
+back to its default, and a malformed file never stops tmux-ide from starting.
+
+### app
+
+| Key               | Type                          | Default    | Description                                                                                                           |
+| ----------------- | ----------------------------- | ---------- | --------------------------------------------------------------------------------------------------------------------- |
+| `app.frontDoor`   | boolean                       | `true`     | Bare `tmux-ide` opens the app. With `false` it opens the fleet home, as `--team` does.                                |
+| `app.detachable`  | boolean                       | `false`    | Run `tmux-ide app` hosted in tmux, so it survives the terminal; `Ctrl+Q` detaches. Same as `--detachable`.            |
+| `app.dragSelect`  | `agents`, `always` or `never` | `"agents"` | Which mouse-enabled panes select text on a left drag instead of passing it to the program: agent panes, all, or none. |
+| `app.newAgentCwd` | `pane` or `session`           | `"pane"`   | Where **New agent…** in Terminals starts: the focused pane's folder, or the session's.                                |
+| `app.kittyKeys`   | boolean                       | `true`     | Ask the terminal for the kitty keyboard protocol. Turn it off if your terminal misbehaves.                            |
+
+### theme
+
+| Key                       | Type                        | Default       | Description                                                                                     |
+| ------------------------- | --------------------------- | ------------- | ----------------------------------------------------------------------------------------------- |
+| `theme.mode`              | `system`, `dark` or `light` | `"system"`    | `system` follows the terminal. With a `preset` and no `mode`, the preset's own appearance.      |
+| `theme.preset`            | string                      | —             | A [theme preset](/docs/theming#theme-presets) ID, such as `tokyo`. An unknown ID is ignored.    |
+| `theme.light`             | string                      | —             | The preset `system` mode uses when the terminal is light. Kept only if it names a light preset. |
+| `theme.dark`              | string                      | —             | The preset `system` mode uses when the terminal is dark. Kept only if it names a dark preset.   |
+| `theme.automaticContrast` | boolean                     | `true`        | Correct low-contrast text in the app and terminal panes.                                        |
+| `theme.accent`            | string                      | `"colour75"`  | [tmux chrome](/docs/the-dock) accent color.                                                     |
+| `theme.muted`             | string                      | `"colour240"` | tmux chrome dim text.                                                                           |
+| `theme.fg`                | string                      | `"colour250"` | tmux chrome text.                                                                               |
+| `theme.status.blocked`    | string                      | `"colour203"` | tmux chrome color for a blocked agent.                                                          |
+| `theme.status.working`    | string                      | `"colour221"` | tmux chrome color for a working agent.                                                          |
+| `theme.status.done`       | string                      | `"colour111"` | tmux chrome color for a done agent.                                                             |
+| `theme.status.idle`       | string                      | `"colour114"` | tmux chrome color for an idle agent.                                                            |
+| `theme.status.unknown`    | string                      | `"colour244"` | tmux chrome color for a pane with no known state.                                               |
+| `theme.glyphs.active`     | string                      | `"●"`         | tmux chrome glyph for an active or present item.                                                |
+| `theme.glyphs.inactive`   | string                      | `"○"`         | tmux chrome glyph for an inactive or quiet item.                                                |
+
+### notifications
+
+| Key                              | Type                       | Default     | Description                                                                                                     |
+| -------------------------------- | -------------------------- | ----------- | --------------------------------------------------------------------------------------------------------------- |
+| `notifications.enabled`          | boolean                    | `true`      | Turn every notification on or off. `TMUX_IDE_NOTIFY=0` turns them off too.                                      |
+| `notifications.onBlocked`        | boolean                    | `true`      | Notify when an agent becomes blocked.                                                                           |
+| `notifications.onDone`           | boolean                    | `true`      | Notify when an agent finishes.                                                                                  |
+| `notifications.toast`            | boolean                    | `true`      | A toast inside tmux.                                                                                            |
+| `notifications.macos`            | boolean                    | `false`     | A system notification: macOS, or `notify-send` on Linux.                                                        |
+| `notifications.terminal`         | boolean                    | `true`      | A terminal notification (OSC 9 or OSC 99), for terminals that show one.                                         |
+| `notifications.sound`            | `blocked`, `all` or `none` | `"blocked"` | Play a sound on blocked only, on every notification, or never.                                                  |
+| `notifications.delaySeconds`     | integer                    | `2`         | Seconds to wait before the system, terminal and sound notifications, which are skipped if the state changed.    |
+| `notifications.quietHours.start` | string                     | —           | Start of a quiet window, as `HH:MM` local time. Set it with `end`.                                              |
+| `notifications.quietHours.end`   | string                     | —           | End of the quiet window. It may wrap past midnight, such as `22:00` to `08:00`. Only the toast shows inside it. |
+
+### restore, updates and worktrees
+
+| Key                     | Type    | Default | Description                                                                                                                                            |
+| ----------------------- | ------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `restore.resumeAgents`  | boolean | `false` | Make [`tmux-ide restore`](/docs/restore-resume) resume agent conversations by default.                                                                 |
+| `updater.tickMs`        | integer | `2000`  | Milliseconds between the tmux chrome's background updates.                                                                                             |
+| `updater.snapshotEvery` | integer | `15`    | Write a restore snapshot every this many updates.                                                                                                      |
+| `updates.check`         | boolean | `true`  | Check for a new version once a day.                                                                                                                    |
+| `updates.manifests`     | boolean | `false` | With `check`, also refresh the agent-detection rules.                                                                                                  |
+| `worktrees.dir`         | string  | `""`    | Base folder for [`tmux-ide worktree`](/docs/worktrees). Empty means `<repo>-worktrees` next to the repo. A relative path is resolved against the repo. |
+| `welcome.show`          | boolean | `true`  | Allow the one-time tmux chrome welcome card.                                                                                                           |
+| `integrations.offer`    | boolean | `true`  | Allow the one-time offer to install the Claude Code integration.                                                                                       |
+
+### keys
+
+Key binds for the [tmux chrome](/docs/the-dock#the-keys), as tmux key names.
+Each also gets a prefix twin. The app does not use them.
+
+| Key                    | Type   | Default | Description                   |
+| ---------------------- | ------ | ------- | ----------------------------- |
+| `keys.home`            | string | `"M-h"` | Open Home in a popup.         |
+| `keys.popup`           | string | `"M-p"` | Open the session switcher.    |
+| `keys.cheatsheet`      | string | `"M-k"` | Open the cheat sheet.         |
+| `keys.menu`            | string | `"M-m"` | Open the actions menu.        |
+| `keys.sidebar`         | string | `"M-b"` | Show or hide the sidebar.     |
+| `keys.panels.explorer` | string | `"M-e"` | Open the file explorer panel. |
+| `keys.panels.changes`  | string | `"M-g"` | Open the git changes panel.   |
+| `keys.panels.config`   | string | `"M-,"` | Open the config editor panel. |

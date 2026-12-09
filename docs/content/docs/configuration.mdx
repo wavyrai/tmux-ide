@@ -1,11 +1,13 @@
 ---
 title: Configuration
 icon: configuration
-metaTitle: workspace.yml and config.json reference
-description: Reference for the optional .tmux-ide/workspace.yml layout file and the global ~/.tmux-ide/config.json settings file, with every field and default.
+metaTitle: "Configuration: workspace.yml and config.json"
+description: "Write a .tmux-ide/workspace.yml layout and set ~/.tmux-ide/config.json: examples, widget panes, per-session colors and common questions."
 ---
 
-tmux-ide reads two files, both optional:
+tmux-ide reads two files, both optional. This page shows how to write them,
+with examples. Every key, with its type and default, is in the
+[Configuration reference](/docs/configuration-reference).
 
 | File                      | Scope       | Purpose                                                    |
 | ------------------------- | ----------- | ---------------------------------------------------------- |
@@ -52,45 +54,7 @@ terminal:
 Launch it with `tmux-ide` or `tmux-ide start` in the project directory; see
 [Open tmux-ide](/docs/commands#open-tmux-ide).
 
-### Fields
-
-#### Top level
-
-| Field       | Required | Notes                                                  |
-| ----------- | -------- | ------------------------------------------------------ |
-| `version`   | yes      | Must be `1`                                            |
-| `name`      | no       | tmux session name; falls back to the project directory |
-| `before`    | no       | Pre-launch shell hook                                  |
-| `terminal`  | no       | Repeatable tmux rows, panes, and per-session colors    |
-| `app`       | no       | App views; validated, not read by the 2.9 app          |
-| `harnesses` | no       | Agent command profiles; validated, not run yet         |
-| `agents`    | no       | Agent role profiles; validated, not run yet            |
-| `missions`  | no       | Mission defaults; validated, not run yet               |
-
-#### Rows
-
-```yaml
-terminal:
-  rows:
-    - size: 70% # optional row height (percent); rows split evenly if omitted
-      panes: [...] # at least one pane
-```
-
-#### Panes
-
-| Field     | Type    | Notes                                         |
-| --------- | ------- | --------------------------------------------- |
-| `id`      | string  | Stable semantic pane ID; unique when provided |
-| `title`   | string  | Pane border label                             |
-| `command` | string  | Command to run in the pane                    |
-| `size`    | percent | Pane width such as `50%`                      |
-| `dir`     | string  | Per-pane working directory                    |
-| `focus`   | boolean | Initial focus                                 |
-| `env`     | map     | String or numeric environment values          |
-| `type`    | string  | Render a supported widget instead of a shell  |
-| `target`  | string  | Target path for widgets that accept one       |
-
-#### Widget panes
+### Widget panes
 
 Set `type` to run a built-in widget program in a pane instead of a shell. The
 widget is an ordinary process inside the tmux pane, so it shows up in Terminals
@@ -191,48 +155,43 @@ writes changes made in **Appearance…** back to this file.
 }
 ```
 
-### `app`
+Each block is optional, and a block may set only some of its keys. Every key
+and its default is in the
+[reference](/docs/configuration-reference#global-config).
 
-| Field         | Default    | Effect                                                                                                        |
-| ------------- | ---------- | ------------------------------------------------------------------------------------------------------------- |
-| `frontDoor`   | `true`     | Bare `tmux-ide` (no workspace file here) opens the app                                                        |
-| `detachable`  | `false`    | Run `tmux-ide app` hosted in tmux so it survives the terminal; `Ctrl+Q` detaches (same as `--detachable`)     |
-| `dragSelect`  | `"agents"` | When a left drag selects text locally instead of going to a mouse-enabled pane: `agents`, `always` or `never` |
-| `newAgentCwd` | `"pane"`   | Where **New agent…** starts from Terminals: the focused pane's directory, or `"session"`                      |
-| `kittyKeys`   | `true`     | Ask the host terminal for the kitty keyboard protocol; turn off if your terminal misbehaves                   |
+### Mute notifications at night
 
-### `theme`
+Set a quiet window. Inside it only the toast inside tmux shows; the system,
+terminal and sound notifications stay silent. The window may wrap past
+midnight:
 
-| Field                                       | Default      | Effect                                                            |
-| ------------------------------------------- | ------------ | ----------------------------------------------------------------- |
-| `mode`                                      | `"system"`   | `system` (follow the terminal), `dark` or `light`                 |
-| `preset`                                    | —            | A [theme preset](/docs/theming#theme-presets) id, such as `tokyo` |
-| `automaticContrast`                         | `true`       | Correct low-contrast text across the app and terminal panes       |
-| `accent`, `muted`, `fg`, `status`, `glyphs` | tmux colours | Colors and glyphs for the [tmux chrome](/docs/the-dock)           |
-
-### `notifications`
-
-| Field          | Default     | Effect                                                                         |
-| -------------- | ----------- | ------------------------------------------------------------------------------ |
-| `toast`        | `true`      | In-tmux toast when an agent becomes blocked or done                            |
-| `macos`        | `false`     | Native macOS notification                                                      |
-| `terminal`     | `true`      | Terminal-native banner (OSC 9 / OSC 99) for terminals that support it          |
-| `delaySeconds` | `2`         | Wait before OS-level channels fire, and skip them if the state already changed |
-| `sound`        | `"blocked"` | Play a sound on `blocked` only, on `all` notifications, or `none`              |
+```json
+{ "notifications": { "quietHours": { "start": "22:00", "end": "08:00" } } }
+```
 
 See [Notifications and events](/docs/notifications-events).
 
-### Other sections
+### Keep worktrees inside the repo
 
-| Section        | Fields (defaults)                                                                                                                            | Effect                                                                                                      |
-| -------------- | -------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| `restore`      | `resumeAgents` (`false`)                                                                                                                     | Make [`tmux-ide restore`](/docs/restore-resume) resume agent conversations by default                       |
-| `updater`      | `tickMs` (`2000`), `snapshotEvery` (`15`)                                                                                                    | Background updater cadence and how often it writes restore snapshots                                        |
-| `updates`      | `check` (`true`), `manifests` (`false`)                                                                                                      | Daily update check; also refresh the agent-detection manifest pack                                          |
-| `worktrees`    | `dir` (`""`)                                                                                                                                 | Base directory for [`tmux-ide worktree`](/docs/worktrees); empty means `<repo>-worktrees`                   |
-| `welcome`      | `show` (`true`)                                                                                                                              | Allow the one-time tmux chrome welcome card                                                                 |
-| `integrations` | `offer` (`true`)                                                                                                                             | Allow the one-time offer to install the Claude Code integration                                             |
-| `keys`         | `home` `M-h`, `popup` `M-p`, `cheatsheet` `M-k`, `menu` `M-m`, `sidebar` `M-b`, `panels` (`explorer` `M-e`, `changes` `M-g`, `config` `M-,`) | Key binds for the [tmux chrome](/docs/the-dock#the-keys); each also gets a prefix twin. Not used by the app |
+`tmux-ide worktree` puts checkouts in `<repo>-worktrees` next to each repo.
+Set `worktrees.dir` to use another base folder. A relative path is resolved
+against the repo, and `~` is not expanded. This puts them in `.worktrees`
+inside each repo:
+
+```json
+{ "worktrees": { "dir": ".worktrees" } }
+```
+
+Add `.worktrees/` to the repo's `.gitignore`, so git doesn't list them.
+
+### Rebind a tmux chrome key
+
+The [tmux chrome](/docs/the-dock#the-keys) keys are tmux key names. This moves
+the session switcher from `M-p` to `M-j`:
+
+```json
+{ "keys": { "popup": "M-j" } }
+```
 
 ## Common questions
 
@@ -257,6 +216,7 @@ Run it after every change to the file.
 
 ## See also
 
+- [Configuration reference](/docs/configuration-reference) — every key, type and default
 - [Workspace templates](/docs/templates) — ready-made layouts to start from
 - [Change the tmux-ide theme](/docs/theming) — the app's theme settings
 - [CLI reference](/docs/commands#inspect-and-edit-a-workspace) — `config`, `validate` and `init`
