@@ -19,6 +19,7 @@ import {
   sharedMonotonicMicros,
   type PaneStreamIssueDescriptor,
   type PaneStreamLeaseRequest,
+  type PaneStreamPaneFaultFrame,
   type PaneStreamServerFrame,
   type SessionRuntimeActivityKind,
   type SessionRuntimeAuthorityKind,
@@ -302,6 +303,12 @@ export interface OpenPaneStreamClientOptions {
    * an added pane's `onNegotiated` and deliveries follow the next layout.
    */
   readonly onTopology?: (frame: Extract<PaneStreamServerFrame, { type: "topology" }>) => void;
+  /**
+   * Capability 126 (#976): one pane's delivery stopped and the stream stays
+   * open. Offer 126 only together with this handler; without it the frame
+   * fails the stream. The pane's next `onNegotiated` starts its new delivery.
+   */
+  readonly onPaneFault?: (frame: PaneStreamPaneFaultFrame) => void;
   readonly onInputAck?: (event: {
     readonly pane: string;
     readonly sequence: number;
@@ -346,6 +353,7 @@ export type ConnectIssuedPaneStreamRuntimeClientOptions = Pick<
   | "onTerminalGraphicsBlob"
   | "onLayoutSnapshot"
   | "onTopology"
+  | "onPaneFault"
   | "onInputAck"
   | "onCausalCellProof"
   | "onCausalCellFailure"
@@ -1499,6 +1507,8 @@ export async function connectIssuedPaneStreamRuntimeClient(
       options.onTopology(frame);
       return;
     }
+    if (frame.type === "pane-fault" && !livePanes.includes(frame.pane))
+      return fail("Unissued terminal pane");
     if (frame.type === "terminal-graphics") {
       if (!livePanes.includes(frame.pane)) return fail("Unissued graphics pane");
       if (frame.state.binaryBlobs === true) binaryGraphicsPanes.add(frame.pane);
@@ -1841,6 +1851,10 @@ function routeFrame(
       return;
     case "layout-snapshot":
       options.onLayoutSnapshot?.(frame);
+      return;
+    case "pane-fault":
+      if (!options.onPaneFault) return fail("Pane-stream sent a pane-fault without a handler");
+      options.onPaneFault(frame);
       return;
     case "semantic-intent-ack":
     case "viewport-ack":
