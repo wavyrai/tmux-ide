@@ -822,6 +822,38 @@ describe("attach: open, inventory and issue in one request (attach-rtt)", () => 
     expect(owner.registryGet.mock.calls.map(([name]) => name)).not.toContain("other");
   });
 
+  it("opens the selected pane's window visible on a 126 stream, whatever tmux shows (#975)", async () => {
+    const f = await fixture();
+    const owner = f.ownersCreated[0]!;
+    owner.discover.mockResolvedValue(snapshot);
+    const manyPane = (preferredPane: string, stream: Record<string, unknown>) =>
+      attach(f, { preferredPane }, f.scope(f.a), token, {
+        terminalDelivery: {
+          protocolVersions: [1, 126],
+          encodings: ["semantic-compact-v1"],
+          richPlacements: false,
+        },
+        ...stream,
+      });
+    // tmux shows window.one; the app is on pane.ccc, in window.two.
+    expect(
+      (await manyPane("pane.ccc", { manyPane: { warm: ["pane.ccc", "pane.a"] } })).response.status,
+    ).toBe(200);
+    expect(owner.issue.mock.calls[0]![0].manyPane).toEqual({
+      visible: ["pane.ccc"],
+      warm: ["pane.a"],
+    });
+    // A visible list the client names is not its to choose.
+    await manyPane("pane.bb", { manyPane: { visible: ["pane.ccc"], warm: [] } });
+    expect(owner.issue.mock.calls[1]![0].manyPane).toEqual({
+      visible: ["pane.bb", "pane.a"],
+      warm: [],
+    });
+    // No manyPane asked for: none added.
+    await manyPane("pane.ccc", {});
+    expect(owner.issue.mock.calls[2]![0].manyPane).toBeUndefined();
+  });
+
   it("issues nothing when no window fits, and leaves the choice to the app", async () => {
     const f = await fixture();
     const owner = f.ownersCreated[0]!;

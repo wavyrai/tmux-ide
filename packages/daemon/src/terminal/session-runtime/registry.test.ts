@@ -1625,6 +1625,42 @@ describe("parking through the real owner and channel (perf F2)", () => {
     }
   });
 
+  it("a 126 status pane gets no seed until it is made visible, then exactly one seed (#975)", async () => {
+    const { registry, sims } = parkRegistry();
+    try {
+      const consumer = registry.connect(FIXTURE.session, "web", "park-client");
+      const messages: TerminalDeliveryServerMessage[] = [];
+      const seeds = () =>
+        messages.filter(
+          (message) => message.type === "terminal.delivery" && message.frame === "seed",
+        ).length;
+      const delivery = await consumer.openTerminalDelivery(
+        "stream",
+        "request",
+        "pane.alpha",
+        { protocolVersions: [1, 126], encodings: ["semantic-v1"], richPlacements: false },
+        (message) => {
+          messages.push(message);
+        },
+        undefined,
+        { initialVisibility: "hidden" },
+      );
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      // A status pane: negotiated, never seeded.
+      expect(delivery.negotiation.accepted).toBe(true);
+      expect(seeds()).toBe(0);
+      delivery.setVisibility("visible");
+      await vi.waitFor(() => expect(seeds()).toBe(1));
+      sims[0]!.output("%1", "after it is shown\r\n");
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(seeds()).toBe(1);
+      expect(messages.filter((message) => message.type === "terminal.delivery.fault")).toEqual([]);
+      await delivery.close();
+    } finally {
+      await registry.dispose();
+    }
+  });
+
   it("an owner created by input with no listener parks (#849)", async () => {
     const { registry, sims, fire } = parkRegistry();
     try {

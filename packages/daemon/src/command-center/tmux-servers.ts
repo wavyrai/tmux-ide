@@ -41,7 +41,12 @@ import { WorkspacePaneCreationError } from "../lib/workspace-pane-creation.ts";
 import { ownerBearerMatches } from "./owner-authority.ts";
 import { logger } from "../lib/log.ts";
 import { mountPaneStreamIssueRoute } from "./pane-stream-issue.ts";
-import { chooseAttachSelection, TmuxServerAttachRequestSchemaZ } from "./tmux-server-attach.ts";
+import {
+  attachVisiblePanes,
+  chooseAttachSelection,
+  TmuxServerAttachRequestSchemaZ,
+  withAttachVisiblePanes,
+} from "./tmux-server-attach.ts";
 import {
   projectTerminalRuntimeInventory,
   projectTerminalRuntimeInventoryV2,
@@ -332,7 +337,7 @@ export function mountTmuxServerRoutes(app: Hono, options: TmuxServerRoutesOption
         const body = {
           ...request.issue,
           stream: {
-            ...stream,
+            ...withAttachVisiblePanes(stream, attachVisiblePanes(inventory, selection)),
             workspaceName: opened.workspaceName,
             panes: selection.panes,
             ...(selection.semanticWindowId ? { semanticWindowId: selection.semanticWindowId } : {}),
