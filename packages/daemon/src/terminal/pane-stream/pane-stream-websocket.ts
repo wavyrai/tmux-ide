@@ -3665,13 +3665,18 @@ export class PaneStreamLiveConnection {
       return;
     }
     if (frame.type === "terminal-delivery-visibility") {
-      const channel = this.#deliveryChannel({
-        workspaceName: frame.workspaceName,
-        semanticPaneId: frame.pane,
-        generation: frame.generation,
-        incarnation: frame.incarnation,
-        deliveryNonce: frame.deliveryNonce,
-      });
+      const channel = this.#deliveryChannel(
+        {
+          workspaceName: frame.workspaceName,
+          semanticPaneId: frame.pane,
+          generation: frame.generation,
+          incarnation: frame.incarnation,
+          deliveryNonce: frame.deliveryNonce,
+        },
+        // Capability 126 (#975): a status pane has had no seed, so it has no
+        // incarnation yet; the app makes it visible to get its first one.
+        this.#manyPaneAtOpen !== null,
+      );
       if (!channel) return;
       channel.delivery!.setVisibility(frame.visibility);
       return;
@@ -3967,13 +3972,16 @@ export class PaneStreamLiveConnection {
     }
   }
 
-  #deliveryChannel(address: {
-    workspaceName: string;
-    semanticPaneId: string;
-    generation: string;
-    incarnation: string;
-    deliveryNonce: string;
-  }): PaneChannel | null {
+  #deliveryChannel(
+    address: {
+      workspaceName: string;
+      semanticPaneId: string;
+      generation: string;
+      incarnation: string;
+      deliveryNonce: string;
+    },
+    unseeded = false,
+  ): PaneChannel | null {
     const channel = this.#panes.get(address.semanticPaneId);
     if (channel?.retiredInPlace) return null;
     const expected = channel?.deliveryAddress;
@@ -3983,7 +3991,7 @@ export class PaneStreamLiveConnection {
       expected.workspaceName !== address.workspaceName ||
       expected.generation !== address.generation ||
       expected.deliveryNonce !== address.deliveryNonce ||
-      expected.incarnation === null
+      (expected.incarnation === null && !unseeded)
     ) {
       this.#failProtocol("protocol-error");
       return null;

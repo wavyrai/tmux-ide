@@ -6839,6 +6839,7 @@ describe("capability 126: pane states at open and the buffer-pressure ladder (#9
   function manyPaneHarness(onScreen: (pane: string) => boolean = () => true) {
     const opened: Array<{ pane: string; args: number; visibility: string | undefined }> = [];
     const pressure: string[] = [];
+    const visibilities: string[] = [];
     const h = harness({
       maxSocketBufferedBytes: 100_000,
       openTerminalDelivery: async (pane, _offer, onMessage, _workspace, ...rest) => {
@@ -6858,7 +6859,9 @@ describe("capability 126: pane states at open and the buffer-pressure ladder (#9
           },
           ack: () => undefined,
           nack: () => undefined,
-          setVisibility: () => undefined,
+          setVisibility: (visibility) => {
+            visibilities.push(`${pane}:${visibility}`);
+          },
           pressure: (level) => {
             if (pane === "pane.editor") pressure.push(level);
           },
@@ -6867,7 +6870,7 @@ describe("capability 126: pane states at open and the buffer-pressure ladder (#9
         };
       },
     });
-    return { h, opened, pressure };
+    return { h, opened, pressure, visibilities };
   }
   const chunk = (h: ReturnType<typeof harness>, pane: string, bytes: number) =>
     void h.deliveryListeners.get(pane)!({
@@ -6919,6 +6922,41 @@ describe("capability 126: pane states at open and the buffer-pressure ladder (#9
     chunk(h, "pane.editor", 101_000);
     h.scheduler.runDue();
     expect(socket.closed).toEqual({ code: 1013, reason: "output-backpressure" });
+  });
+
+  const showShell = (socket: { message(frame: unknown): void }) =>
+    socket.message({
+      type: "terminal-delivery-visibility",
+      workspaceName: "workspace.alpha",
+      pane: "pane.shell",
+      generation: INSTANCE,
+      // A status pane has had no seed: the app has no incarnation for it yet.
+      incarnation: INSTANCE,
+      deliveryNonce: "00000000-0000-4000-8000-000000000098",
+      visibility: "visible",
+    });
+
+  it("lets the app make a status pane visible before it has had any seed", async () => {
+    const { h, visibilities } = manyPaneHarness();
+    const { socket } = await connect(h, {
+      semanticDelivery: true,
+      protocolVersions: [1, 126],
+      manyPane: { visible: ["pane.editor"], warm: [] },
+    });
+    await vi.waitFor(() => expect(socket.framesOfType("terminal-delivery-ready")).toHaveLength(2));
+    showShell(socket);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(socket.closed).toBeNull();
+    expect(visibilities).toEqual(["pane.shell:visible"]);
+  });
+
+  it("keeps today's check without a 126 lease: a frame for an unseeded pane is a protocol error", async () => {
+    const { h, visibilities } = manyPaneHarness();
+    const { socket } = await connect(h, { semanticDelivery: true });
+    await vi.waitFor(() => expect(socket.framesOfType("terminal-delivery-ready")).toHaveLength(2));
+    showShell(socket);
+    expect(socket.closed).toEqual({ code: 1008, reason: "protocol-error" });
+    expect(visibilities).toEqual([]);
   });
 
   it("closes past the ceiling whatever the pane without a 126 lease", async () => {
