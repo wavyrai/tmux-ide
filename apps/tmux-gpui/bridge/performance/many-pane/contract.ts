@@ -80,6 +80,8 @@ export type EchoSample =
 /** One open of a session's streams, from the first request to every pane seeded. */
 export interface OpenResult {
   readonly startedAtMs: number;
+  /** Whether the daemon granted 126 for this open (false when not asked). */
+  readonly manyPane: boolean;
   readonly allSeededAtMs: number;
   /** Counters spent by this open alone. */
   readonly spent: WireCounters;
@@ -91,6 +93,12 @@ export interface ManyPaneClientOptions {
   readonly selectedPane: string;
   /** Give up on an open after this long. */
   readonly openTimeoutMs: number;
+  /**
+   * Many-pane v1 (#975), as the app does behind its preview flag: ask the
+   * daemon for capability 126, and only if it is granted offer it and name
+   * no warm panes, so panes outside the selected window open as status panes.
+   */
+  readonly manyPane?: boolean;
 }
 
 /** The protocol client's public surface (protocol-client.ts). */

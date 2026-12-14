@@ -64,6 +64,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { performance } from "node:perf_hooks";
 import WebSocket from "ws";
 import {
+  PANE_STREAM_MANY_PANE_CAPABILITY_VERSION,
   PANE_STREAM_PROTOCOL_VERSION,
   PaneStreamClientFrameSchemaZ,
   PaneStreamIssueResultSchemaZ,
@@ -582,10 +583,18 @@ export function createManyPaneClient(
     if (stream && !stream.ended) throw new Error("A stream is already open");
     const startedAtMs = performance.now();
     const before = { ...wire };
-    const capabilities = (await post("/api/v2/capabilities?nativeSurfaces=1", "{}", {})) as {
+    const capabilities = (await post(
+      `/api/v2/capabilities?nativeSurfaces=1${options.manyPane ? "&manyPane=1" : ""}`,
+      "{}",
+      {},
+    )) as {
       readonly daemon?: { readonly productVersion?: unknown };
       readonly capabilities?: {
         readonly nativeSurfaces?: {
+          readonly supported?: unknown;
+          readonly protocolVersion?: unknown;
+        };
+        readonly manyPane?: {
           readonly supported?: unknown;
           readonly protocolVersion?: unknown;
         };
@@ -598,6 +607,13 @@ export function createManyPaneClient(
     const native = capabilities.capabilities?.nativeSurfaces;
     const nativeSurfaces = native?.supported === true && native.protocolVersion === 116;
     offeredVersions = clientOfferedVersions(daemonVersion, nativeSurfaces);
+    // 126 only when asked for and granted: any other daemon gets today's offer (#975, owner Q2).
+    const grant = capabilities.capabilities?.manyPane;
+    const manyPane =
+      options.manyPane === true &&
+      grant?.supported === true &&
+      grant.protocolVersion === PANE_STREAM_MANY_PANE_CAPABILITY_VERSION;
+    if (manyPane) offeredVersions.push(PANE_STREAM_MANY_PANE_CAPABILITY_VERSION);
     const terminalDelivery: TerminalDeliveryOffer = {
       protocolVersions: offeredVersions,
       encodings: ["semantic-compact-v1"],
@@ -614,7 +630,13 @@ export function createManyPaneClient(
         issue: {
           requestId,
           expectedDaemonInstanceId: address.generation,
-          stream: { protocolVersion: 2, viewerMode: "interactive", terminalDelivery },
+          stream: {
+            protocolVersion: 2,
+            viewerMode: "interactive",
+            terminalDelivery,
+            // The attach route fills `visible` with the selected pane's window.
+            ...(manyPane ? { manyPane: { warm: [] } } : {}),
+          },
         },
       }),
       {
@@ -709,8 +731,17 @@ export function createManyPaneClient(
       },
       descriptor,
     );
-    const everySeeded = (): boolean =>
-      [...current.panes].every((pane) => current.decoders.get(pane)?.seeded === true);
+    // With 126 only the selected window's panes are seeded on open; the
+    // others are status panes and get no seed until they are made visible.
+    const onScreen = (): ReadonlySet<string> | undefined =>
+      [...current.layouts.values()].find((panes) => panes.has(options.selectedPane));
+    const everySeeded = (): boolean => {
+      const expected = manyPane ? onScreen() : current.panes;
+      return (
+        expected !== undefined &&
+        [...expected].every((pane) => current.decoders.get(pane)?.seeded === true)
+      );
+    };
     let timer: NodeJS.Timeout | undefined;
     try {
       const allSeededAtMs = await new Promise<number>((resolve, reject) => {
@@ -734,7 +765,7 @@ export function createManyPaneClient(
           (error: unknown) => reject(error instanceof Error ? error : new Error(String(error))),
         );
       });
-      return { startedAtMs, allSeededAtMs, spent: wireDelta(wire, before) };
+      return { startedAtMs, manyPane, allSeededAtMs, spent: wireDelta(wire, before) };
     } catch (error) {
       stopAll();
       if (created) await closed;
