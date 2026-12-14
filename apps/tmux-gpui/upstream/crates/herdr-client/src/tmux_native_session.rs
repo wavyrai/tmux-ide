@@ -844,8 +844,17 @@ fn refresh_graphics(
     shared: &Mutex<Mailbox>,
     outcome: Option<Outcome>,
 ) -> Result<(), Error> {
+    // A commit changes its own pane's placements only; graphics state
+    // changes, expiry and evictions recompute every pane.
+    let only = match &outcome {
+        Some(Outcome::Updated { pane, .. } | Outcome::Projected { pane, .. }) => Some(pane.clone()),
+        _ => None,
+    };
     let mut updates = BTreeMap::new();
-    for (pane, proof) in committed {
+    for (pane, proof) in committed
+        .iter()
+        .filter(|(pane, _)| only.as_ref().is_none_or(|only| only == *pane))
+    {
         let placements = graphics.placements(pane, proof, Instant::now())?;
         send_graphics_requests(stream, placements.requests)?;
         updates.insert(

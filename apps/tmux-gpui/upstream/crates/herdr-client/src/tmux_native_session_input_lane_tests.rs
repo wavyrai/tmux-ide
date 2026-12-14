@@ -1,4 +1,5 @@
-//! #977: acknowledgements never end the session for lack of queue room.
+//! #977: acknowledgements never end the session for lack of queue room, and a
+//! commit refreshes graphics placements for its own pane only.
 use super::*;
 use std::io::Write;
 
@@ -101,6 +102,44 @@ fn a_full_ack_queue_does_not_end_the_session() {
     resume_tx.send(()).unwrap();
     until(|| (!session.drain().unwrap().controls.is_empty()).then_some(()));
     assert!(matches!(session.drain().unwrap().status, Status::Ready(_)));
+    done_tx.send(()).unwrap();
+    peer.join().unwrap();
+}
+
+/// A commit on one pane recomputes that pane's placements, not every pane's.
+#[test]
+fn a_commit_refreshes_graphics_for_its_own_pane_only() {
+    let (listener, options) = fixture_panes(&["pane.a", "pane.b"]);
+    let (seeded_tx, seeded_rx) = bounded(1);
+    let (patch_tx, patch_rx) = bounded(1);
+    let (done_tx, done_rx) = bounded::<()>(1);
+    let peer = thread::spawn(move || {
+        let mut socket = accept_panes(listener, &["pane.a", "pane.b"]);
+        transaction_on(&mut socket, "pane.a", 0, false);
+        ack(&mut socket, 0);
+        transaction_on(&mut socket, "pane.b", 0, false);
+        ack(&mut socket, 0);
+        seeded_tx.send(()).unwrap();
+        patch_rx.recv_timeout(WAIT).unwrap();
+        transaction_on(&mut socket, "pane.a", 1, false);
+        ack(&mut socket, 1);
+        let _ = done_rx.recv_timeout(WAIT);
+    });
+    let session = NativeSession::spawn_with_graphics(options, "workspace".into()).unwrap();
+    seeded_rx.recv_timeout(WAIT).unwrap();
+    until(|| revision(&session, "pane.b").map(|_| ()));
+    let seeded = session.drain().unwrap();
+    assert!(!matches!(seeded.status, Status::Failed(_)));
+    assert!(seeded.graphics_placements.contains_key("pane.b"));
+    patch_tx.send(()).unwrap();
+    until(|| (revision(&session, "pane.a") == Some(2)).then_some(()));
+    let patched = session.drain().unwrap();
+    assert!(!matches!(patched.status, Status::Failed(_)));
+    assert_eq!(
+        patched.graphics_placements.keys().collect::<Vec<_>>(),
+        vec!["pane.a"],
+        "an unchanged pane's placements were recomputed"
+    );
     done_tx.send(()).unwrap();
     peer.join().unwrap();
 }
