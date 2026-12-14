@@ -86,8 +86,9 @@ export function cpuPercent(cpuSecondsBefore, cpuSecondsAfter, wallMs) {
 
 /**
  * Two-run tolerances, by metric kind. A pair passes when |a - b| is within the
- * larger of the relative allowance (of the first run's value) and the absolute
- * floor. Kinds with `exact` must be equal.
+ * larger of the relative allowance (of the larger of the two values, so the
+ * order of the runs does not matter) and the absolute floor. Kinds with
+ * `exact` must be equal. A missing value never passes.
  */
 export const TOLERANCES = Object.freeze({
   latency: { relative: 0.2, absolute: 2, unit: "ms" },
@@ -109,14 +110,146 @@ export function withinTolerance(kind, a, b) {
   const rule = TOLERANCES[kind];
   if (!rule) throw new Error(`unknown metric kind ${kind}`);
   if (a === null || b === null || a === undefined || b === undefined)
-    return { pass: a === b, allowed: 0, delta: null, reason: "missing value" };
+    return { pass: false, allowed: 0, delta: null, reason: "missing value" };
   if (rule.exact) return { pass: a === b, allowed: 0, delta: a === b ? 0 : 1 };
   if (typeof a !== "number" || typeof b !== "number" || !Number.isFinite(a) || !Number.isFinite(b))
     return { pass: false, allowed: 0, delta: null, reason: "not a finite number" };
   const delta = Math.abs(a - b);
+  const base = Math.max(Math.abs(a), Math.abs(b));
   let allowed;
-  if (rule.smallBelow !== undefined && Math.max(a, b) < rule.smallBelow) allowed = rule.absolute;
-  else if (rule.smallBelow !== undefined) allowed = Math.abs(a) * rule.relative;
-  else allowed = Math.max(Math.abs(a) * rule.relative, rule.absolute);
+  if (rule.smallBelow !== undefined && base < rule.smallBelow) allowed = rule.absolute;
+  else if (rule.smallBelow !== undefined) allowed = base * rule.relative;
+  else allowed = Math.max(base * rule.relative, rule.absolute);
   return { pass: delta <= allowed + 1e-9, allowed, delta };
+}
+
+export const REPORT_SCHEMA = "tmux-ide.many-pane-benchmark/1";
+
+/**
+ * Compare two many-pane reports metric by metric. Refuses a report that is not
+ * a finished benchmark run (wrong schema, `completed` not true, or no
+ * comparable metrics): such a pair proves nothing, so it must not exit 0.
+ * A metric in one run only fails, and so does a missing value on either side.
+ *
+ * @param {any} reportA
+ * @param {any} reportB
+ * @returns {{ rows: { pass: boolean, id: string, kind: string, a: unknown, b: unknown, allowed: number | null, reason: string | null }[], failures: number }}
+ */
+export function compareReports(reportA, reportB) {
+  for (const [name, report] of [
+    ["A", reportA],
+    ["B", reportB],
+  ]) {
+    if (report?.schema !== REPORT_SCHEMA || !Array.isArray(report.comparable))
+      throw new Error(`run ${name} is not a many-pane benchmark report`);
+    if (report.completed !== true)
+      throw new Error(
+        `run ${name} did not complete${report.fatal ? ` (${report.fatal})` : ""}; nothing to compare`,
+      );
+    if (report.comparable.length === 0) throw new Error(`run ${name} has no comparable metrics`);
+  }
+  /** @param {any} report */
+  const byId = (report) => new Map(report.comparable.map((entry) => [entry.id, entry]));
+  const metricsA = byId(reportA);
+  const metricsB = byId(reportB);
+  const rows = [];
+  for (const id of new Set([...metricsA.keys(), ...metricsB.keys()])) {
+    const a = metricsA.get(id);
+    const b = metricsB.get(id);
+    const kind = a?.kind ?? b?.kind;
+    let verdict;
+    if (!a || !b) verdict = { pass: false, allowed: null, reason: `only in run ${a ? "A" : "B"}` };
+    else if (a.kind !== b.kind) verdict = { pass: false, allowed: null, reason: "kinds differ" };
+    else verdict = withinTolerance(kind, a.value, b.value);
+    rows.push({
+      pass: verdict.pass,
+      id,
+      kind,
+      a: a?.value,
+      b: b?.value,
+      allowed: verdict.delta === null || TOLERANCES[kind]?.exact ? null : verdict.allowed,
+      reason: verdict.reason ?? null,
+    });
+  }
+  return { rows, failures: rows.filter((row) => !row.pass).length };
+}
+
+/**
+ * The metrics two runs are compared on, read from a report's `runs`. The
+ * harness stores this list as `report.comparable`; compare.mjs rebuilds it
+ * from `runs`, so an older report is compared under the current rules. A
+ * missing path or a NaN becomes null, which never passes.
+ *
+ * @param {any[]} runs
+ */
+export function comparablesOf(runs) {
+  /** @type {{ id: string, kind: string, value: number | boolean | null }[]} */
+  const out = [];
+  /** @param {string} id @param {string} kind @param {unknown} value */
+  const add = (id, kind, value) =>
+    out.push({
+      id,
+      kind,
+      value: Number.isFinite(value) || typeof value === "boolean" ? value : null,
+    });
+  /** @param {any} root @param {string} path @returns {any} */
+  const get = (root, path) => path.split(".").reduce((node, key) => node?.[key], root);
+  for (const run of runs) {
+    const n = `N${run.panes}`;
+    const p = run.protocol;
+    add(`${n}/open/openMs.median`, "latency", get(p, "open.openMs.summary.median"));
+    add(`${n}/open/openMs.p95`, "latency-tail", get(p, "open.openMs.summary.p95"));
+    add(`${n}/open/httpRequests.median`, "requests", get(p, "open.httpRequests.summary.median"));
+    add(`${n}/open/bytesIn.median`, "bytes", get(p, "open.bytesIn.summary.median"));
+    for (const phase of ["steadyChatty", "steadyQuiet"]) {
+      for (const who of ["daemon", "daemonDescendants", "tmuxServer", "client"])
+        add(`${n}/${phase}/cpu.${who}`, "cpu", get(p, `${phase}.cpu.${who}.total`));
+      add(
+        `${n}/${phase}/wsBytesInPerSecond`,
+        "throughput",
+        get(p, `${phase}.cpu.wsBytesInPerSecond.total`),
+      );
+      add(`${n}/${phase}/echo.median`, "latency", get(p, `${phase}.echo.latency.summary.median`));
+      add(`${n}/${phase}/echo.p95`, "latency-tail", get(p, `${phase}.echo.latency.summary.p95`));
+      add(`${n}/${phase}/echo.timeouts`, "count", get(p, `${phase}.echo.timeouts`));
+      add(`${n}/${phase}/echo.failures`, "count", get(p, `${phase}.echo.failures`));
+    }
+    add(`${n}/homeBack/cycleMs.median`, "latency", get(p, "homeBack.cycleMs.summary.median"));
+    add(
+      `${n}/homeBack/httpRequests.median`,
+      "requests",
+      get(p, "homeBack.httpRequests.summary.median"),
+    );
+    add(`${n}/homeBack/bytesIn.median`, "bytes", get(p, "homeBack.bytesIn.summary.median"));
+    add(`${n}/layout/closes`, "count", get(p, "layout.closes.count"));
+    add(`${n}/layout/totalReseeds`, "count", get(p, "layout.totalReseeds.count"));
+    add(`${n}/layout/survived`, "flag", get(p, "layout.survived.value"));
+    add(
+      `${n}/layout/daemonTerminalSpans`,
+      "count",
+      get(p, "layout.daemon.paneStreamTerminals")?.length,
+    );
+    add(`${n}/layout/daemonReseedSpans`, "count", get(p, "layout.daemon.terminalReseedSpans"));
+    if (run.probe) {
+      // One sample per run: a single open is a tail draw, not a median.
+      add(`${n}/probe/openMs`, "latency-tail", get(run.probe, "ready.openMs"));
+      for (const phase of ["chatty", "quiet"]) {
+        add(`${n}/probe/${phase}/cpu.probe`, "cpu", get(run.probe, `${phase}.cpu.probe.total`));
+        add(`${n}/probe/${phase}/cpu.daemon`, "cpu", get(run.probe, `${phase}.cpu.daemon.total`));
+        add(
+          `${n}/probe/${phase}/echo.median`,
+          "latency",
+          get(run.probe, `${phase}.echo.latency.summary.median`),
+        );
+        add(
+          `${n}/probe/${phase}/echo.p95`,
+          "latency-tail",
+          get(run.probe, `${phase}.echo.latency.summary.p95`),
+        );
+        add(`${n}/probe/${phase}/echo.timeouts`, "count", get(run.probe, `${phase}.echo.timeouts`));
+        add(`${n}/probe/${phase}/echo.missing`, "count", get(run.probe, `${phase}.echo.missing`));
+      }
+    }
+  }
+  return out;
 }

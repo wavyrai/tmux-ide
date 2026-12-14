@@ -54,7 +54,7 @@ import type {
   SessionAddress,
   WireCounters,
 } from "./contract.ts";
-import { cpuPercent, parseCputime, summarize } from "./stats.mjs";
+import { comparablesOf, cpuPercent, parseCputime, summarize } from "./stats.mjs";
 import { CHATTY_DEFAULTS, paneCommand } from "./workloads.mjs";
 
 // This runner must never reach the developer's tmux server or daemon.
@@ -517,6 +517,8 @@ async function api<T>(daemon: RunningDaemon, path: string): Promise<T> {
 
 /** Live handles for cleanup, filled in as soon as each exists. */
 interface Live {
+  /** Set before createScratchFleet resolves, so an interrupt mid-creation can still dispose it. */
+  fleetPending?: Promise<ScratchFleet>;
   fleet?: ScratchFleet;
   daemon?: RunningDaemon;
   daemonPid?: number;
@@ -528,7 +530,8 @@ interface Live {
 }
 
 async function buildFixture(count: number, runDir: string, live: Live, setupLog: string[]) {
-  const fleet = await createScratchFleet({ sessions: 1, windowsPerSession: 1, slug: `mp${count}` });
+  live.fleetPending = createScratchFleet({ sessions: 1, windowsPerSession: 1, slug: `mp${count}` });
+  const fleet = await live.fleetPending;
   live.fleet = fleet;
   if (!fleet.socketPath.startsWith("/tmp/tmi-e2e-")) throw new Error("refusing a shared socket");
   const { tmux, tmuxAsync } = tmuxFor(fleet);
@@ -1211,6 +1214,10 @@ async function scenarioProbe(fixture: Fixture, runDir: string, live: Live) {
 
 async function cleanup(live: Live) {
   const record: Record<string, unknown> = {};
+  if (!live.fleet && live.fleetPending) {
+    live.fleet = await live.fleetPending.catch(() => undefined);
+    record.fleetAwaited = live.fleet !== undefined;
+  }
   for (const client of live.clients) {
     try {
       await withTimeout(client.close(), fixed.closeTimeoutMs, "client.close()");
@@ -1234,9 +1241,15 @@ async function cleanup(live: Live) {
   if (live.daemonPid !== undefined) {
     let gone = await waitGone(live.daemonPid, 5_000);
     if (!gone) {
-      process.kill(live.daemonPid, "SIGKILL");
+      // ESRCH (already gone) or EPERM must not stop the rest of cleanup:
+      // the scratch tmux server below is still printing.
+      try {
+        process.kill(live.daemonPid, "SIGKILL");
+        record.daemonSigkill = true;
+      } catch (error) {
+        record.daemonSigkill = `error: ${message(error)}`;
+      }
       gone = await waitGone(live.daemonPid, 2_000);
-      record.daemonSigkill = true;
     }
     record.daemonPidGone = gone;
   }
@@ -1391,91 +1404,6 @@ async function runCount(count: number) {
   return result;
 }
 
-// ---------------------------------------------------------------- comparable metrics
-
-type Kind =
-  | "latency"
-  | "latency-tail"
-  | "cpu"
-  | "bytes"
-  | "requests"
-  | "throughput"
-  | "count"
-  | "flag";
-interface Comparable {
-  readonly id: string;
-  readonly kind: Kind;
-  readonly value: number | boolean | null;
-}
-
-function comparables(runs: readonly Record<string, unknown>[]): Comparable[] {
-  const out: Comparable[] = [];
-  const add = (id: string, kind: Kind, value: unknown) =>
-    out.push({
-      id,
-      kind,
-      value: typeof value === "number" || typeof value === "boolean" ? value : null,
-    });
-  const get = (root: unknown, path: string): unknown =>
-    path.split(".").reduce<unknown>((node, key) => (node as Record<string, unknown>)?.[key], root);
-  for (const run of runs) {
-    const n = `N${run.panes}`;
-    const p = run.protocol;
-    add(`${n}/open/openMs.median`, "latency", get(p, "open.openMs.summary.median"));
-    add(`${n}/open/openMs.p95`, "latency-tail", get(p, "open.openMs.summary.p95"));
-    add(`${n}/open/httpRequests.median`, "requests", get(p, "open.httpRequests.summary.median"));
-    add(`${n}/open/bytesIn.median`, "bytes", get(p, "open.bytesIn.summary.median"));
-    for (const phase of ["steadyChatty", "steadyQuiet"]) {
-      for (const who of ["daemon", "daemonDescendants", "tmuxServer", "client"])
-        add(`${n}/${phase}/cpu.${who}`, "cpu", get(p, `${phase}.cpu.${who}.total`));
-      add(
-        `${n}/${phase}/wsBytesInPerSecond`,
-        "throughput",
-        get(p, `${phase}.cpu.wsBytesInPerSecond.total`),
-      );
-      add(`${n}/${phase}/echo.median`, "latency", get(p, `${phase}.echo.latency.summary.median`));
-      add(`${n}/${phase}/echo.p95`, "latency-tail", get(p, `${phase}.echo.latency.summary.p95`));
-      add(`${n}/${phase}/echo.timeouts`, "count", get(p, `${phase}.echo.timeouts`));
-    }
-    add(`${n}/homeBack/cycleMs.median`, "latency", get(p, "homeBack.cycleMs.summary.median"));
-    add(
-      `${n}/homeBack/httpRequests.median`,
-      "requests",
-      get(p, "homeBack.httpRequests.summary.median"),
-    );
-    add(`${n}/homeBack/bytesIn.median`, "bytes", get(p, "homeBack.bytesIn.summary.median"));
-    add(`${n}/layout/closes`, "count", get(p, "layout.closes.count"));
-    add(`${n}/layout/totalReseeds`, "count", get(p, "layout.totalReseeds.count"));
-    add(`${n}/layout/survived`, "flag", get(p, "layout.survived.value"));
-    add(
-      `${n}/layout/daemonTerminalSpans`,
-      "count",
-      (get(p, "layout.daemon.paneStreamTerminals") as unknown[] | undefined)?.length,
-    );
-    add(`${n}/layout/daemonReseedSpans`, "count", get(p, "layout.daemon.terminalReseedSpans"));
-    if (run.probe) {
-      // One sample per run: a single open is a tail draw, not a median.
-      add(`${n}/probe/openMs`, "latency-tail", get(run.probe, "ready.openMs"));
-      for (const phase of ["chatty", "quiet"]) {
-        add(`${n}/probe/${phase}/cpu.probe`, "cpu", get(run.probe, `${phase}.cpu.probe.total`));
-        add(`${n}/probe/${phase}/cpu.daemon`, "cpu", get(run.probe, `${phase}.cpu.daemon.total`));
-        add(
-          `${n}/probe/${phase}/echo.median`,
-          "latency",
-          get(run.probe, `${phase}.echo.latency.summary.median`),
-        );
-        add(
-          `${n}/probe/${phase}/echo.p95`,
-          "latency-tail",
-          get(run.probe, `${phase}.echo.latency.summary.p95`),
-        );
-        add(`${n}/probe/${phase}/echo.timeouts`, "count", get(run.probe, `${phase}.echo.timeouts`));
-      }
-    }
-  }
-  return out;
-}
-
 // ---------------------------------------------------------------- main
 
 const report: Record<string, unknown> = {
@@ -1524,7 +1452,7 @@ const writeReport = () =>
   writeFileSync(reportPath, `${JSON.stringify(report, null, 2)}\n`, { mode: 0o600 });
 
 let interrupted = false;
-for (const signal of ["SIGINT", "SIGTERM"] as const)
+for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const)
   process.on(signal, () => {
     if (interrupted) process.exit(130);
     interrupted = true;
@@ -1559,7 +1487,7 @@ try {
   const machine = report.machine as Record<string, unknown>;
   machine.loadAverageAfter = loadavg();
   machine.gitDirtyAfter = git("status", "--porcelain");
-  report.comparable = comparables(report.runs as Record<string, unknown>[]);
+  report.comparable = comparablesOf(report.runs as Record<string, unknown>[]);
   report.finishedAt = new Date().toISOString();
   report.completed = !failed;
   writeReport();

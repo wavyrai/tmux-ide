@@ -146,7 +146,8 @@ From the repository root, with Node 24 and tmux on PATH:
 node --import tsx apps/tmux-gpui/bridge/performance/many-pane/harness.ts \
   --output /path/to/new-dir [--panes 4,12,24] [--probe /abs/path/to/many_pane_probe] [--quick]
 node apps/tmux-gpui/bridge/performance/many-pane/compare.mjs runA/report.json runB/report.json
-node --test apps/tmux-gpui/bridge/performance/many-pane/stats.test.mjs
+node --test apps/tmux-gpui/bridge/performance/many-pane/stats.test.mjs \
+  apps/tmux-gpui/bridge/performance/many-pane/compare.test.mjs
 ```
 
 - `--output` must not exist; the harness creates it with mode 0700 and writes
@@ -171,7 +172,8 @@ port (`scripts/lib/product-fixtures`). The harness deletes `TMUX*`,
 `NODE_OPTIONS` and `NODE_PATH` from its environment first. Cleanup stops the
 daemon, kills the tmux server, then checks that the daemon pid, the daemon's
 child processes, the tmux server pid and every pane pid are gone; the result is
-in `runs[].cleanup`. Ctrl-C runs the same cleanup.
+in `runs[].cleanup`. Ctrl-C, SIGTERM and SIGHUP run the same cleanup, including
+for a scratch fleet that was still being created.
 
 ### Fixture
 
@@ -224,9 +226,10 @@ middle value or the mean of the two middles; `p50` is nearest-rank.
 
 ### Tolerance between two runs
 
-`compare.mjs` checks each entry of `report.comparable` against the first run's
-value. A pair passes when the difference is within the larger of the relative
-and the absolute allowance:
+`compare.mjs` checks each entry of `report.comparable` in one run against the
+same entry in the other. A pair passes when the difference is within the larger
+of the absolute allowance and the relative allowance, taken of the larger of
+the two values, so the order of the runs does not matter:
 
 | Kind                                             | Allowance                     |
 | ------------------------------------------------ | ----------------------------- |
@@ -238,7 +241,12 @@ and the absolute allowance:
 | counts (timeouts, closes, reseeds, daemon spans) | ±1 under 10, ±10% from 10     |
 | `survived`                                       | equal                         |
 
-A metric missing from either run fails.
+A metric missing from either run fails, and so does a missing value (`null`) on
+either side, including null against null. `compare.mjs` refuses a report that
+did not complete (`completed` not true, for example one with `fatal`) or has no
+comparable metrics, and exits 2. It exits 1 on any FAIL and 0 only when every
+metric passes. Echo `failures` (Node client) and `missing` (probe) are compared
+as counts.
 
 Two full runs of the real client and the Rust probe on the same commit (runs
 A and B2 on card #974, 14 Dec 2026) agreed on all 117 metrics. The probe's open
@@ -265,8 +273,10 @@ that the Mac slept through took 28 minutes instead of 9 and was discarded.
   admission then fails, which shows in `cleanup.daemonStop` after the daemon has
   stopped. Daemon span counts can miss dropped records. Use `--no-trace` for a
   CPU run without trace cost.
-- Echo latency starts where the client says it sent the input. Time inside the
-  client before the socket write is outside the number.
+- Echo latency starts at `performance.now()` just before the client calls
+  `sendTerminalInput` (`protocol-client.ts`), so the client's own work before
+  the socket write (framing, the library's send path) is inside the number,
+  along with the daemon, tmux and the decode of the echoing delivery.
 - The Rust probe's numbers come from its own clock and its own definition of
   sent and seen; they are not pooled with the Node client's.
 - One machine, one run per invocation. Run twice and compare before trusting a

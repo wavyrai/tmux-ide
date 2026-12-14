@@ -67,23 +67,26 @@ test("CPU percent is CPU seconds over wall seconds, one core = 100", () => {
   assert.throws(() => cpuPercent(0, 1, 0), RangeError);
 });
 
-test("latency: the larger of 20% and 2 ms", () => {
+test("latency: the larger of 20% (of the larger value) and 2 ms", () => {
   assert.equal(withinTolerance("latency", 5, 7).pass, true);
   assert.equal(withinTolerance("latency", 5, 7.5).pass, false);
   assert.equal(withinTolerance("latency", 100, 120).pass, true);
-  assert.equal(withinTolerance("latency", 100, 121).pass, false);
+  assert.equal(withinTolerance("latency", 100, 125).pass, true);
+  assert.equal(withinTolerance("latency", 100, 126).pass, false);
 });
 
 test("cpu: the larger of 25% and 2 points", () => {
   assert.equal(withinTolerance("cpu", 4, 6).pass, true);
   assert.equal(withinTolerance("cpu", 4, 6.5).pass, false);
   assert.equal(withinTolerance("cpu", 40, 50).pass, true);
-  assert.equal(withinTolerance("cpu", 40, 51).pass, false);
+  assert.equal(withinTolerance("cpu", 40, 53).pass, true);
+  assert.equal(withinTolerance("cpu", 40, 54).pass, false);
 });
 
 test("bytes and requests: 10%", () => {
   assert.equal(withinTolerance("bytes", 1000, 1100).pass, true);
-  assert.equal(withinTolerance("bytes", 1000, 1101).pass, false);
+  assert.equal(withinTolerance("bytes", 1000, 1111).pass, true);
+  assert.equal(withinTolerance("bytes", 1000, 1112).pass, false);
   assert.equal(withinTolerance("requests", 10, 11).pass, true);
   assert.equal(withinTolerance("requests", 10, 12).pass, false);
 });
@@ -100,6 +103,23 @@ test("flags must match; missing values fail", () => {
   assert.equal(withinTolerance("flag", true, true).pass, true);
   assert.equal(withinTolerance("flag", true, false).pass, false);
   assert.equal(withinTolerance("latency", null, 3).pass, false);
-  assert.equal(withinTolerance("latency", null, null).pass, true);
+  assert.equal(withinTolerance("latency", null, null).pass, false);
+  assert.equal(withinTolerance("flag", null, null).pass, false);
+  assert.equal(withinTolerance("count", undefined, undefined).pass, false);
   assert.throws(() => withinTolerance("nope", 1, 1), /unknown/);
+});
+
+test("the allowance does not depend on which run is first", () => {
+  for (const [kind, a, b] of [
+    ["latency", 100, 124],
+    ["latency", 100, 126],
+    ["cpu", 40, 53],
+    ["count", 20, 22],
+    ["count", 9, 11],
+  ])
+    assert.equal(
+      withinTolerance(kind, a, b).pass,
+      withinTolerance(kind, b, a).pass,
+      `${kind} ${a} ${b}`,
+    );
 });
