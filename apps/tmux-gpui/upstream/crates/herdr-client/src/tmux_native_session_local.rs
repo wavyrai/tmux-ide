@@ -94,7 +94,7 @@ impl LocalTransfers {
     }
 }
 fn send(stream: &PaneStream, value: serde_json::Value) -> Result<(), Error> {
-    stream.try_send(Command::from_json(
+    stream.send_feedback(Command::from_json(
         serde_json::to_string(&value).map_err(Error::Ack)?,
     )?)?;
     Ok(())

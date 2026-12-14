@@ -104,10 +104,15 @@ fn transaction(socket: &mut WebSocket<TcpStream>, index: usize, corrupt: bool) {
     transaction_on(socket, "pane.test", index, corrupt);
 }
 fn transaction_on(socket: &mut WebSocket<TcpStream>, pane: &str, index: usize, corrupt: bool) {
+    for frame in delivery_on(pane, index, corrupt) {
+        send(socket, frame);
+    }
+}
+/// The two frames of one fixture transaction: its envelope and its chunk.
+fn delivery_on(pane: &str, index: usize, corrupt: bool) -> [Value; 2] {
     let vector = &vectors()[index];
     let wire = vector["wire"].as_str().unwrap();
-    send(
-        socket,
+    [
         json!({"type":"terminal-delivery-envelope","pane":pane,"envelope":{
         "type":"terminal.delivery","workspaceName":"workspace","semanticPaneId":pane,
         "generation":INSTANCE,"incarnation":"pane:1","deliveryNonce":NONCE,"transactionId":TRANSACTION,
@@ -116,12 +121,9 @@ fn transaction_on(socket: &mut WebSocket<TcpStream>, pane: &str, index: usize, c
         "canonicalStateHash":if corrupt {json!("0000000000000000")}else{vector["canonicalHash"].clone()},
         "representationHash":vector["representationHash"],"representationBytes":wire.len(),"chunkCount":1,
         "canonicalEquivalent":true,"history":"complete","richPlacements":true}}),
-    );
-    send(
-        socket,
         json!({"type":"terminal-delivery-chunk","pane":pane,"transactionId":TRANSACTION,
         "index":0,"data":STANDARD.encode(wire)}),
-    );
+    ]
 }
 
 fn ack(socket: &mut WebSocket<TcpStream>, index: usize) {
@@ -992,5 +994,7 @@ fn a_pane_id_that_returns_is_negotiated_again() {
     );
     peer.join().unwrap();
 }
+#[path = "tmux_native_session_input_lane_tests.rs"]
+mod input_lane;
 #[path = "tmux_native_session_updated_tests.rs"]
 mod updated;

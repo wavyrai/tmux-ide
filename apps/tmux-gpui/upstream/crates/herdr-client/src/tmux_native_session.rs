@@ -661,15 +661,15 @@ fn run(
                 // ACK follows validated retained state, and is queued before publication.
                 if let Outcome::Updated { ack, .. } = &outcome {
                     let json = serde_json::to_string(&serde_json::json!({"type":"terminal-delivery-ack","ack":ack})).map_err(Error::Ack)?;
-                    stream.try_send(Command::from_json(json)?)?;
+                    stream.send_feedback(Command::from_json(json)?)?;
                 }
                 if let Outcome::Reseed { nack, .. } = &outcome {
                     let json = serde_json::to_string(&serde_json::json!({"type":"terminal-delivery-nack","nack":nack})).map_err(Error::Ack)?;
-                    stream.try_send(Command::from_json(json)?)?;
+                    stream.send_feedback(Command::from_json(json)?)?;
                 }
                 if let Outcome::Projected {receipt,..} = &outcome {
                     let json=serde_json::to_string(&serde_json::json!({"type":"terminal-projection-receipt","receipt":receipt})).map_err(Error::Ack)?;
-                    stream.try_send(Command::from_json(json)?)?;
+                    stream.send_feedback(Command::from_json(json)?)?;
                 }
                 match &outcome {
                     Outcome::Ready(_) => {
@@ -815,7 +815,7 @@ fn send_graphics_requests(
 ) -> Result<(), Error> {
     for request in requests {
         let json = serde_json::to_string(&serde_json::json!({"type":"terminal-graphics-request","pane":request.pane,"digests":request.digests})).map_err(Error::Ack)?;
-        stream.try_send(Command::from_json(json)?)?;
+        stream.send_feedback(Command::from_json(json)?)?;
     }
     Ok(())
 }

@@ -38,6 +38,14 @@ thread_local! {
     pub(super) static PING_EVERY_MS: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
 }
 const READY_TIMEOUT: Duration = Duration::from_secs(5);
+/// Commands from the window (keys, presence, viewport). The worker sends them
+/// first every turn.
+pub(super) const INPUT_LANE: usize = 256;
+/// The state worker's feedback (ACKs, NACKs, receipts, graphics requests): 24
+/// panes with 3 deliveries in flight and a receipt each, plus slack.
+pub(super) const FEEDBACK_LANE: usize = 128;
+/// How long a full lane is waited on before it is retried or given up.
+const TICK: Duration = Duration::from_millis(16);
 
 /// A pre-serialized existing protocol command, never a request to invent authority.
 pub struct Command(String);
@@ -172,7 +180,8 @@ impl PaneStream {
 
 /// Owns one physical connection. Dropping it cancels without joining or replaying.
 pub struct PaneStream {
-    commands: Sender<Command>,
+    input: Sender<Command>,
+    feedback: Sender<Command>,
     events: Receiver<Event>,
     completion: Receiver<Error>,
     cancellation: Arc<Cancellation>,
@@ -199,7 +208,8 @@ impl PaneStream {
     ) -> Result<Self, Error> {
         options.descriptor.validate()?;
         validate_headers(&options)?;
-        let (commands_tx, commands) = bounded(32);
+        let (input_tx, input) = bounded(INPUT_LANE);
+        let (feedback_tx, feedback) = bounded(FEEDBACK_LANE);
         let (events_tx, events) = bounded(8);
         let (completion_tx, completion) = bounded(1);
         let cancellation = Arc::new(Cancellation {
@@ -225,7 +235,8 @@ impl PaneStream {
                 // Keep events connected until the terminal result is published. Otherwise
                 // a consumer can observe EOF first and lose the actual failure reason.
                 let completion_guard = events_tx.clone();
-                let result = run(options, peer, commands, events_tx, &worker_cancellation);
+                let lanes = Lanes { input, feedback };
+                let result = run(options, peer, lanes, events_tx, &worker_cancellation);
                 let error = if worker_cancellation.check().is_err() {
                     Error::Cancelled
                 } else {
@@ -236,22 +247,57 @@ impl PaneStream {
                 drop(completion_guard);
             })?;
         Ok(Self {
-            commands: commands_tx,
+            input: input_tx,
+            feedback: feedback_tx,
             events,
             completion,
             cancellation,
         })
     }
 
+    /// Queues a command from the window. A full lane is waited on for one
+    /// tick before it counts as a backlog.
     pub fn try_send(&self, command: Command) -> Result<(), Error> {
         self.cancellation.check()?;
-        self.commands
-            .try_send(command)
-            .map_err(|error| match error {
-                TrySendError::Full(_) => Error::CommandBacklog,
-                TrySendError::Disconnected(_) => Error::Disconnected,
-            })?;
+        let command = match self.input.try_send(command) {
+            Ok(()) => None,
+            Err(TrySendError::Full(command)) => Some(command),
+            Err(TrySendError::Disconnected(_)) => return Err(Error::Disconnected),
+        };
+        if let Some(command) = command {
+            // Whatever is queued already is there for the worker to send.
+            self.cancellation.bell.ring();
+            self.input
+                .send_timeout(command, TICK)
+                .map_err(|error| match error {
+                    SendTimeoutError::Timeout(_) => Error::CommandBacklog,
+                    SendTimeoutError::Disconnected(_) => Error::Disconnected,
+                })?;
+        }
         // After the command is queued, so a worker that wakes finds it.
+        self.cancellation.bell.ring();
+        Ok(())
+    }
+
+    /// Queues the state worker's feedback (an ACK, a NACK, a receipt, a
+    /// graphics request). It waits for room instead of failing: the worker
+    /// drains the lane every turn it is not fenced, and a fence ends with the
+    /// frame that set it.
+    pub fn send_feedback(&self, mut command: Command) -> Result<(), Error> {
+        loop {
+            self.cancellation.check()?;
+            match self.feedback.try_send(command) {
+                Ok(()) => break,
+                Err(TrySendError::Disconnected(_)) => return Err(Error::Disconnected),
+                Err(TrySendError::Full(pending)) => command = pending,
+            }
+            self.cancellation.bell.ring();
+            match self.feedback.send_timeout(command, TICK) {
+                Ok(()) => break,
+                Err(SendTimeoutError::Disconnected(_)) => return Err(Error::Disconnected),
+                Err(SendTimeoutError::Timeout(pending)) => command = pending,
+            }
+        }
         self.cancellation.bell.ring();
         Ok(())
     }
@@ -356,10 +402,43 @@ impl Write for Stream {
     }
 }
 
+/// The two command lanes the worker sends from, window input first.
+struct Lanes {
+    input: Receiver<Command>,
+    feedback: Receiver<Command>,
+}
+
+impl Lanes {
+    fn is_empty(&self) -> bool {
+        self.input.is_empty() && self.feedback.is_empty()
+    }
+
+    /// Sends what is queued now, window input before feedback. Whether any
+    /// command went out.
+    fn send<S: Read + Write>(
+        &self,
+        socket: &mut tungstenite::WebSocket<S>,
+        cancel: &Cancellation,
+    ) -> Result<bool, Error> {
+        let mut sent = false;
+        for (lane, most) in [(&self.input, INPUT_LANE), (&self.feedback, FEEDBACK_LANE)] {
+            for _ in 0..most {
+                cancel.check()?;
+                let Ok(command) = lane.try_recv() else {
+                    break;
+                };
+                socket.send(Message::Text(command.0.into()))?;
+                sent = true;
+            }
+        }
+        Ok(sent)
+    }
+}
+
 fn run(
     options: ConnectOptions,
     peer: Option<crate::tmux_ssh::PeerIdentity>,
-    commands: Receiver<Command>,
+    commands: Lanes,
     events: Sender<Event>,
     cancel: &Cancellation,
 ) -> Result<(), Error> {
@@ -560,15 +639,7 @@ fn run(
         // application commands against the state preceding that unfinished message.
         let fenced = !verified || socket.get_ref().boundary.is_partial();
         if !fenced {
-            let mut sent = false;
-            for _ in 0..16 {
-                cancel.check()?;
-                let Ok(command) = commands.try_recv() else {
-                    break;
-                };
-                socket.send(Message::Text(command.0.into()))?;
-                sent = true;
-            }
+            let sent = commands.send(&mut socket, cancel)?;
             let probe = cancel.probe.swap(false, Ordering::AcqRel);
             let now = Instant::now();
             if pinger.due(now, socket.get_ref().heard, probe, sent) {
