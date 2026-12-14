@@ -2670,6 +2670,7 @@ describe("PaneStreamAdmissionCoordinator", () => {
       openFailsFor: string[] = [],
       withoutGrantAmendment = false,
       openDelayMs: Record<string, number> = {},
+      openError: () => Error = () => new Error("delivery unavailable"),
     ) {
       const closed: string[] = [];
       const opened: string[] = [];
@@ -2677,7 +2678,7 @@ describe("PaneStreamAdmissionCoordinator", () => {
         panes,
         withoutGrantAmendment,
         openTerminalDelivery: async (pane, _offer, onMessage) => {
-          if (openFailsFor.includes(pane)) throw new Error("delivery unavailable");
+          if (openFailsFor.includes(pane)) throw openError();
           const delayMs = openDelayMs[pane] ?? 0;
           if (delayMs > 0) await new Promise((resolve) => setTimeout(resolve, delayMs));
           opened.push(pane);
@@ -3243,6 +3244,61 @@ describe("PaneStreamAdmissionCoordinator", () => {
       // The transport's grant was extended by the daemon before the delivery opened.
       expect(h.grantAmendments).toEqual([{ added: ["pane.three"], removed: [] }]);
       expect(socket.closed).toBeNull();
+    });
+
+    it("with 126, adds a pane whose delivery does not open as faulted and keeps the stream", async () => {
+      const { h, opened } = topologyHarness(["pane.one", "pane.two"], ["pane.three"]);
+      const socket = await open(
+        h,
+        ["pane.one", "pane.two"],
+        [...IN_PLACE, PANE_STREAM_MANY_PANE_CAPABILITY_VERSION],
+      );
+      const before = socket.frames.length;
+      change(h, ["pane.one", "pane.two", "pane.three"]);
+      await vi.waitFor(() => expect(socket.framesOfType("pane-fault")).toHaveLength(1));
+      expect(types(socket, before)).toEqual(["topology", "layout-snapshot", "pane-fault"]);
+      expect(socket.framesOfType("topology")[0]).toMatchObject({ added: ["pane.three"] });
+      // Production's first reopen wait.
+      expect(socket.framesOfType("pane-fault")[0]).toEqual({
+        type: "pane-fault",
+        pane: "pane.three",
+        reason: "open-failed",
+        retryInMs: 1_000,
+      });
+      expect(opened).toEqual(["pane.one", "pane.two"]);
+      expect(h.grantAmendments).toEqual([{ added: ["pane.three"], removed: [] }]);
+      expect(socket.closed).toBeNull();
+      socket.close();
+    });
+
+    it("with 126, still closes when an added pane is refused authority", async () => {
+      const { h } = topologyHarness(
+        ["pane.one", "pane.two"],
+        ["pane.three"],
+        false,
+        {},
+        () => new SessionRuntimeControllerLeaseError("invalid-source-pane-binding", "outside"),
+      );
+      const socket = await open(
+        h,
+        ["pane.one", "pane.two"],
+        [...IN_PLACE, PANE_STREAM_MANY_PANE_CAPABILITY_VERSION],
+      );
+      change(h, ["pane.one", "pane.two", "pane.three"]);
+      await vi.waitFor(() =>
+        expect(socket.closed).toEqual({ code: 1012, reason: "topology-changed" }),
+      );
+      expect(socket.framesOfType("pane-fault")).toEqual([]);
+    });
+
+    it("without 126, closes as before when an added pane's delivery does not open", async () => {
+      const { h } = topologyHarness(["pane.one", "pane.two"], ["pane.three"]);
+      const socket = await open(h, ["pane.one", "pane.two"]);
+      change(h, ["pane.one", "pane.two", "pane.three"]);
+      await vi.waitFor(() =>
+        expect(socket.closed).toEqual({ code: 1012, reason: "topology-changed" }),
+      );
+      expect(socket.framesOfType("pane-fault")).toEqual([]);
     });
 
     it("closes as before when the transport cannot extend its grant", async () => {
@@ -6620,6 +6676,29 @@ describe("a step of the opening that fails", () => {
       socket.close();
     });
 
+    it("starts the backoff afresh once a reopened delivery has lived 30 s", async () => {
+      let clock = 1_000_000;
+      const { h, latest } = droppable({ now: () => clock, paneReopenDelaysMs: [5_000] });
+      const { socket } = await open(h);
+      await vi.waitFor(() =>
+        expect(socket.framesOfType("terminal-delivery-ready")).toHaveLength(2),
+      );
+      latest("pane.one").retire("sink-failed");
+      await vi.waitFor(() =>
+        expect(socket.framesOfType("terminal-delivery-ready")).toHaveLength(3),
+      );
+      clock += 30_000;
+      latest("pane.one").retire("sink-failed");
+      await vi.waitFor(() =>
+        expect(socket.framesOfType("terminal-delivery-ready")).toHaveLength(4),
+      );
+      expect(socket.framesOfType("pane-fault").map(({ retryInMs }) => retryInMs)).toEqual([0, 0]);
+      latest("pane.one").retire("sink-failed");
+      await vi.waitFor(() => expect(socket.framesOfType("pane-fault")).toHaveLength(3));
+      expect(socket.framesOfType("pane-fault")[2]).toMatchObject({ retryInMs: 5_000 });
+      socket.close();
+    });
+
     it("drops and reseeds only the pane over its backlog cap", async () => {
       const { h, opens, latest } = droppable({
         paneBacklogDeadlineMs: 20,
@@ -6660,6 +6739,65 @@ describe("a step of the opening that fails", () => {
       const before = paneFrames(socket, "pane.one").length;
       await stale.send(chunk(16));
       expect(paneFrames(socket, "pane.one")).toHaveLength(before);
+      expect(socket.closed).toBeNull();
+      socket.close();
+    });
+
+    it("takes input for a pane again once it reopens, in sequence after the dropped keys", async () => {
+      const { h } = flaky(3, undefined, [], { paneReopenDelaysMs: [100] });
+      const { socket } = await open(h, "interactive");
+      await vi.waitFor(() => expect(socket.framesOfType("pane-fault")).toHaveLength(1));
+      socket.message({ type: "input", kind: "text", pane: "pane.two", seq: 1, data: "lost" });
+      await vi.waitFor(() =>
+        expect(socket.framesOfType("terminal-delivery-ready").map(({ pane }) => pane)).toEqual([
+          "pane.one",
+          "pane.two",
+        ]),
+      );
+      socket.message({ type: "input", kind: "text", pane: "pane.two", seq: 2, data: "kept" });
+      await vi.waitFor(() => expect(socket.framesOfType("input-ack")).toHaveLength(1));
+      expect(socket.framesOfType("input-ack")[0]).toMatchObject({ pane: "pane.two" });
+      expect(socket.framesOfType("error")).toEqual([]);
+      expect(socket.closed).toBeNull();
+      socket.close();
+    });
+
+    it("stops replaying a delivery's early messages once its pane is dropped", async () => {
+      let opens = 0;
+      const h = harness({
+        panes: ["pane.one"],
+        paneReopenDelaysMs: [60_000],
+        paneBacklogDeadlineMs: 20,
+        budgets: {
+          "ws-send-buffer": { maxOutstanding: 1024, resumeAt: 0 },
+          "renderer-backlog": { maxOutstanding: 512, resumeAt: 128 },
+        },
+        openTerminalDelivery: async (_pane, _offer, onMessage) => {
+          opens += 1;
+          // The first delivery has two large messages before it is announced.
+          if (opens === 1) for (let i = 0; i < 2; i++) void onMessage(chunk(4096));
+          return {
+            negotiation,
+            ack: vi.fn(),
+            nack: vi.fn(),
+            setVisibility: vi.fn(),
+            close: async () => undefined,
+          };
+        },
+      });
+      const { socket } = await connect(h, {
+        panes: ["pane.one"],
+        semanticDelivery: true,
+        protocolVersions: MANY_PANE,
+        allowStartupClose: true,
+      });
+      await vi.waitFor(() => expect(socket.framesOfType("pane-fault")).toHaveLength(1));
+      await vi.waitFor(() => expect(opens).toBe(2));
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      const kinds = socket.frames.map((frame) => (frame as { type: string }).type);
+      const fault = kinds.indexOf("pane-fault");
+      expect(kinds.filter((kind) => kind === "terminal-delivery-chunk")).toHaveLength(1);
+      expect(kinds.slice(fault)).not.toContain("terminal-delivery-chunk");
       expect(socket.closed).toBeNull();
       socket.close();
     });

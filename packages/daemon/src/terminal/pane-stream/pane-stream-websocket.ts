@@ -2941,14 +2941,14 @@ export class PaneStreamLiveConnection {
       });
       this.#semanticDrainWaiters.set(pane, waiters);
       this.#ensureDrainTick();
-      // Capability 126: a pane still stalled on its own credit at the deadline
-      // is dropped and reseeded; its siblings keep their credit.
+      // Capability 126: a pane still waiting on its own credit at the deadline
+      // is dropped and reseeded; its siblings keep their credit. Credit that
+      // comes back resolves the wait and clears the deadline.
       const channel = this.#panes.get(pane);
       if (!this.#manyPane || !channel?.delivery) return;
       const delivery = channel.delivery;
       deadline = setTimeout(() => {
-        if (channel.delivery === delivery && this.#ledger.isStalled(this.#clientId, pane))
-          this.#dropPane(channel, "backlog");
+        if (channel.delivery === delivery) this.#dropPane(channel, "backlog");
       }, this.#paneBacklogDeadlineMs);
       deadline.unref?.();
     });
@@ -3339,9 +3339,18 @@ export class PaneStreamLiveConnection {
     const opened = settled.flatMap((result) =>
       result.status === "fulfilled" ? [result.value] : [],
     );
+    // Capability 126: an added pane whose delivery does not open joins the
+    // set faulted and is tried again; a refusal of authority still fails.
+    const unopened = channels.flatMap((channel, index) => {
+      const result = settled[index]!;
+      return result.status === "rejected" ? [{ channel, error: result.reason as unknown }] : [];
+    });
+    const faultUnopened =
+      this.#manyPane &&
+      unopened.every(({ error }) => !(error instanceof SessionRuntimeControllerLeaseError));
     if (
       this.#closed ||
-      opened.length !== channels.length ||
+      (!faultUnopened && opened.length !== channels.length) ||
       opened.some((entry) => this.#deliveryIdentityChanged(entry))
     ) {
       await Promise.all(opened.map(({ delivery }) => delivery.close().catch(() => undefined)));
@@ -3400,6 +3409,13 @@ export class PaneStreamLiveConnection {
       windowLinks: snapshot.windowLinks,
     });
     await this.#publishOpenedDeliveries(opened);
+    if (faultUnopened)
+      for (const { channel, error } of unopened) {
+        const fault = this.#openFault(error, 0);
+        if (!fault) continue;
+        this.#sendPaneFault(channel, fault);
+        void this.#reopenPane(binding, offer, channel, fault.retryInMs);
+      }
     return "applied";
   }
 
