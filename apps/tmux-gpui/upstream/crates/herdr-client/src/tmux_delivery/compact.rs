@@ -244,6 +244,7 @@ fn patch(v: &Value, b: &mut Budget) -> Result<Patch> {
         modes: optional(&a[5], modes)?,
         placements: optional(&a[6], placements)?,
         bootstrap: optional(&a[7], bootstrap)?,
+        scroll: None,
     })
 }
 /// Decode only the daemon's semantic-compact-v1 format (not GUI bridge frames).

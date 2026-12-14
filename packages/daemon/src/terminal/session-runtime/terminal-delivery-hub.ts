@@ -52,6 +52,8 @@ import {
   type TerminalDeliveryServerMessage,
   type TerminalDeliveryVisibility,
   type TerminalReplicaSnapshot,
+  type TerminalReplicaRow,
+  type TerminalDeliveryPatchPayload,
   type TerminalSemanticDeliveryPayload,
 } from "@tmux-ide/contracts";
 import {
@@ -1989,6 +1991,7 @@ export class SessionRuntimeTerminalDeliveryHub {
       client.reseedRequired ? "reseed" : "incremental",
       target.update.revision,
       target.update.stateHash,
+      ...(client.manyPane ? ["many-pane"] : []),
     ]);
     const cached = this.#cache.get(key);
     if (cached) return cached;
@@ -2091,12 +2094,21 @@ export class SessionRuntimeTerminalDeliveryHub {
         };
         this.#reseeds += 1;
       } else {
-        const patchPayload = semanticPayload(
+        const plainPayload = semanticPayload(
           client.baselineRevision,
           baseline,
           target,
           pane.revisions.get(client.baselineRevision)?.update.incarnation,
         );
+        // Capability 126 (#975): binary patches may carry a scroll operation.
+        const patchPayload: TerminalSemanticDeliveryPayload =
+          client.manyPane &&
+          client.negotiated.encoding === "semantic-binary-v1" &&
+          plainPayload.frame === "patch" &&
+          baseline &&
+          snapshot
+            ? { ...plainPayload, patch: scrollPatch(baseline, snapshot, plainPayload.patch) }
+            : plainPayload;
         const seedPayload = patchPayload.frame === "tombstone" ? null : semanticSeed(target);
         const legacyAttempts = null;
         if (patchPayload.frame !== "patch") {
@@ -2514,9 +2526,18 @@ export class SessionRuntimeTerminalDeliveryHub {
             state: { ...target.state, snapshot: partial },
             update: { ...target.update, type: "terminal.seed" },
           } as RevisionRecord);
-    const payload = baseline
+    const plain = baseline
       ? semanticPayload(client.baselineRevision, baseline, view, baselineRecord!.update.incarnation)
       : semanticSeed(view);
+    // Capability 126 (#975): proved between the same loaded views the client
+    // holds and will hold, so the scroll resolves against its loaded history.
+    const payload: TerminalSemanticDeliveryPayload =
+      client.manyPane &&
+      client.negotiated.encoding === "semantic-binary-v1" &&
+      plain.frame === "patch" &&
+      baseline
+        ? { ...plain, patch: scrollPatch(baseline, view.state.snapshot!, plain.patch) }
+        : plain;
     const encode = (value: TerminalSemanticDeliveryPayload): Uint8Array => {
       if (
         value.frame === "seed" &&
@@ -3508,6 +3529,70 @@ function semanticPayload(
     };
   }
   return semanticSeed(target);
+}
+
+/**
+ * Capability 126 (#975): one scroll operation for the rows a scroll moved.
+ * Proved row by row against the client's state: the rows that joined history
+ * left the top of the client's screen, and every other unchanged row moved up
+ * by as many. Anything not proved keeps the plain patch, so the alternate
+ * screen (no rows join history) and resizes are never scrolled.
+ */
+function scrollPatch(
+  baseline: TerminalReplicaSnapshot,
+  target: TerminalReplicaSnapshot,
+  patch: TerminalDeliveryPatchPayload,
+): TerminalDeliveryPatchPayload {
+  const append = patch.historyDelta?.append ?? [];
+  const rows = baseline.rows;
+  if (
+    patch.scroll ||
+    patch.dimensions ||
+    patch.history ||
+    append.length === 0 ||
+    patch.rows.length < 2 ||
+    baseline.cols !== target.cols ||
+    rows !== target.rows ||
+    baseline.grid.length !== rows ||
+    target.grid.length !== rows
+  )
+    return patch;
+  let comparisonCells = 0;
+  const equal = (left: TerminalReplicaRow, right: TerminalReplicaRow) => {
+    if (left === right) return true;
+    comparisonCells += right.cells.length;
+    return comparisonCells <= TERMINAL_COMPACT_COOPERATIVE_SEED_CELLS
+      ? terminalReplicaRowsEqual(left, right)
+      : null;
+  };
+  let up = 0;
+  while (up < append.length && up < rows - 1) {
+    const same = equal(baseline.grid[up]!, append[up]!);
+    if (same === null) return patch;
+    if (!same) break;
+    up += 1;
+  }
+  if (up === 0) return patch;
+  const residual: { index: number; row: TerminalReplicaRow }[] = [];
+  for (let index = 0; index < rows; index++) {
+    if (index >= rows - up) {
+      residual.push({ index, row: target.grid[index]! });
+      continue;
+    }
+    const same = equal(baseline.grid[index + up]!, target.grid[index]!);
+    if (same === null) return patch;
+    if (!same) residual.push({ index, row: target.grid[index]! });
+  }
+  if (residual.length >= patch.rows.length) return patch;
+  const rest = append.slice(up);
+  const trim = patch.historyDelta?.trim ?? 0;
+  const { historyDelta: _replaced, ...others } = patch;
+  return {
+    ...others,
+    rows: residual,
+    ...(rest.length > 0 || trim > 0 ? { historyDelta: { trim, append: rest } } : {}),
+    scroll: { up, intoHistory: true },
+  };
 }
 
 /**

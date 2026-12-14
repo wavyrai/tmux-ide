@@ -353,6 +353,32 @@ export const TERMINAL_DELIVERY_WARM_CADENCE_MS = 250;
  */
 export type TerminalDeliveryPressure = "clear" | "pause-warm" | "demote-warm";
 
+/**
+ * Capability 126 (#975): a scroll in a binary delivery patch. Applied to the
+ * client's state before the patch's rows: grid rows `[up, rows)` move to
+ * `[0, rows - up)`, and with `intoHistory` the rows `[0, up)` leaving the top
+ * join the end of history before the patch's history delta (whose trim counts
+ * only rows the client already held). The patch must name every row in
+ * `[rows - up, rows)`. A scroll patch never resizes or replaces history.
+ */
+export const TerminalDeliveryScrollSchemaZ = z
+  .object({
+    up: z.number().int().min(1).max(4095),
+    intoHistory: z.boolean(),
+  })
+  .strict();
+export type TerminalDeliveryScroll = z.infer<typeof TerminalDeliveryScrollSchemaZ>;
+
+export const TerminalDeliveryPatchPayloadSchemaZ = TerminalReplicaPatchPayloadSchemaZ.extend({
+  scroll: TerminalDeliveryScrollSchemaZ.optional(),
+})
+  .strict()
+  .refine(
+    (patch) => !patch.scroll || (!patch.dimensions && !patch.history),
+    "a scroll keeps the size and the history base",
+  );
+export type TerminalDeliveryPatchPayload = z.infer<typeof TerminalDeliveryPatchPayloadSchemaZ>;
+
 export const TerminalSemanticDeliveryPayloadSchemaZ = z.discriminatedUnion("frame", [
   z
     .object({
@@ -366,7 +392,7 @@ export const TerminalSemanticDeliveryPayloadSchemaZ = z.discriminatedUnion("fram
       frame: z.literal("patch"),
       baseRevision: z.number().int().nonnegative(),
       revision: z.number().int().nonnegative(),
-      patch: TerminalReplicaPatchPayloadSchemaZ,
+      patch: TerminalDeliveryPatchPayloadSchemaZ,
     })
     .strict()
     .refine((value) => value.revision > value.baseRevision, "patch revision must advance"),

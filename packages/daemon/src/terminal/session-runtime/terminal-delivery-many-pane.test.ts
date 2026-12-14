@@ -5,8 +5,21 @@ import type {
   TerminalDeliveryEnvelope,
   TerminalDeliveryOffer,
   TerminalDeliveryServerMessage,
+  TerminalReplicaPatchPayload,
+  TerminalReplicaRow,
+  TerminalReplicaSnapshot,
 } from "@tmux-ide/contracts";
-import { blankTerminalReplicaSnapshot, hashTerminalReplicaSnapshot } from "@tmux-ide/core";
+import {
+  admitTerminalDeliveryChunk,
+  admitTerminalDeliveryEnvelope,
+  blankTerminalReplicaSnapshot,
+  commitTerminalDelivery,
+  completeTerminalDelivery,
+  createTerminalDeliveryClientState,
+  decodeBinarySemanticTerminalUpdate,
+  hashTerminalReplicaSnapshot,
+  TerminalDeliveryAssembler,
+} from "@tmux-ide/core";
 import {
   SessionRuntimeTerminalDeliveryHub,
   type TerminalDeliveryConnection,
@@ -300,5 +313,148 @@ describe("capability 126: visible, warm and status panes (#975)", () => {
     const connection = await open("pane-a", TODAY);
     expect(connection.pressure).toBeUndefined();
     expect(connection.onScreen).toBeUndefined();
+  });
+});
+
+describe("capability 126: the scroll operation in binary patches (#975)", () => {
+  const COLS = 4;
+  const row = (text: string): TerminalReplicaRow => {
+    const blank = blankTerminalReplicaSnapshot(COLS, 1).grid[0]!;
+    return {
+      wrapped: false,
+      cells: blank.cells.map((cell, index) => ({ ...cell, grapheme: text[index] ?? " " })),
+    };
+  };
+  const before: TerminalReplicaSnapshot = {
+    ...blankTerminalReplicaSnapshot(COLS, 3),
+    grid: ["AAAA", "BBBB", "CCCC"].map(row),
+    history: [row("0000")],
+  };
+  const canonical = (
+    baseRevision: number,
+    target: TerminalReplicaSnapshot,
+    patch: TerminalReplicaPatchPayload,
+  ): CanonicalTerminalReplicaUpdate => ({
+    type: "terminal.patch",
+    workspaceName: "workspace",
+    semanticPaneId: "pane-a",
+    generation,
+    incarnation: `${generation}:0`,
+    baseRevision,
+    revision: baseRevision + 1,
+    cols: COLS,
+    rows: 3,
+    stateHash: hashTerminalReplicaSnapshot(target),
+    hashAlgorithm: "fnv1a64-v1",
+    patch,
+  });
+  const seeded: CanonicalTerminalReplicaUpdate = {
+    type: "terminal.seed",
+    workspaceName: "workspace",
+    semanticPaneId: "pane-a",
+    generation,
+    incarnation: `${generation}:0`,
+    revision: 0,
+    cols: COLS,
+    rows: 3,
+    stateHash: hashTerminalReplicaSnapshot(before),
+    hashAlgorithm: "fnv1a64-v1",
+    snapshot: before,
+  };
+  // A one-line scroll as the replica publishes it: every row index changed.
+  const after: TerminalReplicaSnapshot = {
+    ...before,
+    grid: [before.grid[1]!, before.grid[2]!, row("DDDD")],
+    history: [...before.history, before.grid[0]!],
+  };
+  const scrolled = canonical(0, after, {
+    rows: after.grid.map((line, index) => ({ index, row: line })),
+    historyDelta: { trim: 0, append: [before.grid[0]!] },
+  });
+  // The same scroll on the alternate screen: no row joins history.
+  const alternate: TerminalReplicaSnapshot = { ...after, history: before.history };
+  const alternateScrolled = canonical(0, alternate, {
+    rows: alternate.grid.map((line, index) => ({ index, row: line })),
+  });
+
+  async function run(protocolVersions: number[], next = scrolled) {
+    const { hub, owner } = rig();
+    const messages: TerminalDeliveryServerMessage[] = [];
+    const connection = await hub.open(
+      "stream",
+      "pane-a",
+      { protocolVersions, encodings: ["semantic-compact-v1"], richPlacements: false },
+      (message) => {
+        messages.push(message);
+      },
+    );
+    if (!connection.negotiation.accepted) throw new Error("expected negotiation");
+    let state = createTerminalDeliveryClientState(
+      connection.negotiation.negotiated,
+      "workspace",
+      "pane-a",
+    );
+    const commit = () => {
+      const envelope = messages.findLast(
+        (message): message is TerminalDeliveryEnvelope => message.type === "terminal.delivery",
+      )!;
+      let admitted = admitTerminalDeliveryEnvelope(state, envelope);
+      const assembler = new TerminalDeliveryAssembler(envelope);
+      for (const message of messages)
+        if (
+          message.type === "terminal.delivery.chunk" &&
+          message.transactionId === envelope.transactionId
+        ) {
+          admitted = admitTerminalDeliveryChunk(admitted, message);
+          assembler.write(message);
+        }
+      const completed = completeTerminalDelivery(admitted, assembler);
+      const committed = commitTerminalDelivery(admitted, completed);
+      state = committed.state;
+      connection.ack(committed.ack);
+      return { envelope, decoded: decodeBinarySemanticTerminalUpdate(assembler.complete()) };
+    };
+    owner("pane-a")!.emit(seeded);
+    await settle();
+    commit();
+    owner("pane-a")!.emit(next);
+    await settle();
+    const delivered = commit();
+    if (delivered.decoded.frame !== "patch") throw new Error("expected a patch");
+    return {
+      patch: delivered.decoded.patch,
+      hash: state.appliedHash,
+      envelope: delivered.envelope,
+    };
+  }
+
+  it("sends a 126 binary client one scroll and the new row, landing on the exact hash", async () => {
+    const { patch, hash } = await run([1, 109, 126]);
+    expect(patch.scroll).toEqual({ up: 1, intoHistory: true });
+    expect(patch.rows.map((change) => change.index)).toEqual([2]);
+    expect(patch.historyDelta).toBeUndefined();
+    expect(hash).toBe(hashTerminalReplicaSnapshot(after));
+  });
+
+  it("sends today's client today's patch: every row, no scroll", async () => {
+    const { patch, hash } = await run([1, 109]);
+    expect(patch.scroll).toBeUndefined();
+    expect(patch.rows).toHaveLength(3);
+    expect(hash).toBe(hashTerminalReplicaSnapshot(after));
+  });
+
+  it("scrolls a partial-history (122) client's loaded rows, landing on its exact hash", async () => {
+    const { patch, envelope, hash } = await run([1, 109, 122, 126]);
+    expect(patch.scroll).toEqual({ up: 1, intoHistory: true });
+    expect(patch.rows.map((change) => change.index)).toEqual([2]);
+    expect(envelope.history).toBe("partial");
+    expect(hash).toBe(hashTerminalReplicaSnapshot(after));
+  });
+
+  it("keeps the plain patch on the alternate screen, where no row joins history", async () => {
+    const { patch, hash } = await run([1, 109, 126], alternateScrolled);
+    expect(patch.scroll).toBeUndefined();
+    expect(patch.rows).toHaveLength(3);
+    expect(hash).toBe(hashTerminalReplicaSnapshot(alternate));
   });
 });

@@ -120,3 +120,87 @@ fn binary_blank_runs_have_absolute_cumulative_expansion_limit() {
         Err(Error::Invalid("cell budget"))
     ));
 }
+/// Capability 126 (#975): vectors from the TypeScript reference
+/// (generate-scroll-vectors.ts).
+fn scroll_vectors() -> Value {
+    serde_json::from_str(include_str!("scroll-vectors.json")).unwrap()
+}
+fn vector_bytes(vector: &Value) -> Vec<u8> {
+    serde_json::from_value(vector["bytes"].clone()).unwrap()
+}
+fn scroll_seeded() -> Store {
+    let vectors = scroll_vectors();
+    let mut store = Store::default();
+    store
+        .apply(
+            decode_binary(&vector_bytes(&vectors["seed"])).unwrap(),
+            vectors["seed"]["canonicalHash"].as_str().unwrap(),
+        )
+        .unwrap();
+    store
+}
+#[test]
+fn scroll_patch_applies_and_matches_hash() {
+    let vectors = scroll_vectors();
+    let mut store = scroll_seeded();
+    let before = store.snapshot().cloned().unwrap();
+    let update = decode_binary(&vector_bytes(&vectors["scroll"])).unwrap();
+    let Update::Patch { patch, .. } = &update else {
+        panic!("expected a patch");
+    };
+    assert_eq!(patch.scroll, Some((2, true)));
+    assert_eq!(patch.rows.len(), 2);
+    store
+        .apply(update, vectors["scroll"]["canonicalHash"].as_str().unwrap())
+        .unwrap();
+    let after = store.snapshot().unwrap();
+    // The held rows moved up are the same rows, not copies.
+    assert!(Arc::ptr_eq(&before.grid[2], &after.grid[0]));
+    assert!(Arc::ptr_eq(&before.grid[3], &after.grid[1]));
+    let history = after.history.materialized().unwrap();
+    assert!(Arc::ptr_eq(&before.grid[0], &history[1]));
+}
+#[test]
+fn scroll_patch_missing_bottom_row_is_invalid() {
+    let vectors = scroll_vectors();
+    let mut store = scroll_seeded();
+    let update = decode_binary(&vector_bytes(&vectors["missingBottomRow"])).unwrap();
+    assert!(matches!(
+        store.apply(update, vectors["scroll"]["canonicalHash"].as_str().unwrap()),
+        Err(Error::Invalid("scroll row"))
+    ));
+}
+#[test]
+fn scroll_patch_rejects_a_whole_screen_scroll_and_a_resize() {
+    let mut store = scroll_seeded();
+    let bytes = vector_bytes(&scroll_vectors()["scroll"]);
+    let Update::Patch {
+        base_revision,
+        revision,
+        mut patch,
+    } = decode_binary(&bytes).unwrap()
+    else {
+        panic!("expected a patch");
+    };
+    patch.scroll = Some((4, true));
+    let whole = Update::Patch {
+        base_revision,
+        revision,
+        patch: patch.clone(),
+    };
+    assert!(matches!(
+        store.apply(whole, "0000000000000000"),
+        Err(Error::Invalid("scroll"))
+    ));
+    patch.scroll = Some((1, true));
+    patch.dimensions = Some((4, 4));
+    let resized = Update::Patch {
+        base_revision,
+        revision,
+        patch,
+    };
+    assert!(matches!(
+        store.apply(resized, "0000000000000000"),
+        Err(Error::Invalid("scroll"))
+    ));
+}
