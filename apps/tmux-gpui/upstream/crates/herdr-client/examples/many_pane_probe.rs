@@ -320,6 +320,9 @@ fn run() -> Result<(), Closed> {
         handoff.native_surfaces
     );
     let panes: Vec<String> = handoff.descriptor.panes.clone();
+    // With 126 granted (#975) only the selected window's panes are seeded on
+    // open; every other pane is a status pane until it is shown.
+    let many_pane = handoff.many_pane;
     let controller = if handoff.native_surfaces {
         Controller::spawn_with_surfaces(handoff, Box::new(NoSurfaces))
     } else {
@@ -359,7 +362,33 @@ fn run() -> Result<(), Closed> {
                     seeded.insert(pane.clone());
                 }
             }
-            if open_ms.is_none() && seeded.len() == panes.len() {
+            let expected: Vec<String> = if many_pane {
+                probe
+                    .controller
+                    .topology()
+                    .layouts()
+                    .values()
+                    .find(|layout| {
+                        layout
+                            .panes
+                            .iter()
+                            .any(|row| row.pane.as_deref() == Some(probe.target.as_str()))
+                    })
+                    .map(|layout| {
+                        layout
+                            .panes
+                            .iter()
+                            .filter_map(|row| row.pane.clone())
+                            .collect()
+                    })
+                    .unwrap_or_default()
+            } else {
+                panes.clone()
+            };
+            if open_ms.is_none()
+                && !expected.is_empty()
+                && expected.iter().all(|pane| seeded.contains(pane))
+            {
                 open_ms = Some(started.elapsed().as_secs_f64() * 1000.0);
             }
             if let Some(open_ms) = open_ms
