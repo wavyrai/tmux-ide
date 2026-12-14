@@ -113,6 +113,9 @@ pub struct Updates {
     pub reseeding: BTreeSet<String>,
     /// Panes whose source the daemon closed. Their last commit stays, read-only.
     pub unavailable: BTreeSet<String>,
+    /// Capability 126: faulted panes, each until its new delivery. Their last
+    /// commit stays, read-only.
+    pub faulted: BTreeMap<String, tmux_stream::PaneFault>,
     pub status: Status,
     pub panes: BTreeMap<String, PaneUpdate>,
     pub controls: Vec<Box<RawValue>>,
@@ -133,6 +136,7 @@ struct Mailbox {
     materializing: BTreeSet<String>,
     reseeding: BTreeSet<String>,
     unavailable: BTreeSet<String>,
+    faulted: BTreeMap<String, tmux_stream::PaneFault>,
     status: Status,
     retired: bool,
     current: BTreeMap<String, Arc<CommittedPane>>,
@@ -153,6 +157,7 @@ impl Mailbox {
             materializing: BTreeSet::new(),
             reseeding: BTreeSet::new(),
             unavailable: BTreeSet::new(),
+            faulted: BTreeMap::new(),
             status: Status::Connecting,
             retired: false,
             current: BTreeMap::new(),
@@ -473,6 +478,7 @@ impl NativeSession {
             materializing: mailbox.materializing.clone(),
             reseeding: mailbox.reseeding.clone(),
             unavailable: mailbox.unavailable.clone(),
+            faulted: mailbox.faulted.clone(),
             status: mailbox.status.clone(),
             panes,
             controls: std::mem::take(&mut mailbox.controls),
@@ -769,6 +775,7 @@ fn publish_locked(mailbox: &mut Mailbox, outcome: Outcome) -> Result<(), Error> 
             mailbox.reseeding.remove(&pane);
             mailbox.unavailable.insert(pane);
         }
+        Outcome::Faults(faulted) => mailbox.faulted = faulted,
         Outcome::Topology { change, raw } => {
             for pane in &change.removed {
                 mailbox.materializing.remove(pane);

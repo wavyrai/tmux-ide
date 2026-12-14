@@ -427,3 +427,55 @@ fn a_pane_announced_after_the_layout_is_accepted() {
         Err(Error::Identity)
     ));
 }
+
+/// Capability 126: a faulted pane keeps the stream. Its late events are
+/// dropped, the other pane still commits, and a new delivery-ready for the
+/// pane ends the fault and starts it again from a seed.
+#[test]
+fn a_pane_fault_keeps_the_stream_and_a_new_delivery_ready_clears_it() {
+    let fault = |pane: &str| {
+        Event::PaneFault(tmux_stream::PaneFault {
+            pane: pane.into(),
+            reason: tmux_stream::PaneFaultReason::Backlog,
+            why: None,
+            retry_in_ms: 0,
+        })
+    };
+    let mut s = two_panes();
+    // Every pane may fault; the stream stays.
+    assert!(matches!(s.apply(fault("pane.b")), Ok(Outcome::Faults(f)) if f.contains_key("pane.b")));
+    let Ok(Outcome::Faults(faults)) = s.apply(fault("pane.a")) else {
+        panic!("a fault for the last pane does not fail the stream");
+    };
+    assert_eq!(faults.keys().collect::<Vec<_>>(), ["pane.a", "pane.b"]);
+    let (envelope, chunks) = seed_events("pane.a", false, 1);
+    assert!(matches!(s.apply(envelope), Ok(Outcome::Pending)));
+    assert!(matches!(
+        s.apply(chunks.into_iter().next().unwrap()),
+        Ok(Outcome::Pending)
+    ));
+    let ready = |pane: &str| Event::DeliveryReady {
+        pane: pane.into(),
+        negotiation: to_raw_value(&json!({"accepted":true,
+        "negotiated":{"protocolVersion":1,"encoding":"semantic-compact-v1","richPlacements":true,
+        "generation":"generation","deliveryNonce":"f8da3f73-66c3-4621-bf6f-547ee1d5fd1c"}}))
+        .unwrap(),
+    };
+    let Ok(Outcome::Faults(faults)) = s.apply(ready("pane.a")) else {
+        panic!("a new delivery-ready ends the pane's fault");
+    };
+    assert_eq!(faults.keys().collect::<Vec<_>>(), ["pane.b"]);
+    let (envelope, chunks) = seed_events("pane.a", false, 1);
+    s.apply(envelope).unwrap();
+    assert!(matches!(
+        s.apply(chunks.into_iter().next().unwrap()),
+        Ok(Outcome::Updated { .. })
+    ));
+    // A pane with a delivery cannot be announced twice, and an unknown pane
+    // cannot fault.
+    assert!(matches!(s.apply(ready("pane.a")), Err(Error::Identity)));
+    assert!(matches!(
+        two_panes().apply(fault("pane.zzz")),
+        Err(Error::Identity)
+    ));
+}

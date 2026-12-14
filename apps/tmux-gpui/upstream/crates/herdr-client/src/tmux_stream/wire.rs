@@ -218,6 +218,64 @@ impl Live {
     }
 }
 
+/// Capability 126: why one pane's delivery stopped while the stream stays.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum PaneFaultReason {
+    OpenFailed,
+    Held,
+    Backlog,
+    SinkFailed,
+}
+/// The hold's reason for a held pane (#872).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum PaneHoldWhy {
+    TooLarge,
+    Failed,
+}
+/// Capability 126, `pane-fault`: the pane has no delivery until the daemon
+/// opens it again after `retry_in_ms` and sends a new
+/// `terminal-delivery-ready`. Every other pane keeps streaming.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PaneFault {
+    pub pane: String,
+    pub reason: PaneFaultReason,
+    pub why: Option<PaneHoldWhy>,
+    pub retry_in_ms: u64,
+}
+/// The longest retry time a fault may name (the daemon's own cap is 30 s).
+const PANE_FAULT_MAX_RETRY_MS: u64 = 600_000;
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct PaneFaultFrame {
+    #[serde(rename = "type")]
+    _kind: String,
+    pane: String,
+    reason: PaneFaultReason,
+    why: Option<PaneHoldWhy>,
+    retry_in_ms: u64,
+}
+impl PaneFault {
+    fn parse(text: &str, live: &Live) -> Result<Self, Error> {
+        let frame: PaneFaultFrame = serde_json::from_str(text).map_err(Error::Json)?;
+        if frame.retry_in_ms > PANE_FAULT_MAX_RETRY_MS
+            || frame.why.is_some() != (frame.reason == PaneFaultReason::Held)
+        {
+            return Err(Error::Frame);
+        }
+        if !live.panes.contains(&frame.pane) {
+            return Err(Error::Identity);
+        }
+        Ok(Self {
+            pane: frame.pane,
+            reason: frame.reason,
+            why: frame.why,
+            retry_in_ms: frame.retry_in_ms,
+        })
+    }
+}
+
 #[derive(Debug)]
 pub enum Event {
     Ready(Ready),
@@ -256,6 +314,8 @@ pub enum Event {
     },
     /// Negotiated graphics binary envelope; validated by the graphics owner.
     GraphicsBinary(Vec<u8>),
+    /// Capability 126: one pane's delivery stopped; the stream goes on.
+    PaneFault(PaneFault),
 }
 impl Event {
     /// The pane a delivery frame belongs to, and its payload size: what a
@@ -268,9 +328,11 @@ impl Event {
             }
             Self::Chunk { pane, data, .. } => Some((pane, data.len())),
             Self::BinaryChunk { pane, data, .. } => Some((pane, data.len())),
-            Self::Ready(_) | Self::Control(_) | Self::Topology { .. } | Self::GraphicsBinary(_) => {
-                None
-            }
+            Self::Ready(_)
+            | Self::Control(_)
+            | Self::Topology { .. }
+            | Self::GraphicsBinary(_)
+            | Self::PaneFault(_) => None,
         }
     }
 }
@@ -352,6 +414,9 @@ pub(super) fn parse_live(
         }
         live.in_place = ready.topology_in_place == Some(true);
         return Ok(Event::Ready(ready));
+    }
+    if kind.kind == "pane-fault" {
+        return PaneFault::parse(text, live).map(Event::PaneFault);
     }
     if kind.kind == "topology" {
         let change = Topology::parse(text)?;

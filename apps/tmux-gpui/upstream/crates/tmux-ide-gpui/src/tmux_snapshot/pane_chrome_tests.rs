@@ -240,6 +240,50 @@ fn an_unavailable_pane_is_named_in_its_header() {
     state.unavailable_panes.clear();
     assert_eq!(label(&state, "right"), "Build");
 }
+/// Capability 126: a faulted pane says why and when the daemon tries it
+/// again, in its own header; the other panes don't change.
+#[test]
+fn a_faulted_pane_names_its_fault_in_its_header() {
+    use herdr_client::tmux_stream::{PaneFault, PaneFaultReason, PaneHoldWhy};
+    let fault = |reason, why, retry_in_ms| PaneFault {
+        pane: "right".into(),
+        reason,
+        why,
+        retry_in_ms,
+    };
+    let mut state = State {
+        panes: vec![choice("left", "Shell"), choice("right", "Build")],
+        ..State::default()
+    };
+    for (fault, note) in [
+        (
+            fault(PaneFaultReason::OpenFailed, None, 4_000),
+            "unavailable, did not open; trying again in 4 s",
+        ),
+        (
+            fault(PaneFaultReason::Held, Some(PaneHoldWhy::TooLarge), 12_000),
+            "unavailable, too large to read; trying again in 12 s",
+        ),
+        (
+            fault(PaneFaultReason::Held, Some(PaneHoldWhy::Failed), 1_500),
+            "unavailable, failed to read; trying again in 2 s",
+        ),
+        (
+            fault(PaneFaultReason::Backlog, None, 0),
+            "unavailable, fell behind; reopening",
+        ),
+        (
+            fault(PaneFaultReason::SinkFailed, None, 0),
+            "unavailable, delivery failed; reopening",
+        ),
+    ] {
+        state.faulted_panes = vec![("right".into(), fault_note(&fault))];
+        assert_eq!(label(&state, "right"), format!("Build — {note}"));
+        assert_eq!(label(&state, "left"), "Shell");
+    }
+    state.faulted_panes.clear();
+    assert_eq!(label(&state, "right"), "Build");
+}
 fn choice(id: &str, label: &str) -> Choice {
     Choice {
         id: id.into(),

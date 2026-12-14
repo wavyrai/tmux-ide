@@ -80,6 +80,7 @@ fn update() -> Update {
         cell_pixels: false,
         precise_cell_pixels: false,
         unavailable: Default::default(),
+        faulted: Default::default(),
     }
 }
 #[test]
