@@ -259,6 +259,8 @@ fn many_pane_names_a_status_pane_by_its_delivery_and_warms_the_pane_left() {
     assert_eq!(told, [("left", "visible"), ("right", "hidden")]);
     assert_eq!(first[1]["deliveryNonce"], UNSEEDED);
     assert_eq!(first[1]["incarnation"], GENERATION);
+    // A delivery told its state for the first time is no window shown again.
+    assert!(!c.reveal_hold());
     c.poll(2).unwrap();
     assert!(sent(&observed, &response).is_empty());
     // Its window is shown: the status pane is made visible and the window
