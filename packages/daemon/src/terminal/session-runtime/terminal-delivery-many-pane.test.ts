@@ -457,4 +457,38 @@ describe("capability 126: the scroll operation in binary patches (#975)", () => 
     expect(patch.rows).toHaveLength(3);
     expect(hash).toBe(hashTerminalReplicaSnapshot(alternate));
   });
+
+  it("resends a held row that changed while the screen scrolled", async () => {
+    const edited: TerminalReplicaSnapshot = {
+      ...after,
+      grid: [after.grid[0]!, row("XXXX"), after.grid[2]!],
+    };
+    const { patch, hash } = await run(
+      [1, 109, 126],
+      canonical(0, edited, {
+        rows: edited.grid.map((line, index) => ({ index, row: line })),
+        historyDelta: { trim: 0, append: [before.grid[0]!] },
+      }),
+    );
+    expect(patch.scroll).toEqual({ up: 1, intoHistory: true });
+    expect(patch.rows.map((change) => change.index)).toEqual([1, 2]);
+    expect(hash).toBe(hashTerminalReplicaSnapshot(edited));
+  });
+
+  it("keeps the plain patch when a scroll would not send fewer rows", async () => {
+    const rewritten: TerminalReplicaSnapshot = {
+      ...after,
+      grid: ["XXXX", "YYYY", "DDDD"].map(row),
+    };
+    const { patch, hash } = await run(
+      [1, 109, 126],
+      canonical(0, rewritten, {
+        rows: rewritten.grid.map((line, index) => ({ index, row: line })),
+        historyDelta: { trim: 0, append: [before.grid[0]!] },
+      }),
+    );
+    expect(patch.scroll).toBeUndefined();
+    expect(patch.rows).toHaveLength(3);
+    expect(hash).toBe(hashTerminalReplicaSnapshot(rewritten));
+  });
 });

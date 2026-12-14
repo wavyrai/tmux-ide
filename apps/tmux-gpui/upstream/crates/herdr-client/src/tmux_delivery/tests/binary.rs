@@ -204,3 +204,23 @@ fn scroll_patch_rejects_a_whole_screen_scroll_and_a_resize() {
         Err(Error::Invalid("scroll"))
     ));
 }
+#[test]
+fn projection_patch_refuses_a_scroll_into_history() {
+    let seeded = scroll_seeded();
+    let mut prior = Snapshot::clone(seeded.snapshot().unwrap());
+    let deferred = || DeferredHistory {
+        rows: 0,
+        digest: "0000000000000000".into(),
+    };
+    prior.history = History::Deferred(deferred());
+    let Update::Patch { mut patch, .. } =
+        decode_binary(&vector_bytes(&scroll_vectors()["scroll"])).unwrap()
+    else {
+        panic!("expected a patch");
+    };
+    patch.history_delta = None;
+    assert!(matches!(
+        store::apply_projection_patch(&prior, patch, deferred()),
+        Err(Error::Invalid("projection history"))
+    ));
+}

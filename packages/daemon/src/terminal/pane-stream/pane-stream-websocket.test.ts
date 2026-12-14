@@ -6909,11 +6909,26 @@ describe("capability 126: pane states at open and the buffer-pressure ladder (#9
       manyPane: { visible: ["pane.editor"], warm: ["pane.shell"] },
     });
     await vi.waitFor(() => expect(h.deliveryListeners.size).toBe(2));
-    chunk(h, "pane.shell", 30_000);
+    // Chunks travel as base64 JSON: 4/3 of their bytes on the socket. The
+    // ceiling is 100 kB, so warm panes pause past 25 kB and demote past 50 kB.
+    chunk(h, "pane.shell", 17_000);
     h.scheduler.runDue();
+    expect(socket.bufferedAmount).toBeLessThan(25_000);
+    expect(pressure).toEqual([]);
+    chunk(h, "pane.shell", 1_500);
+    h.scheduler.runDue();
+    expect(socket.bufferedAmount).toBeGreaterThan(25_000);
+    expect(socket.bufferedAmount).toBeLessThan(30_000);
     expect(pressure).toEqual(["pause-warm"]);
-    chunk(h, "pane.shell", 30_000);
+    chunk(h, "pane.shell", 13_000);
     h.scheduler.runDue();
+    expect(socket.bufferedAmount).toBeGreaterThan(40_000);
+    expect(socket.bufferedAmount).toBeLessThan(50_000);
+    expect(pressure).toEqual(["pause-warm"]);
+    chunk(h, "pane.shell", 6_000);
+    h.scheduler.runDue();
+    expect(socket.bufferedAmount).toBeGreaterThan(50_000);
+    expect(socket.bufferedAmount).toBeLessThan(55_000);
     expect(pressure).toEqual(["pause-warm", "demote-warm"]);
     chunk(h, "pane.shell", 50_000);
     h.scheduler.runDue();
