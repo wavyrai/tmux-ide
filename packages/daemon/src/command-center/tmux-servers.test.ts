@@ -6,6 +6,7 @@ import { Hono } from "hono";
 import { describe, expect, it, vi } from "vitest";
 import { TmuxServerOwners } from "../lib/tmux-server-owners.ts";
 import type { NativeTmuxServerOwner } from "../lib/tmux-server-owner.ts";
+import { projectTerminalRuntimeInventory } from "./resources/terminal-runtime-inventory.ts";
 import { mountTmuxServerRoutes } from "./tmux-servers.ts";
 import { logger } from "../lib/log.ts";
 
@@ -22,6 +23,9 @@ async function fixture() {
     mutate: ReturnType<typeof vi.fn>;
     dispose: ReturnType<typeof vi.fn>;
     issue: ReturnType<typeof vi.fn>;
+    openSession: ReturnType<typeof vi.fn>;
+    registryGet: ReturnType<typeof vi.fn>;
+    subscribeLayout: ReturnType<typeof vi.fn>;
   }[] = [];
   const manager = new TmuxServerOwners<NativeTmuxServerOwner>({
     probe: async (selector) => ({
@@ -70,7 +74,30 @@ async function fixture() {
         pane: "pane.same",
       }));
       const nativeBrowser = vi.fn(async () => null);
+      const registryGet = vi.fn((_name: string) => ({
+        name: "same",
+        sessionName: "same",
+        projectDir: "/private/project",
+      }));
+      const openSession = vi.fn(async (liveSessionId: string) => ({
+        workspaceName: "same",
+        liveSessionId,
+      }));
+      const describeSessionAuthority = vi.fn(async () => ({
+        runtimeSessionId: "$1",
+        description: {
+          session: "same",
+          panes: [
+            { semanticPaneId: "pane.same" },
+            { semanticPaneId: "pane.float", floating: true },
+          ],
+          diagnostics: [],
+          degraded: false,
+        },
+      }));
+      const subscribeLayout = vi.fn(async () => ({ session: "same", close: async () => {} }));
       ownersCreated.push({
+        subscribeLayout,
         nativeBrowser,
         surfaceContext,
         splitRead,
@@ -80,12 +107,15 @@ async function fixture() {
         issue,
         discover,
         discoverShell,
+        openSession,
+        registryGet,
       });
       return {
         nativeBrowser,
         resolveNativeSurfaceContext: surfaceContext,
         readWindowSplitLayout: splitRead,
         catalog,
+        openSession,
         terminalInventoryRuntime: {
           discoverTerminalRuntimeSession: discover,
           discoverApplicationShellSession: discoverShell,
@@ -94,9 +124,10 @@ async function fixture() {
         dispose,
         workspaceRegistry: {
           list: () => [{ name: "workspace.alias", sessionName: "same" }],
-          get: () => ({ name: "same", sessionName: "same", projectDir: "/private/project" }),
+          get: registryGet,
         },
         paneStreamRuntime: { coordinator: { issue } },
+        sessionRuntimeRegistry: { describeSessionAuthority, subscribeLayout },
       } as unknown as NativeTmuxServerOwner;
     },
   });
@@ -412,6 +443,135 @@ it("uses enriched agent discovery for scoped shells so fleet statuses match pane
   }
 });
 
+it("sends a chat agent's chat field only to a client that asks with chats=1 (#896)", async () => {
+  const f = await fixture();
+  const owner = f.ownersCreated[0]!;
+  const now = Math.floor(Date.now() / 1000);
+  owner.discoverShell.mockResolvedValue({
+    name: "same",
+    runtimeSessionId: "$4",
+    catalogIssue: "missing-semantic-stamp" as const,
+    dir: "/private/project",
+    panes: [
+      {
+        runtimePaneId: "%0",
+        semanticPaneId: "pane.chat",
+        index: 0,
+        title: "host",
+        currentCommand: "node",
+        active: true,
+        windowPaneCount: 1,
+        role: null,
+        name: null,
+        type: null,
+        chatHarness: "claude-code",
+        agentStateRaw: `blocked:${now}`,
+        agentDisplayNameRaw: "Fix the flaky test",
+        agentStatusTextRaw: "Run rm -rf build",
+        agentScrapeState: null,
+      },
+    ],
+  });
+  const path =
+    f.scope(f.a) + `/application-shell/same?liveSessionId=live-session.${"a".repeat(20)}`;
+  try {
+    const asked = await (await f.request(`${path}&chats=1`)).json();
+    expect(asked.resource.workspace.sidebar.agents).toEqual([
+      expect.objectContaining({
+        name: "Fix the flaky test",
+        harness: "claude-code",
+        attention: true,
+        chat: { statusText: "Run rm -rf build" },
+      }),
+    ]);
+    for (const query of ["", "&chats=0", "&chats=true"]) {
+      const plain = await (await f.request(`${path}${query}`)).json();
+      expect(plain.resource.workspace.sidebar.agents[0], query).not.toHaveProperty("chat");
+    }
+  } finally {
+    await f.manager.dispose();
+  }
+});
+
+it("serves inventory version 2 with windows only when asked (#806)", async () => {
+  const f = await fixture();
+  const owner = f.ownersCreated[0]!;
+  const pane = (windowId: string, id: string, stamp: string, count: number, active: boolean) => ({
+    windowId,
+    runtimePaneId: `%${id.length}${windowId.slice(1)}`,
+    windowPaneCount: count,
+    semanticPaneId: id,
+    windowStamp: stamp,
+    index: 0,
+    title: "t",
+    currentCommand: "zsh",
+    active,
+    role: null,
+    name: null,
+    type: null,
+    missionStamp: null,
+  });
+  owner.discover.mockResolvedValue({
+    workspaceName: "same",
+    name: "same",
+    runtimeSessionId: "$4",
+    catalogIssue: null,
+    dir: "/private/project",
+    panes: [
+      pane("@1", "pane.a", "window.one", 2, false),
+      pane("@1", "pane.bb", "window.one", 2, false),
+      pane("@2", "pane.ccc", "window.two", 1, true),
+    ],
+  });
+  try {
+    // Every other query answers version 1, byte for byte as before #806.
+    const snapshot = await owner.discover.getMockImplementation()!();
+    const expectedV1 = JSON.stringify({
+      version: 1,
+      server: { serverId: f.a.serverId, generation: f.a.generation },
+      resource: projectTerminalRuntimeInventory(snapshot, 0),
+    });
+    for (const query of ["", "?version=1", "?version=3", "?version=2x"]) {
+      const text = await (await f.request(f.scope(f.a) + "/inventory/same" + query)).text();
+      expect(text).toBe(expectedV1);
+    }
+    expect(Object.keys(JSON.parse(expectedV1).resource)).toEqual([
+      "workspaceName",
+      "workspaceId",
+      "sessionId",
+      "resourceRevision",
+      "semanticPaneIds",
+    ]);
+    const v2 = await (await f.request(f.scope(f.a) + "/inventory/same?version=2")).json();
+    expect(v2.version).toBe(2);
+    expect(v2.resource.semanticPaneIds).toEqual(["pane.a", "pane.bb", "pane.ccc"]);
+    expect(v2.resource.windows).toEqual([
+      { semanticWindowId: "window.one", active: false, semanticPaneIds: ["pane.a", "pane.bb"] },
+      { semanticWindowId: "window.two", active: true, semanticPaneIds: ["pane.ccc"] },
+    ]);
+  } finally {
+    await f.manager.dispose();
+  }
+});
+
+it("fences session events on the tiled panes, leaving a floating pane out (#882)", async () => {
+  const f = await fixture();
+  const controller = new AbortController();
+  const response = await f.app.request(
+    `${base}${f.scope(f.a)}/session-events/same?liveSessionId=live-session.${"a".repeat(20)}`,
+    { headers: { Authorization: `Bearer ${token}` }, signal: controller.signal },
+  );
+  expect(response.status).toBe(200);
+  const subscribeLayout = f.ownersCreated[0]!.subscribeLayout;
+  await vi.waitFor(() => expect(subscribeLayout).toHaveBeenCalledOnce());
+  expect(subscribeLayout.mock.calls[0]![2]).toMatchObject({
+    expectedRuntimeSessionId: "$1",
+    expectedSemanticPaneIds: ["pane.same"],
+  });
+  controller.abort();
+  await response.body?.cancel().catch(() => undefined);
+});
+
 describe("split layout reads", () => {
   const target = {
     liveSessionId: `live-session.${"a".repeat(20)}`,
@@ -524,4 +684,236 @@ it("logs why a scoped route answered server-unavailable, and nothing for an expe
   } finally {
     warn.mockRestore();
   }
+});
+
+describe("attach: open, inventory and issue in one request (attach-rtt)", () => {
+  const live = `live-session.${"a".repeat(20)}`;
+  const pane = (windowId: string, id: string, stamp: string, count: number, active: boolean) => ({
+    windowId,
+    runtimePaneId: `%${id.length}${windowId.slice(1)}`,
+    windowPaneCount: count,
+    semanticPaneId: id,
+    windowStamp: stamp,
+    index: 0,
+    title: "t",
+    currentCommand: "zsh",
+    active,
+    role: null,
+    name: null,
+    type: null,
+    missionStamp: null,
+  });
+  const snapshot = {
+    workspaceName: "same",
+    name: "same",
+    runtimeSessionId: "$4",
+    catalogIssue: null,
+    dir: "/private/project",
+    panes: [
+      pane("@1", "pane.a", "window.one", 2, true),
+      pane("@1", "pane.bb", "window.one", 2, true),
+      pane("@2", "pane.ccc", "window.two", 1, false),
+    ],
+  };
+  async function attach(
+    f: Awaited<ReturnType<typeof fixture>>,
+    body: Record<string, unknown>,
+    path = f.scope(f.a),
+    auth: string | null = token,
+    stream: Record<string, unknown> = {},
+  ) {
+    const requestId = randomUUID();
+    const response = await f.app.request(`${base}${path}/sessions/${live}/attach`, {
+      method: "POST",
+      headers: {
+        ...(auth ? { Authorization: `Bearer ${auth}` } : {}),
+        "Content-Type": "application/json",
+        Origin: "tmux-ide://app",
+        "X-Tmux-Ide-Request-Id": requestId,
+        "X-Tmux-Ide-Expected-Daemon-Instance-Id": f.a.generation!,
+        "X-Tmux-Ide-Host-Client-Id": "host.a",
+      },
+      body: JSON.stringify({
+        version: 1,
+        preferredPane: null,
+        maxPanes: 24,
+        issue: {
+          requestId,
+          expectedDaemonInstanceId: f.a.generation,
+          stream: {
+            protocolVersion: PANE_STREAM_PROTOCOL_VERSION,
+            viewerMode: "interactive",
+            ...stream,
+          },
+        },
+        ...body,
+      }),
+    });
+    return { response, requestId };
+  }
+
+  it("answers the opened workspace, its inventory, the selection and the issued stream", async () => {
+    const f = await fixture();
+    const owner = f.ownersCreated[0]!;
+    owner.discover.mockResolvedValue(snapshot);
+    // A window the client names is not its to choose: the whole session fits.
+    const { response, requestId } = await attach(f, {}, f.scope(f.a), token, {
+      semanticWindowId: "window.one",
+    });
+    expect(response.status).toBe(200);
+    const body = await response.json();
+    expect(body).toMatchObject({
+      version: 1,
+      server: { serverId: f.a.serverId, generation: f.a.generation },
+      workspaceName: "same",
+      liveSessionId: live,
+      inventory: {
+        semanticPaneIds: ["pane.a", "pane.bb", "pane.ccc"],
+        windows: [
+          { semanticWindowId: "window.one", active: true },
+          { semanticWindowId: "window.two", active: false },
+        ],
+      },
+      selection: {
+        semanticWindowId: null,
+        panes: ["pane.a", "pane.bb", "pane.ccc"],
+        selectedPane: "pane.a",
+      },
+      issue: {
+        status: "issued",
+        descriptor: { requestId, panes: ["pane.a", "pane.bb", "pane.ccc"] },
+      },
+    });
+    expect(owner.openSession).toHaveBeenCalledExactlyOnceWith(live);
+    expect(owner.issue).toHaveBeenCalledOnce();
+    expect(owner.issue.mock.calls[0]![0].semanticWindowId).toBeUndefined();
+    expect(owner.issue.mock.calls[0]![1]).toEqual({
+      requestId,
+      projectIdentity: "same",
+      sessionName: "same",
+      rendererOrigin: "tmux-ide://app",
+      hostClientId: "host.a",
+    });
+    // The open already read the catalog: attach reads it no second time.
+    expect(owner.catalog).not.toHaveBeenCalled();
+  });
+
+  it("issues one window when the session does not fit, ignoring a window the client named", async () => {
+    const f = await fixture();
+    const owner = f.ownersCreated[0]!;
+    owner.discover.mockResolvedValue(snapshot);
+    const { response } = await attach(
+      f,
+      { preferredPane: "pane.ccc", maxPanes: 2 },
+      f.scope(f.a),
+      token,
+      { workspaceName: "other", panes: ["pane.a"], semanticWindowId: "window.one" },
+    );
+    const body = await response.json();
+    expect(body.selection).toEqual({
+      semanticWindowId: "window.two",
+      panes: ["pane.ccc"],
+      selectedPane: "pane.ccc",
+    });
+    const [request] = owner.issue.mock.calls[0]!;
+    expect(request).toMatchObject({ panes: ["pane.ccc"], semanticWindowId: "window.two" });
+    // The stream is bound to the session that was opened, never one the client names.
+    expect(request.workspaceName).toBe("same");
+    expect(owner.registryGet.mock.calls.map(([name]) => name)).not.toContain("other");
+  });
+
+  it("issues nothing when no window fits, and leaves the choice to the app", async () => {
+    const f = await fixture();
+    const owner = f.ownersCreated[0]!;
+    owner.discover.mockResolvedValue({
+      ...snapshot,
+      panes: [...snapshot.panes, pane("@2", "pane.dddd", "window.two", 2, false)],
+    });
+    const body = await (await attach(f, { maxPanes: 1, preferredPane: "pane.a" })).response.json();
+    expect(body.selection).toBeNull();
+    expect(body.issue).toBeNull();
+    expect(body.inventory.semanticPaneIds).toHaveLength(4);
+    expect(owner.issue).not.toHaveBeenCalled();
+  });
+
+  it("refuses a stale generation, a missing owner bearer and a malformed body before opening", async () => {
+    const f = await fixture();
+    const owner = f.ownersCreated[0]!;
+    owner.discover.mockResolvedValue(snapshot);
+    const stale = `/${f.a.serverId}/${randomUUID()}`;
+    expect((await attach(f, {}, stale)).response.status).toBe(409);
+    expect((await attach(f, {}, f.scope(f.a), null)).response.status).toBe(401);
+    expect((await attach(f, { maxPanes: 0 })).response.status).toBe(400);
+    expect((await attach(f, { extra: true })).response.status).toBe(400);
+    expect(owner.openSession).not.toHaveBeenCalled();
+    expect(owner.issue).not.toHaveBeenCalled();
+  });
+
+  it("refuses an open that answers another session or a workspace it does not know", async () => {
+    for (const fault of ["live", "registry"] as const) {
+      const f = await fixture();
+      const owner = f.ownersCreated[0]!;
+      owner.discover.mockResolvedValue(snapshot);
+      if (fault === "live")
+        owner.openSession.mockResolvedValue({
+          workspaceName: "same",
+          liveSessionId: `live-session.${"b".repeat(20)}`,
+        });
+      else owner.registryGet.mockReturnValue(undefined);
+      const { response } = await attach(f, {});
+      expect(response.status, fault).toBe(409);
+      expect(await response.json()).toEqual({ error: { code: "stale-generation" } });
+      expect(owner.discover).not.toHaveBeenCalled();
+      expect(owner.issue).not.toHaveBeenCalled();
+    }
+  });
+
+  it("refuses another generation in the body or the header before opening anything", async () => {
+    const f = await fixture();
+    const owner = f.ownersCreated[0]!;
+    owner.discover.mockResolvedValue(snapshot);
+    const other = randomUUID();
+    const requestId = randomUUID();
+    const send = (bodyGeneration: string, headerGeneration: string) =>
+      f.app.request(`${base}${f.scope(f.a)}/sessions/${live}/attach`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+          Origin: "tmux-ide://app",
+          "X-Tmux-Ide-Request-Id": requestId,
+          "X-Tmux-Ide-Expected-Daemon-Instance-Id": headerGeneration,
+          "X-Tmux-Ide-Host-Client-Id": "host.a",
+        },
+        body: JSON.stringify({
+          version: 1,
+          preferredPane: null,
+          maxPanes: 24,
+          issue: {
+            requestId,
+            expectedDaemonInstanceId: bodyGeneration,
+            stream: { protocolVersion: PANE_STREAM_PROTOCOL_VERSION, viewerMode: "interactive" },
+          },
+        }),
+      });
+    for (const [body, header] of [
+      [other, f.a.generation!],
+      [f.a.generation!, other],
+    ]) {
+      const response = await send(body!, header!);
+      expect(response.status).toBe(409);
+      expect(await response.json()).toEqual({ error: { code: "stale-generation" } });
+    }
+    expect(owner.openSession).not.toHaveBeenCalled();
+    expect(owner.issue).not.toHaveBeenCalled();
+  });
+
+  it("answers workspace-not-found when the opened session has no inventory", async () => {
+    const f = await fixture();
+    const owner = f.ownersCreated[0]!;
+    owner.discover.mockResolvedValue(null);
+    const { response } = await attach(f, {});
+    expect(response.status).toBe(404);
+    expect(owner.issue).not.toHaveBeenCalled();
+  });
 });

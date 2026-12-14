@@ -7,9 +7,11 @@ pub use agent_observation_pool::{
 };
 mod agent_observation;
 pub use agent_observation::{
-    AgentActivity, AgentObservation, AgentSelection, ObservedAgent, ObservedHarness,
+    AgentActivity, AgentObservation, AgentSelection, ObservedAgent, ObservedChat, ObservedHarness,
     ObservedNativePane, ObservedPaneEndpoint, ObservedTeam, ObservedTeamSource, OpenedAgent,
 };
+mod attach;
+pub use attach::{Attached, PreparedStream};
 mod capability;
 mod native_surface_capability;
 mod surface_context;
@@ -32,15 +34,52 @@ pub use catalog::{CatalogIdentity, CatalogSnapshot};
 pub use catalog_events::{
     CatalogEventEffect, CatalogEventError, CatalogEventIdentity, CatalogEvents,
 };
-pub use catalog_watch::{CatalogWatchError, CatalogWatchWorker};
+pub use catalog_watch::{CatalogWatchError, CatalogWatchWorker, probe_all as probe_catalog_lanes};
+mod chat_create;
+pub use chat_create::{
+    ChatCreate, ChatCreateError, ChatPlacement, CreatedChat, RefusalCode, serves_chat,
+};
+mod chat_lane;
+mod chat_store;
+mod chat_wire;
+pub use chat_lane::{
+    ChatLane, ChatLaneError, CommandOutcome, CommandRefusal, CommandReply, LaneState, SendError,
+};
+pub use chat_store::{ChatLink, ChatStore, MAX_STORE_BYTES as CHAT_STORE_MAX_BYTES};
+pub use chat_wire::{
+    ChatCommand, ChatHarness, ChatId, ChatItem, ChatPhase, ChatSnapshot, ChatStatus, ChatTitle,
+    ChatWireError, ItemHead, ItemId, LoginReport, MAX_PROMPT_UTF16 as CHAT_PROMPT_MAX_UTF16,
+    PermissionItem, PermissionKey, PermissionOption, PermissionOptionKind, PermissionState,
+    PlanEntry, PlanItem, RequestId, StopReason, TextItem, TitleSource, ToolDiff, ToolItem,
+    ToolKind, ToolStatus, Usage, UserItem,
+};
+mod remote_bridge;
+mod remote_bridge_wire;
+pub mod remote_clipboard;
+pub use remote_bridge::{BridgeEnd, RemoteBridgeError, RemoteBridgeWorker};
+pub use remote_bridge_wire::{BridgeEvent, MAX_TEXT_BYTES as REMOTE_CLIPBOARD_MAX_BYTES};
+#[cfg(unix)]
+mod port_forward;
+#[cfg(unix)]
+mod port_forward_peer;
+#[cfg(unix)]
+mod port_forward_pump;
+#[cfg(unix)]
+pub use port_forward::{
+    ForwardPolicy, ForwardState, LsofPeerOwner, MAX_CONNECTIONS_PER_FORWARD,
+    MAX_FORWARDS_PER_MACHINE, MAX_NEW_PER_SECOND, PeerOwner, PortForward, PortForwardError,
+};
+mod upload;
+pub use upload::{MAX_UPLOAD_BYTES, UploadError, Uploaded, upload_bytes};
 mod create_pane;
 mod create_session;
 mod local_session;
-pub use capability::{IssueCode, TerminalSelection};
+pub use capability::{IssueCode, TerminalSelection, enable_chat_preview, enable_chat_preview_from};
 pub use create_pane::{
     AgentHarness, CreatedPane, CreatedPaneResource, NewPane, PaneCreateOutcome, PaneCreation,
     PaneKind,
 };
+pub use inventory::{InventoryWindow, WorkspaceInventory};
 pub use local_session::LocalSessionProof;
 mod browser_controls;
 pub use browser_controls::{BrowserAction, BrowserCommand, BrowserState};
@@ -86,7 +125,7 @@ mod open_session;
 mod owner;
 mod source;
 pub use machines::{MachineChange, MachinePatch, SavedMachine, SavedMachineRegistry};
-pub use source::CatalogSource;
+pub use source::{CatalogSource, probe_routes, route_probe_rounds};
 mod record;
 mod servers;
 mod sessions;
@@ -177,6 +216,20 @@ pub enum Error {
     UnsupportedPlatform,
     #[error("The local daemon process has exited")]
     OwnerExited,
+}
+impl Error {
+    /// ssh's own one-line reason when reaching a machine failed in SSH
+    /// discovery (`tmux_ssh::Said`); nothing else ssh or the remote wrote.
+    pub fn ssh_said(&self) -> Option<&str> {
+        match self {
+            #[cfg(unix)]
+            Error::Remote(error) => match error.as_ref() {
+                crate::tmux_ssh::TransportError::Discovery(discovery) => discovery.said(),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -345,9 +398,10 @@ impl LocalDaemon {
         } else {
             self.agent.post(endpoint.as_str())
         };
-        let mut request = request
-            .header("Authorization", self.record.authorization()?)
-            .header("Content-Type", "application/json");
+        let mut request = request.header("Authorization", self.record.authorization()?);
+        if !has_content_type(headers) {
+            request = request.header("Content-Type", "application/json");
+        }
         for (name, value) in headers {
             request = request.header(*name, *value);
         }
@@ -457,6 +511,13 @@ fn disprove(fingerprint: &[u8; 32]) {
             proof.proven = None;
         }
     }
+}
+/// Whether a caller's headers name their own Content-Type, which then
+/// replaces the JSON default of the post paths (an upload sends raw bytes).
+pub(crate) fn has_content_type(headers: &[(&str, &str)]) -> bool {
+    headers
+        .iter()
+        .any(|(name, _)| name.eq_ignore_ascii_case("content-type"))
 }
 /// `kill(pid, 0)`: only "no such process" counts as gone; a pid owned by
 /// another user still exists.

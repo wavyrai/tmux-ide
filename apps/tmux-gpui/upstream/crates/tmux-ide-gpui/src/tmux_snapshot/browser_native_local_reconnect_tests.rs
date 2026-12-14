@@ -27,11 +27,15 @@ fn fixture() -> (Local, mpsc::Receiver<Incoming>) {
             targets: BTreeMap::new(),
             stage: None,
             submitted: false,
+            window_notice: None,
             active: Some(Route {
                 id: "old-route".into(),
                 request: 7,
                 target,
                 workspace: "fixture".into(),
+                window: None,
+                notice: None,
+                window_panes: Vec::new(),
             }),
             split: split::Reader::new(path.clone()).unwrap(),
             foreground: true,
@@ -56,6 +60,7 @@ fn fixture() -> (Local, mpsc::Receiver<Incoming>) {
             local_record: Some(path.clone()),
             sources: NativeOwner::new(CatalogSource::Local(path.clone())),
             selected_profile: None,
+            resume: None,
         },
         receiver,
     )
@@ -96,7 +101,7 @@ fn fell_back(local: &Local) {
     assert!(local.state.home_phase == HomePhase::Unavailable);
     assert_eq!(
         local.state.status,
-        "Previous session identity changed or disappeared — select a session"
+        "That session is gone or was replaced. Choose a session."
     );
 }
 #[test]
@@ -391,6 +396,9 @@ fn stale_ready_does_not_clear_recovery() {
         ended: false,
         identity_retried: false,
         fleet_refreshed: false,
+        network: 0,
+        held: None,
+        asked_by_person: false,
     });
     local
         .command(Command::NativeTerminalReady {
@@ -679,6 +687,7 @@ pub(in crate::tmux_snapshot) fn attached() -> (Local, mpsc::Receiver<Incoming>) 
             browser_icon: None,
             display_name_source: None,
             window_label: None,
+            largest_window: None,
         })
         .collect();
     (local, events)
@@ -710,6 +719,7 @@ fn the_same_daemon_gets_one_lease_for_the_same_session_without_a_home_reset() {
         workspace,
         panes,
         selected,
+        ..
     }) = &local.stage
     else {
         panic!("expected a lease request, not rediscovery");
@@ -781,6 +791,9 @@ fn a_ready_stream_ends_the_reconnecting_badge() {
         request: 7,
         target,
         workspace: "fixture".into(),
+        window: None,
+        notice: None,
+        window_panes: Vec::new(),
     });
     local
         .command(Command::NativeTerminalReady {
@@ -908,6 +921,9 @@ fn a_repeated_drop_continues_the_backoff() {
             request: 7,
             target: target.clone(),
             workspace: "fixture".into(),
+            window: None,
+            notice: None,
+            window_panes: Vec::new(),
         });
     }
     assert_eq!(delays, [0, 250, 500, 1000]);
@@ -934,5 +950,30 @@ fn retry_during_an_attempt_in_flight_changes_nothing() {
 mod always;
 #[path = "browser_native_local_reconnect_cause_tests.rs"]
 mod cause;
+#[path = "browser_native_local_reconnect_held_tests.rs"]
+mod held;
+#[path = "browser_native_local_reconnect_selection_tests.rs"]
+mod selection;
 #[path = "browser_native_local_update_tests.rs"]
 mod update;
+
+/// #806: a window stream's catalog lists every window's panes; its rebind
+/// re-issues its own window and panes, not the session's.
+#[test]
+fn a_window_stream_rebind_reissues_its_window_only() {
+    let (mut local, _events) = attached();
+    let route = local.active.as_mut().unwrap();
+    route.window = Some("window.one".into());
+    route.window_panes = vec!["%1".into()];
+    local.state.selected_pane = Some("%1".into());
+    local.reconnect_start().unwrap();
+    local.recovery.as_mut().unwrap().due = Some(Instant::now());
+    local.reconnect_tick().unwrap();
+    let Some(Stage::Issue { window, panes, .. }) = &local.stage else {
+        panic!("expected a lease request");
+    };
+    assert_eq!(
+        (window.as_deref(), panes.as_slice()),
+        (Some("window.one"), &["%1".to_owned()][..])
+    );
+}

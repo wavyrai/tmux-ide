@@ -36,6 +36,7 @@ import { execFile } from "node:child_process";
  * ownership, PTY-path changes.
  */
 import {
+  MINIMUM_HISTORY_LIMIT,
   MirrorControlChannel,
   type MirrorChannelHandlers,
   type MirrorChannelIo,
@@ -55,6 +56,7 @@ import {
 import type { TrustedMirrorSessionInventory } from "./trusted-inventory.ts";
 import type { InputAction } from "../protocol/input-coalescer.ts";
 import type { NativeGridReadResult } from "./native-grid-reader.ts";
+import type { NativeHistoryRequest } from "./native-grid-capture.ts";
 import {
   controlModeAuthorityKey,
   processControlModeOwnershipRegistry,
@@ -141,6 +143,12 @@ export interface MirrorSubscription {
   captureNativeBacking?(): Promise<NativeGridReadResult>;
   /** Native metadata on this exact retained pane; null means unavailable. */
   readHistorySize?(): Promise<number | null>;
+  /**
+   * #873: read older native history rows. The answer is one `history` event on
+   * this subscription, in stream order. False when nothing was sent (no
+   * event follows).
+   */
+  requestNativeHistory?(request: NativeHistoryRequest): boolean;
   readonly session: string;
   readonly semanticPaneId: string;
   /** Park delivery for this subscriber (offscreen freeze). Siblings and other
@@ -383,6 +391,17 @@ export class MirrorService {
     return identity;
   }
 
+  /**
+   * #872: a person asked to retry these panes now. Each one's next recovery
+   * asks tmux even inside a hold after failed recoveries. A session without a
+   * channel has no hold to lift.
+   */
+  liftRecoveryHolds(session: string, semanticPaneIds: readonly string[]): void {
+    const entry = this.channels.get(session);
+    if (!entry || entry.retired) return;
+    for (const semanticPaneId of semanticPaneIds) entry.channel.liftRecoveryHold(semanticPaneId);
+  }
+
   async subscribe(request: MirrorSubscribeRequest): Promise<MirrorSubscription> {
     const entry = await this.acquire(request.session);
     let handle;
@@ -405,6 +424,7 @@ export class MirrorService {
       thaw: () => handle.thaw(),
       reseed: () => handle.reseed(),
       readHistorySize: () => handle.readHistorySize(),
+      requestNativeHistory: (historyRequest) => handle.requestNativeHistory(historyRequest),
       captureNativeBacking: () => handle.captureNativeBacking(),
       sendText: (text) => {
         this.assertWindowOwnership(request.session);
@@ -895,6 +915,7 @@ export class MirrorService {
               configFile: this.opts.configFile,
               pauseAfterSeconds: this.opts.pauseAfterSeconds,
               kittyGraphics: this.opts.kittyGraphics ?? process.env.TMUX_IDE_KITTY_GRAPHICS !== "0",
+              minimumHistoryLimit: MINIMUM_HISTORY_LIMIT,
               nowMicros: this.opts.nowMicros,
               nativeViewer: ownedViewer?.controlOptions(),
               nativeViewerReady: ownedViewer

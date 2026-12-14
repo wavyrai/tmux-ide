@@ -17,6 +17,14 @@ use std::{
     sync::{Arc, Mutex, mpsc},
 };
 
+/// ssh's one-line reason (`herdr_client::tmux_ssh::Said`) for a machine,
+/// by its saved id.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct SshFailure {
+    pub machine: String,
+    pub said: String,
+}
+
 #[derive(Clone, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub(super) struct Choice {
@@ -25,6 +33,10 @@ pub(super) struct Choice {
     pub label: String,
     pub window_id: Option<String>,
     pub window_label: Option<String>,
+    /// #806: the pane count of a session's largest window, which decides
+    /// whether it opens (a stream carries one window). `None` when unknown.
+    #[serde(default)]
+    pub largest_window: Option<u64>,
     #[serde(default)]
     pub browser_icon: Option<String>,
     /// Where the daemon's pane name came from. A pane named after its process
@@ -48,12 +60,33 @@ pub(super) const NATIVE_STREAM_MAX_PANES: u64 = herdr_client::tmux_stream::MAX_P
 /// What a session row says after its pane count when the native app cannot
 /// open that session.
 pub(super) const TOO_MANY_PANES: &str = "too many";
+/// What a session row adds when some window of it is too large to open, but
+/// the session may still open on another window (#806).
+pub(super) const WINDOW_TOO_LARGE: &str = "a window has more than 24 panes";
+/// Whether Home refuses a session. Without window streams the whole session
+/// must fit. A daemon that streams one window at a time (#806) reports the
+/// largest window: when it fits, every window does; when it holds every pane,
+/// no window fits. Otherwise another window may fit, and the open decides
+/// from the session's windows.
+pub(super) fn too_many_panes(pane_count: u64, largest_window: Option<u64>) -> bool {
+    match largest_window.filter(|count| *count > 0) {
+        None => pane_count > NATIVE_STREAM_MAX_PANES,
+        Some(largest) => largest > NATIVE_STREAM_MAX_PANES && largest >= pane_count,
+    }
+}
+/// Whether a session Home opens has a window too large to show (#806).
+pub(super) fn window_too_large(pane_count: u64, largest_window: Option<u64>) -> bool {
+    !too_many_panes(pane_count, largest_window)
+        && largest_window.is_some_and(|largest| largest > NATIVE_STREAM_MAX_PANES)
+}
 impl Choice {
     pub(super) fn pane_count_label(&self) -> Option<String> {
         self.pane_count.map(|count| {
             let panes = format!("{count} {}", if count == 1 { "pane" } else { "panes" });
-            if count > NATIVE_STREAM_MAX_PANES {
+            if too_many_panes(count, self.largest_window) {
                 format!("{panes} · {TOO_MANY_PANES}")
+            } else if window_too_large(count, self.largest_window) {
+                format!("{panes} · {WINDOW_TOO_LARGE}")
             } else {
                 panes
             }
@@ -117,6 +150,18 @@ pub(super) struct State {
     pub browser_marks: std::collections::BTreeMap<String, super::browser_toolbar::Mark>,
     /// Reader panes (#756) by pane id, with the file name the layout gives.
     pub reader_panes: std::collections::BTreeMap<String, String>,
+    /// Panes the layout calls a plain terminal browser (#718, capability
+    /// 123): no header controls, and the header says so.
+    pub plain_browsers: std::collections::BTreeSet<String>,
+    /// Chat panes (#895, capability 125) by pane id, with the chat each
+    /// shows. The chat panel paints over them.
+    pub chat_panes: std::collections::BTreeMap<String, herdr_client::tmux_topology::ChatBadge>,
+    /// The open workspace, when the window's daemon runs agent chats: New
+    /// chat is offered, and names its pane in this workspace (#922).
+    pub chat_workspace: Option<String>,
+    /// View-owned: panes the app just split that show the new-pane picker
+    /// (#922), with the text typed before it appeared. Workers never publish it.
+    pub new_panes: std::collections::BTreeMap<String, super::new_pane::Seed>,
     pub readers: std::collections::BTreeMap<String, Arc<super::reader::Published>>,
     /// View-owned click awaiting the next observation; workers never publish it.
     pub browser_pending: Option<super::browser_toolbar::Pending>,
@@ -171,9 +216,19 @@ pub(super) struct State {
     /// `Some(attempt)` while the stream is being re-established; the last frame
     /// stays on screen, read-only, with the attempt count and a Retry button.
     pub reconnect_attempt: Option<u32>,
+    /// #872: the daemon's last close of the stream was a hold, while
+    /// reconnecting. Read-only for the view's countdown.
+    pub pane_held: Option<PaneHeld>,
     /// Keys typed just before the drop were not delivered. Keys typed after
     /// them are then refused, never held: they must not run alone.
     pub reconnect_keys_lost: bool,
+    /// A window shown again waits (briefly) for its hidden panes' fresh state:
+    /// keys typed meanwhile are held for the pane selected after it.
+    pub reveal_hold: bool,
+    /// The Mac woke or the network changed, and the stream's link is being
+    /// probed: keys typed meanwhile are held, not sent into a link that may
+    /// be dead (`pending_input/reconnect.rs`). Worker-owned.
+    pub link_probe: bool,
     /// Home stopped on a failure that won't recover by itself; `status` says why.
     pub home_fault: bool,
     /// Agent rows and pills are last known: their link dropped, or the one
@@ -185,9 +240,16 @@ pub(super) struct State {
     /// The last split's outcome, for keys held since its click
     /// (pending_input/split.rs). Worker-owned.
     pub pane_split: Option<PaneSplit>,
+    /// #806: the session is streamed one window at a time, so a pane of
+    /// another window re-issues the stream (pending_input/window_switch.rs).
+    /// Worker-owned.
+    pub window_stream: bool,
     /// Home is live, but the session the user chose has too many panes to
     /// open; this names it and says what to do instead.
     pub home_notice: Option<String>,
+    /// ssh's own reason the selected saved machine could not be reached,
+    /// for the setup guide's Machines step. Worker-owned.
+    pub ssh_failure: Option<SshFailure>,
     /// Panes whose source the daemon closed; their headers say so (#701, #702).
     pub unavailable_panes: Vec<String>,
     pub native_frame_scope: Option<super::browser_native_preview::Route>,
@@ -207,6 +269,8 @@ pub(super) struct State {
     /// A pane on screen shows placeholder cells for an image the daemon no
     /// longer holds, as after a daemon restart (group H).
     pub images_lost: bool,
+    /// The machine and session a remote copy must come from. Worker-owned.
+    pub remote_copy: super::remote_copy::Scope,
     /// Prepared only by native transport; pipe publications cannot supply storage.
     #[cfg(target_os = "macos")]
     pub native_surfaces: Option<(DisplayFrame, Vec<crate::tmux_native_surface::Paint>)>,
@@ -304,7 +368,7 @@ struct Publication {
 }
 #[path = "browser_commands.rs"]
 mod commands;
-pub(super) use commands::{Cause, Command};
+pub(super) use commands::{Cause, Command, PaneHeld};
 #[path = "browser_mailbox.rs"]
 mod mailbox;
 pub(super) use mailbox::{MailboxSlot, tick_or_publication};
@@ -585,6 +649,10 @@ impl Reader {
             browser_controls: Default::default(),
             browser_marks: Default::default(),
             reader_panes: Default::default(),
+            plain_browsers: Default::default(),
+            chat_panes: Default::default(),
+            chat_workspace: None,
+            new_panes: Default::default(),
             readers: Default::default(),
             browser_pending: None,
             diagnostics: p.diagnostics,
@@ -634,12 +702,17 @@ impl Reader {
             input_ready: p.input_ready,
             retained_preview,
             reconnect_attempt: None,
+            pane_held: None,
             reconnect_keys_lost: false,
+            reveal_hold: false,
+            link_probe: false,
             home_fault: false,
             agents_last_known: false,
             act: None,
             pane_split: None,
+            window_stream: false,
             home_notice: None,
+            ssh_failure: None,
             unavailable_panes: Vec::new(),
             native_frame_scope: p.native_frame_scope,
             native_retained_preview: p.native_retained_preview,
@@ -656,6 +729,7 @@ impl Reader {
             graphics: p.graphics,
             // The development bridge does not report lost images.
             images_lost: false,
+            remote_copy: super::remote_copy::Scope::default(),
             #[cfg(target_os = "macos")]
             native_surfaces: None,
         })
@@ -698,6 +772,10 @@ fn rejection_reason(error: &Error) -> &'static str {
 
 #[path = "browser_native_transport.rs"]
 mod native_transport;
+/// The terminal loop's admission of one command into its queue, for tests
+/// of what the view sends it.
+#[cfg(test)]
+pub(super) use native_transport::active::admit as loop_admits;
 #[path = "browser_transport.rs"]
 mod transport;
 pub(super) use native_transport::{NativeOwner, start_io, start_local};

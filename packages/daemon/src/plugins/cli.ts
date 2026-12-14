@@ -612,7 +612,9 @@ export async function defaultPluginCliIo(): Promise<PluginCliIo> {
       if (!(ACTION_NAMES as readonly string[]).includes(name))
         throw new PluginCliError(`No command named '${name}'.`);
       const { tryDispatchAction } = await import("../lib/cli-action-bridge.ts");
-      const result = await tryDispatchAction(name as never, input as never);
+      const result = await tryDispatchAction(name as never, input as never, {
+        reportGuardRefusal: true,
+      });
       if (result === null) throw new PluginCliError("The daemon did not run the command.");
       return result;
     },

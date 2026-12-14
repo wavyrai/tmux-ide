@@ -48,11 +48,18 @@ if (process.argv[2] === "decode") {
   let timerDelayMs = 0;
   let heartbeatActive = true;
   let heartbeatAt = performance.now();
-  let sliceCpu = process.cpuUsage();
+  // A slice's cost is the CPU time of this thread alone. process.cpuUsage()
+  // also counts V8's helper threads (concurrent marking, sweeping, compilers);
+  // whatever they do while a slice runs landed in it, and the more a loaded
+  // runner stretches a slice's wall time, the more of it lands there. Locally
+  // the worst slice used 4 ms of main-thread CPU and 21 ms of process CPU;
+  // on a CI runner process CPU reached 196 ms (#921). Main-thread GC pauses
+  // still count, as they block the event loop.
+  let sliceCpu = process.threadCpuUsage();
   let maxSliceMs = 0;
   let maxSliceStage = "start";
   const recordSlice = (stage: string): void => {
-    const usage = process.cpuUsage(sliceCpu);
+    const usage = process.threadCpuUsage(sliceCpu);
     const elapsed = (usage.user + usage.system) / 1_000;
     if (elapsed > maxSliceMs) {
       maxSliceMs = elapsed;
@@ -70,7 +77,7 @@ if (process.argv[2] === "decode") {
     assembler.write(chunk);
     recordSlice("assembler-chunk");
     await new Promise<void>((resolve) => setImmediate(resolve));
-    sliceCpu = process.cpuUsage();
+    sliceCpu = process.threadCpuUsage();
   }
   const assembledBytes = assembler.complete();
   const verified = await decodeVerifiedCompactSemanticTerminalUpdateCooperatively(
@@ -82,7 +89,7 @@ if (process.argv[2] === "decode") {
       yieldControl: async () => {
         recordSlice(new Error().stack?.split("\n")[2]?.trim() ?? "unknown");
         await new Promise<void>((resolve) => setImmediate(resolve));
-        sliceCpu = process.cpuUsage();
+        sliceCpu = process.threadCpuUsage();
       },
     },
   );
@@ -118,7 +125,7 @@ if (process.argv[2] === "decode") {
           denseYields += 1;
           recordSlice("dense-json");
           await new Promise<void>((resolve) => setImmediate(resolve));
-          sliceCpu = process.cpuUsage();
+          sliceCpu = process.threadCpuUsage();
         },
       },
     );

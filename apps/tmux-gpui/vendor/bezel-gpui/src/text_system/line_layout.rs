@@ -493,6 +493,39 @@ pub(crate) struct LineLayoutIndex {
     wrapped_lines_by_hash_index: usize,
 }
 
+impl LineLayoutIndex {
+    /// `self`, inside a range that began at `old` and was replayed to begin
+    /// at `new` (tmux-ide #895). `None` when the font generation changed in
+    /// between: the replay then copied no layouts.
+    pub(crate) fn rebased(&self, old: &Self, new: &Self) -> Option<Self> {
+        if self.font_generation != old.font_generation
+            || old.font_generation != new.font_generation
+        {
+            return None;
+        }
+        let shift = |at: usize, old: usize, new: usize| at.checked_sub(old).map(|d| new + d);
+        Some(Self {
+            font_generation: new.font_generation,
+            lines_index: shift(self.lines_index, old.lines_index, new.lines_index)?,
+            wrapped_lines_index: shift(
+                self.wrapped_lines_index,
+                old.wrapped_lines_index,
+                new.wrapped_lines_index,
+            )?,
+            lines_by_hash_index: shift(
+                self.lines_by_hash_index,
+                old.lines_by_hash_index,
+                new.lines_by_hash_index,
+            )?,
+            wrapped_lines_by_hash_index: shift(
+                self.wrapped_lines_by_hash_index,
+                old.wrapped_lines_by_hash_index,
+                new.wrapped_lines_by_hash_index,
+            )?,
+        })
+    }
+}
+
 impl LineLayoutCache {
     pub fn new(
         platform_text_system: Arc<dyn PlatformTextSystem>,

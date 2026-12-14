@@ -15,6 +15,8 @@ struct Held {
     attempt: u32,
     /// Keys typed just before the drop were not delivered and are never replayed.
     lost_input: bool,
+    /// The live session of the stream that was lost, when known.
+    session: Option<String>,
 }
 /// Shown while reconnecting when keys typed just before the drop were lost.
 pub(super) const LOST_INPUT: &str = "keys typed just before the drop were not sent; retype them";
@@ -28,6 +30,10 @@ pub(super) struct Hold {
     /// The last live frame the UI was shown. A catalog publication can replace the
     /// transport's state, frame included, in the same turn the stream fails.
     last: Option<Held>,
+    /// The session whose typed keys were dropped as the window left (#875),
+    /// until a stream of that session says so with the window back. It lives
+    /// here, not on the stream, so a stream retired meanwhile cannot lose it.
+    keys_not_sent: Option<(String, &'static str)>,
 }
 impl Hold {
     /// `hold_frames` is false for the legacy pipe catalog: no held frames.
@@ -85,8 +91,34 @@ impl Hold {
             _ => false,
         }
     }
+    /// Navigation: the user moved on, so a carried "keys not sent" goes too.
     pub fn clear(&mut self) {
         self.held = None;
+        self.keys_not_sent = None;
+    }
+    /// Keys typed into `session` were dropped and not sent: once the window is
+    /// back on a stream of that session, it shows `notice`.
+    pub fn carry_keys_not_sent(&mut self, session: &str, notice: &'static str) {
+        self.keys_not_sent = Some((session.to_owned(), notice));
+    }
+    /// What a stream of `session` must now say about keys not sent, if
+    /// anything. Asking ends the carry: one for another session is dropped,
+    /// because the user has moved on to that session.
+    pub fn take_keys_not_sent(&mut self, session: &str) -> Option<&'static str> {
+        self.keys_not_sent
+            .take()
+            .filter(|(carried, _)| carried == session)
+            .map(|(_, notice)| notice)
+    }
+    /// The held frame is of a stream of `session`.
+    pub fn held_session(&mut self, session: &str) {
+        if let Some(held) = &mut self.held {
+            held.session = Some(session.to_owned());
+        }
+    }
+    /// The live session of the held frame's stream, when known.
+    pub fn session(&self) -> Option<&str> {
+        self.held.as_ref().and_then(|held| held.session.as_deref())
     }
     pub fn active(&self) -> bool {
         self.held.is_some()
@@ -108,12 +140,12 @@ impl Hold {
             || state.home_phase == HomePhase::Unavailable
             || state.home_notice.is_some()
         {
-            self.clear();
+            self.held = None;
             return state.clone();
         }
         if state.frame.is_some() && !state.retained_preview {
             if state.input_ready {
-                self.clear();
+                self.held = None;
             }
             return state.clone();
         }
@@ -127,11 +159,18 @@ impl Hold {
         result.appearance = state.appearance.clone();
         result.presence_revision = state.presence_revision;
         result.reconnect_attempt = Some(attempt);
+        result.pane_held = state.pane_held;
         result.reconnect_keys_lost = held.lost_input;
-        result.status = if held.lost_input {
-            format!("Reconnecting… attempt {attempt} — {LOST_INPUT}")
+        // #872: a session the daemon holds back says so, not an attempt count.
+        let waiting = if state.pane_held.is_some() {
+            crate::tmux_snapshot::connection::HELD.to_owned()
         } else {
             format!("Reconnecting… attempt {attempt}")
+        };
+        result.status = if held.lost_input {
+            format!("{waiting} — {LOST_INPUT}")
+        } else {
+            waiting
         };
         result
     }
@@ -162,6 +201,7 @@ fn live(state: &State) -> Option<Held> {
     Some(Held {
         attempt: 1,
         lost_input: false,
+        session: None,
         request: state.request,
         presentation: State {
             surface: Surface::Workspace,

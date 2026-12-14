@@ -91,7 +91,7 @@ fn remote_catalog_issue_reaches_identity_verified_terminal_without_helper() {
         let body: Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(
             body["stream"]["terminalDelivery"]["protocolVersions"],
-            json!([1, 101, 113, 118, 103, 104, 105, 106])
+            json!([1, 101, 113, 118, 103, 104, 105, 106, 119])
         );
         let id = body["requestId"].as_str().unwrap().to_owned();
         let host = headers["x-tmux-ide-host-client-id"].clone();
@@ -134,6 +134,7 @@ fn remote_catalog_issue_reaches_identity_verified_terminal_without_helper() {
             selected_pane: "pane.first".into(),
             visible_panes: vec!["pane.first".into()],
             mode: ViewerMode::Interactive,
+            window: None,
         })
         .unwrap();
     assert!(handoff.remote_peer.is_some());
@@ -195,12 +196,25 @@ fn owned_openssh_real_daemon_terminal() {
         .collect();
     assert_eq!(scopes.len(), 1);
     let client = owner.select_server(scopes[0]).unwrap();
+    // The version gates follow the daemon behind the tunnel, and that daemon
+    // answers the sessions version they choose.
+    let version = client.product_version();
+    assert_eq!(version.as_deref(), Some(route.product_version()));
     let session = client
         .sessions()
         .unwrap()
         .into_iter()
         .find(|session| session.session_name == name)
         .unwrap();
+    assert_eq!(
+        session.largest_window_pane_count.is_some(),
+        client.window_streams()
+    );
+    println!(
+        "NATIVE_SSH_REMOTE_VERSION {} window_streams={}",
+        version.unwrap_or_default(),
+        client.window_streams()
+    );
     let workspace = client.open_session(&session.live_session_id).unwrap();
     let agents = client
         .observe_agents(&session.live_session_id, &workspace)
@@ -220,6 +234,7 @@ fn owned_openssh_real_daemon_terminal() {
             selected_pane: panes[0].clone(),
             visible_panes: panes,
             mode: ViewerMode::ReadOnly,
+            window: None,
         })
         .unwrap();
     assert!(handoff.remote_peer.is_some() && handoff.local_images.is_none());

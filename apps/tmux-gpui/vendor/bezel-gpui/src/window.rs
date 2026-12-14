@@ -1095,6 +1095,77 @@ pub(crate) struct PrepaintStateIndex {
     line_layout_index: LineLayoutIndex,
 }
 
+impl PrepaintStateIndex {
+    /// `self`, inside a prepaint range that began at `old` and was replayed
+    /// to begin at `new`: where the same entry is in the frame being drawn
+    /// (tmux-ide #895). `None` when it cannot be placed.
+    pub(crate) fn rebased(&self, old: &Self, new: &Self) -> Option<Self> {
+        let shift = |at: usize, old: usize, new: usize| at.checked_sub(old).map(|d| new + d);
+        Some(Self {
+            hitboxes_index: shift(self.hitboxes_index, old.hitboxes_index, new.hitboxes_index)?,
+            tooltips_index: shift(self.tooltips_index, old.tooltips_index, new.tooltips_index)?,
+            deferred_draws_index: shift(
+                self.deferred_draws_index,
+                old.deferred_draws_index,
+                new.deferred_draws_index,
+            )?,
+            dispatch_tree_index: shift(
+                self.dispatch_tree_index,
+                old.dispatch_tree_index,
+                new.dispatch_tree_index,
+            )?,
+            accessed_element_states_index: shift(
+                self.accessed_element_states_index,
+                old.accessed_element_states_index,
+                new.accessed_element_states_index,
+            )?,
+            line_layout_index: self
+                .line_layout_index
+                .rebased(&old.line_layout_index, &new.line_layout_index)?,
+        })
+    }
+}
+
+impl PaintIndex {
+    /// As [`PrepaintStateIndex::rebased`], for a replayed paint range.
+    pub(crate) fn rebased(&self, old: &Self, new: &Self) -> Option<Self> {
+        let shift = |at: usize, old: usize, new: usize| at.checked_sub(old).map(|d| new + d);
+        Some(Self {
+            scene_index: shift(self.scene_index, old.scene_index, new.scene_index)?,
+            #[cfg(any(test, feature = "test-support"))]
+            debug_bounds_index: shift(
+                self.debug_bounds_index,
+                old.debug_bounds_index,
+                new.debug_bounds_index,
+            )?,
+            mouse_listeners_index: shift(
+                self.mouse_listeners_index,
+                old.mouse_listeners_index,
+                new.mouse_listeners_index,
+            )?,
+            input_handlers_index: shift(
+                self.input_handlers_index,
+                old.input_handlers_index,
+                new.input_handlers_index,
+            )?,
+            cursor_styles_index: shift(
+                self.cursor_styles_index,
+                old.cursor_styles_index,
+                new.cursor_styles_index,
+            )?,
+            accessed_element_states_index: shift(
+                self.accessed_element_states_index,
+                old.accessed_element_states_index,
+                new.accessed_element_states_index,
+            )?,
+            tab_handle_index: shift(self.tab_handle_index, old.tab_handle_index, new.tab_handle_index)?,
+            line_layout_index: self
+                .line_layout_index
+                .rebased(&old.line_layout_index, &new.line_layout_index)?,
+        })
+    }
+}
+
 #[derive(Clone, Default)]
 pub(crate) struct PaintIndex {
     scene_index: usize,
@@ -1281,6 +1352,13 @@ pub struct Window {
     pub(crate) tooltip_bounds: Option<TooltipBounds>,
     pub(crate) next_frame_callbacks: Rc<RefCell<Vec<FrameCallback>>>,
     pub(crate) dirty_views: FxHashSet<EntityId>,
+    /// The views notified themselves for the frame being drawn, without the
+    /// ancestors `dirty_views` adds for them. See [`Window::dirty_only_below`].
+    notified_views: FxHashSet<EntityId>,
+    /// How many frames this window has finished. A cached view's prepaint
+    /// can be replayed only from the frame just finished
+    /// ([`Window::rendered_frame_serial`]).
+    finished_frames: u64,
     focus_listeners: SubscriberSet<(), AnyWindowFocusListener>,
     pub(crate) focus_lost_listeners: SubscriberSet<(), AnyObserver>,
     focus_lost_path: SmallVec<[FocusId; 8]>,
@@ -2224,6 +2302,8 @@ impl Window {
             next_tooltip_id: TooltipId::default(),
             tooltip_bounds: None,
             dirty_views: FxHashSet::default(),
+            notified_views: FxHashSet::default(),
+            finished_frames: 0,
             focus_listeners: SubscriberSet::new(),
             focus_lost_listeners: SubscriberSet::new(),
             focus_lost_path: SmallVec::new(),
@@ -2493,6 +2573,16 @@ impl Window {
     /// Obtain a handle to the window that belongs to this context.
     pub fn window_handle(&self) -> AnyWindowHandle {
         self.handle
+    }
+
+    /// Whether `entity` is drawn on this frame only because a view inside it
+    /// was notified: a notify marks every ancestor dirty, and this one was
+    /// not notified itself. Such a view can replay an isolated cached child
+    /// ([`AnyView::cached_isolated`]) whose content only it changes, and draw
+    /// that child afresh ([`ViewElement::fresh`]) on every other frame. False
+    /// outside a draw.
+    pub fn dirty_only_below(&self, entity: EntityId) -> bool {
+        self.dirty_views.contains(&entity) && !self.notified_views.contains(&entity)
     }
 
     /// Mark the window as dirty, scheduling it to be redrawn on the next frame.
@@ -3608,6 +3698,7 @@ impl Window {
             }
         }
         self.dirty_views.clear();
+        self.notified_views.clear();
         self.next_frame.window_active = self.active.get();
 
         // Register requested input handler with the platform window.
@@ -3647,6 +3738,7 @@ impl Window {
         let previous_focus_path = self.rendered_frame.focus_path();
         let previous_window_active = self.rendered_frame.window_active;
         mem::swap(&mut self.rendered_frame, &mut self.next_frame);
+        self.finished_frames += 1;
         self.next_frame.clear();
         let current_focus_path = self.rendered_frame.focus_path();
         let current_window_active = self.rendered_frame.window_active;
@@ -3731,6 +3823,7 @@ impl Window {
 
     fn invalidate_entities(&mut self) {
         let mut views = self.invalidator.take_views();
+        self.notified_views.clone_from(&views);
         for entity in views.drain() {
             self.mark_view_dirty(entity);
         }
@@ -4128,6 +4221,45 @@ impl Window {
             accessed_element_states_index: self.next_frame.accessed_element_states.len(),
             line_layout_index: self.text_system.layout_index(),
         }
+    }
+
+    /// The serial of the frame `rendered_frame` holds; the frame being
+    /// drawn is the next one. A view whose prepaint was recorded in an older
+    /// frame (it was carried, unvisited, inside a replayed parent) points at
+    /// indices that frame no longer holds.
+    pub(crate) fn rendered_frame_serial(&self) -> u64 {
+        self.finished_frames
+    }
+
+    /// The element states of type `state` a prepaint range of the frame
+    /// just finished accessed: those a replay of that range carries forward.
+    pub(crate) fn carried_element_states(
+        &self,
+        range: &Range<PrepaintStateIndex>,
+        state: TypeId,
+    ) -> Vec<GlobalElementId> {
+        self.rendered_frame
+            .accessed_element_states
+            .get(range.start.accessed_element_states_index..range.end.accessed_element_states_index)
+            .unwrap_or_default()
+            .iter()
+            .filter(|(_, ty)| *ty == state)
+            .map(|(id, _)| id.clone())
+            .collect()
+    }
+
+    /// The element state of type `S` an element carries in either frame,
+    /// without accessing it: a replayed view rebases the views inside it.
+    pub(crate) fn carried_element_state_mut<S: 'static>(
+        &mut self,
+        id: &GlobalElementId,
+    ) -> Option<&mut S> {
+        let key = (id.clone(), TypeId::of::<S>());
+        let state = match self.next_frame.element_states.get_mut(&key) {
+            Some(state) => Some(state),
+            None => self.rendered_frame.element_states.get_mut(&key),
+        }?;
+        state.inner.downcast_mut::<Option<S>>()?.as_mut()
     }
 
     pub(crate) fn reuse_prepaint(&mut self, range: Range<PrepaintStateIndex>) {

@@ -16,6 +16,7 @@ fn row(key: String) -> home_agents::Row {
         status: home_agents::Status::Idle,
         attention: false,
         available: false,
+        chat: None,
     }
 }
 #[test]

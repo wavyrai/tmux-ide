@@ -1,3 +1,4 @@
+import { ChatPaneBadgeSchemaZ } from "./chat.ts";
 import { hasControlCharacter } from "./pane-reader.ts";
 import {
   TerminalSurfaceWatchSchemaZ,
@@ -46,6 +47,7 @@ import {
   TerminalDeliveryEnvelopeSchemaZ,
   TerminalDeliveryFaultSchemaZ,
   TerminalDeliveryNackSchemaZ,
+  TerminalDeliveryHistoryRequestSchemaZ,
   TerminalDeliveryNegotiationResultSchemaZ,
   TerminalDeliveryOfferSchemaZ,
   TerminalDeliveryVisibilitySchemaZ,
@@ -136,9 +138,53 @@ export const PaneStreamLeaseRequestSchemaZ = z
     viewerMode: PaneStreamViewerModeSchemaZ,
     /** Explicit semantic-v2 content/authority mode. Omission retains raw v1. */
     terminalDelivery: TerminalDeliveryOfferSchemaZ.optional(),
+    /**
+     * #806: a stream for one window. `panes` must be exactly that window's
+     * panes (at most PANE_STREAM_MAX_PANES), so a session with more panes in
+     * all can be viewed window by window. Under capability 119/120 the stream
+     * follows that window's pane set in place; other windows never enter.
+     * Released daemons refuse the field: send it only to a daemon that has it.
+     */
+    semanticWindowId: TerminalAttachmentSemanticWindowIdSchemaZ.optional(),
+    /**
+     * #872: a person asked to retry now. The daemon asks tmux for the
+     * stream's panes even inside a hold after failed recoveries. Released
+     * daemons refuse the field: send it only to 2.9.28 or newer.
+     */
+    retryAskedByPerson: z.literal(true).optional(),
   })
   .strict();
 export type PaneStreamLeaseRequest = z.infer<typeof PaneStreamLeaseRequestSchemaZ>;
+
+/**
+ * #872: the close of a stream whose pane the daemon holds back after its
+ * recoveries failed in a row: "try again later", with the reason
+ * `pane-held:<ms>:<why>`. `<ms>` is the whole milliseconds until the daemon
+ * asks tmux again; `<why>` is `too-large` when the last try's capture was over
+ * its size cap, else `failed`. A client that does not know the reason treats
+ * it as any other close and reconnects.
+ */
+export const PANE_STREAM_PANE_HELD_CLOSE_CODE = 1013;
+export type PaneStreamPaneHoldWhy = "too-large" | "failed";
+export interface PaneStreamPaneHold {
+  readonly retryInMs: number;
+  readonly why: PaneStreamPaneHoldWhy;
+}
+const PANE_HELD_CLOSE_REASON = /^pane-held:([1-9][0-9]{0,5}):([a-z-]+)$/u;
+/** The longest wait a reader takes; the daemon's hold is at most 30 s. */
+const PANE_HELD_MAX_READ_MS = 600_000;
+
+export function paneHeldCloseReason(hold: PaneStreamPaneHold): string {
+  return `pane-held:${Math.max(1, Math.ceil(hold.retryInMs))}:${hold.why}`;
+}
+
+export function readPaneHeldCloseReason(reason: string): PaneStreamPaneHold | null {
+  const match = PANE_HELD_CLOSE_REASON.exec(reason);
+  if (!match) return null;
+  const retryInMs = Number(match[1]);
+  if (retryInMs > PANE_HELD_MAX_READ_MS) return null;
+  return { retryInMs, why: match[2] === "too-large" ? "too-large" : "failed" };
+}
 
 export const PaneStreamRedemptionTicketSchemaZ = z.string().regex(/^ps2_[A-Za-z0-9_-]{43}$/u);
 
@@ -257,6 +303,33 @@ export const PANE_STREAM_BROWSER_ICON_CAPABILITY_VERSION = 117;
  * Offered in place of 117 because the offer array has nine slots.
  */
 export const PANE_STREAM_READER_CAPABILITY_VERSION = 118;
+/**
+ * #718: layout panes carry `browserKind` ("native" | "plain" | null), so a
+ * client can say why a plain terminal browser has no tmux-ide controls.
+ * Sent only to a client offering 123; older clients refuse the field.
+ */
+export const PANE_STREAM_BROWSER_KIND_CAPABILITY_VERSION = 123;
+/**
+ * #892: layout panes carry `chat` ({chatId, harness} or null), so a client
+ * can show a chat pane as a chat and open its lane. Sent only to a client
+ * offering 125; older clients refuse the field.
+ */
+export const PANE_STREAM_CHAT_BADGE_CAPABILITY_VERSION = 125;
+/**
+ * The client keeps its stream when the session gains or loses a pane (#723):
+ * the daemon sends a `topology` frame where it would otherwise close the
+ * stream with 1012 "topology-changed". Offered beside the other versions, not
+ * in place of one. The daemon confirms it with `topologyInPlace: true` in the
+ * ready frame; without both, nothing changes for either side.
+ */
+export const PANE_STREAM_TOPOLOGY_IN_PLACE_CAPABILITY_VERSION = 119;
+/**
+ * 118 and 119 in one number, for a client whose offer array is full (it holds
+ * nine, on every daemon, and the Mac app's interactive offer already has
+ * nine). Offered in place of 118. A daemon that predates it ignores it and
+ * then gives neither, so a client offers it only to a daemon that has it.
+ */
+export const PANE_STREAM_READER_TOPOLOGY_BUNDLE_CAPABILITY_VERSION = 120;
 export const PaneStreamInputLifetimeSchemaZ = z
   .object({
     generation: z.string().min(1).max(256),
@@ -315,6 +388,13 @@ export const PaneStreamTerminalProjectionMaterializeFrameSchemaZ = z
   .object({
     type: z.literal("terminal-projection-materialize"),
     request: TerminalProjectionMaterializeSchemaZ,
+  })
+  .strict();
+/** Capability 122: ask for older history rows of one pane. */
+export const PaneStreamTerminalDeliveryHistoryRequestFrameSchemaZ = z
+  .object({
+    type: z.literal("terminal-delivery-history-request"),
+    request: TerminalDeliveryHistoryRequestSchemaZ,
   })
   .strict();
 export const PaneStreamTerminalDeliveryNackFrameSchemaZ = z
@@ -442,6 +522,7 @@ export const PaneStreamClientFrameSchemaZ = z.union([
   PaneStreamTerminalProjectionReceiptFrameSchemaZ,
   PaneStreamTerminalProjectionMaterializeFrameSchemaZ,
   PaneStreamTerminalDeliveryNackFrameSchemaZ,
+  PaneStreamTerminalDeliveryHistoryRequestFrameSchemaZ,
   PaneStreamTerminalDeliveryVisibilityFrameSchemaZ,
   PaneStreamSemanticIntentFrameSchemaZ,
   PaneStreamViewportFrameSchemaZ,
@@ -477,6 +558,8 @@ export const PaneStreamReadyFrameSchemaZ = z
     type: z.literal("ready"),
     inputLifetime: z.literal(true).optional(),
     inputBytes: z.literal(true).optional(),
+    /** Only to a client that offered capability 119: `topology` frames may follow. */
+    topologyInPlace: z.literal(true).optional(),
     protocolVersion: z.literal(PANE_STREAM_PROTOCOL_VERSION),
     daemonInstanceId: BoundedIdentitySchemaZ,
     requestId: z.uuid(),
@@ -571,6 +654,13 @@ export const PaneStreamLayoutFrameSchemaZ = z
               .regex(/^(?:[0-9a-f]{2048})?$/u)
               .nullable()
               .optional(),
+            /**
+             * Only with capability 123: a terminal browser with tmux-ide's
+             * native controls, a plain one without them, or null.
+             */
+            browserKind: z.enum(["native", "plain"]).nullable().optional(),
+            /** Only with capability 125: a live chat pane's chat id and harness, or null. */
+            chat: ChatPaneBadgeSchemaZ.nullable().optional(),
             /** Only with capability 118: the Markdown reader's file name, never its path. */
             reader: z
               .object({
@@ -700,6 +790,41 @@ export const PaneStreamFlowFrameSchemaZ = z
     reason: z.enum(["backpressure", "requested"]),
   })
   .strict();
+
+/**
+ * Capability 119. The session's pane set changed and the stream stays open.
+ * `panes` is the stream's whole pane set from now on, with the meaning it has
+ * in the ready frame; `removed` and `added` are its difference from the set
+ * before. Sent before the `layout-snapshot` of the same epoch, so a layout
+ * never names a pane the client has not been told about. A removed pane's
+ * delivery has ended; an added pane's `terminal-delivery-ready` and seed
+ * follow the snapshot.
+ */
+export const PaneStreamTopologyFrameSchemaZ = z
+  .object({
+    type: z.literal("topology"),
+    topologyEpoch: z.number().int().nonnegative(),
+    panes: PaneSetSchemaZ,
+    removed: z.array(PaneStreamSemanticPaneIdSchemaZ).max(PANE_STREAM_MAX_PANES),
+    added: z.array(PaneStreamSemanticPaneIdSchemaZ).max(PANE_STREAM_MAX_PANES),
+  })
+  .strict()
+  .superRefine((frame, context) => {
+    const panes = new Set(frame.panes);
+    const removed = new Set(frame.removed);
+    const added = new Set(frame.added);
+    if (
+      removed.size !== frame.removed.length ||
+      added.size !== frame.added.length ||
+      frame.added.some((pane) => !panes.has(pane) || removed.has(pane)) ||
+      frame.removed.some((pane) => panes.has(pane))
+    )
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "added panes must be in the set, removed panes must not, and neither may repeat",
+      });
+  });
+export type PaneStreamTopologyFrame = z.infer<typeof PaneStreamTopologyFrameSchemaZ>;
 
 export const PaneStreamClosedFrameSchemaZ = z
   .object({
@@ -903,6 +1028,7 @@ export const PaneStreamServerFrameSchemaZ = z.discriminatedUnion("type", [
   PaneStreamCursorFrameSchemaZ,
   PaneStreamLayoutFrameSchemaZ,
   PaneStreamLayoutSnapshotFrameSchemaZ,
+  PaneStreamTopologyFrameSchemaZ,
   PaneStreamFlowFrameSchemaZ,
   PaneStreamClosedFrameSchemaZ,
   PaneStreamInputAckFrameSchemaZ,

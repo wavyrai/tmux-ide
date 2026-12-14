@@ -21,6 +21,22 @@ use super::{ConnectOptions, Error, Event, MAX_CLIENT_BYTES, MAX_SERVER_BYTES, SU
 /// pace the loop.
 const POLL: Duration = Duration::from_millis(5);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
+/// attach-rtt: the redeem frame in the upgrade request, and the daemon's yes.
+const REDEEM_HEADER: &str = "x-tmux-ide-redeem";
+/// How often the worker measures the round trip with a ping of its own.
+pub(super) fn ping_every() -> Duration {
+    #[cfg(test)]
+    if let Some(ms) = PING_EVERY_MS.with(std::cell::Cell::get) {
+        return Duration::from_millis(ms);
+    }
+    Duration::from_secs(10)
+}
+#[cfg(test)]
+thread_local! {
+    /// Tests that measure the round trip shorten the period for streams
+    /// spawned on their thread.
+    pub(super) static PING_EVERY_MS: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
+}
 const READY_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// A pre-serialized existing protocol command, never a request to invent authority.
@@ -49,6 +65,7 @@ impl Command {
                 | "terminal-projection-receipt"
                 | "terminal-projection-materialize"
                 | "terminal-delivery-nack"
+                | "terminal-delivery-history-request"
                 | "terminal-delivery-visibility"
                 | "terminal-cell-pixels"
                 | "terminal-graphics-request"
@@ -68,6 +85,16 @@ struct Cancellation {
     cancelled: AtomicBool,
     socket: Mutex<Option<TcpStream>>,
     bell: Bell,
+    /// The last round trip a ping measured, in microseconds; 0 before one.
+    rtt_us: std::sync::atomic::AtomicU64,
+    /// How often the worker pings (read on the spawning thread).
+    ping_every: Duration,
+    /// How long a ping may go unanswered on a silent link (spawning thread).
+    pong_limit: Duration,
+    /// [`PaneStream::probe`] asked for a ping now.
+    probe: AtomicBool,
+    /// A probe's ping is unanswered: the link may be dead.
+    probing: AtomicBool,
     /// How often the worker went round its loop: an idle stream must not.
     #[cfg(test)]
     wakes: std::sync::atomic::AtomicU64,
@@ -90,6 +117,56 @@ impl Cancellation {
         } else {
             Ok(())
         }
+    }
+
+    fn probe(&self) {
+        self.probing.store(true, Ordering::Release);
+        self.probe.store(true, Ordering::Release);
+        self.bell.ring();
+    }
+}
+
+/// Every stream of this process, for [`probe_all`]. Ended ones are pruned as
+/// streams are added and probed.
+static STREAMS: Mutex<Vec<std::sync::Weak<Cancellation>>> = Mutex::new(Vec::new());
+
+/// The Mac woke or its network changed: probe every open stream
+/// ([`PaneStream::probe`]).
+pub fn probe_all() {
+    probe_each(&STREAMS);
+}
+/// Probes each open stream in `streams` and forgets the ended ones.
+fn probe_each(streams: &Mutex<Vec<std::sync::Weak<Cancellation>>>) {
+    let Ok(mut streams) = streams.lock() else {
+        return;
+    };
+    streams.retain(|stream| {
+        let Some(stream) = stream.upgrade().filter(|s| s.check().is_ok()) else {
+            return false;
+        };
+        stream.probe();
+        true
+    });
+}
+
+#[cfg(test)]
+impl PaneStream {
+    /// [`probe_all`] over these streams only, so a test probes no other
+    /// test's stream. Returns how many it kept as open.
+    pub(super) fn probe_only(streams: &[&PaneStream]) -> usize {
+        let registry = Mutex::new(
+            (streams.iter())
+                .map(|stream| Arc::downgrade(&stream.cancellation))
+                .collect(),
+        );
+        probe_each(&registry);
+        registry.lock().map_or(0, |kept| kept.len())
+    }
+    /// [`probe_all`] would reach this stream.
+    pub(super) fn registered(&self) -> bool {
+        STREAMS.lock().is_ok_and(|streams| {
+            (streams.iter()).any(|s| std::ptr::eq(s.as_ptr(), Arc::as_ptr(&self.cancellation)))
+        })
     }
 }
 
@@ -129,10 +206,19 @@ impl PaneStream {
             cancelled: AtomicBool::new(false),
             socket: Mutex::new(None),
             bell: Bell::new()?,
+            rtt_us: std::sync::atomic::AtomicU64::new(0),
+            ping_every: ping_every(),
+            pong_limit: super::pinger::pong_limit(),
+            probe: AtomicBool::new(false),
+            probing: AtomicBool::new(false),
             #[cfg(test)]
             wakes: std::sync::atomic::AtomicU64::new(0),
         });
         let worker_cancellation = Arc::clone(&cancellation);
+        if let Ok(mut streams) = STREAMS.lock() {
+            streams.retain(|stream| stream.strong_count() > 0);
+            streams.push(Arc::downgrade(&cancellation));
+        }
         thread::Builder::new()
             .name("tmux-pane-stream".into())
             .spawn(move || {
@@ -174,6 +260,28 @@ impl PaneStream {
     #[cfg(test)]
     pub(super) fn wakes(&self) -> u64 {
         self.cancellation.wakes.load(Ordering::Relaxed)
+    }
+
+    /// The connection's round trip as the last answered ping measured it;
+    /// `None` before the first answer.
+    pub fn rtt(&self) -> Option<Duration> {
+        let micros = self.cancellation.rtt_us.load(Ordering::Relaxed);
+        (micros > 0).then(|| Duration::from_micros(micros))
+    }
+
+    /// Asks whether the link is still there (the Mac woke, the network
+    /// changed): a ping now, unless one is already unanswered. No answer, and
+    /// nothing else, within the pong limit ends the stream as `Silent`.
+    pub fn probe(&self) {
+        if self.cancellation.check().is_err() {
+            return;
+        }
+        self.cancellation.probe();
+    }
+
+    /// A probe is waiting for its answer: keys sent now may be lost.
+    pub fn probing(&self) -> bool {
+        self.cancellation.probing.load(Ordering::Acquire)
     }
 
     pub fn events(&self) -> &Receiver<Event> {
@@ -264,15 +372,31 @@ fn run(
         IpAddr::V4(Ipv4Addr::LOCALHOST)
     };
     let port = url.port().ok_or(Error::Descriptor)?;
-    let socket = TcpStream::connect_timeout(&SocketAddr::new(ip, port), CONNECT_TIMEOUT)?;
-    socket.set_nodelay(true)?;
-    socket.set_nonblocking(true)?;
+    let mut options = options;
+    // A socket proven while the open was in flight (attach-rtt) stands in for
+    // the dial and the proof below; it was proven against this same peer.
+    let prepared = match (options.upgrade.prepared.take(), &peer, ip) {
+        (Some(prepared), Some(peer), IpAddr::V4(_)) => prepared.take(port, peer, CONNECT_TIMEOUT),
+        _ => None,
+    };
+    let proven = prepared.is_some();
+    let socket = match prepared {
+        Some(socket) => socket,
+        None => {
+            let socket = TcpStream::connect_timeout(&SocketAddr::new(ip, port), CONNECT_TIMEOUT)?;
+            socket.set_nodelay(true)?;
+            socket.set_nonblocking(true)?;
+            socket
+        }
+    };
     {
         let mut owned = cancel.socket.lock().map_err(|_| Error::Cancelled)?;
         cancel.check()?;
         *owned = Some(socket.try_clone()?);
     }
-    if let Some(peer) = peer {
+    if let Some(peer) = peer
+        && !proven
+    {
         crate::tmux_ssh::verify_socket_identity(&socket, &peer, CONNECT_TIMEOUT)
             .map_err(Error::RemoteIdentity)?;
         cancel.check()?;
@@ -296,6 +420,18 @@ fn run(
                 .map_err(|_| Error::Headers)?,
             tungstenite::http::HeaderValue::from_str(value).map_err(|_| Error::Headers)?,
         );
+    }
+    let redeem = wire::redeem(&options)?;
+    if redeem.len() > MAX_CLIENT_BYTES {
+        return Err(Error::FrameBound);
+    }
+    if options.upgrade.redeem_in_upgrade {
+        use base64::Engine as _;
+        let carried = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(redeem.as_bytes());
+        let mut value =
+            tungstenite::http::HeaderValue::from_str(&carried).map_err(|_| Error::Headers)?;
+        value.set_sensitive(true);
+        request.headers_mut().insert(REDEEM_HEADER, value);
     }
     let config = WebSocketConfig::default()
         .max_message_size(Some(MAX_SERVER_BYTES))
@@ -341,15 +477,24 @@ fn run(
         .socket
         .set_write_timeout(Some(Duration::from_millis(250)))?;
     cancel.check()?;
-    let redeem = wire::redeem(&options)?;
-    if redeem.len() > MAX_CLIENT_BYTES {
-        return Err(Error::FrameBound);
+    // A daemon that took the frame from the upgrade says so; to any other the
+    // frame goes on the socket as before. Never both: one ticket, one redeem.
+    let carried = options.upgrade.redeem_in_upgrade
+        && response
+            .headers()
+            .get(REDEEM_HEADER)
+            .is_some_and(|value| value.as_bytes() == b"accepted");
+    if !carried {
+        socket.send(Message::Text(redeem.into()))?;
     }
-    socket.send(Message::Text(redeem.into()))?;
     let mut verified = false;
+    let mut live = wire::Live::new(&options);
     // Whether the socket may have bytes, or tungstenite a whole frame read
     // ahead: true until a read finds nothing.
     let mut readable = true;
+    // A ping of our own, answered by the daemon's WebSocket, measures the
+    // round trip (the reveal hold is bounded by it) and finds a dead link.
+    let mut pinger = super::pinger::Pinger::new(cancel.ping_every, cancel.pong_limit);
     loop {
         cancel.check()?;
         #[cfg(test)]
@@ -364,7 +509,7 @@ fn run(
         };
         match read {
             Ok(Message::Text(text)) => {
-                let event = wire::parse(&text, &options, verified)?;
+                let event = wire::parse_live(&text, &options, &mut live, verified)?;
                 verified = true;
                 deliver(&events, event, cancel)?;
             }
@@ -372,9 +517,17 @@ fn run(
                 if !verified || bytes.len() > 8 + 4096 + 512 * 1024 {
                     return Err(Error::FrameBound);
                 }
-                deliver(&events, wire::parse_binary(&bytes, &options)?, cancel)?;
+                deliver(&events, wire::parse_binary_live(&bytes, &live)?, cancel)?;
             }
-            Ok(Message::Ping(_) | Message::Pong(_)) => continue,
+            Ok(Message::Pong(payload)) => {
+                if let Some(rtt) = pinger.pong(payload.as_ref()) {
+                    let micros = u64::try_from(rtt.as_micros()).unwrap_or(u64::MAX);
+                    cancel.rtt_us.store(micros.max(1), Ordering::Relaxed);
+                    cancel.probing.store(false, Ordering::Release);
+                }
+                continue;
+            }
+            Ok(Message::Ping(_)) => continue,
             Ok(Message::Close(frame)) => {
                 return Err(frame.map_or(Error::Disconnected, |frame| {
                     Error::Closed(super::Close::new(frame.code.into(), &frame.reason))
@@ -389,8 +542,10 @@ fn run(
             {
                 // Checked only after a read that found nothing, so bytes that
                 // waited in the buffer (the app was suspended) count first.
+                let heard = socket.get_ref().heard;
                 if readable
-                    && silence.is_some_and(|limit| socket.get_ref().heard.elapsed() >= limit)
+                    && (silence.is_some_and(|limit| heard.elapsed() >= limit)
+                        || pinger.dead(heard, Instant::now()))
                 {
                     return Err(Error::Silent);
                 }
@@ -405,12 +560,23 @@ fn run(
         // application commands against the state preceding that unfinished message.
         let fenced = !verified || socket.get_ref().boundary.is_partial();
         if !fenced {
+            let mut sent = false;
             for _ in 0..16 {
                 cancel.check()?;
                 let Ok(command) = commands.try_recv() else {
                     break;
                 };
                 socket.send(Message::Text(command.0.into()))?;
+                sent = true;
+            }
+            let probe = cancel.probe.swap(false, Ordering::AcqRel);
+            let now = Instant::now();
+            if pinger.due(now, socket.get_ref().heard, probe, sent) {
+                let payload = uuid::Uuid::new_v4().as_bytes()[..8]
+                    .try_into()
+                    .unwrap_or([0; 8]);
+                socket.send(Message::Ping(payload.to_vec().into()))?;
+                pinger.sent(payload, now);
             }
         }
         if !readable && (fenced || commands.is_empty()) {
@@ -418,6 +584,7 @@ fn run(
             let until = quiet
                 .into_iter()
                 .chain((!verified).then_some(deadline))
+                .chain(verified.then(|| pinger.wake_at(socket.get_ref().heard)))
                 .min();
             readable = wait(&socket.get_ref().socket, &cancel.bell, until)?;
         }

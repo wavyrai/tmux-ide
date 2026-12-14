@@ -218,6 +218,119 @@ describe("resident agent Home composition", () => {
     }
   });
 
+  it("wires the new-pane rows to the live session's focused pane", async () => {
+    const r = rig();
+    const binding = createApplicationShellBinding();
+    let focused: string | null = null;
+    const dispatch = vi.fn(async (command: { name: string; operationId?: string }) => ({
+      kind: "owner-action",
+      operationId: command.operationId,
+      result:
+        command.name === "workspace.chat.create"
+          ? { semanticPaneId: "pane.chat" }
+          : { semanticPaneId: "pane.split" },
+    }));
+    const current = {
+      ...r.generation,
+      status: "live",
+      connection: { workspaceName: "workspace.alpha" },
+      client: { dispatch },
+    } as unknown as OpenTuiGenerationHostSnapshot;
+    const selectPane = vi.fn();
+    const selectCreatedPane = vi.fn(async () => "selected" as const);
+    const setNote = vi.fn();
+    let dispose!: () => void;
+    const navigation = createRoot((close) => {
+      dispose = close;
+      return createApplicationHomeNavigationOwner({
+        // Production lists fleet sessions, which keeps only the base rows that are not sessions.
+        fleetCommands: () => [],
+        focusedPane: () => focused,
+        catalog: {
+          snapshot: () => ({ phase: "live", daemonInstanceId: "daemon", sessions: [], note: null }),
+          sessionNames: () => ["alpha"],
+        },
+        activeSurface: () => "terminals",
+        shell: binding.getSnapshot,
+        binding,
+        sessionOwner: () => ({
+          snapshot: () => current,
+          sessionName: () => "alpha",
+          open: async () => true,
+          dispose: async () => undefined,
+        }),
+        generationStarter: r.startGeneration,
+        startGeneration: r.startGeneration,
+        interaction: {
+          selectPane,
+          selectCreatedPane,
+          renamePane: vi.fn(async () => "renamed"),
+          newWindow: vi.fn(async () => "created"),
+          newAgent: vi.fn(async () => "created"),
+          splitPane: vi.fn(async () => "split"),
+          closePane: vi.fn(async () => "closed"),
+        },
+        rendererFocused: () => true,
+        setSurface: vi.fn(),
+        setNote,
+        observer: r.observer,
+      });
+    });
+    const terminal = { kind: "new-pane", pane: "terminal", direction: "down" } as const;
+    const chat = { kind: "new-pane", pane: "chat", direction: "right" } as const;
+    try {
+      expect(navigation.paletteCommands.commands()).toContainEqual(terminal);
+      expect(navigation.paletteCommands.disabledReason(terminal)).toBe("Select a live pane first");
+      // The pane menu's split still opens the list; its rows say why they are disabled.
+      expect(navigation.paletteCommands.disabledReason("new-pane-right")).toBeNull();
+      const tooLong = {
+        kind: "new-pane",
+        pane: "run",
+        direction: "right",
+        disabledReason: "Too long to run from here; paste it into a terminal",
+      } as const;
+      focused = "pane.exact";
+      expect(navigation.paletteCommands.disabledReason(tooLong)).toBe(tooLong.disabledReason);
+      focused = null;
+      navigation.paletteCommands.activate(terminal, "keyboard");
+      expect(dispatch).not.toHaveBeenCalled();
+      focused = "pane.exact";
+      expect(navigation.paletteCommands.disabledReason(terminal)).toBeNull();
+      navigation.paletteCommands.activate(terminal, "keyboard");
+      await vi.waitFor(() => expect(setNote).toHaveBeenLastCalledWith("split pane down"));
+      expect(dispatch).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          name: "workspace.window.split",
+          input: {
+            workspaceName: "workspace.alpha",
+            semanticPaneId: "pane.exact",
+            direction: "down",
+          },
+        }),
+      );
+      // A pane just created is selected once the layout lists it.
+      expect(selectCreatedPane).toHaveBeenLastCalledWith("pane.split");
+      navigation.paletteCommands.activate(chat, "keyboard");
+      await vi.waitFor(() => expect(setNote).toHaveBeenLastCalledWith("Started a chat"));
+      expect(dispatch).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          name: "workspace.chat.create",
+          operationId: expect.any(String),
+          input: {
+            target: { workspaceName: "workspace.alpha", semanticPaneId: "pane.exact" },
+            harness: "claude-code",
+            placement: "right",
+          },
+        }),
+      );
+      expect(selectCreatedPane).toHaveBeenLastCalledWith("pane.chat");
+    } finally {
+      dispose();
+      binding.dispose();
+      r.dispose();
+    }
+  });
+
   it("waits for semantic details after terminal-first cross-session attach, then selects the exact agent", async () => {
     const r = rig();
     r.setSessionName("beta");

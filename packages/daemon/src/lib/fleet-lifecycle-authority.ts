@@ -253,6 +253,15 @@ export class FleetLifecycleAuthority {
         "agent_not_found",
         "Agent identity is no longer live.",
       );
+    // #896: a chat pane is an agent through its stamp, but its placeholder is
+    // not the agent. Stop and restart would interrupt or replace the
+    // placeholder and clear the chat's stamp; the chat's own Stop and close
+    // stop it. Killing the pane stays: it is the chat's close path.
+    if (pane.chat && input.mutation !== "kill")
+      throw new FleetLifecycleAuthorityError(
+        "chat_pane",
+        "Chats are stopped from the chat itself.",
+      );
     if (input.mutation === "stop") await this.#stopAgent(pane.runtimePaneId);
     else if (input.mutation === "restart") {
       prepareTmuxTruecolorEnvironment(this.#runTmux, session.name);

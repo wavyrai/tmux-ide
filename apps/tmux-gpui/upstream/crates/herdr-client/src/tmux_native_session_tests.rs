@@ -52,6 +52,7 @@ fn fixture() -> (TcpListener, ConnectOptions) {
             descriptor,
             origin: "http://127.0.0.1:4000".into(),
             host_client_id: "native.test".into(),
+            upgrade: Default::default(),
         },
     )
 }
@@ -815,3 +816,181 @@ fn a_source_closed_fault_retires_only_its_pane_until_none_is_left() {
     until(|| matches!(session.drain().unwrap().status, Status::Failed(_)).then_some(()));
     peer.join().unwrap();
 }
+
+fn ready_in_place(socket: &mut WebSocket<TcpStream>, panes: &[&str]) {
+    send(
+        socket,
+        json!({"type":"ready","protocolVersion":2,"daemonInstanceId":INSTANCE,
+        "requestId":REQUEST,"panes":panes,"effectiveViewerMode":"read-only","topologyInPlace":true}),
+    );
+}
+fn delivery_ready(socket: &mut WebSocket<TcpStream>, pane: &str) {
+    send(
+        socket,
+        json!({"type":"terminal-delivery-ready","pane":pane,"negotiation":{"accepted":true,
+        "negotiated":{"protocolVersion":1,"encoding":"semantic-compact-v1","richPlacements":true,
+        "generation":INSTANCE,"deliveryNonce":NONCE,"alternateScreenProjection":null}}}),
+    );
+}
+#[allow(clippy::result_large_err)] // tungstenite fixes this callback's error type.
+fn accept_in_place(listener: TcpListener, panes: &[&str]) -> WebSocket<TcpStream> {
+    let (stream, _) = listener.accept().unwrap();
+    stream.set_read_timeout(Some(WAIT)).unwrap();
+    let mut socket =
+        tungstenite::accept_hdr(stream, |_request: &Request, mut response: Response| {
+            response.headers_mut().insert(
+                "Sec-WebSocket-Protocol",
+                tmux_stream::SUBPROTOCOL.parse().unwrap(),
+            );
+            Ok(response)
+        })
+        .unwrap();
+    let _redeem = socket.read().unwrap();
+    ready_in_place(&mut socket, panes);
+    for pane in panes {
+        delivery_ready(&mut socket, pane);
+    }
+    socket
+}
+
+/// #723, capability 119: another tmux client closes pane.b and splits in
+/// pane.c. The stream stays open: pane.b's state is dropped, pane.c is
+/// negotiated and seeded as at open and acknowledged, pane.a keeps updating,
+/// and the frame reaches the control queue ahead of what follows it.
+#[test]
+fn a_pane_change_in_place_drops_the_removed_pane_and_seeds_the_added_one() {
+    let (listener, options) = fixture_panes(&["pane.a", "pane.b"]);
+    let (acked_tx, acked_rx) = bounded(1);
+    let peer = thread::spawn(move || {
+        let mut socket = accept_in_place(listener, &["pane.a", "pane.b"]);
+        transaction_on(&mut socket, "pane.a", 0, false);
+        ack(&mut socket, 0);
+        transaction_on(&mut socket, "pane.b", 0, false);
+        ack(&mut socket, 0);
+        // The daemon may say the pane's source closed just before the frame.
+        send(
+            &mut socket,
+            json!({"type":"terminal-delivery-fault","pane":"pane.b","fault":{
+            "type":"terminal.delivery.fault","reason":"source-closed","message":"private",
+            "deliveryNonce":NONCE}}),
+        );
+        send(
+            &mut socket,
+            json!({"type":"topology","topologyEpoch":3,"panes":["pane.a","pane.c"],
+            "removed":["pane.b"],"added":["pane.c"]}),
+        );
+        delivery_ready(&mut socket, "pane.c");
+        transaction_on(&mut socket, "pane.c", 0, false);
+        ack(&mut socket, 0);
+        transaction_on(&mut socket, "pane.a", 1, false);
+        ack(&mut socket, 1);
+        acked_tx.send(()).unwrap();
+        let _ = socket.read();
+    });
+    let session = NativeSession::spawn(options, "workspace".into()).unwrap();
+    let mut controls = Vec::new();
+    let last = until(|| {
+        // Revisions first, then the drain: the control precedes its seeds.
+        let seeded =
+            revision(&session, "pane.a") == Some(2) && revision(&session, "pane.c") == Some(1);
+        let updates = session.drain().unwrap();
+        assert!(
+            !matches!(updates.status, Status::Failed(_)),
+            "the stream failed"
+        );
+        controls.extend(updates.controls.iter().map(|raw| raw.get().to_owned()));
+        seeded.then_some(updates)
+    });
+    assert_eq!(
+        revision(&session, "pane.b"),
+        None,
+        "the removed pane was kept"
+    );
+    assert!(last.unavailable.is_empty(), "{:?}", last.unavailable);
+    let frames: Vec<Value> = (controls.iter())
+        .map(|raw| serde_json::from_str(raw).unwrap())
+        .collect();
+    assert_eq!(
+        frames,
+        [
+            json!({"type":"topology","topologyEpoch":3,"panes":["pane.a","pane.c"],
+            "removed":["pane.b"],"added":["pane.c"]})
+        ]
+    );
+    // Every seed and update was acknowledged, the added pane's included.
+    acked_rx.recv_timeout(WAIT).unwrap();
+    drop(session);
+    peer.join().unwrap();
+}
+
+/// A pane that left in place and comes back under the same id is a new pane:
+/// it is negotiated again, which a pane already in the stream never may be.
+#[test]
+fn a_pane_id_that_returns_is_negotiated_again() {
+    let (listener, options) = fixture_panes(&["pane.a", "pane.b"]);
+    // The peer takes each next step only after the session was seen in the
+    // state before it, so no state is judged from a poll that the next step
+    // has already overtaken.
+    let (seen_tx, seen_rx) = bounded::<&str>(1);
+    let peer = thread::spawn(move || {
+        let seen = |step: &str| assert_eq!(seen_rx.recv_timeout(WAIT), Ok(step));
+        let mut socket = accept_in_place(listener, &["pane.a", "pane.b"]);
+        transaction_on(&mut socket, "pane.b", 0, false);
+        ack(&mut socket, 0);
+        seen("seeded");
+        send(
+            &mut socket,
+            json!({"type":"topology","topologyEpoch":1,"panes":["pane.a"],"removed":["pane.b"],"added":[]}),
+        );
+        seen("removed");
+        send(
+            &mut socket,
+            json!({"type":"topology","topologyEpoch":2,"panes":["pane.a","pane.b"],"removed":[],"added":["pane.b"]}),
+        );
+        delivery_ready(&mut socket, "pane.b");
+        transaction_on(&mut socket, "pane.b", 0, false);
+        ack(&mut socket, 0);
+        seen("seeded again");
+        // A second negotiation for a pane that is in the stream is refused.
+        delivery_ready(&mut socket, "pane.b");
+        let _ = socket.read();
+    });
+    let session = NativeSession::spawn(options, "workspace".into()).unwrap();
+    let mut controls = Vec::new();
+    let mut reach = |step: &'static str, want: Option<u64>| {
+        until(|| {
+            // Read the revision before draining. The worker queues a topology
+            // control before it commits that topology's seed, so a control
+            // that belongs to this step is already in the mailbox this drain
+            // empties. Read after the drain, the step could end with its
+            // control still queued, and the control would be lost.
+            let at = revision(&session, "pane.b");
+            let updates = session.drain().unwrap();
+            assert!(
+                !matches!(updates.status, Status::Failed(_)),
+                "failed before {step}: {:?}",
+                updates.status
+            );
+            controls.extend(updates.controls);
+            (at == want).then_some(())
+        });
+        seen_tx.send(step).unwrap();
+    };
+    reach("seeded", Some(1));
+    reach("removed", None);
+    reach("seeded again", Some(1));
+    until(|| matches!(session.drain().unwrap().status, Status::Failed(_)).then_some(()));
+    let frames: Vec<Value> = (controls.iter())
+        .map(|raw| serde_json::from_str(raw.get()).unwrap())
+        .collect();
+    assert_eq!(
+        frames,
+        [
+            json!({"type":"topology","topologyEpoch":1,"panes":["pane.a"],"removed":["pane.b"],"added":[]}),
+            json!({"type":"topology","topologyEpoch":2,"panes":["pane.a","pane.b"],"removed":[],"added":["pane.b"]}),
+        ]
+    );
+    peer.join().unwrap();
+}
+#[path = "tmux_native_session_updated_tests.rs"]
+mod updated;

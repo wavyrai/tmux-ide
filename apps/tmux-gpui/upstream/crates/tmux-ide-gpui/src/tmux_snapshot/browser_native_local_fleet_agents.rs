@@ -8,6 +8,8 @@ pub(in super::super) struct AgentRoute<'a> {
     pub incarnation: uuid::Uuid,
     pub catalog: Option<&'a FleetCatalog>,
     pub source: Option<CatalogSource>,
+    /// Away and being retried: its agent rows stay as last known (card #885).
+    pub reconnecting: bool,
 }
 impl Gate {
     pub(in super::super) fn agent_routes(&self) -> Result<Vec<AgentRoute<'_>>, Error> {
@@ -47,6 +49,9 @@ impl Gate {
                         incarnation: *incarnation,
                         catalog,
                         source,
+                        reconnecting: self.recovery.away(machine).is_some()
+                            && !self.disconnected.contains(machine)
+                            && !self.conflict,
                     }
                 })
                 .collect())
@@ -55,6 +60,54 @@ impl Gate {
         {
             Ok(Vec::new())
         }
+    }
+}
+impl Gate {
+    /// The machines whose daemons push agent changes now: `selected` when its
+    /// own lane does (`selected_push`), and each saved machine whose catalog
+    /// lane in the fleet pool does. And whether any of those lanes sent a
+    /// notice since the last call (card #876).
+    pub(in super::super) fn agent_push(
+        &self,
+        selected: &str,
+        selected_push: bool,
+    ) -> Result<(BTreeSet<String>, bool), Error> {
+        let mut pushing = BTreeSet::new();
+        if selected_push {
+            pushing.insert(selected.to_owned());
+        }
+        let mut notified = false;
+        #[cfg(unix)]
+        if let Some(registry) = &self.registry {
+            let mut registry = registry
+                .lock()
+                .map_err(|_| Error::Invalid("fleet owner closed"))?;
+            for (machine, (_, incarnation)) in &self.labels {
+                if machine == selected {
+                    continue;
+                }
+                let (push, notice) = registry.agent_push(machine, *incarnation);
+                if push {
+                    pushing.insert(machine.clone());
+                }
+                notified |= notice;
+            }
+        }
+        Ok((pushing, notified))
+    }
+}
+#[cfg(all(test, unix))]
+impl Gate {
+    /// A saved machine `id` on Home, behind `registry`, as a reconcile would
+    /// leave it. For tests.
+    pub(in crate::tmux_snapshot) fn install_test_route(
+        &mut self,
+        registry: Handle,
+        id: &str,
+        incarnation: uuid::Uuid,
+    ) {
+        self.registry = Some(registry);
+        self.labels.insert(id.into(), ("Saved".into(), incarnation));
     }
 }
 impl Local {
@@ -121,3 +174,54 @@ impl Local {
         Ok(false)
     }
 }
+/// For tests: saved machine `machine` with its last catalog, whose lane just
+/// ended with the daemon's Close frame, so it is away and being retried.
+#[cfg(test)]
+impl Gate {
+    pub(in super::super) fn away_for_test(
+        &mut self,
+        machine: &str,
+        label: &str,
+        incarnation: uuid::Uuid,
+        catalog: FleetCatalog,
+    ) {
+        use herdr_client::tmux_daemon::{CatalogWatchError, Error as DaemonError};
+        self.labels
+            .insert(machine.into(), (label.into(), incarnation));
+        self.catalogs.insert(machine.into(), catalog);
+        self.agent_groups.insert(machine.into(), true);
+        self.failed.insert(machine.into());
+        self.recovery.failed(
+            machine,
+            incarnation,
+            &DaemonError::CatalogWatch(Box::new(CatalogWatchError::Closed)),
+            Instant::now(),
+        );
+    }
+}
+/// For tests: saved machine `machine` stops being retried, by a failure only
+/// the user can fix or by the user disconnecting it.
+#[cfg(test)]
+impl Gate {
+    pub(in super::super) fn give_up_for_test(
+        &mut self,
+        machine: &str,
+        incarnation: uuid::Uuid,
+        disconnected: bool,
+    ) {
+        use herdr_client::tmux_daemon::Error as DaemonError;
+        if disconnected {
+            self.disconnected.insert(machine.into());
+        } else {
+            self.recovery.failed(
+                machine,
+                incarnation,
+                &DaemonError::RequestStatus(401),
+                Instant::now(),
+            );
+        }
+    }
+}
+#[cfg(all(test, unix))]
+#[path = "browser_native_local_fleet_agents_tests.rs"]
+mod tests;

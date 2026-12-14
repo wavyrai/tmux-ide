@@ -27,6 +27,14 @@ pub(super) fn shortcut(key: &Keystroke) -> Option<Shortcut> {
             _ => {}
         }
     }
+    // ⌥ splits without asking what the new pane should be (#922).
+    if m.alt && key.key == "d" {
+        return Some(if m.shift {
+            Shortcut::SplitDown
+        } else {
+            Shortcut::SplitRight
+        });
+    }
     if m.shift && !m.alt && key.key == "enter" {
         return Some(Shortcut::Zoom);
     }
@@ -164,6 +172,7 @@ impl SnapshotView {
                         },
                         _ => pane_actions::Action::NewWindow,
                     };
+                    self.new_pane.plain = event.keystroke.modifiers.alt;
                     self.dispatch_captured_pane_action(&target, action, window, cx);
                 }
             }

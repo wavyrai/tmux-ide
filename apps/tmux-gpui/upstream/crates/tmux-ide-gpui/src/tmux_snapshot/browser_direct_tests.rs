@@ -80,6 +80,7 @@ fn state() -> browser::State {
             browser_icon: None,
             display_name_source: None,
             window_label: None,
+            largest_window: None,
         }],
         panes: vec![browser::Choice {
             id: "pane".into(),
@@ -89,6 +90,7 @@ fn state() -> browser::State {
             browser_icon: None,
             display_name_source: None,
             window_label: Some("Editor".into()),
+            largest_window: None,
         }],
         ..Default::default()
     }
@@ -279,7 +281,7 @@ fn local_history_scroll_only_changes_selected_rows_and_never_mutates_canonical()
         .materialized()
         .unwrap()
         .iter()
-        .zip(source.history.materialized().unwrap())
+        .zip(source.history.materialized().unwrap().iter())
     {
         assert!(Arc::ptr_eq(before, after));
     }
@@ -582,7 +584,7 @@ fn titlebar_status_says_inactive_in_background_and_connecting_until_granted() {
             false,
             false,
             1,
-            "Window inactive — activate tmux-ide to type",
+            "Window inactive — activate Tmux IDE to type",
         ),
         (false, true, 2, "Connecting…"),
         (true, true, 3, "Connected"),
@@ -590,7 +592,7 @@ fn titlebar_status_says_inactive_in_background_and_connecting_until_granted() {
             false,
             false,
             4,
-            "Window inactive — activate tmux-ide to type",
+            "Window inactive — activate Tmux IDE to type",
         ),
     ] {
         assert!(
@@ -610,7 +612,7 @@ fn foreground_change_alone_refreshes_the_cached_status() {
     assert!(adapter.apply(&mut s, &shown, false, true, 4, 0).unwrap());
     assert_eq!(s.status, "Connecting…");
     assert!(adapter.apply(&mut s, &shown, false, false, 4, 1).unwrap());
-    assert_eq!(s.status, "Window inactive — activate tmux-ide to type");
+    assert_eq!(s.status, "Window inactive — activate Tmux IDE to type");
 }
 
 /// #649: while the frame and the pane layout disagree (a resize or a split
@@ -625,4 +627,120 @@ fn a_frame_out_of_step_with_the_layout_says_it_is_updating() {
     assert_eq!(s.status, "Updating the terminal layout…");
     assert!(!s.input_ready);
     assert_eq!(crate::tmux_snapshot::connection::jargon(&s.status), None);
+}
+
+/// Capability 122: a partial history wants its older rows as the view nears
+/// the oldest loaded row, or while a restore waits; never a complete or
+/// projected history, the alternate screen, or past the rows the scrollback
+/// can show.
+#[test]
+fn a_partial_history_asks_for_older_rows_near_its_oldest_loaded_row() {
+    use herdr_client::tmux_delivery::{DeferredHistory, History, PartialHistory};
+    use herdr_client::tmux_history::{Scope, Scroll};
+    let with = |loaded: usize, unloaded: usize, alternate: bool| {
+        let mut s = Snapshot::clone(&snapshot());
+        let row = s.grid[0].clone();
+        s.history = History::Partial(PartialHistory {
+            unloaded: DeferredHistory {
+                rows: unloaded,
+                digest: "0".repeat(16),
+            },
+            loaded: vec![row; loaded].into(),
+        });
+        s.modes.alternate_screen = alternate;
+        Arc::new(s)
+    };
+    let scope = Scope {
+        lifetime: 1,
+        workspace_name: "workspace".into(),
+        pane: "pane".into(),
+        generation: "generation".into(),
+        incarnation: "pane:1".into(),
+    };
+    let presentation = |s: Arc<Snapshot>, scroll: Option<Scroll>| {
+        let mut p = NativePresentation::new("scope", "workspace");
+        p.viewport.update(scope.clone(), s);
+        if let Some(scroll) = scroll {
+            p.viewport.scroll(scroll);
+        }
+        p
+    };
+    // At the bottom of 200 loaded rows: not yet.
+    assert!(!presentation(with(200, 300, false), None).history_wanted());
+    // Scrolled to within a screen (2 rows here) of the oldest loaded row.
+    assert!(presentation(with(200, 300, false), Some(Scroll::Wheel(196))).history_wanted());
+    assert!(!presentation(with(200, 300, false), Some(Scroll::Wheel(195))).history_wanted());
+    // Nothing unloaded, the alternate screen, or the scrollback already full.
+    assert!(!presentation(with(200, 0, false), Some(Scroll::Home)).history_wanted());
+    assert!(!presentation(with(200, 300, true), Some(Scroll::Home)).history_wanted());
+    let full = herdr_client::tmux_history::MAX_ROWS;
+    assert!(!presentation(with(full, 300, false), Some(Scroll::Home)).history_wanted());
+    assert!(presentation(with(full - 1, 300, false), Some(Scroll::Home)).history_wanted());
+    // A restore waits for the rows the scrollback can show.
+    let mut waiting = presentation(with(200, 300, false), None);
+    waiting.pending_restore = Some(("token".into(), 0));
+    assert!(waiting.history_wanted());
+    assert!(!history_ready(&with(200, 300, false), 200));
+    assert!(history_ready(&with(full, 300, false), full));
+    assert!(!history_ready(&with(full - 1, 300, false), full - 1));
+    assert!(history_ready(&with(200, 0, false), 200));
+    // The scrollback is full by its byte bound: older rows would not show.
+    assert!(history_ready(&with(300, 300, false), 250));
+    // A projection never asks: it materializes instead.
+    let mut projected = Snapshot::clone(&snapshot());
+    projected.history = History::Deferred(DeferredHistory {
+        rows: 300,
+        digest: "0".repeat(16),
+    });
+    assert!(!presentation(Arc::new(projected), Some(Scroll::Home)).history_wanted());
+}
+
+/// Capability 122: once the scrollback is full by its byte bound, rows older
+/// than it would never show, so none are asked for.
+#[test]
+fn a_full_scrollback_asks_for_no_older_rows() {
+    use herdr_client::tmux_delivery::{DeferredHistory, History, PartialHistory};
+    use herdr_client::tmux_history::{Scope, Scroll};
+    // 20 screen rows of 4096 columns, and wide history rows of a colour a
+    // cell (about 53 KiB each): a few more than the byte bound holds, so the
+    // view at the top of the scrollback is within a screen of the oldest
+    // loaded row and only the byte bound keeps it from asking.
+    let blank = json!([0, [[4096, " ", 1, 0, 0, 0]]]);
+    let rainbow: Vec<_> = (0..4096)
+        .map(|i| json!([1, "x", 1, [2, i * 4099 % 16_777_216], 0, 0]))
+        .collect();
+    let value = json!({"v":1,"k":"terminal-semantic-compact","f":"s","r":0,"s":[4096,20,vec![blank; 20],
+        [[0, rainbow]],[0,0,0,"block",0],[0,0,0,0,0,0,1,0,null,null,0],[],["authoritative-stream","observed-from-start"]]});
+    let Update::Seed { mut snapshot, .. } =
+        decode_compact(&serde_json::to_vec(&value).unwrap()).unwrap()
+    else {
+        panic!("seed")
+    };
+    let wide = snapshot.history.materialized().unwrap()[0].clone();
+    let fit = herdr_client::tmux_history::MAX_BYTES / wide.heap_bytes();
+    let loaded = vec![wide; fit + 5].into();
+    snapshot.history = History::Partial(PartialHistory {
+        unloaded: DeferredHistory {
+            rows: 300,
+            digest: "0".repeat(16),
+        },
+        loaded,
+    });
+    let snapshot = Arc::new(snapshot);
+    let mut p = NativePresentation::new("scope", "workspace");
+    p.viewport.update(
+        Scope {
+            lifetime: 1,
+            workspace_name: "workspace".into(),
+            pane: "pane".into(),
+            generation: "generation".into(),
+            incarnation: "pane:1".into(),
+        },
+        snapshot.clone(),
+    );
+    p.viewport.scroll(Scroll::Home);
+    let shown = p.viewport.history_len();
+    assert_eq!(shown, fit);
+    assert!(!p.history_wanted());
+    assert!(history_ready(&snapshot, shown));
 }

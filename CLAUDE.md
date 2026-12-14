@@ -83,7 +83,7 @@ Always `tmux-ide validate --json` after config mutations. When helping a user de
   - `lib/` — app-config (THE typed config: keys/theme/updater/notifications/restore/updates/integrations; `TMUX_IDE_CONFIG` path override), restore, worktree, update(+check), agent-discovery, skill-sync, project-registry.
   - `command-center/` — HTTP API (secondary surface).
 - `packages/tmux-bridge` (process helpers) · `packages/contracts` (workspace + compatibility schemas) · `skill/SKILL.md` (the agent-facing manual, version-marked, synced to `~/.claude/skills/tmux-ide/` by postinstall / `tmux-ide update` / `tmux-ide skill-sync` / `integration install`).
-- `docs/` — the website (Next/fumadocs). Gate: `pnpm docs:build`.
+- `docs/` — the docs pages (`docs/content/docs`), the installers (`docs/public`) and a docs-only preview app (Next/fumadocs). tmux-ide.com is built elsewhere and pulls these from `main`. Gate: `pnpm docs:build`.
 
 ## Conventions & hard-won gotchas
 
@@ -105,5 +105,5 @@ pnpm install --frozen-lockfile
 pnpm lint && pnpm format:check && pnpm test && pnpm pack:check   # or: pnpm check
 pnpm build            # bin/cli.js
 bun scripts/build-tui.mjs   # the compiled TUI binary (artifact, gitignored)
-pnpm docs:build       # website
+pnpm docs:build       # docs preview app
 ```

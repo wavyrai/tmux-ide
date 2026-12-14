@@ -1,4 +1,9 @@
-import { isNativeBootstrapCapture, type NativeGridCapture } from "../mirror/native-grid-capture.ts";
+import {
+  isNativeBootstrapCapture,
+  type NativeGridCapture,
+  type NativeGridCaptureRow,
+  type NativeHistoryPiece,
+} from "../mirror/native-grid-capture.ts";
 import { projectNativeGridRow } from "../mirror/native-grid-projection.ts";
 import type { MirrorObservedTerminalModes } from "../mirror/events.ts";
 import { Terminal } from "@tmux-ide/xterm-headless";
@@ -11,10 +16,11 @@ import type {
   TerminalReplicaSnapshot,
 } from "@tmux-ide/contracts";
 import { createProjectedTerminalReplicaRowBuilder } from "@tmux-ide/core";
-import type {
-  TerminalInterpreterBackend,
-  TerminalInterpreterBackendFactoryOptions,
-  TerminalInterpreterBackendProjection,
+import {
+  DAEMON_HISTORY_ROW_CAP,
+  type TerminalInterpreterBackend,
+  type TerminalInterpreterBackendFactoryOptions,
+  type TerminalInterpreterBackendProjection,
 } from "./terminal-interpreter-backend.ts";
 
 /** Pinned xterm 6 adapter and the rollback oracle for native backends. */
@@ -23,6 +29,9 @@ export class XtermTerminalInterpreterBackend implements TerminalInterpreterBacke
   readonly #terminal: Terminal;
   readonly #rowCache = new WeakMap<object, CachedRow>();
   #scrollEpoch = 0;
+  readonly #historyLimit: number;
+  #collecting = false;
+  #lastYbase: number | null = null;
   #lastScrollEpoch = 0;
   #lastViewportY = 0;
   #lastBufferType = "normal";
@@ -34,13 +43,24 @@ export class XtermTerminalInterpreterBackend implements TerminalInterpreterBacke
   #nativeModesObserved = false;
   #historyProjectionInvalidated = false;
   #scrollOnClear: boolean | undefined;
+  /** #873: tmux history rows older than the oldest row held (see omittedHistory). */
+  #omittedHistory = 0;
+  /** #873: the most history rows held; rows pushed past it count as left out. */
+  readonly #historyRowCap: number;
 
   constructor(options: TerminalInterpreterBackendFactoryOptions) {
+    const historyLimit = options.historyLimit ?? options.scrollback;
+    this.#historyLimit = historyLimit;
+    this.#historyRowCap = options.historyRowCap ?? DAEMON_HISTORY_ROW_CAP;
     this.#terminal = new Terminal({
       cols: options.cols,
       rows: options.rows,
-      scrollback: options.scrollback,
-      tmuxHistoryLimit: options.historyLimit ?? options.scrollback,
+      // One row of headroom over what the replica may hold (the limit, or a
+      // larger captured history): xterm must not recycle the row a scroll
+      // adds before #collectHistory sees it.
+      scrollback:
+        historyLimit > 0 ? Math.max(options.scrollback, historyLimit) + 1 : options.scrollback,
+      tmuxHistoryLimit: historyLimit,
       allowProposedApi: true,
     });
     this.#terminal.loadAddon(new Unicode11Addon());
@@ -81,7 +101,9 @@ export class XtermTerminalInterpreterBackend implements TerminalInterpreterBacke
     this.#terminal.onScroll(() => {
       // tmux retains normal history while alternate rows scroll independently.
       // Neither captured nor live alternate scrolling may trim that history.
-      if (this.#terminal.buffer.active.type === "normal") this.#scrollEpoch += 1;
+      if (this.#terminal.buffer.active.type !== "normal") return;
+      this.#scrollEpoch += 1;
+      this.#collectHistory();
     });
     const core = (
       this.#terminal as unknown as {
@@ -92,6 +114,113 @@ export class XtermTerminalInterpreterBackend implements TerminalInterpreterBacke
       this.#terminal.dispose();
       throw new Error("Unsupported @tmux-ide/xterm-headless private API shape");
     }
+  }
+
+  /**
+   * tmux at its history-limit collects the oldest tenth of history before a
+   * scroll would pass it (grid_collect_history), so its history_size moves
+   * between 0.9 and 1.0 of the limit. Recycling one row at a time instead kept
+   * the replica at the limit, and the owner's history-size check then reseeded
+   * the whole pane each time its output paused. The projection reports the
+   * collection as an ordinary history trim.
+   */
+  startHistoryCollection(): void {
+    this.#collecting = true;
+    this.#enforceRowCap();
+    this.#lastYbase = this.#normalBuffer()?.ybase ?? null;
+  }
+
+  historyRowCap(): number {
+    return this.#historyRowCap;
+  }
+
+  /**
+   * #873: hold at most #historyRowCap history rows. The oldest rows past it
+   * are dropped here and counted as left out, so tmux's history size is still
+   * the rows held plus the rows left out. tmux itself keeps them.
+   */
+  #enforceRowCap(): void {
+    const buffer = this.#normalBuffer();
+    if (!buffer || buffer.ybase <= this.#historyRowCap) return;
+    const extra = buffer.ybase - this.#historyRowCap;
+    buffer.lines.trimStart(extra);
+    buffer.ybase -= extra;
+    buffer.ydisp = Math.max(0, buffer.ydisp - extra);
+    this.#setOmittedHistory(this.#omittedHistory + extra);
+    // No projection invalidation: the incremental projection reads a trim at
+    // the old end like tmux's own collection, so a scroll at the cap stays a
+    // one-row delta. Seeds and prepends invalidate on their own.
+  }
+
+  #normalBuffer() {
+    return (
+      this.#terminal as unknown as {
+        _core?: {
+          buffers?: {
+            normal?: {
+              ybase: number;
+              ydisp: number;
+              lines: {
+                length: number;
+                maxLength: number;
+                trimStart(count: number): void;
+                get(index: number): { isWrapped: boolean } | undefined;
+                splice(start: number, deleteCount: number, ...items: NativeImportLine[]): void;
+              };
+            };
+          };
+        };
+      }
+    )._core?.buffers?.normal;
+  }
+
+  omittedHistory(): number {
+    return this.#omittedHistory;
+  }
+
+  /**
+   * The parser's own erase-in-display collection counts only the rows held.
+   * While tmux holds older rows than these, turn it off: #collectHistory then
+   * collects after each of the erase's scrolls instead, which leaves the same
+   * rows as tmux's collection before it.
+   */
+  #setOmittedHistory(count: number): void {
+    this.#omittedHistory = count;
+    this.#terminal.options.tmuxHistoryLimit =
+      count > 0 ? Number.MAX_SAFE_INTEGER : this.#historyLimit;
+  }
+
+  #collectHistory(): void {
+    const buffer = this.#normalBuffer();
+    if (!buffer) return;
+    const before = this.#lastYbase;
+    const limit = this.#historyLimit;
+    const omitted = this.#omittedHistory;
+    // Only a plain one-row scroll from at or above the limit is collected
+    // here. ED2 collects before its own scrolls (one-column.patch), and any
+    // other change (reset, resize, a capped ring) is left alone: a history
+    // that still differs from tmux is caught by the owner's size check.
+    // tmux's history size counts the rows a native seed left out, and its
+    // collection drops the oldest rows: those first, then rows held.
+    if (
+      this.#collecting &&
+      limit > 0 &&
+      before !== null &&
+      omitted + before >= limit &&
+      buffer.ybase === before + 1
+    ) {
+      const collected = Math.min(omitted + buffer.ybase, Math.max(1, Math.floor(limit / 10)));
+      const fromOmitted = Math.min(omitted, collected);
+      if (fromOmitted > 0) this.#setOmittedHistory(omitted - fromOmitted);
+      const trim = collected - fromOmitted;
+      if (trim > 0) {
+        buffer.lines.trimStart(trim);
+        buffer.ybase -= trim;
+        buffer.ydisp = Math.max(0, buffer.ydisp - trim);
+      }
+    }
+    if (this.#collecting) this.#enforceRowCap();
+    this.#lastYbase = buffer.ybase;
   }
 
   get cols(): number {
@@ -169,6 +298,8 @@ export class XtermTerminalInterpreterBackend implements TerminalInterpreterBacke
     const cell = this.#terminal.buffer.active.getNullCell() as unknown as NativeImportCell;
     if (typeof cell.setFromCharData !== "function")
       throw new Error("Unsupported @tmux-ide/xterm-headless 6 native cell shape");
+    const omitted = snapshot.omittedHistory ?? 0;
+    if (!Number.isSafeInteger(omitted) || omitted < 0) return false;
     if (buffer.lines.maxLength < snapshot.grid.length) return false;
     buffer.lines.length = 0;
     for (let index = 0; index < snapshot.grid.length; index++) {
@@ -216,8 +347,64 @@ export class XtermTerminalInterpreterBackend implements TerminalInterpreterBacke
       1,
     )!.cells[0]!;
     [handler._curAttrData.fg, handler._curAttrData.bg] = nativeImportAttributes(current);
+    this.#setOmittedHistory(omitted);
     this.#historyProjectionInvalidated = true;
     return true;
+  }
+
+  prependNativeHistory(piece: NativeHistoryPiece): boolean {
+    const omitted = this.#omittedHistory;
+    const buffer = this.#normalBuffer();
+    if (
+      !buffer ||
+      omitted <= 0 ||
+      this.#terminal.buffer.active.type !== "normal" ||
+      piece.cols !== this.cols ||
+      piece.historySize !== omitted + buffer.ybase ||
+      !Number.isSafeInteger(piece.firstRow) ||
+      piece.firstRow < 0 ||
+      piece.firstRow >= omitted ||
+      piece.firstRow + piece.rows.length < omitted ||
+      !this.canImportNativeGrid()
+    )
+      return false;
+    // Rows numbered below the oldest row held; a piece can overlap rows held.
+    const count = omitted - piece.firstRow;
+    if (buffer.lines.length + count > buffer.lines.maxLength) return false;
+    const lines = piece.rows
+      .slice(0, count)
+      .map((row, index) =>
+        this.#nativeLine(row, index > 0 && (piece.rows[index - 1]!.flags & 1) !== 0),
+      );
+    // In slices: one call with every row as an argument can exceed the stack.
+    for (let offset = 0; offset < lines.length; offset += 4096)
+      buffer.lines.splice(offset, 0, ...lines.slice(offset, offset + 4096));
+    // The import marked the row that was oldest as unwrapped: it had no row before it.
+    const boundary = buffer.lines.get(count);
+    if (boundary) boundary.isWrapped = (piece.rows[count - 1]!.flags & 1) !== 0;
+    buffer.ybase += count;
+    buffer.ydisp += count;
+    if (this.#lastYbase !== null) this.#lastYbase += count;
+    this.#setOmittedHistory(piece.firstRow);
+    this.#enforceRowCap();
+    this.#historyProjectionInvalidated = true;
+    return true;
+  }
+
+  /** One native row as a parser line, as importNativeGrid writes it. */
+  #nativeLine(source: NativeGridCaptureRow, wrapped: boolean): NativeImportLine {
+    const buffer = (this.#terminal.buffer.active as unknown as { _buffer: NativeImportBuffer })
+      ._buffer;
+    const cell = this.#terminal.buffer.active.getNullCell() as unknown as NativeImportCell;
+    const row = projectNativeGridRow(source, this.cols, 0, wrapped)!;
+    const line = buffer.getBlankLine(undefined, row.wrapped);
+    for (let column = 0; column < row.cells.length; column++) {
+      const projected = row.cells[column]!;
+      cell.setFromCharData([0, projected.grapheme, projected.width, 0]);
+      [cell.fg, cell.bg] = nativeImportAttributes(projected);
+      line.setCell(column, cell);
+    }
+    return line;
   }
 
   prioritizeNextWrite(): void {
@@ -580,14 +767,16 @@ function projectRowCached(
 ): TerminalReplicaRow {
   const line = buffer.getLine(index);
   const cacheKey = (line as unknown as { _line?: object } | undefined)?._line ?? line;
+  let signature: string | null = null;
   if (line && cacheKey) {
     const data = lineData(line);
-    const combined = lineCombinedSignature(line);
+    signature = data ? lineDataSignature(data) : null;
     const prior = cache.get(cacheKey);
     if (
       prior &&
-      rawRowsEqual(prior.data, data) &&
-      prior.combined === combined &&
+      signature !== null &&
+      prior.signature === signature &&
+      prior.combined === lineCombinedSignature(line) &&
       prior.wrapped === line.isWrapped
     )
       return prior.row;
@@ -615,9 +804,9 @@ function projectRowCached(
     );
   }
   const row = builder.finish(line?.isWrapped ?? false);
-  if (line && cacheKey)
+  if (line && cacheKey && signature !== null)
     cache.set(cacheKey, {
-      data: lineData(line)?.slice() ?? null,
+      signature,
       combined: lineCombinedSignature(line),
       wrapped: line.isWrapped,
       row,
@@ -626,7 +815,8 @@ function projectRowCached(
 }
 
 interface CachedRow {
-  readonly data: Uint32Array | null;
+  /** lineDataSignature of the line's words when `row` was projected from them. */
+  readonly signature: string;
   readonly combined: string;
   readonly wrapped: boolean;
   readonly row: TerminalReplicaRow;
@@ -646,11 +836,44 @@ function lineCombinedSignature(line: object): string {
     .join(";");
 }
 
-function rawRowsEqual(left: Uint32Array | null, right: Uint32Array | null): boolean {
-  if (!left || !right || left.length !== right.length) return false;
-  for (let index = 0; index < left.length; index += 1)
-    if (left[index] !== right[index]) return false;
-  return true;
+const SIGNATURE_UNITS: number[] = [];
+
+/**
+ * An exact string form of a line's cell words (three per cell: content, fg,
+ * bg), so a cached row costs a short string instead of a copy of the words.
+ * Equal signatures mean equal words: the string is the cell count (two
+ * units), the low 16 bits of every content word, then runs of cells sharing
+ * the rest of their words as (length, content >>> 16, fg low, fg high, bg
+ * low, bg high). The words can be decoded back from it, so no two different
+ * lines share a signature. Null when the words do not form whole cells.
+ */
+export function lineDataSignature(data: Uint32Array): string | null {
+  const cells = data.length / 3;
+  if (!Number.isInteger(cells) || cells > 0xffff) return null;
+  const units = SIGNATURE_UNITS;
+  units.length = 0;
+  units.push(cells & 0xffff, 0);
+  for (let cell = 0; cell < cells; cell += 1) units.push(data[cell * 3]! & 0xffff);
+  let cell = 0;
+  while (cell < cells) {
+    const high = data[cell * 3]! >>> 16;
+    const fg = data[cell * 3 + 1]!;
+    const bg = data[cell * 3 + 2]!;
+    let end = cell + 1;
+    while (
+      end < cells &&
+      data[end * 3]! >>> 16 === high &&
+      data[end * 3 + 1] === fg &&
+      data[end * 3 + 2] === bg
+    )
+      end += 1;
+    units.push(end - cell, high, fg & 0xffff, fg >>> 16, bg & 0xffff, bg >>> 16);
+    cell = end;
+  }
+  let signature = "";
+  for (let start = 0; start < units.length; start += 8192)
+    signature += String.fromCharCode.apply(null, units.slice(start, start + 8192));
+  return signature;
 }
 
 function cellColorKind(

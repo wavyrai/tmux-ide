@@ -24,6 +24,8 @@ mod mock;
 pub mod parity;
 #[path = "visual_capture_perf.rs"]
 pub mod perf;
+#[path = "visual_capture_picker.rs"]
+pub mod picker;
 #[path = "visual_capture_reader.rs"]
 mod reader_fixture;
 
@@ -79,6 +81,8 @@ fn catalog_appearance(id: &str) -> Result<Appearance> {
         theme,
         options,
         error: None,
+        light: crate::tmux_snapshot::appearance::native::DEFAULT_LIGHT.into(),
+        dark: crate::tmux_snapshot::appearance::native::DEFAULT_DARK.into(),
     };
     if !appearance.valid() {
         return Err(anyhow!("catalog theme {id} is invalid"));
@@ -95,6 +99,7 @@ fn session(id: &str, label: &str) -> browser::Choice {
         browser_icon: None,
         display_name_source: None,
         window_label: None,
+        largest_window: None,
     }
 }
 
@@ -107,6 +112,7 @@ fn pane(id: &str, window: &str, label: &str) -> browser::Choice {
         browser_icon: None,
         display_name_source: None,
         window_label: Some(label.into()),
+        largest_window: None,
     }
 }
 
@@ -259,12 +265,18 @@ fn capture_view(
         sidebar_hidden: false,
         sidebar_keyboard: Default::default(),
         developer_mode: Default::default(),
+        cursor_motion: Default::default(),
+        new_pane: Default::default(),
         terminal_font: Default::default(),
         resize_gesture: Default::default(),
         last_resize: None,
         fit_settle: Default::default(),
         window_size: Default::default(),
         images_lost: Default::default(),
+        remote_copy: Default::default(),
+        chat: Default::default(),
+        port_forwards: Default::default(),
+        pane_uploads: Default::default(),
         marked: String::new(),
         marked_selection: None,
         input_geometry: None,
@@ -281,7 +293,8 @@ fn capture_view(
         browser_commands: Some(sender),
         _browser_task: None,
         _task: None,
-        reader: Default::default(),
+        panels: Default::default(),
+        terminal_canvas: None,
         painter: Rc::new(RefCell::new(
             crate::terminal_painter::TerminalPainter::default(),
         )),
@@ -572,6 +585,26 @@ fn capture_theme(cx: &mut VisualTestAppContext, dir: &Path, id: &str) -> Result<
     } else {
         state
     };
+    // `+chat`: pane-b is a chat (#895), selected; `+rest` selects the
+    // terminal beside it instead, so the chat rests (#925). `+permission`
+    // and `+interrupted` pick the chat's state, else it streams (#929).
+    let chat_pane = extras.contains(&"chat");
+    if chat_pane {
+        state = super::chat::capture::with_chat(state, !extras.contains(&"rest"));
+        let scene = super::chat::capture::scene(&extras);
+        cx.update(|cx| super::chat::capture::install(scene, cx));
+    }
+    // `+picker`: pane-b shows the new-pane picker, selected (#922, #929).
+    if extras.contains(&"picker") {
+        state.new_panes.insert(
+            "pane-b".into(),
+            super::new_pane::Seed {
+                place: "Right of cargo test".into(),
+                ..Default::default()
+            },
+        );
+        state.selected_pane = Some("pane-b".into());
+    }
     // `+reader`: pane-b is a Markdown reader with find open (#756).
     let reader_pane = extras.contains(&"reader");
     if reader_pane {
@@ -603,6 +636,10 @@ fn capture_theme(cx: &mut VisualTestAppContext, dir: &Path, id: &str) -> Result<
     let mockhome = extras.contains(&"mockhome");
     if mockhome {
         state = mock::with_mock_home(state)?;
+    }
+    // `+chats`: the mockup's Home with chats among its agents (#896).
+    if mockhome && extras.contains(&"chats") {
+        state = mock::with_mock_chats(state)?;
     }
     let home_b = extras.contains(&"home-b");
     if home_b {
@@ -654,8 +691,21 @@ fn capture_theme(cx: &mut VisualTestAppContext, dir: &Path, id: &str) -> Result<
     // `+welcome` is first run with setup needed (onboarding A1), with
     // `+running` or `+failed` its states; `+welcome-existing` the welcome
     // opened from Commands over sessions; `+whatsnew` What's new's card (A5).
+    // `+guide-look`, `+guide-keys` and `+guide-machines` open the setup
+    // guide at that step; Machines with spark connected, build-box failed
+    // and two suggested Hosts.
+    let guide_step = if extras.contains(&"guide-machines") {
+        super::welcome::capture_machines(&mut state)?;
+        Some(super::welcome::guide::Step::Machines)
+    } else if extras.contains(&"guide-look") {
+        Some(super::welcome::guide::Step::Look)
+    } else if extras.contains(&"guide-keys") {
+        Some(super::welcome::guide::Step::Keys)
+    } else {
+        None
+    };
     let welcome = extras.contains(&"welcome");
-    let welcome_existing = extras.contains(&"welcome-existing");
+    let welcome_existing = extras.contains(&"welcome-existing") || guide_step.is_some();
     let whats_new = extras.contains(&"whatsnew");
     if welcome {
         state.surface = browser::Surface::Home;
@@ -686,10 +736,12 @@ fn capture_theme(cx: &mut VisualTestAppContext, dir: &Path, id: &str) -> Result<
     let root: Rc<RefCell<Option<Entity<SnapshotView>>>> = Default::default();
     let bounds = Bounds {
         origin: point(px(-10000.), px(-10000.)),
-        size: if owner {
-            size(px(OWNER_WIDTH), px(OWNER_HEIGHT))
-        } else {
-            size(px(width), px(height))
+        // `+w<N>`: the window N px wide, to size a split's panes (#929).
+        size: match (owner, super::chat::capture::window_width(&extras)) {
+            (true, Some(wide)) => size(px(wide), px(OWNER_HEIGHT)),
+            (true, None) => size(px(OWNER_WIDTH), px(OWNER_HEIGHT)),
+            (false, Some(wide)) => size(px(wide), px(height)),
+            (false, None) => size(px(width), px(height)),
         },
     };
     let handle = cx.update(|cx| {
@@ -704,6 +756,9 @@ fn capture_theme(cx: &mut VisualTestAppContext, dir: &Path, id: &str) -> Result<
             |window, cx| {
                 let view = cx.new(|cx| {
                     let mut view = capture_view(window, cx, sender, state);
+                    if chat_pane {
+                        view.chat.test_source = Some(super::chat::capture::source());
+                    }
                     // `+sidebar` keeps Home's sidebar (#746).
                     view.sidebar_hidden = (home_b && !with_sidebar) || nosidebar;
                     if welcome || welcome_existing || whats_new {
@@ -719,6 +774,12 @@ fn capture_theme(cx: &mut VisualTestAppContext, dir: &Path, id: &str) -> Result<
                                 .contains(&"failed")
                                 .then_some(super::welcome::SETUP_DEADLINE),
                         );
+                        if let Some(step) = guide_step {
+                            view.welcome.guide.step = step;
+                            view.welcome.guide.reached = step.place();
+                            view.welcome.guide.machines.hosts =
+                                Some(vec!["devbox".into(), "gpu-1".into()]);
+                        }
                     }
                     if spark {
                         view.prepare_home_filter(cx);
@@ -740,6 +801,28 @@ fn capture_theme(cx: &mut VisualTestAppContext, dir: &Path, id: &str) -> Result<
                 if palette {
                     view.update(cx, |view, cx| view.open_picker(window, cx));
                 }
+                // `+forward`: localhost:54012 → devbox:3000 from the selected
+                // pane (3000 was in use on this Mac), with its notice (#899).
+                if extras.contains(&"forward") {
+                    view.update(cx, |view, cx| {
+                        let now = cx.background_executor().now();
+                        view.browser_state.remote_copy.machine = "devbox".into();
+                        let session = view.browser_state.remote_copy.session.clone();
+                        if let Some(pane) = view.browser_state.selected_pane.clone() {
+                            view.port_forwards.show_for_capture(
+                                session,
+                                pane,
+                                "devbox",
+                                (54012, 3000),
+                                now,
+                            );
+                        }
+                        // `+stopped`: the window switched machine since.
+                        if extras.contains(&"stopped") {
+                            view.port_forwards.sync(Some("another"), now);
+                        }
+                    });
+                }
                 if machine {
                     view.update(cx, |view, cx| view.open_add_machine(window, cx));
                 }
@@ -758,6 +841,11 @@ fn capture_theme(cx: &mut VisualTestAppContext, dir: &Path, id: &str) -> Result<
     // Later frames see the measured strip and terminal geometry from earlier ones.
     for _ in 0..3 {
         cx.run_until_parked();
+        // A chat follows its store on the window's tick, after its panel
+        // opened on a frame.
+        if chat_pane && let Some(view) = root.borrow().clone() {
+            cx.update(|cx| view.update(cx, |view, cx| view.tick_chat(cx)));
+        }
         cx.update_window(handle.into(), |_, window, _| window.refresh())?;
     }
     // The mock's grid is cut both ways, so it fits again once its own cards
@@ -789,6 +877,11 @@ fn capture_theme(cx: &mut VisualTestAppContext, dir: &Path, id: &str) -> Result<
                 } else {
                     with_owner_split(state, cols.into(), rows.into())?
                 };
+                // The split selects pane-b again; `+rest` keeps the chat resting.
+                let state = match chat_pane {
+                    true => super::chat::capture::with_chat(state, !extras.contains(&"rest")),
+                    false => state,
+                };
                 view.frame = state.frame.clone();
                 view.browser_state = state;
                 Ok(())
@@ -798,6 +891,21 @@ fn capture_theme(cx: &mut VisualTestAppContext, dir: &Path, id: &str) -> Result<
             cx.run_until_parked();
             cx.update_window(handle.into(), |_, window, _| window.refresh())?;
         }
+    }
+    // The chat's pane width, so a capture can be named by it (#929).
+    if chat_pane && let Some(view) = root.borrow().clone() {
+        cx.update(|cx| {
+            let view = view.read(cx);
+            if let Some(width) = view.input_cell_width
+                && let Some(cards) = view.card_layout(width)
+                && let Some(region) = cards.regions.iter().find(|r| r.id == "pane-b")
+            {
+                eprintln!(
+                    "chat pane width {}",
+                    f32::from(cards.content(region).size.width)
+                );
+            }
+        });
     }
     if closing && let Some(view) = root.borrow().clone() {
         cx.update_window(handle.into(), |_, window, cx| {

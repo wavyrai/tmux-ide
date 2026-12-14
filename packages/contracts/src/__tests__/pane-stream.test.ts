@@ -8,8 +8,13 @@ import {
   PANE_STREAM_MAX_PANES,
   PANE_STREAM_PROTOCOL_VERSION,
   PANE_STREAM_REDEEM_PATH,
+  PANE_STREAM_READER_TOPOLOGY_BUNDLE_CAPABILITY_VERSION,
+  PANE_STREAM_TOPOLOGY_IN_PLACE_CAPABILITY_VERSION,
   PANE_STREAM_WEBSOCKET_SUBPROTOCOL,
   PaneStreamClientFrameSchemaZ,
+  PaneStreamLayoutFrameSchemaZ,
+  PANE_STREAM_BROWSER_KIND_CAPABILITY_VERSION,
+  PANE_STREAM_CHAT_BADGE_CAPABILITY_VERSION,
   PaneStreamConsumedFrameSchemaZ,
   PaneStreamInputFrameSchemaZ,
   PaneStreamIssueDescriptorSchemaZ,
@@ -23,6 +28,10 @@ import {
   PaneStreamRedemptionTicketSchemaZ,
   PaneStreamSeedBatchFrameSchemaZ,
   PaneStreamServerFrameSchemaZ,
+  PaneStreamTopologyFrameSchemaZ,
+  PANE_STREAM_PANE_HELD_CLOSE_CODE,
+  paneHeldCloseReason,
+  readPaneHeldCloseReason,
 } from "../pane-stream.ts";
 
 const TICKET = `ps2_${"A".repeat(43)}`;
@@ -63,6 +72,46 @@ describe("pane-stream lease contracts", () => {
   it("accepts a viewport-free enumerated pane set", () => {
     const parsed = PaneStreamLeaseRequestSchemaZ.parse(leaseRequest());
     expect(parsed.panes).toHaveLength(2);
+  });
+
+  it("carries a 16-number delivery offer in an issue request", () => {
+    const protocolVersions = [1, ...Array.from({ length: 15 }, (_, index) => 101 + index)];
+    expect(
+      PaneStreamLeaseRequestSchemaZ.parse({
+        ...leaseRequest(),
+        terminalDelivery: {
+          protocolVersions,
+          encodings: ["semantic-compact-v1"],
+          richPlacements: true,
+        },
+      }).terminalDelivery?.protocolVersions,
+    ).toEqual(protocolVersions);
+  });
+
+  it("takes an optional window for a stream of one window (#806)", () => {
+    expect(
+      PaneStreamLeaseRequestSchemaZ.parse({
+        ...leaseRequest(),
+        semanticWindowId: "window.mirror.w1",
+      }).semanticWindowId,
+    ).toBe("window.mirror.w1");
+    expect(PaneStreamLeaseRequestSchemaZ.parse(leaseRequest()).semanticWindowId).toBeUndefined();
+    expect(
+      PaneStreamLeaseRequestSchemaZ.safeParse({ ...leaseRequest(), semanticWindowId: "" }).success,
+    ).toBe(false);
+  });
+
+  it("takes a person's retry only as true (#872)", () => {
+    expect(
+      PaneStreamLeaseRequestSchemaZ.parse({ ...leaseRequest(), retryAskedByPerson: true })
+        .retryAskedByPerson,
+    ).toBe(true);
+    expect(PaneStreamLeaseRequestSchemaZ.parse(leaseRequest()).retryAskedByPerson).toBeUndefined();
+    for (const value of [false, "true", 1, null])
+      expect(
+        PaneStreamLeaseRequestSchemaZ.safeParse({ ...leaseRequest(), retryAskedByPerson: value })
+          .success,
+      ).toBe(false);
   });
 
   it("rejects a viewport — mirror streams do not size the source", () => {
@@ -307,6 +356,98 @@ describe("pane-stream client frames", () => {
     expect(PaneStreamInputFrameSchemaZ.safeParse({ ...base, pane: "%5", data: "x" }).success).toBe(
       false,
     );
+  });
+
+  it("carries a history request from the client (capability 122)", () => {
+    const request = {
+      type: "terminal.delivery.history-request",
+      workspaceName: "workspace",
+      semanticPaneId: "pane.editor",
+      generation: "00000000-0000-4000-8000-000000000001",
+      incarnation: "incarnation:1",
+      deliveryNonce: "00000000-0000-4000-8000-000000000002",
+      canonicalRevision: 4,
+      unloadedRows: 1800,
+      maxRows: 500,
+    };
+    expect(
+      PaneStreamClientFrameSchemaZ.parse({ type: "terminal-delivery-history-request", request }),
+    ).toEqual({ type: "terminal-delivery-history-request", request });
+    expect(
+      PaneStreamClientFrameSchemaZ.safeParse({
+        type: "terminal-delivery-history-request",
+        request: { ...request, maxRows: 2001 },
+      }).success,
+    ).toBe(false);
+  });
+
+  it("carries a browser kind on a layout pane only as native, plain or null (capability 123)", () => {
+    expect(PANE_STREAM_BROWSER_KIND_CAPABILITY_VERSION).toBe(123);
+    const layout = (browserKind?: unknown) => ({
+      type: "layout",
+      semanticWindowId: "window.one",
+      windowName: "main",
+      currentWindow: true,
+      cols: 80,
+      rows: 24,
+      zoomed: false,
+      panes: [
+        {
+          pane: "pane.editor",
+          ...(browserKind === undefined ? {} : { browserKind }),
+          left: 0,
+          top: 0,
+          width: 80,
+          height: 24,
+          active: true,
+        },
+      ],
+    });
+    for (const kind of ["native", "plain", null, undefined])
+      expect(PaneStreamLayoutFrameSchemaZ.safeParse(layout(kind)).success).toBe(true);
+    expect(PaneStreamLayoutFrameSchemaZ.safeParse(layout("electron")).success).toBe(false);
+  });
+
+  it("carries a chat badge on a layout pane only as a chat id and a contract harness (capability 125)", () => {
+    expect(PANE_STREAM_CHAT_BADGE_CAPABILITY_VERSION).toBe(125);
+    const layout = (chat?: unknown) => ({
+      type: "layout",
+      semanticWindowId: "window.one",
+      windowName: "main",
+      currentWindow: true,
+      cols: 80,
+      rows: 24,
+      zoomed: false,
+      panes: [
+        {
+          pane: "pane.editor",
+          ...(chat === undefined ? {} : { chat }),
+          left: 0,
+          top: 0,
+          width: 80,
+          height: 24,
+          active: true,
+        },
+      ],
+    });
+    for (const chat of [
+      { chatId: "chat_abc", harness: "claude-code" },
+      { chatId: "chat_abc", harness: "custom" },
+      null,
+      undefined,
+    ])
+      expect(PaneStreamLayoutFrameSchemaZ.safeParse(layout(chat)).success, String(chat)).toBe(true);
+    for (const chat of [
+      { chatId: "chat_abc", harness: "codex" },
+      { chatId: "/tmp/chat_abc", harness: "custom" },
+      { chatId: "chat_abc" },
+      { chatId: "chat_abc", harness: "custom", pid: 4242 },
+      "chat_abc",
+    ])
+      expect(
+        PaneStreamLayoutFrameSchemaZ.safeParse(layout(chat)).success,
+        JSON.stringify(chat),
+      ).toBe(false);
   });
 
   it("validates consumed frames and the client union", () => {
@@ -576,5 +717,124 @@ describe("negotiated exact byte input", () => {
         inputBytes: false,
       }).success,
     ).toBe(false);
+  });
+});
+
+// #723: a client that declares capability 119 keeps its stream when the
+// session gains or loses a pane. Everything here is additive: without the
+// capability neither side sends or accepts any of it.
+describe("topology in place (capability 119)", () => {
+  const ready = {
+    type: "ready",
+    protocolVersion: PANE_STREAM_PROTOCOL_VERSION,
+    daemonInstanceId: INSTANCE_ID,
+    requestId: REQUEST_ID,
+    panes: ["pane.one"],
+    effectiveViewerMode: "interactive",
+  };
+  const topology = {
+    type: "topology",
+    topologyEpoch: 4,
+    panes: ["pane.one", "pane.three"],
+    removed: ["pane.two"],
+    added: ["pane.three"],
+  };
+
+  it("has its own version number, next after the reader capability", () => {
+    expect(PANE_STREAM_TOPOLOGY_IN_PLACE_CAPABILITY_VERSION).toBe(119);
+    // 118 and 119 in one slot of the nine-number offer.
+    expect(PANE_STREAM_READER_TOPOLOGY_BUNDLE_CAPABILITY_VERSION).toBe(120);
+  });
+
+  it("is confirmed in the ready frame only as the literal true", () => {
+    expect(PaneStreamServerFrameSchemaZ.safeParse(ready).success).toBe(true);
+    expect(
+      PaneStreamServerFrameSchemaZ.safeParse({ ...ready, topologyInPlace: true }).success,
+    ).toBe(true);
+    expect(
+      PaneStreamServerFrameSchemaZ.safeParse({ ...ready, topologyInPlace: false }).success,
+    ).toBe(false);
+  });
+
+  it("accepts a topology frame that names the whole new pane set and its difference", () => {
+    expect(PaneStreamServerFrameSchemaZ.parse(topology)).toEqual(topology);
+    expect(PaneStreamTopologyFrameSchemaZ.parse({ ...topology, removed: [], added: [] })).toEqual({
+      ...topology,
+      removed: [],
+      added: [],
+    });
+  });
+
+  it.each([
+    ["an empty pane set", { panes: [] }],
+    ["a repeated pane", { panes: ["pane.one", "pane.one"] }],
+    ["an added pane that is not in the set", { added: ["pane.four"] }],
+    ["a removed pane that is still in the set", { removed: ["pane.one"] }],
+    ["a pane both removed and added", { removed: ["pane.three"], added: ["pane.three"] }],
+    ["a negative epoch", { topologyEpoch: -1 }],
+    ["an unknown field", { reason: "split" }],
+    [
+      "more panes than a stream may hold",
+      {
+        panes: Array.from({ length: PANE_STREAM_MAX_PANES + 1 }, (_, index) => `pane.p${index}`),
+        added: [],
+        removed: [],
+      },
+    ],
+  ])("rejects %s", (_name, change) => {
+    expect(PaneStreamTopologyFrameSchemaZ.safeParse({ ...topology, ...change }).success).toBe(
+      false,
+    );
+  });
+});
+
+describe("a held pane's close (#872)", () => {
+  it("is 1013 with the time left and why, in a token the Mac app keeps", () => {
+    expect(PANE_STREAM_PANE_HELD_CLOSE_CODE).toBe(1013);
+    const reason = paneHeldCloseReason({ retryInMs: 12_000, why: "too-large" });
+    expect(reason).toBe("pane-held:12000:too-large");
+    expect(paneHeldCloseReason({ retryInMs: 1, why: "failed" })).toBe("pane-held:1:failed");
+    // The app's close token: letters, digits and -_.: only, at most 64 bytes.
+    expect(reason).toMatch(/^[A-Za-z0-9_.:-]{1,64}$/u);
+    expect(paneHeldCloseReason({ retryInMs: 30_000, why: "too-large" }).length).toBeLessThan(64);
+  });
+
+  it("states a fraction, zero or a negative time as whole milliseconds of at least 1", () => {
+    expect(paneHeldCloseReason({ retryInMs: 0, why: "failed" })).toBe("pane-held:1:failed");
+    expect(paneHeldCloseReason({ retryInMs: -5, why: "failed" })).toBe("pane-held:1:failed");
+    expect(paneHeldCloseReason({ retryInMs: 1_499.2, why: "failed" })).toBe(
+      "pane-held:1500:failed",
+    );
+  });
+
+  it("is read back, and anything else is not a hold", () => {
+    expect(readPaneHeldCloseReason("pane-held:12000:too-large")).toEqual({
+      retryInMs: 12_000,
+      why: "too-large",
+    });
+    expect(readPaneHeldCloseReason("pane-held:1:failed")).toEqual({ retryInMs: 1, why: "failed" });
+    // A why this side does not know is a failure.
+    expect(readPaneHeldCloseReason("pane-held:5:frozen")).toEqual({ retryInMs: 5, why: "failed" });
+    for (const reason of [
+      "stream-unavailable",
+      "pane-held",
+      "pane-held:",
+      "pane-held::failed",
+      "pane-held:0:failed",
+      "pane-held:012:failed",
+      "pane-held:+5:failed",
+      "pane-held:5",
+      "pane-held:5:",
+      "pane-held:600001:failed",
+      "xpane-held:5:failed",
+      "pane-held:5:Failed",
+      "pane-held:5:too_large",
+      "pane-held:5:failed:more",
+    ])
+      expect(readPaneHeldCloseReason(reason), reason).toBeNull();
+    expect(readPaneHeldCloseReason("pane-held:600000:failed")).toEqual({
+      retryInMs: 600_000,
+      why: "failed",
+    });
   });
 });

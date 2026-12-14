@@ -70,6 +70,10 @@ pub(super) enum Stage {
         workspace: String,
         panes: Vec<String>,
         selected: String,
+        /// #806: the one window `panes` are, for a session streamed by window.
+        window: Option<String>,
+        /// #872: a person's "Retry now" asked for this lease.
+        retry_asked_by_person: bool,
     },
 }
 impl Stage {
@@ -153,15 +157,21 @@ impl Stage {
                 scope: scope.clone(),
                 request: body.clone(),
             },
-            Self::Open { target, .. } => CatalogAction::Open {
+            // attach-rtt: the open asks for the stream too, under the app's
+            // own window rule's inputs; `opened` checks what comes back.
+            Self::Open { target, preferred } => CatalogAction::Attach {
                 scope: target.scope.clone(),
                 live_session_id: target.live.clone(),
+                preferred: preferred.clone(),
+                max_panes: herdr_client::tmux_stream::MAX_PANES,
             },
             Self::Issue {
                 target,
                 workspace,
                 panes,
                 selected,
+                window,
+                retry_asked_by_person,
             } => CatalogAction::Issue {
                 scope: target.scope.clone(),
                 selection: TerminalSelection {
@@ -170,7 +180,9 @@ impl Stage {
                     selected_pane: selected.clone(),
                     visible_panes: panes.clone(),
                     mode: ViewerMode::Interactive,
+                    window: window.clone(),
                 },
+                retry_asked_by_person: *retry_asked_by_person,
             },
         }
     }

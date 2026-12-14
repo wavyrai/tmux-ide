@@ -480,6 +480,7 @@ fn creates_session_in_explicit_owned_fixture() {
     let CatalogResult::Opened {
         workspace_name,
         panes,
+        ..
     } = worker_tests::await_result(&mut worker).unwrap()
     else {
         panic!("expected opened session");
@@ -641,7 +642,9 @@ fn creates_session_in_explicit_owned_fixture() {
                 selected_pane: panes[0].clone(),
                 visible_panes: panes,
                 mode: crate::tmux_stream::ViewerMode::ReadOnly,
+                window: None,
             },
+            retry_asked_by_person: false,
         })
         .unwrap();
     let CatalogResult::Issued(handoff) = worker_tests::await_result(&mut worker).unwrap() else {

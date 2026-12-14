@@ -79,3 +79,22 @@ fn duplicate_keys_row_bound_and_unavailable_phase_never_admit_actions() {
 
 #[path = "tests/context.rs"]
 mod context;
+/// Card #896: a chat row's words are display text, bounded as a name is;
+/// an unknown field in its chat is refused.
+#[test]
+fn a_chats_words_are_bounded_display_text() {
+    let mut v = serde_json::json!({"revision":1,"phase":"live","rows":[{"key":"chat","sessionId":"session","paneId":"pane","name":"New chat","sessionLabel":"same","status":"BLOCKED","attention":true,"available":true,"chat":{"statusText":"Run pnpm build"}}],"observedSessions":1,"totalSessions":1,"truncatedSessions":0,"truncatedRows":0,"note":null});
+    assert!(serde_json::from_value::<Roster>(v.clone()).unwrap().valid());
+    for (text, valid) in [
+        (serde_json::json!("x".repeat(160)), true),
+        (serde_json::Value::Null, true),
+        (serde_json::json!("x".repeat(161)), false),
+        (serde_json::json!("Run\npnpm build"), false),
+    ] {
+        v["rows"][0]["chat"]["statusText"] = text.clone();
+        let roster: Roster = serde_json::from_value(v.clone()).unwrap();
+        assert_eq!(roster.valid(), valid, "{text}");
+    }
+    v["rows"][0]["chat"]["guessed"] = true.into();
+    assert!(serde_json::from_value::<Roster>(v).is_err());
+}

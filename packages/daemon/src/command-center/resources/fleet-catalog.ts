@@ -132,6 +132,7 @@ function toPresentationPane(
     nameSource: pane.nameSource,
     type: null,
     agentKind: pane.agentHintRaw,
+    chatHarness: pane.chat?.harness ?? null,
     agentStateRaw: pane.agentStateRaw,
     agentStatusTextRaw: pane.agentStatusTextRaw,
     agentDisplayNameRaw: pane.agentDisplayNameRaw,

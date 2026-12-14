@@ -80,6 +80,11 @@ import type { Socket } from "node:net";
 import { performance } from "node:perf_hooks";
 import { WebSocket, WebSocketServer } from "ws";
 import { ownerBearerMatches } from "../command-center/owner-authority.ts";
+import {
+  classifyIncomingBrowserRequest,
+  rawHeaderValues,
+  secretMatches,
+} from "../command-center/browser-origin-policy.ts";
 import { createTmuxAuthorityReplacementProbe } from "./tmux-authority-replacement.ts";
 import { createNamedSocketFence } from "./tmux-named-socket-fence.ts";
 import { fleetSessionIdForName } from "../command-center/resources/fleet-catalog.ts";
@@ -163,6 +168,11 @@ import {
   type TerminalAttachmentWebSocketBoundary,
 } from "../server/terminal-attachment-upgrade.ts";
 import { attachNativeSurfaceProvider } from "../server/native-surface-provider-upgrade.ts";
+import { attachRemoteBridge, type RemoteBridgeBoundary } from "../server/remote-bridge-upgrade.ts";
+import { attachPortForward, type PortForwardBoundary } from "../server/port-forward-upgrade.ts";
+import { attachChatLane, type ChatLaneBoundary } from "../server/chat-lane-upgrade.ts";
+import { ChatService, defaultChatRoot, type ChatHarness } from "../chat/chat-service.ts";
+import { daemonRemoteClipboardHub } from "../terminal/remote-bridge/clipboard-hub.ts";
 import {
   attachPaneStreamWebSocket,
   type PaneStreamWebSocketBoundary,
@@ -183,6 +193,7 @@ import { setActivationBackend, type ProjectActivationOptions } from "./active-pr
 import { readOrMintEnvironmentId } from "./environment-identity.ts";
 import { captureDaemonProvenance } from "./daemon-provenance.ts";
 import { logger, registerLogSecret, setLogIdentity } from "./log.ts";
+import { startChatRuntime, type ChatRuntime } from "../chat/chat-runtime.ts";
 import { createStopProgress, type DaemonStopProgress } from "./daemon-stop-progress.ts";
 export type { DaemonStopProgress } from "./daemon-stop-progress.ts";
 import { createDaemonPluginSupervisor, pluginsEnabled } from "../plugins/daemon-plugins.ts";
@@ -279,6 +290,16 @@ export interface EmbeddedDaemonOptions {
    * Only the canonical headless owner sets this; `TMUX_IDE_PLUGINS=0` overrides it.
    */
   plugins?: boolean;
+  /**
+   * @internal The chat placeholder's argv before `chat <id>` (#893). Defaults
+   * to this CLI; tests whose process can't re-run the CLI pass the built one.
+   */
+  chatPlaceholderCli?: readonly string[];
+  /**
+   * @internal The chat agents (#933). Defaults to Claude Code's, which ships
+   * with tmux-ide; live tests pass a scripted one.
+   */
+  chatHarnesses?: readonly ChatHarness[];
   /** @deprecated Use bindHostname. */
   hostname?: string;
 }
@@ -420,48 +441,84 @@ function bearerToken(authHeader: string | string[] | undefined): string | null {
   return value.slice("Bearer ".length);
 }
 
+/** Only the Authorization header: a `?token=` in the URL is never read. */
 function requestToken(req: import("node:http").IncomingMessage): string | null {
-  const headerToken = bearerToken(req.headers.authorization);
-  if (headerToken) return headerToken;
-  try {
-    const url = new URL(req.url ?? "/", "http://localhost");
-    return url.searchParams.get("token");
-  } catch {
-    return null;
-  }
+  return bearerToken(req.headers.authorization);
 }
 
-function isLoopbackRequest(req: import("node:http").IncomingMessage): boolean {
-  const remote = req.socket.remoteAddress ?? "";
-  // Cover both IPv4 (127.0.0.1) and IPv6 (::1 / ::ffff:127.0.0.1) loopback.
-  return (
-    remote === "127.0.0.1" ||
-    remote === "::1" ||
-    remote === "::ffff:127.0.0.1" ||
-    remote.startsWith("127.")
-  );
+/**
+ * The port forward's off switch (#899): `TMUX_IDE_PORT_FORWARD=off` (or `0`,
+ * `false`, `no`) in the daemon's environment at start. On by default.
+ */
+export function portForwardEnabled(env: NodeJS.ProcessEnv): boolean {
+  const raw = env.TMUX_IDE_PORT_FORWARD?.trim().toLowerCase();
+  return !(raw === "off" || raw === "0" || raw === "false" || raw === "no");
 }
 
-function isLoopbackBind(bindHostname: string | null | undefined): boolean {
-  return bindHostname === "127.0.0.1" || bindHostname === "::1" || bindHostname === "localhost";
+/**
+ * Ports a forward must never dial: this daemon's own and the canonical
+ * daemon's. A loopback-bound daemon trusts loopback peers on some routes, so
+ * forwarding one to the Mac would hand any web page there a shell.
+ */
+export function daemonPorts(
+  server: import("node:http").Server,
+  canonicalPort: () => number | null = canonicalDaemonPort,
+): number[] {
+  const ports: number[] = [];
+  const address = server.address();
+  if (address && typeof address !== "string") ports.push(address.port);
+  const canonical = canonicalPort();
+  if (canonical !== null) ports.push(canonical);
+  return ports;
 }
 
-function isUpgradeAuthorized(
+function canonicalDaemonPort(): number | null {
+  const canonical = inspectCanonicalDaemonInfo();
+  return canonical.status === "valid" ? canonical.info.port : null;
+}
+
+/**
+ * The gate for the legacy `/ws/events` and `/ws/pty/:id` upgrades.
+ *
+ * A browser may connect only from the daemon's own served origin; any other
+ * page is refused before the upgrade. Every caller, browser or not, must
+ * present a credential: the remote-access token when one is configured, or
+ * the per-generation local bypass token. The bypass token lives in the
+ * canonical daemon record (mode 0600 in a 0700 directory), so holding it
+ * proves the caller runs as this user. Being on loopback proves nothing: any
+ * local account, and any page in the user's browser, can reach loopback.
+ */
+/**
+ * `forbidden` (a foreign browser origin, or a duplicated credential header)
+ * is refused before the upgrade with 403; `credential-required` is upgraded
+ * and closed with 1008, as before, so existing clients keep their close reason.
+ */
+export type LegacyUpgradeDecision = "authorized" | "forbidden" | "credential-required";
+
+export function decideLegacyUpgrade(
   req: import("node:http").IncomingMessage,
-  token: string | null | undefined,
-  localBypassToken: string | null | undefined,
-  bindHostname?: string | null,
-): boolean {
-  if (!token) return true;
-  // T085: when the daemon binds to a loopback interface, the only way to
-  // reach `/ws/events` + `/ws/pty/:id` is from the same machine — match the
-  // REST `requireAuth` loopback bypass so the localhost dashboard doesn't
-  // have to juggle the remote-access token through every URL. Remote-bound
-  // daemons (0.0.0.0 / explicit hostnames) still enforce the token even on
-  // loopback because the operator has explicitly opted into remote access.
-  if (isLoopbackBind(bindHostname) && isLoopbackRequest(req)) return true;
+  opts: {
+    readonly authToken?: string | null;
+    readonly localBypassToken?: string | null;
+    readonly bindHostname?: string | null;
+  },
+): LegacyUpgradeDecision {
+  if (classifyIncomingBrowserRequest(req, opts.bindHostname) === "foreign") {
+    return "forbidden";
+  }
+  if (rawHeaderValues(req, "authorization").length > 1) return "forbidden";
   const supplied = requestToken(req);
-  return supplied === token || (localBypassToken != null && supplied === localBypassToken);
+  return secretMatches(supplied, opts.authToken) || secretMatches(supplied, opts.localBypassToken)
+    ? "authorized"
+    : "credential-required";
+}
+
+function rejectUpgradeForbidden(socket: Socket): void {
+  try {
+    socket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
+  } catch {
+    socket.destroy();
+  }
 }
 
 function rejectUpgradeWithPolicy(
@@ -475,7 +532,7 @@ function rejectUpgradeWithPolicy(
   });
 }
 
-function attachWebSockets(
+export function attachWebSockets(
   server: Server,
   opts: {
     authToken?: string | null;
@@ -506,12 +563,16 @@ function attachWebSockets(
     head: Buffer,
   ): void => {
     const pathname = (req.url ?? "/").split("?")[0] ?? "/";
-    if (
-      (pathname === "/ws/events" || pathname.startsWith("/ws/pty/")) &&
-      !isUpgradeAuthorized(req, opts.authToken, opts.localBypassToken, opts.bindHostname)
-    ) {
-      rejectUpgradeWithPolicy(pathname === "/ws/events" ? eventsWss : ptyWss, req, socket, head);
-      return;
+    if (pathname === "/ws/events" || pathname.startsWith("/ws/pty/")) {
+      const decision = decideLegacyUpgrade(req, opts);
+      if (decision === "forbidden") {
+        rejectUpgradeForbidden(socket);
+        return;
+      }
+      if (decision === "credential-required") {
+        rejectUpgradeWithPolicy(pathname === "/ws/events" ? eventsWss : ptyWss, req, socket, head);
+        return;
+      }
     }
 
     if (pathname === "/ws/events") {
@@ -859,6 +920,8 @@ async function startHttpServer({
   tmuxServerProof,
   daemonIdentity,
   workspacePaneCreationBackend,
+  chatService,
+  chatPaneBackend,
   workspaceOpenBackend,
   workspaceOpenHandoffBackend,
   fleetLifecycleBackend,
@@ -895,6 +958,9 @@ async function startHttpServer({
     environmentId?: string;
   };
   workspacePaneCreationBackend: WorkspacePaneCreationAuthority;
+  /** The daemon's one ChatService: the lane serves it, the chat runtime owns its panes. */
+  chatService: ChatService;
+  chatPaneBackend?: ChatRuntime;
   workspaceOpenBackend: WorkspaceOpenAuthority;
   workspaceOpenHandoffBackend: WorkspaceOpenHandoffCoordinator;
   fleetLifecycleBackend: FleetLifecycleAuthority;
@@ -947,6 +1013,10 @@ async function startHttpServer({
 
   const authService = new AuthService(authConfig.secret);
 
+  let remoteBridge: RemoteBridgeBoundary | null = null;
+  let portForward: PortForwardBoundary | null = null;
+  const portForwardSwitchedOn = portForwardEnabled(process.env);
+  let chatLane: ChatLaneBoundary | null = null;
   const app = createApp({
     tmuxServerOwners: serverOwners.owners,
     authService,
@@ -960,6 +1030,7 @@ async function startHttpServer({
     daemonIdentity,
     tmuxServerProof,
     workspacePaneCreationBackend,
+    ...(chatPaneBackend && { chatPaneBackend }),
     workspaceOpenBackend,
     workspaceOpenHandoffBackend,
     fleetLifecycleBackend,
@@ -979,6 +1050,17 @@ async function startHttpServer({
       serverOwners.isDefaultCurrent() && paneStreamRuntime.nativeSurfaces !== undefined,
     nativeSurfaceProviderAvailable: () =>
       serverOwners.isDefaultCurrent() && paneStreamRuntime.nativeSurfaces?.available === true,
+    remoteBridgeAvailable: () =>
+      remoteBridge !== null && !!localBypassToken && serverOwners.isDefaultCurrent(),
+    portForwardAvailable: () =>
+      portForward !== null &&
+      portForwardSwitchedOn &&
+      !!localBypassToken &&
+      serverOwners.isDefaultCurrent(),
+    chatLaneAvailable: () =>
+      chatLane !== null && !!localBypassToken && serverOwners.isDefaultCurrent(),
+    // `POST /api/v2/uploads` (#900) into `<stateHome>/uploads`, owner bearer only.
+    uploads: {},
     applicationShellInventoryBackend: terminalInventoryRuntime,
     startupReadinessAttachmentBackend: terminalInventoryRuntime,
     catalogLiveSessions,
@@ -1044,8 +1126,32 @@ async function startHttpServer({
         () => serverOwners.isDefaultCurrent(),
       )
     : null;
+  remoteBridge = attachRemoteBridge(server, {
+    ownerToken: localBypassToken ?? null,
+    hub: daemonRemoteClipboardHub,
+    isCurrent: () => serverOwners.isDefaultCurrent(),
+  });
+  portForward = attachPortForward(server, {
+    ownerToken: localBypassToken ?? null,
+    isCurrent: () => serverOwners.isDefaultCurrent(),
+    enabled: () => portForwardSwitchedOn,
+    reservedPorts: () => daemonPorts(server),
+  });
+  chatLane = attachChatLane(server, {
+    ownerToken: localBypassToken ?? null,
+    chats: chatService,
+    isCurrent: () => serverOwners.isDefaultCurrent(),
+  });
   const paneStreamBoundary: PaneStreamWebSocketBoundary = {
     async close() {
+      portForward?.close();
+      portForward = null;
+      remoteBridge?.close();
+      remoteBridge = null;
+      chatLane?.close();
+      chatLane = null;
+      // Shutdown, not close: chats stay restorable by the next daemon (#893).
+      await chatService.shutdown();
       nativeProviderBoundary?.close();
       await paneStreamSocketBoundary.close();
     },
@@ -1329,6 +1435,23 @@ async function startEmbeddedDaemonGeneration(
       registry: workspaceRegistry,
       tmuxAuthority,
       io: { runTmux: nativeGenerationTmuxRunner },
+    });
+    // Agent chats as tmux panes (#893). Chats whose panes survived the last
+    // daemon come back here, dormant until their next prompt.
+    // The daemon's chats (#891, #893): one ChatService for the lane and the
+    // chat panes. Nothing starts until a chat is created or restored.
+    const chatService = new ChatService({
+      root: defaultChatRoot(),
+      ...(opts.chatHarnesses && { harnesses: opts.chatHarnesses }),
+    });
+    const chatRuntime = await startChatRuntime({
+      service: chatService,
+      run: nativeGenerationTmuxRunner,
+      // Reads only, on the same server: `here`'s busy check never blocks.
+      runAsync: (args) => fleetFactsTmuxRunner(args),
+      workspaces: workspaceRegistry,
+      ...(opts.chatPlaceholderCli && { cli: opts.chatPlaceholderCli }),
+      log: (message) => logger.warn("chat", message),
     });
     const workspaceOpen = new WorkspaceOpenAuthority({
       daemonInstanceId: instanceId,
@@ -2220,6 +2343,7 @@ async function startEmbeddedDaemonGeneration(
             const authorityResults = await Promise.allSettled([
               step("terminal-inventory", () => terminalInventoryRuntime!.dispose()),
               step("pane-creation", () => workspacePaneCreation.dispose()),
+              step("chats", () => chatRuntime?.dispose()),
               step("workspace-open", () => workspaceOpen.dispose()),
               step("workspace-open-handoff", () => workspaceOpenHandoff?.dispose()),
               step("session-backends", () =>
@@ -2273,6 +2397,8 @@ async function startEmbeddedDaemonGeneration(
           );
         },
         workspacePaneCreationBackend: workspacePaneCreation,
+        chatService,
+        ...(chatRuntime && { chatPaneBackend: chatRuntime }),
         workspaceOpenBackend: workspaceOpen,
         workspaceOpenHandoffBackend: workspaceOpenHandoff,
         fleetLifecycleBackend: fleetLifecycle,
@@ -2343,6 +2469,7 @@ async function startEmbeddedDaemonGeneration(
         Promise.resolve().then(() => terminalInventoryRuntime?.dispose()),
         paneStreamRuntime?.dispose() ?? Promise.resolve(),
         workspacePaneCreation.dispose(),
+        chatRuntime?.dispose() ?? Promise.resolve(),
         workspaceOpen.dispose(),
         Promise.resolve().then(() => workspaceOpenHandoff?.dispose()),
         Promise.all([

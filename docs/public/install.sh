@@ -237,67 +237,48 @@ acquire_lock() {
   printf '%s\n%s\n%s\n' "$$" "$(process_start "$$")" "$(uname -n)" >"$1/owner.$$"
   mv -f "$1/owner.$$" "$1/owner"
 }
-# Runs on every exit. Nothing here may stop the lock from being released.
-release() {
-  set +e
-  if [ -n "$stage" ]; then
-    rm -rf "$stage" 2>/dev/null || { chmod -R u+w "$stage" 2>/dev/null; rm -rf "$stage"; }
+# Prints the name of each release directory that a running process has mapped:
+# its executable or a library it loaded. A tmux server or daemon started from an
+# older release keeps using it after `current` moves on, so the mapped path is
+# checked, not the command line. Linux: one sed reads every /proc/<pid>/maps and
+# skips those it cannot open (other users' processes, pid 1 first); a loop of
+# reads would stop at the first under set -e and see nothing. Elsewhere lsof
+# lists each process's mapped files. Only this user's processes are readable. Fails, and
+# prints nothing, unless the probe can see this shell's own mapped files: an
+# empty answer from a probe that could not read anything must not mean "unused".
+releases_in_use() {
+  releases_real=$(cd "$root/releases" 2>/dev/null && pwd -P) || return 0
+  maps_paths='s/^[^ ]* [^ ]* [^ ]* [^ ]* [^ ]*  *\(\/.*\)$/\1/p'
+  if [ -d "/proc/$$" ]; then
+    own=$(sed -n "$maps_paths" "/proc/$$/maps" 2>/dev/null) || own=''
+    mapped=$(sed -n "$maps_paths" /proc/[0-9]*/maps 2>/dev/null) || :
+  else
+    listing=$("$(command -v lsof || echo /usr/sbin/lsof)" -nP -w -d txt -Fpn 2>/dev/null) || :
+    case "
+$listing
+" in *"
+p$$
+"*) own=yes ;; *) own='' ;; esac
+    mapped=$(printf '%s\n' "$listing" | sed -n 's/^n//p')
   fi
-  if [ -n "$candidate" ] && [ ! "$candidate" -ef "$root/current" ] && [ ! "$candidate" -ef "$root/previous" ]; then rm -rf "$candidate"; fi
-  if [ -n "$lock_held" ]; then
-    rm -f "$lock_held/owner" "$lock_held"/owner.* 2>/dev/null
-    unclaim_dir "$lock_held"
-  fi
-}
-main() {
-  action=install
-  confirmed=false
-  version=latest
-  prefix=${TMUX_IDE_INSTALL_PREFIX:-"$HOME/.local"}
-  agent_teams=1
-  [ "${TMUX_IDE_NO_CLAUDE_AGENT_TEAMS:-}" != 1 ] || agent_teams=0
-  daemon_upgrade=1
-  [ "${TMUX_IDE_NO_DAEMON_UPGRADE:-}" != 1 ] || daemon_upgrade=0
-  while [ "$#" -gt 0 ]; do
-    case "$1" in
-      --version|--prefix)
-        [ "$#" -ge 2 ] || fail "$1 requires a value"
-        case "$1" in --version) version=$2 ;; --prefix) prefix=$2 ;; esac
-        shift 2 ;;
-      --rollback|--uninstall|--prune) [ "$action" = install ] || fail 'Choose one action'; action=${1#--}; shift ;;
-      --yes) confirmed=true; shift ;;
-      --no-claude-agent-teams) agent_teams=0; shift ;;
-      --no-daemon-upgrade) daemon_upgrade=0; shift ;;
-      --help) printf 'Usage: install.sh [--version VERSION|beta|latest] [--prefix ABSOLUTE_PATH] [--no-claude-agent-teams] [--no-daemon-upgrade] [--rollback|--uninstall|--prune --yes]\nInstall enables Claude Code agent teams in ~/.claude/settings.json when Claude Code is present and you have not disabled them; opt out with --no-claude-agent-teams or TMUX_IDE_NO_CLAUDE_AGENT_TEAMS=1.\nInstall moves a running older daemon, and macOS launchd jobs that start an older tmux-ide copy, to this installation; tmux sessions keep running. Opt out with --no-daemon-upgrade or TMUX_IDE_NO_DAEMON_UPGRADE=1.\nPrune requires all tmux-ide processes and services to be stopped; it keeps current and previous releases.\nRollback needs a previous successful install. Uninstall removes the launcher, preserves sessions and data, and retains runtime files for running processes.\n'; return ;;
-      *) fail "Unknown option: $1" ;;
+  [ -n "$own" ] || return 1
+  printf '%s\n' "$mapped" | while IFS= read -r path; do
+    case "$path" in "$releases_real"/install-*/*)
+      path=${path#"$releases_real"/}
+      printf '%s\n' "${path%%/*}" ;;
     esac
-  done
-  [ "$confirmed" = false ] || [ "$action" = prune ] || fail '--yes is only valid with --prune'
-  [ "$daemon_upgrade" = 1 ] || [ "$action" = install ] || fail '--no-daemon-upgrade is only valid when installing'
-  [ "$action" != prune ] || [ "$confirmed" = true ] || fail 'Prune requires --yes after stopping all tmux-ide processes and services; ordinary tmux sessions may remain running'
-  case "$prefix" in /*) ;; *) fail 'Install prefix must be absolute' ;; esac
-  case "$version" in ''|*[!a-zA-Z0-9.+-]*) fail 'Invalid version or channel' ;; esac
-  root="$prefix/share/tmux-ide"
-  launcher="$prefix/bin/tmux-ide"
-  if [ -e "$launcher" ] || [ -L "$launcher" ]; then
-    [ -f "$root/installer-v1" ] && grep -q '^# tmux-ide universal installer v1$' "$launcher" || fail "Refusing to replace an unmanaged installation at $launcher"
-  fi
-  mkdir -p "$root/releases" "$prefix/bin"
-  stage=''
-  candidate=''
-  lock_held=''
-  trap release 0
-  # A closed terminal or pipe ends the run like an interrupt does: through release.
-  trap 'exit 1' INT TERM HUP QUIT PIPE
-  acquire_lock "$root/install.lock"
-  if [ "$action" != install ]; then
-    [ -f "$root/installer-v1" ] || fail 'No managed installation found at this prefix'
-    [ -x "$root/current/node/bin/node" ] || fail 'Installed Node.js is unavailable; reinstall at this prefix to repair it'
-    "$root/current/node/bin/node" --input-type=module - "$root" "$launcher" "$action" <<'JS'
+  done | sort -u
+}
+# Rollback, uninstall and prune, run by the installed Node.js. Prune keeps the
+# current and previous releases, any release a running process uses ($2, one
+# name per line) and anything not in this installer's release format. The
+# automatic prune prints "<removed> <kept in use>" for the caller to report.
+maintain() {
+  "$root/current/node/bin/node" --input-type=module - "$root" "$launcher" "$1" "$2" <<'JS'
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-const [root, launcher, action] = process.argv.slice(2);
+const [root, launcher, action, inUse = ''] = process.argv.slice(2);
 const current = path.join(root, 'current');
 const previous = path.join(root, 'previous');
 const unlink = file => { try { fs.unlinkSync(file); } catch (e) { if (e.code !== 'ENOENT') throw e; } };
@@ -324,14 +305,16 @@ if (action === 'rollback') {
   switchLink(target, current);
   try { switchLink(active, previous); } catch (error) { switchLink(active, current); throw error; }
   console.log(`Rolled back to ${version}. Existing sessions are preserved. Reopen tmux-ide to use this release.`);
-} else if (action === 'prune') {
+} else if (action === 'prune' || action === 'auto-prune') {
   const keep = new Set([release(current)]);
   try { keep.add(release(previous)); } catch (error) { if (error.code !== 'ENOENT') throw error; }
-  let removed = 0;
+  const running = new Set(inUse.split('\n').filter(Boolean));
+  let removed = 0, kept = 0;
   for (const entry of fs.readdirSync(path.join(root, 'releases'), {withFileTypes: true})) {
     if (!entry.isDirectory() || !/^install-[A-Za-z0-9]{6}$/.test(entry.name)) continue;
     const target = path.join(root, 'releases', entry.name);
     if (keep.has(fs.realpathSync(target))) continue;
+    if (running.has(entry.name)) { kept++; continue; }
     const marker = path.join(target, '.installer-release-v1');
     try {
       if (!fs.lstatSync(marker).isFile() || fs.readFileSync(marker, 'utf8') !== '1\n') continue;
@@ -339,7 +322,8 @@ if (action === 'rollback') {
     fs.rmSync(target, {recursive: true});
     removed++;
   }
-  console.log(`Removed ${removed} retired releases; current, rollback and unrecognized files are preserved.`);
+  if (action === 'auto-prune') console.log(`${removed} ${kept}`);
+  else console.log(`Removed ${removed} retired release${removed === 1 ? '' : 's'}${kept ? `; kept ${kept} in use by a running process` : ''}; current, rollback and unrecognized files are preserved.`);
 } else {
   release(current);
   fs.unlinkSync(launcher);
@@ -349,16 +333,129 @@ if (action === 'rollback') {
   console.log(`Uninstalled the launcher. Sessions, settings and runtime files are preserved. After all tmux-ide processes have exited, you may remove ${path.join(root, 'releases')}.`);
 }
 JS
-    return
-  fi
-  # Bound disk growth without guessing which old runtime a live process uses.
-  # Cleanup is explicit because unlinking a loaded runtime can break later I/O.
+}
+# Counts the marked releases that no running process uses ($1: the names in use).
+count_retained() {
   retained=0
   for retained_release in "$root"/releases/install-*; do
     [ -d "$retained_release" ] && [ ! -L "$retained_release" ] && [ -f "$retained_release/.installer-release-v1" ] || continue
+    case "
+$1
+" in *"
+${retained_release##*/}
+"*) continue ;; esac
     retained=$((retained + 1))
   done
-  [ "$retained" -lt 8 ] || fail 'Eight retained releases reached. Stop tmux-ide processes and services, then rerun this script with the same --prefix and --prune --yes. Ordinary tmux sessions may remain running.'
+}
+# Makes room for one more release. At the cap, removes what --prune would
+# remove and says how many; fails, removing nothing it cannot prove unused,
+# only when that frees no slot.
+make_room() {
+  if ! in_use=$(releases_in_use); then
+    # A probe that cannot tell counts every release, and nothing is removed.
+    count_retained ''
+    [ "$retained" -lt 8 ] || fail 'Eight retained releases reached, and the installer cannot tell which of them running processes use (/proc/<pid>/maps or lsof could not be read), so nothing was removed. Rerun when that can be read, or remove releases you no longer need from '"$root/releases"'.'
+    return 0
+  fi
+  count_retained "$in_use"
+  [ "$retained" -ge 8 ] || return 0
+  [ -x "$root/current/node/bin/node" ] && [ -f "$root/installer-v1" ] || fail 'Eight retained releases reached, and there is no current release to keep, so the installer will not choose which to remove. After all tmux-ide processes have exited, remove releases you no longer need from '"$root/releases"' and rerun.'
+  pruned=$(maintain auto-prune "$in_use") || fail 'Could not remove old releases; the existing installation is unchanged'
+  pruned_removed=${pruned%% *}
+  pruned_kept=${pruned#* }
+  if [ "$pruned_removed" -gt 0 ]; then
+    pruned_note=''
+    [ "$pruned_kept" -eq 0 ] || pruned_note="; kept $pruned_kept in use by a running process"
+    step "Removed $pruned_removed old release$([ "$pruned_removed" -eq 1 ] || echo s) to make room for this update$pruned_note."
+  fi
+  count_retained "$in_use"
+  [ "$retained" -ge 8 ] || return 0
+  current_real=$(cd "$root/current" && pwd -P)
+  previous_real=$(cd "$root/previous" 2>/dev/null && pwd -P) || previous_real=''
+  blocking=''
+  for retained_release in "$root"/releases/install-*; do
+    [ -d "$retained_release" ] && [ ! -L "$retained_release" ] && [ -f "$retained_release/.installer-release-v1" ] || continue
+    case "
+$in_use
+" in *"
+${retained_release##*/}
+"*) continue ;; esac
+    release_real=$(cd "$retained_release" && pwd -P)
+    if [ "$release_real" = "$current_real" ]; then role='current'
+    elif [ "$release_real" = "$previous_real" ]; then role='previous, for rollback'
+    else role='not recognised as a release this installer may remove'
+    fi
+    blocking="$blocking${blocking:+, }${retained_release##*/} ($role)"
+  done
+  in_use_names=$(printf '%s\n' "$in_use" | awk 'NF { printf "%s%s", sep, $0; sep = ", " }')
+  fail "Eight retained releases reached, and none of them can be removed safely: $blocking. Not counted, in use by a running process: ${in_use_names:-none}. Review the unrecognised ones in $root/releases by hand; the installer never removes them."
+}
+# Runs on every exit. Nothing here may stop the lock from being released.
+release() {
+  set +e
+  if [ -n "$stage" ]; then
+    rm -rf "$stage" 2>/dev/null || { chmod -R u+w "$stage" 2>/dev/null; rm -rf "$stage"; }
+  fi
+  if [ -n "$candidate" ] && [ ! "$candidate" -ef "$root/current" ] && [ ! "$candidate" -ef "$root/previous" ]; then rm -rf "$candidate"; fi
+  if [ -n "$lock_held" ]; then
+    rm -f "$lock_held/owner" "$lock_held"/owner.* 2>/dev/null
+    unclaim_dir "$lock_held"
+  fi
+}
+main() {
+  action=install
+  confirmed=false
+  version=latest
+  prefix=${TMUX_IDE_INSTALL_PREFIX:-"$HOME/.local"}
+  agent_teams=1
+  [ "${TMUX_IDE_NO_CLAUDE_AGENT_TEAMS:-}" != 1 ] || agent_teams=0
+  daemon_upgrade=1
+  [ "${TMUX_IDE_NO_DAEMON_UPGRADE:-}" != 1 ] || daemon_upgrade=0
+  # The flag is refused for maintenance actions; the environment variable, often
+  # exported for every run, applies to installs only.
+  daemon_upgrade_flag=false
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --version|--prefix)
+        [ "$#" -ge 2 ] || fail "$1 requires a value"
+        case "$1" in --version) version=$2 ;; --prefix) prefix=$2 ;; esac
+        shift 2 ;;
+      --rollback|--uninstall|--prune) [ "$action" = install ] || fail 'Choose one action'; action=${1#--}; shift ;;
+      --yes) confirmed=true; shift ;;
+      --no-claude-agent-teams) agent_teams=0; shift ;;
+      --no-daemon-upgrade) daemon_upgrade=0; daemon_upgrade_flag=true; shift ;;
+      --help) printf 'Usage: install.sh [--version VERSION|beta|latest] [--prefix ABSOLUTE_PATH] [--no-claude-agent-teams] [--no-daemon-upgrade] [--rollback|--uninstall|--prune --yes]\nInstall enables Claude Code agent teams in ~/.claude/settings.json when Claude Code is present and you have not disabled them; opt out with --no-claude-agent-teams or TMUX_IDE_NO_CLAUDE_AGENT_TEAMS=1.\nInstall moves a running older daemon, and macOS launchd jobs that start an older tmux-ide copy, to this installation; tmux sessions keep running. Opt out with --no-daemon-upgrade or TMUX_IDE_NO_DAEMON_UPGRADE=1.\nInstall and update remove old releases by themselves once eight are kept. Prune removes them now. Both keep the current and previous releases and any release a running process uses.\nRollback needs a previous successful install. Uninstall removes the launcher, preserves sessions and data, and retains runtime files for running processes.\n'; return ;;
+      *) fail "Unknown option: $1" ;;
+    esac
+  done
+  [ "$confirmed" = false ] || [ "$action" = prune ] || fail '--yes is only valid with --prune'
+  [ "$daemon_upgrade_flag" = false ] || [ "$action" = install ] || fail '--no-daemon-upgrade is only valid when installing'
+  [ "$action" != prune ] || [ "$confirmed" = true ] || fail 'Prune requires --yes; it keeps the current and previous releases and any release a running process uses'
+  case "$prefix" in /*) ;; *) fail 'Install prefix must be absolute' ;; esac
+  case "$version" in ''|*[!a-zA-Z0-9.+-]*) fail 'Invalid version or channel' ;; esac
+  root="$prefix/share/tmux-ide"
+  launcher="$prefix/bin/tmux-ide"
+  if [ -e "$launcher" ] || [ -L "$launcher" ]; then
+    [ -f "$root/installer-v1" ] && grep -q '^# tmux-ide universal installer v1$' "$launcher" || fail "Refusing to replace an unmanaged installation at $launcher"
+  fi
+  mkdir -p "$root/releases" "$prefix/bin"
+  stage=''
+  candidate=''
+  lock_held=''
+  trap release 0
+  # A closed terminal or pipe ends the run like an interrupt does: through release.
+  trap 'exit 1' INT TERM HUP QUIT PIPE
+  acquire_lock "$root/install.lock"
+  if [ "$action" != install ]; then
+    [ -f "$root/installer-v1" ] || fail 'No managed installation found at this prefix'
+    [ -x "$root/current/node/bin/node" ] || fail 'Installed Node.js is unavailable; reinstall at this prefix to repair it'
+    in_use=''
+    if [ "$action" = prune ] && ! in_use=$(releases_in_use); then
+      fail 'Cannot tell which releases running processes use (/proc/<pid>/maps or lsof could not be read); nothing was removed.'
+    fi
+    maintain "$action" "$in_use"
+    return
+  fi
   case "$(uname -s)" in
     Darwin) os=darwin ;;
     Linux) os=linux; getconf GNU_LIBC_VERSION >/dev/null 2>&1 || fail 'Linux requires glibc (musl/Alpine is not supported)' ;;
@@ -368,6 +465,8 @@ JS
   [ "$os-$arch" != darwin-x64 ] || fail 'Intel Macs are not supported; tmux-ide on macOS requires Apple Silicon'
   for tool in curl tar gzip awk mktemp grep; do command -v "$tool" >/dev/null 2>&1 || fail "Missing required tool: $tool"; done
   command -v sha256sum >/dev/null 2>&1 || command -v shasum >/dev/null 2>&1 || fail 'A SHA-256 tool is required'
+  # Bound disk growth: at most eight marked releases that no running process uses.
+  make_room
   stage=$(mktemp -d "$root/releases/.install.XXXXXX")
   candidate="$root/releases/install-${stage##*.install.}"
   case "$os" in darwin) platform='macOS · Apple Silicon' ;; *) platform="Linux · $arch" ;; esac
@@ -546,7 +645,7 @@ JS
 if [ "${1:-}" = --native-alpha ]; then
   shift
   if [ "${1:-}" = --help ]; then
-    printf '%s\n' 'Usage: install.sh --native-alpha [--prefix ABSOLUTE_NATIVE_ROOT] [--update|--rollback|--uninstall]' 'Apple Silicon macOS 26+. Bootstraps CLI 2.9.23; upgrades older stable CLI versions and preserves 2.9.23; newer or unrecognized versions require explicit review; native actions preserve daemon and tmux processes.'
+    printf '%s\n' 'Usage: install.sh --native-alpha [--prefix ABSOLUTE_NATIVE_ROOT] [--update|--rollback|--uninstall]' 'Apple Silicon macOS 26+. Bootstraps CLI 2.9.31; upgrades older stable CLI versions and preserves 2.9.31; newer or unrecognized versions require explicit review; native actions preserve daemon and tmux processes.'
     exit 0
   fi
   [ "$(uname -s)" = Darwin ] && [ "$(uname -m)" = arm64 ] || fail 'Native alpha requires an Apple Silicon Mac'
@@ -577,7 +676,7 @@ if [ "${1:-}" = --native-alpha ]; then
         [ -n "$native_cli_version" ] || fail 'Existing CLI preserved: its version could not be read; repair or review it explicitly before continuing'
       fi
       case "$native_cli_version" in
-        'tmux-ide v2.9.23') ;;
+        'tmux-ide v2.9.31') ;;
         '') native_cli_needed=true ;;
         *)
           # Only upgrade a recognized older stable release. Unknown/newer
@@ -585,7 +684,7 @@ if [ "${1:-}" = --native-alpha ]; then
           if printf '%s\n' "$native_cli_version" | awk '
             /^tmux-ide v(0|[1-9][0-9]*)[.](0|[1-9][0-9]*)[.](0|[1-9][0-9]*)$/ {
               sub(/^tmux-ide v/, ""); split($0, v, ".");
-              older = v[1] < 2 || (v[1] == 2 && (v[2] < 9 || (v[2] == 9 && v[3] < 23)));
+              older = v[1] < 2 || (v[1] == 2 && (v[2] < 9 || (v[2] == 9 && v[3] < 31)));
               count++;
             }
             END { exit !(count == 1 && NR == 1 && older) }
@@ -597,7 +696,7 @@ if [ "${1:-}" = --native-alpha ]; then
       esac ;;
   esac
   if [ "$native_cli_needed" = true ]; then
-    (main --version 2.9.23 --prefix "$HOME/.local" --no-claude-agent-teams)
+    (main --version 2.9.31 --prefix "$HOME/.local" --no-claude-agent-teams)
   elif [ "$native_action" = install ] || [ "$native_action" = update ]; then
     # The pinned CLI is already current; still move a stale daemon or launchd job onto it.
     native_upgrade=1
@@ -607,8 +706,8 @@ if [ "${1:-}" = --native-alpha ]; then
   native_stage=$(mktemp -d "${TMPDIR:-/tmp}/tmux-native-bootstrap.XXXXXXXX")
   trap 'rm -rf "$native_stage"' 0
   trap 'exit 1' INT TERM
-  fetch https://github.com/wavyrai/tmux-ide/releases/download/native-alpha-2026111301/install-native-alpha-v13.sh "$native_stage/install.sh"
-  [ "$(digest "$native_stage/install.sh")" = ccbe9041ce36174cd1f56d49c738745d34fbe7100703601c8533db867658ce2f ] || fail 'Native installer checksum mismatch'
+  fetch https://github.com/wavyrai/tmux-ide/releases/download/native-alpha-2026120701/install-native-alpha-v21.sh "$native_stage/install.sh"
+  [ "$(digest "$native_stage/install.sh")" = 0acea6f21c7794e7c2e9767721df1b9d55c2f5a85f772e44ef774714fba299ff ] || fail 'Native installer checksum mismatch'
   sh "$native_stage/install.sh" "$@"
 else
   main "$@"

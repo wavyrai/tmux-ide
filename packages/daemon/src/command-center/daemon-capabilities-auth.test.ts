@@ -110,4 +110,124 @@ describe("daemon capability negotiation", () => {
       (await (await read("?nativeSurfaces=1")).json()).capabilities.nativeSurfaces.available,
     ).toBe(false);
   });
+  it("advertises the bridge only on opt-in and only while it is attached", async () => {
+    let attached = true;
+    const app = createApp({
+      remoteAccess: { ownerToken: OWNER },
+      remoteBridgeAvailable: () => attached,
+    });
+    const read = async (query: string) =>
+      (
+        await app.request(`/api/v2/capabilities${query}`, {
+          method: "POST",
+          headers: { Authorization: `Bearer ${OWNER}`, "Content-Type": "application/json" },
+          body: "{}",
+        })
+      ).json();
+    expect((await read("")).capabilities).not.toHaveProperty("remoteBridge");
+    expect((await read("?remoteBridge=1")).capabilities.remoteBridge).toEqual({
+      version: 1,
+      path: "/api/v2/bridge",
+      features: ["clipboard-write"],
+    });
+    expect(
+      (await read("?remoteBridge=1&nativeSurfaces=1")).capabilities.remoteBridge,
+    ).toBeDefined();
+    attached = false;
+    expect((await read("?remoteBridge=1")).capabilities).not.toHaveProperty("remoteBridge");
+    // A daemon built without the bridge says nothing about it.
+    const bare = createApp({ remoteAccess: { ownerToken: OWNER } });
+    const answer = await (
+      await bare.request("/api/v2/capabilities?remoteBridge=1", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${OWNER}`, "Content-Type": "application/json" },
+        body: "{}",
+      })
+    ).json();
+    expect(answer.capabilities).not.toHaveProperty("remoteBridge");
+  });
+  it("advertises port forwarding only on opt-in and only while it is switched on", async () => {
+    let available = true;
+    const app = createApp({
+      remoteAccess: { ownerToken: OWNER },
+      portForwardAvailable: () => available,
+    });
+    const read = async (query: string) =>
+      (
+        await app.request(`/api/v2/capabilities${query}`, {
+          method: "POST",
+          headers: { Authorization: `Bearer ${OWNER}`, "Content-Type": "application/json" },
+          body: "{}",
+        })
+      ).json();
+    expect((await read("")).capabilities).not.toHaveProperty("portForward");
+    expect((await read("?portForward=1")).capabilities.portForward).toEqual({
+      version: 1,
+      path: "/api/v2/port",
+    });
+    expect((await read("?portForward=1&remoteBridge=1")).capabilities.portForward).toBeDefined();
+    available = false;
+    expect((await read("?portForward=1")).capabilities).not.toHaveProperty("portForward");
+    const bare = createApp({ remoteAccess: { ownerToken: OWNER } });
+    const answer = await (
+      await bare.request("/api/v2/capabilities?portForward=1", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${OWNER}`, "Content-Type": "application/json" },
+        body: "{}",
+      })
+    ).json();
+    expect(answer.capabilities).not.toHaveProperty("portForward");
+  });
+  it("advertises the chat lane only on opt-in and only while it is attached", async () => {
+    let attached = true;
+    const app = createApp({
+      remoteAccess: { ownerToken: OWNER },
+      chatLaneAvailable: () => attached,
+    });
+    const read = async (target: typeof app, query: string) =>
+      (
+        await target.request(`/api/v2/capabilities${query}`, {
+          method: "POST",
+          headers: { Authorization: `Bearer ${OWNER}`, "Content-Type": "application/json" },
+          body: "{}",
+        })
+      ).json();
+    expect((await read(app, "")).capabilities).not.toHaveProperty("chatLane");
+    expect((await read(app, "?chatLane=1")).capabilities.chatLane).toEqual({
+      version: 1,
+      path: "/api/v2/chat",
+      features: ["subscribe", "commands"],
+    });
+    expect((await read(app, "?chatLane=1&remoteBridge=1")).capabilities.chatLane).toBeDefined();
+    attached = false;
+    expect((await read(app, "?chatLane=1")).capabilities).not.toHaveProperty("chatLane");
+    const bare = createApp({ remoteAccess: { ownerToken: OWNER } });
+    expect((await read(bare, "?chatLane=1")).capabilities).not.toHaveProperty("chatLane");
+  });
+  it("advertises uploads only on opt-in, only where the route is mounted, only with an owner token", async () => {
+    const read = async (target: ReturnType<typeof createApp>, query: string) =>
+      target.request(`/api/v2/capabilities${query}`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${OWNER}`, "Content-Type": "application/json" },
+        body: "{}",
+      });
+    const app = createApp({ remoteAccess: { ownerToken: OWNER }, uploads: {} });
+    expect((await (await read(app, "")).json()).capabilities).not.toHaveProperty("uploads");
+    expect((await (await read(app, "?uploads=1")).json()).capabilities.uploads).toEqual({
+      version: 1,
+      path: "/api/v2/uploads",
+      maxBytes: 32 * 1024 * 1024,
+    });
+    expect(
+      (await (await read(app, "?uploads=1&portForward=1")).json()).capabilities.uploads,
+    ).toBeDefined();
+    const bare = createApp({ remoteAccess: { ownerToken: OWNER } });
+    expect((await (await read(bare, "?uploads=1")).json()).capabilities).not.toHaveProperty(
+      "uploads",
+    );
+    const ownerless = createApp({ remoteAccess: { ownerToken: null }, uploads: {} });
+    const refused = await read(ownerless, "?uploads=1");
+    expect(refused.status).toBe(503);
+    expect(await refused.text()).not.toContain("uploads");
+  });
 });

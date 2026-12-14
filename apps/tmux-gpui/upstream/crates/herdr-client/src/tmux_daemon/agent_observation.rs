@@ -5,8 +5,8 @@ use serde::Deserialize;
 #[path = "agent_observation_wire.rs"]
 mod wire;
 pub use wire::{
-    AgentActivity, ObservedHarness, ObservedNativePane, ObservedPaneEndpoint, ObservedTeam,
-    TeamSource as ObservedTeamSource,
+    AgentActivity, ObservedChat, ObservedHarness, ObservedNativePane, ObservedPaneEndpoint,
+    ObservedTeam, TeamSource as ObservedTeamSource,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -29,6 +29,9 @@ pub struct ObservedAgent {
     pub native_identity: Option<ObservedNativePane>,
     pub interaction_endpoint: Option<ObservedPaneEndpoint>,
     pub team: Option<ObservedTeam>,
+    /// Present on a chat pane's agent (#896), from a daemon asked with
+    /// `chats=1`; a terminal agent, or an older daemon's, carries none.
+    pub chat: Option<ObservedChat>,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -42,6 +45,8 @@ pub struct OpenedAgent {
     pub workspace_name: String,
     pub panes: Vec<String>,
     pub selected: String,
+    /// #806: the verified windows, from a daemon that streams one window.
+    pub windows: Option<Vec<super::InventoryWindow>>,
 }
 impl ServerClient {
     pub fn open_observed_agent(&self, selection: &AgentSelection) -> Result<OpenedAgent, Error> {
@@ -72,14 +77,15 @@ impl ServerClient {
             return Err(Error::ServerChanged);
         }
         verify()?;
-        let panes = self.workspace_panes(&selection.live_session_id, &workspace)?;
-        if !panes.contains(pane) {
+        let inventory = self.workspace_inventory(&selection.live_session_id, &workspace)?;
+        if !inventory.panes.contains(pane) {
             return Err(Error::ServerChanged);
         }
         Ok(OpenedAgent {
             workspace_name: workspace,
-            panes,
+            panes: inventory.panes,
             selected: pane.clone(),
+            windows: inventory.windows,
         })
     }
 }
@@ -113,7 +119,7 @@ impl ServerClient {
         let encoded: String = url::form_urlencoded::byte_serialize(workspace.as_bytes()).collect();
         let scope = self.scope();
         let path = format!(
-            "api/v1/tmux-servers/{}/{}/application-shell/{encoded}?liveSessionId={live}",
+            "api/v1/tmux-servers/{}/{}/application-shell/{encoded}?liveSessionId={live}&chats=1",
             scope.server_id, scope.generation
         );
         let bytes = self.daemon.get_resource(&path)?;
@@ -150,7 +156,7 @@ fn parse(
             .find(|r| &r.id == id && matches!(&r.attachability,wire::Attachability::Available {semantic_pane_id} if semantic_pane_id==id)));
         ObservedAgent {
             id:agent.id, name:agent.name, harness:agent.harness, activity:agent.activity,
-            attention:agent.attention, pane_id:agent.pane_id.clone(), team:agent.team,
+            attention:agent.attention, pane_id:agent.pane_id.clone(), team:agent.team, chat:agent.chat,
             window_id:pane.and_then(|r|r.window_resource_id.clone()),
             native_identity:pane.and_then(|r|r.native_identity.clone()),
             interaction_endpoint:pane.and_then(|r|r.interaction_endpoint.clone()),

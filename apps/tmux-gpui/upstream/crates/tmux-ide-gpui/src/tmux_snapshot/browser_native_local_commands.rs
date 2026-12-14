@@ -193,6 +193,19 @@ impl Local {
                     route.request = request;
                     self.state.request = request;
                     self.state.selected_pane = Some(pane);
+                } else if self.active.is_none()
+                    && self.recovery.is_some()
+                    && from_request == self.state.request
+                    && request > from_request
+                {
+                    // #871: the route was dropped for recovery after the loop
+                    // moved it to `request`. The loop now refuses any open
+                    // older than that, so the reopen must carry it. Dropping
+                    // the route cancelled any tab switch, so no tab moves.
+                    self.state.request = request;
+                    self.state.selected_pane = Some(pane.clone());
+                    self.reconnect_select(&pane);
+                    self.publish()?;
                 }
                 Ok(())
             }
@@ -228,6 +241,11 @@ impl Local {
                     self.state.status = "Connected".into();
                     self.publish()?;
                 }
+                // #806: say once why another window than the wanted one is up.
+                if let Some(notice) = self.active.as_mut().and_then(|r| r.notice.take()) {
+                    self.state.status = notice.into();
+                    self.publish()?;
+                }
                 if input_ready && self.foreground {
                     self.accept_visit()?;
                 }
@@ -246,6 +264,14 @@ impl Local {
             Command::Theme { id } => {
                 if let Some(owner) = &mut self.appearance {
                     owner.select(&id);
+                    self.state.appearance = Some(owner.publication());
+                    self.publish()?;
+                }
+                Ok(())
+            }
+            Command::ThemeFor { side, id } => {
+                if let Some(owner) = &mut self.appearance {
+                    owner.select_for(side, &id);
                     self.state.appearance = Some(owner.publication());
                     self.publish()?;
                 }

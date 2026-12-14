@@ -4,6 +4,9 @@ use super::{Row, Target, browser};
 pub(in crate::tmux_snapshot) enum Action {
     Fonts,
     DeveloperMode(bool),
+    CursorMotion(bool),
+    /// "Ask what a new pane should be" (#922), on or off.
+    NewPaneAsks(bool),
     CopyDiagnostics,
     Shortcuts,
     Help,
@@ -21,6 +24,7 @@ pub(in crate::tmux_snapshot) enum Action {
     Appearance,
     Refresh,
     PluginCommands,
+    ForwardPort,
 }
 impl Action {
     pub(super) fn available(self, state: &browser::State) -> bool {
@@ -37,13 +41,14 @@ pub(super) fn command_rows_with_sidebar(
     query: &str,
     hidden: bool,
 ) -> Vec<Row> {
-    command_rows_with_settings(state, query, hidden, false)
+    command_rows_with_settings(state, query, hidden, false, true)
 }
 pub(super) fn command_rows_with_settings(
     state: &browser::State,
     query: &str,
     hidden: bool,
     developer_mode: bool,
+    cursor_motion: bool,
 ) -> Vec<Row> {
     let query: String = query.chars().take(256).collect::<String>().to_lowercase();
     let mut rows: Vec<Row> = [
@@ -62,6 +67,14 @@ pub(super) fn command_rows_with_settings(
                 "Disable Developer mode"
             } else {
                 "Enable Developer mode"
+            },
+        ),
+        (
+            Action::CursorMotion(!cursor_motion),
+            if cursor_motion {
+                "Turn off cursor animation"
+            } else {
+                "Turn on cursor animation"
             },
         ),
         (Action::CopyDiagnostics, "Copy diagnostics"),
@@ -134,4 +147,24 @@ pub(in crate::tmux_snapshot) fn shortcut(key: &gpui::Keystroke) -> bool {
         && !key.modifiers.control
         && !key.modifiers.alt
         && !key.modifiers.shift
+}
+
+/// The palette's row that turns the picker off, or back on.
+pub(in crate::tmux_snapshot) fn new_pane_rows(asks: bool, query: &str) -> Vec<Row> {
+    let label = if asks {
+        "Stop asking what a new pane should be"
+    } else {
+        "Ask what a new pane should be"
+    };
+    let lower = label.to_lowercase();
+    query
+        .to_lowercase()
+        .split_whitespace()
+        .all(|word| lower.contains(word))
+        .then(|| Row {
+            target: Target::Command(Action::NewPaneAsks(!asks)),
+            label: label.into(),
+        })
+        .into_iter()
+        .collect()
 }
