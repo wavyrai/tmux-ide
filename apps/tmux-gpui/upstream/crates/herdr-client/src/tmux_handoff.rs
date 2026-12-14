@@ -38,6 +38,10 @@ pub struct Handoff {
     /// attach-rtt: in-memory only; never broker JSON.
     #[serde(skip)]
     pub upgrade: crate::tmux_stream::UpgradeHints,
+    /// The issue offered capability 126 (#975): the controller names each
+    /// pane visible, warm or status. In-memory only; never broker JSON.
+    #[serde(skip)]
+    pub many_pane: bool,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]

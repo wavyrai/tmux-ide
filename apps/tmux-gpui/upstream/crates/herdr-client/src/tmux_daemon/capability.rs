@@ -151,8 +151,25 @@ pub(super) fn issue_body(
     if retry_asked_by_person && knows_person_retry(daemon_version) {
         body["stream"]["retryAskedByPerson"] = true.into();
     }
+    if versions.contains(&MANY_PANE) {
+        body["stream"]["manyPane"] = many_pane_selection(selection);
+    }
     Ok(body.to_string())
 }
+/// Capability 126 (#975): which panes open visible and which warm. A stream
+/// opens with no warm panes. A window-scoped stream's panes are its window,
+/// all on screen; any other stream names none, and the daemon opens its
+/// selected pane's window visible (the attach route) or tmux's current
+/// window. More panes than the request may name visible are left unnamed.
+fn many_pane_selection(selection: &TerminalSelection) -> serde_json::Value {
+    let mut many = serde_json::json!({"warm": []});
+    if selection.window.is_some() && selection.visible_panes.len() <= MANY_PANE_MAX_VISIBLE {
+        many["visible"] = selection.visible_panes.clone().into();
+    }
+    many
+}
+/// The most panes `manyPane.visible` names (contracts pane-stream.ts).
+const MANY_PANE_MAX_VISIBLE: usize = 24;
 /// Capability 122, history on demand: a seed carries the screen and the
 /// newest 200 history rows, and the app asks for older rows as it needs
 /// them. Only a daemon that knows it (2.9.27) gets it; its offer has more
@@ -217,7 +234,67 @@ fn issue_versions(
         with_partial_history(versions, daemon_version),
         daemon_version,
     );
-    with_chat_badge(versions, graphics, daemon_version)
+    let versions = with_chat_badge(versions, graphics, daemon_version);
+    with_many_pane(
+        versions,
+        MANY_PANE_PREVIEW.load(Ordering::Relaxed),
+        daemon_version,
+    )
+}
+/// Capability 126, many-pane states (#975): panes not on screen are warm or
+/// status panes, and binary patches may carry a scroll. A preview for now:
+/// offered only when [`enable_many_pane_preview`] took effect, to a daemon
+/// of 2.9.26 or later (which takes a 16-number offer), and last.
+fn with_many_pane(
+    mut versions: Vec<u32>,
+    preview: bool,
+    product_version: Option<&str>,
+) -> Vec<u32> {
+    if preview
+        && release_at_least(product_version, MANY_PANE_SINCE)
+        && versions.len() < MAX_OFFERED_VERSIONS_2_9_26
+    {
+        versions.push(MANY_PANE);
+    }
+    versions
+}
+/// Capability 126 (#975).
+pub(super) const MANY_PANE: u32 = 126;
+const MANY_PANE_SINCE: [u64; 3] = [2, 9, 26];
+/// Whether the many-pane preview took effect ([`enable_many_pane_preview`]).
+static MANY_PANE_PREVIEW: AtomicBool = AtomicBool::new(false);
+/// Offers capability 126 (#975), for a dev try-out or a benchmark only: it
+/// takes effect only in an isolated runtime mode (`TMUX_IDE_RUNTIME_MODE`,
+/// as for the chat preview) and only with `TMUX_IDE_MANY_PANE_PREVIEW=1`.
+/// Returns whether it took effect.
+pub fn enable_many_pane_preview(runtime_mode: Option<&str>, flag: Option<&str>) -> bool {
+    enable_many_pane_preview_in(&MANY_PANE_PREVIEW, runtime_mode, flag)
+}
+/// [`enable_many_pane_preview`] with the process's own environment, read
+/// through `var` (`std::env::var` in the app).
+pub fn enable_many_pane_preview_from(var: impl Fn(&str) -> Option<String>) -> bool {
+    let (mode, flag) = many_pane_preview_inputs(var);
+    enable_many_pane_preview(mode.as_deref(), flag.as_deref())
+}
+/// The two variables the many-pane preview reads.
+fn many_pane_preview_inputs(
+    var: impl Fn(&str) -> Option<String>,
+) -> (Option<String>, Option<String>) {
+    (
+        var("TMUX_IDE_RUNTIME_MODE"),
+        var("TMUX_IDE_MANY_PANE_PREVIEW"),
+    )
+}
+fn enable_many_pane_preview_in(
+    gate: &AtomicBool,
+    runtime_mode: Option<&str>,
+    flag: Option<&str>,
+) -> bool {
+    let on = chat_preview_wanted(runtime_mode, flag);
+    if on {
+        gate.store(true, Ordering::Relaxed);
+    }
+    on
 }
 /// The first daemon release with the per-machine bridge (remote copy): 2.9.29.
 /// 2.9.28 shipped without it. An earlier daemon is not asked for it at all.
@@ -518,6 +595,7 @@ impl ServerClient {
                 prepared: prelude.prepared,
                 redeem_in_upgrade,
             },
+            many_pane: prelude.versions.contains(&MANY_PANE),
         })
     }
     /// attach-rtt: start dialing and proving the stream's socket now, before

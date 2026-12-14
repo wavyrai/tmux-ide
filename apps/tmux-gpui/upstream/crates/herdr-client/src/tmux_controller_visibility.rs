@@ -6,7 +6,15 @@
 //! stays up, so a window shown again never paints a pane's old state. No
 //! protocol change: `terminal-delivery-visibility` is in the contract and in
 //! every daemon this app talks to.
+//!
+//! Capability 126 (#975): a stream that offered it names three states. The
+//! panes most recently on screen, up to `MAX_WARM_PANES`, are `background`
+//! (warm: the daemon keeps them current at a slower pace); every other pane
+//! off screen is `hidden`, a status pane the daemon neither subscribes nor
+//! seeds. A status pane has no seed, so it is named by its negotiated
+//! delivery, and a window shown again waits for its first seed.
 use super::*;
+use std::collections::BTreeSet;
 
 /// The most the window being left stays up for a revealed pane's fresh state.
 /// Past the hold the window is shown with what there is, and the fresh state
@@ -16,14 +24,25 @@ pub(super) const REVEAL_MS: u64 = 150;
 pub(super) const FRAME_MS: u64 = 17;
 /// An input ACK's round trip counts over the ping's for this long.
 const ACK_FRESH_MS: u64 = 10_000;
+/// Capability 126: the most warm panes a connection keeps (contracts
+/// `TERMINAL_DELIVERY_MAX_WARM_PANES`).
+pub(super) const MAX_WARM_PANES: usize = 4;
+/// Capability 126: the most panes the recently-on-screen order remembers.
+const RECENT_PANES: usize = 32;
 
 #[derive(Default)]
 pub(super) struct Visibility {
-    /// Per pane: the delivery nonce and whether the daemon was last told the
-    /// pane is on screen.
-    told: BTreeMap<String, (String, bool)>,
-    /// Panes shown again: their revision and nonce then, and when.
-    revealing: BTreeMap<String, (u64, String, u64)>,
+    /// Per pane: the delivery nonce and what the daemon was last told.
+    told: BTreeMap<String, (String, &'static str)>,
+    /// Panes shown again: their revision and nonce then (no revision: not
+    /// yet seeded, so its first seed is the fresh state), and when.
+    revealing: BTreeMap<String, (Option<u64>, String, u64)>,
+    /// Capability 126 (#975): the stream offered it.
+    many_pane: bool,
+    /// Capability 126: each pane's negotiated delivery (generation, nonce).
+    pub(super) negotiated: BTreeMap<String, (String, String)>,
+    /// Capability 126: panes by when they were last on screen, newest first.
+    recent: Vec<String>,
     /// The window was held for a reveal: present it once the reveal settles.
     held: bool,
     /// Inputs on their way, by pane and sequence: when each was sent.
@@ -32,6 +51,29 @@ pub(super) struct Visibility {
     ack_rtt: Option<(u64, u64)>,
 }
 impl Visibility {
+    pub(super) fn new(many_pane: bool) -> Self {
+        Self {
+            many_pane,
+            ..Self::default()
+        }
+    }
+    /// Capability 126: the panes off screen that stay warm, the most recently
+    /// on screen first, up to `MAX_WARM_PANES`.
+    fn warm(&mut self, on_screen: &BTreeSet<&str>) -> BTreeSet<String> {
+        let mut recent: Vec<String> = on_screen.iter().map(|pane| (*pane).to_owned()).collect();
+        recent.extend(
+            std::mem::take(&mut self.recent)
+                .into_iter()
+                .filter(|pane| !on_screen.contains(pane.as_str())),
+        );
+        recent.truncate(RECENT_PANES);
+        self.recent = recent;
+        (self.recent.iter())
+            .filter(|pane| !on_screen.contains(pane.as_str()))
+            .take(MAX_WARM_PANES)
+            .cloned()
+            .collect()
+    }
     pub(super) fn input_sent(&mut self, pane: &str, sequence: u32, now: u64) {
         if self.sent.len() < 256 {
             self.sent.insert((pane.to_owned(), sequence), now);
@@ -56,67 +98,124 @@ impl Controller {
         if self.retired {
             return Ok(());
         }
-        let on_screen: Option<std::collections::BTreeSet<&str>> = (self.topology.layouts())
+        let on_screen: Option<BTreeSet<&str>> = (self.topology.layouts())
             .values()
             .map(|layout| {
                 (layout.panes.iter())
                     .filter_map(|row| row.pane.as_deref())
-                    .collect::<std::collections::BTreeSet<_>>()
+                    .collect::<BTreeSet<_>>()
             })
             .find(|panes| panes.contains(self.selected.as_str()));
         let Some(on_screen) = on_screen else {
             return Ok(());
         };
-        let mut frames = Vec::new();
+        let many = self.visibility.many_pane;
+        let warm = if many {
+            let current = &self.current;
+            let visibility = &mut self.visibility;
+            let negotiated = &visibility.negotiated;
+            (visibility.recent)
+                .retain(|pane| current.contains_key(pane) || negotiated.contains_key(pane));
+            visibility.warm(&on_screen)
+        } else {
+            BTreeSet::new()
+        };
+        // Each delivery to name: pane, generation, incarnation, nonce, and its
+        // committed revision (none: not yet seeded).
+        let mut targets = Vec::new();
         for (pane, committed) in &self.current {
             if committed.snapshot.is_none() {
                 continue;
             }
             let identity = &committed.identity;
-            let visible = on_screen.contains(pane.as_str());
-            let told = match self.visibility.told.get(pane) {
-                Some((nonce, told)) if *nonce == identity.delivery_nonce => *told,
-                // A delivery the daemon has not been told about is visible.
-                _ => true,
+            // 126: a newer delivery than the committed one is named below.
+            if many
+                && (self.visibility.negotiated.get(pane))
+                    .is_some_and(|(_, nonce)| *nonce != identity.delivery_nonce)
+            {
+                continue;
+            }
+            targets.push((
+                pane.clone(),
+                identity.generation.clone(),
+                identity.incarnation.clone(),
+                identity.delivery_nonce.clone(),
+                Some(identity.canonical_revision),
+            ));
+        }
+        if many {
+            for (pane, (generation, nonce)) in &self.visibility.negotiated {
+                let seeded = self.current.get(pane).is_some_and(|committed| {
+                    committed.snapshot.is_some() && committed.identity.delivery_nonce == *nonce
+                });
+                // An unseeded delivery has no incarnation yet: the daemon
+                // takes the generation in its place (#975).
+                if !seeded {
+                    targets.push((
+                        pane.clone(),
+                        generation.clone(),
+                        generation.clone(),
+                        nonce.clone(),
+                        None,
+                    ));
+                }
+            }
+        }
+        let mut frames = Vec::new();
+        for (pane, generation, incarnation, nonce, revision) in targets {
+            let state = if on_screen.contains(pane.as_str()) {
+                "visible"
+            } else if warm.contains(&pane) {
+                "background"
+            } else {
+                "hidden"
             };
-            if told != visible {
+            let told = match self.visibility.told.get(&pane) {
+                Some((told_nonce, told)) if *told_nonce == nonce => Some(*told),
+                // A delivery the daemon has not been told about is visible;
+                // with 126 it opened in the state the request named, so it is
+                // told once.
+                _ => (!many).then_some("visible"),
+            };
+            if told != Some(state) {
                 frames.push((
                     pane.clone(),
-                    visible,
-                    (identity.canonical_revision, identity.delivery_nonce.clone()),
+                    state,
+                    told.is_some(),
+                    (revision, nonce.clone()),
                     json!({
                         "type": "terminal-delivery-visibility",
                         "workspaceName": self.policy.workspace(),
                         "pane": pane,
-                        "generation": identity.generation,
-                        "incarnation": identity.incarnation,
-                        "deliveryNonce": identity.delivery_nonce,
-                        "visibility": if visible { "visible" } else { "hidden" },
+                        "generation": generation,
+                        "incarnation": incarnation,
+                        "deliveryNonce": nonce,
+                        "visibility": state,
                     }),
                 ));
             }
-            self.visibility
-                .told
-                .insert(pane.clone(), (identity.delivery_nonce.clone(), told));
+            (self.visibility.told).insert(pane, (nonce, told.unwrap_or("")));
         }
         let current = &self.current;
-        self.visibility
-            .told
-            .retain(|pane, _| current.contains_key(pane));
-        for (pane, visible, (revision, nonce), frame) in frames {
+        let negotiated = &self.visibility.negotiated;
+        (self.visibility.told)
+            .retain(|pane, _| current.contains_key(pane) || negotiated.contains_key(pane));
+        for (pane, state, known, (revision, nonce), frame) in frames {
             let command = tmux_stream::Command::from_json(frame.to_string())?;
             if let Err(error) = self.session.try_send(command) {
                 self.retire();
                 return Err(error.into());
             }
             if let Some((_, told)) = self.visibility.told.get_mut(&pane) {
-                *told = visible;
+                *told = state;
             }
-            if visible {
+            // A pane shown again waits for its fresh state; a delivery told
+            // for the first time is not a window shown again.
+            if state == "visible" && known {
                 self.visibility
                     .revealing
                     .insert(pane, (revision, nonce, now));
-            } else {
+            } else if state != "visible" {
                 self.visibility.revealing.remove(&pane);
             }
         }
@@ -154,10 +253,17 @@ impl Controller {
         self.visibility
             .revealing
             .retain(|pane, (revision, nonce, since)| {
-                current.get(pane).is_some_and(|committed| {
-                    committed.identity.canonical_revision <= *revision
-                        && committed.identity.delivery_nonce == *nonce
-                }) && now.saturating_sub(*since) < bound
+                let waiting = match revision {
+                    Some(revision) => current.get(pane).is_some_and(|committed| {
+                        committed.identity.canonical_revision <= *revision
+                            && committed.identity.delivery_nonce == *nonce
+                    }),
+                    // 126: a status pane shown waits for its first seed.
+                    None => !current.get(pane).is_some_and(|committed| {
+                        committed.snapshot.is_some() && committed.identity.delivery_nonce == *nonce
+                    }),
+                };
+                waiting && now.saturating_sub(*since) < bound
             });
         let revealing = !self.visibility.revealing.is_empty();
         self.visibility.held |= revealing;

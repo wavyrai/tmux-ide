@@ -548,3 +548,99 @@ fn a_person_s_retry_is_named_only_to_a_daemon_that_knows_it() {
         assert_eq!(sent, body(false, older), "{older:?}");
     }
 }
+
+/// #975: capability 126 is offered last, only with the preview on, only to a
+/// daemon of 2.9.26 or later, and never past the 16-number bound.
+#[test]
+fn many_pane_offered_only_with_preview_flag_in_isolated_mode() {
+    let base = issue_versions(true, true, true, true, Some("2.9.30"));
+    assert!(
+        !base.contains(&MANY_PANE),
+        "the process-wide preview is off"
+    );
+    let mut with_126 = base.clone();
+    with_126.push(MANY_PANE);
+    assert_eq!(with_many_pane(base.clone(), true, Some("2.9.30")), with_126);
+    assert_eq!(with_many_pane(base.clone(), false, Some("2.9.30")), base);
+    let released_2_9_26 = issue_versions(true, true, true, true, Some("2.9.26"));
+    assert_eq!(
+        with_many_pane(released_2_9_26.clone(), true, Some("2.9.26")).last(),
+        Some(&MANY_PANE)
+    );
+    let old = issue_versions(true, true, true, true, Some("2.9.25"));
+    assert_eq!(with_many_pane(old.clone(), true, Some("2.9.25")), old);
+    assert_eq!(with_many_pane(base.clone(), true, Some("2.9.30-dev")), base);
+    assert_eq!(with_many_pane(base.clone(), true, None), base);
+    let full = vec![7; MAX_OFFERED_VERSIONS_2_9_26];
+    assert_eq!(with_many_pane(full.clone(), true, Some("2.9.30")), full);
+    let one_short = vec![7; MAX_OFFERED_VERSIONS_2_9_26 - 1];
+    assert_eq!(
+        with_many_pane(one_short, true, Some("2.9.30")).len(),
+        MAX_OFFERED_VERSIONS_2_9_26
+    );
+    for (mode, flag, on) in [
+        (Some("performance"), Some("1"), true),
+        (Some("development"), Some("1"), true),
+        (Some("test"), Some("1"), true),
+        (Some("production"), Some("1"), false),
+        (None, Some("1"), false),
+        (Some("performance"), Some("0"), false),
+        (Some("performance"), None, false),
+    ] {
+        let gate = AtomicBool::new(false);
+        assert_eq!(
+            enable_many_pane_preview_in(&gate, mode, flag),
+            on,
+            "{mode:?} {flag:?}"
+        );
+        assert_eq!(gate.load(Ordering::Relaxed), on, "{mode:?} {flag:?}");
+    }
+    let env = |name: &str| match name {
+        "TMUX_IDE_RUNTIME_MODE" => Some("performance".to_owned()),
+        "TMUX_IDE_MANY_PANE_PREVIEW" => Some("1".to_owned()),
+        _ => None,
+    };
+    assert_eq!(
+        many_pane_preview_inputs(env),
+        (Some("performance".to_owned()), Some("1".to_owned()))
+    );
+}
+
+/// #975: an offer with 126 names the panes that open visible (a window's
+/// panes) and no warm ones; without 126 the request is unchanged.
+#[test]
+fn the_issue_request_carries_many_pane_only_with_126() {
+    let body = |selection: &TerminalSelection, versions: &[u32]| -> serde_json::Value {
+        serde_json::from_str(
+            &issue_body(
+                "request",
+                "generation",
+                selection,
+                versions,
+                Some("2.9.30"),
+                false,
+            )
+            .unwrap(),
+        )
+        .unwrap()
+    };
+    let plain = body(&selection(), &[1, 109]);
+    assert!(plain["stream"].get("manyPane").is_none());
+    let session = body(&selection(), &[1, 109, MANY_PANE]);
+    assert_eq!(
+        session["stream"]["manyPane"],
+        serde_json::json!({"warm": []})
+    );
+    let mut window = selection();
+    window.window = Some("window.one".into());
+    let windowed = body(&window, &[1, 109, MANY_PANE]);
+    assert_eq!(
+        windowed["stream"]["manyPane"],
+        serde_json::json!({"warm": [], "visible": ["pane.first", "pane.second"]})
+    );
+    window.visible_panes = (0..25).map(|index| format!("pane.p{index}")).collect();
+    assert_eq!(
+        body(&window, &[1, 109, MANY_PANE])["stream"]["manyPane"],
+        serde_json::json!({"warm": []})
+    );
+}

@@ -414,6 +414,9 @@ fn run() -> Result<(), Closed> {
 }
 
 fn main() {
+    // #975: TMUX_IDE_RUNTIME_MODE=performance and TMUX_IDE_MANY_PANE_PREVIEW=1
+    // make this client offer capability 126, as the app does.
+    herdr_client::tmux_daemon::enable_many_pane_preview_from(|name| std::env::var(name).ok());
     if let Err(Closed(reason)) = run() {
         emit(json!({"type":"closed","reason":reason}));
         std::process::exit(1);
