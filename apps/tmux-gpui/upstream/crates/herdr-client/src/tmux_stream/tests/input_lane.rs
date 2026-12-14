@@ -135,8 +135,8 @@ fn slow_a_stalled_consumer_backpressures_instead_of_ending_the_stream() {
     peer.join().unwrap();
 }
 
-/// A full backlog stops reading only between messages: a frame already begun
-/// is read to its end, so the fence on commands lifts.
+/// A full backlog never leaves a begun frame behind: the fence on commands
+/// is down while the worker waits for the consumer.
 #[test]
 fn a_full_backlog_still_finishes_a_begun_frame_so_commands_go_out() {
     let (resume_tx, resume_rx) = bounded(1);
@@ -327,4 +327,48 @@ fn a_key_goes_out_while_output_never_stops() {
     client.cancel();
     peer.join().unwrap();
     draining.join().unwrap();
+}
+
+/// A full input lane waits for room before it counts as a backlog: a key
+/// sent while the worker is fenced goes out once the fence lifts.
+#[test]
+fn a_full_input_lane_waits_for_room() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let options = options(listener.local_addr().unwrap().port());
+    let (go_tx, go_rx) = bounded(1);
+    let (seen_tx, seen_rx) = bounded(1);
+    let peer = thread::spawn(move || {
+        let mut socket = accept_unready(listener);
+        go_rx.recv_timeout(WAIT).unwrap();
+        thread::sleep(Duration::from_millis(50));
+        socket.send(Message::Text(ready().into())).unwrap();
+        let mut seen = 0;
+        while next_type(&mut socket, WAIT).as_deref() == Some("presence") {
+            seen += 1;
+            if seen == worker::INPUT_LANE + 1 {
+                break;
+            }
+        }
+        seen_tx.send(seen).unwrap();
+        hold_open(&mut socket);
+    });
+    // Waits up to 3 s here, so the test does not time a 16 ms tick.
+    worker::INPUT_WAIT_MS.with(|wait| wait.set(Some(3000)));
+    let client = PaneStream::spawn(options).unwrap();
+    // Fenced until ready: the lane fills.
+    for _ in 0..worker::INPUT_LANE {
+        client.try_send(command("presence")).unwrap();
+    }
+    go_tx.send(()).unwrap();
+    let started = Instant::now();
+    let sent = client.try_send(command("presence"));
+    let waited = started.elapsed();
+    assert!(sent.is_ok(), "a full input lane failed at once: {sent:?}");
+    assert!(
+        waited >= Duration::from_millis(40),
+        "the send did not wait for room: {waited:?}"
+    );
+    assert_eq!(seen_rx.recv_timeout(WAIT).unwrap(), worker::INPUT_LANE + 1);
+    client.cancel();
+    peer.join().unwrap();
 }

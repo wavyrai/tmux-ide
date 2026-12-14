@@ -46,6 +46,20 @@ pub(super) const INPUT_LANE: usize = 256;
 pub(super) const FEEDBACK_LANE: usize = 128;
 /// How long a full lane is waited on before it is retried or given up.
 const TICK: Duration = Duration::from_millis(16);
+/// How long a full input lane is waited on before it counts as a backlog:
+/// one tick, or what a test on this thread set.
+fn input_wait() -> Duration {
+    #[cfg(test)]
+    if let Some(ms) = INPUT_WAIT_MS.with(std::cell::Cell::get) {
+        return Duration::from_millis(ms);
+    }
+    TICK
+}
+#[cfg(test)]
+thread_local! {
+    /// Tests lengthen the wait for sends made on their thread.
+    pub(super) static INPUT_WAIT_MS: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
+}
 
 /// A pre-serialized existing protocol command, never a request to invent authority.
 pub struct Command(String);
@@ -278,7 +292,7 @@ impl PaneStream {
             // Whatever is queued already is there for the worker to send.
             self.cancellation.bell.ring();
             self.input
-                .send_timeout(command, TICK)
+                .send_timeout(command, input_wait())
                 .map_err(|error| match error {
                     SendTimeoutError::Timeout(_) => Error::CommandBacklog,
                     SendTimeoutError::Disconnected(_) => Error::Disconnected,
@@ -651,9 +665,10 @@ fn run(
                 pinger.sent(payload, now);
             }
         }
-        // A full backlog stops reads between messages only: a frame already
-        // begun is read to its end, so its fence lifts.
-        let room = backlog.has_room() || socket.get_ref().boundary.is_partial();
+        // A full backlog stops the reads. Events are pushed only when a
+        // message ends, and a read never passes the end of its frame, so a
+        // full backlog never leaves a begun frame, or its fence, behind.
+        let room = backlog.has_room();
         if !room {
             // Bytes left unread on purpose are not silence.
             socket.get_mut().heard = Instant::now();
@@ -721,7 +736,7 @@ fn run(
         cancel.backlog.store(backlog.len(), Ordering::Relaxed);
         let fenced = !verified || socket.get_ref().boundary.is_partial();
         if fenced || commands.is_empty() {
-            let room = backlog.has_room() || socket.get_ref().boundary.is_partial();
+            let room = backlog.has_room();
             let quiet = silence.map(|limit| socket.get_ref().heard + limit);
             let until = quiet
                 .into_iter()
