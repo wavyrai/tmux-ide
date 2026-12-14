@@ -1,0 +1,284 @@
+//! #977: the app never blocks input behind output. Keys and other commands go
+//! out while the event queue is full, a slow consumer backpressures the socket
+//! instead of ending the stream, and feedback (ACKs) waits for room.
+use std::{
+    io::Write,
+    net::{TcpListener, TcpStream},
+    thread,
+    time::{Duration, Instant},
+};
+
+use crossbeam_channel::bounded;
+use tungstenite::{
+    Message, WebSocket,
+    handshake::server::{Request, Response},
+};
+
+use super::super::*;
+use super::liveness::{hold_open, peer};
+use super::transport::{options, ready};
+
+const WAIT: Duration = Duration::from_secs(3);
+const CONTROL: &[u8] = br#"{"type":"authority-snapshot","snapshot":{}}"#;
+
+fn command(kind: &str) -> Command {
+    Command::from_json(format!(r#"{{"type":"{kind}"}}"#)).unwrap()
+}
+
+fn control(socket: &mut WebSocket<TcpStream>) {
+    socket
+        .send(Message::Text(
+            String::from_utf8(CONTROL.to_vec()).unwrap().into(),
+        ))
+        .unwrap();
+}
+
+/// One unmasked server text frame carrying `CONTROL`.
+fn control_frame() -> Vec<u8> {
+    let mut frame = vec![0x81, u8::try_from(CONTROL.len()).unwrap()];
+    frame.extend_from_slice(CONTROL);
+    frame
+}
+
+/// The next client frame's type, or `None` if none arrived within `limit`.
+fn next_type(socket: &mut WebSocket<TcpStream>, limit: Duration) -> Option<String> {
+    socket.get_mut().set_read_timeout(Some(limit)).unwrap();
+    loop {
+        match socket.read() {
+            Ok(Message::Text(text)) => {
+                let value: serde_json::Value = serde_json::from_str(&text).unwrap();
+                return Some(value["type"].as_str().unwrap().to_owned());
+            }
+            Ok(_) => {}
+            Err(_) => return None,
+        }
+    }
+}
+
+fn wait_for_full_queue(client: &PaneStream) {
+    let deadline = Instant::now() + WAIT;
+    while client.events().len() < 8 {
+        assert!(Instant::now() < deadline, "the event queue never filled");
+        thread::yield_now();
+    }
+}
+
+fn drain_controls(client: &PaneStream, count: usize) {
+    for index in 0..count {
+        match client.events().recv_timeout(WAIT) {
+            Ok(Event::Control(_)) => {}
+            other => panic!("event {index}: {other:?}"),
+        }
+    }
+}
+
+/// A peer that holds `ready` back until the test says so.
+#[allow(clippy::result_large_err)] // tungstenite callback signature fixes the error type.
+fn accept_unready(listener: TcpListener) -> WebSocket<TcpStream> {
+    let (stream, _) = listener.accept().unwrap();
+    stream.set_read_timeout(Some(WAIT)).unwrap();
+    stream.set_write_timeout(Some(WAIT)).unwrap();
+    let mut socket = tungstenite::accept_hdr(stream, |_: &Request, mut response: Response| {
+        let headers = response.headers_mut();
+        headers.insert("Sec-WebSocket-Protocol", SUBPROTOCOL.parse().unwrap());
+        Ok(response)
+    })
+    .unwrap();
+    socket.read().unwrap();
+    socket
+}
+
+#[test]
+fn a_key_is_sent_while_the_event_queue_is_full() {
+    let (seen_tx, seen_rx) = bounded(1);
+    let (client, peer) = peer(None, move |socket| {
+        for _ in 0..20 {
+            control(socket);
+        }
+        seen_tx
+            .send(next_type(socket, Duration::from_secs(1)))
+            .unwrap();
+        hold_open(socket);
+    });
+    wait_for_full_queue(&client);
+    client.try_send(command("input")).unwrap();
+    let seen = seen_rx.recv_timeout(WAIT).unwrap();
+    assert_eq!(
+        seen.as_deref(),
+        Some("input"),
+        "the key waited behind the full event queue"
+    );
+    assert!(client.completion().is_empty());
+    drain_controls(&client, 20);
+    client.cancel();
+    peer.join().unwrap();
+}
+
+/// Filter with `--skip slow_`: it pauses past the old 5 s event deadline.
+#[test]
+fn slow_a_stalled_consumer_backpressures_instead_of_ending_the_stream() {
+    let (client, peer) = peer(None, |socket| {
+        for _ in 0..20 {
+            control(socket);
+        }
+        hold_open(socket);
+    });
+    wait_for_full_queue(&client);
+    thread::sleep(Duration::from_millis(5500));
+    assert!(
+        client.completion().is_empty(),
+        "{:?}",
+        client.completion().try_recv()
+    );
+    drain_controls(&client, 20);
+    client.cancel();
+    peer.join().unwrap();
+}
+
+/// A full backlog stops reading only between messages: a frame already begun
+/// is read to its end, so the fence on commands lifts.
+#[test]
+fn a_full_backlog_still_finishes_a_begun_frame_so_commands_go_out() {
+    let (resume_tx, resume_rx) = bounded(1);
+    let (seen_tx, seen_rx) = bounded(1);
+    let (client, peer) = peer(None, move |socket| {
+        // More complete frames than the queue and backlog hold, then the start
+        // of one more, all in the worker's first read.
+        let mut bytes = Vec::new();
+        for _ in 0..80 {
+            bytes.extend(control_frame());
+        }
+        let tail = control_frame();
+        bytes.extend_from_slice(&tail[..7]);
+        socket.get_mut().write_all(&bytes).unwrap();
+        resume_rx.recv_timeout(WAIT).unwrap();
+        socket.get_mut().write_all(&tail[7..]).unwrap();
+        seen_tx
+            .send(next_type(socket, Duration::from_secs(1)))
+            .unwrap();
+        hold_open(socket);
+    });
+    wait_for_full_queue(&client);
+    thread::sleep(Duration::from_millis(50));
+    client.try_send(command("presence")).unwrap();
+    resume_tx.send(()).unwrap();
+    assert_eq!(
+        seen_rx.recv_timeout(WAIT).unwrap().as_deref(),
+        Some("presence"),
+        "the command stayed fenced behind a frame the worker stopped reading"
+    );
+    drain_controls(&client, 81);
+    client.cancel();
+    peer.join().unwrap();
+}
+
+/// A slow consumer stops the reads at the backlog bound: the rest stays in
+/// TCP for the daemon's own pressure rules.
+#[test]
+fn a_full_backlog_stops_reading_the_socket() {
+    let (client, peer) = peer(None, |socket| {
+        for _ in 0..400 {
+            control(socket);
+        }
+        hold_open(socket);
+    });
+    wait_for_full_queue(&client);
+    thread::sleep(Duration::from_millis(100));
+    // Past the bound only what tungstenite had already read ahead, ending in
+    // a begun frame (a few KiB of these short frames).
+    let held = client.backlog();
+    assert!(
+        (worker::BACKLOG_EVENTS..=worker::BACKLOG_EVENTS + 128).contains(&held),
+        "the worker held {held} events past the queue"
+    );
+    drain_controls(&client, 400);
+    client.cancel();
+    peer.join().unwrap();
+}
+
+/// Between frames a read never sits on the socket: the worker sleeps where a
+/// key's bell wakes it.
+#[test]
+fn reads_between_frames_never_block_on_the_socket() {
+    let (sent_tx, sent_rx) = bounded(1);
+    let (go_tx, go_rx) = bounded(1);
+    let (client, peer) = peer(None, move |socket| {
+        go_rx.recv_timeout(WAIT).unwrap();
+        for _ in 0..10 {
+            control(socket);
+            thread::sleep(Duration::from_millis(20));
+        }
+        sent_tx.send(()).unwrap();
+        hold_open(socket);
+    });
+    // Counted from ready on: the handshake reads a non-blocking socket.
+    let before = client.blocked_reads();
+    go_tx.send(()).unwrap();
+    sent_rx.recv_timeout(WAIT).unwrap();
+    drain_controls(&client, 10);
+    let blocked = client.blocked_reads() - before;
+    assert_eq!(blocked, 0, "{blocked} reads waited on an empty socket");
+    client.cancel();
+    peer.join().unwrap();
+}
+
+/// Feedback waits for room instead of failing; keys go out ahead of it.
+#[test]
+fn feedback_waits_for_room_and_keys_go_first() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let options = options(listener.local_addr().unwrap().port());
+    let (go_tx, go_rx) = bounded(1);
+    let (seen_tx, seen_rx) = bounded(1);
+    let peer = thread::spawn(move || {
+        let mut socket = accept_unready(listener);
+        go_rx.recv_timeout(WAIT).unwrap();
+        socket.send(Message::Text(ready().into())).unwrap();
+        let mut seen = Vec::new();
+        while seen.len() < worker::FEEDBACK_LANE + 2 {
+            seen.push(next_type(&mut socket, WAIT).unwrap());
+        }
+        seen_tx.send(seen).unwrap();
+        hold_open(&mut socket);
+    });
+    let client = std::sync::Arc::new(PaneStream::spawn(options).unwrap());
+    // Fenced until ready: the lane fills, and one more waits.
+    for _ in 0..worker::FEEDBACK_LANE {
+        client
+            .send_feedback(command("terminal-delivery-ack"))
+            .unwrap();
+    }
+    let waiting = {
+        let client = std::sync::Arc::clone(&client);
+        thread::spawn(move || client.send_feedback(command("terminal-delivery-ack")))
+    };
+    thread::sleep(Duration::from_millis(100));
+    assert!(!waiting.is_finished(), "feedback did not wait for room");
+    client.try_send(command("input")).unwrap();
+    go_tx.send(()).unwrap();
+    waiting.join().unwrap().unwrap();
+    let seen = seen_rx.recv_timeout(WAIT).unwrap();
+    assert_eq!(seen[0], "input", "a key waited behind feedback");
+    assert!(seen[1..].iter().all(|kind| kind == "terminal-delivery-ack"));
+    assert!(client.completion().is_empty());
+    client.cancel();
+    peer.join().unwrap();
+}
+
+/// Frames read ahead of a close reach the consumer before the close does.
+#[test]
+fn a_close_after_a_backlog_still_delivers_every_frame_first() {
+    let (client, peer) = peer(None, |socket| {
+        for _ in 0..40 {
+            control(socket);
+        }
+        socket.close(None).unwrap();
+        let _ = socket.flush();
+        hold_open(socket);
+    });
+    wait_for_full_queue(&client);
+    thread::sleep(Duration::from_millis(50));
+    drain_controls(&client, 40);
+    let error = client.completion().recv_timeout(WAIT).unwrap();
+    assert!(matches!(error, Error::Disconnected), "{error:?}");
+    peer.join().unwrap();
+}

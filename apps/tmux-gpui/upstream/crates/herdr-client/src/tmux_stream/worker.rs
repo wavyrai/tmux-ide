@@ -106,6 +106,12 @@ struct Cancellation {
     /// How often the worker went round its loop: an idle stream must not.
     #[cfg(test)]
     wakes: std::sync::atomic::AtomicU64,
+    /// Events read ahead of the consumer.
+    #[cfg(test)]
+    backlog: std::sync::atomic::AtomicUsize,
+    /// Reads that waited on an empty socket.
+    #[cfg(test)]
+    blocked_reads: std::sync::atomic::AtomicU64,
 }
 
 impl Cancellation {
@@ -223,6 +229,10 @@ impl PaneStream {
             probing: AtomicBool::new(false),
             #[cfg(test)]
             wakes: std::sync::atomic::AtomicU64::new(0),
+            #[cfg(test)]
+            backlog: std::sync::atomic::AtomicUsize::new(0),
+            #[cfg(test)]
+            blocked_reads: std::sync::atomic::AtomicU64::new(0),
         });
         let worker_cancellation = Arc::clone(&cancellation);
         if let Ok(mut streams) = STREAMS.lock() {
@@ -307,6 +317,16 @@ impl PaneStream {
     pub(super) fn wakes(&self) -> u64 {
         self.cancellation.wakes.load(Ordering::Relaxed)
     }
+    /// How many events the worker holds ahead of the consumer.
+    #[cfg(test)]
+    pub(super) fn backlog(&self) -> usize {
+        self.cancellation.backlog.load(Ordering::Relaxed)
+    }
+    /// How many reads waited on an empty socket.
+    #[cfg(test)]
+    pub(super) fn blocked_reads(&self) -> u64 {
+        self.cancellation.blocked_reads.load(Ordering::Relaxed)
+    }
 
     /// The connection's round trip as the last answered ping measured it;
     /// `None` before the first answer.
@@ -374,11 +394,30 @@ struct Stream {
     boundary: super::boundary::Boundary,
     /// When the peer last sent any bytes: a frame, part of one, or a ping.
     heard: Instant,
+    /// Reads that waited on an empty socket.
+    #[cfg(test)]
+    blocked_reads: u64,
 }
 
 impl Read for Stream {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        let read = self.socket.read(buf)?;
+        // Only the rest of a begun frame is waited for (the read timeout).
+        if !self.boundary.is_partial() && !has_bytes(&self.socket)? {
+            return Err(io::ErrorKind::WouldBlock.into());
+        }
+        let read = match self.socket.read(buf) {
+            Ok(read) => read,
+            Err(error) => {
+                #[cfg(test)]
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+                ) {
+                    self.blocked_reads += 1;
+                }
+                return Err(error);
+            }
+        };
         if read > 0 {
             self.heard = Instant::now();
         }
@@ -521,6 +560,8 @@ fn run(
         socket,
         boundary: super::boundary::Boundary::default(),
         heard: Instant::now(),
+        #[cfg(test)]
+        blocked_reads: 0,
     };
     let deadline = Instant::now() + READY_TIMEOUT;
     let mut handshake = tungstenite::client::client_with_config(request, stream, Some(config));
@@ -571,6 +612,9 @@ fn run(
     // Whether the socket may have bytes, or tungstenite a whole frame read
     // ahead: true until a read finds nothing.
     let mut readable = true;
+    // Events the consumer has no room for yet. Reads stop when it is full,
+    // so a slow consumer backpressures TCP instead of ending the stream.
+    let mut backlog = Backlog::default();
     // A ping of our own, answered by the daemon's WebSocket, measures the
     // round trip (the reveal hold is bounded by it) and finds a dead link.
     let mut pinger = super::pinger::Pinger::new(cancel.ping_every, cancel.pong_limit);
@@ -581,62 +625,11 @@ fn run(
         if !verified && Instant::now() >= deadline {
             return Err(Error::ReadyTimeout);
         }
-        let read = if readable {
-            socket.read()
-        } else {
-            Err(tungstenite::Error::Io(io::ErrorKind::WouldBlock.into()))
-        };
-        match read {
-            Ok(Message::Text(text)) => {
-                let event = wire::parse_live(&text, &options, &mut live, verified)?;
-                verified = true;
-                deliver(&events, event, cancel)?;
-            }
-            Ok(Message::Binary(bytes)) => {
-                if !verified || bytes.len() > 8 + 4096 + 512 * 1024 {
-                    return Err(Error::FrameBound);
-                }
-                deliver(&events, wire::parse_binary_live(&bytes, &live)?, cancel)?;
-            }
-            Ok(Message::Pong(payload)) => {
-                if let Some(rtt) = pinger.pong(payload.as_ref()) {
-                    let micros = u64::try_from(rtt.as_micros()).unwrap_or(u64::MAX);
-                    cancel.rtt_us.store(micros.max(1), Ordering::Relaxed);
-                    cancel.probing.store(false, Ordering::Release);
-                }
-                continue;
-            }
-            Ok(Message::Ping(_)) => continue,
-            Ok(Message::Close(frame)) => {
-                return Err(frame.map_or(Error::Disconnected, |frame| {
-                    Error::Closed(super::Close::new(frame.code.into(), &frame.reason))
-                }));
-            }
-            Ok(_) => return Err(Error::Frame),
-            Err(tungstenite::Error::Io(error))
-                if matches!(
-                    error.kind(),
-                    io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
-                ) =>
-            {
-                // Checked only after a read that found nothing, so bytes that
-                // waited in the buffer (the app was suspended) count first.
-                let heard = socket.get_ref().heard;
-                if readable
-                    && (silence.is_some_and(|limit| heard.elapsed() >= limit)
-                        || pinger.dead(heard, Instant::now()))
-                {
-                    return Err(Error::Silent);
-                }
-                readable = false;
-            }
-            Err(tungstenite::Error::ConnectionClosed | tungstenite::Error::AlreadyClosed) => {
-                return Err(Error::Disconnected);
-            }
-            Err(error) => return Err(error.into()),
-        }
-        // A fragmented message is retained by tungstenite. A timeout cannot release
-        // application commands against the state preceding that unfinished message.
+        backlog.flush(&events)?;
+        // Commands go out before the next read, every turn. A fragmented
+        // message is retained by tungstenite: a timeout cannot release
+        // application commands against the state preceding that unfinished
+        // message.
         let fenced = !verified || socket.get_ref().boundary.is_partial();
         if !fenced {
             let sent = commands.send(&mut socket, cancel)?;
@@ -650,15 +643,161 @@ fn run(
                 pinger.sent(payload, now);
             }
         }
-        if !readable && (fenced || commands.is_empty()) {
+        // A full backlog stops reads between messages only: a frame already
+        // begun is read to its end, so its fence lifts.
+        let room = backlog.has_room() || socket.get_ref().boundary.is_partial();
+        if !room {
+            // Bytes left unread on purpose are not silence.
+            socket.get_mut().heard = Instant::now();
+        }
+        if readable && room {
+            match socket.read() {
+                Ok(Message::Text(text)) => {
+                    let event = wire::parse_live(&text, &options, &mut live, verified)?;
+                    verified = true;
+                    backlog.push(event, text.len());
+                }
+                Ok(Message::Binary(bytes)) => {
+                    if !verified || bytes.len() > 8 + 4096 + 512 * 1024 {
+                        return Err(Error::FrameBound);
+                    }
+                    backlog.push(wire::parse_binary_live(&bytes, &live)?, bytes.len());
+                }
+                Ok(Message::Pong(payload)) => {
+                    if let Some(rtt) = pinger.pong(payload.as_ref()) {
+                        let micros = u64::try_from(rtt.as_micros()).unwrap_or(u64::MAX);
+                        cancel.rtt_us.store(micros.max(1), Ordering::Relaxed);
+                        cancel.probing.store(false, Ordering::Release);
+                    }
+                }
+                Ok(Message::Ping(_)) => {}
+                Ok(Message::Close(frame)) => {
+                    backlog.finish(&events, cancel)?;
+                    return Err(frame.map_or(Error::Disconnected, |frame| {
+                        Error::Closed(super::Close::new(frame.code.into(), &frame.reason))
+                    }));
+                }
+                Ok(_) => return Err(Error::Frame),
+                Err(tungstenite::Error::Io(error))
+                    if matches!(
+                        error.kind(),
+                        io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+                    ) =>
+                {
+                    // Checked only after a read that found nothing, so bytes that
+                    // waited in the buffer (the app was suspended) count first.
+                    let heard = socket.get_ref().heard;
+                    if silence.is_some_and(|limit| heard.elapsed() >= limit)
+                        || pinger.dead(heard, Instant::now())
+                    {
+                        return Err(Error::Silent);
+                    }
+                    readable = false;
+                }
+                Err(tungstenite::Error::ConnectionClosed | tungstenite::Error::AlreadyClosed) => {
+                    backlog.finish(&events, cancel)?;
+                    return Err(Error::Disconnected);
+                }
+                Err(error) => return Err(error.into()),
+            }
+            #[cfg(test)]
+            cancel
+                .blocked_reads
+                .store(socket.get_ref().blocked_reads, Ordering::Relaxed);
+            if readable {
+                continue;
+            }
+        }
+        backlog.flush(&events)?;
+        #[cfg(test)]
+        cancel.backlog.store(backlog.len(), Ordering::Relaxed);
+        let fenced = !verified || socket.get_ref().boundary.is_partial();
+        if fenced || commands.is_empty() {
+            let room = backlog.has_room() || socket.get_ref().boundary.is_partial();
             let quiet = silence.map(|limit| socket.get_ref().heard + limit);
             let until = quiet
                 .into_iter()
                 .chain((!verified).then_some(deadline))
                 .chain(verified.then(|| pinger.wake_at(socket.get_ref().heard)))
+                // The consumer does not ring: look again for its room.
+                .chain((!backlog.is_empty()).then(|| Instant::now() + POLL))
                 .min();
-            readable = wait(&socket.get_ref().socket, &cancel.bell, until)?;
+            // A socket that is not to be read is not watched: it would wake
+            // the wait at once for bytes left there on purpose.
+            let socket_ready = wait(
+                room.then_some(&socket.get_ref().socket),
+                &cancel.bell,
+                until,
+            )?;
+            if room {
+                readable = socket_ready;
+            }
         }
+    }
+}
+
+pub(super) const BACKLOG_EVENTS: usize = 64;
+const BACKLOG_BYTES: usize = 4 * MAX_SERVER_BYTES;
+/// How long a closing stream waits for the consumer to take one more event.
+const FINISH: Duration = Duration::from_secs(5);
+
+/// Events read ahead of the consumer, in order. The worker never blocks on
+/// the consumer: it stops reading instead.
+#[derive(Default)]
+struct Backlog {
+    events: std::collections::VecDeque<(Event, usize)>,
+    bytes: usize,
+}
+
+impl Backlog {
+    fn push(&mut self, event: Event, bytes: usize) {
+        self.bytes += bytes;
+        self.events.push_back((event, bytes));
+    }
+    fn has_room(&self) -> bool {
+        self.events.len() < BACKLOG_EVENTS && self.bytes < BACKLOG_BYTES
+    }
+    fn is_empty(&self) -> bool {
+        self.events.is_empty()
+    }
+    #[cfg(test)]
+    fn len(&self) -> usize {
+        self.events.len()
+    }
+    /// The peer ended the stream: what it sent before the end reaches the
+    /// consumer first. A consumer that takes nothing for 5 s loses the rest.
+    fn finish(&mut self, events: &Sender<Event>, cancel: &Cancellation) -> Result<(), Error> {
+        let mut deadline = Instant::now() + FINISH;
+        while let Some((mut event, bytes)) = self.events.pop_front() {
+            loop {
+                cancel.check()?;
+                if Instant::now() >= deadline {
+                    return Ok(());
+                }
+                match events.send_timeout(event, POLL) {
+                    Ok(()) => break,
+                    Err(SendTimeoutError::Timeout(pending)) => event = pending,
+                    Err(SendTimeoutError::Disconnected(_)) => return Err(Error::Cancelled),
+                }
+            }
+            self.bytes -= bytes;
+            deadline = Instant::now() + FINISH;
+        }
+        Ok(())
+    }
+    /// Hands the consumer what it has room for, never waiting.
+    fn flush(&mut self, events: &Sender<Event>) -> Result<(), Error> {
+        while let Some((event, bytes)) = self.events.pop_front() {
+            match events.try_send(event) {
+                Ok(()) => self.bytes -= bytes,
+                Err(TrySendError::Full(event)) => {
+                    self.events.push_front((event, bytes));
+                    break;
+                }
+                Err(TrySendError::Disconnected(_)) => return Err(Error::Cancelled),
+            }
+        }
+        Ok(())
     }
 }
 
@@ -699,46 +838,55 @@ impl Bell {
 /// Sleeps until the socket has bytes or is closed, the bell rings, or `until`
 /// passes (#855: the read timeout alone woke an idle stream 200 times a
 /// second). Whether the socket is worth reading; at `until` it is, so that the
-/// read that finds nothing checks the deadlines.
+/// read that finds nothing checks the deadlines. With no socket, only the
+/// bell and `until` end it.
 #[cfg(unix)]
-fn wait(socket: &TcpStream, bell: &Bell, until: Option<Instant>) -> Result<bool, Error> {
+fn wait(socket: Option<&TcpStream>, bell: &Bell, until: Option<Instant>) -> Result<bool, Error> {
     use rustix::event::{PollFd, PollFlags, Timespec, poll};
     let timeout = until
         .and_then(|until| Timespec::try_from(until.saturating_duration_since(Instant::now())).ok());
-    let mut fds = [
-        PollFd::new(socket, PollFlags::IN),
-        PollFd::new(&bell.hear, PollFlags::IN),
-    ];
+    let mut fds = vec![PollFd::new(&bell.hear, PollFlags::IN)];
+    if let Some(socket) = socket {
+        fds.push(PollFd::new(socket, PollFlags::IN));
+    }
     match poll(&mut fds, timeout.as_ref()) {
         Ok(0) | Err(rustix::io::Errno::INTR) => return Ok(true),
         Ok(_) => {}
         Err(error) => return Err(io::Error::from(error).into()),
     }
-    if !fds[1].revents().is_empty() {
+    if !fds[0].revents().is_empty() {
         bell.silence();
     }
-    Ok(!fds[0].revents().is_empty())
+    Ok(fds.get(1).is_some_and(|fd| !fd.revents().is_empty()))
 }
 
 /// Elsewhere the read timeout paces the loop, as before #855.
 #[cfg(not(unix))]
-fn wait(_: &TcpStream, _: &Bell, _: Option<Instant>) -> Result<bool, Error> {
+fn wait(socket: Option<&TcpStream>, _: &Bell, _: Option<Instant>) -> Result<bool, Error> {
+    if socket.is_none() {
+        thread::sleep(POLL);
+    }
     Ok(true)
 }
 
-// A burst cannot drop terminal frames. Bounded retention and a finite stall deadline
-// propagate backpressure to TCP while the authoritative receiver catches up.
-fn deliver(events: &Sender<Event>, mut event: Event, cancel: &Cancellation) -> Result<(), Error> {
-    let deadline = Instant::now() + Duration::from_secs(5);
-    loop {
-        cancel.check()?;
-        if Instant::now() >= deadline {
-            return Err(Error::EventBacklog);
-        }
-        match events.send_timeout(event, POLL) {
-            Ok(()) => return Ok(()),
-            Err(SendTimeoutError::Timeout(pending)) => event = pending,
-            Err(SendTimeoutError::Disconnected(_)) => return Err(Error::Cancelled),
-        }
+/// Whether the socket has bytes right now. Between frames a read never waits
+/// on the socket: the worker sleeps in [`wait`], where a command's bell
+/// wakes it.
+#[cfg(unix)]
+fn has_bytes(socket: &TcpStream) -> io::Result<bool> {
+    use rustix::event::{PollFd, PollFlags, Timespec, poll};
+    let mut fds = [PollFd::new(socket, PollFlags::IN)];
+    let now = Timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    match poll(&mut fds, Some(&now)) {
+        Ok(_) => Ok(!fds[0].revents().is_empty()),
+        Err(rustix::io::Errno::INTR) => Ok(true),
+        Err(error) => Err(error.into()),
     }
+}
+#[cfg(not(unix))]
+fn has_bytes(_: &TcpStream) -> io::Result<bool> {
+    Ok(true)
 }
