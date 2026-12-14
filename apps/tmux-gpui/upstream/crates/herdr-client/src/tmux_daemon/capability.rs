@@ -234,33 +234,57 @@ fn issue_versions(
         with_partial_history(versions, daemon_version),
         daemon_version,
     );
-    let versions = with_chat_badge(versions, graphics, daemon_version);
-    with_many_pane(
-        versions,
-        MANY_PANE_PREVIEW.load(Ordering::Relaxed),
-        daemon_version,
-    )
+    with_chat_badge(versions, graphics, daemon_version)
 }
 /// Capability 126, many-pane states (#975): panes not on screen are warm or
-/// status panes, and binary patches may carry a scroll. A preview for now:
-/// offered only when [`enable_many_pane_preview`] took effect, to a daemon
-/// of 2.9.26 or later (which takes a 16-number offer), and last.
-fn with_many_pane(
-    mut versions: Vec<u32>,
-    preview: bool,
-    product_version: Option<&str>,
-) -> Vec<u32> {
-    if preview
-        && release_at_least(product_version, MANY_PANE_SINCE)
-        && versions.len() < MAX_OFFERED_VERSIONS_2_9_26
-    {
+/// status panes, and binary patches may carry a scroll. Offered last, only
+/// when the daemon granted it ([`many_pane_granted`]), and within the bound
+/// a daemon that takes more than nine numbers puts on an offer.
+fn with_many_pane(mut versions: Vec<u32>, granted: bool) -> Vec<u32> {
+    if granted && versions.len() < MAX_OFFERED_VERSIONS_2_9_26 {
         versions.push(MANY_PANE);
     }
     versions
 }
+/// Whether this daemon grants capability 126: only with the preview on
+/// ([`enable_many_pane_preview`]) is it asked at all, and only a capabilities
+/// answer that advertises many-pane grants it. A daemon that predates it
+/// refuses `stream.manyPane`, so it gets today's offer and issue body.
+fn many_pane_granted(preview: bool, ask: impl FnOnce() -> Option<Vec<u8>>) -> bool {
+    preview && ask().is_some_and(|answer| advertises_many_pane(&answer))
+}
+/// Whether a capabilities answer advertises many-pane:
+/// `capabilities.manyPane = {supported: true, protocolVersion: 126}`.
+fn advertises_many_pane(answer: &[u8]) -> bool {
+    #[derive(Deserialize)]
+    struct Answer {
+        status: String,
+        capabilities: Capabilities,
+    }
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Capabilities {
+        #[serde(default)]
+        many_pane: Option<ManyPane>,
+    }
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct ManyPane {
+        supported: bool,
+        protocol_version: u32,
+    }
+    serde_json::from_slice::<Answer>(answer).is_ok_and(|answer| {
+        answer.status == "ok"
+            && answer
+                .capabilities
+                .many_pane
+                .is_some_and(|many| many.supported && many.protocol_version == MANY_PANE)
+    })
+}
+/// The capabilities request that asks for many-pane (#975).
+const MANY_PANE_CAPABILITY_PATH: &str = "api/v2/capabilities?manyPane=1";
 /// Capability 126 (#975).
 pub(super) const MANY_PANE: u32 = 126;
-const MANY_PANE_SINCE: [u64; 3] = [2, 9, 26];
 /// Whether the many-pane preview took effect ([`enable_many_pane_preview`]).
 static MANY_PANE_PREVIEW: AtomicBool = AtomicBool::new(false);
 /// Offers capability 126 (#975), for a dev try-out or a benchmark only: it
@@ -536,6 +560,14 @@ impl ServerClient {
             interactive,
             daemon_version.as_deref(),
         );
+        // Capability 126 (#975): by the daemon's grant, never by its version.
+        let granted = many_pane_granted(many_pane_preview(), || {
+            (self.daemon)
+                .post_resource(MANY_PANE_CAPABILITY_PATH, b"{}")
+                .ok()
+        });
+        self.assert_current()?;
+        let versions = with_many_pane(versions, granted);
         Ok(IssuePrelude {
             origin,
             local_images,
@@ -731,3 +763,26 @@ mod remote_version_tests;
 #[cfg(test)]
 #[path = "capability_tests.rs"]
 mod tests;
+/// Whether the many-pane preview is on for this issue.
+fn many_pane_preview() -> bool {
+    MANY_PANE_PREVIEW.load(Ordering::Relaxed) || test_preview::on()
+}
+/// A test's own preview, on its own thread only: the process-wide gate stays
+/// off for every other test.
+#[cfg(test)]
+pub(super) mod test_preview {
+    use std::cell::Cell;
+    thread_local!(static ON: Cell<bool> = const { Cell::new(false) });
+    pub(crate) fn on() -> bool {
+        ON.with(Cell::get)
+    }
+    pub(crate) fn set(on: bool) {
+        ON.with(|cell| cell.set(on));
+    }
+}
+#[cfg(not(test))]
+mod test_preview {
+    pub(super) fn on() -> bool {
+        false
+    }
+}

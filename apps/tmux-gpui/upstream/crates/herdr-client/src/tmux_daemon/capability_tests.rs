@@ -549,33 +549,21 @@ fn a_person_s_retry_is_named_only_to_a_daemon_that_knows_it() {
     }
 }
 
-/// #975: capability 126 is offered last, only with the preview on, only to a
-/// daemon of 2.9.26 or later, and never past the 16-number bound.
+/// #975: capability 126 is offered last, only when granted, and never past
+/// the 16-number bound; the preview turns on only in an isolated mode.
 #[test]
 fn many_pane_offered_only_with_preview_flag_in_isolated_mode() {
     let base = issue_versions(true, true, true, true, Some("2.9.30"));
-    assert!(
-        !base.contains(&MANY_PANE),
-        "the process-wide preview is off"
-    );
+    assert!(!base.contains(&MANY_PANE), "never by version");
     let mut with_126 = base.clone();
     with_126.push(MANY_PANE);
-    assert_eq!(with_many_pane(base.clone(), true, Some("2.9.30")), with_126);
-    assert_eq!(with_many_pane(base.clone(), false, Some("2.9.30")), base);
-    let released_2_9_26 = issue_versions(true, true, true, true, Some("2.9.26"));
-    assert_eq!(
-        with_many_pane(released_2_9_26.clone(), true, Some("2.9.26")).last(),
-        Some(&MANY_PANE)
-    );
-    let old = issue_versions(true, true, true, true, Some("2.9.25"));
-    assert_eq!(with_many_pane(old.clone(), true, Some("2.9.25")), old);
-    assert_eq!(with_many_pane(base.clone(), true, Some("2.9.30-dev")), base);
-    assert_eq!(with_many_pane(base.clone(), true, None), base);
+    assert_eq!(with_many_pane(base.clone(), true), with_126);
+    assert_eq!(with_many_pane(base.clone(), false), base);
     let full = vec![7; MAX_OFFERED_VERSIONS_2_9_26];
-    assert_eq!(with_many_pane(full.clone(), true, Some("2.9.30")), full);
+    assert_eq!(with_many_pane(full.clone(), true), full);
     let one_short = vec![7; MAX_OFFERED_VERSIONS_2_9_26 - 1];
     assert_eq!(
-        with_many_pane(one_short, true, Some("2.9.30")).len(),
+        with_many_pane(one_short, true).len(),
         MAX_OFFERED_VERSIONS_2_9_26
     );
     for (mode, flag, on) in [
@@ -643,4 +631,68 @@ fn the_issue_request_carries_many_pane_only_with_126() {
         body(&window, &[1, 109, MANY_PANE])["stream"]["manyPane"],
         serde_json::json!({"warm": []})
     );
+}
+
+/// #975 (owner, Q2: fallback for one release): 126 and `stream.manyPane` go
+/// only to a daemon whose capabilities answer advertises many-pane, and the
+/// daemon is asked only with the preview on. Any other daemon, the released
+/// 2.9.26 to 2.9.31 included, gets today's offer and issue body.
+#[test]
+fn many_pane_is_offered_and_asked_for_only_by_the_daemons_grant() {
+    let answer = |capabilities: serde_json::Value| {
+        serde_json::to_vec(&serde_json::json!({"status":"ok","capabilities":capabilities})).unwrap()
+    };
+    let advertised =
+        answer(serde_json::json!({"manyPane":{"supported":true,"protocolVersion":126}}));
+    let silent = answer(serde_json::json!({}));
+    let base = issue_versions(true, true, true, true, Some("2.9.31"));
+    let issued = |granted: bool| {
+        let versions = with_many_pane(base.clone(), granted);
+        let mut window = selection();
+        window.window = Some("window.one".into());
+        let body: serde_json::Value = serde_json::from_str(
+            &issue_body(
+                "request",
+                "generation",
+                &window,
+                &versions,
+                Some("2.9.31"),
+                false,
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        (
+            versions.contains(&MANY_PANE),
+            body["stream"].get("manyPane").is_some(),
+        )
+    };
+    // The preview on, a daemon that does not advertise it: today's request.
+    let granted = many_pane_granted(true, || Some(silent.clone()));
+    assert_eq!(issued(granted), (false, false));
+    // No answer at all (a refused or failed request): today's request.
+    assert_eq!(issued(many_pane_granted(true, || None)), (false, false));
+    // Advertised: both the number and the selection are sent.
+    let granted = many_pane_granted(true, || Some(advertised.clone()));
+    assert_eq!(issued(granted), (true, true));
+    // The preview off: the daemon is not even asked.
+    let mut asked = false;
+    assert!(!many_pane_granted(false, || {
+        asked = true;
+        Some(advertised.clone())
+    }));
+    assert!(!asked);
+    for capabilities in [
+        serde_json::json!({"manyPane":{"supported":false,"protocolVersion":126}}),
+        serde_json::json!({"manyPane":{"supported":true,"protocolVersion":125}}),
+        serde_json::json!({"manyPane":null}),
+    ] {
+        assert!(!advertises_many_pane(&answer(capabilities)));
+    }
+    let mut refused = serde_json::from_slice::<serde_json::Value>(&advertised).unwrap();
+    refused["status"] = "error".into();
+    assert!(!advertises_many_pane(
+        &serde_json::to_vec(&refused).unwrap()
+    ));
+    assert_eq!(MANY_PANE_CAPABILITY_PATH, "api/v2/capabilities?manyPane=1");
 }
