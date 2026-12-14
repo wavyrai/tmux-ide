@@ -67,10 +67,20 @@ export interface StreamClose {
   readonly reason: string;
 }
 
+/** A `pane-fault` frame the client received (capability 126 only). */
+export interface PaneFaultRecord {
+  readonly atMs: number;
+  readonly pane: string;
+  readonly reason: string;
+  readonly retryInMs: number;
+}
+
 export interface ClientCounters {
   readonly wire: WireCounters;
   readonly panes: Readonly<Record<string, PaneCounters>>;
   readonly closes: readonly StreamClose[];
+  /** Per-pane faults; always empty for a client that did not offer 126. */
+  readonly paneFaults: readonly PaneFaultRecord[];
 }
 
 export type EchoSample =
@@ -91,6 +101,8 @@ export interface ManyPaneClientOptions {
   readonly selectedPane: string;
   /** Give up on an open after this long. */
   readonly openTimeoutMs: number;
+  /** Also offer capability 126 (many-pane v1), as the app does behind its preview flag. */
+  readonly manyPane?: boolean;
 }
 
 /** The protocol client's public surface (protocol-client.ts). */
@@ -100,6 +112,8 @@ export interface ManyPaneClient {
   /** Types `marker` into `pane` and resolves when that pane's decoded grid first shows it. */
   echo(pane: string, marker: string, timeoutMs: number): Promise<EchoSample>;
   counters(): ClientCounters;
+  /** The pane's decoded screen, rows joined by newlines; null before its first seed. */
+  paneText(pane: string): string | null;
   /** Drop the stream the way Session → Home does. open() again is the way back. */
   close(): Promise<void>;
 }
