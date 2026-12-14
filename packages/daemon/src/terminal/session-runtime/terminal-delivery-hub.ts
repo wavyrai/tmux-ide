@@ -626,7 +626,6 @@ export class SessionRuntimeTerminalDeliveryHub {
           this.#priority.set(client.clientId, client.paneId);
           this.#releaseBudget(client.clientId);
           this.#turn.markEcho(client);
-          this.#schedule(client);
         },
         setVisibility: (visibilityInput) => {
           if (client.closed) return;
