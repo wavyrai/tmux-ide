@@ -316,6 +316,15 @@ export const PANE_STREAM_BROWSER_KIND_CAPABILITY_VERSION = 123;
  */
 export const PANE_STREAM_CHAT_BADGE_CAPABILITY_VERSION = 125;
 /**
+ * Many-pane v1 (#975-#978): the one capability for the smarter many-pane
+ * protocol. A client offering 126 names its visible and warm panes, takes
+ * status-only panes, scroll operations and per-pane faults, and resumes by
+ * cursor. A daemon acts on it only when offered; any other client keeps
+ * today's path, which stays for one release after the release that ships
+ * 126. The app offers it only once #975 to #978 have all merged.
+ */
+export const PANE_STREAM_MANY_PANE_CAPABILITY_VERSION = 126;
+/**
  * The client keeps its stream when the session gains or loses a pane (#723):
  * the daemon sends a `topology` frame where it would otherwise close the
  * stream with 1012 "topology-changed". Offered beside the other versions, not
