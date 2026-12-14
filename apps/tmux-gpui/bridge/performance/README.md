@@ -129,6 +129,159 @@ capture end timestamp and does not inflate that timestamp, but can increase the
 gap before the next observation. Differences smaller than observed interval
 uncertainty are inconclusive.
 
+## Many-pane benchmark (#974)
+
+`many-pane/harness.ts` measures one session with many terminals: how long an
+open takes and what it costs, CPU while output runs, key-to-echo latency, the
+Session → Home → back round trip, and what a burst of layout changes does to the
+stream. It measures the pane-stream protocol client (`many-pane/protocol-client.ts`,
+in the harness process) and, when given, the app's Rust client crate through a
+probe binary. Nothing is painted, so no number here is a visible-response time.
+
+### Run
+
+From the repository root, with Node 24 and tmux on PATH:
+
+```sh
+node --import tsx apps/tmux-gpui/bridge/performance/many-pane/harness.ts \
+  --output /path/to/new-dir [--panes 4,12,24] [--probe /abs/path/to/many_pane_probe] [--quick]
+node apps/tmux-gpui/bridge/performance/many-pane/compare.mjs runA/report.json runB/report.json
+node --test apps/tmux-gpui/bridge/performance/many-pane/stats.test.mjs \
+  apps/tmux-gpui/bridge/performance/many-pane/compare.test.mjs
+```
+
+- `--output` must not exist; the harness creates it with mode 0700 and writes
+  `report.json` plus one `panes-N/` directory per pane count (daemon trace,
+  probe stderr).
+- `--quick` runs N=4 only with fewer samples (2 opens, 2 s settle, 5 s CPU
+  window, 10 echoes, 2 Home → back cycles, 4 layout changes). Use it to check
+  the harness, not to measure.
+- `--client <module>` loads another `createManyPaneClient` (default
+  `protocol-client.ts` next to the harness). `--rate <lines/s>` changes the
+  chatty rate (default 100). `--no-trace` starts the daemon without
+  `TMUX_IDE_SESSION_RUNTIME_TRACE_LOG`.
+- `startDaemon` rebuilds `bin/cli.js`. Restore it with `git checkout bin/cli.js`
+  before committing. The report records the sha256 of the bundle that ran.
+- The exit code is 0 only when every scenario ran without an error and cleanup
+  was confirmed for every pane count. A failed sample stays in the report; the
+  harness never retries one.
+
+Everything runs in private: each pane count gets its own scratch tmux server on
+a `-S` socket under `/tmp/tmi-e2e-*` and its own daemon with a scratch HOME and
+port (`scripts/lib/product-fixtures`). The harness deletes `TMUX*`,
+`NODE_OPTIONS` and `NODE_PATH` from its environment first. Cleanup stops the
+daemon, kills the tmux server, then checks that the daemon pid, the daemon's
+child processes, the tmux server pid and every pane pid are gone; the result is
+in `runs[].cleanup`. Ctrl-C, SIGTERM and SIGHUP run the same cleanup, including
+for a scratch fleet that was still being created.
+
+### Fixture
+
+One adopted session, promoted to a workspace. Window `front` (active, 240x70,
+`tiled`, `status off`) holds the target pane (`cat`, so typed keys echo through
+the tty), an idle pane (`sh -i`) and two chatty panes. Window `back` holds N-4
+panes alternating chatty and idle; N=4 has no back window. A chatty pane runs
+`workloads.mjs chatty`: 80-column lines, 100 lines/s per pane, paced by the
+clock, printed only while `panes-N/chatty.gate` exists (checked every 100 ms).
+tmux `history-limit` stays at its default (recorded in `setupLog`). Before the
+first scenario the harness waits until every chatty pane's scrollback is at that
+limit, 90% or more since tmux trims a tenth at a time (`runs[].historyPrefill`), so every open and reseed carries the same
+history instead of one that grows through the run.
+
+Order per N: chatty on → history full → open ×5 → steady CPU + echo with one client → Home →
+back ×5 with that client → layout burst with a fresh client → chatty off →
+steady CPU + echo (control) with a fresh client → Rust probe (chatty, then
+quiet) when `--probe` is given. The Node client and the probe never run at
+the same time.
+
+### Metrics and their clocks
+
+Every metric object in the report carries a `boundary` string; this is the
+summary. Times are `performance.now()` in the process that measured them.
+
+| Metric                       | Clock starts                                                              | Clock stops                                                  |
+| ---------------------------- | ------------------------------------------------------------------------- | ------------------------------------------------------------ |
+| open `openMs`                | `client.open()` issues its first request                                  | every pane's first full state is decoded                     |
+| open bytes/requests          | `OpenResult.spent`, counted at the client's fetch and socket              | same                                                         |
+| steady CPU                   | `ps -o cputime` snapshot (async, once a second)                           | last snapshot after 20 s; percent of one core                |
+| client CPU                   | `process.cpuUsage()` of the harness process                               | same window; includes the harness's own sampling             |
+| `wsBytesInPerSecond`         | `counters().wire.wsBytesIn` at each CPU snapshot                          | same                                                         |
+| key-to-echo                  | `EchoSample.sentAtMs`: the client sends the input                         | `echoAtMs`: first decoded grid of the target with the marker |
+| Home → back `cycleMs`        | `client.close()` called                                                   | `client.open()` resolved (all panes seeded again)            |
+| layout closes/reseeds        | first layout change                                                       | 3 s after the last change                                    |
+| layout `survived`            | no client close in that window, and one echo after it succeeds within 3 s |                                                              |
+| probe `openMs`, echo latency | the probe's own clock, as it reports them                                 |                                                              |
+
+Echo: 40 samples, one every 250 ms, 3 s timeout, unique markers. After each
+sample the harness presses Enter in the target with `tmux send-keys`, outside
+the timed window, so markers never wrap. Layout burst: 10 changes 300 ms apart;
+each resizes `front` between 200x60 and 240x70 and, when there is a back window,
+cycles `select-layout` there. Daemon evidence per scenario: `pane-stream-*` and
+`terminalReseed` spans in the runtime trace, and "stream closed" lines in the
+daemon's output, between the scenario's start and end.
+
+Percentiles use the nearest-rank method (`stats.mjs`): rank = ceil(p/100 · n),
+no interpolation, so p95 of 40 samples is the 38th smallest. `median` is the
+middle value or the mean of the two middles; `p50` is nearest-rank.
+
+### Tolerance between two runs
+
+`compare.mjs` checks each entry of `report.comparable` in one run against the
+same entry in the other. A pair passes when the difference is within the larger
+of the absolute allowance and the relative allowance, taken of the larger of
+the two values, so the order of the runs does not matter:
+
+| Kind                                             | Allowance                     |
+| ------------------------------------------------ | ----------------------------- |
+| latency medians (open, echo, Home → back)        | ±20% or ±2 ms                 |
+| latency p95                                      | ±40% or ±5 ms                 |
+| CPU                                              | ±25% or ±2 points of one core |
+| bytes and requests (open, Home → back)           | ±10%                          |
+| `wsBytesInPerSecond`                             | ±15% or ±1 KiB/s              |
+| counts (timeouts, closes, reseeds, daemon spans) | ±1 under 10, ±10% from 10     |
+| `survived`                                       | equal                         |
+
+A metric missing from either run fails, and so does a missing value (`null`) on
+either side, including null against null. `compare.mjs` refuses a report that
+did not complete (`completed` not true, for example one with `fatal`) or has no
+comparable metrics, and exits 2. It exits 1 on any FAIL and 0 only when every
+metric passes. Echo `failures` (Node client) and `missing` (probe) are compared
+as counts.
+
+Two full runs of the real client and the Rust probe on the same commit (runs
+A and B2 on card #974, 14 Dec 2026) agreed on all 117 metrics. The probe's open
+time is one sample per run, so it uses the p95 allowance; under the median
+allowance it missed by 4 ms (118 ms against 90 ms). That rule was set after
+seeing the miss, and the card says so.
+
+Keep the Mac awake for a run (`caffeinate -i -s node --import tsx …`). A run
+that the Mac slept through took 28 minutes instead of 9 and was discarded.
+
+### Limits
+
+- No paint and no window: these are protocol and process numbers. Compare them
+  only with the same numbers from another run.
+- CPU comes from `ps cputime` with 10 ms resolution; over 20 s that is ±0.05
+  points. The daemon figure is its own pid; its descendants are reported apart.
+  The tmux figure excludes the pane programs. The chatty programs themselves
+  cost CPU that is not reported, and the machine's load is recorded before and
+  after but not controlled.
+- The runtime trace is on by default and costs the daemon CPU. Its records
+  scale with output (about 30 MB for a full N=12 run). Under load the daemon's
+  trace writer can drop records when saturated (seen: 9 of 54,090 at N=12);
+  `runs[].traceSummary` has the daemon's own counts, and the fixture's trace
+  admission then fails, which shows in `cleanup.daemonStop` after the daemon has
+  stopped. Daemon span counts can miss dropped records. Use `--no-trace` for a
+  CPU run without trace cost.
+- Echo latency starts at `performance.now()` just before the client calls
+  `sendTerminalInput` (`protocol-client.ts`), so the client's own work before
+  the socket write (framing, the library's send path) is inside the number,
+  along with the daemon, tmux and the decode of the echoing delivery.
+- The Rust probe's numbers come from its own clock and its own definition of
+  sent and seen; they are not pooled with the Node client's.
+- One machine, one run per invocation. Run twice and compare before trusting a
+  difference.
+
 ## Controlled renderer-completion trials
 
 The fixture-only probes now time original client input admission to completed

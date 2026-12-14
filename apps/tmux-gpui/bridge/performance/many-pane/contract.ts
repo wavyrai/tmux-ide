@@ -1,0 +1,135 @@
+/**
+ * The shapes the many-pane benchmark's parts share (card #974).
+ *
+ * harness.ts owns the scratch tmux fleet, the scratch daemon, the workloads,
+ * the CPU sampler and the report. protocol-client.ts speaks the pane-stream
+ * protocol the way the native app does. The Rust probe
+ * (herdr-client/examples/many_pane_probe.rs) drives the app's own client
+ * crate. All times are milliseconds from performance.now() in the process
+ * that measured them, and every count is for one scenario run.
+ */
+
+/** Pane counts the card asks for. */
+export type PaneCount = 4 | 12 | 24;
+
+/** What a pane runs. "target" is the idle pane that keystrokes go to. */
+export type PaneRole = "target" | "idle" | "chatty";
+
+export interface FleetPane {
+  /** Semantic pane id, the one the pane-stream protocol uses. */
+  readonly pane: string;
+  /** tmux runtime id, %N. */
+  readonly runtimePane: string;
+  readonly window: "front" | "back";
+  readonly role: PaneRole;
+}
+
+/** How the harness tells a client where the session is. */
+export interface SessionAddress {
+  readonly baseUrl: string;
+  readonly ownerToken: string;
+  readonly daemonInstanceId: string;
+  /** Absolute path of the scratch daemon's daemon.json. */
+  readonly daemonRecordPath: string;
+  readonly serverId: string;
+  readonly generation: string;
+  readonly liveSessionId: string;
+  readonly workspaceName: string;
+  readonly panes: readonly FleetPane[];
+}
+
+/** Bytes and requests one client spent, counted at its socket and fetch boundary. */
+export interface WireCounters {
+  readonly httpRequests: number;
+  readonly httpBytesOut: number;
+  readonly httpBytesIn: number;
+  readonly wsUpgrades: number;
+  readonly wsFramesIn: number;
+  readonly wsTextFramesIn: number;
+  readonly wsBinaryFramesIn: number;
+  readonly wsBytesIn: number;
+  readonly wsFramesOut: number;
+  readonly wsBytesOut: number;
+}
+
+export interface PaneCounters {
+  /** Full-state deliveries: the first one is the open, later ones are reseeds. */
+  readonly seeds: number;
+  readonly reseeds: number;
+  readonly patches: number;
+  readonly commits: number;
+  readonly bytesIn: number;
+}
+
+export interface StreamClose {
+  readonly atMs: number;
+  readonly code: number;
+  readonly reason: string;
+}
+
+export interface ClientCounters {
+  readonly wire: WireCounters;
+  readonly panes: Readonly<Record<string, PaneCounters>>;
+  readonly closes: readonly StreamClose[];
+}
+
+export type EchoSample =
+  | { readonly ok: true; readonly sentAtMs: number; readonly echoAtMs: number }
+  | { readonly ok: false; readonly sentAtMs: number; readonly reason: "timeout" | "closed" };
+
+/** One open of a session's streams, from the first request to every pane seeded. */
+export interface OpenResult {
+  readonly startedAtMs: number;
+  readonly allSeededAtMs: number;
+  /** Counters spent by this open alone. */
+  readonly spent: WireCounters;
+}
+
+export interface ManyPaneClientOptions {
+  readonly address: SessionAddress;
+  /** Pane to select; its window is "on screen", every other window is hidden. */
+  readonly selectedPane: string;
+  /** Give up on an open after this long. */
+  readonly openTimeoutMs: number;
+}
+
+/** The protocol client's public surface (protocol-client.ts). */
+export interface ManyPaneClient {
+  /** capabilities POST, attach POST, WebSocket, every pane seeded; hides off-window panes after their first seed, as the app does. */
+  open(): Promise<OpenResult>;
+  /** Types `marker` into `pane` and resolves when that pane's decoded grid first shows it. */
+  echo(pane: string, marker: string, timeoutMs: number): Promise<EchoSample>;
+  counters(): ClientCounters;
+  /** Drop the stream the way Session → Home does. open() again is the way back. */
+  close(): Promise<void>;
+}
+
+/** One line the Rust probe prints on stdout. */
+export type ProbeLine =
+  | { readonly type: "ready"; readonly panes: number; readonly openMs: number }
+  | { readonly type: "echo"; readonly index: number; readonly latencyMs: number }
+  | { readonly type: "echo-timeout"; readonly index: number }
+  | { readonly type: "closed"; readonly reason: string }
+  | { readonly type: "done" };
+
+/** One line the harness writes to the Rust probe's stdin. */
+export type ProbeCommand =
+  | {
+      readonly type: "echo";
+      readonly samples: number;
+      readonly intervalMs: number;
+      readonly timeoutMs: number;
+    }
+  | { readonly type: "stop" };
+
+/** What the Rust probe reads as its first stdin line. */
+export interface ProbeStart {
+  readonly daemonRecordPath: string;
+  readonly serverId: string;
+  readonly generation: string;
+  readonly liveSessionId: string;
+  readonly workspaceName: string;
+  /** Semantic id of the idle pane to select and type into. */
+  readonly targetPane: string;
+  readonly markerPrefix: string;
+}

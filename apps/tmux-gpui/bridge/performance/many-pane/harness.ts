@@ -1,0 +1,1501 @@
+/**
+ * Many-pane benchmark runner (card #974).
+ *
+ *   node --import tsx apps/tmux-gpui/bridge/performance/many-pane/harness.ts \
+ *     --output <new dir> [--panes 4,12,24] [--probe <abs path>] [--quick]
+ *     [--client <module>] [--rate <lines/s>] [--no-trace]
+ *
+ * Per pane count it builds a scratch tmux server and a scratch daemon, runs the
+ * scenarios with the protocol client (and the Rust probe when given), writes
+ * <output>/report.json and tears everything down. See the README section
+ * "Many-pane benchmark (#974)" for what each metric's clock covers.
+ */
+import { execFile, execFileSync, spawn, type ChildProcess } from "node:child_process";
+import { createHash } from "node:crypto";
+import {
+  chmodSync,
+  closeSync,
+  existsSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  readSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
+import { cpus, loadavg, platform, release, totalmem } from "node:os";
+import { isAbsolute, join, resolve } from "node:path";
+import { createInterface } from "node:readline";
+import { pathToFileURL } from "node:url";
+import { promisify } from "node:util";
+
+import {
+  createScratchFleet,
+  type ScratchFleet,
+} from "../../../../../scripts/lib/product-fixtures/scratch-fleet.ts";
+import {
+  repoRoot,
+  startDaemon,
+  waitForReadinessLadder,
+  type RunningDaemon,
+} from "../../../../../scripts/lib/product-fixtures/daemon.ts";
+import { processIsAlive } from "../../../../../scripts/lib/product-fixtures/harness-process.ts";
+import type {
+  ClientCounters,
+  EchoSample,
+  FleetPane,
+  ManyPaneClient,
+  ManyPaneClientOptions,
+  PaneRole,
+  ProbeCommand,
+  ProbeLine,
+  ProbeStart,
+  SessionAddress,
+  WireCounters,
+} from "./contract.ts";
+import { comparablesOf, cpuPercent, parseCputime, summarize } from "./stats.mjs";
+import { CHATTY_DEFAULTS, paneCommand } from "./workloads.mjs";
+
+// This runner must never reach the developer's tmux server or daemon.
+for (const key of Object.keys(process.env))
+  if (key === "TMUX" || key.startsWith("TMUX_") || key === "NODE_OPTIONS" || key === "NODE_PATH")
+    delete process.env[key];
+
+const execFileAsync = promisify(execFile);
+const sleep = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
+const now = () => performance.now();
+const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
+// ---------------------------------------------------------------- arguments
+
+interface Options {
+  readonly output: string;
+  readonly panes: readonly number[];
+  readonly probe: string | null;
+  readonly quick: boolean;
+  readonly client: string;
+  readonly rate: number;
+  readonly trace: boolean;
+}
+
+function parseOptions(argv: readonly string[]): Options {
+  let output = "";
+  let panes: number[] | null = null;
+  let probe: string | null = null;
+  let quick = false;
+  let client = join(import.meta.dirname, "protocol-client.ts");
+  let rate: number = CHATTY_DEFAULTS.rate;
+  let trace = true;
+  for (let index = 0; index < argv.length; index += 1) {
+    const key = argv[index];
+    const value = () => {
+      const next = argv[++index];
+      if (next === undefined) throw new Error(`${key} needs a value`);
+      return next;
+    };
+    if (key === "--output") output = resolve(value());
+    else if (key === "--panes") panes = value().split(",").map(Number);
+    else if (key === "--probe") probe = value();
+    else if (key === "--quick") quick = true;
+    else if (key === "--client") client = resolve(value());
+    else if (key === "--rate") rate = Number(value());
+    else if (key === "--no-trace") trace = false;
+    else throw new Error(`unknown argument ${key}`);
+  }
+  if (!output) throw new Error("--output <new dir> is required");
+  if (probe !== null && !isAbsolute(probe)) throw new Error("--probe must be an absolute path");
+  panes ??= quick ? [4] : [4, 12, 24];
+  if (!panes.every((count) => [4, 12, 24].includes(count)))
+    throw new Error("--panes takes 4, 12 and/or 24");
+  if (!(rate > 0)) throw new Error("--rate must be positive");
+  return { output, panes, probe, quick, client, rate, trace };
+}
+
+const options = parseOptions(process.argv.slice(2));
+
+const plan = options.quick
+  ? {
+      opens: 2,
+      settleMs: 2_000,
+      sampleMs: 5_000,
+      echoSamples: 10,
+      homeBackCycles: 2,
+      layoutChanges: 4,
+    }
+  : {
+      opens: 5,
+      settleMs: 5_000,
+      sampleMs: 20_000,
+      echoSamples: 40,
+      homeBackCycles: 5,
+      layoutChanges: 10,
+    };
+const fixed = {
+  echoIntervalMs: 250,
+  echoTimeoutMs: 3_000,
+  openTimeoutMs: 15_000,
+  closeTimeoutMs: 10_000,
+  layoutIntervalMs: 300,
+  layoutTailMs: 3_000,
+  chattySwitchMs: 2_000,
+  cpuTickMs: 1_000,
+  window: { cols: 240, rows: 70 },
+  altWindow: { cols: 200, rows: 60 },
+  backLayouts: ["even-horizontal", "even-vertical", "main-vertical", "main-horizontal", "tiled"],
+};
+
+// ---------------------------------------------------------------- output dir
+
+mkdirSync(options.output, { mode: 0o700 }); // Throws if it exists: never overwrite evidence.
+chmodSync(options.output, 0o700);
+
+// ---------------------------------------------------------------- helpers
+
+const sha256 = (path: string) => createHash("sha256").update(readFileSync(path)).digest("hex");
+const git = (...args: string[]) =>
+  execFileSync("git", args, { cwd: repoRoot, encoding: "utf8", timeout: 5_000 }).trim();
+
+async function withTimeout<T>(promise: Promise<T>, ms: number, what: string): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`${what} timed out after ${ms} ms`)), ms);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function waitGone(pid: number, ms: number): Promise<boolean> {
+  const deadline = now() + ms;
+  while (now() < deadline) {
+    if (!processIsAlive(pid)) return true;
+    await sleep(50);
+  }
+  return !processIsAlive(pid);
+}
+
+function diffWire(after: WireCounters, before: WireCounters): WireCounters {
+  const out: Record<string, number> = {};
+  for (const key of Object.keys(after) as (keyof WireCounters)[])
+    out[key] = after[key] - (before[key] ?? 0);
+  return out as unknown as WireCounters;
+}
+
+const bytesIn = (wire: WireCounters) => wire.httpBytesIn + wire.wsBytesIn;
+const bytesOut = (wire: WireCounters) => wire.httpBytesOut + wire.wsBytesOut;
+
+interface Metric {
+  readonly boundary: string;
+  readonly unit: string;
+  readonly samples: readonly (number | null)[];
+  readonly summary: ReturnType<typeof summarize>;
+}
+
+function metric(boundary: string, unit: string, samples: readonly (number | null)[]): Metric {
+  const values = samples.filter((value): value is number => typeof value === "number");
+  return { boundary, unit, samples, summary: summarize(values) };
+}
+
+// ---------------------------------------------------------------- CPU sampling
+
+interface PsRow {
+  readonly ppid: number;
+  readonly cpu: number;
+  readonly comm: string;
+}
+
+async function psSnapshot(): Promise<Map<number, PsRow>> {
+  const { stdout } = await execFileAsync("ps", ["-A", "-o", "pid=,ppid=,cputime=,comm="], {
+    maxBuffer: 16 << 20,
+  });
+  const rows = new Map<number, PsRow>();
+  for (const line of stdout.split("\n")) {
+    const match = /^\s*(\d+)\s+(\d+)\s+(\S+)\s+(.*)$/u.exec(line);
+    if (!match) continue;
+    try {
+      rows.set(Number(match[1]), {
+        ppid: Number(match[2]),
+        cpu: parseCputime(match[3]!),
+        comm: match[4]!,
+      });
+    } catch {
+      // A zombie or a process mid-exit can print "-"; it holds no CPU we can read.
+    }
+  }
+  return rows;
+}
+
+function descendants(root: number, rows: Map<number, PsRow>): number[] {
+  const found: number[] = [];
+  const queue = [root];
+  while (queue.length) {
+    const parent = queue.shift()!;
+    for (const [pid, row] of rows)
+      if (row.ppid === parent && !found.includes(pid)) {
+        found.push(pid);
+        queue.push(pid);
+      }
+  }
+  return found;
+}
+
+const CPU_BOUNDARY =
+  "ps -o cputime (10 ms resolution) delta over the wall-clock window from performance.now(); " +
+  "percent of one core; snapshots every second with async ps, so no event-loop block";
+
+interface CpuTargets {
+  readonly daemon: number;
+  readonly tmuxServer: number;
+  readonly probe?: number;
+  readonly client?: ManyPaneClient;
+  /** True when the protocol client runs in this process, so this process's CPU is the client. */
+  readonly clientInProcess: boolean;
+}
+
+async function sampleCpu(targets: CpuTargets, durationMs: number) {
+  const ticks: {
+    atMs: number;
+    rows: Map<number, PsRow>;
+    self: NodeJS.CpuUsage;
+    wsBytesIn: number | null;
+  }[] = [];
+  const take = async () => {
+    const rows = await psSnapshot();
+    ticks.push({
+      atMs: now(),
+      rows,
+      self: process.cpuUsage(),
+      wsBytesIn: targets.client ? targets.client.counters().wire.wsBytesIn : null,
+    });
+  };
+  const start = now();
+  await take();
+  for (let tick = 1; tick * fixed.cpuTickMs <= durationMs; tick += 1) {
+    await sleep(Math.max(0, start + tick * fixed.cpuTickMs - now()));
+    await take();
+  }
+  const first = ticks[0]!;
+  const last = ticks.at(-1)!;
+  const daemonChildren = descendants(targets.daemon, first.rows).filter((pid) =>
+    last.rows.has(pid),
+  );
+  const series = (cpuOf: (rows: Map<number, PsRow>) => number | null) => {
+    const perSecond: (number | null)[] = [];
+    for (let index = 1; index < ticks.length; index += 1) {
+      const [a, b] = [cpuOf(ticks[index - 1]!.rows), cpuOf(ticks[index]!.rows)];
+      perSecond.push(
+        a === null || b === null
+          ? null
+          : cpuPercent(a, b, ticks[index]!.atMs - ticks[index - 1]!.atMs),
+      );
+    }
+    const [a, b] = [cpuOf(first.rows), cpuOf(last.rows)];
+    return {
+      total: a === null || b === null ? null : cpuPercent(a, b, last.atMs - first.atMs),
+      perSecond,
+    };
+  };
+  const one = (pid: number) => (rows: Map<number, PsRow>) => rows.get(pid)?.cpu ?? null;
+  const cpuMetric = (label: string, cpuOf: (rows: Map<number, PsRow>) => number | null) => {
+    const { total, perSecond } = series(cpuOf);
+    return { ...metric(`${label}; ${CPU_BOUNDARY}`, "% of one core", perSecond), total };
+  };
+  const selfSeries = () => {
+    const seconds = (usage: NodeJS.CpuUsage) => (usage.user + usage.system) / 1e6;
+    const perSecond: number[] = [];
+    for (let index = 1; index < ticks.length; index += 1)
+      perSecond.push(
+        cpuPercent(
+          seconds(ticks[index - 1]!.self),
+          seconds(ticks[index]!.self),
+          ticks[index]!.atMs - ticks[index - 1]!.atMs,
+        ),
+      );
+    return {
+      ...metric(
+        "harness process (protocol client in-process, plus the harness's own sampling) " +
+          "process.cpuUsage user+system delta over the window; percent of one core",
+        "% of one core",
+        perSecond,
+      ),
+      total: cpuPercent(seconds(first.self), seconds(last.self), last.atMs - first.atMs),
+    };
+  };
+  const wsRates: (number | null)[] = [];
+  for (let index = 1; index < ticks.length; index += 1) {
+    const [a, b] = [ticks[index - 1]!.wsBytesIn, ticks[index]!.wsBytesIn];
+    wsRates.push(
+      a === null || b === null
+        ? null
+        : (b - a) / ((ticks[index]!.atMs - ticks[index - 1]!.atMs) / 1000),
+    );
+  }
+  return {
+    windowMs: last.atMs - first.atMs,
+    ticks: ticks.length,
+    daemon: cpuMetric(`daemon pid ${targets.daemon} alone`, one(targets.daemon)),
+    daemonDescendants: {
+      ...cpuMetric(
+        `daemon's descendant processes alive across the whole window (${daemonChildren.length}: ${daemonChildren
+          .map((pid) => `${pid} ${first.rows.get(pid)?.comm ?? "?"}`)
+          .join(", ")})`,
+        (rows) =>
+          daemonChildren.reduce<number | null>((sum, pid) => {
+            const cpu = rows.get(pid)?.cpu;
+            return sum === null || cpu === undefined ? null : sum + cpu;
+          }, 0),
+      ),
+      pids: daemonChildren,
+    },
+    tmuxServer: cpuMetric(
+      `tmux server pid ${targets.tmuxServer} alone (pane programs excluded)`,
+      one(targets.tmuxServer),
+    ),
+    ...(targets.clientInProcess ? { client: selfSeries() } : {}),
+    ...(targets.probe === undefined
+      ? {}
+      : { probe: cpuMetric(`Rust probe pid ${targets.probe}`, one(targets.probe)) }),
+    ...(targets.client
+      ? {
+          wsBytesInPerSecond: {
+            ...metric(
+              "client counters().wire.wsBytesIn delta per second, counted at the client's socket",
+              "bytes/s",
+              wsRates,
+            ),
+            total:
+              last.wsBytesIn === null || first.wsBytesIn === null
+                ? null
+                : (last.wsBytesIn - first.wsBytesIn) / ((last.atMs - first.atMs) / 1000),
+          },
+        }
+      : {}),
+  };
+}
+
+// ---------------------------------------------------------------- daemon evidence
+
+function readFrom(path: string, offset: number): string {
+  if (!existsSync(path)) return "";
+  const size = statSync(path).size;
+  if (size <= offset) return "";
+  const fd = openSync(path, "r");
+  try {
+    const buffer = Buffer.alloc(size - offset);
+    readSync(fd, buffer, 0, buffer.length, offset);
+    return buffer.toString("utf8");
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/** The daemon's own last trace record: how many records it offered, wrote and dropped. */
+function traceSummary(path: string) {
+  const size = statSync(path).size;
+  const last =
+    readFrom(path, Math.max(0, size - 8_192))
+      .trimEnd()
+      .split("\n")
+      .at(-1) ?? "";
+  try {
+    const record = JSON.parse(last) as Record<string, unknown>;
+    if (record.type !== "performance.daemon-trace.summary") return { present: false };
+    const { offeredRecords, acceptedRecords, droppedRecords, saturatedDrops, shutdownKind } =
+      record;
+    return {
+      present: true,
+      offeredRecords,
+      acceptedRecords,
+      droppedRecords,
+      saturatedDrops,
+      shutdownKind,
+    };
+  } catch {
+    return { present: false };
+  }
+}
+
+interface EvidenceMark {
+  readonly traceOffset: number;
+  readonly outputOffset: number;
+}
+
+function daemonEvidence(tracePath: string | null, daemon: RunningDaemon, mark: EvidenceMark) {
+  const operations: Record<string, number> = {};
+  const terminals: { code: unknown; reason: unknown }[] = [];
+  let reseedSpans = 0;
+  let unparsed = 0;
+  if (tracePath) {
+    const text = readFrom(tracePath, mark.traceOffset);
+    const complete = text.slice(0, text.lastIndexOf("\n") + 1);
+    for (const line of complete.split("\n")) {
+      if (!line) continue;
+      let record: Record<string, unknown>;
+      try {
+        record = JSON.parse(line) as Record<string, unknown>;
+      } catch {
+        unparsed += 1;
+        continue;
+      }
+      const operation = typeof record.operation === "string" ? record.operation : null;
+      if (record.terminalReseed) reseedSpans += 1;
+      if (!operation?.startsWith("pane-stream-")) continue;
+      operations[operation] = (operations[operation] ?? 0) + 1;
+      if (operation === "pane-stream-terminal") {
+        const delivery = record.terminalDelivery as Record<string, unknown> | undefined;
+        terminals.push({
+          code: delivery?.paneStreamCloseCode ?? null,
+          reason: delivery?.paneStreamCloseReason ?? null,
+        });
+      }
+    }
+  }
+  const output = daemon.output().slice(mark.outputOffset);
+  const closedLines = output.split("\n").filter((line) => line.includes("stream closed"));
+  return {
+    boundary:
+      "daemon's own records between the scenario's start and end marks: runtime trace " +
+      "(TMUX_IDE_SESSION_RUNTIME_TRACE_LOG) pane-stream-* spans and terminalReseed spans, " +
+      'and "stream closed" log lines in the daemon\'s stdout/stderr',
+    traceEnabled: tracePath !== null,
+    paneStreamOperations: operations,
+    paneStreamTerminals: terminals,
+    terminalReseedSpans: reseedSpans,
+    unparsedTraceLines: unparsed,
+    streamClosedLogLines: closedLines.length,
+    streamClosedLogTail: closedLines.slice(-20).map((line) => line.slice(0, 500)),
+  };
+}
+
+// ---------------------------------------------------------------- the fleet
+
+interface Fixture {
+  readonly fleet: ScratchFleet;
+  readonly daemon: RunningDaemon;
+  readonly session: string;
+  readonly address: SessionAddress;
+  readonly target: FleetPane;
+  readonly gate: string;
+  readonly tracePath: string | null;
+  readonly tmuxServerPid: number;
+  readonly panePids: readonly number[];
+  readonly tmux: (...args: string[]) => string;
+  readonly tmuxAsync: (...args: string[]) => Promise<void>;
+}
+
+const tmuxBin = execFileSync("which", ["tmux"], { encoding: "utf8" }).trim();
+
+function tmuxFor(fleet: ScratchFleet) {
+  const env = { ...fleet.environment, TMUX: "" };
+  const argv = (args: readonly string[]) => ["-S", fleet.socketPath, ...args];
+  return {
+    tmux: (...args: string[]) =>
+      execFileSync(tmuxBin, argv(args), { encoding: "utf8", timeout: 5_000, env }).replace(
+        /\n+$/u,
+        "",
+      ),
+    tmuxAsync: async (...args: string[]) => {
+      await execFileAsync(tmuxBin, argv(args), { timeout: 5_000, env });
+    },
+  };
+}
+
+async function api<T>(daemon: RunningDaemon, path: string): Promise<T> {
+  const response = await fetch(`${daemon.baseUrl}${path}`, {
+    headers: { Authorization: `Bearer ${daemon.record.authToken}` },
+    signal: AbortSignal.timeout(5_000),
+    redirect: "error",
+  });
+  if (!response.ok) throw new Error(`${path} answered ${response.status}`);
+  return (await response.json()) as T;
+}
+
+/** Live handles for cleanup, filled in as soon as each exists. */
+interface Live {
+  /** Set before createScratchFleet resolves, so an interrupt mid-creation can still dispose it. */
+  fleetPending?: Promise<ScratchFleet>;
+  fleet?: ScratchFleet;
+  daemon?: RunningDaemon;
+  daemonPid?: number;
+  daemonChildren?: number[];
+  tmuxServerPid?: number;
+  panePids?: readonly number[];
+  clients: Set<ManyPaneClient>;
+  probe?: ChildProcess;
+}
+
+async function buildFixture(count: number, runDir: string, live: Live, setupLog: string[]) {
+  live.fleetPending = createScratchFleet({ sessions: 1, windowsPerSession: 1, slug: `mp${count}` });
+  const fleet = await live.fleetPending;
+  live.fleet = fleet;
+  if (!fleet.socketPath.startsWith("/tmp/tmi-e2e-")) throw new Error("refusing a shared socket");
+  const { tmux, tmuxAsync } = tmuxFor(fleet);
+  const session = fleet.sessionNames[0]!;
+  const tmuxServerPid = Number(tmux("display-message", "-p", "#{pid}"));
+  live.tmuxServerPid = tmuxServerPid;
+  const gate = join(runDir, "chatty.gate");
+  const roles = new Map<string, { window: "front" | "back"; role: PaneRole }>();
+  let chattyIndex = 0;
+  const command = (role: PaneRole) =>
+    paneCommand(
+      role,
+      role === "chatty"
+        ? { gate, rate: options.rate, cols: CHATTY_DEFAULTS.cols, label: `c${chattyIndex++}` }
+        : undefined,
+    );
+  const size = ["-x", String(fixed.window.cols), "-y", String(fixed.window.rows)];
+
+  tmux("set-option", "-t", session, "status", "off");
+  // tmux's default, left as is: chatty panes fill it, so every later seed carries it.
+  setupLog.push(`history-limit ${tmux("show-options", "-g", "-v", "history-limit")}`);
+  tmux("rename-window", "-t", `=${session}:=one`, "front");
+  tmux("resize-window", "-t", `=${session}:=front`, ...size);
+  const target = fleet.initialPanes[0]!.paneId;
+  tmux("respawn-pane", "-k", "-t", target, command("target"));
+  roles.set(target, { window: "front", role: "target" });
+  const split = (window: "front" | "back", role: PaneRole) => {
+    const pane = tmux(
+      "split-window",
+      "-d",
+      "-t",
+      `=${session}:=${window}`,
+      "-c",
+      fleet.projectDir,
+      "-P",
+      "-F",
+      "#{pane_id}",
+      command(role),
+    );
+    tmux("select-layout", "-t", `=${session}:=${window}`, "tiled");
+    roles.set(pane, { window, role });
+  };
+  for (const role of ["idle", "chatty", "chatty"] as const) split("front", role);
+  if (count > 4) {
+    const backRoles: PaneRole[] = Array.from({ length: count - 4 }, (_, index) =>
+      index % 2 === 0 ? "chatty" : "idle",
+    );
+    const first = tmux(
+      "new-window",
+      "-d",
+      "-t",
+      `=${session}:`,
+      "-n",
+      "back",
+      "-c",
+      fleet.projectDir,
+      "-P",
+      "-F",
+      "#{pane_id}",
+      command(backRoles[0]!),
+    );
+    roles.set(first, { window: "back", role: backRoles[0]! });
+    tmux("resize-window", "-t", `=${session}:=back`, ...size);
+    for (const role of backRoles.slice(1)) split("back", role);
+  }
+  tmux("select-window", "-t", `=${session}:=front`);
+  tmux("select-pane", "-t", target);
+  if (roles.size !== count) throw new Error(`built ${roles.size} panes, wanted ${count}`);
+  setupLog.push(`tmux: ${roles.size} panes in session ${session}`);
+
+  const tracePath = options.trace ? join(runDir, "daemon-runtime-trace.jsonl") : null;
+  if (tracePath) {
+    writeFileSync(tracePath, "", { flag: "wx", mode: 0o600 });
+    process.env.TMUX_IDE_SESSION_RUNTIME_TRACE_LOG = tracePath;
+  } else delete process.env.TMUX_IDE_SESSION_RUNTIME_TRACE_LOG;
+  const daemon = await startDaemon(fleet);
+  delete process.env.TMUX_IDE_SESSION_RUNTIME_TRACE_LOG;
+  live.daemon = daemon;
+  live.daemonPid = daemon.record.pid;
+  const workspaceName = await daemon.promote(session);
+  await waitForReadinessLadder(daemon);
+  setupLog.push(`daemon pid ${daemon.record.pid}, workspace ${workspaceName}`);
+
+  const runtimePanes = tmux("list-panes", "-s", "-t", `=${session}`, "-F", "#{pane_id}")
+    .split("\n")
+    .filter(Boolean);
+  const semantic = new Map<string, string>();
+  const deadline = now() + 20_000;
+  while (semantic.size < runtimePanes.length) {
+    for (const pane of runtimePanes) {
+      if (semantic.has(pane)) continue;
+      try {
+        const id = tmux("show-options", "-p", "-v", "-t", pane, "@tmux_ide_pane_id");
+        if (id) semantic.set(pane, id);
+      } catch {
+        // Not stamped yet.
+      }
+    }
+    if (semantic.size < runtimePanes.length) {
+      if (now() > deadline) throw new Error("panes never got @tmux_ide_pane_id");
+      await sleep(200);
+    }
+  }
+  const panes: FleetPane[] = runtimePanes.map((runtimePane) => {
+    const role = roles.get(runtimePane);
+    if (!role) throw new Error(`unknown pane ${runtimePane}`);
+    return { pane: semantic.get(runtimePane)!, runtimePane, ...role };
+  });
+  const panePids = tmux("list-panes", "-s", "-t", `=${session}`, "-F", "#{pane_pid}")
+    .split("\n")
+    .filter(Boolean)
+    .map(Number);
+  live.panePids = panePids;
+
+  const servers = await api<{
+    servers: { serverId: string; generation: string | null; state: string }[];
+  }>(daemon, "/api/v1/tmux-servers");
+  const server = servers.servers.find((entry) => entry.state === "online");
+  if (!server?.generation || servers.servers.length !== 1)
+    throw new Error(`expected one online scratch server, got ${JSON.stringify(servers.servers)}`);
+  const sessions = await api<{ sessions: { sessionName: string; liveSessionId: string }[] }>(
+    daemon,
+    `/api/v1/tmux-servers/${encodeURIComponent(server.serverId)}/${encodeURIComponent(server.generation)}/sessions?version=3`,
+  );
+  const live3 = sessions.sessions.find((entry) => entry.sessionName === session);
+  if (!live3) throw new Error(`session ${session} missing from the sessions resource`);
+
+  live.daemonChildren = descendants(daemon.record.pid, await psSnapshot());
+  const address: SessionAddress = {
+    baseUrl: daemon.baseUrl,
+    ownerToken: daemon.record.authToken,
+    daemonInstanceId: daemon.record.instanceId,
+    daemonRecordPath: join(fleet.daemonInfoDir, "daemon.json"),
+    serverId: server.serverId,
+    generation: server.generation,
+    liveSessionId: live3.liveSessionId,
+    workspaceName,
+    panes,
+  };
+  return {
+    fleet,
+    daemon,
+    session,
+    address,
+    target: panes.find((pane) => pane.role === "target")!,
+    gate,
+    tracePath,
+    tmuxServerPid,
+    panePids,
+    tmux,
+    tmuxAsync,
+  } satisfies Fixture;
+}
+
+async function setChatty(fixture: Fixture, on: boolean) {
+  if (on) writeFileSync(fixture.gate, "");
+  else rmSync(fixture.gate, { force: true });
+  await sleep(fixed.chattySwitchMs);
+}
+
+/**
+ * Wait until every chatty pane's scrollback is at tmux's history-limit, so
+ * each open and reseed carries the same amount of history from the first
+ * scenario on, instead of a history that grows through the run.
+ */
+async function prefillHistory(fixture: Fixture) {
+  const started = now();
+  const chatty = fixture.address.panes.filter((pane) => pane.role === "chatty");
+  for (;;) {
+    const sizes = chatty.map((pane) =>
+      fixture
+        .tmux("display-message", "-p", "-t", pane.runtimePane, "#{history_size}/#{history_limit}")
+        .split("/")
+        .map(Number),
+    );
+    // tmux trims a full history by a tenth at a time, so full means 90% or more.
+    if (sizes.every(([size, limit]) => size! >= limit! * 0.9))
+      return { ms: Math.round(now() - started), historyLimit: sizes[0]?.[1] ?? null };
+    if (now() - started > 120_000)
+      throw new Error(`chatty history not full after 120 s: ${JSON.stringify(sizes)}`);
+    await sleep(500);
+  }
+}
+
+// ---------------------------------------------------------------- protocol client
+
+type ClientFactory = (options: ManyPaneClientOptions) => ManyPaneClient;
+let createClient: ClientFactory;
+
+function newClient(fixture: Fixture, live: Live): ManyPaneClient {
+  const client = createClient({
+    address: fixture.address,
+    selectedPane: fixture.target.pane,
+    openTimeoutMs: fixed.openTimeoutMs,
+  });
+  live.clients.add(client);
+  return client;
+}
+
+async function closeClient(client: ManyPaneClient, live: Live) {
+  try {
+    await withTimeout(client.close(), fixed.closeTimeoutMs, "client.close()");
+  } finally {
+    live.clients.delete(client);
+  }
+}
+
+const openClient = (client: ManyPaneClient) =>
+  withTimeout(client.open(), fixed.openTimeoutMs + 5_000, "client.open()");
+
+const ECHO_BOUNDARY =
+  "protocol client: EchoSample.sentAtMs (client sends the marker's input frame) → echoAtMs " +
+  "(first decoded grid of the target pane containing the marker); performance.now() in the " +
+  "harness process; no paint. Target pane runs `cat`; the tty echoes the keys. After each " +
+  "sample the harness sends Enter with tmux send-keys, outside the timed window.";
+
+async function runEcho(fixture: Fixture, client: ManyPaneClient, phase: string, count: number) {
+  const samples: (EchoSample & { index: number; marker: string; error?: string })[] = [];
+  const start = now();
+  for (let index = 0; index < count; index += 1) {
+    await sleep(Math.max(0, start + index * fixed.echoIntervalMs - now()));
+    const marker = `MP${fixture.address.panes.length}${phase}${String(index).padStart(3, "0")}Q`;
+    let sample: EchoSample & { error?: string };
+    try {
+      sample = await withTimeout(
+        client.echo(fixture.target.pane, marker, fixed.echoTimeoutMs),
+        fixed.echoTimeoutMs + 5_000,
+        "client.echo()",
+      );
+    } catch (error) {
+      sample = { ok: false, sentAtMs: Number.NaN, reason: "closed", error: message(error) };
+    }
+    samples.push({ index, marker, ...sample });
+    try {
+      await fixture.tmuxAsync("send-keys", "-t", fixture.target.runtimePane, "Enter");
+    } catch (error) {
+      samples.at(-1)!.error = `Enter after sample failed: ${message(error)}`;
+    }
+  }
+  return {
+    latency: metric(
+      ECHO_BOUNDARY,
+      "ms",
+      samples.map((sample) => (sample.ok ? sample.echoAtMs - sample.sentAtMs : null)),
+    ),
+    attempted: samples.length,
+    ok: samples.filter((sample) => sample.ok).length,
+    timeouts: samples.filter((sample) => !sample.ok && sample.reason === "timeout").length,
+    failures: samples.filter((sample) => !sample.ok && sample.reason !== "timeout").length,
+    raw: samples,
+  };
+}
+
+const OPEN_BOUNDARY =
+  "OpenResult.startedAtMs (client.open() issues its first request) → allSeededAtMs (every " +
+  "pane's first full state decoded); performance.now() in the harness process; no paint";
+
+async function scenarioOpen(fixture: Fixture, live: Live) {
+  const runs: unknown[] = [];
+  const openMs: (number | null)[] = [];
+  const requests: (number | null)[] = [];
+  const inBytes: (number | null)[] = [];
+  const outBytes: (number | null)[] = [];
+  for (let index = 0; index < plan.opens; index += 1) {
+    const client = newClient(fixture, live);
+    const wallStart = now();
+    try {
+      const result = await openClient(client);
+      openMs.push(result.allSeededAtMs - result.startedAtMs);
+      requests.push(result.spent.httpRequests);
+      inBytes.push(bytesIn(result.spent));
+      outBytes.push(bytesOut(result.spent));
+      runs.push({ index, ok: true, ...result, wallMs: now() - wallStart });
+    } catch (error) {
+      openMs.push(null);
+      requests.push(null);
+      inBytes.push(null);
+      outBytes.push(null);
+      runs.push({ index, ok: false, error: message(error), wallMs: now() - wallStart });
+    }
+    try {
+      await closeClient(client, live);
+    } catch (error) {
+      (runs.at(-1) as Record<string, unknown>).closeError = message(error);
+    }
+    await sleep(500);
+  }
+  return {
+    chatty: true,
+    openMs: metric(OPEN_BOUNDARY, "ms", openMs),
+    httpRequests: metric(
+      "OpenResult.spent.httpRequests, counted by the client",
+      "requests",
+      requests,
+    ),
+    bytesIn: metric(
+      "OpenResult.spent.httpBytesIn + wsBytesIn, counted at the client's fetch/socket",
+      "bytes",
+      inBytes,
+    ),
+    bytesOut: metric("OpenResult.spent.httpBytesOut + wsBytesOut", "bytes", outBytes),
+    runs,
+  };
+}
+
+/** Open a client, settle, sample CPU, then key-to-echo, all with one client. */
+async function scenarioSteadyAndEcho(fixture: Fixture, live: Live, chatty: boolean) {
+  const client = newClient(fixture, live);
+  const out: Record<string, unknown> = { chatty };
+  try {
+    out.open = await openClient(client);
+    await sleep(plan.settleMs);
+    const before = client.counters();
+    out.cpu = await sampleCpu(
+      {
+        daemon: fixture.daemon.record.pid,
+        tmuxServer: fixture.tmuxServerPid,
+        client,
+        clientInProcess: true,
+      },
+      plan.sampleMs,
+    );
+    out.cpuWindowWire = diffWire(client.counters().wire, before.wire);
+    out.echo = await runEcho(fixture, client, chatty ? "c" : "q", plan.echoSamples);
+    out.closesDuring = client.counters().closes.slice(before.closes.length);
+    return { client, out };
+  } catch (error) {
+    out.error = message(error);
+    await closeClient(client, live).catch(() => undefined);
+    return { client: null, out };
+  }
+}
+
+async function scenarioHomeBack(client: ManyPaneClient) {
+  const cycles: unknown[] = [];
+  const cycleMs: (number | null)[] = [];
+  const openMs: (number | null)[] = [];
+  const requests: (number | null)[] = [];
+  const inBytes: (number | null)[] = [];
+  for (let index = 0; index < plan.homeBackCycles; index += 1) {
+    await sleep(1_000);
+    const before = client.counters();
+    const t0 = now();
+    try {
+      await withTimeout(client.close(), fixed.closeTimeoutMs, "client.close()");
+      const closedAt = now();
+      const result = await openClient(client);
+      const t1 = now();
+      const spent = diffWire(client.counters().wire, before.wire);
+      cycleMs.push(t1 - t0);
+      openMs.push(result.allSeededAtMs - result.startedAtMs);
+      requests.push(spent.httpRequests);
+      inBytes.push(bytesIn(spent));
+      cycles.push({ index, ok: true, closeMs: closedAt - t0, open: result, cycleSpent: spent });
+    } catch (error) {
+      cycleMs.push(null);
+      openMs.push(null);
+      requests.push(null);
+      inBytes.push(null);
+      cycles.push({ index, ok: false, error: message(error) });
+    }
+  }
+  return {
+    cycleMs: metric(
+      "client.close() called → client.open() resolved (every pane seeded again); " +
+        "performance.now() in the harness; same client object, no paint",
+      "ms",
+      cycleMs,
+    ),
+    openMs: metric(OPEN_BOUNDARY, "ms", openMs),
+    httpRequests: metric(
+      "counters().wire.httpRequests delta from before close() to after open()",
+      "requests",
+      requests,
+    ),
+    bytesIn: metric(
+      "counters().wire httpBytesIn + wsBytesIn delta from before close() to after open()",
+      "bytes",
+      inBytes,
+    ),
+    cycles,
+  };
+}
+
+function paneDelta(after: ClientCounters, before: ClientCounters) {
+  const perPane: Record<string, { reseeds: number; seeds: number; patches: number }> = {};
+  for (const [pane, counters] of Object.entries(after.panes)) {
+    const prior = before.panes[pane];
+    perPane[pane] = {
+      reseeds: counters.reseeds - (prior?.reseeds ?? 0),
+      seeds: counters.seeds - (prior?.seeds ?? 0),
+      patches: counters.patches - (prior?.patches ?? 0),
+    };
+  }
+  return perPane;
+}
+
+async function scenarioLayout(fixture: Fixture, live: Live) {
+  const client = newClient(fixture, live);
+  const out: Record<string, unknown> = {
+    chatty: true,
+    changes: plan.layoutChanges,
+    intervalMs: fixed.layoutIntervalMs,
+    tailMs: fixed.layoutTailMs,
+  };
+  const hasBack = fixture.address.panes.some((pane) => pane.window === "back");
+  try {
+    out.open = await openClient(client);
+    await sleep(1_000);
+    const before = client.counters();
+    const mark = markEvidence(fixture);
+    const steps: unknown[] = [];
+    for (let index = 0; index < plan.layoutChanges; index += 1) {
+      const size = index % 2 === 0 ? fixed.altWindow : fixed.window;
+      const step: Record<string, unknown> = { index, atMs: now(), front: size };
+      try {
+        await fixture.tmuxAsync(
+          "resize-window",
+          "-t",
+          `=${fixture.session}:=front`,
+          "-x",
+          String(size.cols),
+          "-y",
+          String(size.rows),
+        );
+        if (hasBack) {
+          const layout = fixed.backLayouts[index % fixed.backLayouts.length]!;
+          step.back = layout;
+          await fixture.tmuxAsync("select-layout", "-t", `=${fixture.session}:=back`, layout);
+        }
+      } catch (error) {
+        step.error = message(error);
+      }
+      steps.push(step);
+      await sleep(fixed.layoutIntervalMs);
+    }
+    await sleep(fixed.layoutTailMs);
+    const after = client.counters();
+    const perPane = paneDelta(after, before);
+    const closes = after.closes.slice(before.closes.length);
+    const probe = await client
+      .echo(fixture.target.pane, `MP${fixture.address.panes.length}L000Q`, fixed.echoTimeoutMs)
+      .catch((error: unknown) => ({ ok: false as const, error: message(error) }));
+    await fixture.tmuxAsync("send-keys", "-t", fixture.target.runtimePane, "Enter").catch(() => {});
+    Object.assign(out, {
+      steps,
+      closes: {
+        boundary:
+          "counters().closes recorded by the client between the first change and the end of the tail",
+        count: closes.length,
+        list: closes,
+      },
+      reseedsPerPane: perPane,
+      totalReseeds: {
+        boundary: "sum over panes of counters().panes[p].reseeds delta, same window",
+        count: Object.values(perPane).reduce((sum, pane) => sum + pane.reseeds, 0),
+      },
+      wire: diffWire(after.wire, before.wire),
+      postEcho: probe,
+      survived: {
+        boundary:
+          "no client-recorded close in the window AND one echo after the tail succeeds within 3 s",
+        value: closes.length === 0 && probe.ok === true,
+      },
+      daemon: daemonEvidence(fixture.tracePath, fixture.daemon, mark),
+    });
+  } catch (error) {
+    out.error = message(error);
+  } finally {
+    await closeClient(client, live).catch((error: unknown) => {
+      out.closeError = message(error);
+    });
+    try {
+      fixture.tmux(
+        "resize-window",
+        "-t",
+        `=${fixture.session}:=front`,
+        "-x",
+        String(fixed.window.cols),
+        "-y",
+        String(fixed.window.rows),
+      );
+      if (hasBack) fixture.tmux("select-layout", "-t", `=${fixture.session}:=back`, "tiled");
+    } catch (error) {
+      out.restoreError = message(error);
+    }
+  }
+  return out;
+}
+
+function markEvidence(fixture: Fixture): EvidenceMark {
+  return {
+    traceOffset:
+      fixture.tracePath && existsSync(fixture.tracePath) ? statSync(fixture.tracePath).size : 0,
+    outputOffset: fixture.daemon.output().length,
+  };
+}
+
+// ---------------------------------------------------------------- Rust probe
+
+interface ProbeHandle {
+  readonly child: ChildProcess;
+  readonly lines: ProbeLine[];
+  readonly next: (predicate: (line: ProbeLine) => boolean, ms: number) => Promise<ProbeLine>;
+  readonly send: (command: ProbeCommand) => void;
+  readonly exited: Promise<{ code: number | null; signal: string | null }>;
+}
+
+function spawnProbe(fixture: Fixture, runDir: string, live: Live): ProbeHandle {
+  const child = spawn(options.probe!, [], {
+    env: { ...process.env, ...fixture.fleet.environment, TMUX: "" },
+    stdio: ["pipe", "pipe", "pipe"],
+  });
+  live.probe = child;
+  const stderrPath = join(runDir, "probe.stderr.log");
+  writeFileSync(stderrPath, "", { mode: 0o600 });
+  child.stderr!.on("data", (chunk: Buffer) => writeFileSync(stderrPath, chunk, { flag: "a" }));
+  const lines: ProbeLine[] = [];
+  const waiters = new Set<() => void>();
+  createInterface({ input: child.stdout! }).on("line", (text) => {
+    try {
+      lines.push(JSON.parse(text) as ProbeLine);
+    } catch {
+      lines.push({ type: "closed", reason: `unparsable probe line: ${text.slice(0, 200)}` });
+    }
+    for (const wake of waiters) wake();
+  });
+  const exited = new Promise<{ code: number | null; signal: string | null }>((done) =>
+    child.once("exit", (code, signal) => {
+      done({ code, signal });
+      for (const wake of waiters) wake();
+    }),
+  );
+  child.on("error", (error) => lines.push({ type: "closed", reason: `spawn: ${error.message}` }));
+  let cursor = 0;
+  const next = async (predicate: (line: ProbeLine) => boolean, ms: number) => {
+    const deadline = now() + ms;
+    for (;;) {
+      while (cursor < lines.length) {
+        const line = lines[cursor++]!;
+        if (predicate(line)) return line;
+      }
+      if (child.exitCode !== null || child.signalCode !== null)
+        throw new Error(`probe exited (${child.exitCode ?? child.signalCode})`);
+      const left = deadline - now();
+      if (left <= 0) throw new Error(`probe gave no matching line within ${ms} ms`);
+      await new Promise<void>((done) => {
+        const wake = () => {
+          waiters.delete(wake);
+          clearTimeout(timer);
+          done();
+        };
+        const timer = setTimeout(wake, left);
+        waiters.add(wake);
+      });
+    }
+  };
+  return {
+    child,
+    lines,
+    next,
+    send: (command) => child.stdin!.write(`${JSON.stringify(command)}\n`),
+    exited,
+  };
+}
+
+const PROBE_ECHO_BOUNDARY =
+  "Rust probe's own clock (its echo line's latencyMs): input sent by the app's client crate → " +
+  "marker first seen in its decoded grid; no paint";
+
+async function probeEcho(probe: ProbeHandle, count: number) {
+  const startIndex = probe.lines.length;
+  const samples: { index: number; latencyMs: number | null; timeout: boolean }[] = [];
+  let error: string | null = null;
+  probe.send({
+    type: "echo",
+    samples: count,
+    intervalMs: fixed.echoIntervalMs,
+    timeoutMs: fixed.echoTimeoutMs,
+  });
+  try {
+    while (samples.length < count) {
+      const line = await probe.next(
+        (entry) => ["echo", "echo-timeout", "closed"].includes(entry.type),
+        count * fixed.echoIntervalMs + fixed.echoTimeoutMs + 15_000,
+      );
+      if (line.type === "echo")
+        samples.push({ index: line.index, latencyMs: line.latencyMs, timeout: false });
+      else if (line.type === "echo-timeout")
+        samples.push({ index: line.index, latencyMs: null, timeout: true });
+      else if (line.type === "closed") throw new Error(`probe closed: ${line.reason}`);
+    }
+  } catch (caught) {
+    error = message(caught);
+  }
+  return {
+    latency: metric(
+      PROBE_ECHO_BOUNDARY,
+      "ms",
+      samples.map((sample) => sample.latencyMs),
+    ),
+    requested: count,
+    received: samples.length,
+    timeouts: samples.filter((sample) => sample.timeout).length,
+    missing: count - samples.length,
+    error,
+    rawLines: probe.lines.slice(startIndex),
+  };
+}
+
+async function scenarioProbe(fixture: Fixture, runDir: string, live: Live) {
+  const out: Record<string, unknown> = { binary: options.probe, sha256: sha256(options.probe!) };
+  await setChatty(fixture, true);
+  const probe = spawnProbe(fixture, runDir, live);
+  try {
+    const start: ProbeStart = {
+      daemonRecordPath: fixture.address.daemonRecordPath,
+      serverId: fixture.address.serverId,
+      generation: fixture.address.generation,
+      liveSessionId: fixture.address.liveSessionId,
+      workspaceName: fixture.address.workspaceName,
+      targetPane: fixture.target.pane,
+      markerPrefix: `MP${fixture.address.panes.length}r`,
+    };
+    out.start = start;
+    probe.child.stdin!.write(`${JSON.stringify(start)}\n`);
+    const ready = await probe.next((line) => line.type === "ready", 60_000);
+    out.ready = {
+      ...ready,
+      boundary: "Rust probe's own clock: its ready line's openMs (probe start → every pane seeded)",
+    };
+    for (const chatty of [true, false]) {
+      const phase: Record<string, unknown> = { chatty };
+      out[chatty ? "chatty" : "quiet"] = phase;
+      if (!chatty) await setChatty(fixture, false);
+      await sleep(plan.settleMs);
+      try {
+        phase.cpu = await sampleCpu(
+          {
+            daemon: fixture.daemon.record.pid,
+            tmuxServer: fixture.tmuxServerPid,
+            probe: probe.child.pid!,
+            clientInProcess: false,
+          },
+          plan.sampleMs,
+        );
+      } catch (error) {
+        phase.cpuError = message(error);
+      }
+      phase.echo = await probeEcho(probe, plan.echoSamples);
+      await fixture
+        .tmuxAsync("send-keys", "-t", fixture.target.runtimePane, "Enter")
+        .catch(() => {});
+    }
+  } catch (error) {
+    out.error = message(error);
+  } finally {
+    if (probe.child.exitCode === null && probe.child.signalCode === null) {
+      try {
+        probe.send({ type: "stop" });
+        probe.child.stdin!.end();
+      } catch {
+        // Its stdin may already be gone.
+      }
+    }
+    const exit = await Promise.race([probe.exited, sleep(5_000).then(() => null)]);
+    if (exit === null) {
+      probe.child.kill("SIGKILL");
+      out.exit = { ...(await probe.exited), killed: true };
+    } else out.exit = exit;
+    out.lines = probe.lines.length;
+    out.sawDone = probe.lines.some((line) => line.type === "done");
+    live.probe = undefined;
+    await setChatty(fixture, false);
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------- per pane count
+
+async function cleanup(live: Live) {
+  const record: Record<string, unknown> = {};
+  if (!live.fleet && live.fleetPending) {
+    live.fleet = await live.fleetPending.catch(() => undefined);
+    record.fleetAwaited = live.fleet !== undefined;
+  }
+  for (const client of live.clients) {
+    try {
+      await withTimeout(client.close(), fixed.closeTimeoutMs, "client.close()");
+    } catch (error) {
+      record.clientCloseError = message(error);
+    }
+  }
+  live.clients.clear();
+  if (live.probe && live.probe.exitCode === null) {
+    live.probe.kill("SIGKILL");
+    record.probeKilled = true;
+  }
+  if (live.daemon) {
+    try {
+      await live.daemon.stop();
+      record.daemonStop = "ok";
+    } catch (error) {
+      record.daemonStop = `error: ${message(error)}`;
+    }
+  }
+  if (live.daemonPid !== undefined) {
+    let gone = await waitGone(live.daemonPid, 5_000);
+    if (!gone) {
+      // ESRCH (already gone) or EPERM must not stop the rest of cleanup:
+      // the scratch tmux server below is still printing.
+      try {
+        process.kill(live.daemonPid, "SIGKILL");
+        record.daemonSigkill = true;
+      } catch (error) {
+        record.daemonSigkill = `error: ${message(error)}`;
+      }
+      gone = await waitGone(live.daemonPid, 2_000);
+    }
+    record.daemonPidGone = gone;
+  }
+  if (live.daemonChildren?.length) {
+    const left: number[] = [];
+    for (const pid of live.daemonChildren) if (!(await waitGone(pid, 3_000))) left.push(pid);
+    record.daemonChildrenGone = left.length === 0;
+    if (left.length) record.daemonChildrenLeft = left;
+  }
+  if (live.fleet) {
+    try {
+      execFileSync(tmuxBin, ["-S", live.fleet.socketPath, "kill-server"], {
+        env: { ...live.fleet.environment, TMUX: "" },
+        timeout: 5_000,
+        stdio: "ignore",
+      });
+      record.tmuxKillServer = "ok";
+    } catch (error) {
+      record.tmuxKillServer = `error: ${message(error)}`;
+    }
+  }
+  if (live.tmuxServerPid !== undefined)
+    record.tmuxServerPidGone = await waitGone(live.tmuxServerPid, 5_000);
+  if (live.panePids?.length) {
+    const left: number[] = [];
+    for (const pid of live.panePids) if (!(await waitGone(pid, 3_000))) left.push(pid);
+    record.panePidsGone = left.length === 0;
+    if (left.length) record.panePidsLeft = left;
+  }
+  if (live.fleet) {
+    await live.fleet.dispose().catch((error: unknown) => {
+      record.disposeError = message(error);
+    });
+    record.fleetRootRemoved = !existsSync(live.fleet.root);
+  }
+  record.confirmed =
+    record.daemonPidGone !== false &&
+    record.daemonChildrenGone !== false &&
+    record.tmuxServerPidGone !== false &&
+    record.panePidsGone !== false &&
+    record.fleetRootRemoved !== false;
+  return record;
+}
+
+const liveRuns = new Set<Live>();
+
+async function runCount(count: number) {
+  const runDir = join(options.output, `panes-${count}`);
+  mkdirSync(runDir, { mode: 0o700 });
+  const live: Live = { clients: new Set() };
+  liveRuns.add(live);
+  const setupLog: string[] = [];
+  const result: Record<string, unknown> = { panes: count, setupLog };
+  const protocol: Record<string, unknown> = {};
+  result.protocol = protocol;
+  const errors: string[] = [];
+  result.errors = errors;
+  let fixture: Fixture | null = null;
+  try {
+    fixture = await buildFixture(count, runDir, live, setupLog);
+    result.binCliSha256 = sha256(join(repoRoot, "bin", "cli.js"));
+    result.fleetPanes = fixture.address.panes;
+    result.address = { ...fixture.address, ownerToken: "<redacted>", panes: undefined };
+    result.tmuxServerPid = fixture.tmuxServerPid;
+    result.daemonPid = fixture.daemon.record.pid;
+
+    await setChatty(fixture, true);
+    result.historyPrefill = await prefillHistory(fixture);
+    const step = async (name: string, run: () => Promise<unknown>) => {
+      const mark = markEvidence(fixture!);
+      const startedAt = new Date().toISOString();
+      try {
+        const value = (await run()) as Record<string, unknown>;
+        // Let the daemon log and trace the close a scenario ended with.
+        await sleep(500);
+        // A scenario that caught its own failure still fails the run.
+        if (typeof value?.error === "string") errors.push(`${name}: ${value.error}`);
+        protocol[name] = {
+          startedAt,
+          ...value,
+          daemon: value?.daemon ?? daemonEvidence(fixture!.tracePath, fixture!.daemon, mark),
+        };
+      } catch (error) {
+        errors.push(`${name}: ${message(error)}`);
+        await sleep(500);
+        protocol[name] = {
+          startedAt,
+          error: message(error),
+          daemon: daemonEvidence(fixture!.tracePath, fixture!.daemon, mark),
+        };
+      }
+    };
+
+    await step("open", () => scenarioOpen(fixture!, live));
+    let held: ManyPaneClient | null = null;
+    await step("steadyChatty", async () => {
+      const { client, out } = await scenarioSteadyAndEcho(fixture!, live, true);
+      held = client;
+      return out;
+    });
+    await step("homeBack", async () => {
+      if (!held) throw new Error("skipped: the steady client did not open");
+      const client: ManyPaneClient = held;
+      try {
+        return await scenarioHomeBack(client);
+      } finally {
+        await closeClient(client, live);
+      }
+    });
+    await step("layout", () => scenarioLayout(fixture!, live));
+    await setChatty(fixture, false);
+    await step("steadyQuiet", async () => {
+      const { client, out } = await scenarioSteadyAndEcho(fixture!, live, false);
+      if (client) await closeClient(client, live);
+      return out;
+    });
+    if (options.probe) {
+      const mark = markEvidence(fixture);
+      try {
+        const probe = await scenarioProbe(fixture, runDir, live);
+        result.probe = {
+          ...probe,
+          daemon: daemonEvidence(fixture.tracePath, fixture.daemon, mark),
+        };
+        // Like the client scenarios: a failure the probe scenario caught still fails the run.
+        if (typeof probe.error === "string") errors.push(`probe: ${probe.error}`);
+        for (const phase of ["chatty", "quiet"]) {
+          const echo = (probe[phase] as { echo?: { error?: string | null } } | undefined)?.echo;
+          if (echo?.error) errors.push(`probe ${phase} echo: ${echo.error}`);
+        }
+      } catch (error) {
+        errors.push(`probe: ${message(error)}`);
+        result.probe = { error: message(error) };
+      }
+    }
+  } catch (error) {
+    errors.push(`setup: ${message(error)}`);
+    if (live.daemon)
+      writeFileSync(join(runDir, "daemon-output-tail.log"), live.daemon.output().slice(-65_536), {
+        mode: 0o600,
+      });
+  } finally {
+    if (fixture?.tracePath && existsSync(fixture.tracePath))
+      result.traceBytesBeforeStop = statSync(fixture.tracePath).size;
+    result.cleanup = await cleanup(live);
+    liveRuns.delete(live);
+    if (fixture?.tracePath && existsSync(fixture.tracePath)) {
+      result.traceBytes = statSync(fixture.tracePath).size;
+      result.traceSummary = traceSummary(fixture.tracePath);
+    }
+  }
+  return result;
+}
+
+// ---------------------------------------------------------------- main
+
+const report: Record<string, unknown> = {
+  schema: "tmux-ide.many-pane-benchmark/1",
+  card: 974,
+  startedAt: new Date().toISOString(),
+  argv: process.argv.slice(2),
+  quick: options.quick,
+  machine: {
+    platform: platform(),
+    release: release(),
+    cpuModel: cpus()[0]?.model ?? null,
+    cpuCount: cpus().length,
+    totalMemBytes: totalmem(),
+    loadAverageBefore: loadavg(),
+    node: process.version,
+    tmux: execFileSync(tmuxBin, ["-V"], { encoding: "utf8" }).trim(),
+    tmuxPath: tmuxBin,
+    gitHead: git("rev-parse", "HEAD"),
+    gitDirtyBefore: git("status", "--porcelain"),
+  },
+  workload: {
+    paneCounts: options.panes,
+    chatty: {
+      linesPerSecondPerPane: options.rate,
+      columnsPerLine: CHATTY_DEFAULTS.cols,
+      gate: "chatty panes print only while <panes-N>/chatty.gate exists; checked every 100 ms",
+      program: "workloads.mjs chatty (node)",
+    },
+    target: "cat (tty echo shows typed keys)",
+    idle: "sh -i",
+    fronts:
+      "window front: target, idle, chatty, chatty; window back: N-4 panes alternating chatty, idle",
+    windowSize: fixed.window,
+    layout: "tiled; status off; front window active, target pane selected",
+    plan,
+    fixed,
+    trace: options.trace,
+    client: options.client,
+    probe: options.probe,
+  },
+  runs: [] as unknown[],
+};
+const reportPath = join(options.output, "report.json");
+const writeReport = () =>
+  writeFileSync(reportPath, `${JSON.stringify(report, null, 2)}\n`, { mode: 0o600 });
+
+let interrupted = false;
+for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const)
+  process.on(signal, () => {
+    if (interrupted) process.exit(130);
+    interrupted = true;
+    report.interrupted = signal;
+    void (async () => {
+      for (const live of liveRuns) await cleanup(live).catch(() => undefined);
+      writeReport();
+      process.exit(130);
+    })();
+  });
+
+let failed = false;
+try {
+  const module = (await import(pathToFileURL(options.client).href)) as {
+    createManyPaneClient?: ClientFactory;
+  };
+  if (typeof module.createManyPaneClient !== "function")
+    throw new Error(`${options.client} does not export createManyPaneClient`);
+  createClient = module.createManyPaneClient;
+  report.clientSha256 = sha256(options.client);
+  for (const count of options.panes) {
+    const run = await runCount(count);
+    (report.runs as unknown[]).push(run);
+    if ((run.errors as string[]).length || !(run.cleanup as { confirmed: boolean }).confirmed)
+      failed = true;
+    writeReport();
+  }
+} catch (error) {
+  failed = true;
+  report.fatal = message(error);
+} finally {
+  const machine = report.machine as Record<string, unknown>;
+  machine.loadAverageAfter = loadavg();
+  machine.gitDirtyAfter = git("status", "--porcelain");
+  report.comparable = comparablesOf(report.runs as Record<string, unknown>[]);
+  report.finishedAt = new Date().toISOString();
+  report.completed = !failed;
+  writeReport();
+}
+console.log(`report: ${reportPath}`);
+console.log(`completed: ${!failed}`);
+for (const run of report.runs as Record<string, unknown>[])
+  console.log(
+    `N=${run.panes} errors=${(run.errors as string[]).length} cleanup=${JSON.stringify(run.cleanup)}`,
+  );
+process.exit(failed ? 1 : 0);
