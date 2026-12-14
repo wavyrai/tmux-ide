@@ -27,6 +27,7 @@ fn opened_empty(local: &mut Local, target: &Target) {
     let result = CatalogResult::Opened {
         workspace_name: "fixture".into(),
         panes: Vec::new(),
+        windows: None,
     };
     local.completed(stage, result).unwrap();
 }
@@ -88,6 +89,7 @@ fn a_session_that_lists_its_pane_on_a_later_try_opens() {
     let result = CatalogResult::Opened {
         workspace_name: "fixture".into(),
         panes: vec!["%2".into()],
+        windows: None,
     };
     local.completed(stage, result).unwrap();
     assert!(matches!(local.stage, Some(Stage::Issue { .. })));
@@ -145,6 +147,8 @@ fn a_session_whose_open_or_lease_fails_is_recovered_not_stopped() {
                 workspace: "fixture".into(),
                 panes: vec!["%1".into(), "%2".into()],
                 selected: "%2".into(),
+                window: None,
+                retry_asked_by_person: false,
             }
         } else {
             Stage::Open {
@@ -237,8 +241,9 @@ fn a_daemon_whose_tmux_server_does_not_answer_is_named_and_retried() {
     );
 }
 
-/// Review of b7341466, B1: with a saved SSH machine selected nothing reloads
-/// Home by itself, so Home must not say it keeps trying.
+/// Review of b7341466, B1: Home says it keeps trying only where it does.
+/// Since #853 a saved SSH machine's Home reloads by itself too, so there a
+/// tmux server that does not answer is named as it is locally.
 #[test]
 fn home_says_it_keeps_trying_only_where_it_does() {
     let (mut local, events, _target) = opening();
@@ -259,7 +264,7 @@ fn home_says_it_keeps_trying_only_where_it_does() {
     );
     assert_eq!(
         status,
-        "Session changed or is unavailable — refresh to retry"
+        "The tmux server is not answering. Tmux IDE keeps trying."
     );
 }
 
@@ -320,4 +325,37 @@ fn the_stopped_sentence_follows_the_latest_failed_try() {
     local.quiet_failed(&unanswered).unwrap();
     assert!(events.try_recv().is_err());
     assert_eq!(local.state.status, reconnect::UPDATE_APP);
+}
+
+/// Onboarding phase 2: a saved machine that ssh could not reach says why in
+/// ssh's own words, for that machine only; a new attempt clears it.
+#[test]
+fn a_machine_ssh_could_not_reach_publishes_ssh_s_own_reason() {
+    use herdr_client::tmux_ssh::{DiscoveryError, Said, TransportError};
+    let (mut local, events) = attached();
+    local.state.surface = Surface::Home;
+    local.active = None;
+    let said = "ssh: connect to host spark port 22: No route to host";
+    let error = herdr_client::tmux_daemon::Error::Remote(Box::new(TransportError::Discovery(
+        DiscoveryError::Unreachable(Said::from_stderr(format!("secret\n{said}\n").as_bytes())),
+    )));
+    // This Mac's own failures carry no ssh reason.
+    local.stage_failed(Stage::Servers, &error).unwrap();
+    assert_eq!(last_catalog(&events).ssh_failure, None);
+    local.machine_id = "8d7e5c1a-58a4-4f61-a3c4-0d7c8b3e6a10".into();
+    local.selected_profile = Some(herdr_client::tmux_daemon::SavedMachine {
+        id: local.machine_id.clone(),
+        label: "spark".into(),
+        ssh_target: "spark".into(),
+        expected_environment_id: None,
+        enabled: true,
+    });
+    local.stage_failed(Stage::Servers, &error).unwrap();
+    let seen = last_catalog(&events).ssh_failure.unwrap();
+    assert_eq!(seen.machine, local.machine_id);
+    assert_eq!(seen.said, said);
+    // A failure without ssh's words clears it.
+    let timeout = herdr_client::tmux_daemon::Error::Remote(Box::new(TransportError::Timeout));
+    local.stage_failed(Stage::Servers, &timeout).unwrap();
+    assert_eq!(last_catalog(&events).ssh_failure, None);
 }

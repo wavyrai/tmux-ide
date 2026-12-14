@@ -1,5 +1,5 @@
-import type { WindowLinkTopology } from "@tmux-ide/contracts";
-import type { NativeGridCapture } from "./native-grid-capture.ts";
+import type { ChatPaneBadge, WindowLinkTopology } from "@tmux-ide/contracts";
+import type { NativeGridCapture, NativeHistoryPiece } from "./native-grid-capture.ts";
 /**
  * Public event contract of the daemon MirrorService (m43 card 1).
  *
@@ -79,9 +79,25 @@ export type MirrorPaneEvent =
       reason: "backpressure" | "requested";
     }
   | {
+      /**
+       * #873: the answer to this subscriber's own `requestNativeHistory`, in
+       * stream order: every delta before it was read before tmux read the
+       * piece, every delta after it later. Null when the read failed or output
+       * crossed it; the requester may ask again.
+       */
+      type: "history";
+      piece: NativeHistoryPiece | null;
+    }
+  | {
       /** Native recovery exhausted its bounds; this is not evidence of pane deletion. */
       type: "fault";
       reason: "native-recovery-failed";
+      /**
+       * Present only when the pane's recoveries failed in a row and this one
+       * was refused without asking tmux (#869, #872): how long until the pane
+       * is asked again, and why its last real try failed.
+       */
+      hold?: MirrorPaneHold;
     }
   | {
       /** The pane is gone from tmux truth (a successful list-panes reply that
@@ -89,11 +105,24 @@ export type MirrorPaneEvent =
       type: "closed";
     };
 
+/** Why a held pane's last real recovery failed: its capture was over the size cap, or anything else. */
+export type MirrorPaneHoldWhy = "too-large" | "failed";
+
+export interface MirrorPaneHold {
+  /** Whole milliseconds until a new recovery asks tmux again; at least 1. */
+  readonly retryInMs: number;
+  readonly why: MirrorPaneHoldWhy;
+}
+
 /** One visible pane rectangle inside a layout event, in window cells. */
 export interface MirrorLayoutPane {
   browserIcon?: string | null;
+  /** #718: a terminal browser with native controls, a plain one, or null. */
+  browserKind?: "native" | "plain" | null;
   /** A live Markdown reader pane; the path is daemon-only and never framed. */
   reader?: { name: string; path: string } | null;
+  /** #892: a live chat pane's badge: which chat it shows and its harness. */
+  chat?: ChatPaneBadge | null;
   /** Null while the pane's semantic identity join is still unverified. */
   semanticPaneId: string | null;
   /** Daemon-authored presentation; clients never infer this from terminal bytes. */
@@ -152,6 +181,11 @@ export interface MirrorPaneDescription {
   displayNameSource: "manual" | "agent" | "process" | "title" | "generated";
   windowName: string | null;
   active: boolean;
+  /**
+   * #882: a floating pane (tmux 3.7 and later). It is listed, but it has no
+   * cell in the tiled layout, so no stream attaches to it or waits for it.
+   */
+  floating?: true;
 }
 
 /** Identity-join diagnostic, stripped of runtime addresses at the boundary. */

@@ -111,6 +111,13 @@ export interface ApplicationTerminalInteractionController {
     paneId: string,
     admission?: Promise<boolean>,
   ): void | Promise<AdmittedPaneSelectionOutcome>;
+  /**
+   * Selects a pane this client just created (#922): ordered now, and sent
+   * only once the published layout lists it. A selection sent before then
+   * can fail while the client swaps in a runtime for the new pane
+   * inventory, leaving the pane shown focused while tmux keeps the old one.
+   */
+  selectCreatedPane(paneId: string): Promise<AdmittedPaneSelectionOutcome>;
   selectWindowLink(target: WindowLinkTarget): Promise<void>;
   unlinkWindowLink(target: WindowLinkTarget): Promise<string>;
   sendInput(
@@ -1309,6 +1316,14 @@ export function createApplicationTerminalInteractionController(
       selectionWaiter.reconcile();
       return outcome;
     }) as ApplicationTerminalInteractionController["selectPane"],
+    selectCreatedPane(paneId) {
+      const listed = selectionWaiter.wait(() =>
+        selectionLayout.windows.some((window) => window.panes.some((pane) => pane.pane === paneId))
+          ? true
+          : "pending",
+      );
+      return this.selectPane(paneId, listed);
+    },
     async unlinkWindowLink(target) {
       const expected = liveSelectionTarget();
       const observed = windowLinkTarget(options.layout(), target.linkId);

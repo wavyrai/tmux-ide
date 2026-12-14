@@ -18,7 +18,19 @@ impl Local {
         self.state.agents_last_known = last_known;
         self.publish()
     }
-    /// Forgets every agent row and control: navigation or a different daemon.
+    /// Opening another session of this daemon keeps the agent rows (card
+    /// #885): only the open session's own rows and the transient pickers go.
+    pub(super) fn keep_agents(&mut self) {
+        self.agents.detach();
+        self.state.workspace_agents = None;
+        self.state.workspace_fleet_agent_rejected = None;
+        self.state.palette_agents = None;
+        self.state.attention_agents = None;
+        self.state.palette_selection_rejected = None;
+        self.state.attention_selection_rejected = None;
+    }
+    /// Forgets every agent row and control: a refresh, a stop or a different
+    /// daemon.
     pub(super) fn forget_agents(&mut self) {
         self.agents.cancel();
         self.state.agents_last_known = false;

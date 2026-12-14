@@ -20,6 +20,7 @@ pub(super) fn context() -> Context {
         workspace: Some("fixture".into()),
         session_label: "Session".into(),
         server_label: Some("Server".into()),
+        reconnecting: false,
     }
 }
 pub(super) fn agent() -> ObservedAgent {
@@ -37,6 +38,7 @@ pub(super) fn agent() -> ObservedAgent {
         }),
         interaction_endpoint: None,
         team: None,
+        chat: None,
     }
 }
 pub(super) fn ready() -> Gate {
@@ -174,6 +176,7 @@ fn machine_and_incarnation_distinguish_identical_session_identifiers() {
                 window_count: None,
                 last_activity: None,
                 favicon: None,
+                largest_window_pane_count: None,
             }],
         }],
     };
@@ -210,11 +213,13 @@ fn machine_and_incarnation_distinguish_identical_session_identifiers() {
             context: a,
             observed: Observed::Ready(result.clone()),
             epoch: None,
+            last_known: false,
         },
         Slot {
             context: b,
             observed: Observed::Ready(result),
             epoch: None,
+            last_known: false,
         },
     ];
     let roster = gate.publication();
@@ -258,6 +263,8 @@ fn failed_routes_revoke_rows_and_incomplete_fleet_is_not_reported_live() {
 
 #[path = "browser_native_local_agents_drop_tests.rs"]
 mod drop_link;
+#[path = "browser_native_local_agents_isolation_tests.rs"]
+mod isolation;
 #[path = "browser_native_local_agent_recovery_tests.rs"]
 mod recovery;
 
@@ -323,13 +330,13 @@ fn a_pushing_daemon_replaces_the_agent_timer_with_its_notices() {
     };
     let mut gate = Gate::default();
     gate.configure(vec![context()], 1, false, 0, Instant::now());
-    gate.pushed(true, false, "local");
+    gate.pushed(&["local".to_owned()].into(), false);
     finish_cycle(&mut gate);
     assert!(gate.due.is_none(), "a pushed cycle scheduled a re-read");
-    gate.pushed(true, true, "local");
+    gate.pushed(&["local".to_owned()].into(), true);
     assert!(gate.due.is_some_and(|due| due <= Instant::now()));
 
-    gate.pushed(false, false, "local");
+    gate.pushed(&Default::default(), false);
     finish_cycle(&mut gate);
     assert!(gate.due.is_some_and(|due| due > Instant::now()));
 
@@ -337,7 +344,7 @@ fn a_pushing_daemon_replaces_the_agent_timer_with_its_notices() {
     remote.machine = "remote".into();
     let mut gate = Gate::default();
     gate.configure(vec![context(), remote], 2, false, 0, Instant::now());
-    gate.pushed(true, false, "local");
+    gate.pushed(&["local".to_owned()].into(), false);
     finish_cycle(&mut gate);
     assert!(gate.due.is_some(), "a remote session lost its re-read");
 }
@@ -640,4 +647,36 @@ fn a_click_on_a_moved_agent_in_a_workspace_says_so_in_the_status() {
     );
     assert_ne!(local.state.status, AGENT_MOVED);
     assert!(local.agents.refused_status.is_none());
+}
+
+/// Card #896: a chat's facts reach its row, its words cut to the roster's
+/// display bounds and an empty one dropped; a terminal agent's row has none.
+#[test]
+fn a_chats_facts_reach_its_row_within_the_display_bounds() {
+    let mut gate = ready();
+    assert_eq!(gate.publication().rows[0].chat, None, "a terminal agent");
+    let long = format!("Run\n{}", "x".repeat(200));
+    for (text, shown) in [
+        (
+            Some("Run pnpm build".to_owned()),
+            Some("Run pnpm build".to_owned()),
+        ),
+        (Some(long), Some(format!("Run{}", "x".repeat(157)))),
+        (Some("\n".to_owned()), None),
+        (None, None),
+    ] {
+        let Observed::Ready(observed) = &mut gate.slots[0].observed else {
+            panic!("ready");
+        };
+        observed.agents[0].chat = Some(herdr_client::tmux_daemon::ObservedChat {
+            status_text: text.clone(),
+        });
+        let roster = gate.publication();
+        assert!(roster.valid(), "{text:?}");
+        assert_eq!(
+            roster.rows[0].chat,
+            Some(home_agents::Chat { status_text: shown }),
+            "{text:?}"
+        );
+    }
 }

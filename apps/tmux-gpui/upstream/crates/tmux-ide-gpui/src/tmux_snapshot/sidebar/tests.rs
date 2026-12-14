@@ -16,6 +16,7 @@ fn choice(id: &str, label: &str) -> browser::Choice {
         browser_icon: None,
         display_name_source: None,
         window_label: None,
+        largest_window: None,
     }
 }
 fn make_view(
@@ -208,3 +209,6 @@ mod pane_row_tests;
 
 #[path = "footer_tests.rs"]
 mod footer_tests;
+
+#[path = "window_tests.rs"]
+mod window_tests;

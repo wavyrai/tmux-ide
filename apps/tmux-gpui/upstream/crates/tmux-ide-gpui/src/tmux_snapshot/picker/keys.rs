@@ -129,6 +129,9 @@ impl SnapshotView {
         match key.key.as_str() {
             "escape" if picker.mode.is_reference() => self.open_commands(window, cx),
             "escape" => self.close_picker(window, cx),
+            "tab" if picker.mode == Mode::Navigation => {
+                self.cycle_new_pane_place(cx);
+            }
             "up" => picker.selected = picker.selected.saturating_sub(1),
             "down" => {
                 picker.selected = (picker.selected + 1).min(picker.rows.len().saturating_sub(1))

@@ -35,6 +35,8 @@ use std::sync::Arc;
 pub(super) struct Controls {
     pending: Option<(u64, String, String)>,
     intent: HeaderIntent,
+    /// ⌥ was held on the button: a split skips the new-pane picker (#922).
+    plain: bool,
 }
 #[derive(Clone, Copy, Default)]
 enum HeaderIntent {
@@ -622,17 +624,18 @@ impl SnapshotView {
             self.browser_state.panes.iter().find(|p| p.id == header.id),
         )
         .icon();
-        let icon = if self.is_reader_pane(&header.id) {
-            "icons/note.svg"
-        } else {
-            icon
-        };
+        let icon = self.panel_icon(&header.id).unwrap_or(icon);
         let browser_icon = self
             .browser_state
             .panes
             .iter()
             .find(|pane| pane.id == header.id)
             .and_then(|pane| pane.browser_icon.as_deref());
+        // #718: a plain terminal browser has no controls; say so after the
+        // title. Controls that did arrive win over a stale kind.
+        let plain = browser.is_none()
+            && self.browser_state.plain_browsers.contains(&header.id)
+            && !self.browser_state.browser_controls.contains_key(&header.id);
         let selected = self.browser_state.selected_pane.as_deref() == Some(&header.id);
         let theme = self.theme();
         let ink = header_ink(&theme);
@@ -710,6 +713,21 @@ impl SnapshotView {
                     .child(label(&self.browser_state, &header.id))
                     .into_any_element()
             }))
+            .when(plain, |row| {
+                row.child(
+                    div()
+                        .debug_selector({
+                            let id = header.id.clone();
+                            move || format!("pane-plain-browser:{id}")
+                        })
+                        .min_w_0()
+                        .flex_shrink(2.)
+                        .truncate()
+                        .font_weight(FontWeight::NORMAL)
+                        .text_color(ink.muted)
+                        .child(PLAIN_BROWSER),
+                )
+            })
             // The agent's spinner or pill follows the title (#746 v3).
             .children(indicator)
     }
@@ -744,7 +762,10 @@ impl SnapshotView {
                 let frame = self.browser_state.frame.clone();
                 let regions = self.browser_state.regions.clone();
                 let request = self.browser_request;
-                self.pane_header_label(h, width, self.browser_header(&h.id, cx))
+                let content = (self.remote_copy_header(&h.id, cx))
+                    .or_else(|| self.port_forward_header(&h.id, cx))
+                    .or_else(|| self.browser_header(&h.id, cx));
+                self.pane_header_label(h, width, content)
                     .id(SharedString::from(format!("pane-card-header:{id}")))
                     .debug_selector({
                         let id = id.clone();
@@ -824,3 +845,5 @@ impl SnapshotView {
         result
     }
 }
+/// A plain terminal browser's header line (#718).
+pub(super) const PLAIN_BROWSER: &str = "This browser has no Tmux IDE controls";

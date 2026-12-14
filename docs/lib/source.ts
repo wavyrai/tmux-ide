@@ -1,13 +1,14 @@
 import { docs } from "fumadocs-mdx:collections/server";
 import { type InferPageType, loader } from "fumadocs-core/source";
-import { lucideIconsPlugin } from "fumadocs-core/source/lucide-icons";
 import { AGENT_PROMPT } from "@/lib/agent-prompt";
 
 // See https://fumadocs.dev/docs/headless/source-api for more info
 export const source = loader({
   baseUrl: "/docs",
   source: docs.toFumadocsSource(),
-  plugins: [lucideIconsPlugin()],
+  // Pages and meta.json name icon keys that tmux-ide.com resolves to its own
+  // glyphs; this app shows no icons.
+  icon: () => undefined,
 });
 
 export function getPageImage(page: InferPageType<typeof source>) {

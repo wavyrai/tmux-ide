@@ -127,9 +127,8 @@ export async function waitForAgentStatusViaReceipts(
   }
 
   const connectTimeoutMs = opts.connectTimeoutMs ?? RECEIPT_CONNECT_TIMEOUT_MS;
-  // A loopback-bound daemon admits same-machine upgrades without a token; a
-  // remote-bound daemon enforces its token even locally, so present the one
-  // the user-owned daemon.json already carries.
+  // Every /ws/events upgrade needs a credential, loopback included: present
+  // the one the user-owned daemon.json carries.
   const authToken = info.authToken;
   const openSocket =
     opts.openSocket ??

@@ -65,6 +65,7 @@ fn integrate_home(state: &browser::State, rows: Vec<Row>) -> Vec<Row> {
             icon: Some(crate::tmux_snapshot::pane_chrome::agent_icon_path(
                 agent.harness.as_deref(),
             )),
+            chat: agent.chat.is_some(),
             ..Row::default()
         }));
     }
@@ -163,6 +164,7 @@ pub(super) fn integrate(state: &browser::State, rows: Vec<Row>) -> Vec<Row> {
                 icon: Some(crate::tmux_snapshot::pane_chrome::agent_icon_path(
                     agent.harness.as_deref(),
                 )),
+                chat: agent.chat.is_some(),
                 ..Row::default()
             });
         }

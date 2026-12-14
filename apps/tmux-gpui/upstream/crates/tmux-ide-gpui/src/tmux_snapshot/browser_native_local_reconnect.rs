@@ -8,8 +8,8 @@
 //! online without it, or stayed away for [`AWAY_LIMIT`]), or on a stop no
 //! retry can pass
 //! ([`UPDATE_APP`], [`SSH_IDENTITY`]). A new daemon authorizes an old server generation only for
-//! the same local daemon record, or over SSH the same saved machine and remote
-//! environment, with the identical server and live session
+//! the same local daemon record, or over SSH the same saved machine (or
+//! started-for destination) and remote environment, with the identical server and live session
 //! (`reconnect_catalog`), so retrying through a daemon update can never bind
 //! the window to another session. An identity failure over SSH stops at once,
 //! and recovery never repeats owner mutations.
@@ -21,6 +21,7 @@ struct Rebind {
     workspace: String,
     panes: Vec<String>,
     selected: String,
+    window: Option<String>,
 }
 /// The stop an unrecoverable stream identity ends in, for the act-needed card (r3).
 pub(super) const GAVE_UP: &str = "Couldn't reconnect. Refresh sessions to try again.";
@@ -54,6 +55,13 @@ pub(super) struct Recovery {
     /// This recovery already asked the background fleet to retry its saved
     /// machines: once per recovery, not on every try (review N3).
     fleet_refreshed: bool,
+    /// The wake and network epoch the last try saw (`network_watch`): a
+    /// newer one means the Mac woke or the network is back, so try now.
+    network: u64,
+    /// #872: the daemon's last close was a hold. Any other close ends it.
+    held: Option<PaneHeld>,
+    /// #872: a person's "Retry now" hurried the next try: its lease says so.
+    asked_by_person: bool,
 }
 /// A daemon record's modification time and size. A restarted daemon writes a
 /// new record, so a change means the next try need not wait out its backoff.
@@ -131,6 +139,9 @@ impl Recovery {
             ended: false,
             identity_retried: false,
             fleet_refreshed: false,
+            network: crate::tmux_snapshot::connection::network_watch::epoch(),
+            held: None,
+            asked_by_person: false,
         }
     }
     pub(super) fn waiting(&self) -> bool {
@@ -139,6 +150,10 @@ impl Recovery {
     /// Shown as the attempt count beside the Reconnecting badge.
     pub(super) fn attempt(&self) -> u32 {
         self.attempts.max(1)
+    }
+    /// The daemon's hold, when its last close of the stream was one (#872).
+    pub(super) fn held(&self) -> Option<PaneHeld> {
+        self.held
     }
     /// The tries so far, for [`Flap`].
     pub(super) fn attempts(&self) -> u32 {
@@ -180,6 +195,9 @@ pub(super) const SSH_IDENTITY: &str =
 /// The daemon now speaks a protocol this app does not: only an app update helps.
 pub(super) const UPDATE_APP: &str = "Tmux IDE's background service was updated and this app can no longer talk to it. Update the app to reconnect.";
 pub(super) const RECONNECTING: &str = "Connection lost. Reconnecting…";
+/// A session the app was showing, or was asked to show again, is not in
+/// the list any more, or is a new session under the same name (#649).
+pub(super) const SESSION_GONE: &str = "That session is gone or was replaced. Choose a session.";
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Failure {
     /// Retried with backoff, for as long as the window is open.
@@ -233,7 +251,11 @@ impl Local {
         let Some(route) = self.active.as_ref() else {
             return Ok(());
         };
-        let panes: Vec<String> = self.state.panes.iter().map(|p| p.id.clone()).collect();
+        let panes: Vec<String> = if route.window.is_some() {
+            route.window_panes.clone()
+        } else {
+            self.state.panes.iter().map(|p| p.id.clone()).collect()
+        };
         let rebind = self
             .state
             .selected_pane
@@ -244,6 +266,7 @@ impl Local {
                 workspace: route.workspace.clone(),
                 panes: panes.clone(),
                 selected,
+                window: route.window.clone(),
             });
         let label = (self.state.sessions.iter())
             .find(|choice| choice.id == route.target.live)
@@ -269,12 +292,26 @@ impl Local {
             ended: false,
             identity_retried: false,
             fleet_refreshed: false,
+            network: crate::tmux_snapshot::connection::network_watch::epoch(),
+            held: None,
+            asked_by_person: false,
         });
         if fresh {
             // A new episode: the backoff and the one fleet retry start over.
             recovery.attempts = 0;
             recovery.fleet_refreshed = false;
         }
+        recovery.held = match cause {
+            Cause::Held {
+                retry_in,
+                too_large,
+            } => Some(PaneHeld {
+                since: Instant::now(),
+                retry_in,
+                too_large,
+            }),
+            _ => None,
+        };
         match cause {
             // The generation is gone with the retired owner, and a restarting
             // daemon comes back with a new one: a lease for the old one can
@@ -288,7 +325,15 @@ impl Local {
             Cause::Identity if std::mem::replace(&mut recovery.identity_retried, true) => {
                 recovery.rebind = None;
             }
-            Cause::Identity | Cause::Closed | Cause::Lost | Cause::Silent => {}
+            // A link that went silent may be an SSH forward on a network that
+            // went away: the first try probes the route. A route whose ssh
+            // exited or whose daemon answers with an error is replaced; a
+            // slow one is kept (#886). A dead forward behind a running ssh is
+            // replaced by the wake and network probe (`probe_routes`).
+            Cause::Silent => recovery.rediscover_owner = true,
+            // A held pane: the daemon refuses it without asking tmux until
+            // the hold ends, so tries cost nothing; reconnect as for a close.
+            Cause::Identity | Cause::Closed | Cause::Held { .. } | Cause::Lost => {}
         }
         // A drop, not navigation: agents and the catalog stay on screen. An
         // action in flight is cancelled, never replayed; a session creation
@@ -325,6 +370,9 @@ impl Local {
             ended: false,
             identity_retried: false,
             fleet_refreshed: false,
+            network: crate::tmux_snapshot::connection::network_watch::epoch(),
+            held: None,
+            asked_by_person: false,
         });
         self.reconnect_retry(failure)
     }
@@ -350,6 +398,10 @@ impl Local {
         if failure == Failure::Incompatible {
             return self.unavailable(UPDATE_APP);
         }
+        // #872: a try that failed without the daemon's held close means the
+        // daemon is not holding anything now (it stopped or went away). The
+        // session reads as any other drop until a new held close comes.
+        recovery.held = None;
         if recovery.rebind.is_some() && failure != Failure::Unreachable {
             // Not the daemon or session the stream came from: look it up again,
             // now. The daemon answered, so this is news, not a failure to wait
@@ -387,6 +439,19 @@ impl Local {
         self.state.status = RECONNECTING.into();
         self.publish()
     }
+    /// The terminal loop selected `pane` after its route was dropped for this
+    /// recovery: every later try opens that pane.
+    pub(super) fn reconnect_select(&mut self, pane: &str) {
+        let Some(recovery) = self.recovery.as_mut() else {
+            return;
+        };
+        recovery.pane = Some(pane.to_owned());
+        if let Some(rebind) = recovery.rebind.as_mut()
+            && rebind.panes.iter().any(|listed| listed == pane)
+        {
+            rebind.selected = pane.to_owned();
+        }
+    }
     /// The Retry button: try now instead of waiting out the backoff.
     pub(super) fn reconnect_now(&mut self, request: u64) -> Result<(), Error> {
         if request != self.state.request {
@@ -396,6 +461,7 @@ impl Local {
             && recovery.due.is_some()
         {
             recovery.due = Some(Instant::now());
+            recovery.asked_by_person = true;
         }
         self.home.retry_now(Instant::now());
         Ok(())
@@ -408,14 +474,26 @@ impl Local {
         // A rewritten daemon record is a restarted daemon: try it now.
         let stamp = record_stamp(waiting.local_record.as_ref());
         let rewritten = stamp.is_some() && stamp != waiting.record;
-        if !rewritten && waiting.due.is_some_and(|due| Instant::now() < due) {
+        // The Mac woke or the network is back: try now, and start the
+        // backoff over, as a fresh drop would.
+        let network = crate::tmux_snapshot::connection::network_watch::epoch();
+        let back = network != waiting.network;
+        if !rewritten && !back && waiting.due.is_some_and(|due| Instant::now() < due) {
             return Ok(());
         }
         let Some(mut recovery) = self.recovery.take() else {
             return Ok(());
         };
+        if back {
+            recovery.network = network;
+            recovery.attempts = 0;
+            // A tunnel that outlived the old network is replaced, not trusted.
+            recovery.rediscover_owner = true;
+        }
         recovery.attempts = recovery.attempts.saturating_add(1);
         recovery.due = None;
+        // Only the try a click hurried is the person's.
+        let asked_by_person = std::mem::take(&mut recovery.asked_by_person);
         recovery.record = stamp;
         if let Some(rebind) = recovery.rebind.clone() {
             // Same daemon: one lease request for the same session, no Home reset.
@@ -427,6 +505,8 @@ impl Local {
                 workspace: rebind.workspace,
                 panes: rebind.panes,
                 selected: rebind.selected,
+                window: rebind.window,
+                retry_asked_by_person: asked_by_person,
             });
             self.submitted = false;
             self.recovery = Some(recovery);
@@ -485,12 +565,20 @@ impl Local {
     /// The saved machine and remote environment the catalog came from, when
     /// both are known: an SSH profile, and a daemon that reports its
     /// environment id (minted once per state home, kept across restarts).
-    /// A selected profile is what makes the source remote, so a local record
-    /// never has one.
+    /// A window started for one SSH destination (`--tmux-native-ssh`) has no
+    /// saved machine: the destination it was started for stands in for one,
+    /// in its own namespace so it never equals a profile id (#870). A local
+    /// record never has either.
     fn current_remote(&self) -> Option<(String, String)> {
-        let profile = self.selected_profile.as_ref()?.id.clone();
+        let machine = match &self.selected_profile {
+            Some(profile) => profile.id.clone(),
+            None => format!(
+                "ssh:{}",
+                self.sources.observation_source().ok()?.ssh_target()?
+            ),
+        };
         let environment = self.catalog_identity.as_ref()?.environment_id.clone()?;
-        Some((profile, environment))
+        Some((machine, environment))
     }
     /// Select an exact generation/session match in the newly verified catalog. A
     /// restarted local daemon has a new generation; its live session id hashes the
@@ -502,8 +590,9 @@ impl Local {
         };
         let same_local_daemon =
             recovery.local_record.is_some() && recovery.local_record == self.current_local_record();
-        // Over SSH (owner, D): the same saved machine and the same remote
-        // environment, both known on both sides. Then the server id and the
+        // Over SSH (owner, D): the same saved machine (or the destination a
+        // window was started for) and the same remote environment, both known
+        // on both sides. Then the server id and the
         // live id (server pid, session id, creation time) decide, as locally.
         let same_remote_machine =
             recovery.remote.is_some() && recovery.remote == self.current_remote();
@@ -554,9 +643,7 @@ impl Local {
                 self.recovery = Some(recovery);
                 self.reconnect_retry(Failure::Away)?;
             } else {
-                self.unavailable(
-                    "Previous session identity changed or disappeared — select a session",
-                )?;
+                self.unavailable(SESSION_GONE)?;
             }
             return Ok(true);
         };

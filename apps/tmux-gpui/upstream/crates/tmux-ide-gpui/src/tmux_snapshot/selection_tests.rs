@@ -86,3 +86,6 @@ fn retained_coordinates_require_original_exact_viewport_identity() -> anyhow::Re
     assert!(capture.save().unwrap().restore(&state).is_none());
     Ok(())
 }
+
+#[path = "selection/link_tests.rs"]
+mod link_tests;

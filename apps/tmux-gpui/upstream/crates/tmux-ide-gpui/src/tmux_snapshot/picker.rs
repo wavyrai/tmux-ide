@@ -5,14 +5,17 @@ mod fleet_servers;
 mod fonts;
 mod keys;
 mod machine;
+pub(super) use machine::target as ssh_target;
 mod machine_edit;
 mod machine_remove;
 mod navigation_commands;
 mod new_agent;
+pub(super) mod new_pane_rows;
 pub(super) mod palette;
 mod pane_commands;
 pub(super) mod plugins;
-mod reference;
+mod port_forward;
+pub(super) mod reference;
 mod render;
 mod saved_machines;
 mod sidebar_visibility;
@@ -45,6 +48,11 @@ pub(super) enum Target {
         captured: Option<super::pane_actions::Target>,
         action: pane_commands::Action,
     },
+    NewPane {
+        captured: Option<super::pane_actions::Target>,
+        kind: new_pane_rows::Kind,
+        place: new_pane_rows::Place,
+    },
     Machine {
         id: String,
         revision: u64,
@@ -70,11 +78,25 @@ pub(super) enum Target {
     Theme(String),
     Command(Action),
     Plugin(plugins::Target),
+    ForwardPort(u16),
+    StopForward(u16),
 }
 #[derive(Clone)]
 pub(super) struct Row {
     target: Target,
     label: String,
+}
+#[cfg(test)]
+impl Row {
+    pub(in crate::tmux_snapshot) fn label(&self) -> &str {
+        &self.label
+    }
+    pub(in crate::tmux_snapshot) fn command(&self) -> Option<Action> {
+        match &self.target {
+            Target::Command(action) => Some(*action),
+            _ => None,
+        }
+    }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Mode {
@@ -90,6 +112,7 @@ enum Mode {
     SavedMachines,
     ManageMachines,
     Plugins,
+    ForwardPort,
 }
 impl Mode {
     fn is_reference(self) -> bool {
@@ -112,6 +135,7 @@ pub(super) struct Picker {
     selected: usize,
     request: u64,
     scroll: ScrollHandle,
+    place: new_pane_rows::Place,
 }
 fn rows(state: &browser::State, query: &str) -> Vec<Row> {
     let query: String = query.chars().take(256).collect();
@@ -268,7 +292,7 @@ fn current(state: &browser::State, target: &Target) -> bool {
                 && p.roster.available(key)
                 && p.roster.rows.iter().any(|r| r.key == *key && r.attention)
         }),
-        Target::PaneAction { captured, .. } => captured
+        Target::PaneAction { captured, .. } | Target::NewPane { captured, .. } => captured
             .as_ref()
             .is_some_and(|target| target.current(state)),
         Target::FleetServer(token) => token.as_ref().is_some_and(|token| {
@@ -279,6 +303,8 @@ fn current(state: &browser::State, target: &Target) -> bool {
         }),
         Target::Command(action) => action.available(state),
         Target::Plugin(target) => *target != plugins::Target::Info,
+        // The window's own forwards; their handler checks the machine.
+        Target::ForwardPort(_) | Target::StopForward(_) => true,
         Target::Session(id) => state.sessions.iter().any(|c| &c.id == id),
         Target::Pane(id) => state.panes.iter().any(|c| &c.id == id),
         Target::Theme(id) => state
@@ -493,6 +519,7 @@ impl SnapshotView {
                     Mode::Commands => "Search commands…",
                     Mode::Navigation => "Search sessions and panes…",
                     Mode::Plugins => "Search plugin commands, or type a value…",
+                    Mode::ForwardPort => "Port on this machine, for example 3000",
                 },
                 cx,
             );
@@ -529,11 +556,21 @@ impl SnapshotView {
             } else if mode == Mode::Machine {
                 Vec::new()
             } else if mode == Mode::Commands {
-                commands::command_rows_with_settings(
+                let mut rows = commands::command_rows_with_settings(
                     &self.browser_state,
                     "",
                     self.sidebar_hidden,
                     self.developer_mode.enabled,
+                    self.cursor_motion.enabled,
+                );
+                rows.extend(commands::new_pane_rows(self.new_pane_asks(), ""));
+                rows.extend(port_forward::command_rows(&self.port_forwards, ""));
+                rows
+            } else if mode == Mode::ForwardPort {
+                port_forward::rows(
+                    &self.port_forwards,
+                    &self.browser_state.remote_copy.machine,
+                    "",
                 )
             } else if mode == Mode::Theme {
                 theme_rows(&self.browser_state, "")
@@ -543,6 +580,7 @@ impl SnapshotView {
             selected: 0,
             request: self.browser_request,
             scroll: ScrollHandle::new(),
+            place: Default::default(),
         });
         if let Some(picker) = &mut self.picker {
             navigation_commands::retain_palette_scope(&mut picker.rows, self.palette.active);
@@ -559,6 +597,7 @@ impl SnapshotView {
             self.cancel_palette();
         }
         let theme = self.theme();
+        let asks = self.new_pane_asks();
         let Some(picker) = &mut self.picker else {
             return;
         };
@@ -594,18 +633,34 @@ impl SnapshotView {
         } else if picker.mode == Mode::Machine {
             Vec::new()
         } else if picker.mode == Mode::Commands {
-            commands::command_rows_with_settings(
+            let mut rows = commands::command_rows_with_settings(
                 &self.browser_state,
                 picker.search.read(cx).text(),
                 self.sidebar_hidden,
                 self.developer_mode.enabled,
+                self.cursor_motion.enabled,
+            );
+            rows.extend(commands::new_pane_rows(asks, picker.search.read(cx).text()));
+            rows.extend(port_forward::command_rows(
+                &self.port_forwards,
+                picker.search.read(cx).text(),
+            ));
+            rows
+        } else if picker.mode == Mode::ForwardPort {
+            port_forward::rows(
+                &self.port_forwards,
+                &self.browser_state.remote_copy.machine,
+                picker.search.read(cx).text(),
             )
         } else if picker.mode == Mode::Theme {
             theme_rows(&self.browser_state, picker.search.read(cx).text())
         } else if let Some(session) = picker.plugins.as_ref() {
             plugins::rows(session, picker.search.read(cx).text())
         } else {
-            rows(&self.browser_state, picker.search.read(cx).text())
+            let text = picker.search.read(cx).text();
+            let mut found = rows(&self.browser_state, text);
+            found.extend(new_pane_rows::rows(&self.browser_state, text, picker.place));
+            found
         };
         navigation_commands::retain_palette_scope(&mut picker.rows, self.palette.active);
         navigation_commands::bind(&mut picker.rows, picker.search.entity_id());
@@ -671,6 +726,25 @@ impl SnapshotView {
             self.choose_direct_navigation(captured, window, cx);
             return;
         }
+        if let Target::ForwardPort(port) = target {
+            if self
+                .picker
+                .as_ref()
+                .is_some_and(|p| p.mode == Mode::ForwardPort)
+                && self.port_forwards.opening().is_none()
+            {
+                self.close_picker(window, cx);
+                self.start_port_forward(port, cx);
+            }
+            return;
+        }
+        if let Target::StopForward(remote) = target {
+            if self.port_forwards.stop(remote) {
+                self.refresh_picker(cx);
+            }
+            cx.notify();
+            return;
+        }
         if let Target::Attention {
             scope,
             revision,
@@ -696,6 +770,15 @@ impl SnapshotView {
             self.choose_pane_command(captured.as_ref(), *action, window, cx);
             return;
         }
+        if let Target::NewPane {
+            captured: Some(captured),
+            kind,
+            place,
+        } = &target
+        {
+            self.choose_palette_new_pane(captured, *kind, *place, window, cx);
+            return;
+        }
         if let Target::FleetServer(Some(token)) = &target {
             if self
                 .picker
@@ -711,6 +794,8 @@ impl SnapshotView {
             Target::Command(
                 Action::ToggleSidebar
                     | Action::DeveloperMode(_)
+                    | Action::CursorMotion(_)
+                    | Action::NewPaneAsks(_)
                     | Action::CopyDiagnostics
                     | Action::Shortcuts
                     | Action::Help
@@ -730,6 +815,8 @@ impl SnapshotView {
         }
         if matches!(&target, Target::Command(Action::DeveloperMode(_)))
             && (!self.developer_mode.ready || self.developer_mode.saving)
+            || matches!(&target, Target::Command(Action::CursorMotion(_)))
+                && (!self.cursor_motion.ready || self.cursor_motion.saving)
         {
             return;
         }
@@ -739,6 +826,14 @@ impl SnapshotView {
                 Action::CopyDiagnostics => self.copy_diagnostics(window, cx),
                 Action::DeveloperMode(enabled) => {
                     self.set_developer_mode(enabled, cx);
+                    self.open_picker_mode(Mode::Commands, window, cx);
+                }
+                Action::CursorMotion(enabled) => {
+                    self.set_cursor_motion(enabled, cx);
+                    self.open_picker_mode(Mode::Commands, window, cx);
+                }
+                Action::NewPaneAsks(ask) => {
+                    self.set_new_pane_asks(ask, cx);
                     self.open_picker_mode(Mode::Commands, window, cx);
                 }
                 Action::Fonts => self.open_picker_mode(Mode::Font, window, cx),
@@ -763,6 +858,7 @@ impl SnapshotView {
                 Action::Appearance => self.open_theme_picker(window, cx),
                 Action::Refresh => self.select(Selection::Refresh, window, cx),
                 Action::PluginCommands => self.open_plugin_commands(window, cx),
+                Action::ForwardPort => self.open_picker_mode(Mode::ForwardPort, window, cx),
             }
             return;
         }
@@ -831,6 +927,7 @@ impl SnapshotView {
                 | Target::Font(_)
                 | Target::FleetServer(_)
                 | Target::PaneAction { .. }
+                | Target::NewPane { .. }
                 | Target::Attention { .. }
                 | Target::Theme(_)
                 | Target::Command(_)
@@ -839,7 +936,9 @@ impl SnapshotView {
                 | Target::MachineEdit { .. }
                 | Target::FleetRetry(_)
                 | Target::FleetDisconnect(_)
-                | Target::Plugin(_) => return,
+                | Target::Plugin(_)
+                | Target::ForwardPort(_)
+                | Target::StopForward(_) => return,
             },
             window,
             cx,

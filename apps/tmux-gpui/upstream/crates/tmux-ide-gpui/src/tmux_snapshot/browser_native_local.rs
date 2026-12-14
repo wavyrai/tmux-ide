@@ -21,6 +21,14 @@ struct Route {
     request: u64,
     target: Target,
     workspace: String,
+    /// #806: the window this stream is for, when the session is streamed by
+    /// window, and the notice to show once it is up.
+    window: Option<String>,
+    notice: Option<&'static str>,
+    /// #806: a window stream's own panes. `state.panes` then lists every
+    /// window's panes, so the others can be offered; this is what the stream
+    /// carries and what a rebind re-issues. Empty for a whole-session stream.
+    window_panes: Vec<String>,
 }
 #[path = "browser_native_local_agents.rs"]
 mod agents;
@@ -65,10 +73,16 @@ mod open_retry;
 mod pane_limit;
 #[path = "browser_native_local_home_quiet.rs"]
 mod quiet;
+#[path = "browser_native_local_resume.rs"]
+mod resume;
 #[path = "browser_native_local_split.rs"]
 mod split;
 #[path = "browser_native_local_stage.rs"]
 mod stage;
+#[path = "browser_native_local_supervise.rs"]
+mod supervise;
+#[path = "browser_native_local_window.rs"]
+mod window;
 use stage::Stage;
 struct Local {
     machine_id: String,
@@ -82,6 +96,8 @@ struct Local {
     targets: BTreeMap<String, Target>,
     stage: Option<Stage>,
     submitted: bool,
+    /// #806: the notice for the window chosen at open, until its route.
+    window_notice: Option<&'static str>,
     active: Option<Route>,
     split: split::Reader,
     foreground: bool,
@@ -106,7 +122,32 @@ struct Local {
     local_record: Option<PathBuf>,
     sources: NativeOwner,
     selected_profile: Option<herdr_client::tmux_daemon::SavedMachine>,
+    /// The session to reopen after a restart of the terminal loop (#878).
+    resume: Option<resume::Resume>,
 }
+/// What a remote copy must come from: this machine, and the tmux session of
+/// the open route as the catalog names it by the route's live id. The daemon
+/// names a copy by that tmux session; the route's workspace name is another
+/// name for it. A route the catalog does not list takes no copy.
+fn remote_copy_scope(
+    machine: &str,
+    active: Option<&Route>,
+    state: &State,
+) -> crate::tmux_snapshot::remote_copy::Scope {
+    let session = active.and_then(|route| {
+        (state.fleet.as_ref()?.groups.iter())
+            .flat_map(|group| &group.sessions)
+            .find(|session| session.session_id.as_deref() == Some(route.target.live.as_str()))
+            .map(|session| session.name.clone())
+    });
+    crate::tmux_snapshot::remote_copy::Scope {
+        machine: machine.to_owned(),
+        session,
+    }
+}
+#[cfg(test)]
+#[path = "browser_native_local_remote_copy_tests.rs"]
+mod remote_copy_tests;
 pub(in crate::tmux_snapshot) fn start(
     record: PathBuf,
     kitty: crate::tmux_snapshot::kitty_graphics::Store,
@@ -137,17 +178,69 @@ fn start_source(
     machine_label: String,
     kitty: crate::tmux_snapshot::kitty_graphics::Store,
 ) -> Result<(Bridge, NativeOwner), Error> {
+    let sources = NativeOwner::new(source.clone());
+    let first = generation(
+        &sources,
+        source,
+        local_record.clone(),
+        machine_id.clone(),
+        machine_label.clone(),
+        None,
+    )?;
+    let owner = sources.clone();
+    let mut first = Some(first);
+    let start = move |seen: Option<&Seen>| match first.take() {
+        Some(first) => Ok(first),
+        None => restart(&owner, &local_record, &machine_id, &machine_label, seen),
+    };
+    let cleanup = sources.clone();
+    let bridge = supervise::supervise(kitty, start, move || {
+        let _ = cleanup.shutdown();
+    });
+    Ok((bridge, sources))
+}
+/// A restart (#878) starts on the source and machine the window was on.
+fn restart(
+    owner: &NativeOwner,
+    local_record: &Option<PathBuf>,
+    machine_id: &str,
+    machine_label: &str,
+    seen: Option<&Seen>,
+) -> Result<supervise::Generation, Error> {
+    let (source, id, label) = restart_target(owner, machine_id, machine_label)?;
+    generation(owner, source, local_record.clone(), id, label, seen)
+}
+/// The source, machine id and label a restart starts on: the owner's
+/// current ones, or the first machine's when the window never switched.
+fn restart_target(
+    owner: &NativeOwner,
+    machine_id: &str,
+    machine_label: &str,
+) -> Result<(CatalogSource, String, String), Error> {
+    let (id, label) =
+        (owner.machine()?).unwrap_or_else(|| (machine_id.to_owned(), machine_label.to_owned()));
+    Ok((owner.observation_source()?, id, label))
+}
+/// One catalog actor, its event channel and its command sink. `seen` is what
+/// the window was shown when an earlier terminal loop ended.
+fn generation(
+    sources: &NativeOwner,
+    source: CatalogSource,
+    local_record: Option<PathBuf>,
+    machine_id: String,
+    machine_label: String,
+    seen: Option<&Seen>,
+) -> Result<supervise::Generation, Error> {
     let worker = CatalogWorker::spawn_source(source.clone())?;
 
     let (events, receiver) = mpsc::sync_channel(8);
     let (commands, input) = mpsc::sync_channel(32);
-    let sources = NativeOwner::new(source.clone());
     let registry_worker = local_record
         .as_ref()
         .map(|record| CatalogWorker::spawn(record.clone()))
         .transpose()?;
     let split = split::Reader::from_source(source)?;
-    let local = Local {
+    let mut local = Local {
         machine_id,
         machine_label,
         catalog_identity: None,
@@ -162,6 +255,7 @@ fn start_source(
         targets: BTreeMap::new(),
         stage: Some(Stage::Servers),
         submitted: false,
+        window_notice: None,
         active: None,
         split,
         foreground: true,
@@ -186,23 +280,27 @@ fn start_source(
         local_record,
         sources: sources.clone(),
         selected_profile: None,
+        resume: None,
     };
-    let cleanup = sources.clone();
+    if let Some(seen) = seen {
+        local.resume_from(seen);
+    }
+    // Closed when the actor ends, by return or by unwinding.
+    let (finished, done) = mpsc::channel::<()>();
     let actor = std::thread::Builder::new()
         .name("tmux-native-browser".into())
         .spawn(move || {
+            let _finished = finished;
             if local.run(input).is_err() {
                 eprintln!("tmux-ide: native catalog closed");
             }
-            let _ = cleanup.shutdown();
         })?;
     let commands = watch::Commands::new(commands, actor.thread().clone());
-    Ok((
-        start_events(kitty, receiver, true, move || {
-            move |command| commands.send(command)
-        }),
-        sources,
-    ))
+    Ok(supervise::Generation {
+        events: receiver,
+        output: Box::new(move |command| commands.send(command)),
+        done,
+    })
 }
 impl Local {
     fn emit(&mut self, event: Incoming) -> Result<(), Error> {
@@ -241,11 +339,18 @@ impl Local {
                     .attempt()
                     .filter(|_| state.surface == Surface::Home)
             });
+        state.pane_held = self.recovery.as_ref().and_then(reconnect::Recovery::held);
         state.home_fault = state.surface == Surface::Home && self.home.fault().is_some();
+        state.window_stream = (self.active.as_ref()).is_some_and(|route| route.window.is_some());
+        state.remote_copy = remote_copy_scope(&self.machine_label, self.active.as_ref(), &state);
         state.act = home_recovery::act(self.home.fault(), &state);
         // Shown on Home only, and only while the list that reported it is
         // live: a terminal names its own service, which may be another
         // machine's.
+        // New chat goes to this window's daemon, as its chats' lane does.
+        state.chat_workspace = (self.active.as_ref())
+            .filter(|_| herdr_client::tmux_daemon::serves_chat(self.service_version.as_deref()))
+            .map(|route| route.workspace.clone());
         state.service_version = self.service_version.clone().filter(|_| {
             state.surface == Surface::Home
                 && state.home_phase == HomePhase::Live
@@ -270,9 +375,19 @@ impl Local {
         }
         Ok(())
     }
-    /// Ends this link and forgets what it showed: navigation, a refresh, or a
-    /// different daemon. A recoverable drop uses [`Self::drop_link`] instead.
+    /// Ends this link to open another session of the same daemon: the agent
+    /// rows stay (card #885), so a switch only moves the highlight.
+    fn navigate(&mut self) -> Result<(), Error> {
+        self.home.quiet = Default::default();
+        self.keep_agents();
+        self.drop_link()
+    }
+    /// Ends this link and forgets what it showed: a refresh, another machine,
+    /// or a different daemon. A recoverable drop uses [`Self::drop_link`].
     fn cancel(&mut self) -> Result<(), Error> {
+        // A quiet try under way ends too: what follows is not its answer
+        // (#853 review, A8: a machine selected meanwhile).
+        self.home.quiet = Default::default();
         self.forget_agents();
         self.drop_link()
     }
@@ -303,6 +418,8 @@ impl Local {
             request: self.state.request,
             home_phase: HomePhase::Unavailable,
             status: status.into(),
+            // Why ssh could not reach the machine stays until the next try.
+            ssh_failure: self.state.ssh_failure.take(),
             ..State::default()
         };
         self.publish()
@@ -359,7 +476,7 @@ impl Local {
         if self.home_open_blocked()? || self.pane_limit_refused(request, &key)? {
             return Ok(());
         }
-        self.cancel()?;
+        self.navigate()?;
         self.state.request = request;
         self.state.surface = Surface::Workspace;
         self.state.sessions = self
@@ -390,6 +507,7 @@ impl Local {
         self.state.panes.clear();
         self.state.status = "Opening terminal".into();
         self.stage = Some(Stage::Open { target, preferred });
+        self.republish_kept_agents();
         self.publish()
     }
     fn run(mut self, input: mpsc::Receiver<Command>) -> Result<(), Error> {
@@ -537,18 +655,7 @@ impl Local {
                     Err(_) if matches!(stage, Stage::Preferences { .. }) => {
                         self.preference_failed()?
                     }
-                    Err(error) if stage.registry() => {
-                        let selecting = matches!(
-                            stage,
-                            Stage::MachineSelection { .. } | Stage::AddMachine { .. }
-                        );
-                        self.registry_failed(error)?;
-                        if selecting {
-                            self.unavailable(
-                                "Saved machine verification failed — refresh and select it again",
-                            )?;
-                        }
-                    }
+                    Err(error) if stage.registry() => self.registry_stage_failed(&stage, error)?,
                     Err(_) if matches!(stage, Stage::Owner { .. }) => {
                         if let Stage::Owner { request, .. } = stage {
                             self.owner_completed(request, None)?;
@@ -636,15 +743,14 @@ impl Local {
     fn completed(&mut self, stage: Stage, result: CatalogResult) -> Result<(), Error> {
         match (stage, result) {
             (Stage::AgentOpen { target, .. }, CatalogResult::AgentOpened(opened)) => {
-                if let Some(done) = self.pane_limit_exceeded(&target, &opened.panes) {
-                    return done;
-                }
-                self.stage = Some(Stage::Issue {
+                return self.opened(
                     target,
-                    workspace: opened.workspace_name,
-                    panes: opened.panes,
-                    selected: opened.selected,
-                });
+                    opened.workspace_name,
+                    opened.panes,
+                    opened.windows,
+                    Some(opened.selected),
+                    None,
+                );
             }
             (Stage::LocalProve, CatalogResult::LocalSessionProof(proof)) => {
                 self.local_creation_proved(proof)?
@@ -715,23 +821,27 @@ impl Local {
                 CatalogResult::Opened {
                     workspace_name,
                     panes,
+                    windows,
                 },
             ) => {
-                let Some(selected) = (preferred.clone())
-                    .filter(|id| panes.contains(id))
-                    .or_else(|| panes.first().cloned())
-                else {
+                if panes.is_empty() {
                     return self.opened_without_panes(target, preferred);
-                };
-                if let Some(done) = self.pane_limit_exceeded(&target, &panes) {
-                    return done;
                 }
-                self.stage = Some(Stage::Issue {
-                    target,
-                    workspace: workspace_name,
+                return self.opened(target, workspace_name, panes, windows, preferred, None);
+            }
+            (
+                Stage::Open { target, preferred },
+                CatalogResult::Attached {
+                    workspace_name,
                     panes,
-                    selected,
-                });
+                    windows,
+                    stream,
+                },
+            ) => {
+                if panes.is_empty() {
+                    return self.opened_without_panes(target, preferred);
+                }
+                return self.opened(target, workspace_name, panes, windows, preferred, stream);
             }
             (
                 Stage::Issue {
@@ -739,39 +849,11 @@ impl Local {
                     panes,
                     selected,
                     workspace,
+                    window,
+                    ..
                 },
                 CatalogResult::Issued(capability),
-            ) => {
-                let id = uuid::Uuid::new_v4().to_string();
-                self.state.selected_pane = Some(selected);
-                self.state.panes = panes
-                    .into_iter()
-                    .map(|id| Choice {
-                        label: id.clone(),
-                        id,
-                        pane_count: None,
-                        window_id: None,
-                        browser_icon: None,
-                        display_name_source: None,
-                        window_label: None,
-                    })
-                    .collect();
-                self.state.status = "Connecting terminal".into();
-                self.publish()?;
-                self.emit(Incoming::Handoff(Event::Open {
-                    version: 1,
-                    id: id.clone(),
-                    request: self.state.request,
-                    live_session_id: target.live.clone(),
-                    capability,
-                }))?;
-                self.active = Some(Route {
-                    id,
-                    request: self.state.request,
-                    target,
-                    workspace,
-                });
-            }
+            ) => self.issued(target, workspace, panes, selected, window, capability)?,
             _ => {
                 return Err(Error::Invalid(
                     "native catalog result did not match its request",
@@ -834,11 +916,17 @@ mod agent_idle_live_tests;
 #[path = "browser_native_local_fault_log_live_tests.rs"]
 mod fault_log_live_tests;
 #[cfg(test)]
+#[path = "browser_native_local_history_live_tests.rs"]
+mod history_live_tests;
+#[cfg(test)]
 #[path = "browser_native_local_home_live_tests.rs"]
 mod home_live_tests;
 #[cfg(test)]
 #[path = "browser_native_local_home_reconnect_live_tests.rs"]
 mod home_reconnect_live_tests;
+#[cfg(test)]
+#[path = "browser_native_local_loop_end_tests.rs"]
+mod loop_end_tests;
 #[cfg(test)]
 #[path = "browser_native_local_old_daemon_live_tests.rs"]
 mod old_daemon_live_tests;
@@ -857,3 +945,6 @@ mod tests;
 #[cfg(test)]
 #[path = "browser_native_local_topology_live_tests.rs"]
 mod topology_live_tests;
+#[cfg(test)]
+#[path = "browser_native_local_window_live_tests.rs"]
+mod window_live_tests;

@@ -1,7 +1,12 @@
 import { assertStockCaptureRepresentable } from "./stock-capture-fidelity.ts";
+import {
+  daemonRemoteClipboardHub,
+  type RemoteClipboardSink,
+} from "../remote-bridge/clipboard-hub.ts";
+import { OSC_CLIPBOARD, parseOsc52 } from "../remote-bridge/osc52.ts";
 import { logger } from "../../lib/log.ts";
 import { rememberNativeSeedBacking } from "./native-seed-backing.ts";
-import type { NativeGridCapture } from "../mirror/native-grid-capture.ts";
+import type { NativeGridCapture, NativeHistoryPiece } from "../mirror/native-grid-capture.ts";
 import type { MirrorObservedTerminalModes } from "../mirror/events.ts";
 import {
   detectWidgetMarkerFromReplicaRows,
@@ -34,9 +39,10 @@ import {
   type SessionRuntimeObservability,
   type SessionRuntimeTraceContext,
 } from "./runtime-observability.ts";
-import type {
-  TerminalInterpreterBackend,
-  TerminalInterpreterBackendFactory,
+import {
+  DAEMON_HISTORY_ROW_CAP,
+  type TerminalInterpreterBackend,
+  type TerminalInterpreterBackendFactory,
 } from "./terminal-interpreter-backend.ts";
 import { createXtermTerminalInterpreterBackend } from "./xterm-terminal-interpreter-backend.ts";
 import {
@@ -148,6 +154,8 @@ export interface TerminalReplicaInterpreterOptions {
   readonly cols: number;
   readonly rows: number;
   readonly scrollback?: number;
+  /** #873: the most history rows held per pane; DAEMON_HISTORY_ROW_CAP by default. */
+  readonly historyRowCap?: number;
   readonly onUpdate?: (
     update: CanonicalTerminalReplicaUpdate,
     trace: SessionRuntimeTraceContext | null,
@@ -168,6 +176,8 @@ export interface TerminalReplicaInterpreterOptions {
   readonly backendFactory?: TerminalInterpreterBackendFactory;
   /** Shared kitty image byte quotas; defaults to the daemon-wide budget. */
   readonly kittyImageBudget?: KittyImageBudget;
+  /** Where OSC 52 clipboard writes go; defaults to the daemon-wide bridge hub. */
+  readonly clipboardSink?: RemoteClipboardSink;
 }
 
 export interface TerminalReplicaInterpreterStats {
@@ -191,6 +201,7 @@ export class TerminalReplicaInterpreter {
   readonly #semanticPaneId: string;
   readonly #incarnation: string;
   #scrollback: number;
+  readonly #historyRowCap: number;
   readonly #listeners = new Set<
     (update: CanonicalTerminalReplicaUpdate, trace: SessionRuntimeTraceContext | null) => void
   >();
@@ -223,6 +234,7 @@ export class TerminalReplicaInterpreter {
   // kitty graphics: images outlive reseeds; the scanner owns split APCs.
   readonly #kittyScanner = new KittyApcScanner();
   readonly #kitty: KittyImageStore;
+  readonly #clipboard: RemoteClipboardSink;
   readonly #kittyPending = new Map<number, KittyCommand>();
   readonly #graphicsListeners = new Set<(state: TerminalGraphicsState) => void>();
   #graphics: TerminalGraphicsState | null = null;
@@ -260,6 +272,7 @@ export class TerminalReplicaInterpreter {
     this.#incarnation = options.incarnation;
     this.#revision = options.initialRevision ?? 0;
     this.#scrollback = options.scrollback ?? 5000;
+    this.#historyRowCap = options.historyRowCap ?? DAEMON_HISTORY_ROW_CAP;
     this.#onRawCommit = options.onRawCommit;
     this.#onNativeReseedRequired = options.onNativeReseedRequired;
     this.#scheduler = options.scheduler ?? SYSTEM_SESSION_RUNTIME_SCHEDULER;
@@ -269,11 +282,15 @@ export class TerminalReplicaInterpreter {
       cols: options.cols,
       rows: options.rows,
       scrollback: this.#scrollback,
+      historyRowCap: this.#historyRowCap,
     });
+    this.#backend.startHistoryCollection?.();
     this.#kitty = new KittyImageStore(
       options.kittyImageBudget ? { budget: options.kittyImageBudget } : {},
     );
+    this.#clipboard = options.clipboardSink ?? daemonRemoteClipboardHub;
     this.#attachKitty(this.#backend);
+    this.#attachClipboard(this.#backend);
     this.#snapshot = blankTerminalReplicaSnapshot(options.cols, options.rows);
     this.#seedReady = new Promise((resolve, reject) => {
       this.#resolveSeedReady = resolve;
@@ -333,6 +350,36 @@ export class TerminalReplicaInterpreter {
           }
         : operation;
     return this.#append(admitted);
+  }
+
+  /**
+   * #873: prepend the older history rows of a piece read from tmux, in order
+   * with the writes queued before it. True when the rows were prepended and a
+   * new revision published; false when the piece does not fit the replica as
+   * it is at that point of the stream (see the backend's prependNativeHistory).
+   */
+  prependNativeHistory(piece: NativeHistoryPiece): Promise<boolean> {
+    this.#flushWrites();
+    const run = this.#tail.then(() => this.#applyHistoryPiece(piece));
+    this.#tail = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run;
+  }
+
+  /**
+   * #873: tmux history rows older than the replica's oldest history row; tmux's
+   * history size is this plus the replica's history rows. Set by a native seed
+   * that left them out, zero after any other seed.
+   */
+  omittedHistory(): number {
+    return this.#backend.omittedHistory?.() ?? 0;
+  }
+
+  /** #873: the most history rows the replica holds; the backfill stops there. */
+  historyRowCap(): number {
+    return this.#historyRowCap;
   }
 
   whenIdle(): Promise<void> {
@@ -454,13 +501,14 @@ export class TerminalReplicaInterpreter {
       const scrollback = Math.max(
         operation.historyLimit ?? this.#scrollback,
         operation.historySize ?? 0,
-        operation.native?.history ?? 0,
+        (operation.native?.history ?? 0) + (operation.native?.omittedHistory ?? 0),
       );
       const replacement = this.#backendFactory({
         cols: nativeCols,
         rows: nativeRows,
         scrollback,
         historyLimit: operation.historyLimit ?? scrollback,
+        historyRowCap: this.#historyRowCap,
       });
       try {
         if (operation.native && !replacement.importNativeGrid?.(operation.native))
@@ -501,9 +549,12 @@ export class TerminalReplicaInterpreter {
         this.#admitRaw(chunk);
         this.#observeMarkerBytes(chunk);
       }
+      replacement.startHistoryCollection?.();
       const previous = this.#backend;
       this.#backend = replacement;
       this.#attachKitty(replacement);
+      // After the replay: bytes a reseed replays were reported when first seen.
+      this.#attachClipboard(replacement);
       // A capture replay does not erase graphics already observed by this owner.
       // Keep anchors only when both backends agree on their coordinate basis;
       // reflow, history replacement and authoritative stream resets are ambiguous.
@@ -590,6 +641,25 @@ export class TerminalReplicaInterpreter {
       this.#rejectSeedReady(new Error("Terminal replica closed before bootstrap"));
     this.#backend.dispose();
     this.#emit(update);
+  }
+
+  #applyHistoryPiece(piece: NativeHistoryPiece): boolean {
+    if (
+      this.#closed ||
+      this.#needsSeed ||
+      this.#nativeReseedRequested ||
+      this.#pendingResize !== null ||
+      this.#backend.requiresNativeReseed() ||
+      // A synchronized update publishes nothing until it ends.
+      this.#backend.modes().synchronizedOutput ||
+      !this.#backend.prependNativeHistory?.(piece)
+    )
+      return false;
+    // Image anchors are absolute buffer lines; prepended rows moved them all.
+    this.#kitty.dropCursorPlacements();
+    this.#commit(false);
+    this.#publishGraphics();
+    return true;
   }
 
   async #write(
@@ -997,6 +1067,39 @@ export class TerminalReplicaInterpreter {
       if (!command) return true;
       this.#kittyPending.delete(Number(data));
       this.#kitty.apply(command, backend.graphicsCursor?.() ?? null);
+      return true;
+    });
+  }
+
+  /** OSC 52: report clipboard writes; a query is consumed and never answered. */
+  #attachClipboard(backend: TerminalInterpreterBackend): void {
+    if (typeof backend.registerOscHandler !== "function") return;
+    backend.registerOscHandler(OSC_CLIPBOARD, (data) => {
+      if (this.#closed || backend !== this.#backend) return true;
+      const parsed = parseOsc52(data);
+      const address = {
+        session: this.#workspaceName,
+        paneId: this.#semanticPaneId,
+        incarnation: this.#incarnation,
+      };
+      try {
+        if (parsed.kind === "text")
+          this.#clipboard.publish({
+            type: "clipboard.write",
+            ...address,
+            bytes: parsed.bytes,
+            text: parsed.text,
+          });
+        else if (parsed.kind === "too-large")
+          this.#clipboard.publish({
+            type: "clipboard.refused",
+            ...address,
+            bytes: parsed.bytes,
+            reason: "too-large",
+          });
+      } catch {
+        // A bridge failure never poisons the authoritative parser FIFO.
+      }
       return true;
     });
   }

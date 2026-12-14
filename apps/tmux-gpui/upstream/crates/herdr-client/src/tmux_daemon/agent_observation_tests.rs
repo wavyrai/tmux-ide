@@ -167,3 +167,51 @@ fn agent_target_requires_exact_observed_lifetime_but_not_display_labels() {
         assert!(!same_agent_target(&expected, &changed));
     }
 }
+
+/// Card #896: a chat pane's agent carries its chat facts; a terminal agent,
+/// or any agent from a daemon that sends none, carries no chat.
+#[test]
+fn a_chat_agent_carries_its_status_text_and_a_terminal_agent_none() {
+    let row = decode(fixture()).unwrap().agents.remove(0);
+    assert_eq!(row.chat, None, "a terminal agent");
+    let mut value = fixture();
+    value["resource"]["workspace"]["sidebar"]["agents"][0]["chat"] =
+        json!({"statusText": "Run pnpm build"});
+    let row = decode(value).unwrap().agents.remove(0);
+    assert_eq!(
+        row.chat,
+        Some(ObservedChat {
+            status_text: Some("Run pnpm build".into())
+        })
+    );
+    let mut value = fixture();
+    value["resource"]["workspace"]["sidebar"]["agents"][0]["chat"] = json!({"statusText": null});
+    let row = decode(value).unwrap().agents.remove(0);
+    assert_eq!(row.chat, Some(ObservedChat { status_text: None }));
+}
+/// The chat facts stay strict: an unknown field, or a missing or mistyped
+/// `statusText`, refuses the observation as any other agent field does.
+#[test]
+fn a_chat_with_an_unknown_or_missing_field_is_refused() {
+    for chat in [
+        json!({"statusText": null, "guessed": true}),
+        json!({}),
+        json!({"statusText": 3}),
+        json!("chat"),
+    ] {
+        let mut value = fixture();
+        value["resource"]["workspace"]["sidebar"]["agents"][0]["chat"] = chat.clone();
+        assert!(decode(value).is_err(), "{chat}");
+    }
+}
+/// Opening a chat checks the pane's identity, never its words: a chat whose
+/// permission title changed between the read and the open still opens.
+#[test]
+fn a_chats_status_text_is_not_part_of_its_target() {
+    let expected = decode(fixture()).unwrap().agents.remove(0);
+    let mut blocked = expected.clone();
+    blocked.chat = Some(ObservedChat {
+        status_text: Some("Run pnpm build".into()),
+    });
+    assert!(same_agent_target(&expected, &blocked));
+}

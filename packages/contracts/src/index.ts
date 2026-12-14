@@ -26,11 +26,15 @@ export * from "./client-view-state.ts";
 export * from "./app-window-mutation.ts";
 export * from "./workspace-config.ts";
 export * from "./actions-contract.ts";
+export * from "./chat-actions.ts";
 export * from "./actions-errors.ts";
 export * from "./terminals.ts";
 export * from "./issue-error.ts";
 export * from "./terminal-attachments.ts";
 export * from "./pane-stream.ts";
+export * from "./remote-bridge.ts";
+export * from "./port-forward.ts";
+export * from "./uploads.ts";
 export * from "./control.ts";
 export * from "./commands.ts";
 export * from "./command-catalog.ts";
@@ -131,3 +135,5 @@ export * from "./terminal-delivery-binary-chunk.ts";
 
 export * from "./terminal-projection.ts";
 export * from "./websocket-heartbeat.ts";
+
+export * from "./chat.ts";

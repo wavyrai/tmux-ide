@@ -98,6 +98,14 @@ pub enum CatalogAction {
         scope: ServerScope,
         live_session_id: String,
     },
+    /// attach-rtt: open for a stream, issued with the open where the daemon
+    /// can (`ServerClient::attach_session`).
+    Attach {
+        scope: ServerScope,
+        live_session_id: String,
+        preferred: Option<String>,
+        max_panes: usize,
+    },
     Create {
         scope: ServerScope,
         operation_id: Uuid,
@@ -106,6 +114,8 @@ pub enum CatalogAction {
     Issue {
         scope: ServerScope,
         selection: TerminalSelection,
+        /// #872: the lease a person's "Retry now" asked for.
+        retry_asked_by_person: bool,
     },
 }
 pub enum CatalogResult {
@@ -134,6 +144,15 @@ pub enum CatalogResult {
     Opened {
         workspace_name: String,
         panes: Vec<String>,
+        /// #806: the verified windows, from a daemon that streams one window.
+        windows: Option<Vec<super::InventoryWindow>>,
+    },
+    /// `Opened`, and the stream the daemon issued with it, if any.
+    Attached {
+        workspace_name: String,
+        panes: Vec<String>,
+        windows: Option<Vec<super::InventoryWindow>>,
+        stream: Option<Box<super::PreparedStream>>,
     },
     Created(CreatedSession),
     Issued(Box<Handoff>),
@@ -307,6 +326,10 @@ impl CatalogWorker {
         self.cancel();
         self.reset_requested.store(true, Ordering::Release);
     }
+    /// A reset waits for the next job, which will rediscover the owner.
+    pub fn reset_pending(&self) -> bool {
+        self.reset_requested.load(Ordering::Acquire)
+    }
     /// A cancelled mutation may already have committed. Retain its operation ID
     /// and explicitly reconcile; this worker never retries or replays it.
     pub fn cancel(&mut self) {
@@ -416,6 +439,7 @@ fn execute(
         | CatalogAction::ReaderAsset { scope, .. }
         | CatalogAction::Sessions { scope }
         | CatalogAction::Open { scope, .. }
+        | CatalogAction::Attach { scope, .. }
         | CatalogAction::Create { scope, .. }
         | CatalogAction::Issue { scope, .. }
         | CatalogAction::SplitLayout { scope, .. }
@@ -514,12 +538,26 @@ fn execute(
             if cancelled.load(Ordering::Acquire) {
                 return Err(Error::Retired);
             }
-            let panes = client.workspace_panes(&live_session_id, &workspace_name)?;
+            let inventory = client.workspace_inventory(&live_session_id, &workspace_name)?;
             Ok(CatalogResult::Opened {
                 workspace_name,
-                panes,
+                panes: inventory.panes,
+                windows: inventory.windows,
             })
         }
+        CatalogAction::Attach {
+            live_session_id,
+            preferred,
+            max_panes,
+            ..
+        } => client
+            .attach_session(&live_session_id, preferred.as_deref(), max_panes)
+            .map(|attached| CatalogResult::Attached {
+                workspace_name: attached.workspace_name,
+                panes: attached.inventory.panes,
+                windows: attached.inventory.windows,
+                stream: attached.stream,
+            }),
         CatalogAction::Create {
             operation_id,
             display_name,
@@ -527,12 +565,19 @@ fn execute(
         } => client
             .create_session(operation_id, &display_name)
             .map(CatalogResult::Created),
-        CatalogAction::Issue { selection, .. } => client
-            .issue_terminal(&selection)
+        CatalogAction::Issue {
+            selection,
+            retry_asked_by_person,
+            ..
+        } => client
+            .issue_terminal_asked(&selection, retry_asked_by_person)
             .map(|handoff| CatalogResult::Issued(Box::new(handoff))),
     }
 }
 
+#[cfg(all(test, unix))]
+#[path = "worker_issue_tests.rs"]
+mod issue_tests;
 #[cfg(all(test, unix))]
 #[path = "worker_preferences_tests.rs"]
 mod preferences_tests;

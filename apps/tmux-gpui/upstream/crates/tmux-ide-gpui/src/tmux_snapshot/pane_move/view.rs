@@ -212,7 +212,7 @@ impl SnapshotView {
         .detach();
     }
 
-    fn pane_move_toast(
+    pub(in crate::tmux_snapshot) fn pane_move_toast(
         &mut self,
         text: impl Into<SharedString>,
         undo: bool,

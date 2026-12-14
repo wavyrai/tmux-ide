@@ -9,6 +9,78 @@ use bezel_ui::widgets::{ButtonStyle, Buttons as _};
 /// "Earlier" collects what came before versions were listed.
 pub(in crate::tmux_snapshot) const RELEASES: &[(&str, &[&str])] = &[
     (
+        "0.1.25",
+        &[
+            "⌘V pastes a screenshot into a terminal pane on any machine, so an agent there can open it.",
+            "Drop a file on the selected pane to paste it the same way.",
+            "Both need tmux-ide 2.9.31 on the pane's machine.",
+            "Chat installs its agent by itself, once per machine, with tmux-ide 2.9.31.",
+        ],
+    ),
+    (
+        "0.1.24",
+        &[
+            "Split with ⌘D and choose what the new pane is: a terminal, a chat, or a command you type.",
+            "Chat panes (preview) fit narrow panes. Pictures in chat come in a later version.",
+            "Forward port… in Commands opens a remote dev server on this Mac.",
+            "Saved machines on slow SSH links stay connected, and Home reconnects after a restart.",
+        ],
+    ),
+    (
+        "0.1.23",
+        &[
+            "A copy made in a pane, on this Mac or another machine, lands on the Mac clipboard.",
+            "Panes keep 10,000 lines of scrollback.",
+            "Home keeps its rows when another machine changes, and reconnects a restarted machine.",
+            "Add your machines in the setup guide, and Shift-click opens links.",
+        ],
+    ),
+    (
+        "0.1.22",
+        &[
+            "Sessions come back by themselves after a dropped link, sleep, a slow SSH link or a remote restart.",
+            "Keys typed during a drop are sent once it's back, or the pane says they weren't sent.",
+            "Panes with a long scrollback open, and a pane that can't open says why, with Retry now.",
+            "Sessions with floating panes open, and switching apps no longer reconnects Home.",
+        ],
+    ),
+    (
+        "0.1.21",
+        &[
+            "A setup guide for the window's look and the keys you'll use: Commands, Welcome to Tmux IDE…",
+            "Sessions on other machines open faster over SSH and no longer fail to open after a pause.",
+            "Typed keys show sooner over slow SSH links.",
+            "Panes load their older lines as you scroll up to them, instead of all at once.",
+        ],
+    ),
+    (
+        "0.1.20",
+        &[
+            "Sessions over 24 panes on other machines open one window at a time, as on this Mac.",
+            "The cursor glides to its new place; turn it off in Commands or with Reduce Motion.",
+            "The sidebar stays quick with many sessions.",
+            "Markdown readers resize with the window, and plain browser panes say they lack Tmux IDE controls.",
+        ],
+    ),
+    (
+        "0.1.19",
+        &[
+            "Typing, commands and trackpad scrolling over SSH stay quick next to busy panes.",
+            "A session with more than 24 panes opens one window at a time on this Mac.",
+            "Panes in windows that are not on screen stop using the connection until you show them.",
+            "SSH connections the app opens close when it quits, even after a crash.",
+        ],
+    ),
+    (
+        "0.1.18",
+        &[
+            "Splitting or closing a pane from another tmux client no longer reconnects the terminal.",
+            "Using the app takes the window size back from another tmux client on the same window.",
+            "A pane says when its images are no longer available, so you know to redraw them.",
+            "A click on a busy agent opens it the first time, and Tab reaches each machine's actions on Home.",
+        ],
+    ),
+    (
         "0.1.17",
         &[
             "Terminals reconnect by themselves when the connection to the background service or tmux drops.",

@@ -427,3 +427,126 @@ fn reader_badges_carry_a_bounded_file_name() {
         );
     }
 }
+
+/// #718: with capability 123 each layout pane says what kind of browser runs
+/// there: "native" (header controls), "plain" (none), or null (not a
+/// browser). A value this app does not know reads as no kind, and the layout
+/// still stands.
+#[test]
+fn layout_panes_carry_the_browser_kind() {
+    let mut frame = frames()
+        .into_iter()
+        .find(|frame| frame["type"] == "layout-snapshot")
+        .unwrap();
+    frame["layouts"][0]["panes"][0]["browserKind"] = json!("plain");
+    let mut state = topology(&frame);
+    assert_eq!(
+        state.layouts()["window-a"].panes[0].browser_kind,
+        Some(BrowserKind::Plain)
+    );
+    for (value, kind) in [
+        (json!("native"), Some(BrowserKind::Native)),
+        (json!(null), None),
+        (json!("fancy"), None),
+        (json!(7), None),
+        (json!({"kind": "plain"}), None),
+    ] {
+        frame["topologyEpoch"] = json!(frame["topologyEpoch"].as_u64().unwrap() + 1);
+        frame["layouts"][0]["panes"][0]["browserKind"] = value.clone();
+        state
+            .apply_control(&to_raw_value(&frame).unwrap())
+            .unwrap_or_else(|error| panic!("{value}: {error}"));
+        assert_eq!(
+            state.layouts()["window-a"].panes[0].browser_kind,
+            kind,
+            "{value}"
+        );
+    }
+}
+
+/// #895: with capability 125 a chat pane's layout entry names its chat and
+/// agent. A badge this app can't read (a bad chat id, an agent it does not
+/// know, unknown fields, the wrong type) reads as no badge, so the pane shows
+/// as a terminal, and the layout still stands.
+#[test]
+fn chat_badges_name_the_chat_or_read_as_none() {
+    let mut frame = frames()
+        .into_iter()
+        .find(|frame| frame["type"] == "layout-snapshot")
+        .unwrap();
+    frame["layouts"][0]["panes"][0]["chat"] =
+        json!({"chatId": "chat_AbCdEf012345", "harness": "claude-code"});
+    let mut state = topology(&frame);
+    let badge = state.layouts()["window-a"].panes[0].chat.clone().unwrap();
+    assert_eq!(badge.chat_id.as_str(), "chat_AbCdEf012345");
+    assert_eq!(badge.harness, crate::tmux_daemon::ChatHarness::ClaudeCode);
+    assert!(state.layouts()["window-a"].panes[1].chat.is_none());
+    for (value, read) in [
+        (json!({"chatId": "chat_x", "harness": "custom"}), true),
+        (json!(null), false),
+        (json!({"chatId": "chat_x", "harness": "codex-next"}), false),
+        (json!({"chatId": "x", "harness": "claude-code"}), false),
+        (
+            json!({"chatId": "chat_a b", "harness": "claude-code"}),
+            false,
+        ),
+        (json!({"chatId": "chat_x"}), false),
+        (
+            json!({"chatId": "chat_x", "harness": "custom", "pid": 4}),
+            false,
+        ),
+        (json!("chat_x"), false),
+    ] {
+        frame["topologyEpoch"] = json!(frame["topologyEpoch"].as_u64().unwrap() + 1);
+        frame["layouts"][0]["panes"][0]["chat"] = value.clone();
+        state
+            .apply_control(&to_raw_value(&frame).unwrap())
+            .unwrap_or_else(|error| panic!("{value}: {error}"));
+        assert_eq!(
+            state.layouts()["window-a"].panes[0].chat.is_some(),
+            read,
+            "{value}"
+        );
+    }
+}
+
+/// #806: a window stream's layout shows every window of the session, and a
+/// session streamed by window can have more windows than one stream has
+/// panes. Up to the 256 window links, the snapshot stands.
+#[test]
+fn a_layout_snapshot_may_show_more_windows_than_a_stream_has_panes() {
+    let snapshot = |count: usize| {
+        let mut frame = frames()
+            .into_iter()
+            .find(|frame| frame["type"] == "layout-snapshot")
+            .unwrap();
+        let template = frame["layouts"][0].clone();
+        let mut layouts = Vec::new();
+        let mut links = Vec::new();
+        for index in 0..count {
+            let mut layout = template.clone();
+            layout["semanticWindowId"] = json!(format!("window-{index}"));
+            layout["currentWindow"] = json!(index == 0);
+            layout["panes"][0]["pane"] = json!(format!("left-{index}"));
+            layout["panes"][1]["pane"] = json!(format!("right-{index}"));
+            layouts.push(layout);
+            links.push(json!({
+                "linkId": format!("window-link.{index:0>32}"),
+                "semanticWindowId": format!("window-{index}"),
+                "displayIndex": index,
+            }));
+        }
+        frame["layouts"] = json!(layouts);
+        frame["windowLinks"]["activeLinkId"] = json!(format!("window-link.{:0>32}", 0));
+        frame["windowLinks"]["links"] = json!(links);
+        let mut state =
+            Topology::new(GENERATION.into(), vec!["left-0".into(), "right-0".into()]).unwrap();
+        state.apply_control(&to_raw_value(&frame).unwrap())
+    };
+    assert!(snapshot(30).is_ok());
+    assert!(snapshot(256).is_ok());
+    assert!(matches!(
+        snapshot(257),
+        Err(Error::Bounds | Error::Identity)
+    ));
+}

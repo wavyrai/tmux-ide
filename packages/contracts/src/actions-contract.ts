@@ -19,6 +19,10 @@
 import { z } from "zod";
 import { IdeConfigSchema, PaneSchema } from "./ide-config.ts";
 import {
+  WorkspaceChatCreateArgumentsSchemaZ,
+  WorkspaceChatCreateResultSchemaZ,
+} from "./chat-actions.ts";
+import {
   WorkspacePaneCreateArgumentsSchemaZ,
   WorkspacePaneCreateMutationResultSchemaZ,
 } from "./workspace-pane-creation.ts";
@@ -394,6 +398,10 @@ export const ActionContractsZ = {
   "workspace.pane.create": {
     input: WorkspacePaneCreateInputZ,
     result: WorkspacePaneCreateResultZ,
+  },
+  "workspace.chat.create": {
+    input: WorkspaceChatCreateArgumentsSchemaZ,
+    result: WorkspaceChatCreateResultSchemaZ,
   },
   "workspace.session.create": {
     input: WorkspaceSessionCreateArgumentsSchemaZ,

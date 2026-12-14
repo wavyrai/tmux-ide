@@ -112,7 +112,7 @@ colors, duplicate input listeners, and direct renderer-side tmux mutation.
 - `packages/presentation` — renderer-neutral pane and workspace presentation models
 - `packages/sdk` — public programmatic API
 - `packages/tmux-bridge` — tmux protocol/process integration
-- `docs/` — marketing site and user documentation
+- `docs/` — user documentation, the installers and a docs-only preview app
 
 The SDK shares HTTP/retry behavior through the exported
 `@tmux-ide/daemon-client/owner-action-client` and `automation-client` subpaths.

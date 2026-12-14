@@ -2,6 +2,8 @@
 // (see scripts/build-cli.mjs) which adds `#!/usr/bin/env node` via the
 // esbuild banner. Dev iteration uses `bun bin/cli.ts` directly, which
 // doesn't need a shebang.
+// First, so an unsupported Node.js stops with a clear message (Node 24+).
+import "../packages/daemon/src/lib/require-supported-node.ts";
 import { parseArgs } from "node:util";
 import { resolve, dirname, join } from "node:path";
 import { execFileSync } from "node:child_process";
@@ -66,6 +68,8 @@ const { positionals, values } = parseArgs({
   strict: false,
   options: {
     json: { type: "boolean" },
+    agents: { type: "boolean" },
+    fix: { type: "boolean" },
     headless: { type: "boolean" },
     supervised: { type: "string" },
     yes: { type: "boolean" },
@@ -92,6 +96,10 @@ const { positionals, values } = parseArgs({
     help: { type: "boolean", short: "h" },
     version: { type: "boolean", short: "v" },
     port: { type: "string" },
+    // command-center: the bind host (loopback unless given)
+    host: { type: "string" },
+    // server: the deprecated PTY server starts only with this flag
+    "allow-deprecated": { type: "boolean" },
     // setup command flags
     edit: { type: "boolean" },
     wizard: { type: "boolean" },
@@ -203,6 +211,7 @@ const knownCommands = new Set([
   "widget",
   "web",
   "serve",
+  "chat",
   "command-center",
   "server",
   "help",
@@ -294,7 +303,7 @@ ${bold("Usage:")}
   ${cyan("tmux-ide restart")}            ${dim("Stop and relaunch the IDE session")}
   ${cyan("tmux-ide restore")} [--from FILE] [--dry-run] [--run-commands] [--resume-agents] [--json]
                               ${dim("Rebuild the fleet from the last snapshot after a tmux crash")}
-                              ${dim("(--resume-agents resumes Claude Code, Codex, opencode, Cursor and Copilot sessions by their captured ids)")}
+                              ${dim("(--resume-agents resumes Claude Code, Codex, opencode and Cursor sessions by their captured ids, Copilot by a self-reported id)")}
   ${cyan("tmux-ide open")} [url|file.md]  ${dim("Open a URL in terminal-browser, or a Markdown file in a reader pane")}
   ${cyan("tmux-ide attach")}             ${dim("Reattach to a running session")}
   ${cyan("tmux-ide team assign")} %PANE TEAM ${dim("Group a pane; unassign removes membership")}
@@ -334,6 +343,7 @@ ${bold("Usage:")}
   ${cyan("tmux-ide status")} [--json]    ${dim("Show session status")}
   ${cyan("tmux-ide inspect")} [--json]   ${dim("Show effective config and runtime state")}
   ${cyan("tmux-ide doctor")}             ${dim("Check system requirements")}
+  ${cyan("tmux-ide doctor --agents")} [--fix] ${dim("Check Claude Code, the chat agent and the login; --fix installs the chat agent")}
   ${cyan("tmux-ide app --server <id>")} [session] [--ssh HOST] ${dim("Select an exact registered tmux server")}
   ${cyan("tmux-ide servers")} list|sessions <id>|remove <id> [--ssh HOST] [--json]
   ${cyan("tmux-ide servers create <id>")} --session-name NAME [--dir PATH] [--ssh HOST] [--json]
@@ -374,8 +384,8 @@ ${bold("Pane Messaging:")}
 
 ${bold("Server:")}
   ${cyan("tmux-ide serve")} [socket-path]         ${dim("Foreground owner-only local NDJSON control socket")}
-  ${cyan("tmux-ide command-center")} [--port N]    ${dim("Start the command-center HTTP API")}
-  ${cyan("tmux-ide server")} [--port N]            ${dim("Deprecated loopback-only PTY server")}
+  ${cyan("tmux-ide command-center")} [--port N] [--host H]  ${dim("Command-center HTTP API; loopback unless --host; token required")}
+  ${cyan("tmux-ide server")} --allow-deprecated [--port N]  ${dim("Deprecated loopback PTY server; token required")}
 
 ${bold("Discover (in the TUI):")}
   ${dim("Bare")} ${cyan("tmux-ide")} ${dim("with no project config opens the HOME cockpit — the fleet home screen.")}
@@ -1062,7 +1072,13 @@ try {
       break;
 
     case "doctor":
-      await (await import("../packages/daemon/src/doctor.ts")).doctor({ json });
+      await (
+        await import("../packages/daemon/src/doctor.ts")
+      ).doctor({
+        json,
+        agents: values.agents === true,
+        fix: values.fix === true,
+      });
       break;
 
     case "remote-daemon-info": {
@@ -2692,6 +2708,30 @@ try {
       await new Promise(() => {}); // the server owns the process lifetime
       break;
     }
+    case "chat": {
+      // The chat pane's placeholder (#893): a plain-text viewer of a daemon
+      // chat over the 0600 chat socket. Typed lines go to the chat as prompts.
+      const chatId = positionals[1];
+      if (!chatId) {
+        throw new IdeError("Usage: tmux-ide chat <chatId>", { code: "USAGE", exitCode: 1 });
+      }
+      const [{ runChatViewer }, { defaultChatSocketPath }] = await Promise.all([
+        import("../packages/daemon/src/chat/chat-viewer.ts"),
+        import("../packages/daemon/src/chat/chat-viewer-socket.ts"),
+      ]);
+      const controller = new AbortController();
+      process.once("SIGINT", () => controller.abort());
+      process.once("SIGTERM", () => controller.abort());
+      const code = await runChatViewer({
+        socketPath: defaultChatSocketPath(),
+        chatId,
+        input: process.stdin,
+        output: process.stdout,
+        signal: controller.signal,
+      });
+      process.exit(code);
+      break;
+    }
 
     case "web": {
       throw new IdeError(
@@ -2701,20 +2741,42 @@ try {
     }
 
     case "command-center": {
-      const { startCommandCenter } = await import("../packages/daemon/src/command-center/index.ts");
-      await startCommandCenter({ port: parseInt(values.port ?? "4000") });
+      const { CommandCenterTokenError, commandCenterOptionsFromArgs, startCommandCenter } =
+        await import("../packages/daemon/src/command-center/index.ts");
+      try {
+        await startCommandCenter(commandCenterOptionsFromArgs(values));
+      } catch (error) {
+        if (error instanceof CommandCenterTokenError) {
+          throw new IdeError(error.message, { code: "USAGE", exitCode: 1 });
+        }
+        throw error;
+      }
       break;
     }
 
     case "server": {
+      // The deprecated server decides for itself whether it may start: it
+      // refuses without --allow-deprecated (see startDeprecatedServer).
+      const { deprecatedServerArgv, deprecatedServerOptions } =
+        await import("../packages/daemon/src/server/deprecated-server-args.ts");
       if ("bun" in process.versions) {
         const scriptPath = resolve(__dirname, "../packages/daemon/src/server/standalone.ts");
-        const serverArgs = ["--experimental-strip-types", scriptPath];
-        if (values.port) serverArgs.push("--port", values.port);
-        execFileSync("node", serverArgs, { stdio: "inherit" });
+        execFileSync(
+          "node",
+          ["--experimental-strip-types", scriptPath, ...deprecatedServerArgv(values)],
+          { stdio: "inherit" },
+        );
       } else {
-        const { start } = await import("../packages/daemon/src/server/index.ts");
-        await start(values.port ? parseInt(values.port, 10) : undefined);
+        const { DeprecatedServerRefusedError, startDeprecatedServer } =
+          await import("../packages/daemon/src/server/index.ts");
+        try {
+          await startDeprecatedServer(deprecatedServerOptions(values));
+        } catch (error) {
+          if (error instanceof DeprecatedServerRefusedError) {
+            throw new IdeError(error.message, { code: "USAGE", exitCode: 1 });
+          }
+          throw error;
+        }
       }
       break;
     }

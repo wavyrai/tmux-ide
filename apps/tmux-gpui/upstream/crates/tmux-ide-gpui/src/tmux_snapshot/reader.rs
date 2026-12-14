@@ -1,6 +1,7 @@
 //! The Markdown reader pane (#756). `tmux-ide open notes.md` splits a tmux pane
 //! running `tmux-ide show`, and the daemon marks it with the file's name. The
 //! app paints the file over that pane's card with bezel-markdown, read-only.
+//! It is a pane panel (`pane_panel.rs`): its kind and body are in `view.rs`.
 //!
 //! - The app never opens the path: the daemon reads the file and the images it
 //!   allows (the file's folder or its git repository) through the reader
@@ -12,13 +13,17 @@ use std::sync::Arc;
 
 #[path = "reader/find.rs"]
 pub(super) mod find;
+#[path = "reader/header.rs"]
+mod header;
+#[path = "reader/keys.rs"]
+mod keys;
 #[path = "reader/policy.rs"]
 pub(super) mod policy;
 #[path = "reader/view.rs"]
-mod view;
+pub(super) mod view;
 #[path = "reader/work.rs"]
 pub(super) mod work;
-pub(super) use view::Views;
+pub(super) use view::Kind;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) enum Status {

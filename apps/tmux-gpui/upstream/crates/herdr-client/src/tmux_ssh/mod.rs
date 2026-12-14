@@ -22,8 +22,10 @@ pub enum Error {
 
 #[cfg(unix)]
 mod discovery;
+mod said;
 #[cfg(unix)]
 pub use discovery::{DiscoveryError, discover};
+pub use said::Said;
 
 mod connection;
 pub use connection::{ConnectionError, VerifiedConnection};
@@ -35,6 +37,10 @@ pub use tunnel::{Tunnel, TunnelError};
 
 #[cfg(unix)]
 mod transport;
+#[cfg(test)]
+pub(crate) use transport::PROOF_LIMIT;
+#[cfg(unix)]
+pub(crate) use transport::Probe;
 #[cfg(unix)]
 pub use transport::{RemoteTransport, TransportError};
 

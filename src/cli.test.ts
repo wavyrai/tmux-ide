@@ -72,6 +72,22 @@ describe("cli contract regressions", () => {
     expect(result.stderr).not.toMatch(/tmux new-session/);
   });
 
+  it("keeps the chat pane's internal chat command out of --help but runnable", () => {
+    const help = runCli(["--help"]);
+    expect(help.status).toBe(0);
+    expect(help.stdout).not.toMatch(/tmux-ide chat/);
+
+    const home = mkdtempSync(join(tmpdir(), "tmux-ide-cli-chat-test-"));
+    try {
+      const result = runCli(["chat", "chat-1"], { env: { TMUX_IDE_HOME: home } });
+      expect(result.status).toBe(0);
+      expect(result.stdout).toMatch(/-- daemon unavailable, reconnecting/);
+      expect(result.stderr).not.toMatch(/No workspace config found/);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
   it("includes inspect in the CLI help output", () => {
     const result = runCli(["--help"]);
 

@@ -29,6 +29,7 @@ import { canonicalDaemonUrl } from "../../../lib/canonical-daemon.ts";
 import { ensureOpenTuiSessionWorkspaceResult } from "../configless-session-bootstrap.ts";
 import {
   OPEN_TUI_HOST_CLIENT_ID,
+  OpenTuiPaneLimitError,
   connectOpenTuiWorkspaceRuntimePort,
   type ConnectOpenTuiWorkspaceRuntimePortOptions,
   type OpenTuiWorkspaceRuntimePort,
@@ -38,6 +39,7 @@ import {
   type OpenTuiApplicationShellConnection,
 } from "../application-shell-daemon-connection.ts";
 import { DaemonAuthorityRebindCoordinator } from "./daemon-authority-rebind.ts";
+import { ownerActionTimeout, routeNewChatOwnerAction } from "./application-new-chat.ts";
 import type { OpenTuiRuntimeLayoutPresentation } from "./runtime-layout-presentation.ts";
 import { TerminalFastLaneRendererAdapter } from "./terminal-fast-lane-renderer-adapter.ts";
 import { CausalCellClientLedger } from "./causal-cell-client-ledger.ts";
@@ -131,6 +133,8 @@ interface BundleCallbacks {
   readonly didSuspendRuntime: (runtime: OpenTuiWorkspaceRuntimePort) => void;
   readonly didRetireRuntime: () => void;
   readonly didFaultRuntime: (runtime: OpenTuiWorkspaceRuntimePort | null, error: Error) => void;
+  /** Refused for good until the session's panes change (#585). */
+  readonly didRefuseRuntime: (error: unknown) => void;
   readonly didRuntimeDiagnostic: (
     phase: Parameters<NonNullable<ConnectOpenTuiWorkspaceRuntimePortOptions["onDiagnostic"]>>[0],
     details: Readonly<Record<string, unknown>>,
@@ -157,6 +161,7 @@ export interface OpenTuiGenerationHostDependencies {
       | "shell-lifecycle"
       | "runtime-progress"
       | "runtime-fault"
+      | "runtime-refused"
       | "workspace-client-state"
       | "host-internal-snapshot-publication",
     details: Readonly<Record<string, unknown>>,
@@ -182,8 +187,9 @@ export interface OpenTuiGenerationHost {
   dispose(): Promise<void>;
 }
 
-function productionOwnerActions(
+export function productionOwnerActions(
   readDaemon = readCanonicalDaemonInfo,
+  dispatch: typeof dispatchOwnerAction = dispatchOwnerAction,
 ): WorkspaceClientOwnerActionPort {
   return {
     async dispatch<Name extends ActionName>(request: {
@@ -194,13 +200,14 @@ function productionOwnerActions(
     }) {
       const daemon = readDaemon();
       if (!daemon || daemon.instanceId !== request.target.daemon.instanceId) return null;
-      return dispatchOwnerAction({
+      return dispatch({
         baseUrl: canonicalDaemonUrl("http", daemon.bindHostname, daemon.port),
         ownerToken: daemon.authToken ?? "",
         hostClientId: OPEN_TUI_HOST_CLIENT_ID,
         name: request.name,
         input: request.input,
         operationId: request.operationId,
+        ...ownerActionTimeout(request.name),
       });
     },
   };
@@ -313,10 +320,11 @@ function buildProductionBundle(
         callbacks.didSuspendRuntime(runtime as OpenTuiWorkspaceRuntimePort);
       },
       didRetireRuntime: callbacks.didRetireRuntime,
+      didFailRuntime: callbacks.didRefuseRuntime,
       requestTerminalRuntimeInventoryRefresh: () => {
         connection.transport.refreshTerminalRuntimeInventory();
       },
-      actions: connection.ownerActions ?? productionOwnerActions(readDaemon),
+      actions: routeNewChatOwnerAction(connection, productionOwnerActions(readDaemon), readDaemon),
     },
   });
   fastLane = createOpenTuiWorkspaceTerminalFastLane(
@@ -739,6 +747,14 @@ export function createOpenTuiGenerationHost(
                 return;
               currentOwner.runtime = null;
               publish({ ...snapshot, status: "rebinding" });
+            },
+            didRefuseRuntime(error) {
+              const details =
+                error instanceof OpenTuiPaneLimitError
+                  ? { code: error.code, panes: error.panes, limit: error.limit }
+                  : { message: error instanceof Error ? error.message : String(error) };
+              overrides.onConnectionProgress?.("runtime-refused", details);
+              diagnose?.("runtime-refused", details);
             },
             didRuntimeDiagnostic(phase, details) {
               if (phase === "seed" || phase === "coherent")

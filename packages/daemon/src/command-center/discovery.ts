@@ -1,5 +1,6 @@
 import { readManualPaneTeam } from "../terminal/attachments/manual-pane-team.ts";
-import type { PaneTeamMembership } from "@tmux-ide/contracts";
+import type { ChatPaneBadge, PaneTeamMembership } from "@tmux-ide/contracts";
+import { parseChatOption } from "../terminal/protocol/chat-option.ts";
 import { decodeTmuxArgument } from "../terminal/protocol/session-descriptor-discovery.ts";
 import type { NativePaneIdentity } from "@tmux-ide/contracts";
 import { nativePaneIdentity } from "../lib/native-pane-identity.ts";
@@ -300,6 +301,8 @@ export interface FleetPaneFacts {
   readonly teamMemberName?: string;
   /** Durable `@agent_hint` agent identity, or null when the pane has none. */
   readonly agentHintRaw: string | null;
+  /** #892: a live chat pane's `@tmux_ide_chat` badge, tied to the pane's pid. */
+  readonly chat?: ChatPaneBadge | null;
 }
 
 /** One adopted session in the fleet, with its live panes. */
@@ -336,6 +339,7 @@ const FLEET_PANE_FORMAT = [
   "#{qa:@ide_name}",
   "#{qa:@tmux_ide_name_source}",
   "#{@tmux_ide_team}",
+  "#{qa:@tmux_ide_chat}",
   FLEET_LINE_SENTINEL,
 ].join(FLEET_FIELD_SEPARATOR);
 
@@ -440,8 +444,9 @@ function assembleAdoptedFleet(
     if (!line) continue;
     const fields = line.split(FLEET_FIELD_SEPARATOR);
     // session, pane, semantic pane, incarnation pid, active, command, path, state,
-    // statusText, displayName, hint, birth ID, quoted title/name/source, sentinel
-    if (![16, 17].includes(fields.length) || fields.at(-1) !== FLEET_LINE_SENTINEL) continue;
+    // statusText, displayName, hint, birth ID, quoted title/name/source, team,
+    // quoted chat, sentinel
+    if (![16, 17, 18].includes(fields.length) || fields.at(-1) !== FLEET_LINE_SENTINEL) continue;
     const sessionName = fields[0]!;
     if (!adoptedSet.has(sessionName)) continue;
     const runtimePaneId = fields[1]!;
@@ -454,7 +459,9 @@ function assembleAdoptedFleet(
       panesBySession.set(sessionName, panes);
     }
     panes.push({
-      team: fields.length === 17 ? readManualPaneTeam(fields[15], incarnation) : undefined,
+      team: fields.length >= 17 ? readManualPaneTeam(fields[15], incarnation) : undefined,
+      chat:
+        fields.length === 18 ? parseChatOption(decodeTmuxArgument(fields[16]!), fields[3]!) : null,
       nameSource: emptyToNull(decodeTmuxArgument(fields[14]!)),
       title: decodeTmuxArgument(fields[12]!),
       name: emptyToNull(decodeTmuxArgument(fields[13]!)),

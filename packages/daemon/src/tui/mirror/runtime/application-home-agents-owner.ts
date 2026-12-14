@@ -23,6 +23,7 @@ import type { OpenTuiSessionOwner } from "./open-tui-session-owner.ts";
 import type { ApplicationShellBinding } from "./application-shell-binding.ts";
 import type { createApplicationTerminalInteractionController } from "./application-terminal-interaction-controller.ts";
 import { createApplicationPaletteCommandOwner } from "./application-palette-command-owner.ts";
+import { createApplicationNewPane } from "./application-new-pane.ts";
 import type { ApplicationPluginCommands } from "./application-plugin-commands.ts";
 import { createApplicationPluginForm, pluginPaletteContext } from "./application-plugin-form.ts";
 import { createApplicationPaneRenameOwner } from "./application-pane-rename-owner.ts";
@@ -297,7 +298,13 @@ export function createApplicationHomeNavigationOwner(options: {
   readonly startGeneration: ReturnType<typeof createApplicationGenerationStarter>;
   readonly interaction: Pick<
     ReturnType<typeof createApplicationTerminalInteractionController>,
-    "selectPane" | "renamePane" | "newWindow" | "newAgent" | "splitPane" | "closePane"
+    | "selectPane"
+    | "selectCreatedPane"
+    | "renamePane"
+    | "newWindow"
+    | "newAgent"
+    | "splitPane"
+    | "closePane"
   >;
   readonly openSessions?: () => void;
   readonly openAppearance?: () => void;
@@ -390,7 +397,7 @@ export function createApplicationHomeNavigationOwner(options: {
       ...(options.fleetCommands
         ? [
             ...applicationPaletteCommands(options.shell().semantic).filter(
-              (c) => typeof c === "string",
+              (c) => typeof c === "string" || c.kind === "new-pane",
             ),
             ...options.fleetCommands(),
           ]
@@ -409,12 +416,19 @@ export function createApplicationHomeNavigationOwner(options: {
     targetKey: () =>
       `${applicationGenerationNavigationKey(options.sessionOwner()?.snapshot() ?? null)}:${options.focusedPane()}`,
     disabledReason: (command) => {
-      if (typeof command === "object" && command.kind === "plugin-form")
-        return command.disabledReason ?? null;
+      if (
+        typeof command === "object" &&
+        (command.kind === "plugin-form" || command.kind === "new-pane") &&
+        command.disabledReason
+      )
+        return command.disabledReason;
+      if (typeof command === "object" && command.kind === "plugin-form") return null;
       if (typeof command === "object" && command.fleet?.disabled)
         return "Machine or session unavailable";
       if (
-        typeof command === "object" ||
+        (typeof command === "object" && command.kind !== "new-pane") ||
+        command === "new-pane-right" ||
+        command === "new-pane-down" ||
         command === "home" ||
         command === "terminals" ||
         command === "appearance" ||
@@ -448,6 +462,12 @@ export function createApplicationHomeNavigationOwner(options: {
     zoomPane: options.zoomPane,
     newWindow: options.interaction.newWindow,
     splitPane: options.interaction.splitPane,
+    newPane: createApplicationNewPane({
+      generation: () => options.sessionOwner()?.snapshot() ?? null,
+      focusedPane: options.focusedPane,
+      // The split's pane is selected once the layout lists it (#518 CI).
+      selectPane: (semanticPaneId) => void options.interaction.selectCreatedPane(semanticPaneId),
+    }),
     closePane: options.interaction.closePane,
     openAgent,
     openFleet: options.openFleet,

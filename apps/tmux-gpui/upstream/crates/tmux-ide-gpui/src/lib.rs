@@ -3,6 +3,7 @@
 
 mod actions;
 mod app;
+mod chat_kit;
 mod config;
 mod contrast;
 mod controls;
@@ -10,6 +11,10 @@ mod error;
 mod fonts;
 #[cfg(test)]
 mod gpui_cached_isolated_tests;
+#[cfg(test)]
+mod gpui_fresh_tests;
+#[cfg(test)]
+mod gpui_isolated_reuse_tests;
 mod icons;
 mod input;
 mod notifications;
@@ -35,6 +40,12 @@ pub(crate) use actions::{Quit, RunCommand};
 
 #[cfg(feature = "visual-capture")]
 #[doc(hidden)]
+pub use chat_kit::gallery::capture_chat_gallery;
+#[cfg(feature = "chat-playground")]
+#[doc(hidden)]
+pub use chat_kit::playground::run_chat_playground;
+#[cfg(feature = "visual-capture")]
+#[doc(hidden)]
 pub use tmux_snapshot::visual_capture::capture_catalog_themes;
 #[cfg(feature = "visual-capture")]
 #[doc(hidden)]
@@ -42,8 +53,17 @@ pub use tmux_snapshot::visual_capture::parity::glyph_parity;
 #[cfg(feature = "visual-capture")]
 #[doc(hidden)]
 pub use tmux_snapshot::visual_capture::perf::{AllocCounter, SCENARIOS, perf_bench};
+#[cfg(feature = "visual-capture")]
+#[doc(hidden)]
+pub use tmux_snapshot::visual_capture::picker::capture_new_pane_gallery;
 
 pub fn run_tmux() -> std::process::ExitCode {
+    // A dev try-out of chat panes against a daemon built from source (#895).
+    if herdr_client::tmux_daemon::enable_chat_preview_from(|name| std::env::var(name).ok()) {
+        eprintln!(
+            "tmux-ide: chat preview on: a 2.9.29 daemon built from source is asked for the chat lane"
+        );
+    }
     tmux_cli::run(std::env::args_os().skip(1).collect())
 }
 
@@ -51,4 +71,10 @@ pub fn run_tmux() -> std::process::ExitCode {
 #[cfg(feature = "integration-test")]
 pub fn run_tmux_journey_probe() -> anyhow::Result<()> {
     tmux_snapshot::journey_probe::run()
+}
+
+/// Opt-in live check of remote copy on the real pasteboard; no window.
+#[cfg(feature = "integration-test")]
+pub fn run_remote_copy_probe() -> anyhow::Result<()> {
+    tmux_snapshot::remote_copy_probe::run()
 }
