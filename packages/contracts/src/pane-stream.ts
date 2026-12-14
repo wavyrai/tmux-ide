@@ -908,6 +908,36 @@ export const PaneStreamTerminalDeliveryFaultFrameSchemaZ = z
     fault: TerminalDeliveryFaultSchemaZ,
   })
   .strict();
+/**
+ * Capability 126: one pane's delivery stopped, and the stream stays open. The
+ * pane failed to open, is held back after failed recoveries (`why` as in the
+ * #872 close), fell too far behind (`backlog`), or its delivery sink failed.
+ * The daemon opens the pane again after `retryInMs` (0: at once); a new
+ * `terminal-delivery-ready` for the pane ends the fault and its seed follows.
+ * Sent only to a client that offered 126; any other client gets today's close.
+ */
+export const PANE_STREAM_PANE_FAULT_REASONS = [
+  "open-failed",
+  "held",
+  "backlog",
+  "sink-failed",
+] as const;
+export type PaneStreamPaneFaultReason = (typeof PANE_STREAM_PANE_FAULT_REASONS)[number];
+/** The longest retry time a fault may name; the daemon's own cap is 30 s. */
+export const PANE_STREAM_PANE_FAULT_MAX_RETRY_MS = 600_000;
+export const PaneStreamPaneFaultFrameSchemaZ = z
+  .object({
+    type: z.literal("pane-fault"),
+    pane: PaneStreamSemanticPaneIdSchemaZ,
+    reason: z.enum(PANE_STREAM_PANE_FAULT_REASONS),
+    why: z.enum(["too-large", "failed"]).optional(),
+    retryInMs: z.number().int().min(0).max(PANE_STREAM_PANE_FAULT_MAX_RETRY_MS),
+  })
+  .strict()
+  .refine((frame) => (frame.why !== undefined) === (frame.reason === "held"), {
+    message: "a hold's why comes with reason held, and only with it",
+  });
+export type PaneStreamPaneFaultFrame = z.infer<typeof PaneStreamPaneFaultFrameSchemaZ>;
 export const PaneStreamTerminalGraphicsFrameSchemaZ = z
   .object({
     type: z.literal("terminal-graphics"),
@@ -1049,6 +1079,7 @@ export const PaneStreamServerFrameSchemaZ = z.discriminatedUnion("type", [
   PaneStreamTerminalProjectionEnvelopeFrameSchemaZ,
   PaneStreamTerminalDeliveryChunkFrameSchemaZ,
   PaneStreamTerminalDeliveryFaultFrameSchemaZ,
+  PaneStreamPaneFaultFrameSchemaZ,
   PaneStreamTerminalGraphicsFrameSchemaZ,
   PaneStreamTerminalGraphicsBlobFrameSchemaZ,
   PaneStreamTerminalGraphicsLocalFrameSchemaZ,
