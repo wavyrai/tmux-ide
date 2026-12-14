@@ -1074,7 +1074,14 @@ async function scenarioLayoutFlood(fixture: Fixture, live: Live, floodRate: numb
     .map((row) => byRuntime.get(row.runtimePane))
     .find((pane): pane is FleetPane => pane !== undefined && pane.role !== "target");
   if (!quiet) throw new Error("no pane outside the flood pane's row to keep quiet");
-  out.panes = { flood: flood.pane, quiet: quiet.pane };
+  // Panes that share the flood pane's row change size with it; every other pane never does.
+  const resized = new Set(
+    front
+      .filter((row) => row.top === rowOf(flood))
+      .map((row) => byRuntime.get(row.runtimePane)?.pane)
+      .filter((pane): pane is string => pane !== undefined),
+  );
+  out.panes = { flood: flood.pane, quiet: quiet.pane, resized: [...resized] };
   const respawn = (pane: FleetPane, command: string) =>
     fixture.tmuxAsync("respawn-pane", "-k", "-t", pane.runtimePane, command);
   const chatty = (rate: number, label: string) =>
@@ -1120,7 +1127,7 @@ async function scenarioLayoutFlood(fixture: Fixture, live: Live, floodRate: numb
       .catch((error: unknown) => ({ ok: false as const, error: message(error) }));
     await fixture.tmuxAsync("send-keys", "-t", fixture.target.runtimePane, "Enter").catch(() => {});
     const otherReseeded = Object.entries(perPane).filter(
-      ([pane, delta]) => pane !== flood.pane && delta.reseeds > 0,
+      ([pane, delta]) => !resized.has(pane) && delta.reseeds > 0,
     );
     Object.assign(out, {
       steps,
@@ -1133,7 +1140,8 @@ async function scenarioLayoutFlood(fixture: Fixture, live: Live, floodRate: numb
       paneFaults: { count: faults.length, byReason: faultsByReason, list: faults },
       floodPaneReseeds: { count: perPane[flood.pane]?.reseeds ?? 0 },
       otherPanesReseeded: {
-        boundary: "panes other than the flood pane with a reseed in the window",
+        boundary:
+          "panes outside the flood pane's row (their size never changed) with a reseed in the window",
         count: otherReseeded.length,
         panes: otherReseeded.map(([pane]) => pane),
       },
