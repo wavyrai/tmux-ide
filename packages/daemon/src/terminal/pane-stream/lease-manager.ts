@@ -3,6 +3,7 @@ import { z } from "zod";
 import {
   PaneStreamLeaseRequestSchemaZ,
   type PaneStreamLeaseRequest,
+  type PaneStreamManyPaneSelection,
   type PaneStreamViewerMode,
   type TerminalDeliveryOffer,
 } from "@tmux-ide/contracts";
@@ -69,6 +70,8 @@ export interface PaneStreamLeaseDescriptor {
   readonly semanticWindowId: string | null;
   /** #872: a person asked for this stream; its panes' holds are lifted before it opens. */
   readonly retryAskedByPerson: boolean;
+  /** Capability 126 (#975): the panes that start visible and warm; null for today's path. */
+  readonly manyPane?: PaneStreamManyPaneSelection | null;
   readonly viewerMode: PaneStreamViewerMode;
   readonly terminalDelivery: TerminalDeliveryOffer | null;
   readonly status: PaneStreamLeaseStatus;
@@ -371,6 +374,7 @@ export class PaneStreamLeaseManager {
       panes: [...state.request.panes],
       semanticWindowId: state.request.semanticWindowId ?? null,
       retryAskedByPerson: state.request.retryAskedByPerson === true,
+      manyPane: state.request.manyPane ?? null,
       viewerMode: state.request.viewerMode,
       terminalDelivery: state.request.terminalDelivery ?? null,
       status: state.status,

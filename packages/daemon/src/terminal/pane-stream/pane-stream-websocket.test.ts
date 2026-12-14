@@ -682,6 +682,7 @@ async function connect(
     diagnosticCapabilities?: readonly ("causal-cell-v1" | "clock-bounds-v1")[];
     semanticWindowId?: string;
     retryAskedByPerson?: boolean;
+    manyPane?: { visible?: string[]; warm: string[] };
   } = {},
 ): Promise<{ socket: FakeSocket; requestId: string }> {
   const requestId = freshRequestId();
@@ -693,6 +694,7 @@ async function connect(
       viewerMode: options.viewerMode ?? "read-only",
       ...(options.semanticWindowId ? { semanticWindowId: options.semanticWindowId } : {}),
       ...(options.retryAskedByPerson ? { retryAskedByPerson: true as const } : {}),
+      ...(options.manyPane ? { manyPane: options.manyPane } : {}),
       ...(options.semanticDelivery
         ? {
             terminalDelivery: {
@@ -6830,5 +6832,102 @@ describe("redemption carried by the upgrade request (attach-rtt)", () => {
     admission.redeemFromUpgrade(Buffer.from("{not json"));
     await vi.waitFor(() => expect(socket.closed?.code).toBe(1008));
     expect(socket.framesOfType("ready")).toHaveLength(0);
+  });
+});
+
+describe("capability 126: pane states at open and the buffer-pressure ladder (#975)", () => {
+  function manyPaneHarness(onScreen: (pane: string) => boolean = () => true) {
+    const opened: Array<{ pane: string; args: number; visibility: string | undefined }> = [];
+    const pressure: string[] = [];
+    const h = harness({
+      maxSocketBufferedBytes: 100_000,
+      openTerminalDelivery: async (pane, _offer, onMessage, _workspace, ...rest) => {
+        const options = rest[0] as { initialVisibility?: string } | undefined;
+        opened.push({ pane, args: 4 + rest.length, visibility: options?.initialVisibility });
+        h.deliveryListeners.set(pane, onMessage as (message: never) => void);
+        return {
+          negotiation: {
+            accepted: true as const,
+            negotiated: {
+              protocolVersion: 1 as const,
+              encoding: "semantic-v1" as const,
+              richPlacements: false,
+              generation: INSTANCE,
+              deliveryNonce: "00000000-0000-4000-8000-000000000098",
+            },
+          },
+          ack: () => undefined,
+          nack: () => undefined,
+          setVisibility: () => undefined,
+          pressure: (level) => {
+            if (pane === "pane.editor") pressure.push(level);
+          },
+          onScreen: () => onScreen(pane),
+          close: async () => undefined,
+        };
+      },
+    });
+    return { h, opened, pressure };
+  }
+  const chunk = (h: ReturnType<typeof harness>, pane: string, bytes: number) =>
+    void h.deliveryListeners.get(pane)!({
+      type: "terminal.delivery.chunk",
+      transactionId: "00000000-0000-4000-8000-000000000097",
+      index: 0,
+      bytes: new Uint8Array(bytes),
+    } as never);
+
+  it("opens the lease's visible panes visible and every other pane as a status pane", async () => {
+    const { h, opened } = manyPaneHarness();
+    await connect(h, {
+      semanticDelivery: true,
+      protocolVersions: [1, 126],
+      manyPane: { visible: ["pane.editor"], warm: [] },
+    });
+    await vi.waitFor(() => expect(opened).toHaveLength(2));
+    expect(Object.fromEntries(opened.map((open) => [open.pane, open.visibility]))).toEqual({
+      "pane.editor": "visible",
+      "pane.shell": "hidden",
+    });
+  });
+
+  it("opens every pane as today, with no options, without a 126 lease", async () => {
+    const { h, opened } = manyPaneHarness();
+    await connect(h, { semanticDelivery: true });
+    await vi.waitFor(() => expect(opened).toHaveLength(2));
+    expect(opened.map((open) => open.args)).toEqual([4, 4]);
+  });
+
+  it("pauses then demotes warm panes as the buffer grows, and closes only when visible bytes alone pass the ceiling", async () => {
+    const { h, pressure } = manyPaneHarness((pane) => pane === "pane.editor");
+    const { socket } = await connect(h, {
+      semanticDelivery: true,
+      protocolVersions: [1, 126],
+      manyPane: { visible: ["pane.editor"], warm: ["pane.shell"] },
+    });
+    await vi.waitFor(() => expect(h.deliveryListeners.size).toBe(2));
+    chunk(h, "pane.shell", 30_000);
+    h.scheduler.runDue();
+    expect(pressure).toEqual(["pause-warm"]);
+    chunk(h, "pane.shell", 30_000);
+    h.scheduler.runDue();
+    expect(pressure).toEqual(["pause-warm", "demote-warm"]);
+    chunk(h, "pane.shell", 50_000);
+    h.scheduler.runDue();
+    expect(socket.bufferedAmount).toBeGreaterThan(100_000);
+    expect(socket.closed).toBeNull();
+    chunk(h, "pane.editor", 101_000);
+    h.scheduler.runDue();
+    expect(socket.closed).toEqual({ code: 1013, reason: "output-backpressure" });
+  });
+
+  it("closes past the ceiling whatever the pane without a 126 lease", async () => {
+    const { h, pressure } = manyPaneHarness((pane) => pane === "pane.editor");
+    const { socket } = await connect(h, { semanticDelivery: true });
+    await vi.waitFor(() => expect(h.deliveryListeners.size).toBe(2));
+    chunk(h, "pane.shell", 110_000);
+    h.scheduler.runDue();
+    expect(socket.closed).toEqual({ code: 1013, reason: "output-backpressure" });
+    expect(pressure).toEqual([]);
   });
 });

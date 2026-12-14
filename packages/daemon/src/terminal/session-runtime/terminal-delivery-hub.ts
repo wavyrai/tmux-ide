@@ -35,7 +35,11 @@ import {
   TERMINAL_DELIVERY_HISTORY_TAIL_ROWS,
   TERMINAL_DELIVERY_MAX_PIPELINED,
   TERMINAL_DELIVERY_PIPELINING_CAPABILITY_VERSION,
+  TERMINAL_DELIVERY_MAX_WARM_PANES,
+  TERMINAL_DELIVERY_WARM_CADENCE_MS,
+  PANE_STREAM_MANY_PANE_CAPABILITY_VERSION,
   TERMINAL_HISTORY_EMPTY_DIGEST,
+  type TerminalDeliveryPressure,
   type TerminalDeliveryHistoryCommitment,
   type TerminalDeliveryHistoryRequest,
   type CanonicalTerminalReplicaUpdate,
@@ -173,6 +177,11 @@ export interface TerminalDeliveryConvergenceSnapshot {
   }[];
 }
 
+/** Capability 126 (#975): how a pane opens; status (`hidden`) is not seeded. */
+export interface TerminalDeliveryOpenOptions {
+  readonly initialVisibility?: TerminalDeliveryVisibility;
+}
+
 export interface TerminalDeliveryConnection {
   /** Local lifecycle notification; sink failure requires transport reconnection. */
   readonly closed: Promise<"closed" | "sink-failed">;
@@ -189,6 +198,14 @@ export interface TerminalDeliveryConnection {
    * connection's other panes and never wait for their acknowledgements.
    */
   prioritize?(): void;
+  /**
+   * Capability 126 (#975): the socket's buffer pressure, for the whole
+   * connection. `pause-warm` holds warm panes; `demote-warm` makes them
+   * status panes.
+   */
+  pressure?(level: TerminalDeliveryPressure): void;
+  /** Capability 126: false while the pane is warm or a status pane. */
+  onScreen?(): boolean;
   close(): Promise<void>;
   /**
    * Kitty graphics side channel, present only when the client offered
@@ -223,8 +240,15 @@ interface PendingCanonicalUpdate {
 }
 
 interface PaneState {
-  readonly owner: TerminalDeliverySourceOwner;
+  /** Resolved when the source is first wanted: a status pane makes no owner. */
+  owner: TerminalDeliverySourceOwner | null;
   source: TerminalReplicaSourceSubscription | null;
+  /** A live client wants the source (always, before capability 126). */
+  wanted: boolean;
+  /** Bumped on every retain and release; a stale subscription retires itself. */
+  sourceEpoch: number;
+  /** Capability 126: graphics subscribers waiting for the pane's owner. */
+  readonly ownerWaiters: Set<() => void>;
   start: Promise<void>;
   current: TerminalReplicaState | null;
   latest: RevisionRecord | null;
@@ -252,6 +276,8 @@ export interface TerminalDeliverySourceOwner {
   ): Promise<TerminalReplicaSourceSubscription>;
   subscribeGraphics?(listener: (state: TerminalGraphicsState) => void): () => void;
   graphicsImage?(digest: string): KittyImage | null;
+  /** True from a park until its reseed lands: the retained frame is old. */
+  readonly stale?: boolean;
 }
 
 interface ClientState {
@@ -334,6 +360,10 @@ interface ClientState {
   /** When the current hold began (it ends by TERMINAL_DELIVERY_CONNECTION_HOLD_MS). */
   budgetHeldSince: number | null;
   budgetTimer: SessionRuntimeTimer | null;
+  /** Capability 126 (#975): visible, warm (`background`) or status (`hidden`). */
+  readonly manyPane: boolean;
+  /** When the pane last turned warm; orders the connection's warm cap. */
+  warmOrdinal: number;
 }
 
 type DeliveryFlight = NonNullable<ClientState["inFlight"]>;
@@ -488,6 +518,9 @@ export class SessionRuntimeTerminalDeliveryHub {
   #deliveryOrdinal = 0;
   #deliveryLifecycleOrdinal = 0;
   #deliveryStatusOrdinal = 0;
+  #warmOrdinal = 0;
+  /** Capability 126: each connection's socket buffer pressure (#975). */
+  readonly #pressure = new Map<string, TerminalDeliveryPressure>();
   #closed = false;
   readonly #holdMs: number;
   readonly #congestedMs: number;
@@ -524,11 +557,17 @@ export class SessionRuntimeTerminalDeliveryHub {
       requestId?: string;
     }> = Object.freeze({ clientId, surface: "direct", laneId: clientId }),
     deliveryWorkspaceName: string = this.workspaceName,
+    options: TerminalDeliveryOpenOptions = {},
   ): Promise<TerminalDeliveryConnection> {
     if (this.#closed) throw new Error("Terminal delivery hub is closed");
     // Public delivery identity is independent of the exact native source session.
     const address = WorkspaceIdSchemaZ.parse(deliveryWorkspaceName);
     const offer = TerminalDeliveryOfferSchemaZ.parse(offerInput);
+    // Capability 126 (#975): a pane may open warm or as a status pane.
+    const manyPane = offer.protocolVersions.includes(PANE_STREAM_MANY_PANE_CAPABILITY_VERSION);
+    const initialVisibility = manyPane
+      ? TerminalDeliveryVisibilitySchemaZ.parse(options.initialVisibility ?? "visible")
+      : "visible";
     const negotiation = negotiateTerminalDelivery(
       offer,
       this.generation,
@@ -552,7 +591,11 @@ export class SessionRuntimeTerminalDeliveryHub {
     // awaiting the source and oversubscribe the hub together afterwards.
     this.#pendingClients.set(key, clientId);
     try {
-      const pane = await this.#ensurePane(semanticPaneId);
+      // A status pane is neither subscribed nor seeded until it is shown.
+      const pane =
+        initialVisibility === "hidden"
+          ? this.#paneFor(semanticPaneId)
+          : await this.#ensurePane(semanticPaneId);
       if (this.#closed) throw new Error("Terminal delivery hub is closed");
       let resolveClosed!: (reason: "closed" | "sink-failed") => void;
       const closed = new Promise<"closed" | "sink-failed">((resolve) => {
@@ -569,7 +612,7 @@ export class SessionRuntimeTerminalDeliveryHub {
         paneId: semanticPaneId,
         negotiated: negotiation.negotiated,
         accept,
-        visibility: "visible",
+        visibility: initialVisibility,
         baselineRevision: -1,
         baselineHash: null,
         projectionBaseline: null,
@@ -605,8 +648,11 @@ export class SessionRuntimeTerminalDeliveryHub {
         budgetHeld: false,
         budgetHeldSince: null,
         budgetTimer: null,
+        manyPane,
+        warmOrdinal: 0,
       };
       this.#clients.set(key, client);
+      if (initialVisibility === "background") this.#admitWarm(client);
       client.lifecycleOpenRecorded = this.#recordDeliveryLifecycle(client, pane, "open");
       this.#schedule(client);
       this.#recordDeliveryStatus(client, pane);
@@ -625,6 +671,13 @@ export class SessionRuntimeTerminalDeliveryHub {
         },
         setVisibility: (visibilityInput) => {
           if (client.closed) return;
+          if (client.manyPane) {
+            this.#setManyPaneVisibility(
+              client,
+              TerminalDeliveryVisibilitySchemaZ.parse(visibilityInput),
+            );
+            return;
+          }
           client.visibility = TerminalDeliveryVisibilitySchemaZ.parse(visibilityInput);
           if (client.visibility === "hidden" || client.visibility === "frozen")
             this.#cancelEncoding(client);
@@ -633,8 +686,19 @@ export class SessionRuntimeTerminalDeliveryHub {
           this.#recordDeliveryStatus(client, this.#panes.get(client.paneId));
         },
         close: async () => this.#closeClient(client),
+        ...(manyPane
+          ? {
+              pressure: (level: TerminalDeliveryPressure) =>
+                this.#setPressure(client.clientId, level),
+              onScreen: () => client.visibility === "visible" || client.visibility === "frozen",
+            }
+          : {}),
         ...(offer.protocolVersions.includes(TERMINAL_GRAPHICS_CAPABILITY_VERSION)
-          ? { graphics: this.#graphicsFor(semanticPaneId, client, closed) }
+          ? {
+              graphics: manyPane
+                ? this.#lazyGraphicsFor(semanticPaneId, client, closed)
+                : this.#graphicsFor(semanticPaneId, client, closed),
+            }
           : {}),
       };
     } catch (error) {
@@ -662,6 +726,147 @@ export class SessionRuntimeTerminalDeliveryHub {
     } finally {
       this.#pendingClients.delete(key);
     }
+  }
+
+  /**
+   * Capability 126 (#975): graphics for a pane that may still be a status
+   * pane. Its owner is looked up only once the pane's source is wanted, so a
+   * status pane's graphics never create an owner.
+   */
+  #lazyGraphicsFor(
+    semanticPaneId: string,
+    client: ClientState,
+    closed: Promise<unknown>,
+  ): TerminalDeliveryGraphics {
+    const ownerNow = () => {
+      const pane = this.#panes.get(semanticPaneId);
+      return pane?.wanted ? pane.owner : null;
+    };
+    return {
+      subscribe: (listener) => {
+        if (client.closed) return () => {};
+        let unsubscribe: (() => void) | null = null;
+        let ended = false;
+        const attach = () => {
+          const owner = ownerNow();
+          if (ended || client.closed || unsubscribe || !owner?.subscribeGraphics) return;
+          unsubscribe = owner.subscribeGraphics((state) => {
+            if (!client.closed) listener(state);
+          });
+        };
+        const pane = this.#panes.get(semanticPaneId);
+        attach();
+        if (!unsubscribe) pane?.ownerWaiters.add(attach);
+        const end = () => {
+          ended = true;
+          pane?.ownerWaiters.delete(attach);
+          unsubscribe?.();
+        };
+        void closed.then(end);
+        return end;
+      },
+      image: (digest) => (client.closed ? null : (ownerNow()?.graphicsImage?.(digest) ?? null)),
+    };
+  }
+
+  /** Capability 126: a status client is the only kind that does not want its source. */
+  #live(client: ClientState): boolean {
+    return !client.closed && (!client.manyPane || client.visibility !== "hidden");
+  }
+
+  #setManyPaneVisibility(client: ClientState, visibility: TerminalDeliveryVisibility): void {
+    const wasWarm = client.visibility === "background";
+    client.visibility = visibility;
+    if (visibility === "background" && !wasWarm) this.#admitWarm(client);
+    if (visibility !== "background") {
+      client.backgroundTimer?.cancel();
+      client.backgroundTimer = null;
+    }
+    if (visibility === "hidden" || visibility === "frozen") this.#cancelEncoding(client);
+    this.#syncSource(client.paneId);
+    if (visibility === "visible" || visibility === "background") this.#schedule(client);
+    this.#recordDeliveryStatus(client, this.#panes.get(client.paneId));
+  }
+
+  /**
+   * A connection keeps at most TERMINAL_DELIVERY_MAX_WARM_PANES warm panes;
+   * a newer warm pane makes the oldest a status pane.
+   */
+  #admitWarm(client: ClientState): void {
+    client.warmOrdinal = ++this.#warmOrdinal;
+    const warm = [...this.#clients.values()]
+      .filter(
+        (other) =>
+          other.clientId === client.clientId &&
+          other.manyPane &&
+          !other.closed &&
+          other.visibility === "background",
+      )
+      .sort((left, right) => left.warmOrdinal - right.warmOrdinal);
+    for (const old of warm.slice(0, Math.max(0, warm.length - TERMINAL_DELIVERY_MAX_WARM_PANES)))
+      this.#setManyPaneVisibility(old, "hidden");
+  }
+
+  #setPressure(clientId: string, level: TerminalDeliveryPressure): void {
+    const previous = this.#pressure.get(clientId) ?? "clear";
+    if (level === "clear") this.#pressure.delete(clientId);
+    else this.#pressure.set(clientId, level);
+    if (level === previous) return;
+    for (const client of [...this.#clients.values()]) {
+      if (client.clientId !== clientId || !client.manyPane || client.closed) continue;
+      if (client.visibility !== "background") continue;
+      if (level === "demote-warm") this.#setManyPaneVisibility(client, "hidden");
+      else if (level === "pause-warm") {
+        client.backgroundTimer?.cancel();
+        client.backgroundTimer = null;
+      } else this.#schedule(client);
+    }
+  }
+
+  /** Subscribe or release a pane's source as its clients come and go on screen. */
+  #syncSource(semanticPaneId: string): void {
+    const pane = this.#panes.get(semanticPaneId);
+    if (!pane || this.#closed) return;
+    const live = [...this.#clients.values()].some(
+      (client) => client.paneId === semanticPaneId && this.#live(client),
+    );
+    if (live && !pane.wanted)
+      this.#retain(semanticPaneId, pane).catch((error: unknown) => {
+        for (const client of [...this.#clients.values()])
+          if (client.paneId === semanticPaneId && !client.closed)
+            this.#fault(
+              client,
+              "source-closed",
+              error instanceof Error ? error.message : "Terminal source did not open",
+            );
+      });
+    else if (!live && pane.wanted) this.#release(pane);
+  }
+
+  /** Stop listening to the source; with no other listener its owner parks. */
+  #release(pane: PaneState): void {
+    pane.wanted = false;
+    pane.sourceEpoch += 1;
+    const source = pane.source;
+    pane.source = null;
+    this.#clearPendingNativeBacking(pane);
+    pane.pendingCanonical.length = 0;
+    pane.pendingCanonicalCells = 0;
+    if (source) void this.#closeSource(source).catch(() => undefined);
+  }
+
+  /** Capability 126: past 8 MiB buffered a connection's warm panes wait. */
+  #warmPaused(client: ClientState): boolean {
+    return (
+      client.manyPane &&
+      client.visibility === "background" &&
+      (this.#pressure.get(client.clientId) ?? "clear") !== "clear"
+    );
+  }
+
+  /** Hold a 126 delivery while its owner serves a frame from before its park. */
+  #staleHold(client: ClientState): boolean {
+    return client.manyPane && this.#panes.get(client.paneId)?.owner?.stale === true;
   }
 
   #graphicsFor(
@@ -761,8 +966,9 @@ export class SessionRuntimeTerminalDeliveryHub {
       clients: new Set([...this.#clients.values()].map((client) => client.clientId)).size,
       connections: this.#clients.size,
       sourceSubscriptions: [...this.#panes.values()].filter((pane) => pane.source !== null).length,
-      pendingSourceSubscriptions: [...this.#panes.values()].filter((pane) => pane.source === null)
-        .length,
+      pendingSourceSubscriptions: [...this.#panes.values()].filter(
+        (pane) => pane.wanted && pane.source === null,
+      ).length,
       pendingClients: this.#pendingClients.size,
       sourceCloseFailures: this.#sourceCloseFailures,
       pendingSourceCloses: this.#pendingSourceCloses,
@@ -877,16 +1083,22 @@ export class SessionRuntimeTerminalDeliveryHub {
   }
 
   async #ensurePane(semanticPaneId: string): Promise<PaneState> {
-    let pane = this.#panes.get(semanticPaneId);
-    if (pane) {
-      await pane.start;
-      return pane;
-    }
+    const pane = this.#paneFor(semanticPaneId);
+    await this.#retain(semanticPaneId, pane);
+    return pane;
+  }
+
+  /** The pane's delivery state, made without an owner or a source. */
+  #paneFor(semanticPaneId: string): PaneState {
+    const existing = this.#panes.get(semanticPaneId);
+    if (existing) return existing;
     if (this.#panes.size >= MAX_PANES) throw new Error("Terminal delivery pane limit reached");
-    const owner = this.#ownerForPane(semanticPaneId);
-    pane = {
-      owner,
+    const pane: PaneState = {
+      owner: null,
       source: null,
+      wanted: false,
+      sourceEpoch: 0,
+      ownerWaiters: new Set(),
       start: Promise.resolve(),
       current: null,
       latest: null,
@@ -904,15 +1116,26 @@ export class SessionRuntimeTerminalDeliveryHub {
       pendingDeliveryTrace: null,
     };
     this.#panes.set(semanticPaneId, pane);
+    return pane;
+  }
+
+  /** Subscribe the pane's source once; later callers wait for the same start. */
+  #retain(semanticPaneId: string, pane: PaneState): Promise<void> {
+    if (pane.wanted) return pane.start;
+    pane.wanted = true;
+    const epoch = ++pane.sourceEpoch;
+    const owner = this.#ownerForPane(semanticPaneId);
+    pane.owner = owner;
+    for (const waiter of [...pane.ownerWaiters]) waiter();
+    const current = () => this.#panes.get(semanticPaneId) === pane && pane.sourceEpoch === epoch;
     pane.start = owner
       .subscribeSource(
         (update, trace) => {
-          if (this.#panes.get(semanticPaneId) === pane)
-            this.#observeCanonical(semanticPaneId, update, trace);
+          if (current()) this.#observeCanonical(semanticPaneId, update, trace);
           else if (update.type === "terminal.seed") takeNativeSeedBacking(update.snapshot);
         },
         (record) => {
-          if (this.#panes.get(semanticPaneId) === pane) this.#observeRaw(semanticPaneId, record);
+          if (current()) this.#observeRaw(semanticPaneId, record);
         },
       )
       .then(async (source) => {
@@ -924,18 +1147,22 @@ export class SessionRuntimeTerminalDeliveryHub {
           await this.#closeSource(source);
           throw new Error("Terminal delivery source retired during startup");
         }
-        pane!.source = source;
+        // Released while starting (capability 126): retire this subscription.
+        if (pane.sourceEpoch !== epoch) {
+          await this.#closeSource(source).catch(() => undefined);
+          return;
+        }
+        pane.source = source;
       })
       .catch((error) => {
-        if (this.#panes.get(semanticPaneId) === pane) {
+        if (this.#panes.get(semanticPaneId) === pane && pane.sourceEpoch === epoch) {
           this.#panes.delete(semanticPaneId);
-          this.#clearPendingNativeBacking(pane!);
-          this.#clearRetainedNativeBacking(pane!);
+          this.#clearPendingNativeBacking(pane);
+          this.#clearRetainedNativeBacking(pane);
         }
         throw error;
       });
-    await pane.start;
-    return pane;
+    return pane.start;
   }
 
   #observeCanonical(
@@ -1352,17 +1579,22 @@ export class SessionRuntimeTerminalDeliveryHub {
       client.visibility === "frozen"
     )
       return;
+    if (this.#staleHold(client)) return;
     if (client.visibility === "background") {
-      if (client.backgroundTimer) return;
-      client.backgroundTimer = this.#scheduler.timer(() => {
-        client.backgroundTimer = null;
-        if (
-          !client.closed &&
-          !client.inFlight &&
-          (client.latestRevision !== null || client.pendingHistoryRows !== null)
-        )
-          this.#deliver(client);
-      }, BACKGROUND_CADENCE_MS);
+      if (client.backgroundTimer || this.#warmPaused(client)) return;
+      client.backgroundTimer = this.#scheduler.timer(
+        () => {
+          client.backgroundTimer = null;
+          if (
+            !client.closed &&
+            !client.inFlight &&
+            !this.#warmPaused(client) &&
+            (client.latestRevision !== null || client.pendingHistoryRows !== null)
+          )
+            this.#deliver(client);
+        },
+        client.manyPane ? TERMINAL_DELIVERY_WARM_CADENCE_MS : BACKGROUND_CADENCE_MS,
+      );
       return;
     }
     if (client.scheduled) return;
@@ -1408,6 +1640,7 @@ export class SessionRuntimeTerminalDeliveryHub {
       (!completed && target.update.revision !== client.latestRevision)
     )
       return;
+    if (!completed && (this.#staleHold(client) || this.#warmPaused(client))) return;
     if (!completed && this.#holdForBudget(client)) return;
     const traceStarted =
       completed?.traceStarted ??
@@ -2765,11 +2998,16 @@ export class SessionRuntimeTerminalDeliveryHub {
     client.budgetTimer = null;
     client.outgoing.length = 0;
     this.#clients.delete(client.key);
-    if (![...this.#clients.values()].some((other) => other.clientId === client.clientId))
+    if (![...this.#clients.values()].some((other) => other.clientId === client.clientId)) {
       this.#priority.delete(client.clientId);
-    else this.#releaseBudget(client.clientId);
+      this.#pressure.delete(client.clientId);
+    } else this.#releaseBudget(client.clientId);
     this.#pruneCanonicalRevisions(client.paneId);
-    if ([...this.#clients.values()].some((candidate) => candidate.paneId === client.paneId)) return;
+    if ([...this.#clients.values()].some((candidate) => candidate.paneId === client.paneId)) {
+      // The live client that left may have been the source's last (capability 126).
+      if (client.manyPane) this.#syncSource(client.paneId);
+      return;
+    }
     const pane = this.#panes.get(client.paneId);
     this.#panes.delete(client.paneId);
     if (pane) {

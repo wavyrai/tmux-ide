@@ -336,6 +336,23 @@ export const TerminalDeliveryVisibilitySchemaZ = z.enum([
 ]);
 export type TerminalDeliveryVisibility = z.infer<typeof TerminalDeliveryVisibilitySchemaZ>;
 
+/**
+ * Many-pane v1 (capability 126, #975). A client offering it names each pane
+ * visible, warm (`background`) or status (`hidden`). A warm pane gets its
+ * newest state at most every TERMINAL_DELIVERY_WARM_CADENCE_MS; one
+ * connection keeps at most TERMINAL_DELIVERY_MAX_WARM_PANES warm panes, and
+ * the daemon makes the oldest a status pane when a newer one turns warm. A
+ * status pane gets no output; its source is released, so its replica parks.
+ */
+export const TERMINAL_DELIVERY_MAX_WARM_PANES = 4;
+export const TERMINAL_DELIVERY_WARM_CADENCE_MS = 250;
+/**
+ * The socket's buffer pressure as the transport tells a 126 connection: at
+ * the default 32 MiB ceiling, past 8 MiB warm panes pause and past 16 MiB
+ * they become status panes.
+ */
+export type TerminalDeliveryPressure = "clear" | "pause-warm" | "demote-warm";
+
 export const TerminalSemanticDeliveryPayloadSchemaZ = z.discriminatedUnion("frame", [
   z
     .object({

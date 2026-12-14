@@ -458,6 +458,11 @@ export class SessionRuntimeTerminalReplicaOwner {
     this.#upstream?.thaw();
   }
 
+  /** True from a park until the return reseed lands: the retained frame is old. */
+  get stale(): boolean {
+    return this.#stale;
+  }
+
   /** True while the pane is parked (tests and qualification). */
   get parked(): boolean {
     return this.#parked;

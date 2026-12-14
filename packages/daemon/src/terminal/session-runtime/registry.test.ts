@@ -4,6 +4,8 @@ import { describe, expect, it, vi } from "vitest";
 import type {
   CanonicalTerminalReplicaUpdate,
   SessionRuntimeSemanticIntent,
+  TerminalDeliveryOffer,
+  TerminalDeliveryServerMessage,
 } from "@tmux-ide/contracts";
 import { MirrorService, type MirrorServiceOptions } from "../mirror/mirror-service.ts";
 import { ControlModeOwnershipRegistry } from "../mirror/control-mode-ownership.ts";
@@ -1581,6 +1583,47 @@ describe("parking through the real owner and channel (perf F2)", () => {
       }
     },
   );
+
+  it.each([
+    { offer: [1, 126], parks: 1, label: "a 126 client: no delivery bytes, and the owner parks" },
+    { offer: [1], parks: 0, label: "today's client: the source stays, no park" },
+  ])("a hidden chatty pane, $label (#975)", async ({ offer, parks }) => {
+    const { registry, sims, fire } = parkRegistry();
+    try {
+      const consumer = registry.connect(FIXTURE.session, "web", "park-client");
+      const messages: TerminalDeliveryServerMessage[] = [];
+      const terminalOffer: TerminalDeliveryOffer = {
+        protocolVersions: offer,
+        encodings: ["semantic-v1"],
+        richPlacements: false,
+      };
+      const delivery = await consumer.openTerminalDelivery(
+        "stream",
+        "request",
+        "pane.alpha",
+        terminalOffer,
+        (message) => {
+          messages.push(message);
+        },
+      );
+      await vi.waitFor(() =>
+        expect(messages.some((message) => message.type === "terminal.delivery")).toBe(true),
+      );
+      // The seed's chunks follow its envelope.
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      const sim = sims[0]!;
+      delivery.setVisibility("hidden");
+      const sent = messages.length;
+      for (let line = 0; line < 50; line++) sim.output("%1", `chatty line ${line}\r\n`);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      fire();
+      expect(pauses(sim)).toBe(parks);
+      expect(messages.slice(sent)).toEqual([]);
+      await delivery.close();
+    } finally {
+      await registry.dispose();
+    }
+  });
 
   it("an owner created by input with no listener parks (#849)", async () => {
     const { registry, sims, fire } = parkRegistry();
