@@ -1582,6 +1582,29 @@ describe("parking through the real owner and channel (perf F2)", () => {
     },
   );
 
+  it("an owner created by input with no listener parks (#849)", async () => {
+    const { registry, sims, fire } = parkRegistry();
+    try {
+      const consumer = registry.connect(FIXTURE.session, "web", "park-client");
+      // Another pane's viewer keeps the session's channel open.
+      const alpha: CanonicalTerminalReplicaUpdate[] = [];
+      await consumer.subscribeReplica("pane.alpha", (u) => alpha.push(u));
+      await vi.waitFor(() => expect(alpha.length).toBeGreaterThan(0));
+      const sim = sims[0]!;
+      const lease = consumer.acquireController();
+      // An unfenced key creates pane.beta's owner; nobody ever subscribes to it.
+      consumer.sendInput(lease, "pane.beta", { kind: "text", data: "a" });
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      fire();
+      expect(
+        sim.written.filter((line) => line.includes("refresh-client -A '%2:pause'")),
+      ).toHaveLength(1);
+      expect(pauses(sim)).toBe(0);
+    } finally {
+      await registry.dispose();
+    }
+  });
+
   it("a runtime retired while a pane is parked leaves no park behind", async () => {
     // What a retired tmux server owner does to its session runtimes (#840).
     const { registry, sims, fire } = parkRegistry();

@@ -251,6 +251,8 @@ export class SessionRuntimeTerminalReplicaOwner {
       .then((subscription) => {
         if (this.#disposed) return subscription.close();
         this.#upstream = subscription;
+        // An owner made for input alone has no listener to leave (#849).
+        if (this.#listeners.size === 0) this.#schedulePark();
       });
     // Semantic delivery subscribes directly to this cached owner. A failed
     // bootstrap must retire its rejected start promise through the same
