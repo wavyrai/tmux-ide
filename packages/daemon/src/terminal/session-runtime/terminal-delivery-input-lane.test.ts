@@ -4,6 +4,7 @@ import type {
   TerminalDeliveryEnvelope,
   TerminalDeliveryServerMessage,
 } from "@tmux-ide/contracts";
+import type { TerminalDeliveryClientState } from "@tmux-ide/core";
 import {
   blankTerminalReplicaSnapshot,
   hashTerminalReplicaSnapshot,
@@ -60,26 +61,35 @@ const microtasks = async () => {
   for (let i = 0; i < 50; i++) await Promise.resolve();
 };
 
-function ackFor(
+/** Acknowledges a pane's latest delivery as the app would, keeping its state. */
+function acker(
   connection: Awaited<ReturnType<SessionRuntimeTerminalDeliveryHub["open"]>>,
   pane: string,
-  messages: TerminalDeliveryServerMessage[],
 ) {
-  const envelope = messages.findLast(
-    (m): m is TerminalDeliveryEnvelope =>
-      m.type === "terminal.delivery" && m.semanticPaneId === pane,
-  )!;
-  let admitted = admitTerminalDeliveryEnvelope(
-    createTerminalDeliveryClientState(connection.negotiation.negotiated, "w", pane),
-    envelope,
+  let state: TerminalDeliveryClientState = createTerminalDeliveryClientState(
+    connection.negotiation.negotiated,
+    "w",
+    pane,
   );
-  const assembler = new TerminalDeliveryAssembler(envelope);
-  for (const m of messages)
-    if (m.type === "terminal.delivery.chunk" && m.transactionId === envelope.transactionId) {
-      admitted = admitTerminalDeliveryChunk(admitted, m);
-      assembler.write(m);
-    }
-  return commitTerminalDelivery(admitted, completeTerminalDelivery(admitted, assembler)).ack;
+  return (messages: TerminalDeliveryServerMessage[]) => {
+    const envelope = messages.findLast(
+      (m): m is TerminalDeliveryEnvelope =>
+        m.type === "terminal.delivery" && m.semanticPaneId === pane,
+    )!;
+    let admitted = admitTerminalDeliveryEnvelope(state, envelope);
+    const assembler = new TerminalDeliveryAssembler(envelope);
+    for (const m of messages)
+      if (m.type === "terminal.delivery.chunk" && m.transactionId === envelope.transactionId) {
+        admitted = admitTerminalDeliveryChunk(admitted, m);
+        assembler.write(m);
+      }
+    const committed = commitTerminalDelivery(
+      admitted,
+      completeTerminalDelivery(admitted, assembler),
+    );
+    state = committed.state;
+    connection.ack(committed.ack);
+  };
 }
 
 const deliveredPanes = (messages: TerminalDeliveryServerMessage[]) =>
@@ -134,7 +144,8 @@ describe("delivery turn (#977)", () => {
 });
 
 describe("an input's echo on the daemon's one thread (#977)", () => {
-  it("is delivered before other panes' deliveries queued in a turn past its budget", async () => {
+  /** Three seeded and acknowledged panes; each delivery costs 10 ms on the clock. */
+  async function setup() {
     const { clock, scheduler } = steppedScheduler();
     const panes = ["pane-a", "pane-b", "pane-c"];
     const owners = new Map(panes.map((pane) => [pane, new Owner(pane)]));
@@ -142,43 +153,83 @@ describe("an input's echo on the daemon's one thread (#977)", () => {
       generation,
       "w",
       (pane) => owners.get(pane)!,
-      {
-        scheduler,
-      },
+      { scheduler },
     );
     const messages: TerminalDeliveryServerMessage[] = [];
     const offer = { protocolVersions: [1], encodings: ["semantic-v1"], richPlacements: false };
-    // Each delivery costs the thread 10 ms on the test's clock.
     const sink = (m: TerminalDeliveryServerMessage) => {
       messages.push(m);
       if (m.type === "terminal.delivery") clock.now += 10;
     };
     const connections = new Map<string, Awaited<ReturnType<typeof hub.open>>>();
     for (const pane of panes) connections.set(pane, await hub.open("client", pane, offer, sink));
-    try {
-      for (const pane of panes) owners.get(pane)!.emit(0, "0");
+    const ackers = new Map(panes.map((pane) => [pane, acker(connections.get(pane)!, pane)]));
+    const acknowledge = async () => {
+      for (const pane of panes) ackers.get(pane)!(messages);
       await settle();
-      await vi.waitFor(() => expect(deliveredPanes(messages).sort()).toEqual(panes));
-      for (const pane of panes)
-        connections.get(pane)!.ack(ackFor(connections.get(pane)!, pane, messages));
-      await settle();
-      // The client types into pane-b.
-      connections.get("pane-b")!.prioritize!();
       messages.length = 0;
-      // One turn: pane-a's output spends the budget, then pane-c's and the
-      // echo in pane-b arrive.
-      owners.get("pane-a")!.emit(1, "a");
+    };
+    for (const pane of panes) owners.get(pane)!.emit(0, "0");
+    await settle();
+    await vi.waitFor(() => expect(deliveredPanes(messages).sort()).toEqual(panes));
+    await acknowledge();
+    /**
+     * One turn: pane-a's output spends the budget, then `then` (pane-c's
+     * output and the echo) arrives. Returns the panes delivered within that
+     * turn, then all of them.
+     */
+    const turn = async (revision: number, then: string[]) => {
+      messages.length = 0;
+      owners.get("pane-a")!.emit(revision, `a${revision}`);
       await microtasks();
       expect(deliveredPanes(messages)).toEqual(["pane-a"]);
-      owners.get("pane-c")!.emit(1, "c");
-      owners.get("pane-b")!.emit(1, "b");
+      for (const pane of then) owners.get(pane)!.emit(revision, `${pane}${revision}`);
       await microtasks();
-      expect(deliveredPanes(messages)).toEqual(["pane-a", "pane-b"]);
+      const within = deliveredPanes(messages);
       await settle();
-      expect(deliveredPanes(messages)).toEqual(["pane-a", "pane-b", "pane-c"]);
-    } finally {
+      return { within, all: deliveredPanes(messages) };
+    };
+    const close = async () => {
       for (const connection of connections.values()) await connection.close();
       await hub.close();
+    };
+    return { connections, turn, acknowledge, close };
+  }
+
+  it("is delivered before other panes' deliveries queued in a turn past its budget", async () => {
+    const { connections, turn, close } = await setup();
+    try {
+      connections.get("pane-b")!.prioritize!();
+      const { within, all } = await turn(1, ["pane-c", "pane-b"]);
+      expect(within).toEqual(["pane-a", "pane-b"]);
+      expect(all).toEqual(["pane-a", "pane-b", "pane-c"]);
+    } finally {
+      await close();
+    }
+  });
+
+  it("keeps the typed-into pane first for its later output too", async () => {
+    const { connections, turn, acknowledge, close } = await setup();
+    try {
+      connections.get("pane-b")!.prioritize!();
+      await turn(1, ["pane-c", "pane-b"]);
+      await acknowledge();
+      const { within } = await turn(2, ["pane-c", "pane-b"]);
+      expect(within).toEqual(["pane-a", "pane-b"]);
+    } finally {
+      await close();
+    }
+  });
+
+  it("delivers an earlier pane's echo at once after typing moved to another pane", async () => {
+    const { connections, turn, close } = await setup();
+    try {
+      connections.get("pane-b")!.prioritize!();
+      connections.get("pane-c")!.prioritize!();
+      const { within } = await turn(1, ["pane-b"]);
+      expect(within).toEqual(["pane-a", "pane-b"]);
+    } finally {
+      await close();
     }
   });
 });
