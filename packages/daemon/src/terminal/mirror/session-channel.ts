@@ -163,6 +163,16 @@ const RECOVERY_MAX_ATTEMPTS = 4;
 // opens a new one every few seconds for as long as its window is open. From
 // the second failure in a row the pane refuses a new recovery, without a tmux
 // command, for 2 s doubling to 30 s. A recovery that converges ends it.
+/** Output one pane may hold during a layout change before it reseeds alone. */
+const LAYOUT_HOLD_PANE_MAX_BYTES = 256 * 1024;
+const LAYOUT_HOLD_PANE_MAX_RECORDS = 1024;
+
+interface HeldPaneOutput {
+  bytes: number;
+  overflowed: boolean;
+  records: Array<{ data: Uint8Array; ageMs: number | null; timing?: MirrorOutputTiming }>;
+}
+
 const RECOVERY_HOLD_AFTER_FAILURES = 2;
 const RECOVERY_HOLD_BASE_MS = 2_000;
 const RECOVERY_HOLD_MAX_MS = 30_000;
@@ -563,19 +573,14 @@ export class SessionChannel {
   private snapshotActive: SnapshotLease | null = null;
   private readonly observedPaused = new Set<string>();
   private readonly outputOrdinals = new Map<string, number>();
+  /**
+   * Output that arrives while a window's layout change waits for its border
+   * metadata, held per pane. A pane past its cap is reseeded alone; its
+   * siblings' output is replayed in full (#850, layout-hold case).
+   */
   private readonly pendingLayoutOutput = new Map<
     string,
-    {
-      layout: WindowLayout;
-      bytes: number;
-      overflowed: boolean;
-      records: Array<{
-        pane: string;
-        data: Uint8Array;
-        ageMs: number | null;
-        timing?: MirrorOutputTiming;
-      }>;
-    }
+    { layout: WindowLayout; panes: Map<string, HeldPaneOutput> }
   >();
   private readonly recoveries = new Map<string, RecoveryRecord>();
   private trustedInventoryFlight: Promise<TrustedMirrorSessionInventory> | null = null;
@@ -1664,12 +1669,17 @@ export class SessionChannel {
     const windowId = this.panesByRuntime.get(runtimePane)?.windowRuntimeId;
     const pending = windowId ? this.pendingLayoutOutput.get(windowId) : undefined;
     if (pending) {
-      if (!pending.overflowed) {
-        pending.bytes += data.byteLength;
-        if (pending.bytes > 1024 * 1024 || pending.records.length >= 1024) {
-          pending.overflowed = true;
-          pending.records = [];
-        } else pending.records.push({ pane: runtimePane, data: data.slice(), ageMs, timing });
+      const held = pending.panes.get(runtimePane) ?? { bytes: 0, overflowed: false, records: [] };
+      pending.panes.set(runtimePane, held);
+      if (!held.overflowed) {
+        held.bytes += data.byteLength;
+        if (
+          held.bytes > LAYOUT_HOLD_PANE_MAX_BYTES ||
+          held.records.length >= LAYOUT_HOLD_PANE_MAX_RECORDS
+        ) {
+          held.overflowed = true;
+          held.records = [];
+        } else held.records.push({ data: data.slice(), ageMs, timing });
       }
       return;
     }
@@ -2250,10 +2260,7 @@ export class SessionChannel {
     const pending = pane.windowRuntimeId
       ? this.pendingLayoutOutput.get(pane.windowRuntimeId)
       : null;
-    if (pending) {
-      pending.records = pending.records.filter((record) => record.pane !== pane.runtimeId);
-      pending.bytes = pending.records.reduce((bytes, record) => bytes + record.data.byteLength, 0);
-    }
+    pending?.panes.delete(pane.runtimeId);
     this.observeRecovery(pane, recovery, "pause");
     const nonce = randomBytes(24).toString("hex");
     const hook = `@tmux_ide_pause_${nonce}`;
@@ -3329,9 +3336,7 @@ export class SessionChannel {
       else
         this.pendingLayoutOutput.set(change.windowId, {
           layout: pendingLayout,
-          bytes: 0,
-          overflowed: false,
-          records: [],
+          panes: new Map(),
         });
       this.io.commandInline(
         `display-message -p -t ${change.windowId} "#{pane-border-status}"`,
@@ -3443,13 +3448,15 @@ export class SessionChannel {
       if (pane.windowRuntimeId !== windowRuntimeId) continue;
       for (const sub of pane.subs) sub.resumeLayoutCapture?.(syncOrdinal);
     }
-    if (pending?.overflowed) {
-      for (const pane of this.panesByRuntime.values()) {
-        if (pane.windowRuntimeId === windowRuntimeId) this.restartRecoveryAfterOutputOverflow(pane);
+    for (const [runtimePane, held] of pending?.panes ?? []) {
+      if (held.overflowed) {
+        const pane = this.panesByRuntime.get(runtimePane);
+        if (pane?.windowRuntimeId === windowRuntimeId)
+          this.restartRecoveryAfterOutputOverflow(pane);
+      } else {
+        for (const record of held.records)
+          this.onOutput(runtimePane, record.data, record.ageMs, record.timing);
       }
-    } else {
-      for (const record of pending?.records ?? [])
-        this.onOutput(record.pane, record.data, record.ageMs, record.timing);
     }
   }
 

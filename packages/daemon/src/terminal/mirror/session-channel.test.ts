@@ -2649,6 +2649,72 @@ describe("layout push", () => {
     await rig.channel.dispose();
   });
 
+  describe("output held during a layout change is held per pane", () => {
+    async function twoSeededPanes() {
+      const rig = await startedRig({ borderReply: "manual" });
+      const alpha = collect();
+      const beta = collect();
+      rig.channel.subscribePane("pane.alpha", alpha.onEvent);
+      completeSeed(rig, ["seed-a"], "0 0 100 50");
+      rig.channel.subscribePane("pane.beta", beta.onEvent);
+      completeSeed(rig, ["seed-b"], "0 0 99 50");
+      alpha.events.length = 0;
+      beta.events.length = 0;
+      return { rig, alpha, beta };
+    }
+
+    it("keeps a quiet pane's newer output when a sibling floods during the change (#850)", async () => {
+      const { rig, alpha, beta } = await twoSeededPanes();
+      try {
+        const collectors = rig.armedAtomicCollectors.length;
+        rig.sim.feedLines(`%layout-change @1 ${FIXTURE.layoutW1} ${FIXTURE.layoutW1} 0`);
+        for (let index = 0; index < 1025; index++) rig.sim.output("%2", "x");
+        rig.sim.output("%1", "newer");
+        rig.sim.reply(["off"]);
+        expect(bytesOf(alpha.events)).toEqual(["newer"]);
+        expect(bytesOf(beta.events)).toEqual([]);
+        const armed = rig.armedAtomicCollectors.slice(collectors);
+        expect(armed.map((collector) => collector.runtimePaneId)).toEqual(["%2"]);
+      } finally {
+        await rig.channel.dispose();
+      }
+    });
+
+    it("reseeds only the pane that went past 256 KiB", async () => {
+      const { rig, alpha, beta } = await twoSeededPanes();
+      try {
+        const collectors = rig.armedAtomicCollectors.length;
+        rig.sim.feedLines(`%layout-change @1 ${FIXTURE.layoutW1} ${FIXTURE.layoutW1} 0`);
+        rig.sim.output("%1", "a".repeat(1024));
+        for (let index = 0; index < 5; index++) rig.sim.output("%2", "b".repeat(60 * 1024));
+        rig.sim.output("%1", "c");
+        rig.sim.reply(["off"]);
+        expect(bytesOf(alpha.events)).toEqual(["a".repeat(1024), "c"]);
+        expect(bytesOf(beta.events)).toEqual([]);
+        const armed = rig.armedAtomicCollectors.slice(collectors);
+        expect(armed.map((collector) => collector.runtimePaneId)).toEqual(["%2"]);
+      } finally {
+        await rig.channel.dispose();
+      }
+    });
+
+    it("replays a pane under its cap in full", async () => {
+      const { rig, alpha, beta } = await twoSeededPanes();
+      try {
+        const collectors = rig.armedAtomicCollectors.length;
+        rig.sim.feedLines(`%layout-change @1 ${FIXTURE.layoutW1} ${FIXTURE.layoutW1} 0`);
+        for (let index = 0; index < 4; index++) rig.sim.output("%2", "b".repeat(60 * 1024));
+        rig.sim.output("%1", "a");
+        rig.sim.reply(["off"]);
+        expect(bytesOf(alpha.events)).toEqual(["a"]);
+        expect(bytesOf(beta.events)).toHaveLength(4);
+        expect(rig.armedAtomicCollectors.length).toBe(collectors);
+      } finally {
+        await rig.channel.dispose();
+      }
+    });
+  });
+
   it("releases held output after an authoritative refresh when the option reply is invalid", async () => {
     const rig = await startedRig({ borderReply: "manual" });
     const collected = collect();
