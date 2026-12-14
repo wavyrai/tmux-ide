@@ -2373,6 +2373,14 @@ export class PaneStreamLiveConnection {
             pending.push(message);
           // Capability 126: a delivery a fault ended sends nothing more.
           else if (this.#manyPane && channel.delivery !== mine) return;
+          // Capability 126: the hub ended this delivery for falling too far
+          // behind and asks for a fresh snapshot; reopen the pane alone.
+          else if (
+            this.#manyPane &&
+            message.type === "terminal.delivery.fault" &&
+            message.reason === "state-too-large"
+          )
+            this.#dropPane(channel, "backlog");
           else return this.#sendTerminalDelivery(channel.semanticPaneId, message);
         },
         this.#descriptor.workspaceName,

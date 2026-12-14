@@ -6676,6 +6676,64 @@ describe("a step of the opening that fails", () => {
       socket.close();
     });
 
+    it("reopens alone a pane whose delivery the hub ended as too large", async () => {
+      const { h, opens, latest, closedDeliveries } = droppable();
+      const { socket } = await open(h);
+      await vi.waitFor(() =>
+        expect(socket.framesOfType("terminal-delivery-ready")).toHaveLength(2),
+      );
+      const first = latest("pane.one");
+      first.send({
+        type: "terminal.delivery.fault",
+        reason: "state-too-large",
+        message: "Terminal source exceeded the pending update budget; reopen for a fresh snapshot",
+        deliveryNonce: first.nonce,
+      } as never);
+      await vi.waitFor(() =>
+        expect(socket.framesOfType("terminal-delivery-ready").map(({ pane }) => pane)).toEqual([
+          "pane.one",
+          "pane.two",
+          "pane.one",
+        ]),
+      );
+      expect(socket.framesOfType("pane-fault")).toEqual([
+        { type: "pane-fault", pane: "pane.one", reason: "backlog", retryInMs: 0 },
+      ]);
+      // The new delivery stands in for the ended one; the client never sees it end.
+      expect(socket.framesOfType("terminal-delivery-fault")).toEqual([]);
+      expect(closedDeliveries).toEqual(["pane.one"]);
+      expect(opens.filter(({ pane }) => pane === "pane.two")).toHaveLength(1);
+      expect(socket.closed).toBeNull();
+      socket.close();
+    });
+
+    it("without 126, passes the hub's too-large fault on as before", async () => {
+      const { h, opens, latest } = droppable();
+      const { socket } = await connect(h, {
+        panes: ["pane.one", "pane.two"],
+        semanticDelivery: true,
+        protocolVersions: [1, PANE_STREAM_TOPOLOGY_IN_PLACE_CAPABILITY_VERSION],
+        allowStartupClose: true,
+        viewerMode: "read-only",
+      });
+      await vi.waitFor(() =>
+        expect(socket.framesOfType("terminal-delivery-ready")).toHaveLength(2),
+      );
+      const first = latest("pane.one");
+      first.send({
+        type: "terminal.delivery.fault",
+        reason: "state-too-large",
+        message: "Terminal source exceeded the pending update budget; reopen for a fresh snapshot",
+        deliveryNonce: first.nonce,
+      } as never);
+      await vi.waitFor(() =>
+        expect(socket.framesOfType("terminal-delivery-fault")).toHaveLength(1),
+      );
+      expect(socket.framesOfType("pane-fault")).toEqual([]);
+      expect(opens.filter(({ pane }) => pane === "pane.one")).toHaveLength(1);
+      socket.close();
+    });
+
     it("starts the backoff afresh once a reopened delivery has lived 30 s", async () => {
       let clock = 1_000_000;
       const { h, latest } = droppable({ now: () => clock, paneReopenDelaysMs: [5_000] });
