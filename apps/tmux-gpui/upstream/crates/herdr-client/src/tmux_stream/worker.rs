@@ -405,7 +405,15 @@ impl Read for Stream {
         if !self.boundary.is_partial() && !has_bytes(&self.socket)? {
             return Err(io::ErrorKind::WouldBlock.into());
         }
-        let read = match self.socket.read(buf) {
+        // Never past the end of the current frame: under a flood, a read of
+        // whatever is there would end inside the next frame every time, and
+        // its fence would hold commands back for as long as the flood lasts.
+        let most = self
+            .boundary
+            .until_boundary()
+            .unwrap_or(buf.len())
+            .min(buf.len());
+        let read = match self.socket.read(&mut buf[..most]) {
             Ok(read) => read,
             Err(error) => {
                 #[cfg(test)]

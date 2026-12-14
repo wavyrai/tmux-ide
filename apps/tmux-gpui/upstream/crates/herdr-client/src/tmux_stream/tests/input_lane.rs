@@ -282,3 +282,44 @@ fn a_close_after_a_backlog_still_delivers_every_frame_first() {
     assert!(matches!(error, Error::Disconnected), "{error:?}");
     peer.join().unwrap();
 }
+
+/// A pane that never stops printing does not hold a key back: the worker
+/// sends between reads, not only once the socket runs dry.
+#[test]
+fn a_key_goes_out_while_output_never_stops() {
+    let (seen_tx, seen_rx) = bounded(1);
+    let (client, peer) = peer(None, move |socket| {
+        socket.get_mut().set_nonblocking(true).unwrap();
+        let started = Instant::now();
+        let seen = loop {
+            if started.elapsed() > Duration::from_secs(2) {
+                break None;
+            }
+            let _ = socket.write(Message::Text(
+                String::from_utf8(CONTROL.to_vec()).unwrap().into(),
+            ));
+            let _ = socket.flush();
+            if let Ok(Message::Text(text)) = socket.read() {
+                let value: serde_json::Value = serde_json::from_str(&text).unwrap();
+                break Some(value["type"].as_str().unwrap().to_owned());
+            }
+        };
+        seen_tx.send(seen).unwrap();
+        socket.get_mut().set_nonblocking(false).unwrap();
+        hold_open(socket);
+    });
+    let draining = {
+        let events = client.events().clone();
+        thread::spawn(move || while events.recv_timeout(Duration::from_secs(3)).is_ok() {})
+    };
+    thread::sleep(Duration::from_millis(100));
+    client.try_send(command("input")).unwrap();
+    assert_eq!(
+        seen_rx.recv_timeout(WAIT).unwrap().as_deref(),
+        Some("input"),
+        "the key waited for the output to stop"
+    );
+    client.cancel();
+    peer.join().unwrap();
+    draining.join().unwrap();
+}
