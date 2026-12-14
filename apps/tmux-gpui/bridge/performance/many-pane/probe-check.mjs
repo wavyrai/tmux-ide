@@ -3,6 +3,7 @@
 // Everything is private: a scratch tmux server on its own -S socket and a
 // scratch daemon with its own HOME. One session, one window, four panes: the
 // target runs `cat`, one prints a steady stream, two sit idle.
+/* global process, setTimeout, fetch, URL, console */
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { existsSync } from "node:fs";
@@ -46,10 +47,10 @@ tmux("select-layout", "-t", `=${session}:=one`, "tiled");
 
 let daemon, child, ownerToken;
 const out = [];
-let exitCode = null;
+let exitCode;
 let stderr = "";
 let typed = 0;
-let chattyHistory = 0;
+let chattyHistory;
 try {
   daemon = await startDaemon(fleet);
   ownerToken = daemon.record.authToken;
