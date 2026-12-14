@@ -212,7 +212,7 @@ impl Mailbox {
         if committed
             .snapshot
             .as_ref()
-            .is_none_or(|s| s.history.is_complete())
+            .is_none_or(|s| !s.history.is_deferred())
         {
             self.materializing.remove(&pane);
         }
@@ -238,6 +238,7 @@ impl Mailbox {
 pub struct NativeSession {
     graphics_missing: crossbeam_channel::Sender<Vec<String>>,
     graphics_drained: crossbeam_channel::Sender<()>,
+    updated: crossbeam_channel::Receiver<()>,
     stream: Arc<PaneStream>,
     shared: Arc<Mutex<Mailbox>>,
 }
@@ -337,6 +338,7 @@ impl NativeSession {
         };
         let (graphics_missing, missing) = crossbeam_channel::bounded(8);
         let (graphics_drained, drained) = crossbeam_channel::bounded(1);
+        let (updated_tx, updated) = crossbeam_channel::bounded(1);
         let state = TerminalState::new_offered(
             options.descriptor.daemon_instance_id.clone(),
             workspace,
@@ -360,13 +362,14 @@ impl NativeSession {
                     graphics,
                     local_images,
                     (missing, drained),
-                    &worker_stream,
+                    (&worker_stream, &updated_tx),
                     &worker_shared,
                     surfaces,
                 ) && let Ok(mut mailbox) = worker_shared.lock()
                 {
                     mailbox.retire(Status::Failed(Arc::new(error)));
                 }
+                let _ = updated_tx.try_send(());
             });
         if let Err(error) = worker {
             stream.cancel();
@@ -377,6 +380,7 @@ impl NativeSession {
             shared,
             graphics_missing,
             graphics_drained,
+            updated,
         })
     }
 
@@ -417,6 +421,36 @@ impl NativeSession {
             mailbox.unavailable = unavailable.iter().map(|p| (*p).to_owned()).collect();
         }
     }
+    /// Test seam: a pane's commit as the worker would publish it.
+    #[cfg(test)]
+    pub(crate) fn push_commit(&self, pane: &str, committed: Arc<CommittedPane>) {
+        if let Ok(mut mailbox) = self.shared.lock() {
+            mailbox.commit(pane.to_owned(), committed, Vec::new());
+        }
+    }
+    /// Test seam: a control frame as the worker would queue it.
+    #[cfg(test)]
+    pub(crate) fn push_control(&self, control: serde_json::Value) {
+        if let Ok(mut mailbox) = self.shared.lock() {
+            let raw = serde_json::value::to_raw_value(&control).unwrap_or_default();
+            mailbox.controls.push(raw);
+        }
+    }
+    /// The stream's round trip as its last answered ping measured it.
+    pub fn rtt(&self) -> Option<std::time::Duration> {
+        self.stream.rtt()
+    }
+    /// A probe waits for its answer: input sent now may be lost.
+    pub fn probing(&self) -> bool {
+        self.stream.probing()
+    }
+    /// Ready after the worker changed the mailbox: a commit, a control, a
+    /// status. Wait on it instead of polling `drain` on a timer; it may also
+    /// be ready when nothing changed.
+    pub fn updated(&self) -> &crossbeam_channel::Receiver<()> {
+        &self.updated
+    }
+
     pub fn drain(&self) -> Result<Updates, Error> {
         let mut mailbox = self.shared.lock().map_err(|_| Error::Mailbox)?;
         let panes = std::mem::take(&mut mailbox.pending)
@@ -531,7 +565,7 @@ fn run(
         crossbeam_channel::Receiver<Vec<String>>,
         crossbeam_channel::Receiver<()>,
     ),
-    stream: &PaneStream,
+    (stream, updated): (&PaneStream, &crossbeam_channel::Sender<()>),
     shared: &Mutex<Mailbox>,
     mut surfaces: Option<surfaces::Owner>,
 ) -> Result<(), Error> {
@@ -547,6 +581,9 @@ fn run(
         .as_ref()
         .map_or_else(crossbeam_channel::never, surfaces::Owner::events);
     loop {
+        // Whatever the last turn published is there to drain: wake the reader
+        // now rather than at its next poll.
+        let _ = updated.try_send(());
         if shared.lock().map_err(|_| Error::Mailbox)?.retired {
             state.retire();
             return Err(Error::Cancelled);
@@ -638,6 +675,15 @@ fn run(
                     Outcome::Ready(_) => {
                         if let Some(surfaces) = &mut surfaces { surfaces.start(stream)?; }
                     }
+                    Outcome::Topology { change, .. } => {
+                        // The worker's own per-pane state follows before the
+                        // mailbox does (in `publish`), so nothing keeps a pane
+                        // that left the stream.
+                        for pane in &change.removed { committed.remove(pane); }
+                        if let Some(graphics) = graphics.as_mut() {
+                            graphics.follow(&change.removed, &change.added)?;
+                        }
+                    }
                     Outcome::Control(raw) => {
                         #[derive(serde::Deserialize)]
                         struct Kind<'a> { #[serde(rename="type")] kind: &'a str }
@@ -722,6 +768,19 @@ fn publish_locked(mailbox: &mut Mailbox, outcome: Outcome) -> Result<(), Error> 
         Outcome::Unavailable(pane) => {
             mailbox.reseeding.remove(&pane);
             mailbox.unavailable.insert(pane);
+        }
+        Outcome::Topology { change, raw } => {
+            for pane in &change.removed {
+                mailbox.materializing.remove(pane);
+                mailbox.reseeding.remove(pane);
+                mailbox.unavailable.remove(pane);
+                mailbox.current.remove(pane);
+                mailbox.pending.remove(pane);
+                mailbox.graphics_placements.remove(pane);
+                mailbox.received.remove(pane);
+            }
+            // In order with the layout snapshot that follows it.
+            return publish_locked(mailbox, Outcome::Control(raw));
         }
 
         Outcome::Ready(ready) => mailbox.status = Status::Ready(Arc::new(ready)),

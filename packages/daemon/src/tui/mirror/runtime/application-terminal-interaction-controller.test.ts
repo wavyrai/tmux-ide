@@ -413,6 +413,36 @@ describe("application terminal interaction controller", () => {
     },
   );
 
+  describe("a pane just created (#922, #518 CI)", () => {
+    it("selects it only once the layout lists it, then delivers the held input to it", async () => {
+      const rig = admissionRig();
+      // The split's pane is not published yet.
+      rig.controller.adoptLayout(layout());
+      const outcome = rig.controller.selectCreatedPane("pane.peer");
+      const held = rig.controller.sendInput({ kind: "text", data: "a" });
+      await rig.flush();
+      expect(rig.selections()).toEqual([]);
+      expect(rig.delivered()).toEqual([]);
+      rig.controller.adoptLayout(splitLayout());
+      await expect(outcome).resolves.toBe("selected");
+      await held;
+      await rig.flush();
+      expect(rig.selections()).toEqual(["pane.peer"]);
+      expect(rig.delivered()).toEqual([["pane.peer", "a"]]);
+    });
+
+    it("selects nothing when a later selection replaces it before the pane is listed", async () => {
+      const rig = admissionRig();
+      rig.controller.adoptLayout(layout());
+      const outcome = rig.controller.selectCreatedPane("pane.peer");
+      rig.controller.selectPane("pane.main");
+      rig.controller.adoptLayout(splitLayout());
+      await expect(outcome).resolves.not.toBe("selected");
+      await rig.flush();
+      expect(rig.selections()).not.toContain("pane.peer");
+    });
+  });
+
   describe("Home agent admission (#764)", () => {
     it("never selects a refused pane, drops the input held for it, and keeps the old focus", async () => {
       const rig = admissionRig();

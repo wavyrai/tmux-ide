@@ -10,6 +10,16 @@ pub(super) fn gesture(event: &MouseDownEvent) -> bool {
         && !event.modifiers.alt
 }
 
+/// A Shift press that may open a link on release, as in the TUI. Shift alone:
+/// Cmd or Ctrl with Shift, and Alt, keep their selection meaning.
+pub(super) fn shift_gesture(event: &MouseDownEvent) -> bool {
+    event.button == MouseButton::Left
+        && event.modifiers.shift
+        && !event.modifiers.platform
+        && !event.modifiers.control
+        && !event.modifiers.alt
+}
+
 impl SnapshotView {
     pub(super) fn terminal_web_link(&self, position: Point<Pixels>) -> Option<String> {
         if self.browser_state.retained_preview

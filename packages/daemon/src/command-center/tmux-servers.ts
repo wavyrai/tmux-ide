@@ -24,6 +24,7 @@ import {
   TmuxServersResourceSchemaZ,
   TmuxServerSessionsResourceSchemaZ,
   TmuxServerSessionsResourceV2SchemaZ,
+  TmuxServerSessionsResourceV3SchemaZ,
   WorkspaceMultiplexerMutationRequestSchemaZ,
   WorkspacePaneCreateMutationRequestSchemaZ,
   WorkspaceSessionCreateArgumentsSchemaZ,
@@ -40,7 +41,11 @@ import { WorkspacePaneCreationError } from "../lib/workspace-pane-creation.ts";
 import { ownerBearerMatches } from "./owner-authority.ts";
 import { logger } from "../lib/log.ts";
 import { mountPaneStreamIssueRoute } from "./pane-stream-issue.ts";
-import { projectTerminalRuntimeInventory } from "./resources/terminal-runtime-inventory.ts";
+import { chooseAttachSelection, TmuxServerAttachRequestSchemaZ } from "./tmux-server-attach.ts";
+import {
+  projectTerminalRuntimeInventory,
+  projectTerminalRuntimeInventoryV2,
+} from "./resources/terminal-runtime-inventory.ts";
 
 export interface TmuxServerRoutesOptions {
   readonly ownerToken: string | null;
@@ -291,11 +296,96 @@ export function mountTmuxServerRoutes(app: Hono, options: TmuxServerRoutesOption
       return c.json({ version: 1, server, ...result });
     }),
   );
+  // attach-rtt: open, inventory and issue in one round trip. The stream is
+  // issued through the ordinary issue route with this request's headers, so
+  // it is checked exactly as a separate issue request would be.
+  app.post(
+    `${scoped}/sessions/:liveSessionId/attach`,
+    route(async (c) => {
+      const server = scope(c);
+      const liveSessionId = workspaceSchema.parse(c.req.param("liveSessionId"));
+      const request = TmuxServerAttachRequestSchemaZ.parse(await boundedJson(c.req.raw));
+      // The issue below checks the same, but only after the open: refuse a
+      // request for another generation before it can promote anything.
+      if (
+        request.issue.expectedDaemonInstanceId !== server.generation ||
+        c.req.header("X-Tmux-Ide-Expected-Daemon-Instance-Id") !== server.generation
+      )
+        throw new TmuxServerScopeError("stale-generation");
+      const result = await options.owners.withOwner(server, async (owner) => {
+        const opened = await owner.openSession(liveSessionId);
+        const workspace = owner.workspaceRegistry.get(opened.workspaceName);
+        if (!workspace || opened.liveSessionId !== liveSessionId)
+          throw new TmuxServerScopeError("stale-generation");
+        const snapshot = await owner.terminalInventoryRuntime.discoverTerminalRuntimeSession(
+          workspace.sessionName,
+          c.req.raw.signal,
+        );
+        if (!snapshot) return null;
+        const inventory = projectTerminalRuntimeInventoryV2(snapshot, 0);
+        const selection = chooseAttachSelection(inventory, request.preferredPane, request.maxPanes);
+        if (!selection)
+          return { kind: "attached" as const, opened, inventory, selection, issue: null };
+        // The window is the daemon's to choose, never the client's.
+        const stream = { ...request.issue.stream };
+        delete stream.semanticWindowId;
+        const body = {
+          ...request.issue,
+          stream: {
+            ...stream,
+            workspaceName: opened.workspaceName,
+            panes: selection.panes,
+            ...(selection.semanticWindowId ? { semanticWindowId: selection.semanticWindowId } : {}),
+          },
+        };
+        const issueApp = new Hono();
+        mountPaneStreamIssueRoute(issueApp, {
+          daemonInstanceId: server.generation,
+          ownerToken: options.ownerToken,
+          workspaceRegistry: owner.workspaceRegistry,
+          backend: owner.paneStreamRuntime.coordinator,
+        });
+        const url = new URL(c.req.url);
+        url.pathname = PANE_STREAM_ISSUE_PATH;
+        url.search = "";
+        const headers = new Headers(c.req.raw.headers);
+        headers.delete("Content-Length");
+        headers.set("Content-Type", "application/json");
+        const issued = await issueApp.request(
+          new Request(url, { method: "POST", headers, body: JSON.stringify(body) }),
+        );
+        // The issue route answers a refused issue as 200 with an error
+        // envelope, which goes back in `issue` with the open and inventory
+        // (the app then issues again). A non-200 is an auth or body refusal.
+        if (issued.status !== 200) return { kind: "refused" as const, refused: issued };
+        return {
+          kind: "attached" as const,
+          opened,
+          inventory,
+          selection,
+          issue: (await issued.json()) as unknown,
+        };
+      });
+      if (!result) return c.json({ error: { code: "workspace-not-found" } }, 404);
+      if (result.kind === "refused") return result.refused;
+      return c.json({
+        version: 1,
+        server,
+        workspaceName: result.opened.workspaceName,
+        liveSessionId,
+        inventory: result.inventory,
+        selection: result.selection,
+        issue: result.issue,
+      });
+    }),
+  );
   app.get(
     `${scoped}/sessions`,
     route(async (c) => {
       const server = scope(c);
-      const v2 = c.req.query("version") === "2";
+      // #806: version 3 is version 2 plus the largest window's pane count.
+      const v3 = c.req.query("version") === "3";
+      const v2 = v3 || c.req.query("version") === "2";
       const { rows, favicons } = await options.owners.withOwner(server, async (owner) => {
         const sessions = await owner.catalog();
         const workspaces = owner.workspaceRegistry.list();
@@ -328,9 +418,10 @@ export function mountTmuxServerRoutes(app: Hono, options: TmuxServerRoutesOption
           }),
         );
       let budget = SESSIONS_RESOURCE_FAVICON_BUDGET_BYTES;
+      const schema = v3 ? TmuxServerSessionsResourceV3SchemaZ : TmuxServerSessionsResourceV2SchemaZ;
       return c.json(
-        TmuxServerSessionsResourceV2SchemaZ.parse({
-          version: 2,
+        schema.parse({
+          version: v3 ? 3 : 2,
           server,
           sessions: rows.map(({ session, workspaceName }, index) => {
             const found = favicons[index] ?? null;
@@ -342,6 +433,7 @@ export function mountTmuxServerRoutes(app: Hono, options: TmuxServerRoutesOption
               workspaceName,
               paneCount: session.paneCount,
               windowCount: session.windowCount,
+              ...(v3 ? { largestWindowPaneCount: session.largestWindowPaneCount } : {}),
               lastActivity: session.lastActivity,
               favicon: favicon ? { mime: favicon.mime, data: favicon.data } : null,
             };
@@ -368,6 +460,8 @@ export function mountTmuxServerRoutes(app: Hono, options: TmuxServerRoutesOption
     route(async (c) => {
       const server = scope(c);
       const workspaceName = workspaceSchema.parse(c.req.param("workspaceName"));
+      // #806: version 2 also names each window and its panes.
+      const v2 = c.req.query("version") === "2";
       const resource = await options.owners.withOwner(server, async (owner) => {
         const sessions = await owner.catalog();
         const workspace = owner.workspaceRegistry.get(workspaceName);
@@ -384,10 +478,13 @@ export function mountTmuxServerRoutes(app: Hono, options: TmuxServerRoutesOption
           workspace.sessionName,
           c.req.raw.signal,
         );
-        return snapshot ? projectTerminalRuntimeInventory(snapshot, 0) : null;
+        if (!snapshot) return null;
+        return v2
+          ? projectTerminalRuntimeInventoryV2(snapshot, 0)
+          : projectTerminalRuntimeInventory(snapshot, 0);
       });
       return resource
-        ? c.json({ version: 1, server, resource })
+        ? c.json({ version: v2 ? 2 : 1, server, resource })
         : c.json({ error: { code: "workspace-not-found" } }, 404);
     }),
   );
@@ -449,7 +546,9 @@ export function mountTmuxServerRoutes(app: Hono, options: TmuxServerRoutesOption
           )
         )
           throw new TmuxServerScopeError("stale-generation");
-        return snapshot ? projectApplicationShellResource(snapshot) : null;
+        return snapshot
+          ? projectApplicationShellResource(snapshot, { chats: c.req.query("chats") === "1" })
+          : null;
       });
       return resource
         ? c.json({ version: 1, server, resource })
@@ -500,7 +599,10 @@ export function mountTmuxServerRoutes(app: Hono, options: TmuxServerRoutesOption
           () => undefined,
           {
             expectedRuntimeSessionId: identity.runtimeSessionId,
-            expectedSemanticPaneIds: identity.description.panes.map((pane) => pane.semanticPaneId),
+            // #882: a floating pane has no tiled cell; the layout fence leaves it out.
+            expectedSemanticPaneIds: identity.description.panes.flatMap((pane) =>
+              pane.floating === true ? [] : [pane.semanticPaneId],
+            ),
             onAuthority(snapshot) {
               if (snapshot.windowLinks.liveSessionId !== c.req.query("liveSessionId")) {
                 sessionReplaced = true;

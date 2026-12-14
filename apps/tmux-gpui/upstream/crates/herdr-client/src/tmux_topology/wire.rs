@@ -42,12 +42,63 @@ pub struct LayoutPane {
         skip_serializing_if = "Option::is_none"
     )]
     pub reader: Option<ReaderBadge>,
+    /// Which browser runs in the pane (#718), sent only under capability
+    /// 123; `None` for any other pane. A kind this app does not know reads
+    /// as none, and the layout still stands.
+    #[serde(
+        default,
+        deserialize_with = "BrowserKind::lenient",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub browser_kind: Option<BrowserKind>,
+    /// A chat pane (#895), sent only under capability 125: which chat the
+    /// pane shows and its agent. A badge this app can't read is dropped,
+    /// and the pane shows as a terminal; the layout still stands.
+    #[serde(
+        default,
+        deserialize_with = "ChatBadge::lenient",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub chat: Option<ChatBadge>,
     pub display_name_source: Option<DisplayNameSource>,
     pub left: usize,
     pub top: usize,
     pub width: usize,
     pub height: usize,
     pub active: bool,
+}
+/// A browser pane's kind (#718): `Native` publishes the header's controls,
+/// `Plain` is a terminal browser without them.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum BrowserKind {
+    Native,
+    Plain,
+}
+impl BrowserKind {
+    fn lenient<'de, D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Option<Self>, D::Error> {
+        let value = Option::<serde_json::Value>::deserialize(deserializer)?;
+        Ok(value.and_then(|value| serde_json::from_value(value).ok()))
+    }
+}
+/// A chat pane's badge (contracts `ChatPaneBadgeSchemaZ`).
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ChatBadge {
+    pub chat_id: crate::tmux_daemon::ChatId,
+    pub harness: crate::tmux_daemon::ChatHarness,
+}
+impl ChatBadge {
+    /// Any malformed badge, or one for an agent this app does not know,
+    /// reads as no badge.
+    fn lenient<'de, D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Option<Self>, D::Error> {
+        let value = Option::<serde_json::Value>::deserialize(deserializer)?;
+        Ok(value.and_then(|value| serde_json::from_value(value).ok()))
+    }
 }
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -113,7 +164,11 @@ pub(super) struct LayoutSnapshot {
     pub window_links: WindowLinks,
 }
 
-pub(super) fn identity(value: &str) -> bool {
+/// The most windows one layout snapshot may show: as many as window links.
+/// A window stream (#806) sees every window of a session that may have more
+/// windows than one stream has panes.
+pub(super) const MAX_WINDOWS: usize = 256;
+pub(crate) fn identity(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= 128
         && value.as_bytes()[0].is_ascii_alphanumeric()
@@ -194,7 +249,7 @@ impl LayoutSnapshot {
         if self.kind != "layout-snapshot"
             || self.topology_epoch > SAFE
             || self.layouts.is_empty()
-            || self.layouts.len() > crate::tmux_stream::MAX_PANES
+            || self.layouts.len() > MAX_WINDOWS
         {
             return Err(Error::Bounds);
         }

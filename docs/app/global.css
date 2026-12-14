@@ -181,49 +181,6 @@
   }
 }
 
-.font-marketing,
-.font-interface {
-  font-family: var(--font-interface), ui-sans-serif, system-ui, sans-serif;
-}
-
-.font-display {
-  font-family: var(--font-display), var(--font-interface), ui-sans-serif, system-ui, sans-serif;
-}
-
-.font-brand {
-  font-family: var(--font-brand), var(--font-interface), ui-sans-serif, system-ui, sans-serif;
-}
-
-/* Role ramp — size / line height in whole pixels (rem at a 16px root).
-   Role utilities avoid Tailwind's `text-*` namespace: tailwind-merge would
-   otherwise read a type role as a text colour and drop one of the two.
-   Display and title roles carry the heading face, tracking and weight
-   (large display: medium; titles 18–35px: semibold); smaller roles inherit
-   the face of the element they sit on. */
-@utility type-large-title {
-  font-family: var(--font-display), var(--font-interface), ui-sans-serif, system-ui, sans-serif;
-  font-size: 4rem;
-  line-height: 5rem;
-  letter-spacing: -0.02em;
-  font-weight: 500;
-}
-
-@utility type-display-1 {
-  font-family: var(--font-display), var(--font-interface), ui-sans-serif, system-ui, sans-serif;
-  font-size: 3.5rem;
-  line-height: 4.5rem;
-  letter-spacing: -0.02em;
-  font-weight: 500;
-}
-
-@utility type-display-2 {
-  font-family: var(--font-display), var(--font-interface), ui-sans-serif, system-ui, sans-serif;
-  font-size: 3rem;
-  line-height: 4rem;
-  letter-spacing: -0.02em;
-  font-weight: 500;
-}
-
 @utility type-display-3 {
   font-family: var(--font-display), var(--font-interface), ui-sans-serif, system-ui, sans-serif;
   font-size: 2.5rem;
@@ -240,37 +197,11 @@
   font-weight: 600;
 }
 
-@utility type-title-1 {
-  font-family: var(--font-display), var(--font-interface), ui-sans-serif, system-ui, sans-serif;
-  font-size: 1.5rem;
-  line-height: 2.125rem;
-  letter-spacing: -0.02em;
-  font-weight: 600;
-}
-
 @utility type-title-2 {
   font-family: var(--font-display), var(--font-interface), ui-sans-serif, system-ui, sans-serif;
   font-size: 1.25rem;
   line-height: 1.625rem;
   font-weight: 600;
-}
-
-@utility type-title-3 {
-  font-family: var(--font-display), var(--font-interface), ui-sans-serif, system-ui, sans-serif;
-  font-size: 1.125rem;
-  line-height: 1.5rem;
-  font-weight: 600;
-}
-
-@utility type-headline {
-  font-size: 1rem;
-  line-height: 1.375rem;
-  font-weight: 500;
-}
-
-@utility type-subheadline {
-  font-size: 0.9375rem;
-  line-height: 1.3125rem;
 }
 
 @utility type-body {
@@ -293,64 +224,10 @@
   line-height: 0.9375rem;
 }
 
-/* Chips and tags only. */
-@utility type-caption-3 {
-  font-size: 0.625rem;
-  line-height: 0.875rem;
-}
-
-/* Marketing reading roles: roomier line boxes for running text. */
-/* Card and list-item titles: body size, carried by weight and tone. */
-@utility type-card-title {
-  font-family: var(--font-display), var(--font-interface), ui-sans-serif, system-ui, sans-serif;
-  font-size: 0.9375rem;
-  line-height: 1.5rem;
-  font-weight: 600;
-}
-
 @utility type-marketing-body {
   font-size: 0.9375rem;
   line-height: 1.5rem;
   text-wrap: pretty;
-}
-
-@utility type-marketing-lede {
-  font-size: 1.125rem;
-  line-height: 1.5rem;
-  text-wrap: pretty;
-}
-
-@utility type-marketing-subtitle {
-  font-size: 1.1875rem;
-  line-height: 1.75rem;
-  text-wrap: pretty;
-}
-
-/* The page title steps up the display ramp with the viewport:
-   display-4 → display-2 (sm) → display-1 (lg) → large-title (xl). */
-@utility type-page-title {
-  font-family: var(--font-display), var(--font-interface), ui-sans-serif, system-ui, sans-serif;
-  font-size: 2rem;
-  line-height: 2.75rem;
-  letter-spacing: -0.02em;
-  font-weight: 600;
-  text-wrap: balance;
-
-  @media (width >= 40rem) {
-    font-size: 3rem;
-    line-height: 4rem;
-    font-weight: 500;
-  }
-
-  @media (width >= 64rem) {
-    font-size: 3.5rem;
-    line-height: 4.5rem;
-  }
-
-  @media (width >= 80rem) {
-    font-size: 4rem;
-    line-height: 5rem;
-  }
 }
 
 /* The landing headline and lede: a centred display block in the heading
@@ -371,48 +248,12 @@
   }
 }
 
-@utility type-hero-lede {
-  font-size: 1rem;
-  line-height: 1.625;
-  text-wrap: pretty;
-
-  @media (width >= 40rem) {
-    font-size: 1.09375rem;
-  }
-}
-
 /* Marketing and docs share an explicit keyboard-focus contract. This remains
    visible even when a component only defines hover styling. */
-:where([data-slot="marketing-home"], [data-slot="docs-site"])
+:where([data-slot="docs-site"])
   :where(a, button, input, select, textarea, [tabindex]):focus-visible {
   outline: 2px solid var(--color-fd-ring);
   outline-offset: 3px;
-}
-
-/* The Prototyper banner owns the first sticky row (2.5rem); the Fumadocs
-   marketing nav stacks immediately below it. The docs layout reads the same
-   height through Fumadocs' --fd-banner-height row. */
-[data-slot="marketing-home"] #nd-nav {
-  top: 2.5rem !important;
-}
-
-/* A taller header (72px): the landing nav sits on the shared site lattice
-   (--site-max, --site-gutter), and the docs mobile header grows through
-   Fumadocs' --fd-header-height so the sticky sidebar, TOC and banner rows
-   stay aligned. */
-[data-slot="marketing-home"] #nd-nav,
-[data-slot="marketing-home"] #nd-nav nav {
-  height: 4.5rem;
-}
-
-/* Fumadocs sizes the nav row from --fd-layout-width (set as a class on
-   #nd-home-layout); point it at the site lattice. */
-[data-slot="marketing-home"] #nd-home-layout {
-  --fd-layout-width: var(--site-max);
-}
-
-[data-slot="marketing-home"] #nd-nav nav {
-  padding-inline: var(--site-gutter);
 }
 
 @media (width < 48rem) {
@@ -423,10 +264,6 @@
   [data-slot="docs-site"] #nd-subnav {
     padding-inline: 1.5rem 1rem;
   }
-}
-
-[data-slot="docs-site"] {
-  --fd-banner-height: 2.5rem;
 }
 
 /* Docs sit on the same lattice as the landing: Fumadocs centres its grid on
@@ -454,14 +291,7 @@
   padding-inline-end: var(--site-gutter);
 }
 
-/* Actions read as interface, not prose: Inter, one step heavier. */
-[data-slot="marketing-home"] button,
-[data-slot="marketing-home"] [data-marketing-button] {
-  font-family: var(--font-interface), ui-sans-serif, system-ui, sans-serif;
-  font-weight: 500;
-  border-radius: var(--radius-pill);
-}
-
+/* Actions read as interface, not prose. */
 [data-slot="docs-site"] button {
   font-family: var(--font-interface), ui-sans-serif, system-ui, sans-serif;
 }
@@ -549,226 +379,6 @@
 .docs-prose :where(pre):not(:where([class~="not-prose"], [class~="not-prose"] *)) {
   font-size: 0.8125rem;
   line-height: 1.1875rem;
-}
-
-/* The ink command button: one class instead of a long utility string that
-   would be repeated in the HTML and the RSC payload for every instance. */
-.marketing-command {
-  display: flex;
-  width: 100%;
-  cursor: pointer;
-  align-items: center;
-  gap: 0.75rem;
-  border: 1px solid var(--command-edge);
-  background-color: var(--command-fill);
-  box-shadow: var(--command-shadow);
-  padding: 0.875rem 1.25rem;
-  text-align: left;
-  font-size: 0.8125rem;
-  line-height: 1.1875rem;
-  color: var(--command-ink);
-}
-
-/* The install command is a square box (it can wrap on narrow screens),
-   not a pill like the other marketing buttons. */
-[data-slot="marketing-home"] .marketing-command {
-  border-radius: 0;
-}
-
-/* Install method switch: native radios, so it works before hydration and
-   without JavaScript. Only the panel and note matching the checked radio
-   are shown. */
-.install-panel,
-.install-note {
-  display: none;
-}
-
-.install-tabs:has(input[value="curl"]:checked) [data-method="curl"],
-.install-tabs:has(input[value="npm"]:checked) [data-method="npm"] {
-  display: block;
-}
-
-/* The command never wraps: one line that scrolls sideways on narrow
-   screens, with the scrollbar hidden and a fade at the trailing edge. The
-   whole box stays the copy target. */
-.install-command-text {
-  min-width: 0;
-  flex: 1;
-  overflow-x: auto;
-  white-space: nowrap;
-  scrollbar-width: none;
-  mask-image: linear-gradient(to right, black calc(100% - 1.5rem), transparent);
-}
-
-.install-command-text::-webkit-scrollbar {
-  display: none;
-}
-
-/* The install box: the hero's primary call to action. An ink box with the
-   method tabs on its top edge, the command row as the copy button and the
-   follow-up command beneath. Square corners like every surface. */
-.install-box {
-  border: 1px solid var(--command-edge);
-  background-color: var(--command-fill);
-  box-shadow: var(--command-shadow);
-  color: var(--command-ink);
-  text-align: left;
-}
-
-.install-box-tabs {
-  display: flex;
-  gap: 0.25rem;
-  border-bottom: 1px solid color-mix(in oklab, var(--command-ink) 14%, transparent);
-  padding: 0.5rem 0.75rem;
-}
-
-.install-tab {
-  cursor: pointer;
-  border-radius: var(--radius-pill);
-  padding: 0.125rem 0.625rem;
-  font-family: var(--font-mono), ui-monospace, monospace;
-  font-size: 0.75rem;
-  line-height: 1.25rem;
-  color: color-mix(in oklab, var(--command-ink) 60%, transparent);
-  transition:
-    background-color 150ms var(--ease-smooth),
-    color 150ms var(--ease-smooth);
-}
-
-.install-tab:has(input:checked) {
-  background-color: color-mix(in oklab, var(--command-ink) 14%, transparent);
-  color: var(--command-ink);
-}
-
-.install-tab:has(input:focus-visible) {
-  outline: 2px solid var(--color-fd-ring);
-  outline-offset: 2px;
-}
-
-[data-slot="marketing-home"] .install-box-command {
-  display: flex;
-  width: 100%;
-  cursor: pointer;
-  align-items: center;
-  gap: 0.75rem;
-  border-radius: 0;
-  padding: 0.875rem 1.25rem 0.375rem;
-  text-align: left;
-  font-size: 0.8125rem;
-  line-height: 1.1875rem;
-}
-
-.install-box-copy {
-  margin-left: auto;
-  flex-shrink: 0;
-  font-family: var(--font-interface), ui-sans-serif, system-ui, sans-serif;
-  font-size: 0.75rem;
-  line-height: 1rem;
-  opacity: 0.65;
-}
-
-.install-box-then {
-  display: flex;
-  gap: 0.75rem;
-  padding: 0.125rem 1.25rem 0.875rem;
-  font-family: var(--font-mono), ui-monospace, monospace;
-  font-size: 0.8125rem;
-  line-height: 1.1875rem;
-  color: color-mix(in oklab, var(--command-ink) 55%, transparent);
-}
-
-.install-box-then code {
-  color: var(--command-ink);
-}
-
-.install-box-then span:last-child {
-  margin-left: auto;
-  font-family: var(--font-interface), ui-sans-serif, system-ui, sans-serif;
-  font-size: 0.75rem;
-}
-
-.install-note {
-  margin-top: 0.5rem;
-  text-align: left;
-  font-size: 0.75rem;
-  line-height: 1rem;
-  color: var(--color-fd-muted-foreground);
-}
-
-/* The hero CTA block: one column on the install box's width, 16px rhythm. */
-.hero-cta {
-  width: 100%;
-  max-width: 36rem;
-}
-
-.hero-cta-row {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 1rem;
-  margin-top: 1rem;
-}
-
-.hero-cta-links {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 0.5rem;
-}
-
-/* Secondary actions: pills on a quiet neutral fill, the hero pill's size.
-   Install box = primary, agent prompt = inverted, these = secondary. */
-.hero-secondary {
-  display: inline-flex;
-  height: 2.5rem;
-  align-items: center;
-  gap: 0.5rem;
-  border-radius: var(--radius-pill);
-  background-color: var(--color-fd-muted);
-  padding: 0 1rem;
-  font-family: var(--font-interface), ui-sans-serif, system-ui, sans-serif;
-  font-size: 0.9375rem;
-  line-height: 1.375rem;
-  font-weight: 500;
-  white-space: nowrap;
-  color: var(--color-fd-foreground);
-  transition: background-color 150ms var(--ease-smooth);
-}
-
-@media (hover: hover) {
-  .hero-secondary:hover {
-    background-color: color-mix(in oklab, var(--color-fd-foreground) 9%, var(--color-fd-muted));
-  }
-}
-
-.hero-secondary:active {
-  background-color: color-mix(in oklab, var(--color-fd-foreground) 14%, var(--color-fd-muted));
-}
-
-/* Leading marks (docs book, GitHub) share one 16px optical size. */
-.hero-secondary svg {
-  width: 1rem;
-  height: 1rem;
-  flex-shrink: 0;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .hero-secondary {
-    transition: none;
-  }
-}
-
-@media (width >= 40rem) {
-  .hero-cta-row {
-    flex-direction: row;
-    justify-content: space-between;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .install-tab {
-    transition: none;
-  }
 }
 
 /* Corner mapping: controls are pills (search triggers and their key caps,
@@ -1011,90 +621,6 @@
 /* Semantic classes for markup that repeats on the landing: one short name in
    the HTML and RSC payload instead of a long utility string per instance. */
 @layer components {
-  /* A full-bleed run of bands: the ground paints edge to edge behind the
-   frame, and the overlay repaints the frame's two rules on the same pixels. */
-  .marketing-stretch {
-    position: relative;
-    isolation: isolate;
-  }
-
-  .marketing-stretch::before,
-  .marketing-stretch::after {
-    content: "";
-    position: absolute;
-    top: 0;
-    bottom: 0;
-    pointer-events: none;
-  }
-
-  .marketing-stretch::before {
-    left: calc(50% - 50vw);
-    right: calc(50% - 50vw);
-    z-index: -10;
-    background: inherit;
-  }
-
-  .marketing-stretch::after {
-    left: -1px;
-    right: -1px;
-    z-index: 10;
-    border-inline: 1px solid var(--marketing-line);
-  }
-
-  @media (width < 64rem) {
-    .marketing-stretch::after {
-      border-inline: 0;
-    }
-  }
-
-  .technical-caption {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: 0.5rem 1.5rem;
-    padding: 0.75rem 1rem;
-    color: var(--color-fd-muted-foreground);
-  }
-
-  .faq-item {
-    border-bottom: 1px solid var(--color-fd-border);
-    padding-block: 1.5rem;
-  }
-
-  .faq-q {
-    display: flex;
-    cursor: pointer;
-    list-style: none;
-    align-items: center;
-    gap: 1.5rem;
-    color: var(--color-fd-foreground);
-  }
-
-  .faq-q::marker {
-    content: "";
-  }
-
-  .faq-q::-webkit-details-marker {
-    display: none;
-  }
-
-  .faq-x {
-    margin-left: auto;
-    color: var(--color-fd-muted-foreground);
-    transition: transform 200ms var(--ease-smooth);
-  }
-
-  .faq-item[open] .faq-x {
-    transform: rotate(45deg);
-  }
-
-  .faq-a {
-    max-width: 62ch;
-    padding-top: 1rem;
-    color: var(--color-fd-muted-foreground);
-  }
-
   .skip-link {
     position: fixed;
     top: 1rem;
@@ -1120,332 +646,11 @@
     outline: 2px solid var(--color-fd-ring);
     outline-offset: 2px;
   }
-
-  @media (prefers-reduced-motion: reduce) {
-    .faq-x {
-      transition: none;
-    }
-  }
-}
-
-/* The banner's dither field: a tile of white pixel cells in scattered greys
-   (cached file, not an inline data URI), fading in toward the right edge. */
-.banner-dither {
-  position: absolute;
-  inset: 0;
-  z-index: -10;
-  pointer-events: none;
-  background-image: url("./dither-light.svg");
-  background-size: 24px 24px;
-  mask-image: linear-gradient(
-    to right,
-    transparent 0%,
-    transparent 18%,
-    rgb(0 0 0 / 35%) 42%,
-    rgb(0 0 0 / 75%) 70%,
-    black 100%
-  );
-}
-
-/* The footer is an intentionally permanent dark close, independent of the
-   reader's theme. Rebinding the same semantic tokens keeps every child on the
-   design system instead of scattering one-off white/black utilities. */
-.marketing-dark-footer {
-  --color-fd-background: oklch(0.1405 0.004 285.8);
-  --color-fd-foreground: oklch(0.9848 0 0);
-  --color-fd-muted-foreground: oklch(0.7119 0.013 286.1);
-  --color-fd-primary: oklch(1 0 0);
-  --color-marketing-paper: oklch(0.1405 0.004 285.8);
-  --color-marketing-raise: oklch(0.168 0.006 285.7);
-  --color-marketing-line: rgb(255 255 255 / 12%);
-  --marketing-paper: oklch(0.1405 0.004 285.8);
-  --marketing-raise: oklch(0.168 0.006 285.7);
-  --marketing-line: rgb(255 255 255 / 12%);
-  background-color: oklch(0.1405 0.004 285.8);
-  color: oklch(0.9848 0 0);
-  color-scheme: dark;
-}
-
-/* Footer colors are deliberately concrete rather than inherited Tailwind
-   theme utilities. Production CSS optimization can flatten theme aliases at
-   their declaration scope; these roles keep the permanent dark close stable
-   in both the light and dark page themes. */
-.marketing-dark-footer,
-.marketing-dark-footer .footer-frame,
-.marketing-dark-footer .footer-rule-grid {
-  border-color: rgb(255 255 255 / 12%);
-}
-
-.marketing-dark-footer .footer-rule-grid {
-  background-color: rgb(255 255 255 / 12%);
-}
-
-.marketing-dark-footer .footer-surface {
-  background-color: oklch(0.1405 0.004 285.8);
-}
-
-.marketing-dark-footer .footer-foreground {
-  color: oklch(0.9848 0 0);
-}
-
-.marketing-dark-footer .footer-muted {
-  color: oklch(0.7119 0.013 286.1);
-}
-
-.marketing-dark-footer .footer-wordmark {
-  color: rgb(255 255 255 / 32%);
-}
-
-/* The mini TUI figures share a four-second slot each. Cards are offset onto
-   a common 12s/24s/36s timeline, so only one performance plays at a time.
-   Diagram state changes land with the named cursor's action (tui-cursor.tsx). */
-.tui-motion-before,
-.tui-motion-after {
-  animation-delay: var(--mockup-delay);
-  animation-timing-function: linear;
-  animation-iteration-count: infinite;
-  animation-fill-mode: both;
-}
-
-.tui-motion-after {
-  opacity: 0;
-}
-
-[data-motion-count="3"] :is(.tui-motion-before, .tui-motion-after) {
-  animation-duration: 12s;
-}
-
-[data-motion-count="6"] :is(.tui-motion-before, .tui-motion-after) {
-  animation-duration: 24s;
-}
-
-[data-motion-count="9"] :is(.tui-motion-before, .tui-motion-after) {
-  animation-duration: 36s;
-}
-
-.tui-motion-before {
-  animation-name: tui-motion-before-3;
-}
-
-.tui-motion-after {
-  animation-name: tui-motion-after-3;
-}
-
-[data-motion-count="6"] .tui-motion-before {
-  animation-name: tui-motion-before-6;
-}
-
-[data-motion-count="6"] .tui-motion-after {
-  animation-name: tui-motion-after-6;
-}
-
-[data-motion-count="9"] .tui-motion-before {
-  animation-name: tui-motion-before-9;
-}
-
-[data-motion-count="9"] .tui-motion-after {
-  animation-name: tui-motion-after-9;
-}
-
-@keyframes tui-motion-before-3 {
-  0%,
-  9% {
-    opacity: 1;
-  }
-  13%,
-  29% {
-    opacity: 0;
-  }
-  33%,
-  100% {
-    opacity: 1;
-  }
-}
-
-@keyframes tui-motion-after-3 {
-  0%,
-  9% {
-    opacity: 0;
-  }
-  13%,
-  29% {
-    opacity: 1;
-  }
-  33%,
-  100% {
-    opacity: 0;
-  }
-}
-
-@keyframes tui-motion-before-6 {
-  0%,
-  4.5% {
-    opacity: 1;
-  }
-  6.5%,
-  14.5% {
-    opacity: 0;
-  }
-  16.5%,
-  100% {
-    opacity: 1;
-  }
-}
-
-@keyframes tui-motion-after-6 {
-  0%,
-  4.5% {
-    opacity: 0;
-  }
-  6.5%,
-  14.5% {
-    opacity: 1;
-  }
-  16.5%,
-  100% {
-    opacity: 0;
-  }
-}
-
-@keyframes tui-motion-before-9 {
-  0%,
-  3% {
-    opacity: 1;
-  }
-  4.3%,
-  9.8% {
-    opacity: 0;
-  }
-  11.1%,
-  100% {
-    opacity: 1;
-  }
-}
-
-@keyframes tui-motion-after-9 {
-  0%,
-  3% {
-    opacity: 0;
-  }
-  4.3%,
-  9.8% {
-    opacity: 1;
-  }
-  11.1%,
-  100% {
-    opacity: 0;
-  }
-}
-
-/* Match the queue rules' specificity, or their animation-name keeps the swap
-   running under reduced motion. */
-@media (prefers-reduced-motion: reduce) {
-  .tui-motion-before,
-  [data-motion-count] .tui-motion-before {
-    display: none;
-  }
-
-  .tui-motion-after,
-  [data-motion-count] .tui-motion-after {
-    opacity: 1;
-    animation: none;
-  }
-}
-
-/* Marketing motion roles keep the rendered HTML compact and ensure every
-   interaction shares the same duration, easing, and input-mode behavior. */
-@keyframes marketing-enter {
-  from {
-    opacity: 0;
-    transform: translateY(0.5rem);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-
-@keyframes marketing-feedback-enter {
-  from {
-    opacity: 0;
-    transform: scale(0.95);
-  }
-  to {
-    opacity: 1;
-    transform: scale(1);
-  }
-}
-
-.marketing-enter,
-.marketing-enter-fast,
-.marketing-faq-answer,
-.marketing-feedback-enter {
-  animation: marketing-enter 260ms var(--ease-out-fluid) both;
-}
-
-.marketing-enter-fast {
-  animation-duration: 150ms;
-}
-
-.marketing-enter-step-2 {
-  animation-delay: 50ms;
-}
-
-.marketing-enter-step-3 {
-  animation-delay: 100ms;
-}
-
-.marketing-enter-step-4 {
-  animation-delay: 150ms;
-}
-
-.marketing-enter-step-5 {
-  animation-delay: 210ms;
-}
-
-.marketing-faq-answer {
-  animation-name: marketing-enter;
-}
-
-/* Inline commands in FAQ answers: one step under the body size, so the mono
-   face does not read heavier than the sentence around it. */
-.marketing-faq-answer code {
-  font-size: 0.9em;
-}
-
-.marketing-feedback-enter {
-  animation-name: marketing-feedback-enter;
-  animation-duration: 150ms;
 }
 
 .marketing-link-action,
 .marketing-logo-action {
   transition: opacity 150ms var(--ease-smooth);
-}
-
-.marketing-copy-action {
-  transition:
-    color 150ms var(--ease-smooth),
-    background-color 150ms var(--ease-smooth),
-    border-color 150ms var(--ease-smooth),
-    box-shadow 150ms var(--ease-smooth),
-    opacity 150ms var(--ease-smooth),
-    transform 150ms var(--ease-smooth);
-}
-
-.marketing-pill-action {
-  transition:
-    color 150ms var(--ease-smooth),
-    background-color 150ms var(--ease-smooth),
-    border-color 150ms var(--ease-smooth),
-    box-shadow 150ms var(--ease-smooth),
-    opacity 150ms var(--ease-smooth);
-}
-
-.marketing-color-action,
-.marketing-banner-link-action,
-.marketing-wordmark-action {
-  transition: color 150ms var(--ease-smooth);
 }
 
 .marketing-transform-action,
@@ -1461,50 +666,9 @@
   .marketing-link-action:hover {
     opacity: 0.65;
   }
-
-  .marketing-logo-action:hover {
-    opacity: 0.78;
-  }
-
-  .marketing-copy-action:hover {
-    opacity: 0.9;
-  }
-
-  .marketing-pill-action:hover {
-    background-color: var(--color-fd-accent);
-  }
-
-  .marketing-color-action:hover {
-    color: var(--color-fd-muted-foreground);
-  }
-
-  .marketing-banner-link-action:hover {
-    color: white;
-  }
-
-  .marketing-wordmark-action:hover {
-    color: rgb(255 255 255 / 45%);
-  }
-
-  .group:hover .marketing-transform-action {
-    transform: translate(1px, -1px);
-  }
-}
-
-@media (prefers-reduced-motion: no-preference) {
-  .marketing-copy-action:active {
-    transform: scale(0.97);
-  }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .marketing-enter,
-  .marketing-enter-fast,
-  .marketing-faq-answer,
-  .marketing-feedback-enter {
-    animation: none;
-  }
-
   .marketing-link-action,
   .marketing-logo-action,
   .marketing-copy-action,

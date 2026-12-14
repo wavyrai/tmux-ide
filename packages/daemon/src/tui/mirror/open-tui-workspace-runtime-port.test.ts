@@ -1,5 +1,8 @@
 import { createTerminalFastLane } from "../../../../daemon-client/src/terminal-fast-lane.ts";
-import { STOCK_CAPTURE_TAB_UNAVAILABLE } from "@tmux-ide/contracts";
+import {
+  STOCK_CAPTURE_TAB_UNAVAILABLE,
+  TERMINAL_DELIVERY_PIPELINING_CAPABILITY_VERSION,
+} from "@tmux-ide/contracts";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
@@ -510,6 +513,55 @@ describe("OpenTUI WorkspaceClient runtime port", () => {
     await port.close();
   });
 
+  it("accepts a pane whose delivery is announced after the layout and another pane's seed (#585)", async () => {
+    // The daemon opens a stream without a pane whose delivery still fails and
+    // announces that pane seconds later.
+    const test = rig(false);
+    let options!: OpenPaneStreamClientOptions;
+    test.openPaneStream.mockImplementationOnce(async (_expected, next) => {
+      options = next as OpenPaneStreamClientOptions;
+      options.onNegotiated(PANE_A, { accepted: true, negotiated: negotiated() });
+      return test.client;
+    });
+    let settled = false;
+    const opening = connectOpenTuiWorkspaceRuntimePort({
+      inventory: inventory(),
+      routing: test.routing,
+    }).then((port) => {
+      settled = true;
+      return port;
+    });
+    await vi.waitFor(() => expect(options).toBeDefined());
+    options.onLayout?.({
+      type: "layout",
+      semanticWindowId: "window.main",
+      windowName: "main",
+      currentWindow: true,
+      cols: 120,
+      rows: 40,
+      zoomed: false,
+      paneBorderStatus: "off",
+      panes: [
+        { pane: PANE_A, left: 0, top: 0, width: 60, height: 40, active: true },
+        { pane: PANE_B, left: 60, top: 0, width: 60, height: 40, active: false },
+      ],
+    });
+    const first = seedDelivery(PANE_A, blankTerminalReplicaSnapshot(4, 2), "301");
+    options.onTerminalDelivery(PANE_A, first.envelope);
+    for (const chunk of first.chunks) options.onTerminalDelivery(PANE_A, chunk);
+    await Promise.resolve();
+    expect(settled).toBe(false);
+
+    options.onNegotiated(PANE_B, { accepted: true, negotiated: negotiated() });
+    const second = seedDelivery(PANE_B, blankTerminalReplicaSnapshot(4, 2), "302");
+    options.onTerminalDelivery(PANE_B, second.envelope);
+    for (const chunk of second.chunks) options.onTerminalDelivery(PANE_B, chunk);
+    const port = await opening;
+    expect(test.client.close).not.toHaveBeenCalled();
+    expect(port.getLayout()).toMatchObject({ panes: [{ pane: PANE_A }, { pane: PANE_B }] });
+    await port.close();
+  });
+
   it.each([undefined, "window.final"])(
     "opens visible panes and retains latest scoped fit %s while a hidden seed arrives",
     async (finalWindow) => {
@@ -785,6 +837,39 @@ describe("OpenTUI WorkspaceClient runtime port", () => {
     await port.close();
   });
 
+  it("refuses a session over the stream's pane limit before it asks the daemon (#585)", async () => {
+    const test = rig();
+    const panes = Array.from({ length: 26 }, (_, index) => `pane.p${index}`).sort((left, right) =>
+      left.localeCompare(right),
+    );
+    const opening = connectOpenTuiWorkspaceRuntimePort({
+      inventory: inventory(panes),
+      routing: test.routing,
+    });
+    await expect(opening).rejects.toMatchObject({
+      code: "pane-limit-exceeded",
+      panes: 26,
+      limit: 24,
+    });
+    expect(test.openPaneStream).not.toHaveBeenCalled();
+  });
+
+  it("still opens a session with exactly the stream's pane limit", async () => {
+    const test = rig(false);
+    const controller = new AbortController();
+    const panes = Array.from({ length: 24 }, (_, index) => `pane.p${index}`).sort((left, right) =>
+      left.localeCompare(right),
+    );
+    const opening = connectOpenTuiWorkspaceRuntimePort({
+      inventory: inventory(panes),
+      routing: test.routing,
+      signal: controller.signal,
+    });
+    await vi.waitFor(() => expect(test.openPaneStream).toHaveBeenCalledOnce());
+    controller.abort(new Error("done"));
+    await expect(opening).rejects.toThrow("done");
+  });
+
   it("aborts a negotiated but incoherent physical connection", async () => {
     const test = rig(false);
     const controller = new AbortController();
@@ -847,6 +932,10 @@ describe("OpenTUI WorkspaceClient runtime port", () => {
       viewerMode: "interactive",
       terminalDelivery: { encodings: ["semantic-compact-v1", "semantic-v1"] },
     });
+    // Capability 124: the endpoint holds pipelined patches, so it asks for them.
+    expect(test.options().stream.terminalDelivery?.protocolVersions).toContain(
+      TERMINAL_DELIVERY_PIPELINING_CAPABILITY_VERSION,
+    );
     expect(test.options().hostClientId).toBe(OPEN_TUI_HOST_CLIENT_ID);
     expect(test.options()).not.toHaveProperty("onTerminalFrameArrival");
     expect(test.options()).not.toHaveProperty("onInputTransportStage");
@@ -1522,6 +1611,7 @@ describe("OpenTUI WorkspaceClient runtime port", () => {
       placementSeedBytes: number;
       placementPatchBytes: number;
       maxHeartbeatDelayMs: number;
+      maxBlockedLoopCpuMs: number;
       deliveryCount: number;
       ackCount: number;
       finalHashExact: boolean;
@@ -1538,10 +1628,13 @@ describe("OpenTUI WorkspaceClient runtime port", () => {
     expect(measurement.placementPatchBytes).toBeGreaterThan(2 * 1_024 * 1_024);
     expect(measurement.placementSeedBytes).toBeLessThan(16 * 1_024 * 1_024);
     expect(measurement.placementPatchBytes).toBeLessThan(16 * 1_024 * 1_024);
-    // This max includes time the child is descheduled by the host. Shared
-    // Node 22 runners can miss one 33 ms frame even though compact delivery
-    // adoption performs no measured synchronous work (asserted below).
-    expect(measurement.maxHeartbeatDelayMs).toBeLessThanOrEqual(60);
+    // The longest stretch of main-thread work between two heartbeats, in CPU
+    // time: a busy runner that deschedules the child adds wall time, not CPU
+    // time (#867). The wall-clock max is in the message for comparison.
+    expect(
+      measurement.maxBlockedLoopCpuMs,
+      `wall-clock max ${measurement.maxHeartbeatDelayMs} ms`,
+    ).toBeLessThanOrEqual(60);
     expect(measurement.deliveryCount).toBe(5);
     expect(measurement.ackCount).toBe(5);
     expect(measurement.finalHashExact).toBe(true);
@@ -1578,6 +1671,7 @@ describe("OpenTUI WorkspaceClient runtime port", () => {
         explicitGcAvailable: boolean;
         explicitCollectionsDuringWorkload: number;
         maxHeartbeatDelayMs: number;
+        maxBlockedLoopCpuMs: number;
         p99HeartbeatDelayMs: number;
         peakRssBytes: number;
         peakHeapBytes: number;
@@ -1620,13 +1714,17 @@ describe("OpenTUI WorkspaceClient runtime port", () => {
       expect(measurement.explicitCollectionsDuringWorkload).toBe(retainedMemory ? 24 : 0);
       expect(measurement.workloadMinBytes).toBeGreaterThan(512 * 1_024);
       expect(measurement.workloadMaxBytes).toBeLessThan(1_024 * 1_024);
-      // Shared CI hosts show occasional ~70 ms natural-GC/scheduling tails.
       // Keep a 60 ms p99 target and cap isolated stalls at 100 ms for this
       // history replay workload; this is not a direct typing-latency budget.
-      // Deterministic adoption/allocation checks below remain unchanged.
+      // The cap is on main-thread CPU time between two turns of a 1 ms timer,
+      // so a GC pause or a synchronous decode counts in full, but time the
+      // runner deschedules the child does not: the wall-clock max read 105
+      // and 116 ms on CI with no code change (#867). One descheduled sample
+      // barely moves the p99. Deterministic adoption/allocation checks below
+      // remain unchanged.
       if (!retainedMemory) {
-        expect(measurement.p99HeartbeatDelayMs).toBeLessThanOrEqual(60);
-        expect(measurement.maxHeartbeatDelayMs).toBeLessThanOrEqual(100);
+        expect(measurement.p99HeartbeatDelayMs, memoryEvidence).toBeLessThanOrEqual(60);
+        expect(measurement.maxBlockedLoopCpuMs, memoryEvidence).toBeLessThanOrEqual(100);
       }
       expect(measurement.peakRssBytes, memoryEvidence).toBeLessThan(1_073_741_824);
       expect(measurement.peakHeapBytes, memoryEvidence).toBeLessThan(536_870_912);
@@ -2801,4 +2899,273 @@ describe("invalid coalesced delivery admission", () => {
         }
       });
     }
+});
+
+describe("review-454: TUI endpoint under pipelined daemon patches", () => {
+  it("R454-T1 accepts a patch based on a cooperatively decoding patch (what #454 sends)", async () => {
+    const test = rig(true, false, "semantic-compact-v1");
+    const port = await connectOpenTuiWorkspaceRuntimePort({
+      inventory: inventory(),
+      routing: test.routing,
+    });
+    const subscription = await port.subscribeTerminal({
+      workspaceName: WORKSPACE,
+      semanticPaneId: PANE_A,
+    });
+    let state = blankTerminalReplicaSnapshot(132, 41);
+    subscription.onUpdate((update: CanonicalTerminalReplicaUpdate) => {
+      if (update.type === "terminal.patch") state = applyTerminalReplicaPatch(state, update.patch);
+    });
+    test.client.ack.mockClear();
+    test.client.nack.mockClear();
+    test.client.close.mockClear();
+    const first = compactHistoryPatchDelivery(state, 0, 1, uniqueHistoryRows(0, 2_000), "401");
+    const second = compactHistoryPatchDelivery(
+      first.next,
+      1,
+      2,
+      uniqueHistoryRows(2_000, 3),
+      "402",
+    );
+    // The daemon hands A's envelope and every chunk to the socket, then pipelines B on A.
+    test.options().onTerminalDelivery(PANE_A, first.envelope);
+    for (const chunk of first.chunks) test.options().onTerminalDelivery(PANE_A, chunk);
+    expect(test.client.ack).not.toHaveBeenCalled(); // A is decoding cooperatively
+    test.options().onTerminalDelivery(PANE_A, second.envelope);
+    for (const chunk of second.chunks) test.options().onTerminalDelivery(PANE_A, chunk);
+    // Both decode cooperatively; under load that can take seconds.
+    await vi.waitFor(
+      () => expect(test.client.ack.mock.calls.length + test.client.close.mock.calls.length).toBe(2),
+      { timeout: 50_000, interval: 50 },
+    );
+    expect(test.client.close).not.toHaveBeenCalled();
+    expect(test.client.nack).not.toHaveBeenCalled();
+    expect(test.client.ack.mock.calls.map(([ack]) => ack.transactionId)).toEqual([
+      first.envelope.transactionId,
+      second.envelope.transactionId,
+    ]);
+  }, 60_000);
+
+  it("holds a pipelined patch behind a frozen subscription's unsettled flight, then ACKs both in order", async () => {
+    const test = rig(true, false, "semantic-compact-v1");
+    const port = await connectOpenTuiWorkspaceRuntimePort({
+      inventory: inventory(),
+      routing: test.routing,
+    });
+    const subscription = await port.subscribeTerminal({
+      workspaceName: WORKSPACE,
+      semanticPaneId: PANE_A,
+    });
+    let state = blankTerminalReplicaSnapshot(132, 41);
+    subscription.onUpdate((update: CanonicalTerminalReplicaUpdate) => {
+      if (update.type === "terminal.patch") state = applyTerminalReplicaPatch(state, update.patch);
+    });
+    test.client.ack.mockClear();
+    test.client.nack.mockClear();
+    test.client.close.mockClear();
+    const first = compactHistoryPatchDelivery(state, 0, 1, uniqueHistoryRows(0, 2), "411");
+    const second = compactHistoryPatchDelivery(first.next, 1, 2, uniqueHistoryRows(2, 2), "412");
+    subscription.freeze();
+    test.options().onTerminalDelivery(PANE_A, first.envelope);
+    for (const chunk of first.chunks) test.options().onTerminalDelivery(PANE_A, chunk);
+    test.options().onTerminalDelivery(PANE_A, second.envelope);
+    for (const chunk of second.chunks) test.options().onTerminalDelivery(PANE_A, chunk);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(test.client.ack).not.toHaveBeenCalled();
+    expect(test.client.nack).not.toHaveBeenCalled();
+    expect(test.client.close).not.toHaveBeenCalled();
+    subscription.thaw();
+    await vi.waitFor(() => expect(test.client.ack).toHaveBeenCalledTimes(2), { timeout: 20_000 });
+    expect(test.client.ack.mock.calls.map(([ack]) => ack.transactionId)).toEqual([
+      first.envelope.transactionId,
+      second.envelope.transactionId,
+    ]);
+    expect(state).toEqual(second.next);
+    expect(test.client.nack).not.toHaveBeenCalled();
+  }, 60_000);
+
+  it("R454-T3 holds a pipelined patch arriving after the decode settled behind a frozen subscription's unsettled flight, then ACKs both in order", async () => {
+    const test = rig(true, false, "semantic-compact-v1");
+    const port = await connectOpenTuiWorkspaceRuntimePort({
+      inventory: inventory(),
+      routing: test.routing,
+    });
+    const subscription = await port.subscribeTerminal({
+      workspaceName: WORKSPACE,
+      semanticPaneId: PANE_A,
+    });
+    let state = blankTerminalReplicaSnapshot(132, 41);
+    subscription.onUpdate((update: CanonicalTerminalReplicaUpdate) => {
+      if (update.type === "terminal.patch") state = applyTerminalReplicaPatch(state, update.patch);
+    });
+    test.client.ack.mockClear();
+    test.client.nack.mockClear();
+    test.client.close.mockClear();
+    const first = compactHistoryPatchDelivery(state, 0, 1, uniqueHistoryRows(0, 2), "411");
+    const second = compactHistoryPatchDelivery(first.next, 1, 2, uniqueHistoryRows(2, 2), "412");
+    subscription.freeze();
+    test.options().onTerminalDelivery(PANE_A, first.envelope);
+    for (const chunk of first.chunks) test.options().onTerminalDelivery(PANE_A, chunk);
+    // The first flight has decoded and now waits only for the frozen subscriber.
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    test.options().onTerminalDelivery(PANE_A, second.envelope);
+    for (const chunk of second.chunks) test.options().onTerminalDelivery(PANE_A, chunk);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(test.client.ack).not.toHaveBeenCalled();
+    expect(test.client.nack).not.toHaveBeenCalled();
+    expect(test.client.close).not.toHaveBeenCalled();
+    subscription.thaw();
+    await vi.waitFor(() => expect(test.client.ack).toHaveBeenCalledTimes(2), { timeout: 20_000 });
+    expect(test.client.ack.mock.calls.map(([ack]) => ack.transactionId)).toEqual([
+      first.envelope.transactionId,
+      second.envelope.transactionId,
+    ]);
+    expect(state).toEqual(second.next);
+    expect(test.client.nack).not.toHaveBeenCalled();
+  }, 60_000);
+
+  it("NACKs a queued patch as a gap after the flight before it fails, keeping the connection", async () => {
+    const test = rig(true, false, "semantic-compact-v1");
+    const port = await connectOpenTuiWorkspaceRuntimePort({
+      inventory: inventory(),
+      routing: test.routing,
+    });
+    const subscription = await port.subscribeTerminal({
+      workspaceName: WORKSPACE,
+      semanticPaneId: PANE_A,
+    });
+    subscription.onUpdate(() => {});
+    test.client.ack.mockClear();
+    test.client.nack.mockClear();
+    test.client.close.mockClear();
+    const state = blankTerminalReplicaSnapshot(132, 41);
+    const first = compactHistoryPatchDelivery(state, 0, 1, uniqueHistoryRows(0, 2_000), "421");
+    const second = compactHistoryPatchDelivery(
+      first.next,
+      1,
+      2,
+      uniqueHistoryRows(2_000, 3),
+      "422",
+    );
+    // A's canonical hash is wrong: its cooperative decode fails after B is queued.
+    const broken = { ...first.envelope, canonicalStateHash: second.envelope.canonicalStateHash };
+    test.options().onTerminalDelivery(PANE_A, broken);
+    for (const chunk of first.chunks) test.options().onTerminalDelivery(PANE_A, chunk);
+    test.options().onTerminalDelivery(PANE_A, second.envelope);
+    for (const chunk of second.chunks) test.options().onTerminalDelivery(PANE_A, chunk);
+    await vi.waitFor(() => expect(test.client.nack).toHaveBeenCalledTimes(2), { timeout: 50_000 });
+    expect(test.client.nack.mock.calls.map(([nack]) => [nack.transactionId, nack.reason])).toEqual([
+      [first.envelope.transactionId, "decode-failed"],
+      [second.envelope.transactionId, "gap"],
+    ]);
+    expect(test.client.ack).not.toHaveBeenCalled();
+    expect(test.client.close).not.toHaveBeenCalled();
+  }, 60_000);
+});
+
+describe("review-454b: TUI queue bounds", () => {
+  const cursorPatch = (previous: ReturnType<typeof blankTerminalReplicaSnapshot>) =>
+    applyTerminalReplicaPatch(previous, {
+      rows: [],
+      cursor: { ...previous.cursor, x: 1 },
+      modes: previous.modes,
+      placements: previous.placements,
+      bootstrap: previous.bootstrap,
+    });
+
+  async function open() {
+    const test = rig(true, false, "semantic-compact-v1");
+    const port = await connectOpenTuiWorkspaceRuntimePort({
+      inventory: inventory(),
+      routing: test.routing,
+    });
+    const subscription = await port.subscribeTerminal({
+      workspaceName: WORKSPACE,
+      semanticPaneId: PANE_A,
+    });
+    subscription.onUpdate(() => {});
+    test.client.ack.mockClear();
+    test.client.nack.mockClear();
+    test.client.close.mockClear();
+    return { test, port, subscription };
+  }
+  const send = (
+    test: ReturnType<typeof rig>,
+    d: { envelope: TerminalDeliveryEnvelope; chunks: unknown[] },
+  ) => {
+    test.options().onTerminalDelivery(PANE_A, d.envelope);
+    for (const chunk of d.chunks) test.options().onTerminalDelivery(PANE_A, chunk as never);
+  };
+
+  it("RB1 holds a pipelined patch behind a synchronously decoded, unsettled (frozen) flight", async () => {
+    const { test, subscription } = await open();
+    // The rig's seed is 4x2; a patch this small decodes synchronously.
+    const blank = blankTerminalReplicaSnapshot(4, 2);
+    const a = patchDelivery(PANE_A, blank, 0, 1, "501", "semantic-compact-v1");
+    const b = patchDelivery(PANE_A, cursorPatch(blank), 1, 2, "502", "semantic-compact-v1");
+    subscription.freeze();
+    send(test, a);
+    send(test, b);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(test.client.nack).not.toHaveBeenCalled();
+    expect(test.client.close).not.toHaveBeenCalled();
+    expect(test.client.ack).not.toHaveBeenCalled();
+    subscription.thaw();
+    await vi.waitFor(() => expect(test.client.ack).toHaveBeenCalledTimes(2), { timeout: 20_000 });
+    expect(test.client.ack.mock.calls.map(([ack]) => ack.transactionId)).toEqual([
+      a.envelope.transactionId,
+      b.envelope.transactionId,
+    ]);
+    expect(test.client.nack).not.toHaveBeenCalled();
+  }, 60_000);
+
+  it("RB2 a fourth unacknowledged delivery is not queued (depth bound)", async () => {
+    const { test, port } = await open();
+    const blank = blankTerminalReplicaSnapshot(132, 41);
+    const a = compactHistoryPatchDelivery(blank, 0, 1, uniqueHistoryRows(0, 2_000), "511");
+    const b = compactHistoryPatchDelivery(a.next, 1, 2, uniqueHistoryRows(2_000, 1), "512");
+    const c = compactHistoryPatchDelivery(b.next, 2, 3, uniqueHistoryRows(2_001, 1), "513");
+    const d = compactHistoryPatchDelivery(c.next, 3, 4, uniqueHistoryRows(2_002, 1), "514");
+    send(test, a);
+    send(test, b);
+    send(test, c);
+    expect(test.client.close).not.toHaveBeenCalled();
+    send(test, d);
+    await port.closed;
+    expect(test.client.close).toHaveBeenCalledOnce();
+  }, 60_000);
+
+  it("RB3 a patch not based on the newest flight is not queued", async () => {
+    const { test, port } = await open();
+    const blank = blankTerminalReplicaSnapshot(132, 41);
+    const a = compactHistoryPatchDelivery(blank, 0, 1, uniqueHistoryRows(0, 2_000), "521");
+    const wrong = compactHistoryPatchDelivery(a.next, 0, 2, uniqueHistoryRows(2_000, 1), "522");
+    send(test, a);
+    send(test, wrong);
+    await port.closed;
+    expect(test.client.close).toHaveBeenCalledOnce();
+    expect(test.client.ack).not.toHaveBeenCalled();
+  }, 60_000);
+
+  it("RB4 three pipelined patches with a cooperative head all apply and ACK in order", async () => {
+    const { test } = await open();
+    const blank = blankTerminalReplicaSnapshot(132, 41);
+    const a = compactHistoryPatchDelivery(blank, 0, 1, uniqueHistoryRows(0, 2_000), "531");
+    const b = compactHistoryPatchDelivery(a.next, 1, 2, uniqueHistoryRows(2_000, 2_000), "532");
+    const c = compactHistoryPatchDelivery(b.next, 2, 3, uniqueHistoryRows(4_000, 1), "533");
+    send(test, a);
+    send(test, b);
+    send(test, c);
+    await vi.waitFor(
+      () => expect(test.client.ack.mock.calls.length + test.client.close.mock.calls.length).toBe(3),
+      { timeout: 50_000, interval: 50 },
+    );
+    expect(test.client.close).not.toHaveBeenCalled();
+    expect(test.client.nack).not.toHaveBeenCalled();
+    expect(test.client.ack.mock.calls.map(([ack]) => ack.transactionId)).toEqual([
+      a.envelope.transactionId,
+      b.envelope.transactionId,
+      c.envelope.transactionId,
+    ]);
+  }, 60_000);
 });

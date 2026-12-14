@@ -130,6 +130,36 @@ describe("application-shell resource projector", () => {
     ).toBe("codex");
   });
 
+  it("takes a chat pane's harness from its chat badge, whatever its command and title (#892)", () => {
+    const chatPane = {
+      ...liveSession().panes[0],
+      currentCommand: "node",
+      title: "tmux-ide chat",
+      name: null,
+      role: null,
+      type: null,
+    };
+    expect(harnessForPane(chatPane)).toBe("custom");
+    expect(harnessForPane({ ...chatPane, chatHarness: "claude-code" })).toBe("claude-code");
+    // Any other chat agent reads as custom, even where the title or name says Claude or Codex.
+    expect(
+      harnessForPane({
+        ...chatPane,
+        chatHarness: "custom",
+        title: "Claude Code",
+        name: "claude",
+        agentKind: "claude",
+        teamMemberName: "worker",
+      }),
+    ).toBe("custom");
+    expect(harnessForPane({ ...chatPane, chatHarness: "custom", currentCommand: "codex" })).toBe(
+      "custom",
+    );
+    // No badge keeps today's behaviour.
+    expect(harnessForPane({ ...chatPane, chatHarness: null, name: "claude" })).toBe("claude-code");
+    expect(harnessForPane({ ...chatPane, chatHarness: null, agentKind: "codex" })).toBe("codex");
+  });
+
   it("projects a process-tree detected version-shaped Claude pane into the sidebar", () => {
     const session = {
       ...liveSession(),
@@ -884,20 +914,20 @@ describe("GET /api/project/:name/application-shell", () => {
       },
     });
 
-    const denied = await app.request("/api/project/product/application-shell", {
-      headers: { origin: "https://desktop.invalid" },
-    });
+    // No Origin: these are the app's and CLI's requests. A page on another
+    // origin is refused before the credential check (#912).
+    const denied = await app.request("/api/project/product/application-shell");
     expect(denied.status).toBe(401);
+    const fromPage = await app.request("/api/project/product/application-shell", {
+      headers: { authorization: "Bearer secret", origin: "https://desktop.invalid" },
+    });
+    expect(fromPage.status).toBe(403);
 
     const beforeCompatibility = getCompatibilityMetrics().applicationShellV1Requests;
     const legacyResponse = await app.request("/api/project/product/application-shell?version=1", {
-      headers: {
-        authorization: "Bearer secret",
-        origin: "https://desktop.invalid",
-      },
+      headers: { authorization: "Bearer secret" },
     });
     expect(legacyResponse.status).toBe(200);
-    expect(legacyResponse.headers.get("access-control-allow-origin")).toBe("*");
     expect(legacyResponse.headers.get("deprecation")).toBe("true");
     expect(legacyResponse.headers.get("sunset")).toBe("Mon, 01 Feb 2027 00:00:00 GMT");
     expect(legacyResponse.headers.get("x-tmux-ide-compatibility")).toBe("application-shell-v1");
@@ -908,10 +938,7 @@ describe("GET /api/project/:name/application-shell", () => {
     expect(Object.hasOwn(legacy.resource, "terminalInventory")).toBe(false);
 
     const currentResponse = await app.request("/api/project/product/application-shell", {
-      headers: {
-        authorization: "Bearer secret",
-        origin: "https://desktop.invalid",
-      },
+      headers: { authorization: "Bearer secret" },
     });
     expect(currentResponse.status).toBe(200);
     const current = ApplicationShellResourceV3SchemaZ.parse(await currentResponse.json());

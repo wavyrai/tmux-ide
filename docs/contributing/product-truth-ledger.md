@@ -89,25 +89,26 @@ Do **not** use `tui/mirror/application-keybindings.ts` or
 
 ## Workspace file (`.tmux-ide/workspace.yml`)
 
-| Feature                                                                                                  | Source                                                       | Status      | Docs page     |
-| -------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------ | ----------- | ------------- |
-| `terminal.rows` / panes / `before` / theme                                                               | `packages/contracts/src/workspace-config.ts`                 | shipped     | configuration |
-| Widget pane `type:` (explorer, changes, preview, config, sidebar) — programs that run inside a tmux pane | `widgets/resolve.ts`, `packages/contracts/src/ide-config.ts` | shipped     | configuration |
-| `app.views` (home, terminals, files, diff, missions)                                                     | `packages/contracts/src/workspace-config.ts`                 | schema-only | configuration |
-| `harnesses`, `agents`, `missions` blocks                                                                 | `packages/contracts/src/workspace-config.ts`                 | schema-only | configuration |
-| Templates (`init --template`)                                                                            | `templates/`, `bin/cli.ts`                                   | shipped     | templates     |
-| Legacy `ide.yml` + `migrate`                                                                             | `bin/cli.ts`                                                 | shipped     | configuration |
+| Feature                                                                                                  | Source                                                       | Status      | Docs page                              |
+| -------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------ | ----------- | -------------------------------------- |
+| `terminal.rows` / panes / `before` / theme                                                               | `packages/contracts/src/workspace-config.ts`                 | shipped     | configuration, configuration-reference |
+| Widget pane `type:` (explorer, changes, preview, config, sidebar) — programs that run inside a tmux pane | `widgets/resolve.ts`, `packages/contracts/src/ide-config.ts` | shipped     | configuration                          |
+| `app.views` (home, terminals, files, diff, missions)                                                     | `packages/contracts/src/workspace-config.ts`                 | schema-only | configuration, configuration-reference |
+| `harnesses`, `agents`, `missions` blocks                                                                 | `packages/contracts/src/workspace-config.ts`                 | schema-only | configuration, configuration-reference |
+| Templates (`init --template`)                                                                            | `templates/`, `bin/cli.ts`                                   | shipped     | templates                              |
+| Legacy `ide.yml` + `migrate`                                                                             | `bin/cli.ts`                                                 | shipped     | configuration                          |
 
 ## Global config (`~/.tmux-ide/config.json`)
 
-Truth: `lib/app-config.ts` (`AppConfig`, `DEFAULT_APP_CONFIG`). Override path:
+Truth: `lib/app-config.ts` (`parseAppConfig`, `DEFAULT_APP_CONFIG`) and, for
+`notifications.enabled`, `onBlocked`, `onDone` and `quietHours`,
+`tui/chrome/notify.ts` (`parseNotificationPrefs`). Override path:
 `TMUX_IDE_CONFIG`. Sections: `keys` (tmux chrome only), `theme`
-(`mode`, `preset`, `automaticContrast`, chrome tokens), `updater`,
-`notifications` (`toast`, `macos`, `terminal`, `delaySeconds`, `sound`),
-`restore`, `updates` (`check`, `manifests`), `welcome`, `integrations`,
-`worktrees`, `app` (`frontDoor`, `detachable`, `dragSelect`, `newAgentCwd`,
-`kittyKeys`). There is no `notifications.quietHours` and no in-app "settings"
-palette group in 2.9.3. Docs page: configuration (reference section).
+(`mode`, `preset`, `light`, `dark`, `automaticContrast`, chrome tokens),
+`updater`, `notifications`, `restore`, `updates` (`check`, `manifests`),
+`welcome`, `integrations`, `worktrees`, `app` (`frontDoor`, `detachable`,
+`dragSelect`, `newAgentCwd`, `kittyKeys`). Docs pages: configuration (how-to)
+and configuration-reference (every key, type and default).
 
 ## tmux chrome (`tmux-ide adopt`)
 
@@ -145,7 +146,7 @@ agents created from the app also start it (`lib/fleet-lifecycle-authority.ts`).
 
 ## Enforcement
 
-`docs/scripts/check-product-docs.mjs` (run by `pnpm docs:build`) checks:
+The website's build runs a product-docs check against these pages. It checks:
 
 - `commands.mdx`, `templates.mdx` and the current release page name the package version;
 - every public command in `tmux-ide --help` appears in `commands.mdx`;
@@ -158,5 +159,11 @@ agents created from the app also start it (`lib/fleet-lifecycle-authority.ts`).
   the unbound legacy keys (`F3`, `F4`, `F11`, `F12`);
 - `index.mdx` and `getting-started.mdx` never present a quarantined surface in bold;
 - no page uses an unrendered `mermaid` block;
+- every `icon:` key in a page's frontmatter or `meta.json` is one the website defines;
 - every internal `/docs/...` link and `#anchor` resolves to an existing page and heading;
 - no page uses the banned filler listed in the [writing guide](./writing-guide.md).
+
+In this repo, `packages/daemon/src/lib/__tests__/config-reference-docs.test.ts`
+holds `configuration-reference.mdx` to the workspace.yml schema and the
+config.json parsers: every key has a row, no row names another key, and each
+global default is the parser's own.

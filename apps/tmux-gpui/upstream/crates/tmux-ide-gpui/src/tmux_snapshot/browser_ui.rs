@@ -83,7 +83,7 @@ impl SnapshotView {
         }
         if self.browser_state.history_offset == 0
             && !event.modifiers.shift
-            && !self.offer_terminal_input(cx)
+            && !self.offer_terminal_pointer(cx)
         {
             self.wheel = Default::default();
             return;
@@ -141,9 +141,15 @@ impl SnapshotView {
         {
             return;
         }
-        // A reader pane (#756) takes every other key; nothing typed reaches `tmux-ide show`.
-        if self.reader_owns_input() {
-            self.reader_key(event, window, cx);
+        // A pane panel takes every other key; nothing typed reaches the program below it.
+        if self.panel_owns_input() {
+            self.panel_key(event, window, cx);
+            return;
+        }
+        // A key that bubbled up from a field inside the terminal element (a
+        // panel's own field, whose pane is no longer the selected one) is
+        // that field's, never the selected pane's (#865 review item 4).
+        if !self.terminal_focus.is_focused(window) {
             return;
         }
         self.cancel_tab_focus_restore();
@@ -155,7 +161,7 @@ impl SnapshotView {
             && !self.reconnect_hold_takes_keys())
             || (self.resize_gesture.busy() && self.divider.is_none())
         {
-            self.interrupt_input(cx);
+            self.refuse_key(!event.keystroke.modifiers.platform, cx);
             cx.stop_propagation();
             return;
         }
@@ -295,7 +301,14 @@ impl SnapshotView {
             && key.key == "v";
         let input = if paste {
             cx.stop_propagation();
-            let text = cx.read_from_clipboard().and_then(|item| item.text());
+            let item = cx.read_from_clipboard();
+            // An image and no text: it goes to the pane's machine, and its
+            // path is pasted when the upload answers (#900).
+            if let Some(image) = item.as_ref().and_then(super::pane_upload::clipboard_image) {
+                self.paste_image(image, cx);
+                return;
+            }
+            let text = item.and_then(|item| item.text());
             let input = text.and_then(super::keys::clipboard_text);
             if input.is_none() {
                 self.browser_state.status =
@@ -326,10 +339,14 @@ impl SnapshotView {
                 | super::keys::Input::Key(_)
                 | super::keys::Input::Bytes(_)
         );
-        // Only terminal keys may wait in a split's hold; a wheel or scroll
-        // during its preview is refused, as before, never sent to the old pane.
+        // Only terminal keys may wait in a split's, reconnect's or window
+        // switch's hold; a wheel or scroll during its preview is refused, as
+        // before, never sent to the old pane.
         if (self.browser_state.retained_preview
-            && !(terminal && (self.split_hold_waiting() || self.reconnect_hold_waiting())))
+            && !(terminal
+                && (self.split_hold_waiting()
+                    || self.reconnect_hold_waiting()
+                    || self.switch_hold_waiting())))
             || self.resize_gesture.busy()
         {
             super::renderer_probe::runtime::rejected();
@@ -338,13 +355,19 @@ impl SnapshotView {
             }
             return;
         }
-        if terminal && (self.selection.is_some() || self.reader_owns_input()) {
+        if terminal && (self.selection.is_some() || self.panel_owns_input()) {
             super::renderer_probe::runtime::rejected();
             return;
         }
         if terminal && !self.offer_terminal_input(cx) {
             super::renderer_probe::runtime::rejected();
             return;
+        }
+        // Typing into a pane makes a copy from it the user's doing (remote copy).
+        if terminal && let Some(pane) = self.browser_state.selected_pane.as_deref() {
+            let now = cx.background_executor().now();
+            let session = self.browser_state.remote_copy.session.as_deref();
+            self.remote_copy.note_input(session, pane, now);
         }
         if terminal && self.pending_input.is_some() {
             self.hold_pending_input(input, cx);
@@ -408,6 +431,7 @@ impl SnapshotView {
     ) -> AnyElement {
         self.observe_pointer();
         self.prepare_home_filter(cx);
+        self.reconcile_home_asides(window, cx);
         self.reconcile_sidebar_keyboard(window, cx);
         self.restore_tab_focus(window, cx);
         self.restore_tab_selection();
@@ -473,6 +497,9 @@ impl SnapshotView {
                 .on_mouse_up_out(MouseButton::Left, cx.listener(Self::terminal_release))
                 .on_key_down(cx.listener(Self::terminal_key))
                 .on_scroll_wheel(cx.listener(Self::terminal_wheel))
+                .on_drop(cx.listener(|view, paths: &ExternalPaths, window, cx| {
+                    view.drop_files(paths.paths(), Some(window.mouse_position()), cx);
+                }))
                 .child(self.terminal_render(window, cx))
         });
         let home = is_home.then(|| self.home_render(window, cx));

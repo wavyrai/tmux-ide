@@ -436,6 +436,32 @@ pub(super) fn with_mock_home(mut state: browser::State) -> Result<browser::State
     Ok(state)
 }
 
+/// `+chats` (#896): the mockup's state 6, Home's agents with chats among
+/// them: a working chat beside a finished terminal agent, a blocked chat
+/// beside a working terminal agent, a chat whose agent exited.
+pub(super) fn with_mock_chats(mut state: browser::State) -> Result<browser::State> {
+    let a = |key: &str, sid: &str, name: &str, harness: &str, status: &str, chat: Option<&str>| {
+        let mut row = serde_json::json!(
+        {"key": key, "sessionId": sid, "paneId": format!("p-{key}"), "name": name, "sessionLabel": "x",
+         "harness": harness, "status": status, "attention": status == "BLOCKED", "available": true});
+        // A chat's key starts with "c", a terminal agent's with "t".
+        if key.starts_with('c') {
+            row["chat"] = serde_json::json!({ "statusText": chat });
+        }
+        row
+    };
+    state.home_agents = Some(serde_json::from_value(serde_json::json!({
+    "revision": 1, "phase": "live", "observedSessions": 9, "totalSessions": 9,
+    "truncatedSessions": 0, "truncatedRows": 0, "note": null, "rows": [
+        a("c1", "$1", "Claude Code", "claude-code", "WORKING", None),
+        a("t1", "$1", "Claude", "claude-code", "DONE", None),
+        a("c2", "$10", "Claude Code", "claude-code", "BLOCKED", Some("Run pnpm build")),
+        a("t2", "$10", "Codex", "codex", "WORKING", None),
+        a("c3", "$11", "Port nav rows", "claude-code", "FAILED", Some("Agent exited")),
+    ]}))?);
+    Ok(state)
+}
+
 /// `+glyphs`: box drawing, block elements and a powerline prompt under the
 /// shell's output, to see that cells still join at the line height.
 fn write_glyphs(grid: &mut [serde_json::Value], left: usize, top: usize, width: usize) {

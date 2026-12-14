@@ -1,10 +1,24 @@
-import { TERMINAL_SURFACE_CAPABILITY_VERSION } from "@tmux-ide/contracts";
+import {
+  PORT_FORWARD_PATH,
+  PORT_FORWARD_VERSION,
+  CHAT_CONTRACT_VERSION,
+  CHAT_LANE_FEATURES,
+  CHAT_LANE_PATH,
+  REMOTE_BRIDGE_FEATURES,
+  REMOTE_BRIDGE_PATH,
+  REMOTE_BRIDGE_VERSION,
+  TERMINAL_SURFACE_CAPABILITY_VERSION,
+  UPLOAD_MAX_BYTES,
+  UPLOADS_PATH,
+  UPLOADS_VERSION,
+} from "@tmux-ide/contracts";
 import { mountAutomationRoutes } from "./automation.ts";
 import { mountTmuxServerRoutes } from "./tmux-servers.ts";
 import { streamBoundedLogs } from "./log-stream.ts";
 import { mountWorkspaceAdmissionRoute } from "./resources/workspace-admission-route.ts";
 import { mountFleetPreviewRoute } from "./resources/fleet-preview-route.ts";
 import { mountSavedMachineRoute } from "./resources/saved-machine-route.ts";
+import { mountUploadRoute } from "./upload-route.ts";
 import { mountFleetClientStateRoute } from "./resources/fleet-client-state-route.ts";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -67,7 +81,6 @@ import {
   type WorkspaceCatalogResourceV2,
   type WorkspaceCatalogResourceV3,
   TERMINAL_RUNTIME_INVENTORY_RESOURCE_VERSION,
-  type DaemonInstanceIdentity,
   type DaemonPanesResponse,
   type DaemonProjectResponse,
   type DaemonProjectsResponse,
@@ -97,7 +110,7 @@ import { broadcastTerminalsChanged } from "./ws-events.ts";
 import { AuthService } from "../lib/auth/auth-service.ts";
 import { authMiddleware } from "../lib/auth/middleware.ts";
 import type { AuthConfig } from "../lib/auth/types.ts";
-import { handleWsEventsConnection, broadcastInitOutput, broadcastInitError } from "./ws-events.ts";
+import { broadcastInitOutput, broadcastInitError } from "./ws-events.ts";
 import { createActionDispatcher, markActionOwnerAuthorized } from "./actions/dispatcher.ts";
 import { PANE_SOURCE_CREDENTIAL_HEADER } from "../lib/pane-source-credentials.ts";
 import {
@@ -133,7 +146,13 @@ import { realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, resolve as pathResolve } from "node:path";
 import { randomUUID } from "node:crypto";
-import { WebSocketServer } from "ws";
+import {
+  classifyBrowserRequest,
+  isLoopbackBindHostname,
+  rawHeaderValues,
+  secretMatches,
+  type BrowserRequestVerdict,
+} from "./browser-origin-policy.ts";
 import {
   projectDeprecatedStandaloneApplicationShellResourceV1,
   projectApplicationShellResource,
@@ -161,6 +180,7 @@ import { mountWorkspaceResourceRoutes } from "./resources/workspace-resource-rou
 import { mountFleetResourceRoute } from "./resources/fleet-resource-route.ts";
 import { mountWorkspaceMissionsRoute } from "./resources/workspace-missions-route.ts";
 import { ownerAuthorityGate, requireOwnerAuthority } from "./owner-authority.ts";
+import { ownerKeepAlive } from "./owner-keep-alive.ts";
 import { mountDiagnosticsRoute } from "./diagnostics.ts";
 import {
   mountStartupReadinessRoute,
@@ -190,6 +210,8 @@ export interface CreateAppOptions {
     environmentId?: string;
   };
   workspacePaneCreationBackend?: import("./actions/handlers/workspace-pane-create.ts").WorkspacePaneCreationBackend;
+  /** The daemon's chat panes (#893); absent where the daemon runs no chats. */
+  chatPaneBackend?: import("./actions/handlers/workspace-chat-create.ts").ChatPaneBackend;
   workspaceOpenBackend?: import("./actions/handlers/workspace-open.ts").WorkspaceOpenBackend;
   workspaceOpenHandoffBackend?: import("./actions/handlers/workspace-open.ts").WorkspaceOpenHandoffBackend;
   fleetLifecycleBackend?: import("./actions/handlers/fleet-lifecycle.ts").FleetLifecycleBackend;
@@ -206,6 +228,17 @@ export interface CreateAppOptions {
   /** Current authenticated provider availability, never inferred from platform or PID. */
   nativeSurfaceProviderAvailable?: () => boolean;
   nativeSurfaceProviderSupported?: () => boolean;
+  /** True while `/api/v2/bridge` is attached to this daemon's HTTP server. */
+  remoteBridgeAvailable?: () => boolean;
+  /** True while `/api/v2/port` is attached and switched on. */
+  portForwardAvailable?: () => boolean;
+  /**
+   * Mounts `POST /api/v2/uploads` (#900). Absent: no upload route. `dir`
+   * defaults to `<stateHome>/uploads`.
+   */
+  uploads?: { readonly dir?: string };
+  /** True while `/api/v2/chat`, the chat lane (#892), is attached to this daemon's HTTP server. */
+  chatLaneAvailable?: () => boolean;
   applicationShellInventoryBackend?: {
     discoverApplicationShellSession(
       requestedSessionName: string,
@@ -306,16 +339,70 @@ function workspaceDockSummary(
   };
 }
 
-function requireAuth(token: string | null, localBypassToken: string | null): MiddlewareHandler {
+type NodeBindings = { incoming?: import("node:http").IncomingMessage } | undefined;
+
+/**
+ * The browser verdict for a Hono request. A request built in-process (tests)
+ * carries no Node socket; its Host header, or its URL's host, is checked.
+ */
+function browserVerdict(c: Context, bindHostname: string | null): BrowserRequestVerdict {
+  const headerValues = (name: string): string[] => {
+    const value = c.req.raw.headers.get(name);
+    return value === null ? [] : [value];
+  };
+  const incoming = (c.env as NodeBindings)?.incoming;
+  if (incoming) {
+    const hosts = rawHeaderValues(incoming, "host");
+    if (hosts.length > 1) return "foreign";
+    return classifyBrowserRequest({
+      origins: rawHeaderValues(incoming, "origin"),
+      fetchSites: rawHeaderValues(incoming, "sec-fetch-site"),
+      host: hosts[0],
+      localPort: incoming.socket.localPort ?? null,
+      bindHostname,
+      allowAppOrigins: true,
+    });
+  }
+  return classifyBrowserRequest({
+    origins: headerValues("origin"),
+    fetchSites: headerValues("sec-fetch-site"),
+    host: c.req.raw.headers.get("host") ?? new URL(c.req.url).host,
+    localPort: null,
+    bindHostname,
+    allowAppOrigins: true,
+  });
+}
+
+/**
+ * A page in the user's browser can send requests to a loopback daemon, so a
+ * browser request from any origin other than the daemon's own is refused,
+ * whatever credential it carries. Mounted on every `/api` route.
+ */
+function refuseForeignBrowser(bindHostname: string | null): MiddlewareHandler {
   return async (c, next) => {
-    if (!token) return next();
-    const url = new URL(c.req.url);
-    const suppliedToken =
-      bearerToken(c.req.header("Authorization")) ?? url.searchParams.get("token");
-    if (suppliedToken === token || (localBypassToken && suppliedToken === localBypassToken)) {
+    if (browserVerdict(c, bindHostname) === "foreign") {
+      return c.json({ error: "Cross-site requests are refused" }, 403);
+    }
+    return next();
+  };
+}
+
+/**
+ * `/api/*` bearer gate: one of the daemon's credentials, loopback included.
+ * Any local account can reach loopback, so the bind is not a credential.
+ */
+function requireAuth(credentials: readonly string[]): MiddlewareHandler {
+  return async (c, next) => {
+    // Only an app built with no credential at all (unit tests, embedders) is
+    // open; both shipped entry points always configure one.
+    if (credentials.length === 0) return next();
+    // Only the Authorization header: a token in the URL leaks into logs,
+    // history and Referer, so `?token=` is never read.
+    const suppliedToken = bearerToken(c.req.header("Authorization"));
+    if (credentials.some((credential) => secretMatches(suppliedToken, credential))) {
       return next();
     }
-    return c.json({ error: "Remote access token required" }, 401);
+    return c.json({ error: "A daemon credential is required" }, 401);
   };
 }
 
@@ -342,6 +429,7 @@ function requireAuth(token: string | null, localBypassToken: string | null): Mid
 const GATED_ACTIONS: Readonly<Record<string, "owner" | "owner-and-operation-id">> = {
   "workspace.pane.create": "owner-and-operation-id",
   "workspace.session.create": "owner-and-operation-id",
+  "workspace.chat.create": "owner-and-operation-id",
   "fleet.agent.mutate": "owner-and-operation-id",
   "fleet.agent.provision": "owner-and-operation-id",
   "workspace.open": "owner-and-operation-id",
@@ -407,17 +495,27 @@ const requireOwnerCapability = (ownerToken: string | null): MiddlewareHandler =>
     mismatchMessage: "Host capability discovery requires owner authority",
   });
 
+/**
+ * The credentials `/api/*` accepts. A remote-access token counts only when the
+ * daemon binds beyond loopback; the local bypass and owner tokens count on
+ * any bind.
+ */
 function remoteAccessAuth(options: CreateAppOptions): {
-  token: string | null;
-  localBypassToken: string | null;
+  credentials: readonly string[];
+  bindHostname: string;
 } {
   const bindHostname = options.remoteAccess?.bindHostname ?? "127.0.0.1";
-  const loopback =
-    bindHostname === "127.0.0.1" || bindHostname === "::1" || bindHostname === "localhost";
-  return {
-    token: loopback ? null : (options.remoteAccess?.token ?? null),
-    localBypassToken: options.remoteAccess?.localBypassToken ?? null,
-  };
+  const remoteToken = isLoopbackBindHostname(bindHostname)
+    ? null
+    : (options.remoteAccess?.token ?? null);
+  // An empty credential stays in the list: it keeps the gate closed, and
+  // secretMatches never matches it.
+  const credentials = [
+    remoteToken,
+    options.remoteAccess?.localBypassToken ?? null,
+    options.remoteAccess?.ownerToken ?? null,
+  ].filter((credential): credential is string => credential !== null);
+  return { credentials, bindHostname };
 }
 
 const sseMetrics = {
@@ -567,8 +665,21 @@ export function createApp(options: CreateAppOptions = {}): Hono {
 
   const app = new Hono();
 
-  // Allow cross-origin (Next.js dashboard, Tailscale, etc.)
-  app.use("/*", cors());
+  // CORS is granted to the daemon's own origin only. The daemon serves no
+  // page, and a wildcard would let any page read the API's answers.
+  const corsBindHostname = options.remoteAccess?.bindHostname ?? "127.0.0.1";
+  app.use(
+    "/*",
+    cors({
+      origin: (origin, c) => (browserVerdict(c, corsBindHostname) === "own-origin" ? origin : null),
+    }),
+  );
+  // An owner connection stays open while idle for longer than Node's 5 s.
+  app.use("/*", ownerKeepAlive(options.remoteAccess?.ownerToken ?? null));
+  // A page in the user's browser can reach a loopback daemon: every /api
+  // request from another origin is refused here, before any route, including
+  // the owner-gated routes mounted ahead of the bearer gate below.
+  app.use("/api/*", refuseForeignBrowser(corsBindHostname));
 
   if (options.tmuxServerOwners) {
     mountAutomationRoutes(app, {
@@ -604,10 +715,13 @@ export function createApp(options: CreateAppOptions = {}): Hono {
     backend: options.paneStreamIssueBackend ?? null,
   });
 
-  // Remote access bearer gate. Local Electron access uses a per-daemon
-  // bypass token from preload; loopback IPs are not implicitly trusted.
+  // Bearer gate. Every request needs the local bypass or owner token, or the
+  // remote token on a remote bind. The routes mounted above it (automation,
+  // tmux servers, diagnostics, the terminal-attachment and pane-stream issue
+  // routes) skip this gate and carry their own owner gate instead; the
+  // browser-origin refusal above covers them too.
   const remoteAuth = remoteAccessAuth(options);
-  app.use("/api/*", requireAuth(remoteAuth.token, remoteAuth.localBypassToken));
+  app.use("/api/*", requireAuth(remoteAuth.credentials));
 
   // Auth middleware — passes through when method is "none"
   app.use("/*", authMiddleware(authService, authConfig));
@@ -618,6 +732,13 @@ export function createApp(options: CreateAppOptions = {}): Hono {
     return c.json({ error: err.message }, 500);
   });
 
+  // Owner bearer only, checked by the route itself behind the shared gate.
+  const uploads = options.uploads
+    ? mountUploadRoute(app, {
+        ownerToken: options.remoteAccess?.ownerToken ?? null,
+        ...(options.uploads.dir !== undefined && { dir: options.uploads.dir }),
+      })
+    : null;
   mountSavedMachineRoute(app, {
     daemon: daemonInstanceIdentity,
     ownerToken: options.remoteAccess?.ownerToken ?? null,
@@ -724,6 +845,40 @@ export function createApp(options: CreateAppOptions = {}): Hono {
                     },
               }
             : {}),
+          // Feature detection for the chat lane (#892); older apps never ask.
+          ...(c.req.query("chatLane") === "1" && options.chatLaneAvailable?.() === true
+            ? {
+                chatLane: {
+                  version: CHAT_CONTRACT_VERSION,
+                  path: CHAT_LANE_PATH,
+                  features: [...CHAT_LANE_FEATURES],
+                },
+              }
+            : {}),
+          // Feature detection for the per-machine bridge; older apps never ask.
+          ...(c.req.query("remoteBridge") === "1" && options.remoteBridgeAvailable?.() === true
+            ? {
+                remoteBridge: {
+                  version: REMOTE_BRIDGE_VERSION,
+                  path: REMOTE_BRIDGE_PATH,
+                  features: [...REMOTE_BRIDGE_FEATURES],
+                },
+              }
+            : {}),
+          // Feature detection for dev-server port forwarding (#899); older apps never ask.
+          ...(c.req.query("portForward") === "1" && options.portForwardAvailable?.() === true
+            ? { portForward: { version: PORT_FORWARD_VERSION, path: PORT_FORWARD_PATH } }
+            : {}),
+          // Feature detection for uploads (#900); older apps never ask.
+          ...(c.req.query("uploads") === "1" && uploads?.available() === true
+            ? {
+                uploads: {
+                  version: UPLOADS_VERSION,
+                  path: UPLOADS_PATH,
+                  maxBytes: UPLOAD_MAX_BYTES,
+                },
+              }
+            : {}),
           appWindowMutation:
             appWindowCommandRegistered && options.appWindowMutationBackend !== undefined
               ? { available: true as const }
@@ -742,6 +897,7 @@ export function createApp(options: CreateAppOptions = {}): Hono {
     createActionDispatcher({
       daemonInstanceId: daemonIdentity.instanceId,
       workspacePaneCreationBackend: options.workspacePaneCreationBackend,
+      chatPaneBackend: options.chatPaneBackend,
       workspaceOpenBackend: options.workspaceOpenBackend,
       workspaceOpenHandoffBackend: options.workspaceOpenHandoffBackend,
       fleetLifecycleBackend: options.fleetLifecycleBackend,
@@ -2002,44 +2158,4 @@ function listAvailableTemplates(): ProjectTemplate[] {
       };
     })
     .sort((a, b) => a.id.localeCompare(b.id));
-}
-
-/**
- * Attach the unified `/ws/events` push channel to a Node HTTP server. The
- * daemon calls this once after binding the command-center port. Existing
- * SSE endpoints (`/api/events`, `/api/project/<name>/stream`) continue to
- * work alongside this — they will be retired in a follow-up slice.
- */
-export function attachWsEvents(
-  server: import("node:http").Server,
-  daemonIdentity: DaemonInstanceIdentity,
-): {
-  close: () => void;
-} {
-  const wss = new WebSocketServer({ noServer: true });
-
-  const upgradeListener = (
-    req: import("node:http").IncomingMessage,
-    socket: import("node:net").Socket,
-    head: Buffer,
-  ): void => {
-    const url = req.url ?? "/";
-    const pathname = url.split("?")[0];
-    if (pathname !== "/ws/events") return;
-    wss.handleUpgrade(req, socket, head, (ws) => {
-      const requestUrl = new URL(req.url ?? "/ws/events", "http://daemon.local");
-      handleWsEventsConnection(ws, daemonIdentity, {
-        mode: requestUrl.searchParams.get("mode") === "semantic" ? "semantic" : "legacy",
-      });
-    });
-  };
-
-  server.on("upgrade", upgradeListener);
-
-  return {
-    close: () => {
-      server.off("upgrade", upgradeListener);
-      wss.close();
-    },
-  };
 }

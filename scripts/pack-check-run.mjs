@@ -897,6 +897,7 @@ async function runPackedGoldenJourney(installedCli, initialOwner) {
     try {
       const response = await fixtureFetch(
         `http://127.0.0.1:${info.port}/api/resources/workspace-catalog?version=2`,
+        info.authToken ? { headers: { Authorization: `Bearer ${info.authToken}` } } : undefined,
       );
       if (!response.ok) return [];
       const catalog = await response.json();
@@ -962,6 +963,7 @@ async function runPackedGoldenJourney(installedCli, initialOwner) {
     try {
       const response = await fixtureFetch(
         `http://127.0.0.1:${info.port}/api/project/${encodeURIComponent(sessionName)}/application-shell?version=3`,
+        info.authToken ? { headers: { Authorization: `Bearer ${info.authToken}` } } : undefined,
       );
       return response.ok ? await response.json() : null;
     } catch {

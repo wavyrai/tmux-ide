@@ -1,5 +1,6 @@
 ---
 title: Troubleshooting
+icon: troubleshooting
 metaTitle: "Troubleshooting: common problems and fixes"
 description: "Fix common tmux-ide problems with one command each: tmux version errors, missing keys, wrong agent states, Claude hooks, SSH and restore."
 ---
@@ -47,7 +48,7 @@ tmux can't match against `⌥` bindings. Use the prefix form instead: `prefix h`
 `prefix j`, `prefix k` and so on. See [tmux chrome keys](/docs/the-dock#the-keys).
 
 If keys misbehave inside the app itself, set `app.kittyKeys` to `false` in
-[`~/.tmux-ide/config.json`](/docs/configuration#app).
+[`~/.tmux-ide/config.json`](/docs/configuration-reference#app).
 
 ## An agent shows the wrong state
 
@@ -113,7 +114,7 @@ See [Restore and resume](/docs/restore-resume), and
 
 The running tmux server was started by another tmux, such as Homebrew's.
 `tmux-ide servers upgrade` restarts it on tmux-ide's own tmux and restores its
-sessions. See [Move to tmux-ide's own tmux](/docs/tmux-upgrade).
+sessions. See [Restart the tmux server](/docs/tmux-upgrade).
 
 Sessions on such a server still open. One difference shows in output printed
 before you opened the pane: a stock tmux does not report how wide each tab was,

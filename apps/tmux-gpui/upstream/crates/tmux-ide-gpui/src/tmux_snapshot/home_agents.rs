@@ -50,6 +50,17 @@ pub(in crate::tmux_snapshot) struct Row {
     pub status: Status,
     pub attention: bool,
     pub available: bool,
+    /// A chat pane's agent (#896): drawn with the chat badge. Older daemons
+    /// and terminal agents send none.
+    #[serde(default)]
+    pub chat: Option<Chat>,
+}
+/// What a chat row shows beyond an agent's: the waiting permission's title
+/// while it is blocked, or why its agent stopped ("Agent exited").
+#[derive(Clone, Debug, Deserialize, Hash, PartialEq, Eq)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub(in crate::tmux_snapshot) struct Chat {
+    pub status_text: Option<String>,
 }
 impl Row {
     /// Whether `machine` (a fleet group id) is where this agent was observed.
@@ -133,6 +144,10 @@ impl Roster {
                     ]
                     .into_iter()
                     .all(|value| value.as_ref().is_none_or(|value| display(value, 160)))
+                    && r.chat
+                        .as_ref()
+                        .and_then(|chat| chat.status_text.as_deref())
+                        .is_none_or(|text| display(text, 160))
                     && keys.insert(&r.key)
             })
     }

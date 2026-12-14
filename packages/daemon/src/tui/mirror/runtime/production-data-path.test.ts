@@ -513,8 +513,23 @@ describe("production OpenTUI v2 data path", () => {
     expect(productionGraph.sourceByFile.get(pluginPaletteHelpers[1]!)).not.toMatch(
       /node:|\bfetch\s*\(|WebSocket|\bsetTimeout\s*\(/u,
     );
+    // New chat and the new-pane list (#922) add two modules beneath the
+    // palette: they send workspace.chat.create, workspace.window.split and
+    // workspace.pane.send through the active generation's client, and route the
+    // chat action past a tmux-server scope. They start no workspace client,
+    // terminal lane, SSH transport or input path of their own.
+    const newChatHelpers = ["application-new-chat.ts", "application-new-pane.ts"].map(
+      (name) => `packages/daemon/src/tui/mirror/runtime/${name}`,
+    );
+    for (const path of newChatHelpers) {
+      expect(authorityDataPathFiles).toContain(path);
+      expect(productionGraph.sourceByFile.get(path)).not.toMatch(
+        /\b(?:createWorkspaceClient|createTerminalFastLane|createOpenTuiSessionOwner|openSshDaemonTransport|requestAuthority|sendInput|setInterval|setTimeout|fetch)\s*\(|WebSocket/u,
+      );
+    }
     expect(authorityDataPathFiles.length).toBeLessThanOrEqual(
       154 +
+        newChatHelpers.length +
         pluginPaletteHelpers.length +
         sharedFleetOwners.length +
         learningModules.length +

@@ -15,6 +15,7 @@ fn title_uses_selected_identity_and_keeps_readiness_independent() {
                 browser_icon: None,
                 display_name_source: None,
                 window_label: None,
+                largest_window: None,
             },
             Choice {
                 id: "b".into(),
@@ -24,6 +25,7 @@ fn title_uses_selected_identity_and_keeps_readiness_independent() {
                 browser_icon: None,
                 display_name_source: None,
                 window_label: None,
+                largest_window: None,
             },
         ],
         ..Default::default()
@@ -49,6 +51,7 @@ fn display_label_is_bounded_unicode_safe_and_control_free() {
             browser_icon: None,
             display_name_source: None,
             window_label: None,
+            largest_window: None,
         }],
         ..Default::default()
     };
@@ -92,6 +95,7 @@ fn header_state(rects: &[(&str, u16, u16, u16, u16)]) -> State {
                 browser_icon: None,
                 display_name_source: None,
                 window_label: None,
+                largest_window: None,
             })
             .collect(),
         regions: rects
@@ -217,6 +221,10 @@ mod bezel;
 mod controls;
 #[path = "pane_chrome_tests/ink.rs"]
 mod ink;
+#[path = "pane_chrome_tests/plain_browser.rs"]
+mod plain_browser;
+#[path = "pane_chrome_tests/remote_copy.rs"]
+mod remote_copy;
 
 /// #701 note N2, in #702 round 2: a pane whose source the daemon closed says so
 /// in its header; other panes don't.
@@ -241,5 +249,6 @@ fn choice(id: &str, label: &str) -> Choice {
         browser_icon: None,
         display_name_source: None,
         window_label: None,
+        largest_window: None,
     }
 }

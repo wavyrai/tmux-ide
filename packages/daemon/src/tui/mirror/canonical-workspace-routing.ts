@@ -59,6 +59,7 @@ async function fetchCanonicalCatalog(
       response = await request(`${baseUrl}/api/resources/workspace-catalog?version=${version}`, {
         signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
         cache: "no-store",
+        ...(daemon.authToken ? { headers: { Authorization: `Bearer ${daemon.authToken}` } } : {}),
       });
       break;
     } catch (error) {

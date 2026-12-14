@@ -1,5 +1,8 @@
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import { getRequestListener } from "@hono/node-server";
 import { Hono } from "hono";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { mountPluginRoutes, type PluginRouteBackend } from "./plugin-routes.ts";
 
 const status = { host: { running: true, pid: 42, restarts: 0 }, plugins: [] };
@@ -53,8 +56,13 @@ describe("plugin routes", () => {
       { Origin: "https://evil.example" },
       { Origin: "null" },
       { Origin: "http://127.0.0.1:4000" },
+      { Origin: "tmux-ide://app" },
+      { Origin: "" },
       { "Sec-Fetch-Site": "same-origin" },
-      { "Sec-Fetch-Mode": "cors" },
+      { "Sec-Fetch-Site": "same-site" },
+      { "Sec-Fetch-Site": "cross-site" },
+      { "Sec-Fetch-Site": "none" },
+      { "Sec-Fetch-Site": "same-origin", "Sec-Fetch-Mode": "cors" },
     ];
     for (const extra of browserHeaders) {
       for (const [path, init] of [
@@ -72,6 +80,22 @@ describe("plugin routes", () => {
     expect(b.status).not.toHaveBeenCalled();
     expect(b.reload).not.toHaveBeenCalled();
     expect(b.run).not.toHaveBeenCalled();
+  });
+
+  it("serve a non-browser client that sends other Sec-Fetch headers (Node's fetch)", async () => {
+    const b = backend();
+    const app = new Hono();
+    mountPluginRoutes(app, { ownerToken: "owner", backend: b });
+    for (const extra of [
+      { "Sec-Fetch-Mode": "cors" },
+      { "Sec-Fetch-Mode": "cors", "Sec-Fetch-Dest": "empty" },
+      { "Sec-Fetch-User": "?1" },
+    ]) {
+      const response = await app.request("/api/v2/plugins", {
+        headers: { Authorization: "Bearer owner", ...extra },
+      });
+      expect(response.status, JSON.stringify(extra)).toBe(200);
+    }
   });
 
   it("are unavailable when the daemon has no owner token", async () => {
@@ -164,5 +188,40 @@ describe("plugin routes in the daemon app", () => {
     expect(b.run).not.toHaveBeenCalled();
     expect((await run("owner-token-123456789")).status).toBe(200);
     expect(b.run).toHaveBeenCalledOnce();
+  });
+});
+
+describe("plugin routes over real HTTP", () => {
+  const servers: Server[] = [];
+  afterEach(async () => {
+    await Promise.all(
+      servers.splice(0).map(
+        (server) =>
+          new Promise<void>((resolve) => {
+            server.closeAllConnections();
+            server.close(() => resolve());
+          }),
+      ),
+    );
+  });
+
+  // Node's own fetch, as the CLI uses it: it adds `Sec-Fetch-Mode: cors`.
+  it("serve Node's fetch with the owner credential", async () => {
+    const app = new Hono();
+    const seen: Array<string | undefined> = [];
+    app.use("*", async (c, next) => {
+      seen.push(c.req.header("sec-fetch-mode"));
+      await next();
+    });
+    mountPluginRoutes(app, { ownerToken: "owner", backend: backend() });
+    const server = createServer(getRequestListener(app.fetch));
+    servers.push(server);
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const { port } = server.address() as AddressInfo;
+    const response = await fetch(`http://127.0.0.1:${port}/api/v2/plugins`, {
+      headers: { Authorization: "Bearer owner" },
+    });
+    expect(response.status).toBe(200);
+    expect(seen).toEqual(["cors"]);
   });
 });

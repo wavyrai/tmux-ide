@@ -11,11 +11,67 @@ pub enum CatalogSource {
     #[cfg(unix)]
     Remote(Arc<RemoteSource>),
 }
+/// One machine's route, shared by every source of the same machine.
+#[cfg(unix)]
+type RouteSlot = std::sync::Mutex<Option<crate::tmux_ssh::RemoteTransport>>;
+#[cfg(unix)]
+type SharedRoute = Arc<RouteSlot>;
+/// A machine: its SSH target and the environment it must prove.
+#[cfg(unix)]
+type MachineKey = (String, Option<String>);
+/// The routes of the sources that exist, by machine. The app opened a source
+/// per window, picker and fleet row, and each opened its own SSH forward to the
+/// same machine; a healthy route is now shared, so one machine has one
+/// forward. Held weakly: the route ends with the last source of its machine.
+#[cfg(unix)]
+static ROUTES: std::sync::Mutex<Vec<(MachineKey, std::sync::Weak<RouteSlot>)>> =
+    std::sync::Mutex::new(Vec::new());
+#[cfg(unix)]
+fn shared_route(
+    target: &crate::tmux_ssh::SshTarget,
+    expected_environment: Option<&str>,
+) -> SharedRoute {
+    let key = (
+        target.as_str().to_owned(),
+        expected_environment.map(str::to_owned),
+    );
+    let Ok(mut routes) = ROUTES.lock() else {
+        return Arc::default();
+    };
+    routes.retain(|(_, route)| route.strong_count() > 0);
+    if let Some(route) = routes
+        .iter()
+        .find(|(known, _)| *known == key)
+        .and_then(|(_, route)| route.upgrade())
+    {
+        return route;
+    }
+    let route = SharedRoute::default();
+    routes.push((key, Arc::downgrade(&route)));
+    route
+}
+/// The Mac woke or its network changed: probe every shared SSH route
+/// (`source_wake.rs`, card #886).
+pub fn probe_routes() {
+    #[cfg(unix)]
+    wake::probe_routes();
+}
+/// Wake probe rounds this process has started, for the app's tests.
+#[doc(hidden)]
+pub fn route_probe_rounds() -> u64 {
+    #[cfg(unix)]
+    return wake::rounds_started();
+    #[cfg(not(unix))]
+    0
+}
+#[cfg(unix)]
+#[path = "source_wake.rs"]
+mod wake;
 #[cfg(unix)]
 pub struct RemoteSource {
     target: crate::tmux_ssh::SshTarget,
     expected_environment: Option<String>,
-    route: std::sync::Mutex<Option<crate::tmux_ssh::RemoteTransport>>,
+    route: SharedRoute,
     opening: std::sync::Mutex<Option<Arc<AtomicBool>>>,
     stopped: AtomicBool,
 }
@@ -25,13 +81,35 @@ impl CatalogSource {
         target: crate::tmux_ssh::SshTarget,
         expected_environment: Option<String>,
     ) -> Self {
+        let route = shared_route(&target, expected_environment.as_deref());
         Self::Remote(Arc::new(RemoteSource {
             target,
             expected_environment,
-            route: std::sync::Mutex::new(None),
+            route,
             opening: std::sync::Mutex::new(None),
             stopped: AtomicBool::new(false),
         }))
+    }
+    /// Names the machine this source reaches: two sources with the same key
+    /// share one route. Never contains credentials.
+    pub fn machine_key(&self) -> String {
+        match self {
+            Self::Local(record) => format!("local:{}", record.display()),
+            #[cfg(unix)]
+            Self::Remote(source) => format!(
+                "ssh:{}|{}",
+                source.target.as_str(),
+                source.expected_environment.as_deref().unwrap_or_default()
+            ),
+        }
+    }
+    /// The SSH destination a remote source reaches; `None` for a local record.
+    pub fn ssh_target(&self) -> Option<&str> {
+        match self {
+            Self::Local(_) => None,
+            #[cfg(unix)]
+            Self::Remote(source) => Some(source.target.as_str()),
+        }
     }
     pub(super) fn discover(&self, cancelled: &Arc<AtomicBool>) -> Result<Owner, Error> {
         match self {
@@ -53,6 +131,22 @@ impl CatalogSource {
         {
             // Both foreground and layout workers reset. Only the worker holding
             // this generation can invalidate it, never a replacement route.
+            // A reset is ordinary navigation (Home, refresh): a route that
+            // still answers stays, for this source and the others sharing it.
+            // So does a slow one, whose probe heard nothing while ssh runs: a
+            // new forward would pay a fresh handshake on the same slow link
+            // (card #886). A route whose ssh exited, whose listener is gone or
+            // whose daemon answers with an error is replaced, also when only
+            // the daemon behind a running forward went away (reviews of
+            // 18c558c5 and 01c1de50).
+            if cached.as_ref().is_some_and(|route| {
+                matches!(
+                    route.probe(),
+                    crate::tmux_ssh::Probe::Answered | crate::tmux_ssh::Probe::Silent
+                )
+            }) {
+                return Ok(());
+            }
             if let Some(route) = cached.as_ref() {
                 route.shutdown_owned().map_err(super::owner::remote_error)?;
             }
@@ -70,6 +164,11 @@ impl CatalogSource {
             source.stopped.store(true, Ordering::Release);
             if let Some(opening) = source.opening.lock().map_err(|_| Error::Retired)?.as_ref() {
                 opening.store(true, Ordering::Release);
+            }
+            // Another source of the same machine still uses the route: it ends
+            // with the last one (or with the app, through the forward's guard).
+            if Arc::strong_count(&source.route) > 1 {
+                return Ok(());
             }
             let mut cached = source.route.lock().map_err(|_| Error::Retired)?;
             if let Some(route) = cached.as_ref() {
@@ -103,6 +202,7 @@ impl RemoteSource {
                 Err(TryLockError::WouldBlock) => std::thread::sleep(Duration::from_millis(5)),
             }
         };
+        drop_exited(&mut cached)?;
         let created = cached.is_none();
         if created {
             {
@@ -139,6 +239,22 @@ impl RemoteSource {
     }
 }
 
+/// A shared route whose forward has ended (the network went away, ssh
+/// exited) can never answer again. Only a worker that holds an owner of it
+/// may reset it, and a discovery that fails on it never gets one, so without
+/// this every later discovery of the machine forked the dead route and failed
+/// at once, also after the network was back and after a refresh (#853).
+/// Discovery replaces it instead. A forward that still runs is kept: whether
+/// its daemon still answers is the reset's proof to make.
+#[cfg(unix)]
+fn drop_exited(cached: &mut Option<crate::tmux_ssh::RemoteTransport>) -> Result<(), Error> {
+    if cached.as_ref().is_some_and(|route| !route.forwarding())
+        && let Some(route) = cached.take()
+    {
+        route.shutdown_owned().map_err(super::owner::remote_error)?;
+    }
+    Ok(())
+}
 #[cfg(all(test, unix))]
 #[path = "source_tests.rs"]
 mod tests;

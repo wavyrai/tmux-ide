@@ -1,5 +1,6 @@
 ---
 title: Agent status detection
+icon: agent-status
 metaTitle: tmux agent status for Claude Code and Codex
 description: "tmux agent status: see if Claude Code, Codex or any agent in a pane is working, blocked, done or idle, from hooks, a self-report or a screen fallback."
 ---
@@ -36,12 +37,12 @@ This command writes a small POSIX hook script and registers it in
 `~/.claude/settings.json` for the Claude Code lifecycle events that map to
 agent states:
 
-| Claude event                     | Reported state |
-| -------------------------------- | -------------- |
-| `UserPromptSubmit`, `PreToolUse` | working        |
-| `Notification`                   | blocked        |
-| `Stop`                           | done           |
-| `SessionEnd`                     | idle           |
+| Claude event                                                  | Reported state |
+| ------------------------------------------------------------- | -------------- |
+| `UserPromptSubmit`, `PreToolUse`                              | working        |
+| `Notification` for a permission prompt or a request for input | blocked        |
+| `Stop`                                                        | done           |
+| `SessionEnd`                                                  | idle           |
 
 Each hook invocation stamps the current pane:
 

@@ -23,6 +23,16 @@ impl Owner {
         }
     }
 
+    /// The daemon's product version. A remote one is proven on every socket
+    /// of the route (see `ServerClient::product_version`).
+    pub(super) fn product_version(&self) -> &str {
+        match self {
+            Self::Local(daemon) => daemon.product_version(),
+            #[cfg(unix)]
+            Self::Remote(remote) => remote.product_version(),
+        }
+    }
+
     pub(super) fn local(&self) -> Result<&LocalDaemon, Error> {
         match self {
             Self::Local(daemon) => Ok(daemon),
@@ -95,6 +105,9 @@ pub(super) fn remote_error(error: crate::tmux_ssh::TransportError) -> Error {
     }
 }
 
+#[cfg(all(test, unix))]
+#[path = "owner_remote_open_tests.rs"]
+mod remote_open_tests;
 #[cfg(all(test, unix))]
 #[path = "owner_remote_terminal_tests.rs"]
 mod remote_terminal_tests;

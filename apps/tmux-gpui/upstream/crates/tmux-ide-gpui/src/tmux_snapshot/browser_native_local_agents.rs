@@ -11,6 +11,8 @@ mod picker;
 mod projection;
 #[path = "browser_native_local_agent_recovery.rs"]
 mod recovery;
+#[path = "browser_native_local_agent_slots.rs"]
+mod slots;
 #[path = "browser_native_local_workspace_agents.rs"]
 mod workspace_fleet;
 #[derive(Clone, PartialEq, Eq)]
@@ -26,6 +28,9 @@ struct Context {
     workspace: Option<String>,
     session_label: String,
     server_label: Option<String>,
+    /// The machine is away and being retried (card #885): its last-known rows
+    /// stay, not clickable, until it answers again.
+    reconnecting: bool,
 }
 enum Observed {
     Loading,
@@ -43,6 +48,9 @@ struct Slot {
     /// The observation batch `observed` came from. Its rows keep their keys
     /// until a different observation replaces it (card #716).
     epoch: Option<uuid::Uuid>,
+    /// Kept from before a change of route (card #885): shown, but not
+    /// clickable, until this session is read again.
+    last_known: bool,
 }
 #[derive(Default)]
 pub(super) struct Gate {
@@ -70,6 +78,10 @@ pub(super) struct Gate {
     stale: bool,
     /// The re-read after a drop is running: rows are still last known.
     rereading: bool,
+    /// The next read covers only the sessions that need it (card #885).
+    partial: bool,
+    /// A read was cut short by navigation: the next one covers every session.
+    reread_all: bool,
     revision: u64,
     published: BTreeMap<String, u64>,
     total: usize,
@@ -83,6 +95,10 @@ pub(super) struct Gate {
     /// The workspace status line before a click was refused, put back by the
     /// next agent that opens.
     refused_status: Option<String>,
+    /// The open session's catalog lane is being retried (card #876). Its own
+    /// recovery, apart from Home's: it never blocks opening a session and
+    /// never speaks on the status line.
+    pub(super) lane: home_recovery::Recovery,
 }
 impl Gate {
     pub(super) fn tab_observation(
@@ -92,24 +108,22 @@ impl Gate {
         scope: &ServerScope,
         live: &str,
     ) -> TabObservation<'_> {
-        match self
-            .slots
-            .iter()
-            .find(|s| {
-                s.context.machine == machine
-                    && &s.context.catalog_identity == identity
-                    && &s.context.scope == scope
-                    && s.context.live == live
-            })
-            .map(|s| &s.observed)
-        {
-            Some(Observed::Loading) => TabObservation::Pending,
-            Some(Observed::Ready(value)) => {
-                self.epoch.map_or(TabObservation::Unavailable, |epoch| {
+        match self.slots.iter().find(|s| {
+            s.context.machine == machine
+                && &s.context.catalog_identity == identity
+                && &s.context.scope == scope
+                && s.context.live == live
+        }) {
+            // Kept from before a change of route: the tab waits for the re-read.
+            Some(s) if s.last_known => TabObservation::Pending,
+            Some(s) => match &s.observed {
+                Observed::Loading => TabObservation::Pending,
+                Observed::Ready(value) => self.epoch.map_or(TabObservation::Unavailable, |epoch| {
                     TabObservation::Ready(epoch, value)
-                })
-            }
-            _ => TabObservation::Unavailable,
+                }),
+                Observed::Failed => TabObservation::Unavailable,
+            },
+            None => TabObservation::Unavailable,
         }
     }
     /// A connection drop: stop reading, keep every shown row as last known.
@@ -130,6 +144,8 @@ impl Gate {
     pub(super) fn cancel(&mut self) {
         self.stale = false;
         self.rereading = false;
+        self.partial = false;
+        self.reread_all = false;
         self.pool.cancel();
         self.picker.cancel();
         self.workspace_scope = None;
@@ -177,10 +193,13 @@ impl Gate {
     pub(super) fn busy(&self) -> bool {
         self.pool.busy()
     }
-    /// The selected catalog's push state. Push replaces the 5 s re-read only
-    /// when every observed session is on that daemon; a notice re-reads now.
-    pub(super) fn pushed(&mut self, push: bool, notified: bool, machine: &str) {
-        self.pushed = push && self.contexts.iter().all(|c| c.machine == machine);
+    /// The machines whose daemons push agent changes now, and whether one
+    /// sent a notice. Push replaces the 5 s re-read only when every observed
+    /// session's machine pushes; a notice re-reads now.
+    pub(super) fn pushed(&mut self, pushing: &std::collections::BTreeSet<String>, notified: bool) {
+        // No rows: nothing is pushed, nothing to read (review N2).
+        self.pushed =
+            !self.contexts.is_empty() && self.contexts.iter().all(|c| pushing.contains(&c.machine));
         if notified && self.enabled && !self.cycle && self.due.is_none() {
             self.due = Some(Instant::now());
         }
@@ -235,37 +254,27 @@ impl Gate {
             }
             return false;
         }
-        self.stale = false;
-        self.rereading = false;
+        // Card #885: a changed set of sessions keeps every other session's
+        // rows. Only new sessions load; a drop's rows are all read again.
+        let stale = std::mem::take(&mut self.stale);
+        let full = stale || self.cycle || std::mem::take(&mut self.reread_all);
+        self.rereading = stale;
         self.pool.cancel();
         self.contexts = contexts;
         self.total = total;
         self.workspace = workspace;
         self.incomplete_routes = incomplete_routes;
         self.enabled = true;
-        self.prepare_slots();
-        self.published.clear();
-        self.epoch = None;
+        let unread = self.keep_slots();
         self.clear_controls();
         self.cycle = false;
-        self.due = Some(now);
+        if full || unread {
+            self.due = Some(now);
+            self.partial = !full;
+        } else if self.due.is_none() && !self.pushed && self.periodic() {
+            self.due = Some(now + Duration::from_secs(5));
+        }
         true
-    }
-    fn prepare_slots(&mut self) {
-        self.slots = self
-            .contexts
-            .iter()
-            .cloned()
-            .map(|context| Slot {
-                observed: if context.workspace.is_some() && context.readable {
-                    Observed::Loading
-                } else {
-                    Observed::Failed
-                },
-                context,
-                epoch: None,
-            })
-            .collect();
     }
     /// A re-read of the same sessions keeps every shown observation until its
     /// replacement arrives, so rows never blank while they reload (card #716).
@@ -285,22 +294,14 @@ impl Gate {
         };
         if let (Observed::Ready(old), Ok(new)) = (&slot.observed, &result)
             && old == new
+            && !slot.last_known
         {
             return false;
         }
         slot.observed = result.map_or(Observed::Failed, Observed::Ready);
         slot.epoch = Some(epoch);
+        slot.last_known = false;
         true
-    }
-    fn refresh_slots(&mut self) {
-        for slot in &mut self.slots {
-            if !(slot.context.workspace.is_some() && slot.context.readable) {
-                slot.observed = Observed::Failed;
-                slot.epoch = None;
-            } else if !matches!(slot.observed, Observed::Ready(_)) {
-                slot.observed = Observed::Loading;
-            }
-        }
     }
     fn suspend(&mut self) -> bool {
         if !self.enabled {
@@ -310,6 +311,8 @@ impl Gate {
         self.enabled = false;
         self.stale = false;
         self.rereading = false;
+        self.partial = false;
+        self.reread_all = false;
         self.slots.clear();
         self.published.clear();
         self.epoch = None;
@@ -326,32 +329,12 @@ impl Gate {
         if self.cycle && !self.pool.busy() {
             self.cycle = false;
             changed |= std::mem::take(&mut self.rereading);
-            self.due = (!self.pushed
-                && self
-                    .contexts
-                    .iter()
-                    .any(|c| c.workspace.is_some() && c.readable))
-            .then_some(now + Duration::from_secs(5));
+            self.due = (!self.pushed && self.periodic()).then_some(now + Duration::from_secs(5));
         }
         if eligible && !self.pool.busy() && self.due.is_some_and(|due| now >= due) {
             self.refresh_slots();
-            let requests = self
-                .contexts
-                .iter()
-                .filter_map(|context| {
-                    if !context.readable {
-                        return None;
-                    }
-                    Some(AgentObservationRequest {
-                        key: context.key.clone(),
-                        catalog_identity: context.catalog_identity.clone(),
-                        source: self.sources.get(&context.machine)?.clone(),
-                        scope: context.scope.clone(),
-                        live_session_id: context.live.clone(),
-                        workspace_name: context.workspace.clone()?,
-                    })
-                })
-                .collect();
+            let partial = std::mem::take(&mut self.partial);
+            let requests = self.requests(partial);
             match self.pool.replace(requests) {
                 Ok(epoch) => self.epoch = Some(epoch),
                 Err(_) => {
@@ -379,7 +362,7 @@ impl Gate {
         {
             return None;
         }
-        for slot in &self.slots {
+        for slot in self.slots.iter().filter(|s| !s.last_known) {
             if let Observed::Ready(result) = &slot.observed {
                 for agent in &result.agents {
                     if self.row_key(slot, agent) == key && available(agent) {
@@ -417,7 +400,7 @@ impl Gate {
         if !self.enabled {
             return None;
         }
-        for slot in &self.slots {
+        for slot in self.slots.iter().filter(|s| !s.last_known) {
             let Observed::Ready(result) = &slot.observed else {
                 continue;
             };
@@ -479,6 +462,7 @@ fn contexts(
                     }
                     _ => None,
                 }),
+                reconnecting: false,
             })
         })
         .take(limit.min(MAX_AGENT_OBSERVATION_SESSIONS))
@@ -489,6 +473,14 @@ fn available(agent: &ObservedAgent) -> bool {
         && (agent.native_identity.is_some() || agent.interaction_endpoint.is_some())
 }
 impl Local {
+    /// The kept rows under the current request, so the sidebar shows them at
+    /// once while the next session opens (card #885).
+    pub(super) fn republish_kept_agents(&mut self) {
+        if !self.agents.slots.is_empty() {
+            let roster = self.agents.publication();
+            self.publish_workspace_agents(roster);
+        }
+    }
     pub(super) fn filter_agents(
         &mut self,
         request: u64,
@@ -515,12 +507,14 @@ impl Local {
     pub(super) fn agent_tick(&mut self) -> Result<(), Error> {
         // While a stream or Home reconnects, the rows stay as last known,
         // and the state says so until the re-read after the drop completes.
-        if self.recovery.is_some() || self.home.active() {
+        if self.recovery.is_some() || self.home.active() || self.agents.lane.active() {
             self.agents.pause();
             return self.publish_last_known();
         }
-        let visible = self.foreground
-            && self.background_fleet.allows_current()
+        // Card #876: the rows stay while the window is in the background.
+        // Wiping them there made Home and the sidebar load them again from
+        // nothing ("Discovering agents…") each time the window came back.
+        let visible = self.background_fleet.allows_current()
             && ((self.state.surface == Surface::Home && self.state.home_phase == HomePhase::Live)
                 || (self.state.surface == Surface::Workspace && self.active.is_some()));
         if !visible {
@@ -592,9 +586,14 @@ impl Local {
                 incarnation: None,
                 readable: true,
                 catalog_identity: identity,
+                // The same key as the catalog's own context for this session,
+                // so opening it keeps its rows (card #885).
                 key: format!(
-                    "{}:{}:{}",
-                    route.target.scope.server_id, route.target.scope.generation, route.target.live
+                    "{}::{}:{}:{}",
+                    self.machine_id,
+                    route.target.scope.server_id,
+                    route.target.scope.generation,
+                    route.target.live
                 ),
                 scope: route.target.scope.clone(),
                 live: route.target.live.clone(),
@@ -611,6 +610,7 @@ impl Local {
                     .iter()
                     .find(|c| c.scope == route.target.scope && c.live == route.target.live)
                     .and_then(|c| c.server_label.clone()),
+                reconnecting: false,
             }]
         } else if includes_current {
             self.agents
@@ -696,6 +696,10 @@ impl Local {
                             self.agents.session_limit() - view_contexts.len(),
                         )
                         .into_iter()
+                        .map(|context| Context {
+                            reconnecting: route.reconnecting,
+                            ..context
+                        })
                         .take(self.agents.session_limit() - view_contexts.len()),
                     );
                 }
@@ -709,7 +713,10 @@ impl Local {
         let mut changed = self
             .agents
             .configure(view_contexts, total, workspace, incomplete, now);
-        changed |= self.agents.poll(self.stage.is_none(), now);
+        // In the background only a daemon's notice reads; the periodic
+        // re-read waits until the window is in front again.
+        let reading = self.stage.is_none() && (self.foreground || self.agents.pushed);
+        changed |= self.agents.poll(reading, now);
         self.state.agents_last_known = self.agents.last_known();
         changed |= self.agents.picker.dirty;
         if changed && picking {
@@ -837,6 +844,15 @@ pub(super) const AGENT_MOVED: &str = "That agent is now in another pane. Select 
 pub(super) const AGENT_UNCONFIRMED: &str =
     "That agent's pane could not be confirmed. Select it again.";
 
+#[cfg(test)]
+#[path = "browser_native_local_agents_background_tests.rs"]
+mod background_tests;
+#[cfg(test)]
+#[path = "browser_native_local_quiet_link_fixture.rs"]
+pub(super) mod quiet_link_fixture;
+#[cfg(test)]
+#[path = "browser_native_local_session_lane_tests.rs"]
+mod session_lane_tests;
 #[cfg(test)]
 #[path = "browser_native_local_agents_tests.rs"]
 mod tests;

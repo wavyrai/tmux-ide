@@ -271,6 +271,7 @@ mod keyboard {
             "plugin",
             false,
             false,
+            true,
         );
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].label, "Plugin commands…");
@@ -364,6 +365,7 @@ mod keyboard {
             label: label.into(),
             window_id: None,
             window_label: None,
+            largest_window: None,
             browser_icon: None,
             display_name_source: None,
         };
@@ -502,6 +504,7 @@ mod keyboard {
                     label: "demo".into(),
                     window_id: None,
                     window_label: None,
+                    largest_window: None,
                     browser_icon: None,
                     display_name_source: None,
                 }];

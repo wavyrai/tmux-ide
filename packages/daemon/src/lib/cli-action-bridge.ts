@@ -40,6 +40,8 @@ const FailureEnvelopeZ = z.object({
   }),
 });
 
+const GuardRefusalZ = z.object({ error: z.string().min(1) });
+
 /** Owner-only semantic mutations that are safe to retry with one stable operation id. */
 const RETRY_SAFE_OWNER_ACTIONS: ReadonlySet<ActionName> = new Set([
   "workspace.pane.create",
@@ -54,6 +56,7 @@ const RETRY_SAFE_OWNER_ACTIONS: ReadonlySet<ActionName> = new Set([
   "workspace.pane.send",
   "workspace.pane.swap",
   "workspace.pane.resize",
+  "workspace.chat.create",
 ]);
 
 // Local actions can briefly queue behind tmux and daemon lifecycle work during
@@ -61,6 +64,12 @@ const RETRY_SAFE_OWNER_ACTIONS: ReadonlySet<ActionName> = new Set([
 // queue without changing the fast path; the stable operation id still makes a
 // lost response safe to retry exactly once.
 const ACTION_OPERATION_TIMEOUT_MS = 10_000;
+// Creating a chat starts its agent and waits for its session (#922): seconds
+// on a warm machine, longer on a cold adapter. The operation id makes the
+// longer wait as safe to retry as the short one.
+const OPERATION_TIMEOUT_MS: Partial<Record<ActionName, number>> = {
+  "workspace.chat.create": 60_000,
+};
 
 interface CliActionBridgeDeps {
   fetch: typeof fetch;
@@ -190,6 +199,12 @@ export async function tryDispatchAction<Name extends ActionName>(
     operationId?: string;
     autostart?: boolean;
     sourcePaneCredential?: string;
+    /**
+     * Throw a route guard's 4xx refusal (a credential or an operation id)
+     * with its words, instead of answering null. Only `tmux-ide action run`
+     * asks: other commands fall back to a local edit on null (#922).
+     */
+    reportGuardRefusal?: boolean;
   } = {},
 ): Promise<ActionResult<Name> | null> {
   const bridgeDeps = deps;
@@ -210,7 +225,7 @@ export async function tryDispatchAction<Name extends ActionName>(
   }
   // One deadline covers both attempts. A retry never receives a fresh time
   // budget and always retains the exact same operation id.
-  const operationSignal = timeoutSignal(ACTION_OPERATION_TIMEOUT_MS);
+  const operationSignal = timeoutSignal(OPERATION_TIMEOUT_MS[name] ?? ACTION_OPERATION_TIMEOUT_MS);
   const request = (): Promise<Response> =>
     bridgeDeps.fetch(`${daemon.baseUrl}/api/v2/action/${encodeURIComponent(name)}`, {
       method: "POST",
@@ -228,8 +243,10 @@ export async function tryDispatchAction<Name extends ActionName>(
   const maximumAttempts = operationId ? 2 : 1;
   for (let attempt = 0; attempt < maximumAttempts; attempt += 1) {
     let body: unknown;
+    let status: number;
     try {
       const response = await request();
+      status = response.status;
       body = await response.json();
     } catch {
       // A timeout or truncated body may occur after the daemon committed.
@@ -244,6 +261,17 @@ export async function tryDispatchAction<Name extends ActionName>(
         code: failure.data.error.code as ActionErrorCode,
         message: failure.data.error.message,
         details: failure.data.error.details,
+      });
+    }
+
+    // A route guard (credential, operation id) refuses before the action runs,
+    // with `{ error }` and a 4xx: say what it said (#922).
+    const refusal = GuardRefusalZ.safeParse(body);
+    if (options.reportGuardRefusal && status >= 400 && status < 500 && refusal.success) {
+      throw new CliActionInvocationError({
+        code: "bad_request",
+        message: refusal.data.error,
+        details: { status },
       });
     }
 

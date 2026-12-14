@@ -121,6 +121,7 @@ export type ApplicationPaneContextAction =
   | "rename-pane"
   | "split-right"
   | "split-down"
+  | "new-chat"
   | "close-pane";
 
 export interface ApplicationMousePointerIngress {

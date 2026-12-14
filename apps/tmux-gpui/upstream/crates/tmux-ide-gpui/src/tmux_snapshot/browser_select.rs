@@ -72,9 +72,15 @@ impl SnapshotView {
             }
             _ => None,
         };
-        let held_input = same_window_pane
-            .as_deref()
-            .and_then(|id| pending_input::Pending::capture(self, request, id));
+        // A pane outside the stream (#806: another window of a session
+        // streamed by window) re-issues it: keys wait for that pane's stream.
+        let held_input = match (&same_window_pane, &selection) {
+            (Some(id), _) => pending_input::Pending::capture(self, request, id),
+            (None, Selection::Pane(id)) => {
+                pending_input::Pending::capture_switch(self, request, id)
+            }
+            _ => None,
+        };
         let command = match selection {
             Selection::WorkspaceAgent {
                 from_request,
@@ -118,11 +124,21 @@ impl SnapshotView {
             Selection::Home => browser::Command::Home { request },
             Selection::Refresh => browser::Command::Refresh { request },
         };
-        if self
+        let sent = self
             .browser_commands
             .as_ref()
-            .is_some_and(|s| s.try_send(command).is_ok())
-        {
+            .map(|s| match s.try_send(command) {
+                Ok(()) => Some(true),
+                // A full queue is backpressure, not a lost connection: keep the
+                // sender, and the window where it is (#878).
+                Err(std::sync::mpsc::TrySendError::Full(_)) => None,
+                Err(std::sync::mpsc::TrySendError::Disconnected(_)) => Some(false),
+            });
+        if matches!(sent, Some(None)) {
+            cx.notify();
+            return;
+        }
+        if sent == Some(Some(true)) {
             if same_window_pane.is_some() {
                 self.last_resize =
                     geometry::reselect_fit(self.last_resize, self.browser_request, request);
@@ -192,7 +208,7 @@ impl SnapshotView {
             self.browser_state.input_ready = false;
             self.browser_request = request;
             self.browser_commands = None;
-            self.browser_state.status = "Connection lost. Reopen tmux-ide to reconnect.".into();
+            self.browser_state.status = "Connection lost. Reopen Tmux IDE to reconnect.".into();
         }
         cx.notify();
     }

@@ -7,16 +7,21 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { deflateSync, inflateSync } from "node:zlib";
 import { OwnedSnapshotChannel } from "../mirror/__tests__/owned-snapshot-channel.ts";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { _resetLogStateForTests, getLogBuffer } from "../../lib/log.ts";
 import {
   decodeTerminalGraphicsBinary,
   decodeTerminalGraphicsCompressed,
   decodeTerminalDeliveryBinaryChunk,
   PANE_STREAM_PROTOCOL_VERSION,
+  PANE_STREAM_READER_CAPABILITY_VERSION,
+  PANE_STREAM_READER_TOPOLOGY_BUNDLE_CAPABILITY_VERSION,
+  PANE_STREAM_TOPOLOGY_IN_PLACE_CAPABILITY_VERSION,
   PANE_STREAM_REDEEM_PATH,
   PANE_STREAM_WEBSOCKET_SUBPROTOCOL,
   PaneStreamServerFrameSchemaZ,
+  readPaneHeldCloseReason,
+  ChatPaneBadgeSchemaZ,
 } from "@tmux-ide/contracts";
 import type {
   MirrorLayoutEvent,
@@ -49,12 +54,15 @@ import {
   SessionRuntimeRegistry,
 } from "../session-runtime/registry.ts";
 import { ControlModeOwnershipRegistry } from "../mirror/control-mode-ownership.ts";
+import { MirrorPaneHeldError } from "../mirror/pane-hold.ts";
 import { fixtureAutoReply, fixtureState, FIXTURE } from "../mirror/__tests__/simulated-channel.ts";
 import { PaneStreamLeaseManager } from "./lease-manager.ts";
 import { logger } from "../../lib/log.ts";
 import { createPaneStreamRuntime } from "./runtime.ts";
 import {
+  PANE_STREAM_DEFERRED_PANE_RETRY_DELAYS_MS,
   PANE_STREAM_OWNER_RETIRED_CLOSE,
+  PANE_STREAM_TOPOLOGY_SETTLE_MS,
   PaneStreamAdmissionCoordinator,
   paneStreamCloseForRetirement,
   type PaneStreamMirror,
@@ -271,6 +279,15 @@ class FakeMirror implements PaneStreamMirror {
   layoutRuntimeSessionId = "$1";
   describeGate: Promise<void> | null = null;
   describeFailure = false;
+  /** Errors the next layout subscriptions throw, one each, before any works. */
+  layoutFailures: Error[] = [];
+  /** #872: set by a test that watches a person's retry lift the holds. */
+  liftRecoveryHolds?: (session: string, semanticPaneIds: readonly string[]) => void;
+
+  /** A pane's window when it is not the default one (#806 window-scoped streams). */
+  windowOf = new Map<string, string>();
+  /** #882: panes the description lists as floating (no tiled cell). */
+  floating = new Set<string>();
 
   constructor(panes: string[]) {
     this.panes = panes;
@@ -283,7 +300,7 @@ class FakeMirror implements PaneStreamMirror {
       session,
       panes: this.panes.map((semanticPaneId) => ({
         semanticPaneId,
-        semanticWindowId: "window.mirror.w1",
+        semanticWindowId: this.windowOf.get(semanticPaneId) ?? "window.mirror.w1",
         role: null,
         paneType: null,
         currentCommand: "sh",
@@ -291,6 +308,7 @@ class FakeMirror implements PaneStreamMirror {
         title: semanticPaneId,
         windowName: "main",
         active: false,
+        ...(this.floating.has(semanticPaneId) ? { floating: true as const } : {}),
       })),
       diagnostics: [],
       degraded: false,
@@ -328,6 +346,8 @@ class FakeMirror implements PaneStreamMirror {
       }) => void;
     },
   ) {
+    const failure = this.layoutFailures.shift();
+    if (failure) throw failure;
     if (authority) {
       const layouts = this.initialLayouts ?? [
         {
@@ -463,7 +483,11 @@ function harness(
       typeof PaneStreamAdmissionCoordinator
     >[0]["bindSessionRuntime"];
     openTerminalDelivery?: SessionRuntimePaneStreamTransportBinding["openTerminalDelivery"];
+    withoutGrantAmendment?: boolean;
     openRetryDelaysMs?: readonly number[];
+    deferredPaneRetryDelaysMs?: readonly number[];
+    /** Build the coordinator without the option, so production's delays apply. */
+    productionDeferredDelays?: boolean;
     graphics?: import("../session-runtime/terminal-delivery-hub.ts").TerminalDeliveryGraphics;
     observability?: SessionRuntimeObservability;
     diagnosticSharedNowMicros?: () => number;
@@ -481,6 +505,7 @@ function harness(
   });
   const scheduler = testScheduler();
   const deliveryListeners = new Map<string, (message: never) => void>();
+  const grantAmendments: { added: string[]; removed: string[] }[] = [];
   const deliveryAcks = vi.fn();
   const deliveryNacks = vi.fn();
   const deliveryVisibility = vi.fn();
@@ -532,6 +557,9 @@ function harness(
   const coordinator = new PaneStreamAdmissionCoordinator({
     // Existing tests fail a step once and expect the close; retries are opt-in here.
     openRetryDelaysMs: options.openRetryDelaysMs ?? [],
+    deferredPaneRetryDelaysMs: options.productionDeferredDelays
+      ? undefined
+      : (options.deferredPaneRetryDelaysMs ?? []),
     nativeSurfaces: options.nativeSurfaces,
     localImages: options.localImages,
     daemonInstanceId: INSTANCE,
@@ -576,6 +604,16 @@ function harness(
           return authoritySnapshot();
         },
         assertController: () => undefined,
+        ...(options.withoutGrantAmendment
+          ? {}
+          : {
+              amendPaneGrant: (change: {
+                added: readonly string[];
+                removed: readonly string[];
+              }) => {
+                grantAmendments.push({ added: [...change.added], removed: [...change.removed] });
+              },
+            }),
         openTerminalDelivery:
           options.openTerminalDelivery ??
           (async (pane, _offer, onMessage, deliveryWorkspaceName) => {
@@ -619,6 +657,7 @@ function harness(
     coordinator,
     scheduler,
     deliveryListeners,
+    grantAmendments,
     deliveryAcks,
     deliveryNacks,
     deliveryVisibility,
@@ -641,6 +680,8 @@ async function connect(
     protocolVersions?: number[];
     allowStartupClose?: boolean;
     diagnosticCapabilities?: readonly ("causal-cell-v1" | "clock-bounds-v1")[];
+    semanticWindowId?: string;
+    retryAskedByPerson?: boolean;
   } = {},
 ): Promise<{ socket: FakeSocket; requestId: string }> {
   const requestId = freshRequestId();
@@ -650,6 +691,8 @@ async function connect(
       workspaceName: "workspace.alpha",
       panes: options.panes ?? ["pane.editor", "pane.shell"],
       viewerMode: options.viewerMode ?? "read-only",
+      ...(options.semanticWindowId ? { semanticWindowId: options.semanticWindowId } : {}),
+      ...(options.retryAskedByPerson ? { retryAskedByPerson: true as const } : {}),
       ...(options.semanticDelivery
         ? {
             terminalDelivery: {
@@ -722,7 +765,7 @@ describe("PaneStreamAdmissionCoordinator", () => {
               const reply = fixtureAutoReply(state)(command);
               if (reply) return reply;
               if (command.startsWith("set-option -po") || command.startsWith("if-shell")) return [];
-              if (command.includes("capture-pane -p -R")) {
+              if (command.includes("capture-pane -p -V -R")) {
                 // This portable fixture has backing-only v1 capability. Returning
                 // ANSI text as native JSON would instead model a corrupt capture.
                 return [
@@ -1564,6 +1607,41 @@ describe("PaneStreamAdmissionCoordinator", () => {
     expect(readOnly.socket.closed).not.toBeNull();
   });
 
+  it("marks the pane an accepted input went to as the connection's typed-into pane, and no other", async () => {
+    // #424: the delivery hub never holds the typed-into pane behind its
+    // neighbours' bulk. Without this call every pane would wait alike.
+    const prioritized: string[] = [];
+    const h = harness({
+      openTerminalDelivery: async (pane) => ({
+        negotiation: {
+          accepted: true as const,
+          negotiated: {
+            protocolVersion: 1 as const,
+            encoding: "semantic-v1" as const,
+            richPlacements: false,
+            generation: INSTANCE,
+            deliveryNonce: "00000000-0000-4000-8000-000000000098",
+          },
+        },
+        ack: vi.fn(),
+        nack: vi.fn(),
+        setVisibility: vi.fn(),
+        prioritize: () => {
+          prioritized.push(pane);
+        },
+        close: async () => undefined,
+      }),
+    });
+    const { socket } = await connect(h, { viewerMode: "interactive", semanticDelivery: true });
+    socket.message({ type: "input", kind: "text", pane: "pane.shell", seq: 1, data: "ls" });
+    await vi.waitFor(() => expect(socket.framesOfType("input-ack")).toHaveLength(1));
+    expect(prioritized).toEqual(["pane.shell"]);
+    // An input the daemon refuses (sequence gap) prioritizes nothing.
+    socket.message({ type: "input", kind: "text", pane: "pane.editor", seq: 5, data: "x" });
+    await vi.waitFor(() => expect(socket.framesOfType("error")[0]?.code).toBe("input-rejected"));
+    expect(prioritized).toEqual(["pane.shell"]);
+  });
+
   it("advertises held lifetime admission only to offered capability and rejects unnegotiated fences", async () => {
     const h = harness();
     for (const offered of [false, true]) {
@@ -1746,6 +1824,91 @@ describe("PaneStreamAdmissionCoordinator", () => {
     ]);
     expect(floodedConnection.socket.framesOfType("error")[0]!.code).toBe("input-rejected");
     expect(floodedConnection.socket.closed).not.toBeNull();
+  });
+
+  it.each([
+    ["routes a history request to a delivery that negotiated history on demand", true],
+    ["refuses a history request from a stream without history on demand", false],
+  ])("%s (capability 122)", async (_name, partial) => {
+    const historyRequest = vi.fn();
+    const nonce = "00000000-0000-4000-8000-000000000097";
+    let emit:
+      | ((message: import("@tmux-ide/contracts").TerminalDeliveryServerMessage) => void)
+      | undefined;
+    const h = harness({
+      openTerminalDelivery: async (_pane, _offer, listener) => {
+        emit = listener;
+        return {
+          negotiation: {
+            accepted: true,
+            negotiated: {
+              protocolVersion: 1,
+              encoding: "semantic-compact-v1",
+              richPlacements: false,
+              generation: INSTANCE,
+              deliveryNonce: nonce,
+              ...(partial ? { partialHistory: "tail-v1" as const } : {}),
+            },
+          },
+          ack: vi.fn(),
+          nack: vi.fn(),
+          historyRequest,
+          setVisibility: vi.fn(),
+          close: async () => undefined,
+        };
+      },
+    });
+    const { socket } = await connect(h, {
+      panes: ["pane.shell"],
+      semanticDelivery: true,
+      protocolVersions: [1, 122],
+    });
+    await vi.waitFor(() => expect(socket.framesOfType("terminal-delivery-ready")).toHaveLength(1));
+    const request = {
+      type: "terminal.delivery.history-request" as const,
+      workspaceName: "workspace.alpha",
+      semanticPaneId: "pane.shell",
+      generation: INSTANCE,
+      incarnation: `${INSTANCE}:0`,
+      deliveryNonce: nonce,
+      canonicalRevision: 3,
+      unloadedRows: 1800,
+      maxRows: 500,
+    };
+    emit!({
+      type: "terminal.delivery",
+      workspaceName: request.workspaceName,
+      semanticPaneId: request.semanticPaneId,
+      generation: INSTANCE,
+      incarnation: request.incarnation,
+      deliveryNonce: nonce,
+      transactionId: freshRequestId(),
+      protocolVersion: 1,
+      encoding: "semantic-compact-v1",
+      frame: "seed",
+      baseRevision: null,
+      canonicalRevision: 3,
+      canonicalStateHash: "1111111111111111",
+      representationHash: "3333333333333333",
+      representationBytes: 1,
+      chunkCount: 1,
+      canonicalEquivalent: true,
+      ...(partial
+        ? {
+            history: "partial" as const,
+            historyUnloaded: { rows: 1800, digest: "0123456789abcdef" },
+          }
+        : { history: "complete" as const }),
+      richPlacements: false,
+    });
+    socket.message({ type: "terminal-delivery-history-request", request });
+    if (partial) {
+      expect(historyRequest).toHaveBeenCalledExactlyOnceWith(request);
+      expect(socket.closed).toBeNull();
+    } else {
+      expect(historyRequest).not.toHaveBeenCalled();
+      expect(socket.closed).not.toBeNull();
+    }
   });
 
   it("routes projection receipts and materialization separately from canonical ACKs", async () => {
@@ -2291,6 +2454,35 @@ describe("PaneStreamAdmissionCoordinator", () => {
     expect(socket.closed).toEqual({ code: 1012, reason: "topology-changed" });
   });
 
+  it("opens the tiled panes of a session that also lists a floating pane (#882)", async () => {
+    const h = harness({ panes: ["pane.one", "pane.two", "pane.float"] });
+    h.mirror.floating.add("pane.float");
+    h.mirror.initialLayouts = [authoritativeLayout(["pane.one", "pane.two"])];
+
+    const { socket } = await connect(h, {
+      panes: ["pane.one", "pane.two"],
+      semanticDelivery: true,
+      allowStartupClose: true,
+    });
+    await vi.waitFor(() => expect(socket.framesOfType("terminal-delivery-ready")).toHaveLength(2));
+    expect(socket.framesOfType("error")).toHaveLength(0);
+    expect([...h.deliveryListeners.keys()].sort()).toEqual(["pane.one", "pane.two"]);
+    expect(
+      socket
+        .framesOfType("layout-snapshot")[0]
+        ?.layouts[0].panes.map((pane: { pane: string }) => pane.pane),
+    ).toEqual(["pane.one", "pane.two"]);
+  });
+
+  it("refuses a stream for a floating pane: it has no tiled cell to show (#882)", async () => {
+    const h = harness({ panes: ["pane.one", "pane.float"] });
+    h.mirror.floating.add("pane.float");
+    h.mirror.initialLayouts = [authoritativeLayout(["pane.one"])];
+    await expect(
+      connect(h, { panes: ["pane.one", "pane.float"], semanticDelivery: true }),
+    ).rejects.toMatchObject({ code: "pane-not-found" });
+  });
+
   it("rejects a delivery-generation splice before negotiation or seed publication", async () => {
     const close = vi.fn(async () => undefined);
     const h = harness({
@@ -2459,6 +2651,1120 @@ describe("PaneStreamAdmissionCoordinator", () => {
     expect(socket.framesOfType("layout-snapshot")).toHaveLength(1);
     expect(socket.framesOfType("error").at(-1)?.code).toBe("topology-changed");
     expect(socket.closed).toEqual({ code: 1012, reason: "topology-changed" });
+  });
+
+  // #723: a pane split or closed by another tmux client used to end every
+  // stream of that session. With capability 119 the stream stays.
+  describe("a pane set that changes under a live stream (#723)", () => {
+    const IN_PLACE = [1, PANE_STREAM_TOPOLOGY_IN_PLACE_CAPABILITY_VERSION];
+    /** A harness whose deliveries record their close. */
+    function topologyHarness(
+      panes: string[],
+      openFailsFor: string[] = [],
+      withoutGrantAmendment = false,
+      openDelayMs: Record<string, number> = {},
+    ) {
+      const closed: string[] = [];
+      const opened: string[] = [];
+      const h = harness({
+        panes,
+        withoutGrantAmendment,
+        openTerminalDelivery: async (pane, _offer, onMessage) => {
+          if (openFailsFor.includes(pane)) throw new Error("delivery unavailable");
+          const delayMs = openDelayMs[pane] ?? 0;
+          if (delayMs > 0) await new Promise((resolve) => setTimeout(resolve, delayMs));
+          opened.push(pane);
+          h.deliveryListeners.set(pane, onMessage as (message: never) => void);
+          return {
+            negotiation: {
+              accepted: true as const,
+              negotiated: {
+                protocolVersion: 1 as const,
+                encoding: "semantic-v1" as const,
+                richPlacements: false,
+                generation: INSTANCE,
+                deliveryNonce: "00000000-0000-4000-8000-000000000098",
+              },
+            },
+            ack: vi.fn(),
+            nack: vi.fn(),
+            setVisibility: vi.fn(),
+            close: async () => {
+              closed.push(pane);
+            },
+          };
+        },
+      });
+      return { h, closed, opened };
+    }
+    async function open(
+      h: ReturnType<typeof harness>,
+      panes: string[],
+      protocolVersions: number[] = IN_PLACE,
+    ) {
+      const { socket } = await connect(h, { panes, semanticDelivery: true, protocolVersions });
+      await vi.waitFor(() =>
+        expect(socket.framesOfType("terminal-delivery-ready")).toHaveLength(panes.length),
+      );
+      return socket;
+    }
+    /** The session now has exactly these panes, and its layout says so. */
+    const change = (h: ReturnType<typeof harness>, panes: string[]) => {
+      h.mirror.panes = panes;
+      h.mirror.layoutHandlers[0]?.(authoritativeLayout(panes));
+    };
+    const types = (socket: FakeSocket, from: number) =>
+      socket.frames.slice(from).map((frame) => (frame as { type: string }).type);
+
+    // Review of #585, round 1: a deferred pane must stop once its stream or
+    // its pane is gone, and a refusal must still close with deferral on.
+    describe("a pane left out of the opening (#585)", () => {
+      const accepted = {
+        accepted: true as const,
+        negotiated: {
+          protocolVersion: 1 as const,
+          encoding: "semantic-v1" as const,
+          richPlacements: false,
+          generation: INSTANCE,
+          deliveryNonce: "00000000-0000-4000-8000-000000000098",
+        },
+      };
+      type Open = (pane: string, attempt: number) => Promise<void> | void;
+      function deferring(panes: string[], deferred: readonly number[] | null, open: Open) {
+        const attempts = new Map<string, number>();
+        const closedDeliveries: string[] = [];
+        const negotiations = new Map<string, unknown>();
+        const h = harness({
+          panes,
+          openRetryDelaysMs: [1, 1],
+          ...(deferred === null
+            ? { productionDeferredDelays: true }
+            : { deferredPaneRetryDelaysMs: deferred }),
+          openTerminalDelivery: async (pane, _offer, onMessage) => {
+            const attempt = (attempts.get(pane) ?? 0) + 1;
+            attempts.set(pane, attempt);
+            await open(pane, attempt);
+            h.deliveryListeners.set(pane, onMessage as (message: never) => void);
+            return {
+              negotiation: (negotiations.get(pane) ?? accepted) as typeof accepted,
+              ack: vi.fn(),
+              nack: vi.fn(),
+              setVisibility: vi.fn(),
+              close: async () => {
+                closedDeliveries.push(pane);
+              },
+            };
+          },
+        });
+        return { h, attempts, closedDeliveries, negotiations };
+      }
+      const failsFirst =
+        (pane: string, count: number): Open =>
+        (candidate, attempt) => {
+          if (candidate === pane && attempt <= count) throw new Error("tmux timed out");
+        };
+      const readyPanes = (socket: FakeSocket) =>
+        socket
+          .framesOfType("terminal-delivery-ready")
+          .map((frame) => (frame as { pane: string }).pane);
+      const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+      const connectBoth = (h: ReturnType<typeof harness>, panes = ["pane.one", "pane.two"]) =>
+        connect(h, {
+          panes,
+          semanticDelivery: true,
+          protocolVersions: IN_PLACE,
+          allowStartupClose: true,
+        });
+
+      it("waits 1 s, 2 s and 4 s in production", async () => {
+        expect(PANE_STREAM_DEFERRED_PANE_RETRY_DELAYS_MS).toEqual([1_000, 2_000, 4_000]);
+        // Without the option the coordinator defers: the stream stays open and
+        // the pane arrives on the first deferred try, about a second later.
+        const { h, attempts } = deferring(
+          ["pane.one", "pane.two"],
+          null,
+          failsFirst("pane.two", 3),
+        );
+        const started = Date.now();
+        const { socket } = await connectBoth(h);
+        await vi.waitFor(() => expect(readyPanes(socket)).toEqual(["pane.one"]));
+        await wait(300);
+        expect(socket.closed).toBeNull();
+        expect(attempts.get("pane.two")).toBe(3);
+        await vi.waitFor(() => expect(readyPanes(socket)).toEqual(["pane.one", "pane.two"]), {
+          timeout: 3_000,
+        });
+        expect(Date.now() - started).toBeGreaterThanOrEqual(900);
+        expect(attempts.get("pane.two")).toBe(4);
+        socket.close();
+      });
+
+      it("stops when the client closes the stream while the pane waits", async () => {
+        const { h, attempts } = deferring(
+          ["pane.one", "pane.two"],
+          [300],
+          failsFirst("pane.two", 3),
+        );
+        const { socket } = await connectBoth(h);
+        await vi.waitFor(() => expect(readyPanes(socket)).toEqual(["pane.one"]));
+        socket.close();
+        const after = socket.frames.length;
+        await wait(400);
+        expect(attempts.get("pane.two")).toBe(3);
+        expect(socket.frames.length).toBe(after);
+      });
+
+      it("stops when the pane is removed in place while it waits", async () => {
+        const { h, attempts } = deferring(
+          ["pane.one", "pane.two"],
+          [300],
+          failsFirst("pane.two", 3),
+        );
+        const { socket } = await connectBoth(h);
+        await vi.waitFor(() => expect(readyPanes(socket)).toEqual(["pane.one"]));
+        change(h, ["pane.one"]);
+        await vi.waitFor(() => expect(socket.framesOfType("topology")).toHaveLength(1));
+        await wait(400);
+        expect(attempts.get("pane.two")).toBe(3);
+        expect(readyPanes(socket)).toEqual(["pane.one"]);
+        expect(socket.closed).toBeNull();
+      });
+
+      it("does not close the stream for a pane removed while its last try was failing", async () => {
+        let removeDuring: (() => void) | null = null;
+        const { h, attempts } = deferring(["pane.one", "pane.two"], [1], async (pane, attempt) => {
+          if (pane !== "pane.two") return;
+          if (attempt <= 3) throw new Error("tmux timed out");
+          removeDuring?.();
+          await wait(80);
+          throw new Error("tmux timed out");
+        });
+        removeDuring = () => change(h, ["pane.one"]);
+        const { socket } = await connectBoth(h);
+        await vi.waitFor(() => expect(attempts.get("pane.two")).toBe(4));
+        await wait(200);
+        expect(socket.closed).toBeNull();
+        expect(readyPanes(socket)).toEqual(["pane.one"]);
+      });
+
+      it("does not close the stream for a pane removed while a held try was in flight (#872)", async () => {
+        let removeDuring: (() => void) | null = null;
+        const { h, attempts } = deferring(["pane.one", "pane.two"], [1], async (pane, attempt) => {
+          if (pane !== "pane.two") return;
+          if (attempt <= 3) throw new Error("tmux timed out");
+          removeDuring?.();
+          await wait(80);
+          throw new MirrorPaneHeldError({ retryInMs: 4_000, why: "failed" });
+        });
+        removeDuring = () => change(h, ["pane.one"]);
+        const { socket } = await connectBoth(h);
+        await vi.waitFor(() => expect(attempts.get("pane.two")).toBe(4));
+        await wait(200);
+        expect(socket.closed).toBeNull();
+        expect(readyPanes(socket)).toEqual(["pane.one"]);
+      });
+
+      it("still closes at once when another pane's offer was not accepted", async () => {
+        const { h, negotiations } = deferring(
+          ["pane.one", "pane.two"],
+          [2_000],
+          failsFirst("pane.two", 99),
+        );
+        negotiations.set("pane.one", { accepted: false, reason: "unsupported" });
+        const started = Date.now();
+        const { socket } = await connectBoth(h);
+        await vi.waitFor(() =>
+          expect(socket.closed).toEqual({ code: 1011, reason: "stream-unavailable" }),
+        );
+        expect(Date.now() - started).toBeLessThan(1_500);
+        expect(socket.framesOfType("layout-snapshot")).toEqual([]);
+      });
+
+      it("still closes at once when one of several failed panes was refused authority", async () => {
+        const { h, attempts } = deferring(
+          ["pane.one", "pane.two", "pane.three"],
+          [2_000],
+          (pane) => {
+            if (pane === "pane.two")
+              throw new SessionRuntimeControllerLeaseError(
+                "invalid-source-pane-binding",
+                "outside the grant",
+              );
+            if (pane === "pane.three") throw new Error("tmux timed out");
+          },
+        );
+        const started = Date.now();
+        const { socket } = await connectBoth(h, ["pane.one", "pane.two", "pane.three"]);
+        await vi.waitFor(() =>
+          expect(socket.closed).toEqual({ code: 1011, reason: "stream-unavailable" }),
+        );
+        expect(Date.now() - started).toBeLessThan(1_500);
+        expect(socket.framesOfType("layout-snapshot")).toEqual([]);
+        await wait(400);
+        expect(attempts.get("pane.three")).toBe(3);
+      });
+    });
+
+    it("says so in the ready frame only to a client that offered the capability", async () => {
+      const { h } = topologyHarness(["pane.one", "pane.two"]);
+      const withIt = await open(h, ["pane.one", "pane.two"]);
+      expect(withIt.framesOfType("ready")[0]).toMatchObject({ topologyInPlace: true });
+      const without = await open(h, ["pane.one", "pane.two"], [1]);
+      expect(Object.keys(without.framesOfType("ready")[0]!)).not.toContain("topologyInPlace");
+    });
+
+    // The offer array holds nine numbers on every daemon, and the Mac app's
+    // interactive offer is full: 120 carries 118 and 119 in one slot.
+    it("takes 120 for 118 and 119 together", async () => {
+      const frames = async (protocolVersions: number[]) => {
+        const { h } = topologyHarness(["pane.one", "pane.two"]);
+        const socket = await open(h, ["pane.one", "pane.two"], protocolVersions);
+        change(h, ["pane.one", "pane.two", "pane.three"]);
+        await vi.waitFor(() =>
+          expect(socket.framesOfType("terminal-delivery-ready")).toHaveLength(3),
+        );
+        const strip = (frame: Record<string, unknown>) => ({ ...frame, requestId: null });
+        return {
+          ready: strip(socket.framesOfType("ready")[0]!),
+          topology: socket.framesOfType("topology"),
+          layouts: socket.framesOfType("layout-snapshot"),
+          closed: socket.closed,
+        };
+      };
+      const bundled = await frames([1, PANE_STREAM_READER_TOPOLOGY_BUNDLE_CAPABILITY_VERSION]);
+      const separate = await frames([
+        1,
+        PANE_STREAM_READER_CAPABILITY_VERSION,
+        PANE_STREAM_TOPOLOGY_IN_PLACE_CAPABILITY_VERSION,
+      ]);
+      expect(bundled).toEqual(separate);
+      expect(bundled.ready).toMatchObject({ topologyInPlace: true });
+      expect(bundled.topology).toHaveLength(1);
+      // What 118 adds to a layout is there, which a stream without it does not get.
+      const withoutReader = await frames([1, PANE_STREAM_TOPOLOGY_IN_PLACE_CAPABILITY_VERSION]);
+      expect(bundled.layouts).not.toEqual(withoutReader.layouts);
+    });
+
+    it("gives a client without the capability today's answer, byte for byte", async () => {
+      for (const next of [["pane.one"], ["pane.one", "pane.two", "pane.three"]]) {
+        const { h, opened } = topologyHarness(["pane.one", "pane.two"]);
+        const socket = await open(h, ["pane.one", "pane.two"], [1]);
+        const wire: string[] = [];
+        socket.onTransmit = (text) => wire.push(text);
+        const describes = vi.spyOn(h.mirror, "describeSession");
+        change(h, next);
+        expect(wire).toEqual([
+          '{"type":"error","protocolVersion":2,"code":"topology-changed","retryable":true}',
+        ]);
+        expect(socket.closed).toEqual({ code: 1012, reason: "topology-changed" });
+        // Nothing of the new path ran: no inventory read, no further delivery.
+        expect(describes).not.toHaveBeenCalled();
+        expect(opened).toEqual(["pane.one", "pane.two"]);
+      }
+    });
+
+    it("keeps the stream when a pane is closed elsewhere: its delivery ends, the rest goes on", async () => {
+      const { h, closed } = topologyHarness(["pane.one", "pane.two"]);
+      const socket = await open(h, ["pane.one", "pane.two"]);
+      const before = socket.frames.length;
+      change(h, ["pane.one"]);
+      await vi.waitFor(() => expect(socket.framesOfType("topology")).toHaveLength(1));
+      expect(socket.framesOfType("topology")[0]).toEqual({
+        type: "topology",
+        topologyEpoch: 1,
+        panes: ["pane.one"],
+        removed: ["pane.two"],
+        added: [],
+      });
+      // The pane set first, then the layout that uses it.
+      expect(types(socket, before)).toEqual(["topology", "layout-snapshot"]);
+      expect(socket.framesOfType("layout-snapshot").at(-1)).toMatchObject({ topologyEpoch: 1 });
+      expect(closed).toEqual(["pane.two"]);
+      expect(h.grantAmendments).toEqual([{ added: [], removed: ["pane.two"] }]);
+      expect(socket.closed).toBeNull();
+      expect(socket.framesOfType("error")).toEqual([]);
+      // The surviving pane still delivers.
+      await h.deliveryListeners.get("pane.one")?.({
+        type: "terminal.delivery.fault",
+        reason: "source-closed",
+        message: "x",
+        deliveryNonce: "00000000-0000-4000-8000-000000000098",
+      } as never);
+      expect(socket.framesOfType("terminal-delivery-fault")).toHaveLength(1);
+    });
+
+    // Found with a real 119 client on a live daemon: its ack for the removed
+    // pane's last delivery was already on the wire and closed the stream 1008.
+    it("closes as before when the change also comes with other window links (review of #723)", async () => {
+      // The window-links check is the only one that keeps a session replaced
+      // under the same live layout (another live session id) out of a change
+      // followed in place, and with it out of the pane grant.
+      const { h, opened } = topologyHarness(["pane.one", "pane.two"]);
+      const socket = await open(h, ["pane.one", "pane.two"]);
+      const before = opened.length;
+      const layouts = [authoritativeLayout(["pane.one", "pane.two", "pane.three"])];
+      h.mirror.panes = ["pane.one", "pane.two", "pane.three"];
+      h.mirror.authorityHandlers[0]?.({
+        session: SESSION,
+        runtimeSessionId: "$1",
+        topologyEpoch: 100,
+        layouts,
+        windowLinks: {
+          ...fixtureWindowLinks(layouts, 101),
+          liveSessionId: `live-session.${"b".repeat(20)}`,
+        },
+      });
+      await vi.waitFor(() =>
+        expect(socket.closed).toEqual({ code: 1012, reason: "topology-changed" }),
+      );
+      expect(socket.framesOfType("topology")).toEqual([]);
+      expect(h.grantAmendments).toEqual([]);
+      expect(opened.length).toBe(before);
+    });
+
+    it("drops a key held for an ownership read whose pane left in place meanwhile (review of #723)", async () => {
+      const { h } = topologyHarness(["pane.one", "pane.two"]);
+      const { socket } = await connect(h, {
+        panes: ["pane.one", "pane.two"],
+        semanticDelivery: true,
+        protocolVersions: IN_PLACE,
+        viewerMode: "interactive",
+      });
+      await vi.waitFor(() =>
+        expect(socket.framesOfType("terminal-delivery-ready")).toHaveLength(2),
+      );
+      // A session came or went: input waits for window ownership to be read again.
+      let pending = true;
+      let settle = () => {};
+      const mirror = h.mirror as FakeMirror & {
+        windowOwnershipPending?: () => boolean;
+        verifyWindowOwnership?: () => Promise<void>;
+      };
+      mirror.windowOwnershipPending = () => pending;
+      mirror.verifyWindowOwnership = () =>
+        new Promise<void>((resolve) => {
+          settle = () => {
+            pending = false;
+            resolve();
+          };
+        });
+      socket.message({ type: "input", kind: "key", pane: "pane.two", seq: 1, data: "x" });
+      socket.message({ type: "input", kind: "key", pane: "pane.one", seq: 1, data: "y" });
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      expect(h.sendInput).not.toHaveBeenCalled();
+      change(h, ["pane.one"]);
+      await vi.waitFor(() => expect(socket.framesOfType("topology")).toHaveLength(1));
+      settle();
+      await vi.waitFor(() => expect(h.sendInput).toHaveBeenCalledTimes(1));
+      expect(h.sendInput.mock.calls[0]?.[0]).toBe("pane.one");
+      expect(socket.framesOfType("input-ack").map((frame) => frame.pane)).toEqual(["pane.one"]);
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      expect(socket.closed).toBeNull();
+    });
+
+    it("drops client frames that were on their way for a pane that just left", async () => {
+      const { h } = topologyHarness(["pane.one", "pane.two"]);
+      const { socket } = await connect(h, {
+        panes: ["pane.one", "pane.two"],
+        semanticDelivery: true,
+        protocolVersions: IN_PLACE,
+        viewerMode: "interactive",
+      });
+      await vi.waitFor(() =>
+        expect(socket.framesOfType("terminal-delivery-ready")).toHaveLength(2),
+      );
+      change(h, ["pane.one"]);
+      await vi.waitFor(() => expect(socket.framesOfType("topology")).toHaveLength(1));
+      socket.message({
+        type: "terminal-delivery-ack",
+        ack: {
+          type: "terminal.delivery.ack",
+          workspaceName: "workspace.alpha",
+          semanticPaneId: "pane.two",
+          generation: INSTANCE,
+          incarnation: `${INSTANCE}:0`,
+          deliveryNonce: "00000000-0000-4000-8000-000000000098",
+          transactionId: "00000000-0000-4000-8000-000000000077",
+          canonicalRevision: 0,
+          canonicalStateHash: "1111111111111111",
+          representationHash: "2222222222222222",
+        },
+      });
+      socket.message({
+        type: "terminal-delivery-visibility",
+        workspaceName: "workspace.alpha",
+        pane: "pane.two",
+        generation: INSTANCE,
+        incarnation: `${INSTANCE}:0`,
+        deliveryNonce: "00000000-0000-4000-8000-000000000098",
+        visibility: "hidden",
+      });
+      socket.message({ type: "consumed", pane: "pane.two", seq: 1 });
+      socket.message({ type: "input", kind: "key", pane: "pane.two", seq: 1, data: "x" });
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      expect(socket.closed).toBeNull();
+      expect(h.sendInput).not.toHaveBeenCalled();
+      // A pane that never was in the stream is still a protocol error.
+      socket.message({ type: "consumed", pane: "pane.ghost", seq: 1 });
+      expect(socket.closed).toEqual({ code: 1008, reason: "protocol-error" });
+    });
+
+    // Found by the Mac app's 119 client: a tombstone for a pane that stays in
+    // the session, and then nothing. The hub drops a pane after its tombstone,
+    // so the pane stayed blank until the client gave up.
+    describe("a tombstone on a stream that follows its session", () => {
+      const tombstone = (pane: string) =>
+        ({
+          type: "terminal.delivery",
+          workspaceName: "workspace.alpha",
+          semanticPaneId: pane,
+          generation: INSTANCE,
+          incarnation: `${INSTANCE}:0`,
+          deliveryNonce: "00000000-0000-4000-8000-000000000098",
+          transactionId: "00000000-0000-4000-8000-000000000055",
+          protocolVersion: 1,
+          encoding: "semantic-v1",
+          frame: "tombstone",
+        }) as never;
+
+      it("closes the stream when the pane is still in the session afterwards", async () => {
+        vi.useFakeTimers();
+        try {
+          const { h } = topologyHarness(["pane.one", "pane.two"]);
+          const socket = await open(h, ["pane.one", "pane.two"]);
+          const logged = vi.spyOn(logger, "info").mockImplementation(() => {});
+          void h.deliveryListeners.get("pane.one")?.(tombstone("pane.one"));
+          await vi.advanceTimersByTimeAsync(PANE_STREAM_TOPOLOGY_SETTLE_MS - 1);
+          expect(socket.closed).toBeNull();
+          await vi.advanceTimersByTimeAsync(2);
+          expect(socket.closed).toEqual({ code: 1012, reason: "topology-changed" });
+          expect(logged).toHaveBeenCalledWith(
+            "pane-stream",
+            "stream closed",
+            expect.objectContaining({
+              cause: "topology-in-place: a pane that stays lost its source",
+            }),
+          );
+          logged.mockRestore();
+        } finally {
+          vi.useRealTimers();
+        }
+      });
+
+      it("stays open when the pane's removal follows", async () => {
+        const { h } = topologyHarness(["pane.one", "pane.two"]);
+        const socket = await open(h, ["pane.one", "pane.two"]);
+        void h.deliveryListeners.get("pane.two")?.(tombstone("pane.two"));
+        change(h, ["pane.one"]);
+        await vi.waitFor(() => expect(socket.framesOfType("topology")).toHaveLength(1));
+        await new Promise((resolve) => setTimeout(resolve, PANE_STREAM_TOPOLOGY_SETTLE_MS + 50));
+        expect(socket.closed).toBeNull();
+      });
+
+      it("stays open when a pane is replaced and the new pane opens slowly (review of #723)", async () => {
+        // kill-pane plus split: pane.two's tombstone arrives, then the change that
+        // removes it waits for pane.three's delivery. The guard must not close the
+        // stream while that change is being applied.
+        const { h } = topologyHarness(["pane.one", "pane.two"], [], false, {
+          "pane.three": PANE_STREAM_TOPOLOGY_SETTLE_MS + 100,
+        });
+        const socket = await open(h, ["pane.one", "pane.two"]);
+        void h.deliveryListeners.get("pane.two")?.(tombstone("pane.two"));
+        change(h, ["pane.one", "pane.three"]);
+        await new Promise((resolve) => setTimeout(resolve, PANE_STREAM_TOPOLOGY_SETTLE_MS + 400));
+        expect(socket.framesOfType("topology")).toHaveLength(1);
+        expect(socket.closed).toBeNull();
+      });
+
+      it("still closes when the change applied meanwhile kept the tombstoned pane", async () => {
+        // A change that adds a pane but keeps pane.one: the guard decides again
+        // once that change is done, and pane.one is still there without a source.
+        const { h } = topologyHarness(["pane.one", "pane.two"], [], false, {
+          "pane.three": PANE_STREAM_TOPOLOGY_SETTLE_MS + 100,
+        });
+        const socket = await open(h, ["pane.one", "pane.two"]);
+        void h.deliveryListeners.get("pane.one")?.(tombstone("pane.one"));
+        change(h, ["pane.one", "pane.two", "pane.three"]);
+        await vi.waitFor(() => expect(socket.framesOfType("topology")).toHaveLength(1), {
+          timeout: 2_000,
+        });
+        await vi.waitFor(
+          () => expect(socket.closed).toEqual({ code: 1012, reason: "topology-changed" }),
+          { timeout: 2_000 },
+        );
+      });
+
+      it("changes nothing for a stream without the capability", async () => {
+        vi.useFakeTimers();
+        try {
+          const { h } = topologyHarness(["pane.one", "pane.two"]);
+          const socket = await open(h, ["pane.one", "pane.two"], [1]);
+          void h.deliveryListeners.get("pane.one")?.(tombstone("pane.one"));
+          await vi.advanceTimersByTimeAsync(PANE_STREAM_TOPOLOGY_SETTLE_MS * 4);
+          expect(socket.closed).toBeNull();
+        } finally {
+          vi.useRealTimers();
+        }
+      });
+    });
+
+    it("keeps the stream when a pane is added: the new pane is announced, then negotiated", async () => {
+      const { h, opened, closed } = topologyHarness(["pane.one", "pane.two"]);
+      const socket = await open(h, ["pane.one", "pane.two"]);
+      const before = socket.frames.length;
+      change(h, ["pane.one", "pane.two", "pane.three"]);
+      await vi.waitFor(() =>
+        expect(socket.framesOfType("terminal-delivery-ready")).toHaveLength(3),
+      );
+      expect(socket.framesOfType("topology")[0]).toEqual({
+        type: "topology",
+        topologyEpoch: 1,
+        panes: ["pane.one", "pane.two", "pane.three"],
+        removed: [],
+        added: ["pane.three"],
+      });
+      expect(types(socket, before)).toEqual([
+        "topology",
+        "layout-snapshot",
+        "terminal-delivery-ready",
+      ]);
+      expect(socket.framesOfType("terminal-delivery-ready").at(-1)).toMatchObject({
+        pane: "pane.three",
+      });
+      expect(opened).toEqual(["pane.one", "pane.two", "pane.three"]);
+      expect(closed).toEqual([]);
+      // The transport's grant was extended by the daemon before the delivery opened.
+      expect(h.grantAmendments).toEqual([{ added: ["pane.three"], removed: [] }]);
+      expect(socket.closed).toBeNull();
+    });
+
+    it("closes as before when the transport cannot extend its grant", async () => {
+      const { h, opened } = topologyHarness(["pane.one", "pane.two"], [], true);
+      const socket = await open(h, ["pane.one", "pane.two"]);
+      change(h, ["pane.one", "pane.two", "pane.three"]);
+      await vi.waitFor(() =>
+        expect(socket.closed).toEqual({ code: 1012, reason: "topology-changed" }),
+      );
+      expect(opened).toEqual(["pane.one", "pane.two"]);
+      expect(socket.framesOfType("topology")).toEqual([]);
+    });
+
+    it("replaces a pane in one step when one closes and another opens", async () => {
+      const { h, closed } = topologyHarness(["pane.one", "pane.two"]);
+      const socket = await open(h, ["pane.one", "pane.two"]);
+      change(h, ["pane.one", "pane.new"]);
+      await vi.waitFor(() =>
+        expect(socket.framesOfType("terminal-delivery-ready")).toHaveLength(3),
+      );
+      expect(socket.framesOfType("topology")[0]).toMatchObject({
+        panes: ["pane.one", "pane.new"],
+        removed: ["pane.two"],
+        added: ["pane.new"],
+      });
+      expect(closed).toEqual(["pane.two"]);
+      expect(socket.closed).toBeNull();
+    });
+
+    it("follows a second change after the first", async () => {
+      const { h } = topologyHarness(["pane.one", "pane.two"]);
+      const socket = await open(h, ["pane.one", "pane.two"]);
+      change(h, ["pane.one", "pane.two", "pane.three"]);
+      await vi.waitFor(() => expect(socket.framesOfType("topology")).toHaveLength(1));
+      change(h, ["pane.one", "pane.three"]);
+      await vi.waitFor(() => expect(socket.framesOfType("topology")).toHaveLength(2));
+      expect(socket.framesOfType("topology")[1]).toMatchObject({
+        topologyEpoch: 2,
+        panes: ["pane.one", "pane.three"],
+        removed: ["pane.two"],
+        added: [],
+      });
+      expect(socket.closed).toBeNull();
+    });
+
+    it("takes back a pane that left and returned", async () => {
+      const { h, opened } = topologyHarness(["pane.one", "pane.two"]);
+      const socket = await open(h, ["pane.one", "pane.two"]);
+      change(h, ["pane.one"]);
+      await vi.waitFor(() => expect(socket.framesOfType("topology")).toHaveLength(1));
+      change(h, ["pane.one", "pane.two"]);
+      await vi.waitFor(() => expect(socket.framesOfType("topology")).toHaveLength(2));
+      expect(socket.framesOfType("topology")[1]).toMatchObject({
+        panes: ["pane.one", "pane.two"],
+        removed: [],
+        added: ["pane.two"],
+      });
+      expect(opened).toEqual(["pane.one", "pane.two", "pane.two"]);
+      expect(socket.closed).toBeNull();
+    });
+
+    it("announces only the newest state when changes arrive while one is being applied", async () => {
+      const { h, opened } = topologyHarness(["pane.one", "pane.two"]);
+      const socket = await open(h, ["pane.one", "pane.two"]);
+      let release!: () => void;
+      h.mirror.describeGate = new Promise<void>((resolve) => (release = resolve));
+      // A pane appears and vanishes again, then another appears, before the first read returns.
+      change(h, ["pane.one", "pane.two", "pane.gone"]);
+      change(h, ["pane.one", "pane.two"]);
+      change(h, ["pane.one", "pane.two", "pane.kept"]);
+      h.mirror.describeGate = null;
+      release();
+      await vi.waitFor(() =>
+        expect(socket.framesOfType("terminal-delivery-ready")).toHaveLength(3),
+      );
+      expect(socket.framesOfType("topology")).toEqual([
+        {
+          type: "topology",
+          topologyEpoch: 3,
+          panes: ["pane.one", "pane.two", "pane.kept"],
+          removed: [],
+          added: ["pane.kept"],
+        },
+      ]);
+      expect(opened).not.toContain("pane.gone");
+      expect(socket.closed).toBeNull();
+    });
+
+    describe("a stream issued for one window (#806)", () => {
+      const W1 = "window.mirror.w1";
+      const W2 = "window.mirror.w2";
+      let epoch = 100;
+      /** The session now has these windows and panes; its inventory and layout say so. */
+      const windows = (h: ReturnType<typeof harness>, panesByWindow: Record<string, string[]>) => {
+        h.mirror.panes = Object.values(panesByWindow).flat();
+        h.mirror.windowOf = new Map(
+          Object.entries(panesByWindow).flatMap(([window, panes]) =>
+            panes.map((pane) => [pane, window] as const),
+          ),
+        );
+        const layouts = Object.entries(panesByWindow).map(([window, panes], index) =>
+          authoritativeLayout(panes, { window, current: index === 0 }),
+        );
+        return layouts;
+      };
+      const publish = (h: ReturnType<typeof harness>, panesByWindow: Record<string, string[]>) => {
+        const layouts = windows(h, panesByWindow);
+        epoch += 1;
+        h.mirror.authorityHandlers[0]?.({
+          session: SESSION,
+          runtimeSessionId: "$1",
+          topologyEpoch: epoch,
+          layouts,
+        });
+      };
+      async function openWindow(
+        panesByWindow: Record<string, string[]>,
+        window = W1,
+        protocolVersions: number[] = IN_PLACE,
+      ) {
+        const all = Object.values(panesByWindow).flat();
+        const { h, opened, closed } = topologyHarness(all);
+        h.mirror.initialLayouts = windows(h, panesByWindow);
+        const { socket } = await connect(h, {
+          panes: panesByWindow[window]!,
+          semanticDelivery: true,
+          protocolVersions,
+          semanticWindowId: window,
+        });
+        await vi.waitFor(() =>
+          expect(socket.framesOfType("terminal-delivery-ready")).toHaveLength(
+            panesByWindow[window]!.length,
+          ),
+        );
+        return { h, opened, closed, socket };
+      }
+
+      it("is issued for exactly the panes of that window", async () => {
+        const { socket } = await openWindow({
+          [W1]: ["pane.one", "pane.two"],
+          [W2]: ["pane.three"],
+        });
+        expect(socket.framesOfType("ready")[0]).toMatchObject({ panes: ["pane.one", "pane.two"] });
+        expect(socket.closed).toBeNull();
+      });
+
+      it("still lists every window and pane of the session in its layout snapshot", async () => {
+        const { socket } = await openWindow({
+          [W1]: ["pane.one", "pane.two"],
+          [W2]: ["pane.three"],
+        });
+        await vi.waitFor(() => expect(socket.framesOfType("layout-snapshot")).toHaveLength(1));
+        const layouts = socket.framesOfType("layout-snapshot")[0]!.layouts;
+        expect(
+          layouts.map((layout) => [layout.semanticWindowId, layout.panes.map((pane) => pane.pane)]),
+        ).toEqual([
+          [W1, ["pane.one", "pane.two"]],
+          [W2, ["pane.three"]],
+        ]);
+        // Only the stream's own window gets deliveries.
+        expect(
+          socket
+            .framesOfType("terminal-delivery-ready")
+            .map((frame) => frame.pane)
+            .sort(),
+        ).toEqual(["pane.one", "pane.two"]);
+      });
+
+      it.each([
+        ["panes of two windows", ["pane.one", "pane.three"]],
+        ["only some panes of the window", ["pane.one"]],
+        ["a pane the session does not have", ["pane.one", "pane.two", "pane.nine"]],
+      ])("is refused for %s", async (_name, panes) => {
+        const { h } = topologyHarness(["pane.one", "pane.two", "pane.three"]);
+        windows(h, { [W1]: ["pane.one", "pane.two"], [W2]: ["pane.three"] });
+        await expect(
+          h.coordinator.issue(
+            {
+              protocolVersion: PANE_STREAM_PROTOCOL_VERSION,
+              workspaceName: "workspace.alpha",
+              panes,
+              viewerMode: "read-only",
+              semanticWindowId: W1,
+            },
+            {
+              requestId: freshRequestId(),
+              projectIdentity: "workspace.alpha",
+              sessionName: SESSION,
+              rendererOrigin: ORIGIN,
+              hostClientId: "test-host:window",
+            },
+          ),
+        ).rejects.toMatchObject({ code: "pane-not-found" });
+      });
+
+      it("adds a pane split in its window, and only that one", async () => {
+        const { h, socket } = await openWindow({ [W1]: ["pane.one"], [W2]: ["pane.three"] });
+        publish(h, { [W1]: ["pane.one", "pane.two"], [W2]: ["pane.three", "pane.four"] });
+        await vi.waitFor(() => expect(socket.framesOfType("topology")).toHaveLength(1));
+        expect(socket.framesOfType("topology")[0]).toMatchObject({
+          panes: ["pane.one", "pane.two"],
+          removed: [],
+          added: ["pane.two"],
+        });
+        expect(h.grantAmendments).toEqual([{ added: ["pane.two"], removed: [] }]);
+        await vi.waitFor(() =>
+          expect(socket.framesOfType("terminal-delivery-ready")).toHaveLength(2),
+        );
+        expect(socket.closed).toBeNull();
+      });
+
+      it("takes a pane moved into its window and lets go of one moved out", async () => {
+        const { h, socket } = await openWindow({
+          [W1]: ["pane.one", "pane.two"],
+          [W2]: ["pane.three"],
+        });
+        publish(h, { [W1]: ["pane.one", "pane.three"], [W2]: ["pane.two"] });
+        await vi.waitFor(() => expect(socket.framesOfType("topology")).toHaveLength(1));
+        expect(socket.framesOfType("topology")[0]).toMatchObject({
+          panes: ["pane.one", "pane.three"],
+          removed: ["pane.two"],
+          added: ["pane.three"],
+        });
+        expect(h.grantAmendments).toEqual([
+          { added: ["pane.three"], removed: [] },
+          { added: [], removed: ["pane.two"] },
+        ]);
+        expect(socket.closed).toBeNull();
+      });
+
+      it("never grants a pane of another window", async () => {
+        const { h, opened, socket } = await openWindow({
+          [W1]: ["pane.one"],
+          [W2]: ["pane.three"],
+        });
+        publish(h, { [W1]: ["pane.one"], [W2]: ["pane.three", "pane.four", "pane.five"] });
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        expect(h.grantAmendments).toEqual([]);
+        expect(opened).toEqual(["pane.one"]);
+        expect(socket.framesOfType("topology").flatMap((frame) => frame.added)).toEqual([]);
+        expect(socket.closed).toBeNull();
+      });
+
+      it("grants nothing a fresh issue for that window would not", async () => {
+        const { h, socket } = await openWindow({
+          [W1]: ["pane.one", "pane.two"],
+          [W2]: ["pane.three"],
+        });
+        publish(h, { [W1]: ["pane.one", "pane.three"], [W2]: ["pane.two", "pane.four"] });
+        await vi.waitFor(() => expect(socket.framesOfType("topology")).toHaveLength(1));
+        const followed = socket.framesOfType("topology")[0]!.panes;
+        // The same window, issued afresh now, is exactly the followed set...
+        await expect(
+          h.coordinator.issue(
+            {
+              protocolVersion: PANE_STREAM_PROTOCOL_VERSION,
+              workspaceName: "workspace.alpha",
+              panes: followed,
+              viewerMode: "read-only",
+              semanticWindowId: W1,
+            },
+            {
+              requestId: freshRequestId(),
+              projectIdentity: "workspace.alpha",
+              sessionName: SESSION,
+              rendererOrigin: ORIGIN,
+              hostClientId: "test-host:fresh",
+            },
+          ),
+        ).resolves.toBeTruthy();
+        // ...and every pane the grant ever gained is in it.
+        for (const pane of h.grantAmendments.flatMap((entry) => entry.added))
+          expect(followed).toContain(pane);
+      });
+
+      it("takes no pane the inventory places in the window while the layout does not show it there", async () => {
+        const { h, opened } = await openWindow({
+          [W1]: ["pane.one"],
+          [W2]: ["pane.three", "pane.four"],
+        });
+        // A pane appears (so the change is followed), and the inventory now puts
+        // pane.three in W1 while the layout still shows it in W2.
+        windows(h, { [W1]: ["pane.one", "pane.three"], [W2]: ["pane.four", "pane.five"] });
+        epoch += 1;
+        h.mirror.authorityHandlers[0]?.({
+          session: SESSION,
+          runtimeSessionId: "$1",
+          topologyEpoch: epoch,
+          layouts: [
+            authoritativeLayout(["pane.one"], { window: W1, current: true }),
+            authoritativeLayout(["pane.three", "pane.four", "pane.five"], {
+              window: W2,
+              current: false,
+            }),
+          ],
+        });
+        await new Promise((resolve) => setTimeout(resolve, PANE_STREAM_TOPOLOGY_SETTLE_MS + 100));
+        expect(h.grantAmendments).toEqual([]);
+        expect(opened).toEqual(["pane.one"]);
+      });
+
+      it("takes nothing from an inventory of another runtime session", async () => {
+        const { h, opened, socket } = await openWindow({
+          [W1]: ["pane.one"],
+          [W2]: ["pane.three"],
+        });
+        h.mirror.runtimeSessionId = "$9";
+        publish(h, { [W1]: ["pane.one", "pane.two"], [W2]: ["pane.three"] });
+        await vi.waitFor(() =>
+          expect(socket.closed).toEqual({ code: 1012, reason: "topology-changed" }),
+        );
+        expect(h.grantAmendments).toEqual([]);
+        expect(opened).toEqual(["pane.one"]);
+      });
+
+      it("closes as before when its window is gone", async () => {
+        const { h, socket } = await openWindow({ [W1]: ["pane.one"], [W2]: ["pane.three"] });
+        publish(h, { [W2]: ["pane.three"] });
+        await vi.waitFor(() =>
+          expect(socket.closed).toEqual({ code: 1012, reason: "topology-changed" }),
+        );
+        expect(h.grantAmendments).toEqual([]);
+      });
+
+      it("follows nothing for a client without the capability", async () => {
+        const { h, socket } = await openWindow(
+          { [W1]: ["pane.one"], [W2]: ["pane.three"] },
+          W1,
+          [1],
+        );
+        publish(h, { [W1]: ["pane.one", "pane.two"], [W2]: ["pane.three"] });
+        await vi.waitFor(() =>
+          expect(socket.closed).toEqual({ code: 1012, reason: "topology-changed" }),
+        );
+        expect(h.grantAmendments).toEqual([]);
+      });
+    });
+
+    it("leaves a stream that leased only some panes with those panes", async () => {
+      const { h, opened } = topologyHarness(["pane.one", "pane.two"]);
+      const socket = await open(h, ["pane.one"]);
+      change(h, ["pane.one", "pane.two", "pane.three"]);
+      await vi.waitFor(() => expect(socket.framesOfType("topology")).toHaveLength(1));
+      expect(socket.framesOfType("topology")[0]).toMatchObject({
+        panes: ["pane.one"],
+        removed: [],
+        added: [],
+      });
+      expect(opened).toEqual(["pane.one"]);
+      expect(socket.closed).toBeNull();
+    });
+
+    it.each([
+      ["the new pane's delivery cannot be opened", ["pane.one", "pane.two", "pane.bad"]],
+      [
+        "the stream would hold more panes than allowed",
+        ["pane.one", "pane.two", ...Array.from({ length: 23 }, (_, index) => `pane.x${index}`)],
+      ],
+    ])("closes as before when %s", async (_name, next) => {
+      const { h, closed } = topologyHarness(["pane.one", "pane.two"], ["pane.bad"]);
+      const logged = vi.spyOn(logger, "info").mockImplementation(() => {});
+      const socket = await open(h, ["pane.one", "pane.two"]);
+      change(h, next);
+      await vi.waitFor(() =>
+        expect(socket.closed).toEqual({ code: 1012, reason: "topology-changed" }),
+      );
+      expect(socket.framesOfType("topology")).toEqual([]);
+      expect(socket.framesOfType("error").at(-1)).toMatchObject({ code: "topology-changed" });
+      // Whatever was opened for the change is closed again with the stream,
+      // and a grant extended for a pane that could not open is taken back.
+      expect(closed).toEqual(expect.arrayContaining(["pane.one", "pane.two"]));
+      const grantedThenRevoked = h.grantAmendments.flatMap((entry) => entry.added);
+      expect(h.grantAmendments.flatMap((entry) => entry.removed)).toEqual(grantedThenRevoked);
+      // The close says why the change could not be followed in place.
+      expect(logged).toHaveBeenCalledWith(
+        "pane-stream",
+        "stream closed",
+        expect.objectContaining({
+          code: 1012,
+          cause: expect.stringMatching(/^topology-in-place: /u),
+        }),
+      );
+      logged.mockRestore();
+    });
+
+    it("closes as before when the inventory cannot be read or its layout never comes", async () => {
+      const failing = topologyHarness(["pane.one", "pane.two"]);
+      const first = await open(failing.h, ["pane.one", "pane.two"]);
+      failing.h.mirror.describeFailure = true;
+      failing.h.mirror.layoutHandlers[0]?.(authoritativeLayout(["pane.one"]));
+      await vi.waitFor(() =>
+        expect(first.closed).toEqual({ code: 1012, reason: "topology-changed" }),
+      );
+
+      vi.useFakeTimers();
+      try {
+        const lagging = topologyHarness(["pane.one", "pane.two"]);
+        const second = await open(lagging.h, ["pane.one", "pane.two"]);
+        // The inventory already has three panes; the layout in hand shows one.
+        lagging.h.mirror.panes = ["pane.one", "pane.two", "pane.three"];
+        lagging.h.mirror.layoutHandlers[0]?.(authoritativeLayout(["pane.one"]));
+        await vi.advanceTimersByTimeAsync(PANE_STREAM_TOPOLOGY_SETTLE_MS - 1);
+        expect(second.closed).toBeNull();
+        await vi.advanceTimersByTimeAsync(2);
+        expect(second.closed).toEqual({ code: 1012, reason: "topology-changed" });
+        expect(second.framesOfType("topology")).toEqual([]);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("waits for the layout that matches the inventory instead of closing", async () => {
+      const { h } = topologyHarness(["pane.one", "pane.two"]);
+      const socket = await open(h, ["pane.one", "pane.two"]);
+      h.mirror.panes = ["pane.one", "pane.two", "pane.three"];
+      h.mirror.layoutHandlers[0]?.(authoritativeLayout(["pane.one"]));
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(socket.closed).toBeNull();
+      h.mirror.layoutHandlers[0]?.(authoritativeLayout(["pane.one", "pane.two", "pane.three"]));
+      await vi.waitFor(() => expect(socket.framesOfType("topology")).toHaveLength(1));
+      expect(socket.framesOfType("topology")[0]).toMatchObject({
+        topologyEpoch: 2,
+        added: ["pane.three"],
+      });
+      expect(socket.closed).toBeNull();
+    });
+
+    // What may enter a transport's pane grant (security review of #723):
+    // only panes that the daemon's own inventory lists for the runtime session
+    // the stream was issued for, and that the session's own layout shows.
+    describe("what can enter the pane grant", () => {
+      it("nothing from a session that replaced this one under the same name", async () => {
+        const { h, opened } = topologyHarness(["pane.one", "pane.two"]);
+        const socket = await open(h, ["pane.one", "pane.two"]);
+        // The name now belongs to another runtime session, whose inventory has a new pane.
+        h.mirror.runtimeSessionId = "$2";
+        change(h, ["pane.one", "pane.two", "pane.foreign"]);
+        await vi.waitFor(() =>
+          expect(socket.closed).toEqual({ code: 1012, reason: "topology-changed" }),
+        );
+        expect(h.grantAmendments).toEqual([]);
+        expect(opened).toEqual(["pane.one", "pane.two"]);
+        expect(socket.framesOfType("topology")).toEqual([]);
+      });
+
+      it("nothing from a layout that claims another runtime session", async () => {
+        const { h, opened } = topologyHarness(["pane.one", "pane.two"]);
+        const socket = await open(h, ["pane.one", "pane.two"]);
+        const describes = vi.spyOn(h.mirror, "describeSession");
+        h.mirror.panes = ["pane.one", "pane.two", "pane.foreign"];
+        h.mirror.layoutRuntimeSessionId = "$9";
+        h.mirror.layoutHandlers[0]?.(authoritativeLayout(h.mirror.panes));
+        expect(socket.closed).toEqual({ code: 1012, reason: "topology-changed" });
+        expect(describes).not.toHaveBeenCalled();
+        expect(h.grantAmendments).toEqual([]);
+        expect(opened).toEqual(["pane.one", "pane.two"]);
+      });
+
+      it("no pane that a layout shows but the session's inventory does not list", async () => {
+        vi.useFakeTimers();
+        try {
+          const { h, opened } = topologyHarness(["pane.one", "pane.two"]);
+          const socket = await open(h, ["pane.one", "pane.two"]);
+          // The inventory still has two panes; only the layout names a third.
+          h.mirror.layoutHandlers[0]?.(
+            authoritativeLayout(["pane.one", "pane.two", "pane.foreign"]),
+          );
+          await vi.advanceTimersByTimeAsync(PANE_STREAM_TOPOLOGY_SETTLE_MS + 1);
+          expect(socket.closed).toEqual({ code: 1012, reason: "topology-changed" });
+          expect(h.grantAmendments).toEqual([]);
+          expect(opened).toEqual(["pane.one", "pane.two"]);
+        } finally {
+          vi.useRealTimers();
+        }
+      });
+
+      it("no pane that the inventory lists but the session's layout does not show", async () => {
+        vi.useFakeTimers();
+        try {
+          const { h, opened } = topologyHarness(["pane.one", "pane.two"]);
+          const socket = await open(h, ["pane.one", "pane.two"]);
+          h.mirror.panes = ["pane.one", "pane.two", "pane.unseen"];
+          h.mirror.layoutHandlers[0]?.(authoritativeLayout(["pane.one"]));
+          await vi.advanceTimersByTimeAsync(PANE_STREAM_TOPOLOGY_SETTLE_MS + 1);
+          expect(socket.closed).toEqual({ code: 1012, reason: "topology-changed" });
+          expect(h.grantAmendments).toEqual([]);
+          expect(opened).toEqual(["pane.one", "pane.two"]);
+        } finally {
+          vi.useRealTimers();
+        }
+      });
+
+      it("no new pane when the inventory cannot state its runtime session", async () => {
+        const { h, opened, closed } = topologyHarness(["pane.one", "pane.two"]);
+        const socket = await open(h, ["pane.one", "pane.two"]);
+        (h.mirror as { describeSessionAuthority?: unknown }).describeSessionAuthority = undefined;
+        // Giving a pane up needs no proof of that kind.
+        change(h, ["pane.one"]);
+        await vi.waitFor(() => expect(socket.framesOfType("topology")).toHaveLength(1));
+        expect(closed).toEqual(["pane.two"]);
+        expect(socket.closed).toBeNull();
+        // Taking one in does.
+        change(h, ["pane.one", "pane.three"]);
+        await vi.waitFor(() =>
+          expect(socket.closed).toEqual({ code: 1012, reason: "topology-changed" }),
+        );
+        expect(h.grantAmendments).toEqual([{ added: [], removed: ["pane.two"] }]);
+        expect(opened).toEqual(["pane.one", "pane.two"]);
+      });
+
+      it("nothing for a stream that was issued for only some panes of its session", async () => {
+        const { h, opened } = topologyHarness(["pane.one", "pane.two"]);
+        const socket = await open(h, ["pane.one"]);
+        change(h, ["pane.one", "pane.two", "pane.three"]);
+        await vi.waitFor(() => expect(socket.framesOfType("topology")).toHaveLength(1));
+        expect(h.grantAmendments).toEqual([]);
+        expect(opened).toEqual(["pane.one"]);
+      });
+    });
+
+    it("still closes for another session's layout, whatever the client offered", async () => {
+      const { h } = topologyHarness(["pane.one", "pane.two"]);
+      const socket = await open(h, ["pane.one", "pane.two"]);
+      h.mirror.layoutHandlers[0]?.(
+        authoritativeLayout(["pane.one", "pane.two"], { session: "other" }),
+      );
+      expect(socket.closed).toEqual({ code: 1012, reason: "topology-changed" });
+      expect(socket.framesOfType("topology")).toEqual([]);
+    });
   });
 
   it("publishes same-backing link selection without reopening delivery and rejects unfenced changes", async () => {
@@ -4374,6 +5680,75 @@ it("delivers reader names only with capability 118, which also carries 117's bro
   // and nothing was tried twice.
 });
 
+it("delivers a browser's kind only with capability 123, and nothing else changes without it (#718)", async () => {
+  const frames: Record<string, string> = {};
+  for (const versions of [
+    [1, 118],
+    [1, 118, 123],
+    [1, 120],
+    [1, 120, 123],
+  ]) {
+    const h = harness();
+    const layout = authoritativeLayout(["pane.editor", "pane.shell"]);
+    layout.panes[0]!.browserKind = "plain";
+    h.mirror.initialLayouts = [layout];
+    const { socket } = await connect(h, { semanticDelivery: true, protocolVersions: versions });
+    const panes = socket.framesOfType("layout-snapshot")[0]!.layouts[0]!.panes;
+    const offered = versions.includes(123);
+    expect(panes[0]!.browserKind).toBe(offered ? "plain" : undefined);
+    expect(panes[1]!.browserKind).toBe(offered ? null : undefined);
+    frames[versions.join(",")] = JSON.stringify(
+      panes.map(({ browserKind: _kind, ...rest }) => {
+        void _kind;
+        return rest;
+      }),
+    );
+    if (!offered) expect(JSON.stringify(panes)).not.toContain("browserKind");
+    socket.close();
+  }
+  // Apart from the new field, a 123 client sees exactly what the same offer without 123 sees.
+  expect(frames["1,118,123"]).toBe(frames["1,118"]);
+  expect(frames["1,120,123"]).toBe(frames["1,120"]);
+});
+
+it("delivers a chat pane's badge only with capability 125, and nothing else changes without it (#892)", async () => {
+  const frames: Record<string, string> = {};
+  for (const versions of [
+    [1, 120, 123],
+    [1, 120, 123, 125],
+    [1, 118],
+    [1, 118, 125],
+    [1, 124],
+    [1, 123],
+  ]) {
+    const h = harness();
+    const layout = authoritativeLayout(["pane.editor", "pane.shell"]);
+    layout.panes[1]!.chat = ChatPaneBadgeSchemaZ.parse({
+      chatId: "chat_abc",
+      harness: "claude-code",
+    });
+    h.mirror.initialLayouts = [layout];
+    const { socket } = await connect(h, { semanticDelivery: true, protocolVersions: versions });
+    const panes = socket.framesOfType("layout-snapshot")[0]!.layouts[0]!.panes;
+    const offered = versions.includes(125);
+    expect(panes[1]!.chat).toEqual(
+      offered ? { chatId: "chat_abc", harness: "claude-code" } : undefined,
+    );
+    expect(panes[0]!.chat).toBe(offered ? null : undefined);
+    frames[versions.join(",")] = JSON.stringify(
+      panes.map(({ chat: _chat, ...rest }) => {
+        void _chat;
+        return rest;
+      }),
+    );
+    if (!offered) expect(JSON.stringify(panes)).not.toContain("chat");
+    socket.close();
+  }
+  // Apart from the new field, a 125 client sees exactly what the same offer without 125 sees.
+  expect(frames["1,120,123,125"]).toBe(frames["1,120,123"]);
+  expect(frames["1,118,125"]).toBe(frames["1,118"]);
+});
+
 describe("a step of the opening that fails", () => {
   const negotiation = {
     accepted: true as const,
@@ -4385,11 +5760,17 @@ describe("a step of the opening that fails", () => {
       deliveryNonce: "00000000-0000-4000-8000-000000000098",
     },
   };
-  function flaky(failures: number, error: () => Error = () => new Error("tmux timed out")) {
+  function flaky(
+    failures: number,
+    error: () => Error = () => new Error("tmux timed out"),
+    deferredPaneRetryDelaysMs: readonly number[] = [],
+  ) {
     const attempts = new Map<string, number>();
+    const closedDeliveries: string[] = [];
     const h = harness({
       panes: ["pane.one", "pane.two"],
       openRetryDelaysMs: [1, 1],
+      deferredPaneRetryDelaysMs,
       openTerminalDelivery: async (pane, _offer, onMessage) => {
         const attempt = (attempts.get(pane) ?? 0) + 1;
         attempts.set(pane, attempt);
@@ -4400,12 +5781,225 @@ describe("a step of the opening that fails", () => {
           ack: vi.fn(),
           nack: vi.fn(),
           setVisibility: vi.fn(),
+          close: async () => {
+            closedDeliveries.push(pane);
+          },
+        };
+      },
+    });
+    return { h, attempts, closedDeliveries };
+  }
+
+  it("opens without a pane that still fails, and adds that pane when a later try works (#585)", async () => {
+    // One pane's failed delivery closed the whole session with 1011, so a busy
+    // host lost every pane for one slow one.
+    const logged = vi.spyOn(logger, "info").mockImplementation(() => {});
+    onTestFinished(() => logged.mockRestore());
+    // Three opening tries fail; the second deferred try works.
+    const { h, attempts } = flaky(4, undefined, [1, 1, 1]);
+    const { socket } = await connect(h, {
+      panes: ["pane.one", "pane.two"],
+      semanticDelivery: true,
+      allowStartupClose: true,
+    });
+    await vi.waitFor(() => expect(socket.framesOfType("terminal-delivery-ready")).toHaveLength(2));
+    expect(socket.closed).toBeNull();
+    expect(attempts.get("pane.two")).toBe(5);
+    const order = socket.frames
+      .map((frame) => frame as { type: string; pane?: string })
+      .filter(({ type }) => type === "terminal-delivery-ready" || type === "layout-snapshot")
+      .map(({ type, pane }) => (pane ? `${type}:${pane}` : type));
+    // The layout names both panes; the late pane is announced after the other.
+    expect(order).toEqual([
+      "layout-snapshot",
+      "terminal-delivery-ready:pane.one",
+      "terminal-delivery-ready:pane.two",
+    ]);
+    expect(logged.mock.calls.filter(([, message]) => message === "pane delivery deferred")).toEqual(
+      [
+        [
+          "pane-stream",
+          "pane delivery deferred",
+          expect.objectContaining({ pane: "pane.two", attempt: 1, error: "tmux timed out" }),
+        ],
+        [
+          "pane-stream",
+          "pane delivery deferred",
+          expect.objectContaining({ pane: "pane.two", attempt: 2, error: "tmux timed out" }),
+        ],
+      ],
+    );
+    socket.close();
+  });
+
+  it("closes at once, without deferred tries, when every pane failed", async () => {
+    const attempts = new Map<string, number>();
+    const h = harness({
+      panes: ["pane.one", "pane.two"],
+      openRetryDelaysMs: [1],
+      deferredPaneRetryDelaysMs: [1, 1],
+      openTerminalDelivery: async (pane) => {
+        attempts.set(pane, (attempts.get(pane) ?? 0) + 1);
+        throw new Error("tmux timed out");
+      },
+    });
+    const { socket } = await connect(h, {
+      panes: ["pane.one", "pane.two"],
+      semanticDelivery: true,
+      allowStartupClose: true,
+    });
+    await vi.waitFor(() =>
+      expect(socket.closed).toEqual({ code: 1011, reason: "stream-unavailable" }),
+    );
+    expect(Object.fromEntries(attempts)).toEqual({ "pane.one": 2, "pane.two": 2 });
+  });
+
+  it("closes at once for a refusal of authority even with deferred tries", async () => {
+    const { h, attempts } = flaky(
+      99,
+      () =>
+        new SessionRuntimeControllerLeaseError("invalid-source-pane-binding", "outside the grant"),
+      [1, 1],
+    );
+    const { socket } = await connect(h, {
+      panes: ["pane.one", "pane.two"],
+      semanticDelivery: true,
+      allowStartupClose: true,
+    });
+    await vi.waitFor(() =>
+      expect(socket.closed).toEqual({ code: 1011, reason: "stream-unavailable" }),
+    );
+    expect(attempts.get("pane.two")).toBe(1);
+    expect(socket.framesOfType("layout-snapshot")).toEqual([]);
+  });
+
+  // #872: a held pane is refused until its hold ends; deferred tries would
+  // only repeat the refusal, so the stream closes at once with the hold.
+  it("closes at once with the hold for a pane held at the first open, even with deferred tries", async () => {
+    const { h, attempts } = flaky(
+      99,
+      () => new MirrorPaneHeldError({ retryInMs: 12_000, why: "too-large" }),
+      [1, 1],
+    );
+    const { socket } = await connect(h, {
+      panes: ["pane.one", "pane.two"],
+      semanticDelivery: true,
+      allowStartupClose: true,
+    });
+    await vi.waitFor(() =>
+      expect(socket.closed).toEqual({ code: 1013, reason: "pane-held:12000:too-large" }),
+    );
+    expect(attempts.get("pane.two")).toBe(1);
+    expect(socket.framesOfType("layout-snapshot")).toEqual([]);
+  });
+
+  it("closes with the hold, naming the pane, when a deferred try finds the pane held", async () => {
+    const logged = vi.spyOn(logger, "info").mockImplementation(() => {});
+    onTestFinished(() => logged.mockRestore());
+    let tries = 0;
+    const closedDeliveries: string[] = [];
+    const h = harness({
+      panes: ["pane.one", "pane.two"],
+      openRetryDelaysMs: [1, 1],
+      deferredPaneRetryDelaysMs: [1, 1],
+      openTerminalDelivery: async (pane, _offer, onMessage) => {
+        if (pane === "pane.two") {
+          tries += 1;
+          // The opening's three tries fail; by the first deferred try the
+          // daemon holds the pane.
+          if (tries <= 3) throw new Error("tmux timed out");
+          throw new MirrorPaneHeldError({ retryInMs: 4_000, why: "failed" });
+        }
+        h.deliveryListeners.set(pane, onMessage as (message: never) => void);
+        return {
+          negotiation,
+          ack: vi.fn(),
+          nack: vi.fn(),
+          setVisibility: vi.fn(),
+          close: async () => {
+            closedDeliveries.push(pane);
+          },
+        };
+      },
+    });
+    const { socket } = await connect(h, {
+      panes: ["pane.one", "pane.two"],
+      semanticDelivery: true,
+      allowStartupClose: true,
+    });
+    await vi.waitFor(() =>
+      expect(socket.closed).toEqual({ code: 1013, reason: "pane-held:4000:failed" }),
+    );
+    // The second deferred try is not made: the first found the hold.
+    expect(tries).toBe(4);
+    expect(closedDeliveries).toContain("pane.one");
+    expect(logged).toHaveBeenCalledWith(
+      "pane-stream",
+      "stream closed",
+      expect.objectContaining({ code: 1013, cause: "pane-held", pane: "pane.two" }),
+    );
+  });
+
+  it("closes as a topology change when a late pane comes from another daemon generation", async () => {
+    let tries = 0;
+    const h = harness({
+      panes: ["pane.one", "pane.two"],
+      openRetryDelaysMs: [1, 1],
+      deferredPaneRetryDelaysMs: [1],
+      openTerminalDelivery: async (pane, _offer, onMessage) => {
+        if (pane === "pane.two" && ++tries <= 3) throw new Error("tmux timed out");
+        h.deliveryListeners.set(pane, onMessage as (message: never) => void);
+        const generation = pane === "pane.two" ? "00000000-0000-4000-8000-0000000000ff" : INSTANCE;
+        return {
+          negotiation: { ...negotiation, negotiated: { ...negotiation.negotiated, generation } },
+          ack: vi.fn(),
+          nack: vi.fn(),
+          setVisibility: vi.fn(),
           close: async () => undefined,
         };
       },
     });
-    return { h, attempts };
-  }
+    const { socket } = await connect(h, {
+      panes: ["pane.one", "pane.two"],
+      semanticDelivery: true,
+      allowStartupClose: true,
+    });
+    await vi.waitFor(() =>
+      expect(socket.closed).toEqual({ code: 1012, reason: "topology-changed" }),
+    );
+    expect(tries).toBe(4);
+    expect(
+      socket
+        .framesOfType("terminal-delivery-ready")
+        .map((frame) => (frame as { pane: string }).pane),
+    ).toEqual(["pane.one"]);
+  });
+
+  it("closes with the pane and its cause when every deferred try has failed too", async () => {
+    const logged = vi.spyOn(logger, "info").mockImplementation(() => {});
+    onTestFinished(() => logged.mockRestore());
+    const { h, attempts, closedDeliveries } = flaky(99, undefined, [1, 1]);
+    const { socket } = await connect(h, {
+      panes: ["pane.one", "pane.two"],
+      semanticDelivery: true,
+      allowStartupClose: true,
+    });
+    await vi.waitFor(() =>
+      expect(socket.closed).toEqual({ code: 1011, reason: "stream-unavailable" }),
+    );
+    // Three opening tries, then one per deferred delay.
+    expect(attempts.get("pane.two")).toBe(5);
+    expect(closedDeliveries).toContain("pane.one");
+    expect(logged).toHaveBeenCalledWith(
+      "pane-stream",
+      "stream closed",
+      expect.objectContaining({
+        cause: "pane-delivery-open-failed",
+        pane: "pane.two",
+        error: "tmux timed out",
+      }),
+    );
+  });
 
   it("is tried again, and the stream opens when the second try works", async () => {
     const logged = vi.spyOn(logger, "info").mockImplementation(() => {});
@@ -4433,6 +6027,38 @@ describe("a step of the opening that fails", () => {
       ],
     ]);
     logged.mockRestore();
+  });
+
+  it("subscribes to the layout again when the session's inventory was not settled yet", async () => {
+    // Release soak, 16 Nov: a stream re-issued right after a pane change closed
+    // 1011 semantic-layout-subscribe-failed ("trusted inventory … lacks verified
+    // identity"); the next one, 100 ms later, worked.
+    const { h } = flaky(0);
+    h.mirror.layoutFailures.push(new Error("trusted inventory for alpha lacks verified identity"));
+    const { socket } = await connect(h, {
+      panes: ["pane.one", "pane.two"],
+      semanticDelivery: true,
+    });
+    await vi.waitFor(() => expect(socket.framesOfType("terminal-delivery-ready")).toHaveLength(2));
+    expect(socket.closed).toBeNull();
+    expect(h.mirror.layoutFailures).toEqual([]);
+  });
+
+  it("does not repeat a layout subscription refused for a changed pane set", async () => {
+    const { h } = flaky(0);
+    const changed = Object.assign(new Error("topology changed"), {
+      name: "MirrorTopologyChangedError",
+    });
+    h.mirror.layoutFailures.push(changed, new Error("must not be reached"));
+    const { socket } = await connect(h, {
+      panes: ["pane.one", "pane.two"],
+      semanticDelivery: true,
+      allowStartupClose: true,
+    });
+    await vi.waitFor(() =>
+      expect(socket.closed).toEqual({ code: 1012, reason: "topology-changed" }),
+    );
+    expect(h.mirror.layoutFailures).toHaveLength(1);
   });
 
   it("closes with its cause once every try has failed", async () => {
@@ -4471,6 +6097,219 @@ describe("a step of the opening that fails", () => {
       expect(socket.closed).toEqual({ code: 1011, reason: "stream-unavailable" }),
     );
     expect(attempts.get("pane.two")).toBe(1);
+  });
+
+  // #872: a refusal inside a hold closed like a try that failed, and was tried
+  // twice more inside the same hold.
+  it("closes a held pane's stream with the time left and why, without trying again", async () => {
+    const logged = vi.spyOn(logger, "info").mockImplementation(() => {});
+    const { h, attempts } = flaky(
+      99,
+      () => new MirrorPaneHeldError({ retryInMs: 12_000, why: "too-large" }),
+    );
+    const { socket } = await connect(h, {
+      panes: ["pane.one", "pane.two"],
+      semanticDelivery: true,
+      allowStartupClose: true,
+    });
+    await vi.waitFor(() =>
+      expect(socket.closed).toEqual({ code: 1013, reason: "pane-held:12000:too-large" }),
+    );
+    expect(attempts.get("pane.two")).toBe(1);
+    // What a client reads from the close.
+    expect(readPaneHeldCloseReason(socket.closed!.reason)).toEqual({
+      retryInMs: 12_000,
+      why: "too-large",
+    });
+    expect(logged).toHaveBeenCalledWith(
+      "pane-stream",
+      "stream closed",
+      expect.objectContaining({ code: 1013, cause: "pane-held" }),
+    );
+    logged.mockRestore();
+  });
+
+  it("names the longest hold, and too large if any held pane is", async () => {
+    const holds: Record<string, MirrorPaneHeldError> = {
+      "pane.one": new MirrorPaneHeldError({ retryInMs: 30_000, why: "too-large" }),
+      "pane.two": new MirrorPaneHeldError({ retryInMs: 4_000, why: "failed" }),
+    };
+    const h = harness({
+      panes: ["pane.one", "pane.two"],
+      openRetryDelaysMs: [1, 1],
+      openTerminalDelivery: async (pane) => {
+        throw holds[pane]!;
+      },
+    });
+    const { socket } = await connect(h, {
+      panes: ["pane.one", "pane.two"],
+      semanticDelivery: true,
+      allowStartupClose: true,
+    });
+    await vi.waitFor(() =>
+      expect(socket.closed).toEqual({ code: 1013, reason: "pane-held:30000:too-large" }),
+    );
+  });
+
+  it("closes as before when one pane is held and another failed", async () => {
+    const h = harness({
+      panes: ["pane.one", "pane.two"],
+      openRetryDelaysMs: [1, 1],
+      openTerminalDelivery: async (pane) => {
+        throw pane === "pane.one"
+          ? new MirrorPaneHeldError({ retryInMs: 2_000, why: "failed" })
+          : new Error("tmux timed out");
+      },
+    });
+    const { socket } = await connect(h, {
+      panes: ["pane.one", "pane.two"],
+      semanticDelivery: true,
+      allowStartupClose: true,
+    });
+    await vi.waitFor(() =>
+      expect(socket.closed).toEqual({ code: 1011, reason: "stream-unavailable" }),
+    );
+  });
+
+  it.each([true, false])(
+    "closes as before when a pane's offer was refused (another pane held: %s)",
+    async (otherHeld) => {
+      const h = harness({
+        panes: ["pane.one", "pane.two"],
+        openRetryDelaysMs: [1, 1],
+        openTerminalDelivery: async (pane, _offer, onMessage) => {
+          if (pane === "pane.one" && otherHeld)
+            throw new MirrorPaneHeldError({ retryInMs: 2_000, why: "failed" });
+          h.deliveryListeners.set(pane, onMessage as (message: never) => void);
+          return {
+            negotiation: pane === "pane.two" ? { accepted: false as const } : negotiation,
+            ack: vi.fn(),
+            nack: vi.fn(),
+            setVisibility: vi.fn(),
+            close: async () => undefined,
+          } as never;
+        },
+      });
+      const { socket } = await connect(h, {
+        panes: ["pane.one", "pane.two"],
+        semanticDelivery: true,
+        allowStartupClose: true,
+      });
+      await vi.waitFor(() =>
+        expect(socket.closed).toEqual({ code: 1011, reason: "stream-unavailable" }),
+      );
+    },
+  );
+
+  it("lifts the holds of the stream's panes before it opens them, for a person's retry only", async () => {
+    for (const retryAskedByPerson of [false, true]) {
+      const order: string[] = [];
+      const h = harness({
+        panes: ["pane.one", "pane.two"],
+        openTerminalDelivery: async (pane, _offer, onMessage) => {
+          order.push(`open ${pane}`);
+          h.deliveryListeners.set(pane, onMessage as (message: never) => void);
+          return {
+            negotiation,
+            ack: vi.fn(),
+            nack: vi.fn(),
+            setVisibility: vi.fn(),
+            close: async () => undefined,
+          };
+        },
+      });
+      h.mirror.liftRecoveryHolds = (session, panes) =>
+        void order.push(`lift ${session} ${panes.join(",")}`);
+      const { socket } = await connect(h, {
+        panes: ["pane.one", "pane.two"],
+        semanticDelivery: true,
+        retryAskedByPerson,
+      });
+      await vi.waitFor(() =>
+        expect(socket.framesOfType("terminal-delivery-ready")).toHaveLength(2),
+      );
+      expect(order).toEqual(
+        retryAskedByPerson
+          ? [`lift ${SESSION} pane.one,pane.two`, "open pane.one", "open pane.two"]
+          : ["open pane.one", "open pane.two"],
+      );
+      socket.close();
+    }
+  });
+
+  it("logs why an issue was refused when the session could not be described (#585)", async () => {
+    const logged = vi.spyOn(logger, "info").mockImplementation(() => {});
+    onTestFinished(() => logged.mockRestore());
+    const h = harness({ panes: ["pane.one"] });
+    h.mirror.describeFailure = true;
+    await expect(
+      connect(h, { panes: ["pane.one"], allowStartupClose: true }),
+    ).rejects.toMatchObject({ code: "stream-unavailable" });
+    expect(logged).toHaveBeenCalledWith(
+      "pane-stream",
+      "stream refused",
+      expect.objectContaining({
+        step: "issue",
+        cause: "describe-session-failed",
+        error: "describe failed",
+      }),
+    );
+  });
+
+  it("logs why a redemption was refused (#585)", async () => {
+    const logged = vi.spyOn(logger, "info").mockImplementation(() => {});
+    onTestFinished(() => logged.mockRestore());
+    const h = harness({ panes: ["pane.one"] });
+    const requestId = freshRequestId();
+    const descriptor = await h.coordinator.issue(
+      {
+        protocolVersion: PANE_STREAM_PROTOCOL_VERSION,
+        workspaceName: "workspace.alpha",
+        panes: ["pane.one"],
+        viewerMode: "read-only",
+        terminalDelivery: {
+          protocolVersions: [1],
+          encodings: ["semantic-v1"] as const,
+          richPlacements: false,
+        },
+      },
+      {
+        requestId,
+        projectIdentity: "workspace.alpha",
+        sessionName: SESSION,
+        rendererOrigin: ORIGIN,
+        hostClientId: `test-host:${requestId}`,
+      },
+    );
+    const decision = h.coordinator.reserveUpgrade({
+      path: PANE_STREAM_REDEEM_PATH,
+      protocols: [PANE_STREAM_WEBSOCKET_SUBPROTOCOL],
+      origin: ORIGIN,
+    });
+    if (!decision.accepted) throw new Error(`upgrade rejected: ${decision.code}`);
+    const socket = new FakeSocket();
+    decision.admission.bind(socket);
+    // Semantic delivery owns its ACKs, so legacy renderer ACKs are refused.
+    socket.message({
+      type: "redeem",
+      protocolVersion: PANE_STREAM_PROTOCOL_VERSION,
+      ticket: descriptor.redemptionTicket,
+      requestId,
+      daemonInstanceId: INSTANCE,
+      deliveryAcks: true,
+    });
+    await vi.waitFor(() =>
+      expect(socket.closed).toEqual({ code: 1008, reason: "redemption-rejected" }),
+    );
+    expect(logged).toHaveBeenCalledWith(
+      "pane-stream",
+      "stream refused",
+      expect.objectContaining({
+        step: "redeem",
+        code: "stream-unavailable",
+        error: expect.stringContaining("legacy renderer ACKs are invalid"),
+      }),
+    );
   });
 
   it("logs the cause when the ready frame cannot be sent", async () => {
@@ -4925,5 +6764,71 @@ describe("input fenced to a pane lifetime that has ended", () => {
       expectedLifetime: { generation: INSTANCE, incarnation: `${INSTANCE}:0` },
     });
     await vi.waitFor(() => expect(socket.closed?.code).toBe(1011));
+  });
+});
+
+describe("redemption carried by the upgrade request (attach-rtt)", () => {
+  async function reserve(h: ReturnType<typeof harness>) {
+    const requestId = freshRequestId();
+    const descriptor = await h.coordinator.issue(
+      {
+        protocolVersion: PANE_STREAM_PROTOCOL_VERSION,
+        workspaceName: "workspace.alpha",
+        panes: ["pane.editor", "pane.shell"],
+        viewerMode: "read-only",
+      },
+      {
+        requestId,
+        projectIdentity: "workspace.alpha",
+        sessionName: SESSION,
+        rendererOrigin: ORIGIN,
+        hostClientId: `test-host:${requestId}`,
+      },
+    );
+    const decision = h.coordinator.reserveUpgrade({
+      path: PANE_STREAM_REDEEM_PATH,
+      protocols: [PANE_STREAM_WEBSOCKET_SUBPROTOCOL],
+      origin: ORIGIN,
+    });
+    if (!decision.accepted) throw new Error(`upgrade rejected: ${decision.code}`);
+    const socket = new FakeSocket();
+    decision.admission.bind(socket);
+    const frame = {
+      type: "redeem",
+      protocolVersion: PANE_STREAM_PROTOCOL_VERSION,
+      ticket: descriptor.redemptionTicket,
+      requestId,
+      daemonInstanceId: INSTANCE,
+    };
+    return { socket, admission: decision.admission, frame };
+  }
+
+  it("streams with no frame on the socket", async () => {
+    const h = harness();
+    const { socket, admission, frame } = await reserve(h);
+    admission.redeemFromUpgrade(Buffer.from(JSON.stringify(frame)));
+    await vi.waitFor(() =>
+      expect({ ready: socket.framesOfType("ready").length, closed: socket.closed }).toEqual({
+        ready: 1,
+        closed: null,
+      }),
+    );
+  });
+
+  it("closes a socket that also sends the frame: one ticket, one redemption", async () => {
+    const h = harness();
+    const { socket, admission, frame } = await reserve(h);
+    admission.redeemFromUpgrade(Buffer.from(JSON.stringify(frame)));
+    socket.message(frame);
+    await vi.waitFor(() => expect(socket.closed?.code).toBe(1008));
+    expect(socket.framesOfType("ready")).toHaveLength(0);
+  });
+
+  it("refuses a malformed carried frame like a malformed first message", async () => {
+    const h = harness();
+    const { socket, admission } = await reserve(h);
+    admission.redeemFromUpgrade(Buffer.from("{not json"));
+    await vi.waitFor(() => expect(socket.closed?.code).toBe(1008));
+    expect(socket.framesOfType("ready")).toHaveLength(0);
   });
 });

@@ -17,6 +17,7 @@ import {
   TERMINAL_PROJECTION_LOCAL_CAPABILITY_VERSION,
   type TerminalProjectionReceipt,
   type TerminalProjectionMaterialize,
+  type TerminalDeliveryHistoryRequest,
 } from "@tmux-ide/contracts";
 import type { LocalImageOwner } from "../graphics/local-image-owner.ts";
 import {
@@ -24,8 +25,16 @@ import {
   PANE_STREAM_INPUT_BYTES_CAPABILITY_VERSION,
   PANE_STREAM_BROWSER_ICON_CAPABILITY_VERSION,
   PANE_STREAM_READER_CAPABILITY_VERSION,
+  PANE_STREAM_BROWSER_KIND_CAPABILITY_VERSION,
+  PANE_STREAM_CHAT_BADGE_CAPABILITY_VERSION,
+  PANE_STREAM_READER_TOPOLOGY_BUNDLE_CAPABILITY_VERSION,
+  PANE_STREAM_TOPOLOGY_IN_PLACE_CAPABILITY_VERSION,
+  PANE_STREAM_PANE_HELD_CLOSE_CODE,
+  paneHeldCloseReason,
   type PaneStreamInputLifetime,
+  type PaneStreamPaneHold,
 } from "@tmux-ide/contracts";
+import { MirrorPaneHeldError } from "../mirror/pane-hold.ts";
 import { inflateSync } from "node:zlib";
 import { PaneStreamLayoutSnapshotFrameSchemaZ, type WindowLinkTopology } from "@tmux-ide/contracts";
 import type { TerminalDeliveryGraphics } from "../session-runtime/terminal-delivery-hub.ts";
@@ -201,6 +210,14 @@ function semanticBackendRefusal(error: unknown): string | null {
 }
 const TYPE_FIRST_INPUT_FRAME_PREFIX = Buffer.from('{"type":"input",', "utf8");
 
+/**
+ * #882: the panes a stream can attach to and the layout covers. A floating
+ * pane is listed by the description but has no tiled cell, so it is left out.
+ */
+function tiledPanes(described: MirrorSessionDescription): MirrorSessionDescription["panes"] {
+  return described.panes.filter((pane) => pane.floating !== true);
+}
+
 function startsWithBuffer(raw: Buffer, prefix: Buffer): boolean {
   return (
     raw.length >= prefix.length && raw.compare(prefix, 0, prefix.length, 0, prefix.length) === 0
@@ -232,6 +249,8 @@ export interface PaneStreamMirror {
     expectedSemanticPaneIds?: readonly string[],
   ): Promise<{ readonly description: MirrorSessionDescription; readonly runtimeSessionId: string }>;
   subscribe(request: MirrorSubscribeRequest): Promise<MirrorSubscription>;
+  /** #872: a person's retry; the panes' next recoveries ask tmux even inside a hold. */
+  liftRecoveryHolds?(session: string, semanticPaneIds: readonly string[]): void;
   subscribeLayout?(
     session: string,
     onLayout: (event: MirrorLayoutEvent) => void,
@@ -311,6 +330,12 @@ export type PaneStreamUpgradeDecision =
 export interface PaneStreamPreAuthAdmission {
   bind(socket: DirectTerminalSocket): void;
   cancelBeforeBind(): void;
+  /**
+   * Redeem with the frame the upgrade request carried (attach-rtt), exactly
+   * as if it were the socket's first message. A frame sent afterwards is a
+   * second redemption and closes the socket.
+   */
+  redeemFromUpgrade(frame: Buffer): void;
 }
 
 export interface PaneStreamAdmissionSnapshot {
@@ -340,6 +365,12 @@ export interface PaneStreamAdmissionCoordinatorOptions {
   readonly drainTickMs?: number;
   /** Waits between tries of a step of a stream's opening that failed (#585). */
   readonly openRetryDelaysMs?: readonly number[];
+  /**
+   * Waits between later tries of a pane whose delivery still failed after the
+   * opening's tries, while the stream runs without it (#585). Empty: that
+   * pane's failure closes the stream at once.
+   */
+  readonly deferredPaneRetryDelaysMs?: readonly number[];
   /** How long input waits for registered-window ownership to be read again. */
   readonly ownershipWaitMs?: number;
   /** Hard whole-socket ceiling; the ledger should stall panes far earlier. */
@@ -366,6 +397,15 @@ export interface SessionRuntimePaneStreamTransportBinding {
   readonly explicitAuthority?: boolean;
   readonly deliveryLaneId?: string;
   readonly deliveryRequestId?: string;
+  /**
+   * Amend the transport's exact pane grant when the session's pane set changes
+   * under a live stream (#723). Called by the daemon with panes from its own
+   * inventory; a binding without it cannot take a new pane in place.
+   */
+  amendPaneGrant?(change: {
+    readonly added: readonly string[];
+    readonly removed: readonly string[];
+  }): void;
   /** Optional only for the bounded v1 transport adapter. New clients require these methods. */
   authoritySnapshot?(): SessionRuntimeAuthoritySnapshot;
   activateLegacyAuthority?(geometry: boolean): SessionRuntimeAuthoritySnapshot;
@@ -410,8 +450,12 @@ export interface SessionRuntimeTerminalDeliveryConnection {
   ack(ack: TerminalDeliveryAck): void;
   projectionReceipt?(receipt: TerminalProjectionReceipt): void;
   materialize?(request: TerminalProjectionMaterialize): void;
+  /** Capability 122: older history rows for a client holding a partial history. */
+  historyRequest?(request: TerminalDeliveryHistoryRequest): void;
   nack(nack: TerminalDeliveryNack): void;
   setVisibility(visibility: TerminalDeliveryVisibility): void;
+  /** The client typed into this pane: send its deliveries first. */
+  prioritize?(): void;
   close(): Promise<void>;
   readonly graphics?: TerminalDeliveryGraphics;
 }
@@ -447,6 +491,36 @@ function sendControl(socket: DirectTerminalSocket, frame: Readonly<Record<string
     throw new TypeError("Pane-stream control frame exceeded its bound.");
   }
   socket.send(encoded, { binary: false });
+}
+
+/**
+ * The hold to close with when every pane that failed to open was held (#872):
+ * the longest wait, and too large if any held pane was. Null when any failure
+ * was something else.
+ */
+function heldOnly(
+  settled: readonly PromiseSettledResult<{
+    readonly delivery: { readonly negotiation: { readonly accepted: boolean } };
+  }>[],
+): PaneStreamPaneHold | null {
+  let retryInMs = 0;
+  let tooLarge = false;
+  for (const result of settled) {
+    if (result.status === "fulfilled") {
+      if (!result.value.delivery.negotiation.accepted) return null;
+      continue;
+    }
+    const reason: unknown = result.reason;
+    if (!(reason instanceof MirrorPaneHeldError)) return null;
+    retryInMs = Math.max(retryInMs, reason.hold.retryInMs);
+    tooLarge ||= reason.hold.why === "too-large";
+  }
+  // Called only when a pane did not open, so at least one was held here.
+  return { retryInMs, why: tooLarge ? "too-large" : "failed" };
+}
+
+function errorText(error: unknown): string {
+  return (error instanceof Error ? error.message : String(error)).slice(0, 300);
 }
 
 function errorFrameCode(error: unknown): PaneStreamErrorFrameCode {
@@ -488,6 +562,7 @@ export class PaneStreamAdmissionCoordinator {
   readonly #flowBudgets: PaneStreamFlowBudgets;
   readonly #drainTickMs: number;
   readonly #openRetryDelaysMs: readonly number[];
+  readonly #deferredPaneRetryDelaysMs: readonly number[];
   readonly #ownershipWaitMs: number;
   readonly #maxSocketBufferedBytes: number;
   readonly #maxInputFrames: number;
@@ -530,6 +605,8 @@ export class PaneStreamAdmissionCoordinator {
     this.#ledger = new PaneStreamWireLedger(this.#flowBudgets);
     this.#drainTickMs = boundedInteger(options.drainTickMs, 15, 1_000);
     this.#openRetryDelaysMs = options.openRetryDelaysMs ?? PANE_STREAM_OPEN_RETRY_DELAYS_MS;
+    this.#deferredPaneRetryDelaysMs =
+      options.deferredPaneRetryDelaysMs ?? PANE_STREAM_DEFERRED_PANE_RETRY_DELAYS_MS;
     this.#ownershipWaitMs = options.ownershipWaitMs ?? PANE_STREAM_OWNERSHIP_WAIT_MS;
     this.#maxSocketBufferedBytes = boundedInteger(
       options.maxSocketBufferedBytes,
@@ -610,13 +687,20 @@ export class PaneStreamAdmissionCoordinator {
             this.#observability!.nowMicros(),
             trace,
           );
-      } catch {
+      } catch (error) {
+        // #585: the client is told only "stream-unavailable"; the log keeps why.
+        logger.info("pane-stream", "stream refused", {
+          step: "issue",
+          cause: "describe-session-failed",
+          session: context.sessionName,
+          error: errorText(error),
+        });
         throw new PaneStreamAdmissionError(
           "stream-unavailable",
           "The workspace session could not be described.",
         );
       }
-      const known = new Set(described.panes.map((pane) => pane.semanticPaneId));
+      const known = new Set(tiledPanes(described).map((pane) => pane.semanticPaneId));
       for (const pane of request.panes) {
         if (!known.has(pane)) {
           throw new PaneStreamAdmissionError(
@@ -624,6 +708,23 @@ export class PaneStreamAdmissionCoordinator {
             `The pane ${pane} is not present in the workspace session.`,
           );
         }
+      }
+      // #806: a stream for one window is issued for exactly that window's
+      // panes, as the trusted inventory places them now.
+      if (request.semanticWindowId !== undefined) {
+        const windowPanes = new Set(
+          tiledPanes(described)
+            .filter((pane) => pane.semanticWindowId === request.semanticWindowId)
+            .map((pane) => pane.semanticPaneId),
+        );
+        if (
+          windowPanes.size !== request.panes.length ||
+          request.panes.some((pane) => !windowPanes.has(pane))
+        )
+          throw new PaneStreamAdmissionError(
+            "pane-not-found",
+            "The panes are not exactly the panes of that window of the workspace session.",
+          );
       }
 
       const issued = await this.#leaseManager.issue(request, {
@@ -920,6 +1021,7 @@ export class PaneStreamAdmissionCoordinator {
             ledger: this.#ledger,
             drainTickMs: this.#drainTickMs,
             openRetryDelaysMs: this.#openRetryDelaysMs,
+            deferredPaneRetryDelaysMs: this.#deferredPaneRetryDelaysMs,
             ownershipWaitMs: this.#ownershipWaitMs,
             maxSocketBufferedBytes: this.#maxSocketBufferedBytes,
             maxInputFrames: this.#maxInputFrames,
@@ -1048,6 +1150,10 @@ class PreAuthAdmission implements PaneStreamPreAuthAdmission {
     this.close(1008, "upgrade-rejected");
   }
 
+  redeemFromUpgrade(frame: Buffer): void {
+    this.#onMessage(frame, false);
+  }
+
   promote(): void {
     if (!this.#open) return;
     this.#promoted = true;
@@ -1102,6 +1208,11 @@ class PreAuthAdmission implements PaneStreamPreAuthAdmission {
     void this.#onRedeem(this, frame, socket).catch((error: unknown) => {
       if (!this.#open) return;
       const code = errorFrameCode(error);
+      logger.info("pane-stream", "stream refused", {
+        step: "redeem",
+        code,
+        error: errorText(error),
+      });
       try {
         sendControl(socket, {
           type: "error",
@@ -1144,6 +1255,7 @@ interface LiveConnectionOptions {
   readonly ledger: PaneStreamWireLedger;
   readonly drainTickMs: number;
   readonly openRetryDelaysMs: readonly number[];
+  readonly deferredPaneRetryDelaysMs: readonly number[];
   readonly ownershipWaitMs: number;
   readonly maxSocketBufferedBytes: number;
   readonly maxInputFrames: number;
@@ -1164,8 +1276,31 @@ interface SeedBatch {
   guardArmed: boolean;
 }
 
+/**
+ * How long an in-place topology change waits for the layout that matches the
+ * session's inventory, when the inventory read was newer than the layout in
+ * hand (a split and a close in quick succession). After it the stream closes
+ * as it would without capability 119.
+ */
+export const PANE_STREAM_TOPOLOGY_SETTLE_MS = 500;
+
+/** One pane's delivery, opened and negotiated but not yet announced to the client. */
+interface OpenedPaneDelivery {
+  readonly channel: PaneChannel;
+  readonly delivery: SessionRuntimeTerminalDeliveryConnection;
+  readonly pending: TerminalDeliveryServerMessage[];
+  readonly markNegotiated: () => void;
+  readonly markReady: () => void;
+}
+
 /** About half a second in all: long enough for one slow tmux answer, short for a user. */
 export const PANE_STREAM_OPEN_RETRY_DELAYS_MS: readonly number[] = [150, 400];
+/**
+ * A pane whose delivery still fails after those is tried again this long
+ * after the stream opened without it (about 7 s in all, inside the terminal
+ * app's 15 s wait for a hidden pane's state). Then the stream closes (#585).
+ */
+export const PANE_STREAM_DEFERRED_PANE_RETRY_DELAYS_MS: readonly number[] = [1_000, 2_000, 4_000];
 /** Input waits this long for ownership to be read again before the stream closes. */
 export const PANE_STREAM_OWNERSHIP_WAIT_MS = 2_000;
 /** At most this many input and geometry frames wait for it. */
@@ -1173,6 +1308,12 @@ export const PANE_STREAM_OWNERSHIP_HELD_FRAMES = 256;
 
 interface PaneChannel {
   readonly semanticPaneId: string;
+  /**
+   * The pane left the session under a capability-119 stream. A client frame
+   * that was already on its way for this pane (an ack, input) is dropped, not
+   * a protocol error: the client could not know yet.
+   */
+  retiredInPlace?: boolean;
   sub: MirrorSubscription | null;
   delivery: SessionRuntimeTerminalDeliveryConnection | null;
   deliveryAddress: {
@@ -1254,6 +1395,9 @@ export class PaneStreamLiveConnection {
   readonly #ledger: PaneStreamWireLedger;
   readonly #drainTickMs: number;
   readonly #openRetryDelaysMs: readonly number[];
+  /** Waits of `#deferPane`; a close ends them at once (#585). */
+  readonly #deferralWaits = new Set<{ timer: ReturnType<typeof setTimeout>; wake: () => void }>();
+  readonly #deferredPaneRetryDelaysMs: readonly number[];
   readonly #ownershipWaitMs: number;
   readonly #maxSocketBufferedBytes: number;
   readonly #maxInputFrames: number;
@@ -1268,6 +1412,13 @@ export class PaneStreamLiveConnection {
   readonly #panes = new Map<string, PaneChannel>();
   readonly #semanticLayouts = new Map<string, MirrorLayoutEvent>();
   #semanticExpectedPaneIds: readonly string[] | null = null;
+  /** Capability 119 (#723): a changed pane set is announced, not a reason to close. */
+  readonly #topologyInPlace: boolean;
+  /** The stream was issued for every pane of its session: new panes join it. */
+  #leasesWholeSession = false;
+  #topologyReconciling = false;
+  #topologyPending: MirrorLayoutAuthoritySnapshot | null = null;
+  #topologyWaiter: (() => void) | null = null;
   #semanticRuntimeSessionId: string | null = null;
   #semanticWindowLinks: WindowLinkTopology | null = null;
   #semanticTopologyEpoch = -1;
@@ -1392,6 +1543,7 @@ export class PaneStreamLiveConnection {
     this.#ledger = options.ledger;
     this.#drainTickMs = options.drainTickMs;
     this.#openRetryDelaysMs = options.openRetryDelaysMs;
+    this.#deferredPaneRetryDelaysMs = options.deferredPaneRetryDelaysMs;
     this.#ownershipWaitMs = options.ownershipWaitMs ?? PANE_STREAM_OWNERSHIP_WAIT_MS;
     this.#maxSocketBufferedBytes = options.maxSocketBufferedBytes;
     this.#maxInputFrames = options.maxInputFrames;
@@ -1407,26 +1559,13 @@ export class PaneStreamLiveConnection {
       : undefined;
     this.#diagnosticAfterFrameParse = options.diagnosticAfterFrameParse;
     this.#onRetire = options.onRetire;
-    for (const pane of options.descriptor.panes) {
-      this.#panes.set(pane, {
-        semanticPaneId: pane,
-        sub: null,
-        delivery: null,
-        deliveryAddress: null,
-        serverSeq: 0,
-        sentPaneFrames: 0,
-        consumedSeq: 0,
-        nextInputSeq: 1,
-        frozenByWire: false,
-        closed: false,
-        batch: null,
-        graphicsAnnounced: false,
-        graphicsQueue: [],
-        graphicsSending: false,
-        graphicsServed: new Map(),
-        graphicsState: null,
-      });
-    }
+    this.#topologyInPlace =
+      options.descriptor.terminalDelivery?.protocolVersions.some(
+        (version) =>
+          version === PANE_STREAM_TOPOLOGY_IN_PLACE_CAPABILITY_VERSION ||
+          version === PANE_STREAM_READER_TOPOLOGY_BUNDLE_CAPABILITY_VERSION,
+      ) === true;
+    for (const pane of options.descriptor.panes) this.#panes.set(pane, newPaneChannel(pane));
   }
 
   get clientId(): string {
@@ -1456,6 +1595,7 @@ export class PaneStreamLiveConnection {
         )
           ? { inputBytes: true as const }
           : {}),
+        ...(this.#topologyInPlace ? { topologyInPlace: true as const } : {}),
         protocolVersion: PANE_STREAM_PROTOCOL_VERSION,
         daemonInstanceId: this.#binding.daemonInstanceId,
         requestId: this.#binding.requestId,
@@ -1491,15 +1631,27 @@ export class PaneStreamLiveConnection {
    * none of them. The log says which one, with the error text, so a stream
    * that "just closed" can be traced without a reproduction.
    */
-  #fail(cause: string, error?: unknown): void {
+  #fail(cause: string, error?: unknown, pane?: string): void {
     if (this.#closed) return;
     this.#closeCause = {
       cause,
+      ...(pane === undefined ? {} : { pane }),
       ...(error === undefined
         ? {}
         : { error: (error instanceof Error ? error.message : String(error)).slice(0, 300) }),
     };
     this.close(1011, "stream-unavailable");
+  }
+
+  /**
+   * #872: every pane that did not open is held back after failed recoveries.
+   * "Try again later", with the time left and why, so a client can say so
+   * instead of counting attempts. The client reconnects as for any close.
+   */
+  #closeHeld(hold: PaneStreamPaneHold, pane?: string): void {
+    if (this.#closed) return;
+    this.#closeCause = { cause: "pane-held", ...(pane === undefined ? {} : { pane }) };
+    this.close(PANE_STREAM_PANE_HELD_CLOSE_CODE, paneHeldCloseReason(hold));
   }
 
   close(code = 1000, reason = "stream-closed"): void {
@@ -1520,6 +1672,11 @@ export class PaneStreamLiveConnection {
         : {}),
     });
     this.#closed = true;
+    for (const { timer, wake } of this.#deferralWaits) {
+      clearTimeout(timer);
+      wake();
+    }
+    this.#deferralWaits.clear();
     this.#ownershipHeld.length = 0;
     this.#ownershipWake?.();
     for (const demand of this.#surfaceDemands.values()) demand.close();
@@ -1596,7 +1753,7 @@ export class PaneStreamLiveConnection {
       return;
     }
     if (this.#closed) return;
-    const known = new Set(described.panes.map((pane) => pane.semanticPaneId));
+    const known = new Set(tiledPanes(described).map((pane) => pane.semanticPaneId));
     if (this.#descriptor.terminalDelivery) {
       await this.#subscribeSemantic(known);
       return;
@@ -1651,7 +1808,11 @@ export class PaneStreamLiveConnection {
    * stream with 1011, and nothing was tried twice. A refusal of authority is a
    * decision, not a failure, and is never repeated. Each repeat is logged.
    */
-  async #retryOpenStep<T>(step: string, run: () => Promise<T>): Promise<T> {
+  async #retryOpenStep<T>(
+    step: string,
+    run: () => Promise<T>,
+    final: (error: unknown) => boolean = () => false,
+  ): Promise<T> {
     for (let attempt = 0; ; attempt += 1) {
       try {
         return await run();
@@ -1660,7 +1821,8 @@ export class PaneStreamLiveConnection {
         if (
           delayMs === undefined ||
           this.#closed ||
-          error instanceof SessionRuntimeControllerLeaseError
+          error instanceof SessionRuntimeControllerLeaseError ||
+          final(error)
         )
           throw error;
         logger.info("pane-stream", "stream open step failed; trying again", {
@@ -1696,24 +1858,38 @@ export class PaneStreamLiveConnection {
     let stagedAuthority: MirrorLayoutAuthoritySnapshot | null = null;
     let authorityMalformed = false;
     let layoutActivated = false;
+    let layoutAttempt = 0;
     // Establish the single session layout observer first. MirrorService owns
     // this lifecycle and may share native control state with delivery setup;
     // only the independent pane delivery opens below are parallelized.
     try {
-      if (!this.#mirror.subscribeLayout) throw new Error("authoritative layout is unavailable");
-      const subscription = await this.#mirror.subscribeLayout(
-        this.#descriptor.sessionName,
-        () => undefined,
-        {
-          expectedSemanticPaneIds: expectedPaneIds,
-          expectedRuntimeSessionId: this.#descriptor.runtimeSessionId!,
-          onAuthority: (snapshot) => {
-            this.#recordDiagnosticLifecycle("pane-stream-layout-staged");
-            if (snapshot.layouts.length > PANE_STREAM_MAX_PANES) authorityMalformed = true;
-            else if (!layoutActivated) stagedAuthority = snapshot;
-            else this.#onLayoutAuthority(snapshot);
-          },
+      const subscribeLayout = this.#mirror.subscribeLayout?.bind(this.#mirror);
+      if (!subscribeLayout) throw new Error("authoritative layout is unavailable");
+      // The session's trusted inventory can be unsettled for a moment after a
+      // pane change ("lacks verified identity"): a stream re-issued at once
+      // closed 1011 while the next, 100 ms later, opened. Try again, as the
+      // other opening steps do (#585). A changed pane set is a decision, not
+      // a failure, and still closes 1012 at once. A try that failed is
+      // disowned: its authority callback is ignored.
+      const subscription = await this.#retryOpenStep(
+        "semantic-layout-subscribe",
+        () => {
+          const attempt = ++layoutAttempt;
+          stagedAuthority = null;
+          authorityMalformed = false;
+          return subscribeLayout(this.#descriptor.sessionName, () => undefined, {
+            expectedSemanticPaneIds: expectedPaneIds,
+            expectedRuntimeSessionId: this.#descriptor.runtimeSessionId!,
+            onAuthority: (snapshot) => {
+              if (attempt !== layoutAttempt) return;
+              this.#recordDiagnosticLifecycle("pane-stream-layout-staged");
+              if (snapshot.layouts.length > PANE_STREAM_MAX_PANES) authorityMalformed = true;
+              else if (!layoutActivated) stagedAuthority = snapshot;
+              else this.#onLayoutAuthority(snapshot);
+            },
+          });
         },
+        (error) => error instanceof Error && error.name === "MirrorTopologyChangedError",
       );
       if (this.#closed) {
         await subscription.close().catch(() => undefined);
@@ -1769,49 +1945,50 @@ export class PaneStreamLiveConnection {
     // removes N x attachment latency without allowing a fast pane to make the
     // session look ready while a sibling is still missing. allSettled is
     // deliberate: partial success is always closed before the socket retires.
-    const openings = channels.map(async (channel) => {
-      const pending: TerminalDeliveryServerMessage[] = [];
-      let ready = false;
-      let negotiated = false;
-      const delivery = await this.#retryOpenStep("pane-delivery-open", () => {
-        // A try that failed may have delivered something; start clean.
-        pending.length = 0;
-        return binding.openTerminalDelivery(
-          channel.semanticPaneId,
-          offer,
-          (message) => {
-            if (!ready && !(negotiated && message.type === "terminal.delivery.fault"))
-              pending.push(message);
-            else return this.#sendTerminalDelivery(channel.semanticPaneId, message);
-          },
-          this.#descriptor.workspaceName,
-        );
-      });
-      return {
-        channel,
-        delivery,
-        pending,
-        markNegotiated: () => {
-          negotiated = true;
-        },
-        markReady: () => {
-          ready = true;
-        },
-      };
-    });
+    if (this.#descriptor.retryAskedByPerson)
+      this.#mirror.liftRecoveryHolds?.(
+        this.#descriptor.sessionName,
+        channels.map((channel) => channel.semanticPaneId),
+      );
+    const openings = channels.map((channel) => this.#openPaneDelivery(binding, offer, channel));
     const settled = await Promise.allSettled(openings);
     const opened = settled.flatMap((result) =>
       result.status === "fulfilled" ? [result.value] : [],
     );
+    // #585: one pane that still fails no longer takes the others down. The
+    // stream opens without it and the pane is tried again (`#deferPane`). A
+    // refusal (authority, or a delivery offer not accepted) still closes it.
+    const deferred = channels.flatMap((channel, index) => {
+      const result = settled[index]!;
+      return result.status === "rejected" ? [{ channel, error: result.reason as unknown }] : [];
+    });
+    const deferrable =
+      deferred.length > 0 &&
+      deferred.length < channels.length &&
+      this.#deferredPaneRetryDelaysMs.length > 0 &&
+      opened.every(({ delivery }) => delivery.negotiation.accepted) &&
+      // A held pane is refused until its hold ends: deferred tries only
+      // repeat the refusal, so it closes at once with its hold (#872).
+      deferred.every(
+        ({ error }) =>
+          !(error instanceof SessionRuntimeControllerLeaseError) &&
+          !(error instanceof MirrorPaneHeldError),
+      );
     if (
       this.#closed ||
-      settled.some(
-        (result) => result.status === "rejected" || !result.value.delivery.negotiation.accepted,
-      )
+      (!deferrable &&
+        settled.some(
+          (result) => result.status === "rejected" || !result.value.delivery.negotiation.accepted,
+        ))
     ) {
       await Promise.all(opened.map(({ delivery }) => delivery.close().catch(() => undefined)));
       if (!this.#closed) {
         const rejected = settled.find((result) => result.status === "rejected");
+        const hold = heldOnly(settled);
+        if (hold) {
+          this.#closeHeld(hold);
+          return;
+        }
         this.#fail(
           "delivery-negotiation-failed",
           rejected?.status === "rejected" ? rejected.reason : "a pane's delivery offer was refused",
@@ -1820,27 +1997,7 @@ export class PaneStreamLiveConnection {
       return;
     }
 
-    const deliveryIdentityChanged = opened.some(({ channel, delivery, pending }) => {
-      if (!delivery.negotiation.accepted) return true;
-      const negotiated = delivery.negotiation.negotiated;
-      if (negotiated.generation !== this.#binding.daemonInstanceId) return true;
-      let incarnation: string | null = null;
-      for (const message of pending) {
-        if (message.type !== "terminal.delivery" && message.type !== "terminal.projection")
-          continue;
-        if (
-          message.workspaceName !== this.#descriptor.workspaceName ||
-          message.semanticPaneId !== channel.semanticPaneId ||
-          message.generation !== negotiated.generation ||
-          message.deliveryNonce !== negotiated.deliveryNonce ||
-          (incarnation !== null && message.incarnation !== incarnation)
-        )
-          return true;
-        incarnation = message.incarnation;
-      }
-      return false;
-    });
-    if (deliveryIdentityChanged) {
+    if (opened.some((entry) => this.#deliveryIdentityChanged(entry))) {
       await Promise.all(opened.map(({ delivery }) => delivery.close().catch(() => undefined)));
       this.#failTopologyChanged();
       return;
@@ -1871,6 +2028,7 @@ export class PaneStreamLiveConnection {
     }
     this.#recordDiagnosticLifecycle("pane-stream-layout-validated");
     this.#semanticExpectedPaneIds = expectedPaneIds;
+    this.#leasesWholeSession = expectedPaneIds.every((pane) => this.#panes.has(pane));
     this.#semanticRuntimeSessionId = authority!.runtimeSessionId;
     this.#semanticWindowLinks = authority!.windowLinks;
     this.#semanticTopologyEpoch = authority!.topologyEpoch;
@@ -1899,6 +2057,149 @@ export class PaneStreamLiveConnection {
         Number(visibleAtDelivery.has(right.channel.semanticPaneId)) -
         Number(visibleAtDelivery.has(left.channel.semanticPaneId)),
     );
+    await this.#publishOpenedDeliveries(opened);
+    if (deferrable)
+      for (const { channel, error } of deferred)
+        void this.#deferPane(binding, offer, channel, error);
+    this.#closeIfAllPanesGone();
+  }
+
+  /**
+   * A pane left out of the opening (#585): try its delivery again after each
+   * deferred delay and announce it like a pane added in place. Only when
+   * every try failed does the stream close, naming the pane.
+   */
+  async #deferPane(
+    binding: SessionRuntimePaneStreamTransportBinding,
+    offer: NonNullable<PaneStreamLeaseDescriptor["terminalDelivery"]>,
+    channel: PaneChannel,
+    firstError: unknown,
+  ): Promise<void> {
+    const gone = () =>
+      this.#closed || channel.closed || this.#panes.get(channel.semanticPaneId) !== channel;
+    let error = firstError;
+    for (const [index, delayMs] of this.#deferredPaneRetryDelaysMs.entries()) {
+      if (gone()) return;
+      logger.info("pane-stream", "pane delivery deferred", {
+        session: this.#descriptor.sessionName,
+        clientId: this.#clientId,
+        pane: channel.semanticPaneId,
+        attempt: index + 1,
+        error: errorText(error),
+      });
+      await new Promise<void>((resolve) => {
+        const wait = {
+          timer: setTimeout(() => {
+            this.#deferralWaits.delete(wait);
+            resolve();
+          }, delayMs),
+          wake: resolve,
+        };
+        wait.timer.unref?.();
+        this.#deferralWaits.add(wait);
+      });
+      if (gone()) return;
+      let entry: OpenedPaneDelivery;
+      try {
+        entry = await this.#openPaneDelivery(binding, offer, channel, false);
+      } catch (cause) {
+        if (cause instanceof SessionRuntimeControllerLeaseError) {
+          this.#fail("pane-delivery-open-failed", cause, channel.semanticPaneId);
+          return;
+        }
+        // The pane became held during its deferred tries (#872).
+        if (cause instanceof MirrorPaneHeldError) {
+          if (!gone()) this.#closeHeld(cause.hold, channel.semanticPaneId);
+          return;
+        }
+        error = cause;
+        continue;
+      }
+      if (gone()) {
+        await entry.delivery.close().catch(() => undefined);
+        return;
+      }
+      if (!entry.delivery.negotiation.accepted || this.#deliveryIdentityChanged(entry)) {
+        await entry.delivery.close().catch(() => undefined);
+        this.#failTopologyChanged();
+        return;
+      }
+      await this.#publishOpenedDeliveries([entry]);
+      return;
+    }
+    if (!gone()) this.#fail("pane-delivery-open-failed", error, channel.semanticPaneId);
+  }
+
+  /** Open one pane's delivery; its messages wait until the pane is announced. */
+  async #openPaneDelivery(
+    binding: SessionRuntimePaneStreamTransportBinding,
+    offer: NonNullable<PaneStreamLeaseDescriptor["terminalDelivery"]>,
+    channel: PaneChannel,
+    retry = true,
+  ): Promise<OpenedPaneDelivery> {
+    const pending: TerminalDeliveryServerMessage[] = [];
+    let ready = false;
+    let negotiated = false;
+    // #585: a failed open is tried again (150 ms, 400 ms) before the stream
+    // closes; this applies to a pane added in place too.
+    const open = () => {
+      // A try that failed may have delivered something; start clean.
+      pending.length = 0;
+      return binding.openTerminalDelivery(
+        channel.semanticPaneId,
+        offer,
+        (message) => {
+          if (!ready && !(negotiated && message.type === "terminal.delivery.fault"))
+            pending.push(message);
+          else return this.#sendTerminalDelivery(channel.semanticPaneId, message);
+        },
+        this.#descriptor.workspaceName,
+      );
+    };
+    // A held pane is refused without asking tmux until its hold ends: trying
+    // again inside the same stream only repeats the refusal (#872).
+    const delivery = retry
+      ? await this.#retryOpenStep(
+          "pane-delivery-open",
+          open,
+          (error) => error instanceof MirrorPaneHeldError,
+        )
+      : await open();
+    return {
+      channel,
+      delivery,
+      pending,
+      markNegotiated: () => {
+        negotiated = true;
+      },
+      markReady: () => {
+        ready = true;
+      },
+    };
+  }
+
+  #deliveryIdentityChanged({ channel, delivery, pending }: OpenedPaneDelivery): boolean {
+    if (!delivery.negotiation.accepted) return true;
+    const negotiated = delivery.negotiation.negotiated;
+    if (negotiated.generation !== this.#binding.daemonInstanceId) return true;
+    let incarnation: string | null = null;
+    for (const message of pending) {
+      if (message.type !== "terminal.delivery" && message.type !== "terminal.projection") continue;
+      if (
+        message.workspaceName !== this.#descriptor.workspaceName ||
+        message.semanticPaneId !== channel.semanticPaneId ||
+        message.generation !== negotiated.generation ||
+        message.deliveryNonce !== negotiated.deliveryNonce ||
+        (incarnation !== null && message.incarnation !== incarnation)
+      )
+        return true;
+      incarnation = message.incarnation;
+    }
+    return false;
+  }
+
+  /** Announce validated deliveries, then replay what each collected meanwhile. */
+  async #publishOpenedDeliveries(opened: readonly OpenedPaneDelivery[]): Promise<void> {
     for (const { channel, delivery, markNegotiated } of opened) {
       if (this.#closed || channel.closed) {
         await delivery.close();
@@ -1945,10 +2246,46 @@ export class PaneStreamLiveConnection {
       markReady();
       this.#startGraphics(channel);
     }
-    this.#closeIfAllPanesGone();
   }
 
+  /**
+   * A tombstone ends a pane's delivery for good: the hub drops the pane and
+   * sends nothing more. Without capability 119 the pane's removal closes the
+   * stream anyway. With it, the removal arrives as a `topology` frame within
+   * moments; if none comes, the pane is still in the session and would stay
+   * blank for ever, so the stream closes as it would without the capability
+   * and the client takes a new one.
+   */
+  #watchTombstone(pane: string): void {
+    const channel = this.#panes.get(pane);
+    if (!this.#topologyInPlace || !channel || channel.closed) return;
+    const timer = setTimeout(() => {
+      if (this.#closed || channel.retiredInPlace || this.#panes.get(pane) !== channel) return;
+      // A change being applied may be the one that removes this pane (kill-pane
+      // plus split: the new pane's delivery can take longer to open than the
+      // settle time). Decide again once it is done, with a fresh settle time.
+      if (this.#topologyReconciling) {
+        this.#tombstonesAfterChange.add(channel);
+        return;
+      }
+      this.#failTopologyChanged("a pane that stays lost its source");
+    }, PANE_STREAM_TOPOLOGY_SETTLE_MS);
+    timer.unref?.();
+  }
+
+  /**
+   * Tombstoned channels whose guard came due while a change was being applied.
+   * The channel, not the pane id: a pane that left and came back within the
+   * change has a fresh channel, which this tombstone is not about.
+   */
+  readonly #tombstonesAfterChange = new Set<PaneChannel>();
+
   async #sendTerminalDelivery(pane: string, message: TerminalDeliveryServerMessage): Promise<void> {
+    if (
+      (message.type === "terminal.delivery" || message.type === "terminal.projection") &&
+      message.frame === "tombstone"
+    )
+      this.#watchTombstone(pane);
     if (message.type === "terminal.projection") {
       const channel = this.#panes.get(pane);
       if (channel?.deliveryAddress) channel.deliveryAddress.incarnation = message.incarnation;
@@ -2102,7 +2439,8 @@ export class PaneStreamLiveConnection {
         (version) =>
           version === TERMINAL_GRAPHICS_ZLIB_CAPABILITY_VERSION ||
           version === PANE_STREAM_BROWSER_ICON_CAPABILITY_VERSION ||
-          version === PANE_STREAM_READER_CAPABILITY_VERSION,
+          version === PANE_STREAM_READER_CAPABILITY_VERSION ||
+          version === PANE_STREAM_READER_TOPOLOGY_BUNDLE_CAPABILITY_VERSION,
       ) === true;
     channel.graphicsZlib = zlib;
     channel.graphicsLocal =
@@ -2510,18 +2848,29 @@ export class PaneStreamLiveConnection {
 
   #onLayoutAuthority(snapshot: MirrorLayoutAuthoritySnapshot): void {
     if (this.#closed || !this.#semanticExpectedPaneIds || !this.#semanticRuntimeSessionId) return;
-    if (
-      snapshot.session !== this.#descriptor.sessionName ||
-      snapshot.runtimeSessionId !== this.#semanticRuntimeSessionId ||
-      snapshot.topologyEpoch <= this.#semanticTopologyEpoch ||
-      snapshot.layouts.length > PANE_STREAM_MAX_PANES
-    ) {
+    if (this.#topologyReconciling) {
+      // One change at a time, and only the newest state is worth announcing.
+      this.#topologyPending = snapshot;
+      this.#topologyWaiter?.();
+      return;
+    }
+    if (!this.#layoutAuthorityAdmissible(snapshot)) {
       this.#failTopologyChanged();
       return;
     }
     const frames = this.#validateInitialLayout(snapshot.layouts, this.#semanticExpectedPaneIds);
+    // #806: a pane can also move between windows while the session keeps its
+    // panes; for a stream of one window that changes its pane set.
+    const windowChanged = frames !== null && this.#windowPaneSetChanged(snapshot);
+    if ((!frames || windowChanged) && this.#topologyInPlace) {
+      // The layout does not fit the pane set this stream knows. With
+      // capability 119 that is a change to follow, not a reason to close.
+      void this.#reconcileTopology(snapshot);
+      return;
+    }
     if (
       !frames ||
+      windowChanged ||
       !PaneStreamLayoutSnapshotFrameSchemaZ.safeParse({
         type: "layout-snapshot",
         topologyEpoch: snapshot.topologyEpoch,
@@ -2532,17 +2881,7 @@ export class PaneStreamLiveConnection {
       this.#failTopologyChanged();
       return;
     }
-    const previousLinks = this.#semanticWindowLinks;
-    if (
-      !previousLinks ||
-      snapshot.windowLinks.liveSessionId !== previousLinks.liveSessionId ||
-      snapshot.windowLinks.linkRevision < previousLinks.linkRevision ||
-      (snapshot.windowLinks.linkRevision === previousLinks.linkRevision &&
-        JSON.stringify(
-          [...snapshot.windowLinks.links].sort((a, b) => a.linkId.localeCompare(b.linkId)),
-        ) !==
-          JSON.stringify([...previousLinks.links].sort((a, b) => a.linkId.localeCompare(b.linkId))))
-    ) {
+    if (!this.#windowLinksAdmissible(snapshot)) {
       this.#failTopologyChanged();
       return;
     }
@@ -2557,6 +2896,296 @@ export class PaneStreamLiveConnection {
       layouts: frames,
       windowLinks: snapshot.windowLinks,
     });
+  }
+
+  /** #806: the layout no longer shows this stream's window with exactly its panes. */
+  #windowPaneSetChanged(snapshot: MirrorLayoutAuthoritySnapshot): boolean {
+    const window = this.#descriptor.semanticWindowId;
+    if (window === null) return false;
+    const live = [...this.#panes.values()]
+      .filter((channel) => !channel.closed)
+      .map((channel) => channel.semanticPaneId);
+    const shown = snapshot.layouts.find((event) => event.semanticWindowId === window);
+    if (!shown) return true;
+    const panes = shown.panes.map((pane) => pane.semanticPaneId ?? "");
+    if (shown.zoomed) return panes.length !== 1 || !live.includes(panes[0]!);
+    return panes.length !== live.length || panes.some((pane) => !live.includes(pane));
+  }
+
+  /** The same session and runtime, a newer epoch, a layout a stream can carry. */
+  #layoutAuthorityAdmissible(snapshot: MirrorLayoutAuthoritySnapshot): boolean {
+    return (
+      snapshot.session === this.#descriptor.sessionName &&
+      snapshot.runtimeSessionId === this.#semanticRuntimeSessionId &&
+      snapshot.topologyEpoch > this.#semanticTopologyEpoch &&
+      snapshot.layouts.length <= PANE_STREAM_MAX_PANES
+    );
+  }
+
+  #windowLinksAdmissible(snapshot: MirrorLayoutAuthoritySnapshot): boolean {
+    const previousLinks = this.#semanticWindowLinks;
+    return !(
+      !previousLinks ||
+      snapshot.windowLinks.liveSessionId !== previousLinks.liveSessionId ||
+      snapshot.windowLinks.linkRevision < previousLinks.linkRevision ||
+      (snapshot.windowLinks.linkRevision === previousLinks.linkRevision &&
+        JSON.stringify(
+          [...snapshot.windowLinks.links].sort((a, b) => a.linkId.localeCompare(b.linkId)),
+        ) !==
+          JSON.stringify([...previousLinks.links].sort((a, b) => a.linkId.localeCompare(b.linkId))))
+    );
+  }
+
+  /**
+   * Capability 119 (#723). Follow a changed pane set without closing: one
+   * change at a time, newest state only. Every doubt ends where a stream
+   * without the capability ends, in `#failTopologyChanged()`.
+   */
+  async #reconcileTopology(first: MirrorLayoutAuthoritySnapshot): Promise<void> {
+    this.#topologyReconciling = true;
+    let snapshot = first;
+    try {
+      for (;;) {
+        this.#topologyPending = null;
+        const outcome = await this.#applyTopology(snapshot);
+        if (this.#closed) return;
+        if (outcome === "failed") return this.#failTopologyChanged(this.#topologyFailure);
+        let next: MirrorLayoutAuthoritySnapshot | null = this.#topologyPending;
+        if (outcome === "stale" && !next) {
+          // The inventory was read after a further change: its layout follows.
+          next = await this.#nextTopologySnapshot();
+          if (this.#closed) return;
+          if (!next) return this.#failTopologyChanged();
+        }
+        if (!next) return;
+        if (!this.#layoutAuthorityAdmissible(next)) return this.#failTopologyChanged();
+        snapshot = next;
+      }
+    } finally {
+      this.#topologyReconciling = false;
+      this.#topologyPending = null;
+      const tombstoned = [...this.#tombstonesAfterChange];
+      this.#tombstonesAfterChange.clear();
+      for (const channel of tombstoned)
+        if (this.#panes.get(channel.semanticPaneId) === channel)
+          this.#watchTombstone(channel.semanticPaneId);
+    }
+  }
+
+  #nextTopologySnapshot(): Promise<MirrorLayoutAuthoritySnapshot | null> {
+    if (this.#topologyPending) return Promise.resolve(this.#topologyPending);
+    return new Promise((resolve) => {
+      const finish = (): void => {
+        clearTimeout(timer);
+        this.#topologyWaiter = null;
+        resolve(this.#topologyPending);
+      };
+      const timer = setTimeout(finish, PANE_STREAM_TOPOLOGY_SETTLE_MS);
+      timer.unref?.();
+      this.#topologyWaiter = finish;
+    });
+  }
+
+  /**
+   * "applied": the client was told and the stream goes on. "stale": this
+   * layout does not fit the session's inventory as read now; a newer layout
+   * decides. "failed": close.
+   */
+  async #applyTopology(
+    snapshot: MirrorLayoutAuthoritySnapshot,
+  ): Promise<"applied" | "stale" | "failed"> {
+    const binding = this.#sessionRuntimeBinding;
+    const offer = this.#descriptor.terminalDelivery;
+    if (
+      !binding ||
+      !offer ||
+      !this.#semanticExpectedPaneIds ||
+      !this.#windowLinksAdmissible(snapshot)
+    )
+      return this.#topologyFailed("not a semantic stream, or its window links changed");
+    // A zoomed window lists one pane, so the layout alone cannot tell which
+    // panes exist: the trusted inventory does.
+    // The inventory is read by session NAME. Only an inventory that states
+    // the runtime session this stream was issued for may extend the grant: a
+    // session replaced under the same name is another session.
+    let described: MirrorSessionDescription;
+    let inventoryIsThisSession = false;
+    try {
+      if (this.#mirror.describeSessionAuthority) {
+        const authority = await this.#mirror.describeSessionAuthority(this.#descriptor.sessionName);
+        if (authority.runtimeSessionId !== this.#semanticRuntimeSessionId)
+          return this.#topologyFailed("inventory is of another runtime session");
+        described = authority.description;
+        inventoryIsThisSession = true;
+      } else {
+        described = await this.#mirror.describeSession(this.#descriptor.sessionName);
+      }
+    } catch (error) {
+      return this.#topologyFailed("session inventory unavailable", error);
+    }
+    if (this.#closed) return this.#topologyFailed("closed");
+    const next = [...new Set(tiledPanes(described).map((pane) => pane.semanticPaneId))].sort();
+    if (next.length === 0) return this.#topologyFailed("session has no panes");
+    const frames = this.#validateInitialLayout(snapshot.layouts, next);
+    if (!frames) return "stale";
+    if (
+      !PaneStreamLayoutSnapshotFrameSchemaZ.safeParse({
+        type: "layout-snapshot",
+        topologyEpoch: snapshot.topologyEpoch,
+        layouts: frames,
+        windowLinks: snapshot.windowLinks,
+      }).success
+    )
+      return this.#topologyFailed("layout snapshot invalid");
+    // #806: a stream issued for one window follows that window's panes, as the
+    // trusted inventory places them, and the same layout must show that window
+    // with exactly those panes (a zoomed window shows one of them).
+    const window = this.#descriptor.semanticWindowId;
+    let windowPanes: string[] | null = null;
+    if (window !== null) {
+      windowPanes = [
+        ...new Set(
+          tiledPanes(described)
+            .filter((pane) => pane.semanticWindowId === window)
+            .map((pane) => pane.semanticPaneId),
+        ),
+      ].sort();
+      if (windowPanes.length === 0) return this.#topologyFailed("the stream's window is gone");
+      const shown = snapshot.layouts.find((event) => event.semanticWindowId === window);
+      const shownPanes = (shown?.panes ?? []).map((pane) => pane.semanticPaneId ?? "");
+      if (
+        !shown ||
+        (shown.zoomed
+          ? shownPanes.length !== 1 || !windowPanes.includes(shownPanes[0]!)
+          : shownPanes.length !== windowPanes.length ||
+            shownPanes.some((pane) => !windowPanes!.includes(pane)))
+      )
+        return "stale";
+    }
+    const followed = windowPanes ?? next;
+    const live = [...this.#panes.values()].filter((channel) => !channel.closed);
+    const removed = live.filter((channel) => !followed.includes(channel.semanticPaneId));
+    // A stream issued for the whole session follows it, and one issued for a
+    // window follows that window; one issued for some panes keeps exactly those.
+    const liveIds = new Set(live.map((channel) => channel.semanticPaneId));
+    const added =
+      windowPanes !== null || this.#leasesWholeSession
+        ? followed.filter((pane) => !liveIds.has(pane))
+        : [];
+    if (added.length > 0 && !inventoryIsThisSession)
+      return this.#topologyFailed("inventory cannot prove the runtime session");
+    const remaining = live.length - removed.length + added.length;
+    if (remaining === 0 || remaining > PANE_STREAM_MAX_PANES)
+      return this.#topologyFailed("pane count outside the stream limit");
+
+    // The transport's pane grant is exact. The daemon amends it from its own
+    // inventory of this session before a new pane's delivery can open.
+    if (added.length > 0) {
+      try {
+        if (!binding.amendPaneGrant)
+          return this.#topologyFailed("transport cannot amend its grant");
+        binding.amendPaneGrant({ added, removed: [] });
+      } catch (error) {
+        return this.#topologyFailed("pane grant refused", error);
+      }
+    }
+    const channels = added.map(newPaneChannel);
+    const settled = await Promise.allSettled(
+      channels.map((channel) => this.#openPaneDelivery(binding, offer, channel)),
+    );
+    const opened = settled.flatMap((result) =>
+      result.status === "fulfilled" ? [result.value] : [],
+    );
+    if (
+      this.#closed ||
+      opened.length !== channels.length ||
+      opened.some((entry) => this.#deliveryIdentityChanged(entry))
+    ) {
+      await Promise.all(opened.map(({ delivery }) => delivery.close().catch(() => undefined)));
+      if (added.length > 0) {
+        try {
+          binding.amendPaneGrant?.({ added: [], removed: added });
+        } catch {
+          // The stream closes; its binding and grant go with it.
+        }
+      }
+      const rejected = settled.find((result) => result.status === "rejected");
+      return this.#topologyFailed(
+        this.#closed
+          ? "closed while opening"
+          : rejected
+            ? "delivery open rejected"
+            : opened.some((entry) => !entry.delivery.negotiation.accepted)
+              ? "delivery negotiation refused"
+              : "delivery identity changed",
+        rejected?.status === "rejected" ? rejected.reason : undefined,
+      );
+    }
+
+    // Commit. From here on nothing can fail the change.
+    if (removed.length > 0) {
+      try {
+        binding.amendPaneGrant?.({
+          added: [],
+          removed: removed.map((channel) => channel.semanticPaneId),
+        });
+      } catch {
+        // A pane that is gone cannot be used through a grant that lingers.
+      }
+    }
+    for (const channel of removed) this.#retirePaneInPlace(channel);
+    for (const channel of channels) this.#panes.set(channel.semanticPaneId, channel);
+    this.#semanticExpectedPaneIds = next;
+    this.#semanticWindowLinks = snapshot.windowLinks;
+    this.#semanticTopologyEpoch = snapshot.topologyEpoch;
+    this.#semanticLayouts.clear();
+    for (const event of snapshot.layouts)
+      this.#semanticLayouts.set(event.semanticWindowId as string, event);
+    this.#sendFrame(null, {
+      type: "topology",
+      topologyEpoch: snapshot.topologyEpoch,
+      panes: [...this.#panes.values()]
+        .filter((channel) => !channel.closed)
+        .map((channel) => channel.semanticPaneId),
+      removed: removed.map((channel) => channel.semanticPaneId),
+      added,
+    });
+    this.#sendFrame(null, {
+      type: "layout-snapshot",
+      topologyEpoch: snapshot.topologyEpoch,
+      layouts: frames,
+      windowLinks: snapshot.windowLinks,
+    });
+    await this.#publishOpenedDeliveries(opened);
+    return "applied";
+  }
+
+  #topologyFailure = "";
+  #topologyFailed(why: string, error?: unknown): "failed" {
+    this.#topologyFailure = error === undefined ? why : `${why}: ${String(error).slice(0, 200)}`;
+    return "failed";
+  }
+
+  /** A pane that left the session: its delivery ends, the stream does not. */
+  #retirePaneInPlace(channel: PaneChannel): void {
+    const sub = channel.sub;
+    const delivery = channel.delivery;
+    channel.sub = null;
+    channel.delivery = null;
+    channel.closed = true;
+    channel.retiredInPlace = true;
+    // The channel stays only so late client frames for it are dropped; a long
+    // stream under an agent that splits often must not keep each pane's buffers.
+    channel.deliveryAddress = null;
+    channel.batch = null;
+    channel.graphicsQueue = [];
+    channel.graphicsServed = new Map();
+    channel.graphicsState = null;
+    this.#surfaceDemands.get(channel.semanticPaneId)?.close();
+    this.#surfaceDemands.delete(channel.semanticPaneId);
+    if (sub) void sub.close().catch(() => undefined);
+    if (delivery) void delivery.close().catch(() => undefined);
+    this.#ledger.forgetPane(this.#clientId, channel.semanticPaneId);
   }
 
   #onLayout(event: MirrorLayoutEvent): void {
@@ -2584,7 +3213,15 @@ export class PaneStreamLiveConnection {
   }
 
   #offers(version: number): boolean {
-    return this.#descriptor.terminalDelivery?.protocolVersions.includes(version) === true;
+    const offered = this.#descriptor.terminalDelivery?.protocolVersions;
+    if (!offered) return false;
+    // 120 stands for 118 and 119 together.
+    return (
+      offered.includes(version) ||
+      ((version === PANE_STREAM_READER_CAPABILITY_VERSION ||
+        version === PANE_STREAM_TOPOLOGY_IN_PLACE_CAPABILITY_VERSION) &&
+        offered.includes(PANE_STREAM_READER_TOPOLOGY_BUNDLE_CAPABILITY_VERSION))
+    );
   }
 
   #layoutFrame(event: MirrorLayoutEvent): PaneStreamServerFrame | null {
@@ -2608,6 +3245,12 @@ export class PaneStreamLiveConnection {
           : {}),
         ...(this.#offers(PANE_STREAM_READER_CAPABILITY_VERSION)
           ? { reader: pane.reader ? { name: pane.reader.name } : null }
+          : {}),
+        ...(this.#offers(PANE_STREAM_BROWSER_KIND_CAPABILITY_VERSION)
+          ? { browserKind: pane.browserKind ?? null }
+          : {}),
+        ...(this.#offers(PANE_STREAM_CHAT_BADGE_CAPABILITY_VERSION)
+          ? { chat: pane.chat ?? null }
           : {}),
         left: pane.left,
         top: pane.top,
@@ -2660,8 +3303,10 @@ export class PaneStreamLiveConnection {
     return frames;
   }
 
-  #failTopologyChanged(): void {
+  /** `inPlaceFailure`: why a capability-119 stream could not follow the change. */
+  #failTopologyChanged(inPlaceFailure?: string): void {
     if (this.#closed) return;
+    if (inPlaceFailure) this.#closeCause = { cause: `topology-in-place: ${inPlaceFailure}` };
     this.#sendFrame(null, {
       type: "error",
       protocolVersion: PANE_STREAM_PROTOCOL_VERSION,
@@ -2943,6 +3588,18 @@ export class PaneStreamLiveConnection {
       if (!channel) return;
       if (!channel.delivery?.projectionReceipt) return this.#failProtocol("protocol-error");
       channel.delivery.projectionReceipt(frame.receipt);
+      return;
+    }
+    if (frame.type === "terminal-delivery-history-request") {
+      const channel = this.#deliveryChannel(frame.request);
+      if (!channel) return;
+      if (
+        !channel.delivery?.historyRequest ||
+        !channel.delivery.negotiation.accepted ||
+        channel.delivery.negotiation.negotiated.partialHistory !== "tail-v1"
+      )
+        return this.#failProtocol("protocol-error");
+      channel.delivery.historyRequest(frame.request);
       return;
     }
     if (frame.type === "terminal-projection-materialize") {
@@ -3275,6 +3932,7 @@ export class PaneStreamLiveConnection {
     deliveryNonce: string;
   }): PaneChannel | null {
     const channel = this.#panes.get(address.semanticPaneId);
+    if (channel?.retiredInPlace) return null;
     const expected = channel?.deliveryAddress;
     if (
       !channel?.delivery ||
@@ -3363,6 +4021,7 @@ export class PaneStreamLiveConnection {
 
   #acceptConsumed(pane: string, seq: number): void {
     const channel = this.#panes.get(pane);
+    if (channel?.retiredInPlace) return;
     if (
       !this.#deliveryAcks ||
       !channel ||
@@ -3416,6 +4075,7 @@ export class PaneStreamLiveConnection {
       return;
     }
     const channel = this.#panes.get(pane);
+    if (channel?.retiredInPlace) return;
     const semanticDelivery = this.#descriptor.terminalDelivery !== null;
     if (
       !channel ||
@@ -3504,6 +4164,9 @@ export class PaneStreamLiveConnection {
     this.#inputWindowBytes += frameBytes;
     channel.nextInputSeq += 1;
     const deliver = (): void => {
+      // Held for an ownership read (#394) while the pane left the stream in
+      // place: dropped like any other late frame for it, not delivered.
+      if (channel.retiredInPlace) return;
       try {
         this.#sessionRuntimeBinding!.assertController(pane);
         if (semanticDelivery)
@@ -3536,6 +4199,8 @@ export class PaneStreamLiveConnection {
         else if (kind === "text") channel.sub!.sendText(data);
         else if (kind === "key") channel.sub!.sendKey(data);
         else throw new Error("Byte input requires semantic runtime");
+        // Its echo goes ahead of the connection's other panes (remote links).
+        channel.delivery?.prioritize?.();
         let ackStartedAtMicros: number | null = null;
         let ackStartedAtSharedMicros: number | null = null;
         if (trace) {
@@ -3743,6 +4408,27 @@ export class PaneStreamLiveConnection {
   }
 
   readonly #onSocketClose = (): void => this.close(1000, "peer-closed");
+}
+
+function newPaneChannel(pane: string): PaneChannel {
+  return {
+    semanticPaneId: pane,
+    sub: null,
+    delivery: null,
+    deliveryAddress: null,
+    serverSeq: 0,
+    sentPaneFrames: 0,
+    consumedSeq: 0,
+    nextInputSeq: 1,
+    frozenByWire: false,
+    closed: false,
+    batch: null,
+    graphicsAnnounced: false,
+    graphicsQueue: [],
+    graphicsSending: false,
+    graphicsServed: new Map(),
+    graphicsState: null,
+  };
 }
 
 function concatBytes(chunks: readonly Uint8Array[]): Uint8Array {

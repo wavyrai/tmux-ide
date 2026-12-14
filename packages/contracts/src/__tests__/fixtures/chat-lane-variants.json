@@ -1,0 +1,1091 @@
+{
+  "about": "Hand-written chat lane frames for contract variants the fake ACP agent cannot produce (#894); chat-lane-fixtures.test.ts checks that this file and chat-lane-recorded.json together hold every variant.",
+  "server": [
+    {
+      "type": "ready",
+      "version": 1,
+      "features": ["subscribe", "commands"]
+    },
+    {
+      "type": "snapshot",
+      "chatId": "chat_variants",
+      "snapshot": {
+        "version": 1,
+        "chatId": "chat_variants",
+        "seq": 0,
+        "status": {
+          "phase": "starting",
+          "harness": "claude-code",
+          "title": {
+            "text": "New chat",
+            "source": "default"
+          },
+          "login": null,
+          "lastStopReason": null,
+          "mode": null,
+          "usage": null
+        },
+        "items": [],
+        "omittedItems": 0
+      }
+    },
+    {
+      "type": "event",
+      "chatId": "chat_variants",
+      "event": {
+        "type": "viewer.count",
+        "count": 1
+      }
+    },
+    {
+      "type": "event",
+      "chatId": "chat_variants",
+      "event": {
+        "seq": 1,
+        "type": "chat.state",
+        "status": {
+          "phase": "idle",
+          "harness": "claude-code",
+          "title": {
+            "text": "New chat",
+            "source": "default"
+          },
+          "login": {
+            "kind": "subscription",
+            "plan": "max",
+            "label": "Claude Max subscription"
+          },
+          "lastStopReason": null,
+          "mode": "default",
+          "usage": {
+            "used": 0,
+            "size": 200000
+          }
+        }
+      }
+    },
+    {
+      "type": "event",
+      "chatId": "chat_variants",
+      "event": {
+        "seq": 2,
+        "type": "item.upsert",
+        "item": {
+          "id": "i1",
+          "revision": 1,
+          "seq": 2,
+          "turn": 1,
+          "type": "user",
+          "text": "Fix the build",
+          "clientMsgId": "m1",
+          "by": "lane:follow"
+        }
+      }
+    },
+    {
+      "type": "event",
+      "chatId": "chat_variants",
+      "event": {
+        "seq": 3,
+        "type": "chat.state",
+        "status": {
+          "phase": "running",
+          "harness": "claude-code",
+          "title": {
+            "text": "Fix the build",
+            "source": "first_message"
+          },
+          "login": {
+            "kind": "subscription",
+            "plan": "max",
+            "label": "Claude Max subscription"
+          },
+          "lastStopReason": null,
+          "mode": "default",
+          "usage": {
+            "used": 1200,
+            "size": 200000
+          }
+        }
+      }
+    },
+    {
+      "type": "event",
+      "chatId": "chat_variants",
+      "event": {
+        "seq": 4,
+        "type": "item.upsert",
+        "item": {
+          "id": "i2",
+          "revision": 1,
+          "seq": 4,
+          "turn": 1,
+          "type": "plan",
+          "entries": [
+            {
+              "content": "Read the failing test",
+              "priority": "high",
+              "status": "completed"
+            },
+            {
+              "content": "Fix the import",
+              "priority": "medium",
+              "status": "in_progress"
+            },
+            {
+              "content": "Run the suite"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "type": "event",
+      "chatId": "chat_variants",
+      "event": {
+        "seq": 5,
+        "type": "item.upsert",
+        "item": {
+          "id": "i3",
+          "revision": 1,
+          "seq": 5,
+          "turn": 1,
+          "type": "tool",
+          "toolCallId": "call-1",
+          "kind": "read",
+          "title": "Read src/index.ts",
+          "status": "pending",
+          "input": {
+            "path": "src/index.ts"
+          },
+          "output": "",
+          "diff": []
+        }
+      }
+    },
+    {
+      "type": "event",
+      "chatId": "chat_variants",
+      "event": {
+        "seq": 6,
+        "type": "item.upsert",
+        "item": {
+          "id": "i4",
+          "revision": 1,
+          "seq": 6,
+          "turn": 1,
+          "type": "tool",
+          "toolCallId": "call-2",
+          "kind": "edit",
+          "title": "Edit src/a.ts",
+          "status": "in_progress",
+          "input": {
+            "path": "src/a.ts"
+          },
+          "output": "",
+          "diff": [
+            {
+              "path": "/recorded/src/a.ts",
+              "oldText": "const a = 1;\n",
+              "newText": "const a = 2;\n"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "type": "event",
+      "chatId": "chat_variants",
+      "event": {
+        "seq": 7,
+        "type": "item.upsert",
+        "item": {
+          "id": "i5",
+          "revision": 1,
+          "seq": 7,
+          "turn": 1,
+          "type": "tool",
+          "toolCallId": "call-3",
+          "kind": "delete",
+          "title": "Delete build/out.js",
+          "status": "completed",
+          "input": {
+            "path": "build/out.js"
+          },
+          "output": "",
+          "diff": []
+        }
+      }
+    },
+    {
+      "type": "event",
+      "chatId": "chat_variants",
+      "event": {
+        "seq": 8,
+        "type": "item.upsert",
+        "item": {
+          "id": "i6",
+          "revision": 1,
+          "seq": 8,
+          "turn": 1,
+          "type": "tool",
+          "toolCallId": "call-4",
+          "kind": "move",
+          "title": "Move src/b.ts to src/c.ts",
+          "status": "failed",
+          "input": {
+            "from": "src/b.ts",
+            "to": "src/c.ts"
+          },
+          "output": "",
+          "diff": [
+            {
+              "path": "/recorded/src/c.ts",
+              "oldText": null,
+              "newText": "export {};\n"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "type": "event",
+      "chatId": "chat_variants",
+      "event": {
+        "seq": 9,
+        "type": "item.upsert",
+        "item": {
+          "id": "i7",
+          "revision": 1,
+          "seq": 9,
+          "turn": 1,
+          "type": "tool",
+          "toolCallId": "call-5",
+          "kind": "search",
+          "title": "Search for TODO",
+          "status": "pending",
+          "input": {
+            "pattern": "TODO"
+          },
+          "output": "",
+          "diff": []
+        }
+      }
+    },
+    {
+      "type": "event",
+      "chatId": "chat_variants",
+      "event": {
+        "seq": 10,
+        "type": "item.upsert",
+        "item": {
+          "id": "i8",
+          "revision": 1,
+          "seq": 10,
+          "turn": 1,
+          "type": "tool",
+          "toolCallId": "call-6",
+          "kind": "execute",
+          "title": "Run pnpm test",
+          "status": "in_progress",
+          "input": {
+            "command": "pnpm test"
+          },
+          "output": "",
+          "diff": []
+        }
+      }
+    },
+    {
+      "type": "event",
+      "chatId": "chat_variants",
+      "event": {
+        "seq": 11,
+        "type": "item.upsert",
+        "item": {
+          "id": "i9",
+          "revision": 1,
+          "seq": 11,
+          "turn": 1,
+          "type": "tool",
+          "toolCallId": "call-7",
+          "kind": "think",
+          "title": "Thinking",
+          "status": "completed",
+          "input": null,
+          "output": "",
+          "diff": []
+        }
+      }
+    },
+    {
+      "type": "event",
+      "chatId": "chat_variants",
+      "event": {
+        "seq": 12,
+        "type": "item.upsert",
+        "item": {
+          "id": "i10",
+          "revision": 1,
+          "seq": 12,
+          "turn": 1,
+          "type": "tool",
+          "toolCallId": "call-8",
+          "kind": "fetch",
+          "title": "Fetch https://example.com/docs",
+          "status": "failed",
+          "input": {
+            "url": "https://example.com/docs"
+          },
+          "output": "",
+          "diff": []
+        }
+      }
+    },
+    {
+      "type": "event",
+      "chatId": "chat_variants",
+      "event": {
+        "seq": 13,
+        "type": "item.upsert",
+        "item": {
+          "id": "i11",
+          "revision": 1,
+          "seq": 13,
+          "turn": 1,
+          "type": "tool",
+          "toolCallId": "call-9",
+          "kind": "switch_mode",
+          "title": "Switch to plan mode",
+          "status": "pending",
+          "input": {
+            "mode": "plan"
+          },
+          "output": "",
+          "diff": []
+        }
+      }
+    },
+    {
+      "type": "event",
+      "chatId": "chat_variants",
+      "event": {
+        "seq": 14,
+        "type": "item.upsert",
+        "item": {
+          "id": "i12",
+          "revision": 1,
+          "seq": 14,
+          "turn": 1,
+          "type": "tool",
+          "toolCallId": "call-10",
+          "kind": "other",
+          "title": "Custom tool",
+          "status": "in_progress",
+          "input": {
+            "x": 1
+          },
+          "output": "",
+          "diff": []
+        }
+      }
+    },
+    {
+      "type": "event",
+      "chatId": "chat_variants",
+      "event": {
+        "seq": 15,
+        "type": "item.upsert",
+        "item": {
+          "id": "i13",
+          "revision": 1,
+          "seq": 15,
+          "turn": 1,
+          "type": "permission",
+          "key": "p1",
+          "toolCallId": "call-6",
+          "title": "Run rm -rf build",
+          "detail": "rm -rf build",
+          "options": [
+            {
+              "optionId": "allow",
+              "name": "Allow once",
+              "kind": "allow_once"
+            },
+            {
+              "optionId": "allow-always",
+              "name": "Allow always",
+              "kind": "allow_always"
+            },
+            {
+              "optionId": "reject",
+              "name": "Reject",
+              "kind": "reject_once"
+            },
+            {
+              "optionId": "reject-always",
+              "name": "Reject always",
+              "kind": "reject_always"
+            }
+          ],
+          "state": {
+            "status": "pending"
+          }
+        }
+      }
+    },
+    {
+      "type": "event",
+      "chatId": "chat_variants",
+      "event": {
+        "seq": 16,
+        "type": "chat.state",
+        "status": {
+          "phase": "waiting",
+          "harness": "claude-code",
+          "title": {
+            "text": "Fix the build",
+            "source": "first_message"
+          },
+          "login": {
+            "kind": "subscription",
+            "plan": "max",
+            "label": "Claude Max subscription"
+          },
+          "lastStopReason": null,
+          "mode": "default",
+          "usage": null
+        }
+      }
+    },
+    {
+      "type": "event",
+      "chatId": "chat_variants",
+      "event": {
+        "seq": 17,
+        "type": "item.upsert",
+        "item": {
+          "id": "i13",
+          "revision": 2,
+          "seq": 17,
+          "turn": 1,
+          "type": "permission",
+          "key": "p1",
+          "toolCallId": "call-6",
+          "title": "Run rm -rf build",
+          "detail": "rm -rf build",
+          "options": [
+            {
+              "optionId": "allow",
+              "name": "Allow once",
+              "kind": "allow_once"
+            },
+            {
+              "optionId": "allow-always",
+              "name": "Allow always",
+              "kind": "allow_always"
+            },
+            {
+              "optionId": "reject",
+              "name": "Reject",
+              "kind": "reject_once"
+            },
+            {
+              "optionId": "reject-always",
+              "name": "Reject always",
+              "kind": "reject_always"
+            }
+          ],
+          "state": {
+            "status": "cancelled"
+          }
+        }
+      }
+    },
+    {
+      "type": "event",
+      "chatId": "chat_variants",
+      "event": {
+        "seq": 18,
+        "type": "chat.state",
+        "status": {
+          "phase": "stopping",
+          "harness": "claude-code",
+          "title": {
+            "text": "Fix the build",
+            "source": "first_message"
+          },
+          "login": {
+            "kind": "subscription",
+            "plan": "max",
+            "label": "Claude Max subscription"
+          },
+          "lastStopReason": null,
+          "mode": "default",
+          "usage": null
+        }
+      }
+    },
+    {
+      "type": "event",
+      "chatId": "chat_variants",
+      "event": {
+        "seq": 19,
+        "type": "item.upsert",
+        "item": {
+          "id": "i14",
+          "revision": 1,
+          "seq": 19,
+          "turn": 1,
+          "type": "thought",
+          "text": "The import path is wrong."
+        }
+      }
+    },
+    {
+      "type": "event",
+      "chatId": "chat_variants",
+      "event": {
+        "seq": 20,
+        "type": "item.upsert",
+        "item": {
+          "id": "i15",
+          "revision": 1,
+          "seq": 20,
+          "turn": 1,
+          "type": "agent_text",
+          "text": "Fixed"
+        }
+      }
+    },
+    {
+      "type": "event",
+      "chatId": "chat_variants",
+      "event": {
+        "seq": 21,
+        "type": "item.append",
+        "id": "i15",
+        "revision": 2,
+        "text": " the import."
+      }
+    },
+    {
+      "type": "event",
+      "chatId": "chat_variants",
+      "event": {
+        "seq": 22,
+        "type": "chat.state",
+        "status": {
+          "phase": "idle",
+          "harness": "claude-code",
+          "title": {
+            "text": "Fix the build",
+            "source": "agent"
+          },
+          "login": {
+            "kind": "api_key",
+            "label": "Claude API key"
+          },
+          "lastStopReason": "end_turn",
+          "mode": "default",
+          "usage": null
+        }
+      }
+    },
+    {
+      "type": "event",
+      "chatId": "chat_variants",
+      "event": {
+        "seq": 23,
+        "type": "chat.state",
+        "status": {
+          "phase": "idle",
+          "harness": "claude-code",
+          "title": {
+            "text": "Fix the build",
+            "source": "agent"
+          },
+          "login": {
+            "kind": "api_key",
+            "label": "Claude API key"
+          },
+          "lastStopReason": "max_tokens",
+          "mode": "default",
+          "usage": null
+        }
+      }
+    },
+    {
+      "type": "event",
+      "chatId": "chat_variants",
+      "event": {
+        "seq": 24,
+        "type": "chat.state",
+        "status": {
+          "phase": "idle",
+          "harness": "claude-code",
+          "title": {
+            "text": "Fix the build",
+            "source": "agent"
+          },
+          "login": {
+            "kind": "api_key",
+            "label": "Claude API key"
+          },
+          "lastStopReason": "max_turn_requests",
+          "mode": "default",
+          "usage": null
+        }
+      }
+    },
+    {
+      "type": "event",
+      "chatId": "chat_variants",
+      "event": {
+        "seq": 25,
+        "type": "chat.state",
+        "status": {
+          "phase": "idle",
+          "harness": "claude-code",
+          "title": {
+            "text": "Fix the build",
+            "source": "agent"
+          },
+          "login": {
+            "kind": "api_key",
+            "label": "Claude API key"
+          },
+          "lastStopReason": "refusal",
+          "mode": "default",
+          "usage": null
+        }
+      }
+    },
+    {
+      "type": "event",
+      "chatId": "chat_variants",
+      "event": {
+        "seq": 26,
+        "type": "chat.state",
+        "status": {
+          "phase": "idle",
+          "harness": "claude-code",
+          "title": {
+            "text": "Fix the build",
+            "source": "agent"
+          },
+          "login": {
+            "kind": "api_key",
+            "label": "Claude API key"
+          },
+          "lastStopReason": "cancelled",
+          "mode": "default",
+          "usage": null
+        }
+      }
+    },
+    {
+      "type": "event",
+      "chatId": "chat_variants",
+      "event": {
+        "seq": 27,
+        "type": "chat.state",
+        "status": {
+          "phase": "idle",
+          "harness": "claude-code",
+          "title": {
+            "text": "Fix the build",
+            "source": "agent"
+          },
+          "login": {
+            "kind": "cloud_provider",
+            "provider": "bedrock",
+            "label": "Claude on Amazon Bedrock"
+          },
+          "lastStopReason": "end_turn",
+          "mode": null,
+          "usage": null
+        }
+      }
+    },
+    {
+      "type": "event",
+      "chatId": "chat_variants",
+      "event": {
+        "seq": 28,
+        "type": "chat.state",
+        "status": {
+          "phase": "idle",
+          "harness": "claude-code",
+          "title": {
+            "text": "Fix the build",
+            "source": "agent"
+          },
+          "login": {
+            "kind": "signed_out",
+            "label": "Signed out"
+          },
+          "lastStopReason": "end_turn",
+          "mode": null,
+          "usage": null
+        }
+      }
+    },
+    {
+      "type": "result",
+      "requestId": "r1",
+      "turn": 1
+    },
+    {
+      "type": "result",
+      "requestId": "r2"
+    },
+    {
+      "type": "refused",
+      "requestId": "x1",
+      "reason": "unknown_chat"
+    },
+    {
+      "type": "refused",
+      "requestId": "x2",
+      "reason": "unsupported"
+    },
+    {
+      "type": "refused",
+      "requestId": "x3",
+      "reason": "empty"
+    },
+    {
+      "type": "refused",
+      "requestId": "x4",
+      "reason": "not_started"
+    },
+    {
+      "type": "refused",
+      "requestId": "x5",
+      "reason": "agent_gone"
+    },
+    {
+      "type": "refused",
+      "requestId": "x6",
+      "reason": "closed"
+    },
+    {
+      "type": "refused",
+      "requestId": "x7",
+      "reason": "idle"
+    },
+    {
+      "type": "refused",
+      "requestId": "x8",
+      "reason": "unknown_permission"
+    },
+    {
+      "type": "refused",
+      "requestId": "x9",
+      "reason": "already_answered"
+    },
+    {
+      "type": "refused",
+      "requestId": "x10",
+      "reason": "not_pending"
+    },
+    {
+      "type": "refused",
+      "requestId": "x11",
+      "reason": "unknown_option"
+    },
+    {
+      "type": "subscribe.refused",
+      "chatId": "chat_nosuch",
+      "reason": "unknown_chat"
+    },
+    {
+      "type": "subscribe.refused",
+      "chatId": "chat_sixtyfifth",
+      "reason": "too_many_subscriptions"
+    },
+    {
+      "type": "catchup",
+      "chatId": "chat_variants",
+      "afterSeq": 28,
+      "events": []
+    },
+    {
+      "type": "catchup",
+      "chatId": "chat_variants",
+      "afterSeq": 28,
+      "events": [
+        {
+          "seq": 29,
+          "type": "item.upsert",
+          "item": {
+            "id": "i16",
+            "revision": 1,
+            "seq": 29,
+            "turn": 2,
+            "type": "notice",
+            "text": "Daemon restarted: the turn was interrupted"
+          }
+        },
+        {
+          "seq": 30,
+          "type": "item.upsert",
+          "item": {
+            "id": "i17",
+            "revision": 1,
+            "seq": 30,
+            "turn": 3,
+            "type": "permission",
+            "key": "p2",
+            "toolCallId": null,
+            "title": "Write .env",
+            "detail": "",
+            "options": [
+              {
+                "optionId": "allow",
+                "name": "Allow once",
+                "kind": "allow_once"
+              },
+              {
+                "optionId": "allow-always",
+                "name": "Allow always",
+                "kind": "allow_always"
+              },
+              {
+                "optionId": "reject",
+                "name": "Reject",
+                "kind": "reject_once"
+              }
+            ],
+            "state": {
+              "status": "agent_gone"
+            }
+          }
+        },
+        {
+          "seq": 31,
+          "type": "item.upsert",
+          "item": {
+            "id": "i18",
+            "revision": 1,
+            "seq": 31,
+            "turn": 3,
+            "type": "error",
+            "text": "The agent exited with code 3: fatal: fake agent crashed"
+          }
+        },
+        {
+          "seq": 32,
+          "type": "chat.state",
+          "status": {
+            "phase": "failed",
+            "harness": "claude-code",
+            "title": {
+              "text": "Fix the build",
+              "source": "agent"
+            },
+            "login": {
+              "kind": "unknown",
+              "reason": "probe timed out",
+              "label": "Unknown login"
+            },
+            "lastStopReason": null,
+            "mode": null,
+            "usage": null
+          }
+        }
+      ]
+    },
+    {
+      "type": "event",
+      "chatId": "chat_variants",
+      "event": {
+        "seq": 33,
+        "type": "chat.state",
+        "status": {
+          "phase": "stopped",
+          "harness": "claude-code",
+          "title": {
+            "text": "Fix the build",
+            "source": "agent"
+          },
+          "login": {
+            "kind": "unknown",
+            "reason": "probe timed out",
+            "label": "Unknown login"
+          },
+          "lastStopReason": null,
+          "mode": null,
+          "usage": null
+        }
+      }
+    },
+    {
+      "type": "event",
+      "chatId": "chat_variants",
+      "event": {
+        "type": "viewer.count",
+        "count": 2
+      }
+    },
+    {
+      "type": "snapshot",
+      "chatId": "chat_custom_agent",
+      "snapshot": {
+        "version": 1,
+        "chatId": "chat_custom_agent",
+        "seq": 41,
+        "status": {
+          "phase": "failed",
+          "harness": "custom",
+          "title": {
+            "text": "Port the parser",
+            "source": "first_message"
+          },
+          "login": {
+            "kind": "unknown",
+            "reason": "probe timed out",
+            "label": "Unknown login"
+          },
+          "lastStopReason": null,
+          "mode": null,
+          "usage": null
+        },
+        "omittedItems": 12,
+        "items": [
+          {
+            "id": "i13",
+            "revision": 1,
+            "seq": 38,
+            "turn": 4,
+            "type": "notice",
+            "text": "Daemon restarted: the turn was interrupted"
+          },
+          {
+            "id": "i14",
+            "revision": 1,
+            "seq": 39,
+            "turn": 5,
+            "type": "permission",
+            "key": "p3",
+            "toolCallId": "call-9",
+            "title": "Write src/parser.ts",
+            "detail": "",
+            "options": [
+              {
+                "optionId": "allow",
+                "name": "Allow once",
+                "kind": "allow_once"
+              },
+              {
+                "optionId": "allow-always",
+                "name": "Allow always",
+                "kind": "allow_always"
+              },
+              {
+                "optionId": "reject",
+                "name": "Reject",
+                "kind": "reject_once"
+              }
+            ],
+            "state": {
+              "status": "agent_gone"
+            }
+          },
+          {
+            "id": "i15",
+            "revision": 1,
+            "seq": 40,
+            "turn": 5,
+            "type": "error",
+            "text": "The agent exited with code 1",
+            "truncated": true,
+            "originalLength": 40000
+          }
+        ]
+      }
+    }
+  ],
+  "client": [
+    {
+      "type": "hello",
+      "version": 1
+    },
+    {
+      "type": "subscribe",
+      "chatId": "chat_variants",
+      "afterSeq": null
+    },
+    {
+      "type": "subscribe",
+      "chatId": "chat_variants",
+      "afterSeq": 28
+    },
+    {
+      "type": "command",
+      "requestId": "r1",
+      "chatId": "chat_variants",
+      "command": {
+        "type": "prompt",
+        "clientMsgId": "m1",
+        "text": "Fix the build"
+      }
+    },
+    {
+      "type": "command",
+      "requestId": "r2",
+      "chatId": "chat_variants",
+      "command": {
+        "type": "answer",
+        "key": "p1",
+        "optionId": "reject-always"
+      }
+    },
+    {
+      "type": "command",
+      "requestId": "r3",
+      "chatId": "chat_variants",
+      "command": {
+        "type": "cancel"
+      }
+    },
+    {
+      "type": "command",
+      "requestId": "r4",
+      "chatId": "chat_variants",
+      "command": {
+        "type": "setMode",
+        "modeId": "plan"
+      }
+    },
+    {
+      "type": "command",
+      "requestId": "r5",
+      "chatId": "chat_variants",
+      "command": {
+        "type": "forceStop"
+      }
+    },
+    {
+      "type": "command",
+      "requestId": "r6",
+      "chatId": "chat_variants",
+      "command": {
+        "type": "resume"
+      }
+    },
+    {
+      "type": "command",
+      "requestId": "r7",
+      "chatId": "chat_variants",
+      "command": {
+        "type": "close"
+      }
+    },
+    {
+      "type": "unsubscribe",
+      "chatId": "chat_variants"
+    }
+  ]
+}

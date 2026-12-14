@@ -8,8 +8,19 @@ import {
   type ApplicationPaletteCommand,
 } from "./application-palette-input.ts";
 import {
+  isNewPaneCommand,
+  newPaneRowsMatching,
+  RUN_SEVERAL_LINES,
+  RUN_TOO_LONG,
+  runInTerminalCommands,
+  type ApplicationNewPanePaletteCommand,
+  type NewPaneDirection,
+} from "../workspace/new-pane-commands.ts";
+import {
+  APPLICATION_PANE_NAME_MAX_LENGTH,
   applicationPaneRenameKeyAction,
   applicationPaneRenamePaste,
+  applicationPaneRenamePasteOverflows,
 } from "./application-pane-rename-input.ts";
 
 /** Query/selection/input only. No physical listeners or terminal subscriptions. */
@@ -27,16 +38,37 @@ export function createApplicationPaletteSearchOwner(options: {
   const [normal, setNormal] = createSignal(false);
   const [help, setHelp] = createSignal(false);
   const [query, setQuery] = createSignal("");
+  // Why the query must never run as a command (#922), or null: the length cap
+  // dropped typed or pasted characters, or a paste's lines were joined.
+  // Cleared only when the query is emptied.
+  const [refused, setRefused] = createSignal<string | null>(null);
+  // Opened from a pane's split (#922 PM): the list is that split's new-pane
+  // choices, and typed text that matches none of them runs there. Elsewhere
+  // only a query that starts with ">" offers to run its text.
+  const [split, setSplit] = createSignal<NewPaneDirection | null>(null);
   const [selectedId, setSelectedId] = createSignal<string | null>(null);
-  const readCommands = () =>
-    filterApplicationCommands(
-      options
-        .commands()
-        .filter(
-          (c) => !localOnly() || typeof c === "string" || !c.fleet || c.fleet.machineId === "local",
-        ),
-      query(),
-    );
+  const readCommands = (): readonly ApplicationPaletteCommand[] => {
+    const offered = options
+      .commands()
+      .filter(
+        (c) => !localOnly() || typeof c === "string" || !c.fleet || c.fleet.machineId === "local",
+      );
+    const direction = split();
+    const typed = query();
+    if (direction) {
+      const rows = offered.filter(
+        (c): c is ApplicationNewPanePaletteCommand =>
+          isNewPaneCommand(c) && c.direction === direction,
+      );
+      const command = typed.startsWith(">") ? typed.slice(1) : typed;
+      const matched = typed.startsWith(">") ? [] : newPaneRowsMatching(rows, typed);
+      return matched.length > 0
+        ? matched
+        : runInTerminalCommands(rows, command, refused(), [direction]);
+    }
+    if (typed.startsWith(">")) return runInTerminalCommands(offered, typed.slice(1), refused());
+    return filterApplicationCommands(offered, typed);
+  };
   // Closed overlays must not subscribe to catalog churn. Explicit reads still
   // resolve current commands, including reset() before the open action commits.
   const activeCommands = createMemo(() => (options.open() ? readCommands() : null));
@@ -53,6 +85,10 @@ export function createApplicationPaletteSearchOwner(options: {
     if (id !== selectedId()) options.onChange();
     setSelectedId(id);
   };
+  const edit = (value: string, reason: string | null) => {
+    setRefused(value === "" ? null : (refused() ?? reason));
+    updateQuery(value);
+  };
   const updateQuery = (value: string) => {
     if (value === query()) return;
     options.onChange();
@@ -62,7 +98,7 @@ export function createApplicationPaletteSearchOwner(options: {
   return {
     query,
     setViewport,
-    setQuery: updateQuery,
+    setQuery: (value: string) => edit(value, null),
     keyboardHint: () =>
       (localOnly() ? "LOCAL ONLY · ^H all hosts · " : "") +
       (help()
@@ -77,8 +113,18 @@ export function createApplicationPaletteSearchOwner(options: {
       setNormal(false);
       setHelp(false);
       setQuery("");
+      setRefused(null);
+      setSplit(null);
       setSelectedId(null);
       select(index);
+    },
+    /** Show one split's new-pane choices, Terminal selected, with an empty query. */
+    openSplit(direction: NewPaneDirection) {
+      setQuery("");
+      setRefused(null);
+      setSplit(direction);
+      setSelectedId(null);
+      select(0);
     },
     handleKey(event: Parameters<typeof applicationPaneRenameKeyAction>[0]) {
       if (!options.open()) return false;
@@ -155,14 +201,34 @@ export function createApplicationPaletteSearchOwner(options: {
         if (!event.repeated && event.eventType !== "repeat")
           options.activate(action.command, "keyboard");
       } else {
-        const edit = applicationPaneRenameKeyAction(event, query());
-        if (edit.kind === "update") updateQuery(edit.value);
+        const change = applicationPaneRenameKeyAction(event, query());
+        // An unchanged update at the cap is a typed character the cap dropped.
+        if (change.kind === "update")
+          edit(
+            change.value,
+            change.value === query() && [...query()].length >= APPLICATION_PANE_NAME_MAX_LENGTH
+              ? RUN_TOO_LONG
+              : null,
+          );
       }
       return true;
     },
     handlePaste(bytes: Uint8Array) {
       if (!options.open()) return false;
-      updateQuery(applicationPaneRenamePaste(query(), bytes));
+      // One trailing line break ends a paste; any other one would join lines
+      // into a single command, so it refuses Run. A tab reads as a space.
+      const text = Buffer.from(bytes)
+        .toString("utf8")
+        .replace(/(?:\r\n|\r|\n)$/u, "");
+      const pasted = Buffer.from(text.replaceAll("\t", " "));
+      edit(
+        applicationPaneRenamePaste(query(), pasted),
+        applicationPaneRenamePasteOverflows(query(), pasted)
+          ? RUN_TOO_LONG
+          : /[\r\n]/u.test(text)
+            ? RUN_SEVERAL_LINES
+            : null,
+      );
       return true;
     },
   };

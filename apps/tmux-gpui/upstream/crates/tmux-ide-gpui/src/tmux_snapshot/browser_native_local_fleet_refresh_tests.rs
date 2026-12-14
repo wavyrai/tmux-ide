@@ -1,0 +1,169 @@
+#![allow(clippy::unwrap_used)]
+//! Cards #885 and #887: a saved machine whose daemon restarts is retried on
+//! its own, and a Home reload leaves each machine's retry state alone.
+use super::super::super::super::agents::quiet_link_fixture;
+use super::*;
+use herdr_client::tmux_daemon::{
+    CatalogWatchWorker, FleetCatalogEvent, SavedMachine, SavedMachineRegistry,
+};
+
+fn saved_machine() -> SavedMachine {
+    SavedMachine {
+        id: uuid::Uuid::new_v4().to_string(),
+        label: "Saved".into(),
+        ssh_target: "fixture.invalid".into(),
+        expected_environment_id: None,
+        enabled: true,
+    }
+}
+
+/// #887: the saved machine's lane ends with the daemon's Close frame, as on a
+/// daemon restart. A try is scheduled, and when it falls due the machine is
+/// tried again with no click: its row is no longer Disconnected.
+#[test]
+fn a_saved_machine_whose_daemon_restarts_is_retried_without_a_click() {
+    let (mut local, _events) = quiet_link_fixture::window(false);
+    let machine = saved_machine();
+    let registry = SavedMachineRegistry {
+        version: 1,
+        machines: vec![machine.clone()],
+    };
+    local.registry_received(registry.clone()).unwrap();
+    let handle = local.background_fleet.registry.clone().unwrap();
+    let first = local.background_fleet.labels[&machine.id].1;
+    handle
+        .lock()
+        .unwrap()
+        .set_watch(&machine.id, CatalogWatchWorker::detached(5));
+    handle
+        .lock()
+        .unwrap()
+        .watch(&machine.id)
+        .unwrap()
+        .report_detached(true);
+    local.fleet_tick().unwrap();
+    assert!(
+        local.background_fleet.failed.contains(&machine.id),
+        "the lane did not end"
+    );
+    assert!(
+        local.fleet_recovery_wait().is_some(),
+        "no try is scheduled: the row stays Disconnected"
+    );
+    assert!(local.background_fleet.recovery.away(&machine.id).is_some());
+    // The try falls due.
+    local
+        .background_fleet
+        .recovery
+        .0
+        .get_mut(&machine.id)
+        .unwrap()
+        .due = Some(Instant::now());
+    local.fleet_recovery_tick();
+    let stage = local.stage.take();
+    assert!(
+        matches!(stage, Some(Stage::Machines { change: None })),
+        "the due try read no registry"
+    );
+    local
+        .completed(stage.unwrap(), CatalogResult::SavedMachines(registry))
+        .unwrap();
+    assert_ne!(
+        local.background_fleet.labels[&machine.id].1, first,
+        "the try did not start"
+    );
+    assert!(
+        !local.background_fleet.failed.contains(&machine.id),
+        "the row stays Disconnected"
+    );
+    assert_eq!(local.background_fleet.recovery.0[&machine.id].count, 1);
+    handle.lock().unwrap().invalidate().unwrap();
+}
+
+/// A Home showing saved machine `selected`, with Local as its one background
+/// route. Local's first read has finished, so nothing is queued for it.
+fn reload_fixture() -> (Gate, PathBuf, uuid::Uuid) {
+    let path = std::env::temp_dir().join(format!("absent-fleet-reload-{}", uuid::Uuid::new_v4()));
+    let mut gate = Gate::default();
+    gate.reconcile(Some(&path), empty(), "selected").unwrap();
+    let incarnation = gate.labels["local"].1;
+    let registry = gate.registry.clone().unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while registry.lock().unwrap().poll().unwrap().is_empty() {
+        assert!(Instant::now() < deadline, "the first read never finished");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(!gate.busy());
+    (gate, path, incarnation)
+}
+fn empty() -> SavedMachineRegistry {
+    SavedMachineRegistry {
+        version: 1,
+        machines: vec![],
+    }
+}
+fn fail(gate: &mut Gate, incarnation: uuid::Uuid, error: DaemonError) {
+    gate.accept_catalog(FleetCatalogEvent {
+        route_id: "local".into(),
+        incarnation,
+        result: Err(error),
+    });
+}
+fn reload(gate: &mut Gate, path: &PathBuf) {
+    gate.refresh();
+    gate.reconcile(Some(path), empty(), "selected").unwrap();
+}
+
+/// #885: a Home reload leaves a machine in its backoff alone: the same away
+/// time, count and due try, no try started and no re-read queued.
+#[test]
+fn a_home_reload_keeps_another_machines_retry_state() {
+    let (mut gate, path, incarnation) = reload_fixture();
+    fail(&mut gate, incarnation, failure());
+    let state = |gate: &Gate| {
+        let attempt = &gate.recovery.0["local"];
+        (gate.recovery.away("local"), attempt.count, attempt.due)
+    };
+    let before = state(&gate);
+    assert!(before.0.is_some() && before.2.is_some());
+    for _ in 0..3 {
+        reload(&mut gate, &path);
+        assert!(
+            gate.recovery.0.contains_key("local"),
+            "the reload reset its retry state"
+        );
+        assert_eq!(state(&gate), before, "the reload changed its retry state");
+        assert_eq!(
+            gate.labels["local"].1, incarnation,
+            "the reload started a try"
+        );
+        assert!(!gate.busy(), "the reload re-read it");
+        assert!(gate.failed.contains("local"));
+    }
+    gate.invalidate().unwrap();
+}
+
+/// A reload still tries a machine at once when its failure is one the
+/// backoff never retries (here 503, no tmux server): the user asked for the
+/// latest data.
+#[test]
+fn a_home_reload_still_tries_a_machine_with_no_backoff() {
+    let (mut gate, path, incarnation) = reload_fixture();
+    fail(&mut gate, incarnation, DaemonError::RequestStatus(503));
+    assert!(gate.recovery.away("local").is_none());
+    reload(&mut gate, &path);
+    assert_ne!(gate.labels["local"].1, incarnation, "no try was started");
+    assert!(!gate.failed.contains("local"));
+    assert!(gate.busy(), "no read was queued");
+    gate.invalidate().unwrap();
+}
+
+/// A reload re-reads a machine that is not failing.
+#[test]
+fn a_home_reload_rereads_a_healthy_machine() {
+    let (mut gate, path, incarnation) = reload_fixture();
+    reload(&mut gate, &path);
+    assert_eq!(gate.labels["local"].1, incarnation);
+    assert!(gate.busy(), "the reload did not re-read it");
+    gate.invalidate().unwrap();
+}

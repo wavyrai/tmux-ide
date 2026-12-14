@@ -68,7 +68,11 @@ describe("command discovery", () => {
       const close = vi.fn();
       const [open, setOpen] = createSignal(true);
       const owner = createApplicationPaletteSearchOwner({
-        commands: () => applicationPaletteCommands(null, ["研究"]),
+        // Without the new-pane list, which offers "Run <text>" for unmatched text (#922).
+        commands: () =>
+          applicationPaletteCommands(null, ["研究"]).filter(
+            (command) => typeof command !== "object" || command.kind !== "new-pane",
+          ),
         open,
         activate,
         close,

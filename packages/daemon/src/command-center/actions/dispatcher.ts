@@ -63,6 +63,8 @@ export interface DispatcherDeps {
   daemonInstanceId?: string;
   /** Instance-owned privileged mutation authority; never module-global. */
   workspacePaneCreationBackend?: WorkspacePaneCreationBackend;
+  /** Instance-owned chat panes (#893); never module-global. */
+  chatPaneBackend?: import("./handlers/workspace-chat-create.ts").ChatPaneBackend;
   /** Instance-owned config-free admission authority; never renderer-authored. */
   workspaceOpenBackend?: WorkspaceOpenBackend;
   workspaceOpenHandoffBackend?: import("./handlers/workspace-open.ts").WorkspaceOpenHandoffBackend;
@@ -340,6 +342,7 @@ export function createActionDispatcher(deps: DispatcherDeps = {}) {
       sourcePaneCredential: c.req.header(PANE_SOURCE_CREDENTIAL_HEADER),
       ownerAuthorized: ownerAuthorizedContexts.has(c),
       workspacePaneCreationBackend: deps.workspacePaneCreationBackend,
+      chatPaneBackend: deps.chatPaneBackend,
       workspaceOpenBackend: deps.workspaceOpenBackend,
       workspaceOpenHandoffBackend: deps.workspaceOpenHandoffBackend,
       fleetLifecycleBackend: deps.fleetLifecycleBackend,

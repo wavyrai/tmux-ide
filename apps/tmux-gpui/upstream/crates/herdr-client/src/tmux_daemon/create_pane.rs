@@ -172,7 +172,7 @@ fn text(value: &str, max: usize) -> bool {
             .chars()
             .any(|c| c <= '\u{1f}' || ('\u{7f}'..='\u{9f}').contains(&c))
 }
-fn workspace(value: &str) -> bool {
+pub(super) fn workspace(value: &str) -> bool {
     !value.is_empty()
         && value.encode_utf16().count() <= 160
         && canonical(value)

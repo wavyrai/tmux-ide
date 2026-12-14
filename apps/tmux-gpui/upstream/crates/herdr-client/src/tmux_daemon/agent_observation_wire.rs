@@ -32,6 +32,15 @@ pub struct ObservedTeam {
     pub name: String,
     pub source: TeamSource,
 }
+/// A chat pane's facts the sidebar wire does not carry (#896): the waiting
+/// permission's title while it is blocked, "Agent exited" when its agent
+/// failed, otherwise none.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ObservedChat {
+    #[serde(deserialize_with = "required_option")]
+    pub status_text: Option<String>,
+}
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ObservedNativePane {
@@ -86,6 +95,8 @@ pub(super) struct Agent {
     pub attention: bool,
     #[serde(default, deserialize_with = "present")]
     pub team: Option<ObservedTeam>,
+    #[serde(default)]
+    pub chat: Option<ObservedChat>,
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]

@@ -150,12 +150,21 @@ impl Gate {
                             AgentActivity::Disconnected => home_agents::Status::Disconnected,
                         },
                         attention: agent.attention,
-                        available: available(agent),
+                        chat: agent.chat.as_ref().map(|chat| home_agents::Chat {
+                            status_text: chat
+                                .status_text
+                                .as_deref()
+                                .map(|text| display(text, 160))
+                                .filter(|text| !text.is_empty()),
+                        }),
+                        // A last-known row is shown, not opened (card #885).
+                        available: available(agent) && !slot.last_known,
                     }
                 });
             }
         }
         let (rows, truncated_rows) = rows.finish();
+        let drawn = !rows.is_empty();
         let visible: std::collections::BTreeSet<_> = rows.iter().map(|r| r.key.as_str()).collect();
         self.published
             .retain(|key, _| visible.contains(key.as_str()));
@@ -193,7 +202,16 @@ impl Gate {
                     self.session_limit()
                 ))
             } else if loading > 0 {
-                Some("Discovering agents…".into())
+                // Owner, 30 Nov 2026 ("lets do updating"): with rows already on
+                // screen a read is an update; "Discovering" only with none yet.
+                Some(
+                    if drawn {
+                        "Updating…"
+                    } else {
+                        "Discovering agents…"
+                    }
+                    .into(),
+                )
             } else {
                 None
             },

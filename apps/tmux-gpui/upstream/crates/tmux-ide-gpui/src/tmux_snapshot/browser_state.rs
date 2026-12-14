@@ -1,7 +1,15 @@
 //! Apply one already-decoded browser mailbox publication on the UI thread.
 use super::{SnapshotView, browser};
 use gpui::Context;
+const LOST: &str = "Connection lost. Reopen Tmux IDE to reconnect.";
 impl SnapshotView {
+    /// The terminal loop was given up on after its restarts (#878): the
+    /// message says why.
+    pub(super) fn connection_stopped(&mut self, reason: Option<&str>) {
+        if let Some(reason) = reason {
+            self.browser_state.status = format!("{LOST} The terminal stopped: {reason}.");
+        }
+    }
     pub(super) fn apply_browser_state(
         &mut self,
         state: Option<browser::State>,
@@ -43,8 +51,12 @@ impl SnapshotView {
                     .browser_pending
                     .take()
                     .and_then(|p| p.carried(&state));
+                let new_panes = std::mem::take(&mut self.browser_state.new_panes);
                 self.browser_state = state;
                 self.browser_state.browser_pending = pending;
+                self.browser_state.new_panes = new_panes;
+                self.observe_new_pane_split();
+                self.settle_new_panes();
                 // #366: the last-known mark is for the drop that showed it; a
                 // re-read clears it here, drawn or not.
                 if !self.browser_state.agents_last_known {
@@ -79,7 +91,7 @@ impl SnapshotView {
                 self.frame = None;
                 self.browser_state.diagnostics = None;
                 self.browser_state.retained_preview = false;
-                self.browser_state.status = "Connection lost. Reopen tmux-ide to reconnect.".into();
+                self.browser_state.status = LOST.into();
                 self.browser_commands = None;
             }
             _ => {}

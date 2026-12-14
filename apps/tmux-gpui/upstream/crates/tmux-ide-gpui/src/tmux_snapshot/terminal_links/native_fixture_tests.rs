@@ -7,7 +7,7 @@ const PUBLICATION: &[u8] = include_bytes!(concat!(
     "/../../../fixtures/nr04-links-publication.json"
 ));
 
-fn prepare(view: &mut SnapshotView, cx: &mut Context<SnapshotView>) {
+pub(super) fn prepare(view: &mut SnapshotView, cx: &mut Context<SnapshotView>) {
     let state = browser::fixture_state(PUBLICATION).unwrap();
     assert_eq!(state.request, 2);
     assert!(state.input_ready);

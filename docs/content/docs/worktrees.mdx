@@ -1,12 +1,14 @@
 ---
-title: Worktrees
-metaTitle: Git worktrees for parallel coding agents
-description: "Run parallel agents on parallel branches: tmux-ide worktree creates a git worktree and a ready tmux session in one command, then lists and removes them."
+title: tmux sessions for git worktrees
+icon: worktrees
+metaTitle: "tmux worktree: a session per git worktree"
+description: "Open a tmux session for each git worktree: tmux-ide worktree create adds the worktree on a new branch and its session in one command."
 ---
 
-`tmux-ide worktree` creates a git worktree on a new branch and opens a tmux
-session in it, in one command. Use it to run two agents on two branches at once
-without them touching each other's files.
+To work in a git worktree in tmux, run `tmux-ide worktree create <branch>`. It
+adds a git worktree on a new branch and opens a tmux session in it. With one
+agent per worktree, two agents can work on two branches at once without
+touching each other's files.
 
 ## Create a worktree and session
 
@@ -55,7 +57,7 @@ directory next to the repo. Override the base globally in
 ```
 
 An empty value keeps the sibling-directory default; a relative path is resolved
-against the repo. See [Configuration](/docs/configuration#other-sections).
+against the repo. See the [configuration reference](/docs/configuration-reference#restore-updates-and-worktrees).
 
 ## Example: one agent per branch
 

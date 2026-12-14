@@ -38,6 +38,10 @@ impl IdleTick {
         }
         self.nudge();
     }
+    /// What wakes the UI task from another thread.
+    pub(super) fn waker(&self) -> Option<browser::Mailbox> {
+        self.mailbox.clone()
+    }
     /// Wakes the UI task to flush what the activity queued.
     pub(super) fn nudge(&self) {
         if let Some(mailbox) = &self.mailbox {
@@ -102,9 +106,13 @@ pub(super) async fn run_browser(
         let update = mailbox.try_lock().ok().and_then(|mut slot| slot.take());
         if let Some(state) = update {
             let done = state.is_none();
+            let stopped = mailbox.stopped();
             if entity
                 .update_in(cx, |view, window, cx| {
                     view.apply_browser_state(state, cx);
+                    if done {
+                        view.connection_stopped(stopped);
+                    }
                     view.finish_session_open(window, cx);
                     view.finish_header_actions(window, cx);
                 })
@@ -155,6 +163,9 @@ impl SnapshotView {
             self.palette.due_at(),
             self.window_size.due_at(),
             self.images_lost.due_at(),
+            self.remote_copy.due_at(),
+            self.port_forwards.due_at(),
+            self.pane_uploads.due_at(),
             self.graphics.store.waiting().then_some(now + IMAGE_POLL),
             #[cfg(test)]
             self.idle_tick.deadline,
@@ -196,6 +207,10 @@ impl SnapshotView {
         self.flush_attention();
         self.flush_palette(cx);
         self.flush_kitty_graphics(cx);
+        self.tick_remote_copy(cx);
+        self.tick_chat(cx);
+        self.tick_port_forwards(cx);
+        self.tick_pane_uploads(cx);
         self.tick_agent_indicators(cx);
         if self.chrome.take_policy_change() {
             cx.notify();

@@ -1,3 +1,5 @@
+#[path = "tmux_controller_history.rs"]
+mod history;
 #[path = "tmux_controller_pixels.rs"]
 mod pixels;
 #[path = "tmux_controller_projection.rs"]
@@ -68,6 +70,8 @@ pub struct Controller {
     actionable: bool,
     ready: bool,
     retired: bool,
+    /// Retiring the stream cut a paste short: its rest was never sent.
+    paste_cut: bool,
     desired_presence: Option<(bool, u64)>,
     last_presence: Option<(bool, u64)>,
     viewport: Option<(u16, u16, String, u64)>,
@@ -76,11 +80,18 @@ pub struct Controller {
     cell_pixels: Option<CellPixels>,
     sent_cell_pixels: Option<CellPixels>,
     materializing: BTreeMap<String, (String, String)>,
+    /// Capability 122: the last history request per pane, by its incarnation
+    /// and unloaded rows, so one is in flight per pane.
+    history_requests: BTreeMap<String, history::Asked>,
     /// From the stream's start until input is first ready: what a (re)connect
     /// costs. Reported once (`input_report`).
     opened: std::time::Instant,
     received: BTreeMap<String, u64>,
     reported: bool,
+    /// Capability 119: what following a pane change in place needs.
+    in_place: in_place::InPlace,
+    /// What the daemon was told about each pane's visibility (`visibility`).
+    visibility: visibility::Visibility,
 }
 /// What one stream cost until its window could take input.
 pub struct InputReport {
@@ -141,6 +152,7 @@ impl Controller {
             actionable: false,
             ready: false,
             retired: false,
+            paste_cut: false,
             desired_presence: None,
             last_presence: None,
             viewport: None,
@@ -149,12 +161,16 @@ impl Controller {
             cell_pixels: None,
             sent_cell_pixels: None,
             materializing: BTreeMap::new(),
+            history_requests: BTreeMap::new(),
             opened: std::time::Instant::now(),
             received: BTreeMap::new(),
             reported: false,
+            in_place: Default::default(),
+            visibility: Default::default(),
         })
     }
     pub fn retire(&mut self) {
+        self.paste_cut |= self.policy.paste_unsent();
         self.retired = true;
         self.actionable = false;
         self.pending_selection = None;
@@ -164,6 +180,7 @@ impl Controller {
         self.cached_window = None;
         self.current.clear();
         self.materializing.clear();
+        self.history_requests.clear();
         self.viewport = None;
         self.inflight_viewport = None;
         self.cell_pixels = None;
@@ -267,6 +284,7 @@ impl Controller {
         }
         let (sequence, command) = self.policy.input_submission(pane, lifetime, input, now)?;
         self.send(command)?;
+        self.visibility.input_sent(pane, sequence, now);
         Ok(sequence)
     }
     /// The caller owns an exclusive scheduler barrier until every paste ACK settles.
@@ -286,6 +304,11 @@ impl Controller {
             .begin_paste_submission(pane, lifetime, text, bracketed, now)?;
         self.send(command)?;
         Ok(Some(sequence))
+    }
+    /// Whether the paste under way has chunks not yet sent, or had them when
+    /// the stream was retired. A focus loss or a retire drops them.
+    pub fn paste_unsent(&self) -> bool {
+        self.paste_cut || self.policy.paste_unsent()
     }
     pub fn next_paste(&mut self, now: u64) -> Result<Option<u32>, Error> {
         if !self.actionable || !self.owns(Authority::Input) {
@@ -374,6 +397,12 @@ impl Controller {
         self.inflight_viewport = Some((cols, rows, window));
         Ok(())
     }
+    /// Ready when the session has something new for `poll`; wait on it
+    /// instead of polling on a timer (it may also be ready with nothing new).
+    pub fn updated(&self) -> &crossbeam_channel::Receiver<()> {
+        self.session.updated()
+    }
+
     pub fn poll(&mut self, now: u64) -> Result<Update, Error> {
         let result = self.poll_inner(now);
         if result.is_err() {
@@ -402,6 +431,7 @@ impl Controller {
                     ready.input_bytes == Some(true),
                 )?;
                 self.ready = true;
+                self.in_place.enabled = ready.topology_in_place == Some(true);
                 presentation_changed = true;
                 if let Some(authority) = &ready.authority {
                     self.policy.accept_json(&serde_json::to_vec(
@@ -434,12 +464,16 @@ impl Controller {
                     | "error"
             ) {
                 let outcome = self.policy.accept_json(control.get().as_bytes())?;
+                self.visibility.inputs_answered(&outcome.inputs, now);
                 inputs.extend(outcome.inputs);
                 intents.extend(outcome.intent);
                 if outcome.viewport.is_some() {
                     self.inflight_viewport = None;
                 }
                 viewports.extend(outcome.viewport);
+            } else if kind.kind == "topology" {
+                inputs.extend(self.follow_topology(control.get(), now)?);
+                presentation_changed = true;
             } else if self.topology.apply_control(&control)? {
                 presentation_changed = true;
             } else {
@@ -450,7 +484,7 @@ impl Controller {
             if update
                 .snapshot
                 .as_ref()
-                .is_none_or(|s| s.history.is_complete())
+                .is_none_or(|s| !s.history.is_deferred())
             {
                 self.materializing.remove(pane);
             }
@@ -464,6 +498,10 @@ impl Controller {
                 self.current.insert(pane.clone(), committed);
             }
         }
+        self.await_removal(&updates.unavailable, now)?;
+        // While a pane change is followed, look again on each poll: what is
+        // owed ends by the clock too.
+        presentation_changed |= self.settle()? || self.changing();
         let expired = if self.ready {
             self.policy.expire(now)?
         } else {
@@ -482,17 +520,37 @@ impl Controller {
         }
         inputs.extend(expired.inputs);
         let selection = self.finish_selection(&intents, &expired.intents)?;
+        // Before the window is presented: a window shown again is revealed
+        // first, and held until its fresh state is in (`revealing`).
+        self.follow_visibility(now)?;
+        let revealed = self.reveal_settled(now);
         let presence_revision = self
             .flush_presence(now)?
             .or(self.last_presence.map(|(_, rev)| rev));
-        if presentation_changed
+        if (presentation_changed
+            || revealed
             || selection
                 .as_ref()
-                .is_some_and(|selection| selection.selected)
+                .is_some_and(|selection| selection.selected))
+            && !self.settling(now)?
         {
-            self.cached_window = self
+            let presented = self
                 .presentation
                 .update(&self.topology, &self.current, true)?;
+            // The window after a pane change may need a seed or a resize;
+            // until then the window as it was stays up, without input. So
+            // does the window being left while the one shown again still
+            // has a hidden pane's old state (bounded).
+            let up = self.cached_window.is_some();
+            if up && self.revealing(now) {
+                if let Some(held) = &mut self.cached_window {
+                    held.coherent = false;
+                }
+            } else if !self.hold(presented.is_some(), up, now)? {
+                self.cached_window = presented;
+            } else if let Some(held) = &mut self.cached_window {
+                held.coherent = false;
+            }
         }
         let window = self.cached_window.as_ref().map(|window| PresentedWindow {
             paint: window.paint.clone(),
@@ -506,6 +564,7 @@ impl Controller {
             ],
             &self.selected,
         ) && self.pending_selection.is_none()
+            && !self.changing()
             && window.as_ref().is_some_and(|window| window.coherent);
         self.flush_viewport(now)?;
         Ok(Update {
@@ -537,6 +596,9 @@ fn selected_live(sets: [&std::collections::BTreeSet<String>; 3], selected: &str)
 #[path = "tmux_controller_tests.rs"]
 mod tests;
 
+#[path = "tmux_controller_in_place.rs"]
+mod in_place;
+
 #[path = "tmux_controller_actions.rs"]
 mod actions;
 pub use actions::{ActionCompletion, ActionOutcome, ActionState, PaneAction};
@@ -547,4 +609,7 @@ pub use owner::{OwnerAuthorization, OwnerCompletion, OwnerEvent, OwnerOutcome, O
 
 #[path = "tmux_controller_divider.rs"]
 mod divider;
+
+#[path = "tmux_controller_visibility.rs"]
+mod visibility;
 pub use divider::{DividerState, SplitPhase, SplitPublication, SplitRead};

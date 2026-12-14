@@ -6,7 +6,7 @@ use super::*;
 use crate::tmux_snapshot::reader::{Published, Status};
 use std::sync::{Arc, mpsc};
 
-fn setup(
+pub(super) fn setup(
     view: &mut SnapshotView,
     window: &mut Window,
     cx: &mut Context<SnapshotView>,
@@ -51,6 +51,7 @@ fn setup(
         browser_icon: None,
         display_name_source: None,
         window_label: None,
+        largest_window: None,
     }];
     view.browser_state.selected_pane = Some("pane-a".into());
     let doc =

@@ -44,8 +44,20 @@ pub(in crate::tmux_snapshot) fn pane_agent<'a>(
 
 /// A pane row's label: an agent's task title, which it sets as the pane's
 /// title, else the agent's own name; any other pane's daemon-given name.
-fn label(pane: &browser::Choice, agent: Option<&Agent>) -> String {
+/// A chat's is its title (#896), or "Chat · <agent>" before the daemon has
+/// listed it.
+fn label(state: &browser::State, pane: &browser::Choice, agent: Option<&Agent>) -> String {
+    if let Some(badge) = state.chat_panes.get(&pane.id) {
+        return match agent {
+            Some(agent) => agent.name.clone(),
+            None => format!(
+                "Chat · {}",
+                crate::tmux_snapshot::chat::agent_name(badge.harness)
+            ),
+        };
+    }
     match agent {
+        Some(agent) if agent.chat.is_some() => agent.name.clone(),
         Some(agent) if pane.display_name_source != Some(browser::NameSource::Title) => {
             agent.name.clone()
         }
@@ -55,12 +67,18 @@ fn label(pane: &browser::Choice, agent: Option<&Agent>) -> String {
 
 fn pane_row(state: &browser::State, session: &str, pane: &browser::Choice, depth: u8) -> Row {
     let agent = pane_agent(state, &pane.id).map(|(agent, _)| agent);
+    // A chat pane the window knows before the daemon lists its agent takes
+    // its badge's agent for its mark.
+    let badge = state.chat_panes.get(&pane.id);
     let kind = crate::tmux_snapshot::pane_chrome::pane_kind(
-        agent.and_then(|a| a.harness.as_deref()),
+        agent
+            .and_then(|a| a.harness.as_deref())
+            .or_else(|| badge.map(|badge| crate::tmux_snapshot::chat::harness(badge.harness))),
         Some(pane),
     );
     Row {
-        label: label(pane, agent),
+        label: label(state, pane, agent),
+        chat: badge.is_some() || agent.is_some_and(|a| a.chat.is_some()),
         selected: state.selected_pane.as_ref() == Some(&pane.id),
         target: Some(Target::Pane {
             session: session.to_owned(),

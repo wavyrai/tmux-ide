@@ -13,8 +13,8 @@ use std::{
 };
 const GEN: &str = "e01ce8ee-74d8-40d0-9a59-a096050a6ade";
 const OP: &str = "b987f903-e864-43dd-8591-8d0a464ca6e8";
-const TOKEN: &str = "f8da3f73-66c3-4621-bf6f-547ee1d5fd1c";
-fn authority() -> Value {
+pub(super) const TOKEN: &str = "f8da3f73-66c3-4621-bf6f-547ee1d5fd1c";
+pub(super) fn authority() -> Value {
     json!({"generation":GEN,"session":"session","revision":1,"owners":{"input":"native.test","focus":null,"geometry":null},"nativeGeometryYieldUntilMs":0,"clients":[]})
 }
 fn populate(controller: &mut Controller) {
@@ -61,7 +61,7 @@ fn populate(controller: &mut Controller) {
         .unwrap();
     controller.actionable = true;
 }
-fn fixture() -> (
+pub(super) fn fixture() -> (
     Controller,
     mpsc::Receiver<Value>,
     mpsc::Sender<Value>,
@@ -326,6 +326,8 @@ fn paste_facade_waits_for_exact_ack_before_each_suffix() {
 #[path = "tmux_controller_pixel_tests.rs"]
 mod pixels;
 
+#[path = "tmux_controller_history_tests.rs"]
+mod history_tests;
 #[path = "tmux_controller_projection_tests.rs"]
 mod projection;
 
@@ -461,6 +463,30 @@ fn a_swap_whose_target_changes_before_it_is_sent_is_stale() {
     );
     assert!(!fresh.busy());
     c.retire();
+    drop(response);
+    peer.join().unwrap();
+}
+#[test]
+fn a_paste_cut_by_retiring_the_stream_stays_unsent_through_another_retire() {
+    let (mut c, observed, response, peer) = fixture();
+    let lifetime = c.selectable("left").unwrap();
+    assert!(!c.paste_unsent());
+    c.begin_paste("left", &lifetime, &"x".repeat(1100), true, 0)
+        .unwrap();
+    observed.recv_timeout(Duration::from_secs(3)).unwrap();
+    assert!(c.paste_unsent(), "a chunk remains after the first");
+    c.retire();
+    assert!(c.paste_unsent(), "forgotten by the retire");
+    c.retire();
+    assert!(c.paste_unsent(), "forgotten by a second retire");
+    drop(response);
+    peer.join().unwrap();
+}
+#[test]
+fn a_retire_with_no_paste_cut_reports_none() {
+    let (mut c, _observed, response, peer) = fixture();
+    c.retire();
+    assert!(!c.paste_unsent());
     drop(response);
     peer.join().unwrap();
 }

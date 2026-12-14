@@ -79,6 +79,44 @@ cargo fmt --all -- --check
 The pinned toolchain is in `upstream/rust-toolchain.toml`. See `VALIDATION.md` for the checks actually run. This is an experimental development preview, not a supported general-purpose
 tmux GUI.
 
+## First run: the setup guide
+
+Someone who has never had `~/.config/tmux-ide/gpui-onboarding.json` (or
+`$XDG_CONFIG_HOME/tmux-ide/gpui-onboarding.json`) sees the setup guide in
+Home's place, whether or not the background service is already running. The
+sidebar, Commands and terminals keep working while it is open.
+
+- **Set up** is the welcome: the command-line tool, the background service and
+  the sessions already there, with Set up / Try again / I've installed it. When
+  setup can't finish here, **Continue without it** goes on.
+- **Machines** lists this Mac first, then each saved machine with its status
+  (Connecting…, Connected · N sessions, Couldn't connect). Type `user@host` or
+  an SSH alias, or click a Host suggested from `~/.ssh/config` (literal `Host`
+  names only, read-only; Includes are followed once; nothing runs and nothing
+  connects until you click). Adding goes through the same path as **Commands →
+  Connect to machine…**, so the machine is saved, then connected, and its
+  sessions join Home and the sidebar. A machine that can't connect stays saved,
+  shows ssh's own one-line reason (only lines in ssh's own forms, never the
+  remote's output), and has Copy details and Try again. Without the background
+  service the step says so and adds nothing.
+- **Look** has Match macOS / Light / Dark and the themes drawn in their own
+  colours. Picking one applies it to the window and saves it at once, as
+  **Appearance…** does. Under Match macOS you choose the theme for light mode
+  and the one for dark mode; they are saved as `theme.light` and `theme.dark`
+  in `~/.tmux-ide/config.json` (the TUI reads them too). The step also has
+  terminal text size, cursor animation and **Opaque window**
+  (`gpui-opaque.json`), which turns the frosted chrome off.
+- **Keys** lists eight keys from the app's one key table (`keymap.rs`), the
+  table the menu bar and Keyboard shortcuts… use. Pressing one ticks it.
+  **Start using Tmux IDE** opens the most recent session, or New session….
+
+Each choice is saved when it is made; Esc or **Skip setup** closes the guide at
+any step, and it doesn't come back by itself. Open it again from **Commands →
+Welcome to Tmux IDE…**. Anyone whose file already exists (0.1.17 or later)
+never gets the guide by itself; an unreadable file shows it only where setup is
+needed. The file is version 2 (`guide: { reached, finished, setup_skipped }`);
+an older app treats it as unreadable, which costs at most one extra welcome.
+
 ## Sidebar visibility
 
 Use the sidebar icon in the application bar, press **F10** (or **Fn-F10** if macOS
@@ -937,8 +975,8 @@ The sidebar and title bar sit on Bezel's chrome material: the window blurs the
 desktop behind it and the palette's frost, tinted with the theme's surface,
 covers it in dark themes. Light themes keep opaque chrome. Text on the chrome is
 inked to 4.5:1 over any desktop. The terminal remains opaque. Reduce
-Transparency/Increase Contrast use opaque chrome; runtime accessibility
-notifications request a redraw.
+Transparency/Increase Contrast use opaque chrome, as does the setup guide's
+**Opaque window** switch; runtime accessibility notifications request a redraw.
 
 A separate synthetic debug window verified native activation, clickable theme
 selection, dark/light changes, narrow-width clipping and clean exit. This is
@@ -1117,8 +1155,11 @@ A ready frame that is not the lease's gets one fresh lease, then the catalog.
 A daemon that advertises its heartbeat (`x-tmux-ide-heartbeat` on the upgrade
 response) is also judged by its silence: nothing received for
 interval x (missed-limit + 1), 40 s at the defaults, ends the stream or the
-events socket, and it is connected again. Without the header there is no such
-deadline. Recovery ends only when the stream is ready; when the session ended,
+events socket, and it is connected again. A pane stream is also judged by
+the app's own ping: unanswered for 5 s while nothing else arrives, the stream
+ends and is connected again, with or without the header. When the Mac wakes
+or its network changes, every open stream is pinged at once, and a recovery
+that is waiting tries at once and starts its backoff over. Recovery ends only when the stream is ready; when the session ended,
 which loads Home again with a notice naming the session; when the daemon
 speaks a protocol the app does not; or over SSH when another machine answers.
 The session counts as ended when its server is online without it in two
@@ -1128,9 +1169,11 @@ closed, or when its server stayed offline or unlisted for 30 s. A session that
 is listed but has no pane to attach yet is tried again.
 A too-old daemon stops at once. A stream that shows frames but is given no
 input for 10 s is replaced, six times in a row at most; a stream that is
-given input ends the row. Up to 32 keys or 256 bytes typed
-within 3 s of a drop wait and go, in order, to the same pane when its stream
-takes input again. They are all refused, and the pane says "Not sent…", when
+given input ends the row. Up to 512 keys or 64 KiB typed
+within 5 s of a drop wait and go, in order, to the same pane when its stream
+takes input again; typed text is joined, and what is left may be 32 inputs at
+most. From 2 s the pane shows "Reconnecting…", how many keys wait, and
+"Retry now". They are all refused, and the pane says how many were not sent, when
 the reconnect takes longer, the queue fills, keys typed just before the drop
 were lost, or the stream comes back elsewhere; typing works again without a
 click once the stream is back. Keys already submitted are never replayed.
