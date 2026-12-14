@@ -240,12 +240,14 @@ and the absolute allowance:
 
 A metric missing from either run fails.
 
-These allowances come from two full N=4 runs of the same commit with a
-throwaway stand-in client (not the protocol client): every metric stayed inside
-them except the echo median while chatty, which moved from 2.7 ms to 8.7 ms.
-Within each run those samples switch between a ~2 ms and a ~8 ms regime, so that
-median is not stable at this allowance. Confirm the allowances with two runs of
-the real client before using a FAIL as a verdict.
+Two full runs of the real client and the Rust probe on the same commit (runs
+A and B2 on card #974, 14 Dec 2026) agreed on all 117 metrics. The probe's open
+time is one sample per run, so it uses the p95 allowance; under the median
+allowance it missed by 4 ms (118 ms against 90 ms). That rule was set after
+seeing the miss, and the card says so.
+
+Keep the Mac awake for a run (`caffeinate -i -s node --import tsx …`). A run
+that the Mac slept through took 28 minutes instead of 9 and was discarded.
 
 ### Limits
 

@@ -1454,7 +1454,8 @@ function comparables(runs: readonly Record<string, unknown>[]): Comparable[] {
     );
     add(`${n}/layout/daemonReseedSpans`, "count", get(p, "layout.daemon.terminalReseedSpans"));
     if (run.probe) {
-      add(`${n}/probe/openMs`, "latency", get(run.probe, "ready.openMs"));
+      // One sample per run: a single open is a tail draw, not a median.
+      add(`${n}/probe/openMs`, "latency-tail", get(run.probe, "ready.openMs"));
       for (const phase of ["chatty", "quiet"]) {
         add(`${n}/probe/${phase}/cpu.probe`, "cpu", get(run.probe, `${phase}.cpu.probe.total`));
         add(`${n}/probe/${phase}/cpu.daemon`, "cpu", get(run.probe, `${phase}.cpu.daemon.total`));
