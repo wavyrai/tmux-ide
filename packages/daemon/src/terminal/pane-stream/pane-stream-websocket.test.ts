@@ -7734,5 +7734,27 @@ describe("capability 126: pane states at open and the buffer-pressure ladder (#9
       expect(socket.closed).toBeNull();
       socket.close();
     });
+
+    it("still fails with a protocol error for a visibility frame naming a nonce it never issued", async () => {
+      const { h, opened, told } = reopenHarness();
+      const { socket } = await connect(h, {
+        semanticDelivery: true,
+        protocolVersions: [1, 126],
+        manyPane: { visible: ["pane.editor"], warm: [] },
+      });
+      await vi.waitFor(() =>
+        expect(socket.framesOfType("terminal-delivery-ready")).toHaveLength(2),
+      );
+      // The pane has a retired nonce, so only a nonce of its own may pass quietly.
+      const old = opened.filter((open) => open.pane === "pane.shell").at(-1)!.nonce;
+      h.deliveryListeners.get("pane.shell")!({ ...tooLarge, deliveryNonce: old } as never);
+      await vi.waitFor(() =>
+        expect(opened.filter((open) => open.pane === "pane.shell")).toHaveLength(2),
+      );
+      socket.message(visibility("pane.shell", randomUUID(), "visible"));
+      await vi.waitFor(() => expect(socket.closed?.reason).toBe("protocol-error"));
+      expect(told).toEqual([]);
+      expect(opened.filter((open) => open.pane === "pane.shell")).toHaveLength(2);
+    });
   });
 });
