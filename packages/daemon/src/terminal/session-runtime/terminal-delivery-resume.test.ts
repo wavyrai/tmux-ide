@@ -9,6 +9,7 @@ import type {
 import { blankTerminalReplicaSnapshot, hashTerminalReplicaSnapshot } from "@tmux-ide/core";
 import {
   SessionRuntimeTerminalDeliveryHub,
+  TERMINAL_DELIVERY_MAX_RESUME_BYTES,
   TERMINAL_DELIVERY_RESUME_HOLD_MS,
   type TerminalDeliveryOpenOptions,
   type TerminalDeliverySourceOwner,
@@ -82,6 +83,30 @@ function seed(
     hashAlgorithm: "fnv1a64-v1",
     snapshot,
   };
+}
+
+/** A character typed into the first cell of seed(pane, 2, 0), as the owner's patch. */
+function typed(pane: string, revision: number, char: string): CanonicalTerminalReplicaUpdate {
+  const blank = blankTerminalReplicaSnapshot(2, 1);
+  const row = {
+    ...blank.grid[0]!,
+    cells: [{ ...blank.grid[0]!.cells[0]!, grapheme: char }, blank.grid[0]!.cells[1]!],
+  };
+  const snapshot = { ...blank, grid: [row] };
+  return {
+    type: "terminal.patch",
+    workspaceName: "workspace",
+    semanticPaneId: pane,
+    generation,
+    incarnation,
+    baseRevision: revision - 1,
+    revision,
+    cols: 2,
+    rows: 1,
+    patch: { rows: [{ index: 0, row }] },
+    stateHash: hashTerminalReplicaSnapshot(snapshot),
+    hashAlgorithm: "fnv1a64-v1",
+  } as CanonicalTerminalReplicaUpdate;
 }
 
 function ack(envelope: TerminalDeliveryEnvelope): TerminalDeliveryAck {
@@ -472,10 +497,9 @@ describe("#978: the resume cursor on a new socket", () => {
     expect(newest.connection.resumed).toEqual({ revision: 2, hash: cursors[64]!.hash });
   });
 
-  it("holds nothing for a client that never acknowledged a delivery", async () => {
-    const { hub, open, owner } = rig();
+  it("holds nothing for a client that was sent no delivery", async () => {
+    const { hub, open } = rig();
     const { connection } = await open("pane-a");
-    owner("pane-a").emit(seed("pane-a", 2, 1));
     await settle();
     await connection.close();
     expect(hub.metrics().resumeBases).toBe(0);
@@ -489,6 +513,275 @@ describe("#978: the resume cursor on a new socket", () => {
     await test.hub.close();
     expect(test.hub.metrics()).toMatchObject({ resumeBases: 0, resumeBaseBytes: 0 });
     expect(test.pending(60_000)).toBe(0);
+  });
+});
+
+describe("#978: a cursor at a delivery still in flight when the stream dropped", () => {
+  const PIPELINING: TerminalDeliveryOffer = { ...MANY_PANE, protocolVersions: [1, 124, 126] };
+  const cursorOf = (envelope: TerminalDeliveryEnvelope) => ({
+    deliveryNonce: envelope.deliveryNonce,
+    incarnation: envelope.incarnation,
+    revision: envelope.canonicalRevision,
+    hash: envelope.canonicalStateHash,
+  });
+
+  it("resumes from a patch the client committed but whose ACK never arrived", async () => {
+    const { open, owner } = rig();
+    const old = await open("pane-a");
+    owner("pane-a").emit(seed("pane-a", 2, 1));
+    await settle();
+    old.connection.ack(ack(old.envelopes()[0]!));
+    owner("pane-a").emit(seed("pane-a", 3, 0));
+    await settle();
+    const unacknowledged = old.envelopes()[1]!;
+    expect(unacknowledged.frame).toBe("patch");
+    await old.connection.close();
+    const { connection, envelopes } = await open("pane-a", {
+      resume: cursorOf(unacknowledged),
+      client: "new",
+    });
+    expect(connection.resumed).toEqual({ revision: 3, hash: unacknowledged.canonicalStateHash });
+    await settle();
+    owner("pane-a").emit(seed("pane-a", 4, 1));
+    await settle();
+    expect(frames(envelopes)).toEqual([["patch", 3, 4]]);
+  });
+
+  it("still resumes from the acknowledged base when the client did not commit the delivery", async () => {
+    const { open, owner } = rig();
+    const old = await open("pane-a");
+    owner("pane-a").emit(seed("pane-a", 2, 1));
+    await settle();
+    const acknowledged = old.envelopes()[0]!;
+    old.connection.ack(ack(acknowledged));
+    owner("pane-a").emit(seed("pane-a", 3, 0));
+    await settle();
+    await old.connection.close();
+    const { connection, envelopes } = await open("pane-a", {
+      resume: cursorOf(acknowledged),
+      client: "new",
+    });
+    expect(connection.resumed).toEqual({ revision: 2, hash: acknowledged.canonicalStateHash });
+    // The owner serves its current state to the new subscription.
+    owner("pane-a").emit(seed("pane-a", 3, 0));
+    await settle();
+    expect(frames(envelopes)).toEqual([["patch", 2, 3]]);
+  });
+
+  it("resumes from a seed sent in full that was never acknowledged", async () => {
+    const { open, owner } = rig();
+    const old = await open("pane-a");
+    owner("pane-a").emit(seed("pane-a", 2, 1));
+    await settle();
+    const sent = old.envelopes()[0]!;
+    await old.connection.close();
+    const { connection, envelopes } = await open("pane-a", {
+      resume: cursorOf(sent),
+      client: "new",
+    });
+    expect(connection.resumed).toEqual({ revision: 2, hash: sent.canonicalStateHash });
+    await settle();
+    expect(frames(envelopes)).toEqual([]);
+  });
+
+  it("resumes from the last of several pipelined patches (capability 124)", async () => {
+    const { open, owner } = rig();
+    const old = await open("pane-a", { offer: PIPELINING });
+    owner("pane-a").emit(seed("pane-a", 2, 0));
+    await settle();
+    old.connection.ack(ack(old.envelopes()[0]!));
+    owner("pane-a").emit(typed("pane-a", 3, "a"));
+    await settle();
+    owner("pane-a").emit(typed("pane-a", 4, "b"));
+    await settle();
+    expect(frames(old.envelopes)).toEqual([
+      ["seed", null, 2],
+      ["patch", 2, 3],
+      ["patch", 3, 4],
+    ]);
+    await old.connection.close();
+    const last = old.envelopes()[2]!;
+    const { connection } = await open("pane-a", {
+      offer: PIPELINING,
+      resume: cursorOf(last),
+      client: "new",
+    });
+    expect(connection.resumed).toEqual({ revision: 4, hash: last.canonicalStateHash });
+  });
+
+  it("does not resume from a delivery whose chunks were not all sent", async () => {
+    const { hub, owner } = rig();
+    const messages: TerminalDeliveryServerMessage[] = [];
+    // The sink takes the envelope and then never finishes the first chunk.
+    const old = await hub.open(
+      "old",
+      "pane-a",
+      MANY_PANE,
+      (message) => {
+        messages.push(message);
+        return message.type === "terminal.delivery.chunk" ? new Promise<void>(() => {}) : undefined;
+      },
+      undefined,
+      undefined,
+      { manyPane: true },
+    );
+    // Over 256 KiB of semantic-v1: more than one chunk.
+    owner("pane-a").emit(wideSeed("pane-a", 2, 9));
+    await settle();
+    const envelope = messages.find(
+      (message): message is TerminalDeliveryEnvelope => message.type === "terminal.delivery",
+    )!;
+    expect(envelope.chunkCount).toBeGreaterThan(1);
+    void old.close();
+    await settle();
+    expect(hub.metrics().resumeBases).toBe(0);
+  });
+});
+
+describe("#978: a cursor whose delivery is still open on another socket", () => {
+  it("takes that delivery's acknowledged base and retires it", async () => {
+    const { hub, open, owner } = rig();
+    const old = await open("pane-a", { client: "old" });
+    owner("pane-a").emit(seed("pane-a", 2, 1));
+    await settle();
+    const acknowledged = old.envelopes()[0]!;
+    old.connection.ack(ack(acknowledged));
+    let oldClosed = false;
+    void old.connection.closed.then(() => (oldClosed = true));
+    const { connection, envelopes } = await open("pane-a", {
+      client: "new",
+      resume: {
+        deliveryNonce: acknowledged.deliveryNonce,
+        incarnation: acknowledged.incarnation,
+        revision: 2,
+        hash: acknowledged.canonicalStateHash,
+      },
+    });
+    expect(connection.resumed).toEqual({ revision: 2, hash: acknowledged.canonicalStateHash });
+    await settle();
+    expect(oldClosed).toBe(true);
+    // Its states went to the new delivery; nothing is held for the old one.
+    expect(hub.metrics().resumeBases).toBe(0);
+    owner("pane-a").emit(seed("pane-a", 3, 0));
+    await settle();
+    expect(frames(envelopes)).toEqual([["patch", 2, 3]]);
+    expect(frames(old.envelopes)).toEqual([["seed", null, 2]]);
+  });
+
+  it("leaves a delivery open on another pane alone", async () => {
+    const { open, owner } = rig();
+    const old = await open("pane-b", { client: "old" });
+    owner("pane-b").emit(seed("pane-b", 2, 1));
+    await settle();
+    const acknowledged = old.envelopes()[0]!;
+    old.connection.ack(ack(acknowledged));
+    let oldClosed = false;
+    void old.connection.closed.then(() => (oldClosed = true));
+    const { connection } = await open("pane-a", {
+      client: "new",
+      resume: {
+        deliveryNonce: acknowledged.deliveryNonce,
+        incarnation: acknowledged.incarnation,
+        revision: 2,
+        hash: acknowledged.canonicalStateHash,
+      },
+    });
+    await settle();
+    expect(connection.resumed).toBeUndefined();
+    expect(oldClosed).toBe(false);
+  });
+
+  it("retires the old delivery even when the cursor names a state it never held", async () => {
+    const { open, owner } = rig();
+    const old = await open("pane-a", { client: "old" });
+    owner("pane-a").emit(seed("pane-a", 2, 1));
+    await settle();
+    const acknowledged = old.envelopes()[0]!;
+    old.connection.ack(ack(acknowledged));
+    let oldClosed = false;
+    void old.connection.closed.then(() => (oldClosed = true));
+    const { connection, envelopes } = await open("pane-a", {
+      client: "new",
+      resume: {
+        deliveryNonce: acknowledged.deliveryNonce,
+        incarnation: acknowledged.incarnation,
+        revision: 2,
+        hash: "0000000000000000",
+      },
+    });
+    await settle();
+    expect(connection.resumed).toBeUndefined();
+    expect(oldClosed).toBe(true);
+    expect(frames(envelopes)).toEqual([["seed", null, 2]]);
+  });
+});
+
+/** A pane 1,000 columns wide, one screen row and `history` rows of history. */
+function wideSeed(pane: string, revision: number, history: number): CanonicalTerminalReplicaUpdate {
+  const blank = blankTerminalReplicaSnapshot(1_000, 1);
+  const snapshot = { ...blank, history: Array.from({ length: history }, () => blank.grid[0]!) };
+  return {
+    ...seed(pane, revision),
+    cols: 1_000,
+    stateHash: hashTerminalReplicaSnapshot(snapshot),
+    snapshot,
+  };
+}
+
+describe("#978: the byte bound on held bases", () => {
+  // Blank rows encode as one run each in the compact encoding.
+  const COMPACT: TerminalDeliveryOffer = {
+    protocolVersions: [1, 109, 126],
+    encodings: ["semantic-compact-v1"],
+    richPlacements: false,
+  };
+  const closeAcknowledged = async ({ open, owner }: Rig, pane: string, history: number) => {
+    const { connection, envelopes } = await open(pane, { client: pane, offer: COMPACT });
+    owner(pane).emit(wideSeed(pane, 2, history));
+    // A large seed encodes cooperatively, over many turns.
+    for (let turn = 0; turn < 1_000 && envelopes().length === 0; turn++) await settle();
+    const delivered = envelopes()[0]!;
+    connection.ack(ack(delivered));
+    await connection.close();
+    return {
+      deliveryNonce: delivered.deliveryNonce,
+      incarnation: delivered.incarnation,
+      revision: 2,
+      hash: delivered.canonicalStateHash,
+    };
+  };
+
+  it("drops the oldest base when a new one would pass 64 MB", async () => {
+    const test = rig();
+    expect(TERMINAL_DELIVERY_MAX_RESUME_BYTES).toBe(64 * 1024 * 1024);
+    // 1,000 x 400 cells at 80 bytes: 32 MB each.
+    const first = await closeAcknowledged(test, "pane-a", 399);
+    const second = await closeAcknowledged(test, "pane-b", 399);
+    expect(test.hub.metrics()).toMatchObject({ resumeBases: 2, resumeBaseBytes: 64_000_000 });
+    const third = await closeAcknowledged(test, "pane-c", 399);
+    expect(test.hub.metrics()).toMatchObject({ resumeBases: 2, resumeBaseBytes: 64_000_000 });
+    const resumed = async (pane: string, cursor: typeof first) =>
+      (await test.open(pane, { resume: cursor, client: `again-${pane}`, offer: COMPACT }))
+        .connection.resumed;
+    expect(await resumed("pane-a", first)).toBeUndefined();
+    expect(await resumed("pane-b", second)).toEqual({ revision: 2, hash: second.hash });
+    expect(await resumed("pane-c", third)).toEqual({ revision: 2, hash: third.hash });
+  });
+
+  it("holds no base estimated past 64 MB alone, and keeps the others", async () => {
+    const test = rig();
+    const small = await closeAcknowledged(test, "pane-a", 0);
+    // 1,000 x 840 cells at 80 bytes: 67.2 MB.
+    const huge = await closeAcknowledged(test, "pane-b", 839);
+    expect(test.hub.metrics()).toMatchObject({ resumeBases: 1, resumeBaseBytes: 80_000 });
+    expect(
+      (await test.open("pane-b", { resume: huge, client: "again-b", offer: COMPACT })).connection
+        .resumed,
+    ).toBeUndefined();
+    expect(
+      (await test.open("pane-a", { resume: small, client: "again-a", offer: COMPACT })).connection
+        .resumed,
+    ).toEqual({ revision: 2, hash: small.hash });
   });
 });
 
