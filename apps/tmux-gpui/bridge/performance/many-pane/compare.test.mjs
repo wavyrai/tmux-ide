@@ -144,3 +144,88 @@ test("flood metrics appear only for a run that has the flood phase", () => {
     ["N4/layoutFlood/quietPaneMatchesTmux", true],
   ]);
 });
+
+test("a pair whose quick differs is refused, and one whose route differs", () => {
+  const runs = [metric("N4/x", "latency", 3)];
+  const full = report(runs, { quick: false });
+  assert.throws(
+    () => compareReports(full, report(runs, { quick: true })),
+    /one run is --quick and one is not/,
+  );
+  assert.throws(
+    () => compareReports(report(runs, { route: "local" }), report(runs, { route: "ssh" })),
+    /routes differ \(A local, B ssh\)/,
+  );
+  // A report from before #984 has no route: it was a local run.
+  assert.equal(compareReports(report(runs), report(runs, { route: "local" })).failures, 0);
+  assert.throws(
+    () => compareReports(report(runs), report(runs, { route: "ssh" })),
+    /routes differ/,
+  );
+});
+
+test("compare.mjs prints both heads and quick flags, and exits 2 on a quick or route mismatch", () => {
+  const dir = mkdtempSync(join(tmpdir(), "many-pane-compare-"));
+  try {
+    const write = (name, value) => {
+      const path = join(dir, name);
+      writeFileSync(path, JSON.stringify(value));
+      return path;
+    };
+    const runs = [metric("N4/x", "latency", 3)];
+    const head = (sha) => ({ machine: { gitHead: sha } });
+    const a = write("a.json", report(runs, { quick: false, ...head("aaa111") }));
+    const quick = write("quick.json", report(runs, { quick: true, ...head("bbb222") }));
+    const ssh = write("ssh.json", report(runs, { quick: false, route: "ssh", ...head("ccc333") }));
+    const run = (...paths) =>
+      spawnSync(process.execPath, [join(import.meta.dirname, "compare.mjs"), ...paths], {
+        encoding: "utf8",
+      });
+    const same = run(a, a);
+    assert.equal(same.status, 0);
+    assert.match(same.stdout, /^A: .*a\.json \(aaa111, quick=false, route=local\)$/mu);
+    const mixed = run(a, quick);
+    assert.equal(mixed.status, 2);
+    assert.match(mixed.stdout, /^B: .*quick\.json \(bbb222, quick=true, route=local\)$/mu);
+    assert.match(mixed.stdout, /warning: one run is --quick and one is not/);
+    assert.match(mixed.stderr, /one run is --quick and one is not/);
+    const routes = run(a, ssh);
+    assert.equal(routes.status, 2);
+    assert.match(routes.stdout, /^B: .*ssh\.json \(ccc333, quick=false, route=ssh\)$/mu);
+    assert.match(routes.stderr, /routes differ \(A local, B ssh\)/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("SSH-route runs add the transport's CPU to the compared metrics; local runs do not", () => {
+  const cpu = (total) => ({ total });
+  const steady = {
+    cpu: { sshd: cpu(3), sshTunnel: cpu(4) },
+  };
+  const run = (route) => ({
+    panes: 4,
+    route,
+    protocol: { steadyChatty: steady, steadyQuiet: steady },
+    probe: {
+      chatty: { cpu: { sshd: cpu(5), probeDescendants: cpu(6) } },
+      quiet: { cpu: { sshd: cpu(1), probeDescendants: cpu(2) } },
+    },
+  });
+  const transport = (metrics) =>
+    metrics
+      .filter((entry) => /cpu\.(sshd|sshTunnel|probeDescendants)$/u.test(entry.id))
+      .map((entry) => [entry.id, entry.value]);
+  assert.deepEqual(transport(comparablesOf([run("ssh")])), [
+    ["N4/steadyChatty/cpu.sshd", 3],
+    ["N4/steadyChatty/cpu.sshTunnel", 4],
+    ["N4/steadyQuiet/cpu.sshd", 3],
+    ["N4/steadyQuiet/cpu.sshTunnel", 4],
+    ["N4/probe/chatty/cpu.sshd", 5],
+    ["N4/probe/chatty/cpu.probeDescendants", 6],
+    ["N4/probe/quiet/cpu.sshd", 1],
+    ["N4/probe/quiet/cpu.probeDescendants", 2],
+  ]);
+  assert.deepEqual(transport(comparablesOf([run("local")])), []);
+  assert.deepEqual(transport(comparablesOf([run(undefined)])), []);
+});

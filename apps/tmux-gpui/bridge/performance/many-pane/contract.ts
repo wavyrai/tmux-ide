@@ -26,7 +26,14 @@ export interface FleetPane {
 
 /** How the harness tells a client where the session is. */
 export interface SessionAddress {
+  /** Where the client sends HTTP: the daemon itself, or the local end of an `ssh -L` forward. */
   readonly baseUrl: string;
+  /**
+   * SSH route (#984): the daemon's own WebSocket origin. The client checks that
+   * an issued `webSocketUrl` has this origin, then connects through `baseUrl`'s
+   * host instead, as the app does (bridge/config.ts `paneStreamSocketUrl`).
+   */
+  readonly remoteSocketOrigin?: string;
   readonly ownerToken: string;
   readonly daemonInstanceId: string;
   /** Absolute path of the scratch daemon's daemon.json. */
@@ -122,6 +129,11 @@ export interface ManyPaneClient {
   paneText(pane: string): string | null;
   /** Drop the stream the way Session → Home does. open() again is the way back. */
   close(): Promise<void>;
+  /**
+   * History rows of each decoded pane's replica as the daemon delivered it:
+   * rows held plus rows left unloaded (capability 122). Optional for other clients.
+   */
+  replicaHistoryRows?(): Readonly<Record<string, number>>;
 }
 
 /** One line the Rust probe prints on stdout. */
@@ -152,4 +164,11 @@ export interface ProbeStart {
   /** Semantic id of the idle pane to select and type into. */
   readonly targetPane: string;
   readonly markerPrefix: string;
+  /**
+   * SSH route (#984): the host alias of the owned loopback sshd. With it the
+   * probe connects through the app's remote transport (discovery, tunnel,
+   * identity proof) with the fixture's `ssh` wrapper first on PATH, and does
+   * not read `daemonRecordPath`. Without it, the local route.
+   */
+  readonly sshTarget?: string;
 }
