@@ -424,6 +424,7 @@ describe("capability 126: the scroll operation in binary patches (#975)", () => 
     return {
       patch: delivered.decoded.patch,
       hash: state.appliedHash,
+      snapshot: state.canonicalSnapshot,
       envelope: delivered.envelope,
     };
   }
@@ -473,6 +474,28 @@ describe("capability 126: the scroll operation in binary patches (#975)", () => 
     expect(patch.scroll).toEqual({ up: 1, intoHistory: true });
     expect(patch.rows.map((change) => change.index)).toEqual([1, 2]);
     expect(hash).toBe(hashTerminalReplicaSnapshot(edited));
+  });
+
+  it("never scrolls a top row into history when another row joined it", async () => {
+    // The screen moved up one row, but the row that joined history is not the
+    // row that left the client's top. A scroll would put "AAAA" where "ZZZZ"
+    // belongs (review round 1).
+    const joined: TerminalReplicaSnapshot = {
+      ...after,
+      history: [...before.history, row("ZZZZ")],
+    };
+    const { patch, hash, snapshot } = await run(
+      [1, 109, 126],
+      canonical(0, joined, {
+        rows: joined.grid.map((line, index) => ({ index, row: line })),
+        historyDelta: { trim: 0, append: [row("ZZZZ")] },
+      }),
+    );
+    expect(patch.scroll).toBeUndefined();
+    expect(
+      snapshot?.history.map((line) => line.cells.map((cell) => cell.grapheme).join("")),
+    ).toEqual(["0000", "ZZZZ"]);
+    expect(hash).toBe(hashTerminalReplicaSnapshot(joined));
   });
 
   it("keeps the plain patch when a scroll would not send fewer rows", async () => {
