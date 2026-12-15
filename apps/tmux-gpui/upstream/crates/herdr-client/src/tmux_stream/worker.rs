@@ -794,7 +794,8 @@ impl Backlog {
         self.events.len()
     }
     /// The stream ended, however it ended: what was read before the end
-    /// reaches the consumer first. A consumer that takes nothing for 5 s loses the rest.
+    /// reaches the consumer first. A consumer that takes nothing for 5 s
+    /// loses the rest.
     fn finish(&mut self, events: &Sender<Event>, cancel: &Cancellation) -> Result<(), Error> {
         let mut deadline = Instant::now() + FINISH;
         while let Some((mut event, bytes)) = self.events.pop_front() {
