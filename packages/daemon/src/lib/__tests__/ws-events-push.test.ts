@@ -518,6 +518,61 @@ describe("agents.changed push (#979)", () => {
     ]);
     granted.disconnect();
   });
+
+  it("sends an unmasked fleet-catalog change when the session read fails", async () => {
+    let state = "idle";
+    let failing = false;
+    _setFleetFactsReadersForTests({
+      readSessions: async () => ({ sessions: ["work"], adopted: [] }),
+      readAgents: async () => agentReading(state),
+    });
+    const owner = fakeOwner(() => sessions, { shell: () => agentShell("work", state) });
+    const catalog = owner.catalog.bind(owner);
+    owner.catalog = async () => {
+      if (failing) throw new Error("tmux read timed out");
+      return catalog();
+    };
+    setFleetPushSource(fakeSource(servers, new Map([[DEFAULT.serverId, owner]])));
+    const granted = connect(["agents"]);
+    await subscribeFleet(granted);
+    granted.sent.length = 0;
+    failing = true;
+    state = "working";
+    await _pollFleetFactsObserverForTests();
+    await settle(20);
+    const fleetChanges = ofType(granted, "resource.changed").filter(
+      (frame) => frame.resource === "fleet-catalog",
+    );
+    // The app must hear something it re-reads on, not only resource.observed.
+    expect(ofType(granted, "agents.changed").length + fleetChanges.length).toBeGreaterThan(0);
+    expect(fleetChanges).toHaveLength(1);
+    expect(ofType(granted, "resource.observed").length).toBeGreaterThan(0);
+    granted.disconnect();
+  });
+
+  it("does not mask an agent flip when the daemon's own server is not adopted", async () => {
+    let state = "idle";
+    _setFleetFactsReadersForTests({
+      readSessions: async () => ({ sessions: ["work"], adopted: [] }),
+      readAgents: async () => agentReading(state),
+    });
+    setFleetPushSource(
+      fakeSource(servers, new Map([[DEFAULT.serverId, fakeOwner(() => sessions)]]), {
+        defaultScope: null,
+      }),
+    );
+    const granted = connect(["agents"]);
+    await subscribeFleet(granted);
+    granted.sent.length = 0;
+    state = "working";
+    await _pollFleetFactsObserverForTests();
+    await settle(20);
+    expect(
+      ofType(granted, "resource.changed").filter((frame) => frame.resource === "fleet-catalog"),
+    ).toHaveLength(1);
+    expect(ofType(granted, "resource.observed")).toEqual([]);
+    granted.disconnect();
+  });
 });
 
 describe("machines.registry push (#979)", () => {

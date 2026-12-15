@@ -357,9 +357,16 @@ function pushAgentsChanged(server: TmuxServerScope, sessions: readonly string[])
           state.again = false;
           const generation = resourceEventGeneration;
           const readStart = resourceEventSequence;
-          const frame = await readAgentsChangedFrame(source, server, sessionName, readStart);
-          if (frame && generation === resourceEventGeneration)
-            for (const client of clientsGranted("agents")) client.sendPush(frame);
+          const read = await readAgentsChangedFrame(source, server, sessionName, readStart);
+          if (generation === null || generation !== resourceEventGeneration) continue;
+          if (read.status === "frame")
+            for (const client of clientsGranted("agents")) client.sendPush(read.frame);
+          else if (read.status === "unreadable")
+            // The flip went out masked; without rows the app must re-read the fleet.
+            broadcastResourceChanged(
+              { workspaceName: null, resource: "fleet-catalog" },
+              generation,
+            );
         } while (state.again);
       } finally {
         agentPushes.delete(key);
@@ -521,11 +528,13 @@ function agentTurnCompletedFrame(
  * otherwise.
  */
 function broadcastAgentSessionsChanged(sessions: readonly string[]): void {
+  // Mask the flip only when an agents.changed push for it will follow.
+  const server = fleetPushSource?.defaultScope() ?? null;
   for (const sessionName of sessions) {
     for (const client of allClients) client.broadcastAgentStatusChanged(sessionName);
     if (resourceEventGeneration) {
       broadcastResourceChanged(
-        { workspaceName: null, resource: "fleet-catalog", agentCaused: true },
+        { workspaceName: null, resource: "fleet-catalog", agentCaused: server !== null },
         resourceEventGeneration,
       );
       const workspaceName = workspaceNameForSession(sessionName);
@@ -541,7 +550,6 @@ function broadcastAgentSessionsChanged(sessions: readonly string[]): void {
       }
     }
   }
-  const server = fleetPushSource?.defaultScope() ?? null;
   if (server) pushAgentsChanged(server, sessions);
 }
 

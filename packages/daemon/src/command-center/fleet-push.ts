@@ -142,16 +142,25 @@ export function pushedAgents(projection: ApplicationShellProjection): PushedAgen
 }
 
 /**
- * One session's agents for an `agents.changed` frame. Null when the session
- * or its unique workspace is gone (there is nothing for the app to re-read).
- * A failed or oversized read gives `observation: null`.
+ * What an agent flip can push for one session:
+ * - `frame`: an `agents.changed` frame; a failed or oversized shell read
+ *   gives `observation: null`, so the app re-reads that session;
+ * - `gone`: the session or its unique workspace is gone, nothing to re-read;
+ * - `unreadable`: the session could not be read (a tmux error or timeout, or
+ *   a replaced server), so the app must be told to re-read the fleet.
  */
+export type AgentsChangedRead =
+  | { readonly status: "frame"; readonly frame: DaemonEventAgentsChangedFrame }
+  | { readonly status: "gone" }
+  | { readonly status: "unreadable" };
+
+/** One session's agents for an `agents.changed` frame. */
 export async function readAgentsChangedFrame(
   source: FleetPushSource,
   server: TmuxServerScope,
   sessionName: string,
   readStart: number,
-): Promise<DaemonEventAgentsChangedFrame | null> {
+): Promise<AgentsChangedRead> {
   let target: { liveSessionId: string; workspaceName: string } | null;
   try {
     target = await source.owners.withOwner(server, async (owner) => {
@@ -164,29 +173,33 @@ export async function readAgentsChangedFrame(
         : null;
     });
   } catch {
-    return null;
+    return { status: "unreadable" };
   }
-  if (!target) return null;
+  if (!target) return { status: "gone" };
   const frame = { type: "agents.changed" as const, readStart, server, ...target };
   const unavailable = DaemonEventAgentsChangedFrameSchemaZ.safeParse({
     ...frame,
     observation: null,
   });
-  if (!unavailable.success) return null;
+  if (!unavailable.success) return { status: "unreadable" };
+  const framed = (value: DaemonEventAgentsChangedFrame): AgentsChangedRead => ({
+    status: "frame",
+    frame: value,
+  });
   try {
     const projection = await source.owners.withOwner(server, (owner) =>
       readTmuxServerApplicationShell(owner, target.workspaceName, target.liveSessionId, {
         chats: true,
       }),
     );
-    if (!projection) return unavailable.data;
+    if (!projection) return framed(unavailable.data);
     const parsed = DaemonEventAgentsChangedFrameSchemaZ.safeParse({
       ...frame,
       observation: { projectName: projection.project.name, agents: pushedAgents(projection) },
     });
-    return parsed.success && fits(parsed.data) ? parsed.data : unavailable.data;
+    return framed(parsed.success && fits(parsed.data) ? parsed.data : unavailable.data);
   } catch {
-    return unavailable.data;
+    return framed(unavailable.data);
   }
 }
 

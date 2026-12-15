@@ -317,4 +317,75 @@ describe
       client.socket.close();
       plain.socket.close();
     });
+
+    const api = (path: string, method = "GET", body?: unknown) =>
+      fetch(`${handle!.apiBaseUrl}/api/v1/tmux-servers${path}`, {
+        method,
+        headers: { Authorization: `Bearer ${ownerToken}`, "Content-Type": "application/json" },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      });
+    const settle = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+    it("pushes session changes from a server registered after the subscription", async () => {
+      const client = await open("mode=semantic");
+      await subscribeFleet(client);
+      const third = join(root, "c.sock");
+      run(third, ["new-session", "-d", "-s", "same", "-n", "original", "exec sleep 300"]);
+      try {
+        const registered = await api("", "POST", {
+          label: "C",
+          selector: { kind: "path", path: third },
+        });
+        expect(registered.status).toBe(201);
+        await settle(1500);
+        const seen = client.frames.length;
+        run(third, ["new-session", "-d", "-s", "late", "exec sleep 300"]);
+        await client.next(
+          (frame) =>
+            client.frames.indexOf(frame) >= seen &&
+            frame.type === "resource.changed" &&
+            frame.resource === "fleet-catalog",
+        );
+      } finally {
+        spawnSync(tmux, ["-S", third, "kill-server"], {
+          stdio: "ignore",
+          env: { ...process.env, TMUX: "" },
+        });
+      }
+      client.socket.close();
+    }, 20_000);
+
+    it("pushes session changes from a second server replaced with a new generation", async () => {
+      const client = await open("mode=semantic");
+      await subscribeFleet(client);
+      spawnSync(tmux, ["-S", sockets[1], "kill-server"], {
+        stdio: "ignore",
+        env: { ...process.env, TMUX: "" },
+      });
+      await settle(300);
+      run(sockets[1], ["new-session", "-d", "-s", "same", "-n", "original", "exec sleep 300"]);
+      let generation: string | null = null;
+      for (let i = 0; i < 40; i++) {
+        const listed = (await (await api("")).json()) as {
+          servers: Array<{ serverId: string; state: string; generation: string | null }>;
+        };
+        const b = listed.servers.find((s) => s.serverId === second.serverId);
+        if (b?.state === "online" && b.generation !== second.generation) {
+          generation = b.generation;
+          break;
+        }
+        await settle(250);
+      }
+      expect(generation).not.toBeNull();
+      await settle(1500);
+      const seen = client.frames.length;
+      run(sockets[1], ["new-session", "-d", "-s", "after", "exec sleep 300"]);
+      await client.next(
+        (frame) =>
+          client.frames.indexOf(frame) >= seen &&
+          frame.type === "resource.changed" &&
+          frame.resource === "fleet-catalog",
+      );
+      client.socket.close();
+    }, 30_000);
   });
