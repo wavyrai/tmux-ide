@@ -52,6 +52,7 @@ import {
   TerminalDeliveryOfferSchemaZ,
   TerminalDeliveryVisibilitySchemaZ,
   TERMINAL_DELIVERY_CHUNK_BYTES,
+  TERMINAL_DELIVERY_MAX_WARM_PANES,
 } from "./terminal-delivery.ts";
 import {
   SESSION_RUNTIME_MAX_TERMINAL_INPUT_TEXT_CHARS,
@@ -126,6 +127,34 @@ const PaneSetSchemaZ = z
   .refine((panes) => new Set(panes).size === panes.length, "pane set must not repeat a pane");
 
 /**
+ * Many-pane v1 (capability 126, #975): which of the stream's panes start
+ * visible and which warm. Every other pane starts as a status pane and is
+ * not seeded until the client makes it visible. Without `visible` the daemon
+ * takes the stream's panes in tmux's current window (all of them when none is).
+ * A named pane the stream does not carry is ignored: an attach names its warm
+ * panes before the daemon picks the stream's window.
+ */
+export const PaneStreamManyPaneSelectionSchemaZ = z
+  .object({
+    visible: z.array(PaneStreamSemanticPaneIdSchemaZ).max(PANE_STREAM_MAX_PANES).optional(),
+    warm: z.array(PaneStreamSemanticPaneIdSchemaZ).max(TERMINAL_DELIVERY_MAX_WARM_PANES),
+  })
+  .strict()
+  .superRefine((value, context) => {
+    const visible = value.visible ?? [];
+    if (
+      new Set(visible).size !== visible.length ||
+      new Set(value.warm).size !== value.warm.length ||
+      value.warm.some((pane) => visible.includes(pane))
+    )
+      context.addIssue({
+        code: "custom",
+        message: "visible and warm panes must not repeat or overlap",
+      });
+  });
+export type PaneStreamManyPaneSelection = z.infer<typeof PaneStreamManyPaneSelectionSchemaZ>;
+
+/**
  * The complete renderer-authored request: semantic intent only. There is
  * deliberately no viewport (mirror streams do not size the source), and no
  * command, cwd, tmux target, runtime id, or credential can cross here.
@@ -152,8 +181,17 @@ export const PaneStreamLeaseRequestSchemaZ = z
      * daemons refuse the field: send it only to 2.9.28 or newer.
      */
     retryAskedByPerson: z.literal(true).optional(),
+    /** Capability 126 only (#975): the panes that start visible and warm. */
+    manyPane: PaneStreamManyPaneSelectionSchemaZ.optional(),
   })
-  .strict();
+  .strict()
+  .superRefine((value, context) => {
+    if (!value.manyPane) return;
+    if (
+      !value.terminalDelivery?.protocolVersions.includes(PANE_STREAM_MANY_PANE_CAPABILITY_VERSION)
+    )
+      context.addIssue({ code: "custom", message: "manyPane requires capability 126" });
+  });
 export type PaneStreamLeaseRequest = z.infer<typeof PaneStreamLeaseRequestSchemaZ>;
 
 /**
@@ -315,6 +353,15 @@ export const PANE_STREAM_BROWSER_KIND_CAPABILITY_VERSION = 123;
  * offering 125; older clients refuse the field.
  */
 export const PANE_STREAM_CHAT_BADGE_CAPABILITY_VERSION = 125;
+/**
+ * Many-pane v1 (#975-#978): the one capability for the smarter many-pane
+ * protocol. A client offering 126 names its visible and warm panes, takes
+ * status-only panes, scroll operations and per-pane faults, and resumes by
+ * cursor. A daemon acts on it only when offered; any other client keeps
+ * today's path, which stays for one release after the release that ships
+ * 126. The app offers it only once #975 to #978 have all merged.
+ */
+export const PANE_STREAM_MANY_PANE_CAPABILITY_VERSION = 126;
 /**
  * The client keeps its stream when the session gains or loses a pane (#723):
  * the daemon sends a `topology` frame where it would otherwise close the

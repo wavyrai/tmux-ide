@@ -4,6 +4,8 @@ import { describe, expect, it, vi } from "vitest";
 import type {
   CanonicalTerminalReplicaUpdate,
   SessionRuntimeSemanticIntent,
+  TerminalDeliveryOffer,
+  TerminalDeliveryServerMessage,
 } from "@tmux-ide/contracts";
 import { MirrorService, type MirrorServiceOptions } from "../mirror/mirror-service.ts";
 import { ControlModeOwnershipRegistry } from "../mirror/control-mode-ownership.ts";
@@ -1581,6 +1583,109 @@ describe("parking through the real owner and channel (perf F2)", () => {
       }
     },
   );
+
+  it.each([
+    { offer: [1, 126], parks: 1, label: "a 126 client: no delivery bytes, and the owner parks" },
+    { offer: [1], parks: 0, label: "today's client: the source stays, no park" },
+  ])("a hidden chatty pane, $label (#975)", async ({ offer, parks }) => {
+    const { registry, sims, fire } = parkRegistry();
+    try {
+      const consumer = registry.connect(FIXTURE.session, "web", "park-client");
+      const messages: TerminalDeliveryServerMessage[] = [];
+      const terminalOffer: TerminalDeliveryOffer = {
+        protocolVersions: offer,
+        encodings: ["semantic-v1"],
+        richPlacements: false,
+      };
+      const delivery = await consumer.openTerminalDelivery(
+        "stream",
+        "request",
+        "pane.alpha",
+        terminalOffer,
+        (message) => {
+          messages.push(message);
+        },
+        undefined,
+        // The pane stream sets this for a stream with a many-pane selection.
+        { manyPane: offer.includes(126) },
+      );
+      await vi.waitFor(() =>
+        expect(messages.some((message) => message.type === "terminal.delivery")).toBe(true),
+      );
+      // The seed's chunks follow its envelope.
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      const sim = sims[0]!;
+      delivery.setVisibility("hidden");
+      const sent = messages.length;
+      for (let line = 0; line < 50; line++) sim.output("%1", `chatty line ${line}\r\n`);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      fire();
+      expect(pauses(sim)).toBe(parks);
+      expect(messages.slice(sent)).toEqual([]);
+      await delivery.close();
+    } finally {
+      await registry.dispose();
+    }
+  });
+
+  it("a 126 status pane gets no seed until it is made visible, then exactly one seed (#975)", async () => {
+    const { registry, sims } = parkRegistry();
+    try {
+      const consumer = registry.connect(FIXTURE.session, "web", "park-client");
+      const messages: TerminalDeliveryServerMessage[] = [];
+      const seeds = () =>
+        messages.filter(
+          (message) => message.type === "terminal.delivery" && message.frame === "seed",
+        ).length;
+      const delivery = await consumer.openTerminalDelivery(
+        "stream",
+        "request",
+        "pane.alpha",
+        { protocolVersions: [1, 126], encodings: ["semantic-v1"], richPlacements: false },
+        (message) => {
+          messages.push(message);
+        },
+        undefined,
+        { manyPane: true, initialVisibility: "hidden" },
+      );
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      // A status pane: negotiated, never seeded.
+      expect(delivery.negotiation.accepted).toBe(true);
+      expect(seeds()).toBe(0);
+      delivery.setVisibility("visible");
+      await vi.waitFor(() => expect(seeds()).toBe(1));
+      sims[0]!.output("%1", "after it is shown\r\n");
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(seeds()).toBe(1);
+      expect(messages.filter((message) => message.type === "terminal.delivery.fault")).toEqual([]);
+      await delivery.close();
+    } finally {
+      await registry.dispose();
+    }
+  });
+
+  it("an owner created by input with no listener parks (#849)", async () => {
+    const { registry, sims, fire } = parkRegistry();
+    try {
+      const consumer = registry.connect(FIXTURE.session, "web", "park-client");
+      // Another pane's viewer keeps the session's channel open.
+      const alpha: CanonicalTerminalReplicaUpdate[] = [];
+      await consumer.subscribeReplica("pane.alpha", (u) => alpha.push(u));
+      await vi.waitFor(() => expect(alpha.length).toBeGreaterThan(0));
+      const sim = sims[0]!;
+      const lease = consumer.acquireController();
+      // An unfenced key creates pane.beta's owner; nobody ever subscribes to it.
+      consumer.sendInput(lease, "pane.beta", { kind: "text", data: "a" });
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      fire();
+      expect(
+        sim.written.filter((line) => line.includes("refresh-client -A '%2:pause'")),
+      ).toHaveLength(1);
+      expect(pauses(sim)).toBe(0);
+    } finally {
+      await registry.dispose();
+    }
+  });
 
   it("a runtime retired while a pane is parked leaves no park behind", async () => {
     // What a retired tmux server owner does to its session runtimes (#840).

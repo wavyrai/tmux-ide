@@ -4,7 +4,9 @@ import {
   TERMINAL_PROJECTION_CAPABILITY_VERSION,
   TERMINAL_PROJECTION_LOCAL_CAPABILITY_VERSION,
   TERMINAL_DELIVERY_PARTIAL_HISTORY_CAPABILITY_VERSION,
+  TerminalDeliveryScrollSchemaZ,
   type TerminalDeliveryHistoryCommitment,
+  type TerminalDeliveryPatchPayload,
 } from "@tmux-ide/contracts";
 import {
   BinaryTerminalWriter,
@@ -373,6 +375,7 @@ const CompactPatchEncodingPayloadSchema =
         .unwrap()
         .extend({ append: z.array(CompactPatchEncodingRowSchema) })
         .optional(),
+      scroll: TerminalDeliveryScrollSchemaZ.optional(),
     }),
   });
 
@@ -430,6 +433,9 @@ export function encodeCompactSemanticTerminalUpdate(
   input: TerminalSemanticDeliveryPayload,
 ): Uint8Array {
   const wire = compactSemanticWire(input);
+  // Capability 126: only the parsed wire is read, so accessors are read once.
+  if (wire.f === "p" && wire.p?.length === 9)
+    throw new TypeError("A scroll is binary delivery only");
   const bytes = UTF8_ENCODER.encode(JSON.stringify(wire));
   assertRepresentationSize(bytes);
   return bytes;
@@ -593,7 +599,7 @@ export function decodeBinarySemanticTerminalUpdate(
       frame: "patch",
       revision: decoded.revision,
       baseRevision: decoded.baseRevision,
-      patch: expandPatch(decoded.value, budget),
+      patch: expandPatch(decoded.value, budget, true),
     });
   if (
     typeof decoded.value !== "string" ||
@@ -1047,7 +1053,7 @@ function compactSnapshot(snapshot: TerminalReplicaSnapshot): readonly unknown[] 
   ];
 }
 
-function compactPatch(patch: TerminalReplicaPatchPayload): readonly unknown[] {
+function compactPatch(patch: TerminalDeliveryPatchPayload): readonly unknown[] {
   const budget: CompactDecodeBudget = {
     rows: 0,
     runs: 0,
@@ -1078,6 +1084,8 @@ function compactPatch(patch: TerminalReplicaPatchPayload): readonly unknown[] {
     patch.modes ? compactModes(patch.modes) : null,
     patch.placements ? compactPlacements(patch.placements, budget) : null,
     patch.bootstrap ? compactBootstrap(patch.bootstrap) : null,
+    // Capability 126 (#975): a ninth element only when the patch scrolls.
+    ...(patch.scroll ? [[patch.scroll.up, patch.scroll.intoHistory ? 1 : 0]] : []),
   ];
 }
 
@@ -1218,8 +1226,15 @@ function expandSnapshot(value: unknown, budget: CompactDecodeBudget): TerminalRe
   return snapshot as unknown as TerminalReplicaSnapshot;
 }
 
-function expandPatch(value: unknown, budget: CompactDecodeBudget): TerminalReplicaPatchPayload {
-  const input = compactArray(value, 8, "patch");
+function expandPatch(
+  value: unknown,
+  budget: CompactDecodeBudget,
+  allowScroll = false,
+): TerminalDeliveryPatchPayload {
+  const input =
+    allowScroll && Array.isArray(value) && value.length === 9
+      ? value
+      : compactArray(value, 8, "patch");
   const dimensions =
     input[0] === null
       ? undefined
@@ -1262,7 +1277,21 @@ function expandPatch(value: unknown, budget: CompactDecodeBudget): TerminalRepli
     ...(input[5] === null ? {} : { modes: expandModes(input[5]) }),
     ...(input[6] === null ? {} : { placements: expandPlacements(input[6], budget) }),
     ...(input[7] === null ? {} : { bootstrap: expandBootstrap(input[7]) }),
-  }) as unknown as TerminalReplicaPatchPayload;
+    ...(input.length === 9 ? { scroll: expandScroll(input[8], dimensions, history) } : {}),
+  }) as unknown as TerminalDeliveryPatchPayload;
+}
+
+function expandScroll(
+  value: unknown,
+  dimensions: unknown,
+  history: unknown,
+): TerminalDeliveryPatchPayload["scroll"] {
+  const pair = compactArray(value, 2, "scroll");
+  if (dimensions || history) throw new TypeError("A scroll keeps the size and the history base");
+  return Object.freeze({
+    up: compactInteger(pair[0], 1, COMPACT_MAX_DIMENSION - 1, "scroll"),
+    intoHistory: compactInteger(pair[1], 0, 1, "scroll history") === 1,
+  });
 }
 
 interface CompactDecodeBudget {
@@ -1603,6 +1632,47 @@ function compactEncodeString(value: string): string {
 
 function compactEncodingLimit(): never {
   throw new TerminalDeliveryStateTooLargeError(TERMINAL_DELIVERY_MAX_REPRESENTATION_BYTES + 1);
+}
+
+/**
+ * Capability 126 (#975): the plain patch a scroll patch stands for, against
+ * the state the client holds. Throws when the scroll does not fit that state.
+ */
+export function resolveTerminalDeliveryScroll(
+  current: TerminalReplicaSnapshot,
+  patch: TerminalDeliveryPatchPayload,
+): TerminalReplicaPatchPayload {
+  const { scroll, ...plain } = patch;
+  if (!scroll) return patch;
+  const rows = current.rows;
+  if (patch.dimensions || patch.history || scroll.up >= rows)
+    throw new TypeError("Scroll does not fit the terminal state");
+  // As the Rust client: a row named twice or off the screen is invalid.
+  const named = new Map<number, TerminalReplicaRow>();
+  for (const change of patch.rows) {
+    if (change.index < 0 || change.index >= rows || named.has(change.index))
+      throw new TypeError("Scroll names a row twice or off the screen");
+    named.set(change.index, change.row);
+  }
+  for (let index = rows - scroll.up; index < rows; index++)
+    if (!named.has(index)) throw new TypeError("Scroll leaves a row unnamed");
+  const shifted: { index: number; row: TerminalReplicaRow }[] = [];
+  for (let index = 0; index < rows; index++) {
+    const row = named.get(index) ?? current.grid[index + scroll.up];
+    if (!row) throw new TypeError("Scroll does not fit the terminal state");
+    shifted.push({ index, row });
+  }
+  const trim = patch.historyDelta?.trim ?? 0;
+  if (trim > current.history.length) throw new TypeError("Scroll history trim is out of bounds");
+  const append = [
+    ...(scroll.intoHistory ? current.grid.slice(0, scroll.up) : []),
+    ...(patch.historyDelta?.append ?? []),
+  ];
+  return Object.freeze({
+    ...plain,
+    rows: Object.freeze(shifted),
+    ...(append.length > 0 || trim > 0 ? { historyDelta: Object.freeze({ trim, append }) } : {}),
+  }) as TerminalReplicaPatchPayload;
 }
 
 function applyDecodedCompactPatch(
@@ -3592,7 +3662,12 @@ export function commitTerminalDelivery(
         canonicalSnapshot = freezeTerminalReplicaSnapshot(payload.snapshot);
       else if (payload.frame === "patch") {
         if (!canonicalSnapshot) throw new TypeError("Semantic delivery baseline gap");
-        canonicalSnapshot = applyTerminalReplicaPatch(canonicalSnapshot, payload.patch);
+        if (payload.patch.scroll) {
+          // Capability 126: consumers see the plain patch the scroll stands for.
+          const patch = resolveTerminalDeliveryScroll(canonicalSnapshot, payload.patch);
+          semanticUpdate = Object.freeze({ ...payload, patch });
+          canonicalSnapshot = applyTerminalReplicaPatch(canonicalSnapshot, patch);
+        } else canonicalSnapshot = applyTerminalReplicaPatch(canonicalSnapshot, payload.patch);
       } else canonicalSnapshot = null;
       const hash = canonicalSnapshot
         ? historyUnloaded

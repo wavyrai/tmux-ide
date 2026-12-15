@@ -58,6 +58,7 @@ impl Decoder<'_> {
             modes: self.optional(Self::modes)?,
             placements: self.optional(Self::placements)?,
             bootstrap: self.optional(Self::bootstrap)?,
+            scroll: None,
         };
         if patch.modes.as_ref().is_some_and(|m| !m.alternate_screen) {
             return Err(Error::Invalid("projection normal screen"));

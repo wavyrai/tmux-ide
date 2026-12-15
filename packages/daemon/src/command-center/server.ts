@@ -7,6 +7,7 @@ import {
   REMOTE_BRIDGE_FEATURES,
   REMOTE_BRIDGE_PATH,
   REMOTE_BRIDGE_VERSION,
+  PANE_STREAM_MANY_PANE_CAPABILITY_VERSION,
   TERMINAL_SURFACE_CAPABILITY_VERSION,
   UPLOAD_MAX_BYTES,
   UPLOADS_PATH,
@@ -828,6 +829,16 @@ export function createApp(options: CreateAppOptions = {}): Hono {
                     options.paneStreamIssueBackend !== null &&
                     options.nativeSurfaceProviderAvailable?.() === true,
                   protocolVersion: TERMINAL_SURFACE_CAPABILITY_VERSION,
+                },
+              }
+            : {}),
+          // Capability 126 (#975): many-pane states. An app offers 126 and sends
+          // `stream.manyPane` only to a daemon that advertises it; older apps never ask.
+          ...(c.req.query("manyPane") === "1" && options.paneStreamIssueBackend
+            ? {
+                manyPane: {
+                  supported: true as const,
+                  protocolVersion: PANE_STREAM_MANY_PANE_CAPABILITY_VERSION,
                 },
               }
             : {}),

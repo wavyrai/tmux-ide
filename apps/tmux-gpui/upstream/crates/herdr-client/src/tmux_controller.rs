@@ -116,6 +116,7 @@ impl Controller {
         driver: Option<Box<dyn tmux_native_session::surfaces::Driver>>,
     ) -> Result<Self, Error> {
         let graphics = handoff.graphics;
+        let many_pane = handoff.many_pane;
         let binary_cells = handoff.binary_cells;
         let alternate_screen_projection = handoff.alternate_screen_projection;
         let local_images = handoff.local_images.clone();
@@ -166,7 +167,7 @@ impl Controller {
             received: BTreeMap::new(),
             reported: false,
             in_place: Default::default(),
-            visibility: Default::default(),
+            visibility: visibility::Visibility::new(many_pane),
         })
     }
     pub fn retire(&mut self) {
@@ -415,6 +416,7 @@ impl Controller {
             return Err(Error::Retired);
         }
         let mut updates = self.session.drain()?;
+        self.visibility.negotiated = std::mem::take(&mut updates.negotiated);
         if !self.reported {
             for (pane, bytes) in std::mem::take(&mut updates.received) {
                 *self.received.entry(pane).or_default() += bytes;

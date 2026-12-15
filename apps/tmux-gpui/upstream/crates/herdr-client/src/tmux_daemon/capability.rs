@@ -151,8 +151,25 @@ pub(super) fn issue_body(
     if retry_asked_by_person && knows_person_retry(daemon_version) {
         body["stream"]["retryAskedByPerson"] = true.into();
     }
+    if versions.contains(&MANY_PANE) {
+        body["stream"]["manyPane"] = many_pane_selection(selection);
+    }
     Ok(body.to_string())
 }
+/// Capability 126 (#975): which panes open visible and which warm. A stream
+/// opens with no warm panes. A window-scoped stream's panes are its window,
+/// all on screen; any other stream names none, and the daemon opens its
+/// selected pane's window visible (the attach route) or tmux's current
+/// window. More panes than the request may name visible are left unnamed.
+fn many_pane_selection(selection: &TerminalSelection) -> serde_json::Value {
+    let mut many = serde_json::json!({"warm": []});
+    if selection.window.is_some() && selection.visible_panes.len() <= MANY_PANE_MAX_VISIBLE {
+        many["visible"] = selection.visible_panes.clone().into();
+    }
+    many
+}
+/// The most panes `manyPane.visible` names (contracts pane-stream.ts).
+const MANY_PANE_MAX_VISIBLE: usize = 24;
 /// Capability 122, history on demand: a seed carries the screen and the
 /// newest 200 history rows, and the app asks for older rows as it needs
 /// them. Only a daemon that knows it (2.9.27) gets it; its offer has more
@@ -218,6 +235,90 @@ fn issue_versions(
         daemon_version,
     );
     with_chat_badge(versions, graphics, daemon_version)
+}
+/// Capability 126, many-pane states (#975): panes not on screen are warm or
+/// status panes, and binary patches may carry a scroll. Offered last, only
+/// when the daemon granted it ([`many_pane_granted`]), and within the bound
+/// a daemon that takes more than nine numbers puts on an offer.
+fn with_many_pane(mut versions: Vec<u32>, granted: bool) -> Vec<u32> {
+    if granted && versions.len() < MAX_OFFERED_VERSIONS_2_9_26 {
+        versions.push(MANY_PANE);
+    }
+    versions
+}
+/// Whether this daemon grants capability 126: only with the preview on
+/// ([`enable_many_pane_preview`]) is it asked at all, and only a capabilities
+/// answer that advertises many-pane grants it. A daemon that predates it
+/// refuses `stream.manyPane`, so it gets today's offer and issue body.
+fn many_pane_granted(preview: bool, ask: impl FnOnce() -> Option<Vec<u8>>) -> bool {
+    preview && ask().is_some_and(|answer| advertises_many_pane(&answer))
+}
+/// Whether a capabilities answer advertises many-pane:
+/// `capabilities.manyPane = {supported: true, protocolVersion: 126}`.
+fn advertises_many_pane(answer: &[u8]) -> bool {
+    #[derive(Deserialize)]
+    struct Answer {
+        status: String,
+        capabilities: Capabilities,
+    }
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Capabilities {
+        #[serde(default)]
+        many_pane: Option<ManyPane>,
+    }
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct ManyPane {
+        supported: bool,
+        protocol_version: u32,
+    }
+    serde_json::from_slice::<Answer>(answer).is_ok_and(|answer| {
+        answer.status == "ok"
+            && answer
+                .capabilities
+                .many_pane
+                .is_some_and(|many| many.supported && many.protocol_version == MANY_PANE)
+    })
+}
+/// The capabilities request that asks for many-pane (#975).
+const MANY_PANE_CAPABILITY_PATH: &str = "api/v2/capabilities?manyPane=1";
+/// Capability 126 (#975).
+pub(super) const MANY_PANE: u32 = 126;
+/// Whether the many-pane preview took effect ([`enable_many_pane_preview`]).
+static MANY_PANE_PREVIEW: AtomicBool = AtomicBool::new(false);
+/// Offers capability 126 (#975), for a dev try-out or a benchmark only: it
+/// takes effect only in an isolated runtime mode (`TMUX_IDE_RUNTIME_MODE`,
+/// as for the chat preview) and only with `TMUX_IDE_MANY_PANE_PREVIEW=1`.
+/// Returns whether it took effect.
+pub fn enable_many_pane_preview(runtime_mode: Option<&str>, flag: Option<&str>) -> bool {
+    enable_many_pane_preview_in(&MANY_PANE_PREVIEW, runtime_mode, flag)
+}
+/// [`enable_many_pane_preview`] with the process's own environment, read
+/// through `var` (`std::env::var` in the app).
+pub fn enable_many_pane_preview_from(var: impl Fn(&str) -> Option<String>) -> bool {
+    let (mode, flag) = many_pane_preview_inputs(var);
+    enable_many_pane_preview(mode.as_deref(), flag.as_deref())
+}
+/// The two variables the many-pane preview reads.
+fn many_pane_preview_inputs(
+    var: impl Fn(&str) -> Option<String>,
+) -> (Option<String>, Option<String>) {
+    (
+        var("TMUX_IDE_RUNTIME_MODE"),
+        var("TMUX_IDE_MANY_PANE_PREVIEW"),
+    )
+}
+fn enable_many_pane_preview_in(
+    gate: &AtomicBool,
+    runtime_mode: Option<&str>,
+    flag: Option<&str>,
+) -> bool {
+    let on = chat_preview_wanted(runtime_mode, flag);
+    if on {
+        gate.store(true, Ordering::Relaxed);
+    }
+    on
 }
 /// The first daemon release with the per-machine bridge (remote copy): 2.9.29.
 /// 2.9.28 shipped without it. An earlier daemon is not asked for it at all.
@@ -459,6 +560,14 @@ impl ServerClient {
             interactive,
             daemon_version.as_deref(),
         );
+        // Capability 126 (#975): by the daemon's grant, never by its version.
+        let granted = many_pane_granted(many_pane_preview(), || {
+            (self.daemon)
+                .post_resource(MANY_PANE_CAPABILITY_PATH, b"{}")
+                .ok()
+        });
+        self.assert_current()?;
+        let versions = with_many_pane(versions, granted);
         Ok(IssuePrelude {
             origin,
             local_images,
@@ -518,6 +627,7 @@ impl ServerClient {
                 prepared: prelude.prepared,
                 redeem_in_upgrade,
             },
+            many_pane: prelude.versions.contains(&MANY_PANE),
         })
     }
     /// attach-rtt: start dialing and proving the stream's socket now, before
@@ -653,3 +763,26 @@ mod remote_version_tests;
 #[cfg(test)]
 #[path = "capability_tests.rs"]
 mod tests;
+/// Whether the many-pane preview is on for this issue.
+fn many_pane_preview() -> bool {
+    MANY_PANE_PREVIEW.load(Ordering::Relaxed) || test_preview::on()
+}
+/// A test's own preview, on its own thread only: the process-wide gate stays
+/// off for every other test.
+#[cfg(test)]
+pub(super) mod test_preview {
+    use std::cell::Cell;
+    thread_local!(static ON: Cell<bool> = const { Cell::new(false) });
+    pub(crate) fn on() -> bool {
+        ON.with(Cell::get)
+    }
+    pub(crate) fn set(on: bool) {
+        ON.with(|cell| cell.set(on));
+    }
+}
+#[cfg(not(test))]
+mod test_preview {
+    pub(super) fn on() -> bool {
+        false
+    }
+}

@@ -208,3 +208,124 @@ fn a_version_the_tunnelled_daemon_does_not_prove_opens_no_route() {
     assert!(RemoteTransport::fixture(port, descriptor("2.9.27")).is_err());
     server.join().unwrap();
 }
+
+/// #975: with the preview on, the app asks the daemon for many-pane before
+/// it issues; 126 and `stream.manyPane` follow its answer, never its version.
+/// `advertise` is the daemon's answer: None for a daemon that refuses the
+/// request, as a released daemon without the field would ignore it. Returns
+/// the issue request's stream and whether many-pane was asked for.
+fn ask_remote_many_pane(advertise: Option<bool>) -> (Value, bool) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let served = identity("2.9.31");
+    let (done, finished) = std::sync::mpsc::channel();
+    let asked = Arc::new(AtomicBool::new(false));
+    let seen = asked.clone();
+    listener.set_nonblocking(true).unwrap();
+    let server = thread::spawn(move || {
+        loop {
+            if let Ok(stream) = finished.try_recv() {
+                return (stream, seen.load(Ordering::Relaxed));
+            }
+            let Ok((mut http, _)) = listener.accept() else {
+                thread::sleep(Duration::from_millis(1));
+                continue;
+            };
+            http.set_nonblocking(false).unwrap();
+            let (done, asked, served) = (done.clone(), seen.clone(), served.clone());
+            thread::spawn(move || {
+                loop {
+                    let mut peek = [0];
+                    if http.peek(&mut peek).map_or(true, |read| read == 0) {
+                        break;
+                    }
+                    let (path, body) = request(&mut http);
+                    let scope = scope();
+                    if path.starts_with("GET /identity ") {
+                        reply(&mut http, &served);
+                    } else if path.starts_with("GET /api/v1/tmux-servers ") {
+                        reply(
+                            &mut http,
+                            &json!({"version":1,"servers":[{"state":"online","serverId":scope.server_id,"label":"Remote","generation":INSTANCE}]}),
+                        );
+                    } else if path.contains("sessions?version=") {
+                        let session = json!({"liveSessionId":format!("live-session.{}", "a".repeat(20)),"sessionName":"remote","workspaceName":null,"paneCount":1,"windowCount":1,"largestWindowPaneCount":1});
+                        reply(
+                            &mut http,
+                            &json!({"version":3,"server":{"serverId":scope.server_id,"generation":INSTANCE},"sessions":[session]}),
+                        );
+                    } else if path.starts_with("POST /api/v2/capabilities?manyPane=1 ") {
+                        asked.store(true, Ordering::Relaxed);
+                        match advertise {
+                            Some(advertise) => reply(
+                                &mut http,
+                                &json!({"status":"ok","daemon":served,"capabilities":if advertise {
+                                    json!({"manyPane":{"supported":true,"protocolVersion":126}})
+                                } else {
+                                    json!({})
+                                }}),
+                            ),
+                            None => {
+                                let body = b"{\"error\":\"Invalid capability request\"}";
+                                write!(
+                                    http,
+                                    "HTTP/1.1 400 Bad Request\r\nContent-Length: {}\r\n\r\n",
+                                    body.len()
+                                )
+                                .unwrap();
+                                http.write_all(body).unwrap();
+                            }
+                        }
+                    } else {
+                        assert!(path.starts_with("POST "), "{path}");
+                        let body: Value = serde_json::from_slice(&body).unwrap();
+                        let id = body["requestId"].as_str().unwrap().to_owned();
+                        reply(
+                            &mut http,
+                            &json!({"status":"issued","descriptor":{"protocolVersion":2,"webSocketUrl":"ws://127.0.0.1:4111/v2/terminal/pane-streams/redeem","subprotocol":crate::tmux_stream::SUBPROTOCOL,"redemptionTicket":format!("ps2_{}","a".repeat(43)),"daemonInstanceId":INSTANCE,"requestId":id,"expiresAt":9999999999999u64,"panes":["pane.first"],"effectiveViewerMode":"interactive"}}),
+                        );
+                        done.send(body["stream"].clone()).unwrap();
+                    }
+                }
+            });
+        }
+    });
+    let _ = asked;
+    let route = Arc::new(RemoteTransport::fixture(port, descriptor("2.9.31")).unwrap());
+    let owner = Owner::Remote(route.clone());
+    let client = owner.select_server(&scope()).unwrap();
+    assert_eq!(client.sessions().unwrap().len(), 1);
+    test_preview::set(true);
+    let handoff = client.issue_terminal(&selection(None));
+    test_preview::set(false);
+    let handoff = handoff.unwrap();
+    let (stream, asked) = server.join().unwrap();
+    assert_eq!(handoff.many_pane, advertise == Some(true));
+    drop(client);
+    drop(owner);
+    let Ok(route) = Arc::try_unwrap(route) else {
+        panic!("route retained")
+    };
+    route.shutdown_fixture().unwrap();
+    (stream, asked)
+}
+#[test]
+fn many_pane_follows_the_daemons_grant_not_its_version() {
+    for (advertise, granted) in [(Some(true), true), (Some(false), false), (None, false)] {
+        let (stream, asked) = ask_remote_many_pane(advertise);
+        assert!(asked, "{advertise:?}");
+        let offered = stream["terminalDelivery"]["protocolVersions"]
+            .as_array()
+            .unwrap();
+        assert_eq!(offered.contains(&json!(126)), granted, "{advertise:?}");
+        assert_eq!(stream.get("manyPane").is_some(), granted, "{advertise:?}");
+        if !granted {
+            // Exactly today's offer for this daemon.
+            assert_eq!(
+                stream["terminalDelivery"]["protocolVersions"],
+                json!(local_offer(Some("2.9.31"))),
+                "{advertise:?}"
+            );
+        }
+    }
+}

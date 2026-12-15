@@ -336,6 +336,49 @@ export const TerminalDeliveryVisibilitySchemaZ = z.enum([
 ]);
 export type TerminalDeliveryVisibility = z.infer<typeof TerminalDeliveryVisibilitySchemaZ>;
 
+/**
+ * Many-pane v1 (capability 126, #975). A client offering it names each pane
+ * visible, warm (`background`) or status (`hidden`). A warm pane gets its
+ * newest state at most every TERMINAL_DELIVERY_WARM_CADENCE_MS; one
+ * connection keeps at most TERMINAL_DELIVERY_MAX_WARM_PANES warm panes, and
+ * the daemon makes the oldest a status pane when a newer one turns warm. A
+ * status pane gets no output; its source is released, so its replica parks.
+ */
+export const TERMINAL_DELIVERY_MAX_WARM_PANES = 4;
+export const TERMINAL_DELIVERY_WARM_CADENCE_MS = 250;
+/**
+ * The socket's buffer pressure as the transport tells a 126 connection: at
+ * the default 32 MiB ceiling, past 8 MiB warm panes pause and past 16 MiB
+ * they become status panes.
+ */
+export type TerminalDeliveryPressure = "clear" | "pause-warm" | "demote-warm";
+
+/**
+ * Capability 126 (#975): a scroll in a binary delivery patch. Applied to the
+ * client's state before the patch's rows: grid rows `[up, rows)` move to
+ * `[0, rows - up)`, and with `intoHistory` the rows `[0, up)` leaving the top
+ * join the end of history before the patch's history delta (whose trim counts
+ * only rows the client already held). The patch must name every row in
+ * `[rows - up, rows)`. A scroll patch never resizes or replaces history.
+ */
+export const TerminalDeliveryScrollSchemaZ = z
+  .object({
+    up: z.number().int().min(1).max(4095),
+    intoHistory: z.boolean(),
+  })
+  .strict();
+export type TerminalDeliveryScroll = z.infer<typeof TerminalDeliveryScrollSchemaZ>;
+
+export const TerminalDeliveryPatchPayloadSchemaZ = TerminalReplicaPatchPayloadSchemaZ.extend({
+  scroll: TerminalDeliveryScrollSchemaZ.optional(),
+})
+  .strict()
+  .refine(
+    (patch) => !patch.scroll || (!patch.dimensions && !patch.history),
+    "a scroll keeps the size and the history base",
+  );
+export type TerminalDeliveryPatchPayload = z.infer<typeof TerminalDeliveryPatchPayloadSchemaZ>;
+
 export const TerminalSemanticDeliveryPayloadSchemaZ = z.discriminatedUnion("frame", [
   z
     .object({
@@ -349,7 +392,7 @@ export const TerminalSemanticDeliveryPayloadSchemaZ = z.discriminatedUnion("fram
       frame: z.literal("patch"),
       baseRevision: z.number().int().nonnegative(),
       revision: z.number().int().nonnegative(),
-      patch: TerminalReplicaPatchPayloadSchemaZ,
+      patch: TerminalDeliveryPatchPayloadSchemaZ,
     })
     .strict()
     .refine((value) => value.revision > value.baseRevision, "patch revision must advance"),

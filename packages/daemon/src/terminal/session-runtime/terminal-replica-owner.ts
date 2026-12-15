@@ -251,6 +251,8 @@ export class SessionRuntimeTerminalReplicaOwner {
       .then((subscription) => {
         if (this.#disposed) return subscription.close();
         this.#upstream = subscription;
+        // An owner made for input alone has no listener to leave (#849).
+        if (this.#listeners.size === 0) this.#schedulePark();
       });
     // Semantic delivery subscribes directly to this cached owner. A failed
     // bootstrap must retire its rejected start promise through the same
@@ -454,6 +456,11 @@ export class SessionRuntimeTerminalReplicaOwner {
     if (!this.#parked) return;
     this.#parked = false;
     this.#upstream?.thaw();
+  }
+
+  /** True from a park until the return reseed lands: the retained frame is old. */
+  get stale(): boolean {
+    return this.#stale;
   }
 
   /** True while the pane is parked (tests and qualification). */

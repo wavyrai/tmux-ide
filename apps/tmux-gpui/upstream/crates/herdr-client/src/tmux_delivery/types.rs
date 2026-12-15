@@ -182,6 +182,9 @@ pub struct Patch {
     pub modes: Option<Modes>,
     pub placements: Option<Vec<Placement>>,
     pub bootstrap: Option<Bootstrap>,
+    /// Capability 126 (#975): the screen moved up this many rows, and whether
+    /// the rows that left the top joined history. Binary delivery only.
+    pub scroll: Option<(usize, bool)>,
 }
 #[derive(Debug, Clone)]
 pub enum Update {
