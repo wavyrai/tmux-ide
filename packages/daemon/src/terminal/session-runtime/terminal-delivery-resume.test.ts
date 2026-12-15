@@ -292,14 +292,15 @@ describe("#978: the resume cursor on a new socket", () => {
     const test = rig();
     const cursor = await acknowledgedThenClosed(test);
     // Another client keeps the pane, now in a new incarnation, before the resume.
+    // Revisions carry on across incarnations (the registry's clock), so this is 5.
     const other = await test.open("pane-a", { client: "other" });
-    test.owner("pane-a").emit(seed("pane-a", 0, 1, `${generation}:1`));
+    test.owner("pane-a").emit(seed("pane-a", 5, 1, `${generation}:1`));
     await settle();
-    expect(frames(other.envelopes)).toEqual([["seed", null, 0]]);
+    expect(frames(other.envelopes)).toEqual([["seed", null, 5]]);
     const { connection, envelopes } = await test.open("pane-a", { resume: cursor });
     expect(connection.resumed).toBeUndefined();
     await settle();
-    expect(frames(envelopes)).toEqual([["seed", null, 0]]);
+    expect(frames(envelopes)).toEqual([["seed", null, 5]]);
   });
 
   it("seeds a cursor whose stream negotiates another encoding", async () => {
