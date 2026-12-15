@@ -672,7 +672,10 @@ fn many_pane_is_offered_and_asked_for_only_by_the_daemons_grant() {
     // Advertised: both the number and the selection are sent.
     assert_eq!(issued(advertises_many_pane(&advertised)), (true, true));
     // The preview off, and no native surfaces: the daemon is not even asked.
-    assert_eq!(super::super::native_surface_capability::capabilities_path(false, false), None);
+    assert_eq!(
+        super::super::native_surface_capability::capabilities_path(false, false),
+        None
+    );
     for capabilities in [
         serde_json::json!({"manyPane":{"supported":false,"protocolVersion":126}}),
         serde_json::json!({"manyPane":{"supported":true,"protocolVersion":125}}),

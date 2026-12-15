@@ -17,6 +17,8 @@ pub(super) fn run_events<F: FnMut(Command) -> Result<(), Error>>(
     let mut hold = hold::Hold::new(hold_frames);
     {
         let mut active: Option<Active> = None;
+        // #978: the one stream Home parked, until Back or its time is up.
+        let mut parked: Option<park::Parked> = None;
         let history_cache: Cache = Default::default();
         let mut state = State::default();
         let mut stopped: Option<diagnostics::Stop> = None;
@@ -140,6 +142,49 @@ pub(super) fn run_events<F: FnMut(Command) -> Result<(), Error>>(
                             revoke_connection(&mut active, &mut state, &mut output);
                             changed = true;
                         }
+                        park::close(&mut parked, &id, request);
+                    }
+                    Incoming::Handoff(Event::Park { id, request }) => {
+                        if active
+                            .as_ref()
+                            .is_some_and(|a| a.id == id && a.request == request)
+                            && !park::park(&mut active, &mut parked, &mut state, &mut output, now)
+                        {
+                            revoke_connection(&mut active, &mut state, &mut output);
+                        }
+                        changed = true;
+                    }
+                    Incoming::Handoff(Event::Resume {
+                        id,
+                        request,
+                        live_session_id,
+                        generation,
+                        pane,
+                    }) => {
+                        if request < state.request {
+                            break 'worker STALE;
+                        }
+                        if active.is_some() {
+                            revoke_connection(&mut active, &mut state, &mut output);
+                        }
+                        stopped = None;
+                        match park::resume(&mut parked, &id, request, presence, now) {
+                            Some(route) => active = Some(route),
+                            None => {
+                                let gone = park::gone(
+                                    id,
+                                    request,
+                                    live_session_id,
+                                    generation,
+                                    pane,
+                                    presence.1,
+                                );
+                                if output(gone).is_err() {
+                                    break 'worker REFUSED;
+                                }
+                            }
+                        }
+                        changed = true;
                     }
                     Incoming::Handoff(Event::Open {
                         id,
@@ -155,6 +200,8 @@ pub(super) fn run_events<F: FnMut(Command) -> Result<(), Error>>(
                         if active.is_some() {
                             revoke_connection(&mut active, &mut state, &mut output);
                         }
+                        // Another open: the parked stream is not coming back.
+                        park::retire(&mut parked);
                         stopped = None;
                         let issued = open::Issued {
                             id,
@@ -228,6 +275,7 @@ pub(super) fn run_events<F: FnMut(Command) -> Result<(), Error>>(
                     Err(mpsc::TryRecvError::Empty) => break,
                 }
             }
+            park::poll(&mut parked, now);
             if let Some(current) = active.as_mut().filter(|a| !a.reissue) {
                 let polled = loss::poll(current, &mut hold, &mut state, presence.0, now);
                 match releases.stalled(polled, current, presence.0, now) {
@@ -542,7 +590,18 @@ pub(super) fn run_events<F: FnMut(Command) -> Result<(), Error>>(
                             } else {
                                 transition.clear();
                             }
-                            revoke_connection(&mut active, &mut state, &mut output);
+                            // #978: Home parks a 126 stream instead.
+                            if !(matches!(other, Command::Home { .. })
+                                && park::park(
+                                    &mut active,
+                                    &mut parked,
+                                    &mut state,
+                                    &mut output,
+                                    now,
+                                ))
+                            {
+                                revoke_connection(&mut active, &mut state, &mut output);
+                            }
                             changed = true;
                         }
                         if output(other).is_err() {
@@ -624,6 +683,7 @@ pub(super) fn run_events<F: FnMut(Command) -> Result<(), Error>>(
         };
         eprintln!("tmux-preview: terminal loop ended: {ended}");
         revoke_connection(&mut active, &mut state, &mut output);
+        park::retire(&mut parked);
         previews.clear(&mut state);
         seen.presence = presence;
         Ended {

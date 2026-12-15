@@ -71,6 +71,8 @@ mod home_recovery;
 mod open_retry;
 #[path = "browser_native_local_pane_limit.rs"]
 mod pane_limit;
+#[path = "browser_native_local_park.rs"]
+mod park;
 #[path = "browser_native_local_home_quiet.rs"]
 mod quiet;
 #[path = "browser_native_local_resume.rs"]
@@ -124,6 +126,8 @@ struct Local {
     selected_profile: Option<herdr_client::tmux_daemon::SavedMachine>,
     /// The session to reopen after a restart of the terminal loop (#878).
     resume: Option<resume::Resume>,
+    /// #978: the route Home parked, and the open route that may be parked.
+    park: park::Park,
 }
 /// What a remote copy must come from: this machine, and the tmux session of
 /// the open route as the catalog names it by the route's live id. The daemon
@@ -281,6 +285,7 @@ fn generation(
         sources: sources.clone(),
         selected_profile: None,
         resume: None,
+        park: Default::default(),
     };
     if let Some(seen) = seen {
         local.resume_from(seen);
@@ -366,6 +371,8 @@ impl Local {
         self.state.browser_controls.clear();
         self.owner = Default::default();
         self.split.cancel();
+        // #978: whatever ends this route ends a parked one too.
+        self.close_parked()?;
         if let Some(Route { id, request, .. }) = self.active.take() {
             self.emit(Incoming::Handoff(Event::Close {
                 version: 1,
@@ -476,6 +483,9 @@ impl Local {
         if self.home_open_blocked()? || self.pane_limit_refused(request, &key)? {
             return Ok(());
         }
+        // #978: Back to the route Home parked resumes it; taken first, so
+        // ending this link leaves it be.
+        let resumed = self.take_resumable(&target, preferred.as_deref());
         self.navigate()?;
         self.state.request = request;
         self.state.surface = Surface::Workspace;
@@ -505,6 +515,10 @@ impl Local {
         self.state.selected_session = Some(target.live.clone());
         self.state.selected_pane = None;
         self.state.panes.clear();
+        if let Some(parked) = resumed {
+            self.republish_kept_agents();
+            return self.resumed(parked);
+        }
         self.state.status = "Opening terminal".into();
         self.stage = Some(Stage::Open { target, preferred });
         self.republish_kept_agents();

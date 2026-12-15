@@ -54,6 +54,7 @@ fn fixture() -> (Local, mpsc::Receiver<Incoming>) {
             sources: NativeOwner::new(CatalogSource::Local(path.clone())),
             selected_profile: None,
             resume: None,
+            park: Default::default(),
         },
         receiver,
     )

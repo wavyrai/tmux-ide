@@ -750,11 +750,11 @@ fn parse(
     Ok(descriptor)
 }
 #[cfg(all(test, unix))]
-#[path = "capability_remote_version_tests.rs"]
-mod remote_version_tests;
-#[cfg(all(test, unix))]
 #[path = "capability_cache_tests.rs"]
 mod cache_tests;
+#[cfg(all(test, unix))]
+#[path = "capability_remote_version_tests.rs"]
+mod remote_version_tests;
 #[cfg(test)]
 #[path = "capability_tests.rs"]
 mod tests;
