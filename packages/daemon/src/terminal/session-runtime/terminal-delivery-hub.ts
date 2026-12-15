@@ -3587,6 +3587,7 @@ function scrollPatch(
   const rest = append.slice(up);
   const trim = patch.historyDelta?.trim ?? 0;
   const { historyDelta: _replaced, ...others } = patch;
+  void _replaced;
   return {
     ...others,
     rows: residual,

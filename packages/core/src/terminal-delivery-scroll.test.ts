@@ -72,6 +72,7 @@ describe("capability 126: the scroll operation (#975)", () => {
   it("encodes a patch without a scroll exactly as before: eight elements", () => {
     const { patch } = oneLineScroll();
     const { scroll: _scroll, ...plain } = patch;
+    void _scroll;
     const withScroll = encodeBinarySemanticTerminalUpdate({
       frame: "patch",
       baseRevision: 1,
