@@ -91,6 +91,7 @@ import {
   type PaneStreamClientSocket,
   type PaneStreamRuntimeClient,
 } from "../../../../../packages/daemon-client/src/pane-stream-client.ts";
+import { paneStreamSocketUrl } from "../../config.ts";
 import type {
   ClientCounters,
   PaneFaultRecord,
@@ -262,6 +263,8 @@ export interface ManyPaneClientDiagnostics {
   readonly visibility: readonly VisibilityRecord[];
   readonly faults: readonly string[];
   readonly selection: { readonly panes: readonly string[]; readonly window: string | null } | null;
+  /** Every WebSocket URL this client connected to, in order (the SSH route proves its host here). */
+  readonly socketUrls: readonly string[];
 }
 
 export function createManyPaneClient(
@@ -278,6 +281,7 @@ export function createManyPaneClient(
   const paneFaults: PaneFaultRecord[] = [];
   let offeredVersions: number[] | null = null;
   let redeemInUpgrade: boolean | null = null;
+  const socketUrls: string[] = [];
   let selection: ManyPaneClientDiagnostics["selection"] = null;
   let stream: Stream | null = null;
 
@@ -465,7 +469,13 @@ export function createManyPaneClient(
       }),
     );
     wire.wsUpgrades += 1;
-    const ws = new WebSocket(descriptor.webSocketUrl, [descriptor.subprotocol], {
+    // Local route: the issued URL as is. SSH route: the app's rule, same origin check, forwarded host.
+    const url = paneStreamSocketUrl(
+      { baseUrl: address.baseUrl, remoteSocketOrigin: address.remoteSocketOrigin },
+      descriptor.webSocketUrl,
+    );
+    socketUrls.push(url);
+    const ws = new WebSocket(url, [descriptor.subprotocol], {
       origin: headers.Origin,
       headers: {
         "X-Tmux-Ide-Host-Client-Id": headers["X-Tmux-Ide-Host-Client-Id"]!,
@@ -862,12 +872,23 @@ export function createManyPaneClient(
     return decode?.seeded ? gridText(decode) : null;
   };
 
+  const replicaHistoryRows = (): Record<string, number> => {
+    const rows: Record<string, number> = {};
+    for (const [pane, decode] of stream?.decoders ?? []) {
+      const snapshot = decode.state.canonicalSnapshot;
+      if (!decode.seeded || !snapshot) continue;
+      rows[pane] = snapshot.history.length + (decode.state.historyUnloaded?.rows ?? 0);
+    }
+    return rows;
+  };
+
   return {
     open,
     echo,
     counters,
     paneText,
     close,
+    replicaHistoryRows,
     diagnostics: () => ({
       offeredVersions,
       negotiatedEncodings: Object.fromEntries(negotiatedEncodings),
@@ -875,6 +896,7 @@ export function createManyPaneClient(
       visibility: [...visibilityLog],
       faults: [...faults],
       selection,
+      socketUrls: [...socketUrls],
     }),
   };
 }

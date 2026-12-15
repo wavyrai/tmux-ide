@@ -7,11 +7,13 @@
  * tolerance for its kind (stats.mjs TOLERANCES). The metric list is rebuilt
  * from each report's runs with the current rules. A metric present in one run
  * only, or missing a value in either run, fails. Exit 1 on any FAIL; exit 2
- * when a report is unreadable, did not complete or has no metrics.
+ * when a report is unreadable, did not complete or has no metrics, or when the
+ * two runs differ in --quick or in route. Each report's git head, quick flag
+ * and route are printed first, also for a refused pair.
  */
 /* global process, console */
 import { readFileSync } from "node:fs";
-import { comparablesOf, compareReports } from "./stats.mjs";
+import { comparablesOf, compareReports, routeOf } from "./stats.mjs";
 
 const [pathA, pathB] = process.argv.slice(2);
 if (!pathA || !pathB) {
@@ -30,12 +32,35 @@ const load = (path) => {
   return report;
 };
 
-let result;
-try {
-  result = compareReports(load(pathA), load(pathB));
-} catch (error) {
+/**
+ * @param {unknown} error
+ * @returns {never}
+ */
+const refuse = (error) => {
   process.stderr.write(`compare: ${error instanceof Error ? error.message : String(error)}\n`);
   process.exit(2);
+};
+
+let reportA;
+let reportB;
+try {
+  reportA = load(pathA);
+  reportB = load(pathB);
+} catch (error) {
+  refuse(error);
+}
+/** @param {string} path @param {any} report */
+const describe = (path, report) =>
+  `${path} (${report?.machine?.gitHead ?? "?"}, quick=${report?.quick}, route=${routeOf(report)})`;
+console.log(`A: ${describe(pathA, reportA)}`);
+console.log(`B: ${describe(pathB, reportB)}`);
+if (reportA?.quick !== reportB?.quick) console.log("warning: one run is --quick and one is not");
+
+let result;
+try {
+  result = compareReports(reportA, reportB);
+} catch (error) {
+  refuse(error);
 }
 
 /** @param {unknown} value */
@@ -60,8 +85,6 @@ const line = (row) =>
     .map((cell, column) => cell.padEnd(widths[column]))
     .join("  ")
     .trimEnd();
-console.log(`A: ${pathA}`);
-console.log(`B: ${pathB}`);
 console.log(line(header));
 for (const row of rows) console.log(line(row));
 console.log(`${rows.length - result.failures} PASS, ${result.failures} FAIL`);

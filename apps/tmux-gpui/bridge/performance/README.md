@@ -129,7 +129,7 @@ capture end timestamp and does not inflate that timestamp, but can increase the
 gap before the next observation. Differences smaller than observed interval
 uncertainty are inconclusive.
 
-## Many-pane benchmark (#974)
+## Many-pane benchmark (#974, #984)
 
 `many-pane/harness.ts` measures one session with many terminals: how long an
 open takes and what it costs, CPU while output runs, key-to-echo latency, the
@@ -144,10 +144,10 @@ From the repository root, with Node 24 and tmux on PATH:
 
 ```sh
 node --import tsx apps/tmux-gpui/bridge/performance/many-pane/harness.ts \
-  --output /path/to/new-dir [--panes 4,12,24] [--probe /abs/path/to/many_pane_probe] [--quick]
+  --output /path/to/new-dir [--panes 4,12,24] [--probe /abs/path/to/many_pane_probe] [--quick] \
+  [--route local|ssh]
 node apps/tmux-gpui/bridge/performance/many-pane/compare.mjs runA/report.json runB/report.json
-node --test apps/tmux-gpui/bridge/performance/many-pane/stats.test.mjs \
-  apps/tmux-gpui/bridge/performance/many-pane/compare.test.mjs
+node --test apps/tmux-gpui/bridge/performance/many-pane/*.test.mjs
 ```
 
 - `--output` must not exist; the harness creates it with mode 0700 and writes
@@ -156,6 +156,9 @@ node --test apps/tmux-gpui/bridge/performance/many-pane/stats.test.mjs \
 - `--quick` runs N=4 only with fewer samples (2 opens, 2 s settle, 5 s CPU
   window, 10 echoes, 2 Home → back cycles, 4 layout changes). Use it to check
   the harness, not to measure.
+- `--route ssh` puts each fixture's daemon behind a scratch loopback sshd (see
+  "SSH route" below). The default, `--route local`, talks to the daemon's
+  loopback port. The report records `route`.
 - `--client <module>` loads another `createManyPaneClient` (default
   `protocol-client.ts` next to the harness). `--rate <lines/s>` changes the
   chatty rate (default 100). `--no-trace` starts the daemon without
@@ -172,8 +175,47 @@ port (`scripts/lib/product-fixtures`). The harness deletes `TMUX*`,
 `NODE_OPTIONS` and `NODE_PATH` from its environment first. Cleanup stops the
 daemon, kills the tmux server, then checks that the daemon pid, the daemon's
 child processes, the tmux server pid and every pane pid are gone; the result is
-in `runs[].cleanup`. Ctrl-C, SIGTERM and SIGHUP run the same cleanup, including
-for a scratch fleet that was still being created.
+in `runs[].cleanup` (and `runs[].probe.fixture.cleanup` for the probe's
+fixture); `runs[].cleanupConfirmed` is true only when both are confirmed. With
+`--route ssh`, cleanup first stops the `ssh -L` forward, the sshd listener and
+its per-connection processes, and the probe's child processes, and records each
+pid as gone (`sshTunnel`, `sshd`, `sshSessions`, `probeChildren`). Ctrl-C,
+SIGTERM and SIGHUP run the same cleanup, including for a scratch fleet that was
+still being created.
+
+### SSH route (#984)
+
+`--route ssh` measures SSH transport on one machine, not network latency. Per
+fixture, after the scratch daemon starts, `owned-ssh.mjs` starts a private
+`/usr/sbin/sshd` on a loopback port with ephemeral ed25519 keys under the
+fixture's root (`Compression no`, no PAM, no password), and an `ssh -L` forward
+from another loopback port to the daemon. Its `authorized_keys` forces the
+command `tmux-ide remote-daemon-info --json` with the fixture's environment. A
+wrapper `ssh` in `<fixture>/ssh/bin` reads only the fixture's own client config
+(host alias `gui-measurement-owned`, `BatchMode`, no control master). Nothing
+reads or writes `~/.ssh`, and nothing runs on another machine.
+
+- Setup runs one discovery through the wrapper and fails unless it names the
+  scratch daemon's instance id.
+- The protocol client sends every HTTP request to the forward. The daemon still
+  issues stream URLs with its own origin; the client checks that origin and
+  connects through the forward's host, with the app's own rule
+  (`bridge/config.ts` `paneStreamSocketUrl`, `remoteSocketOrigin`). The run
+  fails if any recorded socket URL bypasses the forward (`runs[].socketRoute`).
+- The probe gets `sshTarget` (the alias) in its start line and the wrapper's
+  directory first on its PATH, so it runs the app's remote transport:
+  discovery, its own tunnel and the identity proof.
+- CPU adds the transport, apart from the daemon and the clients: `sshd` (the
+  listener and its per-connection processes), `sshTunnel` (the harness's
+  forward, which carries the protocol client's traffic) and, in the probe
+  phases, `probeDescendants` (the probe's own `ssh` processes). `compare.mjs`
+  compares them for SSH runs.
+- The probe names its route in its ready line (`runs[].probe.route`). A probe
+  that names no route, or another one than `--route`, fails the run. On the
+  SSH route the start line carries no `daemonRecordPath`, so the probe has no
+  local record to fall back to.
+- The harness's own setup requests (`/api/v1/tmux-servers`, promotion) go to
+  the daemon directly; they are not measured.
 
 ### Fixture
 
@@ -183,16 +225,48 @@ the tty), an idle pane (`sh -i`) and two chatty panes. Window `back` holds N-4
 panes alternating chatty and idle; N=4 has no back window. A chatty pane runs
 `workloads.mjs chatty`: 80-column lines, 100 lines/s per pane, paced by the
 clock, printed only while `panes-N/chatty.gate` exists (checked every 100 ms).
-tmux `history-limit` stays at its default (recorded in `setupLog`). Before the
-first scenario the harness waits until every chatty pane's scrollback is at that
-limit, 90% or more since tmux trims a tenth at a time (`runs[].historyPrefill`), so every open and reseed carries the same
-history instead of one that grows through the run.
+tmux `history-limit` starts at its default, 2,000 (recorded in `setupLog`).
+Before the first scenario the harness waits until every chatty pane's
+scrollback is at that limit, 90% or more since tmux trims a tenth at a time
+(`runs[].historyPrefill`). History does not stay there: once a client attaches,
+the daemon raises the server's history-limit to 10,000 (#861), and tmux history
+then grows at the chatty rate, about 100 lines a second per pane, through the
+run. The daemon's replica history follows it.
 
 Order per N: chatty on → history full → open ×5 → steady CPU + echo with one client → Home →
 back ×5 with that client → layout burst with a fresh client → chatty off →
-steady CPU + echo (control) with a fresh client → Rust probe (chatty, then
-quiet) when `--probe` is given. The Node client and the probe never run at
-the same time.
+steady CPU + echo (control) with a fresh client. With `--probe`, the Rust probe
+then runs on a fresh fixture of its own (below). The Node client and the probe
+never run at the same time.
+
+### History position (#984)
+
+Daemon CPU rises with replica history (#994), so the two clients are measured
+at the same history position. Each client gets its own fixture: a new tmux
+server, daemon (and sshd) with the same prefill, so the probe inherits none of
+the protocol client's history. The probe attaches right after the prefill, as
+the protocol client's first open does. Before each probe phase the harness
+keeps chatty output on until the median tmux history of the chatty panes
+reaches the value the matching protocol phase started at: `probe.chatty`
+against `steadyChatty`, `probe.quiet` against `steadyQuiet`. A fixture that
+is already past the target is not wound back. `runs[].probe.<phase>.position`
+records the target, the start value, the time held and the gap in lines; a
+target not reached within 180 s fails the run. The target is tmux history, not
+seconds of output: whether tmux trims a tenth of the history before the daemon
+raises the limit depends on when the client attaches, so two fixtures can be
+200 lines apart after the same seconds of output.
+
+Every measured phase records `history` when its measurement starts:
+`chattySeconds` (seconds of chatty output since the fixture's daemon started),
+`tmuxHistoryLines` (`#{history_size}` over the chatty panes) and, for the
+protocol client, `replicaHistoryRows` (the replica history it decoded: rows
+held plus rows not loaded, capability 122). At 4 panes the probe's chatty daemon CPU reads 7 to 11 points above
+the protocol client's at the same history position (4 of 4 runs, local and
+SSH, 15 Dec 2026); the cause is neither history nor transport, so do not read
+that gap as SSH cost. At 12 and 24 panes the two agree. Phases in one fixture still run at
+increasing positions: `steadyQuiet` starts later than `steadyChatty`. Running
+the probe on its own fixture adds about one prefill and the protocol phases'
+duration per pane count to a run.
 
 ### Metrics and their clocks
 
@@ -242,9 +316,13 @@ the two values, so the order of the runs does not matter:
 | `survived`                                       | equal                         |
 
 A metric missing from either run fails, and so does a missing value (`null`) on
-either side, including null against null. `compare.mjs` refuses a report that
-did not complete (`completed` not true, for example one with `fatal`) or has no
-comparable metrics, and exits 2. It exits 1 on any FAIL and 0 only when every
+either side, including null against null. `compare.mjs` prints each report's
+git head, `quick` flag and route first. It refuses a report that did not
+complete (`completed` not true, for example one with `fatal`) or has no
+comparable metrics, a report without a boolean `quick`, and a pair where one run is `--quick` and one is not (it
+prints "warning: one run is --quick and one is not" first) or whose routes
+differ; a report without `route` ran before #984 and counts as local. It exits
+2 on a refusal. It exits 1 on any FAIL and 0 only when every
 metric passes. Echo `failures` (Node client) and `missing` (probe) are compared
 as counts.
 
