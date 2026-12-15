@@ -19,6 +19,7 @@ import {
   type SessionRuntimeScheduler,
 } from "./runtime-scheduler.ts";
 import type { SessionRuntimeTraceContext } from "./runtime-observability.ts";
+import { DAEMON_HISTORY_ROW_CAP } from "./terminal-interpreter-backend.ts";
 
 const generation = "00000000-0000-4000-8000-000000000001";
 const incarnation = `${generation}:0`;
@@ -743,28 +744,40 @@ describe("#978: a cursor whose delivery is still open on another socket", () => 
   });
 });
 
-/** A pane 1,000 columns wide, one screen row and `history` rows of history. */
-function wideSeed(pane: string, revision: number, history: number): CanonicalTerminalReplicaUpdate {
-  const blank = blankTerminalReplicaSnapshot(1_000, 1);
+/** A pane `cols` columns wide, one screen row and `history` rows of history. */
+function wideSeed(
+  pane: string,
+  revision: number,
+  history: number,
+  cols = 1_000,
+): CanonicalTerminalReplicaUpdate {
+  const blank = blankTerminalReplicaSnapshot(cols, 1);
   const snapshot = { ...blank, history: Array.from({ length: history }, () => blank.grid[0]!) };
   return {
     ...seed(pane, revision),
-    cols: 1_000,
+    cols,
     stateHash: hashTerminalReplicaSnapshot(snapshot),
     snapshot,
   };
 }
 
 describe("#978: the byte bound on held bases", () => {
-  // Blank rows encode as one run each in the compact encoding.
+  // Blank rows encode as one run each in the compact encoding. With 122 the
+  // client holds the 200-row tail, so a pane may be far past the 1,000,000
+  // cells one compact seed can carry; the hub still holds all its history.
   const COMPACT: TerminalDeliveryOffer = {
-    protocolVersions: [1, 109, 126],
+    protocolVersions: [1, 109, 122, 126],
     encodings: ["semantic-compact-v1"],
     richPlacements: false,
   };
-  const closeAcknowledged = async ({ open, owner }: Rig, pane: string, history: number) => {
+  const closeAcknowledged = async (
+    { open, owner }: Rig,
+    pane: string,
+    history: number,
+    cols?: number,
+  ) => {
     const { connection, envelopes } = await open(pane, { client: pane, offer: COMPACT });
-    owner(pane).emit(wideSeed(pane, 2, history));
+    owner(pane).emit(wideSeed(pane, 2, history, cols));
     // A large seed encodes cooperatively, over many turns.
     for (let turn = 0; turn < 1_000 && envelopes().length === 0; turn++) await settle();
     const delivered = envelopes()[0]!;
@@ -778,15 +791,15 @@ describe("#978: the byte bound on held bases", () => {
     };
   };
 
-  it("drops the oldest base when a new one would pass 64 MB", async () => {
+  it("drops the oldest base when a new one would pass 256 MB", async () => {
     const test = rig();
-    expect(TERMINAL_DELIVERY_MAX_RESUME_BYTES).toBe(64 * 1024 * 1024);
-    // 1,000 x 400 cells at 80 bytes: 32 MB each.
-    const first = await closeAcknowledged(test, "pane-a", 399);
-    const second = await closeAcknowledged(test, "pane-b", 399);
-    expect(test.hub.metrics()).toMatchObject({ resumeBases: 2, resumeBaseBytes: 64_000_000 });
-    const third = await closeAcknowledged(test, "pane-c", 399);
-    expect(test.hub.metrics()).toMatchObject({ resumeBases: 2, resumeBaseBytes: 64_000_000 });
+    expect(TERMINAL_DELIVERY_MAX_RESUME_BYTES).toBe(256 * 1024 * 1024);
+    // 1,000 x 1,300 cells at 80 bytes: 104 MB each.
+    const first = await closeAcknowledged(test, "pane-a", 1_299);
+    const second = await closeAcknowledged(test, "pane-b", 1_299);
+    expect(test.hub.metrics()).toMatchObject({ resumeBases: 2, resumeBaseBytes: 208_000_000 });
+    const third = await closeAcknowledged(test, "pane-c", 1_299);
+    expect(test.hub.metrics()).toMatchObject({ resumeBases: 2, resumeBaseBytes: 208_000_000 });
     const resumed = async (pane: string, cursor: typeof first) =>
       (await test.open(pane, { resume: cursor, client: `again-${pane}`, offer: COMPACT }))
         .connection.resumed;
@@ -795,11 +808,24 @@ describe("#978: the byte bound on held bases", () => {
     expect(await resumed("pane-c", third)).toEqual({ revision: 2, hash: third.hash });
   });
 
-  it("holds no base estimated past 64 MB alone, and keeps the others", async () => {
+  // A pane at the daemon history cap, 200 columns wide: 160 MB at 80 bytes a
+  // cell. A held base is the only holder of its rows once the pane has no
+  // client, so it is counted whole.
+  it("holds a pane at the daemon history cap, 200 columns wide, for a resume", async () => {
+    const test = rig();
+    const cursor = await closeAcknowledged(test, "pane-a", DAEMON_HISTORY_ROW_CAP, 200);
+    expect(test.hub.metrics()).toMatchObject({ resumeBases: 1 });
+    expect(
+      (await test.open("pane-a", { resume: cursor, client: "again-a", offer: COMPACT })).connection
+        .resumed,
+    ).toEqual({ revision: 2, hash: cursor.hash });
+  }, 30_000);
+
+  it("holds no base estimated past 256 MB alone, and keeps the others", async () => {
     const test = rig();
     const small = await closeAcknowledged(test, "pane-a", 0);
-    // 1,000 x 840 cells at 80 bytes: 67.2 MB.
-    const huge = await closeAcknowledged(test, "pane-b", 839);
+    // 1,000 x 3,400 cells at 80 bytes: 272 MB.
+    const huge = await closeAcknowledged(test, "pane-b", 3_399);
     expect(test.hub.metrics()).toMatchObject({ resumeBases: 1, resumeBaseBytes: 80_000 });
     expect(
       (await test.open("pane-b", { resume: huge, client: "again-b", offer: COMPACT })).connection

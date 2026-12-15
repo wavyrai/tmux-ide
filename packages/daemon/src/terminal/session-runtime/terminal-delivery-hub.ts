@@ -150,9 +150,13 @@ export const TERMINAL_DELIVERY_MAX_RESUME_BASES = 2 * MAX_PANES;
 export const TERMINAL_DELIVERY_RESUME_BYTES_PER_CELL = 80;
 /**
  * #978: the most estimated bytes held at once; newer bases replace the oldest,
- * and a base estimated larger than this alone is not held.
+ * and a base estimated larger than this alone is not held. A base is counted
+ * whole: once its pane has no client the base is the only holder of its rows.
+ * A pane at DAEMON_HISTORY_ROW_CAP (10,000 rows) 240 columns wide is 192 MB, so
+ * the bound lets one such pane and a smaller one through, and drops the oldest
+ * of more; a dropped pane seeds as before.
  */
-export const TERMINAL_DELIVERY_MAX_RESUME_BYTES = 64 * 1024 * 1024;
+export const TERMINAL_DELIVERY_MAX_RESUME_BYTES = 256 * 1024 * 1024;
 /**
  * #978: the most cells a 126 diff compares by value (rows that are not the
  * same objects, as after a parked owner's return reseed) to prove a patch on
