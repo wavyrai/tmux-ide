@@ -42,7 +42,10 @@ import {
 import { MirrorPaneHeldError } from "../mirror/pane-hold.ts";
 import { inflateSync } from "node:zlib";
 import { PaneStreamLayoutSnapshotFrameSchemaZ, type WindowLinkTopology } from "@tmux-ide/contracts";
-import type { TerminalDeliveryGraphics } from "../session-runtime/terminal-delivery-hub.ts";
+import type {
+  TerminalDeliveryGraphics,
+  TerminalDeliveryResumeCursor,
+} from "../session-runtime/terminal-delivery-hub.ts";
 import { z } from "zod";
 import { logger } from "../../lib/log.ts";
 import type { TmuxServerOwnerRetirement } from "../../lib/tmux-server-owners.ts";
@@ -433,6 +436,8 @@ export interface SessionRuntimePaneStreamTransportBinding {
     options?: {
       readonly manyPane?: boolean;
       readonly initialVisibility?: TerminalDeliveryVisibility;
+      /** #978: the client's base from its previous stream; see the hub's open. */
+      readonly resume?: TerminalDeliveryResumeCursor;
     },
   ): Promise<SessionRuntimeTerminalDeliveryConnection>;
   submitIntent(
@@ -475,6 +480,8 @@ export interface SessionRuntimeTerminalDeliveryConnection {
   /** Capability 126: false while the pane is warm or a status pane. */
   onScreen?(): boolean;
   close(): Promise<void>;
+  /** #978: present only when the hub accepted the open's resume cursor. */
+  readonly resumed?: { readonly revision: number; readonly hash: string };
   readonly graphics?: TerminalDeliveryGraphics;
 }
 
@@ -2423,6 +2430,7 @@ export class PaneStreamLiveConnection {
                   : this.#manyPaneAtOpen.has(channel.semanticPaneId)
                     ? { initialVisibility: this.#manyPaneAtOpen.get(channel.semanticPaneId)! }
                     : {}),
+                ...resumeCursor(this.#descriptor, channel.semanticPaneId),
               },
             ]
           : []),
@@ -2504,6 +2512,7 @@ export class PaneStreamLiveConnection {
         type: "terminal-delivery-ready",
         pane: channel.semanticPaneId,
         negotiation: delivery.negotiation,
+        ...(delivery.resumed ? { resumed: delivery.resumed } : {}),
       });
       // Lifecycle faults may bypass bulk replay only after validated negotiation.
       markNegotiated();
@@ -4811,6 +4820,20 @@ function chunkBytes(data: Uint8Array, maxChunk: number): Uint8Array[] {
     chunks.push(data.subarray(offset, Math.min(offset + maxChunk, data.byteLength)));
   }
   return chunks;
+}
+
+/**
+ * #978: the resume cursor the stream's issue body names for one pane, as the
+ * hub's open options take it. Empty when there is none.
+ */
+export function resumeCursor(
+  descriptor: Pick<PaneStreamLeaseDescriptor, "manyPane">,
+  pane: string,
+): { readonly resume?: TerminalDeliveryResumeCursor } {
+  const cursor = descriptor.manyPane?.resume?.find((candidate) => candidate.pane === pane);
+  if (!cursor) return {};
+  const { deliveryNonce, incarnation, revision, hash } = cursor;
+  return { resume: { deliveryNonce, incarnation, revision, hash } };
 }
 
 /**

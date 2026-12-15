@@ -1,0 +1,406 @@
+import { describe, expect, it } from "vitest";
+import type {
+  CanonicalTerminalReplicaUpdate,
+  TerminalDeliveryAck,
+  TerminalDeliveryEnvelope,
+  TerminalDeliveryOffer,
+  TerminalDeliveryServerMessage,
+} from "@tmux-ide/contracts";
+import { blankTerminalReplicaSnapshot, hashTerminalReplicaSnapshot } from "@tmux-ide/core";
+import {
+  SessionRuntimeTerminalDeliveryHub,
+  TERMINAL_DELIVERY_RESUME_HOLD_MS,
+  type TerminalDeliveryOpenOptions,
+  type TerminalDeliverySourceOwner,
+} from "./terminal-delivery-hub.ts";
+import {
+  SYSTEM_SESSION_RUNTIME_SCHEDULER,
+  type SessionRuntimeScheduler,
+} from "./runtime-scheduler.ts";
+import type { SessionRuntimeTraceContext } from "./runtime-observability.ts";
+
+const generation = "00000000-0000-4000-8000-000000000001";
+const incarnation = `${generation}:0`;
+const MANY_PANE: TerminalDeliveryOffer = {
+  protocolVersions: [1, 126],
+  encodings: ["semantic-v1"],
+  richPlacements: false,
+};
+const TODAY: TerminalDeliveryOffer = {
+  protocolVersions: [1],
+  encodings: ["semantic-v1"],
+  richPlacements: false,
+};
+
+class Owner implements TerminalDeliverySourceOwner {
+  listener: ((update: CanonicalTerminalReplicaUpdate, trace: null) => void) | null = null;
+  subscriptions = 0;
+  closes = 0;
+  stale = false;
+  constructor(readonly pane: string) {}
+  async subscribeSource(
+    listener: (
+      update: CanonicalTerminalReplicaUpdate,
+      trace: SessionRuntimeTraceContext | null,
+    ) => void,
+  ) {
+    this.subscriptions += 1;
+    this.listener = listener;
+    return {
+      generation,
+      semanticPaneId: this.pane,
+      close: async () => {
+        this.closes += 1;
+        this.listener = null;
+      },
+    };
+  }
+  emit(update: CanonicalTerminalReplicaUpdate): void {
+    this.listener?.(update, null);
+  }
+}
+
+/** A 2x1 pane whose cursor sits at `x`: equal `x`, equal state and hash. */
+function seed(
+  pane: string,
+  revision: number,
+  x = 0,
+  owner = incarnation,
+): CanonicalTerminalReplicaUpdate {
+  const blank = blankTerminalReplicaSnapshot(2, 1);
+  const snapshot = { ...blank, cursor: { ...blank.cursor, x } };
+  return {
+    type: "terminal.seed",
+    workspaceName: "workspace",
+    semanticPaneId: pane,
+    generation,
+    incarnation: owner,
+    revision,
+    cols: 2,
+    rows: 1,
+    stateHash: hashTerminalReplicaSnapshot(snapshot),
+    hashAlgorithm: "fnv1a64-v1",
+    snapshot,
+  };
+}
+
+function ack(envelope: TerminalDeliveryEnvelope): TerminalDeliveryAck {
+  return {
+    type: "terminal.delivery.ack",
+    workspaceName: envelope.workspaceName,
+    semanticPaneId: envelope.semanticPaneId,
+    generation: envelope.generation,
+    incarnation: envelope.incarnation,
+    deliveryNonce: envelope.deliveryNonce,
+    transactionId: envelope.transactionId,
+    canonicalRevision: envelope.canonicalRevision,
+    canonicalStateHash: envelope.canonicalStateHash,
+    representationHash: envelope.representationHash,
+  };
+}
+
+async function settle(): Promise<void> {
+  for (let turn = 0; turn < 4; turn++) await new Promise((resolve) => setImmediate(resolve));
+}
+
+/** Timers run only when a test fires them; everything else is the system's. */
+function rig() {
+  const owners = new Map<string, Owner>();
+  const timers: { task: () => void; delayMs: number; cancelled: boolean }[] = [];
+  const scheduler: SessionRuntimeScheduler = {
+    ...SYSTEM_SESSION_RUNTIME_SCHEDULER,
+    timer: (task, delayMs) => {
+      const timer = { task, delayMs, cancelled: false };
+      timers.push(timer);
+      return { cancel: () => (timer.cancelled = true) };
+    },
+  };
+  const hub = new SessionRuntimeTerminalDeliveryHub(
+    generation,
+    "workspace",
+    (pane) => {
+      let owner = owners.get(pane);
+      if (!owner) owners.set(pane, (owner = new Owner(pane)));
+      return owner;
+    },
+    { scheduler },
+  );
+  const open = async (
+    pane: string,
+    options: TerminalDeliveryOpenOptions & { offer?: TerminalDeliveryOffer; client?: string } = {},
+  ) => {
+    const { offer = MANY_PANE, client = "stream", ...rest } = options;
+    const messages: TerminalDeliveryServerMessage[] = [];
+    const connection = await hub.open(
+      client,
+      pane,
+      offer,
+      (message) => {
+        messages.push(message);
+      },
+      undefined,
+      undefined,
+      { manyPane: true, ...rest },
+    );
+    const envelopes = () =>
+      messages.filter(
+        (message): message is TerminalDeliveryEnvelope => message.type === "terminal.delivery",
+      );
+    return { connection, envelopes };
+  };
+  const fire = (delayMs: number) => {
+    for (const timer of timers.splice(0))
+      if (timer.cancelled) continue;
+      else if (timer.delayMs === delayMs) timer.task();
+      else timers.push(timer);
+  };
+  const pending = (delayMs: number) =>
+    timers.filter((timer) => !timer.cancelled && timer.delayMs === delayMs).length;
+  const owner = (pane: string) => owners.get(pane)!;
+  return { hub, open, fire, pending, owner };
+}
+
+type Rig = ReturnType<typeof rig>;
+const frames = (envelopes: () => TerminalDeliveryEnvelope[]) =>
+  envelopes().map((envelope) => [
+    envelope.frame,
+    envelope.baseRevision,
+    envelope.canonicalRevision,
+  ]);
+
+/**
+ * A 126 stream that saw pane-a at revision 2 (cursor at 1), acknowledged it,
+ * and closed. Returns the cursor its client holds.
+ */
+async function acknowledgedThenClosed(
+  { open, owner }: Rig,
+  offer: TerminalDeliveryOffer = MANY_PANE,
+  selection = true,
+) {
+  const { connection, envelopes } = await open("pane-a", { offer, manyPane: selection });
+  owner("pane-a").emit(seed("pane-a", 2, 1));
+  await settle();
+  const delivered = envelopes()[0]!;
+  connection.ack(ack(delivered));
+  await connection.close();
+  return {
+    deliveryNonce: delivered.deliveryNonce,
+    incarnation: delivered.incarnation,
+    revision: delivered.canonicalRevision,
+    hash: delivered.canonicalStateHash,
+  };
+}
+
+describe("#978: a 126 pane hidden and shown again on the same socket", () => {
+  it("gets nothing when unchanged and a patch from its acknowledged base when changed, never a seed", async () => {
+    const { open, owner } = rig();
+    const { connection, envelopes } = await open("pane-a");
+    owner("pane-a").emit(seed("pane-a", 2, 1));
+    await settle();
+    connection.ack(ack(envelopes()[0]!));
+    connection.setVisibility("hidden");
+    await settle();
+    expect(owner("pane-a").closes).toBe(1);
+
+    // Back: the source's first frame is the state the client already holds.
+    connection.setVisibility("visible");
+    await settle();
+    expect(owner("pane-a").subscriptions).toBe(2);
+    owner("pane-a").emit(seed("pane-a", 2, 1));
+    await settle();
+    expect(frames(envelopes)).toEqual([["seed", null, 2]]);
+
+    // The owner's return reseed with new content: a patch from revision 2.
+    owner("pane-a").emit(seed("pane-a", 3, 0));
+    await settle();
+    expect(frames(envelopes)).toEqual([
+      ["seed", null, 2],
+      ["patch", 2, 3],
+    ]);
+  });
+});
+
+describe("#978: the resume cursor on a new socket", () => {
+  it("resumes from the held base: nothing while unchanged, then a patch, and says resumed", async () => {
+    const test = rig();
+    const cursor = await acknowledgedThenClosed(test);
+    expect(test.hub.metrics().resumeBases).toBe(1);
+    const { connection, envelopes } = await test.open("pane-a", { resume: cursor });
+    expect(connection.resumed).toEqual({ revision: 2, hash: cursor.hash });
+    test.owner("pane-a").emit(seed("pane-a", 2, 1));
+    await settle();
+    expect(frames(envelopes)).toEqual([]);
+    test.owner("pane-a").emit(seed("pane-a", 3, 0));
+    await settle();
+    expect(frames(envelopes)).toEqual([["patch", 2, 3]]);
+    expect(test.hub.metrics().resumeBases).toBe(0);
+  });
+
+  it("sends a patch first when the pane moved on while the client was away", async () => {
+    const test = rig();
+    const cursor = await acknowledgedThenClosed(test);
+    const { connection, envelopes } = await test.open("pane-a", { resume: cursor });
+    expect(connection.resumed).toEqual({ revision: 2, hash: cursor.hash });
+    test.owner("pane-a").emit(seed("pane-a", 5, 0));
+    await settle();
+    expect(frames(envelopes)).toEqual([["patch", 2, 5]]);
+  });
+
+  it("resumes a pane that reopens as a status pane once it is shown", async () => {
+    const test = rig();
+    const cursor = await acknowledgedThenClosed(test);
+    const { connection, envelopes } = await test.open("pane-a", {
+      resume: cursor,
+      initialVisibility: "hidden",
+    });
+    expect(connection.resumed).toEqual({ revision: 2, hash: cursor.hash });
+    connection.setVisibility("visible");
+    await settle();
+    test.owner("pane-a").emit(seed("pane-a", 4, 0));
+    await settle();
+    expect(frames(envelopes)).toEqual([["patch", 2, 4]]);
+  });
+
+  it.each([
+    ["a wrong hash", { hash: "ffffffffffffffff" }],
+    ["a wrong incarnation", { incarnation: `${generation}:9` }],
+    ["a wrong revision", { revision: 1 }],
+    ["an unknown delivery nonce", { deliveryNonce: "00000000-0000-4000-8000-0000000000ff" }],
+  ])("seeds a cursor with %s", async (_name, change) => {
+    const test = rig();
+    const cursor = await acknowledgedThenClosed(test);
+    const { connection, envelopes } = await test.open("pane-a", {
+      resume: { ...cursor, ...change },
+    });
+    expect(connection.resumed).toBeUndefined();
+    test.owner("pane-a").emit(seed("pane-a", 2, 1));
+    await settle();
+    expect(frames(envelopes)).toEqual([["seed", null, 2]]);
+  });
+
+  it("seeds another pane that names this pane's cursor", async () => {
+    const test = rig();
+    const cursor = await acknowledgedThenClosed(test);
+    const { connection, envelopes } = await test.open("pane-b", { resume: cursor });
+    expect(connection.resumed).toBeUndefined();
+    test.owner("pane-b").emit(seed("pane-b", 2, 1));
+    await settle();
+    expect(frames(envelopes)).toEqual([["seed", null, 2]]);
+  });
+
+  it("seeds when the pane's owner was recreated under a new incarnation", async () => {
+    const test = rig();
+    const cursor = await acknowledgedThenClosed(test);
+    // Another client keeps the pane, now in a new incarnation, before the resume.
+    const other = await test.open("pane-a", { client: "other" });
+    test.owner("pane-a").emit(seed("pane-a", 0, 1, `${generation}:1`));
+    await settle();
+    expect(frames(other.envelopes)).toEqual([["seed", null, 0]]);
+    const { connection, envelopes } = await test.open("pane-a", { resume: cursor });
+    expect(connection.resumed).toBeUndefined();
+    await settle();
+    expect(frames(envelopes)).toEqual([["seed", null, 0]]);
+  });
+
+  it("seeds a cursor whose stream negotiates another encoding", async () => {
+    const test = rig();
+    const cursor = await acknowledgedThenClosed(test);
+    const { connection } = await test.open("pane-a", {
+      resume: cursor,
+      offer: { ...MANY_PANE, encodings: ["semantic-compact-v1"] },
+    });
+    expect(connection.resumed).toBeUndefined();
+  });
+
+  it("seeds a cursor past the 60 s hold, and the hold's timer drops the base", async () => {
+    const test = rig();
+    const cursor = await acknowledgedThenClosed(test);
+    expect(TERMINAL_DELIVERY_RESUME_HOLD_MS).toBe(60_000);
+    expect(test.pending(60_000)).toBe(1);
+    test.fire(60_000);
+    expect(test.hub.metrics()).toMatchObject({ resumeBases: 0, resumeBaseBytes: 0 });
+    const { connection, envelopes } = await test.open("pane-a", { resume: cursor });
+    expect(connection.resumed).toBeUndefined();
+    test.owner("pane-a").emit(seed("pane-a", 2, 1));
+    await settle();
+    expect(frames(envelopes)).toEqual([["seed", null, 2]]);
+  });
+
+  it("uses a cursor once: the second open with it gets a seed", async () => {
+    const test = rig();
+    const cursor = await acknowledgedThenClosed(test);
+    const first = await test.open("pane-a", { resume: cursor });
+    expect(first.connection.resumed).toEqual({ revision: 2, hash: cursor.hash });
+    expect(test.pending(60_000)).toBe(0);
+    const second = await test.open("pane-a", { resume: cursor, client: "second" });
+    expect(second.connection.resumed).toBeUndefined();
+    test.owner("pane-a").emit(seed("pane-a", 2, 1));
+    await settle();
+    expect(frames(first.envelopes)).toEqual([]);
+    expect(frames(second.envelopes)).toEqual([["seed", null, 2]]);
+  });
+
+  it("holds nothing for a client without 126 and ignores its cursor (today's path)", async () => {
+    for (const [offer, selection] of [
+      [TODAY, true],
+      [MANY_PANE, false],
+    ] as const) {
+      const test = rig();
+      await acknowledgedThenClosed(test, offer, selection);
+      expect(test.hub.metrics().resumeBases).toBe(0);
+      expect(test.pending(60_000)).toBe(0);
+      // Even a base a 126 client left behind is not resumed without 126.
+      const kept = await acknowledgedThenClosed(test);
+      const { connection, envelopes } = await test.open("pane-a", {
+        offer,
+        manyPane: selection,
+        resume: kept,
+      });
+      expect(connection.resumed).toBeUndefined();
+      test.owner("pane-a").emit(seed("pane-a", 2, 1));
+      await settle();
+      expect(frames(envelopes)).toEqual([["seed", null, 2]]);
+      expect(test.hub.metrics().resumeBases).toBe(1);
+    }
+  });
+
+  it("holds nothing for a client that never acknowledged a delivery", async () => {
+    const { hub, open, owner } = rig();
+    const { connection } = await open("pane-a");
+    owner("pane-a").emit(seed("pane-a", 2, 1));
+    await settle();
+    await connection.close();
+    expect(hub.metrics().resumeBases).toBe(0);
+  });
+
+  it("counts held bases and their estimated bytes, and drops them all when the hub closes", async () => {
+    const test = rig();
+    await acknowledgedThenClosed(test);
+    // 2 columns x 1 row at 120 estimated bytes a cell.
+    expect(test.hub.metrics()).toMatchObject({ resumeBases: 1, resumeBaseBytes: 240 });
+    await test.hub.close();
+    expect(test.hub.metrics()).toMatchObject({ resumeBases: 0, resumeBaseBytes: 0 });
+    expect(test.pending(60_000)).toBe(0);
+  });
+});
+
+describe("#978: subscribe before snapshot", () => {
+  it("never sends a client a delta at or below its seed's revision", async () => {
+    const { open, owner } = rig();
+    const { connection, envelopes } = await open("pane-a");
+    owner("pane-a").emit(seed("pane-a", 5, 1));
+    // Late frames from before the seed, and a replay of the seed's revision.
+    owner("pane-a").emit(seed("pane-a", 4, 0));
+    owner("pane-a").emit(seed("pane-a", 5, 0));
+    await settle();
+    expect(frames(envelopes)).toEqual([["seed", null, 5]]);
+    connection.ack(ack(envelopes()[0]!));
+    owner("pane-a").emit(seed("pane-a", 3, 0));
+    owner("pane-a").emit(seed("pane-a", 6, 0));
+    await settle();
+    expect(frames(envelopes)).toEqual([
+      ["seed", null, 5],
+      ["patch", 5, 6],
+    ]);
+  });
+});

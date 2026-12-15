@@ -55,6 +55,7 @@ import {
   type TerminalReplicaRow,
   type TerminalDeliveryPatchPayload,
   type TerminalSemanticDeliveryPayload,
+  type PaneStreamResumeCursor,
 } from "@tmux-ide/contracts";
 import {
   TerminalDeliveryStateTooLargeError,
@@ -134,6 +135,19 @@ export const TERMINAL_DELIVERY_CONNECTION_CONGESTED_MS = 30;
  * patches before the first is acknowledged. Daemon policy over that capability.
  */
 export { TERMINAL_DELIVERY_MAX_PIPELINED };
+/**
+ * #978: how long the hub keeps a closed 126 delivery's acknowledged base, so a
+ * client that reconnects in time gets a patch from it instead of a seed.
+ */
+export const TERMINAL_DELIVERY_RESUME_HOLD_MS = 60_000;
+/** #978: the most bases held at once; a newer one replaces the oldest. */
+export const TERMINAL_DELIVERY_MAX_RESUME_BASES = 2 * MAX_PANES;
+/**
+ * #978: estimated heap bytes per held cell (a cell object and its share of its
+ * row), for `resumeBaseBytes`. Rows a held base shares with a live pane are
+ * counted too, so the estimate is an upper bound.
+ */
+export const TERMINAL_DELIVERY_RESUME_BYTES_PER_CELL = 120;
 
 export interface TerminalDeliveryMetrics {
   /** Unique delivery subscribers, independent of their pane count. */
@@ -159,6 +173,10 @@ export interface TerminalDeliveryMetrics {
   readonly queueDepth: number;
   readonly maxQueueDepth: number;
   readonly inFlightBytes: number;
+  /** #978: acknowledged bases held for a resume, one per closed delivery. */
+  readonly resumeBases: number;
+  /** #978: estimated bytes of those bases (TERMINAL_DELIVERY_RESUME_BYTES_PER_CELL). */
+  readonly resumeBaseBytes: number;
 }
 
 export interface TerminalDeliveryConvergenceSnapshot {
@@ -189,7 +207,15 @@ export interface TerminalDeliveryOpenOptions {
    */
   readonly manyPane?: boolean;
   readonly initialVisibility?: TerminalDeliveryVisibility;
+  /**
+   * #978: the base the client still holds from an earlier delivery of this
+   * pane. Used only under 126, and only when it matches a base the hub kept.
+   */
+  readonly resume?: TerminalDeliveryResumeCursor;
 }
+
+/** #978: a client's acknowledged base for one pane, as `manyPane.resume` names it. */
+export type TerminalDeliveryResumeCursor = Omit<PaneStreamResumeCursor, "pane">;
 
 export interface TerminalDeliveryConnection {
   /** Local lifecycle notification; sink failure requires transport reconnection. */
@@ -216,6 +242,8 @@ export interface TerminalDeliveryConnection {
   /** Capability 126: false while the pane is warm or a status pane. */
   onScreen?(): boolean;
   close(): Promise<void>;
+  /** #978: present only when the hub accepted the open's resume cursor. */
+  readonly resumed?: { readonly revision: number; readonly hash: string };
   /**
    * Kitty graphics side channel, present only when the client offered
    * TERMINAL_GRAPHICS_CAPABILITY_VERSION. Delivery is independent of the
@@ -239,6 +267,21 @@ interface RevisionRecord {
   readonly update: CanonicalTerminalReplicaUpdate;
   readonly state: TerminalReplicaState;
   readonly trace: SessionRuntimeTraceContext | null;
+}
+
+/** #978: a closed 126 delivery's acknowledged base, kept for one resume. */
+interface HeldBase {
+  readonly paneId: string;
+  readonly deliveryWorkspaceName: string;
+  /** The base revision, without its native backing. */
+  readonly record: RevisionRecord;
+  /** The negotiated representation; a resume must negotiate the same one. */
+  readonly representation: string;
+  readonly historyUnloadedRows: number;
+  readonly historyUnloadedDigest: string;
+  readonly historyLoadedRows: number;
+  readonly bytes: number;
+  readonly timer: SessionRuntimeTimer;
 }
 
 interface PendingCanonicalUpdate {
@@ -531,6 +574,9 @@ export class SessionRuntimeTerminalDeliveryHub {
   #warmOrdinal = 0;
   /** Capability 126: each connection's socket buffer pressure (#975). */
   readonly #pressure = new Map<string, TerminalDeliveryPressure>();
+  /** #978: held bases by the delivery nonce they were acknowledged under. */
+  readonly #resumeBases = new Map<string, HeldBase>();
+  #resumeBaseBytes = 0;
   #closed = false;
   readonly #holdMs: number;
   readonly #congestedMs: number;
@@ -665,6 +711,10 @@ export class SessionRuntimeTerminalDeliveryHub {
         manyPane,
         warmOrdinal: 0,
       };
+      const resumed =
+        manyPane && options.resume
+          ? this.#resume(client, pane, options.resume, negotiation.negotiated)
+          : null;
       this.#clients.set(key, client);
       if (initialVisibility === "background") this.#admitWarm(client);
       client.lifecycleOpenRecorded = this.#recordDeliveryLifecycle(client, pane, "open");
@@ -701,6 +751,7 @@ export class SessionRuntimeTerminalDeliveryHub {
           this.#recordDeliveryStatus(client, this.#panes.get(client.paneId));
         },
         close: async () => this.#closeClient(client),
+        ...(resumed ? { resumed } : {}),
         ...(manyPane
           ? {
               pressure: (level: TerminalDeliveryPressure) =>
@@ -782,6 +833,96 @@ export class SessionRuntimeTerminalDeliveryHub {
       },
       image: (digest) => (client.closed ? null : (ownerNow()?.graphicsImage?.(digest) ?? null)),
     };
+  }
+
+  /**
+   * #978: start a reopened 126 delivery at the base its client still holds.
+   * The held base is used once. It applies only when pane, incarnation,
+   * revision, hash and the negotiated representation all match, and the pane
+   * has not moved to another incarnation; otherwise the client opens at
+   * baseline -1 and gets a seed.
+   */
+  #resume(
+    client: ClientState,
+    pane: PaneState,
+    cursor: TerminalDeliveryResumeCursor,
+    negotiated: ClientState["negotiated"],
+  ): { readonly revision: number; readonly hash: string } | null {
+    const held = this.#resumeBases.get(cursor.deliveryNonce);
+    if (!held) return null;
+    this.#dropResumeBase(cursor.deliveryNonce);
+    const base = held.record.update;
+    const latest = pane.latest?.update;
+    const existing = pane.revisions.get(base.revision)?.update;
+    if (
+      held.paneId !== client.paneId ||
+      held.deliveryWorkspaceName !== client.deliveryWorkspaceName ||
+      held.representation !== resumeRepresentation(negotiated) ||
+      base.incarnation !== cursor.incarnation ||
+      base.revision !== cursor.revision ||
+      base.stateHash !== cursor.hash ||
+      (latest && (latest.incarnation !== base.incarnation || latest.revision < base.revision)) ||
+      (existing &&
+        (existing.incarnation !== base.incarnation || existing.stateHash !== base.stateHash))
+    )
+      return null;
+    if (!existing) pane.revisions.set(base.revision, held.record);
+    client.baselineRevision = base.revision;
+    client.baselineHash = base.stateHash;
+    client.historyUnloadedRows = held.historyUnloadedRows;
+    client.historyUnloadedDigest = held.historyUnloadedDigest;
+    client.historyLoadedRows = held.historyLoadedRows;
+    return { revision: base.revision, hash: base.stateHash };
+  }
+
+  /** #978: keep a closing 126 client's acknowledged base for one resume. */
+  #holdResumeBase(client: ClientState): void {
+    if (
+      this.#closed ||
+      !client.manyPane ||
+      client.reseedRequired ||
+      client.retireAfterDrain ||
+      client.captureUnavailable ||
+      client.projectionBaseline !== null ||
+      client.baselineRevision < 0 ||
+      client.baselineHash === null
+    )
+      return;
+    const record = this.#panes.get(client.paneId)?.revisions.get(client.baselineRevision);
+    const snapshot = record?.state.snapshot;
+    if (!record || !snapshot || record.update.stateHash !== client.baselineHash) return;
+    const nonce = client.negotiated.deliveryNonce;
+    this.#dropResumeBase(nonce);
+    while (this.#resumeBases.size >= TERMINAL_DELIVERY_MAX_RESUME_BASES)
+      this.#dropResumeBase(this.#resumeBases.keys().next().value!);
+    const bytes =
+      snapshot.cols *
+      (snapshot.grid.length + snapshot.history.length) *
+      TERMINAL_DELIVERY_RESUME_BYTES_PER_CELL;
+    const held: HeldBase = {
+      paneId: client.paneId,
+      deliveryWorkspaceName: client.deliveryWorkspaceName,
+      // The live pane keeps its own native backing; a held base needs none.
+      record: { ...record, nativeBacking: null },
+      representation: resumeRepresentation(client.negotiated),
+      historyUnloadedRows: client.historyUnloadedRows,
+      historyUnloadedDigest: client.historyUnloadedDigest,
+      historyLoadedRows: client.historyLoadedRows,
+      bytes,
+      timer: this.#scheduler.timer(() => {
+        if (this.#resumeBases.get(nonce) === held) this.#dropResumeBase(nonce);
+      }, TERMINAL_DELIVERY_RESUME_HOLD_MS),
+    };
+    this.#resumeBases.set(nonce, held);
+    this.#resumeBaseBytes += bytes;
+  }
+
+  #dropResumeBase(nonce: string): void {
+    const held = this.#resumeBases.get(nonce);
+    if (!held) return;
+    held.timer.cancel();
+    this.#resumeBases.delete(nonce);
+    this.#resumeBaseBytes -= held.bytes;
   }
 
   /** Capability 126: a status client is the only kind that does not want its source. */
@@ -1010,6 +1151,8 @@ export class SessionRuntimeTerminalDeliveryHub {
         (sum, client) => sum + this.#unackedBytes(client),
         0,
       ),
+      resumeBases: this.#resumeBases.size,
+      resumeBaseBytes: this.#resumeBaseBytes,
     });
   }
 
@@ -1062,6 +1205,7 @@ export class SessionRuntimeTerminalDeliveryHub {
       });
       client.retireAfterDrain = true;
     }
+    for (const nonce of [...this.#resumeBases.keys()]) this.#dropResumeBase(nonce);
     const panes = [...this.#panes.values()];
     this.#panes.clear();
     for (const pane of panes) {
@@ -3022,6 +3166,7 @@ export class SessionRuntimeTerminalDeliveryHub {
     reason: "closed" | "sink-failed" = "closed",
   ): Promise<void> {
     if (client.closed) return;
+    this.#holdResumeBase(client);
     client.closed = true;
     this.#cancelEncoding(client);
     client.resolveClosed(reason);
@@ -3676,6 +3821,19 @@ function emptyTombstone(): CachedRepresentation {
     canonicalEquivalent: false,
     history: "not-applicable",
   };
+}
+
+/** #978: what a held base's history rows depend on; a resume must negotiate the same. */
+function resumeRepresentation(
+  negotiated: Extract<TerminalDeliveryNegotiationResult, { accepted: true }>["negotiated"],
+): string {
+  return cacheKey([
+    negotiated.encoding,
+    negotiated.fallbackEncoding ?? "no-fallback",
+    negotiated.partialHistory ?? "complete",
+    negotiated.alternateScreenProjection ?? "no-projection",
+    negotiated.richPlacements ? "rich" : "plain",
+  ]);
 }
 
 function cacheKey(parts: readonly (string | number)[]): string {

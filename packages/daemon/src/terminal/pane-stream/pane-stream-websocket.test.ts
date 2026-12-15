@@ -689,7 +689,17 @@ async function connect(
     diagnosticCapabilities?: readonly ("causal-cell-v1" | "clock-bounds-v1")[];
     semanticWindowId?: string;
     retryAskedByPerson?: boolean;
-    manyPane?: { visible?: string[]; warm: string[] };
+    manyPane?: {
+      visible?: string[];
+      warm: string[];
+      resume?: {
+        pane: string;
+        deliveryNonce: string;
+        incarnation: string;
+        revision: number;
+        hash: string;
+      }[];
+    };
   } = {},
 ): Promise<{ socket: FakeSocket; requestId: string }> {
   const requestId = freshRequestId();
@@ -7756,5 +7766,80 @@ describe("capability 126: pane states at open and the buffer-pressure ladder (#9
       expect(told).toEqual([]);
       expect(opened.filter((open) => open.pane === "pane.shell")).toHaveLength(2);
     });
+  });
+});
+
+describe("#978: the resume cursor from the issue body to the ready frame", () => {
+  const cursor = {
+    pane: "pane.editor",
+    deliveryNonce: "00000000-0000-4000-8000-000000000011",
+    incarnation: "owner:0",
+    revision: 7,
+    hash: "0123456789abcdef",
+  };
+  function resumeHarness() {
+    const opened: Array<{ pane: string; resume: unknown }> = [];
+    const h = harness({
+      openTerminalDelivery: async (pane, _offer, onMessage, _workspace, ...rest) => {
+        const options = rest[0] as { resume?: { revision: number; hash: string } } | undefined;
+        opened.push({ pane, resume: options?.resume });
+        h.deliveryListeners.set(pane, onMessage as (message: never) => void);
+        return {
+          negotiation: {
+            accepted: true as const,
+            negotiated: {
+              protocolVersion: 1 as const,
+              encoding: "semantic-v1" as const,
+              richPlacements: false,
+              generation: INSTANCE,
+              deliveryNonce: "00000000-0000-4000-8000-000000000098",
+            },
+          },
+          // The hub accepts every cursor it is handed here.
+          ...(options?.resume
+            ? { resumed: { revision: options.resume.revision, hash: options.resume.hash } }
+            : {}),
+          ack: () => undefined,
+          nack: () => undefined,
+          setVisibility: () => undefined,
+          close: async () => undefined,
+        };
+      },
+    });
+    return { h, opened };
+  }
+
+  it("hands each pane only its own cursor and says resumed only on that pane's ready frame", async () => {
+    const { h, opened } = resumeHarness();
+    const { socket } = await connect(h, {
+      semanticDelivery: true,
+      protocolVersions: [1, 126],
+      manyPane: { visible: ["pane.editor", "pane.shell"], warm: [], resume: [cursor] },
+    });
+    await vi.waitFor(() => expect(socket.framesOfType("terminal-delivery-ready")).toHaveLength(2));
+    const { deliveryNonce, incarnation, revision, hash } = cursor;
+    expect(Object.fromEntries(opened.map((open) => [open.pane, open.resume]))).toEqual({
+      "pane.editor": { deliveryNonce, incarnation, revision, hash },
+      "pane.shell": undefined,
+    });
+    const ready = Object.fromEntries(
+      socket.framesOfType("terminal-delivery-ready").map((frame) => [frame.pane, frame.resumed]),
+    );
+    expect(ready).toEqual({
+      "pane.editor": { revision: 7, hash: cursor.hash },
+      "pane.shell": undefined,
+    });
+  });
+
+  it("sends no resumed field when the hub did not accept the cursor", async () => {
+    const { h } = resumeHarness();
+    const { socket } = await connect(h, {
+      semanticDelivery: true,
+      protocolVersions: [1, 126],
+      manyPane: { visible: ["pane.editor", "pane.shell"], warm: [] },
+    });
+    await vi.waitFor(() => expect(socket.framesOfType("terminal-delivery-ready")).toHaveLength(2));
+    for (const frame of socket.framesOfType("terminal-delivery-ready"))
+      expect(frame).not.toHaveProperty("resumed");
   });
 });
