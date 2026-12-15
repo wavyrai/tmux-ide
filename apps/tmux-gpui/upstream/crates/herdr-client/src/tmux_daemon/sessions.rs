@@ -95,6 +95,28 @@ impl super::owner::Owner {
         })
     }
 }
+impl super::owner::Owner {
+    /// One server's sessions for a pushed catalog's new favicon digest (card
+    /// #979). The pushed catalog, from this owner's authenticated events
+    /// socket, is what lists `scope` as online: no server list is read first.
+    pub(super) fn pushed_sessions(
+        &self,
+        scope: &ServerScope,
+        cancelled: Arc<AtomicBool>,
+    ) -> Result<Vec<Session>, Error> {
+        let mut client = ServerClient {
+            daemon: self.clone(),
+            scope: scope.clone(),
+            retired: AtomicBool::new(false),
+            request_cancelled: None,
+            prepared: std::sync::Mutex::new(None),
+        };
+        client.bind_request(cancelled);
+        let result = client.sessions();
+        client.retire();
+        result
+    }
+}
 impl ServerClient {
     pub fn scope(&self) -> &ServerScope {
         &self.scope
@@ -167,7 +189,16 @@ fn parse(bytes: &[u8], scope: &ServerScope) -> Result<Vec<Session>, Error> {
     if &resource.server != scope {
         return Err(Error::ServerChanged);
     }
-    for entry in &resource.sessions {
+    validate_rows(&resource.sessions, v2, v3)?;
+    Ok(resource.sessions)
+}
+/// The row rules of a `sessions` read at `v2`/`v3`; a pushed catalog's rows
+/// (card #979) are version 3.
+pub(super) fn validate_rows(sessions: &[Session], v2: bool, v3: bool) -> Result<(), Error> {
+    if sessions.len() > 4096 {
+        return Err(Error::ResourceFormat);
+    }
+    for entry in sessions {
         let Some(suffix) = entry.live_session_id.strip_prefix("live-session.") else {
             return Err(Error::ResourceFormat);
         };
@@ -194,7 +225,7 @@ fn parse(bytes: &[u8], scope: &ServerScope) -> Result<Vec<Session>, Error> {
             return Err(Error::ResourceFormat);
         }
     }
-    Ok(resource.sessions)
+    Ok(())
 }
 fn valid_name(value: &str) -> bool {
     !value.is_empty() && value.encode_utf16().count() <= 160

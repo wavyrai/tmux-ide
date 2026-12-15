@@ -188,3 +188,45 @@ fn agent_push_answers_only_for_the_current_route() {
     );
     fleet.invalidate().unwrap();
 }
+
+#[test]
+fn pushed_agent_rows_are_handed_over_only_for_the_current_route() {
+    let pushed = || crate::tmux_daemon::PushedAgents {
+        read_start: 9,
+        scope: crate::tmux_handoff::ServerScope {
+            server_id: "tmux-server.0123456789abcdef0123456789abcdef".into(),
+            generation: "6f1c1d0e-8a51-4b8e-9d2b-3c4f5a6b7c8d".into(),
+        },
+        live_session_id: "live-session.0123456789abcdef0123".into(),
+        workspace_name: "tmux-ide".into(),
+        observation: None,
+    };
+    let mut fleet = fleet();
+    let machine = profile();
+    fleet.reconcile(registry(&machine), "local").unwrap();
+    let current = incarnation(&fleet, &machine.id);
+    let lane = crate::tmux_daemon::CatalogWatchWorker::detached(1);
+    lane.push_detached(true);
+    lane.push_agents_detached(pushed());
+    fleet.pool.set_watch(&machine.id, lane);
+    assert!(
+        fleet
+            .agent_changes(&machine.id, uuid::Uuid::new_v4())
+            .is_empty(),
+        "a stale incarnation"
+    );
+    fleet.disconnect(&machine.id, current).unwrap();
+    assert!(
+        fleet.agent_changes(&machine.id, current).is_empty(),
+        "disconnected"
+    );
+    fleet.invalidate().unwrap();
+    let mut fleet = self::fleet();
+    fleet.reconcile(registry(&machine), "local").unwrap();
+    let current = incarnation(&fleet, &machine.id);
+    let lane = crate::tmux_daemon::CatalogWatchWorker::detached(1);
+    lane.push_agents_detached(pushed());
+    fleet.pool.set_watch(&machine.id, lane);
+    assert_eq!(fleet.agent_changes(&machine.id, current), vec![pushed()]);
+    fleet.invalidate().unwrap();
+}

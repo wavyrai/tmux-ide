@@ -150,12 +150,27 @@ pub(super) fn backdate(by: Duration) {
 }
 pub(super) fn parse(bytes: &[u8]) -> Result<Vec<ServerRegistration>, Error> {
     let resource: Resource = serde_json::from_slice(bytes).map_err(|_| Error::ResourceFormat)?;
-    if resource.version != 1 || resource.servers.len() > 4096 {
+    if resource.version != 1 {
+        return Err(Error::ResourceFormat);
+    }
+    validate(resource.servers)
+}
+/// A pushed catalog's server rows (card #979), checked as a read's are.
+pub(super) fn parse_list(values: Vec<serde_json::Value>) -> Result<Vec<ServerRegistration>, Error> {
+    validate(
+        values
+            .into_iter()
+            .map(serde_json::from_value)
+            .collect::<Result<_, _>>()
+            .map_err(|_| Error::ResourceFormat)?,
+    )
+}
+fn validate(servers: Vec<Registration>) -> Result<Vec<ServerRegistration>, Error> {
+    if servers.len() > 4096 {
         return Err(Error::ResourceFormat);
     }
     let mut seen = HashSet::new();
-    resource
-        .servers
+    servers
         .into_iter()
         .map(|entry| {
             let (server_id, label, generation) = match entry {

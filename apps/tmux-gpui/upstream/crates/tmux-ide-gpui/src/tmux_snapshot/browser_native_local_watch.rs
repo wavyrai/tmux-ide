@@ -43,6 +43,18 @@ impl Drop for Commands {
 impl Local {
     pub(super) fn watch_tick(&mut self) -> Result<(), Error> {
         if let Some(notice) = self.sources.poll_watch()? {
+            // Card #979: the daemon pushed the registry itself. With no step
+            // in flight it is applied as a read's would be, with no read;
+            // during a step (a machine change may be on its way) it is read
+            // again afterwards, as a long-poll notice is.
+            if let Ok(Some(registry)) = notice {
+                if self.stage.is_none() {
+                    self.registry_dirty = false;
+                    return self.registry_received(registry);
+                }
+                self.registry_dirty = true;
+                return Ok(());
+            }
             self.registry_dirty = true;
             if notice.is_err() {
                 self.preferences.refresh();
@@ -66,3 +78,7 @@ impl Local {
         Ok(())
     }
 }
+
+#[cfg(test)]
+#[path = "browser_native_local_watch_tests.rs"]
+mod tests;

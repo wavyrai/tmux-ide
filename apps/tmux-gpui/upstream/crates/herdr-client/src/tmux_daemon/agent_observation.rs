@@ -2,8 +2,11 @@
 use super::{Error, ServerClient};
 use crate::tmux_handoff::ServerScope;
 use serde::Deserialize;
+#[path = "agent_observation_push.rs"]
+mod push;
 #[path = "agent_observation_wire.rs"]
 mod wire;
+pub(super) use push::pushed_observation;
 pub use wire::{
     AgentActivity, ObservedChat, ObservedHarness, ObservedNativePane, ObservedPaneEndpoint,
     ObservedTeam, TeamSource as ObservedTeamSource,

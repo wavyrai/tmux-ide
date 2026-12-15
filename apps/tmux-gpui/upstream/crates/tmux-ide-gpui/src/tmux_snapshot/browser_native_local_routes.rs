@@ -75,7 +75,7 @@ impl Owner {
     }
     pub(super) fn poll_watch(
         &self,
-    ) -> Result<Option<Result<(), herdr_client::tmux_daemon::Error>>, Error> {
+    ) -> Result<Option<herdr_client::tmux_daemon::MachineWatchNotice>, Error> {
         let owned = self
             .0
             .lock()
@@ -201,6 +201,18 @@ impl Local {
             "Local".into(),
             None,
         )
+    }
+}
+#[cfg(test)]
+impl Owner {
+    /// Gives the owner `watch` as the registry watch. For tests.
+    pub(in crate::tmux_snapshot) fn install_test_watch(
+        &self,
+        watch: herdr_client::tmux_daemon::MachineWatchWorker,
+    ) {
+        if let Ok(mut owned) = self.0.lock() {
+            owned.watch = Some(watch);
+        }
     }
 }
 #[cfg(test)]
