@@ -210,6 +210,10 @@ reads or writes `~/.ssh`, and nothing runs on another machine.
   forward, which carries the protocol client's traffic) and, in the probe
   phases, `probeDescendants` (the probe's own `ssh` processes). `compare.mjs`
   compares them for SSH runs.
+- The probe names its route in its ready line (`runs[].probe.route`). A probe
+  that names no route, or another one than `--route`, fails the run. On the
+  SSH route the start line carries no `daemonRecordPath`, so the probe has no
+  local record to fall back to.
 - The harness's own setup requests (`/api/v1/tmux-servers`, promotion) go to
   the daemon directly; they are not measured.
 
@@ -256,7 +260,10 @@ Every measured phase records `history` when its measurement starts:
 `chattySeconds` (seconds of chatty output since the fixture's daemon started),
 `tmuxHistoryLines` (`#{history_size}` over the chatty panes) and, for the
 protocol client, `replicaHistoryRows` (the replica history it decoded: rows
-held plus rows not loaded, capability 122). Phases in one fixture still run at
+held plus rows not loaded, capability 122). At 4 panes the probe's chatty daemon CPU reads 7 to 11 points above
+the protocol client's at the same history position (4 of 4 runs, local and
+SSH, 15 Dec 2026); the cause is neither history nor transport, so do not read
+that gap as SSH cost. At 12 and 24 panes the two agree. Phases in one fixture still run at
 increasing positions: `steadyQuiet` starts later than `steadyChatty`. Running
 the probe on its own fixture adds about one prefill and the protocol phases'
 duration per pane count to a run.
@@ -312,7 +319,7 @@ A metric missing from either run fails, and so does a missing value (`null`) on
 either side, including null against null. `compare.mjs` prints each report's
 git head, `quick` flag and route first. It refuses a report that did not
 complete (`completed` not true, for example one with `fatal`) or has no
-comparable metrics, and a pair where one run is `--quick` and one is not (it
+comparable metrics, a report without a boolean `quick`, and a pair where one run is `--quick` and one is not (it
 prints "warning: one run is --quick and one is not" first) or whose routes
 differ; a report without `route` ran before #984 and counts as local. It exits
 2 on a refusal. It exits 1 on any FAIL and 0 only when every

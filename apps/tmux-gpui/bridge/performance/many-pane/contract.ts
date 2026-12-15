@@ -138,7 +138,13 @@ export interface ManyPaneClient {
 
 /** One line the Rust probe prints on stdout. */
 export type ProbeLine =
-  | { readonly type: "ready"; readonly panes: number; readonly openMs: number }
+  | {
+      readonly type: "ready";
+      readonly panes: number;
+      readonly openMs: number;
+      /** The route its streams took (#984); the harness fails a run whose route differs or is missing. */
+      readonly route: "local" | "ssh";
+    }
   | { readonly type: "echo"; readonly index: number; readonly latencyMs: number }
   | { readonly type: "echo-timeout"; readonly index: number }
   | { readonly type: "closed"; readonly reason: string }
@@ -156,7 +162,8 @@ export type ProbeCommand =
 
 /** What the Rust probe reads as its first stdin line. */
 export interface ProbeStart {
-  readonly daemonRecordPath: string;
+  /** The scratch daemon's record; the local route only, absent with `sshTarget`. */
+  readonly daemonRecordPath?: string;
   readonly serverId: string;
   readonly generation: string;
   readonly liveSessionId: string;

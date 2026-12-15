@@ -10,6 +10,7 @@ import { comparablesOf, compareReports, REPORT_SCHEMA } from "./stats.mjs";
 const report = (comparable, extra = {}) => ({
   schema: REPORT_SCHEMA,
   completed: true,
+  quick: false,
   comparable,
   ...extra,
 });
@@ -228,4 +229,17 @@ test("SSH-route runs add the transport's CPU to the compared metrics; local runs
   ]);
   assert.deepEqual(transport(comparablesOf([run("local")])), []);
   assert.deepEqual(transport(comparablesOf([run(undefined)])), []);
+});
+
+test("a report without a boolean quick is refused, not read as a full run", () => {
+  const runs = [metric("N4/x", "latency", 3)];
+  const full = report(runs, { quick: false });
+  const unsaid = report(runs);
+  delete unsaid.quick;
+  assert.throws(() => compareReports(unsaid, full), /run A does not say whether it was --quick/);
+  assert.throws(() => compareReports(full, unsaid), /run B does not say whether it was --quick/);
+  assert.throws(
+    () => compareReports(full, report(runs, { quick: 0 })),
+    /run B does not say whether it was --quick/,
+  );
 });

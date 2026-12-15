@@ -473,11 +473,12 @@ fn run() -> Result<(), Closed> {
     let started = Instant::now();
     // Dropped after the probe: the controller's streams dial its forward.
     let (handoff, path, remote) = open(&start)?;
+    // The route the streams took, named in the ready line so the harness can
+    // refuse a run whose probe did not take the route it asked for.
+    let route = if remote.is_some() { "ssh" } else { "local" };
     eprintln!(
-        "many-pane probe: {} route, stream via {path}, native surfaces {}, many-pane {}",
-        if remote.is_some() { "ssh" } else { "local" },
-        handoff.native_surfaces,
-        handoff.many_pane
+        "many-pane probe: {route} route, stream via {path}, native surfaces {}, many-pane {}",
+        handoff.native_surfaces, handoff.many_pane
     );
     let panes: Vec<String> = handoff.descriptor.panes.clone();
     // With 126 granted (#975) only the selected window's panes are seeded on
@@ -556,7 +557,7 @@ fn run() -> Result<(), Closed> {
                 && probe.controller.selected() == probe.target
             {
                 ready = true;
-                emit(json!({"type":"ready","panes":panes.len(),"openMs":open_ms}));
+                emit(json!({"type":"ready","panes":panes.len(),"openMs":open_ms,"route":route}));
             } else if started.elapsed() > OPEN_TIMEOUT {
                 return Err(Closed("open-timeout"));
             }

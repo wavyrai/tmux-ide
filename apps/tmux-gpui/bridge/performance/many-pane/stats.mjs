@@ -136,7 +136,8 @@ export const routeOf = (report) => report?.route ?? "local";
  * Compare two many-pane reports metric by metric. Refuses a report that is not
  * a finished benchmark run (wrong schema, `completed` not true, or no
  * comparable metrics): such a pair proves nothing, so it must not exit 0.
- * Also refuses a pair where one run is --quick and one is not, or the two took
+ * Also refuses a report without a boolean `quick`, a pair where one run is
+ * --quick and one is not, or a pair where the two took
  * different routes (#984; a report without `route` was a local run).
  * A metric in one run only fails, and so does a missing value on either side.
  *
@@ -156,6 +157,9 @@ export function compareReports(reportA, reportB) {
         `run ${name} did not complete${report.fatal ? ` (${report.fatal})` : ""}; nothing to compare`,
       );
     if (report.comparable.length === 0) throw new Error(`run ${name} has no comparable metrics`);
+    // Every harness report says; one that does not cannot be matched to the other run's plan.
+    if (typeof report.quick !== "boolean")
+      throw new Error(`run ${name} does not say whether it was --quick; nothing to compare`);
   }
   if (reportA.quick !== reportB.quick)
     throw new Error("one run is --quick and one is not; nothing to compare");

@@ -57,6 +57,7 @@ import type {
 } from "./contract.ts";
 import { ownedSsh } from "../owned-ssh.mjs";
 import { parseOptions } from "./options.mjs";
+import { probeRouteError, probeStart } from "./route.mjs";
 import { comparablesOf, cpuPercent, parseCputime, summarize } from "./stats.mjs";
 import { CHATTY_DEFAULTS, paneCommand } from "./workloads.mjs";
 
@@ -1525,7 +1526,7 @@ async function scenarioProbe(
   if (fixture.chattyClock.onSinceMs === null) await setChatty(fixture, true);
   const probe = spawnProbe(fixture, runDir, live);
   try {
-    const start: ProbeStart = {
+    const start: ProbeStart = probeStart({
       daemonRecordPath: fixture.address.daemonRecordPath,
       serverId: fixture.address.serverId,
       generation: fixture.address.generation,
@@ -1533,11 +1534,15 @@ async function scenarioProbe(
       workspaceName: fixture.address.workspaceName,
       targetPane: fixture.target.pane,
       markerPrefix: `MP${fixture.address.panes.length}r`,
-      ...(fixture.ssh ? { sshTarget: fixture.ssh.alias } : {}),
-    };
+      sshTarget: fixture.ssh?.alias ?? null,
+    });
     out.start = start;
     probe.child.stdin!.write(`${JSON.stringify(start)}\n`);
     const ready = await probe.next((line) => line.type === "ready", 60_000);
+    // The route the probe says it took; a run error when it is not the one asked for.
+    // Read as unknown: an older probe sends no route at all.
+    out.route = (ready as { route?: unknown }).route ?? null;
+    out.routeError = probeRouteError(options.route, ready);
     out.ready = {
       ...ready,
       boundary: "Rust probe's own clock: its ready line's openMs (probe start → every pane seeded)",
@@ -1896,6 +1901,7 @@ async function runCount(count: number) {
           });
           // Like the client scenarios: a failure the probe scenario caught still fails the run.
           if (typeof probe.error === "string") errors.push(`probe: ${probe.error}`);
+          else if (typeof probe.routeError === "string") errors.push(`probe: ${probe.routeError}`);
           for (const phase of ["chatty", "quiet"]) {
             const record = probe[phase] as
               | { echo?: { error?: string | null }; position?: { reached: boolean | null } }
