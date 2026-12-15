@@ -40,6 +40,7 @@ import { WorkspaceMultiplexerError } from "../lib/workspace-multiplexer-verbs.ts
 import { WorkspacePaneCreationError } from "../lib/workspace-pane-creation.ts";
 import { ownerBearerMatches } from "./owner-authority.ts";
 import { logger } from "../lib/log.ts";
+import { requestFleetFactsRead } from "./fleet-facts-trigger.ts";
 import { mountPaneStreamIssueRoute } from "./pane-stream-issue.ts";
 import {
   attachVisiblePanes,
@@ -119,6 +120,97 @@ function failure(c: Context, error: unknown): Response {
   });
   return c.json({ error: { code: "server-unavailable" } }, 503);
 }
+type SessionRowsOwner = Pick<NativeTmuxServerOwner, "catalog" | "workspaceRegistry">;
+type SessionRow = {
+  readonly session: Awaited<ReturnType<NativeTmuxServerOwner["catalog"]>>[number];
+  readonly workspaceName: string | null;
+};
+
+/**
+ * One server's live sessions with their unique workspace alias, and each
+ * session's favicon when `resolveSessionFavicon` is given. Shared by the
+ * sessions route and the #979 catalog push, so both answer the same rows.
+ */
+export async function readTmuxServerSessionRows(
+  owner: SessionRowsOwner,
+  resolveSessionFavicon: ((sessionPath: string) => Promise<SessionFavicon | null>) | null,
+): Promise<{ rows: SessionRow[]; favicons: (SessionFavicon | null)[] }> {
+  const sessions = await owner.catalog();
+  const workspaces = owner.workspaceRegistry.list();
+  const rows = sessions.map((session) => {
+    const aliases = workspaces.filter((workspace) => workspace.sessionName === session.sessionName);
+    return { session, workspaceName: aliases.length === 1 ? aliases[0]!.name : null };
+  });
+  const favicons = resolveSessionFavicon
+    ? await Promise.all(
+        sessions.map((session) => resolveSessionFavicon(session.sessionPath).catch(() => null)),
+      )
+    : [];
+  return { rows, favicons };
+}
+
+/** Version 2 (or, with `v3`, version 3) session rows within the response favicon budget. */
+export function projectTmuxServerSessionRows(
+  rows: readonly SessionRow[],
+  favicons: readonly (SessionFavicon | null)[],
+  v3: boolean,
+) {
+  let budget = SESSIONS_RESOURCE_FAVICON_BUDGET_BYTES;
+  return rows.map(({ session, workspaceName }, index) => {
+    const found = favicons[index] ?? null;
+    const favicon = found && found.size <= budget ? found : null;
+    if (favicon) budget -= favicon.size;
+    return {
+      liveSessionId: session.liveSessionId,
+      sessionName: session.sessionName,
+      workspaceName,
+      paneCount: session.paneCount,
+      windowCount: session.windowCount,
+      ...(v3 ? { largestWindowPaneCount: session.largestWindowPaneCount } : {}),
+      lastActivity: session.lastActivity,
+      favicon: favicon ? { mime: favicon.mime, data: favicon.data } : null,
+    };
+  });
+}
+
+/**
+ * The application-shell projection of one registered workspace's live
+ * session, or null when the workspace is not registered or has no snapshot.
+ * Throws stale-generation when `liveSessionId` is not the live incarnation,
+ * before or after the read. Shared by the route and the #979 agents push.
+ */
+export async function readTmuxServerApplicationShell(
+  owner: Pick<NativeTmuxServerOwner, "catalog" | "workspaceRegistry" | "terminalInventoryRuntime">,
+  workspaceName: string,
+  liveSessionId: string | undefined,
+  options: { readonly chats: boolean },
+): Promise<ReturnType<typeof projectApplicationShellResource> | null> {
+  const sessions = await owner.catalog();
+  const workspace = owner.workspaceRegistry.get(workspaceName);
+  if (!workspace) return null;
+  if (
+    !sessions.some(
+      (row) => row.sessionName === workspace.sessionName && row.liveSessionId === liveSessionId,
+    )
+  )
+    throw new TmuxServerScopeError("stale-generation");
+  // Agent lists need the same status enrichment as pane headers. Raw
+  // terminal inventory omits these facts and falls back to process activity.
+  const snapshot = await owner.terminalInventoryRuntime.discoverApplicationShellSession(
+    workspace.sessionName,
+  );
+  // Discovery can yield while a same-name session is replaced. Revalidate
+  // the captured incarnation before publishing agent metadata as current.
+  const currentSessions = await owner.catalog();
+  if (
+    !currentSessions.some(
+      (row) => row.sessionName === workspace.sessionName && row.liveSessionId === liveSessionId,
+    )
+  )
+    throw new TmuxServerScopeError("stale-generation");
+  return snapshot ? projectApplicationShellResource(snapshot, options) : null;
+}
+
 /** Owner capability is mandatory even when the ordinary local HTTP surface is open. */
 export function mountTmuxServerRoutes(app: Hono, options: TmuxServerRoutesOptions): void {
   const base = TMUX_SERVERS_API_PATH;
@@ -263,14 +355,14 @@ export function mountTmuxServerRoutes(app: Hono, options: TmuxServerRoutesOption
           request.intent.expectedDaemonInstanceId !== server.generation)
       )
         return c.json({ error: { code: "stale-generation" } }, 409);
-      return c.json(
-        await options.owners.withOwner(server, (owner) =>
-          owner.createSession(request.operationId, {
-            ...request.intent,
-            expectedDaemonInstanceId: server.generation,
-          }),
-        ),
+      const created = await options.owners.withOwner(server, (owner) =>
+        owner.createSession(request.operationId, {
+          ...request.intent,
+          expectedDaemonInstanceId: server.generation,
+        }),
       );
+      requestFleetFactsRead();
+      return c.json(created);
     }),
   );
   app.post(
@@ -391,24 +483,9 @@ export function mountTmuxServerRoutes(app: Hono, options: TmuxServerRoutesOption
       // #806: version 3 is version 2 plus the largest window's pane count.
       const v3 = c.req.query("version") === "3";
       const v2 = v3 || c.req.query("version") === "2";
-      const { rows, favicons } = await options.owners.withOwner(server, async (owner) => {
-        const sessions = await owner.catalog();
-        const workspaces = owner.workspaceRegistry.list();
-        const rows = sessions.map((session) => {
-          const aliases = workspaces.filter(
-            (workspace) => workspace.sessionName === session.sessionName,
-          );
-          return { session, workspaceName: aliases.length === 1 ? aliases[0]!.name : null };
-        });
-        const favicons = v2
-          ? await Promise.all(
-              sessions.map((session) =>
-                resolveSessionFavicon(session.sessionPath).catch(() => null),
-              ),
-            )
-          : [];
-        return { rows, favicons };
-      });
+      const { rows, favicons } = await options.owners.withOwner(server, (owner) =>
+        readTmuxServerSessionRows(owner, v2 ? resolveSessionFavicon : null),
+      );
       if (!v2)
         return c.json(
           TmuxServerSessionsResourceSchemaZ.parse({
@@ -422,27 +499,12 @@ export function mountTmuxServerRoutes(app: Hono, options: TmuxServerRoutesOption
             })),
           }),
         );
-      let budget = SESSIONS_RESOURCE_FAVICON_BUDGET_BYTES;
       const schema = v3 ? TmuxServerSessionsResourceV3SchemaZ : TmuxServerSessionsResourceV2SchemaZ;
       return c.json(
         schema.parse({
           version: v3 ? 3 : 2,
           server,
-          sessions: rows.map(({ session, workspaceName }, index) => {
-            const found = favicons[index] ?? null;
-            const favicon = found && found.size <= budget ? found : null;
-            if (favicon) budget -= favicon.size;
-            return {
-              liveSessionId: session.liveSessionId,
-              sessionName: session.sessionName,
-              workspaceName,
-              paneCount: session.paneCount,
-              windowCount: session.windowCount,
-              ...(v3 ? { largestWindowPaneCount: session.largestWindowPaneCount } : {}),
-              lastActivity: session.lastActivity,
-              favicon: favicon ? { mime: favicon.mime, data: favicon.data } : null,
-            };
-          }),
+          sessions: projectTmuxServerSessionRows(rows, favicons, v3),
         }),
       );
     }),
@@ -523,38 +585,11 @@ export function mountTmuxServerRoutes(app: Hono, options: TmuxServerRoutesOption
     route(async (c) => {
       const server = scope(c);
       const workspaceName = workspaceSchema.parse(c.req.param("workspaceName"));
-      const resource = await options.owners.withOwner(server, async (owner) => {
-        const sessions = await owner.catalog();
-        const workspace = owner.workspaceRegistry.get(workspaceName);
-        if (!workspace) return null;
-        if (
-          !sessions.some(
-            (row) =>
-              row.sessionName === workspace.sessionName &&
-              row.liveSessionId === c.req.query("liveSessionId"),
-          )
-        )
-          throw new TmuxServerScopeError("stale-generation");
-        // Agent lists need the same status enrichment as pane headers. Raw
-        // terminal inventory omits these facts and falls back to process activity.
-        const snapshot = await owner.terminalInventoryRuntime.discoverApplicationShellSession(
-          workspace.sessionName,
-        );
-        // Discovery can yield while a same-name session is replaced. Revalidate
-        // the captured incarnation before publishing agent metadata as current.
-        const currentSessions = await owner.catalog();
-        if (
-          !currentSessions.some(
-            (row) =>
-              row.sessionName === workspace.sessionName &&
-              row.liveSessionId === c.req.query("liveSessionId"),
-          )
-        )
-          throw new TmuxServerScopeError("stale-generation");
-        return snapshot
-          ? projectApplicationShellResource(snapshot, { chats: c.req.query("chats") === "1" })
-          : null;
-      });
+      const resource = await options.owners.withOwner(server, (owner) =>
+        readTmuxServerApplicationShell(owner, workspaceName, c.req.query("liveSessionId"), {
+          chats: c.req.query("chats") === "1",
+        }),
+      );
       return resource
         ? c.json({ version: 1, server, resource })
         : c.json({ error: { code: "workspace-not-found" } }, 404);
@@ -694,11 +729,11 @@ export function mountTmuxServerRoutes(app: Hono, options: TmuxServerRoutesOption
       const request = WorkspacePaneCreateMutationRequestSchemaZ.parse(await boundedJson(c.req.raw));
       if (request.expectedDaemonInstanceId !== server.generation)
         return c.json({ error: { code: "stale-generation" } }, 409);
-      return c.json(
-        await options.owners.withOwner(server, (owner) =>
-          owner.createSessionPane(liveSessionId, request),
-        ),
+      const created = await options.owners.withOwner(server, (owner) =>
+        owner.createSessionPane(liveSessionId, request),
       );
+      requestFleetFactsRead();
+      return c.json(created);
     }),
   );
   app.post(
@@ -721,6 +756,7 @@ export function mountTmuxServerRoutes(app: Hono, options: TmuxServerRoutesOption
               true,
             ),
       );
+      requestFleetFactsRead();
       return c.json(result);
     }),
   );

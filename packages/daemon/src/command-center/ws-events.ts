@@ -35,6 +35,8 @@ import {
   TerminalAttachmentSemanticPaneIdSchemaZ,
   type DaemonEventAgentTurnCompletedFrame,
   type DaemonEventClientFrame,
+  type DaemonEventPushGrant,
+  type TmuxServerScope,
   type DaemonEventResourceChangedFrame,
   type DaemonEventResourceInterest,
   type DaemonEventResourceKind,
@@ -51,6 +53,16 @@ import {
   WorkspaceResourceObserver,
   isObservableWorkspaceResource,
 } from "./workspace-resource-observer.ts";
+import {
+  FLEET_CATALOG_PUSH_COALESCE_MS,
+  ServerFleetObserverPool,
+  fleetCatalogFrame,
+  readAgentsChangedFrame,
+  readFleetCatalogPush,
+  type FleetPushSource,
+} from "./fleet-push.ts";
+import { loadSavedMachines, watchSavedMachines } from "../lib/saved-machines.ts";
+import { savedMachineSnapshot } from "./resources/saved-machine-watch.ts";
 
 const WS_OPEN = 1;
 const KEEPALIVE_INTERVAL_MS = 25_000;
@@ -84,6 +96,9 @@ interface ClientHandle {
   broadcastFleetChanged(): void;
   broadcastResourceChanged(frame: DaemonEventResourceChangedFrame): void;
   broadcastInteractionReceipt(frame: InteractionReceipt): void;
+  /** #979: the push frames this socket negotiated on its upgrade. */
+  readonly push: ReadonlySet<DaemonEventPushGrant>;
+  sendPush(frame: DaemonEventServerFrame): void;
 }
 const allClients = new Set<ClientHandle>();
 
@@ -93,6 +108,12 @@ let resourceEventSequence = 0;
 type ReplayableDaemonEventFrame = DaemonEventResourceChangedFrame | InteractionReceipt;
 let resourceEventJournal: ReplayableDaemonEventFrame[] = [];
 const resourceRevisions = new Map<string, number>();
+/**
+ * #979: journal sequences of `fleet-catalog` changes an agent flip caused.
+ * A client granted `agents` gets those as `resource.observed` (live and in
+ * replay): the `agents.changed` frame carries the change instead.
+ */
+const agentCausedSequences = new Set<number>();
 
 function useResourceEventGeneration(instanceId: string): void {
   if (resourceEventGeneration === instanceId) return;
@@ -102,6 +123,16 @@ function useResourceEventGeneration(instanceId: string): void {
   resourceEventSequence = 0;
   resourceEventJournal = [];
   resourceRevisions.clear();
+  agentCausedSequences.clear();
+}
+
+function trimResourceEventJournal(): void {
+  if (resourceEventJournal.length > RESOURCE_EVENT_JOURNAL_LIMIT) {
+    resourceEventJournal.splice(0, resourceEventJournal.length - RESOURCE_EVENT_JOURNAL_LIMIT);
+  }
+  const oldest = resourceEventJournal[0]?.sequence ?? Number.POSITIVE_INFINITY;
+  for (const sequence of agentCausedSequences)
+    if (sequence < oldest) agentCausedSequences.delete(sequence);
 }
 
 function resourceRevisionKey(
@@ -121,6 +152,8 @@ export interface ResourceChangedBroadcast {
   /** Uses the next daemon-scoped resource revision when omitted. */
   readonly revision?: number;
   readonly causeOperationId?: string | null;
+  /** #979: an agent flip caused this `fleet-catalog` change (no session row changed). */
+  readonly agentCaused?: boolean;
 }
 
 /**
@@ -158,10 +191,15 @@ export function broadcastResourceChanged(
   resourceEventSequence = frame.sequence;
   resourceRevisions.set(revisionKey, revision);
   resourceEventJournal.push(frame);
-  if (resourceEventJournal.length > RESOURCE_EVENT_JOURNAL_LIMIT) {
-    resourceEventJournal.splice(0, resourceEventJournal.length - RESOURCE_EVENT_JOURNAL_LIMIT);
-  }
+  const agentCaused = change.agentCaused === true && frame.resource === "fleet-catalog";
+  if (agentCaused) agentCausedSequences.add(frame.sequence);
+  trimResourceEventJournal();
   for (const client of allClients) client.broadcastResourceChanged(frame);
+  if (
+    frame.workspaceName === null &&
+    (frame.resource === "fleet-catalog" || frame.resource === "workspace-catalog")
+  )
+    scheduleFleetCatalogPush(agentCaused);
   return frame;
 }
 
@@ -215,12 +253,136 @@ export function broadcastInteractionReceipt(
   });
   resourceEventSequence = frame.sequence;
   resourceEventJournal.push(frame);
-  if (resourceEventJournal.length > RESOURCE_EVENT_JOURNAL_LIMIT) {
-    resourceEventJournal.splice(0, resourceEventJournal.length - RESOURCE_EVENT_JOURNAL_LIMIT);
-  }
+  trimResourceEventJournal();
   for (const client of allClients) client.broadcastInteractionReceipt(frame);
   return frame;
 }
+
+// ── #979 push ────────────────────────────────────────────────────────────
+
+let fleetPushSource: FleetPushSource | null = null;
+let catalogPushTimer: ReturnType<typeof setTimeout> | null = null;
+let catalogPushRunning = false;
+let catalogPushAgain = false;
+let catalogPushCoalesceMs = FLEET_CATALOG_PUSH_COALESCE_MS;
+const agentPushes = new Map<string, { again: boolean }>();
+const serverFleetObservers = new ServerFleetObserverPool({
+  source: () => fleetPushSource,
+  callbacks: {
+    onCatalogChanged: () => {
+      if (!resourceEventGeneration) return;
+      broadcastResourceChanged(
+        { workspaceName: null, resource: "fleet-catalog" },
+        resourceEventGeneration,
+      );
+    },
+    onAgentSessionsChanged: (server, sessions) => {
+      if (!resourceEventGeneration) return;
+      // One change per session, as the daemon's own server sends.
+      for (let index = 0; index < sessions.length; index++)
+        broadcastResourceChanged(
+          { workspaceName: null, resource: "fleet-catalog", agentCaused: true },
+          resourceEventGeneration,
+        );
+      pushAgentsChanged(server, sessions);
+    },
+  },
+});
+
+function clientsGranted(grant: DaemonEventPushGrant): ClientHandle[] {
+  return [...allClients].filter((client) => client.push.has(grant));
+}
+
+/**
+ * Coalesce global catalog changes, then read the whole catalog once and send
+ * it to every socket granted `catalog`. An agent-caused change needs no read
+ * for a socket that also gets `agents.changed`.
+ */
+function scheduleFleetCatalogPush(agentCaused: boolean): void {
+  if (!fleetPushSource) return;
+  const wanted = clientsGranted("catalog").some(
+    (client) => !agentCaused || !client.push.has("agents"),
+  );
+  if (!wanted) return;
+  if (catalogPushRunning) {
+    catalogPushAgain = true;
+    return;
+  }
+  if (catalogPushTimer) return;
+  catalogPushTimer = setTimeout(() => {
+    catalogPushTimer = null;
+    void runFleetCatalogPush();
+  }, catalogPushCoalesceMs);
+  catalogPushTimer.unref?.();
+}
+
+async function runFleetCatalogPush(): Promise<void> {
+  const source = fleetPushSource;
+  if (!source) return;
+  catalogPushRunning = true;
+  const generation = resourceEventGeneration;
+  // Taken before the read: the frame reflects every change up to here.
+  const readStart = resourceEventSequence;
+  const catalog = await readFleetCatalogPush(source).catch(() => null);
+  try {
+    if (generation === resourceEventGeneration) {
+      const frame = fleetCatalogFrame(readStart, catalog);
+      for (const client of clientsGranted("catalog")) client.sendPush(frame);
+    }
+  } finally {
+    catalogPushRunning = false;
+    if (catalogPushAgain) {
+      catalogPushAgain = false;
+      scheduleFleetCatalogPush(false);
+    }
+  }
+}
+
+/** One read per changed session; a flip during a read is followed by one more read. */
+function pushAgentsChanged(server: TmuxServerScope, sessions: readonly string[]): void {
+  const source = fleetPushSource;
+  if (!source || clientsGranted("agents").length === 0) return;
+  for (const sessionName of sessions) {
+    const key = JSON.stringify([server.serverId, server.generation, sessionName]);
+    const running = agentPushes.get(key);
+    if (running) {
+      running.again = true;
+      continue;
+    }
+    const state = { again: false };
+    agentPushes.set(key, state);
+    void (async () => {
+      try {
+        do {
+          state.again = false;
+          const generation = resourceEventGeneration;
+          const readStart = resourceEventSequence;
+          const frame = await readAgentsChangedFrame(source, server, sessionName, readStart);
+          if (frame && generation === resourceEventGeneration)
+            for (const client of clientsGranted("agents")) client.sendPush(frame);
+        } while (state.again);
+      } finally {
+        agentPushes.delete(key);
+      }
+    })();
+  }
+}
+
+/** Install the owners the catalog and agent pushes read (null detaches). */
+export function setFleetPushSource(source: FleetPushSource | null): void {
+  fleetPushSource = source;
+  serverFleetObservers.reconcile();
+}
+
+/** The registered or online servers changed: match the per-server observers. */
+export function reconcileFleetServerObservers(): void {
+  serverFleetObservers.reconcile();
+}
+
+let savedMachinesOverride: {
+  readonly read: typeof loadSavedMachines;
+  readonly watch: typeof watchSavedMachines;
+} | null = null;
 
 let projectRegistryListener: (() => void) | null = null;
 let workspaceRegistryListenerReleases: readonly (() => void)[] = [];
@@ -363,7 +525,7 @@ function broadcastAgentSessionsChanged(sessions: readonly string[]): void {
     for (const client of allClients) client.broadcastAgentStatusChanged(sessionName);
     if (resourceEventGeneration) {
       broadcastResourceChanged(
-        { workspaceName: null, resource: "fleet-catalog" },
+        { workspaceName: null, resource: "fleet-catalog", agentCaused: true },
         resourceEventGeneration,
       );
       const workspaceName = workspaceNameForSession(sessionName);
@@ -379,6 +541,8 @@ function broadcastAgentSessionsChanged(sessions: readonly string[]): void {
       }
     }
   }
+  const server = fleetPushSource?.defaultScope() ?? null;
+  if (server) pushAgentsChanged(server, sessions);
 }
 
 function broadcastAdoptedCompositionChanged(): void {
@@ -507,6 +671,8 @@ function acquireResourceObservation(
       acquireGlobalObserver("sessions"),
       acquireGlobalObserver("fleet"),
       acquireGlobalObserver("agents"),
+      // #979: every registered server, not only the daemon's own.
+      synchronous(serverFleetObservers.acquire()),
     ]);
   }
   if (interest.resource === "application-shell") {
@@ -620,7 +786,12 @@ export function buildSessionSnapshot(sessionName: string): DaemonSessionSnapshot
 export function handleWsEventsConnection(
   socket: WebSocket | WsLike,
   daemonIdentity: DaemonInstanceIdentity,
-  options: { readonly mode?: "legacy" | "semantic"; readonly ownerAuthorized?: boolean } = {},
+  options: {
+    readonly mode?: "legacy" | "semantic";
+    readonly ownerAuthorized?: boolean;
+    /** #979: grants from `negotiatePush`, the same list the 101 header announced. */
+    readonly push?: readonly DaemonEventPushGrant[];
+  } = {},
 ): void {
   useResourceEventGeneration(daemonIdentity.instanceId);
   const ws = socket as WsLike;
@@ -639,6 +810,8 @@ export function handleWsEventsConnection(
   let releaseLegacyObservation: (() => void) | null = null;
   let legacyDeliveryEnabled = options.mode !== "semantic";
   let interestMutation: Promise<void> | null = null;
+  const push = new Set<DaemonEventPushGrant>(options.push ?? []);
+  let stopMachines: (() => void) | null = null;
 
   const writer = createBoundedControlWriter(ws, () => {
     cleanup();
@@ -731,6 +904,10 @@ export function handleWsEventsConnection(
   };
 
   const broadcastResourceChangedForClient = (frame: DaemonEventResourceChangedFrame): void => {
+    if (push.has("agents") && agentCausedSequences.has(frame.sequence)) {
+      send({ type: "resource.observed", sequence: frame.sequence });
+      return;
+    }
     if (
       legacyDeliveryEnabled ||
       explicitInterestKeys.has(resourceRevisionKey(frame.workspaceName, frame.resource)) ||
@@ -779,6 +956,8 @@ export function handleWsEventsConnection(
     broadcastFleetChanged: broadcastFleetChangedForClient,
     broadcastResourceChanged: broadcastResourceChangedForClient,
     broadcastInteractionReceipt: broadcastInteractionReceiptForClient,
+    push,
+    sendPush: send,
   };
   allClients.add(clientHandle);
 
@@ -861,6 +1040,8 @@ export function handleWsEventsConnection(
     unsubWorkspaceAdded();
     unsubWorkspaceRemoved();
     maybeStopProjectRegistryListener();
+    stopMachines?.();
+    stopMachines = null;
   };
 
   const applyLegacyPreference = (legacyEvents: boolean | undefined): void => {
@@ -1025,6 +1206,40 @@ export function handleWsEventsConnection(
       eventSequence: resourceEventSequence,
     });
   }
+  if (push.has("machines")) startMachinesPush();
+
+  function startMachinesPush(): void {
+    const machines = savedMachinesOverride ?? {
+      read: loadSavedMachines,
+      watch: watchSavedMachines,
+    };
+    let sent: string | null = null;
+    const sendRegistry = (registry: Parameters<typeof savedMachineSnapshot>[0]): void => {
+      let snapshot: ReturnType<typeof savedMachineSnapshot>;
+      try {
+        snapshot = savedMachineSnapshot(registry);
+      } catch {
+        return;
+      }
+      if (snapshot.revision === sent) return;
+      sent = snapshot.revision;
+      send({ type: "machines.registry", ...snapshot });
+    };
+    try {
+      sendRegistry(machines.read());
+    } catch {
+      // An unreadable registry sends nothing; the next good write does.
+    }
+    try {
+      stopMachines = machines.watch(sendRegistry, () => undefined);
+    } catch {
+      stopMachines = null;
+    }
+    if (closed) {
+      stopMachines?.();
+      stopMachines = null;
+    }
+  }
 }
 
 /**
@@ -1048,6 +1263,36 @@ function stopFleetFactsObserver(): void {
   fleetFactsObserver = null;
 }
 
+/** Test-only: stop the per-server observers and pending catalog pushes. */
+export function _resetFleetPushForTests(): void {
+  serverFleetObservers.stop();
+  if (catalogPushTimer) clearTimeout(catalogPushTimer);
+  catalogPushTimer = null;
+  catalogPushAgain = false;
+  catalogPushCoalesceMs = FLEET_CATALOG_PUSH_COALESCE_MS;
+  agentPushes.clear();
+  fleetPushSource = null;
+  savedMachinesOverride = null;
+}
+
+/** Test-only: the coalescing window for catalog pushes. */
+export function _setFleetCatalogPushCoalesceMsForTests(ms: number): void {
+  catalogPushCoalesceMs = ms;
+}
+
+/** Test-only: one read on every per-server observer. */
+export async function _pollServerFleetObserversForTests(): Promise<readonly TmuxServerScope[]> {
+  await serverFleetObservers.runOnce();
+  return serverFleetObservers.servers();
+}
+
+/** Test-only saved-machine registry seam. */
+export function _setSavedMachinesForTests(
+  machines: { read: typeof loadSavedMachines; watch: typeof watchSavedMachines } | null,
+): void {
+  savedMachinesOverride = machines;
+}
+
 /** Test-only full reader seam; it takes precedence over the production session pin. */
 export function _setFleetFactsReadersForTests(
   readers: Pick<DaemonFleetFactsObserverOptions, "readSessions" | "readAgents"> | null,
@@ -1067,6 +1312,7 @@ export function _resetResourceEventJournalForTests(): void {
   resourceEventSequence = 0;
   resourceEventJournal = [];
   resourceRevisions.clear();
+  agentCausedSequences.clear();
 }
 
 /** Test-only deterministic observer installation barrier. */
@@ -1088,6 +1334,9 @@ export async function shutdownWsEventObservation(): Promise<void> {
   fleetObserverRefs = 0;
   _detachProjectRegistryListenerForTests();
   _stopFleetFactsObserverForTests();
+  serverFleetObservers.stop();
+  if (catalogPushTimer) clearTimeout(catalogPushTimer);
+  catalogPushTimer = null;
   const observer = workspaceResourceObserver;
   workspaceResourceObserver = null;
   await observer?.dispose();

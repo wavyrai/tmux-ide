@@ -10,6 +10,7 @@ import {
   type AgentTurnCompletion,
 } from "./agent-status-watch.ts";
 import { isVisibleFleetSession, type AgentPaneStateReading } from "./discovery.ts";
+import { onFleetFactsReadRequested } from "./fleet-facts-trigger.ts";
 
 export type FleetFactsDemand = "sessions" | "adopted" | "agents";
 
@@ -31,6 +32,10 @@ export interface DaemonFleetFactsObserverOptions {
   readonly intervalMs?: number;
   /** Interval after {@link FLEET_FACTS_UNCHANGED_TICKS_BEFORE_BACKOFF} unchanged ticks. */
   readonly idleIntervalMs?: number;
+  /** Interval after {@link FLEET_FACTS_UNCHANGED_TICKS_BEFORE_DEEP_IDLE} unchanged ticks. */
+  readonly deepIdleIntervalMs?: number;
+  /** Subscribe to {@link requestFleetFactsRead} triggers. Defaults to true. */
+  readonly readOnRequest?: boolean;
   readonly readTimeoutMs?: number;
   readonly setTimer?: (callback: () => void, delayMs: number) => ReturnType<typeof setTimeout>;
   readonly clearTimer?: (timer: ReturnType<typeof setTimeout>) => void;
@@ -67,8 +72,11 @@ export class DaemonFleetFactsObserver {
   readonly #options: DaemonFleetFactsObserverOptions;
   readonly #intervalMs: number;
   readonly #idleIntervalMs: number;
+  readonly #deepIdleIntervalMs: number;
   #unchangedTicks = 0;
   #changedThisTick = false;
+  #rereadRequested = false;
+  #releaseTrigger: (() => void) | null = null;
   readonly #setTimer: NonNullable<DaemonFleetFactsObserverOptions["setTimer"]>;
   readonly #clearTimer: NonNullable<DaemonFleetFactsObserverOptions["clearTimer"]>;
   readonly #refs = new Map<FleetFactsDemand, number>();
@@ -100,6 +108,10 @@ export class DaemonFleetFactsObserver {
       this.#intervalMs,
       options.idleIntervalMs ?? FLEET_FACTS_IDLE_POLL_MS,
     );
+    this.#deepIdleIntervalMs = Math.max(
+      this.#idleIntervalMs,
+      options.deepIdleIntervalMs ?? FLEET_FACTS_DEEP_IDLE_POLL_MS,
+    );
     this.#setTimer =
       options.setTimer ??
       ((callback, delayMs) => {
@@ -129,6 +141,8 @@ export class DaemonFleetFactsObserver {
     this.#unchangedTicks = 0;
     this.#waiters.add(waiter);
     this.#settleWaiters();
+    if (this.#options.readOnRequest !== false)
+      this.#releaseTrigger ??= onFleetFactsReadRequested(() => this.requestRead());
     this.#queueStart();
     let released = false;
     return {
@@ -157,6 +171,26 @@ export class DaemonFleetFactsObserver {
 
   runOnce(): Promise<void> {
     return this.#runOnce(false);
+  }
+
+  /**
+   * #979: read now instead of at the next tick (a tmux notification or the
+   * daemon's own mutation). A read already in flight is followed by one more,
+   * so a change made during it is not missed. Any trigger returns the poll to
+   * its base interval.
+   */
+  requestRead(): void {
+    if (this.#refs.size === 0) return;
+    this.#unchangedTicks = 0;
+    if (this.#running) {
+      this.#rereadRequested = true;
+      return;
+    }
+    if (this.#timer) {
+      this.#clearTimer(this.#timer);
+      this.#timer = null;
+    }
+    this.#queueStart();
   }
 
   #runOnce(onlyUnbaselined: boolean): Promise<void> {
@@ -196,14 +230,22 @@ export class DaemonFleetFactsObserver {
         // Back off while nothing changes (perf F6); any change resets it.
         this.#unchangedTicks = this.#changedThisTick ? 0 : this.#unchangedTicks + 1;
         this.#changedThisTick = false;
+        if (this.#rereadRequested) {
+          this.#rereadRequested = false;
+          this.#unchangedTicks = 0;
+          this.#queueStart();
+          return;
+        }
         this.#timer = this.#setTimer(
           () => {
             this.#timer = null;
             void this.runOnce();
           },
-          this.#unchangedTicks >= FLEET_FACTS_UNCHANGED_TICKS_BEFORE_BACKOFF
-            ? this.#idleIntervalMs
-            : this.#intervalMs,
+          this.#unchangedTicks >= FLEET_FACTS_UNCHANGED_TICKS_BEFORE_DEEP_IDLE
+            ? this.#deepIdleIntervalMs
+            : this.#unchangedTicks >= FLEET_FACTS_UNCHANGED_TICKS_BEFORE_BACKOFF
+              ? this.#idleIntervalMs
+              : this.#intervalMs,
         );
       },
     );
@@ -222,6 +264,9 @@ export class DaemonFleetFactsObserver {
 
   stop(): void {
     this.#generation += 1;
+    this.#releaseTrigger?.();
+    this.#releaseTrigger = null;
+    this.#rereadRequested = false;
     this.#controller?.abort();
     this.#freshness.sessions.status = "stopped";
     this.#freshness.adopted.status = "stopped";
@@ -597,6 +642,15 @@ export const FLEET_FACTS_POLL_MS = 500;
  */
 export const FLEET_FACTS_UNCHANGED_TICKS_BEFORE_BACKOFF = 10;
 export const FLEET_FACTS_IDLE_POLL_MS = 1_000;
+/**
+ * #979: after this many unchanged ticks in a row (about a minute), re-read
+ * every {@link FLEET_FACTS_DEEP_IDLE_POLL_MS}. Sessions with an open control
+ * channel still see an agent flip at once through the `@agent_state`
+ * subscription, and the daemon's own mutations trigger a read; any change or
+ * trigger returns to 500 ms.
+ */
+export const FLEET_FACTS_UNCHANGED_TICKS_BEFORE_DEEP_IDLE = 60;
+export const FLEET_FACTS_DEEP_IDLE_POLL_MS = 5_000;
 
 export const SESSION_COMPOSITION_TMUX_ARGS = [
   "list-panes",

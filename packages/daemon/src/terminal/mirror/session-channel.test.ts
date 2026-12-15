@@ -24,6 +24,7 @@ import { SessionRuntimeTerminalReplicaOwner } from "../session-runtime/terminal-
 import { createSessionRuntimeObservability } from "../session-runtime/runtime-observability.ts";
 import type { MirrorSubscribeRequest } from "./mirror-service.ts";
 import { SessionChannel } from "./session-channel.ts";
+import { onFleetFactsReadRequested } from "../../command-center/fleet-facts-trigger.ts";
 import { nativeHistoryPieceRows, nativeSeedHistoryRows } from "./native-grid-capture.ts";
 import type {
   MirrorFlowRecoveryFailureReason,
@@ -459,6 +460,37 @@ describe("terminal browser kind (#718)", () => {
     expect(rig.pendingSyncs.length).toBe(before + 1);
     await rig.channel.dispose();
   });
+});
+
+describe("fleet facts triggers (#979)", () => {
+  it("subscribes to @agent_state and asks the fleet observer to read when it changes", async () => {
+    const rig = await startedRig();
+    expect(rig.sim.written).toContain(
+      "refresh-client -B 'tmux-ide-agent-state:%*:#{@agent_state}'",
+    );
+    const requests = vi.fn();
+    const release = onFleetFactsReadRequested(requests);
+    onTestFinished(release);
+    const syncs = rig.pendingSyncs.length;
+    rig.sim.feedLines("%subscription-changed tmux-ide-agent-state $1 @1 0 %1 : working:2");
+    expect(requests).toHaveBeenCalledTimes(1);
+    // An agent flip is not a pane topology change.
+    expect(rig.pendingSyncs.length).toBe(syncs);
+    await rig.channel.dispose();
+  });
+
+  it.each(["sessions-changed", "session-renamed $1 renamed", "window-add @9", "window-close @9"])(
+    "asks the fleet observer to read on %%%s",
+    async (line) => {
+      const rig = await startedRig();
+      const requests = vi.fn();
+      const release = onFleetFactsReadRequested(requests);
+      onTestFinished(release);
+      rig.sim.feedLines(`%${line}`);
+      expect(requests).toHaveBeenCalled();
+      await rig.channel.dispose();
+    },
+  );
 });
 
 describe("chat panes (#892)", () => {
