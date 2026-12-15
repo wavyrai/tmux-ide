@@ -163,6 +163,9 @@ describe("history shift between windows of one delta chain (#994)", () => {
     const second = deriveTerminalReplicaHistory(first, 0, [frozenRow(), frozenRow()]);
     const third = deriveTerminalReplicaHistory(second, 6, []);
     expect(terminalReplicaHistoryShift(root, root)).toBe(0);
+    // The same array is no shift even when no delta ever derived it (a seed).
+    const seeded = cachedHistory(5);
+    expect(terminalReplicaHistoryShift(seeded, seeded)).toBe(0);
     expect(terminalReplicaHistoryShift(root, first)).toBe(4);
     expect(terminalReplicaHistoryShift(first, second)).toBe(0);
     expect(terminalReplicaHistoryShift(root, third)).toBe(10);
