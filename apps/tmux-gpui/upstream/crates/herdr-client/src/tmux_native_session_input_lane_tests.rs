@@ -1,5 +1,6 @@
 //! #977: acknowledgements never end the session for lack of queue room, and a
-//! commit refreshes graphics placements for its own pane only.
+//! commit refreshes graphics placements for its own pane only, and an expiry
+//! refreshes every pane.
 use super::*;
 use std::io::Write;
 
@@ -142,4 +143,68 @@ fn a_commit_refreshes_graphics_for_its_own_pane_only() {
     );
     done_tx.send(()).unwrap();
     peer.join().unwrap();
+}
+
+/// An expired image request raises a refresh of every pane, so a pane that
+/// commits nothing asks again while another pane commits.
+/// Filter with `--skip slow_`: it waits out the 3 s request timeout.
+#[test]
+fn slow_an_expired_request_is_retried_for_a_quiet_pane() {
+    let (listener, options) = fixture_panes(&["pane.a", "pane.b"]);
+    let peer = thread::spawn(move || {
+        let mut socket = accept_panes(listener, &["pane.a", "pane.b"]);
+        transaction_on(&mut socket, "pane.a", 0, false);
+        ack(&mut socket, 0);
+        transaction_on(&mut socket, "pane.b", 0, false);
+        ack(&mut socket, 0);
+        send(
+            &mut socket,
+            json!({"type":"terminal-graphics","pane":"pane.b","state":graphics_state()}),
+        );
+        let first: Value =
+            serde_json::from_str(&socket.read().unwrap().into_text().unwrap()).unwrap();
+        assert_eq!(first["type"], "terminal-graphics-request");
+        assert_eq!(first["pane"], "pane.b");
+        let started = Instant::now();
+        let mut retried = None;
+        let mut acked = 0;
+        // Pane A commits once before the request expires; pane B stays quiet.
+        let mut patched = false;
+        socket
+            .get_ref()
+            .set_read_timeout(Some(Duration::from_millis(50)))
+            .unwrap();
+        while started.elapsed() < Duration::from_secs(6) && retried.is_none() {
+            if !patched && started.elapsed() >= Duration::from_millis(1500) {
+                transaction_on(&mut socket, "pane.a", 1, false);
+                patched = true;
+            }
+            let Ok(message) = socket.read() else { continue };
+            let frame: Value = serde_json::from_str(&message.into_text().unwrap()).unwrap();
+            match frame["type"].as_str() {
+                Some("terminal-delivery-ack") => acked += 1,
+                Some("terminal-graphics-request") => retried = Some((frame, started.elapsed())),
+                _ => {}
+            }
+        }
+        (first, retried, acked)
+    });
+    let session = NativeSession::spawn_with_graphics(options, "workspace".into()).unwrap();
+    let (first, retried, acked) = loop {
+        if peer.is_finished() {
+            break peer.join().unwrap();
+        }
+        let _ = session.drain();
+        thread::sleep(Duration::from_millis(10));
+    };
+    let Some((retry, after)) = retried else {
+        panic!("pane B never asked again for its expired image");
+    };
+    assert_eq!(retry, first);
+    assert!(
+        after >= Duration::from_millis(2900),
+        "asked again after {after:?}"
+    );
+    assert_eq!(acked, 1, "pane A committed {acked} patches");
+    session.cancel();
 }
