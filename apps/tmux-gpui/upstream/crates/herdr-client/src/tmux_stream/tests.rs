@@ -5,6 +5,7 @@ mod dead_link;
 mod idle;
 mod liveness;
 mod pane_bytes;
+mod pane_fault;
 mod topology;
 mod transport;
 

@@ -57,6 +57,8 @@ pub struct Update {
     pub precise_cell_pixels: bool,
     /// Panes whose source the daemon closed: their last frame stays, read-only.
     pub unavailable: std::collections::BTreeSet<String>,
+    /// Capability 126: faulted panes, each until the daemon opens it again.
+    pub faulted: BTreeMap<String, tmux_stream::PaneFault>,
 }
 pub struct Controller {
     session: NativeSession,
@@ -558,11 +560,13 @@ impl Controller {
             paint: window.paint.clone(),
             coherent: window.coherent,
         });
+        let faulted = updates.faulted.keys().cloned().collect();
         self.actionable = selected_live(
             [
                 &updates.materializing,
                 &updates.reseeding,
                 &updates.unavailable,
+                &faulted,
             ],
             &self.selected,
         ) && self.pending_selection.is_none()
@@ -585,13 +589,17 @@ impl Controller {
             cell_pixels: updates.cell_pixels,
             precise_cell_pixels: updates.precise_cell_pixels,
             unavailable: updates.unavailable,
+            faulted: updates.faulted,
         })
     }
 }
 /// Input goes only to a pane whose last commit is current: not one materializing
 /// history, waiting for a reseed after a NACK, or closed by the daemon.
-/// The sets are the session's materializing, reseeding and unavailable panes.
-fn selected_live(sets: [&std::collections::BTreeSet<String>; 3], selected: &str) -> bool {
+/// The sets are the session's materializing, reseeding, unavailable and faulted panes.
+fn selected_live<const N: usize>(
+    sets: [&std::collections::BTreeSet<String>; N],
+    selected: &str,
+) -> bool {
     sets.iter().all(|set| !set.contains(selected))
 }
 #[cfg(test)]

@@ -325,6 +325,81 @@ describe("semantic pane-stream runtime client", () => {
     });
   });
 
+  // #976, capability 126: one pane's delivery stops and the stream stays open.
+  describe("a pane's fault", () => {
+    const NEGOTIATION = {
+      accepted: true,
+      negotiated: {
+        protocolVersion: 1,
+        encoding: "semantic-v1",
+        richPlacements: false,
+        generation: INSTANCE,
+        deliveryNonce: "00000000-0000-4000-8000-000000000126",
+      },
+    };
+    const fault = { type: "pane-fault", pane: "pane.editor", reason: "backlog", retryInMs: 0 };
+    async function open(overrides: Record<string, unknown> = {}) {
+      const socket = new FakeSocket();
+      socket.onSend = (frame) => {
+        if (frame.type !== "redeem") return;
+        queueMicrotask(() =>
+          socket.message({
+            type: "ready",
+            protocolVersion: 2,
+            daemonInstanceId: INSTANCE,
+            requestId: REQUEST,
+            panes: ["pane.editor"],
+            effectiveViewerMode: "interactive",
+          }),
+        );
+      };
+      const faults: Error[] = [];
+      const paneFaults: unknown[] = [];
+      const base = options(socket, {
+        requestInitialInputAuthority: false,
+        onFault: (error: Error) => faults.push(error),
+        onPaneFault: (frame: unknown) => paneFaults.push(frame),
+        ...overrides,
+      });
+      await openPaneStreamRuntimeClient({
+        ...base,
+        stream: {
+          ...base.stream,
+          terminalDelivery: { ...base.stream.terminalDelivery, protocolVersions: [1, 126] },
+        },
+      } as never);
+      return { socket, faults, paneFaults, base };
+    }
+
+    it("hands the frame to its handler, and the pane's next delivery is negotiated again", async () => {
+      const { socket, faults, paneFaults, base } = await open();
+      socket.message(fault);
+      expect(paneFaults).toEqual([fault]);
+      socket.message({
+        type: "terminal-delivery-ready",
+        pane: "pane.editor",
+        negotiation: NEGOTIATION,
+      });
+      expect(base.onNegotiated).toHaveBeenCalledWith("pane.editor", NEGOTIATION);
+      expect(faults).toEqual([]);
+    });
+
+    it("fails the stream when the caller gave no handler for it", async () => {
+      const { socket, faults } = await open({ onPaneFault: undefined });
+      socket.message(fault);
+      expect(faults.map((error) => error.message)).toEqual([
+        "Pane-stream sent a pane-fault without a handler",
+      ]);
+    });
+
+    it("refuses a fault for a pane outside the stream", async () => {
+      const { socket, faults, paneFaults } = await open();
+      socket.message({ ...fault, pane: "pane.ghost" });
+      expect(paneFaults).toEqual([]);
+      expect(faults.map((error) => error.message)).toEqual(["Unissued terminal pane"]);
+    });
+  });
+
   it("rejects a regressing full-layout topology epoch before publication", async () => {
     const socket = new FakeSocket();
     acceptInteractiveHandshake(socket);

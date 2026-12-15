@@ -67,6 +67,10 @@ impl Failure {
                 fault: None,
             },
             Event::Control(raw) => fault(raw.get()).unwrap_or_default(),
+            Event::PaneFault(fault) => Self {
+                pane: Some(fault.pane.clone()),
+                fault: Some("pane-fault"),
+            },
             Event::Ready(_) | Event::Topology { .. } | Event::GraphicsBinary(_) => Self::default(),
         }
     }
@@ -112,6 +116,9 @@ pub enum Outcome {
         pane: String,
         generation: String,
         delivery_nonce: String,
+        /// Capability 126 (#976): this delivery ended the pane's fault; the
+        /// panes still faulted. `None` when the pane was not faulted.
+        faults: Option<BTreeMap<String, tmux_stream::PaneFault>>,
     },
     Materializing(String),
     Ready(tmux_stream::Ready),
@@ -137,6 +144,9 @@ pub enum Outcome {
     },
     /// The daemon closed this pane's source. Other panes keep updating.
     Unavailable(String),
+    /// Capability 126: the session's faulted panes after a change: a pane
+    /// faulted, or a faulted pane got a new delivery. Others keep updating.
+    Faults(BTreeMap<String, tmux_stream::PaneFault>),
     /// The stream's pane set changed in place (capability 119). Removed panes
     /// are gone from this state; added ones wait for their delivery-ready.
     Topology {
@@ -163,6 +173,7 @@ pub struct TerminalState {
     receivers: BTreeMap<String, tmux_receiver::Receiver>,
     reseeds: BTreeMap<String, u8>,
     unavailable: BTreeSet<String>,
+    faulted: BTreeMap<String, tmux_stream::PaneFault>,
 }
 
 impl TerminalState {
@@ -211,6 +222,7 @@ impl TerminalState {
             receivers: BTreeMap::new(),
             reseeds: BTreeMap::new(),
             unavailable: BTreeSet::new(),
+            faulted: BTreeMap::new(),
         })
     }
     pub fn retire(&mut self) {
@@ -237,7 +249,7 @@ impl TerminalState {
         bytes: Vec<u8>,
         binary: bool,
     ) -> Result<Outcome, Error> {
-        if self.unavailable.contains(&pane) {
+        if self.dormant(&pane) {
             return Ok(Outcome::Pending);
         }
         let receiver = self.receivers.get_mut(&pane).ok_or(Error::Identity)?;
@@ -335,15 +347,29 @@ impl TerminalState {
                     pane.clone(),
                 )?;
                 self.receivers.insert(pane.clone(), receiver);
+                let faults = self.faulted.remove(&pane).map(|_| self.faulted.clone());
                 Ok(Outcome::Negotiated {
                     pane,
                     generation,
                     delivery_nonce,
+                    faults,
                 })
+            }
+            tmux_stream::Event::PaneFault(fault) => {
+                if !self.panes.contains(&fault.pane) {
+                    return Err(Error::Identity);
+                }
+                self.receivers.remove(&fault.pane);
+                self.reseeds.remove(&fault.pane);
+                self.faulted.insert(fault.pane.clone(), fault);
+                Ok(Outcome::Faults(self.faulted.clone()))
             }
             tmux_stream::Event::ProjectionEnvelope { pane, envelope } => {
                 if !self.alternate_screen_projection {
                     return Err(Error::Identity);
+                }
+                if self.dormant(&pane) {
+                    return Ok(Outcome::Pending);
                 }
                 self.receivers
                     .get_mut(&pane)
@@ -361,7 +387,7 @@ impl TerminalState {
                 Ok(Outcome::Pending)
             }
             tmux_stream::Event::Envelope { pane, envelope } => {
-                if self.unavailable.contains(&pane) {
+                if self.dormant(&pane) {
                     return Ok(Outcome::Pending);
                 }
                 let receiver = self.receivers.get_mut(&pane).ok_or(Error::Identity)?;
@@ -416,6 +442,7 @@ impl TerminalState {
                     self.receivers.remove(pane);
                     self.reseeds.remove(pane);
                     self.unavailable.remove(pane);
+                    self.faulted.remove(pane);
                 }
                 self.panes.clone_from(&change.panes);
                 Ok(Outcome::Topology { change, raw })
@@ -433,6 +460,11 @@ impl TerminalState {
                 Ok(Outcome::Control(value))
             }
         }
+    }
+    /// A pane whose events are dropped: its source closed, or it faulted and
+    /// waits for a new delivery.
+    fn dormant(&self, pane: &str) -> bool {
+        self.unavailable.contains(pane) || self.faulted.contains_key(pane)
     }
     /// A source-closed fault for one pane retires only that pane, until no pane is
     /// left. Any other fault, or one without a known pane, fails the stream.

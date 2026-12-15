@@ -386,6 +386,14 @@ impl Active {
             eprintln!("{}", input_report_line(&report));
         }
         state.unavailable_panes = update.unavailable.iter().cloned().collect();
+        state.faulted_panes = (update.faulted.iter())
+            .map(|(pane, fault)| {
+                (
+                    pane.clone(),
+                    crate::tmux_snapshot::pane_chrome::fault_note(fault),
+                )
+            })
+            .collect();
         let prior_split = state.split_layout.clone();
         let prior_gesture = state.split_gesture.clone();
         if let Some(event) = self.owner.poll(&mut self.controller, now)? {

@@ -17,6 +17,7 @@ import {
   PANE_STREAM_READER_CAPABILITY_VERSION,
   PANE_STREAM_READER_TOPOLOGY_BUNDLE_CAPABILITY_VERSION,
   PANE_STREAM_TOPOLOGY_IN_PLACE_CAPABILITY_VERSION,
+  PANE_STREAM_MANY_PANE_CAPABILITY_VERSION,
   PANE_STREAM_REDEEM_PATH,
   PANE_STREAM_WEBSOCKET_SUBPROTOCOL,
   PaneStreamServerFrameSchemaZ,
@@ -486,6 +487,8 @@ function harness(
     withoutGrantAmendment?: boolean;
     openRetryDelaysMs?: readonly number[];
     deferredPaneRetryDelaysMs?: readonly number[];
+    paneReopenDelaysMs?: readonly number[];
+    paneBacklogDeadlineMs?: number;
     /** Build the coordinator without the option, so production's delays apply. */
     productionDeferredDelays?: boolean;
     graphics?: import("../session-runtime/terminal-delivery-hub.ts").TerminalDeliveryGraphics;
@@ -560,6 +563,10 @@ function harness(
     deferredPaneRetryDelaysMs: options.productionDeferredDelays
       ? undefined
       : (options.deferredPaneRetryDelaysMs ?? []),
+    ...(options.paneReopenDelaysMs ? { paneReopenDelaysMs: options.paneReopenDelaysMs } : {}),
+    ...(options.paneBacklogDeadlineMs === undefined
+      ? {}
+      : { paneBacklogDeadlineMs: options.paneBacklogDeadlineMs }),
     nativeSurfaces: options.nativeSurfaces,
     localImages: options.localImages,
     daemonInstanceId: INSTANCE,
@@ -2665,6 +2672,7 @@ describe("PaneStreamAdmissionCoordinator", () => {
       openFailsFor: string[] = [],
       withoutGrantAmendment = false,
       openDelayMs: Record<string, number> = {},
+      openError: () => Error = () => new Error("delivery unavailable"),
     ) {
       const closed: string[] = [];
       const opened: string[] = [];
@@ -2672,7 +2680,7 @@ describe("PaneStreamAdmissionCoordinator", () => {
         panes,
         withoutGrantAmendment,
         openTerminalDelivery: async (pane, _offer, onMessage) => {
-          if (openFailsFor.includes(pane)) throw new Error("delivery unavailable");
+          if (openFailsFor.includes(pane)) throw openError();
           const delayMs = openDelayMs[pane] ?? 0;
           if (delayMs > 0) await new Promise((resolve) => setTimeout(resolve, delayMs));
           opened.push(pane);
@@ -3238,6 +3246,61 @@ describe("PaneStreamAdmissionCoordinator", () => {
       // The transport's grant was extended by the daemon before the delivery opened.
       expect(h.grantAmendments).toEqual([{ added: ["pane.three"], removed: [] }]);
       expect(socket.closed).toBeNull();
+    });
+
+    it("with 126, adds a pane whose delivery does not open as faulted and keeps the stream", async () => {
+      const { h, opened } = topologyHarness(["pane.one", "pane.two"], ["pane.three"]);
+      const socket = await open(
+        h,
+        ["pane.one", "pane.two"],
+        [...IN_PLACE, PANE_STREAM_MANY_PANE_CAPABILITY_VERSION],
+      );
+      const before = socket.frames.length;
+      change(h, ["pane.one", "pane.two", "pane.three"]);
+      await vi.waitFor(() => expect(socket.framesOfType("pane-fault")).toHaveLength(1));
+      expect(types(socket, before)).toEqual(["topology", "layout-snapshot", "pane-fault"]);
+      expect(socket.framesOfType("topology")[0]).toMatchObject({ added: ["pane.three"] });
+      // Production's first reopen wait.
+      expect(socket.framesOfType("pane-fault")[0]).toEqual({
+        type: "pane-fault",
+        pane: "pane.three",
+        reason: "open-failed",
+        retryInMs: 1_000,
+      });
+      expect(opened).toEqual(["pane.one", "pane.two"]);
+      expect(h.grantAmendments).toEqual([{ added: ["pane.three"], removed: [] }]);
+      expect(socket.closed).toBeNull();
+      socket.close();
+    });
+
+    it("with 126, still closes when an added pane is refused authority", async () => {
+      const { h } = topologyHarness(
+        ["pane.one", "pane.two"],
+        ["pane.three"],
+        false,
+        {},
+        () => new SessionRuntimeControllerLeaseError("invalid-source-pane-binding", "outside"),
+      );
+      const socket = await open(
+        h,
+        ["pane.one", "pane.two"],
+        [...IN_PLACE, PANE_STREAM_MANY_PANE_CAPABILITY_VERSION],
+      );
+      change(h, ["pane.one", "pane.two", "pane.three"]);
+      await vi.waitFor(() =>
+        expect(socket.closed).toEqual({ code: 1012, reason: "topology-changed" }),
+      );
+      expect(socket.framesOfType("pane-fault")).toEqual([]);
+    });
+
+    it("without 126, closes as before when an added pane's delivery does not open", async () => {
+      const { h } = topologyHarness(["pane.one", "pane.two"], ["pane.three"]);
+      const socket = await open(h, ["pane.one", "pane.two"]);
+      change(h, ["pane.one", "pane.two", "pane.three"]);
+      await vi.waitFor(() =>
+        expect(socket.closed).toEqual({ code: 1012, reason: "topology-changed" }),
+      );
+      expect(socket.framesOfType("pane-fault")).toEqual([]);
     });
 
     it("closes as before when the transport cannot extend its grant", async () => {
@@ -5766,10 +5829,12 @@ describe("a step of the opening that fails", () => {
     failures: number,
     error: () => Error = () => new Error("tmux timed out"),
     deferredPaneRetryDelaysMs: readonly number[] = [],
+    extra: Parameters<typeof harness>[0] = {},
   ) {
     const attempts = new Map<string, number>();
     const closedDeliveries: string[] = [];
     const h = harness({
+      ...extra,
       panes: ["pane.one", "pane.two"],
       openRetryDelaysMs: [1, 1],
       deferredPaneRetryDelaysMs,
@@ -6381,6 +6446,559 @@ describe("a step of the opening that fails", () => {
     await vi.waitFor(() => expect(socket.framesOfType("terminal-delivery-ready")).toHaveLength(2));
     expect(socket.closed).toBeNull();
     expect(describe.mock.calls.length).toBeGreaterThanOrEqual(3);
+  });
+
+  describe("one pane's trouble stays in that pane (capability 126)", () => {
+    const MANY_PANE = [
+      1,
+      PANE_STREAM_TOPOLOGY_IN_PLACE_CAPABILITY_VERSION,
+      PANE_STREAM_MANY_PANE_CAPABILITY_VERSION,
+    ];
+    const open = (
+      h: ReturnType<typeof harness>,
+      viewerMode: "read-only" | "interactive" = "read-only",
+    ) =>
+      connect(h, {
+        panes: ["pane.one", "pane.two"],
+        semanticDelivery: true,
+        protocolVersions: MANY_PANE,
+        allowStartupClose: true,
+        viewerMode,
+      });
+    const sourceClosed = {
+      type: "terminal.delivery.fault",
+      reason: "source-closed",
+      message: "still streaming",
+      deliveryNonce: negotiation.negotiated.deliveryNonce,
+    } as never;
+    function paneFrames(socket: FakeSocket, pane: string) {
+      return socket.frames.filter((frame) => (frame as { pane?: string }).pane === pane) as Array<{
+        type: string;
+        pane: string;
+        [key: string]: unknown;
+      }>;
+    }
+
+    it("faults a pane that never opens and keeps the other pane streaming", async () => {
+      const logged = vi.spyOn(logger, "info").mockImplementation(() => {});
+      onTestFinished(() => logged.mockRestore());
+      const { h, attempts } = flaky(99, undefined, [1, 1], { paneReopenDelaysMs: [1, 2] });
+      const { socket } = await open(h);
+      await vi.waitFor(() => expect(attempts.get("pane.two")).toBeGreaterThanOrEqual(6));
+      expect(socket.closed).toBeNull();
+      expect(socket.framesOfType("pane-fault")[0]).toEqual({
+        type: "pane-fault",
+        pane: "pane.two",
+        reason: "open-failed",
+        retryInMs: 1,
+      });
+      // The last delay repeats: the backoff stops growing at its cap.
+      expect(
+        socket
+          .framesOfType("pane-fault")
+          .slice(2)
+          .map((frame) => frame.retryInMs),
+      ).toEqual(Array(socket.framesOfType("pane-fault").length - 2).fill(2));
+      h.deliveryListeners.get("pane.one")!(sourceClosed);
+      expect(paneFrames(socket, "pane.one").map(({ type }) => type)).toEqual([
+        "terminal-delivery-ready",
+        "terminal-delivery-fault",
+      ]);
+      for (const frame of socket.frames)
+        expect(PaneStreamServerFrameSchemaZ.safeParse(frame).success).toBe(true);
+      socket.close();
+    });
+
+    it("announces the faulted pane once a later try opens it", async () => {
+      const { h, attempts } = flaky(5, undefined, [], { paneReopenDelaysMs: [1] });
+      const { socket } = await open(h);
+      await vi.waitFor(() =>
+        expect(socket.framesOfType("terminal-delivery-ready").map(({ pane }) => pane)).toEqual([
+          "pane.one",
+          "pane.two",
+        ]),
+      );
+      expect(attempts.get("pane.two")).toBe(6);
+      expect(socket.framesOfType("pane-fault")).toHaveLength(3);
+      expect(socket.closed).toBeNull();
+      socket.close();
+    });
+
+    it("faults a held pane with its hold, and tries it again only when the hold ends", async () => {
+      const { h, attempts } = flaky(
+        99,
+        () => new MirrorPaneHeldError({ retryInMs: 12_000, why: "too-large" }),
+        [1, 1],
+        { paneReopenDelaysMs: [1] },
+      );
+      const { socket } = await open(h);
+      await vi.waitFor(() => expect(socket.framesOfType("pane-fault")).toHaveLength(1));
+      expect(socket.framesOfType("pane-fault")[0]).toEqual({
+        type: "pane-fault",
+        pane: "pane.two",
+        reason: "held",
+        why: "too-large",
+        retryInMs: 12_000,
+      });
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(attempts.get("pane.two")).toBe(1);
+      expect(socket.framesOfType("terminal-delivery-ready").map(({ pane }) => pane)).toEqual([
+        "pane.one",
+      ]);
+      expect(socket.closed).toBeNull();
+      socket.close();
+    });
+
+    it("keeps the stream open when every pane faulted", async () => {
+      const h = harness({
+        panes: ["pane.one", "pane.two"],
+        paneReopenDelaysMs: [60_000],
+        openTerminalDelivery: async () => {
+          throw new Error("tmux timed out");
+        },
+      });
+      const { socket } = await open(h);
+      await vi.waitFor(() => expect(socket.framesOfType("pane-fault")).toHaveLength(2));
+      expect(socket.framesOfType("layout-snapshot")).toHaveLength(1);
+      expect(socket.closed).toBeNull();
+      socket.close();
+    });
+
+    it("still closes for a refusal of authority", async () => {
+      const { h } = flaky(
+        99,
+        () =>
+          new SessionRuntimeControllerLeaseError(
+            "invalid-source-pane-binding",
+            "outside the grant",
+          ),
+        [1],
+        { paneReopenDelaysMs: [1] },
+      );
+      const { socket } = await open(h);
+      await vi.waitFor(() =>
+        expect(socket.closed).toEqual({ code: 1011, reason: "stream-unavailable" }),
+      );
+      expect(socket.framesOfType("pane-fault")).toEqual([]);
+    });
+
+    function droppable(extra: Parameters<typeof harness>[0] = {}) {
+      const opens: Array<{
+        pane: string;
+        nonce: string;
+        send: (message: never) => unknown;
+        retire: (reason: "closed" | "sink-failed") => void;
+      }> = [];
+      const closedDeliveries: string[] = [];
+      const h = harness({
+        panes: ["pane.one", "pane.two"],
+        paneReopenDelaysMs: [1],
+        ...extra,
+        openTerminalDelivery: async (pane, _offer, onMessage) => {
+          const nonce = randomUUID();
+          let retire!: (reason: "closed" | "sink-failed") => void;
+          const closed = new Promise<"closed" | "sink-failed">((resolve) => {
+            retire = resolve;
+          });
+          opens.push({ pane, nonce, send: onMessage as (message: never) => unknown, retire });
+          return {
+            closed,
+            negotiation: {
+              ...negotiation,
+              negotiated: { ...negotiation.negotiated, deliveryNonce: nonce },
+            },
+            ack: vi.fn(),
+            nack: vi.fn(),
+            setVisibility: vi.fn(),
+            close: async () => {
+              closedDeliveries.push(pane);
+              retire("closed");
+            },
+          };
+        },
+      });
+      const latest = (pane: string) => opens.filter((open) => open.pane === pane).at(-1)!;
+      return { h, opens, latest, closedDeliveries };
+    }
+    const chunk = (bytes: number) =>
+      ({
+        type: "terminal.delivery.chunk",
+        transactionId: randomUUID(),
+        index: 0,
+        bytes: new Uint8Array(bytes),
+      }) as never;
+
+    it("drops and reseeds only the pane whose sink failed", async () => {
+      const { h, opens, latest, closedDeliveries } = droppable();
+      const { socket } = await open(h);
+      await vi.waitFor(() =>
+        expect(socket.framesOfType("terminal-delivery-ready")).toHaveLength(2),
+      );
+      const first = latest("pane.one");
+      first.retire("sink-failed");
+      await vi.waitFor(() =>
+        expect(socket.framesOfType("terminal-delivery-ready").map(({ pane }) => pane)).toEqual([
+          "pane.one",
+          "pane.two",
+          "pane.one",
+        ]),
+      );
+      expect(socket.framesOfType("pane-fault")).toEqual([
+        { type: "pane-fault", pane: "pane.one", reason: "sink-failed", retryInMs: 0 },
+      ]);
+      expect(socket.closed).toBeNull();
+      expect(closedDeliveries).toEqual(["pane.one"]);
+      // The sibling kept its delivery and still streams.
+      expect(opens.filter(({ pane }) => pane === "pane.two")).toHaveLength(1);
+      latest("pane.two").send(sourceClosed);
+      expect(paneFrames(socket, "pane.two").at(-1)?.type).toBe("terminal-delivery-fault");
+      // A late ACK for the dropped delivery is dropped, not a protocol error.
+      socket.message({
+        type: "terminal-delivery-ack",
+        ack: {
+          type: "terminal.delivery.ack",
+          workspaceName: "workspace.alpha",
+          semanticPaneId: "pane.one",
+          generation: INSTANCE,
+          incarnation: `${INSTANCE}:0`,
+          deliveryNonce: first.nonce,
+          transactionId: randomUUID(),
+          canonicalRevision: 0,
+          canonicalStateHash: "1111111111111111",
+          representationHash: "2222222222222222",
+        },
+      });
+      await Promise.resolve();
+      expect(socket.framesOfType("error")).toEqual([]);
+      expect(socket.closed).toBeNull();
+      // A second failure soon after waits on the backoff.
+      latest("pane.one").retire("sink-failed");
+      await vi.waitFor(() => expect(socket.framesOfType("pane-fault")).toHaveLength(2));
+      expect(socket.framesOfType("pane-fault")[1]).toMatchObject({ retryInMs: 1 });
+      socket.close();
+    });
+
+    it("reopens alone a pane whose delivery the hub ended as too large", async () => {
+      const { h, opens, latest, closedDeliveries } = droppable();
+      const { socket } = await open(h);
+      await vi.waitFor(() =>
+        expect(socket.framesOfType("terminal-delivery-ready")).toHaveLength(2),
+      );
+      const first = latest("pane.one");
+      first.send({
+        type: "terminal.delivery.fault",
+        reason: "state-too-large",
+        message: "Terminal source exceeded the pending update budget; reopen for a fresh snapshot",
+        deliveryNonce: first.nonce,
+      } as never);
+      await vi.waitFor(() =>
+        expect(socket.framesOfType("terminal-delivery-ready").map(({ pane }) => pane)).toEqual([
+          "pane.one",
+          "pane.two",
+          "pane.one",
+        ]),
+      );
+      expect(socket.framesOfType("pane-fault")).toEqual([
+        { type: "pane-fault", pane: "pane.one", reason: "backlog", retryInMs: 0 },
+      ]);
+      // The new delivery stands in for the ended one; the client never sees it end.
+      expect(socket.framesOfType("terminal-delivery-fault")).toEqual([]);
+      expect(closedDeliveries).toEqual(["pane.one"]);
+      expect(opens.filter(({ pane }) => pane === "pane.two")).toHaveLength(1);
+      expect(socket.closed).toBeNull();
+      socket.close();
+    });
+
+    it("without 126, passes the hub's too-large fault on as before", async () => {
+      const { h, opens, latest } = droppable();
+      const { socket } = await connect(h, {
+        panes: ["pane.one", "pane.two"],
+        semanticDelivery: true,
+        protocolVersions: [1, PANE_STREAM_TOPOLOGY_IN_PLACE_CAPABILITY_VERSION],
+        allowStartupClose: true,
+        viewerMode: "read-only",
+      });
+      await vi.waitFor(() =>
+        expect(socket.framesOfType("terminal-delivery-ready")).toHaveLength(2),
+      );
+      const first = latest("pane.one");
+      first.send({
+        type: "terminal.delivery.fault",
+        reason: "state-too-large",
+        message: "Terminal source exceeded the pending update budget; reopen for a fresh snapshot",
+        deliveryNonce: first.nonce,
+      } as never);
+      await vi.waitFor(() =>
+        expect(socket.framesOfType("terminal-delivery-fault")).toHaveLength(1),
+      );
+      expect(socket.framesOfType("pane-fault")).toEqual([]);
+      expect(opens.filter(({ pane }) => pane === "pane.one")).toHaveLength(1);
+      socket.close();
+    });
+
+    it("starts the backoff afresh once a reopened delivery has lived 30 s", async () => {
+      let clock = 1_000_000;
+      const { h, latest } = droppable({ now: () => clock, paneReopenDelaysMs: [5_000] });
+      const { socket } = await open(h);
+      await vi.waitFor(() =>
+        expect(socket.framesOfType("terminal-delivery-ready")).toHaveLength(2),
+      );
+      latest("pane.one").retire("sink-failed");
+      await vi.waitFor(() =>
+        expect(socket.framesOfType("terminal-delivery-ready")).toHaveLength(3),
+      );
+      clock += 30_000;
+      latest("pane.one").retire("sink-failed");
+      await vi.waitFor(() =>
+        expect(socket.framesOfType("terminal-delivery-ready")).toHaveLength(4),
+      );
+      expect(socket.framesOfType("pane-fault").map(({ retryInMs }) => retryInMs)).toEqual([0, 0]);
+      latest("pane.one").retire("sink-failed");
+      await vi.waitFor(() => expect(socket.framesOfType("pane-fault")).toHaveLength(3));
+      expect(socket.framesOfType("pane-fault")[2]).toMatchObject({ retryInMs: 5_000 });
+      socket.close();
+    });
+
+    it("drops and reseeds only the pane over its backlog cap", async () => {
+      const { h, opens, latest } = droppable({
+        paneBacklogDeadlineMs: 20,
+        budgets: {
+          "ws-send-buffer": { maxOutstanding: 1024, resumeAt: 0 },
+          "renderer-backlog": { maxOutstanding: 512, resumeAt: 128 },
+        },
+      });
+      const { socket } = await open(h);
+      await vi.waitFor(() =>
+        expect(socket.framesOfType("terminal-delivery-ready")).toHaveLength(2),
+      );
+      // The socket never drains: pane.one goes far past its credit, pane.two
+      // sends a little and stays under it.
+      const stale = latest("pane.one");
+      let stalled = false;
+      void Promise.resolve(stale.send(chunk(4096))).then(() => {
+        stalled = true;
+      });
+      await latest("pane.two").send(chunk(16));
+      await vi.waitFor(() =>
+        expect(socket.framesOfType("pane-fault")).toEqual([
+          { type: "pane-fault", pane: "pane.one", reason: "backlog", retryInMs: 0 },
+        ]),
+      );
+      await vi.waitFor(() =>
+        expect(opens.filter(({ pane }) => pane === "pane.one")).toHaveLength(2),
+      );
+      await vi.waitFor(() =>
+        expect(socket.framesOfType("terminal-delivery-ready")).toHaveLength(3),
+      );
+      expect(stalled).toBe(true);
+      await latest("pane.two").send(chunk(16));
+      expect(
+        paneFrames(socket, "pane.two").filter(({ type }) => type === "terminal-delivery-chunk"),
+      ).toHaveLength(2);
+      // The dropped delivery sends nothing more.
+      const before = paneFrames(socket, "pane.one").length;
+      await stale.send(chunk(16));
+      expect(paneFrames(socket, "pane.one")).toHaveLength(before);
+      expect(socket.closed).toBeNull();
+      socket.close();
+    });
+
+    it("takes input for a pane again once it reopens, in sequence after the dropped keys", async () => {
+      const { h } = flaky(3, undefined, [], { paneReopenDelaysMs: [100] });
+      const { socket } = await open(h, "interactive");
+      await vi.waitFor(() => expect(socket.framesOfType("pane-fault")).toHaveLength(1));
+      socket.message({ type: "input", kind: "text", pane: "pane.two", seq: 1, data: "lost" });
+      await vi.waitFor(() =>
+        expect(socket.framesOfType("terminal-delivery-ready").map(({ pane }) => pane)).toEqual([
+          "pane.one",
+          "pane.two",
+        ]),
+      );
+      socket.message({ type: "input", kind: "text", pane: "pane.two", seq: 2, data: "kept" });
+      await vi.waitFor(() => expect(socket.framesOfType("input-ack")).toHaveLength(1));
+      expect(socket.framesOfType("input-ack")[0]).toMatchObject({ pane: "pane.two" });
+      expect(socket.framesOfType("error")).toEqual([]);
+      expect(socket.closed).toBeNull();
+      socket.close();
+    });
+
+    it("stops replaying a delivery's early messages once its pane is dropped", async () => {
+      let opens = 0;
+      const h = harness({
+        panes: ["pane.one"],
+        paneReopenDelaysMs: [60_000],
+        paneBacklogDeadlineMs: 20,
+        budgets: {
+          "ws-send-buffer": { maxOutstanding: 1024, resumeAt: 0 },
+          "renderer-backlog": { maxOutstanding: 512, resumeAt: 128 },
+        },
+        openTerminalDelivery: async (_pane, _offer, onMessage) => {
+          opens += 1;
+          // The first delivery has two large messages before it is announced.
+          if (opens === 1) for (let i = 0; i < 2; i++) void onMessage(chunk(4096));
+          return {
+            negotiation,
+            ack: vi.fn(),
+            nack: vi.fn(),
+            setVisibility: vi.fn(),
+            close: async () => undefined,
+          };
+        },
+      });
+      const { socket } = await connect(h, {
+        panes: ["pane.one"],
+        semanticDelivery: true,
+        protocolVersions: MANY_PANE,
+        allowStartupClose: true,
+      });
+      await vi.waitFor(() => expect(socket.framesOfType("pane-fault")).toHaveLength(1));
+      await vi.waitFor(() => expect(opens).toBe(2));
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      const kinds = socket.frames.map((frame) => (frame as { type: string }).type);
+      const fault = kinds.indexOf("pane-fault");
+      expect(kinds.filter((kind) => kind === "terminal-delivery-chunk")).toHaveLength(1);
+      expect(kinds.slice(fault)).not.toContain("terminal-delivery-chunk");
+      expect(socket.closed).toBeNull();
+      socket.close();
+    });
+
+    it("opens a pane again when it is dropped while its reopen replays", async () => {
+      let opens = 0;
+      const listeners: Array<(message: never) => unknown> = [];
+      const h = harness({
+        panes: ["pane.one"],
+        paneReopenDelaysMs: [150],
+        paneBacklogDeadlineMs: 20,
+        budgets: {
+          "ws-send-buffer": { maxOutstanding: 1024, resumeAt: 0 },
+          "renderer-backlog": { maxOutstanding: 512, resumeAt: 128 },
+        },
+        openTerminalDelivery: async (_pane, _offer, onMessage) => {
+          opens += 1;
+          listeners.push(onMessage as (message: never) => unknown);
+          // The first reopen has two large messages before it is announced:
+          // its replay runs past the backlog deadline.
+          if (opens === 2) for (let i = 0; i < 2; i++) void onMessage(chunk(4096));
+          return {
+            negotiation,
+            ack: vi.fn(),
+            nack: vi.fn(),
+            setVisibility: vi.fn(),
+            close: async () => undefined,
+          };
+        },
+      });
+      const { socket } = await connect(h, {
+        panes: ["pane.one"],
+        semanticDelivery: true,
+        protocolVersions: MANY_PANE,
+        allowStartupClose: true,
+      });
+      await vi.waitFor(() =>
+        expect(socket.framesOfType("terminal-delivery-ready")).toHaveLength(1),
+      );
+      listeners[0]!({
+        type: "terminal.delivery.fault",
+        reason: "state-too-large",
+        message: "Terminal source exceeded the pending update budget; reopen for a fresh snapshot",
+        deliveryNonce: negotiation.negotiated.deliveryNonce,
+      } as never);
+      await vi.waitFor(() => expect(socket.framesOfType("pane-fault")).toHaveLength(2));
+      // The second fault told the client to expect the pane again in 150 ms,
+      // and the reopen keeps that wait.
+      expect(socket.framesOfType("pane-fault").map(({ retryInMs }) => retryInMs)).toEqual([0, 150]);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(opens).toBe(2);
+      await vi.waitFor(() => expect(opens).toBe(3));
+      await vi.waitFor(() =>
+        expect(socket.framesOfType("terminal-delivery-ready")).toHaveLength(3),
+      );
+      expect(socket.closed).toBeNull();
+      socket.close();
+    });
+
+    it("still fails with a protocol error for a nonce it never issued, after a drop", async () => {
+      const { h, latest } = droppable();
+      const { socket } = await open(h);
+      await vi.waitFor(() =>
+        expect(socket.framesOfType("terminal-delivery-ready")).toHaveLength(2),
+      );
+      latest("pane.one").retire("sink-failed");
+      await vi.waitFor(() =>
+        expect(socket.framesOfType("terminal-delivery-ready")).toHaveLength(3),
+      );
+      socket.message({
+        type: "terminal-delivery-ack",
+        ack: {
+          type: "terminal.delivery.ack",
+          workspaceName: "workspace.alpha",
+          semanticPaneId: "pane.one",
+          generation: INSTANCE,
+          incarnation: `${INSTANCE}:0`,
+          deliveryNonce: randomUUID(),
+          transactionId: randomUUID(),
+          canonicalRevision: 0,
+          canonicalStateHash: "1111111111111111",
+          representationHash: "2222222222222222",
+        },
+      });
+      await vi.waitFor(() => expect(socket.closed?.reason).toBe("protocol-error"));
+    });
+
+    it("closes the stream for a refusal of authority while a pane reopens, and tries no more", async () => {
+      let paneOneOpens = 0;
+      let retire!: (reason: "closed" | "sink-failed") => void;
+      const h = harness({
+        panes: ["pane.one", "pane.two"],
+        paneReopenDelaysMs: [1],
+        openTerminalDelivery: async (pane) => {
+          if (pane === "pane.one") {
+            paneOneOpens += 1;
+            if (paneOneOpens > 1)
+              throw new SessionRuntimeControllerLeaseError(
+                "invalid-source-pane-binding",
+                "outside the grant",
+              );
+          }
+          const closed = new Promise<"closed" | "sink-failed">((resolve) => {
+            if (pane === "pane.one") retire = resolve;
+          });
+          return {
+            closed,
+            negotiation,
+            ack: vi.fn(),
+            nack: vi.fn(),
+            setVisibility: vi.fn(),
+            close: async () => undefined,
+          };
+        },
+      });
+      const { socket } = await open(h);
+      await vi.waitFor(() =>
+        expect(socket.framesOfType("terminal-delivery-ready")).toHaveLength(2),
+      );
+      retire("sink-failed");
+      await vi.waitFor(() =>
+        expect(socket.closed).toEqual({ code: 1011, reason: "stream-unavailable" }),
+      );
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(paneOneOpens).toBe(2);
+      expect(socket.framesOfType("pane-fault")).toEqual([
+        { type: "pane-fault", pane: "pane.one", reason: "sink-failed", retryInMs: 0 },
+      ]);
+    });
+
+    it("drops input for a faulted pane instead of closing the stream", async () => {
+      const { h } = flaky(99, undefined, [], { paneReopenDelaysMs: [60_000] });
+      const { socket } = await open(h, "interactive");
+      await vi.waitFor(() => expect(socket.framesOfType("pane-fault")).toHaveLength(1));
+      socket.message({ type: "input", kind: "text", pane: "pane.two", seq: 1, data: "x" });
+      socket.message({ type: "input", kind: "text", pane: "pane.one", seq: 1, data: "y" });
+      await vi.waitFor(() => expect(socket.framesOfType("input-ack")).toHaveLength(1));
+      expect(socket.framesOfType("error")).toEqual([]);
+      expect(socket.closed).toBeNull();
+      socket.close();
+    });
   });
 });
 
@@ -7001,5 +7619,142 @@ describe("capability 126: pane states at open and the buffer-pressure ladder (#9
     h.scheduler.runDue();
     expect(socket.closed).toEqual({ code: 1013, reason: "output-backpressure" });
     expect(pressure).toEqual([]);
+  });
+
+  describe("a pane's wanted visibility across a fault and its reopen (#976 with #975)", () => {
+    function reopenHarness() {
+      const opened: Array<{ pane: string; visibility: string | undefined; nonce: string }> = [];
+      const told: string[] = [];
+      let count = 0;
+      const h = harness({
+        paneReopenDelaysMs: [1],
+        openTerminalDelivery: async (pane, _offer, onMessage, _workspace, ...rest) => {
+          const options = rest[0] as { initialVisibility?: string } | undefined;
+          const nonce = `00000000-0000-4000-8000-${String(++count).padStart(12, "0")}`;
+          opened.push({ pane, visibility: options?.initialVisibility, nonce });
+          h.deliveryListeners.set(pane, onMessage as (message: never) => void);
+          return {
+            negotiation: {
+              accepted: true as const,
+              negotiated: {
+                protocolVersion: 1 as const,
+                encoding: "semantic-v1" as const,
+                richPlacements: false,
+                generation: INSTANCE,
+                deliveryNonce: nonce,
+              },
+            },
+            ack: () => undefined,
+            nack: () => undefined,
+            setVisibility: (state) => {
+              told.push(`${nonce}:${state}`);
+            },
+            close: async () => undefined,
+          };
+        },
+      });
+      const nonceOf = (pane: string) => opened.filter((open) => open.pane === pane).at(-1)!.nonce;
+      return { h, opened, told, nonceOf };
+    }
+    const tooLarge = {
+      type: "terminal.delivery.fault",
+      reason: "state-too-large",
+      message: "Terminal source exceeded the pending update budget; reopen for a fresh snapshot",
+    };
+    const visibility = (pane: string, nonce: string, state: string) => ({
+      type: "terminal-delivery-visibility",
+      workspaceName: "workspace.alpha",
+      pane,
+      generation: INSTANCE,
+      incarnation: INSTANCE,
+      deliveryNonce: nonce,
+      visibility: state,
+    });
+
+    it.each([
+      {
+        name: "a status pane shown while it is faulted",
+        pane: "pane.shell",
+        wanted: "visible",
+        during: true,
+      },
+      {
+        name: "a visible pane hidden while it is faulted",
+        pane: "pane.editor",
+        wanted: "hidden",
+        during: true,
+      },
+      {
+        name: "a status pane shown before it faults",
+        pane: "pane.shell",
+        wanted: "visible",
+        during: false,
+      },
+    ])("reopens $name in the state the app last asked for", async ({ pane, wanted, during }) => {
+      const { h, opened, nonceOf } = reopenHarness();
+      const { socket } = await connect(h, {
+        semanticDelivery: true,
+        protocolVersions: [1, 126],
+        manyPane: { visible: ["pane.editor"], warm: [] },
+      });
+      await vi.waitFor(() =>
+        expect(socket.framesOfType("terminal-delivery-ready")).toHaveLength(2),
+      );
+      const old = nonceOf(pane);
+      if (!during) socket.message(visibility(pane, old, wanted));
+      h.deliveryListeners.get(pane)!({ ...tooLarge, deliveryNonce: old } as never);
+      // The app has not seen the new delivery yet: it names the old one.
+      if (during) socket.message(visibility(pane, old, wanted));
+      await vi.waitFor(() => expect(opened.filter((open) => open.pane === pane)).toHaveLength(2));
+      expect(opened.filter((open) => open.pane === pane).map((open) => open.visibility)).toEqual([
+        wanted === "visible" ? "hidden" : "visible",
+        wanted,
+      ]);
+      expect(socket.closed).toBeNull();
+      socket.close();
+    });
+
+    it("hands a wish that names the old delivery to a pane that has already reopened", async () => {
+      const { h, opened, told, nonceOf } = reopenHarness();
+      const { socket } = await connect(h, {
+        semanticDelivery: true,
+        protocolVersions: [1, 126],
+        manyPane: { visible: ["pane.editor"], warm: [] },
+      });
+      await vi.waitFor(() =>
+        expect(socket.framesOfType("terminal-delivery-ready")).toHaveLength(2),
+      );
+      const old = nonceOf("pane.shell");
+      h.deliveryListeners.get("pane.shell")!({ ...tooLarge, deliveryNonce: old } as never);
+      await vi.waitFor(() =>
+        expect(opened.filter((open) => open.pane === "pane.shell")).toHaveLength(2),
+      );
+      socket.message(visibility("pane.shell", old, "visible"));
+      expect(told).toEqual([`${nonceOf("pane.shell")}:visible`]);
+      expect(socket.closed).toBeNull();
+      socket.close();
+    });
+
+    it("still fails with a protocol error for a visibility frame naming a nonce it never issued", async () => {
+      const { h, opened, told } = reopenHarness();
+      const { socket } = await connect(h, {
+        semanticDelivery: true,
+        protocolVersions: [1, 126],
+        manyPane: { visible: ["pane.editor"], warm: [] },
+      });
+      await vi.waitFor(() =>
+        expect(socket.framesOfType("terminal-delivery-ready")).toHaveLength(2),
+      );
+      // The pane has a retired nonce, so only a nonce of its own may pass quietly.
+      const old = opened.filter((open) => open.pane === "pane.shell").at(-1)!.nonce;
+      h.deliveryListeners.get("pane.shell")!({ ...tooLarge, deliveryNonce: old } as never);
+      await vi.waitFor(() =>
+        expect(opened.filter((open) => open.pane === "pane.shell")).toHaveLength(2),
+      );
+      socket.message(visibility("pane.shell", randomUUID(), "visible"));
+      await vi.waitFor(() => expect(socket.closed?.reason).toBe("protocol-error"));
+      expect(told).toEqual([]);
+      expect(opened.filter((open) => open.pane === "pane.shell")).toHaveLength(2);
+    });
   });
 });
