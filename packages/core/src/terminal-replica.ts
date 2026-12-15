@@ -1264,8 +1264,9 @@ export function deriveTerminalReplicaHistory(
 
 /**
  * #994: `rows.slice(start, end)` for 0 ≤ start, end. V8 slices a frozen
- * array element by element, about 20 ns a row; copying the whole array with
- * Array.from and cutting the copy is about a hundred times faster.
+ * array element by element, about 20 ns a row. A loop copies a few rows at
+ * about 4 ns a row; for more, copying the whole array with Array.from (well
+ * under 1 ns a row) and cutting the copy is about a hundred times faster.
  */
 export function sliceTerminalReplicaRows(
   rows: readonly TerminalReplicaRow[],
@@ -1273,6 +1274,12 @@ export function sliceTerminalReplicaRows(
   end = rows.length,
 ): TerminalReplicaRow[] {
   if (!Object.isFrozen(rows)) return rows.slice(start, end);
+  const stop = Math.min(end, rows.length);
+  if (16 * (stop - start) < rows.length) {
+    const few: TerminalReplicaRow[] = [];
+    for (let index = start; index < stop; index++) few.push(rows[index]!);
+    return few;
+  }
   const copy = Array.from(rows);
   if (end < copy.length) copy.length = Math.max(0, end);
   copy.splice(0, start);

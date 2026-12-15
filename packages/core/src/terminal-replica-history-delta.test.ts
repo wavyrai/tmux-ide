@@ -215,15 +215,19 @@ describe("history shift between windows of one delta chain (#994)", () => {
 
 describe("sliceTerminalReplicaRows (#994)", () => {
   it("equals Array.prototype.slice on frozen and mutable rows, as a fresh array", () => {
-    const rows = Array.from({ length: 9 }, () => frozenRow());
-    for (const source of [rows, Object.freeze([...rows])])
-      for (let start = 0; start <= 10; start++)
-        for (const end of [undefined, 0, 1, 4, 8, 9, 12]) {
-          const slice = sliceTerminalReplicaRows(source, start, end);
-          expect(slice, `${start}..${end}`).toEqual(source.slice(start, end));
-          expect(slice.every((row, index) => row === source[start + index])).toBe(true);
-          expect(slice).not.toBe(source);
-          expect(Object.isFrozen(slice)).toBe(false);
-        }
+    // 100 rows: a slice of up to 6 rows is copied by a loop, a longer one whole.
+    for (const length of [9, 100]) {
+      const rows = Array.from({ length }, () => frozenRow());
+      const bounds = [0, 1, 4, 5, 6, 7, 8, 9, 12, 50, 93, 94, 95, 99, 100, 104];
+      for (const source of [rows, Object.freeze([...rows])])
+        for (const start of bounds)
+          for (const end of [undefined, ...bounds]) {
+            const slice = sliceTerminalReplicaRows(source, start, end);
+            expect(slice, `${length}: ${start}..${end}`).toEqual(source.slice(start, end));
+            expect(slice.every((row, index) => row === source[start + index])).toBe(true);
+            expect(slice).not.toBe(source);
+            expect(Object.isFrozen(slice)).toBe(false);
+          }
+    }
   });
 });
