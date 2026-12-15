@@ -462,6 +462,29 @@ describe("#978: a pane that scrolled a deep history while away comes back as a p
     expect(since(viewer, before).map(([frame]) => frame)).toEqual(["patch"]);
   });
 
+  it("seeds only the tail when a long dwell at the cap printed more than a patch may carry", async () => {
+    const test = rig();
+    test.shell.print(2_000);
+    test.shell.cap = 2_000;
+    const viewer = await test.open();
+    await test.drain(viewer);
+    const before = viewer.commits.length;
+    viewer.connection.setVisibility("hidden");
+    await settle();
+    // 1,700 rows of 40 cells: past TERMINAL_DELIVERY_MAX_PATCH_CELLS.
+    test.shell.print(1_700);
+    test.shell.recapture();
+    test.owner.commit();
+    viewer.connection.setVisibility("visible");
+    await test.drain(viewer);
+    expect(1_700 * COLS).toBeGreaterThan(TERMINAL_DELIVERY_MAX_PATCH_CELLS);
+    const back = since(viewer, before);
+    expect(back.map(([frame]) => frame)).toEqual(["seed"]);
+    // The 200-row tail and the screen, not the 1,700 rows it printed.
+    const tailSeedBytes = await seedBytesFor(test, 200);
+    expect(back[0]![2]).toBeLessThan(tailSeedBytes * 1.25);
+  }, 30_000);
+
   it("without partial history (no 122), at the history cap after the owner rebuilt its rows", async () => {
     const test = rig();
     test.shell.print(1_500);

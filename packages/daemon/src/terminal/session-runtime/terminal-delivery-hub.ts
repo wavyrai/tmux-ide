@@ -2809,19 +2809,21 @@ export class SessionRuntimeTerminalDeliveryHub {
     } else {
       unloadedRows = loadedDepth();
     }
-    const partial =
-      unloadedRows === 0 ? full : { ...full, history: full.history.slice(unloadedRows) };
     // A client that holds everything and stays complete keeps the canonical
     // patch; otherwise diff the partial views (never the full-history patch).
-    const view =
-      unloadedRows === 0 && client.historyUnloadedRows === 0
+    const viewAt = (rows: number): RevisionRecord =>
+      rows === 0 && client.historyUnloadedRows === 0
         ? target
         : ({
             ...target,
-            state: { ...target.state, snapshot: partial },
+            state: {
+              ...target.state,
+              snapshot: rows === 0 ? full : { ...full, history: full.history.slice(rows) },
+            },
             update: { ...target.update, type: "terminal.seed" },
           } as RevisionRecord);
-    const plain = baseline
+    let view = viewAt(unloadedRows);
+    let plain = baseline
       ? semanticPayload(
           client.baselineRevision,
           baseline,
@@ -2830,6 +2832,16 @@ export class SessionRuntimeTerminalDeliveryHub {
           limits,
         )
       : semanticSeed(view);
+    // #978: a seed goes at the depth the patch bound assumed (the rows the
+    // client held, or the tail), not at the depth a proved trim kept: after a
+    // long dwell that is every row the pane printed meanwhile.
+    if (client.manyPane && baseline && plain.frame === "seed" && unloadedRows < loadedDepth()) {
+      unloadedRows = loadedDepth();
+      unloaded = null;
+      view = viewAt(unloadedRows);
+      plain = semanticSeed(view);
+      baseline = null;
+    }
     // Capability 126 (#975): proved between the same loaded views the client
     // holds and will hold, so the scroll resolves against its loaded history.
     const payload: TerminalSemanticDeliveryPayload =
