@@ -1363,6 +1363,8 @@ interface PaneChannel {
   reopenStreak?: number;
   deliveryOpenedAt?: number;
   reopening?: boolean;
+  /** The wait of a reopen asked for while one was running; it starts after that one. */
+  reopenAgainInMs?: number;
   sub: MirrorSubscription | null;
   delivery: SessionRuntimeTerminalDeliveryConnection | null;
   deliveryAddress: {
@@ -2271,7 +2273,11 @@ export class PaneStreamLiveConnection {
     channel: PaneChannel,
     delayMs: number,
   ): Promise<void> {
-    if (channel.reopening) return;
+    if (channel.reopening) {
+      // A drop while this pane's reopen still replays: reopen again after it.
+      channel.reopenAgainInMs = delayMs;
+      return;
+    }
     channel.reopening = true;
     const gone = () =>
       this.#closed || channel.closed || this.#panes.get(channel.semanticPaneId) !== channel;
@@ -2308,6 +2314,9 @@ export class PaneStreamLiveConnection {
       }
     } finally {
       channel.reopening = false;
+      const again = channel.reopenAgainInMs;
+      channel.reopenAgainInMs = undefined;
+      if (again !== undefined && !gone()) void this.#reopenPane(binding, offer, channel, again);
     }
   }
 

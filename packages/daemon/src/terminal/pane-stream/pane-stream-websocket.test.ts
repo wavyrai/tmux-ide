@@ -6860,6 +6860,132 @@ describe("a step of the opening that fails", () => {
       socket.close();
     });
 
+    it("opens a pane again when it is dropped while its reopen replays", async () => {
+      let opens = 0;
+      const listeners: Array<(message: never) => unknown> = [];
+      const h = harness({
+        panes: ["pane.one"],
+        paneReopenDelaysMs: [150],
+        paneBacklogDeadlineMs: 20,
+        budgets: {
+          "ws-send-buffer": { maxOutstanding: 1024, resumeAt: 0 },
+          "renderer-backlog": { maxOutstanding: 512, resumeAt: 128 },
+        },
+        openTerminalDelivery: async (_pane, _offer, onMessage) => {
+          opens += 1;
+          listeners.push(onMessage as (message: never) => unknown);
+          // The first reopen has two large messages before it is announced:
+          // its replay runs past the backlog deadline.
+          if (opens === 2) for (let i = 0; i < 2; i++) void onMessage(chunk(4096));
+          return {
+            negotiation,
+            ack: vi.fn(),
+            nack: vi.fn(),
+            setVisibility: vi.fn(),
+            close: async () => undefined,
+          };
+        },
+      });
+      const { socket } = await connect(h, {
+        panes: ["pane.one"],
+        semanticDelivery: true,
+        protocolVersions: MANY_PANE,
+        allowStartupClose: true,
+      });
+      await vi.waitFor(() =>
+        expect(socket.framesOfType("terminal-delivery-ready")).toHaveLength(1),
+      );
+      listeners[0]!({
+        type: "terminal.delivery.fault",
+        reason: "state-too-large",
+        message: "Terminal source exceeded the pending update budget; reopen for a fresh snapshot",
+        deliveryNonce: negotiation.negotiated.deliveryNonce,
+      } as never);
+      await vi.waitFor(() => expect(socket.framesOfType("pane-fault")).toHaveLength(2));
+      // The second fault told the client to expect the pane again in 150 ms,
+      // and the reopen keeps that wait.
+      expect(socket.framesOfType("pane-fault").map(({ retryInMs }) => retryInMs)).toEqual([0, 150]);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(opens).toBe(2);
+      await vi.waitFor(() => expect(opens).toBe(3));
+      await vi.waitFor(() =>
+        expect(socket.framesOfType("terminal-delivery-ready")).toHaveLength(3),
+      );
+      expect(socket.closed).toBeNull();
+      socket.close();
+    });
+
+    it("still fails with a protocol error for a nonce it never issued, after a drop", async () => {
+      const { h, latest } = droppable();
+      const { socket } = await open(h);
+      await vi.waitFor(() =>
+        expect(socket.framesOfType("terminal-delivery-ready")).toHaveLength(2),
+      );
+      latest("pane.one").retire("sink-failed");
+      await vi.waitFor(() =>
+        expect(socket.framesOfType("terminal-delivery-ready")).toHaveLength(3),
+      );
+      socket.message({
+        type: "terminal-delivery-ack",
+        ack: {
+          type: "terminal.delivery.ack",
+          workspaceName: "workspace.alpha",
+          semanticPaneId: "pane.one",
+          generation: INSTANCE,
+          incarnation: `${INSTANCE}:0`,
+          deliveryNonce: randomUUID(),
+          transactionId: randomUUID(),
+          canonicalRevision: 0,
+          canonicalStateHash: "1111111111111111",
+          representationHash: "2222222222222222",
+        },
+      });
+      await vi.waitFor(() => expect(socket.closed?.reason).toBe("protocol-error"));
+    });
+
+    it("closes the stream for a refusal of authority while a pane reopens, and tries no more", async () => {
+      let paneOneOpens = 0;
+      let retire!: (reason: "closed" | "sink-failed") => void;
+      const h = harness({
+        panes: ["pane.one", "pane.two"],
+        paneReopenDelaysMs: [1],
+        openTerminalDelivery: async (pane) => {
+          if (pane === "pane.one") {
+            paneOneOpens += 1;
+            if (paneOneOpens > 1)
+              throw new SessionRuntimeControllerLeaseError(
+                "invalid-source-pane-binding",
+                "outside the grant",
+              );
+          }
+          const closed = new Promise<"closed" | "sink-failed">((resolve) => {
+            if (pane === "pane.one") retire = resolve;
+          });
+          return {
+            closed,
+            negotiation,
+            ack: vi.fn(),
+            nack: vi.fn(),
+            setVisibility: vi.fn(),
+            close: async () => undefined,
+          };
+        },
+      });
+      const { socket } = await open(h);
+      await vi.waitFor(() =>
+        expect(socket.framesOfType("terminal-delivery-ready")).toHaveLength(2),
+      );
+      retire("sink-failed");
+      await vi.waitFor(() =>
+        expect(socket.closed).toEqual({ code: 1011, reason: "stream-unavailable" }),
+      );
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(paneOneOpens).toBe(2);
+      expect(socket.framesOfType("pane-fault")).toEqual([
+        { type: "pane-fault", pane: "pane.one", reason: "sink-failed", retryInMs: 0 },
+      ]);
+    });
+
     it("drops input for a faulted pane instead of closing the stream", async () => {
       const { h } = flaky(99, undefined, [], { paneReopenDelaysMs: [60_000] });
       const { socket } = await open(h, "interactive");
