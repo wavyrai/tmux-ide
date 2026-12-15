@@ -1270,6 +1270,102 @@ describe("SessionRuntimeTerminalReplicaOwner", () => {
   });
 });
 
+describe("each reseed the owner asks for names its reason (#990)", () => {
+  async function seededOwner(options: { readonly requiresNativeRecapture?: boolean } = {}) {
+    let request!: MirrorSubscribeRequest;
+    const reseed = vi.fn();
+    const readHistorySize = vi.fn(async () => 999);
+    let captures = 0;
+    const capture = () => {
+      captures += 1;
+      request.onEvent({ type: "reset", cols: 8, rows: 3 });
+      request.onEvent({
+        type: "seed",
+        data: new TextEncoder().encode("BEFORE"),
+        ...(options.requiresNativeRecapture && captures === 1
+          ? { requiresNativeRecapture: true }
+          : {}),
+      });
+      request.onEvent({
+        type: "cursor",
+        x: 6,
+        y: 0,
+        observedModes: { alternateScreen: false },
+      });
+    };
+    const mirror = {
+      subscribe: async (candidate: MirrorSubscribeRequest): Promise<MirrorSubscription> => {
+        request = candidate;
+        queueMicrotask(() => {
+          candidate.onLayout?.(layout(8, 3));
+          capture();
+        });
+        return {
+          ...subscription(candidate),
+          readHistorySize,
+          reseed: (reason) => {
+            reseed(reason);
+            if (options.requiresNativeRecapture) capture();
+          },
+        };
+      },
+    };
+    const owner = new SessionRuntimeTerminalReplicaOwner(
+      generation,
+      "workspace",
+      "pane-a",
+      mirror as never,
+      { incarnation: `${generation}:0`, initialRevision: 0 },
+    );
+    await owner.subscribe(() => undefined);
+    const write = (text: string) =>
+      request.onEvent({ type: "delta", data: new TextEncoder().encode(text) });
+    return { owner, request, reseed, readHistorySize, write };
+  }
+
+  it("history-gap: tmux counts other rows than the replica", async () => {
+    const r = await seededOwner();
+    try {
+      r.write("x");
+      await vi.waitFor(() => expect(r.reseed).toHaveBeenCalledTimes(1));
+      expect(r.reseed).toHaveBeenCalledWith("history-gap");
+    } finally {
+      await r.owner.dispose();
+    }
+  });
+
+  it("geometry: the pane's size changed", async () => {
+    const r = await seededOwner();
+    try {
+      r.request.onLayout?.(layout(9, 3));
+      await vi.waitFor(() => expect(r.reseed).toHaveBeenCalledTimes(1));
+      expect(r.reseed).toHaveBeenCalledWith("geometry");
+    } finally {
+      await r.owner.dispose();
+    }
+  });
+
+  it("native-recapture: a main-screen clear needs tmux's own history policy", async () => {
+    const r = await seededOwner();
+    try {
+      r.write("\x1b[2J\x1b[HAFTER");
+      await vi.waitFor(() => expect(r.reseed).toHaveBeenCalled());
+      expect(r.reseed.mock.calls[0]).toEqual(["native-recapture"]);
+    } finally {
+      await r.owner.dispose();
+    }
+  });
+
+  it("capture-retry: a capture failed its qualification", async () => {
+    const r = await seededOwner({ requiresNativeRecapture: true });
+    try {
+      expect(r.reseed.mock.calls).toEqual([["capture-retry"]]);
+    } finally {
+      await r.owner.dispose();
+    }
+  });
+});
+
 function subscription(candidate: MirrorSubscribeRequest): MirrorSubscription {
   return {
     session: candidate.session,
