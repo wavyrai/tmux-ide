@@ -3,6 +3,7 @@ mod binary;
 mod boundary;
 mod dead_link;
 mod idle;
+mod input_lane;
 mod liveness;
 mod pane_bytes;
 mod pane_fault;

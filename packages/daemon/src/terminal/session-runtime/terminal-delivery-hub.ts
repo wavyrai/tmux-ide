@@ -94,6 +94,7 @@ import {
   type SessionRuntimeTraceContext,
 } from "./runtime-observability.ts";
 import { registerTerminalDeliveryObservationOrdinal } from "./terminal-delivery-observation-identity.ts";
+import { createDeliveryTurn, type DeliveryTurn } from "./delivery-turn.ts";
 
 export const MAX_CANONICAL_REVISIONS = 128;
 export const MAX_RAW_JOURNAL_BYTES = 4 * 1024 * 1024;
@@ -510,6 +511,7 @@ export class SessionRuntimeTerminalDeliveryHub {
   readonly #clients = new Map<string, ClientState>();
   /** Per connection: the pane it last typed into. */
   readonly #priority = new Map<string, string>();
+  readonly #turn: DeliveryTurn;
   #sourceCloseFailures = 0;
   #pendingSourceCloses = 0;
   /** Synchronous reservations held while an async pane source is starting. */
@@ -550,6 +552,7 @@ export class SessionRuntimeTerminalDeliveryHub {
     this.#holdMs = options.connectionHoldMs ?? TERMINAL_DELIVERY_CONNECTION_HOLD_MS;
     this.#congestedMs = options.connectionCongestedMs ?? TERMINAL_DELIVERY_CONNECTION_CONGESTED_MS;
     this.#scheduler = options.scheduler ?? SYSTEM_SESSION_RUNTIME_SCHEDULER;
+    this.#turn = createDeliveryTurn(this.#scheduler);
     this.#observability = options.observability ?? DISABLED_SESSION_RUNTIME_OBSERVABILITY;
   }
 
@@ -679,6 +682,7 @@ export class SessionRuntimeTerminalDeliveryHub {
           if (client.closed) return;
           this.#priority.set(client.clientId, client.paneId);
           this.#releaseBudget(client.clientId);
+          this.#turn.markEcho(client);
         },
         setVisibility: (visibilityInput) => {
           if (client.closed) return;
@@ -1610,7 +1614,7 @@ export class SessionRuntimeTerminalDeliveryHub {
     }
     if (client.scheduled) return;
     client.scheduled = true;
-    this.#scheduler.microtask(() => {
+    this.#turn.run(client, this.#priority.get(client.clientId) === client.paneId, () => {
       client.scheduled = false;
       if (
         !client.closed &&

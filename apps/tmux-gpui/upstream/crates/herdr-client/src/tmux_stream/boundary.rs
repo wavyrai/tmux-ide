@@ -22,6 +22,29 @@ impl Boundary {
         !self.upgraded || self.header_len != 0 || self.payload.is_some() || self.fragmented
     }
 
+    /// The most bytes a read may take without passing the end of the frame
+    /// (or frame header) it is in. A read that stops there leaves no partial
+    /// frame behind it, so a stream that never stops sending still has
+    /// boundaries where commands may go out (#977). `None` before the upgrade.
+    pub(super) fn until_boundary(&self) -> Option<usize> {
+        if !self.upgraded {
+            return None;
+        }
+        if let Some(remaining) = self.payload {
+            return Some(usize::try_from(remaining).unwrap_or(usize::MAX));
+        }
+        if self.header_len < 2 {
+            return Some(2 - self.header_len);
+        }
+        let extended = match self.header[1] & 0x7f {
+            126 => 2,
+            127 => 8,
+            _ => 0,
+        };
+        let mask = if self.header[1] & 0x80 != 0 { 4 } else { 0 };
+        Some((2 + extended + mask - self.header_len).max(1))
+    }
+
     pub(super) fn observe(&mut self, mut bytes: &[u8]) {
         while !bytes.is_empty() {
             if !self.upgraded {

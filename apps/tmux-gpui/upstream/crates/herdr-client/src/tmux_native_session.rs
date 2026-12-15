@@ -681,15 +681,15 @@ fn run(
                 // ACK follows validated retained state, and is queued before publication.
                 if let Outcome::Updated { ack, .. } = &outcome {
                     let json = serde_json::to_string(&serde_json::json!({"type":"terminal-delivery-ack","ack":ack})).map_err(Error::Ack)?;
-                    stream.try_send(Command::from_json(json)?)?;
+                    stream.send_feedback(Command::from_json(json)?)?;
                 }
                 if let Outcome::Reseed { nack, .. } = &outcome {
                     let json = serde_json::to_string(&serde_json::json!({"type":"terminal-delivery-nack","nack":nack})).map_err(Error::Ack)?;
-                    stream.try_send(Command::from_json(json)?)?;
+                    stream.send_feedback(Command::from_json(json)?)?;
                 }
                 if let Outcome::Projected {receipt,..} = &outcome {
                     let json=serde_json::to_string(&serde_json::json!({"type":"terminal-projection-receipt","receipt":receipt})).map_err(Error::Ack)?;
-                    stream.try_send(Command::from_json(json)?)?;
+                    stream.send_feedback(Command::from_json(json)?)?;
                 }
                 match &outcome {
                     Outcome::Ready(_) => {
@@ -850,7 +850,7 @@ fn send_graphics_requests(
 ) -> Result<(), Error> {
     for request in requests {
         let json = serde_json::to_string(&serde_json::json!({"type":"terminal-graphics-request","pane":request.pane,"digests":request.digests})).map_err(Error::Ack)?;
-        stream.try_send(Command::from_json(json)?)?;
+        stream.send_feedback(Command::from_json(json)?)?;
     }
     Ok(())
 }
@@ -879,8 +879,17 @@ fn refresh_graphics(
     shared: &Mutex<Mailbox>,
     outcome: Option<Outcome>,
 ) -> Result<(), Error> {
+    // A commit changes its own pane's placements only; graphics state
+    // changes, expiry and evictions recompute every pane.
+    let only = match &outcome {
+        Some(Outcome::Updated { pane, .. } | Outcome::Projected { pane, .. }) => Some(pane.clone()),
+        _ => None,
+    };
     let mut updates = BTreeMap::new();
-    for (pane, proof) in committed {
+    for (pane, proof) in committed
+        .iter()
+        .filter(|(pane, _)| only.as_ref().is_none_or(|only| only == *pane))
+    {
         let placements = graphics.placements(pane, proof, Instant::now())?;
         send_graphics_requests(stream, placements.requests)?;
         updates.insert(
