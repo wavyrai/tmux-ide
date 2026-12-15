@@ -148,6 +148,19 @@ export const TERMINAL_DELIVERY_MAX_RESUME_BASES = 2 * MAX_PANES;
  * base shares with the pane's owner are counted too, so this is an upper bound.
  */
 export const TERMINAL_DELIVERY_RESUME_BYTES_PER_CELL = 80;
+/**
+ * #978: the most cells a 126 diff compares by value (rows that are not the
+ * same objects, as after a parked owner's return reseed) to prove a patch on
+ * the client's base. Measured at about 11 ns a cell: some 12 ms.
+ */
+export const TERMINAL_DELIVERY_PROOF_CELLS = 1 << 20;
+/**
+ * #978: the largest coalesced 126 patch, in cells. A patch encodes in one
+ * synchronous step (about 0.45 µs a cell, so some 30 ms here); a larger change
+ * goes as a cooperatively encoded seed. Before 126 the bound is the
+ * cooperative seed boundary, 8,192 cells.
+ */
+export const TERMINAL_DELIVERY_MAX_PATCH_CELLS = 1 << 16;
 
 export interface TerminalDeliveryMetrics {
   /** Unique delivery subscribers, independent of their pane count. */
@@ -2254,6 +2267,16 @@ export class SessionRuntimeTerminalDeliveryHub {
           baseline,
           target,
           pane.revisions.get(client.baselineRevision)?.update.incarnation,
+          client.manyPane && snapshot
+            ? {
+                // #978: a patch up to the seed it replaces, within the patch bound.
+                patchCells: Math.min(
+                  TERMINAL_DELIVERY_MAX_PATCH_CELLS,
+                  (snapshot.grid.length + snapshot.history.length) * snapshot.cols,
+                ),
+                proof: { cells: TERMINAL_DELIVERY_PROOF_CELLS },
+              }
+            : legacyDiffLimits(),
         );
         // Capability 126 (#975): binary patches may carry a scroll operation.
         const patchPayload: TerminalSemanticDeliveryPayload =
@@ -2638,6 +2661,17 @@ export class SessionRuntimeTerminalDeliveryHub {
     let unloadedRows: number;
     let unloaded: TerminalDeliveryHistoryCommitment | null = null;
     let baseline: TerminalReplicaSnapshot | null = null;
+    // #978: under 126 a patch up to the seed it replaces, within the patch
+    // bound, and rows rebuilt by a reseed are proved by value within a budget.
+    const limits: DiffLimits = client.manyPane
+      ? {
+          patchCells: Math.min(
+            TERMINAL_DELIVERY_MAX_PATCH_CELLS,
+            (full.grid.length + full.history.length - loadedDepth()) * full.cols,
+          ),
+          proof: { cells: TERMINAL_DELIVERY_PROOF_CELLS },
+        }
+      : legacyDiffLimits();
     if (baselineFull && baselineRecord!.update.incarnation === target.update.incarnation) {
       baseline =
         client.historyUnloadedRows === 0
@@ -2649,7 +2683,16 @@ export class SessionRuntimeTerminalDeliveryHub {
       const kept = Math.max(0, client.historyUnloadedRows - trim);
       let same = kept <= full.history.length;
       for (let index = 0; same && index < kept; index++)
-        if (baselineFull.history[trim + index] !== full.history[index]) same = false;
+        if (
+          baselineFull.history[trim + index] !== full.history[index] &&
+          (!client.manyPane ||
+            rowsEqualWithin(
+              baselineFull.history[trim + index]!,
+              full.history[index]!,
+              limits.proof,
+            ) !== true)
+        )
+          same = false;
       if (same) {
         unloadedRows = kept;
         const before = { rows: client.historyUnloadedRows, digest: client.historyUnloadedDigest };
@@ -2682,7 +2725,13 @@ export class SessionRuntimeTerminalDeliveryHub {
             update: { ...target.update, type: "terminal.seed" },
           } as RevisionRecord);
     const plain = baseline
-      ? semanticPayload(client.baselineRevision, baseline, view, baselineRecord!.update.incarnation)
+      ? semanticPayload(
+          client.baselineRevision,
+          baseline,
+          view,
+          baselineRecord!.update.incarnation,
+          limits,
+        )
       : semanticSeed(view);
     // Capability 126 (#975): proved between the same loaded views the client
     // holds and will hold, so the scroll resolves against its loaded history.
@@ -3604,11 +3653,31 @@ function semanticSelectionObservationFromError(
     : null;
 }
 
+/**
+ * How far a coalesced diff may go. Before 126 a patch stays under the
+ * cooperative seed boundary and compares as many cells by value. Under 126
+ * (#978) a patch may be as large as the seed it replaces, up to
+ * TERMINAL_DELIVERY_MAX_PATCH_CELLS, and rows that are
+ * not the same objects are compared up to TERMINAL_DELIVERY_PROOF_CELLS.
+ */
+interface DiffLimits {
+  readonly patchCells: number;
+  readonly proof: { cells: number };
+}
+
+function legacyDiffLimits(): DiffLimits {
+  return {
+    patchCells: TERMINAL_COMPACT_COOPERATIVE_SEED_CELLS,
+    proof: { cells: TERMINAL_COMPACT_COOPERATIVE_SEED_CELLS },
+  };
+}
+
 function semanticPayload(
   baselineRevision: number,
   baseline: TerminalReplicaSnapshot | null,
   target: RevisionRecord,
   baselineIncarnation?: string,
+  limits: DiffLimits = legacyDiffLimits(),
 ): TerminalSemanticDeliveryPayload {
   const update = target.update;
   if (!target.state.snapshot) {
@@ -3643,17 +3712,10 @@ function semanticPayload(
   ) {
     // Identity reuse is cheap, but detached equal histories must not turn a
     // cooperative seed into an unbounded synchronous cell comparison.
-    let comparisonCells = 0;
     const equal = (
       left: TerminalReplicaSnapshot["grid"][number],
       right: TerminalReplicaSnapshot["grid"][number],
-    ) => {
-      if (left === right) return true;
-      comparisonCells += right.cells.length;
-      return comparisonCells <= TERMINAL_COMPACT_COOPERATIVE_SEED_CELLS
-        ? terminalReplicaRowsEqual(left, right)
-        : null;
-    };
+    ) => rowsEqualWithin(left, right, limits.proof);
     for (let index = trim; index < baseline.history.length; index++)
       if (equal(baseline.history[index]!, snapshot.history[index - trim]!) !== true)
         return semanticSeed(target);
@@ -3667,7 +3729,7 @@ function semanticPayload(
     const appendedRows = snapshot.history.length - retained;
     // Compact patches serialize synchronously. Do not move a large appended
     // suffix or repaint across the seed-only cooperative encoding boundary.
-    if ((rows.length + appendedRows) * snapshot.cols >= TERMINAL_COMPACT_COOPERATIVE_SEED_CELLS)
+    if ((rows.length + appendedRows) * snapshot.cols >= limits.patchCells)
       return semanticSeed(target);
     const append = snapshot.history.slice(retained);
     return {
@@ -3685,6 +3747,20 @@ function semanticPayload(
     };
   }
   return semanticSeed(target);
+}
+
+/**
+ * Whether two rows are equal: free when they are the same object, otherwise a
+ * value comparison charged to `proof`. Null once the proof budget is spent.
+ */
+function rowsEqualWithin(
+  left: TerminalReplicaRow,
+  right: TerminalReplicaRow,
+  proof: { cells: number },
+): boolean | null {
+  if (left === right) return true;
+  proof.cells -= right.cells.length;
+  return proof.cells >= 0 ? terminalReplicaRowsEqual(left, right) : null;
 }
 
 /**
