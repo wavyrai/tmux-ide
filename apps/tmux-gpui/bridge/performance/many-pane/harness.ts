@@ -820,25 +820,40 @@ async function historyAt(fixture: Fixture, client?: ManyPaneClient) {
   };
 }
 
+/** A history position: the median tmux history of the chatty panes, which the daemon's replica mirrors. */
+interface Position {
+  readonly tmuxHistoryLines: number;
+  readonly chattySeconds: number;
+}
+
+const HOLD_LIMIT_MS = 180_000;
+
 /**
- * Hold the chatty gate open until this fixture reaches `target` chatty seconds,
- * the position the protocol client's matching phase started at. A fixture
- * already past it is not wound back; the gap stays in the report.
+ * Hold the chatty gate open until this fixture's chatty panes reach the
+ * median tmux history the protocol client's matching phase started at. tmux
+ * history, not seconds, is the target: one fixture can lose a tenth of its
+ * history to a trim the other escapes, depending on when the daemon raises the
+ * history-limit (#861). A fixture already past the target is not wound back;
+ * the gap stays in the report. Not reaching it within 180 s is an error.
  */
-async function holdChattyUntil(fixture: Fixture, target: number | null) {
-  const before = chattySeconds(fixture);
-  if (target === null) return { target, before, heldMs: 0, gapSeconds: null };
+async function holdChattyUntil(fixture: Fixture, target: Position | null) {
+  const before = (await historyAt(fixture)).tmuxHistoryLines.median;
+  if (target === null) return { target, before, heldMs: 0, reached: null, gapLines: null };
   const started = now();
-  if (before < target) {
+  let lines = before;
+  if (lines === null || lines < target.tmuxHistoryLines) {
     if (fixture.chattyClock.onSinceMs === null) await setChatty(fixture, true);
-    while (chattySeconds(fixture) < target)
-      await sleep(Math.min(250, (target - chattySeconds(fixture)) * 1000));
+    while ((lines === null || lines < target.tmuxHistoryLines) && now() - started < HOLD_LIMIT_MS) {
+      await sleep(250);
+      lines = (await historyAt(fixture)).tmuxHistoryLines.median;
+    }
   }
   return {
     target,
     before,
     heldMs: Math.round(now() - started),
-    gapSeconds: chattySeconds(fixture) - target,
+    reached: lines !== null && lines >= target.tmuxHistoryLines,
+    gapLines: lines === null ? null : lines - target.tmuxHistoryLines,
   };
 }
 
@@ -1488,8 +1503,8 @@ async function probeEcho(probe: ProbeHandle, count: number) {
 
 /** Where the probe's phases start: the protocol client's matching phase on its own fixture. */
 interface ProbePositions {
-  readonly chatty: number | null;
-  readonly quiet: number | null;
+  readonly chatty: Position | null;
+  readonly quiet: Position | null;
 }
 
 /** Remember the probe's child processes (its ssh on the SSH route): they can outlive it. */
@@ -1506,7 +1521,8 @@ async function scenarioProbe(
   positions: ProbePositions,
 ) {
   const out: Record<string, unknown> = { binary: options.probe, sha256: sha256(options.probe!) };
-  await setChatty(fixture, true);
+  // Chatty output runs from the prefill on, as for the protocol client's first open.
+  if (fixture.chattyClock.onSinceMs === null) await setChatty(fixture, true);
   const probe = spawnProbe(fixture, runDir, live);
   try {
     const start: ProbeStart = {
@@ -1845,9 +1861,17 @@ async function runCount(count: number) {
 
   if (options.probe) {
     // A fresh fixture, so the probe inherits none of the protocol client's history.
-    const positionOf = (name: string) =>
-      (protocol[name] as { history?: { chattySeconds?: number } } | undefined)?.history
-        ?.chattySeconds ?? null;
+    const positionOf = (name: string): Position | null => {
+      const history = (
+        protocol[name] as
+          | { history?: { chattySeconds: number; tmuxHistoryLines: { median: number | null } } }
+          | undefined
+      )?.history;
+      const lines = history?.tmuxHistoryLines.median;
+      return history && typeof lines === "number"
+        ? { tmuxHistoryLines: lines, chattySeconds: history.chattySeconds }
+        : null;
+    };
     const positions = { chatty: positionOf("steadyChatty"), quiet: positionOf("steadyQuiet") };
     const fixtureRecord: Record<string, unknown> = { positions };
     const probeRecord: Record<string, unknown> = { fixture: fixtureRecord };
@@ -1873,8 +1897,12 @@ async function runCount(count: number) {
           // Like the client scenarios: a failure the probe scenario caught still fails the run.
           if (typeof probe.error === "string") errors.push(`probe: ${probe.error}`);
           for (const phase of ["chatty", "quiet"]) {
-            const echo = (probe[phase] as { echo?: { error?: string | null } } | undefined)?.echo;
-            if (echo?.error) errors.push(`probe ${phase} echo: ${echo.error}`);
+            const record = probe[phase] as
+              | { echo?: { error?: string | null }; position?: { reached: boolean | null } }
+              | undefined;
+            if (record?.echo?.error) errors.push(`probe ${phase} echo: ${record.echo.error}`);
+            if (record?.position?.reached === false)
+              errors.push(`probe ${phase}: the protocol phase's history position was not reached`);
           }
           const children = probe.children as { gone?: boolean } | undefined;
           if (children?.gone === false) errors.push("probe: its child processes outlived it");
@@ -1943,9 +1971,10 @@ const report: Record<string, unknown> = {
         : "local: the clients reach the scratch daemon on its loopback port",
     historyPosition:
       "the protocol client and the Rust probe each run on a fresh fixture with the same prefill; " +
-      "the probe holds chatty output until each of its phases starts at the chattySeconds of " +
-      "the protocol phase it is compared with (probe.chatty ↔ steadyChatty, probe.quiet ↔ " +
-      "steadyQuiet); every phase records its history position",
+      "the probe holds chatty output until each of its phases starts at the median tmux " +
+      "history of the chatty panes that the protocol phase it is compared with started at " +
+      "(probe.chatty ↔ steadyChatty, probe.quiet ↔ steadyQuiet); every phase records its " +
+      "history position",
   },
   runs: [] as unknown[],
 };
