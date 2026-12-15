@@ -64,6 +64,10 @@ pub fn run_tmux() -> std::process::ExitCode {
             "tmux-ide: chat preview on: a 2.9.29 daemon built from source is asked for the chat lane"
         );
     }
+    // A dev try-out or benchmark of many-pane states (#975).
+    if herdr_client::tmux_daemon::enable_many_pane_preview_from(|name| std::env::var(name).ok()) {
+        eprintln!("tmux-ide: many-pane preview on: 126 is offered to a daemon that advertises it");
+    }
     tmux_cli::run(std::env::args_os().skip(1).collect())
 }
 

@@ -122,6 +122,9 @@ pub struct Updates {
     pub precise_cell_pixels: bool,
     /// Delivery bytes per pane since the last drain.
     pub received: BTreeMap<String, u64>,
+    /// Each pane's negotiated delivery, seeded or not: its generation and
+    /// delivery nonce (capability 126, #975).
+    pub negotiated: BTreeMap<String, (String, String)>,
 }
 
 struct Pending {
@@ -145,6 +148,7 @@ struct Mailbox {
     cell_pixels: bool,
     precise_cell_pixels: bool,
     received: BTreeMap<String, u64>,
+    negotiated: BTreeMap<String, (String, String)>,
 }
 
 impl Mailbox {
@@ -165,6 +169,7 @@ impl Mailbox {
             cell_pixels: false,
             precise_cell_pixels: false,
             received: BTreeMap::new(),
+            negotiated: BTreeMap::new(),
         }
     }
 
@@ -428,6 +433,14 @@ impl NativeSession {
             mailbox.commit(pane.to_owned(), committed, Vec::new());
         }
     }
+    /// Test seam: a pane's negotiated delivery as the worker would publish it.
+    #[cfg(test)]
+    pub(crate) fn push_negotiated(&self, pane: &str, generation: &str, delivery_nonce: &str) {
+        if let Ok(mut mailbox) = self.shared.lock() {
+            let ids = (generation.to_owned(), delivery_nonce.to_owned());
+            mailbox.negotiated.insert(pane.to_owned(), ids);
+        }
+    }
     /// Test seam: a control frame as the worker would queue it.
     #[cfg(test)]
     pub(crate) fn push_control(&self, control: serde_json::Value) {
@@ -481,6 +494,7 @@ impl NativeSession {
             received: std::mem::take(&mut mailbox.received),
             cell_pixels: mailbox.cell_pixels,
             precise_cell_pixels: mailbox.precise_cell_pixels,
+            negotiated: mailbox.negotiated.clone(),
         };
         drop(mailbox);
         if had_graphics {
@@ -759,6 +773,15 @@ fn publish_locked(mailbox: &mut Mailbox, outcome: Outcome) -> Result<(), Error> 
     let proof = committed_outcome(&outcome);
     match outcome {
         Outcome::Pending => {}
+        Outcome::Negotiated {
+            pane,
+            generation,
+            delivery_nonce,
+        } => {
+            mailbox
+                .negotiated
+                .insert(pane, (generation, delivery_nonce));
+        }
         Outcome::Materializing(pane) => {
             mailbox.materializing.insert(pane);
         }
@@ -778,6 +801,7 @@ fn publish_locked(mailbox: &mut Mailbox, outcome: Outcome) -> Result<(), Error> 
                 mailbox.pending.remove(pane);
                 mailbox.graphics_placements.remove(pane);
                 mailbox.received.remove(pane);
+                mailbox.negotiated.remove(pane);
             }
             // In order with the layout snapshot that follows it.
             return publish_locked(mailbox, Outcome::Control(raw));

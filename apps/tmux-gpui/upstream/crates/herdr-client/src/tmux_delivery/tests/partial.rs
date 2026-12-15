@@ -53,6 +53,7 @@ fn a_patch_cannot_grow_the_unloaded_rows_even_with_a_matching_hash() {
         modes: None,
         placements: None,
         bootstrap: None,
+        scroll: None,
     };
     let update = Update::Patch {
         base_revision: 0,

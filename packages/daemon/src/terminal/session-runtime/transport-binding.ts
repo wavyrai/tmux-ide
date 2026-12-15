@@ -24,6 +24,7 @@ import type {
 } from "./registry.ts";
 import { SessionRuntimeControllerLeaseError } from "./registry.ts";
 import type { CausalCellLedgerResult } from "./causal-cell-ledger.ts";
+import type { TerminalDeliveryOpenOptions } from "./terminal-delivery-hub.ts";
 
 const TransportSchemaZ = z.enum(["terminal-attachment", "pane-stream"]);
 const LeaseIdSchemaZ = z.uuid();
@@ -360,6 +361,7 @@ export class SessionRuntimeTransportBinding {
     offer: TerminalDeliveryOffer,
     onMessage: (message: TerminalDeliveryServerMessage) => void | Promise<void>,
     deliveryWorkspaceName?: string,
+    options?: TerminalDeliveryOpenOptions,
   ) {
     const address = WorkspaceIdSchemaZ.parse(deliveryWorkspaceName ?? this.session);
     this.#assertOpen();
@@ -376,6 +378,7 @@ export class SessionRuntimeTransportBinding {
       offer,
       onMessage,
       address,
+      options,
     );
   }
 

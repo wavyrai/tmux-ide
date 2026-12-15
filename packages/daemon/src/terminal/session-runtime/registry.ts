@@ -71,6 +71,7 @@ import {
 import {
   SessionRuntimeTerminalDeliveryHub,
   type TerminalDeliveryConnection,
+  type TerminalDeliveryOpenOptions,
   type TerminalDeliveryConvergenceSnapshot,
   type TerminalDeliveryMetrics,
 } from "./terminal-delivery-hub.ts";
@@ -303,6 +304,7 @@ export interface SessionRuntimeConsumer {
     offer: TerminalDeliveryOffer,
     onMessage: (message: TerminalDeliveryServerMessage) => void | Promise<void>,
     deliveryWorkspaceName?: string,
+    options?: TerminalDeliveryOpenOptions,
   ): Promise<TerminalDeliveryConnection>;
   close(): Promise<void>;
 }
@@ -2000,6 +2002,7 @@ class SessionRuntime {
     offer: TerminalDeliveryOffer,
     onMessage: (message: TerminalDeliveryServerMessage) => void | Promise<void>,
     deliveryWorkspaceName?: string,
+    options?: TerminalDeliveryOpenOptions,
   ): Promise<TerminalDeliveryConnection> {
     const address = WorkspaceIdSchemaZ.parse(deliveryWorkspaceName ?? this.session);
     await this.whenReady();
@@ -2017,6 +2020,7 @@ class SessionRuntime {
         requestId: deliveryRequestId,
       }),
       address,
+      options,
     );
   }
 
@@ -2506,6 +2510,7 @@ class SessionRuntimeConsumerImpl implements SessionRuntimeConsumer {
     offer: TerminalDeliveryOffer,
     onMessage: (message: TerminalDeliveryServerMessage) => void | Promise<void>,
     deliveryWorkspaceName?: string,
+    options?: TerminalDeliveryOpenOptions,
   ): Promise<TerminalDeliveryConnection> {
     const address = WorkspaceIdSchemaZ.parse(deliveryWorkspaceName ?? this.session);
     this.#assertOpen();
@@ -2518,6 +2523,7 @@ class SessionRuntimeConsumerImpl implements SessionRuntimeConsumer {
       offer,
       onMessage,
       address,
+      options,
     );
     if (this.#closed) {
       await upstream.close();
@@ -2532,6 +2538,8 @@ class SessionRuntimeConsumerImpl implements SessionRuntimeConsumer {
       ...(upstream.materialize ? { materialize: upstream.materialize } : {}),
       ...(upstream.historyRequest ? { historyRequest: upstream.historyRequest } : {}),
       ...(upstream.prioritize ? { prioritize: upstream.prioritize } : {}),
+      ...(upstream.pressure ? { pressure: upstream.pressure } : {}),
+      ...(upstream.onScreen ? { onScreen: upstream.onScreen } : {}),
       nack: (nack: TerminalDeliveryNack) => upstream.nack(nack),
       setVisibility: (visibility: TerminalDeliveryVisibility) => upstream.setVisibility(visibility),
       close: async () => {

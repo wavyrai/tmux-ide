@@ -35,7 +35,14 @@ fn readiness_and_negotiation_are_ordered_and_single_use() {
     assert!(matches!(s.apply(ready()), Err(Error::Retired)));
     let mut s = state();
     assert!(matches!(s.apply(ready()), Ok(Outcome::Ready(_))));
-    assert!(matches!(s.apply(negotiate()), Ok(Outcome::Pending)));
+    // #975: the negotiated delivery is reported before any seed.
+    assert!(matches!(
+        s.apply(negotiate()),
+        Ok(Outcome::Negotiated { pane, generation, delivery_nonce })
+            if pane == "pane.test"
+                && generation == "generation"
+                && delivery_nonce == "f8da3f73-66c3-4621-bf6f-547ee1d5fd1c"
+    ));
     assert!(matches!(s.apply(negotiate()), Err(Error::Identity)));
 }
 #[test]
@@ -415,11 +422,11 @@ fn a_pane_announced_after_the_layout_is_accepted() {
     assert!(matches!(s.apply(layout), Ok(Outcome::Control(_))));
     assert!(matches!(
         s.apply(negotiate_pane("pane.one")),
-        Ok(Outcome::Pending)
+        Ok(Outcome::Negotiated { .. })
     ));
     assert!(matches!(
         s.apply(negotiate_pane("pane.two")),
-        Ok(Outcome::Pending)
+        Ok(Outcome::Negotiated { .. })
     ));
     // Registered once: a second announcement is still refused.
     assert!(matches!(

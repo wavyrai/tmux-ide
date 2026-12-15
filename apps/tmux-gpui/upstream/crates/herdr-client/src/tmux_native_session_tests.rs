@@ -996,5 +996,7 @@ fn a_pane_id_that_returns_is_negotiated_again() {
 }
 #[path = "tmux_native_session_input_lane_tests.rs"]
 mod input_lane;
+#[path = "tmux_native_session_many_pane_tests.rs"]
+mod many_pane;
 #[path = "tmux_native_session_updated_tests.rs"]
 mod updated;

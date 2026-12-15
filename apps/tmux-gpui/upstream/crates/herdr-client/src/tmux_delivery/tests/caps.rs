@@ -113,6 +113,7 @@ fn every_history_row_has_the_screen_width() {
             modes: None,
             placements: None,
             bootstrap: None,
+            scroll: None,
         };
         let revision = store.revision().unwrap();
         // The hash of the snapshot the patch makes, so only the bounds refuse.

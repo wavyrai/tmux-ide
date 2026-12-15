@@ -106,6 +106,13 @@ fn fault(raw: &str) -> Option<Failure> {
 
 pub enum Outcome {
     Pending,
+    /// A pane's delivery is negotiated, before any seed: what a visibility
+    /// frame names it by (capability 126, #975: a status pane has no seed).
+    Negotiated {
+        pane: String,
+        generation: String,
+        delivery_nonce: String,
+    },
     Materializing(String),
     Ready(tmux_stream::Ready),
     /// Send the ACK only after this result: the snapshot is already retained.
@@ -320,13 +327,19 @@ impl TerminalState {
                 {
                     return Err(Error::Identity);
                 }
+                let generation = result.negotiated.generation.clone();
+                let delivery_nonce = result.negotiated.delivery_nonce.clone();
                 let receiver = tmux_receiver::Receiver::new(
                     result.negotiated,
                     self.workspace.clone(),
                     pane.clone(),
                 )?;
-                self.receivers.insert(pane, receiver);
-                Ok(Outcome::Pending)
+                self.receivers.insert(pane.clone(), receiver);
+                Ok(Outcome::Negotiated {
+                    pane,
+                    generation,
+                    delivery_nonce,
+                })
             }
             tmux_stream::Event::ProjectionEnvelope { pane, envelope } => {
                 if !self.alternate_screen_projection {

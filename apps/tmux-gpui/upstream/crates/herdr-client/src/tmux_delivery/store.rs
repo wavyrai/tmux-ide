@@ -266,6 +266,7 @@ pub(super) fn apply_projection_patch(
     if !matches!(prior.history, History::Deferred(_))
         || p.history.is_some()
         || p.history_delta.is_some()
+        || p.scroll.is_some_and(|(_, into_history)| into_history)
     {
         return Err(Error::Invalid("projection history"));
     }
@@ -276,6 +277,7 @@ fn apply_patch_inner(
     p: Patch,
     deferred: Option<DeferredHistory>,
 ) -> Result<Snapshot> {
+    let p = resolve_scroll(prior, p)?;
     if p.history.is_some() && p.history_delta.is_some() {
         return Err(Error::Invalid("conflicting history"));
     }
@@ -345,4 +347,47 @@ fn apply_patch_inner(
     };
     validate(&next)?;
     Ok(next)
+}
+/// Capability 126 (#975): the plain patch a scroll patch stands for. Every
+/// row a scroll brings in at the bottom must be named; every other unnamed
+/// row is the held row `up` below it, and with `into_history` the rows that
+/// left the top join history ahead of the patch's own appended rows.
+fn resolve_scroll(prior: &Snapshot, mut p: Patch) -> Result<Patch> {
+    let Some((up, into_history)) = p.scroll.take() else {
+        return Ok(p);
+    };
+    let rows = prior.rows;
+    if p.dimensions.is_some()
+        || p.history.is_some()
+        || up == 0
+        || up >= rows
+        || prior.grid.len() != rows
+    {
+        return Err(Error::Invalid("scroll"));
+    }
+    let mut named = std::collections::BTreeMap::new();
+    for (i, row) in std::mem::take(&mut p.rows) {
+        if i >= rows || named.insert(i, row).is_some() {
+            return Err(Error::Invalid("dirty row"));
+        }
+    }
+    if (rows - up..rows).any(|i| !named.contains_key(&i)) {
+        return Err(Error::Invalid("scroll row"));
+    }
+    p.rows = (0..rows)
+        .map(|i| {
+            let row = named
+                .remove(&i)
+                .unwrap_or_else(|| prior.grid[i + up].clone());
+            (i, row)
+        })
+        .collect();
+    if into_history {
+        let moved = prior.grid[..up].to_vec();
+        p.history_delta = Some(match p.history_delta.take() {
+            Some((trim, append)) => (trim, moved.into_iter().chain(append).collect()),
+            None => (0, moved),
+        });
+    }
+    Ok(p)
 }

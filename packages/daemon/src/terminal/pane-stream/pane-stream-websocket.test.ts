@@ -682,6 +682,7 @@ async function connect(
     diagnosticCapabilities?: readonly ("causal-cell-v1" | "clock-bounds-v1")[];
     semanticWindowId?: string;
     retryAskedByPerson?: boolean;
+    manyPane?: { visible?: string[]; warm: string[] };
   } = {},
 ): Promise<{ socket: FakeSocket; requestId: string }> {
   const requestId = freshRequestId();
@@ -693,6 +694,7 @@ async function connect(
       viewerMode: options.viewerMode ?? "read-only",
       ...(options.semanticWindowId ? { semanticWindowId: options.semanticWindowId } : {}),
       ...(options.retryAskedByPerson ? { retryAskedByPerson: true as const } : {}),
+      ...(options.manyPane ? { manyPane: options.manyPane } : {}),
       ...(options.semanticDelivery
         ? {
             terminalDelivery: {
@@ -6830,5 +6832,174 @@ describe("redemption carried by the upgrade request (attach-rtt)", () => {
     admission.redeemFromUpgrade(Buffer.from("{not json"));
     await vi.waitFor(() => expect(socket.closed?.code).toBe(1008));
     expect(socket.framesOfType("ready")).toHaveLength(0);
+  });
+});
+
+describe("capability 126: pane states at open and the buffer-pressure ladder (#975)", () => {
+  function manyPaneHarness(onScreen: (pane: string) => boolean = () => true) {
+    const opened: Array<{
+      pane: string;
+      args: number;
+      visibility: string | undefined;
+      manyPane: boolean | undefined;
+    }> = [];
+    const pressure: string[] = [];
+    const visibilities: string[] = [];
+    const h = harness({
+      maxSocketBufferedBytes: 100_000,
+      openTerminalDelivery: async (pane, _offer, onMessage, _workspace, ...rest) => {
+        const options = rest[0] as { initialVisibility?: string; manyPane?: boolean } | undefined;
+        opened.push({
+          pane,
+          args: 4 + rest.length,
+          visibility: options?.initialVisibility,
+          manyPane: options?.manyPane,
+        });
+        h.deliveryListeners.set(pane, onMessage as (message: never) => void);
+        return {
+          negotiation: {
+            accepted: true as const,
+            negotiated: {
+              protocolVersion: 1 as const,
+              encoding: "semantic-v1" as const,
+              richPlacements: false,
+              generation: INSTANCE,
+              deliveryNonce: "00000000-0000-4000-8000-000000000098",
+            },
+          },
+          ack: () => undefined,
+          nack: () => undefined,
+          setVisibility: (visibility) => {
+            visibilities.push(`${pane}:${visibility}`);
+          },
+          pressure: (level) => {
+            if (pane === "pane.editor") pressure.push(level);
+          },
+          onScreen: () => onScreen(pane),
+          close: async () => undefined,
+        };
+      },
+    });
+    return { h, opened, pressure, visibilities };
+  }
+  const chunk = (h: ReturnType<typeof harness>, pane: string, bytes: number) =>
+    void h.deliveryListeners.get(pane)!({
+      type: "terminal.delivery.chunk",
+      transactionId: "00000000-0000-4000-8000-000000000097",
+      index: 0,
+      bytes: new Uint8Array(bytes),
+    } as never);
+
+  it("opens the lease's visible panes visible and every other pane as a status pane", async () => {
+    const { h, opened } = manyPaneHarness();
+    await connect(h, {
+      semanticDelivery: true,
+      protocolVersions: [1, 126],
+      manyPane: { visible: ["pane.editor"], warm: [] },
+    });
+    await vi.waitFor(() => expect(opened).toHaveLength(2));
+    expect(Object.fromEntries(opened.map((open) => [open.pane, open.visibility]))).toEqual({
+      "pane.editor": "visible",
+      "pane.shell": "hidden",
+    });
+    // The hub applies 126 exactly when this stream does (review round 1).
+    expect(opened.map((open) => open.manyPane)).toEqual([true, true]);
+  });
+
+  it("opens every pane as today, with no options, without a 126 lease", async () => {
+    const { h, opened } = manyPaneHarness();
+    await connect(h, { semanticDelivery: true });
+    await vi.waitFor(() => expect(opened).toHaveLength(2));
+    expect(opened.map((open) => open.args)).toEqual([4, 4]);
+  });
+
+  it("opens every pane as today, with no options, when 126 is offered without a selection", async () => {
+    const { h, opened } = manyPaneHarness();
+    await connect(h, { semanticDelivery: true, protocolVersions: [1, 126] });
+    await vi.waitFor(() => expect(opened).toHaveLength(2));
+    expect(opened.map((open) => open.args)).toEqual([4, 4]);
+  });
+
+  it("pauses then demotes warm panes as the buffer grows, and closes only when visible bytes alone pass the ceiling", async () => {
+    const { h, pressure } = manyPaneHarness((pane) => pane === "pane.editor");
+    const { socket } = await connect(h, {
+      semanticDelivery: true,
+      protocolVersions: [1, 126],
+      manyPane: { visible: ["pane.editor"], warm: ["pane.shell"] },
+    });
+    await vi.waitFor(() => expect(h.deliveryListeners.size).toBe(2));
+    // Chunks travel as base64 JSON: 4/3 of their bytes on the socket. The
+    // ceiling is 100 kB, so warm panes pause past 25 kB and demote past 50 kB.
+    chunk(h, "pane.shell", 17_000);
+    h.scheduler.runDue();
+    expect(socket.bufferedAmount).toBeLessThan(25_000);
+    expect(pressure).toEqual([]);
+    chunk(h, "pane.shell", 1_500);
+    h.scheduler.runDue();
+    expect(socket.bufferedAmount).toBeGreaterThan(25_000);
+    expect(socket.bufferedAmount).toBeLessThan(30_000);
+    expect(pressure).toEqual(["pause-warm"]);
+    chunk(h, "pane.shell", 13_000);
+    h.scheduler.runDue();
+    expect(socket.bufferedAmount).toBeGreaterThan(40_000);
+    expect(socket.bufferedAmount).toBeLessThan(50_000);
+    expect(pressure).toEqual(["pause-warm"]);
+    chunk(h, "pane.shell", 6_000);
+    h.scheduler.runDue();
+    expect(socket.bufferedAmount).toBeGreaterThan(50_000);
+    expect(socket.bufferedAmount).toBeLessThan(55_000);
+    expect(pressure).toEqual(["pause-warm", "demote-warm"]);
+    chunk(h, "pane.shell", 50_000);
+    h.scheduler.runDue();
+    expect(socket.bufferedAmount).toBeGreaterThan(100_000);
+    expect(socket.closed).toBeNull();
+    chunk(h, "pane.editor", 101_000);
+    h.scheduler.runDue();
+    expect(socket.closed).toEqual({ code: 1013, reason: "output-backpressure" });
+  });
+
+  const showShell = (socket: { message(frame: unknown): void }) =>
+    socket.message({
+      type: "terminal-delivery-visibility",
+      workspaceName: "workspace.alpha",
+      pane: "pane.shell",
+      generation: INSTANCE,
+      // A status pane has had no seed: the app has no incarnation for it yet.
+      incarnation: INSTANCE,
+      deliveryNonce: "00000000-0000-4000-8000-000000000098",
+      visibility: "visible",
+    });
+
+  it("lets the app make a status pane visible before it has had any seed", async () => {
+    const { h, visibilities } = manyPaneHarness();
+    const { socket } = await connect(h, {
+      semanticDelivery: true,
+      protocolVersions: [1, 126],
+      manyPane: { visible: ["pane.editor"], warm: [] },
+    });
+    await vi.waitFor(() => expect(socket.framesOfType("terminal-delivery-ready")).toHaveLength(2));
+    showShell(socket);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(socket.closed).toBeNull();
+    expect(visibilities).toEqual(["pane.shell:visible"]);
+  });
+
+  it("keeps today's check without a 126 lease: a frame for an unseeded pane is a protocol error", async () => {
+    const { h, visibilities } = manyPaneHarness();
+    const { socket } = await connect(h, { semanticDelivery: true });
+    await vi.waitFor(() => expect(socket.framesOfType("terminal-delivery-ready")).toHaveLength(2));
+    showShell(socket);
+    expect(socket.closed).toEqual({ code: 1008, reason: "protocol-error" });
+    expect(visibilities).toEqual([]);
+  });
+
+  it("closes past the ceiling whatever the pane without a 126 lease", async () => {
+    const { h, pressure } = manyPaneHarness((pane) => pane === "pane.editor");
+    const { socket } = await connect(h, { semanticDelivery: true });
+    await vi.waitFor(() => expect(h.deliveryListeners.size).toBe(2));
+    chunk(h, "pane.shell", 110_000);
+    h.scheduler.runDue();
+    expect(socket.closed).toEqual({ code: 1013, reason: "output-backpressure" });
+    expect(pressure).toEqual([]);
   });
 });
