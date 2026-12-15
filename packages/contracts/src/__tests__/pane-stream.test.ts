@@ -145,6 +145,63 @@ describe("pane-stream lease contracts", () => {
       ).toBe(false);
   });
 
+  it("carries resume cursors under capability 126, bounded and one per pane (#978)", () => {
+    const request = (resume: unknown) => ({
+      ...leaseRequest(),
+      terminalDelivery: {
+        protocolVersions: [1, 126],
+        encodings: ["semantic-binary-v1"],
+        richPlacements: false,
+      },
+      manyPane: { warm: [], resume },
+    });
+    const cursor = (pane: string) => ({
+      pane,
+      deliveryNonce: "00000000-0000-4000-8000-000000000001",
+      incarnation: "owner-1",
+      revision: 7,
+      hash: "0123456789abcdef",
+    });
+    const resume = [cursor("pane.editor"), cursor("pane.shell")];
+    expect(PaneStreamLeaseRequestSchemaZ.parse(request(resume)).manyPane?.resume).toEqual(resume);
+    const many = Array.from({ length: PANE_STREAM_MAX_PANES }, (_, index) =>
+      cursor(`pane.p${index}`),
+    );
+    expect(PaneStreamLeaseRequestSchemaZ.safeParse(request(many)).success).toBe(true);
+    for (const bad of [
+      [...many, cursor("pane.extra")],
+      [cursor("pane.editor"), cursor("pane.editor")],
+      [{ ...cursor("pane.editor"), deliveryNonce: "not-a-uuid" }],
+      [{ ...cursor("pane.editor"), incarnation: "" }],
+      [{ ...cursor("pane.editor"), revision: -1 }],
+      [{ ...cursor("pane.editor"), hash: "0123456789ABCDEF" }],
+      [{ ...cursor("pane.editor"), extra: 1 }],
+    ])
+      expect(PaneStreamLeaseRequestSchemaZ.safeParse(request(bad)).success).toBe(false);
+  });
+
+  it("says resumed on a ready frame only as a revision and hash (#978)", () => {
+    const ready = {
+      type: "terminal-delivery-ready",
+      pane: "pane.editor",
+      negotiation: { accepted: false, reason: "encoding-mismatch" },
+    };
+    const resumed = { revision: 7, hash: "0123456789abcdef" };
+    expect(PaneStreamServerFrameSchemaZ.parse(ready)).toEqual(ready);
+    expect(PaneStreamServerFrameSchemaZ.parse({ ...ready, resumed })).toEqual({
+      ...ready,
+      resumed,
+    });
+    for (const bad of [
+      { revision: -1, hash: resumed.hash },
+      { revision: 7, hash: "xyz" },
+      { ...resumed, extra: 1 },
+    ])
+      expect(PaneStreamServerFrameSchemaZ.safeParse({ ...ready, resumed: bad }).success).toBe(
+        false,
+      );
+  });
+
   it("rejects a viewport — mirror streams do not size the source", () => {
     expect(
       PaneStreamLeaseRequestSchemaZ.safeParse({
