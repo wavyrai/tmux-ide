@@ -713,4 +713,63 @@ describe("unloaded rows across a trim (#994)", () => {
     expect(partial.state.appliedHash).toBe(hashTerminalReplicaSnapshot(src.cur));
     await hub.close();
   });
+
+  // A trim takes unloaded rows first, so the loaded rows grow with every
+  // append: their compare in the partial views was O(history) too.
+  it("proves the loaded rows of a trimmed patch without comparing them", async () => {
+    let reads = 0;
+    const slice = core.sliceTerminalReplicaRows;
+    vi.spyOn(core, "sliceTerminalReplicaRows").mockImplementation((rows, start, end) => {
+      const copy = slice(rows, start, end);
+      return new Proxy(copy, {
+        get(target, key, receiver) {
+          if (typeof key === "string" && /^\d+$/u.test(key)) reads += 1;
+          return Reflect.get(target, key, receiver) as unknown;
+        },
+      });
+    });
+    try {
+      const { hub, partial, src } = await open();
+      src.seed(withHistory(src, 5200));
+      await converge([partial], caughtUp([partial], src), "the seed");
+      while (unloadedOf(partial) > 10) {
+        const frames = partial.historyRows.length;
+        partial.requestHistory(Math.min(2000, unloadedOf(partial) - 10));
+        await converge([partial], () => partial.historyRows.length > frames, "a history frame");
+      }
+      expect(unloadedOf(partial)).toBe(10);
+      reads = 0;
+      src.scroll(2, 5200);
+      await converge([partial], caughtUp([partial], src), "the patch");
+      expect(partial.envelopes.at(-1)).toMatchObject({ frame: "patch", history: "partial" });
+      expect(unloadedOf(partial)).toBe(8);
+      expect(partial.state.appliedHash).toBe(hashTerminalReplicaSnapshot(src.cur));
+      // The appended rows, not the 5,190 loaded rows on each side.
+      expect(reads).toBeLessThan(1000);
+      await hub.close();
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+
+  it("still compares the loaded rows of a replaced history whose unloaded rows are kept", async () => {
+    const { hub, partial, src } = await open();
+    // Owned rows keep their identity through the hub's reducer.
+    const owned = (row: Row) => core.freezeTerminalReplicaRow(row);
+    const snap = withHistory(src, 300);
+    snap.history = snap.history.map(owned);
+    src.seed(snap);
+    await converge([partial], caughtUp([partial], src), "the seed");
+    expect(unloadedOf(partial)).toBe(100);
+    // The same unloaded row objects; one loaded row changed.
+    const history = snap.history.map((row, index) =>
+      index === 250 ? owned(src.row(6, "x")) : row,
+    );
+    src.patch({ ...src.cur, history }, { rows: [], history });
+    await converge([partial], caughtUp([partial], src), "the replaced history");
+    expect(partial.envelopes.at(-1)!.frame).toBe("seed");
+    expect(partial.state.canonicalSnapshot!.history).toEqual(src.cur.history.slice(100));
+    expect(partial.state.appliedHash).toBe(hashTerminalReplicaSnapshot(src.cur));
+    await hub.close();
+  });
 });
