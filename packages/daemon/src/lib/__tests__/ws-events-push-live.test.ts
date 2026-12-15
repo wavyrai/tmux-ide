@@ -257,6 +257,8 @@ describe
     it("pushes agents.changed for a flip on the second server and masks its catalog change", async () => {
       const client = await open("mode=semantic&push=agents");
       await subscribeFleet(client);
+      // Let the earlier tests' session changes reach the observers first.
+      await new Promise((resolve) => setTimeout(resolve, 1_500));
       const seen = client.frames.length;
       run(sockets[1], [
         "set-option",
