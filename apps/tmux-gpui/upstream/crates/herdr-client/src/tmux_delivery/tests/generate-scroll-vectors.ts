@@ -39,14 +39,27 @@ const scroll = {
   scroll: { up: 2, intoHistory: true },
 };
 const after = applyTerminalReplicaPatch(before, resolveTerminalDeliveryScroll(before, scroll));
-const seedBytes = encodeBinarySemanticTerminalUpdate({ frame: "seed", revision: 1, snapshot: before });
+const seedBytes = encodeBinarySemanticTerminalUpdate({
+  frame: "seed",
+  revision: 1,
+  snapshot: before,
+});
 const patch = (value: typeof scroll) =>
-  encodeBinarySemanticTerminalUpdate({ frame: "patch", baseRevision: 1, revision: 2, patch: value });
+  encodeBinarySemanticTerminalUpdate({
+    frame: "patch",
+    baseRevision: 1,
+    revision: 2,
+    patch: value,
+  });
 const vectors = {
   seed: { bytes: [...seedBytes], canonicalHash: hashTerminalReplicaSnapshot(before) },
   scroll: { bytes: [...patch(scroll)], canonicalHash: hashTerminalReplicaSnapshot(after) },
   // The row the scroll brings in at the bottom is not named: invalid.
   missingBottomRow: { bytes: [...patch({ ...scroll, rows: [scroll.rows[0]!] })] },
+  // A row named twice: invalid, never the last one silently.
+  repeatedRow: {
+    bytes: [...patch({ ...scroll, rows: [...scroll.rows, { index: 3, row: row("GGGG") }] })],
+  },
 };
 writeFileSync(
   join(dirname(fileURLToPath(import.meta.url)), "scroll-vectors.json"),

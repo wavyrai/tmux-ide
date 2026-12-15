@@ -170,6 +170,17 @@ fn scroll_patch_missing_bottom_row_is_invalid() {
         Err(Error::Invalid("scroll row"))
     ));
 }
+/// A row named twice is invalid, in TypeScript too (review round 1, #975).
+#[test]
+fn scroll_patch_naming_a_row_twice_is_invalid() {
+    let vectors = scroll_vectors();
+    let mut store = scroll_seeded();
+    let update = decode_binary(&vector_bytes(&vectors["repeatedRow"])).unwrap();
+    assert!(matches!(
+        store.apply(update, vectors["scroll"]["canonicalHash"].as_str().unwrap()),
+        Err(Error::Invalid("dirty row"))
+    ));
+}
 #[test]
 fn scroll_patch_rejects_a_whole_screen_scroll_and_a_resize() {
     let mut store = scroll_seeded();

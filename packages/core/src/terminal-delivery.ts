@@ -1647,7 +1647,13 @@ export function resolveTerminalDeliveryScroll(
   const rows = current.rows;
   if (patch.dimensions || patch.history || scroll.up >= rows)
     throw new TypeError("Scroll does not fit the terminal state");
-  const named = new Map(patch.rows.map((change) => [change.index, change.row]));
+  // As the Rust client: a row named twice or off the screen is invalid.
+  const named = new Map<number, TerminalReplicaRow>();
+  for (const change of patch.rows) {
+    if (change.index < 0 || change.index >= rows || named.has(change.index))
+      throw new TypeError("Scroll names a row twice or off the screen");
+    named.set(change.index, change.row);
+  }
   for (let index = rows - scroll.up; index < rows; index++)
     if (!named.has(index)) throw new TypeError("Scroll leaves a row unnamed");
   const shifted: { index: number; row: TerminalReplicaRow }[] = [];

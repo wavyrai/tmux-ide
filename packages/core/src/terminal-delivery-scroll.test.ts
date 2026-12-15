@@ -130,6 +130,17 @@ describe("capability 126: the scroll operation (#975)", () => {
     ).toThrow(/fit/);
   });
 
+  it("refuses a scroll that names a row twice or off the screen, as the Rust client does", () => {
+    const { before, patch } = oneLineScroll();
+    for (const rows of [
+      [...patch.rows, { index: 2, row: row("XXXX") }],
+      [...patch.rows, { index: 3, row: row("XXXX") }],
+    ])
+      expect(() => resolveTerminalDeliveryScroll(before, { ...patch, rows })).toThrow(
+        "Scroll names a row twice or off the screen",
+      );
+  });
+
   it("scrolls without touching history when the rows do not join it", () => {
     const { before } = oneLineScroll();
     const plain = resolveTerminalDeliveryScroll(before, {
@@ -155,7 +166,10 @@ describe("capability 126: the Rust client's scroll vectors (#975)", () => {
       ),
       "utf8",
     ),
-  ) as Record<"seed" | "scroll" | "missingBottomRow", { bytes: number[]; canonicalHash?: string }>;
+  ) as Record<
+    "seed" | "scroll" | "missingBottomRow" | "repeatedRow",
+    { bytes: number[]; canonicalHash?: string }
+  >;
   const decode = (name: keyof typeof vectors) =>
     decodeBinarySemanticTerminalUpdate(Uint8Array.from(vectors[name].bytes));
 
@@ -174,6 +188,11 @@ describe("capability 126: the Rust client's scroll vectors (#975)", () => {
     if (missing.frame !== "patch") throw new Error("expected a patch");
     expect(() => resolveTerminalDeliveryScroll(seed.snapshot, missing.patch)).toThrow(
       "Scroll leaves a row unnamed",
+    );
+    const repeated = decode("repeatedRow");
+    if (repeated.frame !== "patch") throw new Error("expected a patch");
+    expect(() => resolveTerminalDeliveryScroll(seed.snapshot, repeated.patch)).toThrow(
+      "Scroll names a row twice or off the screen",
     );
   });
 });
