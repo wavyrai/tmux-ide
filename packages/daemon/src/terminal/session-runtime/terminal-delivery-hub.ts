@@ -61,6 +61,7 @@ import {
   TerminalDeliveryStateTooLargeError,
   terminalReplicaRowsEqual,
   terminalReplicaHistoryShift,
+  sliceTerminalReplicaRows,
   TERMINAL_COMPACT_COOPERATIVE_SEED_CELLS,
   applyTerminalReplicaUpdate,
   applyTerminalReplicaUpdateCooperatively,
@@ -2775,7 +2776,10 @@ export class SessionRuntimeTerminalDeliveryHub {
       baseline =
         client.historyUnloadedRows === 0
           ? baselineFull
-          : { ...baselineFull, history: baselineFull.history.slice(client.historyUnloadedRows) };
+          : {
+              ...baselineFull,
+              history: sliceTerminalReplicaRows(baselineFull.history, client.historyUnloadedRows),
+            };
       // A trim takes unloaded rows first. The rows still unloaded must be the
       // same row objects, so their commitment updates in O(trim). #994: a
       // shift the replica's delta chain proves keeps every retained row
@@ -2826,7 +2830,10 @@ export class SessionRuntimeTerminalDeliveryHub {
             ...target,
             state: {
               ...target.state,
-              snapshot: rows === 0 ? full : { ...full, history: full.history.slice(rows) },
+              snapshot:
+                rows === 0
+                  ? full
+                  : { ...full, history: sliceTerminalReplicaRows(full.history, rows) },
             },
             update: { ...target.update, type: "terminal.seed" },
           } as RevisionRecord);

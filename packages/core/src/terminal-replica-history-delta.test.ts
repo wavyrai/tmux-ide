@@ -8,6 +8,7 @@ import {
   hashTerminalReplicaRows,
   hashTerminalReplicaSnapshot,
   registerTerminalReplicaRowsDeltaHash,
+  sliceTerminalReplicaRows,
   terminalReplicaHistoryShift,
 } from "./terminal-replica.ts";
 
@@ -209,5 +210,20 @@ describe("history shift between windows of one delta chain (#994)", () => {
     snapshot = applyTerminalReplicaPatch(snapshot, { rows: [], history: [...derived] });
     expect(terminalReplicaHistoryShift(derived, snapshot.history)).toBeNull();
     expect(terminalReplicaHistoryShift(before, snapshot.history)).toBeNull();
+  });
+});
+
+describe("sliceTerminalReplicaRows (#994)", () => {
+  it("equals Array.prototype.slice on frozen and mutable rows, as a fresh array", () => {
+    const rows = Array.from({ length: 9 }, () => frozenRow());
+    for (const source of [rows, Object.freeze([...rows])])
+      for (let start = 0; start <= 10; start++)
+        for (const end of [undefined, 0, 1, 4, 8, 9, 12]) {
+          const slice = sliceTerminalReplicaRows(source, start, end);
+          expect(slice, `${start}..${end}`).toEqual(source.slice(start, end));
+          expect(slice.every((row, index) => row === source[start + index])).toBe(true);
+          expect(slice).not.toBe(source);
+          expect(Object.isFrozen(slice)).toBe(false);
+        }
   });
 });
