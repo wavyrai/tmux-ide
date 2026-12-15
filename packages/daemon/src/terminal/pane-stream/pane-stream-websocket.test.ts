@@ -7620,4 +7620,119 @@ describe("capability 126: pane states at open and the buffer-pressure ladder (#9
     expect(socket.closed).toEqual({ code: 1013, reason: "output-backpressure" });
     expect(pressure).toEqual([]);
   });
+
+  describe("a pane's wanted visibility across a fault and its reopen (#976 with #975)", () => {
+    function reopenHarness() {
+      const opened: Array<{ pane: string; visibility: string | undefined; nonce: string }> = [];
+      const told: string[] = [];
+      let count = 0;
+      const h = harness({
+        paneReopenDelaysMs: [1],
+        openTerminalDelivery: async (pane, _offer, onMessage, _workspace, ...rest) => {
+          const options = rest[0] as { initialVisibility?: string } | undefined;
+          const nonce = `00000000-0000-4000-8000-${String(++count).padStart(12, "0")}`;
+          opened.push({ pane, visibility: options?.initialVisibility, nonce });
+          h.deliveryListeners.set(pane, onMessage as (message: never) => void);
+          return {
+            negotiation: {
+              accepted: true as const,
+              negotiated: {
+                protocolVersion: 1 as const,
+                encoding: "semantic-v1" as const,
+                richPlacements: false,
+                generation: INSTANCE,
+                deliveryNonce: nonce,
+              },
+            },
+            ack: () => undefined,
+            nack: () => undefined,
+            setVisibility: (state) => {
+              told.push(`${nonce}:${state}`);
+            },
+            close: async () => undefined,
+          };
+        },
+      });
+      const nonceOf = (pane: string) => opened.filter((open) => open.pane === pane).at(-1)!.nonce;
+      return { h, opened, told, nonceOf };
+    }
+    const tooLarge = {
+      type: "terminal.delivery.fault",
+      reason: "state-too-large",
+      message: "Terminal source exceeded the pending update budget; reopen for a fresh snapshot",
+    };
+    const visibility = (pane: string, nonce: string, state: string) => ({
+      type: "terminal-delivery-visibility",
+      workspaceName: "workspace.alpha",
+      pane,
+      generation: INSTANCE,
+      incarnation: INSTANCE,
+      deliveryNonce: nonce,
+      visibility: state,
+    });
+
+    it.each([
+      {
+        name: "a status pane shown while it is faulted",
+        pane: "pane.shell",
+        wanted: "visible",
+        during: true,
+      },
+      {
+        name: "a visible pane hidden while it is faulted",
+        pane: "pane.editor",
+        wanted: "hidden",
+        during: true,
+      },
+      {
+        name: "a status pane shown before it faults",
+        pane: "pane.shell",
+        wanted: "visible",
+        during: false,
+      },
+    ])("reopens $name in the state the app last asked for", async ({ pane, wanted, during }) => {
+      const { h, opened, nonceOf } = reopenHarness();
+      const { socket } = await connect(h, {
+        semanticDelivery: true,
+        protocolVersions: [1, 126],
+        manyPane: { visible: ["pane.editor"], warm: [] },
+      });
+      await vi.waitFor(() =>
+        expect(socket.framesOfType("terminal-delivery-ready")).toHaveLength(2),
+      );
+      const old = nonceOf(pane);
+      if (!during) socket.message(visibility(pane, old, wanted));
+      h.deliveryListeners.get(pane)!({ ...tooLarge, deliveryNonce: old } as never);
+      // The app has not seen the new delivery yet: it names the old one.
+      if (during) socket.message(visibility(pane, old, wanted));
+      await vi.waitFor(() => expect(opened.filter((open) => open.pane === pane)).toHaveLength(2));
+      expect(opened.filter((open) => open.pane === pane).map((open) => open.visibility)).toEqual([
+        wanted === "visible" ? "hidden" : "visible",
+        wanted,
+      ]);
+      expect(socket.closed).toBeNull();
+      socket.close();
+    });
+
+    it("hands a wish that names the old delivery to a pane that has already reopened", async () => {
+      const { h, opened, told, nonceOf } = reopenHarness();
+      const { socket } = await connect(h, {
+        semanticDelivery: true,
+        protocolVersions: [1, 126],
+        manyPane: { visible: ["pane.editor"], warm: [] },
+      });
+      await vi.waitFor(() =>
+        expect(socket.framesOfType("terminal-delivery-ready")).toHaveLength(2),
+      );
+      const old = nonceOf("pane.shell");
+      h.deliveryListeners.get("pane.shell")!({ ...tooLarge, deliveryNonce: old } as never);
+      await vi.waitFor(() =>
+        expect(opened.filter((open) => open.pane === "pane.shell")).toHaveLength(2),
+      );
+      socket.message(visibility("pane.shell", old, "visible"));
+      expect(told).toEqual([`${nonceOf("pane.shell")}:visible`]);
+      expect(socket.closed).toBeNull();
+      socket.close();
+    });
+  });
 });

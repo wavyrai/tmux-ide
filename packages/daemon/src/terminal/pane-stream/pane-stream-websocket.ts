@@ -1374,6 +1374,8 @@ interface PaneChannel {
   reopening?: boolean;
   /** The wait of a reopen asked for while one was running; it starts after that one. */
   reopenAgainInMs?: number;
+  /** Capability 126: the visibility the app last asked for; a reopen opens in it. */
+  wantedVisibility?: TerminalDeliveryVisibility;
   sub: MirrorSubscription | null;
   delivery: SessionRuntimeTerminalDeliveryConnection | null;
   deliveryAddress: {
@@ -2416,9 +2418,11 @@ export class PaneStreamLiveConnection {
           ? [
               {
                 manyPane: true,
-                ...(this.#manyPaneAtOpen.has(channel.semanticPaneId)
-                  ? { initialVisibility: this.#manyPaneAtOpen.get(channel.semanticPaneId)! }
-                  : {}),
+                ...(channel.wantedVisibility
+                  ? { initialVisibility: channel.wantedVisibility }
+                  : this.#manyPaneAtOpen.has(channel.semanticPaneId)
+                    ? { initialVisibility: this.#manyPaneAtOpen.get(channel.semanticPaneId)! }
+                    : {}),
               },
             ]
           : []),
@@ -3951,6 +3955,14 @@ export class PaneStreamLiveConnection {
       return;
     }
     if (frame.type === "terminal-delivery-visibility") {
+      const named = this.#panes.get(frame.pane);
+      if (this.#manyPane && named?.retiredNonces?.includes(frame.deliveryNonce)) {
+        // The app asked before it saw the pane's new delivery: the pane
+        // reopens in that state, or takes it now if it reopened already.
+        named.wantedVisibility = frame.visibility;
+        named.delivery?.setVisibility(frame.visibility);
+        return;
+      }
       const channel = this.#deliveryChannel(
         {
           workspaceName: frame.workspaceName,
@@ -3964,6 +3976,7 @@ export class PaneStreamLiveConnection {
         this.#manyPaneAtOpen !== null,
       );
       if (!channel) return;
+      channel.wantedVisibility = frame.visibility;
       channel.delivery!.setVisibility(frame.visibility);
       return;
     }
