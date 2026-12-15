@@ -5,7 +5,6 @@ import {
   type TerminalSurfaceReceiver,
 } from "@tmux-ide/contracts";
 import {
-  PANE_STREAM_MANY_PANE_CAPABILITY_VERSION,
   PANE_STREAM_PANE_FAULT_MAX_RETRY_MS,
   type PaneStreamPaneFaultFrame,
 } from "@tmux-ide/contracts";
@@ -30,6 +29,7 @@ import {
   PANE_STREAM_INPUT_BYTES_CAPABILITY_VERSION,
   PANE_STREAM_BROWSER_ICON_CAPABILITY_VERSION,
   PANE_STREAM_READER_CAPABILITY_VERSION,
+  PANE_STREAM_MANY_PANE_CAPABILITY_VERSION,
   PANE_STREAM_BROWSER_KIND_CAPABILITY_VERSION,
   PANE_STREAM_CHAT_BADGE_CAPABILITY_VERSION,
   PANE_STREAM_READER_TOPOLOGY_BUNDLE_CAPABILITY_VERSION,
@@ -91,6 +91,7 @@ import {
   type TerminalDeliveryNegotiationResult,
   type TerminalDeliveryServerMessage,
   type TerminalDeliveryVisibility,
+  type TerminalDeliveryPressure,
   type WorkspaceMultiplexerMutationResult,
 } from "@tmux-ide/contracts";
 import type {
@@ -429,6 +430,10 @@ export interface SessionRuntimePaneStreamTransportBinding {
     offer: TerminalDeliveryOffer,
     onMessage: (message: TerminalDeliveryServerMessage) => void | Promise<void>,
     deliveryWorkspaceName?: string,
+    options?: {
+      readonly manyPane?: boolean;
+      readonly initialVisibility?: TerminalDeliveryVisibility;
+    },
   ): Promise<SessionRuntimeTerminalDeliveryConnection>;
   submitIntent(
     operationId: string,
@@ -465,6 +470,10 @@ export interface SessionRuntimeTerminalDeliveryConnection {
   setVisibility(visibility: TerminalDeliveryVisibility): void;
   /** The client typed into this pane: send its deliveries first. */
   prioritize?(): void;
+  /** Capability 126 (#975): the socket's buffer pressure for warm panes. */
+  pressure?(level: TerminalDeliveryPressure): void;
+  /** Capability 126: false while the pane is warm or a status pane. */
+  onScreen?(): boolean;
   close(): Promise<void>;
   readonly graphics?: TerminalDeliveryGraphics;
 }
@@ -1479,6 +1488,10 @@ export class PaneStreamLiveConnection {
   #semanticWindowLinks: WindowLinkTopology | null = null;
   #semanticTopologyEpoch = -1;
   readonly #sendQueue: QueuedSend[] = [];
+  /** Capability 126 (#975): how each pane opens; null on today's path. */
+  #manyPaneAtOpen: ReadonlyMap<string, TerminalDeliveryVisibility> | null = null;
+  /** Capability 126: the pressure last told to the connection's deliveries. */
+  #pressure: TerminalDeliveryPressure = "clear";
   readonly #semanticDrainWaiters = new Map<string, Array<() => void>>();
   #layoutSubscription: MirrorLayoutSubscription | null = null;
   #sentBytesTotal = 0;
@@ -2002,6 +2015,11 @@ export class PaneStreamLiveConnection {
         Number(visibleAtOpen.has(right.semanticPaneId)) -
         Number(visibleAtOpen.has(left.semanticPaneId)),
     );
+    this.#manyPaneAtOpen = manyPaneAtOpen(
+      this.#descriptor,
+      channels.map((channel) => channel.semanticPaneId),
+      visibleAtOpen,
+    );
     // Delivery owners are pane-scoped and independent. Open them concurrently,
     // then publish only after every pane has a verified delivery owner. This
     // removes N x attachment latency without allowing a fast pane to make the
@@ -2393,6 +2411,17 @@ export class PaneStreamLiveConnection {
           else return this.#sendTerminalDelivery(channel.semanticPaneId, message);
         },
         this.#descriptor.workspaceName,
+        // Capability 126 (#975): the hub applies 126 exactly when this stream does.
+        ...(this.#manyPaneAtOpen
+          ? [
+              {
+                manyPane: true,
+                ...(this.#manyPaneAtOpen.has(channel.semanticPaneId)
+                  ? { initialVisibility: this.#manyPaneAtOpen.get(channel.semanticPaneId)! }
+                  : {}),
+              },
+            ]
+          : []),
       );
     };
     // A held pane is refused without asking tmux until its hold ends: trying
@@ -3660,6 +3689,15 @@ export class PaneStreamLiveConnection {
     }, this.#drainTickMs);
   }
 
+  /** Capability 126: bytes still buffered for visible panes and control frames. */
+  #visibleBufferedBytes(): number {
+    let bytes = 0;
+    for (const entry of this.#sendQueue)
+      if (entry.pane === null || this.#panes.get(entry.pane)?.delivery?.onScreen?.() !== false)
+        bytes += entry.remaining;
+    return bytes;
+  }
+
   #drainNow(): void {
     if (this.#closed) return;
     const buffered = this.#socket.bufferedAmount ?? 0;
@@ -3667,7 +3705,22 @@ export class PaneStreamLiveConnection {
       this.#fail("socket-buffer-invalid");
       return;
     }
-    if (buffered > this.#maxSocketBufferedBytes) {
+    if (this.#manyPaneAtOpen) {
+      // Capability 126 (#975): at the default 32 MiB ceiling, warm panes
+      // pause past 8 MiB and become status panes past 16 MiB.
+      const max = this.#maxSocketBufferedBytes;
+      const level: TerminalDeliveryPressure =
+        buffered > max / 2 ? "demote-warm" : buffered > max / 4 ? "pause-warm" : "clear";
+      if (level !== this.#pressure) {
+        this.#pressure = level;
+        for (const channel of this.#panes.values()) channel.delivery?.pressure?.(level);
+      }
+    }
+    // Capability 126: close only when visible panes alone exceed the ceiling.
+    if (
+      buffered > this.#maxSocketBufferedBytes &&
+      (!this.#manyPaneAtOpen || this.#visibleBufferedBytes() > this.#maxSocketBufferedBytes)
+    ) {
       this.close(1013, "output-backpressure");
       return;
     }
@@ -3898,13 +3951,18 @@ export class PaneStreamLiveConnection {
       return;
     }
     if (frame.type === "terminal-delivery-visibility") {
-      const channel = this.#deliveryChannel({
-        workspaceName: frame.workspaceName,
-        semanticPaneId: frame.pane,
-        generation: frame.generation,
-        incarnation: frame.incarnation,
-        deliveryNonce: frame.deliveryNonce,
-      });
+      const channel = this.#deliveryChannel(
+        {
+          workspaceName: frame.workspaceName,
+          semanticPaneId: frame.pane,
+          generation: frame.generation,
+          incarnation: frame.incarnation,
+          deliveryNonce: frame.deliveryNonce,
+        },
+        // Capability 126 (#975): a status pane has had no seed, so it has no
+        // incarnation yet; the app makes it visible to get its first one.
+        this.#manyPaneAtOpen !== null,
+      );
       if (!channel) return;
       channel.delivery!.setVisibility(frame.visibility);
       return;
@@ -4200,13 +4258,16 @@ export class PaneStreamLiveConnection {
     }
   }
 
-  #deliveryChannel(address: {
-    workspaceName: string;
-    semanticPaneId: string;
-    generation: string;
-    incarnation: string;
-    deliveryNonce: string;
-  }): PaneChannel | null {
+  #deliveryChannel(
+    address: {
+      workspaceName: string;
+      semanticPaneId: string;
+      generation: string;
+      incarnation: string;
+      deliveryNonce: string;
+    },
+    unseeded = false,
+  ): PaneChannel | null {
     const channel = this.#panes.get(address.semanticPaneId);
     if (channel?.retiredInPlace) return null;
     const expected = channel?.deliveryAddress;
@@ -4216,7 +4277,7 @@ export class PaneStreamLiveConnection {
       expected.workspaceName !== address.workspaceName ||
       expected.generation !== address.generation ||
       expected.deliveryNonce !== address.deliveryNonce ||
-      expected.incarnation === null
+      (expected.incarnation === null && !unseeded)
     ) {
       // Capability 126: a frame for a delivery a fault ended was on its way.
       if (this.#manyPane && channel?.retiredNonces?.includes(address.deliveryNonce)) return null;
@@ -4737,4 +4798,37 @@ function chunkBytes(data: Uint8Array, maxChunk: number): Uint8Array[] {
     chunks.push(data.subarray(offset, Math.min(offset + maxChunk, data.byteLength)));
   }
   return chunks;
+}
+
+/**
+ * Capability 126 (#975): how each pane of a stream opens. The client's
+ * visible panes, else those in tmux's current window, else all of them, open
+ * visible; its warm panes (at most four) open warm; every other pane opens as
+ * a status pane and is not seeded. Null on today's path.
+ */
+export function manyPaneAtOpen(
+  descriptor: Pick<PaneStreamLeaseDescriptor, "manyPane" | "terminalDelivery">,
+  panes: readonly string[],
+  currentWindow: ReadonlySet<string | null>,
+): ReadonlyMap<string, TerminalDeliveryVisibility> | null {
+  const selection = descriptor.manyPane;
+  if (
+    !selection ||
+    !descriptor.terminalDelivery?.protocolVersions.includes(
+      PANE_STREAM_MANY_PANE_CAPABILITY_VERSION,
+    )
+  )
+    return null;
+  const named = new Set(selection.visible ?? []);
+  const visible = [named, currentWindow]
+    .map((set) => panes.filter((pane) => set.has(pane)))
+    .find((list) => list.length > 0);
+  const shown = new Set(visible ?? panes);
+  const warm = new Set(selection.warm);
+  return new Map(
+    panes.map((pane) => [
+      pane,
+      shown.has(pane) ? "visible" : warm.has(pane) ? "background" : "hidden",
+    ]),
+  );
 }

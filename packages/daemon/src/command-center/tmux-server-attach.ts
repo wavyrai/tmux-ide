@@ -73,3 +73,46 @@ export function chooseAttachSelection(
     preferredPane !== null && chosen.includes(preferredPane) ? preferredPane : chosen[0]!;
   return { semanticWindowId, panes: chosen, selectedPane };
 }
+
+/** The most panes `manyPane.visible` names (contracts pane-stream.ts). */
+const MANY_PANE_MAX_VISIBLE = 24;
+
+/**
+ * Capability 126 (#975): the panes that open visible on an attached stream,
+ * the selected pane's window among the stream's panes, the selected pane
+ * first. The daemon chooses them as it chooses the window, so what opens
+ * live does not depend on which window tmux shows.
+ */
+export function attachVisiblePanes(
+  inventory: AttachInventory,
+  selection: AttachSelection,
+): string[] {
+  const window = inventory.windows.find((candidate) =>
+    candidate.semanticPaneIds.includes(selection.selectedPane),
+  );
+  const others = (window?.semanticPaneIds ?? []).filter(
+    (pane) => pane !== selection.selectedPane && selection.panes.includes(pane),
+  );
+  return [selection.selectedPane, ...others].slice(0, MANY_PANE_MAX_VISIBLE);
+}
+
+/**
+ * The stream's `manyPane` with the daemon's visible panes, when the client
+ * asked for one (it offered 126); a warm pane that opens visible is not warm.
+ */
+export function withAttachVisiblePanes(
+  stream: Record<string, unknown>,
+  visible: readonly string[],
+): Record<string, unknown> {
+  const manyPane = stream.manyPane;
+  if (typeof manyPane !== "object" || manyPane === null || Array.isArray(manyPane)) return stream;
+  const warm = (manyPane as { warm?: unknown }).warm;
+  return {
+    ...stream,
+    manyPane: {
+      ...manyPane,
+      visible: [...visible],
+      ...(Array.isArray(warm) ? { warm: warm.filter((pane) => !visible.includes(pane)) } : {}),
+    },
+  };
+}

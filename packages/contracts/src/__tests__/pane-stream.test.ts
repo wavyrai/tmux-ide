@@ -116,6 +116,35 @@ describe("pane-stream lease contracts", () => {
       ).toBe(false);
   });
 
+  it("takes visible and warm panes only with capability 126 (#975)", () => {
+    const delivery = (protocolVersions: number[]) => ({
+      ...leaseRequest(),
+      terminalDelivery: {
+        protocolVersions,
+        encodings: ["semantic-binary-v1"],
+        richPlacements: false,
+      },
+    });
+    const manyPane = { visible: ["pane.editor"], warm: ["pane.shell"] };
+    expect(
+      PaneStreamLeaseRequestSchemaZ.parse({ ...delivery([1, 126]), manyPane }).manyPane,
+    ).toEqual(manyPane);
+    expect(PaneStreamLeaseRequestSchemaZ.safeParse({ ...delivery([1]), manyPane }).success).toBe(
+      false,
+    );
+    expect(PaneStreamLeaseRequestSchemaZ.safeParse({ ...leaseRequest(), manyPane }).success).toBe(
+      false,
+    );
+    for (const bad of [
+      { warm: ["a", "b", "c", "d", "e"] },
+      { visible: ["pane.editor"], warm: ["pane.editor"] },
+      { warm: ["pane.shell", "pane.shell"] },
+    ])
+      expect(
+        PaneStreamLeaseRequestSchemaZ.safeParse({ ...delivery([1, 126]), manyPane: bad }).success,
+      ).toBe(false);
+  });
+
   it("rejects a viewport — mirror streams do not size the source", () => {
     expect(
       PaneStreamLeaseRequestSchemaZ.safeParse({

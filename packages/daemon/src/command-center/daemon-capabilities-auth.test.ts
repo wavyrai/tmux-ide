@@ -110,6 +110,32 @@ describe("daemon capability negotiation", () => {
       (await (await read("?nativeSurfaces=1")).json()).capabilities.nativeSurfaces.available,
     ).toBe(false);
   });
+  it("advertises many-pane (126) only on opt-in and only with a pane-stream backend (#975)", async () => {
+    const read = async (app: ReturnType<typeof createApp>, query: string) =>
+      (
+        await app.request(`/api/v2/capabilities${query}`, {
+          method: "POST",
+          headers: { Authorization: `Bearer ${OWNER}`, "Content-Type": "application/json" },
+          body: "{}",
+        })
+      ).json();
+    const streams = createApp({
+      remoteAccess: { ownerToken: OWNER },
+      paneStreamIssueBackend: {
+        issue: async () => {
+          throw new Error("not called");
+        },
+      },
+    });
+    expect((await read(streams, "")).capabilities).not.toHaveProperty("manyPane");
+    expect((await read(streams, "?manyPane=1")).capabilities.manyPane).toEqual({
+      supported: true,
+      protocolVersion: 126,
+    });
+    const none = createApp({ remoteAccess: { ownerToken: OWNER } });
+    expect((await read(none, "?manyPane=1")).capabilities).not.toHaveProperty("manyPane");
+  });
+
   it("advertises the bridge only on opt-in and only while it is attached", async () => {
     let attached = true;
     const app = createApp({

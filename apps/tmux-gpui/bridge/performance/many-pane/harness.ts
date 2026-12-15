@@ -3,7 +3,7 @@
  *
  *   node --import tsx apps/tmux-gpui/bridge/performance/many-pane/harness.ts \
  *     --output <new dir> [--panes 4,12,24] [--probe <abs path>] [--quick]
- *     [--client <module>] [--rate <lines/s>] [--flood-rate <lines/s>] [--no-trace]
+ *     [--client <module>] [--rate <lines/s>] [--flood-rate <lines/s>] [--many-pane] [--no-trace]
  *
  * Per pane count it builds a scratch tmux server and a scratch daemon, runs the
  * scenarios with the protocol client (and the Rust probe when given), writes
@@ -78,6 +78,8 @@ interface Options {
   readonly rate: number;
   /** With a rate, a layout scenario runs with one front pane flooding (#850, #976). */
   readonly floodRate: number | null;
+  /** Ask for 126 (many-pane v1, #975): both clients, the protocol client and the probe. */
+  readonly manyPane: boolean;
   readonly trace: boolean;
 }
 
@@ -89,6 +91,7 @@ function parseOptions(argv: readonly string[]): Options {
   let client = join(import.meta.dirname, "protocol-client.ts");
   let rate: number = CHATTY_DEFAULTS.rate;
   let floodRate: number | null = null;
+  let manyPane = false;
   let trace = true;
   for (let index = 0; index < argv.length; index += 1) {
     const key = argv[index];
@@ -104,6 +107,7 @@ function parseOptions(argv: readonly string[]): Options {
     else if (key === "--client") client = resolve(value());
     else if (key === "--rate") rate = Number(value());
     else if (key === "--flood-rate") floodRate = Number(value());
+    else if (key === "--many-pane") manyPane = true;
     else if (key === "--no-trace") trace = false;
     else throw new Error(`unknown argument ${key}`);
   }
@@ -115,7 +119,7 @@ function parseOptions(argv: readonly string[]): Options {
   if (!(rate > 0)) throw new Error("--rate must be positive");
   if (floodRate !== null && !(floodRate > rate))
     throw new Error("--flood-rate must be above --rate");
-  return { output, panes, probe, quick, client, rate, floodRate, trace };
+  return { output, panes, probe, quick, client, rate, floodRate, manyPane, trace };
 }
 
 const options = parseOptions(process.argv.slice(2));
@@ -731,7 +735,7 @@ async function prefillHistory(fixture: Fixture) {
 type ClientFactory = (options: ManyPaneClientOptions) => ManyPaneClient;
 let createClient: ClientFactory;
 
-function newClient(fixture: Fixture, live: Live, manyPane = false): ManyPaneClient {
+function newClient(fixture: Fixture, live: Live, manyPane = options.manyPane): ManyPaneClient {
   const client = createClient({
     address: fixture.address,
     selectedPane: fixture.target.pane,
@@ -798,7 +802,8 @@ async function runEcho(fixture: Fixture, client: ManyPaneClient, phase: string, 
 
 const OPEN_BOUNDARY =
   "OpenResult.startedAtMs (client.open() issues its first request) → allSeededAtMs (every " +
-  "pane's first full state decoded); performance.now() in the harness process; no paint";
+  "pane's first full state decoded; with 126 granted, every pane of the selected window); " +
+  "performance.now() in the harness process; no paint";
 
 async function scenarioOpen(fixture: Fixture, live: Live) {
   const runs: unknown[] = [];
@@ -1211,7 +1216,16 @@ interface ProbeHandle {
 
 function spawnProbe(fixture: Fixture, runDir: string, live: Live): ProbeHandle {
   const child = spawn(options.probe!, [], {
-    env: { ...process.env, ...fixture.fleet.environment, TMUX: "" },
+    env: {
+      ...process.env,
+      ...fixture.fleet.environment,
+      TMUX: "",
+      // The app's preview gate (#975): an isolated runtime mode plus the flag.
+      // The daemon's capabilities answer still decides whether 126 is offered.
+      ...(options.manyPane
+        ? { TMUX_IDE_RUNTIME_MODE: "performance", TMUX_IDE_MANY_PANE_PREVIEW: "1" }
+        : {}),
+    },
     stdio: ["pipe", "pipe", "pipe"],
   });
   live.probe = child;
@@ -1615,6 +1629,7 @@ const report: Record<string, unknown> = {
     plan,
     fixed,
     trace: options.trace,
+    manyPane: options.manyPane,
     client: options.client,
     probe: options.probe,
   },

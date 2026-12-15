@@ -110,6 +110,16 @@ fn fault(raw: &str) -> Option<Failure> {
 
 pub enum Outcome {
     Pending,
+    /// A pane's delivery is negotiated, before any seed: what a visibility
+    /// frame names it by (capability 126, #975: a status pane has no seed).
+    Negotiated {
+        pane: String,
+        generation: String,
+        delivery_nonce: String,
+        /// Capability 126 (#976): this delivery ended the pane's fault; the
+        /// panes still faulted. `None` when the pane was not faulted.
+        faults: Option<BTreeMap<String, tmux_stream::PaneFault>>,
+    },
     Materializing(String),
     Ready(tmux_stream::Ready),
     /// Send the ACK only after this result: the snapshot is already retained.
@@ -329,16 +339,21 @@ impl TerminalState {
                 {
                     return Err(Error::Identity);
                 }
+                let generation = result.negotiated.generation.clone();
+                let delivery_nonce = result.negotiated.delivery_nonce.clone();
                 let receiver = tmux_receiver::Receiver::new(
                     result.negotiated,
                     self.workspace.clone(),
                     pane.clone(),
                 )?;
                 self.receivers.insert(pane.clone(), receiver);
-                if self.faulted.remove(&pane).is_some() {
-                    return Ok(Outcome::Faults(self.faulted.clone()));
-                }
-                Ok(Outcome::Pending)
+                let faults = self.faulted.remove(&pane).map(|_| self.faulted.clone());
+                Ok(Outcome::Negotiated {
+                    pane,
+                    generation,
+                    delivery_nonce,
+                    faults,
+                })
             }
             tmux_stream::Event::PaneFault(fault) => {
                 if !self.panes.contains(&fault.pane) {

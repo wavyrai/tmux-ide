@@ -74,7 +74,10 @@ pub use upload::{MAX_UPLOAD_BYTES, UploadError, Uploaded, upload_bytes};
 mod create_pane;
 mod create_session;
 mod local_session;
-pub use capability::{IssueCode, TerminalSelection, enable_chat_preview, enable_chat_preview_from};
+pub use capability::{
+    IssueCode, TerminalSelection, enable_chat_preview, enable_chat_preview_from,
+    enable_many_pane_preview, enable_many_pane_preview_from,
+};
 pub use create_pane::{
     AgentHarness, CreatedPane, CreatedPaneResource, NewPane, PaneCreateOutcome, PaneCreation,
     PaneKind,

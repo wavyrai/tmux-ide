@@ -245,7 +245,11 @@ impl<'a> Decoder<'a> {
         Ok(snapshot)
     }
     fn patch(&mut self) -> Result<Patch> {
-        self.tuple(8)?;
+        // Capability 126 (#975): a ninth element, the scroll, when present.
+        let length = self.list(9)?;
+        if length != 8 && length != 9 {
+            return Err(Error::Invalid("binary tuple length"));
+        }
         let dimensions = self.optional(Self::dimensions)?;
         let count = self.list(4096)?;
         let rows = (0..count)
@@ -262,15 +266,29 @@ impl<'a> Decoder<'a> {
         if history.is_some() && history_delta.is_some() {
             return Err(Error::Invalid("conflicting history"));
         }
+        let cursor = self.optional(Self::cursor)?;
+        let modes = self.optional(Self::modes)?;
+        let placements = self.optional(Self::placements)?;
+        let bootstrap = self.optional(Self::bootstrap)?;
+        let scroll = if length == 9 {
+            self.tuple(2)?;
+            Some((self.size(1, 4095)?, self.bit()?))
+        } else {
+            None
+        };
+        if scroll.is_some() && (dimensions.is_some() || history.is_some()) {
+            return Err(Error::Invalid("scroll"));
+        }
         Ok(Patch {
             dimensions,
             rows,
             history,
             history_delta,
-            cursor: self.optional(Self::cursor)?,
-            modes: self.optional(Self::modes)?,
-            placements: self.optional(Self::placements)?,
-            bootstrap: self.optional(Self::bootstrap)?,
+            cursor,
+            modes,
+            placements,
+            bootstrap,
+            scroll,
         })
     }
 }

@@ -992,24 +992,7 @@ fn a_pane_id_that_returns_is_negotiated_again() {
     );
     peer.join().unwrap();
 }
+#[path = "tmux_native_session_many_pane_tests.rs"]
+mod many_pane;
 #[path = "tmux_native_session_updated_tests.rs"]
 mod updated;
-
-/// Capability 126: the worker publishes the session's faulted panes as the
-/// terminal state reports them; a fault is not an unavailable pane.
-#[test]
-fn a_pane_fault_is_published_until_its_new_delivery() {
-    let mut mailbox = Mailbox::new();
-    let fault = tmux_stream::PaneFault {
-        pane: "pane.a".into(),
-        reason: tmux_stream::PaneFaultReason::SinkFailed,
-        why: None,
-        retry_in_ms: 0,
-    };
-    let faulted = BTreeMap::from([("pane.a".to_owned(), fault.clone())]);
-    publish_locked(&mut mailbox, Outcome::Faults(faulted)).unwrap();
-    assert_eq!(mailbox.faulted.get("pane.a"), Some(&fault));
-    assert!(mailbox.unavailable.is_empty());
-    publish_locked(&mut mailbox, Outcome::Faults(BTreeMap::new())).unwrap();
-    assert!(mailbox.faulted.is_empty());
-}
