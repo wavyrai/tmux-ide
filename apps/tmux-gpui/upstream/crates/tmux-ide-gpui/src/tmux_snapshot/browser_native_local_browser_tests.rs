@@ -73,6 +73,7 @@ fn fixture() -> Local {
         sources: NativeOwner::new(CatalogSource::Local(path)),
         selected_profile: None,
         resume: None,
+        park: Default::default(),
     }
 }
 fn observed(revision: u64) -> BrowserState {

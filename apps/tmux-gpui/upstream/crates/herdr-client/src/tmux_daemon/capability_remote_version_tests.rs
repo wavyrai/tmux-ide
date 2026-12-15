@@ -215,6 +215,8 @@ fn a_version_the_tunnelled_daemon_does_not_prove_opens_no_route() {
 /// request, as a released daemon without the field would ignore it. Returns
 /// the issue request's stream and whether many-pane was asked for.
 fn ask_remote_many_pane(advertise: Option<bool>) -> (Value, bool) {
+    // Each run is another daemon's answer for the same instance (#978).
+    super::super::native_surface_capability::forget_capabilities();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     let served = identity("2.9.31");

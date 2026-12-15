@@ -153,6 +153,11 @@ pub(super) fn issue_body(
     }
     if versions.contains(&MANY_PANE) {
         body["stream"]["manyPane"] = many_pane_selection(selection);
+        // #978: the bases a dropped stream to this same daemon instance left.
+        let resume = crate::tmux_controller::resume::cursors(generation, &selection.workspace_name);
+        if !resume.is_empty() {
+            body["stream"]["manyPane"]["resume"] = resume.into();
+        }
     }
     Ok(body.to_string())
 }
@@ -238,7 +243,7 @@ fn issue_versions(
 }
 /// Capability 126, many-pane states (#975): panes not on screen are warm or
 /// status panes, and binary patches may carry a scroll. Offered last, only
-/// when the daemon granted it ([`many_pane_granted`]), and within the bound
+/// when the daemon granted it (`granted_capabilities`), and within the bound
 /// a daemon that takes more than nine numbers puts on an offer.
 fn with_many_pane(mut versions: Vec<u32>, granted: bool) -> Vec<u32> {
     if granted && versions.len() < MAX_OFFERED_VERSIONS_2_9_26 {
@@ -246,16 +251,12 @@ fn with_many_pane(mut versions: Vec<u32>, granted: bool) -> Vec<u32> {
     }
     versions
 }
-/// Whether this daemon grants capability 126: only with the preview on
-/// ([`enable_many_pane_preview`]) is it asked at all, and only a capabilities
-/// answer that advertises many-pane grants it. A daemon that predates it
-/// refuses `stream.manyPane`, so it gets today's offer and issue body.
-fn many_pane_granted(preview: bool, ask: impl FnOnce() -> Option<Vec<u8>>) -> bool {
-    preview && ask().is_some_and(|answer| advertises_many_pane(&answer))
-}
 /// Whether a capabilities answer advertises many-pane:
-/// `capabilities.manyPane = {supported: true, protocolVersion: 126}`.
-fn advertises_many_pane(answer: &[u8]) -> bool {
+/// `capabilities.manyPane = {supported: true, protocolVersion: 126}`. Only
+/// with the preview on ([`enable_many_pane_preview`]) is it asked at all; a
+/// daemon that predates it refuses `stream.manyPane`, so it gets today's
+/// offer and issue body.
+pub(super) fn advertises_many_pane(answer: &[u8]) -> bool {
     #[derive(Deserialize)]
     struct Answer {
         status: String,
@@ -282,7 +283,7 @@ fn advertises_many_pane(answer: &[u8]) -> bool {
     })
 }
 /// The capabilities request that asks for many-pane (#975).
-const MANY_PANE_CAPABILITY_PATH: &str = "api/v2/capabilities?manyPane=1";
+pub(super) const MANY_PANE_CAPABILITY_PATH: &str = "api/v2/capabilities?manyPane=1";
 /// Capability 126 (#975).
 pub(super) const MANY_PANE: u32 = 126;
 /// Whether the many-pane preview took effect ([`enable_many_pane_preview`]).
@@ -546,7 +547,9 @@ impl ServerClient {
         let prepared = remote
             .as_ref()
             .map(|(port, peer)| self.take_prepared().unwrap_or_else(|| prepare(*port, peer)));
-        let native_surfaces = graphics && self.native_surface_capability()?;
+        // #978: one capabilities request, cached per daemon instance.
+        let granted = self.granted_capabilities(graphics, many_pane_preview())?;
+        let native_surfaces = granted.native_surfaces;
         // A verified SSH loopback forward is still remote. Never offer local
         // file leases unless this handoff carries actual local image access.
         // 117 bundles favicon metadata with zlib support (102), retaining the
@@ -561,13 +564,7 @@ impl ServerClient {
             daemon_version.as_deref(),
         );
         // Capability 126 (#975): by the daemon's grant, never by its version.
-        let granted = many_pane_granted(many_pane_preview(), || {
-            (self.daemon)
-                .post_resource(MANY_PANE_CAPABILITY_PATH, b"{}")
-                .ok()
-        });
-        self.assert_current()?;
-        let versions = with_many_pane(versions, granted);
+        let versions = with_many_pane(versions, granted.many_pane);
         Ok(IssuePrelude {
             origin,
             local_images,
@@ -758,8 +755,14 @@ fn parse(
     Ok(descriptor)
 }
 #[cfg(all(test, unix))]
+#[path = "capability_cache_tests.rs"]
+mod cache_tests;
+#[cfg(all(test, unix))]
 #[path = "capability_remote_version_tests.rs"]
 mod remote_version_tests;
+#[cfg(test)]
+#[path = "capability_resume_tests.rs"]
+mod resume_tests;
 #[cfg(test)]
 #[path = "capability_tests.rs"]
 mod tests;

@@ -193,6 +193,8 @@ fn run() -> Result<()> {
                         emit(json!({"type":"probe-closed","id":id}))?;
                     }
                 }
+                // #978: the native catalog's own messages; never on this pipe.
+                Event::Park { .. } | Event::Resume { .. } => {}
             }
             continue;
         }

@@ -81,6 +81,7 @@ pub(in crate::tmux_snapshot) fn window(session: bool) -> (Local, mpsc::Receiver<
         sources: NativeOwner::new(CatalogSource::Local(path)),
         selected_profile: None,
         resume: None,
+        park: Default::default(),
     };
     (local, receiver)
 }

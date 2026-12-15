@@ -668,20 +668,14 @@ fn many_pane_is_offered_and_asked_for_only_by_the_daemons_grant() {
         )
     };
     // The preview on, a daemon that does not advertise it: today's request.
-    let granted = many_pane_granted(true, || Some(silent.clone()));
-    assert_eq!(issued(granted), (false, false));
-    // No answer at all (a refused or failed request): today's request.
-    assert_eq!(issued(many_pane_granted(true, || None)), (false, false));
+    assert_eq!(issued(advertises_many_pane(&silent)), (false, false));
     // Advertised: both the number and the selection are sent.
-    let granted = many_pane_granted(true, || Some(advertised.clone()));
-    assert_eq!(issued(granted), (true, true));
-    // The preview off: the daemon is not even asked.
-    let mut asked = false;
-    assert!(!many_pane_granted(false, || {
-        asked = true;
-        Some(advertised.clone())
-    }));
-    assert!(!asked);
+    assert_eq!(issued(advertises_many_pane(&advertised)), (true, true));
+    // The preview off, and no native surfaces: the daemon is not even asked.
+    assert_eq!(
+        super::super::native_surface_capability::capabilities_path(false, false),
+        None
+    );
     for capabilities in [
         serde_json::json!({"manyPane":{"supported":false,"protocolVersion":126}}),
         serde_json::json!({"manyPane":{"supported":true,"protocolVersion":125}}),
