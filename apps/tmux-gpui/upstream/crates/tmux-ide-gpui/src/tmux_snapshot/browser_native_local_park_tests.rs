@@ -246,3 +246,15 @@ fn a_refresh_closes_the_parked_route() {
     assert_eq!(closes(&drain(&events)), [(id, 4)]);
     assert!(local.park.parked.is_none());
 }
+
+#[test]
+fn back_asking_for_another_pane_closes_the_parked_route_and_opens_as_before() {
+    let (mut local, events, id) = parked_on_home(GEN);
+    local
+        .open(6, key(&local, "one"), Some("pane.b".into()))
+        .unwrap();
+    let back = drain(&events);
+    assert!(resumes(&back).is_empty());
+    assert_eq!(closes(&back), [(id, 4)]);
+    assert!(matches!(local.stage, Some(Stage::Open { .. })));
+}
