@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  budgetVerdict,
+  BUDGETS,
   cpuPercent,
+  deliveryMix,
   median,
   parseCputime,
   percentile,
@@ -122,4 +125,60 @@ test("the allowance does not depend on which run is first", () => {
       withinTolerance(kind, b, a).pass,
       `${kind} ${a} ${b}`,
     );
+});
+
+test("deliveryMix counts each listed pane's seeds and patches between two readings", () => {
+  const before = { a: { seeds: 1, patches: 4 }, b: { seeds: 1, patches: 0 } };
+  const after = {
+    a: { seeds: 1, patches: 9 },
+    b: { seeds: 2, patches: 0 },
+    c: { seeds: 1, patches: 2 },
+    off: { seeds: 5, patches: 5 },
+  };
+  assert.deepEqual(deliveryMix(before, after, ["a", "b", "c", "gone"]), {
+    seeds: 2,
+    patches: 7,
+    panesSeeded: 2,
+    perPane: {
+      a: { seeds: 0, patches: 5 },
+      b: { seeds: 1, patches: 0 },
+      c: { seeds: 1, patches: 2 },
+      gone: { seeds: 0, patches: 0 },
+    },
+  });
+});
+
+test("budgets: at or under the limit passes; over it, or a missing value, fails", () => {
+  assert.equal(
+    budgetVerdict(BUDGETS.homeBack, {
+      currentMs: 50,
+      bytesIn: 300_000,
+      httpRequests: 0,
+      wsUpgrades: 0,
+    }).pass,
+    true,
+  );
+  const over = budgetVerdict(BUDGETS.homeBack, {
+    currentMs: 51,
+    bytesIn: 300_001,
+    httpRequests: 1,
+    wsUpgrades: null,
+  });
+  assert.equal(over.pass, false);
+  assert.deepEqual(
+    over.rows.map((row) => row.pass),
+    [false, false, false, false],
+  );
+  assert.equal(budgetVerdict(BUDGETS.reconnectQuiet, { httpRequests: 3, seeds: 0 }).pass, true);
+  assert.equal(budgetVerdict(BUDGETS.reconnectQuiet, { httpRequests: 2, seeds: 1 }).pass, false);
+});
+
+test("upgrades must be equal; seeds under 10 must be equal, 10% from 10", () => {
+  assert.equal(withinTolerance("upgrades", 0, 0).pass, true);
+  assert.equal(withinTolerance("upgrades", 0, 1).pass, false);
+  assert.equal(withinTolerance("seeds", 0, 0).pass, true);
+  assert.equal(withinTolerance("seeds", 0, 1).pass, false);
+  assert.equal(withinTolerance("seeds", 4, 4).pass, true);
+  assert.equal(withinTolerance("seeds", 20, 22).pass, true);
+  assert.equal(withinTolerance("seeds", 20, 23).pass, false);
 });

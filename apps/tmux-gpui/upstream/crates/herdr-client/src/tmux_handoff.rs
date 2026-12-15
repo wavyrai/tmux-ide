@@ -145,6 +145,22 @@ pub enum Event {
         id: String,
         request: u64,
     },
+    /// #978: Home parks this capability 126 stream instead of closing it.
+    /// The native catalog's own message; never pipe JSON.
+    #[serde(skip)]
+    Park { id: String, request: u64 },
+    /// #978: Back to the parked stream's session and scope: the stream is
+    /// shown again as `request`, with no new capability. The rest names the
+    /// route for the interruption notice when the stream is gone meanwhile.
+    /// The native catalog's own message; never pipe JSON.
+    #[serde(skip)]
+    Resume {
+        id: String,
+        request: u64,
+        live_session_id: String,
+        generation: String,
+        pane: String,
+    },
 }
 impl Event {
     pub fn parse(bytes: &[u8]) -> Result<Self, Error> {
@@ -171,6 +187,7 @@ impl Event {
                 id,
                 request,
             } => (*version, id, *request),
+            Self::Park { .. } | Self::Resume { .. } => return Err(Error::Envelope),
         };
         if version != 1 || uuid::Uuid::parse_str(id).is_err() || request > 9_007_199_254_740_991 {
             return Err(Error::Envelope);

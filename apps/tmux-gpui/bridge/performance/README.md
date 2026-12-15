@@ -129,7 +129,7 @@ capture end timestamp and does not inflate that timestamp, but can increase the
 gap before the next observation. Differences smaller than observed interval
 uncertainty are inconclusive.
 
-## Many-pane benchmark (#974, #984)
+## Many-pane benchmark (#974, #984, #978)
 
 `many-pane/harness.ts` measures one session with many terminals: how long an
 open takes and what it costs, CPU while output runs, key-to-echo latency, the
@@ -163,6 +163,11 @@ node --test apps/tmux-gpui/bridge/performance/many-pane/*.test.mjs
   `protocol-client.ts` next to the harness). `--rate <lines/s>` changes the
   chatty rate (default 100). `--no-trace` starts the daemon without
   `TMUX_IDE_SESSION_RUNTIME_TRACE_LOG`.
+- `--many-pane` asks for capability 126 (#975), as the app does behind its
+  preview flag. It also changes Home → back to the park and promote the app
+  does with 126, and adds the reconnect phases (see "Home → back and reconnect
+  with --many-pane" below). Without it the scenarios and their metrics are the
+  ones from #974.
 - `startDaemon` rebuilds `bin/cli.js`. Restore it with `git checkout bin/cli.js`
   before committing. The report records the sha256 of the bundle that ran.
 - The exit code is 0 only when every scenario ran without an error and cleanup
@@ -239,6 +244,53 @@ steady CPU + echo (control) with a fresh client. With `--probe`, the Rust probe
 then runs on a fresh fixture of its own (below). The Node client and the probe
 never run at the same time.
 
+### Home → back and reconnect with --many-pane (#978)
+
+With `--many-pane`, Home → back models the app's park on the same socket.
+`home()` tells every seeded pane `hidden` with the visibility frame. After a
+dwell, `back()` promotes the selected window again. Each dwell, 1 s and 15 s,
+runs the Home → back cycle count (2 with `--quick`, else 5). The 15 s dwell is
+longer than the replica owner's 10 s park of a source no visible client wants.
+The clock starts at `back()`.
+
+The reconnect phases run after `steadyQuiet`. `reconnectQuiet` runs with chatty
+output off, so every pane is unchanged. `reconnectChatty` runs with it on, so
+changed panes patch rather than seed. Each opens a fresh 126 client and runs 2
+cycles (`--quick`) or 5. Each cycle does the following:
+
+1. `drop()` ends the socket with no close frame.
+2. The harness waits 500 ms, so the daemon has seen the socket end.
+3. `reconnect({ resume: true })` issues again. It reuses the last capabilities
+   answer, as the app caches it per daemon instance, so the issue is one attach
+   POST. `stream.manyPane.resume` carries each pane's last committed base:
+   `{deliveryNonce, incarnation, revision, hash}` (`resumeCursors`). The client
+   ACKs every commit at once, so that base is the acknowledged one.
+4. A pane whose ready frame says `resumed` for that base keeps it
+   (`resumedState`). Every other pane waits for a seed.
+
+The clock starts when `reconnect()` issues. A daemon without resume support
+ignores the cursors and seeds every pane. That is the baseline.
+
+Both clocks stop when every pane of the selected window is current. A pane is
+current when it committed a delivery after the clock started. A pane that
+prints nothing during the measurement is also current when its decoded screen
+equals `tmux capture-pane`, taken just before the clock started. The check
+runs after every commit. Bytes, requests, upgrades, seeds and patches are
+counted from the clock's start to its stop. `tailSeeds` counts the seeds in the
+1 s after it. Panes outside the window go to `otherPanes`.
+
+Budgets (card #978, set for 24 panes, recorded with a verdict at every pane
+count, `stats.mjs` `BUDGETS`):
+
+| Phase                   | Budget                                                  |
+| ----------------------- | ------------------------------------------------------- |
+| Home → back, each dwell | at most 50 ms, 300,000 bytes in, 0 requests, 0 upgrades |
+| `reconnectQuiet`        | at most 3 requests, 0 seeds                             |
+
+The Rust probe has no Home → back or reconnect line. The app's park
+(`Controller::park`) and resume path are not on main, so the probe cannot
+drive them yet. The protocol client is the budget's judge.
+
 ### History position (#984)
 
 Daemon CPU rises with replica history (#994), so the two clients are measured
@@ -273,18 +325,20 @@ duration per pane count to a run.
 Every metric object in the report carries a `boundary` string; this is the
 summary. Times are `performance.now()` in the process that measured them.
 
-| Metric                       | Clock starts                                                              | Clock stops                                                  |
-| ---------------------------- | ------------------------------------------------------------------------- | ------------------------------------------------------------ |
-| open `openMs`                | `client.open()` issues its first request                                  | every pane's first full state is decoded                     |
-| open bytes/requests          | `OpenResult.spent`, counted at the client's fetch and socket              | same                                                         |
-| steady CPU                   | `ps -o cputime` snapshot (async, once a second)                           | last snapshot after 20 s; percent of one core                |
-| client CPU                   | `process.cpuUsage()` of the harness process                               | same window; includes the harness's own sampling             |
-| `wsBytesInPerSecond`         | `counters().wire.wsBytesIn` at each CPU snapshot                          | same                                                         |
-| key-to-echo                  | `EchoSample.sentAtMs`: the client sends the input                         | `echoAtMs`: first decoded grid of the target with the marker |
-| Home → back `cycleMs`        | `client.close()` called                                                   | `client.open()` resolved (all panes seeded again)            |
-| layout closes/reseeds        | first layout change                                                       | 3 s after the last change                                    |
-| layout `survived`            | no client close in that window, and one echo after it succeeds within 3 s |                                                              |
-| probe `openMs`, echo latency | the probe's own clock, as it reports them                                 |                                                              |
+| Metric                        | Clock starts                                                              | Clock stops                                                  |
+| ----------------------------- | ------------------------------------------------------------------------- | ------------------------------------------------------------ |
+| open `openMs`                 | `client.open()` issues its first request                                  | every pane's first full state is decoded                     |
+| open bytes/requests           | `OpenResult.spent`, counted at the client's fetch and socket              | same                                                         |
+| steady CPU                    | `ps -o cputime` snapshot (async, once a second)                           | last snapshot after 20 s; percent of one core                |
+| client CPU                    | `process.cpuUsage()` of the harness process                               | same window; includes the harness's own sampling             |
+| `wsBytesInPerSecond`          | `counters().wire.wsBytesIn` at each CPU snapshot                          | same                                                         |
+| key-to-echo                   | `EchoSample.sentAtMs`: the client sends the input                         | `echoAtMs`: first decoded grid of the target with the marker |
+| Home → back `cycleMs`         | `client.close()` called                                                   | `client.open()` resolved (all panes seeded again)            |
+| Home → back `currentMs` (126) | `client.back()` promotes the window                                       | every pane of the selected window is current (above)         |
+| reconnect `currentMs`         | `client.reconnect()` issues                                               | every pane of the selected window is current (above)         |
+| layout closes/reseeds         | first layout change                                                       | 3 s after the last change                                    |
+| layout `survived`             | no client close in that window, and one echo after it succeeds within 3 s |                                                              |
+| probe `openMs`, echo latency  | the probe's own clock, as it reports them                                 |                                                              |
 
 Echo: 40 samples, one every 250 ms, 3 s timeout, unique markers. After each
 sample the harness presses Enter in the target with `tmux send-keys`, outside
@@ -311,6 +365,8 @@ the two values, so the order of the runs does not matter:
 | latency p95                                      | ±40% or ±5 ms                 |
 | CPU                                              | ±25% or ±2 points of one core |
 | bytes and requests (open, Home → back)           | ±10%                          |
+| WebSocket upgrades (#978)                        | equal                         |
+| seeds (#978)                                     | equal under 10, ±10% from 10  |
 | `wsBytesInPerSecond`                             | ±15% or ±1 KiB/s              |
 | counts (timeouts, closes, reseeds, daemon spans) | ±1 under 10, ±10% from 10     |
 | `survived`                                       | equal                         |

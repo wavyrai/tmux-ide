@@ -127,6 +127,23 @@ const PaneSetSchemaZ = z
   .refine((panes) => new Set(panes).size === panes.length, "pane set must not repeat a pane");
 
 /**
+ * #978: the acknowledged base a client still holds for one pane of an earlier
+ * stream to the same daemon instance. The daemon resumes from it only when
+ * pane, delivery nonce, incarnation, revision and hash all match a base it
+ * kept; otherwise it seeds the pane as before.
+ */
+export const PaneStreamResumeCursorSchemaZ = z
+  .object({
+    pane: PaneStreamSemanticPaneIdSchemaZ,
+    deliveryNonce: TerminalDeliveryAckSchemaZ.shape.deliveryNonce,
+    incarnation: TerminalDeliveryAckSchemaZ.shape.incarnation,
+    revision: TerminalDeliveryAckSchemaZ.shape.canonicalRevision,
+    hash: TerminalDeliveryAckSchemaZ.shape.canonicalStateHash,
+  })
+  .strict();
+export type PaneStreamResumeCursor = z.infer<typeof PaneStreamResumeCursorSchemaZ>;
+
+/**
  * Many-pane v1 (capability 126, #975): which of the stream's panes start
  * visible and which warm. Every other pane starts as a status pane and is
  * not seeded until the client makes it visible. Without `visible` the daemon
@@ -138,6 +155,8 @@ export const PaneStreamManyPaneSelectionSchemaZ = z
   .object({
     visible: z.array(PaneStreamSemanticPaneIdSchemaZ).max(PANE_STREAM_MAX_PANES).optional(),
     warm: z.array(PaneStreamSemanticPaneIdSchemaZ).max(TERMINAL_DELIVERY_MAX_WARM_PANES),
+    /** #978: per-pane cursors from the client's previous stream to this daemon. */
+    resume: z.array(PaneStreamResumeCursorSchemaZ).max(PANE_STREAM_MAX_PANES).optional(),
   })
   .strict()
   .superRefine((value, context) => {
@@ -151,6 +170,9 @@ export const PaneStreamManyPaneSelectionSchemaZ = z
         code: "custom",
         message: "visible and warm panes must not repeat or overlap",
       });
+    const resumed = (value.resume ?? []).map((cursor) => cursor.pane);
+    if (new Set(resumed).size !== resumed.length)
+      context.addIssue({ code: "custom", message: "resume cursors must not repeat a pane" });
   });
 export type PaneStreamManyPaneSelection = z.infer<typeof PaneStreamManyPaneSelectionSchemaZ>;
 
@@ -914,6 +936,14 @@ export const PaneStreamTerminalDeliveryReadyFrameSchemaZ = z
     type: z.literal("terminal-delivery-ready"),
     pane: PaneStreamSemanticPaneIdSchemaZ,
     negotiation: TerminalDeliveryNegotiationResultSchemaZ,
+    /** #978: present only when the daemon accepted the pane's resume cursor. */
+    resumed: z
+      .object({
+        revision: TerminalDeliveryAckSchemaZ.shape.canonicalRevision,
+        hash: TerminalDeliveryAckSchemaZ.shape.canonicalStateHash,
+      })
+      .strict()
+      .optional(),
   })
   .strict();
 export const PaneStreamTerminalDeliveryEnvelopeFrameSchemaZ = z

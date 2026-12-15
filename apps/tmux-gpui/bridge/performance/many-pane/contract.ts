@@ -104,6 +104,16 @@ export interface OpenResult {
   readonly spent: WireCounters;
 }
 
+/** A reconnect (#978): a new issue and socket after `drop()`, from the issue to every on-screen pane based. */
+export interface ReconnectResult extends OpenResult {
+  /** Resume cursors the issue carried; 0 without 126 or when not asked. */
+  readonly cursors: number;
+  /** Panes whose ready frame said `resumed` for the base the client held; they need no seed. */
+  readonly resumed: readonly string[];
+  /** Panes whose ready frame said `resumed` for a base the client did not hold. */
+  readonly resumeMismatches: readonly string[];
+}
+
 export interface ManyPaneClientOptions {
   readonly address: SessionAddress;
   /** Pane to select; its window is "on screen", every other window is hidden. */
@@ -134,6 +144,27 @@ export interface ManyPaneClient {
    * rows held plus rows left unloaded (capability 122). Optional for other clients.
    */
   replicaHistoryRows?(): Readonly<Record<string, number>>;
+  /**
+   * Session → Home with 126 (#978), as the app parks its stream: tell every
+   * seeded pane `hidden` on the same socket. Optional for other clients.
+   */
+  home?(): void;
+  /** Back from a parked stream (#978): promote the selected window's panes again. */
+  back?(): void;
+  /** End the socket abruptly (no close frame) and keep each pane's acknowledged state (#978). */
+  drop?(): Promise<void>;
+  /**
+   * After `drop()`: a new issue and socket (#978). With `resume`, the issue's
+   * `stream.manyPane.resume` carries each held pane's acknowledged base. The
+   * capabilities answer of the last open is reused, as the app caches it per
+   * daemon instance.
+   */
+  reconnect?(options: { readonly resume: boolean }): Promise<ReconnectResult>;
+  /**
+   * Resolves with performance.now() the first time `check` holds: checked at
+   * once and after every commit, negotiation and close. Rejects after `timeoutMs`.
+   */
+  whenCurrent?(check: () => boolean, timeoutMs: number): Promise<number>;
 }
 
 /** One line the Rust probe prints on stdout. */

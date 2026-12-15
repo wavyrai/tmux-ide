@@ -2540,6 +2540,7 @@ class SessionRuntimeConsumerImpl implements SessionRuntimeConsumer {
       ...(upstream.prioritize ? { prioritize: upstream.prioritize } : {}),
       ...(upstream.pressure ? { pressure: upstream.pressure } : {}),
       ...(upstream.onScreen ? { onScreen: upstream.onScreen } : {}),
+      ...(upstream.resumed ? { resumed: upstream.resumed } : {}),
       nack: (nack: TerminalDeliveryNack) => upstream.nack(nack),
       setVisibility: (visibility: TerminalDeliveryVisibility) => upstream.setVisibility(visibility),
       close: async () => {

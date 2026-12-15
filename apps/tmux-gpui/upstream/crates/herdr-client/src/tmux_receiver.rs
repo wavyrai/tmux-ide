@@ -284,6 +284,30 @@ impl Receiver {
             skip: None,
         })
     }
+    /// #978: a receiver for a delivery the daemon resumed from a base held
+    /// from an earlier stream: it starts at that base, of `incarnation`, so
+    /// the daemon's first patch applies to it. A patch on any other base is
+    /// an ordering fault, NACKed and reseeded as any other.
+    pub fn resumed(
+        negotiated: Negotiated,
+        workspace: String,
+        pane: String,
+        incarnation: String,
+        store: Store,
+    ) -> Result<Self> {
+        let mut receiver = Self::new(negotiated, workspace, pane)?;
+        if incarnation.is_empty() || incarnation.len() > 256 {
+            return Err(Error::Identity);
+        }
+        receiver.revision = store.revision();
+        receiver.incarnation = Some(incarnation);
+        receiver.store = store;
+        Ok(receiver)
+    }
+    /// The canonical store, for a resumed delivery's first commit (#978).
+    pub(crate) fn store(&self) -> &Store {
+        &self.store
+    }
     /// After a failed `begin` or `chunk`: name the failed flight in a NACK and start
     /// over from an empty receiver that accepts the daemon's reseed. `None` when the
     /// failure cannot name a flight, or is not the pane's alone; the caller then fails

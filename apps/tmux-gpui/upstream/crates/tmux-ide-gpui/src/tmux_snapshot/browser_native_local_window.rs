@@ -156,6 +156,8 @@ impl Local {
             .collect();
         self.state.status = "Connecting terminal".into();
         self.publish()?;
+        // #978: Home may park this route only when its stream offered 126.
+        self.park.parkable = capability.many_pane.then(|| id.clone());
         self.emit(Incoming::Handoff(Event::Open {
             version: 1,
             id: id.clone(),

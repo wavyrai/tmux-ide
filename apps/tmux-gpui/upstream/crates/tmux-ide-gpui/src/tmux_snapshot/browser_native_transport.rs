@@ -43,6 +43,8 @@ mod hold;
 mod loss;
 #[path = "browser_native_open.rs"]
 mod open;
+#[path = "browser_native_park.rs"]
+mod park;
 #[path = "browser_native_run.rs"]
 mod run;
 use run::{Ended, Run, Seen};

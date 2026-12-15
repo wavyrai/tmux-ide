@@ -59,6 +59,7 @@ impl Failure {
         use tmux_stream::Event;
         match event {
             Event::DeliveryReady { pane, .. }
+            | Event::ResumedReady { pane, .. }
             | Event::ProjectionEnvelope { pane, .. }
             | Event::Envelope { pane, .. }
             | Event::Chunk { pane, .. }
@@ -301,6 +302,74 @@ impl TerminalState {
             None => Err(error.into()),
         }
     }
+    /// A pane's delivery is negotiated. `resumed` (#978): the daemon resumed
+    /// it from a base an earlier stream held; the receiver starts there when
+    /// that base is still held here with the same revision and hash, and the
+    /// held state is committed for the controller. Otherwise it starts empty
+    /// and the daemon's first frame on another base is NACKed and reseeded.
+    fn negotiated(
+        &mut self,
+        pane: String,
+        negotiation: &RawValue,
+        resumed: Option<(u64, String)>,
+    ) -> Result<Outcome, Error> {
+        if !self.panes.contains(&pane) || self.receivers.contains_key(&pane) {
+            return Err(Error::Identity);
+        }
+        let result: Negotiation = serde_json::from_str(negotiation.get()).map_err(Error::Json)?;
+        if (!self.alternate_screen_projection
+            && result.negotiated.alternate_screen_projection.is_some())
+            || !result.accepted
+            || result.negotiated.generation != self.generation
+            || (!self.binary_cells && result.negotiated.encoding == "semantic-binary-v1")
+        {
+            return Err(Error::Identity);
+        }
+        let generation = result.negotiated.generation.clone();
+        let delivery_nonce = result.negotiated.delivery_nonce.clone();
+        let held = resumed.and_then(|(revision, hash)| {
+            crate::tmux_controller::resume::take(
+                &self.generation,
+                &self.workspace,
+                &pane,
+                revision,
+                &hash,
+            )
+        });
+        let receiver = match held {
+            Some((incarnation, store)) => {
+                let receiver = tmux_receiver::Receiver::resumed(
+                    result.negotiated,
+                    self.workspace.clone(),
+                    pane.clone(),
+                    incarnation.clone(),
+                    store,
+                )?;
+                crate::tmux_controller::resume::land(
+                    &self.generation,
+                    &self.workspace,
+                    &pane,
+                    &delivery_nonce,
+                    &incarnation,
+                    receiver.store(),
+                );
+                receiver
+            }
+            None => tmux_receiver::Receiver::new(
+                result.negotiated,
+                self.workspace.clone(),
+                pane.clone(),
+            )?,
+        };
+        self.receivers.insert(pane.clone(), receiver);
+        let faults = self.faulted.remove(&pane).map(|_| self.faulted.clone());
+        Ok(Outcome::Negotiated {
+            pane,
+            generation,
+            delivery_nonce,
+            faults,
+        })
+    }
     fn apply_inner(&mut self, event: tmux_stream::Event) -> Result<Outcome, Error> {
         if self.retired {
             return Err(Error::Retired);
@@ -326,35 +395,14 @@ impl TerminalState {
                 Err(Error::Identity)
             }
             tmux_stream::Event::DeliveryReady { pane, negotiation } => {
-                if !self.panes.contains(&pane) || self.receivers.contains_key(&pane) {
-                    return Err(Error::Identity);
-                }
-                let result: Negotiation =
-                    serde_json::from_str(negotiation.get()).map_err(Error::Json)?;
-                if (!self.alternate_screen_projection
-                    && result.negotiated.alternate_screen_projection.is_some())
-                    || !result.accepted
-                    || result.negotiated.generation != self.generation
-                    || (!self.binary_cells && result.negotiated.encoding == "semantic-binary-v1")
-                {
-                    return Err(Error::Identity);
-                }
-                let generation = result.negotiated.generation.clone();
-                let delivery_nonce = result.negotiated.delivery_nonce.clone();
-                let receiver = tmux_receiver::Receiver::new(
-                    result.negotiated,
-                    self.workspace.clone(),
-                    pane.clone(),
-                )?;
-                self.receivers.insert(pane.clone(), receiver);
-                let faults = self.faulted.remove(&pane).map(|_| self.faulted.clone());
-                Ok(Outcome::Negotiated {
-                    pane,
-                    generation,
-                    delivery_nonce,
-                    faults,
-                })
+                self.negotiated(pane, &negotiation, None)
             }
+            tmux_stream::Event::ResumedReady {
+                pane,
+                negotiation,
+                revision,
+                hash,
+            } => self.negotiated(pane, &negotiation, Some((revision, hash))),
             tmux_stream::Event::PaneFault(fault) => {
                 if !self.panes.contains(&fault.pane) {
                     return Err(Error::Identity);

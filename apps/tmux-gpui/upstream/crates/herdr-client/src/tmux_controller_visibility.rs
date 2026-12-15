@@ -49,6 +49,8 @@ pub(super) struct Visibility {
     sent: BTreeMap<(String, u32), u64>,
     /// The last input ACK's round trip, and when it came.
     ack_rtt: Option<(u64, u64)>,
+    /// #978: the stream is parked on Home: no pane is on screen or warm.
+    parked: bool,
 }
 impl Visibility {
     pub(super) fn new(many_pane: bool) -> Self {
@@ -98,6 +100,8 @@ impl Controller {
         if self.retired {
             return Ok(());
         }
+        // #978: a parked stream shows nothing: every pane is hidden.
+        let parked = self.visibility.parked;
         let on_screen: Option<BTreeSet<&str>> = (self.topology.layouts())
             .values()
             .map(|layout| {
@@ -106,11 +110,13 @@ impl Controller {
                     .collect::<BTreeSet<_>>()
             })
             .find(|panes| panes.contains(self.selected.as_str()));
-        let Some(on_screen) = on_screen else {
-            return Ok(());
+        let on_screen = match on_screen {
+            _ if parked => BTreeSet::new(),
+            Some(on_screen) => on_screen,
+            None => return Ok(()),
         };
         let many = self.visibility.many_pane;
-        let warm = if many {
+        let warm = if many && !parked {
             let current = &self.current;
             let visibility = &mut self.visibility;
             let negotiated = &visibility.negotiated;
@@ -222,6 +228,42 @@ impl Controller {
         Ok(())
     }
 
+    /// #978: Home parks the stream instead of retiring it. Every pane is told
+    /// `hidden`, and input and geometry are given up with the focus-loss
+    /// frames; the socket stays, so Back costs no request and no upgrade.
+    pub fn park(&mut self, now: u64) -> Result<(), Error> {
+        if self.retired {
+            return Err(Error::Retired);
+        }
+        self.visibility.parked = true;
+        let revision = (self.desired_presence.or(self.last_presence)).map_or(0, |(_, rev)| rev);
+        self.viewport = None;
+        self.geometry_requested = false;
+        self.desired_presence = Some((false, revision));
+        self.flush_presence(now)?;
+        self.follow_visibility(now)
+    }
+    /// #978: Back to the parked session: its window is shown again (held for
+    /// its fresh state as any window shown again is), and the window's focus
+    /// is told as it is now.
+    pub fn unpark(&mut self, active: bool, revision: u64, now: u64) -> Result<(), Error> {
+        if self.retired {
+            return Err(Error::Retired);
+        }
+        self.visibility.parked = false;
+        self.desired_presence = Some((active, revision));
+        self.flush_presence(now)?;
+        self.follow_visibility(now)
+    }
+    /// #978: whether the stream is parked.
+    pub fn parked(&self) -> bool {
+        self.visibility.parked
+    }
+    /// Whether the stream offered capability 126 (#975).
+    pub fn many_pane(&self) -> bool {
+        self.visibility.many_pane
+    }
+
     /// The link is being probed: keys are better held than sent.
     pub fn link_probing(&self) -> bool {
         self.session.probing()
@@ -287,6 +329,9 @@ impl Controller {
     }
 }
 
+#[cfg(test)]
+#[path = "tmux_controller_park_tests.rs"]
+mod park_tests;
 #[cfg(test)]
 #[path = "tmux_controller_visibility_tests.rs"]
 mod tests;

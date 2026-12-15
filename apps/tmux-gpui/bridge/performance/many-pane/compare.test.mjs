@@ -1,4 +1,4 @@
-/* global process */
+/* global process, structuredClone */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -241,5 +241,73 @@ test("a report without a boolean quick is refused, not read as a full run", () =
   assert.throws(
     () => compareReports(full, report(runs, { quick: 0 })),
     /run B does not say whether it was --quick/,
+  );
+});
+
+const recoveryOf = (seeds) => ({
+  currentMs: { summary: { median: 12, p95: 20 } },
+  httpRequests: { summary: { median: 0 } },
+  wsUpgrades: { summary: { median: 0 } },
+  bytesIn: { summary: { median: 5000 } },
+  seeds: { summary: { median: seeds } },
+  patches: { summary: { median: 3 } },
+  resumed: { summary: { median: 4 } },
+});
+
+test("a --many-pane run compares Home → back per dwell and each reconnect phase (#978)", () => {
+  const parked = {
+    panes: 4,
+    protocol: {
+      homeBack: { dwells: { "1s": recoveryOf(0), "15s": recoveryOf(2) } },
+      reconnectQuiet: recoveryOf(0),
+      reconnectChatty: recoveryOf(0),
+    },
+  };
+  const metrics = comparablesOf([parked]);
+  const ids = metrics.map((entry) => entry.id);
+  assert.equal(
+    ids.some((id) => /^N4\/homeBack\/(cycleMs|httpRequests|bytesIn)/u.test(id)),
+    false,
+  );
+  for (const prefix of [
+    "N4/homeBack/dwell1s",
+    "N4/homeBack/dwell15s",
+    "N4/reconnectQuiet",
+    "N4/reconnectChatty",
+  ])
+    for (const [name, kind] of [
+      ["currentMs.median", "latency"],
+      ["currentMs.p95", "latency-tail"],
+      ["httpRequests.median", "requests"],
+      ["wsUpgrades.median", "upgrades"],
+      ["bytesIn.median", "bytes"],
+      ["seeds.median", "seeds"],
+      ["patches.median", "count"],
+    ])
+      assert.equal(
+        metrics.find((entry) => entry.id === `${prefix}/${name}`)?.kind,
+        kind,
+        `${prefix}/${name}`,
+      );
+  assert.equal(metrics.find((entry) => entry.id === "N4/homeBack/dwell15s/seeds.median").value, 2);
+  assert.equal(metrics.find((entry) => entry.id === "N4/reconnectQuiet/resumed.median").value, 4);
+  // One more seed after a dwell is a FAIL, not noise.
+  const reseeded = structuredClone(parked);
+  reseeded.protocol.homeBack.dwells["1s"].seeds.summary.median = 1;
+  const result = compareReports(report(metrics), report(comparablesOf([reseeded])));
+  // The fixture holds only these phases, so every other metric is null on both sides.
+  assert.deepEqual(
+    result.rows
+      .filter((row) => !row.pass && /homeBack|reconnect/u.test(row.id))
+      .map((row) => row.id),
+    ["N4/homeBack/dwell1s/seeds.median"],
+  );
+});
+
+test("a run without --many-pane keeps the close-and-reopen metrics and adds no reconnect", () => {
+  const ids = comparablesOf([{ panes: 4, protocol: {} }]).map((entry) => entry.id);
+  assert.deepEqual(
+    ids.filter((id) => /homeBack|reconnect/u.test(id)),
+    ["N4/homeBack/cycleMs.median", "N4/homeBack/httpRequests.median", "N4/homeBack/bytesIn.median"],
   );
 });

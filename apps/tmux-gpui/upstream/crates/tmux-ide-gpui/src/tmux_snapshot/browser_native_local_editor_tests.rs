@@ -135,6 +135,7 @@ fn focus_and_pane_changes_cancel_editor_without_retiring_terminal() {
         sources: NativeOwner::new(CatalogSource::Local(path.clone())),
         selected_profile: None,
         resume: None,
+        park: Default::default(),
     };
     local.open_editor(request.clone()).unwrap();
     local.open_editor(request.clone()).unwrap();

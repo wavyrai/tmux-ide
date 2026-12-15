@@ -108,11 +108,9 @@ impl Local {
                 body,
                 ..
             } => self.history(id, request, operation_id, body),
-            Command::Home { request } | Command::Refresh { request }
-                if request > self.state.request =>
-            {
-                self.home(request)
-            }
+            // #978: Home may park the open route; a refresh closes it.
+            Command::Home { request } if request > self.state.request => self.home_parking(request),
+            Command::Refresh { request } if request > self.state.request => self.home(request),
             Command::Session { request, id } if request > self.state.request => {
                 self.open(request, id, None)
             }

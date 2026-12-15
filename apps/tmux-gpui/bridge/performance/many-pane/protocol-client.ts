@@ -27,7 +27,14 @@
  * - close(): the app retires the controller and shuts the TCP socket down with
  *   no close frame (C/tmux_controller.rs `retire`, worker.rs `cancel`). This
  *   client terminates the socket the same way, for every close it starts.
- * - No reconnect.
+ * - home() and back() (#978): Home parks a 126 stream on the same socket and
+ *   tells every seeded pane `hidden`; Back promotes the selected window again
+ *   (the app's `Controller::park` and `Resume`, card #978).
+ * - drop() and reconnect() (#978): the socket ends with no close frame; the
+ *   next issue reuses the last capabilities answer and host client id, and
+ *   with `resume` carries `stream.manyPane.resume` built from each pane's
+ *   last committed (and so acknowledged) base. A ready frame whose `resumed`
+ *   names that base keeps it; any other pane waits for a seed.
  *
  * DIFFERENCES from the app:
  * 1. Capability 116 (native surfaces) is never offered: the client cannot
@@ -59,17 +66,22 @@
  *    carried in the upgrade header is not counted.
  * 9. The app reads `daemon.json` and checks its fingerprint around requests;
  *    this client takes the address it is given.
+ * 10. Parking does not release input presence, and the cached capabilities
+ *    answer lives as long as this client object, not per daemon instance.
  */
 import { randomBytes, randomUUID } from "node:crypto";
 import { performance } from "node:perf_hooks";
 import WebSocket from "ws";
 import {
   PANE_STREAM_MANY_PANE_CAPABILITY_VERSION,
+  PANE_STREAM_MAX_PANES,
   PANE_STREAM_PROTOCOL_VERSION,
   PaneStreamClientFrameSchemaZ,
   PaneStreamIssueResultSchemaZ,
   PaneStreamRedeemFrameSchemaZ,
+  PaneStreamTerminalDeliveryReadyFrameSchemaZ,
   type PaneStreamIssueDescriptor,
+  type PaneStreamResumeCursor,
   type PaneStreamServerFrame,
   type TerminalDeliveryAck,
   type TerminalDeliveryNegotiationResult,
@@ -100,6 +112,7 @@ import type {
   ManyPaneClientOptions,
   OpenResult,
   PaneCounters,
+  ReconnectResult,
   StreamClose,
   WireCounters,
 } from "./contract.ts";
@@ -157,6 +170,72 @@ export function clientOfferedVersions(
   );
   if (!versions.includes(BINARY_LOCAL)) versions.push(BINARY_LOCAL);
   return versions;
+}
+
+/**
+ * #978: the resume cursor of each pane whose last committed delivery the
+ * client holds. The client ACKs every commit at once, so the committed base
+ * is the acknowledged one. A pane with no base, or one that failed, needs a
+ * reseed and sends no cursor.
+ */
+export function resumeCursors(
+  held: Iterable<readonly [string, TerminalDeliveryClientState]>,
+): PaneStreamResumeCursor[] {
+  const cursors: PaneStreamResumeCursor[] = [];
+  for (const [pane, state] of held) {
+    if (
+      state.failed ||
+      state.tombstoned ||
+      state.reseedRequired ||
+      state.incarnation === null ||
+      state.appliedRevision < 0 ||
+      state.appliedHash === null ||
+      !state.canonicalSnapshot
+    )
+      continue;
+    cursors.push({
+      pane,
+      deliveryNonce: state.negotiated.deliveryNonce,
+      incarnation: state.incarnation,
+      revision: state.appliedRevision,
+      hash: state.appliedHash,
+    });
+  }
+  return cursors.slice(0, PANE_STREAM_MAX_PANES);
+}
+
+/**
+ * #978: a pane's decoder on the new stream. When the ready frame says the
+ * daemon resumed from exactly the base the client holds, on the same
+ * generation and encoding, the held base carries over and the next delivery
+ * is a patch on it. Anything else starts fresh and waits for a seed.
+ */
+export function resumedState(
+  fresh: TerminalDeliveryClientState,
+  held: TerminalDeliveryClientState | undefined,
+  resumed: { readonly revision: number; readonly hash: string } | null | undefined,
+): TerminalDeliveryClientState {
+  if (
+    !resumed ||
+    !held ||
+    held.failed ||
+    held.incarnation === null ||
+    !held.canonicalSnapshot ||
+    held.appliedRevision !== resumed.revision ||
+    held.appliedHash !== resumed.hash ||
+    held.negotiated.generation !== fresh.negotiated.generation ||
+    held.negotiated.encoding !== fresh.negotiated.encoding ||
+    held.negotiated.partialHistory !== fresh.negotiated.partialHistory
+  )
+    return fresh;
+  return Object.freeze({
+    ...fresh,
+    incarnation: held.incarnation,
+    appliedRevision: held.appliedRevision,
+    appliedHash: held.appliedHash,
+    canonicalSnapshot: held.canonicalSnapshot,
+    historyUnloaded: held.historyUnloaded,
+  });
 }
 
 type MutableWire = { -readonly [K in keyof WireCounters]: WireCounters[K] };
@@ -217,6 +296,24 @@ function framePane(data: WebSocket.RawData, isBinary: boolean): string | null {
   return PANE_IN_HEADER.exec(head.toString("latin1"))?.[1] ?? null;
 }
 
+type ReadyListener = (
+  pane: string,
+  resumed: { readonly revision: number; readonly hash: string } | null,
+) => void;
+
+const READY_HEAD = '{"type":"terminal-delivery-ready"';
+
+/** A terminal-delivery-ready text frame's pane and `resumed` (#978). */
+function readyFrame(data: WebSocket.RawData, onReady: ReadyListener): void {
+  const bytes = rawBytes(data);
+  const text = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  if (!text.subarray(0, READY_HEAD.length).equals(Buffer.from(READY_HEAD, "latin1"))) return;
+  const frame = PaneStreamTerminalDeliveryReadyFrameSchemaZ.safeParse(
+    JSON.parse(text.toString("utf8")),
+  );
+  if (frame.success) onReady(frame.data.pane, frame.data.resumed ?? null);
+}
+
 function utf8Length(text: string): number {
   return Buffer.byteLength(text, "utf8");
 }
@@ -247,6 +344,12 @@ interface Stream {
   readonly waiters: Set<EchoWaiter>;
   ended: boolean;
   onProgress: (() => void) | null;
+  /** #978: the previous stream's states, each used once, by its pane's first negotiation. */
+  readonly held: Map<string, TerminalDeliveryClientState>;
+  /** #978: each ready frame's `resumed`, read from the socket before the library dispatches it. */
+  readonly readyResumed: Map<string, { readonly revision: number; readonly hash: string } | null>;
+  readonly resumed: Set<string>;
+  readonly resumeMismatches: Set<string>;
 }
 
 export interface VisibilityRecord {
@@ -284,6 +387,19 @@ export function createManyPaneClient(
   const socketUrls: string[] = [];
   let selection: ManyPaneClientDiagnostics["selection"] = null;
   let stream: Stream | null = null;
+  /** #978: Home parks the stream; every seeded pane is told `hidden` until back(). */
+  let parked = false;
+  const watchers = new Set<() => void>();
+  const notify = (): void => {
+    for (const watcher of [...watchers]) watcher();
+  };
+  /** The last open's capabilities answer, reused by reconnect() (the app caches it per daemon instance). */
+  let capabilityAnswer: {
+    readonly daemonVersion: string | null;
+    readonly nativeSurfaces: boolean;
+    readonly manyPaneGranted: boolean;
+  } | null = null;
+  let lastHostClientId: string | null = null;
 
   const paneCounter = (pane: string): MutablePane => {
     let counter = paneCounters.get(pane);
@@ -336,12 +452,13 @@ export function createManyPaneClient(
 
   const followVisibility = (current: Stream): void => {
     if (current.ended) return;
-    let onScreen: ReadonlySet<string> | undefined;
-    for (const panes of current.layouts.values())
-      if (panes.has(options.selectedPane)) {
-        onScreen = panes;
-        break;
-      }
+    let onScreen: ReadonlySet<string> | undefined = parked ? new Set<string>() : undefined;
+    if (!parked)
+      for (const panes of current.layouts.values())
+        if (panes.has(options.selectedPane)) {
+          onScreen = panes;
+          break;
+        }
     if (!onScreen) return;
     for (const [pane, decode] of current.decoders) {
       const { state } = decode;
@@ -386,6 +503,7 @@ export function createManyPaneClient(
     }
     followVisibility(current);
     current.onProgress?.();
+    notify();
   };
 
   const negotiate = (
@@ -399,11 +517,21 @@ export function createManyPaneClient(
       return;
     }
     negotiatedEncodings.set(pane, result.negotiated.encoding);
-    current.decoders.set(pane, {
-      state: createTerminalDeliveryClientState(result.negotiated, current.workspaceName, pane),
-      assembler: null,
-      seeded: false,
-    });
+    const fresh = createTerminalDeliveryClientState(result.negotiated, current.workspaceName, pane);
+    const held = current.held.get(pane);
+    current.held.delete(pane);
+    const resumed = current.readyResumed.get(pane);
+    current.readyResumed.delete(pane);
+    const state = resumedState(fresh, held, resumed);
+    current.decoders.set(pane, { state, assembler: null, seeded: state !== fresh });
+    if (state === fresh) {
+      if (resumed) current.resumeMismatches.add(pane);
+      return;
+    }
+    current.resumed.add(pane);
+    followVisibility(current);
+    current.onProgress?.();
+    notify();
   };
 
   const receive = (current: Stream, pane: string, message: TerminalDeliveryServerMessage): void => {
@@ -458,6 +586,7 @@ export function createManyPaneClient(
     descriptor: PaneStreamIssueDescriptor,
     headers: Readonly<Record<string, string>>,
     onClose: (event: StreamClose) => void,
+    onReady: ReadyListener,
   ): { readonly socket: PaneStreamClientSocket; readonly ws: WebSocket } => {
     const redeem = JSON.stringify(
       PaneStreamRedeemFrameSchemaZ.parse({
@@ -511,6 +640,8 @@ export function createManyPaneClient(
       else wire.wsTextFramesIn += 1;
       const pane = framePane(data, isBinary);
       if (pane !== null) paneCounter(pane).bytesIn += bytes;
+      // #978: this listener runs before the library's, which drops `resumed`.
+      if (!isBinary && pane !== null) readyFrame(data, onReady);
     });
     ws.on("ping", (data) => {
       heardAtMs = performance.now();
@@ -591,10 +722,7 @@ export function createManyPaneClient(
     return { socket, ws };
   };
 
-  const open = async (): Promise<OpenResult> => {
-    if (stream && !stream.ended) throw new Error("A stream is already open");
-    const startedAtMs = performance.now();
-    const before = { ...wire };
+  const askCapabilities = async (): Promise<NonNullable<typeof capabilityAnswer>> => {
     const capabilities = (await post(
       `/api/v2/capabilities?nativeSurfaces=1${options.manyPane ? "&manyPane=1" : ""}`,
       "{}",
@@ -612,27 +740,53 @@ export function createManyPaneClient(
         };
       };
     };
-    const daemonVersion =
-      typeof capabilities.daemon?.productVersion === "string"
-        ? capabilities.daemon.productVersion
-        : null;
     const native = capabilities.capabilities?.nativeSurfaces;
-    const nativeSurfaces = native?.supported === true && native.protocolVersion === 116;
-    offeredVersions = clientOfferedVersions(daemonVersion, nativeSurfaces);
     // 126 only when asked for and granted: any other daemon gets today's offer (#975, owner Q2).
     const grant = capabilities.capabilities?.manyPane;
-    const manyPane =
-      options.manyPane === true &&
-      grant?.supported === true &&
-      grant.protocolVersion === PANE_STREAM_MANY_PANE_CAPABILITY_VERSION;
+    capabilityAnswer = {
+      daemonVersion:
+        typeof capabilities.daemon?.productVersion === "string"
+          ? capabilities.daemon.productVersion
+          : null,
+      nativeSurfaces: native?.supported === true && native.protocolVersion === 116,
+      manyPaneGranted:
+        options.manyPane === true &&
+        grant?.supported === true &&
+        grant.protocolVersion === PANE_STREAM_MANY_PANE_CAPABILITY_VERSION,
+    };
+    return capabilityAnswer;
+  };
+
+  /**
+   * open() and reconnect(): an issue, the socket, and every on-screen pane
+   * based (seeded, or resumed from the held state). open() always asks for
+   * capabilities and a new host client id; reconnect() reuses both.
+   */
+  const connect = async (
+    mode: { readonly kind: "open" } | { readonly kind: "reconnect"; readonly resume: boolean },
+  ): Promise<ReconnectResult> => {
+    if (stream && !stream.ended) throw new Error("A stream is already open");
+    parked = false;
+    const startedAtMs = performance.now();
+    const before = { ...wire };
+    const answered =
+      mode.kind === "reconnect" && capabilityAnswer ? capabilityAnswer : await askCapabilities();
+    const manyPane = answered.manyPaneGranted;
+    offeredVersions = clientOfferedVersions(answered.daemonVersion, answered.nativeSurfaces);
     if (manyPane) offeredVersions.push(PANE_STREAM_MANY_PANE_CAPABILITY_VERSION);
     const terminalDelivery: TerminalDeliveryOffer = {
       protocolVersions: offeredVersions,
       encodings: ["semantic-compact-v1"],
       richPlacements: true,
     };
+    const held = new Map<string, TerminalDeliveryClientState>();
+    if (mode.kind === "reconnect")
+      for (const [pane, decode] of stream?.decoders ?? []) held.set(pane, decode.state);
+    const cursors = mode.kind === "reconnect" && mode.resume && manyPane ? resumeCursors(held) : [];
     const requestId = randomUUID();
-    const hostClientId = `gpui:${randomUUID()}`;
+    const hostClientId =
+      mode.kind === "reconnect" && lastHostClientId ? lastHostClientId : `gpui:${randomUUID()}`;
+    lastHostClientId = hostClientId;
     const answer = (await post(
       `/api/v1/tmux-servers/${encodeURIComponent(address.serverId)}/${encodeURIComponent(address.generation)}/sessions/${encodeURIComponent(address.liveSessionId)}/attach`,
       JSON.stringify({
@@ -647,7 +801,9 @@ export function createManyPaneClient(
             viewerMode: "interactive",
             terminalDelivery,
             // The attach route fills `visible` with the selected pane's window.
-            ...(manyPane ? { manyPane: { warm: [] } } : {}),
+            ...(manyPane
+              ? { manyPane: { warm: [], ...(cursors.length ? { resume: cursors } : {}) } }
+              : {}),
           },
         },
       }),
@@ -686,6 +842,7 @@ export function createManyPaneClient(
         waiter.settle({ ok: false, sentAtMs: waiter.sentAtMs, reason: "closed" });
       current.onProgress?.();
       resolveClosed();
+      notify();
     };
     let created: ReturnType<typeof createSocket> | null = null;
     const stopAll = (): void => {
@@ -704,7 +861,9 @@ export function createManyPaneClient(
           terminalDelivery,
         },
         createSocket: (issuedDescriptor, headers) => {
-          created = createSocket(issuedDescriptor, headers, onClose);
+          created = createSocket(issuedDescriptor, headers, onClose, (pane, resumed) =>
+            current.readyResumed.set(pane, resumed),
+          );
           current = {
             ws: created.ws,
             closed,
@@ -717,6 +876,10 @@ export function createManyPaneClient(
             waiters: new Set(),
             ended: false,
             onProgress: null,
+            held,
+            readyResumed: new Map(),
+            resumed: new Set(),
+            resumeMismatches: new Set(),
           };
           stream = current;
           return created.socket;
@@ -788,7 +951,15 @@ export function createManyPaneClient(
           (error: unknown) => reject(error instanceof Error ? error : new Error(String(error))),
         );
       });
-      return { startedAtMs, manyPane, allSeededAtMs, spent: wireDelta(wire, before) };
+      return {
+        startedAtMs,
+        manyPane,
+        allSeededAtMs,
+        spent: wireDelta(wire, before),
+        cursors: cursors.length,
+        resumed: [...current.resumed],
+        resumeMismatches: [...current.resumeMismatches],
+      };
     } catch (error) {
       stopAll();
       if (created) await closed;
@@ -798,6 +969,45 @@ export function createManyPaneClient(
       if (stream === current && current) current.onProgress = null;
     }
   };
+
+  const open = async (): Promise<OpenResult> => {
+    const { startedAtMs, manyPane, allSeededAtMs, spent } = await connect({ kind: "open" });
+    return { startedAtMs, manyPane, allSeededAtMs, spent };
+  };
+
+  const reconnect = (resumeOptions: { readonly resume: boolean }): Promise<ReconnectResult> => {
+    if (!stream) throw new Error("reconnect() needs an earlier stream");
+    return connect({ kind: "reconnect", resume: resumeOptions.resume });
+  };
+
+  /** Park or promote on the same socket (#978); only panes with a committed state are told. */
+  const setParked = (value: boolean): void => {
+    parked = value;
+    if (stream && !stream.ended) followVisibility(stream);
+  };
+
+  const drop = async (): Promise<void> => {
+    const current = stream;
+    if (!current) return;
+    if (!current.ended) current.ws.terminate();
+    await current.closed;
+  };
+
+  const whenCurrent = (check: () => boolean, timeoutMs: number): Promise<number> =>
+    new Promise<number>((resolve, reject) => {
+      if (check()) return resolve(performance.now());
+      const watcher = (): void => {
+        if (!check()) return;
+        watchers.delete(watcher);
+        clearTimeout(timer);
+        resolve(performance.now());
+      };
+      const timer = setTimeout(() => {
+        watchers.delete(watcher);
+        reject(new Error(`not current after ${timeoutMs} ms`));
+      }, timeoutMs);
+      watchers.add(watcher);
+    });
 
   const echo = async (pane: string, marker: string, timeoutMs: number): Promise<EchoSample> => {
     const current = stream;
@@ -889,6 +1099,11 @@ export function createManyPaneClient(
     paneText,
     close,
     replicaHistoryRows,
+    home: () => setParked(true),
+    back: () => setParked(false),
+    drop,
+    reconnect,
+    whenCurrent,
     diagnostics: () => ({
       offeredVersions,
       negotiatedEncodings: Object.fromEntries(negotiatedEncodings),

@@ -55,6 +55,7 @@ import {
   type TerminalReplicaRow,
   type TerminalDeliveryPatchPayload,
   type TerminalSemanticDeliveryPayload,
+  type PaneStreamResumeCursor,
 } from "@tmux-ide/contracts";
 import {
   TerminalDeliveryStateTooLargeError,
@@ -134,6 +135,41 @@ export const TERMINAL_DELIVERY_CONNECTION_CONGESTED_MS = 30;
  * patches before the first is acknowledged. Daemon policy over that capability.
  */
 export { TERMINAL_DELIVERY_MAX_PIPELINED };
+/**
+ * #978: how long the hub keeps a closed 126 delivery's acknowledged base, so a
+ * client that reconnects in time gets a patch from it instead of a seed.
+ */
+export const TERMINAL_DELIVERY_RESUME_HOLD_MS = 60_000;
+/** #978: the most bases held at once; a newer one replaces the oldest. */
+export const TERMINAL_DELIVERY_MAX_RESUME_BASES = 2 * MAX_PANES;
+/**
+ * #978: estimated heap bytes per held cell, for `resumeBaseBytes`: a cell
+ * object and its share of its row measured 72-74 bytes on Node 24. Rows a held
+ * base shares with the pane's owner are counted too, so this is an upper bound.
+ */
+export const TERMINAL_DELIVERY_RESUME_BYTES_PER_CELL = 80;
+/**
+ * #978: the most estimated bytes held at once; newer bases replace the oldest,
+ * and a base estimated larger than this alone is not held. A base is counted
+ * whole: once its pane has no client the base is the only holder of its rows.
+ * A pane at DAEMON_HISTORY_ROW_CAP (10,000 rows) 240 columns wide is 192 MB, so
+ * the bound lets one such pane and a smaller one through, and drops the oldest
+ * of more; a dropped pane seeds as before.
+ */
+export const TERMINAL_DELIVERY_MAX_RESUME_BYTES = 256 * 1024 * 1024;
+/**
+ * #978: the most cells a 126 diff compares by value (rows that are not the
+ * same objects, as after a parked owner's return reseed) to prove a patch on
+ * the client's base. Measured at about 11 ns a cell: some 12 ms.
+ */
+export const TERMINAL_DELIVERY_PROOF_CELLS = 1 << 20;
+/**
+ * #978: the largest coalesced 126 patch, in cells. A patch encodes in one
+ * synchronous step (about 0.45 µs a cell, so some 30 ms here); a larger change
+ * goes as a cooperatively encoded seed. Before 126 the bound is the
+ * cooperative seed boundary, 8,192 cells.
+ */
+export const TERMINAL_DELIVERY_MAX_PATCH_CELLS = 1 << 16;
 
 export interface TerminalDeliveryMetrics {
   /** Unique delivery subscribers, independent of their pane count. */
@@ -159,6 +195,10 @@ export interface TerminalDeliveryMetrics {
   readonly queueDepth: number;
   readonly maxQueueDepth: number;
   readonly inFlightBytes: number;
+  /** #978: acknowledged bases held for a resume, one per closed delivery. */
+  readonly resumeBases: number;
+  /** #978: estimated bytes of those bases (TERMINAL_DELIVERY_RESUME_BYTES_PER_CELL). */
+  readonly resumeBaseBytes: number;
 }
 
 export interface TerminalDeliveryConvergenceSnapshot {
@@ -189,7 +229,15 @@ export interface TerminalDeliveryOpenOptions {
    */
   readonly manyPane?: boolean;
   readonly initialVisibility?: TerminalDeliveryVisibility;
+  /**
+   * #978: the base the client still holds from an earlier delivery of this
+   * pane. Used only under 126, and only when it matches a base the hub kept.
+   */
+  readonly resume?: TerminalDeliveryResumeCursor;
 }
+
+/** #978: a client's acknowledged base for one pane, as `manyPane.resume` names it. */
+export type TerminalDeliveryResumeCursor = Omit<PaneStreamResumeCursor, "pane">;
 
 export interface TerminalDeliveryConnection {
   /** Local lifecycle notification; sink failure requires transport reconnection. */
@@ -216,6 +264,8 @@ export interface TerminalDeliveryConnection {
   /** Capability 126: false while the pane is warm or a status pane. */
   onScreen?(): boolean;
   close(): Promise<void>;
+  /** #978: present only when the hub accepted the open's resume cursor. */
+  readonly resumed?: { readonly revision: number; readonly hash: string };
   /**
    * Kitty graphics side channel, present only when the client offered
    * TERMINAL_GRAPHICS_CAPABILITY_VERSION. Delivery is independent of the
@@ -239,6 +289,36 @@ interface RevisionRecord {
   readonly update: CanonicalTerminalReplicaUpdate;
   readonly state: TerminalReplicaState;
   readonly trace: SessionRuntimeTraceContext | null;
+}
+
+/**
+ * #978: one state a 126 client may hold when its delivery ends: its
+ * acknowledged base, or a delivery sent in full that it may have committed
+ * without its ACK arriving.
+ */
+interface ResumeBase {
+  /** The revision, without its native backing. */
+  readonly record: RevisionRecord;
+  /** Capability 122: the client's unloaded and loaded rows at this revision. */
+  readonly historyUnloadedRows: number;
+  readonly historyUnloadedDigest: string;
+  readonly historyLoadedRows: number;
+}
+
+/** #978: the states a 126 delivery's client may hold, for one resume. */
+interface ResumeCandidate {
+  readonly paneId: string;
+  readonly deliveryWorkspaceName: string;
+  /** The negotiated representation; a resume must negotiate the same one. */
+  readonly representation: string;
+  /** The acknowledged base first, then each delivery sent in full, oldest first. */
+  readonly bases: readonly ResumeBase[];
+}
+
+/** #978: a closed 126 delivery's resume candidate, kept for one resume. */
+interface HeldBase extends ResumeCandidate {
+  readonly bytes: number;
+  readonly timer: SessionRuntimeTimer;
 }
 
 interface PendingCanonicalUpdate {
@@ -531,6 +611,9 @@ export class SessionRuntimeTerminalDeliveryHub {
   #warmOrdinal = 0;
   /** Capability 126: each connection's socket buffer pressure (#975). */
   readonly #pressure = new Map<string, TerminalDeliveryPressure>();
+  /** #978: held bases by the delivery nonce they were acknowledged under. */
+  readonly #resumeBases = new Map<string, HeldBase>();
+  #resumeBaseBytes = 0;
   #closed = false;
   readonly #holdMs: number;
   readonly #congestedMs: number;
@@ -665,7 +748,14 @@ export class SessionRuntimeTerminalDeliveryHub {
         manyPane,
         warmOrdinal: 0,
       };
+      const resumption =
+        manyPane && options.resume
+          ? this.#resume(client, pane, options.resume, negotiation.negotiated)
+          : null;
+      const resumed = resumption?.resumed ?? null;
       this.#clients.set(key, client);
+      // #978: the cursor's delivery was still open: the client left it.
+      if (resumption?.retire) void this.#closeClient(resumption.retire).catch(() => undefined);
       if (initialVisibility === "background") this.#admitWarm(client);
       client.lifecycleOpenRecorded = this.#recordDeliveryLifecycle(client, pane, "open");
       this.#schedule(client);
@@ -701,6 +791,7 @@ export class SessionRuntimeTerminalDeliveryHub {
           this.#recordDeliveryStatus(client, this.#panes.get(client.paneId));
         },
         close: async () => this.#closeClient(client),
+        ...(resumed ? { resumed } : {}),
         ...(manyPane
           ? {
               pressure: (level: TerminalDeliveryPressure) =>
@@ -782,6 +873,162 @@ export class SessionRuntimeTerminalDeliveryHub {
       },
       image: (digest) => (client.closed ? null : (ownerNow()?.graphicsImage?.(digest) ?? null)),
     };
+  }
+
+  /**
+   * #978: start a reopened 126 delivery at a state its client still holds:
+   * the acknowledged base of the cursor's delivery, or a delivery sent to it
+   * in full. A closed delivery's states are used once. A delivery still open
+   * on the same pane gives its states and is retired: its client moved here.
+   * A state applies only when pane, incarnation, revision, hash and the
+   * negotiated representation all match, and the pane has not moved to
+   * another incarnation; otherwise the client opens at baseline -1 and gets a
+   * seed.
+   */
+  #resume(
+    client: ClientState,
+    pane: PaneState,
+    cursor: TerminalDeliveryResumeCursor,
+    negotiated: ClientState["negotiated"],
+  ): {
+    readonly resumed: { readonly revision: number; readonly hash: string } | null;
+    readonly retire: ClientState | null;
+  } {
+    let candidate: ResumeCandidate | null = this.#resumeBases.get(cursor.deliveryNonce) ?? null;
+    let retire: ClientState | null = null;
+    if (candidate) this.#dropResumeBase(cursor.deliveryNonce);
+    else {
+      retire =
+        [...this.#clients.values()].find(
+          (other) =>
+            !other.closed &&
+            other.paneId === client.paneId &&
+            other.negotiated.deliveryNonce === cursor.deliveryNonce,
+        ) ?? null;
+      if (retire) {
+        candidate = this.#resumeCandidate(retire);
+        // Retired, not closed: its states go to this client, not to a hold.
+        retire.retireAfterDrain = true;
+      }
+    }
+    const held = candidate?.bases.find(
+      ({ record }) =>
+        record.update.incarnation === cursor.incarnation &&
+        record.update.revision === cursor.revision &&
+        record.update.stateHash === cursor.hash,
+    );
+    if (!candidate || !held) return { resumed: null, retire };
+    const base = held.record.update;
+    const latest = pane.latest?.update;
+    const existing = pane.revisions.get(base.revision)?.update;
+    if (
+      candidate.paneId !== client.paneId ||
+      candidate.deliveryWorkspaceName !== client.deliveryWorkspaceName ||
+      candidate.representation !== resumeRepresentation(negotiated) ||
+      (latest && (latest.incarnation !== base.incarnation || latest.revision < base.revision)) ||
+      (existing &&
+        (existing.incarnation !== base.incarnation || existing.stateHash !== base.stateHash))
+    )
+      return { resumed: null, retire };
+    if (!existing) pane.revisions.set(base.revision, held.record);
+    client.baselineRevision = base.revision;
+    client.baselineHash = base.stateHash;
+    client.historyUnloadedRows = held.historyUnloadedRows;
+    client.historyUnloadedDigest = held.historyUnloadedDigest;
+    client.historyLoadedRows = held.historyLoadedRows;
+    return { resumed: { revision: base.revision, hash: base.stateHash }, retire };
+  }
+
+  /**
+   * #978: the states a 126 client may hold: its acknowledged base, then each
+   * canonical delivery sent to it in full and not yet acknowledged, with the
+   * history rows the client holds once it commits that delivery.
+   */
+  #resumeCandidate(client: ClientState): ResumeCandidate | null {
+    if (
+      this.#closed ||
+      !client.manyPane ||
+      client.reseedRequired ||
+      client.retireAfterDrain ||
+      client.captureUnavailable
+    )
+      return null;
+    const pane = this.#panes.get(client.paneId);
+    if (!pane) return null;
+    const bases: ResumeBase[] = [];
+    let rows = {
+      unloaded: client.historyUnloadedRows,
+      digest: client.historyUnloadedDigest,
+      loaded: client.historyLoadedRows,
+    };
+    const add = (revision: number, hash: string | null) => {
+      const record = pane.revisions.get(revision);
+      if (!record?.state.snapshot || record.update.stateHash !== hash) return;
+      bases.push({
+        // The live pane keeps its own native backing; a held base needs none.
+        record: { ...record, nativeBacking: null },
+        historyUnloadedRows: rows.unloaded,
+        historyUnloadedDigest: rows.digest,
+        historyLoadedRows: rows.loaded,
+      });
+    };
+    if (client.baselineRevision >= 0) add(client.baselineRevision, client.baselineHash);
+    for (const flight of client.inFlight ? [client.inFlight, ...client.pipelined] : []) {
+      const envelope = flight.envelope;
+      // A delivery not sent in full was never committed; nor was any after it.
+      if (envelope.type !== "terminal.delivery" || flight.nextChunk !== envelope.chunkCount) break;
+      if (flight.historyRows) rows = flight.historyRows;
+      add(envelope.canonicalRevision, envelope.canonicalStateHash);
+    }
+    return bases.length > 0
+      ? {
+          paneId: client.paneId,
+          deliveryWorkspaceName: client.deliveryWorkspaceName,
+          representation: resumeRepresentation(client.negotiated),
+          bases,
+        }
+      : null;
+  }
+
+  /** #978: keep a closing 126 client's resume candidate for one resume. */
+  #holdResumeBase(client: ClientState): void {
+    const candidate = this.#resumeCandidate(client);
+    if (!candidate) return;
+    // Successive states share their history rows: count the largest history
+    // once and every screen. An estimate, as the per-cell cost is.
+    let history = 0;
+    let screens = 0;
+    for (const { record } of candidate.bases) {
+      const snapshot = record.state.snapshot!;
+      history = Math.max(history, snapshot.cols * snapshot.history.length);
+      screens += snapshot.cols * snapshot.grid.length;
+    }
+    const bytes = (history + screens) * TERMINAL_DELIVERY_RESUME_BYTES_PER_CELL;
+    if (bytes > TERMINAL_DELIVERY_MAX_RESUME_BYTES) return;
+    while (
+      this.#resumeBases.size >= TERMINAL_DELIVERY_MAX_RESUME_BASES ||
+      (this.#resumeBases.size > 0 &&
+        this.#resumeBaseBytes + bytes > TERMINAL_DELIVERY_MAX_RESUME_BYTES)
+    )
+      this.#dropResumeBase(this.#resumeBases.keys().next().value!);
+    const nonce = client.negotiated.deliveryNonce;
+    const held: HeldBase = {
+      ...candidate,
+      bytes,
+      timer: this.#scheduler.timer(() => {
+        if (this.#resumeBases.get(nonce) === held) this.#dropResumeBase(nonce);
+      }, TERMINAL_DELIVERY_RESUME_HOLD_MS),
+    };
+    this.#resumeBases.set(nonce, held);
+    this.#resumeBaseBytes += bytes;
+  }
+
+  #dropResumeBase(nonce: string): void {
+    const held = this.#resumeBases.get(nonce);
+    if (!held) return;
+    held.timer.cancel();
+    this.#resumeBases.delete(nonce);
+    this.#resumeBaseBytes -= held.bytes;
   }
 
   /** Capability 126: a status client is the only kind that does not want its source. */
@@ -1010,6 +1257,8 @@ export class SessionRuntimeTerminalDeliveryHub {
         (sum, client) => sum + this.#unackedBytes(client),
         0,
       ),
+      resumeBases: this.#resumeBases.size,
+      resumeBaseBytes: this.#resumeBaseBytes,
     });
   }
 
@@ -1062,6 +1311,7 @@ export class SessionRuntimeTerminalDeliveryHub {
       });
       client.retireAfterDrain = true;
     }
+    for (const nonce of [...this.#resumeBases.keys()]) this.#dropResumeBase(nonce);
     const panes = [...this.#panes.values()];
     this.#panes.clear();
     for (const pane of panes) {
@@ -2112,6 +2362,17 @@ export class SessionRuntimeTerminalDeliveryHub {
           baseline,
           target,
           pane.revisions.get(client.baselineRevision)?.update.incarnation,
+          client.manyPane && snapshot
+            ? {
+                // #978: a patch up to the seed it replaces, within the patch bound.
+                patchCells: Math.min(
+                  TERMINAL_DELIVERY_MAX_PATCH_CELLS,
+                  (snapshot.grid.length + snapshot.history.length) * snapshot.cols,
+                ),
+                proof: { cells: TERMINAL_DELIVERY_PROOF_CELLS },
+                trimByValue: true,
+              }
+            : legacyDiffLimits(),
         );
         // Capability 126 (#975): binary patches may carry a scroll operation.
         const patchPayload: TerminalSemanticDeliveryPayload =
@@ -2471,8 +2732,8 @@ export class SessionRuntimeTerminalDeliveryHub {
    * Capability 122: the client's partial view of `target`. Its unloaded rows
    * follow the baseline's (a trim takes unloaded rows first); a seed carries
    * the newest TERMINAL_DELIVERY_HISTORY_TAIL_ROWS rows (none on the alternate
-   * screen) or, after a reseed, as many rows as the client held. The full
-   * canonical hash still verifies: the commitment covers the rest.
+   * screen) or, after a reseed without 126, as many rows as the client held.
+   * The full canonical hash still verifies: the commitment covers the rest.
    */
   #partialRepresentation(
     client: ClientState,
@@ -2487,15 +2748,28 @@ export class SessionRuntimeTerminalDeliveryHub {
         : pane.revisions.get(client.baselineRevision);
     const baselineFull = baselineRecord?.state.snapshot ?? null;
     const tail = full.modes.alternateScreen ? 0 : TERMINAL_DELIVERY_HISTORY_TAIL_ROWS;
-    const loadedDepth = () =>
-      Math.max(
-        0,
-        full.history.length -
-          Math.max(tail, client.baselineRevision >= 0 ? client.historyLoadedRows : 0),
-      );
+    const heldRows = client.baselineRevision >= 0 ? client.historyLoadedRows : 0;
+    const depthKeeping = (rows: number) => Math.max(0, full.history.length - Math.max(tail, rows));
+    // The unloaded rows of a seed. #978: under 126 a seed carries the tail, as
+    // on a fresh open, however many rows the client had loaded through 122;
+    // it reloads older rows on demand. Before 126 a reseed keeps its depth.
+    const seedDepth = () => depthKeeping(client.manyPane ? 0 : heldRows);
     let unloadedRows: number;
     let unloaded: TerminalDeliveryHistoryCommitment | null = null;
     let baseline: TerminalReplicaSnapshot | null = null;
+    // #978: under 126 a patch up to a seed of the rows the client holds,
+    // within the patch bound, and rows rebuilt by a reseed are proved by value
+    // within a budget.
+    const limits: DiffLimits = client.manyPane
+      ? {
+          patchCells: Math.min(
+            TERMINAL_DELIVERY_MAX_PATCH_CELLS,
+            (full.grid.length + full.history.length - depthKeeping(heldRows)) * full.cols,
+          ),
+          proof: { cells: TERMINAL_DELIVERY_PROOF_CELLS },
+          trimByValue: true,
+        }
+      : legacyDiffLimits();
     if (baselineFull && baselineRecord!.update.incarnation === target.update.incarnation) {
       baseline =
         client.historyUnloadedRows === 0
@@ -2503,11 +2777,20 @@ export class SessionRuntimeTerminalDeliveryHub {
           : { ...baselineFull, history: baselineFull.history.slice(client.historyUnloadedRows) };
       // A trim takes unloaded rows first. The rows still unloaded must be the
       // same row objects, so their commitment updates in O(trim).
-      const trim = historyTrim(baselineFull.history, full.history);
+      const trim = historyTrim(baselineFull.history, full.history, limits.trimByValue);
       const kept = Math.max(0, client.historyUnloadedRows - trim);
       let same = kept <= full.history.length;
       for (let index = 0; same && index < kept; index++)
-        if (baselineFull.history[trim + index] !== full.history[index]) same = false;
+        if (
+          baselineFull.history[trim + index] !== full.history[index] &&
+          (!client.manyPane ||
+            rowsEqualWithin(
+              baselineFull.history[trim + index]!,
+              full.history[index]!,
+              limits.proof,
+            ) !== true)
+        )
+          same = false;
       if (same) {
         unloadedRows = kept;
         const before = { rows: client.historyUnloadedRows, digest: client.historyUnloadedDigest };
@@ -2519,29 +2802,46 @@ export class SessionRuntimeTerminalDeliveryHub {
                 baselineFull.history.slice(0, Math.min(trim, client.historyUnloadedRows)),
               );
       } else {
-        // Not a proved trim (a reflow, a clear): a seed that keeps the depth
-        // the client held. A patch could not grow the unloaded rows.
-        unloadedRows = loadedDepth();
+        // Not a proved trim (a reflow, a clear): a seed at the seed depth. A
+        // patch could not grow the unloaded rows.
+        unloadedRows = seedDepth();
         baseline = null;
       }
     } else {
-      unloadedRows = loadedDepth();
+      unloadedRows = seedDepth();
     }
-    const partial =
-      unloadedRows === 0 ? full : { ...full, history: full.history.slice(unloadedRows) };
     // A client that holds everything and stays complete keeps the canonical
     // patch; otherwise diff the partial views (never the full-history patch).
-    const view =
-      unloadedRows === 0 && client.historyUnloadedRows === 0
+    const viewAt = (rows: number): RevisionRecord =>
+      rows === 0 && client.historyUnloadedRows === 0
         ? target
         : ({
             ...target,
-            state: { ...target.state, snapshot: partial },
+            state: {
+              ...target.state,
+              snapshot: rows === 0 ? full : { ...full, history: full.history.slice(rows) },
+            },
             update: { ...target.update, type: "terminal.seed" },
           } as RevisionRecord);
-    const plain = baseline
-      ? semanticPayload(client.baselineRevision, baseline, view, baselineRecord!.update.incarnation)
+    let view = viewAt(unloadedRows);
+    let plain = baseline
+      ? semanticPayload(
+          client.baselineRevision,
+          baseline,
+          view,
+          baselineRecord!.update.incarnation,
+          limits,
+        )
       : semanticSeed(view);
+    // #978: a seed goes at the tail, not at the depth a proved trim kept:
+    // after a long dwell that is every row the pane printed meanwhile.
+    if (client.manyPane && baseline && plain.frame === "seed" && unloadedRows < seedDepth()) {
+      unloadedRows = seedDepth();
+      unloaded = null;
+      view = viewAt(unloadedRows);
+      plain = semanticSeed(view);
+      baseline = null;
+    }
     // Capability 126 (#975): proved between the same loaded views the client
     // holds and will hold, so the scroll resolves against its loaded history.
     const payload: TerminalSemanticDeliveryPayload =
@@ -3022,6 +3322,7 @@ export class SessionRuntimeTerminalDeliveryHub {
     reason: "closed" | "sink-failed" = "closed",
   ): Promise<void> {
     if (client.closed) return;
+    this.#holdResumeBase(client);
     client.closed = true;
     this.#cancelEncoding(client);
     client.resolveClosed(reason);
@@ -3461,11 +3762,34 @@ function semanticSelectionObservationFromError(
     : null;
 }
 
+/**
+ * How far a coalesced diff may go. Before 126 a patch stays under the
+ * cooperative seed boundary and compares as many cells by value. Under 126
+ * (#978) a patch may be as large as the seed it replaces, up to
+ * TERMINAL_DELIVERY_MAX_PATCH_CELLS, and rows that are
+ * not the same objects are compared up to TERMINAL_DELIVERY_PROOF_CELLS.
+ */
+interface DiffLimits {
+  readonly patchCells: number;
+  readonly proof: { cells: number };
+  /** Find a history trim by row value when no row object is shared (126). */
+  readonly trimByValue: boolean;
+}
+
+function legacyDiffLimits(): DiffLimits {
+  return {
+    patchCells: TERMINAL_COMPACT_COOPERATIVE_SEED_CELLS,
+    proof: { cells: TERMINAL_COMPACT_COOPERATIVE_SEED_CELLS },
+    trimByValue: false,
+  };
+}
+
 function semanticPayload(
   baselineRevision: number,
   baseline: TerminalReplicaSnapshot | null,
   target: RevisionRecord,
   baselineIncarnation?: string,
+  limits: DiffLimits = legacyDiffLimits(),
 ): TerminalSemanticDeliveryPayload {
   const update = target.update;
   if (!target.state.snapshot) {
@@ -3490,7 +3814,7 @@ function semanticPayload(
   // append-only history is proved here; trim/reflow and changed dimensions
   // retain the full seed boundary. Equality includes wrapped and all cells.
   const snapshot = target.state.snapshot;
-  const trim = baseline ? historyTrim(baseline.history, snapshot.history) : 0;
+  const trim = baseline ? historyTrim(baseline.history, snapshot.history, limits.trimByValue) : 0;
   if (
     baseline &&
     baselineIncarnation === update.incarnation &&
@@ -3500,17 +3824,10 @@ function semanticPayload(
   ) {
     // Identity reuse is cheap, but detached equal histories must not turn a
     // cooperative seed into an unbounded synchronous cell comparison.
-    let comparisonCells = 0;
     const equal = (
       left: TerminalReplicaSnapshot["grid"][number],
       right: TerminalReplicaSnapshot["grid"][number],
-    ) => {
-      if (left === right) return true;
-      comparisonCells += right.cells.length;
-      return comparisonCells <= TERMINAL_COMPACT_COOPERATIVE_SEED_CELLS
-        ? terminalReplicaRowsEqual(left, right)
-        : null;
-    };
+    ) => rowsEqualWithin(left, right, limits.proof);
     for (let index = trim; index < baseline.history.length; index++)
       if (equal(baseline.history[index]!, snapshot.history[index - trim]!) !== true)
         return semanticSeed(target);
@@ -3524,7 +3841,7 @@ function semanticPayload(
     const appendedRows = snapshot.history.length - retained;
     // Compact patches serialize synchronously. Do not move a large appended
     // suffix or repaint across the seed-only cooperative encoding boundary.
-    if ((rows.length + appendedRows) * snapshot.cols >= TERMINAL_COMPACT_COOPERATIVE_SEED_CELLS)
+    if ((rows.length + appendedRows) * snapshot.cols >= limits.patchCells)
       return semanticSeed(target);
     const append = snapshot.history.slice(retained);
     return {
@@ -3542,6 +3859,20 @@ function semanticPayload(
     };
   }
   return semanticSeed(target);
+}
+
+/**
+ * Whether two rows are equal: free when they are the same object, otherwise a
+ * value comparison charged to `proof`. Null once the proof budget is spent.
+ */
+function rowsEqualWithin(
+  left: TerminalReplicaRow,
+  right: TerminalReplicaRow,
+  proof: { cells: number },
+): boolean | null {
+  if (left === right) return true;
+  proof.cells -= right.cells.length;
+  return proof.cells >= 0 ? terminalReplicaRowsEqual(left, right) : null;
 }
 
 /**
@@ -3618,9 +3949,45 @@ function scrollPatch(
 function historyTrim(
   baseline: TerminalReplicaSnapshot["history"],
   target: TerminalReplicaSnapshot["history"],
+  byValue = false,
 ): number {
   const first = target[0];
   if (first === undefined || baseline[0] === first) return 0;
+  const byIdentity = historyTrimByIdentity(baseline, target, first);
+  if (byIdentity > 0 || !byValue) return byIdentity;
+  return historyTrimByValue(baseline, target, first);
+}
+
+/**
+ * #978: a trim as a reseeded history shows it: the rows are equal but no row
+ * object is shared (a parked owner reseeds on thaw). It only proposes a trim:
+ * the first row and the last retained row must match, and the callers prove
+ * every retained row by value within their proof budget, else they seed. A
+ * scan stops at a row's first differing cell, so it costs a few cells a row.
+ */
+function historyTrimByValue(
+  baseline: TerminalReplicaSnapshot["history"],
+  target: TerminalReplicaSnapshot["history"],
+  first: TerminalReplicaRow,
+): number {
+  if (terminalReplicaRowsEqual(baseline[0]!, first)) return 0;
+  let candidates = 0;
+  for (let trim = 1; trim < baseline.length; trim++) {
+    if (!terminalReplicaRowsEqual(baseline[trim]!, first)) continue;
+    if (++candidates > 4) return 0;
+    const retained = baseline.length - trim;
+    if (retained > target.length) continue;
+    if (terminalReplicaRowsEqual(baseline[baseline.length - 1]!, target[retained - 1]!))
+      return trim;
+  }
+  return 0;
+}
+
+function historyTrimByIdentity(
+  baseline: TerminalReplicaSnapshot["history"],
+  target: TerminalReplicaSnapshot["history"],
+  first: TerminalReplicaRow,
+): number {
   // A shared row object (a blank row) can recur; prove at most a few shifts.
   let candidates = 0;
   for (let trim = 1; trim < baseline.length; trim++) {
@@ -3676,6 +4043,19 @@ function emptyTombstone(): CachedRepresentation {
     canonicalEquivalent: false,
     history: "not-applicable",
   };
+}
+
+/** #978: what a held base's history rows depend on; a resume must negotiate the same. */
+function resumeRepresentation(
+  negotiated: Extract<TerminalDeliveryNegotiationResult, { accepted: true }>["negotiated"],
+): string {
+  return cacheKey([
+    negotiated.encoding,
+    negotiated.fallbackEncoding ?? "no-fallback",
+    negotiated.partialHistory ?? "complete",
+    negotiated.alternateScreenProjection ?? "no-projection",
+    negotiated.richPlacements ? "rich" : "plain",
+  ]);
 }
 
 function cacheKey(parts: readonly (string | number)[]): string {
