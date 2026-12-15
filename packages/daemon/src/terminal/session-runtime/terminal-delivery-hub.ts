@@ -892,7 +892,6 @@ export class SessionRuntimeTerminalDeliveryHub {
     const snapshot = record?.state.snapshot;
     if (!record || !snapshot || record.update.stateHash !== client.baselineHash) return;
     const nonce = client.negotiated.deliveryNonce;
-    this.#dropResumeBase(nonce);
     while (this.#resumeBases.size >= TERMINAL_DELIVERY_MAX_RESUME_BASES)
       this.#dropResumeBase(this.#resumeBases.keys().next().value!);
     const bytes =

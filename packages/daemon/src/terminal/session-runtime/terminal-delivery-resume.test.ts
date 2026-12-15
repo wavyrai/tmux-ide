@@ -414,6 +414,47 @@ describe("#978: the resume cursor on a new socket", () => {
     expect(second.connection.resumed).toBeUndefined();
   });
 
+  it("holds nothing for a client the hub faulted", async () => {
+    const { hub, open, owner } = rig();
+    const { connection, envelopes } = await open("pane-a");
+    owner("pane-a").emit(seed("pane-a", 2, 1));
+    await settle();
+    const delivered = envelopes()[0]!;
+    connection.ack(ack(delivered));
+    // An ACK with nothing in flight is a protocol violation: the hub retires the delivery.
+    connection.ack(ack({ ...delivered, transactionId: "00000000-0000-4000-8000-0000000000aa" }));
+    await settle();
+    expect(await connection.closed).toBe("closed");
+    expect(hub.metrics().resumeBases).toBe(0);
+  });
+
+  it("seeds a cursor opened under another delivery workspace name", async () => {
+    const test = rig();
+    const cursor = await acknowledgedThenClosed(test);
+    const connection = await test.hub.open(
+      "stream",
+      "pane-a",
+      MANY_PANE,
+      () => undefined,
+      undefined,
+      "workspace.other",
+      { manyPane: true, resume: cursor },
+    );
+    expect(connection.resumed).toBeUndefined();
+  });
+
+  it("keeps at most 64 bases: a newer one replaces the oldest", async () => {
+    const test = rig();
+    const cursors = [];
+    for (let index = 0; index < 65; index++) cursors.push(await acknowledgedThenClosed(test));
+    expect(test.hub.metrics().resumeBases).toBe(64);
+    expect(test.pending(60_000)).toBe(64);
+    const oldest = await test.open("pane-a", { resume: cursors[0]! });
+    const newest = await test.open("pane-a", { resume: cursors[64]!, client: "newest" });
+    expect(oldest.connection.resumed).toBeUndefined();
+    expect(newest.connection.resumed).toEqual({ revision: 2, hash: cursors[64]!.hash });
+  });
+
   it("holds nothing for a client that never acknowledged a delivery", async () => {
     const { hub, open, owner } = rig();
     const { connection } = await open("pane-a");
