@@ -210,7 +210,7 @@ export class SessionModelChannel implements MirrorChannelIo {
           text === "refresh-client -B 'tmux-ide-chat:%*:#{@tmux_ide_chat}'" ||
           text ===
             "refresh-client -B 'tmux-ide-browser-kind:%*:#{@tmux_ide_browser_control}#{m:terminal-browse*,#{pane_current_command}}'" ||
-          /^refresh-client -B 'tmux-ide-(?:pane-borders|copy-keys|pane-history|scroll-on-clear):[^']+'$/u.test(
+          /^refresh-client -B 'tmux-ide-(?:pane-borders|copy-keys|pane-history|scroll-on-clear|agent-state):[^']+'$/u.test(
             text,
           );
         const stamp = /^set-option -p -t %3 @tmux_ide_pane_id "pane\.mirror\.gen1"$/u.test(text);
