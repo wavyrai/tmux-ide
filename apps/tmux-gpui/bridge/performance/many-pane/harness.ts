@@ -58,7 +58,15 @@ import type {
 import { ownedSsh } from "../owned-ssh.mjs";
 import { parseOptions } from "./options.mjs";
 import { probeRouteError, probeStart } from "./route.mjs";
-import { comparablesOf, cpuPercent, parseCputime, summarize } from "./stats.mjs";
+import {
+  budgetVerdict,
+  BUDGETS,
+  comparablesOf,
+  cpuPercent,
+  deliveryMix,
+  parseCputime,
+  summarize,
+} from "./stats.mjs";
 import { CHATTY_DEFAULTS, paneCommand } from "./workloads.mjs";
 
 // This runner must never reach the developer's tmux server or daemon.
@@ -85,6 +93,7 @@ const plan = options.quick
       sampleMs: 5_000,
       echoSamples: 10,
       homeBackCycles: 2,
+      reconnects: 2,
       layoutChanges: 4,
     }
   : {
@@ -93,6 +102,7 @@ const plan = options.quick
       sampleMs: 20_000,
       echoSamples: 40,
       homeBackCycles: 5,
+      reconnects: 5,
       layoutChanges: 10,
     };
 const fixed = {
@@ -1104,6 +1114,328 @@ async function scenarioHomeBack(fixture: Fixture, client: ManyPaneClient) {
   };
 }
 
+// ---------------------------------------------------------------- #978: park, promote, reconnect
+
+/** Session → Home → back with 126 (#978): how long Home stays parked before Back. */
+const DWELLS = [
+  { label: "1s", ms: 1_000 },
+  // Longer than the replica owner's 10 s park of a source no visible client wants.
+  { label: "15s", ms: 15_000 },
+] as const;
+const RECOVERY = {
+  /** Give up waiting for every visible pane to be current after this long. */
+  currentTimeoutMs: 10_000,
+  /** After the clock stops, seeds and patches are still counted this long. */
+  tailMs: 1_000,
+  /** A reconnect waits this long after the drop, so the daemon has seen the socket end. */
+  dropMs: 500,
+};
+
+const CURRENT_BOUNDARY =
+  "every pane of the selected window is current: it committed a delivery after the clock " +
+  "started, or (a pane with no output) its decoded screen equals tmux capture-pane taken just " +
+  "before the clock started; performance.now() in the harness, checked after every commit";
+
+interface ParkingClient extends ManyPaneClient {
+  home(): void;
+  back(): void;
+  drop(): Promise<void>;
+  reconnect: NonNullable<ManyPaneClient["reconnect"]>;
+  whenCurrent: NonNullable<ManyPaneClient["whenCurrent"]>;
+}
+
+function parking(client: ManyPaneClient): ParkingClient {
+  const { home, back, drop, reconnect, whenCurrent } = client;
+  if (!home || !back || !drop || !reconnect || !whenCurrent)
+    throw new Error("this client has no home/back/drop/reconnect/whenCurrent (#978)");
+  return client as ParkingClient;
+}
+
+/** The selected window's panes (the client shows the target's window) and the rest. */
+function windowPanes(fixture: Fixture) {
+  const panes = fixture.address.panes;
+  return {
+    visible: panes.filter((pane) => pane.window === fixture.target.window),
+    other: panes.filter((pane) => pane.window !== fixture.target.window),
+  };
+}
+
+/**
+ * What each visible pane's screen must equal to count as current without a
+ * delivery: tmux's own screen, for every pane that prints nothing now. A
+ * chatty pane while output runs has none, so it needs a commit.
+ */
+function quietScreens(fixture: Fixture, panes: readonly FleetPane[], chatty: boolean) {
+  const screens = new Map<string, string>();
+  for (const pane of panes)
+    if (!chatty || pane.role !== "chatty")
+      screens.set(
+        pane.pane,
+        screenLines(fixture.tmux("capture-pane", "-p", "-t", pane.runtimePane)).join("\n"),
+      );
+  return screens;
+}
+
+function currentCheck(
+  client: ManyPaneClient,
+  panes: readonly FleetPane[],
+  screens: ReadonlyMap<string, string>,
+  before: ClientCounters,
+) {
+  return () => {
+    const counters = client.counters();
+    return panes.every((pane) => {
+      const commits = counters.panes[pane.pane]?.commits ?? 0;
+      if (commits > (before.panes[pane.pane]?.commits ?? 0)) return true;
+      const screen = screens.get(pane.pane);
+      const text = screen === undefined ? null : client.paneText(pane.pane);
+      return text !== null && screenLines(text).join("\n") === screen;
+    });
+  };
+}
+
+/** Wait until every visible pane is current, then count a tail; one cycle's record. */
+async function measureRecovery(
+  client: ParkingClient,
+  panes: { visible: readonly FleetPane[]; other: readonly FleetPane[] },
+  screens: ReadonlyMap<string, string>,
+  before: ClientCounters,
+  startedAtMs: number,
+) {
+  const visible = panes.visible.map((pane) => pane.pane);
+  let currentAtMs: number | null = null;
+  let error: string | undefined;
+  try {
+    currentAtMs = await client.whenCurrent(
+      currentCheck(client, panes.visible, screens, before),
+      RECOVERY.currentTimeoutMs,
+    );
+  } catch (caught) {
+    error = message(caught);
+  }
+  const atCurrent = client.counters();
+  await sleep(RECOVERY.tailMs);
+  const afterTail = client.counters();
+  const spent = diffWire(atCurrent.wire, before.wire);
+  const notCurrent = error
+    ? panes.visible
+        .filter((pane) => !currentCheck(client, [pane], screens, before)())
+        .map((pane) => pane.pane)
+    : [];
+  return {
+    ok: currentAtMs !== null && atCurrent.closes.length === before.closes.length,
+    ...(error ? { error, notCurrent } : {}),
+    currentMs: currentAtMs === null ? null : currentAtMs - startedAtMs,
+    spent,
+    mix: deliveryMix(before.panes, atCurrent.panes, visible),
+    tail: deliveryMix(atCurrent.panes, afterTail.panes, visible),
+    otherPanes: deliveryMix(
+      before.panes,
+      afterTail.panes,
+      panes.other.map((pane) => pane.pane),
+    ),
+    closes: afterTail.closes.slice(before.closes.length),
+    faults: afterTail.paneFaults.slice(before.paneFaults.length),
+  };
+}
+
+type Recovery = Awaited<ReturnType<typeof measureRecovery>>;
+
+/** The metrics of a set of cycles, each a recovery or a failure. */
+function recoveryMetrics(clock: string, cycles: readonly (Recovery | null)[]) {
+  const of = (pick: (cycle: Recovery) => number | null) =>
+    cycles.map((cycle) => (cycle === null || !cycle.ok ? null : pick(cycle)));
+  return {
+    currentMs: metric(
+      `${clock} → ${CURRENT_BOUNDARY}`,
+      "ms",
+      of((cycle) => cycle.currentMs),
+    ),
+    bytesIn: metric(
+      "counters().wire httpBytesIn + wsBytesIn from the clock's start to its stop",
+      "bytes",
+      of((cycle) => bytesIn(cycle.spent)),
+    ),
+    httpRequests: metric(
+      "counters().wire.httpRequests from the clock's start to its stop",
+      "requests",
+      of((cycle) => cycle.spent.httpRequests),
+    ),
+    wsUpgrades: metric(
+      "counters().wire.wsUpgrades from the clock's start to its stop",
+      "upgrades",
+      of((cycle) => cycle.spent.wsUpgrades),
+    ),
+    seeds: metric(
+      "seeds committed by the selected window's panes from the clock's start to its stop",
+      "seeds",
+      of((cycle) => cycle.mix.seeds),
+    ),
+    patches: metric(
+      "patches committed by the selected window's panes from the clock's start to its stop",
+      "patches",
+      of((cycle) => cycle.mix.patches),
+    ),
+    tailSeeds: metric(
+      `seeds committed by the selected window's panes in the ${RECOVERY.tailMs} ms after the clock stopped`,
+      "seeds",
+      of((cycle) => cycle.tail.seeds),
+    ),
+  };
+}
+
+const medianOf = (value: { summary: { median: number | null } }) => value.summary.median;
+
+/**
+ * Session → Home → back with capability 126 (#978), as the app parks its
+ * stream: Home tells every seeded pane `hidden` on the same socket; after the
+ * dwell, Back promotes the selected window again. The clock starts at the
+ * promotion and stops when every visible pane is current.
+ */
+async function scenarioHomeBackParked(fixture: Fixture, held: ManyPaneClient, chatty: boolean) {
+  const client = parking(held);
+  const history = await historyAt(fixture, client);
+  const panes = windowPanes(fixture);
+  const dwells: Record<string, unknown> = {};
+  for (const dwell of DWELLS) {
+    const cycles: (Recovery | null)[] = [];
+    const raw: unknown[] = [];
+    for (let index = 0; index < plan.homeBackCycles; index += 1) {
+      await sleep(1_000);
+      try {
+        client.home();
+        await sleep(dwell.ms);
+        const screens = quietScreens(fixture, panes.visible, chatty);
+        const before = client.counters();
+        const startedAtMs = now();
+        client.back();
+        const cycle = await measureRecovery(client, panes, screens, before, startedAtMs);
+        cycles.push(cycle);
+        raw.push({ index, ...cycle });
+      } catch (error) {
+        client.back();
+        cycles.push(null);
+        raw.push({ index, ok: false, error: message(error) });
+      }
+    }
+    const metrics = recoveryMetrics("client.back() promotes the selected window", cycles);
+    dwells[dwell.label] = {
+      dwellMs: dwell.ms,
+      ...metrics,
+      budget: budgetVerdict(BUDGETS.homeBack, {
+        currentMs: medianOf(metrics.currentMs),
+        bytesIn: medianOf(metrics.bytesIn),
+        httpRequests: medianOf(metrics.httpRequests),
+        wsUpgrades: medianOf(metrics.wsUpgrades),
+      }),
+      cycles: raw,
+    };
+  }
+  const failed = Object.values(dwells).flatMap((dwell) =>
+    (dwell as { cycles: { ok: boolean; error?: string }[] }).cycles.filter((cycle) => !cycle.ok),
+  );
+  return {
+    mode: "park",
+    chatty,
+    history,
+    visiblePanes: panes.visible.map((pane) => pane.pane),
+    budgetFor: "24 panes (card #978); recorded at every pane count",
+    dwells,
+    ...(failed.length
+      ? { error: `${failed.length} cycle(s) failed: ${failed[0]!.error ?? "a close or fault"}` }
+      : {}),
+  };
+}
+
+/**
+ * Reconnect (#978): the socket ends abruptly, then a new issue (the cached
+ * capabilities answer, one attach POST) carries each held pane's resume cursor
+ * and a new socket opens. The clock starts at the issue and stops when every
+ * visible pane is current. With chatty output off every pane is unchanged, so
+ * any seed is a reseed the cursor should have saved.
+ */
+async function scenarioReconnect(fixture: Fixture, live: Live, chatty: boolean) {
+  const out: Record<string, unknown> = { chatty, dropMs: RECOVERY.dropMs };
+  const client = parking(newClient(fixture, live, true));
+  const panes = windowPanes(fixture);
+  const cycles: (Recovery | null)[] = [];
+  const raw: unknown[] = [];
+  const resumed: (number | null)[] = [];
+  const socketUrls: string[] = [];
+  try {
+    out.open = await openClient(client);
+    if (!(out.open as { manyPane: boolean }).manyPane)
+      throw new Error("the daemon did not grant 126; a reconnect has no cursor to send");
+    await sleep(plan.settleMs);
+    out.history = await historyAt(fixture, client);
+    for (let index = 0; index < plan.reconnects; index += 1) {
+      await sleep(1_000);
+      try {
+        const screens = quietScreens(fixture, panes.visible, chatty);
+        await withTimeout(client.drop(), fixed.closeTimeoutMs, "client.drop()");
+        await sleep(RECOVERY.dropMs);
+        const before = client.counters();
+        const startedAtMs = now();
+        const result = await withTimeout(
+          client.reconnect({ resume: true }),
+          fixed.openTimeoutMs + 5_000,
+          "client.reconnect()",
+        );
+        const cycle = await measureRecovery(client, panes, screens, before, startedAtMs);
+        cycles.push(cycle);
+        resumed.push(cycle.ok ? result.resumed.length : null);
+        raw.push({
+          index,
+          ...cycle,
+          reconnect: {
+            cursors: result.cursors,
+            resumed: result.resumed,
+            resumeMismatches: result.resumeMismatches,
+            basedMs: result.allSeededAtMs - result.startedAtMs,
+          },
+        });
+      } catch (error) {
+        cycles.push(null);
+        resumed.push(null);
+        raw.push({ index, ok: false, error: message(error) });
+      }
+    }
+    socketUrls.push(...(socketUrlsOf(client) ?? []));
+  } catch (error) {
+    out.error = message(error);
+  } finally {
+    await closeClient(client, live).catch((error: unknown) => {
+      out.closeError = message(error);
+    });
+  }
+  const metrics = recoveryMetrics("client.reconnect() issues (after drop() and a pause)", cycles);
+  const failed = raw.filter((cycle) => !(cycle as { ok: boolean }).ok);
+  return {
+    ...out,
+    visiblePanes: panes.visible.map((pane) => pane.pane),
+    ...metrics,
+    resumed: metric(
+      "panes whose ready frame said `resumed` for the base the client held",
+      "panes",
+      resumed,
+    ),
+    ...(chatty
+      ? {}
+      : {
+          budgetFor: "24 panes (card #978); recorded at every pane count",
+          budget: budgetVerdict(BUDGETS.reconnectQuiet, {
+            httpRequests: medianOf(metrics.httpRequests),
+            seeds: medianOf(metrics.seeds),
+          }),
+        }),
+    cycles: raw,
+    socketUrls,
+    ...(out.error === undefined && failed.length
+      ? { error: `${failed.length} cycle(s) failed: ${(failed[0] as { error?: string }).error}` }
+      : {}),
+  };
+}
+
 function paneDelta(after: ClientCounters, before: ClientCounters) {
   const perPane: Record<string, { reseeds: number; seeds: number; patches: number }> = {};
   for (const [pane, counters] of Object.entries(after.panes)) {
@@ -1795,7 +2127,7 @@ function checkSocketRoute(protocol: Record<string, unknown>, ssh: SshRoute, erro
   const urls: string[] = [];
   const open = protocol.open as { runs?: { socketUrls?: string[] | null }[] } | undefined;
   for (const run of open?.runs ?? []) urls.push(...(run.socketUrls ?? []));
-  for (const name of ["steadyChatty", "steadyQuiet"])
+  for (const name of ["steadyChatty", "steadyQuiet", "reconnectQuiet", "reconnectChatty"])
     urls.push(...((protocol[name] as { socketUrls?: string[] | null })?.socketUrls ?? []));
   const stray = urls.filter((url) => new URL(url).host !== forward);
   if (stray.length) errors.push(`ssh route: sockets bypassed the forward: ${stray.join(", ")}`);
@@ -1845,7 +2177,10 @@ async function runCount(count: number) {
       if (!held) throw new Error("skipped: the steady client did not open");
       const client: ManyPaneClient = held;
       try {
-        return await scenarioHomeBack(fixture, client);
+        // --many-pane (#978): the app parks its stream on Home; without it, today's close and reopen.
+        return options.manyPane
+          ? await scenarioHomeBackParked(fixture, client, true)
+          : await scenarioHomeBack(fixture, client);
       } finally {
         await closeClient(client, live);
       }
@@ -1861,6 +2196,12 @@ async function runCount(count: number) {
       if (client) await closeClient(client, live);
       return out;
     });
+    if (options.manyPane) {
+      // #978: after the #974 phases, so they keep their order.
+      await step("reconnectQuiet", () => scenarioReconnect(fixture, live, false));
+      await setChatty(fixture, true);
+      await step("reconnectChatty", () => scenarioReconnect(fixture, live, true));
+    }
     if (fixture.ssh) result.socketRoute = checkSocketRoute(protocol, fixture.ssh, errors);
   });
 

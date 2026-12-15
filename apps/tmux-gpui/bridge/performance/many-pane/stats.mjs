@@ -98,6 +98,9 @@ export const TOLERANCES = Object.freeze({
   requests: { relative: 0.1, absolute: 0, unit: "requests" },
   throughput: { relative: 0.15, absolute: 1024, unit: "bytes/s" },
   count: { relative: 0.1, absolute: 1, unit: "count", smallBelow: 10 },
+  // #978: one more WebSocket upgrade, or one more seed under 10, is the change being measured.
+  upgrades: { relative: 0, absolute: 0, unit: "upgrades" },
+  seeds: { relative: 0.1, absolute: 0, unit: "seeds", smallBelow: 10 },
   flag: { exact: true, unit: "boolean" },
 });
 
@@ -121,6 +124,56 @@ export function withinTolerance(kind, a, b) {
   else if (rule.smallBelow !== undefined) allowed = base * rule.relative;
   else allowed = Math.max(base * rule.relative, rule.absolute);
   return { pass: delta <= allowed + 1e-9, allowed, delta };
+}
+
+/**
+ * Seeds and patches each of `panes` committed between two `counters().panes`
+ * readings (#978). A pane absent from a reading counts as zero there.
+ *
+ * @param {Readonly<Record<string, { seeds: number, patches: number }>>} before
+ * @param {Readonly<Record<string, { seeds: number, patches: number }>>} after
+ * @param {readonly string[]} panes
+ */
+export function deliveryMix(before, after, panes) {
+  /** @type {Record<string, { seeds: number, patches: number }>} */
+  const perPane = {};
+  let seeds = 0;
+  let patches = 0;
+  let panesSeeded = 0;
+  for (const pane of panes) {
+    const paneSeeds = (after[pane]?.seeds ?? 0) - (before[pane]?.seeds ?? 0);
+    const panePatches = (after[pane]?.patches ?? 0) - (before[pane]?.patches ?? 0);
+    perPane[pane] = { seeds: paneSeeds, patches: panePatches };
+    seeds += paneSeeds;
+    patches += panePatches;
+    if (paneSeeds > 0) panesSeeded += 1;
+  }
+  return { seeds, patches, panesSeeded, perPane };
+}
+
+/**
+ * Card #978's budgets, set for 24 panes. Home → back is measured from the
+ * promotion; a reconnect from the issue, with chatty output off, so every
+ * pane is unchanged and needs no seed. 0.3 MB is 300,000 bytes.
+ */
+export const BUDGETS = Object.freeze({
+  homeBack: Object.freeze({ currentMs: 50, bytesIn: 300_000, httpRequests: 0, wsUpgrades: 0 }),
+  reconnectQuiet: Object.freeze({ httpRequests: 3, seeds: 0 }),
+});
+
+/**
+ * Each budgeted value against its limit; a missing value fails.
+ *
+ * @param {Readonly<Record<string, number>>} budget
+ * @param {Readonly<Record<string, number | null | undefined>>} values
+ */
+export function budgetVerdict(budget, values) {
+  const rows = Object.entries(budget).map(([name, limit]) => {
+    const value = values[name];
+    const pass = typeof value === "number" && Number.isFinite(value) && value <= limit;
+    return { name, limit, value: value ?? null, pass };
+  });
+  return { pass: rows.every((row) => row.pass), rows };
 }
 
 export const REPORT_SCHEMA = "tmux-ide.many-pane-benchmark/1";
@@ -238,13 +291,29 @@ export function comparablesOf(runs) {
       add(`${n}/${phase}/echo.timeouts`, "count", get(p, `${phase}.echo.timeouts`));
       add(`${n}/${phase}/echo.failures`, "count", get(p, `${phase}.echo.failures`));
     }
-    add(`${n}/homeBack/cycleMs.median`, "latency", get(p, "homeBack.cycleMs.summary.median"));
-    add(
-      `${n}/homeBack/httpRequests.median`,
-      "requests",
-      get(p, "homeBack.httpRequests.summary.median"),
-    );
-    add(`${n}/homeBack/bytesIn.median`, "bytes", get(p, "homeBack.bytesIn.summary.median"));
+    /** #978: the metrics of a park → promote dwell or a reconnect, under `id`. */
+    const recovery = (/** @type {string} */ id, /** @type {string} */ path) => {
+      add(`${id}/currentMs.median`, "latency", get(p, `${path}.currentMs.summary.median`));
+      add(`${id}/currentMs.p95`, "latency-tail", get(p, `${path}.currentMs.summary.p95`));
+      add(`${id}/httpRequests.median`, "requests", get(p, `${path}.httpRequests.summary.median`));
+      add(`${id}/wsUpgrades.median`, "upgrades", get(p, `${path}.wsUpgrades.summary.median`));
+      add(`${id}/bytesIn.median`, "bytes", get(p, `${path}.bytesIn.summary.median`));
+      add(`${id}/seeds.median`, "seeds", get(p, `${path}.seeds.summary.median`));
+      add(`${id}/patches.median`, "count", get(p, `${path}.patches.summary.median`));
+    };
+    if (p?.homeBack?.dwells) {
+      // --many-pane (#978): Home parks the stream and Back promotes it on the same socket.
+      for (const dwell of Object.keys(p.homeBack.dwells))
+        recovery(`${n}/homeBack/dwell${dwell}`, `homeBack.dwells.${dwell}`);
+    } else {
+      add(`${n}/homeBack/cycleMs.median`, "latency", get(p, "homeBack.cycleMs.summary.median"));
+      add(
+        `${n}/homeBack/httpRequests.median`,
+        "requests",
+        get(p, "homeBack.httpRequests.summary.median"),
+      );
+      add(`${n}/homeBack/bytesIn.median`, "bytes", get(p, "homeBack.bytesIn.summary.median"));
+    }
     add(`${n}/layout/closes`, "count", get(p, "layout.closes.count"));
     add(`${n}/layout/totalReseeds`, "count", get(p, "layout.totalReseeds.count"));
     add(`${n}/layout/survived`, "flag", get(p, "layout.survived.value"));
@@ -275,6 +344,12 @@ export function comparablesOf(runs) {
         get(p, "layoutFlood.quietPane.matchesTmux"),
       );
     }
+    // Only a --many-pane run has the reconnect phases (#978).
+    for (const phase of ["reconnectQuiet", "reconnectChatty"])
+      if (p?.[phase]) {
+        recovery(`${n}/${phase}`, phase);
+        add(`${n}/${phase}/resumed.median`, "count", get(p, `${phase}.resumed.summary.median`));
+      }
     if (run.probe) {
       // One sample per run: a single open is a tail draw, not a median.
       add(`${n}/probe/openMs`, "latency-tail", get(run.probe, "ready.openMs"));
