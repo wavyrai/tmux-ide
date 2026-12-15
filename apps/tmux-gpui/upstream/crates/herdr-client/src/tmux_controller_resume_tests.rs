@@ -314,3 +314,58 @@ fn held_bases_are_let_go_after_their_minute() {
     );
     assert_eq!(HOLD, Duration::from_secs(60));
 }
+
+#[test]
+fn a_resumed_pane_with_a_frame_in_the_same_poll_shows_the_frame() {
+    let (generation, workspace) = (super::super::tests::GEN, "workspace.resume.samepoll");
+    let ws2 = "workspace.resume.samepoll.patch";
+    let base2 = base(generation, ws2);
+    let (r2, h2) = (base2.revision, base2.hash.clone());
+    hold(generation, ws2, [(PANE.into(), base2)].into(), None);
+    let Outcome::Updated {
+        snapshot: Some(patched),
+        ack,
+        ..
+    } = resumed_then_patch(generation, ws2, r2, &h2)
+    else {
+        panic!("no patch outcome");
+    };
+    let base = base(generation, workspace);
+    let (mut c, _observed, _response, _peer) = fixture();
+    c.visibility = super::super::visibility::Visibility::new(true);
+    c.stream = (generation.into(), workspace.into());
+    hold(generation, workspace, BTreeMap::new(), None);
+    let store = Store::resumed(Arc::clone(&base.snapshot), base.revision, base.hash.clone());
+    land(
+        generation,
+        workspace,
+        "left",
+        NEW,
+        &base.incarnation,
+        &store,
+    );
+    c.session.push_negotiated("left", generation, NEW);
+    let committed = Arc::new(CommittedPane {
+        snapshot: Some(Arc::clone(&patched)),
+        identity: Arc::new(CommittedIdentity {
+            generation: generation.into(),
+            incarnation: ack.incarnation.clone(),
+            delivery_nonce: NEW.into(),
+            canonical_revision: ack.canonical_revision,
+            canonical_state_hash: ack.canonical_state_hash.clone(),
+        }),
+    });
+    c.session.push_commit("left", Arc::clone(&committed));
+    let update = c.poll(1).unwrap();
+    assert!(
+        c.resume_confirmed,
+        "the resumed pane confirms the held viewport"
+    );
+    let left = c.current.get("left").unwrap();
+    assert_eq!(
+        left.identity.canonical_revision, ack.canonical_revision,
+        "current is the frame"
+    );
+    let shown = update.panes.get("left").expect("the frame is shown");
+    assert!(Arc::ptr_eq(shown.snapshot.as_ref().unwrap(), &patched));
+}
