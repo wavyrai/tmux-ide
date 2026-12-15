@@ -372,3 +372,101 @@ fn a_full_input_lane_waits_for_room() {
     client.cancel();
     peer.join().unwrap();
 }
+
+/// Frames already read reach the consumer when the peer ends the TCP stream
+/// without a close frame.
+#[test]
+fn a_fin_without_a_close_still_delivers_every_frame_first() {
+    let (done_tx, done_rx) = bounded::<()>(1);
+    let (client, peer) = peer(None, move |socket| {
+        for _ in 0..20 {
+            control(socket);
+        }
+        socket
+            .get_mut()
+            .shutdown(std::net::Shutdown::Write)
+            .unwrap();
+        // Only the write half ends: the socket stays open until the test is done.
+        let _ = done_rx.recv_timeout(WAIT);
+    });
+    wait_for_full_queue(&client);
+    thread::sleep(Duration::from_millis(100));
+    drain_controls(&client, 20);
+    let error = client.completion().recv_timeout(WAIT).unwrap();
+    assert!(
+        matches!(
+            &error,
+            Error::WebSocket(inner) if matches!(
+                inner.as_ref(),
+                tungstenite::Error::Protocol(
+                    tungstenite::error::ProtocolError::ResetWithoutClosingHandshake
+                )
+            )
+        ),
+        "{error:?}"
+    );
+    done_tx.send(()).unwrap();
+    peer.join().unwrap();
+}
+
+/// Frames already read reach the consumer when the connection is reset.
+#[test]
+fn a_reset_still_delivers_every_frame_first() {
+    let (sent_tx, sent_rx) = bounded::<()>(1);
+    let (client, peer) = peer(None, move |socket| {
+        for _ in 0..20 {
+            control(socket);
+        }
+        // Dropped with the key unread in its receive buffer, the socket
+        // resets the connection instead of closing it.
+        sent_rx.recv_timeout(WAIT).unwrap();
+        thread::sleep(Duration::from_millis(100));
+    });
+    wait_for_full_queue(&client);
+    thread::sleep(Duration::from_millis(50));
+    client.try_send(command("presence")).unwrap();
+    sent_tx.send(()).unwrap();
+    peer.join().unwrap();
+    thread::sleep(Duration::from_millis(100));
+    drain_controls(&client, 20);
+    let error = client.completion().recv_timeout(WAIT).unwrap();
+    assert!(
+        matches!(
+            &error,
+            Error::WebSocket(inner) if matches!(
+                inner.as_ref(),
+                tungstenite::Error::Io(io) if io.kind() == std::io::ErrorKind::ConnectionReset
+            )
+        ),
+        "{error:?}"
+    );
+}
+
+/// Large events stop the reads at the byte bound, long before the count
+/// bound: the backlog never holds much more than BACKLOG_BYTES.
+#[test]
+fn large_events_stop_the_reads_at_the_byte_bound() {
+    const FRAMES: usize = 80;
+    const PAD: usize = 100 * 1024;
+    let (client, peer) = peer(None, |socket| {
+        let text = format!(
+            r#"{{"type":"authority-snapshot","snapshot":{{"pad":"{}"}}}}"#,
+            "x".repeat(PAD)
+        );
+        for _ in 0..FRAMES {
+            socket.send(Message::Text(text.clone().into())).unwrap();
+        }
+        hold_open(socket);
+    });
+    wait_for_full_queue(&client);
+    thread::sleep(Duration::from_millis(200));
+    let held = client.backlog();
+    let bound = worker::BACKLOG_BYTES / PAD + 1;
+    assert!(
+        held <= bound && bound < worker::BACKLOG_EVENTS,
+        "the worker held {held} large events past the queue (byte bound {bound})"
+    );
+    drain_controls(&client, FRAMES);
+    client.cancel();
+    peer.join().unwrap();
+}
