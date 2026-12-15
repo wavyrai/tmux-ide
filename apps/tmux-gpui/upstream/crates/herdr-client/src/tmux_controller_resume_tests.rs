@@ -169,6 +169,9 @@ fn the_viewport_the_dropped_stream_asked_for_is_not_sent_again() {
         (frames.iter()).any(|frame| frame["authority"] == "geometry"),
         "{frames:?}"
     );
+    // The held size is not held once another was asked for.
+    c.viewport(100, 30, 3).unwrap();
+    assert!(matches!(c.viewport, Some((100, 30, _, _))));
 }
 
 #[test]
@@ -212,6 +215,12 @@ fn a_retired_126_stream_holds_its_bases_and_viewport_for_the_next() {
         })
     );
     assert_eq!(viewport("another-generation", workspace), None);
+    // A new 126 controller to the same instance starts with it as sent.
+    assert_eq!(
+        at_spawn(true, generation, workspace).map(|held| (held.cols, held.rows)),
+        Some((100, 30))
+    );
+    assert_eq!(at_spawn(false, generation, workspace), None);
 }
 
 #[test]

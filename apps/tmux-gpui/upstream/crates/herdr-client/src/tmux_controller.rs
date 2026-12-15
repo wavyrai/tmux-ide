@@ -149,9 +149,7 @@ impl Controller {
             options.descriptor.daemon_instance_id.clone(),
             workspace.clone(),
         );
-        let held = (many_pane)
-            .then(|| resume::viewport(&stream.0, &stream.1))
-            .flatten();
+        let held = resume::at_spawn(many_pane, &stream.0, &stream.1);
         Ok(Self {
             session: NativeSession::spawn_configured(
                 options,

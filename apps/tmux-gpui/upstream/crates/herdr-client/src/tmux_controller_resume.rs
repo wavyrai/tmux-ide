@@ -180,6 +180,11 @@ pub(crate) fn landed(
     .flatten()
 }
 
+/// The viewport a new controller treats as already sent: the one the
+/// dropped 126 stream to the same daemon instance had asked for.
+pub(crate) fn at_spawn(many_pane: bool, generation: &str, workspace: &str) -> Option<Viewport> {
+    many_pane.then(|| viewport(generation, workspace)).flatten()
+}
 /// The viewport the dropped stream to `generation` had asked for.
 pub(crate) fn viewport(generation: &str, workspace: &str) -> Option<Viewport> {
     with(|held| entry(held, generation, workspace).and_then(|entry| entry.viewport.clone()))
