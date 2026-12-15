@@ -550,6 +550,39 @@ describe("agents.changed push (#979)", () => {
     granted.disconnect();
   });
 
+  it("drops an agent push read across a daemon generation change", async () => {
+    let state = "idle";
+    let release!: () => void;
+    let blocking = false;
+    _setFleetFactsReadersForTests({
+      readSessions: async () => ({ sessions: ["work"], adopted: [] }),
+      readAgents: async () => agentReading(state),
+    });
+    const owner = fakeOwner(() => sessions, { shell: () => agentShell("work", state) });
+    const catalog = owner.catalog.bind(owner);
+    owner.catalog = async () => {
+      if (blocking) await new Promise<void>((resolve) => (release = resolve));
+      return catalog();
+    };
+    setFleetPushSource(fakeSource(servers, new Map([[DEFAULT.serverId, owner]])));
+    const granted = connect(["agents"]);
+    await subscribeFleet(granted);
+    blocking = true;
+    state = "working";
+    await _pollFleetFactsObserverForTests();
+    await settle();
+    broadcastResourceChanged(
+      { workspaceName: null, resource: "fleet-catalog" },
+      "0d6e2f4a-1b3c-4d5e-8f7a-9b0c1d2e3f4a",
+    );
+    granted.sent.length = 0;
+    blocking = false;
+    release();
+    await settle(20);
+    expect(ofType(granted, "agents.changed")).toEqual([]);
+    granted.disconnect();
+  });
+
   it("does not mask an agent flip when the daemon's own server is not adopted", async () => {
     let state = "idle";
     _setFleetFactsReadersForTests({
