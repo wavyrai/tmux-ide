@@ -11,7 +11,7 @@ use std::{
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
-const GEN: &str = "e01ce8ee-74d8-40d0-9a59-a096050a6ade";
+pub(super) const GEN: &str = "e01ce8ee-74d8-40d0-9a59-a096050a6ade";
 const OP: &str = "b987f903-e864-43dd-8591-8d0a464ca6e8";
 pub(super) const TOKEN: &str = "f8da3f73-66c3-4621-bf6f-547ee1d5fd1c";
 pub(super) fn authority() -> Value {

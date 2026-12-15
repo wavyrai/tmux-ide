@@ -283,6 +283,15 @@ pub enum Event {
         pane: String,
         negotiation: Box<RawValue>,
     },
+    /// #978: a delivery the daemon resumed from the base the issue's cursor
+    /// named: its acknowledged revision and state hash. Only a stream that
+    /// sent a cursor gets one.
+    ResumedReady {
+        pane: String,
+        negotiation: Box<RawValue>,
+        revision: u64,
+        hash: String,
+    },
     ProjectionEnvelope {
         pane: String,
         envelope: Box<RawValue>,
@@ -322,7 +331,10 @@ impl Event {
     /// reconnect costs per pane (card 0 of the reconnect plan).
     pub fn pane_bytes(&self) -> Option<(&str, usize)> {
         match self {
-            Self::DeliveryReady { pane, negotiation } => Some((pane, negotiation.get().len())),
+            Self::DeliveryReady { pane, negotiation }
+            | Self::ResumedReady {
+                pane, negotiation, ..
+            } => Some((pane, negotiation.get().len())),
             Self::ProjectionEnvelope { pane, envelope } | Self::Envelope { pane, envelope } => {
                 Some((pane, envelope.get().len()))
             }
@@ -350,6 +362,15 @@ struct DeliveryReady {
     _kind: String,
     pane: String,
     negotiation: Box<RawValue>,
+    /// #978: present only when the daemon accepted the pane's resume cursor.
+    #[serde(default)]
+    resumed: Option<Resumed>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Resumed {
+    revision: u64,
+    hash: String,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -427,9 +448,17 @@ pub(super) fn parse_live(
     let delivery = match kind.kind {
         "terminal-delivery-ready" => {
             let frame: DeliveryReady = serde_json::from_str(text).map_err(Error::Json)?;
-            Some(Event::DeliveryReady {
-                pane: frame.pane,
-                negotiation: frame.negotiation,
+            Some(match frame.resumed {
+                Some(Resumed { revision, hash }) => Event::ResumedReady {
+                    pane: frame.pane,
+                    negotiation: frame.negotiation,
+                    revision,
+                    hash,
+                },
+                None => Event::DeliveryReady {
+                    pane: frame.pane,
+                    negotiation: frame.negotiation,
+                },
             })
         }
         "terminal-projection-envelope" => {
@@ -465,6 +494,7 @@ pub(super) fn parse_live(
     if let Some(delivery) = delivery {
         let pane = match &delivery {
             Event::DeliveryReady { pane, .. }
+            | Event::ResumedReady { pane, .. }
             | Event::ProjectionEnvelope { pane, .. }
             | Event::Envelope { pane, .. }
             | Event::Chunk { pane, .. } => pane,
@@ -565,3 +595,6 @@ pub(super) fn parse_binary_live(bytes: &[u8], live: &Live) -> Result<Event, Erro
         data: bytes[8 + length..].to_vec(),
     })
 }
+#[cfg(test)]
+#[path = "wire_resumed_tests.rs"]
+mod resumed_tests;

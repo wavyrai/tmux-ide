@@ -153,6 +153,11 @@ pub(super) fn issue_body(
     }
     if versions.contains(&MANY_PANE) {
         body["stream"]["manyPane"] = many_pane_selection(selection);
+        // #978: the bases a dropped stream to this same daemon instance left.
+        let resume = crate::tmux_controller::resume::cursors(generation, &selection.workspace_name);
+        if !resume.is_empty() {
+            body["stream"]["manyPane"]["resume"] = resume.into();
+        }
     }
     Ok(body.to_string())
 }
@@ -755,6 +760,9 @@ mod cache_tests;
 #[cfg(all(test, unix))]
 #[path = "capability_remote_version_tests.rs"]
 mod remote_version_tests;
+#[cfg(test)]
+#[path = "capability_resume_tests.rs"]
+mod resume_tests;
 #[cfg(test)]
 #[path = "capability_tests.rs"]
 mod tests;

@@ -4,6 +4,8 @@ mod history;
 mod pixels;
 #[path = "tmux_controller_projection.rs"]
 mod projection;
+#[path = "tmux_controller_resume.rs"]
+pub(crate) mod resume;
 pub use pixels::CellPixels;
 #[path = "tmux_controller_selection.rs"]
 mod selection;
@@ -94,6 +96,14 @@ pub struct Controller {
     in_place: in_place::InPlace,
     /// What the daemon was told about each pane's visibility (`visibility`).
     visibility: visibility::Visibility,
+    /// #978: the stream's daemon generation and workspace, which key what a
+    /// dropped 126 stream leaves for the next (`resume`).
+    stream: (String, String),
+    /// #978: the viewport last asked for, held when the stream drops.
+    asked_viewport: Option<(u16, u16)>,
+    /// #978: the viewport a dropped stream had asked for: already sent, so
+    /// asking for it again sends nothing.
+    held_viewport: Option<(u16, u16)>,
 }
 /// What one stream cost until its window could take input.
 pub struct InputReport {
@@ -135,6 +145,13 @@ impl Controller {
             options.descriptor.panes.clone(),
         )?;
         let presentation = Presentation::new(selected.clone())?;
+        let stream = (
+            options.descriptor.daemon_instance_id.clone(),
+            workspace.clone(),
+        );
+        let held = (many_pane)
+            .then(|| resume::viewport(&stream.0, &stream.1))
+            .flatten();
         Ok(Self {
             session: NativeSession::spawn_configured(
                 options,
@@ -162,7 +179,7 @@ impl Controller {
             geometry_requested: false,
             inflight_viewport: None,
             cell_pixels: None,
-            sent_cell_pixels: None,
+            sent_cell_pixels: held.as_ref().and_then(|held| held.cell_pixels.clone()),
             materializing: BTreeMap::new(),
             history_requests: BTreeMap::new(),
             opened: std::time::Instant::now(),
@@ -170,9 +187,15 @@ impl Controller {
             reported: false,
             in_place: Default::default(),
             visibility: visibility::Visibility::new(many_pane),
+            stream,
+            asked_viewport: None,
+            held_viewport: held.map(|held| (held.cols, held.rows)),
         })
     }
     pub fn retire(&mut self) {
+        if !self.retired {
+            self.hold_for_resume();
+        }
         self.paste_cut |= self.policy.paste_unsent();
         self.retired = true;
         self.actionable = false;
@@ -343,6 +366,7 @@ impl Controller {
         let Some(id) = window.semantic_window_id.clone() else {
             return Err(Error::Invalid);
         };
+        self.asked_viewport = Some((cols, rows));
         if window.cols == usize::from(cols)
             && window.rows == usize::from(rows)
             && self.inflight_viewport.is_none()
@@ -354,6 +378,11 @@ impl Controller {
             self.viewport = None;
             return Ok(());
         }
+        // #978: the size the dropped stream asked for was already sent.
+        if self.held_viewport == Some((cols, rows)) {
+            return Ok(());
+        }
+        self.held_viewport = None;
         if self
             .viewport
             .as_ref()
@@ -419,6 +448,7 @@ impl Controller {
         }
         let mut updates = self.session.drain()?;
         self.visibility.negotiated = std::mem::take(&mut updates.negotiated);
+        let resumed = self.take_resumed(&mut updates.panes);
         if !self.reported {
             for (pane, bytes) in std::mem::take(&mut updates.received) {
                 *self.received.entry(pane).or_default() += bytes;
@@ -502,6 +532,7 @@ impl Controller {
                 self.current.insert(pane.clone(), committed);
             }
         }
+        self.current.extend(resumed);
         self.await_removal(&updates.unavailable, now)?;
         // While a pane change is followed, look again on each poll: what is
         // owed ends by the clock too.

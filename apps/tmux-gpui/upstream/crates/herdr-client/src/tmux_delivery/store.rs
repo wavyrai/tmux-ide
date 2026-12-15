@@ -14,6 +14,16 @@ pub struct ApplyResult {
     pub tombstone: bool,
 }
 impl Store {
+    /// #978: a store at a base held from an earlier stream, which the daemon
+    /// resumed this delivery from. The caller has checked `hash` is the
+    /// snapshot's; the next patch must name `revision` as its base.
+    pub fn resumed(snapshot: Arc<Snapshot>, revision: u64, hash: String) -> Self {
+        Self {
+            snapshot: Some(snapshot),
+            revision: Some(revision),
+            hash: Some(hash),
+        }
+    }
     pub fn snapshot(&self) -> Option<&Arc<Snapshot>> {
         self.snapshot.as_ref()
     }
