@@ -2974,15 +2974,53 @@ describe("layout push", () => {
         act: ({ rig }) =>
           rig.sim.feedLines("%subscription-changed tmux-ide-pane-history $1 @1 0 %1 : 0"),
       },
+      {
+        reason: "clear-policy",
+        act: ({ rig }) =>
+          rig.sim.feedLines("%subscription-changed tmux-ide-scroll-on-clear $1 @1 0 %1 : 0"),
+      },
+      {
+        // The pane's only subscriber froze, so tmux paused it on request.
+        reason: "resume",
+        act: ({ rig, handle }) => {
+          handle.freeze();
+          rig.channel.subscribePane("pane.alpha", () => {});
+        },
+      },
     ];
 
     it.each(causes)("$reason", async ({ reason, act }) => {
       const context = await observedRig();
       try {
         act(context);
-        expect(context.started).toEqual([{ pane: "pane.alpha", reason }]);
+        await vi.waitFor(() => expect(context.started).toEqual([{ pane: "pane.alpha", reason }]));
       } finally {
         await context.rig.channel.dispose();
+      }
+    });
+
+    it("resume: a frozen subscriber thaws beside a live one", async () => {
+      const { rig, started } = await observedRig();
+      try {
+        const second = rig.channel.subscribePane("pane.alpha", () => {});
+        completeSeed(rig, ["seed"], "0 0 100 50 0 1 0 0 0 0 0 0 0 1 12");
+        started.length = 0;
+        second.freeze();
+        second.thaw();
+        expect(started).toEqual([{ pane: "pane.alpha", reason: "resume" }]);
+      } finally {
+        await rig.channel.dispose();
+      }
+    });
+
+    it("backpressure: a subscriber opens a pane tmux paused", async () => {
+      const { rig, started } = await observedRig();
+      try {
+        rig.sim.feedLines("%pause %2");
+        rig.channel.subscribePane("pane.beta", () => {});
+        expect(started).toEqual([{ pane: "pane.beta", reason: "backpressure" }]);
+      } finally {
+        await rig.channel.dispose();
       }
     });
 
