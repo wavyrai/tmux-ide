@@ -98,9 +98,10 @@ test("a pane with no base, or one that must reseed, sends no cursor", () => {
       ["p3", based("p3", { tombstoned: true })],
       ["p4", based("p4", { appliedHash: null })],
       ["p5", based("p5", { canonicalSnapshot: null })],
-      ["p6", based("p6")],
+      ["p6", based("p6", { appliedRevision: -1 })],
+      ["p7", based("p7")],
     ]).map((cursor) => cursor.pane),
-    ["p6"],
+    ["p7"],
   );
 });
 
@@ -126,13 +127,23 @@ test("resumed from the held base: the new stream keeps it, under the new nonce",
   assert.equal(state.historyUnloaded, held.historyUnloaded);
 });
 
-test("no resumed, or a different base, generation or history mode: a fresh state that waits for a seed", () => {
+test("no resumed, a failed or different base, or another generation, encoding or history mode: a fresh state that waits for a seed", () => {
   const held = based("p1");
   const fresh = createTerminalDeliveryClientState(negotiated(), "w", "p1");
   assert.equal(resumedState(fresh, held, null), fresh);
   assert.equal(resumedState(fresh, undefined, { revision: 7, hash: "hash-7" }), fresh);
   assert.equal(resumedState(fresh, held, { revision: 8, hash: "hash-7" }), fresh);
   assert.equal(resumedState(fresh, held, { revision: 7, hash: "other" }), fresh);
+  assert.equal(
+    resumedState(fresh, based("p1", { failed: true }), { revision: 7, hash: "hash-7" }),
+    fresh,
+  );
+  const binary = createTerminalDeliveryClientState(
+    { ...negotiated(), encoding: "semantic-binary-v1" },
+    "w",
+    "p1",
+  );
+  assert.equal(resumedState(binary, held, { revision: 7, hash: "hash-7" }), binary);
   const otherGeneration = createTerminalDeliveryClientState(
     negotiated(NONCE, "1d2c3b4a-5f6e-4d7c-8b9a-0f1e2d3c4b5a"),
     "w",
