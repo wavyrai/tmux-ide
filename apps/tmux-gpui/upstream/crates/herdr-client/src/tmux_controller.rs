@@ -101,9 +101,12 @@ pub struct Controller {
     stream: (String, String),
     /// #978: the viewport last asked for, held when the stream drops.
     asked_viewport: Option<(u16, u16)>,
-    /// #978: the viewport a dropped stream had asked for: already sent, so
-    /// asking for it again sends nothing.
-    held_viewport: Option<(u16, u16)>,
+    /// #978: the viewport a dropped stream had asked for. Once a pane's
+    /// ready frame says the daemon resumed it, the daemon has confirmed the
+    /// same state, and this size and its cell pixels count as sent.
+    held_viewport: Option<resume::Viewport>,
+    /// #978: a pane's delivery was resumed from a held base.
+    resume_confirmed: bool,
 }
 /// What one stream cost until its window could take input.
 pub struct InputReport {
@@ -177,7 +180,7 @@ impl Controller {
             geometry_requested: false,
             inflight_viewport: None,
             cell_pixels: None,
-            sent_cell_pixels: held.as_ref().and_then(|held| held.cell_pixels.clone()),
+            sent_cell_pixels: None,
             materializing: BTreeMap::new(),
             history_requests: BTreeMap::new(),
             opened: std::time::Instant::now(),
@@ -187,7 +190,8 @@ impl Controller {
             visibility: visibility::Visibility::new(many_pane),
             stream,
             asked_viewport: None,
-            held_viewport: held.map(|held| (held.cols, held.rows)),
+            held_viewport: held,
+            resume_confirmed: false,
         })
     }
     pub fn retire(&mut self) {
@@ -376,8 +380,12 @@ impl Controller {
             self.viewport = None;
             return Ok(());
         }
-        // #978: the size the dropped stream asked for was already sent.
-        if self.held_viewport == Some((cols, rows)) {
+        // #978: the size the dropped stream asked for was already sent, once
+        // the daemon confirmed it resumed this state.
+        if self.resume_confirmed
+            && (self.held_viewport.as_ref())
+                .is_some_and(|held| (held.cols, held.rows) == (cols, rows))
+        {
             return Ok(());
         }
         self.held_viewport = None;
@@ -447,6 +455,9 @@ impl Controller {
         let mut updates = self.session.drain()?;
         self.visibility.negotiated = std::mem::take(&mut updates.negotiated);
         let resumed = self.take_resumed(&mut updates.panes);
+        if !resumed.is_empty() {
+            self.confirm_resume();
+        }
         if !self.reported {
             for (pane, bytes) in std::mem::take(&mut updates.received) {
                 *self.received.entry(pane).or_default() += bytes;
@@ -530,7 +541,8 @@ impl Controller {
                 self.current.insert(pane.clone(), committed);
             }
         }
-        self.current.extend(resumed);
+        self.current
+            .extend((resumed.into_iter()).filter_map(|(pane, committed)| Some((pane, committed?))));
         self.await_removal(&updates.unavailable, now)?;
         // While a pane change is followed, look again on each poll: what is
         // owed ends by the clock too.

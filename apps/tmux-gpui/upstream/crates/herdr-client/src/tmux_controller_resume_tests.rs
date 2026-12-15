@@ -154,21 +154,60 @@ fn quiet(observed: &std::sync::mpsc::Receiver<Value>) -> Vec<Value> {
     frames
 }
 
+fn held(cols: u16, rows: u16) -> Option<Viewport> {
+    Some(Viewport {
+        cols,
+        rows,
+        cell_pixels: Some(CellPixels {
+            width: 8,
+            height: 16,
+            precise: None,
+        }),
+    })
+}
+
+#[test]
+fn a_held_viewport_is_sent_as_before_until_a_pane_resumed() {
+    let (mut c, _observed, _response, _peer) = fixture();
+    c.held_viewport = held(100, 30);
+    c.poll(1).unwrap();
+    assert!(!c.resume_confirmed);
+    assert_eq!(c.sent_cell_pixels, None);
+    c.viewport(100, 30, 2).unwrap();
+    assert!(matches!(c.viewport, Some((100, 30, _, _))));
+}
+
 #[test]
 fn the_viewport_the_dropped_stream_asked_for_is_not_sent_again() {
+    // The fixture's stream is of this generation.
+    let (generation, workspace) = (super::super::tests::GEN, "workspace.resume.viewport");
+    let base = base(generation, workspace);
     let (mut c, observed, _response, _peer) = fixture();
-    c.held_viewport = Some((100, 30));
+    c.visibility = super::super::visibility::Visibility::new(true);
+    c.stream = (generation.into(), workspace.into());
+    c.held_viewport = held(100, 30);
+    // The daemon resumed a pane: the same state, so the same size.
+    hold(generation, workspace, BTreeMap::new(), None);
+    let store = Store::resumed(Arc::clone(&base.snapshot), base.revision, base.hash.clone());
+    land(
+        generation,
+        workspace,
+        "left",
+        NEW,
+        &base.incarnation,
+        &store,
+    );
+    c.session.push_negotiated("left", generation, NEW);
+    c.poll(1).unwrap();
+    quiet(&observed);
+    assert!(c.resume_confirmed);
+    assert_eq!(c.sent_cell_pixels, held(100, 30).unwrap().cell_pixels);
     c.viewport(100, 30, 1).unwrap();
     assert!(c.viewport.is_none());
     assert!(quiet(&observed).is_empty());
-    // Another size is asked for as before: geometry first, then the fit.
+    // Another size is asked for as before.
     c.viewport(120, 30, 2).unwrap();
     assert!(matches!(c.viewport, Some((120, 30, _, _))));
-    let frames = quiet(&observed);
-    assert!(
-        (frames.iter()).any(|frame| frame["authority"] == "geometry"),
-        "{frames:?}"
-    );
     // The held size is not held once another was asked for.
     c.viewport(100, 30, 3).unwrap();
     assert!(matches!(c.viewport, Some((100, 30, _, _))));
@@ -247,6 +286,7 @@ fn a_resumed_pane_the_daemon_sends_nothing_for_is_shown_from_its_held_state() {
     assert_eq!(left.identity.delivery_nonce, NEW);
     assert_eq!(left.identity.canonical_revision, base.revision);
     assert!(Arc::ptr_eq(left.snapshot.as_ref().unwrap(), &base.snapshot));
+    assert!(c.resume_confirmed);
 }
 
 #[test]

@@ -220,27 +220,43 @@ impl super::Controller {
         });
         hold(&self.stream.0, &self.stream.1, bases, viewport);
     }
-    /// Deliveries the daemon resumed from a held base: their held state is
-    /// this poll's update for the pane, as a seed would be. Returns them, to
-    /// be committed once the poll has bound their lifetimes.
+    /// The daemon resumed a pane from a held base: the held viewport and
+    /// cell pixels are now what it has, and count as sent.
+    pub(super) fn confirm_resume(&mut self) {
+        if self.resume_confirmed {
+            return;
+        }
+        self.resume_confirmed = true;
+        if self.sent_cell_pixels.is_none() {
+            self.sent_cell_pixels =
+                (self.held_viewport.as_ref()).and_then(|held| held.cell_pixels.clone());
+        }
+    }
+    /// Deliveries the daemon resumed from a held base, by pane. A pane with
+    /// no update this poll takes its held state as the update, as a seed
+    /// would be; it is in the second map, to be committed once the poll has
+    /// bound its lifetime. The first names every resumed pane.
     pub(super) fn take_resumed(
         &self,
         panes: &mut BTreeMap<String, crate::tmux_native_session::PaneUpdate>,
-    ) -> BTreeMap<String, Arc<CommittedPane>> {
+    ) -> BTreeMap<String, Option<Arc<CommittedPane>>> {
         let mut resumed = BTreeMap::new();
         if !self.many_pane() {
             return resumed;
         }
         for (pane, (_, nonce)) in &self.visibility.negotiated {
-            if panes.contains_key(pane)
-                || (self.current.get(pane))
-                    .is_some_and(|committed| committed.identity.delivery_nonce == *nonce)
+            if (self.current.get(pane))
+                .is_some_and(|committed| committed.identity.delivery_nonce == *nonce)
             {
                 continue;
             }
             let Some(committed) = landed(&self.stream.0, &self.stream.1, pane, nonce) else {
                 continue;
             };
+            if panes.contains_key(pane) {
+                resumed.insert(pane.clone(), None);
+                continue;
+            }
             let rows = committed
                 .snapshot
                 .as_ref()
@@ -253,7 +269,7 @@ impl super::Controller {
                     changed_rows: (0..rows).collect(),
                 },
             );
-            resumed.insert(pane.clone(), committed);
+            resumed.insert(pane.clone(), Some(committed));
         }
         resumed
     }
