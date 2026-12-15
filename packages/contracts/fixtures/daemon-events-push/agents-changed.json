@@ -1,0 +1,50 @@
+{
+  "type": "agents.changed",
+  "readStart": 43,
+  "server": {
+    "serverId": "tmux-server.0123456789abcdef0123456789abcdef",
+    "generation": "6f1c1d0e-8a51-4b8e-9d2b-3c4f5a6b7c8d"
+  },
+  "liveSessionId": "live-session.0123456789abcdef0123",
+  "workspaceName": "tmux-ide",
+  "observation": {
+    "projectName": "tmux-ide",
+    "agents": [
+      {
+        "id": "agent.0123456789abcdef0123",
+        "name": "Claude",
+        "harness": "claude-code",
+        "activity": "running",
+        "paneId": "pane.agent-1",
+        "attention": false,
+        "windowResourceId": "terminal-window.0123456789abcdef0123",
+        "nativeIdentity": {
+          "serverEpoch": "0b7c2a3e-1d4f-4a5b-8c6d-7e8f9a0b1c2d",
+          "paneBirthId": "17"
+        },
+        "interactionEndpoint": {
+          "kind": "pane",
+          "environmentId": "3a2b1c0d-9e8f-4a7b-8c6d-5e4f3a2b1c0d",
+          "serverScope": {
+            "serverId": "tmux-server.0123456789abcdef0123456789abcdef",
+            "generation": "6f1c1d0e-8a51-4b8e-9d2b-3c4f5a6b7c8d"
+          },
+          "paneLifetimeId": "4d5e6f70-8192-4a3b-9c4d-5e6f708192a3",
+          "workspaceName": "tmux-ide",
+          "semanticPaneId": "pane.agent-1"
+        }
+      },
+      {
+        "id": "agent.abcdef0123456789abcd",
+        "name": "Codex",
+        "harness": "codex",
+        "activity": "idle",
+        "paneId": null,
+        "attention": true,
+        "windowResourceId": null,
+        "nativeIdentity": null,
+        "interactionEndpoint": null
+      }
+    ]
+  }
+}

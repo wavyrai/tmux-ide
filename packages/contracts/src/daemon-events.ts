@@ -7,6 +7,19 @@ import {
 import { DaemonInstanceIdentitySchemaZ } from "./daemon-wire.ts";
 import { DesktopWorkspaceNameSchemaZ } from "./desktop-workspace-name.ts";
 import { InteractionReceiptSchemaZ } from "./interaction-receipts.ts";
+import { CohesionFixtureV1SchemaZ } from "./cohesion-fixture.ts";
+import { TerminalWindowResourceIdSchemaZ } from "./application-shell.ts";
+import {
+  InteractionPaneEndpointSchemaZ,
+  NativePaneIdentitySchemaZ,
+} from "./interaction-evidence.ts";
+import { SavedMachineRegistrySchema } from "./saved-machines.ts";
+import {
+  TmuxServerDescriptorSchemaZ,
+  TmuxServerScopeSchemaZ,
+  TmuxServerSessionsResourceV3SchemaZ,
+} from "./tmux-server-scope.ts";
+import { WorkspaceCatalogLiveSessionIdSchemaZ } from "./workspace-catalog-resource.ts";
 
 /** Shared, browser-safe protocol for the daemon's unified /ws/events socket. */
 
@@ -337,6 +350,123 @@ export const DaemonEventWorkspaceRemovedFrameSchemaZ = z
   })
   .strict();
 
+/**
+ * #979: the 101 response header that grants push frames on `/ws/events`. A
+ * client asks with `push=<comma list>` on the upgrade URL; the daemon answers
+ * with the granted subset (`catalog`, `agents`, `machines`). No header means
+ * no grant: the client keeps the invalidate-and-refetch path.
+ */
+export const DAEMON_EVENTS_PUSH_HEADER = "x-tmux-ide-push" as const;
+export const DaemonEventPushGrantSchemaZ = z.enum(["catalog", "agents", "machines"]);
+export type DaemonEventPushGrant = z.infer<typeof DaemonEventPushGrantSchemaZ>;
+
+/** Journal sequence taken before the daemon's read; the frame reflects every change up to it. */
+const PushReadStartSchemaZ = z.number().int().nonnegative();
+
+/** 16 lowercase hex of sha256 over `mime + "\0" + data` of the session favicon. */
+export const FleetCatalogFaviconDigestSchemaZ = z.string().regex(/^[0-9a-f]{16}$/u);
+
+/** A version 3 sessions row with the favicon replaced by its digest. */
+export const FleetCatalogSessionRowSchemaZ =
+  TmuxServerSessionsResourceV3SchemaZ.shape.sessions.element
+    .omit({ favicon: true })
+    .extend({ faviconDigest: FleetCatalogFaviconDigestSchemaZ.nullable() })
+    .strict();
+export type FleetCatalogSessionRow = z.infer<typeof FleetCatalogSessionRowSchemaZ>;
+
+export const FLEET_CATALOG_PUSH_MAX_SERVERS = 32;
+export const FLEET_CATALOG_PUSH_MAX_SESSIONS = 4096;
+/** A serialized frame over this size goes out as `catalog: null`. */
+export const FLEET_CATALOG_PUSH_MAX_BYTES = 64 * 1024;
+
+export const FleetCatalogPushSchemaZ = z
+  .object({
+    /** Exactly the items of `GET /api/v1/tmux-servers`. */
+    servers: z.array(TmuxServerDescriptorSchemaZ).max(FLEET_CATALOG_PUSH_MAX_SERVERS),
+    sessions: z
+      .array(
+        z
+          .object({
+            server: TmuxServerScopeSchemaZ,
+            sessions: z.array(FleetCatalogSessionRowSchemaZ).max(FLEET_CATALOG_PUSH_MAX_SESSIONS),
+          })
+          .strict(),
+      )
+      .max(FLEET_CATALOG_PUSH_MAX_SERVERS),
+  })
+  .strict();
+export type FleetCatalogPush = z.infer<typeof FleetCatalogPushSchemaZ>;
+
+/**
+ * The whole fleet catalog projection, sent to sockets granted `catalog` after
+ * a global catalog change. `catalog: null` (too large, or a failed read) means
+ * refetch over HTTP as before. Not journaled.
+ */
+export const DaemonEventFleetCatalogFrameSchemaZ = z
+  .object({
+    type: z.literal("fleet.catalog"),
+    readStart: PushReadStartSchemaZ,
+    catalog: FleetCatalogPushSchemaZ.nullable(),
+  })
+  .strict();
+export type DaemonEventFleetCatalogFrame = z.infer<typeof DaemonEventFleetCatalogFrameSchemaZ>;
+
+/**
+ * The application-shell sidebar agent joined with its available terminal
+ * resource's window, native identity and interaction endpoint (each null when
+ * the agent has no available pane).
+ */
+export const PushedAgentSchemaZ =
+  CohesionFixtureV1SchemaZ.shape.workspace.shape.sidebar.shape.agents.element
+    .extend({
+      windowResourceId: TerminalWindowResourceIdSchemaZ.nullable(),
+      nativeIdentity: NativePaneIdentitySchemaZ.nullable(),
+      interactionEndpoint: InteractionPaneEndpointSchemaZ.options[0].nullable(),
+    })
+    .strict();
+export type PushedAgent = z.infer<typeof PushedAgentSchemaZ>;
+
+export const AGENTS_PUSH_MAX_AGENTS = 64;
+
+/**
+ * One session's agents after the daemon saw them change, sent to sockets
+ * granted `agents`. `observation: null` means re-read that session over HTTP.
+ * Not journaled.
+ */
+export const DaemonEventAgentsChangedFrameSchemaZ = z
+  .object({
+    type: z.literal("agents.changed"),
+    readStart: PushReadStartSchemaZ,
+    server: TmuxServerScopeSchemaZ,
+    liveSessionId: WorkspaceCatalogLiveSessionIdSchemaZ,
+    workspaceName: DesktopWorkspaceNameSchemaZ,
+    observation: z
+      .object({
+        projectName: z.string().min(1).max(160),
+        agents: z.array(PushedAgentSchemaZ).max(AGENTS_PUSH_MAX_AGENTS),
+      })
+      .strict()
+      .nullable(),
+  })
+  .strict();
+export type DaemonEventAgentsChangedFrame = z.infer<typeof DaemonEventAgentsChangedFrameSchemaZ>;
+
+/**
+ * The saved-machine registry, sent after hello and on each change to sockets
+ * granted `machines` (owner-authorized only). `revision` is the sha256 hex the
+ * `/api/resources/saved-machines/watch` route answers with.
+ */
+export const DaemonEventMachinesRegistryFrameSchemaZ = z
+  .object({
+    type: z.literal("machines.registry"),
+    revision: z.string().regex(/^[a-f0-9]{64}$/u),
+    registry: SavedMachineRegistrySchema,
+  })
+  .strict();
+export type DaemonEventMachinesRegistryFrame = z.infer<
+  typeof DaemonEventMachinesRegistryFrameSchemaZ
+>;
+
 export const DaemonEventProtocolErrorCodeSchemaZ = z.enum(["invalid-json", "invalid-frame"]);
 export type DaemonEventProtocolErrorCode = z.infer<typeof DaemonEventProtocolErrorCodeSchemaZ>;
 
@@ -371,5 +501,8 @@ export const DaemonEventServerFrameSchemaZ = z.discriminatedUnion("type", [
   DaemonEventWorkspaceAddedFrameSchemaZ,
   DaemonEventWorkspaceRemovedFrameSchemaZ,
   DaemonEventProtocolErrorFrameSchemaZ,
+  DaemonEventFleetCatalogFrameSchemaZ,
+  DaemonEventAgentsChangedFrameSchemaZ,
+  DaemonEventMachinesRegistryFrameSchemaZ,
 ]);
 export type DaemonEventServerFrame = z.infer<typeof DaemonEventServerFrameSchemaZ>;
