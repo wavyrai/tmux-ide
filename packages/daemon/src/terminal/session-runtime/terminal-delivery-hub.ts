@@ -60,6 +60,7 @@ import {
 import {
   TerminalDeliveryStateTooLargeError,
   terminalReplicaRowsEqual,
+  terminalReplicaHistoryShift,
   TERMINAL_COMPACT_COOPERATIVE_SEED_CELLS,
   applyTerminalReplicaUpdate,
   applyTerminalReplicaUpdateCooperatively,
@@ -2776,11 +2777,17 @@ export class SessionRuntimeTerminalDeliveryHub {
           ? baselineFull
           : { ...baselineFull, history: baselineFull.history.slice(client.historyUnloadedRows) };
       // A trim takes unloaded rows first. The rows still unloaded must be the
-      // same row objects, so their commitment updates in O(trim).
-      const trim = historyTrim(baselineFull.history, full.history, limits.trimByValue);
+      // same row objects, so their commitment updates in O(trim). #994: a
+      // shift the replica's delta chain proves keeps every retained row
+      // object, so the rows need no compare, O(1) not O(history).
+      const shift = terminalReplicaHistoryShift(baselineFull.history, full.history);
+      const proved = shift !== null && shift < baselineFull.history.length;
+      const trim = proved
+        ? shift
+        : historyTrim(baselineFull.history, full.history, limits.trimByValue);
       const kept = Math.max(0, client.historyUnloadedRows - trim);
       let same = kept <= full.history.length;
-      for (let index = 0; same && index < kept; index++)
+      for (let index = 0; same && !proved && index < kept; index++)
         if (
           baselineFull.history[trim + index] !== full.history[index] &&
           (!client.manyPane ||

@@ -1,13 +1,14 @@
 // History on demand (capability 122) through the real delivery hub and the
 // core client: partial seeds, trims taken from unloaded rows first, history
 // frames newest first, new output ahead of history, and a property test.
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
 import type {
   CanonicalTerminalReplicaUpdate,
   TerminalDeliveryEnvelope,
   TerminalDeliveryServerMessage,
   TerminalReplicaSnapshot,
 } from "@tmux-ide/contracts";
+import * as core from "@tmux-ide/core";
 import {
   admitTerminalDeliveryChunk,
   admitTerminalDeliveryEnvelope,
@@ -615,3 +616,101 @@ describe.each(["semantic-compact-v1", "semantic-binary-v1"] as const)(
     );
   },
 );
+
+// #994: each delivery to a partial client proved its unloaded rows by
+// comparing every one of them, O(history) per delivery as history grew.
+describe("unloaded rows across a trim (#994)", () => {
+  async function open() {
+    const owner = new Owner();
+    const hub = new SessionRuntimeTerminalDeliveryHub(generation, "w", () => owner);
+    const partial = await client(hub, "partial");
+    const src = source(owner);
+    await settle();
+    return { hub, partial, src };
+  }
+
+  it("proves the unloaded rows of a trimmed patch in O(trim), not O(history)", async () => {
+    // Count the reads of the seeded history the hub holds, outside the reducer.
+    let reads = 0;
+    let reducing = false;
+    type Result = ReturnType<typeof core.applyTerminalReplicaUpdate>;
+    const counted = (result: Result): Result => {
+      const snapshot = result.state?.snapshot;
+      if (!snapshot) return result;
+      const history = new Proxy(snapshot.history, {
+        get(target, key, receiver) {
+          if (!reducing && typeof key === "string" && /^\d+$/u.test(key)) reads += 1;
+          return Reflect.get(target, key, receiver) as unknown;
+        },
+      });
+      return { ...result, state: { ...result.state!, snapshot: { ...snapshot, history } } };
+    };
+    const apply = core.applyTerminalReplicaUpdate;
+    vi.spyOn(core, "applyTerminalReplicaUpdate").mockImplementation((current, update, options) => {
+      reducing = true;
+      try {
+        const result = apply(current, update, options);
+        return update.type === "terminal.seed" ? counted(result) : result;
+      } finally {
+        reducing = false;
+      }
+    });
+    const cooperative = core.applyTerminalReplicaUpdateCooperatively;
+    vi.spyOn(core, "applyTerminalReplicaUpdateCooperatively").mockImplementation(
+      async (current, update, options) => counted(await cooperative(current, update, options)),
+    );
+    try {
+      const { hub, partial, src } = await open();
+      src.seed(withHistory(src, 5200));
+      await converge([partial], caughtUp([partial], src), "the seed");
+      expect(unloadedOf(partial)).toBe(5000);
+      reads = 0;
+      src.scroll(2, 5200);
+      await converge([partial], caughtUp([partial], src), "the patch");
+      expect(partial.envelopes.at(-1)).toMatchObject({ frame: "patch", history: "partial" });
+      expect(unloadedOf(partial)).toBe(4998);
+      expect(partial.state.appliedHash).toBe(hashTerminalReplicaSnapshot(src.cur));
+      // The 200 loaded rows and the 2 trimmed rows, not the 5,000 unloaded rows.
+      expect(reads).toBeLessThan(1000);
+      await hub.close();
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+
+  it.each([
+    ["a reflow", (rows: Row[], fresh: () => Row) => rows.map(() => fresh()), 400],
+    ["a clear", () => [], 0],
+    [
+      "a changed unloaded row",
+      (rows: Row[], fresh: () => Row) => rows.map((row, index) => (index === 10 ? fresh() : row)),
+      400,
+    ],
+  ] as const)("still seeds after %s", async (_name, replace, unloaded) => {
+    const { hub, partial, src } = await open();
+    src.seed(withHistory(src, 600));
+    await converge([partial], caughtUp([partial], src), "the seed");
+    const history = replace(structuredClone(src.cur.history), () => src.row(6, "x"));
+    src.patch(structuredClone({ ...src.cur, history }), { rows: [], history });
+    await converge([partial], caughtUp([partial], src), "the replaced history");
+    const last = partial.envelopes.at(-1)!;
+    expect(last.frame).toBe("seed");
+    expect(last.historyUnloaded!.rows).toBe(unloaded);
+    expect(partial.state.appliedHash).toBe(hashTerminalReplicaSnapshot(src.cur));
+    await hub.close();
+  });
+
+  it("seeds at the depth the client held when a trim takes every row it had", async () => {
+    const { hub, partial, src } = await open();
+    src.seed(withHistory(src, 300));
+    await converge([partial], caughtUp([partial], src), "the seed");
+    expect(unloadedOf(partial)).toBe(100);
+    src.scroll(300, 300);
+    await converge([partial], caughtUp([partial], src), "the trim");
+    const last = partial.envelopes.at(-1)!;
+    expect(last.frame).toBe("seed");
+    expect(last.historyUnloaded!.rows).toBe(100);
+    expect(partial.state.appliedHash).toBe(hashTerminalReplicaSnapshot(src.cur));
+    await hub.close();
+  });
+});
