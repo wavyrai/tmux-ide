@@ -938,6 +938,9 @@ mod home_live_tests;
 #[cfg(test)]
 #[path = "browser_native_local_home_reconnect_live_tests.rs"]
 mod home_reconnect_live_tests;
+#[cfg(all(test, unix))]
+#[path = "browser_native_local_idle_fleet_live_tests.rs"]
+mod idle_fleet_live_tests;
 #[cfg(test)]
 #[path = "browser_native_local_loop_end_tests.rs"]
 mod loop_end_tests;

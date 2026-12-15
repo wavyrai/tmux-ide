@@ -1,0 +1,50 @@
+{
+  "type": "fleet.catalog",
+  "readStart": 41,
+  "catalog": {
+    "servers": [
+      {
+        "serverId": "tmux-server.0123456789abcdef0123456789abcdef",
+        "label": "Default",
+        "state": "online",
+        "generation": "6f1c1d0e-8a51-4b8e-9d2b-3c4f5a6b7c8d"
+      },
+      {
+        "serverId": "tmux-server.fedcba9876543210fedcba9876543210",
+        "label": "Work",
+        "state": "offline",
+        "generation": null
+      }
+    ],
+    "sessions": [
+      {
+        "server": {
+          "serverId": "tmux-server.0123456789abcdef0123456789abcdef",
+          "generation": "6f1c1d0e-8a51-4b8e-9d2b-3c4f5a6b7c8d"
+        },
+        "sessions": [
+          {
+            "liveSessionId": "live-session.0123456789abcdef0123",
+            "sessionName": "tmux-ide",
+            "workspaceName": "tmux-ide",
+            "paneCount": 3,
+            "windowCount": 2,
+            "largestWindowPaneCount": 2,
+            "lastActivity": 1765792800,
+            "faviconDigest": "9f86d081884c7d65"
+          },
+          {
+            "liveSessionId": "live-session.abcdef0123456789abcd",
+            "sessionName": "scratch",
+            "workspaceName": null,
+            "paneCount": 1,
+            "windowCount": 1,
+            "largestWindowPaneCount": 1,
+            "lastActivity": null,
+            "faviconDigest": null
+          }
+        ]
+      }
+    ]
+  }
+}

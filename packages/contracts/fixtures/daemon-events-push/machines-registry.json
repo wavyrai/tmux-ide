@@ -1,0 +1,15 @@
+{
+  "type": "machines.registry",
+  "revision": "5ad7a338b9f8fd3171fa9cab8963810733b41caf33704f1856c4d0c5a74493a5",
+  "registry": {
+    "version": 1,
+    "machines": [
+      {
+        "id": "8e2f6a3b-4c5d-4e6f-8a7b-9c0d1e2f3a4b",
+        "label": "Studio",
+        "sshTarget": "studio.local",
+        "enabled": true
+      }
+    ]
+  }
+}

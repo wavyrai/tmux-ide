@@ -182,6 +182,114 @@ impl LocalDaemon {
     }
 }
 
+/// One frame on the registry's events socket. Other frame types are skipped:
+/// this socket subscribes to nothing else.
+#[derive(Deserialize)]
+#[serde(tag = "type")]
+enum PushFrame {
+    #[serde(rename = "hello")]
+    Hello { daemon: Identity },
+    #[serde(rename = "machines.registry")]
+    Registry {
+        revision: String,
+        registry: SavedMachineRegistry,
+    },
+    #[serde(other)]
+    Other,
+}
+impl LocalDaemon {
+    /// Worker-only (card #979). Opens `/ws/events?mode=semantic&push=machines`
+    /// and hands each pushed registry to `received` until the socket ends.
+    /// `Ok(())` means the daemon granted no `machines` push: use
+    /// [`Self::watch_saved_machines`] instead.
+    pub(super) fn push_saved_machines(
+        self: &Arc<Self>,
+        cancellation: &MachineWatchCancellation,
+        mut received: impl FnMut(MachineWatchUpdate),
+    ) -> Result<(), Error> {
+        use super::catalog_watch::{CatalogWatchError, open_events};
+        use tungstenite::Message;
+        let failed = |error: CatalogWatchError| Error::CatalogWatch(Box::new(error));
+        cancellation.check()?;
+        let owner = super::owner::Owner::Local(Arc::clone(self));
+        let endpoint = owner.catalog_watch_endpoint()?;
+        let mut _lease = None;
+        let (mut socket, grant, silence) = open_events(
+            &owner,
+            &endpoint,
+            super::PushGrant::MACHINES,
+            |socket| {
+                _lease = Some(cancellation.install(socket)?);
+                Ok(())
+            },
+            || cancellation.check().map_err(CatalogWatchError::from),
+        )
+        .map_err(failed)?;
+        if !grant.machines {
+            return Ok(());
+        }
+        let mut hello = false;
+        let mut received_at = std::time::Instant::now();
+        let mut ping = received_at;
+        loop {
+            cancellation.check()?;
+            let now = std::time::Instant::now();
+            if now.duration_since(received_at) >= silence {
+                return Err(failed(CatalogWatchError::Timeout));
+            }
+            if now.duration_since(ping) >= Duration::from_secs(15) {
+                socket
+                    .send(Message::Ping(Vec::new().into()))
+                    .map_err(|e| failed(e.into()))?;
+                ping = now;
+            }
+            let message = match socket.read() {
+                Ok(message) => message,
+                Err(tungstenite::Error::Io(error))
+                    if matches!(
+                        error.kind(),
+                        io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+                    ) =>
+                {
+                    continue;
+                }
+                Err(error) => return Err(failed(error.into())),
+            };
+            received_at = std::time::Instant::now();
+            cancellation.check()?;
+            let text = match message {
+                Message::Text(text) => text,
+                Message::Ping(_) => {
+                    socket.flush().map_err(|e| failed(e.into()))?;
+                    continue;
+                }
+                Message::Pong(_) => continue,
+                Message::Close(_) => return Err(failed(CatalogWatchError::Closed)),
+                _ => return Err(Error::ResourceFormat),
+            };
+            let frame: PushFrame =
+                serde_json::from_str(text.as_str()).map_err(|_| Error::ResourceFormat)?;
+            match frame {
+                PushFrame::Hello { daemon } if !hello => {
+                    self.machine_identity(&daemon)?;
+                    hello = true;
+                }
+                PushFrame::Registry { revision, registry } if hello => {
+                    if !valid_revision(&revision) {
+                        return Err(Error::ResourceFormat);
+                    }
+                    received(MachineWatchUpdate {
+                        revision,
+                        registry: Some(registry.validated()?),
+                    });
+                }
+                PushFrame::Other if hello => {}
+                _ => return Err(Error::ResourceFormat),
+            }
+        }
+    }
+}
+
 #[derive(Debug)]
 struct PinnedConnector {
     socket: Mutex<Option<TcpStream>>,

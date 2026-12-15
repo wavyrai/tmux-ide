@@ -117,6 +117,7 @@ import {
   classifyNativeWindowLinkGuardResult,
 } from "../../lib/tmux-window-link-guard.ts";
 import { FlowLedger } from "./flow-ledger.ts";
+import { requestFleetFactsRead } from "../../command-center/fleet-facts-trigger.ts";
 import { PaneFeed, captureLinesFromAnsiBytes, parseCursorProbe } from "./pane-feed.ts";
 import { StockPaneSnapshot, type StockPaneSnapshotContext } from "./stock-pane-snapshot.ts";
 import type {
@@ -150,6 +151,8 @@ const NATIVE_CLIENT_NOTIFICATIONS = new Set([
   "subscription-changed",
 ]);
 const NATIVE_CLIENT_SUBSCRIPTION = "tmux-ide-native-clients";
+/** #979: an `@agent_state` change on any pane of the session. */
+export const AGENT_STATE_SUBSCRIPTION = "tmux-ide-agent-state";
 
 const SYNC_DEBOUNCE_MS = 40;
 /** Foreground-command labels follow output, but never turn a busy pane into a probe loop. */
@@ -803,6 +806,8 @@ export class SessionChannel {
     this.io.send("refresh-client -B 'tmux-ide-copy-keys:@*:#{mode-keys}'");
     this.io.send("refresh-client -B 'tmux-ide-pane-history:%*:#{history_size}'");
     this.io.send("refresh-client -B 'tmux-ide-scroll-on-clear:%*:#{scroll-on-clear}'");
+    // #979: an agent's hook stamps @agent_state; the fleet observer reads at once.
+    this.io.send(`refresh-client -B '${AGENT_STATE_SUBSCRIPTION}:%*:#{@agent_state}'`);
     if (this.opts.onNativeClientActivity || this.opts.onNativeClientPresence) {
       // tmux does not guarantee `%client-attached` is broadcast to an
       // existing control client. A format subscription is the documented,
@@ -3120,8 +3125,14 @@ export class SessionChannel {
       name === "unlinked-window-close" ||
       name === "session-renamed" ||
       name === "sessions-changed"
-    )
+    ) {
       this.opts.onWindowTopologyChanged?.();
+      requestFleetFactsRead();
+    }
+    if (name === "subscription-changed" && rest.startsWith(`${AGENT_STATE_SUBSCRIPTION} `)) {
+      requestFleetFactsRead();
+      return;
+    }
     if (
       name === "subscription-changed" &&
       (rest.startsWith("tmux-ide-browser-icon ") ||

@@ -1,7 +1,7 @@
 //! Selected catalog observation has a separate read lane for Home or an open
 //! agent picker. It never resets an interactive source or replays foreground work.
 use super::*;
-use herdr_client::tmux_daemon::{CatalogWatchWorker, FleetCatalog};
+use herdr_client::tmux_daemon::{CatalogWatchWorker, FleetCatalog, PushedAgents};
 #[derive(Default)]
 pub(super) struct Gate {
     watch: Option<CatalogWatchWorker>,
@@ -154,6 +154,33 @@ impl Gate {
             Err(error) => Ok(Some(Notice::Failed(error))),
         }
     }
+    /// Card #979: the lane pushed the catalog as read from `read_start`. It
+    /// replaces the kept one with no read, and a read started no later than
+    /// it is dropped: the push reflects at least what that read would.
+    fn on_push(&mut self, read_start: u64, snapshot: FleetCatalog) -> Option<Notice> {
+        if self
+            .last
+            .as_ref()
+            .is_none_or(|last| last.identity != snapshot.identity)
+        {
+            return None;
+        }
+        if self
+            .reading_from
+            .is_none_or(|started| started <= read_start)
+        {
+            self.reader.take();
+            self.reading_from = None;
+            self.dirty = false;
+        }
+        self.cursor = Some(self.cursor.map_or(read_start, |c| c.max(read_start)));
+        if self.last.as_ref() == Some(&snapshot) {
+            return None;
+        }
+        self.last = Some(snapshot.clone());
+        self.recheck = None;
+        Some(Notice::Changed(snapshot))
+    }
     fn poll(
         &mut self,
         source: &CatalogSource,
@@ -215,6 +242,14 @@ impl Gate {
         if self.recovering && self.watch.as_ref().is_some_and(CatalogWatchWorker::live) {
             self.recovering = false;
             return Ok(Some(Notice::Resumed));
+        }
+        if let Some((read_start, snapshot)) = self
+            .watch
+            .as_ref()
+            .and_then(CatalogWatchWorker::take_catalog)
+            && let Some(notice) = self.on_push(read_start, snapshot)
+        {
+            return Ok(Some(notice));
         }
         if let Some(result) = self
             .reader
@@ -326,6 +361,29 @@ impl Owner {
             .is_some_and(CatalogWatchWorker::fleet_push);
         Ok((push, std::mem::take(&mut catalog.notified)))
     }
+    /// The agent rows the selected lane pushed since the last call (card
+    /// #979), with the catalog identity they belong to.
+    pub(in crate::tmux_snapshot) fn catalog_agents(
+        &self,
+    ) -> Result<
+        Option<(
+            herdr_client::tmux_daemon::CatalogIdentity,
+            Vec<PushedAgents>,
+        )>,
+        Error,
+    > {
+        let owned = self
+            .0
+            .lock()
+            .map_err(|_| Error::Invalid("native owner closed"))?;
+        let catalog = &owned.catalog;
+        Ok(catalog
+            .watch
+            .as_ref()
+            .zip(catalog.last.as_ref())
+            .map(|(watch, last)| (last.identity.clone(), watch.take_agents()))
+            .filter(|(_, agents)| !agents.is_empty()))
+    }
     /// How long until the selected catalog reads itself again for a server
     /// that is away; `None` when nothing is.
     pub(in crate::tmux_snapshot) fn catalog_recheck_wait(&self) -> Option<Duration> {
@@ -389,6 +447,16 @@ impl Local {
         let (push, notified) = self.sources.catalog_push()?;
         let (pushing, fleet_notified) = self.background_fleet.agent_push(&self.machine_id, push)?;
         self.agents.pushed(&pushing, notified || fleet_notified);
+        // Card #979: pushed agent rows replace one session's rows each, with
+        // no read and no re-read of every session.
+        if let Some((identity, agents)) = self.sources.catalog_agents()? {
+            for agents in agents {
+                self.agents.pushed_rows(&self.machine_id, &identity, agents);
+            }
+        }
+        for (machine, identity, agents) in self.background_fleet.agent_changes()? {
+            self.agents.pushed_rows(&machine, &identity, agents);
+        }
         match notice {
             Some(Notice::Changed(snapshot)) if home => self.receive_catalog(snapshot, false),
             Some(Notice::Changed(snapshot)) => self.picker_catalog(&snapshot),
@@ -404,6 +472,9 @@ impl Local {
 #[cfg(test)]
 #[path = "browser_native_local_churn_live_tests.rs"]
 mod churn_live_tests;
+#[cfg(test)]
+#[path = "browser_native_local_selected_catalog_push_tests.rs"]
+mod push_tests;
 #[cfg(test)]
 #[path = "browser_native_local_quiet_link_tests.rs"]
 mod quiet_link_tests;

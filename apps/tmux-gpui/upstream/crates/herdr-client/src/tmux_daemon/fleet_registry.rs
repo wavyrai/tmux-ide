@@ -192,6 +192,14 @@ impl FleetRegistry {
         }
         self.pool.push(id)
     }
+    /// This captured route's pushed agent rows since the last call (card
+    /// #979). A replaced, disconnected or retired route has none.
+    pub fn agent_changes(&mut self, id: &str, incarnation: uuid::Uuid) -> Vec<super::PushedAgents> {
+        if self.cleanup_pending || !self.current(id, incarnation) || self.disconnected(id) {
+            return Vec::new();
+        }
+        self.pool.take_agents(id)
+    }
     /// Gives route `id` a lane, as its first completed read would. For tests.
     #[doc(hidden)]
     pub fn set_watch(&mut self, id: &str, watch: super::CatalogWatchWorker) {
