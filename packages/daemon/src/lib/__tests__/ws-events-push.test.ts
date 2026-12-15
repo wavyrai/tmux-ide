@@ -168,6 +168,7 @@ function connect(
     : never,
 ) {
   const socket = new ProtocolWebSocket();
+  opened.push(socket);
   handleWsEventsConnection(socket, daemonIdentity, {
     mode: "semantic",
     ownerAuthorized: true,
@@ -197,6 +198,8 @@ function changeCatalog(): number {
 }
 
 let restoreTmux: (() => void) | null = null;
+// A failed test never reaches its disconnects; close every socket after it.
+const opened: ProtocolWebSocket[] = [];
 
 beforeEach(() => {
   restoreTmux = _setTmuxRunner(() => "");
@@ -204,6 +207,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  for (const socket of opened.splice(0)) if (socket.readyState === 1) socket.disconnect();
   _resetFleetPushForTests();
   _setFleetFactsReadersForTests(null);
   _stopFleetFactsObserverForTests();

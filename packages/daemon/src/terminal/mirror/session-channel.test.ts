@@ -480,7 +480,7 @@ describe("fleet facts triggers (#979)", () => {
   });
 
   it.each(["sessions-changed", "session-renamed $1 renamed", "window-add @9", "window-close @9"])(
-    "asks the fleet observer to read on %%%s",
+    "asks the fleet observer to read on %s",
     async (line) => {
       const rig = await startedRig();
       const requests = vi.fn();

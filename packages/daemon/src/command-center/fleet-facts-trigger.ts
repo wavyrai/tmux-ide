@@ -23,3 +23,8 @@ export function requestFleetFactsRead(): void {
     }
   }
 }
+
+/** Test-only: how many observers are listening. */
+export function _fleetFactsReadListenerCountForTests(): number {
+  return listeners.size;
+}

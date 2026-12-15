@@ -6,7 +6,10 @@ import {
   FLEET_FACTS_POLL_MS,
   FLEET_FACTS_UNCHANGED_TICKS_BEFORE_DEEP_IDLE,
 } from "./daemon-fleet-facts-observer.ts";
-import { requestFleetFactsRead } from "./fleet-facts-trigger.ts";
+import {
+  _fleetFactsReadListenerCountForTests,
+  requestFleetFactsRead,
+} from "./fleet-facts-trigger.ts";
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -100,10 +103,13 @@ describe("fleet facts read triggers (#979)", () => {
       reads += 1;
       return new Map();
     });
+    const listening = _fleetFactsReadListenerCountForTests();
     const handle = observer.acquire(["agents"]);
     await handle.ready;
     await settle();
+    expect(_fleetFactsReadListenerCountForTests()).toBe(listening + 1);
     handle.release();
+    expect(_fleetFactsReadListenerCountForTests()).toBe(listening);
     const after = reads;
     requestFleetFactsRead();
     await settle();
