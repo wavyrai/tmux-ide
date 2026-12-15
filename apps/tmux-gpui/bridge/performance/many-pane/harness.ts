@@ -2,11 +2,12 @@
  * Many-pane benchmark runner (card #974).
  *
  *   node --import tsx apps/tmux-gpui/bridge/performance/many-pane/harness.ts \
- *     --output <new dir> [--panes 4,12,24] [--probe <abs path>] [--quick]
+ *     --output <new dir> [--panes 4,12,24] [--probe <abs path>] [--quick] [--route local|ssh]
  *     [--client <module>] [--rate <lines/s>] [--flood-rate <lines/s>] [--many-pane] [--no-trace]
  *
- * Per pane count it builds a scratch tmux server and a scratch daemon, runs the
- * scenarios with the protocol client (and the Rust probe when given), writes
+ * Per pane count it builds a scratch tmux server and a scratch daemon (behind a
+ * scratch loopback sshd with --route ssh), runs the scenarios with the protocol
+ * client, then builds a fresh fixture for the Rust probe when given, writes
  * <output>/report.json and tears everything down. See the README section
  * "Many-pane benchmark (#974)" for what each metric's clock covers.
  */
@@ -25,7 +26,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { cpus, loadavg, platform, release, totalmem } from "node:os";
-import { isAbsolute, join, resolve } from "node:path";
+import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
@@ -54,6 +55,9 @@ import type {
   SessionAddress,
   WireCounters,
 } from "./contract.ts";
+import { ownedSsh } from "../owned-ssh.mjs";
+import { parseOptions } from "./options.mjs";
+import { probeRouteError, probeStart } from "./route.mjs";
 import { comparablesOf, cpuPercent, parseCputime, summarize } from "./stats.mjs";
 import { CHATTY_DEFAULTS, paneCommand } from "./workloads.mjs";
 
@@ -69,60 +73,10 @@ const message = (error: unknown) => (error instanceof Error ? error.message : St
 
 // ---------------------------------------------------------------- arguments
 
-interface Options {
-  readonly output: string;
-  readonly panes: readonly number[];
-  readonly probe: string | null;
-  readonly quick: boolean;
-  readonly client: string;
-  readonly rate: number;
-  /** With a rate, a layout scenario runs with one front pane flooding (#850, #976). */
-  readonly floodRate: number | null;
-  /** Ask for 126 (many-pane v1, #975): both clients, the protocol client and the probe. */
-  readonly manyPane: boolean;
-  readonly trace: boolean;
-}
-
-function parseOptions(argv: readonly string[]): Options {
-  let output = "";
-  let panes: number[] | null = null;
-  let probe: string | null = null;
-  let quick = false;
-  let client = join(import.meta.dirname, "protocol-client.ts");
-  let rate: number = CHATTY_DEFAULTS.rate;
-  let floodRate: number | null = null;
-  let manyPane = false;
-  let trace = true;
-  for (let index = 0; index < argv.length; index += 1) {
-    const key = argv[index];
-    const value = () => {
-      const next = argv[++index];
-      if (next === undefined) throw new Error(`${key} needs a value`);
-      return next;
-    };
-    if (key === "--output") output = resolve(value());
-    else if (key === "--panes") panes = value().split(",").map(Number);
-    else if (key === "--probe") probe = value();
-    else if (key === "--quick") quick = true;
-    else if (key === "--client") client = resolve(value());
-    else if (key === "--rate") rate = Number(value());
-    else if (key === "--flood-rate") floodRate = Number(value());
-    else if (key === "--many-pane") manyPane = true;
-    else if (key === "--no-trace") trace = false;
-    else throw new Error(`unknown argument ${key}`);
-  }
-  if (!output) throw new Error("--output <new dir> is required");
-  if (probe !== null && !isAbsolute(probe)) throw new Error("--probe must be an absolute path");
-  panes ??= quick ? [4] : [4, 12, 24];
-  if (!panes.every((count) => [4, 12, 24].includes(count)))
-    throw new Error("--panes takes 4, 12 and/or 24");
-  if (!(rate > 0)) throw new Error("--rate must be positive");
-  if (floodRate !== null && !(floodRate > rate))
-    throw new Error("--flood-rate must be above --rate");
-  return { output, panes, probe, quick, client, rate, floodRate, manyPane, trace };
-}
-
-const options = parseOptions(process.argv.slice(2));
+const options = parseOptions(process.argv.slice(2), {
+  client: join(import.meta.dirname, "protocol-client.ts"),
+  rate: CHATTY_DEFAULTS.rate,
+});
 
 const plan = options.quick
   ? {
@@ -269,6 +223,8 @@ interface CpuTargets {
   readonly client?: ManyPaneClient;
   /** True when the protocol client runs in this process, so this process's CPU is the client. */
   readonly clientInProcess: boolean;
+  /** SSH route: the transport's processes, reported apart from the daemon and the clients. */
+  readonly ssh?: SshRoute;
 }
 
 async function sampleCpu(targets: CpuTargets, durationMs: number) {
@@ -319,6 +275,40 @@ async function sampleCpu(targets: CpuTargets, durationMs: number) {
     const { total, perSecond } = series(cpuOf);
     return { ...metric(`${label}; ${CPU_BOUNDARY}`, "% of one core", perSecond), total };
   };
+  /** Processes alive in the first and the last snapshot, summed. */
+  const group = (label: string, pids: readonly number[]) => ({
+    ...cpuMetric(
+      `${label} (${pids.length}: ${pids.map((pid) => `${pid} ${first.rows.get(pid)?.comm ?? "?"}`).join(", ")})`,
+      (rows) =>
+        pids.reduce<number | null>((sum, pid) => {
+          const cpu = rows.get(pid)?.cpu;
+          return sum === null || cpu === undefined ? null : sum + cpu;
+        }, 0),
+    ),
+    pids,
+  });
+  const acrossWindow = (pids: readonly number[]) => pids.filter((pid) => last.rows.has(pid));
+  const sshMetrics = targets.ssh
+    ? {
+        sshd: group(
+          `owned sshd listener pid ${targets.ssh.serverPid} and its session processes alive across the window`,
+          acrossWindow([targets.ssh.serverPid, ...descendants(targets.ssh.serverPid, first.rows)]),
+        ),
+        sshTunnel: cpuMetric(
+          `the harness's ssh -L forward pid ${targets.ssh.tunnelPid} (the protocol client's transport)`,
+          one(targets.ssh.tunnelPid),
+        ),
+      }
+    : {};
+  const probeDescendants =
+    targets.probe === undefined
+      ? {}
+      : {
+          probeDescendants: group(
+            `the Rust probe's descendant processes alive across the window (its ssh discovery and tunnel on the SSH route)`,
+            acrossWindow(descendants(targets.probe, first.rows)),
+          ),
+        };
   const selfSeries = () => {
     const seconds = (usage: NodeJS.CpuUsage) => (usage.user + usage.system) / 1e6;
     const perSecond: number[] = [];
@@ -374,6 +364,8 @@ async function sampleCpu(targets: CpuTargets, durationMs: number) {
     ...(targets.probe === undefined
       ? {}
       : { probe: cpuMetric(`Rust probe pid ${targets.probe}`, one(targets.probe)) }),
+    ...probeDescendants,
+    ...sshMetrics,
     ...(targets.client
       ? {
           wsBytesInPerSecond: {
@@ -500,6 +492,20 @@ interface Fixture {
   readonly panePids: readonly number[];
   readonly tmux: (...args: string[]) => string;
   readonly tmuxAsync: (...args: string[]) => Promise<void>;
+  /** The owned loopback sshd and forward (--route ssh), else null. */
+  readonly ssh: SshRoute | null;
+  /** How long the chatty gate has been open since this fixture's daemon started. */
+  readonly chattyClock: { onSinceMs: number | null; accumulatedMs: number };
+}
+
+/** What owned-ssh.mjs `ownedSsh` answers. */
+interface SshRoute {
+  readonly url: string;
+  readonly alias: string;
+  /** Directory holding the `ssh` wrapper that reads the fixture's ssh config. */
+  readonly path: string;
+  readonly serverPid: number;
+  readonly tunnelPid: number;
 }
 
 const tmuxBin = execFileSync("which", ["tmux"], { encoding: "utf8" }).trim();
@@ -541,6 +547,10 @@ interface Live {
   panePids?: readonly number[];
   clients: Set<ManyPaneClient>;
   probe?: ChildProcess;
+  /** The probe's child processes last seen (its ssh on the SSH route); they can outlive it. */
+  probeChildren?: number[];
+  /** The owned sshd and the forward, in start order, as soon as each is spawned. */
+  sshChildren: ChildProcess[];
 }
 
 async function buildFixture(count: number, runDir: string, live: Live, setupLog: string[]) {
@@ -674,8 +684,10 @@ async function buildFixture(count: number, runDir: string, live: Live, setupLog:
   if (!live3) throw new Error(`session ${session} missing from the sessions resource`);
 
   live.daemonChildren = descendants(daemon.record.pid, await psSnapshot());
+  const ssh = options.route === "ssh" ? await startSshRoute(fleet, daemon, live, setupLog) : null;
   const address: SessionAddress = {
-    baseUrl: daemon.baseUrl,
+    baseUrl: ssh?.url ?? daemon.baseUrl,
+    ...(ssh ? { remoteSocketOrigin: new URL(daemon.baseUrl.replace("http:", "ws:")).origin } : {}),
     ownerToken: daemon.record.authToken,
     daemonInstanceId: daemon.record.instanceId,
     daemonRecordPath: join(fleet.daemonInfoDir, "daemon.json"),
@@ -697,13 +709,153 @@ async function buildFixture(count: number, runDir: string, live: Live, setupLog:
     panePids,
     tmux,
     tmuxAsync,
+    ssh,
+    chattyClock: { onSinceMs: null, accumulatedMs: 0 },
   } satisfies Fixture;
 }
 
+/**
+ * The owned loopback sshd with ephemeral keys and an `ssh -L` forward to the
+ * scratch daemon (owned-ssh.mjs, as visible-response.mjs uses it). Then one
+ * discovery through the fixture's `ssh` wrapper, the command the probe's
+ * remote transport runs first, must name this daemon.
+ */
+async function startSshRoute(
+  fleet: ScratchFleet,
+  daemon: RunningDaemon,
+  live: Live,
+  setupLog: string[],
+): Promise<SshRoute> {
+  const route = (await ownedSsh({
+    root: fleet.root,
+    environment: { PATH: process.env.PATH ?? "/usr/bin:/bin", ...fleet.environment },
+    node: process.execPath,
+    cli: join(repoRoot, "bin", "cli.js"),
+    daemonPort: new URL(daemon.baseUrl).port,
+    track: (child: ChildProcess) => {
+      live.sshChildren.push(child);
+      return child;
+    },
+  })) as SshRoute;
+  setupLog.push(
+    `ssh route: sshd pid ${route.serverPid}, forward pid ${route.tunnelPid}, ${route.url} → ${daemon.baseUrl}`,
+  );
+  const { stdout } = await execFileAsync(join(route.path, "ssh"), [route.alias], {
+    timeout: 15_000,
+    env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: fleet.environment.HOME ?? "" },
+  });
+  const discovered = JSON.stringify(JSON.parse(stdout) as unknown);
+  if (!discovered.includes(daemon.record.instanceId))
+    throw new Error(`ssh discovery did not name the scratch daemon: ${discovered.slice(0, 300)}`);
+  setupLog.push(`ssh discovery names daemon instance ${daemon.record.instanceId}`);
+  return route;
+}
+
 async function setChatty(fixture: Fixture, on: boolean) {
-  if (on) writeFileSync(fixture.gate, "");
-  else rmSync(fixture.gate, { force: true });
+  const clock = fixture.chattyClock;
+  if (on) {
+    writeFileSync(fixture.gate, "");
+    clock.onSinceMs ??= now();
+  } else {
+    rmSync(fixture.gate, { force: true });
+    if (clock.onSinceMs !== null) clock.accumulatedMs += now() - clock.onSinceMs;
+    clock.onSinceMs = null;
+  }
   await sleep(fixed.chattySwitchMs);
+}
+
+/** Seconds the chatty gate has been open in this fixture: its history position. */
+function chattySeconds(fixture: Fixture): number {
+  const clock = fixture.chattyClock;
+  return (clock.accumulatedMs + (clock.onSinceMs === null ? 0 : now() - clock.onSinceMs)) / 1000;
+}
+
+const HISTORY_BOUNDARY =
+  "history position when the phase's measurement starts: chattySeconds = seconds the chatty " +
+  "gate has been open since this fixture's daemon started (each chatty pane prints rate × that " +
+  "many lines into the daemon's replica, up to its cap); tmuxHistoryLines = tmux #{history_size} " +
+  "over the chatty panes; replicaHistoryRows = the protocol client's decoded replica history " +
+  "(rows held + rows unloaded) over the chatty panes it has decoded, absent for the probe";
+
+/** The history position of a fixture now, with the client's replica view when it has one. */
+async function historyAt(fixture: Fixture, client?: ManyPaneClient) {
+  const chatty = new Set(
+    fixture.address.panes.filter((pane) => pane.role === "chatty").map((pane) => pane.runtimePane),
+  );
+  const chattyPanes = fixture.address.panes.filter((pane) => pane.role === "chatty");
+  let tmuxLines: number[] = [];
+  let tmuxError: string | undefined;
+  try {
+    const { stdout } = await execFileAsync(
+      tmuxBin,
+      [
+        "-S",
+        fixture.fleet.socketPath,
+        "list-panes",
+        "-s",
+        "-t",
+        `=${fixture.session}`,
+        "-F",
+        "#{pane_id} #{history_size}",
+      ],
+      { timeout: 5_000, env: { ...fixture.fleet.environment, TMUX: "" } },
+    );
+    tmuxLines = stdout
+      .split("\n")
+      .map((line) => line.split(" "))
+      .filter(([pane]) => pane !== undefined && chatty.has(pane))
+      .map(([, size]) => Number(size));
+  } catch (error) {
+    tmuxError = message(error);
+  }
+  const replica = client?.replicaHistoryRows?.();
+  const replicaRows = replica
+    ? chattyPanes.flatMap((pane) => (replica[pane.pane] === undefined ? [] : [replica[pane.pane]!]))
+    : null;
+  return {
+    boundary: HISTORY_BOUNDARY,
+    chattySeconds: chattySeconds(fixture),
+    tmuxHistoryLines: summarize(tmuxLines),
+    ...(tmuxError ? { tmuxError } : {}),
+    ...(replicaRows ? { replicaHistoryRows: summarize(replicaRows) } : {}),
+  };
+}
+
+/** A history position: the median tmux history of the chatty panes, which the daemon's replica mirrors. */
+interface Position {
+  readonly tmuxHistoryLines: number;
+  readonly chattySeconds: number;
+}
+
+const HOLD_LIMIT_MS = 180_000;
+
+/**
+ * Hold the chatty gate open until this fixture's chatty panes reach the
+ * median tmux history the protocol client's matching phase started at. tmux
+ * history, not seconds, is the target: one fixture can lose a tenth of its
+ * history to a trim the other escapes, depending on when the daemon raises the
+ * history-limit (#861). A fixture already past the target is not wound back;
+ * the gap stays in the report. Not reaching it within 180 s is an error.
+ */
+async function holdChattyUntil(fixture: Fixture, target: Position | null) {
+  const before = (await historyAt(fixture)).tmuxHistoryLines.median;
+  if (target === null) return { target, before, heldMs: 0, reached: null, gapLines: null };
+  const started = now();
+  let lines = before;
+  if (lines === null || lines < target.tmuxHistoryLines) {
+    if (fixture.chattyClock.onSinceMs === null) await setChatty(fixture, true);
+    while ((lines === null || lines < target.tmuxHistoryLines) && now() - started < HOLD_LIMIT_MS) {
+      await sleep(250);
+      lines = (await historyAt(fixture)).tmuxHistoryLines.median;
+    }
+  }
+  return {
+    target,
+    before,
+    heldMs: Math.round(now() - started),
+    reached: lines !== null && lines >= target.tmuxHistoryLines,
+    gapLines: lines === null ? null : lines - target.tmuxHistoryLines,
+  };
 }
 
 /**
@@ -752,6 +904,13 @@ async function closeClient(client: ManyPaneClient, live: Live) {
   } finally {
     live.clients.delete(client);
   }
+}
+
+/** The WebSocket URLs the default protocol client connected to; null for a client without diagnostics. */
+function socketUrlsOf(client: ManyPaneClient): readonly string[] | null {
+  const diagnostics = (client as { diagnostics?: () => { socketUrls?: readonly string[] } })
+    .diagnostics;
+  return diagnostics?.().socketUrls ?? null;
 }
 
 const openClient = (client: ManyPaneClient) =>
@@ -811,6 +970,7 @@ async function scenarioOpen(fixture: Fixture, live: Live) {
   const requests: (number | null)[] = [];
   const inBytes: (number | null)[] = [];
   const outBytes: (number | null)[] = [];
+  const history = await historyAt(fixture);
   for (let index = 0; index < plan.opens; index += 1) {
     const client = newClient(fixture, live);
     const wallStart = now();
@@ -820,7 +980,13 @@ async function scenarioOpen(fixture: Fixture, live: Live) {
       requests.push(result.spent.httpRequests);
       inBytes.push(bytesIn(result.spent));
       outBytes.push(bytesOut(result.spent));
-      runs.push({ index, ok: true, ...result, wallMs: now() - wallStart });
+      runs.push({
+        index,
+        ok: true,
+        ...result,
+        wallMs: now() - wallStart,
+        socketUrls: socketUrlsOf(client),
+      });
     } catch (error) {
       openMs.push(null);
       requests.push(null);
@@ -837,6 +1003,7 @@ async function scenarioOpen(fixture: Fixture, live: Live) {
   }
   return {
     chatty: true,
+    history,
     openMs: metric(OPEN_BOUNDARY, "ms", openMs),
     httpRequests: metric(
       "OpenResult.spent.httpRequests, counted by the client",
@@ -860,6 +1027,7 @@ async function scenarioSteadyAndEcho(fixture: Fixture, live: Live, chatty: boole
   try {
     out.open = await openClient(client);
     await sleep(plan.settleMs);
+    out.history = await historyAt(fixture, client);
     const before = client.counters();
     out.cpu = await sampleCpu(
       {
@@ -867,12 +1035,14 @@ async function scenarioSteadyAndEcho(fixture: Fixture, live: Live, chatty: boole
         tmuxServer: fixture.tmuxServerPid,
         client,
         clientInProcess: true,
+        ...(fixture.ssh ? { ssh: fixture.ssh } : {}),
       },
       plan.sampleMs,
     );
     out.cpuWindowWire = diffWire(client.counters().wire, before.wire);
     out.echo = await runEcho(fixture, client, chatty ? "c" : "q", plan.echoSamples);
     out.closesDuring = client.counters().closes.slice(before.closes.length);
+    out.socketUrls = socketUrlsOf(client);
     return { client, out };
   } catch (error) {
     out.error = message(error);
@@ -881,7 +1051,8 @@ async function scenarioSteadyAndEcho(fixture: Fixture, live: Live, chatty: boole
   }
 }
 
-async function scenarioHomeBack(client: ManyPaneClient) {
+async function scenarioHomeBack(fixture: Fixture, client: ManyPaneClient) {
+  const history = await historyAt(fixture, client);
   const cycles: unknown[] = [];
   const cycleMs: (number | null)[] = [];
   const openMs: (number | null)[] = [];
@@ -911,6 +1082,7 @@ async function scenarioHomeBack(client: ManyPaneClient) {
     }
   }
   return {
+    history,
     cycleMs: metric(
       "client.close() called → client.open() resolved (every pane seeded again); " +
         "performance.now() in the harness; same client object, no paint",
@@ -957,6 +1129,7 @@ async function scenarioLayout(fixture: Fixture, live: Live) {
   try {
     out.open = await openClient(client);
     await sleep(1_000);
+    out.history = await historyAt(fixture, client);
     const before = client.counters();
     const mark = markEvidence(fixture);
     const steps: unknown[] = [];
@@ -1225,6 +1398,10 @@ function spawnProbe(fixture: Fixture, runDir: string, live: Live): ProbeHandle {
       ...(options.manyPane
         ? { TMUX_IDE_RUNTIME_MODE: "performance", TMUX_IDE_MANY_PANE_PREVIEW: "1" }
         : {}),
+      // SSH route: the fixture's `ssh` wrapper (its own config, keys and host alias) comes first.
+      ...(fixture.ssh
+        ? { PATH: `${fixture.ssh.path}:${process.env.PATH ?? "/usr/bin:/bin"}` }
+        : {}),
     },
     stdio: ["pipe", "pipe", "pipe"],
   });
@@ -1325,12 +1502,31 @@ async function probeEcho(probe: ProbeHandle, count: number) {
   };
 }
 
-async function scenarioProbe(fixture: Fixture, runDir: string, live: Live) {
+/** Where the probe's phases start: the protocol client's matching phase on its own fixture. */
+interface ProbePositions {
+  readonly chatty: Position | null;
+  readonly quiet: Position | null;
+}
+
+/** Remember the probe's child processes (its ssh on the SSH route): they can outlive it. */
+async function noteProbeChildren(probe: ProbeHandle, live: Live) {
+  if (probe.child.pid === undefined) return;
+  const children = descendants(probe.child.pid, await psSnapshot());
+  live.probeChildren = [...new Set([...(live.probeChildren ?? []), ...children])];
+}
+
+async function scenarioProbe(
+  fixture: Fixture,
+  runDir: string,
+  live: Live,
+  positions: ProbePositions,
+) {
   const out: Record<string, unknown> = { binary: options.probe, sha256: sha256(options.probe!) };
-  await setChatty(fixture, true);
+  // Chatty output runs from the prefill on, as for the protocol client's first open.
+  if (fixture.chattyClock.onSinceMs === null) await setChatty(fixture, true);
   const probe = spawnProbe(fixture, runDir, live);
   try {
-    const start: ProbeStart = {
+    const start: ProbeStart = probeStart({
       daemonRecordPath: fixture.address.daemonRecordPath,
       serverId: fixture.address.serverId,
       generation: fixture.address.generation,
@@ -1338,10 +1534,15 @@ async function scenarioProbe(fixture: Fixture, runDir: string, live: Live) {
       workspaceName: fixture.address.workspaceName,
       targetPane: fixture.target.pane,
       markerPrefix: `MP${fixture.address.panes.length}r`,
-    };
+      sshTarget: fixture.ssh?.alias ?? null,
+    });
     out.start = start;
     probe.child.stdin!.write(`${JSON.stringify(start)}\n`);
     const ready = await probe.next((line) => line.type === "ready", 60_000);
+    // The route the probe says it took; a run error when it is not the one asked for.
+    // Read as unknown: an older probe sends no route at all.
+    out.route = (ready as { route?: unknown }).route ?? null;
+    out.routeError = probeRouteError(options.route, ready);
     out.ready = {
       ...ready,
       boundary: "Rust probe's own clock: its ready line's openMs (probe start → every pane seeded)",
@@ -1349,8 +1550,16 @@ async function scenarioProbe(fixture: Fixture, runDir: string, live: Live) {
     for (const chatty of [true, false]) {
       const phase: Record<string, unknown> = { chatty };
       out[chatty ? "chatty" : "quiet"] = phase;
-      if (!chatty) await setChatty(fixture, false);
-      await sleep(plan.settleMs);
+      if (chatty) {
+        await sleep(plan.settleMs);
+        phase.position = await holdChattyUntil(fixture, positions.chatty);
+      } else {
+        phase.position = await holdChattyUntil(fixture, positions.quiet);
+        await setChatty(fixture, false);
+        await sleep(plan.settleMs);
+      }
+      phase.history = await historyAt(fixture);
+      await noteProbeChildren(probe, live);
       try {
         phase.cpu = await sampleCpu(
           {
@@ -1358,6 +1567,7 @@ async function scenarioProbe(fixture: Fixture, runDir: string, live: Live) {
             tmuxServer: fixture.tmuxServerPid,
             probe: probe.child.pid!,
             clientInProcess: false,
+            ...(fixture.ssh ? { ssh: fixture.ssh } : {}),
           },
           plan.sampleMs,
         );
@@ -1372,6 +1582,7 @@ async function scenarioProbe(fixture: Fixture, runDir: string, live: Live) {
   } catch (error) {
     out.error = message(error);
   } finally {
+    await noteProbeChildren(probe, live).catch(() => undefined);
     if (probe.child.exitCode === null && probe.child.signalCode === null) {
       try {
         probe.send({ type: "stop" });
@@ -1388,12 +1599,40 @@ async function scenarioProbe(fixture: Fixture, runDir: string, live: Live) {
     out.lines = probe.lines.length;
     out.sawDone = probe.lines.some((line) => line.type === "done");
     live.probe = undefined;
+    out.children = await stopPids(live.probeChildren ?? []);
+    live.probeChildren = undefined;
     await setChatty(fixture, false);
   }
   return out;
 }
 
 // ---------------------------------------------------------------- per pane count
+
+/**
+ * Stop processes this run owns: wait `graceMs` for them to exit on their own,
+ * then SIGTERM, then SIGKILL. `gone` is true only when every pid is gone.
+ */
+async function stopPids(pids: readonly number[], graceMs = 2_000) {
+  const signalled: Record<number, string> = {};
+  const alive = async (ms: number) => {
+    const left: number[] = [];
+    for (const pid of pids) if (!(await waitGone(pid, ms))) left.push(pid);
+    return left;
+  };
+  let left = graceMs > 0 ? await alive(graceMs) : pids.filter((pid) => processIsAlive(pid));
+  for (const signal of ["SIGTERM", "SIGKILL"] as const) {
+    if (!left.length) break;
+    for (const pid of left)
+      try {
+        process.kill(pid, signal);
+        signalled[pid] = signal;
+      } catch (error) {
+        signalled[pid] = `${signal} error: ${message(error)}`;
+      }
+    left = await alive(signal === "SIGTERM" ? 3_000 : 2_000);
+  }
+  return { pids: [...pids], gone: left.length === 0, signalled, ...(left.length ? { left } : {}) };
+}
 
 async function cleanup(live: Live) {
   const record: Record<string, unknown> = {};
@@ -1410,8 +1649,30 @@ async function cleanup(live: Live) {
   }
   live.clients.clear();
   if (live.probe && live.probe.exitCode === null) {
+    if (live.probe.pid !== undefined)
+      live.probeChildren = [
+        ...new Set([
+          ...(live.probeChildren ?? []),
+          ...descendants(live.probe.pid, await psSnapshot()),
+        ]),
+      ];
     live.probe.kill("SIGKILL");
     record.probeKilled = true;
+  }
+  if (live.probeChildren?.length) {
+    record.probeChildren = await stopPids(live.probeChildren);
+    live.probeChildren = undefined;
+  }
+  if (live.sshChildren.length) {
+    // The forward first, then the listener; then the per-connection sshd processes.
+    const [server, ...rest] = live.sshChildren;
+    const sessions = server?.pid ? descendants(server.pid, await psSnapshot()) : [];
+    const pidOf = (child: ChildProcess | undefined) =>
+      child?.pid === undefined ? [] : [child.pid];
+    record.sshTunnel = await stopPids(rest.flatMap(pidOf), 0);
+    record.sshd = await stopPids(pidOf(server), 0);
+    record.sshSessions = await stopPids(sessions, 0);
+    live.sshChildren = [];
   }
   if (live.daemon) {
     try {
@@ -1468,7 +1729,9 @@ async function cleanup(live: Live) {
     });
     record.fleetRootRemoved = !existsSync(live.fleet.root);
   }
+  const stopped = (key: string) => (record[key] as { gone?: boolean } | undefined)?.gone !== false;
   record.confirmed =
+    ["probeChildren", "sshTunnel", "sshd", "sshSessions"].every(stopped) &&
     record.daemonPidGone !== false &&
     record.daemonChildrenGone !== false &&
     record.tmuxServerPidGone !== false &&
@@ -1479,30 +1742,75 @@ async function cleanup(live: Live) {
 
 const liveRuns = new Set<Live>();
 
-async function runCount(count: number) {
-  const runDir = join(options.output, `panes-${count}`);
-  mkdirSync(runDir, { mode: 0o700 });
-  const live: Live = { clients: new Set() };
+/**
+ * One fixture's life: build it (tmux, daemon, the SSH route when asked), fill
+ * the chatty history, run `body`, then clean up and record the evidence.
+ */
+async function withFixture(
+  count: number,
+  dir: string,
+  record: Record<string, unknown>,
+  errors: string[],
+  label: string,
+  body: (fixture: Fixture, live: Live) => Promise<void>,
+) {
+  mkdirSync(dir, { mode: 0o700 });
+  const live: Live = { clients: new Set(), sshChildren: [] };
   liveRuns.add(live);
   const setupLog: string[] = [];
-  const result: Record<string, unknown> = { panes: count, setupLog };
-  const protocol: Record<string, unknown> = {};
-  result.protocol = protocol;
-  const errors: string[] = [];
-  result.errors = errors;
+  record.setupLog = setupLog;
   let fixture: Fixture | null = null;
   try {
-    fixture = await buildFixture(count, runDir, live, setupLog);
-    result.binCliSha256 = sha256(join(repoRoot, "bin", "cli.js"));
-    result.fleetPanes = fixture.address.panes;
-    result.address = { ...fixture.address, ownerToken: "<redacted>", panes: undefined };
-    result.tmuxServerPid = fixture.tmuxServerPid;
-    result.daemonPid = fixture.daemon.record.pid;
-
+    fixture = await buildFixture(count, dir, live, setupLog);
+    record.binCliSha256 = sha256(join(repoRoot, "bin", "cli.js"));
+    record.fleetPanes = fixture.address.panes;
+    record.address = { ...fixture.address, ownerToken: "<redacted>", panes: undefined };
+    record.tmuxServerPid = fixture.tmuxServerPid;
+    record.daemonPid = fixture.daemon.record.pid;
+    if (fixture.ssh) record.ssh = { ...fixture.ssh, daemonBaseUrl: fixture.daemon.baseUrl };
     await setChatty(fixture, true);
-    result.historyPrefill = await prefillHistory(fixture);
+    record.historyPrefill = await prefillHistory(fixture);
+    await body(fixture, live);
+  } catch (error) {
+    errors.push(`${label}setup: ${message(error)}`);
+    if (live.daemon)
+      writeFileSync(join(dir, "daemon-output-tail.log"), live.daemon.output().slice(-65_536), {
+        mode: 0o600,
+      });
+  } finally {
+    if (fixture?.tracePath && existsSync(fixture.tracePath))
+      record.traceBytesBeforeStop = statSync(fixture.tracePath).size;
+    record.cleanup = await cleanup(live);
+    liveRuns.delete(live);
+    if (fixture?.tracePath && existsSync(fixture.tracePath)) {
+      record.traceBytes = statSync(fixture.tracePath).size;
+      record.traceSummary = traceSummary(fixture.tracePath);
+    }
+  }
+}
+
+/** Every socket URL a protocol client used on the SSH route must point at the forward. */
+function checkSocketRoute(protocol: Record<string, unknown>, ssh: SshRoute, errors: string[]) {
+  const forward = new URL(ssh.url).host;
+  const urls: string[] = [];
+  const open = protocol.open as { runs?: { socketUrls?: string[] | null }[] } | undefined;
+  for (const run of open?.runs ?? []) urls.push(...(run.socketUrls ?? []));
+  for (const name of ["steadyChatty", "steadyQuiet"])
+    urls.push(...((protocol[name] as { socketUrls?: string[] | null })?.socketUrls ?? []));
+  const stray = urls.filter((url) => new URL(url).host !== forward);
+  if (stray.length) errors.push(`ssh route: sockets bypassed the forward: ${stray.join(", ")}`);
+  return { forward, checked: urls.length, stray };
+}
+
+async function runCount(count: number) {
+  const runDir = join(options.output, `panes-${count}`);
+  const errors: string[] = [];
+  const protocol: Record<string, unknown> = {};
+  const result: Record<string, unknown> = { panes: count, route: options.route, protocol, errors };
+
+  await withFixture(count, runDir, result, errors, "", async (fixture, live) => {
     const step = async (name: string, run: () => Promise<unknown>) => {
-      const mark = markEvidence(fixture!);
+      const mark = markEvidence(fixture);
       const startedAt = new Date().toISOString();
       try {
         const value = (await run()) as Record<string, unknown>;
@@ -1513,7 +1821,7 @@ async function runCount(count: number) {
         protocol[name] = {
           startedAt,
           ...value,
-          daemon: value?.daemon ?? daemonEvidence(fixture!.tracePath, fixture!.daemon, mark),
+          daemon: value?.daemon ?? daemonEvidence(fixture.tracePath, fixture.daemon, mark),
         };
       } catch (error) {
         errors.push(`${name}: ${message(error)}`);
@@ -1521,15 +1829,15 @@ async function runCount(count: number) {
         protocol[name] = {
           startedAt,
           error: message(error),
-          daemon: daemonEvidence(fixture!.tracePath, fixture!.daemon, mark),
+          daemon: daemonEvidence(fixture.tracePath, fixture.daemon, mark),
         };
       }
     };
 
-    await step("open", () => scenarioOpen(fixture!, live));
+    await step("open", () => scenarioOpen(fixture, live));
     let held: ManyPaneClient | null = null;
     await step("steadyChatty", async () => {
-      const { client, out } = await scenarioSteadyAndEcho(fixture!, live, true);
+      const { client, out } = await scenarioSteadyAndEcho(fixture, live, true);
       held = client;
       return out;
     });
@@ -1537,57 +1845,85 @@ async function runCount(count: number) {
       if (!held) throw new Error("skipped: the steady client did not open");
       const client: ManyPaneClient = held;
       try {
-        return await scenarioHomeBack(client);
+        return await scenarioHomeBack(fixture, client);
       } finally {
         await closeClient(client, live);
       }
     });
-    await step("layout", () => scenarioLayout(fixture!, live));
+    await step("layout", () => scenarioLayout(fixture, live));
     if (options.floodRate !== null) {
       const floodRate = options.floodRate;
-      await step("layoutFlood", () => scenarioLayoutFlood(fixture!, live, floodRate));
+      await step("layoutFlood", () => scenarioLayoutFlood(fixture, live, floodRate));
     }
     await setChatty(fixture, false);
     await step("steadyQuiet", async () => {
-      const { client, out } = await scenarioSteadyAndEcho(fixture!, live, false);
+      const { client, out } = await scenarioSteadyAndEcho(fixture, live, false);
       if (client) await closeClient(client, live);
       return out;
     });
-    if (options.probe) {
-      const mark = markEvidence(fixture);
-      try {
-        const probe = await scenarioProbe(fixture, runDir, live);
-        result.probe = {
-          ...probe,
-          daemon: daemonEvidence(fixture.tracePath, fixture.daemon, mark),
-        };
-        // Like the client scenarios: a failure the probe scenario caught still fails the run.
-        if (typeof probe.error === "string") errors.push(`probe: ${probe.error}`);
-        for (const phase of ["chatty", "quiet"]) {
-          const echo = (probe[phase] as { echo?: { error?: string | null } } | undefined)?.echo;
-          if (echo?.error) errors.push(`probe ${phase} echo: ${echo.error}`);
+    if (fixture.ssh) result.socketRoute = checkSocketRoute(protocol, fixture.ssh, errors);
+  });
+
+  if (options.probe) {
+    // A fresh fixture, so the probe inherits none of the protocol client's history.
+    const positionOf = (name: string): Position | null => {
+      const history = (
+        protocol[name] as
+          | { history?: { chattySeconds: number; tmuxHistoryLines: { median: number | null } } }
+          | undefined
+      )?.history;
+      const lines = history?.tmuxHistoryLines.median;
+      return history && typeof lines === "number"
+        ? { tmuxHistoryLines: lines, chattySeconds: history.chattySeconds }
+        : null;
+    };
+    const positions = { chatty: positionOf("steadyChatty"), quiet: positionOf("steadyQuiet") };
+    const fixtureRecord: Record<string, unknown> = { positions };
+    const probeRecord: Record<string, unknown> = { fixture: fixtureRecord };
+    result.probe = probeRecord;
+    await withFixture(
+      count,
+      join(runDir, "probe-fixture"),
+      fixtureRecord,
+      errors,
+      "probe fixture ",
+      async (fixture, live) => {
+        const mark = markEvidence(fixture);
+        try {
+          const probe = await scenarioProbe(
+            fixture,
+            join(runDir, "probe-fixture"),
+            live,
+            positions,
+          );
+          Object.assign(probeRecord, probe, {
+            daemon: daemonEvidence(fixture.tracePath, fixture.daemon, mark),
+          });
+          // Like the client scenarios: a failure the probe scenario caught still fails the run.
+          if (typeof probe.error === "string") errors.push(`probe: ${probe.error}`);
+          else if (typeof probe.routeError === "string") errors.push(`probe: ${probe.routeError}`);
+          for (const phase of ["chatty", "quiet"]) {
+            const record = probe[phase] as
+              | { echo?: { error?: string | null }; position?: { reached: boolean | null } }
+              | undefined;
+            if (record?.echo?.error) errors.push(`probe ${phase} echo: ${record.echo.error}`);
+            if (record?.position?.reached === false)
+              errors.push(`probe ${phase}: the protocol phase's history position was not reached`);
+          }
+          const children = probe.children as { gone?: boolean } | undefined;
+          if (children?.gone === false) errors.push("probe: its child processes outlived it");
+        } catch (error) {
+          errors.push(`probe: ${message(error)}`);
+          probeRecord.error = message(error);
         }
-      } catch (error) {
-        errors.push(`probe: ${message(error)}`);
-        result.probe = { error: message(error) };
-      }
-    }
-  } catch (error) {
-    errors.push(`setup: ${message(error)}`);
-    if (live.daemon)
-      writeFileSync(join(runDir, "daemon-output-tail.log"), live.daemon.output().slice(-65_536), {
-        mode: 0o600,
-      });
-  } finally {
-    if (fixture?.tracePath && existsSync(fixture.tracePath))
-      result.traceBytesBeforeStop = statSync(fixture.tracePath).size;
-    result.cleanup = await cleanup(live);
-    liveRuns.delete(live);
-    if (fixture?.tracePath && existsSync(fixture.tracePath)) {
-      result.traceBytes = statSync(fixture.tracePath).size;
-      result.traceSummary = traceSummary(fixture.tracePath);
-    }
+      },
+    );
   }
+  const confirmed = (record: unknown) =>
+    (record as { cleanup?: { confirmed?: boolean } } | undefined)?.cleanup?.confirmed === true;
+  result.cleanupConfirmed =
+    confirmed(result) &&
+    (!options.probe || confirmed((result.probe as { fixture?: unknown } | undefined)?.fixture));
   return result;
 }
 
@@ -1599,6 +1935,7 @@ const report: Record<string, unknown> = {
   startedAt: new Date().toISOString(),
   argv: process.argv.slice(2),
   quick: options.quick,
+  route: options.route,
   machine: {
     platform: platform(),
     release: release(),
@@ -1632,6 +1969,18 @@ const report: Record<string, unknown> = {
     manyPane: options.manyPane,
     client: options.client,
     probe: options.probe,
+    route:
+      options.route === "ssh"
+        ? "ssh: the protocol client and the probe reach the scratch daemon through a scratch " +
+          "loopback sshd (owned-ssh.mjs: ephemeral keys, Compression no) and an ssh -L forward; " +
+          "SSH transport on one machine, not network latency"
+        : "local: the clients reach the scratch daemon on its loopback port",
+    historyPosition:
+      "the protocol client and the Rust probe each run on a fresh fixture with the same prefill; " +
+      "the probe holds chatty output until each of its phases starts at the median tmux " +
+      "history of the chatty panes that the protocol phase it is compared with started at " +
+      "(probe.chatty ↔ steadyChatty, probe.quiet ↔ steadyQuiet); every phase records its " +
+      "history position",
   },
   runs: [] as unknown[],
 };
@@ -1664,8 +2013,7 @@ try {
   for (const count of options.panes) {
     const run = await runCount(count);
     (report.runs as unknown[]).push(run);
-    if ((run.errors as string[]).length || !(run.cleanup as { confirmed: boolean }).confirmed)
-      failed = true;
+    if ((run.errors as string[]).length || run.cleanupConfirmed !== true) failed = true;
     writeReport();
   }
 } catch (error) {
@@ -1684,6 +2032,6 @@ console.log(`report: ${reportPath}`);
 console.log(`completed: ${!failed}`);
 for (const run of report.runs as Record<string, unknown>[])
   console.log(
-    `N=${run.panes} errors=${(run.errors as string[]).length} cleanup=${JSON.stringify(run.cleanup)}`,
+    `N=${run.panes} errors=${(run.errors as string[]).length} cleanupConfirmed=${String(run.cleanupConfirmed)} cleanup=${JSON.stringify(run.cleanup)}`,
   );
 process.exit(failed ? 1 : 0);

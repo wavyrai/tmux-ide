@@ -126,9 +126,19 @@ export function withinTolerance(kind, a, b) {
 export const REPORT_SCHEMA = "tmux-ide.many-pane-benchmark/1";
 
 /**
+ * The route a report ran on; reports from before #984 have none and ran local.
+ * @param {any} report
+ * @returns {string}
+ */
+export const routeOf = (report) => report?.route ?? "local";
+
+/**
  * Compare two many-pane reports metric by metric. Refuses a report that is not
  * a finished benchmark run (wrong schema, `completed` not true, or no
  * comparable metrics): such a pair proves nothing, so it must not exit 0.
+ * Also refuses a report without a boolean `quick`, a pair where one run is
+ * --quick and one is not, or a pair where the two took
+ * different routes (#984; a report without `route` was a local run).
  * A metric in one run only fails, and so does a missing value on either side.
  *
  * @param {any} reportA
@@ -147,7 +157,16 @@ export function compareReports(reportA, reportB) {
         `run ${name} did not complete${report.fatal ? ` (${report.fatal})` : ""}; nothing to compare`,
       );
     if (report.comparable.length === 0) throw new Error(`run ${name} has no comparable metrics`);
+    // Every harness report says; one that does not cannot be matched to the other run's plan.
+    if (typeof report.quick !== "boolean")
+      throw new Error(`run ${name} does not say whether it was --quick; nothing to compare`);
   }
+  if (reportA.quick !== reportB.quick)
+    throw new Error("one run is --quick and one is not; nothing to compare");
+  const routeA = routeOf(reportA);
+  const routeB = routeOf(reportB);
+  if (routeA !== routeB)
+    throw new Error(`routes differ (A ${routeA}, B ${routeB}); nothing to compare`);
   /** @param {any} report */
   const byId = (report) => new Map(report.comparable.map((entry) => [entry.id, entry]));
   const metricsA = byId(reportA);
@@ -197,6 +216,8 @@ export function comparablesOf(runs) {
   for (const run of runs) {
     const n = `N${run.panes}`;
     const p = run.protocol;
+    // The SSH route (#984) adds the transport's CPU; a local run has none.
+    const ssh = run.route === "ssh";
     add(`${n}/open/openMs.median`, "latency", get(p, "open.openMs.summary.median"));
     add(`${n}/open/openMs.p95`, "latency-tail", get(p, "open.openMs.summary.p95"));
     add(`${n}/open/httpRequests.median`, "requests", get(p, "open.httpRequests.summary.median"));
@@ -204,6 +225,9 @@ export function comparablesOf(runs) {
     for (const phase of ["steadyChatty", "steadyQuiet"]) {
       for (const who of ["daemon", "daemonDescendants", "tmuxServer", "client"])
         add(`${n}/${phase}/cpu.${who}`, "cpu", get(p, `${phase}.cpu.${who}.total`));
+      if (ssh)
+        for (const who of ["sshd", "sshTunnel"])
+          add(`${n}/${phase}/cpu.${who}`, "cpu", get(p, `${phase}.cpu.${who}.total`));
       add(
         `${n}/${phase}/wsBytesInPerSecond`,
         "throughput",
@@ -257,6 +281,13 @@ export function comparablesOf(runs) {
       for (const phase of ["chatty", "quiet"]) {
         add(`${n}/probe/${phase}/cpu.probe`, "cpu", get(run.probe, `${phase}.cpu.probe.total`));
         add(`${n}/probe/${phase}/cpu.daemon`, "cpu", get(run.probe, `${phase}.cpu.daemon.total`));
+        if (ssh)
+          for (const who of ["sshd", "probeDescendants"])
+            add(
+              `${n}/probe/${phase}/cpu.${who}`,
+              "cpu",
+              get(run.probe, `${phase}.cpu.${who}.total`),
+            );
         add(
           `${n}/probe/${phase}/echo.median`,
           "latency",
