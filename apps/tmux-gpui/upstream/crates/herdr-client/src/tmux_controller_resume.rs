@@ -24,8 +24,9 @@ use std::{
 /// How long a dropped stream's bases are held: the daemon keeps its side as
 /// long (contracts, #978).
 pub(crate) const HOLD: Duration = Duration::from_secs(60);
-/// The most dropped streams held at once.
-const STREAMS: usize = 4;
+/// The most dropped streams held at once. Tests hold one per test, in
+/// parallel, so they get room for all.
+const STREAMS: usize = if cfg!(test) { 64 } else { 4 };
 
 /// One pane's acknowledged base.
 #[derive(Clone)]

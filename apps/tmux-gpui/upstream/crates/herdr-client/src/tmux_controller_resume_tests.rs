@@ -248,3 +248,29 @@ fn a_resumed_pane_the_daemon_sends_nothing_for_is_shown_from_its_held_state() {
     assert_eq!(left.identity.canonical_revision, base.revision);
     assert!(Arc::ptr_eq(left.snapshot.as_ref().unwrap(), &base.snapshot));
 }
+
+#[test]
+fn held_bases_are_let_go_after_their_minute() {
+    let (generation, workspace) = ("generation.expired", "workspace.resume.expired");
+    let at = |age: Duration| {
+        hold(
+            generation,
+            workspace,
+            [(PANE.into(), base(generation, workspace))].into(),
+            None,
+        );
+        let mut held = HELD.lock().unwrap();
+        let entry = (held.iter_mut())
+            .find(|entry| entry.workspace == workspace)
+            .unwrap();
+        entry.at = Instant::now().checked_sub(age).unwrap();
+    };
+    at(HOLD - Duration::from_secs(1));
+    assert_eq!(cursors(generation, workspace).len(), 1, "within its minute");
+    at(HOLD);
+    assert!(
+        cursors(generation, workspace).is_empty(),
+        "its minute is up"
+    );
+    assert_eq!(HOLD, Duration::from_secs(60));
+}
