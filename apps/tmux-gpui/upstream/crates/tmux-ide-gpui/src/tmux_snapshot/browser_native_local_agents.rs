@@ -9,6 +9,8 @@ use herdr_client::tmux_daemon::{
 mod picker;
 #[path = "browser_native_local_agent_projection.rs"]
 mod projection;
+#[path = "browser_native_local_agents_push.rs"]
+mod push;
 #[path = "browser_native_local_agent_recovery.rs"]
 mod recovery;
 #[path = "browser_native_local_agent_slots.rs"]
@@ -92,6 +94,13 @@ pub(super) struct Gate {
     /// Every observed session is on a daemon that pushes agent changes, so no
     /// periodic re-read is scheduled after a cycle.
     pushed: bool,
+    /// Card #979: sessions whose rows a daemon pushed during the running
+    /// batch. That batch's older reads of them are dropped.
+    pushed_keys: std::collections::BTreeSet<String>,
+    /// Sessions a daemon could not push rows for: each is read on its own.
+    reread: std::collections::BTreeSet<String>,
+    /// A pushed row changed what is shown: publish it.
+    push_changed: bool,
     /// The workspace status line before a click was refused, put back by the
     /// next agent that opens.
     refused_status: Option<String>,
@@ -146,6 +155,8 @@ impl Gate {
         self.rereading = false;
         self.partial = false;
         self.reread_all = false;
+        self.reread.clear();
+        self.pushed_keys.clear();
         self.pool.cancel();
         self.picker.cancel();
         self.workspace_scope = None;
@@ -286,7 +297,7 @@ impl Gate {
         epoch: uuid::Uuid,
         result: Result<AgentObservation, herdr_client::tmux_daemon::AgentObservationError>,
     ) -> bool {
-        if self.epoch != Some(epoch) {
+        if self.epoch != Some(epoch) || self.pushed_keys.contains(key) {
             return false;
         }
         let Some(slot) = self.slots.iter_mut().find(|slot| slot.context.key == key) else {
@@ -313,6 +324,8 @@ impl Gate {
         self.rereading = false;
         self.partial = false;
         self.reread_all = false;
+        self.reread.clear();
+        self.pushed_keys.clear();
         self.slots.clear();
         self.published.clear();
         self.epoch = None;
@@ -331,10 +344,17 @@ impl Gate {
             changed |= std::mem::take(&mut self.rereading);
             self.due = (!self.pushed && self.periodic()).then_some(now + Duration::from_secs(5));
         }
-        if eligible && !self.pool.busy() && self.due.is_some_and(|due| now >= due) {
-            self.refresh_slots();
-            let partial = std::mem::take(&mut self.partial);
-            let requests = self.requests(partial);
+        let due = self.due.is_some_and(|due| now >= due);
+        if eligible && !self.pool.busy() && (due || !self.reread.is_empty()) {
+            let requests = if due {
+                self.refresh_slots();
+                let partial = std::mem::take(&mut self.partial);
+                self.requests(partial)
+            } else {
+                self.reread_requests()
+            };
+            self.reread.clear();
+            self.pushed_keys.clear();
             match self.pool.replace(requests) {
                 Ok(epoch) => self.epoch = Some(epoch),
                 Err(_) => {
@@ -717,6 +737,7 @@ impl Local {
         // re-read waits until the window is in front again.
         let reading = self.stage.is_none() && (self.foreground || self.agents.pushed);
         changed |= self.agents.poll(reading, now);
+        changed |= std::mem::take(&mut self.agents.push_changed);
         self.state.agents_last_known = self.agents.last_known();
         changed |= self.agents.picker.dirty;
         if changed && picking {

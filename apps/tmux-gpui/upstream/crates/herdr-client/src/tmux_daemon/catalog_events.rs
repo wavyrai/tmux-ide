@@ -34,6 +34,19 @@ pub enum CatalogEventEffect {
     /// replayed (each one invalidating), so the caller's catalog is current.
     Resumed,
     Unchanged,
+    /// With the `catalog` grant (card #979): a global catalog change at
+    /// `sequence`. A pushed catalog read at or after it replaces the caller's
+    /// catalog; until then the catalog is dirty.
+    Dirty {
+        sequence: u64,
+    },
+    /// A pushed catalog read from `read_start`; `None` asks for a read.
+    Catalog {
+        read_start: u64,
+        catalog: Option<Box<super::PushedFleet>>,
+    },
+    /// One session's pushed agent rows.
+    Agents(Box<super::PushedAgents>),
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
@@ -77,6 +90,25 @@ enum Frame {
     },
     #[serde(rename = "pong")]
     Pong,
+    #[serde(rename = "fleet.catalog")]
+    FleetCatalog {
+        read_start: u64,
+        #[serde(deserialize_with = "required_nullable_fleet")]
+        catalog: Option<super::push_wire::WireFleet>,
+    },
+    #[serde(rename = "agents.changed")]
+    AgentsChanged {
+        read_start: u64,
+        server: crate::tmux_handoff::ServerScope,
+        live_session_id: String,
+        workspace_name: String,
+        observation: serde_json::Value,
+    },
+}
+fn required_nullable_fleet<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<super::push_wire::WireFleet>, D::Error> {
+    Option::deserialize(deserializer)
 }
 fn required_nullable_sequence<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
@@ -100,6 +132,10 @@ pub struct CatalogEvents {
     fleet_push: bool,
     /// Subscribes after a cursor kept from an earlier lane on the same daemon.
     resumed: bool,
+    /// What the daemon granted on this socket's upgrade (card #979). Pushed
+    /// frames are parsed only when granted; otherwise they retire the lane,
+    /// as any unknown frame does.
+    grant: super::PushGrant,
 }
 impl CatalogEvents {
     /// Expected identity must come from the authenticated discovery owner, never
@@ -111,7 +147,12 @@ impl CatalogEvents {
             sequence: 0,
             fleet_push: false,
             resumed: false,
+            grant: super::PushGrant::default(),
         }
+    }
+    /// This lane's socket was granted `grant` in its upgrade response.
+    pub fn granted(self, grant: super::PushGrant) -> Self {
+        Self { grant, ..self }
     }
     /// A lane that replays the changes after `after_sequence`, a cursor the
     /// caller's catalog is known to reflect. The daemon answers
@@ -224,11 +265,57 @@ impl CatalogEvents {
                     return Err(CatalogEventError::Frame);
                 }
                 let (fresh, gap) = self.advance(sequence, false)?;
-                Ok(if gap || (fresh && catalog && workspace_name.is_null()) {
+                let global = fresh && catalog && workspace_name.is_null();
+                Ok(if gap {
+                    Invalidate
+                } else if global && self.grant.catalog {
+                    CatalogEventEffect::Dirty { sequence }
+                } else if global {
                     Invalidate
                 } else {
                     Unchanged
                 })
+            }
+            Frame::FleetCatalog {
+                read_start,
+                catalog,
+            } => {
+                if !self.grant.catalog || read_start > MAX_SEQUENCE {
+                    return Err(CatalogEventError::Frame);
+                }
+                let catalog = catalog
+                    .map(|catalog| catalog.validated().map(Box::new))
+                    .transpose()
+                    .map_err(|_| CatalogEventError::Frame)?;
+                Ok(CatalogEventEffect::Catalog {
+                    read_start,
+                    catalog,
+                })
+            }
+            Frame::AgentsChanged {
+                read_start,
+                server,
+                live_session_id,
+                workspace_name,
+                observation,
+            } => {
+                if !self.grant.agents || read_start > MAX_SEQUENCE {
+                    return Err(CatalogEventError::Frame);
+                }
+                let observation = super::agent_observation::pushed_observation(
+                    observation,
+                    &server,
+                    &live_session_id,
+                    &workspace_name,
+                )
+                .map_err(|_| CatalogEventError::Frame)?;
+                Ok(CatalogEventEffect::Agents(Box::new(super::PushedAgents {
+                    read_start,
+                    scope: server,
+                    live_session_id,
+                    workspace_name,
+                    observation,
+                })))
             }
             Frame::Ack {
                 interest_revision,

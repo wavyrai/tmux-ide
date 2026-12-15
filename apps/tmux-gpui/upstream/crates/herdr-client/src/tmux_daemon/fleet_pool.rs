@@ -116,6 +116,16 @@ impl FleetCatalogPool {
                 .is_some_and(super::CatalogWatchWorker::fleet_push);
         (push, std::mem::take(&mut entry.notified))
     }
+    /// Route `id`'s pushed agent rows since the last call (card #979), the
+    /// latest per session last. None once its lane failed.
+    pub fn take_agents(&self, id: &str) -> Vec<super::PushedAgents> {
+        self.entries
+            .get(id)
+            .filter(|entry| !entry.watch_failed)
+            .and_then(|entry| entry.watch.as_ref())
+            .map(super::CatalogWatchWorker::take_agents)
+            .unwrap_or_default()
+    }
     /// Gives route `id` a lane, as a completed first read would. For tests.
     #[doc(hidden)]
     pub fn set_watch(&mut self, id: &str, watch: super::CatalogWatchWorker) {
@@ -177,6 +187,16 @@ impl FleetCatalogPool {
                         });
                     }
                 }
+            }
+            // Card #979: a pushed catalog is this route's next catalog, with
+            // no read. A read still running finishes as one more event.
+            if let Some((_, catalog)) = entry.watch.as_ref().and_then(|w| w.take_catalog()) {
+                entry.catalog_identity = Some(catalog.identity.clone());
+                events.push(FleetCatalogEvent {
+                    route_id: id.clone(),
+                    incarnation: entry.incarnation,
+                    result: Ok(catalog),
+                });
             }
             let Some(worker) = &mut entry.worker else {
                 continue;
@@ -278,6 +298,9 @@ impl Drop for FleetCatalogPool {
     }
 }
 
+#[cfg(test)]
+#[path = "fleet_pool_push_tests.rs"]
+mod push_tests;
 #[cfg(test)]
 #[path = "fleet_pool_limits_tests.rs"]
 mod tests;
