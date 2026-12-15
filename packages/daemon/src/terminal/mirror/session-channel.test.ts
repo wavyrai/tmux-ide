@@ -2698,6 +2698,67 @@ describe("layout push", () => {
       }
     });
 
+    it.each([
+      { output: "past its cap", chunks: 5, windowGone: false },
+      { output: "under its cap", chunks: 1, windowGone: false },
+      { output: "past its cap", chunks: 5, windowGone: true },
+    ])(
+      "reseeds a pane that held output $output and moved to another window during the change (window gone: $windowGone)",
+      async ({ chunks, windowGone }) => {
+        const descriptorReply = { manual: false };
+        const rig = await startedRig({ borderReply: "manual", descriptorReply });
+        const beta = collect();
+        try {
+          rig.channel.subscribePane("pane.alpha", collect().onEvent);
+          completeSeed(rig, ["seed-a"], "0 0 100 50");
+          rig.channel.subscribePane("pane.beta", beta.onEvent);
+          completeSeed(rig, ["seed-b"], "0 0 99 50");
+          beta.events.length = 0;
+          const collectors = rig.armedAtomicCollectors.length;
+          // tmux moved %2 into window @2; a read of the panes is on its way.
+          if (windowGone) {
+            rig.state.truthRows = ["%1\t1\t@2\t1", "%2\t0\t@2\t1", "%3\t0\t@2\t1"];
+            rig.state.windowRows = [
+              FIXTURE.windowRows(
+                FIXTURE.layoutW1,
+                "bbbb,200x50,0,0{66x50,0,0,1,66x50,67,0,2,66x50,134,0,3}",
+              )[1]!.replace("\taux\t0\t", "\taux\t1\t"),
+            ];
+          } else {
+            rig.state.truthRows = ["%1\t1\t@1\t1", "%2\t0\t@2\t0", "%3\t0\t@2\t0"];
+            rig.state.windowRows = FIXTURE.windowRows(
+              "aaaa,200x50,0,0,1",
+              "bbbb,200x50,0,0{100x50,0,0,2,99x50,101,0,3}",
+            );
+          }
+          const moved = rig.state.descriptorRows.map((row) =>
+            row.startsWith("%2\t") || (windowGone && row.startsWith("%1\t"))
+              ? row.replace("\t@1\t", "\t@2\t")
+              : row,
+          );
+          descriptorReply.manual = true;
+          rig.sim.feedLines("%window-renamed @1 main");
+          rig.pendingSyncs.shift()!();
+          // The layout change of @1 arrives before that read is answered.
+          rig.sim.feedLines(`%layout-change @1 ${FIXTURE.layoutW1} ${FIXTURE.layoutW1} 0`);
+          for (let index = 0; index < chunks; index++) rig.sim.output("%2", "b".repeat(60 * 1024));
+          rig.sim.reply(moved);
+          rig.sim.reply(["off"]);
+          await vi.waitFor(() =>
+            expect(
+              rig.armedAtomicCollectors
+                .slice(collectors)
+                .map((collector) => collector.runtimePaneId),
+            ).toContain("%2"),
+          );
+          // Its held rows never go out after the newer output it had since.
+          expect(bytesOf(beta.events)).toEqual([]);
+        } finally {
+          await rig.channel.dispose();
+        }
+      },
+    );
+
     it("replays a pane under its cap in full", async () => {
       const { rig, alpha, beta } = await twoSeededPanes();
       try {

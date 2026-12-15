@@ -3448,15 +3448,26 @@ export class SessionChannel {
       if (pane.windowRuntimeId !== windowRuntimeId) continue;
       for (const sub of pane.subs) sub.resumeLayoutCapture?.(syncOrdinal);
     }
+    this.settleHeldOutput(windowRuntimeId, pending);
+  }
+
+  /**
+   * A pane's output held during a layout change goes out in order, or the
+   * pane reseeds: when it went past its cap, or when it left the window
+   * meanwhile, since its newer output then went out ahead of the held rows.
+   */
+  private settleHeldOutput(
+    windowRuntimeId: string,
+    pending: { readonly panes: ReadonlyMap<string, HeldPaneOutput> } | undefined,
+  ): void {
     for (const [runtimePane, held] of pending?.panes ?? []) {
-      if (held.overflowed) {
-        const pane = this.panesByRuntime.get(runtimePane);
-        if (pane?.windowRuntimeId === windowRuntimeId)
-          this.restartRecoveryAfterOutputOverflow(pane);
-      } else {
+      const pane = this.panesByRuntime.get(runtimePane);
+      if (!pane) continue;
+      if (held.overflowed || pane.windowRuntimeId !== windowRuntimeId)
+        this.restartRecoveryAfterOutputOverflow(pane);
+      else
         for (const record of held.records)
           this.onOutput(runtimePane, record.data, record.ageMs, record.timing);
-      }
     }
   }
 
@@ -4050,9 +4061,12 @@ export class SessionChannel {
             (runtimeId) => stage.windows.has(runtimeId),
           ),
         );
-    for (const runtimeId of this.pendingLayoutOutput.keys())
-      if (!stage.windows.has(runtimeId) && !newerLayouts.has(runtimeId))
+    for (const [runtimeId, pending] of [...this.pendingLayoutOutput])
+      if (!stage.windows.has(runtimeId) && !newerLayouts.has(runtimeId)) {
         this.pendingLayoutOutput.delete(runtimeId);
+        // Its window is gone: a pane that held output there moved elsewhere.
+        this.settleHeldOutput(runtimeId, pending);
+      }
     for (const runtimeId of this.layoutNotificationOrdinals.keys())
       if (!stage.windows.has(runtimeId) && !newerLayouts.has(runtimeId))
         this.layoutNotificationOrdinals.delete(runtimeId);
