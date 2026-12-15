@@ -7,7 +7,10 @@ mod worker;
 
 pub(crate) use upgrade::PreparedSocket;
 pub use upgrade::UpgradeHints;
-pub use wire::{ConnectOptions, Event, IssuedDescriptor, Ready, Topology, ViewerMode};
+pub use wire::{
+    ConnectOptions, Event, IssuedDescriptor, PaneFault, PaneFaultReason, PaneHoldWhy, Ready,
+    Topology, ViewerMode,
+};
 pub(crate) use wire::{valid_identity, valid_pane};
 pub use worker::{Command, PaneStream, probe_all};
 

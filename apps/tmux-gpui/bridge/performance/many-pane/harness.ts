@@ -3,7 +3,7 @@
  *
  *   node --import tsx apps/tmux-gpui/bridge/performance/many-pane/harness.ts \
  *     --output <new dir> [--panes 4,12,24] [--probe <abs path>] [--quick]
- *     [--client <module>] [--rate <lines/s>] [--many-pane] [--no-trace]
+ *     [--client <module>] [--rate <lines/s>] [--flood-rate <lines/s>] [--many-pane] [--no-trace]
  *
  * Per pane count it builds a scratch tmux server and a scratch daemon, runs the
  * scenarios with the protocol client (and the Rust probe when given), writes
@@ -76,6 +76,8 @@ interface Options {
   readonly quick: boolean;
   readonly client: string;
   readonly rate: number;
+  /** With a rate, a layout scenario runs with one front pane flooding (#850, #976). */
+  readonly floodRate: number | null;
   /** Ask for 126 (many-pane v1, #975): both clients, the protocol client and the probe. */
   readonly manyPane: boolean;
   readonly trace: boolean;
@@ -88,6 +90,7 @@ function parseOptions(argv: readonly string[]): Options {
   let quick = false;
   let client = join(import.meta.dirname, "protocol-client.ts");
   let rate: number = CHATTY_DEFAULTS.rate;
+  let floodRate: number | null = null;
   let manyPane = false;
   let trace = true;
   for (let index = 0; index < argv.length; index += 1) {
@@ -103,6 +106,7 @@ function parseOptions(argv: readonly string[]): Options {
     else if (key === "--quick") quick = true;
     else if (key === "--client") client = resolve(value());
     else if (key === "--rate") rate = Number(value());
+    else if (key === "--flood-rate") floodRate = Number(value());
     else if (key === "--many-pane") manyPane = true;
     else if (key === "--no-trace") trace = false;
     else throw new Error(`unknown argument ${key}`);
@@ -113,7 +117,9 @@ function parseOptions(argv: readonly string[]): Options {
   if (!panes.every((count) => [4, 12, 24].includes(count)))
     throw new Error("--panes takes 4, 12 and/or 24");
   if (!(rate > 0)) throw new Error("--rate must be positive");
-  return { output, panes, probe, quick, client, rate, manyPane, trace };
+  if (floodRate !== null && !(floodRate > rate))
+    throw new Error("--flood-rate must be above --rate");
+  return { output, panes, probe, quick, client, rate, floodRate, manyPane, trace };
 }
 
 const options = parseOptions(process.argv.slice(2));
@@ -142,6 +148,10 @@ const fixed = {
   closeTimeoutMs: 10_000,
   layoutIntervalMs: 300,
   layoutTailMs: 3_000,
+  /** The flood scenario's quiet pane: slow enough that every line stays on its screen. */
+  floodQuietRate: 5,
+  /** The flood pane's width alternates between these, inside its row of the tiled front window. */
+  floodWidths: [100, 140] as const,
   chattySwitchMs: 2_000,
   cpuTickMs: 1_000,
   window: { cols: 240, rows: 70 },
@@ -725,12 +735,12 @@ async function prefillHistory(fixture: Fixture) {
 type ClientFactory = (options: ManyPaneClientOptions) => ManyPaneClient;
 let createClient: ClientFactory;
 
-function newClient(fixture: Fixture, live: Live): ManyPaneClient {
+function newClient(fixture: Fixture, live: Live, manyPane = options.manyPane): ManyPaneClient {
   const client = createClient({
     address: fixture.address,
     selectedPane: fixture.target.pane,
     openTimeoutMs: fixed.openTimeoutMs,
-    manyPane: options.manyPane,
+    manyPane,
   });
   live.clients.add(client);
   return client;
@@ -1021,6 +1031,164 @@ async function scenarioLayout(fixture: Fixture, live: Live) {
         String(fixed.window.rows),
       );
       if (hasBack) fixture.tmux("select-layout", "-t", `=${fixture.session}:=back`, "tiled");
+    } catch (error) {
+      out.restoreError = message(error);
+    }
+  }
+  return out;
+}
+
+/** Lines of a decoded screen or a capture, without trailing blanks. */
+function screenLines(text: string): string[] {
+  const lines = text.split("\n").map((line) => line.trimEnd());
+  while (lines.length > 0 && lines.at(-1) === "") lines.pop();
+  return lines;
+}
+
+/**
+ * Flood layout case (#850, #976). The client offers 126. One front chatty
+ * pane prints at the flood rate, so a layout hold can pass 256 KiB for it.
+ * Every layout change resizes only that pane and its row neighbour in the
+ * tiled front window; a pane in the other row prints numbered lines slowly
+ * and never changes size. Then output stops, and the quiet pane's decoded
+ * screen must equal tmux's own and its line numbers must run without a gap.
+ */
+async function scenarioLayoutFlood(fixture: Fixture, live: Live, floodRate: number) {
+  const out: Record<string, unknown> = {
+    floodRate,
+    quietRate: fixed.floodQuietRate,
+    changes: plan.layoutChanges,
+    intervalMs: fixed.layoutIntervalMs,
+    tailMs: fixed.layoutTailMs,
+  };
+  const front = fixture
+    .tmux("list-panes", "-t", `=${fixture.session}:=front`, "-F", "#{pane_id} #{pane_top}")
+    .split("\n")
+    .map((line) => {
+      const [runtimePane, top] = line.split(" ");
+      return { runtimePane: runtimePane!, top: Number(top) };
+    });
+  const byRuntime = new Map(fixture.address.panes.map((pane) => [pane.runtimePane, pane]));
+  const rowOf = (pane: FleetPane) => front.find((row) => row.runtimePane === pane.runtimePane)?.top;
+  const flood = fixture.address.panes.find(
+    (pane) => pane.window === "front" && pane.role === "chatty",
+  );
+  if (!flood) throw new Error("no front chatty pane to flood");
+  const quiet = front
+    .filter((row) => row.top !== rowOf(flood))
+    .map((row) => byRuntime.get(row.runtimePane))
+    .find((pane): pane is FleetPane => pane !== undefined && pane.role !== "target");
+  if (!quiet) throw new Error("no pane outside the flood pane's row to keep quiet");
+  // Panes that share the flood pane's row change size with it; every other pane never does.
+  const resized = new Set(
+    front
+      .filter((row) => row.top === rowOf(flood))
+      .map((row) => byRuntime.get(row.runtimePane)?.pane)
+      .filter((pane): pane is string => pane !== undefined),
+  );
+  out.panes = { flood: flood.pane, quiet: quiet.pane, resized: [...resized] };
+  const respawn = (pane: FleetPane, command: string) =>
+    fixture.tmuxAsync("respawn-pane", "-k", "-t", pane.runtimePane, command);
+  const chatty = (rate: number, label: string) =>
+    paneCommand("chatty", { gate: fixture.gate, rate, cols: CHATTY_DEFAULTS.cols, label });
+  const client = newClient(fixture, live, true);
+  try {
+    await respawn(flood, chatty(floodRate, "flood"));
+    await respawn(quiet, chatty(fixed.floodQuietRate, "q"));
+    out.open = await openClient(client);
+    await sleep(1_000);
+    const before = client.counters();
+    const mark = markEvidence(fixture);
+    const steps: unknown[] = [];
+    for (let index = 0; index < plan.layoutChanges; index += 1) {
+      const width = fixed.floodWidths[index % fixed.floodWidths.length]!;
+      const step: Record<string, unknown> = { index, atMs: now(), width };
+      try {
+        await fixture.tmuxAsync("resize-pane", "-t", flood.runtimePane, "-x", String(width));
+      } catch (error) {
+        step.error = message(error);
+      }
+      steps.push(step);
+      await sleep(fixed.layoutIntervalMs);
+    }
+    await sleep(fixed.layoutTailMs);
+    await setChatty(fixture, false);
+    const after = client.counters();
+    const perPane = paneDelta(after, before);
+    const closes = after.closes.slice(before.closes.length);
+    const faults = after.paneFaults.slice(before.paneFaults.length);
+    const faultsByReason: Record<string, number> = {};
+    for (const fault of faults)
+      faultsByReason[fault.reason] = (faultsByReason[fault.reason] ?? 0) + 1;
+    const decoded = client.paneText(quiet.pane);
+    const captured = screenLines(fixture.tmux("capture-pane", "-p", "-t", quiet.runtimePane));
+    const numbers = (decoded === null ? [] : screenLines(decoded))
+      .map((line) => /^q (\d{8}) /u.exec(line)?.[1])
+      .filter((value): value is string => value !== undefined)
+      .map(Number);
+    const gaps = numbers.slice(1).filter((value, index) => value !== numbers[index]! + 1).length;
+    const probe = await client
+      .echo(fixture.target.pane, `MP${fixture.address.panes.length}F000Q`, fixed.echoTimeoutMs)
+      .catch((error: unknown) => ({ ok: false as const, error: message(error) }));
+    await fixture.tmuxAsync("send-keys", "-t", fixture.target.runtimePane, "Enter").catch(() => {});
+    const otherReseeded = Object.entries(perPane).filter(
+      ([pane, delta]) => !resized.has(pane) && delta.reseeds > 0,
+    );
+    Object.assign(out, {
+      steps,
+      closes: {
+        boundary: "counters().closes between the first change and the end of the tail",
+        count: closes.length,
+        list: closes,
+      },
+      seedsPerPane: perPane,
+      paneFaults: { count: faults.length, byReason: faultsByReason, list: faults },
+      floodPaneReseeds: { count: perPane[flood.pane]?.reseeds ?? 0 },
+      otherPanesReseeded: {
+        boundary:
+          "panes outside the flood pane's row (their size never changed) with a reseed in the window",
+        count: otherReseeded.length,
+        panes: otherReseeded.map(([pane]) => pane),
+      },
+      quietPane: {
+        boundary:
+          "after output stops: the client's decoded screen of the quiet pane against tmux capture-pane, and the run of its line numbers",
+        matchesTmux: decoded !== null && screenLines(decoded).join("\n") === captured.join("\n"),
+        lines: numbers.length,
+        gaps,
+      },
+      wire: diffWire(after.wire, before.wire),
+      postEcho: probe,
+      survived: {
+        boundary: "no close in the window AND one echo after the tail succeeds within 3 s",
+        value: closes.length === 0 && probe.ok === true,
+      },
+      daemon: daemonEvidence(fixture.tracePath, fixture.daemon, mark),
+    });
+  } catch (error) {
+    out.error = message(error);
+  } finally {
+    await closeClient(client, live).catch((error: unknown) => {
+      out.closeError = message(error);
+    });
+    try {
+      await respawn(flood, chatty(options.rate, "c-flood-restored"));
+      await respawn(
+        quiet,
+        paneCommand(
+          quiet.role,
+          quiet.role === "chatty"
+            ? {
+                gate: fixture.gate,
+                rate: options.rate,
+                cols: CHATTY_DEFAULTS.cols,
+                label: "c-quiet-restored",
+              }
+            : undefined,
+        ),
+      );
+      fixture.tmux("select-layout", "-t", `=${fixture.session}:=front`, "tiled");
+      await setChatty(fixture, true);
     } catch (error) {
       out.restoreError = message(error);
     }
@@ -1375,6 +1543,10 @@ async function runCount(count: number) {
       }
     });
     await step("layout", () => scenarioLayout(fixture!, live));
+    if (options.floodRate !== null) {
+      const floodRate = options.floodRate;
+      await step("layoutFlood", () => scenarioLayoutFlood(fixture!, live, floodRate));
+    }
     await setChatty(fixture, false);
     await step("steadyQuiet", async () => {
       const { client, out } = await scenarioSteadyAndEcho(fixture!, live, false);

@@ -230,6 +230,27 @@ export function comparablesOf(runs) {
       get(p, "layout.daemon.paneStreamTerminals")?.length,
     );
     add(`${n}/layout/daemonReseedSpans`, "count", get(p, "layout.daemon.terminalReseedSpans"));
+    // Only a run made with --flood-rate has this phase; a run without it adds nothing.
+    if (p?.layoutFlood) {
+      add(`${n}/layoutFlood/closes`, "count", get(p, "layoutFlood.closes.count"));
+      add(`${n}/layoutFlood/survived`, "flag", get(p, "layoutFlood.survived.value"));
+      add(
+        `${n}/layoutFlood/otherPanesReseeded`,
+        "count",
+        get(p, "layoutFlood.otherPanesReseeded.count"),
+      );
+      add(
+        `${n}/layoutFlood/floodPaneReseeds`,
+        "count",
+        get(p, "layoutFlood.floodPaneReseeds.count"),
+      );
+      add(`${n}/layoutFlood/quietPaneGaps`, "count", get(p, "layoutFlood.quietPane.gaps"));
+      add(
+        `${n}/layoutFlood/quietPaneMatchesTmux`,
+        "flag",
+        get(p, "layoutFlood.quietPane.matchesTmux"),
+      );
+    }
     if (run.probe) {
       // One sample per run: a single open is a tail draw, not a median.
       add(`${n}/probe/openMs`, "latency-tail", get(run.probe, "ready.openMs"));

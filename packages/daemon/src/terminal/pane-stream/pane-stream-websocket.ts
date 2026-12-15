@@ -4,6 +4,10 @@ import {
   TERMINAL_SURFACE_CAPABILITY_VERSION,
   type TerminalSurfaceReceiver,
 } from "@tmux-ide/contracts";
+import {
+  PANE_STREAM_PANE_FAULT_MAX_RETRY_MS,
+  type PaneStreamPaneFaultFrame,
+} from "@tmux-ide/contracts";
 import type {
   NativeSurfaceProviderRegistry,
   NativeSurfaceSession,
@@ -373,6 +377,10 @@ export interface PaneStreamAdmissionCoordinatorOptions {
    * pane's failure closes the stream at once.
    */
   readonly deferredPaneRetryDelaysMs?: readonly number[];
+  /** Capability 126: waits before a faulted pane is opened again; the last repeats. */
+  readonly paneReopenDelaysMs?: readonly number[];
+  /** Capability 126: how long one pane may wait on its own credit before it is reseeded. */
+  readonly paneBacklogDeadlineMs?: number;
   /** How long input waits for registered-window ownership to be read again. */
   readonly ownershipWaitMs?: number;
   /** Hard whole-socket ceiling; the ledger should stall panes far earlier. */
@@ -573,6 +581,8 @@ export class PaneStreamAdmissionCoordinator {
   readonly #drainTickMs: number;
   readonly #openRetryDelaysMs: readonly number[];
   readonly #deferredPaneRetryDelaysMs: readonly number[];
+  readonly #paneReopenDelaysMs: readonly number[];
+  readonly #paneBacklogDeadlineMs: number;
   readonly #ownershipWaitMs: number;
   readonly #maxSocketBufferedBytes: number;
   readonly #maxInputFrames: number;
@@ -617,6 +627,12 @@ export class PaneStreamAdmissionCoordinator {
     this.#openRetryDelaysMs = options.openRetryDelaysMs ?? PANE_STREAM_OPEN_RETRY_DELAYS_MS;
     this.#deferredPaneRetryDelaysMs =
       options.deferredPaneRetryDelaysMs ?? PANE_STREAM_DEFERRED_PANE_RETRY_DELAYS_MS;
+    this.#paneReopenDelaysMs =
+      options.paneReopenDelaysMs && options.paneReopenDelaysMs.length > 0
+        ? options.paneReopenDelaysMs
+        : PANE_STREAM_PANE_REOPEN_DELAYS_MS;
+    this.#paneBacklogDeadlineMs =
+      options.paneBacklogDeadlineMs ?? PANE_STREAM_PANE_BACKLOG_DEADLINE_MS;
     this.#ownershipWaitMs = options.ownershipWaitMs ?? PANE_STREAM_OWNERSHIP_WAIT_MS;
     this.#maxSocketBufferedBytes = boundedInteger(
       options.maxSocketBufferedBytes,
@@ -1032,6 +1048,8 @@ export class PaneStreamAdmissionCoordinator {
             drainTickMs: this.#drainTickMs,
             openRetryDelaysMs: this.#openRetryDelaysMs,
             deferredPaneRetryDelaysMs: this.#deferredPaneRetryDelaysMs,
+            paneReopenDelaysMs: this.#paneReopenDelaysMs,
+            paneBacklogDeadlineMs: this.#paneBacklogDeadlineMs,
             ownershipWaitMs: this.#ownershipWaitMs,
             maxSocketBufferedBytes: this.#maxSocketBufferedBytes,
             maxInputFrames: this.#maxInputFrames,
@@ -1266,6 +1284,8 @@ interface LiveConnectionOptions {
   readonly drainTickMs: number;
   readonly openRetryDelaysMs: readonly number[];
   readonly deferredPaneRetryDelaysMs: readonly number[];
+  readonly paneReopenDelaysMs: readonly number[];
+  readonly paneBacklogDeadlineMs: number;
   readonly ownershipWaitMs: number;
   readonly maxSocketBufferedBytes: number;
   readonly maxInputFrames: number;
@@ -1311,6 +1331,23 @@ export const PANE_STREAM_OPEN_RETRY_DELAYS_MS: readonly number[] = [150, 400];
  * app's 15 s wait for a hidden pane's state). Then the stream closes (#585).
  */
 export const PANE_STREAM_DEFERRED_PANE_RETRY_DELAYS_MS: readonly number[] = [1_000, 2_000, 4_000];
+/**
+ * Capability 126: a pane that did not open, or whose delivery was dropped
+ * again soon after it last opened, waits this long before the next try. The
+ * last wait repeats, so the backoff stops at 30 s and the tries go on while
+ * the stream lives.
+ */
+export const PANE_STREAM_PANE_REOPEN_DELAYS_MS: readonly number[] = [
+  1_000, 2_000, 4_000, 8_000, 16_000, 30_000,
+];
+/**
+ * Capability 126: a pane that waits this long on its own credit is dropped
+ * and opened again from a fresh seed. Under the hub's 5 s sink deadline, so
+ * the stream decides before the hub fails the sink.
+ */
+export const PANE_STREAM_PANE_BACKLOG_DEADLINE_MS = 3_000;
+/** A dropped pane whose delivery had lived this long starts its backoff afresh. */
+const PANE_REOPEN_STREAK_RESET_MS = 30_000;
 /** Input waits this long for ownership to be read again before the stream closes. */
 export const PANE_STREAM_OWNERSHIP_WAIT_MS = 2_000;
 /** At most this many input and geometry frames wait for it. */
@@ -1324,6 +1361,21 @@ interface PaneChannel {
    * a protocol error: the client could not know yet.
    */
   retiredInPlace?: boolean;
+  /**
+   * Capability 126: the pane has no delivery while the stream goes on; a
+   * `pane-fault` told the client why and when it is tried again.
+   */
+  faulted?: boolean;
+  /** Nonces of deliveries a fault ended: their late client frames are dropped. */
+  retiredNonces?: string[];
+  /** Drops in a row since the pane's delivery last lived 30 s. */
+  reopenStreak?: number;
+  deliveryOpenedAt?: number;
+  reopening?: boolean;
+  /** The wait of a reopen asked for while one was running; it starts after that one. */
+  reopenAgainInMs?: number;
+  /** Capability 126: the visibility the app last asked for; a reopen opens in it. */
+  wantedVisibility?: TerminalDeliveryVisibility;
   sub: MirrorSubscription | null;
   delivery: SessionRuntimeTerminalDeliveryConnection | null;
   deliveryAddress: {
@@ -1355,7 +1407,8 @@ interface PaneChannel {
 }
 
 interface QueuedSend {
-  readonly pane: string | null;
+  /** Null once the pane's tickets were forgotten (capability 126 drop). */
+  pane: string | null;
   remaining: number;
 }
 
@@ -1407,7 +1460,11 @@ export class PaneStreamLiveConnection {
   readonly #openRetryDelaysMs: readonly number[];
   /** Waits of `#deferPane`; a close ends them at once (#585). */
   readonly #deferralWaits = new Set<{ timer: ReturnType<typeof setTimeout>; wake: () => void }>();
+  /** The client offered capability 126: one pane's trouble stays in that pane. */
+  readonly #manyPane: boolean;
   readonly #deferredPaneRetryDelaysMs: readonly number[];
+  readonly #paneReopenDelaysMs: readonly number[];
+  readonly #paneBacklogDeadlineMs: number;
   readonly #ownershipWaitMs: number;
   readonly #maxSocketBufferedBytes: number;
   readonly #maxInputFrames: number;
@@ -1558,6 +1615,8 @@ export class PaneStreamLiveConnection {
     this.#drainTickMs = options.drainTickMs;
     this.#openRetryDelaysMs = options.openRetryDelaysMs;
     this.#deferredPaneRetryDelaysMs = options.deferredPaneRetryDelaysMs;
+    this.#paneReopenDelaysMs = options.paneReopenDelaysMs;
+    this.#paneBacklogDeadlineMs = options.paneBacklogDeadlineMs;
     this.#ownershipWaitMs = options.ownershipWaitMs ?? PANE_STREAM_OWNERSHIP_WAIT_MS;
     this.#maxSocketBufferedBytes = options.maxSocketBufferedBytes;
     this.#maxInputFrames = options.maxInputFrames;
@@ -1578,6 +1637,10 @@ export class PaneStreamLiveConnection {
         (version) =>
           version === PANE_STREAM_TOPOLOGY_IN_PLACE_CAPABILITY_VERSION ||
           version === PANE_STREAM_READER_TOPOLOGY_BUNDLE_CAPABILITY_VERSION,
+      ) === true;
+    this.#manyPane =
+      options.descriptor.terminalDelivery?.protocolVersions.includes(
+        PANE_STREAM_MANY_PANE_CAPABILITY_VERSION,
       ) === true;
     for (const pane of options.descriptor.panes) this.#panes.set(pane, newPaneChannel(pane));
   }
@@ -1981,18 +2044,25 @@ export class PaneStreamLiveConnection {
       const result = settled[index]!;
       return result.status === "rejected" ? [{ channel, error: result.reason as unknown }] : [];
     });
-    const deferrable =
-      deferred.length > 0 &&
-      deferred.length < channels.length &&
-      this.#deferredPaneRetryDelaysMs.length > 0 &&
+    // Capability 126: any pane that did not open is faulted and tried again,
+    // even every pane, and a held one too. A refusal still closes.
+    const faultable =
+      this.#manyPane &&
       opened.every(({ delivery }) => delivery.negotiation.accepted) &&
-      // A held pane is refused until its hold ends: deferred tries only
-      // repeat the refusal, so it closes at once with its hold (#872).
-      deferred.every(
-        ({ error }) =>
-          !(error instanceof SessionRuntimeControllerLeaseError) &&
-          !(error instanceof MirrorPaneHeldError),
-      );
+      deferred.every(({ error }) => !(error instanceof SessionRuntimeControllerLeaseError));
+    const deferrable =
+      faultable ||
+      (deferred.length > 0 &&
+        deferred.length < channels.length &&
+        this.#deferredPaneRetryDelaysMs.length > 0 &&
+        opened.every(({ delivery }) => delivery.negotiation.accepted) &&
+        // A held pane is refused until its hold ends: deferred tries only
+        // repeat the refusal, so it closes at once with its hold (#872).
+        deferred.every(
+          ({ error }) =>
+            !(error instanceof SessionRuntimeControllerLeaseError) &&
+            !(error instanceof MirrorPaneHeldError),
+        ));
     if (
       this.#closed ||
       (!deferrable &&
@@ -2077,7 +2147,14 @@ export class PaneStreamLiveConnection {
         Number(visibleAtDelivery.has(left.channel.semanticPaneId)),
     );
     await this.#publishOpenedDeliveries(opened);
-    if (deferrable)
+    if (faultable)
+      for (const { channel, error } of deferred) {
+        const fault = this.#openFault(error, 0);
+        if (!fault) continue;
+        this.#sendPaneFault(channel, fault);
+        void this.#reopenPane(binding, offer, channel, fault.retryInMs);
+      }
+    else if (deferrable)
       for (const { channel, error } of deferred)
         void this.#deferPane(binding, offer, channel, error);
     this.#closeIfAllPanesGone();
@@ -2149,6 +2226,158 @@ export class PaneStreamLiveConnection {
     if (!gone()) this.#fail("pane-delivery-open-failed", error, channel.semanticPaneId);
   }
 
+  /** The fault for a pane whose open failed; null for a refusal, which closes. */
+  #openFault(
+    error: unknown,
+    attempt: number,
+  ): Omit<PaneStreamPaneFaultFrame, "type" | "pane"> | null {
+    if (error instanceof SessionRuntimeControllerLeaseError) return null;
+    if (error instanceof MirrorPaneHeldError)
+      return {
+        reason: "held",
+        why: error.hold.why,
+        retryInMs: Math.min(
+          PANE_STREAM_PANE_FAULT_MAX_RETRY_MS,
+          Math.max(1, Math.ceil(error.hold.retryInMs)),
+        ),
+      };
+    return { reason: "open-failed", retryInMs: this.#reopenDelay(attempt) };
+  }
+
+  #reopenDelay(attempt: number): number {
+    const delays = this.#paneReopenDelaysMs;
+    return Math.min(
+      PANE_STREAM_PANE_FAULT_MAX_RETRY_MS,
+      delays[Math.min(attempt, delays.length - 1)] ?? 0,
+    );
+  }
+
+  #sendPaneFault(
+    channel: PaneChannel,
+    fault: Omit<PaneStreamPaneFaultFrame, "type" | "pane">,
+  ): void {
+    channel.faulted = true;
+    logger.info("pane-stream", "pane faulted", {
+      session: this.#descriptor.sessionName,
+      clientId: this.#clientId,
+      pane: channel.semanticPaneId,
+      ...fault,
+    });
+    this.#sendFrame(null, { type: "pane-fault", pane: channel.semanticPaneId, ...fault });
+  }
+
+  /** A wait that a close ends at once. */
+  #pause(delayMs: number): Promise<void> {
+    if (delayMs <= 0) return Promise.resolve();
+    return new Promise<void>((resolve) => {
+      const wait = {
+        timer: setTimeout(() => {
+          this.#deferralWaits.delete(wait);
+          resolve();
+        }, delayMs),
+        wake: resolve,
+      };
+      wait.timer.unref?.();
+      this.#deferralWaits.add(wait);
+    });
+  }
+
+  /**
+   * Capability 126: a pane without a delivery is opened again after `delayMs`
+   * and announced like a pane added in place. Each failed try is a new
+   * `pane-fault` with the next wait; the tries go on while the stream lives.
+   */
+  async #reopenPane(
+    binding: SessionRuntimePaneStreamTransportBinding,
+    offer: NonNullable<PaneStreamLeaseDescriptor["terminalDelivery"]>,
+    channel: PaneChannel,
+    delayMs: number,
+  ): Promise<void> {
+    if (channel.reopening) {
+      // A drop while this pane's reopen still replays: reopen again after it.
+      channel.reopenAgainInMs = delayMs;
+      return;
+    }
+    channel.reopening = true;
+    const gone = () =>
+      this.#closed || channel.closed || this.#panes.get(channel.semanticPaneId) !== channel;
+    try {
+      for (let attempt = 1; ; attempt += 1) {
+        await this.#pause(delayMs);
+        if (gone()) return;
+        let entry: OpenedPaneDelivery;
+        try {
+          entry = await this.#openPaneDelivery(binding, offer, channel, false);
+        } catch (cause) {
+          if (gone()) return;
+          const fault = this.#openFault(cause, attempt);
+          if (!fault) {
+            this.#fail("pane-delivery-open-failed", cause, channel.semanticPaneId);
+            return;
+          }
+          this.#sendPaneFault(channel, fault);
+          delayMs = fault.retryInMs;
+          continue;
+        }
+        if (gone()) {
+          await entry.delivery.close().catch(() => undefined);
+          return;
+        }
+        if (!entry.delivery.negotiation.accepted || this.#deliveryIdentityChanged(entry)) {
+          await entry.delivery.close().catch(() => undefined);
+          this.#failTopologyChanged();
+          return;
+        }
+        channel.faulted = false;
+        await this.#publishOpenedDeliveries([entry]);
+        return;
+      }
+    } finally {
+      channel.reopening = false;
+      const again = channel.reopenAgainInMs;
+      channel.reopenAgainInMs = undefined;
+      if (again !== undefined && !gone()) void this.#reopenPane(binding, offer, channel, again);
+    }
+  }
+
+  /**
+   * Capability 126: drop one pane's delivery that fell behind or whose sink
+   * failed, tell the client, and open it again from a fresh seed. At once the
+   * first time; again soon after, with the reopen backoff.
+   */
+  #dropPane(channel: PaneChannel, reason: "backlog" | "sink-failed"): void {
+    const delivery = channel.delivery;
+    if (this.#closed || channel.closed || !delivery) return;
+    if (
+      channel.deliveryOpenedAt !== undefined &&
+      this.#now() - channel.deliveryOpenedAt >= PANE_REOPEN_STREAK_RESET_MS
+    )
+      channel.reopenStreak = 0;
+    const streak = channel.reopenStreak ?? 0;
+    channel.reopenStreak = streak + 1;
+    const retryInMs = streak === 0 ? 0 : this.#reopenDelay(streak - 1);
+    const pane = channel.semanticPaneId;
+    const nonce = channel.deliveryAddress?.deliveryNonce;
+    if (nonce) channel.retiredNonces = [...(channel.retiredNonces ?? []), nonce].slice(-8);
+    channel.delivery = null;
+    channel.deliveryAddress = null;
+    channel.graphicsAnnounced = false;
+    channel.graphicsQueue = [];
+    channel.graphicsServed = new Map();
+    // The pane's tickets go with its delivery; bytes still in the socket no
+    // longer count against the reopened pane.
+    this.#ledger.forgetPane(this.#clientId, pane);
+    for (const queued of this.#sendQueue) if (queued.pane === pane) queued.pane = null;
+    const waiters = this.#semanticDrainWaiters.get(pane);
+    this.#semanticDrainWaiters.delete(pane);
+    for (const resolve of waiters ?? []) resolve();
+    void delivery.close().catch(() => undefined);
+    this.#sendPaneFault(channel, { reason, retryInMs });
+    const binding = this.#sessionRuntimeBinding;
+    const offer = this.#descriptor.terminalDelivery;
+    if (binding && offer) void this.#reopenPane(binding, offer, channel, retryInMs);
+  }
+
   /** Open one pane's delivery; its messages wait until the pane is announced. */
   async #openPaneDelivery(
     binding: SessionRuntimePaneStreamTransportBinding,
@@ -2159,6 +2388,7 @@ export class PaneStreamLiveConnection {
     const pending: TerminalDeliveryServerMessage[] = [];
     let ready = false;
     let negotiated = false;
+    let mine: SessionRuntimeTerminalDeliveryConnection | null = null;
     // #585: a failed open is tried again (150 ms, 400 ms) before the stream
     // closes; this applies to a pane added in place too.
     const open = () => {
@@ -2170,6 +2400,16 @@ export class PaneStreamLiveConnection {
         (message) => {
           if (!ready && !(negotiated && message.type === "terminal.delivery.fault"))
             pending.push(message);
+          // Capability 126: a delivery a fault ended sends nothing more.
+          else if (this.#manyPane && channel.delivery !== mine) return;
+          // Capability 126: the hub ended this delivery for falling too far
+          // behind and asks for a fresh snapshot; reopen the pane alone.
+          else if (
+            this.#manyPane &&
+            message.type === "terminal.delivery.fault" &&
+            message.reason === "state-too-large"
+          )
+            this.#dropPane(channel, "backlog");
           else return this.#sendTerminalDelivery(channel.semanticPaneId, message);
         },
         this.#descriptor.workspaceName,
@@ -2178,9 +2418,11 @@ export class PaneStreamLiveConnection {
           ? [
               {
                 manyPane: true,
-                ...(this.#manyPaneAtOpen.has(channel.semanticPaneId)
-                  ? { initialVisibility: this.#manyPaneAtOpen.get(channel.semanticPaneId)! }
-                  : {}),
+                ...(channel.wantedVisibility
+                  ? { initialVisibility: channel.wantedVisibility }
+                  : this.#manyPaneAtOpen.has(channel.semanticPaneId)
+                    ? { initialVisibility: this.#manyPaneAtOpen.get(channel.semanticPaneId)! }
+                    : {}),
               },
             ]
           : []),
@@ -2195,6 +2437,7 @@ export class PaneStreamLiveConnection {
           (error) => error instanceof MirrorPaneHeldError,
         )
       : await open();
+    mine = delivery;
     return {
       channel,
       delivery,
@@ -2239,14 +2482,17 @@ export class PaneStreamLiveConnection {
       // publication boundary so an invalid negotiation cannot leak a nonce.
       if (!delivery.negotiation.accepted) continue;
       channel.delivery = delivery;
+      channel.deliveryOpenedAt = this.#now();
       void delivery.closed?.then((reason) => {
         if (
           reason === "sink-failed" &&
           !this.#closed &&
           !channel.closed &&
           channel.delivery === delivery
-        )
-          this.close(1013, "output-backpressure");
+        ) {
+          if (this.#manyPane) this.#dropPane(channel, "sink-failed");
+          else this.close(1013, "output-backpressure");
+        }
       });
       channel.deliveryAddress = {
         workspaceName: this.#descriptor.workspaceName,
@@ -2265,13 +2511,16 @@ export class PaneStreamLiveConnection {
     // Every observer can now subscribe without waiting behind another pane's
     // seed/backpressure. Readiness is negotiation only; canonical seeds still
     // gate pane input and visible activation at the consumer.
-    for (const { channel, pending, markReady } of opened) {
+    for (const { channel, delivery, pending, markReady } of opened) {
       if (this.#closed || channel.closed) continue;
       // Keep live arrivals in the same FIFO while replay yields for credit.
       // Array iteration includes messages appended during those awaits; only
       // switch to direct delivery once the entire staged queue is drained.
-      for (const message of pending)
+      for (const message of pending) {
+        // Capability 126: a fault during the replay ends it.
+        if (this.#manyPane && channel.delivery !== delivery) break;
         await this.#sendTerminalDelivery(channel.semanticPaneId, message);
+      }
       pending.length = 0;
       markReady();
       this.#startGraphics(channel);
@@ -2734,10 +2983,24 @@ export class PaneStreamLiveConnection {
     // pane-close (or any other pane's next semantic delivery) from surfacing.
     if (!this.#ledger.isStalled(this.#clientId, pane)) return Promise.resolve();
     return new Promise((resolve) => {
+      let deadline: ReturnType<typeof setTimeout> | null = null;
       const waiters = this.#semanticDrainWaiters.get(pane) ?? [];
-      waiters.push(resolve);
+      waiters.push(() => {
+        if (deadline) clearTimeout(deadline);
+        resolve();
+      });
       this.#semanticDrainWaiters.set(pane, waiters);
       this.#ensureDrainTick();
+      // Capability 126: a pane still waiting on its own credit at the deadline
+      // is dropped and reseeded; its siblings keep their credit. Credit that
+      // comes back resolves the wait and clears the deadline.
+      const channel = this.#panes.get(pane);
+      if (!this.#manyPane || !channel?.delivery) return;
+      const delivery = channel.delivery;
+      deadline = setTimeout(() => {
+        if (channel.delivery === delivery) this.#dropPane(channel, "backlog");
+      }, this.#paneBacklogDeadlineMs);
+      deadline.unref?.();
     });
   }
 
@@ -3126,9 +3389,18 @@ export class PaneStreamLiveConnection {
     const opened = settled.flatMap((result) =>
       result.status === "fulfilled" ? [result.value] : [],
     );
+    // Capability 126: an added pane whose delivery does not open joins the
+    // set faulted and is tried again; a refusal of authority still fails.
+    const unopened = channels.flatMap((channel, index) => {
+      const result = settled[index]!;
+      return result.status === "rejected" ? [{ channel, error: result.reason as unknown }] : [];
+    });
+    const faultUnopened =
+      this.#manyPane &&
+      unopened.every(({ error }) => !(error instanceof SessionRuntimeControllerLeaseError));
     if (
       this.#closed ||
-      opened.length !== channels.length ||
+      (!faultUnopened && opened.length !== channels.length) ||
       opened.some((entry) => this.#deliveryIdentityChanged(entry))
     ) {
       await Promise.all(opened.map(({ delivery }) => delivery.close().catch(() => undefined)));
@@ -3187,6 +3459,13 @@ export class PaneStreamLiveConnection {
       windowLinks: snapshot.windowLinks,
     });
     await this.#publishOpenedDeliveries(opened);
+    if (faultUnopened)
+      for (const { channel, error } of unopened) {
+        const fault = this.#openFault(error, 0);
+        if (!fault) continue;
+        this.#sendPaneFault(channel, fault);
+        void this.#reopenPane(binding, offer, channel, fault.retryInMs);
+      }
     return "applied";
   }
 
@@ -3676,6 +3955,14 @@ export class PaneStreamLiveConnection {
       return;
     }
     if (frame.type === "terminal-delivery-visibility") {
+      const named = this.#panes.get(frame.pane);
+      if (this.#manyPane && named?.retiredNonces?.includes(frame.deliveryNonce)) {
+        // The app asked before it saw the pane's new delivery: the pane
+        // reopens in that state, or takes it now if it reopened already.
+        named.wantedVisibility = frame.visibility;
+        named.delivery?.setVisibility(frame.visibility);
+        return;
+      }
       const channel = this.#deliveryChannel(
         {
           workspaceName: frame.workspaceName,
@@ -3689,6 +3976,7 @@ export class PaneStreamLiveConnection {
         this.#manyPaneAtOpen !== null,
       );
       if (!channel) return;
+      channel.wantedVisibility = frame.visibility;
       channel.delivery!.setVisibility(frame.visibility);
       return;
     }
@@ -4004,6 +4292,8 @@ export class PaneStreamLiveConnection {
       expected.deliveryNonce !== address.deliveryNonce ||
       (expected.incarnation === null && !unseeded)
     ) {
+      // Capability 126: a frame for a delivery a fault ended was on its way.
+      if (this.#manyPane && channel?.retiredNonces?.includes(address.deliveryNonce)) return null;
       this.#failProtocol("protocol-error");
       return null;
     }
@@ -4138,6 +4428,12 @@ export class PaneStreamLiveConnection {
     }
     const channel = this.#panes.get(pane);
     if (channel?.retiredInPlace) return;
+    // Capability 126: a key for a faulted pane is dropped, and its sequence
+    // number is spent, so the pane's next key after it reopens is in order.
+    if (this.#manyPane && channel?.faulted) {
+      channel.nextInputSeq = Math.max(channel.nextInputSeq, seq + 1);
+      return;
+    }
     const semanticDelivery = this.#descriptor.terminalDelivery !== null;
     if (
       !channel ||

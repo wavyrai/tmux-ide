@@ -490,3 +490,55 @@ fn a_retire_with_no_paste_cut_reports_none() {
     drop(response);
     peer.join().unwrap();
 }
+
+/// Capability 126: a faulted selected pane takes no input, locally; another
+/// pane's fault never blocks it, and the update names the faulted panes.
+#[test]
+fn a_faulted_selected_pane_refuses_input_and_a_sibling_fault_does_not() {
+    let (mut c, observed, response, peer) = fixture();
+    let fault =
+        |pane: &str| json!({"type":"pane-fault","pane":pane,"reason":"backlog","retryInMs":0});
+    let faulted = |c: &mut Controller, pane: &str| {
+        let deadline = Instant::now() + Duration::from_secs(3);
+        loop {
+            let update = c.poll(1).unwrap();
+            if update.faulted.contains_key(pane) {
+                return;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "the fault of {pane} never arrived"
+            );
+            thread::sleep(Duration::from_millis(1));
+        }
+    };
+    let source = c.selectable("left").unwrap();
+    // The sibling faults: input to the selected pane still goes out.
+    response.send(fault("right")).unwrap();
+    c.input("left", &source, Input::Text("a".into()), 0)
+        .unwrap();
+    assert_eq!(
+        observed.recv_timeout(Duration::from_secs(3)).unwrap()["type"],
+        "input"
+    );
+    faulted(&mut c, "right");
+    assert!(c.input_ready(), "a sibling's fault blocked input");
+    response.send(fault("left")).unwrap();
+    c.input("left", &source, Input::Text("b".into()), 0)
+        .unwrap();
+    assert_eq!(
+        observed.recv_timeout(Duration::from_secs(3)).unwrap()["type"],
+        "input"
+    );
+    // The selected pane faults: its input is refused here, never sent.
+    faulted(&mut c, "left");
+    assert!(!c.input_ready(), "a faulted pane took input");
+    assert!(
+        c.input("left", &source, Input::Text("c".into()), 0)
+            .is_err()
+    );
+    assert!(observed.try_recv().is_err());
+    c.retire();
+    drop(response);
+    peer.join().unwrap();
+}

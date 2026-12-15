@@ -29,6 +29,8 @@ import {
   PaneStreamSeedBatchFrameSchemaZ,
   PaneStreamServerFrameSchemaZ,
   PaneStreamTopologyFrameSchemaZ,
+  PaneStreamPaneFaultFrameSchemaZ,
+  PANE_STREAM_PANE_FAULT_REASONS,
   PANE_STREAM_PANE_HELD_CLOSE_CODE,
   paneHeldCloseReason,
   readPaneHeldCloseReason,
@@ -865,5 +867,40 @@ describe("a held pane's close (#872)", () => {
       retryInMs: 600_000,
       why: "failed",
     });
+  });
+});
+
+describe("a pane's fault (capability 126)", () => {
+  const fault = { type: "pane-fault", pane: "pane.two", reason: "open-failed", retryInMs: 4000 };
+
+  it("names the pane, why, and when the daemon tries again", () => {
+    expect(PANE_STREAM_PANE_FAULT_REASONS).toEqual([
+      "open-failed",
+      "held",
+      "backlog",
+      "sink-failed",
+    ]);
+    expect(PaneStreamServerFrameSchemaZ.parse(fault)).toEqual(fault);
+    expect(PaneStreamPaneFaultFrameSchemaZ.parse({ ...fault, retryInMs: 0 }).retryInMs).toBe(0);
+  });
+
+  it("carries a hold's why only with reason held", () => {
+    expect(
+      PaneStreamServerFrameSchemaZ.safeParse({ ...fault, reason: "held", why: "too-large" })
+        .success,
+    ).toBe(true);
+    expect(PaneStreamServerFrameSchemaZ.safeParse({ ...fault, why: "failed" }).success).toBe(false);
+  });
+
+  it("refuses an unknown reason, a bad retry time, and extra fields", () => {
+    for (const bad of [
+      { ...fault, reason: "other" },
+      { ...fault, retryInMs: -1 },
+      { ...fault, retryInMs: 1.5 },
+      { ...fault, retryInMs: 600_001 },
+      { ...fault, pane: "" },
+      { ...fault, extra: 1 },
+    ])
+      expect(PaneStreamServerFrameSchemaZ.safeParse(bad).success).toBe(false);
   });
 });

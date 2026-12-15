@@ -174,6 +174,8 @@ pub(super) fn label(state: &State, id: &str) -> String {
         .map(|label| {
             if state.unavailable_panes.iter().any(|p| p == id) {
                 format!("{label} — {UNAVAILABLE}")
+            } else if let Some((_, note)) = state.faulted_panes.iter().find(|(p, _)| p == id) {
+                format!("{label} — {note}")
             } else {
                 label
             }
@@ -182,6 +184,26 @@ pub(super) fn label(state: &State, id: &str) -> String {
 }
 /// A pane whose source the daemon closed keeps its last frame, read-only.
 pub(super) const UNAVAILABLE: &str = "unavailable";
+/// Capability 126: a faulted pane's header note: why its delivery stopped and
+/// when the daemon opens it again. Its last frame stays, read-only.
+pub(super) fn fault_note(fault: &herdr_client::tmux_stream::PaneFault) -> String {
+    use herdr_client::tmux_stream::{PaneFaultReason, PaneHoldWhy};
+    let why = match (fault.reason, fault.why) {
+        (PaneFaultReason::OpenFailed, _) => "did not open",
+        (PaneFaultReason::Held, Some(PaneHoldWhy::TooLarge)) => "too large to read",
+        (PaneFaultReason::Held, _) => "failed to read",
+        (PaneFaultReason::Backlog, _) => "fell behind",
+        (PaneFaultReason::SinkFailed, _) => "delivery failed",
+    };
+    if fault.retry_in_ms == 0 {
+        format!("{UNAVAILABLE}, {why}; reopening")
+    } else {
+        format!(
+            "{UNAVAILABLE}, {why}; trying again in {} s",
+            fault.retry_in_ms.div_ceil(1_000)
+        )
+    }
+}
 fn current_header(
     view: &SnapshotView,
     request: u64,

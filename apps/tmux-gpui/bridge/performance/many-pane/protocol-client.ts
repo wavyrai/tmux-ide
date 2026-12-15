@@ -93,6 +93,7 @@ import {
 } from "../../../../../packages/daemon-client/src/pane-stream-client.ts";
 import type {
   ClientCounters,
+  PaneFaultRecord,
   EchoSample,
   ManyPaneClient,
   ManyPaneClientOptions,
@@ -274,6 +275,7 @@ export function createManyPaneClient(
   const negotiatedEncodings = new Map<string, string>();
   const visibilityLog: VisibilityRecord[] = [];
   const faults: string[] = [];
+  const paneFaults: PaneFaultRecord[] = [];
   let offeredVersions: number[] | null = null;
   let redeemInUpgrade: boolean | null = null;
   let selection: ManyPaneClientDiagnostics["selection"] = null;
@@ -727,6 +729,17 @@ export function createManyPaneClient(
           current.onProgress?.();
         },
         onTerminalGraphics: () => undefined,
+        // The daemon reopens a faulted pane; its next terminal-delivery-ready
+        // goes to onNegotiated, which starts that pane's decoder afresh.
+        onPaneFault: (frame) => {
+          paneFaults.push({
+            atMs: performance.now(),
+            pane: frame.pane,
+            reason: frame.reason,
+            retryInMs: frame.retryInMs,
+          });
+          current.decoders.delete(frame.pane);
+        },
         onFault: (error) => fault(error.message),
       },
       descriptor,
@@ -841,12 +854,19 @@ export function createManyPaneClient(
     wire: { ...wire },
     panes: Object.fromEntries([...paneCounters].map(([pane, counter]) => [pane, { ...counter }])),
     closes: [...closes],
+    paneFaults: [...paneFaults],
   });
+
+  const paneText = (pane: string): string | null => {
+    const decode = stream?.decoders.get(pane);
+    return decode?.seeded ? gridText(decode) : null;
+  };
 
   return {
     open,
     echo,
     counters,
+    paneText,
     close,
     diagnostics: () => ({
       offeredVersions,

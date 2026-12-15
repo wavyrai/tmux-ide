@@ -113,3 +113,34 @@ test("comparablesOf turns a missing path or NaN into null, which fails", () => {
   const result = compareReports(report(metrics), report(metrics));
   assert.equal(result.failures, metrics.length);
 });
+
+test("flood metrics appear only for a run that has the flood phase", () => {
+  const plain = { panes: 4, protocol: {} };
+  assert.equal(
+    comparablesOf([plain]).some((entry) => entry.id.includes("layoutFlood")),
+    false,
+  );
+  const flooded = {
+    panes: 4,
+    protocol: {
+      layoutFlood: {
+        closes: { count: 0 },
+        survived: { value: true },
+        otherPanesReseeded: { count: 0 },
+        floodPaneReseeds: { count: 2 },
+        quietPane: { gaps: 0, matchesTmux: true },
+      },
+    },
+  };
+  const ids = comparablesOf([flooded])
+    .filter((entry) => entry.id.includes("layoutFlood"))
+    .map((entry) => [entry.id, entry.value]);
+  assert.deepEqual(ids, [
+    ["N4/layoutFlood/closes", 0],
+    ["N4/layoutFlood/survived", true],
+    ["N4/layoutFlood/otherPanesReseeded", 0],
+    ["N4/layoutFlood/floodPaneReseeds", 2],
+    ["N4/layoutFlood/quietPaneGaps", 0],
+    ["N4/layoutFlood/quietPaneMatchesTmux", true],
+  ]);
+});

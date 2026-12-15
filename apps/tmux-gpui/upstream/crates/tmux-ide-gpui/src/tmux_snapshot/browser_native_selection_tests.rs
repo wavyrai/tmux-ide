@@ -21,6 +21,14 @@ fn fixture_with_batch_ack(
     with_authority: bool,
     batch_ack: bool,
 ) -> (Active, State, mpsc::Receiver<Value>, thread::JoinHandle<()>) {
+    fixture_with_frames(with_authority, batch_ack, Vec::new())
+}
+/// The fixture, with `extra` frames sent after the window's layout.
+pub(super) fn fixture_with_frames(
+    with_authority: bool,
+    batch_ack: bool,
+    extra: Vec<Value>,
+) -> (Active, State, mpsc::Receiver<Value>, thread::JoinHandle<()>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     let (tx, rx) = mpsc::channel();
@@ -70,6 +78,9 @@ fn fixture_with_batch_ack(
         send(
             json!({"type":"layout","semanticWindowId":"window","currentWindow":true,"cols":9,"rows":2,"zoomed":false,"paneBorderStatus":"off","panes":[{"pane":"left","left":0,"top":0,"width":4,"height":2,"active":true},{"pane":"right","left":5,"top":0,"width":4,"height":2,"active":false}]}),
         );
+        for frame in extra {
+            send(frame);
+        }
         let mut pending_inputs = Vec::new();
         while let Ok(message) = socket.read() {
             if let tungstenite::Message::Text(text) = message {
@@ -538,3 +549,36 @@ fn the_transports_admission_ends_the_outcome() {
 
 #[path = "browser_native_worker_exit_tests.rs"]
 mod worker_exit;
+
+/// Capability 126: a fault the daemon sends for one pane reaches the state
+/// its header reads, and the other pane keeps taking input.
+#[test]
+fn a_pane_fault_reaches_the_header_state_and_input_stays_with_the_healthy_pane() {
+    let (mut active, mut state, _observed, peer) = fixture_with_frames(
+        true,
+        false,
+        vec![
+            json!({"type":"pane-fault","pane":"right","reason":"held","why":"too-large","retryInMs":12000}),
+        ],
+    );
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while state.faulted_panes.is_empty() {
+        active.poll(&mut state, true, 1).unwrap();
+        assert!(
+            Instant::now() < deadline,
+            "the fault never reached the browser state"
+        );
+        thread::sleep(Duration::from_millis(1));
+    }
+    assert_eq!(
+        state.faulted_panes,
+        [(
+            "right".to_owned(),
+            "unavailable, too large to read; trying again in 12 s".to_owned()
+        )]
+    );
+    assert!(state.unavailable_panes.is_empty());
+    assert!(state.input_ready, "the healthy selected pane lost input");
+    active.controller.retire();
+    peer.join().unwrap();
+}
