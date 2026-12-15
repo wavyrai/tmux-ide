@@ -422,7 +422,10 @@ export interface SessionRuntimePaneStreamTransportBinding {
     offer: TerminalDeliveryOffer,
     onMessage: (message: TerminalDeliveryServerMessage) => void | Promise<void>,
     deliveryWorkspaceName?: string,
-    options?: { readonly initialVisibility?: TerminalDeliveryVisibility },
+    options?: {
+      readonly manyPane?: boolean;
+      readonly initialVisibility?: TerminalDeliveryVisibility;
+    },
   ): Promise<SessionRuntimeTerminalDeliveryConnection>;
   submitIntent(
     operationId: string,
@@ -2170,8 +2173,16 @@ export class PaneStreamLiveConnection {
           else return this.#sendTerminalDelivery(channel.semanticPaneId, message);
         },
         this.#descriptor.workspaceName,
-        ...(this.#manyPaneAtOpen?.has(channel.semanticPaneId)
-          ? [{ initialVisibility: this.#manyPaneAtOpen.get(channel.semanticPaneId)! }]
+        // Capability 126 (#975): the hub applies 126 exactly when this stream does.
+        ...(this.#manyPaneAtOpen
+          ? [
+              {
+                manyPane: true,
+                ...(this.#manyPaneAtOpen.has(channel.semanticPaneId)
+                  ? { initialVisibility: this.#manyPaneAtOpen.get(channel.semanticPaneId)! }
+                  : {}),
+              },
+            ]
           : []),
       );
     };

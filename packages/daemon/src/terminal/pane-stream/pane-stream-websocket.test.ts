@@ -6837,14 +6837,24 @@ describe("redemption carried by the upgrade request (attach-rtt)", () => {
 
 describe("capability 126: pane states at open and the buffer-pressure ladder (#975)", () => {
   function manyPaneHarness(onScreen: (pane: string) => boolean = () => true) {
-    const opened: Array<{ pane: string; args: number; visibility: string | undefined }> = [];
+    const opened: Array<{
+      pane: string;
+      args: number;
+      visibility: string | undefined;
+      manyPane: boolean | undefined;
+    }> = [];
     const pressure: string[] = [];
     const visibilities: string[] = [];
     const h = harness({
       maxSocketBufferedBytes: 100_000,
       openTerminalDelivery: async (pane, _offer, onMessage, _workspace, ...rest) => {
-        const options = rest[0] as { initialVisibility?: string } | undefined;
-        opened.push({ pane, args: 4 + rest.length, visibility: options?.initialVisibility });
+        const options = rest[0] as { initialVisibility?: string; manyPane?: boolean } | undefined;
+        opened.push({
+          pane,
+          args: 4 + rest.length,
+          visibility: options?.initialVisibility,
+          manyPane: options?.manyPane,
+        });
         h.deliveryListeners.set(pane, onMessage as (message: never) => void);
         return {
           negotiation: {
@@ -6892,11 +6902,20 @@ describe("capability 126: pane states at open and the buffer-pressure ladder (#9
       "pane.editor": "visible",
       "pane.shell": "hidden",
     });
+    // The hub applies 126 exactly when this stream does (review round 1).
+    expect(opened.map((open) => open.manyPane)).toEqual([true, true]);
   });
 
   it("opens every pane as today, with no options, without a 126 lease", async () => {
     const { h, opened } = manyPaneHarness();
     await connect(h, { semanticDelivery: true });
+    await vi.waitFor(() => expect(opened).toHaveLength(2));
+    expect(opened.map((open) => open.args)).toEqual([4, 4]);
+  });
+
+  it("opens every pane as today, with no options, when 126 is offered without a selection", async () => {
+    const { h, opened } = manyPaneHarness();
+    await connect(h, { semanticDelivery: true, protocolVersions: [1, 126] });
     await vi.waitFor(() => expect(opened).toHaveLength(2));
     expect(opened.map((open) => open.args)).toEqual([4, 4]);
   });

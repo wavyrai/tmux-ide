@@ -137,6 +137,7 @@ function rig() {
     offer: TerminalDeliveryOffer,
     initialVisibility?: "visible" | "background" | "hidden",
     client = "stream",
+    selection = true,
   ): Promise<TerminalDeliveryConnection> => {
     const messages: TerminalDeliveryServerMessage[] = [];
     inbox.set(pane, messages);
@@ -149,7 +150,7 @@ function rig() {
       },
       undefined,
       undefined,
-      initialVisibility ? { initialVisibility } : {},
+      { manyPane: selection, ...(initialVisibility ? { initialVisibility } : {}) },
     );
   };
   const envelopes = (pane: string) =>
@@ -308,6 +309,24 @@ describe("capability 126: visible, warm and status panes (#975)", () => {
     expect(warm.onScreen!()).toBe(false);
   });
 
+  it("a client that offers 126 without a many-pane selection gets today's path (review round 1)", async () => {
+    // The pane stream applies 126 only with a selection; the hub must agree,
+    // or such a client gets released sources and the warm cap with no ladder.
+    const { open, envelopes, owner, made } = rig();
+    const connection = await open("pane-a", MANY_PANE, "hidden", "stream", false);
+    await settle();
+    expect(made).toEqual(["pane-a"]);
+    owner("pane-a")!.emit(seed("pane-a", 0));
+    await settle();
+    expect(envelopes("pane-a")).toHaveLength(1);
+    connection.ack(ack(envelopes("pane-a")[0]!));
+    connection.setVisibility("hidden");
+    await settle();
+    expect(owner("pane-a")!.closes).toBe(0);
+    expect(connection.pressure).toBeUndefined();
+    expect(connection.onScreen).toBeUndefined();
+  });
+
   it("offers no pressure or on-screen hooks without 126", async () => {
     const { open } = rig();
     const connection = await open("pane-a", TODAY);
@@ -377,7 +396,7 @@ describe("capability 126: the scroll operation in binary patches (#975)", () => 
     rows: alternate.grid.map((line, index) => ({ index, row: line })),
   });
 
-  async function run(protocolVersions: number[], next = scrolled) {
+  async function run(protocolVersions: number[], next = scrolled, selection = true) {
     const { hub, owner } = rig();
     const messages: TerminalDeliveryServerMessage[] = [];
     const connection = await hub.open(
@@ -387,6 +406,9 @@ describe("capability 126: the scroll operation in binary patches (#975)", () => 
       (message) => {
         messages.push(message);
       },
+      undefined,
+      undefined,
+      { manyPane: selection },
     );
     if (!connection.negotiation.accepted) throw new Error("expected negotiation");
     let state = createTerminalDeliveryClientState(
@@ -439,6 +461,13 @@ describe("capability 126: the scroll operation in binary patches (#975)", () => 
 
   it("sends today's client today's patch: every row, no scroll", async () => {
     const { patch, hash } = await run([1, 109]);
+    expect(patch.scroll).toBeUndefined();
+    expect(patch.rows).toHaveLength(3);
+    expect(hash).toBe(hashTerminalReplicaSnapshot(after));
+  });
+
+  it("sends no scroll to a client that offers 126 without a many-pane selection", async () => {
+    const { patch, hash } = await run([1, 109, 126], scrolled, false);
     expect(patch.scroll).toBeUndefined();
     expect(patch.rows).toHaveLength(3);
     expect(hash).toBe(hashTerminalReplicaSnapshot(after));

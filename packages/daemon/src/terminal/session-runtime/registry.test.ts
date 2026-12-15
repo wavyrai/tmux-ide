@@ -1605,6 +1605,9 @@ describe("parking through the real owner and channel (perf F2)", () => {
         (message) => {
           messages.push(message);
         },
+        undefined,
+        // The pane stream sets this for a stream with a many-pane selection.
+        { manyPane: offer.includes(126) },
       );
       await vi.waitFor(() =>
         expect(messages.some((message) => message.type === "terminal.delivery")).toBe(true),
@@ -1643,7 +1646,7 @@ describe("parking through the real owner and channel (perf F2)", () => {
           messages.push(message);
         },
         undefined,
-        { initialVisibility: "hidden" },
+        { manyPane: true, initialVisibility: "hidden" },
       );
       await new Promise((resolve) => setTimeout(resolve, 50));
       // A status pane: negotiated, never seeded.

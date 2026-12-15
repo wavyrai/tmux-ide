@@ -181,6 +181,12 @@ export interface TerminalDeliveryConvergenceSnapshot {
 
 /** Capability 126 (#975): how a pane opens; status (`hidden`) is not seeded. */
 export interface TerminalDeliveryOpenOptions {
+  /**
+   * The stream carries a many-pane selection, the pane stream's own 126 gate.
+   * 126 applies only with it and 126 in the offer, so a client gets all of
+   * 126 or none of it.
+   */
+  readonly manyPane?: boolean;
   readonly initialVisibility?: TerminalDeliveryVisibility;
 }
 
@@ -565,8 +571,11 @@ export class SessionRuntimeTerminalDeliveryHub {
     // Public delivery identity is independent of the exact native source session.
     const address = WorkspaceIdSchemaZ.parse(deliveryWorkspaceName);
     const offer = TerminalDeliveryOfferSchemaZ.parse(offerInput);
-    // Capability 126 (#975): a pane may open warm or as a status pane.
-    const manyPane = offer.protocolVersions.includes(PANE_STREAM_MANY_PANE_CAPABILITY_VERSION);
+    // Capability 126 (#975): a pane may open warm or as a status pane. Only a
+    // stream with a many-pane selection gets 126, as on the pane stream.
+    const manyPane =
+      options.manyPane === true &&
+      offer.protocolVersions.includes(PANE_STREAM_MANY_PANE_CAPABILITY_VERSION);
     const initialVisibility = manyPane
       ? TerminalDeliveryVisibilitySchemaZ.parse(options.initialVisibility ?? "visible")
       : "visible";
