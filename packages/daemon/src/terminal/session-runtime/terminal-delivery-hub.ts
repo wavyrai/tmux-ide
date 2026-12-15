@@ -143,11 +143,11 @@ export const TERMINAL_DELIVERY_RESUME_HOLD_MS = 60_000;
 /** #978: the most bases held at once; a newer one replaces the oldest. */
 export const TERMINAL_DELIVERY_MAX_RESUME_BASES = 2 * MAX_PANES;
 /**
- * #978: estimated heap bytes per held cell (a cell object and its share of its
- * row), for `resumeBaseBytes`. Rows a held base shares with a live pane are
- * counted too, so the estimate is an upper bound.
+ * #978: estimated heap bytes per held cell, for `resumeBaseBytes`: a cell
+ * object and its share of its row measured 72-74 bytes on Node 24. Rows a held
+ * base shares with the pane's owner are counted too, so this is an upper bound.
  */
-export const TERMINAL_DELIVERY_RESUME_BYTES_PER_CELL = 120;
+export const TERMINAL_DELIVERY_RESUME_BYTES_PER_CELL = 80;
 
 export interface TerminalDeliveryMetrics {
   /** Unique delivery subscribers, independent of their pane count. */

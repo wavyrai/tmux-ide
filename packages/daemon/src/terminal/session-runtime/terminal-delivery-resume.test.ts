@@ -484,8 +484,8 @@ describe("#978: the resume cursor on a new socket", () => {
   it("counts held bases and their estimated bytes, and drops them all when the hub closes", async () => {
     const test = rig();
     await acknowledgedThenClosed(test);
-    // 2 columns x 1 row at 120 estimated bytes a cell.
-    expect(test.hub.metrics()).toMatchObject({ resumeBases: 1, resumeBaseBytes: 240 });
+    // 2 columns x 1 row at 80 estimated bytes a cell.
+    expect(test.hub.metrics()).toMatchObject({ resumeBases: 1, resumeBaseBytes: 160 });
     await test.hub.close();
     expect(test.hub.metrics()).toMatchObject({ resumeBases: 0, resumeBaseBytes: 0 });
     expect(test.pending(60_000)).toBe(0);
