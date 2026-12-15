@@ -441,12 +441,46 @@ describe("#978: a pane that scrolled a deep history while away comes back as a p
     ]);
   });
 
-  // Known case: when no client keeps the pane, the hub drops its state and the
-  // owner reseeds it on the next open. A seed rebuilds every row object, and
-  // historyTrim proves a history shift by row identity only, so a reseeded
-  // history that also trimmed at the cap (a pane at tmux's history-limit) comes
-  // back as a seed. Without a trim the by-value proof holds and it patches.
-  it.skip("resumed from a lost ACK at the history cap, after the owner reseeded the pane", async () => {
+  // No client keeps the pane, so the hub drops its state and the owner reseeds
+  // it on the next open (a parked owner's thaw): equal rows, new objects. The
+  // trim at tmux's history-limit is then proved by row value, not identity.
+  it("on the same socket at the history cap, after the owner rebuilt its rows (Home, then back)", async () => {
+    const test = rig();
+    test.shell.print(1_500);
+    const viewer = await test.open();
+    await test.drain(viewer);
+    await test.watch(viewer, 200);
+    test.shell.cap = test.shell.history.length;
+    const before = viewer.commits.length;
+    viewer.connection.setVisibility("hidden");
+    await settle();
+    test.shell.print(50);
+    test.shell.recapture();
+    test.owner.commit();
+    viewer.connection.setVisibility("visible");
+    await test.drain(viewer);
+    expect(since(viewer, before).map(([frame]) => frame)).toEqual(["patch"]);
+  });
+
+  it("without partial history (no 122), at the history cap after the owner rebuilt its rows", async () => {
+    const test = rig();
+    test.shell.print(1_500);
+    const viewer = await test.open({}, undefined, COMPLETE);
+    await test.drain(viewer);
+    await test.watch(viewer, 200);
+    test.shell.cap = test.shell.history.length;
+    const before = viewer.commits.length;
+    viewer.connection.setVisibility("hidden");
+    await settle();
+    test.shell.print(50);
+    test.shell.recapture();
+    test.owner.commit();
+    viewer.connection.setVisibility("visible");
+    await test.drain(viewer);
+    expect(since(viewer, before).map(([frame]) => frame)).toEqual(["patch"]);
+  });
+
+  it("resumed from a lost ACK at the history cap, after the owner reseeded the pane", async () => {
     const test = rig();
     test.shell.print(1_500);
     const viewer = await test.open();

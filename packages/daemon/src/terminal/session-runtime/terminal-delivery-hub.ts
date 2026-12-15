@@ -2370,6 +2370,7 @@ export class SessionRuntimeTerminalDeliveryHub {
                   (snapshot.grid.length + snapshot.history.length) * snapshot.cols,
                 ),
                 proof: { cells: TERMINAL_DELIVERY_PROOF_CELLS },
+                trimByValue: true,
               }
             : legacyDiffLimits(),
         );
@@ -2765,6 +2766,7 @@ export class SessionRuntimeTerminalDeliveryHub {
             (full.grid.length + full.history.length - loadedDepth()) * full.cols,
           ),
           proof: { cells: TERMINAL_DELIVERY_PROOF_CELLS },
+          trimByValue: true,
         }
       : legacyDiffLimits();
     if (baselineFull && baselineRecord!.update.incarnation === target.update.incarnation) {
@@ -2774,7 +2776,7 @@ export class SessionRuntimeTerminalDeliveryHub {
           : { ...baselineFull, history: baselineFull.history.slice(client.historyUnloadedRows) };
       // A trim takes unloaded rows first. The rows still unloaded must be the
       // same row objects, so their commitment updates in O(trim).
-      const trim = historyTrim(baselineFull.history, full.history);
+      const trim = historyTrim(baselineFull.history, full.history, limits.trimByValue);
       const kept = Math.max(0, client.historyUnloadedRows - trim);
       let same = kept <= full.history.length;
       for (let index = 0; same && index < kept; index++)
@@ -3758,12 +3760,15 @@ function semanticSelectionObservationFromError(
 interface DiffLimits {
   readonly patchCells: number;
   readonly proof: { cells: number };
+  /** Find a history trim by row value when no row object is shared (126). */
+  readonly trimByValue: boolean;
 }
 
 function legacyDiffLimits(): DiffLimits {
   return {
     patchCells: TERMINAL_COMPACT_COOPERATIVE_SEED_CELLS,
     proof: { cells: TERMINAL_COMPACT_COOPERATIVE_SEED_CELLS },
+    trimByValue: false,
   };
 }
 
@@ -3797,7 +3802,7 @@ function semanticPayload(
   // append-only history is proved here; trim/reflow and changed dimensions
   // retain the full seed boundary. Equality includes wrapped and all cells.
   const snapshot = target.state.snapshot;
-  const trim = baseline ? historyTrim(baseline.history, snapshot.history) : 0;
+  const trim = baseline ? historyTrim(baseline.history, snapshot.history, limits.trimByValue) : 0;
   if (
     baseline &&
     baselineIncarnation === update.incarnation &&
@@ -3932,9 +3937,45 @@ function scrollPatch(
 function historyTrim(
   baseline: TerminalReplicaSnapshot["history"],
   target: TerminalReplicaSnapshot["history"],
+  byValue = false,
 ): number {
   const first = target[0];
   if (first === undefined || baseline[0] === first) return 0;
+  const byIdentity = historyTrimByIdentity(baseline, target, first);
+  if (byIdentity > 0 || !byValue) return byIdentity;
+  return historyTrimByValue(baseline, target, first);
+}
+
+/**
+ * #978: a trim as a reseeded history shows it: the rows are equal but no row
+ * object is shared (a parked owner reseeds on thaw). It only proposes a trim:
+ * the first row and the last retained row must match, and the callers prove
+ * every retained row by value within their proof budget, else they seed. A
+ * scan stops at a row's first differing cell, so it costs a few cells a row.
+ */
+function historyTrimByValue(
+  baseline: TerminalReplicaSnapshot["history"],
+  target: TerminalReplicaSnapshot["history"],
+  first: TerminalReplicaRow,
+): number {
+  if (terminalReplicaRowsEqual(baseline[0]!, first)) return 0;
+  let candidates = 0;
+  for (let trim = 1; trim < baseline.length; trim++) {
+    if (!terminalReplicaRowsEqual(baseline[trim]!, first)) continue;
+    if (++candidates > 4) return 0;
+    const retained = baseline.length - trim;
+    if (retained > target.length) continue;
+    if (terminalReplicaRowsEqual(baseline[baseline.length - 1]!, target[retained - 1]!))
+      return trim;
+  }
+  return 0;
+}
+
+function historyTrimByIdentity(
+  baseline: TerminalReplicaSnapshot["history"],
+  target: TerminalReplicaSnapshot["history"],
+  first: TerminalReplicaRow,
+): number {
   // A shared row object (a blank row) can recur; prove at most a few shifts.
   let candidates = 0;
   for (let trim = 1; trim < baseline.length; trim++) {
