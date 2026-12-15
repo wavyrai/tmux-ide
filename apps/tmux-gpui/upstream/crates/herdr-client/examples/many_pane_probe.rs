@@ -4,13 +4,18 @@
 //! acked and drained. Speaks the many-pane contract
 //! (apps/tmux-gpui/bridge/performance/many-pane/contract.ts): ProbeStart then
 //! ProbeCommand lines on stdin, ProbeLine JSON on stdout. Never prints cells,
-//! tickets or tokens.
+//! tickets or tokens. With `sshTarget` (#984) it reaches the daemon through
+//! the app's SSH route instead of the local daemon record.
 use herdr_client::{
     tmux_control::{Input, Lifetime},
     tmux_controller::{self, Controller},
-    tmux_daemon::{LocalDaemon, TerminalSelection},
+    tmux_daemon::{
+        self, CatalogAction, CatalogResult, CatalogSource, CatalogWorker, LocalDaemon,
+        PreparedStream, TerminalSelection, WorkspaceInventory,
+    },
     tmux_handoff::{Handoff, ServerScope},
     tmux_native_session::{self, surfaces},
+    tmux_ssh::{SshTarget, TransportError},
     tmux_stream::{self, MAX_PANES, PaneStream, ViewerMode},
 };
 use serde::Deserialize;
@@ -30,7 +35,11 @@ const IDLE: Duration = Duration::from_millis(5);
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Start {
-    daemon_record_path: String,
+    /// Required without `ssh_target`; never read with it.
+    daemon_record_path: Option<String>,
+    /// The SSH destination of the route the app takes to a remote machine
+    /// (#984); `ssh` resolves from PATH, as in the app.
+    ssh_target: Option<String>,
     server_id: String,
     generation: String,
     live_session_id: String,
@@ -135,27 +144,26 @@ impl surfaces::Driver for NoSurfaces {
     fn close(&mut self) {}
 }
 
-/// Discover, select the server and attach as the app's Open stage does; fall
-/// back to an issue with the app's selection when the attach brings no stream
-/// for the target pane.
-fn open(start: &Start) -> Result<(Handoff, &'static str), Closed> {
-    let daemon = Arc::new(LocalDaemon::discover(Path::new(&start.daemon_record_path))?);
-    daemon.list_servers()?;
-    let client = daemon.select_server(&ServerScope {
-        server_id: start.server_id.clone(),
-        generation: start.generation.clone(),
-    })?;
-    let attached =
-        client.attach_session(&start.live_session_id, Some(&start.target_pane), MAX_PANES)?;
-    if attached.workspace_name != start.workspace_name {
+/// What an open brings back on either route, before the probe picks a stream.
+struct Opened {
+    workspace_name: String,
+    inventory: WorkspaceInventory,
+    stream: Option<Box<PreparedStream>>,
+}
+
+/// The attach's stream when it is for the target pane, else the selection the
+/// app's rule issues: the target's window when the session has more panes
+/// than one stream carries.
+fn choose(start: &Start, opened: Opened) -> Result<Result<Handoff, TerminalSelection>, Closed> {
+    if opened.workspace_name != start.workspace_name {
         return Err(Closed("workspace-mismatch"));
     }
-    if let Some(stream) = attached.stream
+    if let Some(stream) = opened.stream
         && stream.selected == start.target_pane
     {
-        return Ok((stream.handoff, "attach"));
+        return Ok(Ok(stream.handoff));
     }
-    let inventory = attached.inventory;
+    let inventory = opened.inventory;
     let window = inventory
         .windows
         .as_ref()
@@ -165,15 +173,164 @@ fn open(start: &Start) -> Result<(Handoff, &'static str), Closed> {
                 .iter()
                 .find(|w| w.panes.contains(&start.target_pane))
         });
-    let selection = TerminalSelection {
-        workspace_name: attached.workspace_name,
+    Ok(Err(TerminalSelection {
+        workspace_name: opened.workspace_name,
         live_session_id: start.live_session_id.clone(),
         selected_pane: start.target_pane.clone(),
         visible_panes: window.map_or(inventory.panes.clone(), |w| w.panes.clone()),
         mode: ViewerMode::Interactive,
         window: window.map(|w| w.id.clone()),
+    }))
+}
+
+fn scope(start: &Start) -> ServerScope {
+    ServerScope {
+        server_id: start.server_id.clone(),
+        generation: start.generation.clone(),
+    }
+}
+
+/// Discover, select the server and attach as the app's Open stage does; fall
+/// back to an issue with the app's selection when the attach brings no stream
+/// for the target pane.
+fn open_local(start: &Start, record: &str) -> Result<(Handoff, &'static str), Closed> {
+    let daemon = Arc::new(LocalDaemon::discover(Path::new(record))?);
+    daemon.list_servers()?;
+    let client = daemon.select_server(&scope(start))?;
+    let attached =
+        client.attach_session(&start.live_session_id, Some(&start.target_pane), MAX_PANES)?;
+    let opened = Opened {
+        workspace_name: attached.workspace_name,
+        inventory: attached.inventory,
+        stream: attached.stream,
     };
-    Ok((client.issue_terminal(&selection)?, "issue"))
+    match choose(start, opened)? {
+        Ok(handoff) => Ok((handoff, "attach")),
+        Err(selection) => Ok((client.issue_terminal(&selection)?, "issue")),
+    }
+}
+
+/// The SSH route (#984): the app's catalog worker on a remote source, as the
+/// app drives a machine (`browser_native_local.rs` `start_remote`). The source
+/// owns the `ssh -L` forward the streams dial, so it lives until the run ends.
+/// Dropping it retires the worker and stops the forward, as the app's shutdown
+/// does; the daemon behind it stays up.
+struct Remote {
+    worker: Option<CatalogWorker>,
+    source: CatalogSource,
+}
+impl Remote {
+    fn connect(target: &str) -> Result<Self, Closed> {
+        let target = SshTarget::parse(target).map_err(|_| Closed("bad-start"))?;
+        let source = CatalogSource::remote(target, None);
+        Ok(Self {
+            worker: Some(CatalogWorker::spawn_source(source.clone())?),
+            source,
+        })
+    }
+    /// One worker action, answered before `deadline`.
+    fn run(&mut self, action: CatalogAction, deadline: Instant) -> Result<CatalogResult, Closed> {
+        let worker = self.worker.as_mut().ok_or(Closed("probe-error"))?;
+        worker.submit(action)?;
+        loop {
+            if let Some(result) = worker.poll()? {
+                return result.map_err(remote_closed);
+            }
+            if Instant::now() >= deadline {
+                worker.cancel();
+                return Err(Closed("open-timeout"));
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+    /// The first action runs `RemoteTransport::connect`: discovery over ssh,
+    /// the app's forward, and the identity proof on the forwarded socket. The
+    /// attach dials and proves the stream's socket the same way.
+    fn open(&mut self, start: &Start) -> Result<(Handoff, &'static str), Closed> {
+        let deadline = Instant::now() + OPEN_TIMEOUT;
+        self.run(CatalogAction::Servers, deadline)?;
+        let attach = CatalogAction::Attach {
+            scope: scope(start),
+            live_session_id: start.live_session_id.clone(),
+            preferred: Some(start.target_pane.clone()),
+            max_panes: MAX_PANES,
+        };
+        let CatalogResult::Attached {
+            workspace_name,
+            panes,
+            windows,
+            stream,
+        } = self.run(attach, deadline)?
+        else {
+            return Err(Closed("probe-error"));
+        };
+        let opened = Opened {
+            workspace_name,
+            inventory: WorkspaceInventory { panes, windows },
+            stream,
+        };
+        let selection = match choose(start, opened)? {
+            Ok(handoff) => return Ok((handoff, "attach")),
+            Err(selection) => selection,
+        };
+        let issue = CatalogAction::Issue {
+            scope: scope(start),
+            selection,
+            retry_asked_by_person: false,
+        };
+        match self.run(issue, deadline)? {
+            CatalogResult::Issued(handoff) => Ok((*handoff, "issue")),
+            _ => Err(Closed("probe-error")),
+        }
+    }
+}
+impl Drop for Remote {
+    fn drop(&mut self) {
+        if let Some(worker) = self.worker.take() {
+            let retired = worker.retire();
+            let until = Instant::now() + Duration::from_secs(3);
+            while !retired.is_finished() && Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
+        if let Err(error) = self.source.shutdown() {
+            eprintln!("many-pane probe: ssh route shutdown: {error}");
+        }
+    }
+}
+
+/// A remote failure's token names the SSH stage that failed. The error's own
+/// text goes to stderr; it never carries the descriptor's token.
+fn remote_closed(error: tmux_daemon::Error) -> Closed {
+    eprintln!("many-pane probe: {error}");
+    Closed(match &error {
+        tmux_daemon::Error::Remote(inner) => match **inner {
+            TransportError::Discovery(_) => "ssh-discovery",
+            TransportError::Tunnel(_) => "ssh-tunnel",
+            TransportError::Connection(_) => "ssh-connection",
+            TransportError::Timeout => "ssh-timeout",
+            TransportError::Cancelled => "cancelled",
+        },
+        tmux_daemon::Error::Retired => "cancelled",
+        _ => "probe-error",
+    })
+}
+
+/// The run's route: the local daemon record, or with `sshTarget` the app's
+/// SSH route, which never reads the record.
+fn open(start: &Start) -> Result<(Handoff, &'static str, Option<Remote>), Closed> {
+    match (&start.ssh_target, &start.daemon_record_path) {
+        (Some(target), _) => {
+            let mut remote = Remote::connect(target)?;
+            let (handoff, path) = remote.open(start)?;
+            Ok((handoff, path, Some(remote)))
+        }
+        (None, Some(record)) => {
+            let (handoff, path) = open_local(start, record)?;
+            Ok((handoff, path, None))
+        }
+        (None, None) => Err(Closed("bad-start")),
+    }
 }
 
 enum Phase {
@@ -314,10 +471,13 @@ fn run() -> Result<(), Closed> {
     let first = lines.recv().map_err(|_| Closed("no-start"))??;
     let start: Start = serde_json::from_slice(&first).map_err(|_| Closed("bad-start"))?;
     let started = Instant::now();
-    let (handoff, path) = open(&start)?;
+    // Dropped after the probe: the controller's streams dial its forward.
+    let (handoff, path, remote) = open(&start)?;
     eprintln!(
-        "many-pane probe: stream via {path}, native surfaces {}",
-        handoff.native_surfaces
+        "many-pane probe: {} route, stream via {path}, native surfaces {}, many-pane {}",
+        if remote.is_some() { "ssh" } else { "local" },
+        handoff.native_surfaces,
+        handoff.many_pane
     );
     let panes: Vec<String> = handoff.descriptor.panes.clone();
     // With 126 granted (#975) only the selected window's panes are seeded on
@@ -437,6 +597,8 @@ fn run() -> Result<(), Closed> {
         }
     }
     probe.controller.retire();
+    // The forward ends before `done`, so the harness's cleanup finds no ssh.
+    drop(remote);
     eprintln!("many-pane probe: commits per pane {commits:?}");
     emit(json!({"type":"done"}));
     Ok(())
@@ -445,7 +607,7 @@ fn run() -> Result<(), Closed> {
 fn main() {
     // #975: TMUX_IDE_RUNTIME_MODE=performance and TMUX_IDE_MANY_PANE_PREVIEW=1
     // make this client offer capability 126, as the app does.
-    herdr_client::tmux_daemon::enable_many_pane_preview_from(|name| std::env::var(name).ok());
+    tmux_daemon::enable_many_pane_preview_from(|name| std::env::var(name).ok());
     if let Err(Closed(reason)) = run() {
         emit(json!({"type":"closed","reason":reason}));
         std::process::exit(1);
