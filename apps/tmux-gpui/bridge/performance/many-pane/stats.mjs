@@ -380,3 +380,36 @@ export function comparablesOf(runs) {
   }
   return out;
 }
+
+/**
+ * The daemon's recoveries in a runtime-trace excerpt, per pane and per reason
+ * (#990). A recovery ends in exactly one terminal-mirror-flow-converged or
+ * -nonconverged span, which carries the pane and the reason the daemon
+ * captured it again (mirrorReseedReason). A span without a reason counts
+ * under "unknown": a daemon from before #990 records none.
+ *
+ * @param {Iterable<Record<string, unknown>>} records parsed trace lines
+ */
+export function reseedReasons(records) {
+  /** @type {Record<string, Record<string, number>>} */
+  const byPane = {};
+  /** @type {Record<string, number>} */
+  const byReason = {};
+  let total = 0;
+  for (const record of records) {
+    if (
+      record.operation !== "terminal-mirror-flow-converged" &&
+      record.operation !== "terminal-mirror-flow-nonconverged"
+    )
+      continue;
+    const delivery = /** @type {Record<string, unknown>} */ (record.terminalDelivery ?? {});
+    const pane = typeof delivery.semanticPaneId === "string" ? delivery.semanticPaneId : "unknown";
+    const reason =
+      typeof delivery.mirrorReseedReason === "string" ? delivery.mirrorReseedReason : "unknown";
+    const paneReasons = (byPane[pane] ??= {});
+    paneReasons[reason] = (paneReasons[reason] ?? 0) + 1;
+    byReason[reason] = (byReason[reason] ?? 0) + 1;
+    total += 1;
+  }
+  return { total, byReason, byPane };
+}
