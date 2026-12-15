@@ -367,9 +367,12 @@ describe("#978: the resume cursor on a new socket", () => {
   it("holds nothing for a client whose last word was a NACK (a reseed is required)", async () => {
     const { hub, open, owner } = rig();
     const { connection, envelopes } = await open("pane-a");
+    // Another client keeps revision 2 as its base, so the hub keeps its record.
+    const other = await open("pane-a", { client: "other" });
     owner("pane-a").emit(seed("pane-a", 2, 1));
     await settle();
     connection.ack(ack(envelopes()[0]!));
+    other.connection.ack(ack(other.envelopes()[0]!));
     owner("pane-a").emit(seed("pane-a", 3, 0));
     await settle();
     const patch = envelopes()[1]!;
@@ -412,6 +415,19 @@ describe("#978: the resume cursor on a new socket", () => {
     });
     expect(first.connection.resumed).toEqual({ revision: 2, hash: old.hash });
     expect(second.connection.resumed).toBeUndefined();
+  });
+
+  it("seeds when the pane is behind the held base", async () => {
+    const test = rig();
+    const cursor = await acknowledgedThenClosed(test);
+    const other = await test.open("pane-a", { client: "other" });
+    test.owner("pane-a").emit(seed("pane-a", 1, 0));
+    await settle();
+    expect(frames(other.envelopes)).toEqual([["seed", null, 1]]);
+    const { connection, envelopes } = await test.open("pane-a", { resume: cursor });
+    await settle();
+    expect(frames(envelopes)).toEqual([["seed", null, 1]]);
+    expect(connection.resumed).toBeUndefined();
   });
 
   it("holds nothing for a client the hub faulted", async () => {

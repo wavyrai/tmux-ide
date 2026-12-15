@@ -883,7 +883,6 @@ export class SessionRuntimeTerminalDeliveryHub {
       client.reseedRequired ||
       client.retireAfterDrain ||
       client.captureUnavailable ||
-      client.projectionBaseline !== null ||
       client.baselineRevision < 0 ||
       client.baselineHash === null
     )
