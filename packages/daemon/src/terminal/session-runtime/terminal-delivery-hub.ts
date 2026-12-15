@@ -2732,8 +2732,8 @@ export class SessionRuntimeTerminalDeliveryHub {
    * Capability 122: the client's partial view of `target`. Its unloaded rows
    * follow the baseline's (a trim takes unloaded rows first); a seed carries
    * the newest TERMINAL_DELIVERY_HISTORY_TAIL_ROWS rows (none on the alternate
-   * screen) or, after a reseed, as many rows as the client held. The full
-   * canonical hash still verifies: the commitment covers the rest.
+   * screen) or, after a reseed without 126, as many rows as the client held.
+   * The full canonical hash still verifies: the commitment covers the rest.
    */
   #partialRepresentation(
     client: ClientState,
@@ -2748,22 +2748,23 @@ export class SessionRuntimeTerminalDeliveryHub {
         : pane.revisions.get(client.baselineRevision);
     const baselineFull = baselineRecord?.state.snapshot ?? null;
     const tail = full.modes.alternateScreen ? 0 : TERMINAL_DELIVERY_HISTORY_TAIL_ROWS;
-    const loadedDepth = () =>
-      Math.max(
-        0,
-        full.history.length -
-          Math.max(tail, client.baselineRevision >= 0 ? client.historyLoadedRows : 0),
-      );
+    const heldRows = client.baselineRevision >= 0 ? client.historyLoadedRows : 0;
+    const depthKeeping = (rows: number) => Math.max(0, full.history.length - Math.max(tail, rows));
+    // The unloaded rows of a seed. #978: under 126 a seed carries the tail, as
+    // on a fresh open, however many rows the client had loaded through 122;
+    // it reloads older rows on demand. Before 126 a reseed keeps its depth.
+    const seedDepth = () => depthKeeping(client.manyPane ? 0 : heldRows);
     let unloadedRows: number;
     let unloaded: TerminalDeliveryHistoryCommitment | null = null;
     let baseline: TerminalReplicaSnapshot | null = null;
-    // #978: under 126 a patch up to the seed it replaces, within the patch
-    // bound, and rows rebuilt by a reseed are proved by value within a budget.
+    // #978: under 126 a patch up to a seed of the rows the client holds,
+    // within the patch bound, and rows rebuilt by a reseed are proved by value
+    // within a budget.
     const limits: DiffLimits = client.manyPane
       ? {
           patchCells: Math.min(
             TERMINAL_DELIVERY_MAX_PATCH_CELLS,
-            (full.grid.length + full.history.length - loadedDepth()) * full.cols,
+            (full.grid.length + full.history.length - depthKeeping(heldRows)) * full.cols,
           ),
           proof: { cells: TERMINAL_DELIVERY_PROOF_CELLS },
           trimByValue: true,
@@ -2801,13 +2802,13 @@ export class SessionRuntimeTerminalDeliveryHub {
                 baselineFull.history.slice(0, Math.min(trim, client.historyUnloadedRows)),
               );
       } else {
-        // Not a proved trim (a reflow, a clear): a seed that keeps the depth
-        // the client held. A patch could not grow the unloaded rows.
-        unloadedRows = loadedDepth();
+        // Not a proved trim (a reflow, a clear): a seed at the seed depth. A
+        // patch could not grow the unloaded rows.
+        unloadedRows = seedDepth();
         baseline = null;
       }
     } else {
-      unloadedRows = loadedDepth();
+      unloadedRows = seedDepth();
     }
     // A client that holds everything and stays complete keeps the canonical
     // patch; otherwise diff the partial views (never the full-history patch).
@@ -2832,11 +2833,10 @@ export class SessionRuntimeTerminalDeliveryHub {
           limits,
         )
       : semanticSeed(view);
-    // #978: a seed goes at the depth the patch bound assumed (the rows the
-    // client held, or the tail), not at the depth a proved trim kept: after a
-    // long dwell that is every row the pane printed meanwhile.
-    if (client.manyPane && baseline && plain.frame === "seed" && unloadedRows < loadedDepth()) {
-      unloadedRows = loadedDepth();
+    // #978: a seed goes at the tail, not at the depth a proved trim kept:
+    // after a long dwell that is every row the pane printed meanwhile.
+    if (client.manyPane && baseline && plain.frame === "seed" && unloadedRows < seedDepth()) {
+      unloadedRows = seedDepth();
       unloaded = null;
       view = viewAt(unloadedRows);
       plain = semanticSeed(view);

@@ -609,3 +609,50 @@ describe("#978: a pane that scrolled a deep history while away comes back as a p
     expect(since(viewer, before).map(([frame]) => frame)).toEqual(["seed"]);
   });
 });
+
+describe("#978: a seed that replaces a patch carries the 122 tail, not the rows the client loaded", () => {
+  // The client opens on 1,500 rows and loads the 200-row tail; then it watches
+  // 1,000 more lines print, so it holds 1,200 loaded rows.
+  const deep = async (options: TerminalDeliveryOpenOptions = {}) => {
+    const test = rig();
+    test.shell.print(1_500);
+    const viewer = await test.open(options);
+    await test.drain(viewer);
+    await test.watch(viewer, 1_000);
+    expect(viewer.state.canonicalSnapshot!.history.length).toBe(1_200);
+    return { test, viewer };
+  };
+
+  it("under 126, after a dwell that printed past the patch bound", async () => {
+    const { test, viewer } = await deep();
+    const before = viewer.commits.length;
+    viewer.connection.setVisibility("hidden");
+    await settle();
+    // 1,700 rows of 40 cells: past TERMINAL_DELIVERY_MAX_PATCH_CELLS.
+    test.shell.print(1_700);
+    viewer.connection.setVisibility("visible");
+    await test.drain(viewer);
+    expect(1_700 * COLS).toBeGreaterThan(TERMINAL_DELIVERY_MAX_PATCH_CELLS);
+    const back = since(viewer, before);
+    expect(back.map(([frame]) => frame)).toEqual(["seed"]);
+    expect(viewer.state.canonicalSnapshot!.history.length).toBe(200);
+    expect(viewer.state.historyUnloaded!.rows).toBe(1_500 + 1_000 + 1_700 - 200);
+    const tailSeedBytes = await seedBytesFor(test, 200);
+    expect(back[0]![2]).toBeLessThan(tailSeedBytes * 1.25);
+  }, 30_000);
+
+  it("without 126, a reseed keeps the rows the client loaded", async () => {
+    const { test, viewer } = await deep({ manyPane: false });
+    const before = viewer.commits.length;
+    viewer.connection.setVisibility("hidden");
+    await settle();
+    // Rows rebuilt from a capture: not a proved trim without 126, so a seed.
+    test.shell.print(50);
+    test.shell.recapture();
+    test.owner.commit();
+    viewer.connection.setVisibility("visible");
+    await test.drain(viewer);
+    expect(since(viewer, before).map(([frame]) => frame)).toEqual(["seed"]);
+    expect(viewer.state.canonicalSnapshot!.history.length).toBe(1_200);
+  }, 30_000);
+});
