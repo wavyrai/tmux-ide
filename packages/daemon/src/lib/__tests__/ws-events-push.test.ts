@@ -748,4 +748,27 @@ describe("one fleet observer per registered server (#979)", () => {
     socket.disconnect();
     expect(await _pollServerFleetObserversForTests()).toEqual([]);
   });
+
+  it("replaces an observer whose server came back with a new generation", async () => {
+    let servers = [online(DEFAULT, "Default"), online(SECOND, "Second")];
+    const owners = new Map([
+      [DEFAULT.serverId, fakeOwner(() => [])],
+      [SECOND.serverId, fakeOwner(() => [])],
+    ]);
+    setFleetPushSource(fakeSource(() => servers, owners));
+    _setFleetFactsReadersForTests({
+      readSessions: async () => ({ sessions: [], adopted: [] }),
+      readAgents: async () => new Map(),
+    });
+    const socket = connect();
+    await subscribeFleet(socket);
+    expect(await _pollServerFleetObserversForTests()).toEqual([SECOND]);
+    // The owners always retire a generation before the next one (offline in
+    // between); this pins the pool even if both land in one reconcile.
+    const replaced = { ...SECOND, generation: "7c1d2e3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f" };
+    servers = [online(DEFAULT, "Default"), online(replaced, "Second")];
+    reconcileFleetServerObservers();
+    expect(await _pollServerFleetObserversForTests()).toEqual([replaced]);
+    socket.disconnect();
+  });
 });
