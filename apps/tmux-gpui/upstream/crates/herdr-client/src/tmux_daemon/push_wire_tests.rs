@@ -50,6 +50,23 @@ fn the_grant_is_what_was_asked_and_named() {
         PushGrant::MACHINES.granted(&response(Some("catalog"))),
         PushGrant::default()
     );
+    // A daemon that grants part of the ask grants only that part.
+    assert_eq!(
+        PushGrant::CATALOG_LANE.granted(&response(Some("agents,machines"))),
+        PushGrant {
+            catalog: false,
+            agents: true,
+            machines: false
+        }
+    );
+    assert_eq!(
+        PushGrant::CATALOG_LANE.granted(&response(Some("catalog"))),
+        PushGrant {
+            catalog: true,
+            agents: false,
+            machines: false
+        }
+    );
     assert_eq!(
         PushGrant::parse(&"catalog,".repeat(40)),
         PushGrant::default()
@@ -84,6 +101,11 @@ fn a_pushed_catalog_is_held_to_a_reads_rules() {
         frame(FLEET_CATALOG, |v| {
             v["catalog"]["sessions"][0]["server"]["serverId"] =
                 json!("tmux-server.fedcba9876543210fedcba9876543210");
+        }),
+        // The same server's sessions twice.
+        frame(FLEET_CATALOG, |v| {
+            let group = v["catalog"]["sessions"][0].clone();
+            v["catalog"]["sessions"].as_array_mut().unwrap().push(group);
         }),
         frame(FLEET_CATALOG, |v| {
             v["catalog"]["sessions"][0]["sessions"][0]["faviconDigest"] = json!("9F86D081884C7D65");
@@ -195,17 +217,32 @@ fn the_fixture_agents_map_to_todays_observation() {
         .unwrap(),
         None
     );
-    // An endpoint for another server is refused, as in a read.
-    let mut other = value["observation"].clone();
-    other["agents"][0]["interactionEndpoint"]["serverScope"]["generation"] =
-        json!("00000000-0000-4000-8000-000000000000");
-    assert!(
-        super::super::agent_observation::pushed_observation(
-            other,
-            &scope,
-            value["liveSessionId"].as_str().unwrap(),
-            value["workspaceName"].as_str().unwrap(),
-        )
-        .is_err()
-    );
+    // As in a read: an endpoint for another server or workspace, and two
+    // agents in one pane, are refused.
+    let refused: [fn(&mut serde_json::Value); 3] = [
+        |o| {
+            o["agents"][0]["interactionEndpoint"]["serverScope"]["generation"] =
+                json!("00000000-0000-4000-8000-000000000000");
+        },
+        |o| o["agents"][0]["interactionEndpoint"]["workspaceName"] = json!("another"),
+        |o| {
+            let mut twin = o["agents"][0].clone();
+            twin["id"] = json!("agent.twin");
+            o["agents"].as_array_mut().unwrap().push(twin);
+        },
+    ];
+    for edit in refused {
+        let mut other = value["observation"].clone();
+        edit(&mut other);
+        assert!(
+            super::super::agent_observation::pushed_observation(
+                other.clone(),
+                &scope,
+                value["liveSessionId"].as_str().unwrap(),
+                value["workspaceName"].as_str().unwrap(),
+            )
+            .is_err(),
+            "{other}"
+        );
+    }
 }

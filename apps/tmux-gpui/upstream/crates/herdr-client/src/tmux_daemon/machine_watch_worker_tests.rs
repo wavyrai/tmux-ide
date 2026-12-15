@@ -127,6 +127,7 @@ fn until(worker: &MachineWatchWorker) -> MachineWatchNotice {
 #[test]
 fn a_granted_socket_hands_over_the_pushed_registry_and_never_long_polls() {
     let (_sandbox, listener, path, identity) = fixture();
+    let (polled, first) = mpsc::sync_channel(1);
     let (done, finished) = mpsc::sync_channel(1);
     let server = thread::spawn(move || {
         let mut socket = events(&listener, &identity, Some("machines"));
@@ -134,7 +135,8 @@ fn a_granted_socket_hands_over_the_pushed_registry_and_never_long_polls() {
         socket
             .send(Message::Text(MACHINES_REGISTRY.into()))
             .unwrap();
-        // The same revision again changes nothing.
+        // The same revision again, after the first was taken, changes nothing.
+        first.recv().unwrap();
         socket
             .send(Message::Text(MACHINES_REGISTRY.into()))
             .unwrap();
@@ -148,6 +150,7 @@ fn a_granted_socket_hands_over_the_pushed_registry_and_never_long_polls() {
     let registry = until(&worker).unwrap().unwrap();
     assert_eq!(registry.machines.len(), 1);
     assert_eq!(registry.machines[0].label, "Studio");
+    polled.send(()).unwrap();
     thread::sleep(Duration::from_millis(300));
     assert!(worker.poll().unwrap().is_none(), "one notice per revision");
     done.send(()).unwrap();
@@ -159,6 +162,7 @@ fn a_granted_socket_hands_over_the_pushed_registry_and_never_long_polls() {
 fn an_older_daemon_grants_nothing_and_the_watch_long_polls_as_today() {
     let (_sandbox, listener, path, identity) = fixture();
     let (done, finished) = mpsc::sync_channel::<()>(1);
+    let (checked, second) = mpsc::sync_channel::<()>(1);
     let server = thread::spawn(move || {
         let socket = events(&listener, &identity, None);
         drop(socket);
@@ -174,13 +178,98 @@ fn an_older_daemon_grants_nothing_and_the_watch_long_polls_as_today() {
         let body = json!({"daemon":daemon,"revision":"a".repeat(64),
             "registry":{"version":1,"machines":[]}});
         respond(&mut socket, &body.to_string(), true);
-        // The next long-poll waits in the backlog until the test is done.
+        // The next round long-polls again: it does not reopen the socket.
+        drop(identity_request(&listener, &identity, true));
+        let (_socket, head) = request(&listener);
+        assert!(
+            head.starts_with("GET /api/resources/saved-machines/watch?"),
+            "{head}"
+        );
+        checked.send(()).unwrap();
         finished.recv().unwrap();
     });
     let worker = MachineWatchWorker::spawn(path, || {}).unwrap();
     // A long-poll change says only "read again".
     let notice = until(&worker);
     assert!(matches!(notice, Ok(None)), "{notice:?}");
+    assert!(
+        second.recv_timeout(Duration::from_secs(5)).is_ok(),
+        "the next round did not long-poll"
+    );
+    worker.cancel();
+    done.send(()).unwrap();
+    server.join().unwrap();
+    worker.shutdown().unwrap();
+}
+
+#[test]
+fn a_push_from_another_daemon_or_with_a_bad_revision_is_refused() {
+    let another = |identity: &Value| {
+        let mut identity = identity.clone();
+        identity["instanceId"] = json!("0f0e6c51-36a4-4d8f-8d9b-0c1e2f3a4b5c");
+        hello(&identity)
+    };
+    let bad_revision = || {
+        Message::Text(
+            crate::tmux_daemon::push_wire::fixtures::frame(MACHINES_REGISTRY, |frame| {
+                frame["revision"] = json!("not-a-revision");
+            })
+            .into(),
+        )
+    };
+    for case in ["another daemon", "bad revision"] {
+        let (_sandbox, listener, path, identity) = fixture();
+        let (done, finished) = mpsc::sync_channel::<()>(1);
+        let server = thread::spawn(move || {
+            let mut socket = events(&listener, &identity, Some("machines"));
+            if case == "another daemon" {
+                socket.send(another(&identity)).unwrap();
+                socket
+                    .send(Message::Text(MACHINES_REGISTRY.into()))
+                    .unwrap();
+            } else {
+                socket.send(hello(&identity)).unwrap();
+                socket.send(bad_revision()).unwrap();
+            }
+            finished.recv().unwrap();
+        });
+        let worker = MachineWatchWorker::spawn(path, || {}).unwrap();
+        let notice = until(&worker);
+        assert!(notice.is_err(), "{case}: {notice:?}");
+        worker.cancel();
+        done.send(()).unwrap();
+        server.join().unwrap();
+        worker.shutdown().unwrap();
+    }
+}
+
+#[test]
+fn a_daemon_found_again_is_asked_for_the_push_again() {
+    let (_sandbox, listener, path, identity) = fixture();
+    let (done, finished) = mpsc::sync_channel::<()>(1);
+    let server = thread::spawn(move || {
+        // An older daemon: no grant, and its long-poll fails.
+        drop(events(&listener, &identity, None));
+        drop(identity_request(&listener, &identity, true));
+        let (socket, head) = request(&listener);
+        assert!(
+            head.starts_with("GET /api/resources/saved-machines/watch?"),
+            "{head}"
+        );
+        drop(socket);
+        // The daemon found again grants the push.
+        let mut socket = events(&listener, &identity, Some("machines"));
+        socket.send(hello(&identity)).unwrap();
+        socket
+            .send(Message::Text(MACHINES_REGISTRY.into()))
+            .unwrap();
+        finished.recv().unwrap();
+    });
+    let worker = MachineWatchWorker::spawn(path, || {}).unwrap();
+    let failed = until(&worker);
+    assert!(failed.is_err(), "{failed:?}");
+    let registry = until(&worker);
+    assert!(matches!(registry, Ok(Some(_))), "{registry:?}");
     worker.cancel();
     done.send(()).unwrap();
     server.join().unwrap();

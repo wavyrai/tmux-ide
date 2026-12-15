@@ -218,3 +218,47 @@ fn an_older_daemon_grants_nothing_and_the_lane_reads_as_today() {
     worker.shutdown().unwrap();
     server.join().unwrap();
 }
+
+#[test]
+fn a_push_nothing_waits_for_is_dropped_and_steady_changes_still_read_in_two_seconds() {
+    let (_sandbox, listener, source, identity, expected) = fixture();
+    let (go, frames) = mpsc::sync_channel(4);
+    let server = daemon(listener, identity, Some("catalog,agents"), frames);
+    let worker = CatalogWatchWorker::spawn(source, expected, || {}).unwrap();
+    until(&worker).unwrap();
+    wait(|| worker.grant().catalog);
+    // No change is waiting: the push may be older than the caller's read.
+    go.send(vec![pushed(0), catalog_change(1)]).unwrap();
+    wait(|| worker.sequence() == 1);
+    let dirty = Instant::now();
+    assert!(worker.take_catalog().is_none(), "a push nothing waited for");
+    quiet(&worker, Duration::from_millis(1200));
+    // A later change does not restart the 2 s limit.
+    go.send(vec![catalog_change(2)]).unwrap();
+    wait(|| worker.sequence() == 2);
+    until(&worker).unwrap();
+    let waited = dirty.elapsed();
+    assert!(waited < Duration::from_millis(2700), "{waited:?}");
+    drop(go);
+    worker.shutdown().unwrap();
+    server.join().unwrap();
+}
+
+#[test]
+fn a_gap_reads_at_once_and_leaves_nothing_dirty() {
+    let (_sandbox, listener, source, identity, expected) = fixture();
+    let (go, frames) = mpsc::sync_channel(4);
+    let server = daemon(listener, identity, Some("catalog,agents"), frames);
+    let worker = CatalogWatchWorker::spawn(source, expected, || {}).unwrap();
+    until(&worker).unwrap();
+    wait(|| worker.grant().catalog);
+    go.send(vec![catalog_change(1), catalog_change(3)]).unwrap();
+    let start = Instant::now();
+    until(&worker).unwrap();
+    assert!(start.elapsed() < Duration::from_secs(1));
+    // The read covers the change: no second read at the 2 s limit.
+    quiet(&worker, Duration::from_millis(2600));
+    drop(go);
+    worker.shutdown().unwrap();
+    server.join().unwrap();
+}

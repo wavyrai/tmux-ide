@@ -55,8 +55,11 @@ fn a_push_drops_a_read_it_covers_and_keeps_a_later_one() {
         let mut gate = pushed(6, changed());
         gate.reader = Some(CatalogWorker::spawn_source(source()).unwrap());
         gate.reading_from = started;
+        gate.dirty = true;
         gate.poll(&source(), true, true).unwrap();
         assert_eq!(gate.reader.is_some(), kept_read, "a read from {started:?}");
+        // A covered read is no longer owed; a later one still is.
+        assert_eq!(gate.dirty, kept_read, "dirty after a read from {started:?}");
     }
 }
 

@@ -195,6 +195,15 @@ fn a_push_without_rows_reads_that_session_only() {
     assert!(local.agents.poll(true, Instant::now()));
     assert!(local.agents.cycle, "the session was not read");
     assert!(local.agents.reread.is_empty());
+    // The batch reads that session and no other.
+    let mut read = Vec::new();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while local.agents.pool.busy() {
+        assert!(Instant::now() < deadline, "the read did not end");
+        read.extend(local.agents.pool.poll().into_iter().map(|event| event.key));
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(read, vec![mine.key.clone()]);
 }
 
 #[test]
@@ -217,8 +226,53 @@ fn a_push_for_a_session_not_shown_or_another_daemon_changes_nothing() {
         pushed(&mine, Some(rows(&mine, AgentActivity::Waiting))),
     );
     assert!(!local.agents.push_changed);
+    // The same session name in another workspace is another session.
+    let mut elsewhere = pushed(&mine, Some(rows(&mine, AgentActivity::Waiting)));
+    elsewhere.workspace_name = "elsewhere".into();
+    local
+        .agents
+        .pushed_rows(&mine.machine, &mine.catalog_identity, elsewhere);
+    assert!(!local.agents.push_changed);
     assert_eq!(
         shown(&local.agents, &mine.key),
         Some(rows(&mine, AgentActivity::Running))
     );
+}
+
+#[test]
+fn pushed_rows_are_published_on_the_next_tick() {
+    let (mut local, _events) = window(false);
+    local.foreground = false;
+    let mut mine = context();
+    mine.catalog_identity = snapshot().identity;
+    local.agents.catalog = vec![mine.clone()];
+    local.agents.catalog_total = 1;
+    local
+        .agents
+        .configure(vec![mine.clone()], 1, false, 0, Instant::now());
+    local.agents.epoch = Some(uuid::Uuid::new_v4());
+    for slot in &mut local.agents.slots {
+        slot.observed = Observed::Ready(rows(&slot.context, AgentActivity::Running));
+        slot.epoch = local.agents.epoch;
+    }
+    let statuses = |local: &Local| -> Vec<String> {
+        let roster = local.state.home_agents.as_ref().unwrap();
+        roster
+            .rows
+            .iter()
+            .map(|row| row.status.label().to_owned())
+            .collect()
+    };
+    local.state.home_agents = Some(local.agents.publication());
+    local.agent_tick().unwrap();
+    let before = statuses(&local);
+    assert_eq!(before.len(), 1);
+    local.agents.pushed_rows(
+        "local",
+        &mine.catalog_identity,
+        pushed(&mine, Some(rows(&mine, AgentActivity::Waiting))),
+    );
+    local.agent_tick().unwrap();
+    assert_ne!(statuses(&local), before, "the pushed rows were not shown");
+    assert!(!local.agents.push_changed);
 }
