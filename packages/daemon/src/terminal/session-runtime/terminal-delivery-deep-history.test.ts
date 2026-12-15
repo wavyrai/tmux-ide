@@ -35,6 +35,8 @@ const OFFER: TerminalDeliveryOffer = {
   encodings: ["semantic-compact-v1"],
   richPlacements: false,
 };
+// Without capability 122: the client holds the whole history.
+const COMPLETE: TerminalDeliveryOffer = { ...OFFER, protocolVersions: [1, 109, 124, 126] };
 const COLS = 40;
 const ROWS = 10;
 
@@ -137,12 +139,13 @@ function rig() {
   const open = async (
     options: TerminalDeliveryOpenOptions = {},
     held?: TerminalDeliveryClientState,
+    offer = OFFER,
   ): Promise<Viewer> => {
     const messages: TerminalDeliveryServerMessage[] = [];
     const connection = await hub.open(
       `stream-${clients++}`,
       "pane-a",
-      OFFER,
+      offer,
       (message) => {
         messages.push(message);
       },
@@ -164,7 +167,7 @@ function rig() {
     };
   };
   /** Commit and acknowledge every complete delivery, as the app does. */
-  const drain = async (viewer: Viewer) => {
+  const drain = async (viewer: Viewer, acknowledge = true) => {
     const converged = () =>
       viewer.state.appliedHash === hub.convergenceSnapshot().panes[0]?.stateHash &&
       viewer.consumed === viewer.messages.length;
@@ -189,7 +192,7 @@ function rig() {
         viewer.state = committed.state;
         viewer.consumed += envelope.chunkCount + 1;
         viewer.commits.push(envelope);
-        viewer.connection.ack(committed.ack);
+        if (acknowledge) viewer.connection.ack(committed.ack);
       }
     }
     expect(viewer.state.failed).toBe(false);
@@ -327,6 +330,61 @@ describe("#978: a pane that scrolled a deep history while away comes back as a p
     await test.drain(viewer);
     expect(since(viewer, before).map(([frame, baseRevision]) => [frame, baseRevision])).toEqual([
       ["patch", base],
+    ]);
+  });
+
+  it("without partial history (no 122), on the same socket", async () => {
+    const test = rig();
+    const viewer = await test.open({}, undefined, COMPLETE);
+    await test.drain(viewer);
+    await test.watch(viewer, WATCHED);
+    expect(viewer.state.historyUnloaded).toBeNull();
+    const before = viewer.commits.length;
+    const base = viewer.state.appliedRevision;
+    viewer.connection.setVisibility("hidden");
+    await settle();
+    test.shell.print(AWAY);
+    test.shell.recapture();
+    viewer.connection.setVisibility("visible");
+    await test.drain(viewer);
+    expect(since(viewer, before).map(([frame, baseRevision]) => [frame, baseRevision])).toEqual([
+      ["patch", base],
+    ]);
+  });
+
+  it("resumed from a delivery committed whose ACK was lost, with history never loaded", async () => {
+    const test = rig();
+    test.shell.print(1_500);
+    const viewer = await test.open();
+    await test.drain(viewer);
+    await test.watch(viewer, 200);
+    test.shell.print(30);
+    test.owner.commit();
+    await test.drain(viewer, false);
+    const held = viewer.state;
+    await viewer.connection.close();
+    // The entry counts its largest history once and both screens.
+    expect(test.hub.metrics()).toMatchObject({
+      resumeBases: 1,
+      resumeBaseBytes: (test.shell.history.length + 2 * ROWS) * COLS * 80,
+    });
+    test.shell.print(AWAY);
+    test.shell.recapture();
+    const resumed = await test.open(
+      {
+        resume: {
+          deliveryNonce: held.negotiated.deliveryNonce,
+          incarnation: held.incarnation!,
+          revision: held.appliedRevision,
+          hash: held.appliedHash!,
+        },
+      },
+      held,
+    );
+    expect(resumed.connection.resumed?.revision).toBe(held.appliedRevision);
+    await test.drain(resumed);
+    expect(since(resumed, 0).map(([frame, base]) => [frame, base])).toEqual([
+      ["patch", held.appliedRevision],
     ]);
   });
 
