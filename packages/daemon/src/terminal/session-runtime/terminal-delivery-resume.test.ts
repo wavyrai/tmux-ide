@@ -224,26 +224,26 @@ describe("#978: the resume cursor on a new socket", () => {
   it("resumes from the held base: nothing while unchanged, then a patch, and says resumed", async () => {
     const test = rig();
     const cursor = await acknowledgedThenClosed(test);
-    expect(test.hub.metrics().resumeBases).toBe(1);
+    const held = test.hub.metrics().resumeBases;
     const { connection, envelopes } = await test.open("pane-a", { resume: cursor });
-    expect(connection.resumed).toEqual({ revision: 2, hash: cursor.hash });
     test.owner("pane-a").emit(seed("pane-a", 2, 1));
     await settle();
     expect(frames(envelopes)).toEqual([]);
     test.owner("pane-a").emit(seed("pane-a", 3, 0));
     await settle();
     expect(frames(envelopes)).toEqual([["patch", 2, 3]]);
-    expect(test.hub.metrics().resumeBases).toBe(0);
+    expect(connection.resumed).toEqual({ revision: 2, hash: cursor.hash });
+    expect([held, test.hub.metrics().resumeBases]).toEqual([1, 0]);
   });
 
   it("sends a patch first when the pane moved on while the client was away", async () => {
     const test = rig();
     const cursor = await acknowledgedThenClosed(test);
     const { connection, envelopes } = await test.open("pane-a", { resume: cursor });
-    expect(connection.resumed).toEqual({ revision: 2, hash: cursor.hash });
     test.owner("pane-a").emit(seed("pane-a", 5, 0));
     await settle();
     expect(frames(envelopes)).toEqual([["patch", 2, 5]]);
+    expect(connection.resumed).toEqual({ revision: 2, hash: cursor.hash });
   });
 
   it("resumes a pane that reopens as a status pane once it is shown", async () => {
@@ -253,12 +253,12 @@ describe("#978: the resume cursor on a new socket", () => {
       resume: cursor,
       initialVisibility: "hidden",
     });
-    expect(connection.resumed).toEqual({ revision: 2, hash: cursor.hash });
     connection.setVisibility("visible");
     await settle();
     test.owner("pane-a").emit(seed("pane-a", 4, 0));
     await settle();
     expect(frames(envelopes)).toEqual([["patch", 2, 4]]);
+    expect(connection.resumed).toEqual({ revision: 2, hash: cursor.hash });
   });
 
   it.each([
@@ -330,14 +330,14 @@ describe("#978: the resume cursor on a new socket", () => {
     const test = rig();
     const cursor = await acknowledgedThenClosed(test);
     const first = await test.open("pane-a", { resume: cursor });
-    expect(first.connection.resumed).toEqual({ revision: 2, hash: cursor.hash });
-    expect(test.pending(60_000)).toBe(0);
     const second = await test.open("pane-a", { resume: cursor, client: "second" });
-    expect(second.connection.resumed).toBeUndefined();
     test.owner("pane-a").emit(seed("pane-a", 2, 1));
     await settle();
     expect(frames(first.envelopes)).toEqual([]);
     expect(frames(second.envelopes)).toEqual([["seed", null, 2]]);
+    expect(first.connection.resumed).toEqual({ revision: 2, hash: cursor.hash });
+    expect(second.connection.resumed).toBeUndefined();
+    expect(test.pending(60_000)).toBe(0);
   });
 
   it("holds nothing for a client without 126 and ignores its cursor (today's path)", async () => {
