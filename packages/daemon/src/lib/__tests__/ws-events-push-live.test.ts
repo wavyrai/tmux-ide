@@ -205,6 +205,18 @@ describe
       plain.socket.close();
     });
 
+    it("grants nothing to a socket without the owner credential", async () => {
+      const stranger = await open("mode=semantic&push=catalog,agents,machines", false);
+      expect(stranger.headers["x-tmux-ide-push"]).toBeUndefined();
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      expect(
+        stranger.frames.filter((frame) =>
+          ["fleet.catalog", "agents.changed", "machines.registry"].includes(String(frame.type)),
+        ),
+      ).toEqual([]);
+      stranger.socket.close();
+    });
+
     it("emits a fleet-catalog change when a session is added on the second server", async () => {
       const client = await open("mode=semantic");
       await subscribeFleet(client);
