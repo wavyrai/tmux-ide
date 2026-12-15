@@ -366,6 +366,6 @@ fn a_resumed_pane_with_a_frame_in_the_same_poll_shows_the_frame() {
         left.identity.canonical_revision, ack.canonical_revision,
         "current is the frame"
     );
-    let shown = update.panes.get("left").expect("the frame is shown");
+    let shown = update.panes.get("left").unwrap();
     assert!(Arc::ptr_eq(shown.snapshot.as_ref().unwrap(), &patched));
 }
