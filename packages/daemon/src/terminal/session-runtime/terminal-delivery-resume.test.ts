@@ -171,7 +171,7 @@ function rig() {
       messages.filter(
         (message): message is TerminalDeliveryEnvelope => message.type === "terminal.delivery",
       );
-    return { connection, envelopes };
+    return { connection, envelopes, messages };
   };
   const fire = (delayMs: number) => {
     for (const timer of timers.splice(0))
@@ -634,6 +634,33 @@ describe("#978: a cursor at a delivery still in flight when the stream dropped",
     expect(envelope.chunkCount).toBeGreaterThan(1);
     void old.close();
     await settle();
+    expect(hub.metrics().resumeBases).toBe(0);
+  });
+});
+
+describe("#978: a projection is not a state the client holds", () => {
+  it("holds nothing for a client sent only a projection (capability 111)", async () => {
+    const { hub, open, owner } = rig();
+    const offer: TerminalDeliveryOffer = {
+      protocolVersions: [1, 111, 126],
+      encodings: ["semantic-compact-v1"],
+      richPlacements: true,
+    };
+    const old = await open("pane-a", { offer });
+    const blank = blankTerminalReplicaSnapshot(2, 1);
+    const snapshot = {
+      ...blank,
+      modes: { ...blank.modes, alternateScreen: true },
+      history: Array.from({ length: 50 }, () => blank.grid[0]!),
+    };
+    owner("pane-a").emit({
+      ...seed("pane-a", 2),
+      stateHash: hashTerminalReplicaSnapshot(snapshot),
+      snapshot,
+    });
+    await settle();
+    expect(old.messages.map((message) => message.type)).toContain("terminal.projection");
+    await old.connection.close();
     expect(hub.metrics().resumeBases).toBe(0);
   });
 });

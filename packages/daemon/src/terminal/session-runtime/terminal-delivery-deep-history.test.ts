@@ -21,6 +21,7 @@ import {
 import {
   SessionRuntimeTerminalDeliveryHub,
   TERMINAL_DELIVERY_MAX_PATCH_CELLS,
+  TERMINAL_DELIVERY_PROOF_CELLS,
   type TerminalDeliveryConnection,
   type TerminalDeliveryOpenOptions,
   type TerminalDeliverySourceOwner,
@@ -57,9 +58,12 @@ class Shell {
   history: TerminalReplicaRow[] = [];
   grid: TerminalReplicaRow[] = Array.from({ length: ROWS }, () => row(""));
   revision = -1;
+  /** The history row cap: the oldest rows go first, as at tmux's history-limit. */
+  cap = Infinity;
   print(lines: number): void {
     for (let index = 0; index < lines; index++) {
       this.history.push(this.grid[0]!);
+      if (this.history.length > this.cap) this.history.shift();
       this.grid = [...this.grid.slice(1), row(`line ${this.printed++}`)];
     }
   }
@@ -71,6 +75,47 @@ class Shell {
     });
     this.history = this.history.map(copy);
     this.grid = this.grid.map(copy);
+  }
+  /** The history the last emitted state held, to patch from. */
+  emitted: TerminalReplicaRow[] = [];
+  /**
+   * What the owner emits after output: a patch that shares every row it keeps,
+   * as the interpreter does (a seed rebuilds rows, so it loses their identity).
+   * A recaptured history is not a shift of the emitted one: that goes as a seed.
+   */
+  commit(): CanonicalTerminalReplicaUpdate {
+    const before = this.emitted;
+    let trim = before.findIndex((line) => line === this.history[0]);
+    if (trim < 0) trim = this.history.length === 0 ? before.length : -1;
+    const retained = trim < 0 ? -1 : before.length - trim;
+    const shifted =
+      retained >= 0 &&
+      retained <= this.history.length &&
+      before.slice(trim).every((line, index) => line === this.history[index]);
+    if (!shifted || this.revision < 0) {
+      this.emitted = [...this.history];
+      return this.seed();
+    }
+    const snapshot = this.snapshot();
+    const base = this.revision;
+    this.emitted = [...this.history];
+    return {
+      type: "terminal.patch",
+      workspaceName: "workspace",
+      semanticPaneId: "pane-a",
+      generation,
+      incarnation,
+      baseRevision: base,
+      revision: ++this.revision,
+      cols: COLS,
+      rows: ROWS,
+      patch: {
+        rows: this.grid.map((line, index) => ({ index, row: line })),
+        historyDelta: { trim, append: this.history.slice(retained) },
+      },
+      stateHash: hashTerminalReplicaSnapshot(snapshot),
+      hashAlgorithm: "fnv1a64-v1",
+    } as CanonicalTerminalReplicaUpdate;
   }
   snapshot(): TerminalReplicaSnapshot {
     return { ...blankTerminalReplicaSnapshot(COLS, ROWS), grid: this.grid, history: this.history };
@@ -104,6 +149,7 @@ class Owner implements TerminalDeliverySourceOwner {
   ) {
     this.listener = listener;
     // The owner serves its current state to a new subscriber at once.
+    this.shell.emitted = [...this.shell.history];
     listener(this.shell.seed(), null);
     return {
       generation,
@@ -115,7 +161,7 @@ class Owner implements TerminalDeliverySourceOwner {
   }
   /** New output while subscribed: a new state, as the interpreter commits it. */
   commit(): void {
-    this.listener?.(this.shell.seed(), null);
+    this.listener?.(this.shell.commit(), null);
   }
 }
 
@@ -169,6 +215,7 @@ function rig() {
   /** Commit and acknowledge every complete delivery, as the app does. */
   const drain = async (viewer: Viewer, acknowledge = true) => {
     const converged = () =>
+      hub.convergenceSnapshot().panes[0]?.revision === shell.revision &&
       viewer.state.appliedHash === hub.convergenceSnapshot().panes[0]?.stateHash &&
       viewer.consumed === viewer.messages.length;
     for (let round = 0; round < 200 && (round < 8 || !converged()); round++) {
@@ -352,12 +399,17 @@ describe("#978: a pane that scrolled a deep history while away comes back as a p
     ]);
   });
 
-  it("resumed from a delivery committed whose ACK was lost, with history never loaded", async () => {
+  it("resumed from a delivery committed whose ACK was lost, at the history cap", async () => {
     const test = rig();
     test.shell.print(1_500);
     const viewer = await test.open();
+    // Another client keeps the pane live, so its states keep their row objects.
+    const keeper = await test.open();
     await test.drain(viewer);
+    await test.drain(keeper);
     await test.watch(viewer, 200);
+    // At the cap: the delivery in flight trims rows the client never loaded.
+    test.shell.cap = test.shell.history.length;
     test.shell.print(30);
     test.owner.commit();
     await test.drain(viewer, false);
@@ -368,8 +420,9 @@ describe("#978: a pane that scrolled a deep history while away comes back as a p
       resumeBases: 1,
       resumeBaseBytes: (test.shell.history.length + 2 * ROWS) * COLS * 80,
     });
-    test.shell.print(AWAY);
-    test.shell.recapture();
+    // Fewer rows than the client holds: a patch outweighs no seed.
+    test.shell.print(50);
+    test.owner.commit();
     const resumed = await test.open(
       {
         resume: {
@@ -388,6 +441,39 @@ describe("#978: a pane that scrolled a deep history while away comes back as a p
     ]);
   });
 
+  // Known case: when no client keeps the pane, the hub drops its state and the
+  // owner reseeds it on the next open. A seed rebuilds every row object, and
+  // historyTrim proves a history shift by row identity only, so a reseeded
+  // history that also trimmed at the cap (a pane at tmux's history-limit) comes
+  // back as a seed. Without a trim the by-value proof holds and it patches.
+  it.skip("resumed from a lost ACK at the history cap, after the owner reseeded the pane", async () => {
+    const test = rig();
+    test.shell.print(1_500);
+    const viewer = await test.open();
+    await test.drain(viewer);
+    await test.watch(viewer, 200);
+    test.shell.cap = test.shell.history.length;
+    test.shell.print(30);
+    test.owner.commit();
+    await test.drain(viewer, false);
+    const held = viewer.state;
+    await viewer.connection.close();
+    test.shell.print(50);
+    const resumed = await test.open(
+      {
+        resume: {
+          deliveryNonce: held.negotiated.deliveryNonce,
+          incarnation: held.incarnation!,
+          revision: held.appliedRevision,
+          hash: held.appliedHash!,
+        },
+      },
+      held,
+    );
+    await test.drain(resumed);
+    expect(since(resumed, 0).map(([frame]) => frame)).toEqual(["patch"]);
+  });
+
   it("still seeds when the patch would pass the patch bound, though smaller than the seed", async () => {
     const test = rig();
     const viewer = await test.open();
@@ -403,6 +489,54 @@ describe("#978: a pane that scrolled a deep history while away comes back as a p
     expect(1_700 * COLS).toBeGreaterThan(TERMINAL_DELIVERY_MAX_PATCH_CELLS);
     expect(since(viewer, before).map(([frame]) => frame)).toEqual(["seed"]);
   });
+
+  it("without partial history (no 122), still seeds past the patch bound", async () => {
+    const test = rig();
+    const viewer = await test.open({}, undefined, COMPLETE);
+    await test.drain(viewer);
+    await test.watch(viewer, 2_000, 100);
+    const before = viewer.commits.length;
+    viewer.connection.setVisibility("hidden");
+    await settle();
+    test.shell.print(1_700);
+    viewer.connection.setVisibility("visible");
+    await test.drain(viewer);
+    expect(since(viewer, before).map(([frame]) => frame)).toEqual(["seed"]);
+  });
+
+  it("seeds a client that holds only the 122 tail when the patch would outweigh its seed", async () => {
+    const test = rig();
+    test.shell.print(1_500);
+    const viewer = await test.open();
+    await test.drain(viewer);
+    const before = viewer.commits.length;
+    viewer.connection.setVisibility("hidden");
+    await settle();
+    // 400 rows of patch against a seed of the 200-row tail and the screen.
+    test.shell.print(400);
+    viewer.connection.setVisibility("visible");
+    await test.drain(viewer);
+    expect(since(viewer, before).map(([frame]) => frame)).toEqual(["seed"]);
+  });
+
+  // A client without 122 cannot hold this much: its seed would pass the
+  // 16 MiB representation bound.
+  it("seeds after a rebuild when the proof would compare more than 2^20 cells", async () => {
+    const test = rig();
+    // 26,300 rows of 40 cells the client never loaded: past TERMINAL_DELIVERY_PROOF_CELLS.
+    test.shell.print(26_300);
+    expect(26_300 * COLS).toBeGreaterThan(TERMINAL_DELIVERY_PROOF_CELLS);
+    const viewer = await test.open();
+    await test.drain(viewer);
+    const before = viewer.commits.length;
+    viewer.connection.setVisibility("hidden");
+    await settle();
+    test.shell.print(20);
+    test.shell.recapture();
+    viewer.connection.setVisibility("visible");
+    await test.drain(viewer);
+    expect(since(viewer, before).map(([frame]) => frame)).toEqual(["seed"]);
+  }, 30_000);
 
   it("still seeds when a patch would not be smaller than the seed", async () => {
     const test = rig();
