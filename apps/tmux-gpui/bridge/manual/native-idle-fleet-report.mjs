@@ -104,6 +104,11 @@ export function summarize(dir) {
         const c = tmuxCommand(line);
         commands[c] = (commands[c] ?? 0) + 1;
       }
+      // Spawns per 10 s window, when the run sampled them (from the second pair on).
+      const timeline = [];
+      for (let i = 10; i < samples.length; i += 10)
+        if (samples[i].spawns && samples[i - 10].spawns)
+          timeline.push(samples[i].spawns[m.name] - samples[i - 10].spawns[m.name]);
       daemons[m.name] = {
         cpuP50: round(percentile(rates, 50)),
         cpuMean: round(mean),
@@ -112,6 +117,7 @@ export function summarize(dir) {
         spawns: to - from,
         spawnsPerMinute: round((to - from) / minutes, 1),
         spawnCommands: commands,
+        spawnsPer10s: timeline,
       };
     }
     const http = wire.filter((w) => !w.upgrade);

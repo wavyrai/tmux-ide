@@ -368,9 +368,11 @@ try {
   const pids = machines.flatMap((m) => [m.daemon.record.pid, m.tmuxPid]);
   cpuTimer = setInterval(() => {
     const at = Date.now();
+    // Spawns so far, for the idle tiers' timeline.
+    const spawns = Object.fromEntries(machines.map((m) => [m.name, spawnLines(m).length]));
     execute("/bin/ps", ["-o", "pid=,cputime=", "-p", pids.join(",")], { env, timeout: 3000 })
       .then(({ stdout }) => {
-        const row = { at };
+        const row = { at, spawns };
         for (const line of stdout.trim().split("\n")) {
           const [pid, time] = line.trim().split(/\s+/u);
           row[pid] = parseCputime(time);
