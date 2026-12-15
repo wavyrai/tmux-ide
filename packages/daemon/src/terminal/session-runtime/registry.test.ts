@@ -1664,6 +1664,70 @@ describe("parking through the real owner and channel (perf F2)", () => {
     }
   });
 
+  it("a consumer's reopened 126 delivery resumes from its cursor and says resumed (#978)", async () => {
+    const { registry } = parkRegistry();
+    try {
+      const consumer = registry.connect(FIXTURE.session, "web", "park-client");
+      const offer: TerminalDeliveryOffer = {
+        protocolVersions: [1, 126],
+        encodings: ["semantic-v1"],
+        richPlacements: false,
+      };
+      const open = (messages: TerminalDeliveryServerMessage[], resume?: object) =>
+        consumer.openTerminalDelivery(
+          "stream",
+          "request",
+          "pane.alpha",
+          offer,
+          (message) => {
+            messages.push(message);
+          },
+          undefined,
+          { manyPane: true, ...(resume ? { resume } : {}) },
+        );
+      const before: TerminalDeliveryServerMessage[] = [];
+      const first = await open(before);
+      await vi.waitFor(() =>
+        expect(before.some((message) => message.type === "terminal.delivery")).toBe(true),
+      );
+      // The seed's chunks follow its envelope.
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      const seed = before.find((message) => message.type === "terminal.delivery")!;
+      if (seed.type !== "terminal.delivery") throw new Error("expected a delivery");
+      first.ack({
+        type: "terminal.delivery.ack",
+        workspaceName: seed.workspaceName,
+        semanticPaneId: seed.semanticPaneId,
+        generation: seed.generation,
+        incarnation: seed.incarnation,
+        deliveryNonce: seed.deliveryNonce,
+        transactionId: seed.transactionId,
+        canonicalRevision: seed.canonicalRevision,
+        canonicalStateHash: seed.canonicalStateHash,
+        representationHash: seed.representationHash,
+      });
+      await first.close();
+      const after: TerminalDeliveryServerMessage[] = [];
+      const second = await open(after, {
+        deliveryNonce: seed.deliveryNonce,
+        incarnation: seed.incarnation,
+        revision: seed.canonicalRevision,
+        hash: seed.canonicalStateHash,
+      });
+      expect(second.resumed).toEqual({
+        revision: seed.canonicalRevision,
+        hash: seed.canonicalStateHash,
+      });
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(
+        after.filter((message) => message.type === "terminal.delivery" && message.frame === "seed"),
+      ).toEqual([]);
+      await second.close();
+    } finally {
+      await registry.dispose();
+    }
+  });
+
   it("an owner created by input with no listener parks (#849)", async () => {
     const { registry, sims, fire } = parkRegistry();
     try {

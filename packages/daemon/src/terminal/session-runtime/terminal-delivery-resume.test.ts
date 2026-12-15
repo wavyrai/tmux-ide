@@ -364,6 +364,56 @@ describe("#978: the resume cursor on a new socket", () => {
     }
   });
 
+  it("holds nothing for a client whose last word was a NACK (a reseed is required)", async () => {
+    const { hub, open, owner } = rig();
+    const { connection, envelopes } = await open("pane-a");
+    owner("pane-a").emit(seed("pane-a", 2, 1));
+    await settle();
+    connection.ack(ack(envelopes()[0]!));
+    owner("pane-a").emit(seed("pane-a", 3, 0));
+    await settle();
+    const patch = envelopes()[1]!;
+    connection.nack({
+      type: "terminal.delivery.nack",
+      workspaceName: patch.workspaceName,
+      semanticPaneId: patch.semanticPaneId,
+      generation: patch.generation,
+      incarnation: patch.incarnation,
+      deliveryNonce: patch.deliveryNonce,
+      transactionId: patch.transactionId,
+      reason: "hash-mismatch",
+      appliedRevision: 2,
+    });
+    await connection.close();
+    expect(hub.metrics().resumeBases).toBe(0);
+  });
+
+  it("refuses a second resume into a pane that already holds another incarnation's base", async () => {
+    const test = rig();
+    const old = await acknowledgedThenClosed(test);
+    // The owner was recreated: a client acknowledges revision 2 of incarnation 1.
+    const { connection, envelopes } = await test.open("pane-a");
+    test.owner("pane-a").emit(seed("pane-a", 2, 0, `${generation}:1`));
+    await settle();
+    connection.ack(ack(envelopes()[0]!));
+    const fresh = {
+      deliveryNonce: envelopes()[0]!.deliveryNonce,
+      incarnation: `${generation}:1`,
+      revision: 2,
+      hash: envelopes()[0]!.canonicalStateHash,
+    };
+    await connection.close();
+    // Both reopen as status panes, before the pane has any state.
+    const first = await test.open("pane-a", { resume: old, initialVisibility: "hidden" });
+    const second = await test.open("pane-a", {
+      resume: fresh,
+      initialVisibility: "hidden",
+      client: "second",
+    });
+    expect(first.connection.resumed).toEqual({ revision: 2, hash: old.hash });
+    expect(second.connection.resumed).toBeUndefined();
+  });
+
   it("holds nothing for a client that never acknowledged a delivery", async () => {
     const { hub, open, owner } = rig();
     const { connection } = await open("pane-a");
