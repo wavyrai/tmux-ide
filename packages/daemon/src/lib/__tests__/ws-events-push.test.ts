@@ -23,6 +23,7 @@ import {
   setFleetPushSource,
 } from "../../command-center/ws-events.ts";
 import { _setTmuxRunner } from "../../command-center/discovery.ts";
+import { FLEET_FACTS_POLL_MS } from "../../command-center/daemon-fleet-facts-observer.ts";
 import {
   faviconDigest,
   negotiatePush,
@@ -201,9 +202,25 @@ let restoreTmux: (() => void) | null = null;
 // A failed test never reaches its disconnects; close every socket after it.
 const opened: ProtocolWebSocket[] = [];
 
+// Readers that touch no tmux. Without them a fleet-catalog subscription's
+// observer reads through the default readers on its first tick (500 ms), and
+// with no private server configured those name the default server (#997).
+let inertReads = 0;
+const inertFleetFactsReaders = () => {
+  inertReads = 0;
+  _setFleetFactsReadersForTests({
+    readSessions: async () => {
+      inertReads++;
+      return { sessions: [], adopted: [] };
+    },
+    readAgents: async () => new Map(),
+  });
+};
+
 beforeEach(() => {
   restoreTmux = _setTmuxRunner(() => "");
   _setFleetCatalogPushCoalesceMsForTests(5);
+  inertFleetFactsReaders();
 });
 
 afterEach(() => {
@@ -472,6 +489,18 @@ describe("agents.changed push (#979)", () => {
     granted.disconnect();
     plain.disconnect();
     replayed.disconnect();
+  });
+
+  it("a subscription that outlives the first observer tick reads no tmux (#997)", async () => {
+    setFleetPushSource(
+      fakeSource(servers, new Map([[DEFAULT.serverId, fakeOwner(() => sessions)]])),
+    );
+    const socket = connect(["agents"]);
+    await subscribeFleet(socket);
+    await wait(FLEET_FACTS_POLL_MS + 200);
+    // The tick ran, and through the inert readers: the tmux guard sees nothing.
+    expect(inertReads).toBeGreaterThan(0);
+    socket.disconnect();
   });
 
   it("does not mask a fleet-catalog change that no agent caused", async () => {
