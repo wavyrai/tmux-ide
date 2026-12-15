@@ -297,3 +297,5 @@ fn a_resume_refuses_a_different_daemon() {
         Err(CatalogEventError::Identity)
     ));
 }
+#[path = "catalog_events_push_tests.rs"]
+mod push;

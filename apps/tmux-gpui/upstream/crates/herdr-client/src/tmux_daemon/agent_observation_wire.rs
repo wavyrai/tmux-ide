@@ -50,7 +50,7 @@ pub struct ObservedNativePane {
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ObservedPaneEndpoint {
-    kind: String,
+    pub(super) kind: String,
     pub environment_id: String,
     pub server_scope: ServerScope,
     pub pane_lifetime_id: String,
@@ -131,18 +131,18 @@ pub(super) enum Attachability {
         reason: String,
     },
 }
-fn required_option<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
+pub(super) fn required_option<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
     d: D,
 ) -> Result<Option<T>, D::Error> {
     Option::<T>::deserialize(d)
 }
-fn uuid(s: &str) -> bool {
+pub(super) fn uuid(s: &str) -> bool {
     uuid::Uuid::parse_str(s).is_ok()
 }
-fn display(s: &str, max: usize) -> bool {
+pub(super) fn display(s: &str, max: usize) -> bool {
     !s.is_empty() && s.encode_utf16().count() <= max
 }
-fn semantic(s: &str) -> bool {
+pub(super) fn semantic(s: &str) -> bool {
     !s.is_empty()
         && s.len() <= 128
         && s.as_bytes()[0].is_ascii_alphanumeric()
@@ -155,7 +155,7 @@ pub(super) fn workspace(s: &str) -> bool {
 pub(super) fn live_id(s: &str) -> bool {
     digest(s, "live-session.", 20)
 }
-fn digest(s: &str, prefix: &str, n: usize) -> bool {
+pub(super) fn digest(s: &str, prefix: &str, n: usize) -> bool {
     s.strip_prefix(prefix).is_some_and(|s| {
         s.len() == n
             && s.bytes()
@@ -213,13 +213,8 @@ impl Resource {
             {
                 return Err(fail());
             }
-            if let Some(n) = &r.native_identity {
-                let birth = n.pane_birth_id.parse::<u64>().ok();
-                if !uuid(&n.server_epoch)
-                    || birth.is_none_or(|b| b == 0 || b.to_string() != n.pane_birth_id)
-                {
-                    return Err(fail());
-                }
+            if r.native_identity.as_ref().is_some_and(|n| !native(n)) {
+                return Err(fail());
             }
             if let Some(e) = &r.interaction_endpoint
                 && (e.kind != "pane"
@@ -253,26 +248,30 @@ impl Resource {
             {
                 return Err(fail());
             }
-            if let Some(t) = &a.team {
-                let valid_id = t.id.strip_prefix("team.").is_some_and(|s| {
-                    (16..=64).contains(&s.len())
-                        && s.bytes()
-                            .all(|b| b.is_ascii_alphanumeric() || b"_-".contains(&b))
-                });
-                if !valid_id
-                    || !display(&t.name, 80)
-                    || t.name.trim() != t.name
-                    || t.name.chars().any(char::is_control)
-                {
-                    return Err(fail());
-                }
+            if a.team.as_ref().is_some_and(|t| !team(t)) {
+                return Err(fail());
             }
         }
         Ok(())
     }
 }
 
-fn present<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
+pub(super) fn native(n: &ObservedNativePane) -> bool {
+    let birth = n.pane_birth_id.parse::<u64>().ok();
+    uuid(&n.server_epoch) && birth.is_some_and(|b| b != 0 && b.to_string() == n.pane_birth_id)
+}
+pub(super) fn team(t: &ObservedTeam) -> bool {
+    let valid_id = t.id.strip_prefix("team.").is_some_and(|s| {
+        (16..=64).contains(&s.len())
+            && s.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"_-".contains(&b))
+    });
+    valid_id
+        && display(&t.name, 80)
+        && t.name.trim() == t.name
+        && !t.name.chars().any(char::is_control)
+}
+pub(super) fn present<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
     d: D,
 ) -> Result<Option<T>, D::Error> {
     T::deserialize(d).map(Some)

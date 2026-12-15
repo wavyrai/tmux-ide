@@ -54,6 +54,7 @@ import { liveSessionIdForNativeIdentity } from "../terminal/protocol/live-sessio
 import { SessionRuntimeRegistry } from "../terminal/session-runtime/registry.ts";
 import { createSessionRuntimeMultiplexerBackend } from "../terminal/session-runtime/multiplexer-backend.ts";
 import { TmuxExternalInteractionObserver } from "./tmux-external-interaction-observer.ts";
+import { FLEET_FACTS_TMUX_ARGS } from "../command-center/daemon-fleet-facts-observer.ts";
 import { createOrphanedControlClientWatch } from "./orphaned-control-clients.ts";
 import { InteractionReceiptJournal } from "./interaction-receipt-journal.ts";
 import { InteractionObservationStatusStore } from "./interaction-observation-status.ts";
@@ -668,6 +669,11 @@ export async function createNativeTmuxServerOwner(options: NativeTmuxServerOwner
     },
     serverId: options.serverId,
     generation,
+    /** #979: this server's fleet facts (`list-panes -a`), read-only. */
+    readFleetFacts: (signal?: AbortSignal) => {
+      assertOpen();
+      return generationRunAsync(FLEET_FACTS_TMUX_ARGS, signal);
+    },
     resolveNativeSurfaceContext: createNativeSurfaceContextResolver({
       generation,
       assertOpen,

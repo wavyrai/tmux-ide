@@ -1,6 +1,9 @@
 //! Single-generation, read-only catalog notifications. Socket cancellation is
 //! immediate; failure is sticky and reconnect is an explicit owner's decision.
-use super::{CatalogEventEffect, CatalogEvents, CatalogIdentity, CatalogSource, WorkerError};
+use super::{
+    CatalogEventEffect, CatalogEvents, CatalogIdentity, CatalogSource, FleetCatalog, PushedAgents,
+    WorkerError,
+};
 use std::{
     net::{Shutdown, TcpStream},
     sync::{
@@ -46,6 +49,9 @@ struct Cancellation {
     live: AtomicBool,
     /// [`probe_all`] asked for a ping now: the Mac woke or its network changed.
     probe: AtomicBool,
+    /// The daemon granted pushed catalogs / agent rows on this lane (#979).
+    catalog: AtomicBool,
+    agents: AtomicBool,
 }
 /// Every catalog lane of this process, for [`probe_all`]. Ended ones are
 /// pruned as lanes are added and probed.
@@ -98,6 +104,30 @@ impl Cancellation {
 struct Notices {
     changed: bool,
     failed: Option<CatalogWatchError>,
+    /// The latest pushed catalog and the sequence its read started at.
+    catalog: Option<(u64, FleetCatalog)>,
+    /// Pushed agent rows not taken yet, the latest per session.
+    agents: Vec<PushedAgents>,
+}
+/// More sessions' pushed rows than this waiting: drop them and read.
+const MAX_PENDING_AGENTS: usize = 512;
+impl Notices {
+    fn push(&mut self, pushed: Pushed) {
+        match pushed {
+            Pushed::Catalog(read_start, catalog) => self.catalog = Some((read_start, catalog)),
+            Pushed::Agents(agents) => {
+                self.agents.retain(|kept| {
+                    kept.scope != agents.scope || kept.live_session_id != agents.live_session_id
+                });
+                if self.agents.len() >= MAX_PENDING_AGENTS {
+                    self.agents.clear();
+                    self.changed = true;
+                } else {
+                    self.agents.push(agents);
+                }
+            }
+        }
+    }
 }
 type Mailbox = Arc<Mutex<Notices>>;
 pub struct CatalogWatchWorker {
@@ -156,7 +186,28 @@ impl CatalogWatchWorker {
                     }
                 };
                 let woke = || wake();
-                if let Err(error) = run(&source, &expected, after, &stop, || notify(Ok(())), woke) {
+                let pushed = |pushed: Pushed| {
+                    let publish = output.lock().is_ok_and(|mut slot| {
+                        let current = stop.check().is_ok();
+                        if current {
+                            slot.push(pushed);
+                        }
+                        current
+                    });
+                    if publish {
+                        wake();
+                    }
+                };
+                let lane = run(
+                    &source,
+                    &expected,
+                    after,
+                    &stop,
+                    || notify(Ok(())),
+                    woke,
+                    pushed,
+                );
+                if let Err(error) = lane {
                     notify(Err(error));
                 }
                 stop.cancel();
@@ -183,6 +234,52 @@ impl CatalogWatchWorker {
             super::servers::forget();
         }
         Ok(failed.map(Err))
+    }
+    /// The latest pushed catalog (card #979) and the lane sequence its read
+    /// started at: it reflects every change up to there. Favicons resolved.
+    pub fn take_catalog(&self) -> Option<(u64, FleetCatalog)> {
+        let catalog = self.mailbox.lock().ok()?.catalog.take();
+        if catalog.is_some() {
+            // The server list in it may differ from the remembered one.
+            super::servers::forget();
+        }
+        catalog
+    }
+    /// Pushed agent rows (card #979), the latest per session, oldest first.
+    pub fn take_agents(&self) -> Vec<PushedAgents> {
+        self.mailbox
+            .lock()
+            .map(|mut notices| std::mem::take(&mut notices.agents))
+            .unwrap_or_default()
+    }
+    /// What the daemon granted this running lane.
+    pub fn grant(&self) -> super::PushGrant {
+        let running = self.cancel.check().is_ok();
+        super::PushGrant {
+            catalog: running && self.cancel.catalog.load(Ordering::Acquire),
+            agents: running && self.cancel.agents.load(Ordering::Acquire),
+            machines: false,
+        }
+    }
+    /// Puts a pushed catalog in a detached worker's mailbox. For tests.
+    #[doc(hidden)]
+    pub fn push_catalog_detached(&self, read_start: u64, catalog: FleetCatalog) {
+        if let Ok(mut notices) = self.mailbox.lock() {
+            notices.push(Pushed::Catalog(read_start, catalog));
+        }
+    }
+    /// Puts pushed agent rows in a detached worker's mailbox. For tests.
+    #[doc(hidden)]
+    pub fn push_agents_detached(&self, agents: PushedAgents) {
+        if let Ok(mut notices) = self.mailbox.lock() {
+            notices.push(Pushed::Agents(agents));
+        }
+    }
+    /// Sets a detached lane's grant. For tests.
+    #[doc(hidden)]
+    pub fn grant_detached(&self, grant: super::PushGrant) {
+        self.cancel.catalog.store(grant.catalog, Ordering::Release);
+        self.cancel.agents.store(grant.agents, Ordering::Release);
     }
     /// True while this live lane is pushed fleet changes: registered servers,
     /// sessions and agents. Callers may then drop their own periodic reads.
@@ -287,6 +384,7 @@ fn run(
     cancel: &Cancellation,
     changed: impl Fn(),
     woke: impl Fn(),
+    pushed: impl Fn(Pushed),
 ) -> Result<(), CatalogWatchError> {
     cancel.check()?;
     let owner = source.discover(&cancel.stopped)?;
@@ -296,50 +394,32 @@ fn run(
     {
         return Err(super::Error::IdentityChanged.into());
     }
-    let socket = TcpStream::connect_timeout(&endpoint.address, Duration::from_millis(2500))?;
-    cancel.install(&socket)?;
-    socket.set_nodelay(true)?;
-    crate::tmux_ssh::verify_socket_identity(&socket, &endpoint.peer, Duration::from_millis(2500))?;
-    cancel.check()?;
-    owner.check_watch_owner()?;
-    // The proof and credential-bearing upgrade share the exact owned socket.
-    socket.set_nonblocking(false)?;
-    socket.set_read_timeout(Some(Duration::from_millis(2500)))?;
-    socket.set_write_timeout(Some(Duration::from_millis(2500)))?;
-    let mut request =
-        format!("ws://{}/ws/events?mode=semantic", endpoint.address).into_client_request()?;
-    request
-        .headers_mut()
-        .insert("Authorization", endpoint.authorization);
-    let config = WebSocketConfig::default()
-        .max_message_size(Some(64 * 1024))
-        .max_frame_size(Some(64 * 1024))
-        .write_buffer_size(0)
-        .max_write_buffer_size(8192);
-    let (mut socket, response) =
-        tungstenite::client::client_with_config(request, socket, Some(config)).map_err(
-            |error| match error {
-                tungstenite::HandshakeError::Failure(error) => CatalogWatchError::from(error),
-                tungstenite::HandshakeError::Interrupted(_) => CatalogWatchError::Timeout,
-            },
-        )?;
-    socket
-        .get_mut()
-        .set_read_timeout(Some(Duration::from_secs(1)))?;
+    let (mut socket, grant, silence) = open_events(
+        &owner,
+        &endpoint,
+        super::PushGrant::CATALOG_LANE,
+        |socket| cancel.install(socket),
+        || cancel.check(),
+    )?;
+    cancel.catalog.store(grant.catalog, Ordering::Release);
+    cancel.agents.store(grant.agents, Ordering::Release);
+    let service_version = endpoint.identity.product_version.clone();
     let mut lane = match after {
         Some(after) => CatalogEvents::resume(endpoint.identity, after),
         None => CatalogEvents::new(endpoint.identity),
-    };
-    // A daemon that advertises its heartbeat pings by itself: its own limit
-    // applies. Any other daemon is judged by the pongs to this lane's pings.
-    let silence = crate::tmux_heartbeat::Heartbeat::advertised(&response)
-        .map_or(UNANSWERED, |heartbeat| heartbeat.silence());
+    }
+    .granted(grant);
+    // Card #979: a global change the pushed catalog has not covered yet,
+    // through this sequence, since this instant.
+    let mut dirty: Option<(u64, Instant)> = None;
+    let mut favicons = super::push_wire::Favicons::default();
     let ready_deadline = Instant::now() + Duration::from_secs(5);
     let mut received = Instant::now();
     let mut ping = received;
     let mut refresh = received;
     // A probe's pings, until anything at all comes back.
     let mut probed: Option<Probing> = None;
+    let mut waking_often = false;
     loop {
         cancel.check()?;
         let now = Instant::now();
@@ -374,9 +454,25 @@ fn run(
             changed();
             refresh = now;
         }
+        // No pushed catalog covered the change in time: read, as without
+        // the grant.
+        if dirty.is_some_and(|(_, since)| now.duration_since(since) >= DIRTY_LIMIT) {
+            dirty = None;
+            changed();
+            refresh = now;
+        }
         if now.duration_since(ping) >= Duration::from_secs(15) {
             socket.send(Message::Ping(Vec::new().into()))?;
             ping = now;
+        }
+        // While dirty, wake often enough to keep the limit; idle, once a second.
+        if dirty.is_some() != waking_often {
+            waking_often = dirty.is_some();
+            socket.get_ref().set_read_timeout(Some(if waking_often {
+                Duration::from_millis(100)
+            } else {
+                Duration::from_secs(1)
+            }))?;
         }
         let message = match socket.read() {
             Ok(message) => message,
@@ -405,9 +501,52 @@ fn run(
                     cancel
                         .fleet_push
                         .store(lane.ready() && !lane.needs_fallback(), Ordering::Release);
+                    dirty = None;
                     changed();
                     refresh = Instant::now();
                 }
+                CatalogEventEffect::Dirty { sequence } => {
+                    dirty = Some((
+                        sequence,
+                        dirty.map_or_else(Instant::now, |(_, since)| since),
+                    ));
+                }
+                // Only a catalog read at or past the last change replaces the
+                // caller's; an older one, or one nothing asked for, is dropped.
+                CatalogEventEffect::Catalog {
+                    read_start,
+                    catalog,
+                } => {
+                    if dirty.is_some_and(|(through, _)| read_start >= through) {
+                        dirty = None;
+                        let resolved =
+                            catalog
+                                .ok_or(super::Error::ResourceFormat)
+                                .and_then(|fleet| {
+                                    favicons.resolve(*fleet, |scope| {
+                                        owner.pushed_sessions(scope, cancel.stopped.clone())
+                                    })
+                                });
+                        cancel.check()?;
+                        match resolved {
+                            Ok((servers, sessions)) => pushed(Pushed::Catalog(
+                                read_start,
+                                FleetCatalog {
+                                    identity: expected.clone(),
+                                    service_version: Some(service_version.clone()),
+                                    servers,
+                                    sessions,
+                                },
+                            )),
+                            // `null`, or a favicon read failed: read it all.
+                            Err(_) => {
+                                changed();
+                                refresh = Instant::now();
+                            }
+                        }
+                    }
+                }
+                CatalogEventEffect::Agents(agents) => pushed(Pushed::Agents(*agents)),
                 CatalogEventEffect::Resumed => {
                     cancel
                         .fleet_push
@@ -422,6 +561,65 @@ fn run(
             _ => return Err(super::CatalogEventError::Frame.into()),
         }
     }
+}
+/// An authenticated `/ws/events?mode=semantic` socket that asked for `ask`:
+/// the socket, what the daemon granted of it, and how long silence may last.
+/// `install` registers the connected socket for cancellation before any
+/// credential is sent on it.
+pub(super) fn open_events(
+    owner: &super::owner::Owner,
+    endpoint: &super::CatalogWatchEndpoint,
+    ask: super::PushGrant,
+    install: impl FnOnce(&TcpStream) -> Result<(), CatalogWatchError>,
+    check: impl Fn() -> Result<(), CatalogWatchError>,
+) -> Result<(Events, super::PushGrant, Duration), CatalogWatchError> {
+    let socket = TcpStream::connect_timeout(&endpoint.address, Duration::from_millis(2500))?;
+    install(&socket)?;
+    socket.set_nodelay(true)?;
+    crate::tmux_ssh::verify_socket_identity(&socket, &endpoint.peer, Duration::from_millis(2500))?;
+    check()?;
+    owner.check_watch_owner()?;
+    // The proof and credential-bearing upgrade share the exact owned socket.
+    socket.set_nonblocking(false)?;
+    socket.set_read_timeout(Some(Duration::from_millis(2500)))?;
+    socket.set_write_timeout(Some(Duration::from_millis(2500)))?;
+    // Card #979: an older daemon reads only `mode` and grants nothing.
+    let mut request = format!(
+        "ws://{}/ws/events?mode=semantic&push={}",
+        endpoint.address,
+        ask.query()
+    )
+    .into_client_request()?;
+    request
+        .headers_mut()
+        .insert("Authorization", endpoint.authorization.clone());
+    let config = WebSocketConfig::default()
+        .max_message_size(Some(64 * 1024))
+        .max_frame_size(Some(64 * 1024))
+        .write_buffer_size(0)
+        .max_write_buffer_size(8192);
+    let (socket, response) = tungstenite::client::client_with_config(request, socket, Some(config))
+        .map_err(|error| match error {
+            tungstenite::HandshakeError::Failure(error) => CatalogWatchError::from(error),
+            tungstenite::HandshakeError::Interrupted(_) => CatalogWatchError::Timeout,
+        })?;
+    socket
+        .get_ref()
+        .set_read_timeout(Some(Duration::from_secs(1)))?;
+    // A daemon that advertises its heartbeat pings by itself: its own limit
+    // applies. Any other daemon is judged by the pongs to this lane's pings.
+    let silence = crate::tmux_heartbeat::Heartbeat::advertised(&response)
+        .map_or(UNANSWERED, |heartbeat| heartbeat.silence());
+    Ok((socket, ask.granted(&response), silence))
+}
+pub(super) type Events = tungstenite::WebSocket<TcpStream>;
+/// A pushed catalog waits this long for the change it must cover before the
+/// lane reads instead (card #979).
+const DIRTY_LIMIT: Duration = Duration::from_secs(2);
+/// What a granted lane hands its owner besides change notices.
+enum Pushed {
+    Catalog(u64, FleetCatalog),
+    Agents(PushedAgents),
 }
 /// Three of this lane's own pings (one every 15 s) without any frame back.
 const UNANSWERED: Duration = Duration::from_secs(45);

@@ -92,7 +92,11 @@ fn upgrade(socket: TcpStream) -> tungstenite::WebSocket<TcpStream> {
     tungstenite::accept_hdr(
         socket,
         |request: &tungstenite::handshake::server::Request, response| {
-            assert_eq!(request.uri().to_string(), "/ws/events?mode=semantic");
+            // Card #979 asks for push; a daemon without it reads only `mode`.
+            assert_eq!(
+                request.uri().to_string(),
+                "/ws/events?mode=semantic&push=catalog,agents"
+            );
             assert_eq!(
                 request.headers().get("authorization").unwrap(),
                 "Bearer fixture-private"
@@ -599,3 +603,5 @@ fn a_probe_after_a_quiet_spell_retries_at_five_seconds_and_ends_at_fifteen() {
     assert!(!probing.dead(at + s(14), quiet), "dead before 15 s");
     assert!(probing.dead(at + s(15), quiet), "not dead at 15 s");
 }
+#[path = "catalog_watch_push_tests.rs"]
+mod push;

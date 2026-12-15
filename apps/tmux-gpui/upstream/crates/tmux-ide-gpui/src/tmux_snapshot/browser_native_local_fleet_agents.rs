@@ -1,7 +1,7 @@
 //! Borrow authenticated background routes; selection re-enters the fresh registry
 //! and catalog continuation rather than promoting a metadata connection.
 use super::*;
-use herdr_client::tmux_daemon::AgentSelection;
+use herdr_client::tmux_daemon::{AgentSelection, PushedAgents};
 pub(in super::super) struct AgentRoute<'a> {
     pub machine: &'a str,
     pub label: &'a str,
@@ -96,6 +96,34 @@ impl Gate {
         Ok((pushing, notified))
     }
 }
+impl Gate {
+    /// The agent rows each saved machine's lane pushed since the last call
+    /// (card #979), with the machine and the catalog identity they belong to.
+    pub(in super::super) fn agent_changes(
+        &self,
+    ) -> Result<Vec<(String, CatalogIdentity, PushedAgents)>, Error> {
+        let mut changes = Vec::new();
+        #[cfg(unix)]
+        if let Some(registry) = &self.registry {
+            let mut registry = registry
+                .lock()
+                .map_err(|_| Error::Invalid("fleet owner closed"))?;
+            for (machine, (_, incarnation)) in &self.labels {
+                let agents = registry.agent_changes(machine, *incarnation);
+                let Some(catalog) = self.catalogs.get(machine).filter(|_| !agents.is_empty())
+                else {
+                    continue;
+                };
+                changes.extend(
+                    agents
+                        .into_iter()
+                        .map(|agents| (machine.clone(), catalog.identity.clone(), agents)),
+                );
+            }
+        }
+        Ok(changes)
+    }
+}
 #[cfg(all(test, unix))]
 impl Gate {
     /// A saved machine `id` on Home, behind `registry`, as a reconcile would
@@ -108,6 +136,15 @@ impl Gate {
     ) {
         self.registry = Some(registry);
         self.labels.insert(id.into(), ("Saved".into(), incarnation));
+    }
+    /// Saved machine `id`'s last catalog, as its first read would leave it.
+    /// For tests.
+    pub(in crate::tmux_snapshot) fn install_test_catalog(
+        &mut self,
+        id: &str,
+        catalog: FleetCatalog,
+    ) {
+        self.catalogs.insert(id.into(), catalog);
     }
 }
 impl Local {

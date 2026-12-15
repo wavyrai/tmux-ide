@@ -18,11 +18,13 @@ const Query = z.strictObject({
     .regex(/^[a-f0-9]{64}$/u)
     .optional(),
 });
-type Snapshot = { revision: string; registry: SavedMachineRegistry };
+export type SavedMachineSnapshot = { revision: string; registry: SavedMachineRegistry };
+type Snapshot = SavedMachineSnapshot;
 type Result =
   | { status: 200; revision: string; registry: SavedMachineRegistry | null }
   | { status: 408 | 503 };
-function snapshot(value: SavedMachineRegistry): Snapshot {
+/** The registry with its revision: sha256 over its JSON (shared with the #979 push). */
+export function savedMachineSnapshot(value: SavedMachineRegistry): Snapshot {
   const registry = SavedMachineRegistrySchema.parse(value);
   return {
     registry,
@@ -59,7 +61,7 @@ export function mountSavedMachineWatch(
     if (active >= MAX_WATCHERS) return c.json({ error: "Registry watch capacity reached" }, 429);
     active++;
     try {
-      const initial = snapshot(read());
+      const initial = savedMachineSnapshot(read());
       if (query.data.after !== initial.revision)
         return c.json({ daemon: options.daemon, ...initial });
       const signal = c.req.raw.signal;
@@ -86,7 +88,7 @@ export function mountSavedMachineWatch(
         const changed = (value: SavedMachineRegistry) => {
           if (settled) return;
           try {
-            const next = snapshot(value);
+            const next = savedMachineSnapshot(value);
             if (next.revision !== initial.revision) finish({ status: 200, ...next });
           } catch {
             finish({ status: 503 });

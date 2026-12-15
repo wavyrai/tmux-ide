@@ -7,7 +7,11 @@ import {
 } from "./daemon-crash-snapshot.ts";
 import { createNativeSurfaceContextResolver } from "./native-surface-context.ts";
 import { NativeSurfaceProviderRegistry } from "../terminal/graphics/native-surface-provider.ts";
-import { TmuxServerVersionSchemaZ } from "@tmux-ide/contracts";
+import {
+  DAEMON_EVENTS_PUSH_HEADER,
+  TmuxServerVersionSchemaZ,
+  type TmuxServerScope,
+} from "@tmux-ide/contracts";
 import {
   createNativeSplitCapabilityProbe,
   createNativeSplitReadiness,
@@ -112,10 +116,15 @@ import {
   broadcastResourceChanged,
   broadcastTerminalsChanged,
   handleWsEventsConnection,
+  reconcileFleetServerObservers,
   setFleetFactsObserverDiagnostics,
   setFleetFactsTmuxRunner,
+  setFleetPushSource,
   shutdownWsEventObservation,
 } from "../command-center/ws-events.ts";
+import { negotiatePush } from "../command-center/fleet-push.ts";
+import { createSessionFaviconResolver } from "./session-favicon.ts";
+import { FLEET_FACTS_TMUX_ARGS } from "../command-center/daemon-fleet-facts-observer.ts";
 import { setRemoteAccessRestartBackend } from "../command-center/actions/handlers/app-set-remote-access.ts";
 import type { DaemonRestartRequest } from "./daemon-restart-request.ts";
 import {
@@ -547,7 +556,22 @@ export function attachWebSockets(
 } {
   const eventsWss = new WebSocketServer({ noServer: true });
   const heartbeat = daemonWebSocketHeartbeat();
-  eventsWss.on("headers", (headers) => heartbeat.advertise(headers));
+  // #979: one answer per upgrade, used for both the 101 header and the socket.
+  const eventsSocket = (req: import("node:http").IncomingMessage) => {
+    const url = new URL(req.url ?? "/ws/events", "http://daemon.local");
+    const mode = url.searchParams.get("mode") === "semantic" ? "semantic" : "legacy";
+    const ownerAuthorized = ownerBearerMatches(req.headers.authorization, opts.ownerToken ?? null);
+    return {
+      mode,
+      ownerAuthorized,
+      push: negotiatePush(url.searchParams.get("push"), { mode, ownerAuthorized }),
+    } as const;
+  };
+  eventsWss.on("headers", (headers, req) => {
+    heartbeat.advertise(headers);
+    const { push } = eventsSocket(req);
+    if (push.length > 0) headers.push(`${DAEMON_EVENTS_PUSH_HEADER}: ${push.join(",")}`);
+  });
   const ptyWss = new WebSocketServer({ noServer: true });
   const clients = new Set<WebSocket>();
 
@@ -579,10 +603,11 @@ export function attachWebSockets(
       eventsWss.handleUpgrade(req, socket, head, (ws) => {
         track(ws);
         heartbeat.watch(ws, "ws-events");
-        const requestUrl = new URL(req.url ?? "/ws/events", "http://daemon.local");
+        const { mode, ownerAuthorized, push } = eventsSocket(req);
         handleWsEventsConnection(ws, opts.daemonIdentity, {
-          mode: requestUrl.searchParams.get("mode") === "semantic" ? "semantic" : "legacy",
-          ownerAuthorized: ownerBearerMatches(req.headers.authorization, opts.ownerToken ?? null),
+          mode,
+          ownerAuthorized,
+          ...(push.length > 0 ? { push } : {}),
         });
       });
       return;
@@ -1609,6 +1634,7 @@ async function startEmbeddedDaemonGeneration(
     const stopProgress = createStopProgress();
     let localImages: LocalImageOwner | undefined;
     let serverOwners: Awaited<ReturnType<typeof createEmbeddedTmuxServerOwners>> | null = null;
+    let defaultFleetScope: TmuxServerScope | null = null;
     let defaultEditorContextRetired = false;
     const defaultDiagnosticsLifetime = new AbortController();
     const defaultSessionCreator = createNativeTmuxSessionCreator({
@@ -2056,6 +2082,7 @@ async function startEmbeddedDaemonGeneration(
         // The background sweep, not a client's request, now notices a server
         // that came back or was replaced; subscribed clients must hear of it.
         onServersChanged: () => {
+          reconcileFleetServerObservers();
           broadcastResourceChanged({ workspaceName: null, resource: "fleet-catalog" }, instanceId);
           broadcastResourceChanged(
             { workspaceName: null, resource: "workspace-catalog" },
@@ -2065,6 +2092,7 @@ async function startEmbeddedDaemonGeneration(
         localImages,
         environmentId,
         onDefaultScope: async (scope) => {
+          defaultFleetScope = scope;
           interactionEvidence = new InteractionEvidenceAuthority(environmentId, scope);
           interactionObservation = new InteractionObservationStatusStore(environmentId, scope);
           observationSelector = new OwnerInteractionObservation({
@@ -2112,6 +2140,8 @@ async function startEmbeddedDaemonGeneration(
         stateDirectory: resolveRuntimeNamespace().runtimeDir,
         webSocketBaseUrl: canonicalDaemonUrl("ws", bindHostname, port),
         defaultOwner: {
+          readFleetFacts: (signal?: AbortSignal) =>
+            fleetFactsTmuxRunner(FLEET_FACTS_TMUX_ARGS, signal),
           readServerVersion: async (signal?: AbortSignal) => {
             const assertCurrent = () => {
               if (
@@ -2375,6 +2405,18 @@ async function startEmbeddedDaemonGeneration(
         },
       });
       setFleetFactsTmuxRunner(fleetFactsTmuxRunner);
+      const pushOwners = serverOwners.owners;
+      const pushServerOwners = serverOwners;
+      setFleetPushSource({
+        owners: pushOwners,
+        resolveSessionFavicon: createSessionFaviconResolver(),
+        defaultScope: () =>
+          defaultFleetScope &&
+          !pushServerOwners.defaultRetired &&
+          pushServerOwners.isDefaultCurrent()
+            ? defaultFleetScope
+            : null,
+      });
       startedServer = await startHttpServer({
         serverOwners,
         pluginBackend: pluginSupervisor,
@@ -2464,6 +2506,7 @@ async function startEmbeddedDaemonGeneration(
     } catch (error) {
       await serverOwners?.dispose();
       setFleetFactsTmuxRunner(null);
+      setFleetPushSource(null);
       await Promise.allSettled([
         Promise.resolve().then(() => terminalAttachmentRuntime?.dispose()),
         Promise.resolve().then(() => terminalInventoryRuntime?.dispose()),
@@ -2517,6 +2560,7 @@ async function startEmbeddedDaemonGeneration(
       await pluginSupervisor?.stop().catch(() => {});
       await serverOwners?.dispose();
       setFleetFactsTmuxRunner(null);
+      setFleetPushSource(null);
       const terminalFailures = [
         ...(await retireTerminalAttachmentTransport(
           terminalAttachmentRuntime,
@@ -2866,6 +2910,7 @@ async function startEmbeddedDaemonGeneration(
             await capture("ws-servers", () => closeWsServers());
             await capture("ws-event-observation", () => shutdownWsEventObservation());
             await capture("fleet-facts-runner", () => setFleetFactsTmuxRunner(null));
+            await capture("fleet-push-source", () => setFleetPushSource(null));
             await capture("runtime-trace", () => closeRuntimeTraceStream());
             await capture("remote-access-backend", () => setRemoteAccessRestartBackend(null));
             await capture("shutdown-backend", () => setDaemonShutdownBackend(null));
