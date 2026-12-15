@@ -474,9 +474,10 @@ fn run() -> Result<(), Closed> {
     // Dropped after the probe: the controller's streams dial its forward.
     let (handoff, path, remote) = open(&start)?;
     eprintln!(
-        "many-pane probe: {} route, stream via {path}, native surfaces {}",
+        "many-pane probe: {} route, stream via {path}, native surfaces {}, many-pane {}",
         if remote.is_some() { "ssh" } else { "local" },
-        handoff.native_surfaces
+        handoff.native_surfaces,
+        handoff.many_pane
     );
     let panes: Vec<String> = handoff.descriptor.panes.clone();
     // With 126 granted (#975) only the selected window's panes are seeded on
