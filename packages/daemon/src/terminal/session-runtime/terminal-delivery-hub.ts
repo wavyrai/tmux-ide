@@ -1465,18 +1465,18 @@ export class SessionRuntimeTerminalDeliveryHub {
       return this.#faultPendingBudget(semanticPaneId, pane);
     if (
       pane.pendingCanonical.length > 0 &&
+      update.type !== "terminal.tombstone" &&
       cells > MAX_PENDING_CANONICAL_CELLS - pane.pendingCanonicalCells
     ) {
       // #993: over the budget, the queue and this update become one update of
       // the newest state, so a flooding pane holds one state, not a backlog.
-      // The budget still bounds that one state.
+      // Like any single state it may pass the budget: a full history of a wide
+      // pane does, and the source's history cap bounds it.
       const merged = mergeCanonicalUpdates(this.#pendingCanonicalBase(pane), [
         ...pane.pendingCanonical.map((pending) => pending.update),
         update,
       ]);
-      const mergedCells = merged ? canonicalUpdateCellCost(merged) : Infinity;
-      if (!merged || mergedCells > MAX_PENDING_CANONICAL_CELLS)
-        return this.#faultPendingBudget(semanticPaneId, pane);
+      if (!merged) return this.#faultPendingBudget(semanticPaneId, pane);
       // Publishing them in order would leave the newest trace to deliver.
       let queuedTrace: SessionRuntimeTraceContext | null = null;
       for (const pending of pane.pendingCanonical) {
@@ -1489,7 +1489,7 @@ export class SessionRuntimeTerminalDeliveryHub {
       if (merged !== update) {
         update = merged;
         backing = undefined;
-        cells = mergedCells;
+        cells = canonicalUpdateCellCost(merged);
       }
     }
     const nativeBacking: NativeBackingLease | null =

@@ -21,6 +21,7 @@ import {
   completeTerminalDelivery,
   createTerminalDeliveryClientState,
   hashTerminalReplicaSnapshot,
+  hashTerminalReplicaTombstone,
   TerminalDeliveryAssembler,
   type TerminalDeliveryClientState,
 } from "@tmux-ide/core";
@@ -29,6 +30,7 @@ import {
   type TerminalDeliverySourceOwner,
 } from "./terminal-delivery-hub.ts";
 import type { SessionRuntimeTraceContext } from "./runtime-observability.ts";
+import { DAEMON_HISTORY_ROW_CAP } from "./terminal-interpreter-backend.ts";
 
 const generation = "00000000-0000-4000-8000-000000000001";
 const incarnation = `${generation}:0`;
@@ -37,9 +39,13 @@ const offer = {
   encodings: ["semantic-compact-v1" as const],
   richPlacements: false,
 };
+/** What the app offers for many panes: it takes a state of any history as a screen and a tail. */
+const manyPaneOffer = { ...offer, protocolVersions: [1, 109, 122, 124, 126] };
 /** Rows a patch appends to history; two such patches pass the 1,000,000-cell budget. */
 const OVERSIZED_ROWS = 6_500;
 const COLS = 80;
+/** The flood benchmark's wide pane: one update of a full daemon history is 1,400,000 cells. */
+const FLOOD_COLS = 140;
 
 type Listener = (
   update: CanonicalTerminalReplicaUpdate,
@@ -86,8 +92,8 @@ function cooperativeScheduler() {
   };
 }
 
-function row(grapheme: string): TerminalReplicaRow {
-  const blank = blankTerminalReplicaSnapshot(COLS, 1).grid[0]!;
+function row(grapheme: string, cols = COLS): TerminalReplicaRow {
+  const blank = blankTerminalReplicaSnapshot(cols, 1).grid[0]!;
   return {
     ...blank,
     cells: blank.cells.map((cell, index) => (index === 0 ? { ...cell, grapheme } : cell)),
@@ -149,7 +155,7 @@ function floodPayload(
     rows: [],
     historyDelta: {
       trim: Math.min(base.history.length, rows),
-      append: Array.from({ length: rows }, () => row(grapheme)),
+      append: Array.from({ length: rows }, () => row(grapheme, base.cols)),
     },
     cursor: { ...base.cursor, x },
   } satisfies TerminalReplicaPatchPayload;
@@ -160,14 +166,22 @@ function seedInReduction() {
   return seedOf(0, blankTerminalReplicaSnapshot(COLS, 104));
 }
 
-async function openHub() {
+async function openHub(manyPane = false) {
   const clock = cooperativeScheduler();
   const owner = new FakeOwner();
   const hub = new SessionRuntimeTerminalDeliveryHub(generation, "workspace", () => owner, clock);
   const messages: TerminalDeliveryServerMessage[] = [];
-  const connection = await hub.open("a", "pane-a", offer, (message) => {
-    messages.push(message);
-  });
+  const connection = await hub.open(
+    "a",
+    "pane-a",
+    manyPane ? manyPaneOffer : offer,
+    (message) => {
+      messages.push(message);
+    },
+    undefined,
+    undefined,
+    { manyPane },
+  );
   if (!connection.negotiation.accepted) throw new Error("negotiation rejected");
   const client = {
     state: createTerminalDeliveryClientState(
@@ -234,6 +248,63 @@ describe("a pane's pending updates past the budget (#993)", () => {
     });
     expect(client.state.canonicalSnapshot).toEqual(second.next);
     expect(hub.metrics()).toMatchObject({ inFlight: 0, queueDepth: 0 });
+    await hub.close();
+  });
+
+  it("keeps one state when every update is over the budget by itself, as a 400,000 lines/s flood sends", async () => {
+    const { owner, hub, client, receive, faults } = await openHub(true);
+    const initial = seedOf(0, blankTerminalReplicaSnapshot(FLOOD_COLS, 104));
+    owner.emit(initial);
+    await Promise.resolve();
+    let state = initial.snapshot;
+    for (let revision = 1; revision <= 3; revision += 1) {
+      const flood = patchOf(
+        state,
+        revision - 1,
+        floodPayload(state, String(revision), revision, DAEMON_HISTORY_ROW_CAP),
+      );
+      owner.emit(flood.update);
+      state = flood.next;
+    }
+    await receive(3);
+    expect(faults()).toEqual([]);
+    const delivered = client.deliveries.map((delivery) => delivery.canonicalRevision);
+    expect(delivered).not.toContain(1);
+    expect(delivered).not.toContain(2);
+    expect(client.deliveries.at(-1)!.canonicalStateHash).toBe(hashTerminalReplicaSnapshot(state));
+    expect(hub.metrics()).toMatchObject({ inFlight: 0, queueDepth: 0 });
+    await hub.close();
+  });
+
+  it("queues a pane's end behind a state over the budget instead of faulting it", async () => {
+    const { owner, hub, messages, clock } = await openHub();
+    const initial = seedInReduction();
+    owner.emit(initial);
+    await Promise.resolve();
+    const flood = patchOf(initial.snapshot, 0, floodPayload(initial.snapshot, "a", 1, 13_000));
+    owner.emit(flood.update);
+    owner.emit({
+      type: "terminal.tombstone",
+      workspaceName: "workspace",
+      semanticPaneId: "pane-a",
+      generation,
+      incarnation,
+      baseRevision: 1,
+      revision: 2,
+      cols: initial.snapshot.cols,
+      rows: initial.snapshot.rows,
+      stateHash: hashTerminalReplicaTombstone("pane-closed"),
+      hashAlgorithm: "fnv1a64-v1",
+      tombstone: { reason: "pane-closed" },
+    });
+    const ended = () =>
+      messages.some(
+        (message) =>
+          message.type === "terminal.delivery.fault" ||
+          (message.type === "terminal.delivery" && message.frame === "tombstone"),
+      );
+    await clock.until(ended);
+    expect(messages).not.toContainEqual(expect.objectContaining({ reason: "state-too-large" }));
     await hub.close();
   });
 
@@ -401,14 +472,6 @@ describe("a pane's pending updates past the budget (#993)", () => {
           seedOf(1, {
             ...initial.snapshot,
             history: Array.from({ length: OVERSIZED_ROWS }, () => row("s")),
-          }),
-      },
-      {
-        name: "a newest state over the budget by itself",
-        newest: (initial) =>
-          seedOf(3, {
-            ...initial.snapshot,
-            history: Array.from({ length: 2 * OVERSIZED_ROWS }, () => row("s")),
           }),
       },
     ];
