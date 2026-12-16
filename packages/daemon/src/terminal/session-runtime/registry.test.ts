@@ -1477,7 +1477,7 @@ describe("SessionRuntimeRegistry", () => {
 });
 
 describe("parking through the real owner and channel (perf F2)", () => {
-  function parkRegistry() {
+  function parkRegistry(observability?: ReturnType<typeof createSessionRuntimeObservability>) {
     const sims: SimulatedChannel[] = [];
     const parks: Array<{ task: () => void; cancelled: boolean }> = [];
     const scheduler: SessionRuntimeScheduler = {
@@ -1492,6 +1492,7 @@ describe("parking through the real owner and channel (perf F2)", () => {
     const registry = new SessionRuntimeRegistry({
       generation: GENERATION_A,
       scheduler,
+      ...(observability ? { observability } : {}),
       mirror: {
         createIo: (_session, handlers) => {
           const sim = new OwnedSnapshotChannel(
@@ -1543,6 +1544,32 @@ describe("parking through the real owner and channel (perf F2)", () => {
           .join("\n")
       : "";
   };
+
+  it("each terminal-mirror-flow span names why its recovery captures the pane (#990)", async () => {
+    const observability = createSessionRuntimeObservability();
+    const { registry, fire } = parkRegistry(observability);
+    const flows = () =>
+      observability
+        .snapshot()
+        .spans.filter((span) => span.operation.startsWith("terminal-mirror-flow-"))
+        .map((span) => [span.operation, span.terminalDelivery?.mirrorReseedReason]);
+    try {
+      const consumer = registry.connect(FIXTURE.session, "web", "reason-client");
+      const first = await consumer.subscribeReplica("pane.alpha", () => {});
+      await vi.waitFor(() =>
+        expect(flows()).toContainEqual(["terminal-mirror-flow-converged", "open"]),
+      );
+      await first.close();
+      fire();
+      await consumer.subscribeReplica("pane.alpha", () => {});
+      await vi.waitFor(() =>
+        expect(flows()).toContainEqual(["terminal-mirror-flow-converged", "resume"]),
+      );
+      expect(flows().every(([, reason]) => reason === "open" || reason === "resume")).toBe(true);
+    } finally {
+      await registry.dispose();
+    }
+  });
 
   it.each(["frozen, no %pause seen yet", "paused"] as const)(
     "a client arriving while %s gets the retained frame, then one reseed, and no second freeze",

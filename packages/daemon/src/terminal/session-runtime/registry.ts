@@ -474,6 +474,7 @@ export class SessionRuntimeRegistry implements PaneStreamMirror {
                 workspaceName: session,
                 semanticPaneId: observation.semanticPaneId,
                 mirrorFlowPhase: observation.phase,
+                mirrorReseedReason: observation.reseedReason,
                 mirrorFlowRecoveryOrdinal: observation.recoveryOrdinal,
                 mirrorPaneIncarnation: observation.paneIncarnation,
                 mirrorOutputOrdinal: observation.outputOrdinal,

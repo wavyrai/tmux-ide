@@ -74,6 +74,8 @@ async function startedRig(
     onFlowRecoveryObserved?: (observation: MirrorFlowRecoveryObservation) => void;
     continueReply?: "auto-success" | "manual";
     borderReply?: "manual";
+    /** Leave each `#{history_size}` probe for the test to answer, in order. */
+    historyReply?: "manual";
     /** What every window's `pane-border-status` reads when the channel starts. */
     windowBorder?: string;
     descriptorReply?: { manual: boolean };
@@ -118,6 +120,7 @@ async function startedRig(
           return null;
         if (options.borderReply === "manual" && command.endsWith('"#{pane-border-status}"'))
           return null;
+        if (options.historyReply === "manual" && command.endsWith('"#{history_size}"')) return null;
         if (options.atomicHook && /^set-option -po -t %[0-9]+ @tmux_ide_atomic_/u.test(command)) {
           const created = /^set-option -po -t %[0-9]+ (@[^ ]+) (.+)$/u.exec(command);
           if (created) {
@@ -187,7 +190,7 @@ async function startedRig(
             sim!.core.retireAtomicPaneSnapshotCollector(nonce),
         });
       }
-      if (options.borderReply || options.descriptorReply) {
+      if (options.borderReply || options.descriptorReply || options.historyReply) {
         // Automatic replies cannot overtake an older manual metadata command.
         // Reserve every command-list slot before dispatch, just like the core.
         type Slot = { reply?: { lines: string[]; ok: boolean } };
@@ -2802,6 +2805,232 @@ describe("layout push", () => {
         expect(bytesOf(alpha.events)).toEqual(["a"]);
         expect(bytesOf(beta.events)).toHaveLength(4);
         expect(rig.armedAtomicCollectors.length).toBe(collectors);
+      } finally {
+        await rig.channel.dispose();
+      }
+    });
+  });
+
+  describe("a history-size reply that overtakes the pane's held output (#990)", () => {
+    // tmux answers `#{history_size}` in stream order, after the pane's
+    // %output. While a layout change holds that output here, the reply counts
+    // rows the replica has not seen, so it cannot be compared with it.
+    async function heldRig() {
+      const rig = await startedRig({ borderReply: "manual", historyReply: "manual" });
+      const alpha = collect();
+      const handle = rig.channel.subscribePane("pane.alpha", alpha.onEvent);
+      completeSeed(rig, ["seed"], "0 0 100 50");
+      alpha.events.length = 0;
+      return { rig, alpha, handle };
+    }
+
+    it("reads as unknown while this pane's output is held, so a pane that lost nothing does not reseed", async () => {
+      const { rig, alpha, handle } = await heldRig();
+      try {
+        const collectors = rig.armedAtomicCollectors.length;
+        const size = handle.readHistorySize();
+        rig.sim.feedLines(`%layout-change @1 ${FIXTURE.layoutW1} ${FIXTURE.layoutW1} 0`);
+        rig.sim.output("%1", "held\\015\\012");
+        // tmux counted the held row; the replica has not seen it yet.
+        rig.sim.reply(["1"]);
+        await expect(size).resolves.toBeNull();
+        rig.sim.reply(["off"]);
+        // The held row goes out in order, and nothing asked for a capture.
+        expect(bytesOf(alpha.events)).toEqual(["held\r\n"]);
+        expect(rig.armedAtomicCollectors.length).toBe(collectors);
+      } finally {
+        await rig.channel.dispose();
+      }
+    });
+
+    it("an owner whose probe crossed held output does not reseed, checks again, and reseeds a real loss", async () => {
+      const rig = await startedRig({ borderReply: "manual", historyReply: "manual" });
+      const reseeds: unknown[][] = [];
+      const faults: unknown[] = [];
+      const mirror = {
+        subscribe: async (candidate: MirrorSubscribeRequest) => {
+          const handle = rig.channel.subscribePane(
+            "pane.alpha",
+            candidate.onEvent,
+            candidate.onLayout,
+            false,
+          );
+          return {
+            ...handle,
+            reseed: (...args: unknown[]) => {
+              reseeds.push(args);
+              (handle.reseed as (...a: unknown[]) => void)(...args);
+            },
+            session: candidate.session,
+            close: async () => handle.close(),
+          };
+        },
+      };
+      const owner = new SessionRuntimeTerminalReplicaOwner(
+        "00000000-0000-4000-8000-000000000001",
+        FIXTURE.session,
+        "pane.alpha",
+        mirror as never,
+        { incarnation: "held-history:0", initialRevision: 0, onFault: (e) => faults.push(e) },
+      );
+      const probes = () => rig.sim.written.filter((cmd) => cmd.endsWith('"#{history_size}"'));
+      try {
+        const ready = owner.subscribe(() => {});
+        await vi.waitFor(() => expect(rig.armedAtomicCollectors.length).toBeGreaterThan(0));
+        completeSeed(rig, ["seed"], "0 0 100 50");
+        await ready;
+        // Output schedules the owner's history check.
+        rig.sim.output("%1", "x");
+        await vi.waitFor(() => expect(probes()).toHaveLength(1));
+        // A layout change holds the next 60 rows; tmux counts the 11 that left
+        // the 50-row screen and answers after them.
+        rig.sim.feedLines(`%layout-change @1 ${FIXTURE.layoutW1} ${FIXTURE.layoutW1} 0`);
+        rig.sim.output("%1", "\\015\\012".repeat(60));
+        rig.sim.reply(["11"]);
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        expect(reseeds).toEqual([]);
+        // The held rows go out; the owner asks again and now agrees with tmux.
+        rig.sim.reply(["off"]);
+        await vi.waitFor(() => expect(probes()).toHaveLength(2));
+        rig.sim.reply(["11"]);
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        expect(reseeds).toEqual([]);
+        // clear-history on the quiet pane: tmux holds no rows any more.
+        rig.sim.output("%1", "y");
+        await vi.waitFor(() => expect(probes()).toHaveLength(3));
+        rig.sim.reply(["0"]);
+        await vi.waitFor(() => expect(reseeds).toHaveLength(1));
+        expect(faults).toEqual([]);
+      } finally {
+        await owner.dispose();
+        await rig.channel.dispose();
+      }
+    });
+
+    it("still reads the count when only a sibling's output is held", async () => {
+      const { rig, handle } = await heldRig();
+      rig.channel.subscribePane("pane.beta", collect().onEvent);
+      completeSeed(rig, ["seed-b"], "0 0 99 50");
+      try {
+        const size = handle.readHistorySize();
+        rig.sim.feedLines(`%layout-change @1 ${FIXTURE.layoutW1} ${FIXTURE.layoutW1} 0`);
+        rig.sim.output("%2", "sibling\\015\\012");
+        rig.sim.reply(["0"]);
+        await expect(size).resolves.toBe(0);
+        rig.sim.reply(["off"]);
+      } finally {
+        await rig.channel.dispose();
+      }
+    });
+
+    it("reads the count of a real loss once the held output has gone out", async () => {
+      const { rig, alpha, handle } = await heldRig();
+      try {
+        rig.sim.feedLines(`%layout-change @1 ${FIXTURE.layoutW1} ${FIXTURE.layoutW1} 0`);
+        rig.sim.output("%1", "held\\015\\012");
+        rig.sim.reply(["off"]);
+        expect(bytesOf(alpha.events)).toEqual(["held\r\n"]);
+        // clear-history on a quiet pane: tmux now holds no rows.
+        const size = handle.readHistorySize();
+        rig.sim.reply(["0"]);
+        await expect(size).resolves.toBe(0);
+      } finally {
+        await rig.channel.dispose();
+      }
+    });
+  });
+
+  describe("each recovery names why it captures the pane again (#990)", () => {
+    async function observedRig(options: Parameters<typeof startedRig>[0] = {}) {
+      const started: Array<{ pane: string; reason: string }> = [];
+      const rig = await startedRig({
+        ...options,
+        onFlowRecoveryObserved: (observation) => {
+          if (observation.phase === "pause")
+            started.push({ pane: observation.semanticPaneId, reason: observation.reseedReason });
+        },
+      });
+      const alpha = collect();
+      const handle = rig.channel.subscribePane("pane.alpha", alpha.onEvent);
+      completeSeed(rig, ["seed"], "0 0 100 50 0 1 0 0 0 0 0 0 0 1 12");
+      expect(started).toEqual([{ pane: "pane.alpha", reason: "open" }]);
+      started.length = 0;
+      return { rig, handle, started };
+    }
+
+    type Context = Awaited<ReturnType<typeof observedRig>>;
+    const causes: ReadonlyArray<{ reason: string; act: (context: Context) => void }> = [
+      { reason: "history-gap", act: ({ handle }) => handle.reseed("history-gap") },
+      {
+        reason: "resume",
+        act: ({ handle }) => {
+          handle.freeze();
+          handle.thaw();
+        },
+      },
+      { reason: "backpressure", act: ({ rig }) => rig.sim.feedLines("%pause %1") },
+      {
+        reason: "history-cleared",
+        act: ({ rig }) =>
+          rig.sim.feedLines("%subscription-changed tmux-ide-pane-history $1 @1 0 %1 : 0"),
+      },
+      {
+        reason: "clear-policy",
+        act: ({ rig }) =>
+          rig.sim.feedLines("%subscription-changed tmux-ide-scroll-on-clear $1 @1 0 %1 : 0"),
+      },
+      {
+        // The pane's only subscriber froze, so tmux paused it on request.
+        reason: "resume",
+        act: ({ rig, handle }) => {
+          handle.freeze();
+          rig.channel.subscribePane("pane.alpha", () => {});
+        },
+      },
+    ];
+
+    it.each(causes)("$reason", async ({ reason, act }) => {
+      const context = await observedRig();
+      try {
+        act(context);
+        await vi.waitFor(() => expect(context.started).toEqual([{ pane: "pane.alpha", reason }]));
+      } finally {
+        await context.rig.channel.dispose();
+      }
+    });
+
+    it("resume: a frozen subscriber thaws beside a live one", async () => {
+      const { rig, started } = await observedRig();
+      try {
+        const second = rig.channel.subscribePane("pane.alpha", () => {});
+        completeSeed(rig, ["seed"], "0 0 100 50 0 1 0 0 0 0 0 0 0 1 12");
+        started.length = 0;
+        second.freeze();
+        second.thaw();
+        expect(started).toEqual([{ pane: "pane.alpha", reason: "resume" }]);
+      } finally {
+        await rig.channel.dispose();
+      }
+    });
+
+    it("backpressure: a subscriber opens a pane tmux paused", async () => {
+      const { rig, started } = await observedRig();
+      try {
+        rig.sim.feedLines("%pause %2");
+        rig.channel.subscribePane("pane.beta", () => {});
+        expect(started).toEqual([{ pane: "pane.beta", reason: "backpressure" }]);
+      } finally {
+        await rig.channel.dispose();
+      }
+    });
+
+    it("layout-overflow: output held during a layout change went past its cap", async () => {
+      const { rig, started } = await observedRig({ borderReply: "manual" });
+      try {
+        rig.sim.feedLines(`%layout-change @1 ${FIXTURE.layoutW1} ${FIXTURE.layoutW1} 0`);
+        for (let index = 0; index < 1025; index++) rig.sim.output("%1", "x");
+        rig.sim.reply(["off"]);
+        expect(started).toEqual([{ pane: "pane.alpha", reason: "layout-overflow" }]);
       } finally {
         await rig.channel.dispose();
       }

@@ -51,6 +51,7 @@ import type {
 import {
   SessionChannel,
   type MirrorFlowRecoveryObservation,
+  type MirrorReseedReason,
   type SessionChannelOptions,
 } from "./session-channel.ts";
 import type { TrustedMirrorSessionInventory } from "./trusted-inventory.ts";
@@ -157,7 +158,7 @@ export interface MirrorSubscription {
   /** Resume after a freeze: continue + a fresh atomic seed batch. */
   thaw(): void;
   /** Request one fresh atomic capture on this exact retained subscription. */
-  reseed(): void;
+  reseed(reason: MirrorReseedReason): void;
   sendText(text: string): void;
   sendKey(key: string): void;
   close(): Promise<void>;
@@ -422,7 +423,7 @@ export class MirrorService {
       semanticPaneId: request.semanticPaneId,
       freeze: () => handle.freeze(),
       thaw: () => handle.thaw(),
-      reseed: () => handle.reseed(),
+      reseed: (reason) => handle.reseed(reason),
       readHistorySize: () => handle.readHistorySize(),
       requestNativeHistory: (historyRequest) => handle.requestNativeHistory(historyRequest),
       captureNativeBacking: () => handle.captureNativeBacking(),
