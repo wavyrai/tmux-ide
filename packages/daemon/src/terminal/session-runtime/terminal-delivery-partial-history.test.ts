@@ -716,7 +716,11 @@ describe("unloaded rows across a trim (#994)", () => {
 
   // A trim takes unloaded rows first, so the loaded rows grow with every
   // append: their compare in the partial views was O(history) too.
-  it("proves the loaded rows of a trimmed patch without comparing them", async () => {
+  // A trim within the unloaded rows, and one that also takes loaded rows.
+  it.each([
+    [10, 2],
+    [1, 3],
+  ])("proves the loaded rows without comparing them (%i unloaded, trim %i)", async (held, trim) => {
     let reads = 0;
     const slice = core.sliceTerminalReplicaRows;
     vi.spyOn(core, "sliceTerminalReplicaRows").mockImplementation((rows, start, end) => {
@@ -732,19 +736,19 @@ describe("unloaded rows across a trim (#994)", () => {
       const { hub, partial, src } = await open();
       src.seed(withHistory(src, 5200));
       await converge([partial], caughtUp([partial], src), "the seed");
-      while (unloadedOf(partial) > 10) {
+      while (unloadedOf(partial) > held) {
         const frames = partial.historyRows.length;
-        partial.requestHistory(Math.min(2000, unloadedOf(partial) - 10));
+        partial.requestHistory(Math.min(2000, unloadedOf(partial) - held));
         await converge([partial], () => partial.historyRows.length > frames, "a history frame");
       }
-      expect(unloadedOf(partial)).toBe(10);
+      expect(unloadedOf(partial)).toBe(held);
       reads = 0;
-      src.scroll(2, 5200);
+      src.scroll(trim, 5200);
       await converge([partial], caughtUp([partial], src), "the patch");
       expect(partial.envelopes.at(-1)).toMatchObject({ frame: "patch", history: "partial" });
-      expect(unloadedOf(partial)).toBe(8);
+      expect(unloadedOf(partial)).toBe(Math.max(0, held - trim));
       expect(partial.state.appliedHash).toBe(hashTerminalReplicaSnapshot(src.cur));
-      // The appended rows, not the 5,190 loaded rows on each side.
+      // The appended rows, not the 5,190-odd loaded rows on each side.
       expect(reads).toBeLessThan(1000);
       await hub.close();
     } finally {
