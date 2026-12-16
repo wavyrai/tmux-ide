@@ -139,12 +139,17 @@ function patchOf(
 }
 
 /** Appends OVERSIZED_ROWS history rows, dropping as many old ones as there are. */
-function floodPayload(base: TerminalReplicaSnapshot, grapheme: string, x: number) {
+function floodPayload(
+  base: TerminalReplicaSnapshot,
+  grapheme: string,
+  x: number,
+  rows = OVERSIZED_ROWS,
+) {
   return {
     rows: [],
     historyDelta: {
-      trim: Math.min(base.history.length, OVERSIZED_ROWS),
-      append: Array.from({ length: OVERSIZED_ROWS }, () => row(grapheme)),
+      trim: Math.min(base.history.length, rows),
+      append: Array.from({ length: rows }, () => row(grapheme)),
     },
     cursor: { ...base.cursor, x },
   } satisfies TerminalReplicaPatchPayload;
@@ -344,6 +349,29 @@ describe("a pane's pending updates past the budget (#993)", () => {
       canonicalRevision: 2,
       performanceTraceId: "00000000-0000-4000-8000-0000000000f1",
     });
+    await hub.close();
+  });
+
+  it("counts the merged state by its own cells", async () => {
+    const { owner, hub, receive, faults } = await openHub();
+    const initial = seedInReduction();
+    owner.emit(initial);
+    await Promise.resolve();
+    const queuedSeed = seedOf(1, {
+      ...initial.snapshot,
+      history: Array.from({ length: OVERSIZED_ROWS }, () => row("q")),
+    });
+    owner.emit(queuedSeed);
+    // Merged: a seed of 80 x (104 + 6,500) = 528,320 cells, more than the patch's 520,000.
+    const merged = patchOf(queuedSeed.snapshot, 1, floodPayload(queuedSeed.snapshot, "a", 1));
+    owner.emit(merged.update);
+    // 476,000 cells: past the budget only when the merged seed counts its own cells.
+    const next = patchOf(merged.next, 2, floodPayload(merged.next, "b", 2, 5_950));
+    owner.emit(next.update);
+    // 8,000 cells that patch no queued revision: queued, not merged, within the budget.
+    owner.emit(patchOf(next.next, 7, floodPayload(next.next, "c", 3, 100)).update);
+    await receive(3);
+    expect(faults()).toEqual([]);
     await hub.close();
   });
 
