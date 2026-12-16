@@ -2313,7 +2313,8 @@ describe("cooperative canonical hub reduction", () => {
           },
         });
       }
-      if (kind === "cells") a.emit(patch(1, 1));
+      // Patches no queued revision, so it cannot merge into the queued state (#993).
+      if (kind === "cells") a.emit(patch(2, 1));
       b.emit({ ...seed(), semanticPaneId: "pane-b" });
       await settle();
       expect(messages.find((m) => m.type === "terminal.delivery.fault")).toMatchObject({
