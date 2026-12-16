@@ -1,0 +1,378 @@
+/**
+ * #993: a pane's queued canonical updates past the hub's pending budget become
+ * one update of the newest state instead of faulting the pane's delivery.
+ */
+import { afterEach, describe, expect, it, vi } from "vitest";
+import * as nativeSeeds from "./native-seed-backing.ts";
+import type {
+  CanonicalTerminalReplicaUpdate,
+  TerminalDeliveryEnvelope,
+  TerminalDeliveryServerMessage,
+  TerminalReplicaPatchPayload,
+  TerminalReplicaRow,
+  TerminalReplicaSnapshot,
+} from "@tmux-ide/contracts";
+import {
+  admitTerminalDeliveryChunk,
+  admitTerminalDeliveryEnvelope,
+  applyTerminalReplicaPatch,
+  blankTerminalReplicaSnapshot,
+  commitTerminalDelivery,
+  completeTerminalDelivery,
+  createTerminalDeliveryClientState,
+  hashTerminalReplicaSnapshot,
+  TerminalDeliveryAssembler,
+  type TerminalDeliveryClientState,
+} from "@tmux-ide/core";
+import {
+  SessionRuntimeTerminalDeliveryHub,
+  type TerminalDeliverySourceOwner,
+} from "./terminal-delivery-hub.ts";
+import type { SessionRuntimeTraceContext } from "./runtime-observability.ts";
+
+const generation = "00000000-0000-4000-8000-000000000001";
+const incarnation = `${generation}:0`;
+const offer = {
+  protocolVersions: [1],
+  encodings: ["semantic-compact-v1" as const],
+  richPlacements: false,
+};
+/** Rows a patch appends to history; two such patches pass the 1,000,000-cell budget. */
+const OVERSIZED_ROWS = 6_500;
+const COLS = 80;
+
+type Listener = (
+  update: CanonicalTerminalReplicaUpdate,
+  trace: SessionRuntimeTraceContext | null,
+) => void;
+
+class FakeOwner implements TerminalDeliverySourceOwner {
+  listener: Listener | null = null;
+  async subscribeSource(listener: Listener) {
+    this.listener = listener;
+    return { generation, semanticPaneId: "pane-a", close: async () => {} };
+  }
+  emit(update: CanonicalTerminalReplicaUpdate, trace: SessionRuntimeTraceContext | null = null) {
+    this.listener?.(update, trace);
+  }
+}
+
+/** Runs zero-delay timers so a large seed is reduced across turns, as in the daemon. */
+function cooperativeScheduler() {
+  const timers = new Set<{ task: () => void; delay: number }>();
+  return {
+    scheduler: {
+      nowMs: () => performance.now(),
+      createId: () => crypto.randomUUID(),
+      microtask: (task: () => void) => queueMicrotask(task),
+      timer: (task: () => void, delay: number) => {
+        const timer = { task, delay };
+        timers.add(timer);
+        return { cancel: () => timers.delete(timer) };
+      },
+    },
+    async until(done: () => boolean) {
+      for (let turn = 0; turn < 2_000; turn += 1) {
+        if (done()) return;
+        for (const timer of [...timers])
+          if (timer.delay === 0) {
+            timers.delete(timer);
+            timer.task();
+          }
+        await new Promise<void>((resolve) => setImmediate(resolve));
+      }
+      expect(done()).toBe(true);
+    },
+  };
+}
+
+function row(grapheme: string): TerminalReplicaRow {
+  const blank = blankTerminalReplicaSnapshot(COLS, 1).grid[0]!;
+  return {
+    ...blank,
+    cells: blank.cells.map((cell, index) => (index === 0 ? { ...cell, grapheme } : cell)),
+  };
+}
+
+function seedOf(
+  revision: number,
+  snapshot: TerminalReplicaSnapshot,
+): Extract<CanonicalTerminalReplicaUpdate, { type: "terminal.seed" }> {
+  return {
+    type: "terminal.seed",
+    workspaceName: "workspace",
+    semanticPaneId: "pane-a",
+    generation,
+    incarnation,
+    revision,
+    cols: snapshot.cols,
+    rows: snapshot.rows,
+    stateHash: hashTerminalReplicaSnapshot(snapshot),
+    hashAlgorithm: "fnv1a64-v1",
+    snapshot,
+  };
+}
+
+/** The source's patch from `base` and the state it produces. */
+function patchOf(
+  base: TerminalReplicaSnapshot,
+  baseRevision: number,
+  payload: TerminalReplicaPatchPayload,
+  options: { revision?: number; incarnation?: string } = {},
+) {
+  const next = applyTerminalReplicaPatch(base, payload);
+  const update: CanonicalTerminalReplicaUpdate = {
+    type: "terminal.patch",
+    workspaceName: "workspace",
+    semanticPaneId: "pane-a",
+    generation,
+    incarnation: options.incarnation ?? incarnation,
+    baseRevision,
+    revision: options.revision ?? baseRevision + 1,
+    cols: next.cols,
+    rows: next.rows,
+    stateHash: hashTerminalReplicaSnapshot(next),
+    hashAlgorithm: "fnv1a64-v1",
+    patch: payload,
+  };
+  return { update, next };
+}
+
+/** Appends OVERSIZED_ROWS history rows, dropping as many old ones as there are. */
+function floodPayload(base: TerminalReplicaSnapshot, grapheme: string, x: number) {
+  return {
+    rows: [],
+    historyDelta: {
+      trim: Math.min(base.history.length, OVERSIZED_ROWS),
+      append: Array.from({ length: OVERSIZED_ROWS }, () => row(grapheme)),
+    },
+    cursor: { ...base.cursor, x },
+  } satisfies TerminalReplicaPatchPayload;
+}
+
+/** A seed the hub reduces across turns (80 x 104 cells is over the cooperative threshold). */
+function seedInReduction() {
+  return seedOf(0, blankTerminalReplicaSnapshot(COLS, 104));
+}
+
+async function openHub() {
+  const clock = cooperativeScheduler();
+  const owner = new FakeOwner();
+  const hub = new SessionRuntimeTerminalDeliveryHub(generation, "workspace", () => owner, clock);
+  const messages: TerminalDeliveryServerMessage[] = [];
+  const connection = await hub.open("a", "pane-a", offer, (message) => {
+    messages.push(message);
+  });
+  if (!connection.negotiation.accepted) throw new Error("negotiation rejected");
+  const client = {
+    state: createTerminalDeliveryClientState(
+      connection.negotiation.negotiated,
+      "workspace",
+      "pane-a",
+    ) as TerminalDeliveryClientState,
+    deliveries: [] as TerminalDeliveryEnvelope[],
+  };
+  let committed = 0;
+  /** Commits and acknowledges each delivery as a client would, until `revision` is held. */
+  const receive = async (revision: number) => {
+    await clock.until(() => {
+      for (const message of messages.slice(committed)) {
+        committed += 1;
+        if (message.type !== "terminal.delivery") continue;
+        let admitted = admitTerminalDeliveryEnvelope(client.state, message);
+        const assembler = new TerminalDeliveryAssembler(message);
+        for (const chunk of messages)
+          if (
+            chunk.type === "terminal.delivery.chunk" &&
+            chunk.transactionId === message.transactionId
+          ) {
+            admitted = admitTerminalDeliveryChunk(admitted, chunk);
+            assembler.write(chunk);
+          }
+        const commit = commitTerminalDelivery(
+          admitted,
+          completeTerminalDelivery(admitted, assembler),
+        );
+        client.state = commit.state;
+        client.deliveries.push(message);
+        connection.ack(commit.ack);
+      }
+      return (
+        client.deliveries.at(-1)?.canonicalRevision === revision ||
+        messages.some((message) => message.type === "terminal.delivery.fault")
+      );
+    });
+  };
+  const faults = () => messages.filter((message) => message.type === "terminal.delivery.fault");
+  return { clock, owner, hub, messages, client, receive, faults };
+}
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+describe("a pane's pending updates past the budget (#993)", () => {
+  it("does not fault two oversized patches queued behind a seed in reduction; the client gets the newest state", async () => {
+    const { owner, hub, client, receive, faults } = await openHub();
+    const initial = seedInReduction();
+    owner.emit(initial);
+    await Promise.resolve();
+    const first = patchOf(initial.snapshot, 0, floodPayload(initial.snapshot, "a", 1));
+    const second = patchOf(first.next, 1, floodPayload(first.next, "b", 2));
+    owner.emit(first.update);
+    owner.emit(second.update);
+    await receive(2);
+    expect(faults()).toEqual([]);
+    expect(client.deliveries.at(-1)).toMatchObject({
+      canonicalRevision: 2,
+      canonicalStateHash: hashTerminalReplicaSnapshot(second.next),
+    });
+    expect(client.state.canonicalSnapshot).toEqual(second.next);
+    expect(hub.metrics()).toMatchObject({ inFlight: 0, queueDepth: 0 });
+    await hub.close();
+  });
+
+  it("merges onto the state the client acknowledged, so its delivery patches from that base or seeds", async () => {
+    const { owner, hub, client, receive, faults } = await openHub();
+    const history = Array.from({ length: OVERSIZED_ROWS }, () => row("h"));
+    const initial = seedOf(0, { ...blankTerminalReplicaSnapshot(COLS, 24), history });
+    owner.emit(initial);
+    await receive(0);
+    // Both arrive before the hub's drain runs: each replaces the whole history.
+    const first = patchOf(initial.snapshot, 0, {
+      rows: [],
+      history,
+      cursor: { ...initial.snapshot.cursor, x: 1 },
+    });
+    const second = patchOf(first.next, 1, {
+      rows: [],
+      history,
+      cursor: { ...initial.snapshot.cursor, x: 2 },
+    });
+    owner.emit(first.update);
+    owner.emit(second.update);
+    await receive(2);
+    expect(faults()).toEqual([]);
+    const merged = client.deliveries.at(-1)!;
+    expect(merged.canonicalRevision).toBe(2);
+    if (merged.frame === "patch") expect(merged.baseRevision).toBe(0);
+    else expect(merged.frame).toBe("seed");
+    expect(client.deliveries.map((delivery) => delivery.canonicalRevision)).toEqual([0, 2]);
+    expect(client.state.canonicalSnapshot).toEqual(second.next);
+    expect(hub.metrics()).toMatchObject({ inFlight: 0, queueDepth: 0 });
+    await hub.close();
+  });
+
+  it("lets a newer seed replace the patches queued before it, keeping its native backing", async () => {
+    const take = vi.spyOn(nativeSeeds, "takeNativeSeedBacking");
+    take.mockReturnValue({ encoded: new Uint8Array([1]), chargedBytes: 1_000 });
+    const { owner, hub, client, receive, faults } = await openHub();
+    const initial = seedInReduction();
+    owner.emit(initial);
+    await Promise.resolve();
+    const queuedSeed = seedOf(1, {
+      ...initial.snapshot,
+      history: Array.from({ length: OVERSIZED_ROWS }, () => row("q")),
+    });
+    owner.emit(queuedSeed);
+    owner.emit(
+      patchOf(queuedSeed.snapshot, 1, { rows: [], cursor: { ...queuedSeed.snapshot.cursor, x: 1 } })
+        .update,
+    );
+    expect(hub.metrics().nativeBackingBytes).toBe(2_000);
+    const newest = seedOf(5, {
+      ...initial.snapshot,
+      history: Array.from({ length: OVERSIZED_ROWS }, () => row("n")),
+      cursor: { ...initial.snapshot.cursor, x: 3 },
+    });
+    owner.emit(newest);
+    // The seed in reduction and the newest seed hold backing; the replaced seed's is released.
+    expect(hub.metrics().nativeBackingBytes).toBe(2_000);
+    await receive(5);
+    expect(faults()).toEqual([]);
+    expect(client.deliveries.map((delivery) => delivery.canonicalRevision)).not.toContain(1);
+    expect(client.deliveries.at(-1)).toMatchObject({
+      canonicalRevision: 5,
+      canonicalStateHash: newest.stateHash,
+    });
+    expect(client.state.canonicalSnapshot).toEqual(newest.snapshot);
+    expect(hub.retainedNativeBacking("pane-a", newest)).not.toBeNull();
+    await hub.close();
+  });
+
+  it("delivers the newest trace among the merged updates", async () => {
+    const { owner, hub, client, receive, faults } = await openHub();
+    const initial = seedInReduction();
+    owner.emit(initial);
+    await Promise.resolve();
+    const first = patchOf(initial.snapshot, 0, floodPayload(initial.snapshot, "a", 1));
+    const second = patchOf(first.next, 1, floodPayload(first.next, "b", 2));
+    owner.emit(first.update, {
+      traceId: "00000000-0000-4000-8000-0000000000f1",
+      scenario: "terminal-input-to-paint",
+      authority: { generation, incarnation },
+    });
+    owner.emit(second.update);
+    await receive(2);
+    expect(faults()).toEqual([]);
+    expect(client.deliveries.at(-1)).toMatchObject({
+      canonicalRevision: 2,
+      performanceTraceId: "00000000-0000-4000-8000-0000000000f1",
+    });
+    await hub.close();
+  });
+
+  describe("still faults an overflow it cannot merge", () => {
+    const cases: Array<{
+      name: string;
+      newest: (
+        initial: ReturnType<typeof seedInReduction>,
+        queued: ReturnType<typeof patchOf>,
+      ) => CanonicalTerminalReplicaUpdate;
+    }> = [
+      {
+        name: "a patch that skips a revision",
+        newest: (_initial, queued) =>
+          patchOf(queued.next, 3, floodPayload(queued.next, "b", 2)).update,
+      },
+      {
+        name: "a patch of another incarnation",
+        newest: (_initial, queued) =>
+          patchOf(queued.next, 2, floodPayload(queued.next, "b", 2), {
+            incarnation: `${generation}:1`,
+          }).update,
+      },
+      {
+        name: "a seed older than the queued patch",
+        newest: (initial) =>
+          seedOf(1, {
+            ...initial.snapshot,
+            history: Array.from({ length: OVERSIZED_ROWS }, () => row("s")),
+          }),
+      },
+      {
+        name: "a newest state over the budget by itself",
+        newest: (initial) =>
+          seedOf(3, {
+            ...initial.snapshot,
+            history: Array.from({ length: 2 * OVERSIZED_ROWS }, () => row("s")),
+          }),
+      },
+    ];
+    it.each(cases)("$name", async ({ newest }) => {
+      const { owner, hub, client, receive, faults } = await openHub();
+      const initial = seedInReduction();
+      owner.emit(initial);
+      await Promise.resolve();
+      const queued = patchOf(initial.snapshot, 0, floodPayload(initial.snapshot, "a", 1), {
+        revision: 2,
+      });
+      owner.emit(queued.update);
+      owner.emit(newest(initial, queued));
+      await receive(-1);
+      expect(faults()).toEqual([expect.objectContaining({ reason: "state-too-large" })]);
+      expect(client.deliveries).toEqual([]);
+      await hub.close();
+    });
+  });
+});

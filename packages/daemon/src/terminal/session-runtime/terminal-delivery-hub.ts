@@ -43,6 +43,7 @@ import {
   type TerminalDeliveryHistoryCommitment,
   type TerminalDeliveryHistoryRequest,
   type CanonicalTerminalReplicaUpdate,
+  type CanonicalTerminalReplicaSeed,
   type SessionRuntimeGeneration,
   type TerminalDeliveryAck,
   type TerminalDeliveryEnvelope,
@@ -64,6 +65,7 @@ import {
   applyTerminalReplicaUpdate,
   applyTerminalReplicaUpdateCooperatively,
   terminalReplicaUpdateNeedsCooperativeReduction,
+  applyTerminalReplicaPatch,
   encodeBinarySemanticTerminalUpdate,
   encodeBinarySemanticTerminalUpdateCooperatively,
   encodeCompactSemanticTerminalUpdate,
@@ -347,6 +349,8 @@ interface PaneState {
   rawFloorRevision: number;
   lastRawRevision: number;
   readonly pendingCanonical: PendingCanonicalUpdate[];
+  /** The update the drain is reducing; a large seed is reduced across turns. */
+  activeCanonical: CanonicalTerminalReplicaUpdate | null;
   activeNativeBacking: NativeBackingLease | null;
   pendingCanonicalCells: number;
   canonicalScheduled: boolean;
@@ -1373,6 +1377,7 @@ export class SessionRuntimeTerminalDeliveryHub {
       rawFloorRevision: 0,
       lastRawRevision: -1,
       pendingCanonical: [],
+      activeCanonical: null,
       activeNativeBacking: null,
       pendingCanonicalCells: 0,
       canonicalScheduled: false,
@@ -1437,7 +1442,7 @@ export class SessionRuntimeTerminalDeliveryHub {
   ): void {
     // Consume even rejected source updates; an uncharged handoff must not
     // linger behind a still-reachable canonical snapshot.
-    const backing =
+    let backing =
       update.type === "terminal.seed" ? takeNativeSeedBacking(update.snapshot) : undefined;
     const pane = this.#panes.get(semanticPaneId);
     if (!pane || pane.canonicalAbort.signal.aborted || this.#closed) return;
@@ -1447,28 +1452,43 @@ export class SessionRuntimeTerminalDeliveryHub {
       update.generation !== this.generation
     )
       return;
-    const cells = canonicalUpdateCellCost(update);
+    let cells = canonicalUpdateCellCost(update);
     // A single authoritative state retains its existing representation limits
     // (including legacy fallback); this budget limits additional queued work.
     if (
       !Number.isSafeInteger(cells) ||
       cells < 0 ||
-      pane.pendingCanonical.length >= MAX_CANONICAL_REVISIONS ||
-      (pane.pendingCanonical.length > 0 &&
-        cells > MAX_PENDING_CANONICAL_CELLS - pane.pendingCanonicalCells)
+      pane.pendingCanonical.length >= MAX_CANONICAL_REVISIONS
+    )
+      return this.#faultPendingBudget(semanticPaneId, pane);
+    if (
+      pane.pendingCanonical.length > 0 &&
+      cells > MAX_PENDING_CANONICAL_CELLS - pane.pendingCanonicalCells
     ) {
-      pane.canonicalAbort.abort();
-      this.#clearPendingNativeBacking(pane);
+      // #993: over the budget, the queue and this update become one update of
+      // the newest state, so a flooding pane holds one state, not a backlog.
+      // The budget still bounds that one state.
+      const merged = mergeCanonicalUpdates(this.#pendingCanonicalBase(pane), [
+        ...pane.pendingCanonical.map((pending) => pending.update),
+        update,
+      ]);
+      const mergedCells = merged ? canonicalUpdateCellCost(merged) : Infinity;
+      if (!merged || mergedCells > MAX_PENDING_CANONICAL_CELLS)
+        return this.#faultPendingBudget(semanticPaneId, pane);
+      // Publishing them in order would leave the newest trace to deliver.
+      let queuedTrace: SessionRuntimeTraceContext | null = null;
+      for (const pending of pane.pendingCanonical) {
+        this.#releaseNativeBacking(pending.nativeBacking);
+        queuedTrace = pending.trace ?? queuedTrace;
+      }
+      trace ??= queuedTrace;
       pane.pendingCanonical.length = 0;
       pane.pendingCanonicalCells = 0;
-      for (const client of this.#clients.values())
-        if (client.paneId === semanticPaneId && !client.closed)
-          this.#fault(
-            client,
-            "state-too-large",
-            "Terminal source exceeded the pending update budget; reopen for a fresh snapshot",
-          );
-      return;
+      if (merged !== update) {
+        update = merged;
+        backing = undefined;
+        cells = mergedCells;
+      }
     }
     const nativeBacking: NativeBackingLease | null =
       backing &&
@@ -1485,6 +1505,28 @@ export class SessionRuntimeTerminalDeliveryHub {
     });
   }
 
+  #faultPendingBudget(semanticPaneId: string, pane: PaneState): void {
+    pane.canonicalAbort.abort();
+    this.#clearPendingNativeBacking(pane);
+    pane.pendingCanonical.length = 0;
+    pane.pendingCanonicalCells = 0;
+    for (const client of this.#clients.values())
+      if (client.paneId === semanticPaneId && !client.closed)
+        this.#fault(
+          client,
+          "state-too-large",
+          "Terminal source exceeded the pending update budget; reopen for a fresh snapshot",
+        );
+  }
+
+  /** The state the first queued patch applies to: a seed in reduction, else the published one. */
+  #pendingCanonicalBase(pane: PaneState): CanonicalMergeBase | null {
+    const active = pane.activeCanonical;
+    if (active) return active.type === "terminal.seed" ? active : null;
+    const current = pane.current;
+    return current?.snapshot ? { ...current, snapshot: current.snapshot } : null;
+  }
+
   async #drainCanonical(semanticPaneId: string, pane: PaneState): Promise<void> {
     try {
       while (
@@ -1495,6 +1537,7 @@ export class SessionRuntimeTerminalDeliveryHub {
         const pending = pane.pendingCanonical.shift();
         if (!pending) break;
         pane.pendingCanonicalCells -= pending.cells;
+        pane.activeCanonical = pending.update;
         pane.activeNativeBacking = pending.nativeBacking;
         try {
           const work = this.#applyCanonical(
@@ -1508,6 +1551,7 @@ export class SessionRuntimeTerminalDeliveryHub {
           if (work) await work;
         } finally {
           if (!pending.nativeBacking?.committed) this.#releaseNativeBacking(pending.nativeBacking);
+          pane.activeCanonical = null;
           pane.activeNativeBacking = null;
         }
       }
@@ -4004,6 +4048,55 @@ function historyTrimByIdentity(
     if (same) return trim;
   }
   return 0;
+}
+
+interface CanonicalMergeBase {
+  readonly snapshot: TerminalReplicaSnapshot;
+  readonly revision: number;
+  readonly incarnation: string;
+}
+
+/**
+ * #993: queued canonical updates, oldest first, as one update of the newest
+ * state, or null when they do not chain. A newest seed replaces everything
+ * before it. Otherwise each patch after the last queued seed (or after `base`)
+ * must patch exactly the revision before it, and they fold into a seed of the
+ * newest revision and hash. The reducer still checks that hash, so a fold
+ * that differs from the source is refused, never published.
+ */
+function mergeCanonicalUpdates(
+  base: CanonicalMergeBase | null,
+  updates: readonly CanonicalTerminalReplicaUpdate[],
+): CanonicalTerminalReplicaUpdate | null {
+  const newest = updates.at(-1);
+  if (!newest || newest.type === "terminal.tombstone") return null;
+  if (newest.type === "terminal.seed")
+    return updates.every((update) => update === newest || update.revision < newest.revision)
+      ? newest
+      : null;
+  let seedAt = updates.length - 1;
+  while (seedAt >= 0 && updates[seedAt]!.type !== "terminal.seed") seedAt -= 1;
+  const from = seedAt >= 0 ? (updates[seedAt] as CanonicalTerminalReplicaSeed) : base;
+  if (!from) return null;
+  let { snapshot, revision } = from;
+  for (const update of updates.slice(seedAt + 1)) {
+    if (
+      update.type !== "terminal.patch" ||
+      update.incarnation !== from.incarnation ||
+      update.baseRevision !== revision
+    )
+      return null;
+    try {
+      snapshot = applyTerminalReplicaPatch(snapshot, update.patch);
+    } catch {
+      return null;
+    }
+    revision = update.revision;
+  }
+  const { baseRevision: _base, patch: _patch, ...metadata } = newest;
+  void _base;
+  void _patch;
+  return { ...metadata, type: "terminal.seed", snapshot };
 }
 
 /** Account represented cells without traversing/serializing the snapshot. */
