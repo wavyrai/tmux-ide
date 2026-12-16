@@ -184,8 +184,7 @@ Opening a stream takes these steps:
 2. **Attach.** `POST /api/v1/tmux-servers/:serverId/:generation/sessions/:liveSessionId/attach`
    opens the session, returns its panes and issues a one-use ticket. When the
    answer has no ticket, the app asks for one with `.../pane-streams/issue`. The
-   request offers capability numbers, and the
-   daemon acts only on numbers it was offered.
+   request offers capability numbers, and the daemon acts only on those.
 3. **Upgrade.** The app redeems the ticket on the pane-stream WebSocket. Over SSH
    it dials the forwarded port and checks the daemon's identity on that socket
    while step 2 is still running.

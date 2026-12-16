@@ -557,7 +557,9 @@ fn run() -> Result<(), Closed> {
                 && probe.controller.selected() == probe.target
             {
                 ready = true;
-                emit(json!({"type":"ready","panes":panes.len(),"openMs":open_ms,"route":route,"manyPane":many_pane}));
+                emit(
+                    json!({"type":"ready","panes":panes.len(),"openMs":open_ms,"route":route,"manyPane":many_pane}),
+                );
             } else if started.elapsed() > OPEN_TIMEOUT {
                 return Err(Closed("open-timeout"));
             }
