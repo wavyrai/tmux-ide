@@ -232,32 +232,57 @@ describe("a pane's pending updates past the budget (#993)", () => {
     await hub.close();
   });
 
+  it("folds patches onto a seed queued behind the seed in reduction", async () => {
+    const { owner, hub, client, receive, faults } = await openHub();
+    const initial = seedInReduction();
+    owner.emit(initial);
+    await Promise.resolve();
+    const queuedSeed = seedOf(1, {
+      ...initial.snapshot,
+      history: Array.from({ length: OVERSIZED_ROWS }, () => row("q")),
+    });
+    owner.emit(queuedSeed);
+    const queued = patchOf(queuedSeed.snapshot, 1, floodPayload(queuedSeed.snapshot, "a", 1));
+    owner.emit(queued.update);
+    await receive(2);
+    expect(faults()).toEqual([]);
+    expect(client.deliveries.at(-1)).toMatchObject({
+      canonicalRevision: 2,
+      canonicalStateHash: queued.update.stateHash,
+    });
+    expect(client.state.canonicalSnapshot).toEqual(queued.next);
+    await hub.close();
+  });
+
   it("merges onto the state the client acknowledged, so its delivery patches from that base or seeds", async () => {
     const { owner, hub, client, receive, faults } = await openHub();
     const history = Array.from({ length: OVERSIZED_ROWS }, () => row("h"));
     const initial = seedOf(0, { ...blankTerminalReplicaSnapshot(COLS, 24), history });
     owner.emit(initial);
     await receive(0);
+    const adjacent = patchOf(initial.snapshot, 0, { rows: [], cursor: initial.snapshot.cursor });
+    owner.emit(adjacent.update);
+    await receive(1);
     // Both arrive before the hub's drain runs: each replaces the whole history.
-    const first = patchOf(initial.snapshot, 0, {
+    const first = patchOf(adjacent.next, 1, {
       rows: [],
       history,
       cursor: { ...initial.snapshot.cursor, x: 1 },
     });
-    const second = patchOf(first.next, 1, {
+    const second = patchOf(first.next, 2, {
       rows: [],
       history,
       cursor: { ...initial.snapshot.cursor, x: 2 },
     });
     owner.emit(first.update);
     owner.emit(second.update);
-    await receive(2);
+    await receive(3);
     expect(faults()).toEqual([]);
     const merged = client.deliveries.at(-1)!;
-    expect(merged.canonicalRevision).toBe(2);
-    if (merged.frame === "patch") expect(merged.baseRevision).toBe(0);
+    expect(merged.canonicalRevision).toBe(3);
+    if (merged.frame === "patch") expect(merged.baseRevision).toBe(1);
     else expect(merged.frame).toBe("seed");
-    expect(client.deliveries.map((delivery) => delivery.canonicalRevision)).toEqual([0, 2]);
+    expect(client.deliveries.map((delivery) => delivery.canonicalRevision)).toEqual([0, 1, 3]);
     expect(client.state.canonicalSnapshot).toEqual(second.next);
     expect(hub.metrics()).toMatchObject({ inFlight: 0, queueDepth: 0 });
     await hub.close();
