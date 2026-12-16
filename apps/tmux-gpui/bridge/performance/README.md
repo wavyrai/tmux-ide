@@ -215,6 +215,13 @@ reads or writes `~/.ssh`, and nothing runs on another machine.
   forward, which carries the protocol client's traffic) and, in the probe
   phases, `probeDescendants` (the probe's own `ssh` processes). `compare.mjs`
   compares them for SSH runs.
+- Pane streams are compressed on this route (#991), as in the app. The protocol
+  client asks for compression in each upgrade with
+  `X-Tmux-Ide-Compression: deflate-v1`, and the probe asks too, because its
+  stream has a remote peer. A daemon that answers with the same header sends
+  each data message as one deflated binary frame. `wsBytesIn` counts the
+  compressed bytes on the wire; per-pane counts are read from the inflated
+  message. The local route never asks, so its bytes are not compressed.
 - The probe names its route in its ready line (`runs[].probe.route`). A probe
   that names no route, or another one than `--route`, fails the run. On the
   SSH route the start line carries no `daemonRecordPath`, so the probe has no
