@@ -275,7 +275,9 @@ export function comparablesOf(runs) {
     add(`${n}/open/openMs.p95`, "latency-tail", get(p, "open.openMs.summary.p95"));
     add(`${n}/open/httpRequests.median`, "requests", get(p, "open.httpRequests.summary.median"));
     add(`${n}/open/bytesIn.median`, "bytes", get(p, "open.bytesIn.summary.median"));
-    for (const phase of ["steadyChatty", "steadyQuiet"]) {
+    // --late-chatty (#994): the chatty phase again at a deep history; only a run made with it.
+    const late = p?.steadyChattyLate ? ["steadyChattyLate"] : [];
+    for (const phase of ["steadyChatty", "steadyQuiet", ...late]) {
       for (const who of ["daemon", "daemonDescendants", "tmuxServer", "client"])
         add(`${n}/${phase}/cpu.${who}`, "cpu", get(p, `${phase}.cpu.${who}.total`));
       if (ssh)
@@ -353,7 +355,8 @@ export function comparablesOf(runs) {
     if (run.probe) {
       // One sample per run: a single open is a tail draw, not a median.
       add(`${n}/probe/openMs`, "latency-tail", get(run.probe, "ready.openMs"));
-      for (const phase of ["chatty", "quiet"]) {
+      const probeLate = run.probe.chattyLate ? ["chattyLate"] : [];
+      for (const phase of ["chatty", "quiet", ...probeLate]) {
         add(`${n}/probe/${phase}/cpu.probe`, "cpu", get(run.probe, `${phase}.cpu.probe.total`));
         add(`${n}/probe/${phase}/cpu.daemon`, "cpu", get(run.probe, `${phase}.cpu.daemon.total`));
         if (ssh)

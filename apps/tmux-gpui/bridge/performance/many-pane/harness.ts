@@ -847,14 +847,14 @@ const HOLD_LIMIT_MS = 180_000;
  * history-limit (#861). A fixture already past the target is not wound back;
  * the gap stays in the report. Not reaching it within 180 s is an error.
  */
-async function holdChattyUntil(fixture: Fixture, target: Position | null) {
+async function holdChattyUntil(fixture: Fixture, target: Position | null, limitMs = HOLD_LIMIT_MS) {
   const before = (await historyAt(fixture)).tmuxHistoryLines.median;
   if (target === null) return { target, before, heldMs: 0, reached: null, gapLines: null };
   const started = now();
   let lines = before;
   if (lines === null || lines < target.tmuxHistoryLines) {
     if (fixture.chattyClock.onSinceMs === null) await setChatty(fixture, true);
-    while ((lines === null || lines < target.tmuxHistoryLines) && now() - started < HOLD_LIMIT_MS) {
+    while ((lines === null || lines < target.tmuxHistoryLines) && now() - started < limitMs) {
       await sleep(250);
       lines = (await historyAt(fixture)).tmuxHistoryLines.median;
     }
@@ -1031,34 +1031,83 @@ async function scenarioOpen(fixture: Fixture, live: Live) {
 }
 
 /** Open a client, settle, sample CPU, then key-to-echo, all with one client. */
+/** The steady measurement: history position, CPU, wire bytes and echo, into `out`. */
+async function measureSteady(
+  fixture: Fixture,
+  client: ManyPaneClient,
+  out: Record<string, unknown>,
+  echoPhase: string,
+) {
+  out.history = await historyAt(fixture, client);
+  const before = client.counters();
+  out.cpu = await sampleCpu(
+    {
+      daemon: fixture.daemon.record.pid,
+      tmuxServer: fixture.tmuxServerPid,
+      client,
+      clientInProcess: true,
+      ...(fixture.ssh ? { ssh: fixture.ssh } : {}),
+    },
+    plan.sampleMs,
+  );
+  out.cpuWindowWire = diffWire(client.counters().wire, before.wire);
+  out.echo = await runEcho(fixture, client, echoPhase, plan.echoSamples);
+  out.closesDuring = client.counters().closes.slice(before.closes.length);
+  out.socketUrls = socketUrlsOf(client);
+}
+
 async function scenarioSteadyAndEcho(fixture: Fixture, live: Live, chatty: boolean) {
   const client = newClient(fixture, live);
   const out: Record<string, unknown> = { chatty };
   try {
     out.open = await openClient(client);
     await sleep(plan.settleMs);
-    out.history = await historyAt(fixture, client);
-    const before = client.counters();
-    out.cpu = await sampleCpu(
-      {
-        daemon: fixture.daemon.record.pid,
-        tmuxServer: fixture.tmuxServerPid,
-        client,
-        clientInProcess: true,
-        ...(fixture.ssh ? { ssh: fixture.ssh } : {}),
-      },
-      plan.sampleMs,
-    );
-    out.cpuWindowWire = diffWire(client.counters().wire, before.wire);
-    out.echo = await runEcho(fixture, client, chatty ? "c" : "q", plan.echoSamples);
-    out.closesDuring = client.counters().closes.slice(before.closes.length);
-    out.socketUrls = socketUrlsOf(client);
+    await measureSteady(fixture, client, out, chatty ? "c" : "q");
     return { client, out };
   } catch (error) {
     out.error = message(error);
     await closeClient(client, live).catch(() => undefined);
     return { client: null, out };
   }
+}
+
+/** --late-chatty (#994): the replica history rows the late chatty phase waits for, per chatty pane. */
+const LATE_REPLICA_ROWS = 9_000;
+const LATE_HOLD_LIMIT_MS = 600_000;
+
+/**
+ * --late-chatty (#994): keep the steady client open and chatty output on until
+ * the median replica history of its chatty panes reaches LATE_REPLICA_ROWS,
+ * near the daemon's 10,000-row cap (#861), then measure as steadyChatty did.
+ * Not reaching it within the hold limit is an error.
+ */
+async function scenarioChattyLate(fixture: Fixture, client: ManyPaneClient) {
+  const out: Record<string, unknown> = { chatty: true };
+  try {
+    if (fixture.chattyClock.onSinceMs === null) await setChatty(fixture, true);
+    const started = now();
+    const rows = async () => (await historyAt(fixture, client)).replicaHistoryRows?.median ?? null;
+    let reached = await rows();
+    while (
+      (reached === null || reached < LATE_REPLICA_ROWS) &&
+      now() - started < LATE_HOLD_LIMIT_MS
+    ) {
+      await sleep(1_000);
+      reached = await rows();
+    }
+    out.position = {
+      targetReplicaHistoryRows: LATE_REPLICA_ROWS,
+      heldMs: Math.round(now() - started),
+      reached: reached !== null && reached >= LATE_REPLICA_ROWS,
+    };
+    if (reached === null || reached < LATE_REPLICA_ROWS)
+      throw new Error(`replica history reached ${String(reached)} of ${LATE_REPLICA_ROWS} rows`);
+    await sleep(plan.settleMs);
+    await measureSteady(fixture, client, out, "l");
+  } catch (error) {
+    out.error = message(error);
+  }
+  return out;
 }
 
 async function scenarioHomeBack(fixture: Fixture, client: ManyPaneClient) {
@@ -1837,6 +1886,8 @@ async function probeEcho(probe: ProbeHandle, count: number) {
 /** Where the probe's phases start: the protocol client's matching phase on its own fixture. */
 interface ProbePositions {
   readonly chatty: Position | null;
+  /** --late-chatty (#994): steadyChattyLate's position; null without the option. */
+  readonly chattyLate: Position | null;
   readonly quiet: Position | null;
 }
 
@@ -1879,12 +1930,22 @@ async function scenarioProbe(
       ...ready,
       boundary: "Rust probe's own clock: its ready line's openMs (probe start → every pane seeded)",
     };
-    for (const chatty of [true, false]) {
+    const phases = options.lateChatty
+      ? (["chatty", "chattyLate", "quiet"] as const)
+      : (["chatty", "quiet"] as const);
+    for (const name of phases) {
+      const chatty = name !== "quiet";
       const phase: Record<string, unknown> = { chatty };
-      out[chatty ? "chatty" : "quiet"] = phase;
-      if (chatty) {
+      out[name] = phase;
+      if (name === "chatty") {
         await sleep(plan.settleMs);
         phase.position = await holdChattyUntil(fixture, positions.chatty);
+      } else if (name === "chattyLate") {
+        // A late target the protocol phase never reached is no position: an error.
+        phase.position = positions.chattyLate
+          ? await holdChattyUntil(fixture, positions.chattyLate, LATE_HOLD_LIMIT_MS)
+          : { reached: false };
+        await sleep(plan.settleMs);
       } else {
         phase.position = await holdChattyUntil(fixture, positions.quiet);
         await setChatty(fixture, false);
@@ -2127,7 +2188,13 @@ function checkSocketRoute(protocol: Record<string, unknown>, ssh: SshRoute, erro
   const urls: string[] = [];
   const open = protocol.open as { runs?: { socketUrls?: string[] | null }[] } | undefined;
   for (const run of open?.runs ?? []) urls.push(...(run.socketUrls ?? []));
-  for (const name of ["steadyChatty", "steadyQuiet", "reconnectQuiet", "reconnectChatty"])
+  for (const name of [
+    "steadyChatty",
+    "steadyChattyLate",
+    "steadyQuiet",
+    "reconnectQuiet",
+    "reconnectChatty",
+  ])
     urls.push(...((protocol[name] as { socketUrls?: string[] | null })?.socketUrls ?? []));
   const stray = urls.filter((url) => new URL(url).host !== forward);
   if (stray.length) errors.push(`ssh route: sockets bypassed the forward: ${stray.join(", ")}`);
@@ -2173,6 +2240,11 @@ async function runCount(count: number) {
       held = client;
       return out;
     });
+    if (options.lateChatty)
+      await step("steadyChattyLate", async () => {
+        if (!held) throw new Error("skipped: the steady client did not open");
+        return scenarioChattyLate(fixture, held);
+      });
     await step("homeBack", async () => {
       if (!held) throw new Error("skipped: the steady client did not open");
       const client: ManyPaneClient = held;
@@ -2218,7 +2290,11 @@ async function runCount(count: number) {
         ? { tmuxHistoryLines: lines, chattySeconds: history.chattySeconds }
         : null;
     };
-    const positions = { chatty: positionOf("steadyChatty"), quiet: positionOf("steadyQuiet") };
+    const positions = {
+      chatty: positionOf("steadyChatty"),
+      chattyLate: options.lateChatty ? positionOf("steadyChattyLate") : null,
+      quiet: positionOf("steadyQuiet"),
+    };
     const fixtureRecord: Record<string, unknown> = { positions };
     const probeRecord: Record<string, unknown> = { fixture: fixtureRecord };
     result.probe = probeRecord;
@@ -2243,7 +2319,7 @@ async function runCount(count: number) {
           // Like the client scenarios: a failure the probe scenario caught still fails the run.
           if (typeof probe.error === "string") errors.push(`probe: ${probe.error}`);
           else if (typeof probe.routeError === "string") errors.push(`probe: ${probe.routeError}`);
-          for (const phase of ["chatty", "quiet"]) {
+          for (const phase of ["chatty", "chattyLate", "quiet"]) {
             const record = probe[phase] as
               | { echo?: { error?: string | null }; position?: { reached: boolean | null } }
               | undefined;
@@ -2320,8 +2396,11 @@ const report: Record<string, unknown> = {
       "the protocol client and the Rust probe each run on a fresh fixture with the same prefill; " +
       "the probe holds chatty output until each of its phases starts at the median tmux " +
       "history of the chatty panes that the protocol phase it is compared with started at " +
-      "(probe.chatty ↔ steadyChatty, probe.quiet ↔ steadyQuiet); every phase records its " +
+      "(probe.chatty ↔ steadyChatty, probe.quiet ↔ steadyQuiet; with --late-chatty also " +
+      "probe.chattyLate ↔ steadyChattyLate, which starts once the protocol client's replica " +
+      `history reaches ${LATE_REPLICA_ROWS} rows per chatty pane); every phase records its ` +
       "history position",
+    lateChatty: options.lateChatty,
   },
   runs: [] as unknown[],
 };
