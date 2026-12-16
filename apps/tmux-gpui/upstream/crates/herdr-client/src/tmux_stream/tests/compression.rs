@@ -141,3 +141,14 @@ fn a_remote_stream_to_an_old_daemon_streams_plainly() {
     client.cancel();
     assert_eq!(served.join().unwrap().as_deref(), Some("deflate-v1"));
 }
+
+#[test]
+fn a_compressed_stream_refuses_a_plain_text_frame() {
+    // Once the daemon answered, every data message is compressed.
+    let (port, served) = daemon(true, true, false);
+    let (peer, _) = super::remote::fixture();
+    let client = PaneStream::spawn_remote(super::transport::options(port), peer).unwrap();
+    assert!(matches!(first_event(&client), Err(Error::Frame)));
+    client.cancel();
+    served.join().unwrap();
+}

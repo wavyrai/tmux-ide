@@ -123,3 +123,19 @@ fn the_app_reads_back_every_frame_the_daemon_encoder_wrote() {
         }
     }
 }
+
+#[test]
+fn a_body_that_ends_the_deflate_stream_is_a_frame_error() {
+    // The stream lives as long as the connection: a final block would leave
+    // the next message nothing to continue.
+    let mut daemon = Compress::new(Compression::default(), false);
+    let mut out = Vec::with_capacity(64);
+    daemon
+        .compress_vec(b"last", &mut out, FlushCompress::Finish)
+        .unwrap();
+    let sent = [vec![TEXT], out].concat();
+    assert!(matches!(
+        Inflater::new().inflate(&sent, 1024),
+        Err(Error::Frame)
+    ));
+}
