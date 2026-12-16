@@ -121,7 +121,7 @@ export interface ManyPaneClientOptions {
   /** Give up on an open after this long. */
   readonly openTimeoutMs: number;
   /**
-   * Many-pane v1 (#975), as the app does behind its preview flag: ask the
+   * Many-pane v1 (#975), as the app does: ask the
    * daemon for capability 126, and only if it is granted offer it and name
    * no warm panes, so panes outside the selected window open as status panes.
    */
