@@ -260,9 +260,40 @@ function nativeBootstrapUnsupported(
   );
 }
 
+/**
+ * Why a pane is captured again (#990). The runtime trace records it on every
+ * terminal-mirror-flow span of that recovery.
+ */
+export type MirrorReseedReason =
+  /** A subscriber opened the pane. */
+  | "open"
+  /** A parked or frozen subscriber came back. */
+  | "resume"
+  /** The owner's `#{history_size}` check found a changed gap. */
+  | "history-gap"
+  /** The pane's size changed. */
+  | "geometry"
+  /** The parser met output it can only rebuild from a native capture. */
+  | "native-recapture"
+  /** A capture failed its geometry qualification and is asked once more. */
+  | "capture-retry"
+  /** tmux paused the pane's output (pause-after). */
+  | "backpressure"
+  /** Output held during a layout change went past its cap or changed window. */
+  | "layout-overflow"
+  /** A subscriber's feed went past its buffer. */
+  | "output-overflow"
+  /** tmux reported the pane's history cleared with no output. */
+  | "history-cleared"
+  /** The pane's scroll-on-clear option changed. */
+  | "clear-policy"
+  /** The pane's runtime id now names the same semantic pane again. */
+  | "pane-identity";
+
 export interface MirrorFlowRecoveryObservation {
   readonly semanticPaneId: string;
   readonly phase: MirrorFlowRecoveryPhase;
+  readonly reseedReason: MirrorReseedReason;
   readonly recoveryOrdinal: number;
   readonly paneIncarnation: number;
   readonly outputOrdinal: number;
@@ -347,7 +378,7 @@ export interface PaneSubscriptionHandle {
   readonly semanticPaneId: string;
   freeze(): void;
   thaw(): void;
-  reseed(): void;
+  reseed(reason: MirrorReseedReason): void;
   sendText(text: string): void;
   sendKey(key: string): void;
   close(): void;
@@ -410,6 +441,7 @@ interface RecoveryRecord {
   readonly runtimeId: string;
   readonly paneIncarnation: number;
   readonly reason: "backpressure" | "requested";
+  readonly reseedReason: MirrorReseedReason;
   startedAtMs: number;
   retired: boolean;
   stage:
@@ -1228,8 +1260,13 @@ export class SessionChannel {
       : this.ledger.isBackpressured(pane.runtimeId)
         ? "backpressure"
         : null;
-    if (recoveryReason) this.beginRecovery(pane, recoveryReason);
-    else this.reseedPlain(sub);
+    if (recoveryReason)
+      this.beginRecovery(
+        pane,
+        recoveryReason,
+        recoveryReason === "backpressure" ? "backpressure" : "resume",
+      );
+    else this.reseedPlain(sub, "open");
     this.emitLayoutSnapshot(sub);
     return {
       semanticPaneId,
@@ -1257,7 +1294,11 @@ export class SessionChannel {
               const value = reply.lines[0]?.trim() ?? "";
               const size = Number(value);
               resolve(
-                current() && reply.ok && /^[0-9]+$/u.test(value) && Number.isSafeInteger(size)
+                current() &&
+                  !this.outputHeld(pane) &&
+                  reply.ok &&
+                  /^[0-9]+$/u.test(value) &&
+                  Number.isSafeInteger(size)
                   ? size
                   : null,
               );
@@ -1266,7 +1307,7 @@ export class SessionChannel {
         }),
       freeze: () => this.freeze(sub),
       thaw: () => this.thaw(sub),
-      reseed: () => this.reseedPlain(sub),
+      reseed: (reason) => this.reseedPlain(sub, reason),
       sendText: (text) => {
         if (!sub.closed) this.input.literal(sub.pane.runtimeId, text);
       },
@@ -1708,14 +1749,14 @@ export class SessionChannel {
       for (const event of sub.feed.delta(data)) sub.onEvent(event);
       if (sub.feed.takeOverflowed()) overflowed = true;
     }
-    if (overflowed) this.restartRecoveryAfterOutputOverflow(pane);
+    if (overflowed) this.restartRecoveryAfterOutputOverflow(pane, "output-overflow");
   }
 
   // ── Seed / reseed (the atomic recipe) ────────────────────────────────────
 
-  private reseedPlain(sub: SubRecord, resumeReason: "requested" | null = null): void {
+  private reseedPlain(sub: SubRecord, reseedReason: MirrorReseedReason): void {
     if (sub.closed || sub.frozen || this.disposed) return;
-    this.beginRecovery(sub.pane, resumeReason ?? "requested");
+    this.beginRecovery(sub.pane, "requested", reseedReason);
   }
 
   private retireInternalReadMarker(runtime: string, marker: string): void {
@@ -1893,8 +1934,8 @@ export class SessionChannel {
     sub.frozen = false;
     const runtime = sub.pane.runtimeId;
     if (this.ledger.isRequested(runtime) || this.ledger.isBackpressured(runtime))
-      this.beginRecovery(sub.pane, "requested");
-    else this.reseedPlain(sub, "requested");
+      this.beginRecovery(sub.pane, "requested", "resume");
+    else this.reseedPlain(sub, "resume");
     this.recoverSticky();
   }
 
@@ -1925,6 +1966,7 @@ export class SessionChannel {
         Object.freeze({
           semanticPaneId: pane.semanticId,
           phase,
+          reseedReason: recovery.reseedReason,
           recoveryOrdinal: recovery.ordinal,
           paneIncarnation: recovery.paneIncarnation,
           outputOrdinal: this.outputOrdinals.get(recovery.runtimeId) ?? 0,
@@ -1980,7 +2022,11 @@ export class SessionChannel {
     recovery.atomicCollectorNonce = null;
   }
 
-  private beginRecovery(pane: PaneRecord, reason: "backpressure" | "requested"): void {
+  private beginRecovery(
+    pane: PaneRecord,
+    reason: "backpressure" | "requested",
+    reseedReason: MirrorReseedReason,
+  ): void {
     if (this.disposed) return;
     const current = this.recoveries.get(pane.runtimeId);
     if (current && !current.retired) {
@@ -2001,6 +2047,7 @@ export class SessionChannel {
       runtimeId: pane.runtimeId,
       paneIncarnation: pane.incarnation,
       reason,
+      reseedReason,
       startedAtMs: this.recoveryNowMs(),
       retired: false,
       stage: "queued",
@@ -2029,8 +2076,8 @@ export class SessionChannel {
     }
   }
 
-  private beginLocalOverflowRecovery(pane: PaneRecord): void {
-    this.beginRecovery(pane, "backpressure");
+  private beginLocalOverflowRecovery(pane: PaneRecord, reseedReason: MirrorReseedReason): void {
+    this.beginRecovery(pane, "backpressure", reseedReason);
   }
 
   private snapshotContext(pane: PaneRecord): StockPaneSnapshotContext {
@@ -3012,10 +3059,13 @@ export class SessionChannel {
     if (recovery.lease) this.retireSnapshotLease(recovery.lease);
   }
 
-  private restartRecoveryAfterOutputOverflow(pane: PaneRecord): void {
+  private restartRecoveryAfterOutputOverflow(
+    pane: PaneRecord,
+    reseedReason: "output-overflow" | "layout-overflow",
+  ): void {
     const recovery = this.recoveries.get(pane.runtimeId);
     if (recovery) this.retrySnapshot(recovery);
-    else this.beginLocalOverflowRecovery(pane);
+    else this.beginLocalOverflowRecovery(pane, reseedReason);
   }
 
   private failRecovery(
@@ -3081,7 +3131,7 @@ export class SessionChannel {
       const pane = this.panesByRuntime.get(runtime);
       const live = pane ? [...pane.subs].filter((sub) => !sub.frozen && !sub.closed) : [];
       if (live.length === 0) continue; // nobody watching: staying paused is free
-      this.beginRecovery(pane!, "backpressure");
+      this.beginRecovery(pane!, "backpressure", "backpressure");
     }
   }
 
@@ -3160,7 +3210,7 @@ export class SessionChannel {
           if (!this.recoveries.has(pane.runtimeId))
             for (const sub of pane.subs)
               if (!sub.closed && !sub.frozen && sub.feed.currentState() === "live")
-                this.reseedPlain(sub);
+                this.reseedPlain(sub, "clear-policy");
         }
         return;
       }
@@ -3183,7 +3233,8 @@ export class SessionChannel {
           }
           // A quiet native clear writes no PTY bytes. Reuse the ordered seed path.
           if (cleared && !this.recoveries.has(pane.runtimeId)) {
-            for (const sub of pane.subs) if (!sub.closed && !sub.frozen) this.reseedPlain(sub);
+            for (const sub of pane.subs)
+              if (!sub.closed && !sub.frozen) this.reseedPlain(sub, "history-cleared");
           }
         }
         return;
@@ -3475,11 +3526,23 @@ export class SessionChannel {
       const pane = this.panesByRuntime.get(runtimePane);
       if (!pane) continue;
       if (held.overflowed || pane.windowRuntimeId !== windowRuntimeId)
-        this.restartRecoveryAfterOutputOverflow(pane);
+        this.restartRecoveryAfterOutputOverflow(pane, "layout-overflow");
       else
         for (const record of held.records)
           this.onOutput(runtimePane, record.data, record.ageMs, record.timing);
     }
+  }
+
+  /**
+   * True while a layout change holds this pane's output (#990). tmux answers a
+   * command after the pane's earlier %output, so a reply read now counts rows
+   * the subscribers have not seen yet. Releasing the output delivers them.
+   */
+  private outputHeld(pane: PaneRecord): boolean {
+    return (
+      pane.windowRuntimeId !== null &&
+      this.pendingLayoutOutput.get(pane.windowRuntimeId)?.panes.has(pane.runtimeId) === true
+    );
   }
 
   private emitLayout(windowRuntimeId: string): void {
@@ -4378,7 +4441,7 @@ export class SessionChannel {
         existingBySemantic.windowRuntimeId = windowRuntimeId;
         this.panesByRuntime.set(verified.runtimePaneId, existingBySemantic);
         for (const sub of existingBySemantic.subs) {
-          if (!sub.closed && !sub.frozen) this.reseedPlain(sub);
+          if (!sub.closed && !sub.frozen) this.reseedPlain(sub, "pane-identity");
         }
         continue;
       }
