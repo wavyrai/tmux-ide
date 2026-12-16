@@ -6,7 +6,7 @@ use std::{
     time::Duration,
 };
 const WAIT: Duration = Duration::from_secs(3);
-fn fixture() -> (crate::tmux_ssh::PeerIdentity, serde_json::Value) {
+pub(super) fn fixture() -> (crate::tmux_ssh::PeerIdentity, serde_json::Value) {
     let daemon = serde_json::json!({"pid":123,"port":4111,"protocolVersion":4,"productVersion":"2.9.12","instanceId":"e01ce8ee-74d8-40d0-9a59-a096050a6ade","startedAt":"2026-10-25T02:00:00Z","bindHostname":"127.0.0.1","authToken":"secret-fixture"});
     let descriptor = crate::tmux_ssh::RemoteDescriptor::parse(
         &serde_json::to_vec(&serde_json::json!({"version":1,"daemon":daemon})).unwrap(),

@@ -14,6 +14,7 @@ use tungstenite::{
     Message, client::IntoClientRequest, handshake::HandshakeError, protocol::WebSocketConfig,
 };
 
+use super::compression::{self, Inflated};
 use super::{ConnectOptions, Error, Event, MAX_CLIENT_BYTES, MAX_SERVER_BYTES, SUBPROTOCOL, wire};
 
 /// How long one read waits for the rest of a frame. Between frames the worker
@@ -534,6 +535,8 @@ fn run(
         cancel.check()?;
         *owned = Some(socket.try_clone()?);
     }
+    // #991: only a stream on a remote (SSH) route asks for compression.
+    let ask_compression = peer.is_some();
     if let Some(peer) = peer
         && !proven
     {
@@ -572,6 +575,12 @@ fn run(
             tungstenite::http::HeaderValue::from_str(&carried).map_err(|_| Error::Headers)?;
         value.set_sensitive(true);
         request.headers_mut().insert(REDEEM_HEADER, value);
+    }
+    if ask_compression {
+        request.headers_mut().insert(
+            compression::HEADER,
+            tungstenite::http::HeaderValue::from_static(compression::DEFLATE_V1),
+        );
     }
     let config = WebSocketConfig::default()
         .max_message_size(Some(MAX_SERVER_BYTES))
@@ -629,6 +638,13 @@ fn run(
     if !carried {
         socket.send(Message::Text(redeem.into()))?;
     }
+    // #991: only an answer to our own ask turns compression on.
+    let mut inflater = (ask_compression
+        && response
+            .headers()
+            .get(compression::HEADER)
+            .is_some_and(|value| value.as_bytes() == compression::DEFLATE_V1.as_bytes()))
+    .then(compression::Inflater::new);
     let mut verified = false;
     let mut live = wire::Live::new(&options);
     // Whether the socket may have bytes, or tungstenite a whole frame read
@@ -678,17 +694,20 @@ fn run(
             }
             if readable && room {
                 match socket.read() {
-                    Ok(Message::Text(text)) => {
-                        let event = wire::parse_live(&text, &options, &mut live, verified)?;
-                        verified = true;
-                        backlog.push(event, text.len());
+                    Ok(Message::Text(text)) if inflater.is_none() => {
+                        take_text(&text, &options, &mut live, &mut verified, &mut backlog)?;
                     }
-                    Ok(Message::Binary(bytes)) => {
-                        if !verified || bytes.len() > 8 + 4096 + 512 * 1024 {
-                            return Err(Error::FrameBound);
-                        }
-                        backlog.push(wire::parse_binary_live(&bytes, &live)?, bytes.len());
-                    }
+                    Ok(Message::Binary(bytes)) => match inflater.as_mut() {
+                        None => take_binary(&bytes, verified, &live, &mut backlog)?,
+                        Some(inflater) => match inflater.inflate(&bytes, MAX_SERVER_BYTES)? {
+                            Inflated::Text(text) => {
+                                take_text(&text, &options, &mut live, &mut verified, &mut backlog)?
+                            }
+                            Inflated::Binary(bytes) => {
+                                take_binary(&bytes, verified, &live, &mut backlog)?
+                            }
+                        },
+                    },
                     Ok(Message::Pong(payload)) => {
                         if let Some(rtt) = pinger.pong(payload.as_ref()) {
                             let micros = u64::try_from(rtt.as_micros()).unwrap_or(u64::MAX);
@@ -763,6 +782,34 @@ fn run(
     })();
     backlog.finish(&events, cancel)?;
     outcome
+}
+
+/// A text message: the first one verifies the stream.
+fn take_text(
+    text: &str,
+    options: &ConnectOptions,
+    live: &mut wire::Live,
+    verified: &mut bool,
+    backlog: &mut Backlog,
+) -> Result<(), Error> {
+    let event = wire::parse_live(text, options, live, *verified)?;
+    *verified = true;
+    backlog.push(event, text.len());
+    Ok(())
+}
+
+/// A binary message, only after the stream is verified and within its bound.
+fn take_binary(
+    bytes: &[u8],
+    verified: bool,
+    live: &wire::Live,
+    backlog: &mut Backlog,
+) -> Result<(), Error> {
+    if !verified || bytes.len() > 8 + 4096 + 512 * 1024 {
+        return Err(Error::FrameBound);
+    }
+    backlog.push(wire::parse_binary_live(bytes, live)?, bytes.len());
+    Ok(())
 }
 
 pub(super) const BACKLOG_EVENTS: usize = 64;
