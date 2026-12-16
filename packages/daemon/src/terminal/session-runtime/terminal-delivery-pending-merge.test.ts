@@ -12,6 +12,7 @@ import type {
   TerminalReplicaRow,
   TerminalReplicaSnapshot,
 } from "@tmux-ide/contracts";
+import * as core from "@tmux-ide/core";
 import {
   admitTerminalDeliveryChunk,
   admitTerminalDeliveryEnvelope,
@@ -273,6 +274,44 @@ describe("a pane's pending updates past the budget (#993)", () => {
     expect(delivered).not.toContain(2);
     expect(client.deliveries.at(-1)!.canonicalStateHash).toBe(hashTerminalReplicaSnapshot(state));
     expect(hub.metrics()).toMatchObject({ inFlight: 0, queueDepth: 0 });
+    await hub.close();
+  });
+
+  it("holds one state within the source's history cap however many oversized updates it merges", async () => {
+    const reduce = vi.spyOn(core, "applyTerminalReplicaUpdateCooperatively");
+    const { owner, hub, client, receive, faults } = await openHub(true);
+    const initial = seedOf(0, blankTerminalReplicaSnapshot(FLOOD_COLS, 104));
+    owner.emit(initial);
+    await Promise.resolve();
+    const rows = 7_500;
+    const updates = 12;
+    let state = initial.snapshot;
+    for (let revision = 1; revision <= updates; revision += 1) {
+      const append = Array<TerminalReplicaRow>(rows).fill(row(String(revision % 10), FLOOD_COLS));
+      const flood = patchOf(state, revision - 1, {
+        rows: [],
+        historyDelta: {
+          trim: Math.max(0, state.history.length + rows - DAEMON_HISTORY_ROW_CAP),
+          append,
+        },
+        cursor: { ...state.cursor, x: revision },
+      });
+      owner.emit(flood.update);
+      state = flood.next;
+    }
+    // No cells of its own, and still not queued beside a state over the budget.
+    const last = patchOf(state, updates, { rows: [], cursor: { ...state.cursor, x: 0 } });
+    owner.emit(last.update);
+    await receive(updates + 1);
+    expect(faults()).toEqual([]);
+    expect(client.deliveries.at(-1)!.canonicalStateHash).toBe(last.update.stateHash);
+    // The seed in reduction, then the one state every later update merged into.
+    const reduced = reduce.mock.calls.map(([, update]) => update);
+    expect(reduced.map((update) => update.revision)).toEqual([0, updates + 1]);
+    const merged = reduced[1]!;
+    if (merged.type !== "terminal.seed") throw new Error("expected a merged seed");
+    const { cols, grid, history } = merged.snapshot;
+    expect(cols * (grid.length + history.length)).toBe(FLOOD_COLS * (104 + DAEMON_HISTORY_ROW_CAP));
     await hub.close();
   });
 
