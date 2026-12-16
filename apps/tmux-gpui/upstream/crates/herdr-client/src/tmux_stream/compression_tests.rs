@@ -63,6 +63,11 @@ fn a_message_over_its_limit_is_refused_and_one_at_it_is_not() {
         Inflater::new().inflate(&sent, payload.len() - 1),
         Err(Error::FrameBound)
     ));
+    // Far over: refused as soon as the limit is passed, with input still left.
+    assert!(matches!(
+        Inflater::new().inflate(&sent, 1024),
+        Err(Error::FrameBound)
+    ));
     assert_eq!(
         binary(Inflater::new().inflate(&sent, payload.len()).unwrap()),
         payload

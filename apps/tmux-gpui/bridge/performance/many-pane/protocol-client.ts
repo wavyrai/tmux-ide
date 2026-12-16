@@ -114,6 +114,7 @@ import type {
   OpenResult,
   PaneCounters,
   ReconnectResult,
+  SessionAddress,
   StreamClose,
   WireCounters,
 } from "./contract.ts";
@@ -275,6 +276,13 @@ function rawLength(data: WebSocket.RawData): number {
 function rawBytes(data: WebSocket.RawData): Uint8Array {
   if (Array.isArray(data)) return Buffer.concat(data);
   return data instanceof ArrayBuffer ? new Uint8Array(data) : data;
+}
+
+/** #991: the upgrade header that asks for compression, on the SSH route only. */
+export function compressionAsk(
+  address: Pick<SessionAddress, "remoteSocketOrigin">,
+): Readonly<Record<string, string>> {
+  return address.remoteSocketOrigin === undefined ? {} : { [COMPRESSION_HEADER]: DEFLATE_V1 };
 }
 
 /**
@@ -610,8 +618,6 @@ export function createManyPaneClient(
     new Set(frame.panes.flatMap((row) => (row.pane === null ? [] : [row.pane])));
 
   /** A socket that counts every frame and carries the redeem in its upgrade. */
-  // #991: the SSH route asks for compression, as the app does on a remote route.
-  const remoteRoute = address.remoteSocketOrigin !== undefined;
   const createSocket = (
     descriptor: PaneStreamIssueDescriptor,
     headers: Readonly<Record<string, string>>,
@@ -634,13 +640,14 @@ export function createManyPaneClient(
       descriptor.webSocketUrl,
     );
     socketUrls.push(url);
+    const ask = compressionAsk(address);
     const ws = new WebSocket(url, [descriptor.subprotocol], {
       origin: headers.Origin,
       headers: {
         "X-Tmux-Ide-Host-Client-Id": headers["X-Tmux-Ide-Host-Client-Id"]!,
         "X-Tmux-Ide-Request-Id": headers["X-Tmux-Ide-Request-Id"]!,
         [REDEEM_HEADER]: Buffer.from(redeem, "utf8").toString("base64url"),
-        ...(remoteRoute ? { [COMPRESSION_HEADER]: DEFLATE_V1 } : {}),
+        ...ask,
       },
       perMessageDeflate: false,
     });
@@ -664,7 +671,10 @@ export function createManyPaneClient(
     ws.on("upgrade", (response) => {
       carried = response.headers[REDEEM_HEADER] === "accepted";
       redeemInUpgrade = carried;
-      if (remoteRoute && response.headers[COMPRESSION_HEADER] === DEFLATE_V1)
+      if (
+        ask[COMPRESSION_HEADER] === DEFLATE_V1 &&
+        response.headers[COMPRESSION_HEADER] === DEFLATE_V1
+      )
         inflate = paneStreamInflater();
     });
     ws.on("message", (data, isBinary) => {

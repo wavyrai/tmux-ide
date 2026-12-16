@@ -6,7 +6,7 @@
 //! The body is raw deflate, sync-flushed, without its `00 00 ff ff` tail, and
 //! every body continues the one deflate stream of the connection, so one
 //! inflater lives as long as the stream.
-use flate2::{Decompress, FlushDecompress, Status};
+use flate2::{Decompress, FlushDecompress};
 
 use super::Error;
 
@@ -58,15 +58,13 @@ impl Inflater {
                 out.reserve_exact(out.len().max(1024).min(limit + 1 - out.len()));
             }
             let (taken, made) = (self.stream.total_in(), out.len());
-            let status = self
-                .stream
+            self.stream
                 .decompress_vec(input, &mut out, FlushDecompress::Sync)
                 .map_err(|_| Error::Frame)?;
             let used = usize::try_from(self.stream.total_in() - taken).map_err(|_| Error::Frame)?;
             input = input.get(used..).ok_or(Error::Frame)?;
-            if status == Status::StreamEnd {
-                return Err(Error::Frame);
-            }
+            // Nothing taken and nothing made: the end of the deflate stream (a
+            // final block) or a body the inflater cannot read.
             let stalled = used == 0 && out.len() == made;
             // All input taken, and nothing more came out (or room was left):
             // nothing is left inside.
@@ -76,9 +74,6 @@ impl Inflater {
             if stalled {
                 return Err(Error::Frame);
             }
-        }
-        if out.len() > limit {
-            return Err(Error::FrameBound);
         }
         if kind == TEXT {
             String::from_utf8(out)

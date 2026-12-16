@@ -7,6 +7,7 @@ import {
 import {
   appOfferedVersions,
   clientOfferedVersions,
+  compressionAsk,
   paneStreamInflater,
   resumeCursors,
   resumedState,
@@ -181,4 +182,11 @@ test("the inflater reads every message the daemon's encoder compressed", () => {
       assert.deepEqual(inflate(deflater.encode(blob, true)), { binary: true, payload: blob });
     }
   }
+});
+
+test("only the SSH route asks for compression", () => {
+  assert.deepEqual(compressionAsk({}), {});
+  assert.deepEqual(compressionAsk({ remoteSocketOrigin: "ws://127.0.0.1:4111" }), {
+    "x-tmux-ide-compression": "deflate-v1",
+  });
 });
