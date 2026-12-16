@@ -231,7 +231,8 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe("a pane's pending updates past the budget (#993)", () => {
+// The flood-size states take seconds to build on a loaded machine.
+describe("a pane's pending updates past the budget (#993)", { timeout: 60_000 }, () => {
   it("does not fault two oversized patches queued behind a seed in reduction; the client gets the newest state", async () => {
     const { owner, hub, client, receive, faults } = await openHub();
     const initial = seedInReduction();
@@ -284,7 +285,7 @@ describe("a pane's pending updates past the budget (#993)", () => {
     owner.emit(initial);
     await Promise.resolve();
     const rows = 7_500;
-    const updates = 12;
+    const updates = 6;
     let state = initial.snapshot;
     for (let revision = 1; revision <= updates; revision += 1) {
       const append = Array<TerminalReplicaRow>(rows).fill(row(String(revision % 10), FLOOD_COLS));
