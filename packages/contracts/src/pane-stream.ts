@@ -381,7 +381,7 @@ export const PANE_STREAM_CHAT_BADGE_CAPABILITY_VERSION = 125;
  * status-only panes, scroll operations and per-pane faults, and resumes by
  * cursor. A daemon acts on it only when offered; any other client keeps
  * today's path, which stays for one release after the release that ships
- * 126. The app offers it only once #975 to #978 have all merged.
+ * 126. The app offers it to every daemon that advertises it (#1004).
  */
 export const PANE_STREAM_MANY_PANE_CAPABILITY_VERSION = 126;
 /**
