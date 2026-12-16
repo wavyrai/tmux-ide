@@ -71,6 +71,7 @@
  */
 import { randomBytes, randomUUID } from "node:crypto";
 import { performance } from "node:perf_hooks";
+import { constants as zlibConstants, inflateRawSync } from "node:zlib";
 import WebSocket from "ws";
 import {
   PANE_STREAM_MANY_PANE_CAPABILITY_VERSION,
@@ -113,12 +114,16 @@ import type {
   OpenResult,
   PaneCounters,
   ReconnectResult,
+  SessionAddress,
   StreamClose,
   WireCounters,
 } from "./contract.ts";
 
 const ORIGIN = "tmux-ide://app";
 const REDEEM_HEADER = "x-tmux-ide-redeem";
+/** #991: asked for on the SSH route only, as the app does; the daemon answers with the same. */
+const COMPRESSION_HEADER = "x-tmux-ide-compression";
+const DEFLATE_V1 = "deflate-v1";
 /** The app's window rule input (attach.rs callers). */
 const MAX_PANES = 24;
 const PING_EVERY_MS = 10_000;
@@ -271,6 +276,37 @@ function rawLength(data: WebSocket.RawData): number {
 function rawBytes(data: WebSocket.RawData): Uint8Array {
   if (Array.isArray(data)) return Buffer.concat(data);
   return data instanceof ArrayBuffer ? new Uint8Array(data) : data;
+}
+
+/** #991: the upgrade header that asks for compression, on the SSH route only. */
+export function compressionAsk(
+  address: Pick<SessionAddress, "remoteSocketOrigin">,
+): Readonly<Record<string, string>> {
+  return address.remoteSocketOrigin === undefined ? {} : { [COMPRESSION_HEADER]: DEFLATE_V1 };
+}
+
+/**
+ * #991: the app's inflater for a compressed stream. Each frame is `[kind][body]`;
+ * the body continues one raw deflate stream, so it inflates with the plaintext
+ * before it (the last 32 KiB, deflate's window) as its dictionary. Kind 0x82
+ * is a binary message stored as is, outside that stream.
+ */
+export function paneStreamInflater(): (frame: Uint8Array) => { binary: boolean; payload: Buffer } {
+  let history = Buffer.alloc(0);
+  const tail = Buffer.from([0, 0, 0xff, 0xff]);
+  return (frame) => {
+    const kind = frame[0];
+    const body = Buffer.from(frame.buffer, frame.byteOffset + 1, frame.byteLength - 1);
+    if (kind === 0x82) return { binary: true, payload: Buffer.from(body) };
+    if (kind !== 0x01 && kind !== 0x02) throw new Error(`compressed frame of unknown kind ${kind}`);
+    const payload = inflateRawSync(Buffer.concat([body, tail]), {
+      finishFlush: zlibConstants.Z_SYNC_FLUSH,
+      ...(history.byteLength > 0 ? { dictionary: history } : {}),
+    });
+    const next = Buffer.concat([history, payload]);
+    history = next.byteLength > 32 * 1024 ? Buffer.from(next.subarray(-32 * 1024)) : next;
+    return { binary: kind === 0x02, payload };
+  };
 }
 
 const PANE_IN_TEXT = /^\{"type":"terminal-[a-z-]+","pane":"([^"]+)"/u;
@@ -604,17 +640,22 @@ export function createManyPaneClient(
       descriptor.webSocketUrl,
     );
     socketUrls.push(url);
+    const ask = compressionAsk(address);
     const ws = new WebSocket(url, [descriptor.subprotocol], {
       origin: headers.Origin,
       headers: {
         "X-Tmux-Ide-Host-Client-Id": headers["X-Tmux-Ide-Host-Client-Id"]!,
         "X-Tmux-Ide-Request-Id": headers["X-Tmux-Ide-Request-Id"]!,
         [REDEEM_HEADER]: Buffer.from(redeem, "utf8").toString("base64url"),
+        ...ask,
       },
       perMessageDeflate: false,
     });
     let carried = false;
     let redeemSkipped = false;
+    // #991: set when the daemon answered our ask; then every data frame is compressed.
+    let inflate: ReturnType<typeof paneStreamInflater> | null = null;
+    const messageListeners = new Map<unknown, (event: unknown) => void>();
     let heardAtMs = performance.now();
     let outstandingPing: Buffer | null = null;
     let localClose: string | null = null;
@@ -630,6 +671,11 @@ export function createManyPaneClient(
     ws.on("upgrade", (response) => {
       carried = response.headers[REDEEM_HEADER] === "accepted";
       redeemInUpgrade = carried;
+      if (
+        ask[COMPRESSION_HEADER] === DEFLATE_V1 &&
+        response.headers[COMPRESSION_HEADER] === DEFLATE_V1
+      )
+        inflate = paneStreamInflater();
     });
     ws.on("message", (data, isBinary) => {
       heardAtMs = performance.now();
@@ -638,10 +684,18 @@ export function createManyPaneClient(
       wire.wsBytesIn += bytes;
       if (isBinary) wire.wsBinaryFramesIn += 1;
       else wire.wsTextFramesIn += 1;
-      const pane = framePane(data, isBinary);
+      // Bytes count as they came on the wire; the pane is read from the inflated message.
+      const message = inflate ? inflate(rawBytes(data)) : { binary: isBinary, payload: data };
+      const pane = framePane(message.payload, message.binary);
       if (pane !== null) paneCounter(pane).bytesIn += bytes;
       // #978: this listener runs before the library's, which drops `resumed`.
-      if (!isBinary && pane !== null) readyFrame(data, onReady);
+      if (!message.binary && pane !== null) readyFrame(message.payload, onReady);
+      if (!inflate) return;
+      const payload = message.payload as Buffer;
+      const inflated = message.binary
+        ? payload.buffer.slice(payload.byteOffset, payload.byteOffset + payload.byteLength)
+        : payload.toString("utf8");
+      for (const listener of [...messageListeners.values()]) listener({ data: inflated });
     });
     ws.on("ping", (data) => {
       heardAtMs = performance.now();
@@ -695,13 +749,24 @@ export function createManyPaneClient(
             ...(fields.reason === undefined ? {} : { reason: fields.reason }),
           });
         };
-        wrapped.set(listener, forward);
-        ws.addEventListener(type, forward);
+        if (type !== "message") {
+          wrapped.set(listener, forward);
+          ws.addEventListener(type, forward);
+          return;
+        }
+        // #991: a compressed stream's messages come inflated, from the wire listener.
+        messageListeners.set(listener, forward);
+        const gate = (event: unknown): void => {
+          if (!inflate) forward(event);
+        };
+        wrapped.set(listener, gate);
+        ws.addEventListener(type, gate);
       },
       removeEventListener(type: EventType, listener: Listener) {
         const forward = wrapped.get(listener);
         if (!forward) return;
         wrapped.delete(listener);
+        messageListeners.delete(listener);
         ws.removeEventListener(type, forward);
       },
       send(data: string) {

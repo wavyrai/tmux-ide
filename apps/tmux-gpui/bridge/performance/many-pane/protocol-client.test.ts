@@ -7,9 +7,12 @@ import {
 import {
   appOfferedVersions,
   clientOfferedVersions,
+  compressionAsk,
+  paneStreamInflater,
   resumeCursors,
   resumedState,
 } from "./protocol-client.ts";
+import { PaneStreamDeflater } from "../../../../../packages/daemon/src/terminal/pane-stream/pane-stream-compression.ts";
 
 // Expected values follow herdr-client tmux_daemon/capability.rs `issue_versions`
 // for a header stream with graphics, local images and interactive input.
@@ -159,4 +162,31 @@ test("no resumed, a failed or different base, or another generation, encoding or
     "p1",
   );
   assert.equal(resumedState(fullHistory, held, { revision: 7, hash: "hash-7" }), fullHistory);
+});
+
+// #991: the SSH route's client reads back what the daemon's encoder wrote,
+// past the encoder's window and around a stored graphics blob.
+test("the inflater reads every message the daemon's encoder compressed", () => {
+  const deflater = new PaneStreamDeflater();
+  const inflate = paneStreamInflater();
+  for (let seq = 0; seq < 120; seq += 1) {
+    const text = JSON.stringify({ type: "terminal-delivery-envelope", pane: "%1", seq });
+    assert.deepEqual(inflate(deflater.encode(text, false)), {
+      binary: false,
+      payload: Buffer.from(text),
+    });
+    const chunk = Buffer.from(`TDC1${"x".repeat(200 + (seq % 50))}${seq}`);
+    assert.deepEqual(inflate(deflater.encode(chunk, true)), { binary: true, payload: chunk });
+    if (seq % 40 === 0) {
+      const blob = Buffer.concat([Buffer.from("TGB2"), Buffer.alloc(64, seq)]);
+      assert.deepEqual(inflate(deflater.encode(blob, true)), { binary: true, payload: blob });
+    }
+  }
+});
+
+test("only the SSH route asks for compression", () => {
+  assert.deepEqual(compressionAsk({}), {});
+  assert.deepEqual(compressionAsk({ remoteSocketOrigin: "ws://127.0.0.1:4111" }), {
+    "x-tmux-ide-compression": "deflate-v1",
+  });
 });

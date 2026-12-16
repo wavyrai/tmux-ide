@@ -1,5 +1,6 @@
 //! One issued pane-stream connection. Policy, leases and replica application belong to callers.
 mod boundary;
+mod compression;
 mod pinger;
 mod upgrade;
 mod wire;

@@ -9,6 +9,12 @@ import {
   PANE_STREAM_MAX_REDEMPTION_BYTES,
   type PaneStreamAdmissionCoordinator,
 } from "../terminal/pane-stream/pane-stream-websocket.ts";
+import {
+  CompressingPaneStreamSocket,
+  PANE_STREAM_COMPRESSION_DEFLATE_V1,
+  PANE_STREAM_COMPRESSION_HEADER,
+  paneStreamCompressionRequested,
+} from "../terminal/pane-stream/pane-stream-compression.ts";
 
 function protocols(value: string | string[] | undefined): readonly string[] {
   if (typeof value !== "string") return [];
@@ -107,9 +113,13 @@ export function attachPaneStreamWebSocket(
 
   // Old clients ignore the header and answer the pings by protocol.
   const redeemed = new WeakSet<import("node:http").IncomingMessage>();
+  // #991: only a client that asks (one on an SSH route) gets compression.
+  const compressed = new WeakSet<import("node:http").IncomingMessage>();
   wss.on("headers", (headers, request) => {
     heartbeat.advertise(headers);
     if (redeemed.has(request)) headers.push("X-Tmux-Ide-Redeem: accepted");
+    if (compressed.has(request))
+      headers.push(`X-Tmux-Ide-Compression: ${PANE_STREAM_COMPRESSION_DEFLATE_V1}`);
   });
 
   const upgrade = (
@@ -180,12 +190,17 @@ export function attachPaneStreamWebSocket(
     socket.once("close", cancelUnbound);
     socket.once("error", cancelUnbound);
     if (redeemFrame) redeemed.add(request);
+    const compress = paneStreamCompressionRequested(
+      rawHeaderValues(request, PANE_STREAM_COMPRESSION_HEADER),
+    );
+    if (compress) compressed.add(request);
     try {
       wss.handleUpgrade(request, socket, head, (ws) => {
         socket.off("close", cancelUnbound);
         socket.off("error", cancelUnbound);
         heartbeat.watch(ws, `pane-stream ${redemptionPath}`);
-        decision.admission.bind(ws as unknown as DirectTerminalSocket);
+        const bound = ws as unknown as DirectTerminalSocket;
+        decision.admission.bind(compress ? new CompressingPaneStreamSocket(bound) : bound);
         if (redeemFrame) decision.admission.redeemFromUpgrade(redeemFrame);
       });
     } catch {
