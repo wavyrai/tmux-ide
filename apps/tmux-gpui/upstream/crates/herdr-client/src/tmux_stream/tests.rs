@@ -12,4 +12,6 @@ mod transport;
 
 mod remote;
 
+mod compression;
+
 mod surfaces;

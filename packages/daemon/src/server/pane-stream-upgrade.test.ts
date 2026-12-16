@@ -1,4 +1,5 @@
 import { createServer } from "node:http";
+import { constants, inflateRawSync } from "node:zlib";
 import { PANE_STREAM_WEBSOCKET_SUBPROTOCOL } from "@tmux-ide/contracts";
 import { WebSocket } from "ws";
 import { describe, expect, it, vi } from "vitest";
@@ -114,5 +115,75 @@ describe("redeem frame carried by the upgrade request (attach-rtt)", () => {
     } finally {
       await s.close();
     }
+  });
+});
+
+describe("compression on SSH routes (#991)", () => {
+  const PATH = "/v2/terminal/pane-streams/redeem";
+  /** Upgrade, with `ask` as the compression header, and send `ready` on the socket the stream binds. */
+  async function exchange(ask: string | undefined) {
+    const server = createServer();
+    const admission = { bind: vi.fn(), cancelBeforeBind: vi.fn(), redeemFromUpgrade: vi.fn() };
+    const boundary = attachPaneStreamWebSocket(server, {
+      reserveUpgrade: vi.fn(() => ({ accepted: true, admission })),
+      shutdown: async () => undefined,
+    } as unknown as PaneStreamAdmissionCoordinator);
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+    const port = (server.address() as { port: number }).port;
+    try {
+      const headers: Record<string, string> = {
+        Origin: "tmux-ide://app",
+        ...(ask === undefined ? {} : { "X-Tmux-Ide-Compression": ask }),
+      };
+      const client = new WebSocket(
+        `ws://127.0.0.1:${port}${PATH}`,
+        [PANE_STREAM_WEBSOCKET_SUBPROTOCOL],
+        {
+          headers,
+        },
+      );
+      const answer = await new Promise<string | undefined>((resolve, reject) => {
+        client.on("upgrade", (response) =>
+          resolve(response.headers["x-tmux-ide-compression"] as string | undefined),
+        );
+        client.on("error", reject);
+      });
+      await vi.waitFor(() => expect(admission.bind).toHaveBeenCalledOnce());
+      const received = new Promise<{ data: Buffer; isBinary: boolean }>((resolve) =>
+        client.once("message", (data, isBinary) => resolve({ data: data as Buffer, isBinary })),
+      );
+      const bound = admission.bind.mock.calls[0]![0] as { send(data: string, o: object): void };
+      bound.send(JSON.stringify({ type: "ready" }), { binary: false });
+      const message = await received;
+      client.terminate();
+      return { answer, ...message };
+    } finally {
+      await boundary.close();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  }
+
+  it("a local client that does not ask gets no answer and plain frames", async () => {
+    const result = await exchange(undefined);
+    expect(result.answer).toBeUndefined();
+    expect(result.isBinary).toBe(false);
+    expect(result.data.toString()).toBe('{"type":"ready"}');
+  });
+
+  it("an unknown scheme gets no answer and plain frames", async () => {
+    const result = await exchange("zstd-v9");
+    expect(result.answer).toBeUndefined();
+    expect(result.isBinary).toBe(false);
+  });
+
+  it("a client on an SSH route that asks gets deflate-v1 and compressed frames", async () => {
+    const result = await exchange("deflate-v1");
+    expect(result.answer).toBe("deflate-v1");
+    expect(result.isBinary).toBe(true);
+    expect(result.data[0]).toBe(0x01);
+    const body = Buffer.concat([result.data.subarray(1), Buffer.from([0, 0, 0xff, 0xff])]);
+    expect(inflateRawSync(body, { finishFlush: constants.Z_SYNC_FLUSH }).toString()).toBe(
+      '{"type":"ready"}',
+    );
   });
 });
