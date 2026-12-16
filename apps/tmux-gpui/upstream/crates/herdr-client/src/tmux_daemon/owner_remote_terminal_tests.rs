@@ -82,6 +82,10 @@ fn remote_catalog_issue_reaches_identity_verified_terminal_without_helper() {
             &mut http,
             json!({"version":1,"servers":[{"state":"online","serverId":served.server_id,"label":"Remote","generation":INSTANCE}]}),
         );
+        let (path, headers, _) = request(&mut http);
+        assert!(path.starts_with("POST /api/v2/capabilities?manyPane=1 "));
+        assert_eq!(headers["authorization"], "Bearer secret-fixture");
+        reply(&mut http, json!({"status":"ok","capabilities":{}}));
         let (path, headers, body) = request(&mut http);
         assert!(path.starts_with(&format!(
             "POST /api/v1/tmux-servers/{}/{}/pane-streams/issue?",

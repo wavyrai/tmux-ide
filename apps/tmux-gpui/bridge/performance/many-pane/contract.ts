@@ -175,6 +175,8 @@ export type ProbeLine =
       readonly openMs: number;
       /** The route its streams took (#984); the harness fails a run whose route differs or is missing. */
       readonly route: "local" | "ssh";
+      /** Whether its streams have capability 126 (#1004); the harness fails a run in the other mode. */
+      readonly manyPane: boolean;
     }
   | { readonly type: "echo"; readonly index: number; readonly latencyMs: number }
   | { readonly type: "echo-timeout"; readonly index: number }

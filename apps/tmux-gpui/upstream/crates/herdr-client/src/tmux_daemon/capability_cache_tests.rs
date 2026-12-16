@@ -144,7 +144,6 @@ fn an_issue_asks_one_capabilities_request_and_a_reconnect_asks_none() {
     forget_capabilities();
     let sandbox = super::super::tests::Sandbox::new();
     let (owner, seen) = daemon(&sandbox, INSTANCE, "2.9.31");
-    test_preview::set(true);
     let client = owner.select_server(&scope(INSTANCE)).unwrap();
     let _ = client.issue_terminal(&selection());
     // One request, for both questions where both are asked.
@@ -157,7 +156,6 @@ fn an_issue_asks_one_capabilities_request_and_a_reconnect_asks_none() {
     crate::tmux_daemon::forget_known_servers();
     let client = owner.select_server(&scope(INSTANCE)).unwrap();
     let _ = client.issue_terminal(&selection());
-    test_preview::set(false);
     assert_eq!(capability_requests(&seen).len(), 1, "{:?}", seen.lock());
 }
 
@@ -166,7 +164,6 @@ fn another_daemon_instance_or_version_is_asked_again() {
     forget_capabilities();
     let sandbox = super::super::tests::Sandbox::new();
     let (owner, seen) = daemon(&sandbox, INSTANCE, "2.9.31");
-    test_preview::set(true);
     let client = owner.select_server(&scope(INSTANCE)).unwrap();
     let _ = client.issue_terminal(&selection());
     assert_eq!(capability_requests(&seen).len(), 1);
@@ -181,6 +178,5 @@ fn another_daemon_instance_or_version_is_asked_again() {
     let (owner, seen) = daemon(&third, OTHER, "2.9.31");
     let client = owner.select_server(&scope(OTHER)).unwrap();
     let _ = client.issue_terminal(&selection());
-    test_preview::set(false);
     assert_eq!(capability_requests(&seen).len(), 1);
 }
