@@ -179,7 +179,8 @@ Opening a stream takes these steps:
 
 1. **Capabilities.** The app asks `POST /api/v2/capabilities?manyPane=1` (with
    `nativeSurfaces=1` too for the local daemon). It keeps the answer for as long
-   as that daemon instance runs, so this is one request per daemon start. If the
+   as that daemon instance runs, so over SSH the first open after a daemon start
+   costs one extra request. If the
    request fails, the app opens without capability 126 and asks again next time.
 2. **Attach.** `POST /api/v1/tmux-servers/:serverId/:generation/sessions/:liveSessionId/attach`
    opens the session, returns its panes and issues a one-use ticket. When the
@@ -199,8 +200,14 @@ advertises it. There is no setting. With 126:
   Up to four panes that were on screen most recently are `background` (warm) and
   updated at most every 250 ms. Every other pane is `hidden`: the daemon sends
   nothing for it, and seeds it when its window is first shown.
+- Opening a session loads only the window on screen. Choosing a pane of another
+  window opens a new stream for that window. The first visit waits for its
+  panes to load. A later visit resumes from the states the app still holds.
+- A window that is shown again inside an open stream waits for its current
+  content. The app keeps the previous window up for at most 150 ms.
 - A patch may move rows up (a scroll) instead of sending every row again.
-- A pane that fails sends `pane-fault`, and the other panes keep running.
+- A pane that fails sends `pane-fault`. Its header shows a note, and the other
+  panes keep running.
 - Going to Home keeps the socket for 60 s with every pane hidden, so Back needs
   no request. After a lost connection, the app names the states it still holds
   (for up to 60 s), and the daemon sends only what changed.
