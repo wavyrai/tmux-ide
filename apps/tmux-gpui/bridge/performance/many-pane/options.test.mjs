@@ -34,3 +34,12 @@ test("the other options keep their #974 meaning", () => {
   assert.throws(() => parseOptions([], defaults), /--output/);
   assert.throws(() => parse("--bogus"), /unknown argument --bogus/);
 });
+
+test("--late-chatty is off by default and turns on alone (#994)", () => {
+  assert.equal(parse().lateChatty, false);
+  assert.equal(parse("--many-pane").lateChatty, false);
+  const late = parse("--late-chatty", "--panes", "24", "--many-pane");
+  assert.equal(late.lateChatty, true);
+  assert.deepEqual(late.panes, [24]);
+  assert.equal(late.manyPane, true);
+});
