@@ -194,7 +194,8 @@ export class SessionRuntimeTerminalReplicaOwner {
         this.#cancelBackfill();
         this.#supervise(
           this.#start.then(() => {
-            if (!this.#disposed && this.#waitingForGeometryCapture) this.#upstream?.reseed();
+            if (!this.#disposed && this.#waitingForGeometryCapture)
+              this.#upstream?.reseed("native-recapture");
           }),
         );
       },
@@ -575,7 +576,7 @@ export class SessionRuntimeTerminalReplicaOwner {
         }
         if (this.#reconstructedHistoryGap.gap === gap) return;
       } else if (gap === this.#interpreter.omittedHistory()) return;
-      upstream.reseed();
+      upstream.reseed("history-gap");
     } catch {
       // Unavailable metadata is not evidence that history disappeared.
     } finally {
@@ -815,7 +816,7 @@ export class SessionRuntimeTerminalReplicaOwner {
     this.#waitingForGeometryCapture = true;
     this.#historyAnchors.invalidate();
     void this.#start.then(() => {
-      if (!this.#disposed && this.#waitingForGeometryCapture) this.#upstream?.reseed();
+      if (!this.#disposed && this.#waitingForGeometryCapture) this.#upstream?.reseed("geometry");
     });
   }
 
@@ -946,7 +947,7 @@ export class SessionRuntimeTerminalReplicaOwner {
     this.#cancelBackfill();
     this.#historyAnchors.invalidate();
     void this.#start.then(() => {
-      if (!this.#disposed) this.#upstream?.reseed();
+      if (!this.#disposed) this.#upstream?.reseed("capture-retry");
     });
   }
 

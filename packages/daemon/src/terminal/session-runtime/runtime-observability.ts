@@ -142,6 +142,20 @@ export interface SessionRuntimeStageSpan {
       | "confirmation-reseed"
       | "converged"
       | "nonconverged";
+    /** Why this recovery captures the pane again (#990): MirrorReseedReason. */
+    readonly mirrorReseedReason?:
+      | "open"
+      | "resume"
+      | "history-gap"
+      | "geometry"
+      | "native-recapture"
+      | "capture-retry"
+      | "backpressure"
+      | "layout-overflow"
+      | "output-overflow"
+      | "history-cleared"
+      | "clear-policy"
+      | "pane-identity";
     readonly mirrorFlowRecoveryOrdinal?: number;
     readonly mirrorPaneIncarnation?: number;
     readonly mirrorOutputOrdinal?: number;

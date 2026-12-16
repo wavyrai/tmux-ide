@@ -9,6 +9,7 @@ import {
   parseCputime,
   percentile,
   range,
+  reseedReasons,
   summarize,
   withinTolerance,
 } from "./stats.mjs";
@@ -181,4 +182,34 @@ test("upgrades must be equal; seeds under 10 must be equal, 10% from 10", () => 
   assert.equal(withinTolerance("seeds", 4, 4).pass, true);
   assert.equal(withinTolerance("seeds", 20, 22).pass, true);
   assert.equal(withinTolerance("seeds", 20, 23).pass, false);
+});
+
+test("reseed reasons count each recovery once, per pane and per reason (#990)", () => {
+  const span = (operation, pane, reason) => ({
+    operation,
+    terminalDelivery: {
+      semanticPaneId: pane,
+      ...(reason === undefined ? {} : { mirrorReseedReason: reason }),
+    },
+  });
+  const result = reseedReasons([
+    span("terminal-mirror-flow-pause", "quiet", "history-gap"),
+    span("terminal-mirror-flow-converged", "quiet", "history-gap"),
+    span("terminal-mirror-flow-converged", "flood", "geometry"),
+    span("terminal-mirror-flow-converged", "flood", "geometry"),
+    span("terminal-mirror-flow-nonconverged", "flood", "backpressure"),
+    span("terminal-mirror-flow-converged", "old", undefined),
+    span("pane-stream-first-seed", "quiet", "open"),
+    { operation: "terminal-mirror-flow-converged" },
+  ]);
+  assert.deepEqual(result, {
+    total: 6,
+    byReason: { "history-gap": 1, geometry: 2, backpressure: 1, unknown: 2 },
+    byPane: {
+      quiet: { "history-gap": 1 },
+      flood: { geometry: 2, backpressure: 1 },
+      old: { unknown: 1 },
+      unknown: { unknown: 1 },
+    },
+  });
 });

@@ -65,6 +65,7 @@ import {
   cpuPercent,
   deliveryMix,
   parseCputime,
+  reseedReasons,
   summarize,
 } from "./stats.mjs";
 import { CHATTY_DEFAULTS, paneCommand } from "./workloads.mjs";
@@ -114,6 +115,13 @@ const fixed = {
   layoutTailMs: 3_000,
   /** The flood scenario's quiet pane: slow enough that every line stays on its screen. */
   floodQuietRate: 5,
+  /**
+   * #990: how long the flood scenario waits for the daemon to reseed the
+   * respawned quiet pane, then how long that pane must go without a seed,
+   * before its window opens.
+   */
+  floodSettleMaxMs: 8_000,
+  floodSettleQuietMs: 1_000,
   /** The flood pane's width alternates between these, inside its row of the tiled front window. */
   floodWidths: [100, 140] as const,
   chattySwitchMs: 2_000,
@@ -446,6 +454,7 @@ function daemonEvidence(tracePath: string | null, daemon: RunningDaemon, mark: E
   const terminals: { code: unknown; reason: unknown }[] = [];
   let reseedSpans = 0;
   let unparsed = 0;
+  const flows: Record<string, unknown>[] = [];
   if (tracePath) {
     const text = readFrom(tracePath, mark.traceOffset);
     const complete = text.slice(0, text.lastIndexOf("\n") + 1);
@@ -460,6 +469,7 @@ function daemonEvidence(tracePath: string | null, daemon: RunningDaemon, mark: E
       }
       const operation = typeof record.operation === "string" ? record.operation : null;
       if (record.terminalReseed) reseedSpans += 1;
+      if (operation?.startsWith("terminal-mirror-flow-")) flows.push(record);
       if (!operation?.startsWith("pane-stream-")) continue;
       operations[operation] = (operations[operation] ?? 0) + 1;
       if (operation === "pane-stream-terminal") {
@@ -482,6 +492,12 @@ function daemonEvidence(tracePath: string | null, daemon: RunningDaemon, mark: E
     paneStreamOperations: operations,
     paneStreamTerminals: terminals,
     terminalReseedSpans: reseedSpans,
+    recoveries: {
+      boundary:
+        "terminal-mirror-flow-converged and -nonconverged spans (one per daemon recovery), " +
+        "per pane and per mirrorReseedReason (#990); unknown = no reason recorded",
+      ...reseedReasons(flows),
+    },
     unparsedTraceLines: unparsed,
     streamClosedLogLines: closedLines.length,
     streamClosedLogTail: closedLines.slice(-20).map((line) => line.slice(0, 500)),
@@ -1647,10 +1663,12 @@ async function scenarioLayoutFlood(fixture: Fixture, live: Live, floodRate: numb
     paneCommand("chatty", { gate: fixture.gate, rate, cols: CHATTY_DEFAULTS.cols, label });
   const client = newClient(fixture, live, true);
   try {
+    const respawnMark = markEvidence(fixture);
     await respawn(flood, chatty(floodRate, "flood"));
     await respawn(quiet, chatty(fixed.floodQuietRate, "q"));
     out.open = await openClient(client);
     await sleep(1_000);
+    out.settle = await settleRespawned(fixture, client, quiet, respawnMark);
     const before = client.counters();
     const mark = markEvidence(fixture);
     const steps: unknown[] = [];
@@ -1719,6 +1737,12 @@ async function scenarioLayoutFlood(fixture: Fixture, live: Live, floodRate: numb
       },
       daemon: daemonEvidence(fixture.tracePath, fixture.daemon, mark),
     });
+    const recoveries = (out.daemon as ReturnType<typeof daemonEvidence>).recoveries.byPane;
+    out.quietPaneRecoveries = {
+      boundary:
+        "the daemon's recoveries of the quiet pane in the window, per mirrorReseedReason (#990)",
+      byReason: recoveries[quiet.pane] ?? {},
+    };
   } catch (error) {
     out.error = message(error);
   } finally {
@@ -1748,6 +1772,59 @@ async function scenarioLayoutFlood(fixture: Fixture, live: Live, floodRate: numb
     }
   }
   return out;
+}
+
+/**
+ * #990: `respawn-pane -k` resets tmux's screen and writes no output, so the
+ * daemon learns of it only at its next history-size check, and then reseeds
+ * the pane (history-gap). Under the flood that reseed can land a second or
+ * more after the open, inside the window. Wait for it (up to
+ * floodSettleMaxMs; a pane whose screen the reset did not change needs none),
+ * then for floodSettleQuietMs without a seed of the pane.
+ */
+async function settleRespawned(
+  fixture: Fixture,
+  client: ManyPaneClient,
+  pane: FleetPane,
+  since: EvidenceMark,
+) {
+  const started = now();
+  const reseeded = () => {
+    if (!fixture.tracePath) return false;
+    const text = readFrom(fixture.tracePath, since.traceOffset);
+    const records: Record<string, unknown>[] = [];
+    for (const line of text.slice(0, text.lastIndexOf("\n") + 1).split("\n")) {
+      if (!line.includes("terminal-mirror-flow-")) continue;
+      try {
+        records.push(JSON.parse(line) as Record<string, unknown>);
+      } catch {
+        // A torn line is read again on the next poll.
+      }
+    }
+    return (reseedReasons(records).byPane[pane.pane]?.["history-gap"] ?? 0) > 0;
+  };
+  let reseedSeen = reseeded();
+  while (!reseedSeen && now() - started < fixed.floodSettleMaxMs) {
+    await sleep(100);
+    reseedSeen = reseeded();
+  }
+  const seeds = () => client.counters().panes[pane.pane]?.seeds ?? 0;
+  let last = seeds();
+  let quietSince = now();
+  while (now() - quietSince < fixed.floodSettleQuietMs) {
+    await sleep(100);
+    const current = seeds();
+    if (current !== last) {
+      last = current;
+      quietSince = now();
+    }
+  }
+  return {
+    boundary:
+      "after the open: wait for the daemon's history-gap reseed of the respawned quiet pane, then for a stretch without its seed",
+    reseedSeen,
+    ms: Math.round(now() - started),
+  };
 }
 
 function markEvidence(fixture: Fixture): EvidenceMark {
