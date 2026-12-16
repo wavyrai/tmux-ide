@@ -722,13 +722,10 @@ function applyTerminalReplicaPatchProfiled(
   if (patch.history) {
     history = Object.freeze(patch.history.map(freezeRow));
   } else if (patch.historyDelta) {
-    const appended = patch.historyDelta.append.map(freezeRow);
-    history = Object.freeze([...current.history.slice(patch.historyDelta.trim), ...appended]);
-    registerTerminalReplicaRowsDeltaHash(
+    history = deriveTerminalReplicaHistory(
       current.history,
-      history,
       patch.historyDelta.trim,
-      appended,
+      patch.historyDelta.append.map(freezeRow),
     );
   } else {
     history = current.history;
@@ -1233,6 +1230,68 @@ export function registerTerminalReplicaRowsDeltaHash(
   hashTerminalReplicaRows(previous);
   const prior = ROW_ARRAY_HASH_CACHE.get(previous);
   if (!prior) return;
+  // The caller built `next`; nothing proves its rows, so check every one.
+  if (Object.isFrozen(next) && next.every(isTerminalReplicaRowDeeplyFrozen))
+    ROW_ARRAY_HASH_CACHE.set(next, {
+      hash: rowsDeltaHash(previous, prior, trim, append),
+      length: next.length,
+    });
+}
+
+/**
+ * #994: the history after a delta, built here so its shape is known: the
+ * retained rows are `previous`'s own. A cached `previous` proves those rows
+ * deeply frozen, so only the appended rows are checked, O(append).
+ */
+export function deriveTerminalReplicaHistory(
+  previous: readonly TerminalReplicaRow[],
+  trim: number,
+  append: readonly TerminalReplicaRow[],
+): readonly TerminalReplicaRow[] {
+  const rows = sliceTerminalReplicaRows(previous, trim);
+  for (const row of append) rows.push(row);
+  const next = Object.freeze(rows);
+  const prior = ROW_ARRAY_HASH_CACHE.get(previous);
+  if (prior && append.every(isTerminalReplicaRowDeeplyFrozen))
+    ROW_ARRAY_HASH_CACHE.set(next, {
+      hash: rowsDeltaHash(previous, prior, trim, append),
+      length: next.length,
+    });
+  else registerTerminalReplicaRowsDeltaHash(previous, next, trim, append);
+  recordHistoryWindow(previous, next, trim);
+  return next;
+}
+
+/**
+ * #994: `rows.slice(start, end)` for 0 ≤ start, end. V8 slices a frozen
+ * array element by element, about 20 ns a row. A loop copies a few rows at
+ * about 4 ns a row; for more, copying the whole array with Array.from (well
+ * under 1 ns a row) and cutting the copy is about a hundred times faster.
+ */
+export function sliceTerminalReplicaRows(
+  rows: readonly TerminalReplicaRow[],
+  start: number,
+  end = rows.length,
+): TerminalReplicaRow[] {
+  if (!Object.isFrozen(rows)) return rows.slice(start, end);
+  const stop = Math.min(end, rows.length);
+  if (16 * (stop - start) < rows.length) {
+    const few: TerminalReplicaRow[] = [];
+    for (let index = start; index < stop; index++) few.push(rows[index]!);
+    return few;
+  }
+  const copy = Array.from(rows);
+  if (end < copy.length) copy.length = Math.max(0, end);
+  copy.splice(0, start);
+  return copy;
+}
+
+function rowsDeltaHash(
+  previous: readonly TerminalReplicaRow[],
+  prior: { readonly hash: bigint; readonly length: number },
+  trim: number,
+  append: readonly TerminalReplicaRow[],
+): bigint {
   let hash = prior.hash;
   for (let index = 0; index < trim; index += 1) {
     const exponent = prior.length - 1 - index;
@@ -1249,8 +1308,51 @@ export function registerTerminalReplicaRowsDeltaHash(
       hash * ROW_SEQUENCE_BASE +
         BigInt(`0x${hashTerminalReplicaRow(row, undefined, undefined, encodingCache)}`),
     );
-  if (Object.isFrozen(next) && next.every(isTerminalReplicaRowDeeplyFrozen))
-    ROW_ARRAY_HASH_CACHE.set(next, { hash, length: next.length });
+  return hash;
+}
+
+/**
+ * #994: a history built by deriveTerminalReplicaHistory is a window on one
+ * row stream, `offset` rows past the stream's start. Only the stream's newest
+ * window (its tip) extends it: a second child of an older window would put
+ * other rows at the same positions, so that child starts a new stream.
+ */
+interface HistoryWindow {
+  readonly stream: { tip: readonly TerminalReplicaRow[] };
+  readonly offset: number;
+}
+const HISTORY_WINDOWS = new WeakMap<readonly TerminalReplicaRow[], HistoryWindow>();
+
+function recordHistoryWindow(
+  previous: readonly TerminalReplicaRow[],
+  next: readonly TerminalReplicaRow[],
+  trim: number,
+): void {
+  if (!Object.isFrozen(previous)) return;
+  let parent = HISTORY_WINDOWS.get(previous);
+  if (!parent || parent.stream.tip !== previous) {
+    parent = { stream: { tip: previous }, offset: 0 };
+    HISTORY_WINDOWS.set(previous, parent);
+  }
+  parent.stream.tip = next;
+  HISTORY_WINDOWS.set(next, { stream: parent.stream, offset: parent.offset + trim });
+}
+
+/**
+ * How many rows `target` trimmed from `baseline` when both are windows of one
+ * stream: then `target[i] === baseline[shift + i]`, the same row object, for
+ * every `shift + i < baseline.length`. Null when that is not proved: a
+ * replaced history (a reflow, a clear), a branch, unrelated arrays.
+ */
+export function terminalReplicaHistoryShift(
+  baseline: readonly TerminalReplicaRow[],
+  target: readonly TerminalReplicaRow[],
+): number | null {
+  if (baseline === target) return 0;
+  const from = HISTORY_WINDOWS.get(baseline);
+  const to = HISTORY_WINDOWS.get(target);
+  if (!from || !to || from.stream !== to.stream || to.offset < from.offset) return null;
+  return to.offset - from.offset;
 }
 
 function pow64(base: bigint, exponent: number): bigint {

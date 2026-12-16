@@ -16,6 +16,7 @@ export const ROUTES = Object.freeze(["local", "ssh"]);
  *   rate: number,
  *   floodRate: number | null,
  *   manyPane: boolean,
+ *   lateChatty: boolean,
  *   trace: boolean,
  *   route: "local" | "ssh",
  * }} Options
@@ -38,6 +39,7 @@ export function parseOptions(argv, defaults) {
   /** @type {number | null} */
   let floodRate = null;
   let manyPane = false;
+  let lateChatty = false;
   let trace = true;
   /** @type {string} */
   let route = "local";
@@ -56,6 +58,7 @@ export function parseOptions(argv, defaults) {
     else if (key === "--rate") rate = Number(value());
     else if (key === "--flood-rate") floodRate = Number(value());
     else if (key === "--many-pane") manyPane = true;
+    else if (key === "--late-chatty") lateChatty = true;
     else if (key === "--no-trace") trace = false;
     else if (key === "--route") route = value();
     else throw new Error(`unknown argument ${key}`);
@@ -69,5 +72,17 @@ export function parseOptions(argv, defaults) {
   if (floodRate !== null && !(floodRate > rate))
     throw new Error("--flood-rate must be above --rate");
   if (route !== "local" && route !== "ssh") throw new Error("--route takes local or ssh");
-  return { output, panes, probe, quick, client, rate, floodRate, manyPane, trace, route };
+  return {
+    output,
+    panes,
+    probe,
+    quick,
+    client,
+    rate,
+    floodRate,
+    manyPane,
+    lateChatty,
+    trace,
+    route,
+  };
 }

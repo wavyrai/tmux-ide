@@ -15,7 +15,7 @@ import type {
   TerminalReplicaRow,
   TerminalReplicaSnapshot,
 } from "@tmux-ide/contracts";
-import { createProjectedTerminalReplicaRowBuilder } from "@tmux-ide/core";
+import { createProjectedTerminalReplicaRowBuilder, sliceTerminalReplicaRows } from "@tmux-ide/core";
 import {
   DAEMON_HISTORY_ROW_CAP,
   type TerminalInterpreterBackend,
@@ -650,7 +650,7 @@ export class XtermTerminalInterpreterBackend implements TerminalInterpreterBacke
       const appended = nextLength - previousLength;
       const trim = Math.min(previousLength, Math.max(0, scrolls - appended));
       const retained = previousLength - trim;
-      const nextHistory = previous.history.slice(trim);
+      const nextHistory = sliceTerminalReplicaRows(previous.history, trim);
       for (let index = retained; index < nextLength; index += 1)
         nextHistory.push(
           this.#readRow(historyBuffer, index, this.#terminal.cols, "history", stats),

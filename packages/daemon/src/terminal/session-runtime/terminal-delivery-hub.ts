@@ -61,6 +61,8 @@ import {
 import {
   TerminalDeliveryStateTooLargeError,
   terminalReplicaRowsEqual,
+  terminalReplicaHistoryShift,
+  sliceTerminalReplicaRows,
   TERMINAL_COMPACT_COOPERATIVE_SEED_CELLS,
   applyTerminalReplicaUpdate,
   applyTerminalReplicaUpdateCooperatively,
@@ -2801,6 +2803,8 @@ export class SessionRuntimeTerminalDeliveryHub {
     let unloadedRows: number;
     let unloaded: TerminalDeliveryHistoryCommitment | null = null;
     let baseline: TerminalReplicaSnapshot | null = null;
+    // #994: the trim between the loaded views, when the delta chain proves it.
+    let loadedTrim: number | undefined;
     // #978: under 126 a patch up to a seed of the rows the client holds,
     // within the patch bound, and rows rebuilt by a reseed are proved by value
     // within a budget.
@@ -2818,13 +2822,22 @@ export class SessionRuntimeTerminalDeliveryHub {
       baseline =
         client.historyUnloadedRows === 0
           ? baselineFull
-          : { ...baselineFull, history: baselineFull.history.slice(client.historyUnloadedRows) };
+          : {
+              ...baselineFull,
+              history: sliceTerminalReplicaRows(baselineFull.history, client.historyUnloadedRows),
+            };
       // A trim takes unloaded rows first. The rows still unloaded must be the
-      // same row objects, so their commitment updates in O(trim).
-      const trim = historyTrim(baselineFull.history, full.history, limits.trimByValue);
+      // same row objects, so their commitment updates in O(trim). #994: a
+      // shift the replica's delta chain proves keeps every retained row
+      // object, so the rows need no compare, O(1) not O(history).
+      const shift = terminalReplicaHistoryShift(baselineFull.history, full.history);
+      const proved = shift !== null && shift < baselineFull.history.length;
+      const trim = proved
+        ? shift
+        : historyTrim(baselineFull.history, full.history, limits.trimByValue);
       const kept = Math.max(0, client.historyUnloadedRows - trim);
       let same = kept <= full.history.length;
-      for (let index = 0; same && index < kept; index++)
+      for (let index = 0; same && !proved && index < kept; index++)
         if (
           baselineFull.history[trim + index] !== full.history[index] &&
           (!client.manyPane ||
@@ -2837,6 +2850,9 @@ export class SessionRuntimeTerminalDeliveryHub {
           same = false;
       if (same) {
         unloadedRows = kept;
+        // The views start at the client's unloaded rows and at `kept`: a proved
+        // shift leaves the loaded rows the same objects, past the trimmed ones.
+        if (proved) loadedTrim = Math.max(0, trim - client.historyUnloadedRows);
         const before = { rows: client.historyUnloadedRows, digest: client.historyUnloadedDigest };
         unloaded =
           trim === 0
@@ -2863,7 +2879,10 @@ export class SessionRuntimeTerminalDeliveryHub {
             ...target,
             state: {
               ...target.state,
-              snapshot: rows === 0 ? full : { ...full, history: full.history.slice(rows) },
+              snapshot:
+                rows === 0
+                  ? full
+                  : { ...full, history: sliceTerminalReplicaRows(full.history, rows) },
             },
             update: { ...target.update, type: "terminal.seed" },
           } as RevisionRecord);
@@ -2875,6 +2894,7 @@ export class SessionRuntimeTerminalDeliveryHub {
           view,
           baselineRecord!.update.incarnation,
           limits,
+          loadedTrim,
         )
       : semanticSeed(view);
     // #978: a seed goes at the tail, not at the depth a proved trim kept:
@@ -3834,6 +3854,7 @@ function semanticPayload(
   target: RevisionRecord,
   baselineIncarnation?: string,
   limits: DiffLimits = legacyDiffLimits(),
+  provedTrim?: number,
 ): TerminalSemanticDeliveryPayload {
   const update = target.update;
   if (!target.state.snapshot) {
@@ -3858,7 +3879,10 @@ function semanticPayload(
   // append-only history is proved here; trim/reflow and changed dimensions
   // retain the full seed boundary. Equality includes wrapped and all cells.
   const snapshot = target.state.snapshot;
-  const trim = baseline ? historyTrim(baseline.history, snapshot.history, limits.trimByValue) : 0;
+  // #994: a trim the caller proved keeps every retained row the same object.
+  const trim = baseline
+    ? (provedTrim ?? historyTrim(baseline.history, snapshot.history, limits.trimByValue))
+    : 0;
   if (
     baseline &&
     baselineIncarnation === update.incarnation &&
@@ -3872,7 +3896,7 @@ function semanticPayload(
       left: TerminalReplicaSnapshot["grid"][number],
       right: TerminalReplicaSnapshot["grid"][number],
     ) => rowsEqualWithin(left, right, limits.proof);
-    for (let index = trim; index < baseline.history.length; index++)
+    for (let index = trim; provedTrim === undefined && index < baseline.history.length; index++)
       if (equal(baseline.history[index]!, snapshot.history[index - trim]!) !== true)
         return semanticSeed(target);
     const rows: { index: number; row: TerminalReplicaSnapshot["grid"][number] }[] = [];

@@ -311,3 +311,65 @@ test("a run without --many-pane keeps the close-and-reopen metrics and adds no r
     ["N4/homeBack/cycleMs.median", "N4/homeBack/httpRequests.median", "N4/homeBack/bytesIn.median"],
   );
 });
+
+test("late chatty metrics appear only for a run that has the late phase (#994)", () => {
+  const cpu = (total) => ({ total });
+  const phase = (daemon) => ({
+    cpu: {
+      daemon: cpu(daemon),
+      daemonDescendants: cpu(0),
+      tmuxServer: cpu(1),
+      client: cpu(5),
+      wsBytesInPerSecond: cpu(1000),
+    },
+    echo: { latency: { summary: { median: 1, p95: 2 } }, timeouts: 0, failures: 0 },
+  });
+  const probePhase = (daemon) => ({
+    cpu: { probe: cpu(3), daemon: cpu(daemon) },
+    echo: { latency: { summary: { median: 1, p95: 2 } }, timeouts: 0, missing: 0 },
+  });
+  const plain = {
+    panes: 24,
+    protocol: { steadyChatty: phase(30), steadyQuiet: phase(0) },
+    probe: { ready: { openMs: 90 }, chatty: probePhase(33), quiet: probePhase(0) },
+  };
+  const late = {
+    ...plain,
+    protocol: { ...plain.protocol, steadyChattyLate: phase(31) },
+    probe: { ...plain.probe, chattyLate: probePhase(34) },
+  };
+  const ids = (run) => comparablesOf([run]).map((entry) => entry.id);
+  assert.equal(
+    ids(plain).some((id) => /late/i.test(id)),
+    false,
+  );
+  const added = ids(late).filter((id) => !ids(plain).includes(id));
+  assert.deepEqual(added, [
+    "N24/steadyChattyLate/cpu.daemon",
+    "N24/steadyChattyLate/cpu.daemonDescendants",
+    "N24/steadyChattyLate/cpu.tmuxServer",
+    "N24/steadyChattyLate/cpu.client",
+    "N24/steadyChattyLate/wsBytesInPerSecond",
+    "N24/steadyChattyLate/echo.median",
+    "N24/steadyChattyLate/echo.p95",
+    "N24/steadyChattyLate/echo.timeouts",
+    "N24/steadyChattyLate/echo.failures",
+    "N24/probe/chattyLate/cpu.probe",
+    "N24/probe/chattyLate/cpu.daemon",
+    "N24/probe/chattyLate/echo.median",
+    "N24/probe/chattyLate/echo.p95",
+    "N24/probe/chattyLate/echo.timeouts",
+    "N24/probe/chattyLate/echo.missing",
+  ]);
+  const value = (id) => comparablesOf([late]).find((entry) => entry.id === id)?.value;
+  assert.equal(value("N24/steadyChatty/cpu.daemon"), 30);
+  assert.equal(value("N24/steadyChattyLate/cpu.daemon"), 31);
+  assert.equal(value("N24/probe/chatty/cpu.daemon"), 33);
+  assert.equal(value("N24/probe/chattyLate/cpu.daemon"), 34);
+  // Every metric the plain run has keeps its id and value.
+  for (const entry of comparablesOf([plain]))
+    assert.deepEqual(
+      comparablesOf([late]).find((other) => other.id === entry.id),
+      entry,
+    );
+});
