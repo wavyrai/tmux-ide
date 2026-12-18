@@ -142,7 +142,7 @@ impl SnapshotView {
             Shortcut::Window(forward) => {
                 let choices = super::navigation::windows(
                     &self.browser_state.panes,
-                    self.browser_state.selected_pane.as_deref(),
+                    self.browser_state.chosen_pane(),
                 );
                 let Some(index) = choices.iter().position(|choice| choice.selected) else {
                     return true;

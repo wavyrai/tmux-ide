@@ -72,6 +72,10 @@ impl SnapshotView {
             }
             _ => None,
         };
+        let other_window_pane = match &selection {
+            Selection::Pane(id) if same_window_pane.is_none() => Some(id.clone()),
+            _ => None,
+        };
         // A pane outside the stream (#806: another window of a session
         // streamed by window) re-issues it: keys wait for that pane's stream.
         let held_input = match (&same_window_pane, &selection) {
@@ -157,12 +161,17 @@ impl SnapshotView {
                 opening_session.map(|id| session_open::Intent::exact(request, id));
             if let Some(id) = same_window_pane {
                 self.browser_state.selected_pane = Some(id);
-            } else if selecting_pane && self.retain_window_transition(request, cx) {
+            } else if other_window_pane
+                .as_deref()
+                .is_some_and(|id| self.retain_window_transition(request, id, cx))
+            {
                 // A non-interactive outgoing presentation bridges the first worker poll.
             } else if !selecting_pane || !self.browser_state.retained_preview {
                 self.frame = None;
                 self.browser_state.retained_preview = false;
             }
+            // The chosen pane shows as selected at once.
+            self.browser_state.switching_to = other_window_pane;
             self.browser_state.input_ready = false;
             // retain_window_transition already assigned the quiet navigation status.
             // Replacing it here inserts a notice into the titlebar for the first

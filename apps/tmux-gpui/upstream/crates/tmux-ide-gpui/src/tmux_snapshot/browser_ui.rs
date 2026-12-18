@@ -405,7 +405,7 @@ impl SnapshotView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.browser_state.selected_pane.as_ref() == Some(&choice.pane)
+        if self.browser_state.chosen_pane() == Some(choice.pane.as_str())
             || !self
                 .browser_state
                 .panes

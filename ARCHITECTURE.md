@@ -203,6 +203,8 @@ advertises it. There is no setting. With 126:
 - Opening a session loads only the window on screen. Choosing a pane of another
   window opens a new stream for that window. The first visit waits for its
   panes to load. A later visit resumes from the states the app still holds.
+  Until the new window is there, the app keeps the old one on screen, read-only,
+  for at most 2 s, and shows the chosen pane as selected. A failure shows at once.
 - A window that is shown again inside an open stream waits for its current
   content. The app keeps the previous window up for at most 150 ms.
 - A patch may move rows up (a scroll) instead of sending every row again.
