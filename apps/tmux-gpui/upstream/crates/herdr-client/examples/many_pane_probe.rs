@@ -557,7 +557,9 @@ fn run() -> Result<(), Closed> {
                 && probe.controller.selected() == probe.target
             {
                 ready = true;
-                emit(json!({"type":"ready","panes":panes.len(),"openMs":open_ms,"route":route}));
+                emit(
+                    json!({"type":"ready","panes":panes.len(),"openMs":open_ms,"route":route,"manyPane":many_pane}),
+                );
             } else if started.elapsed() > OPEN_TIMEOUT {
                 return Err(Closed("open-timeout"));
             }
@@ -606,9 +608,16 @@ fn run() -> Result<(), Closed> {
 }
 
 fn main() {
-    // #975: TMUX_IDE_RUNTIME_MODE=performance and TMUX_IDE_MANY_PANE_PREVIEW=1
-    // make this client offer capability 126, as the app does.
-    tmux_daemon::enable_many_pane_preview_from(|name| std::env::var(name).ok());
+    // Offers capability 126 to a daemon that grants it, as the app does;
+    // `--no-many-pane` measures the path without it.
+    match std::env::args().skip(1).collect::<Vec<_>>().as_slice() {
+        [] => {}
+        [only] if only == "--no-many-pane" => tmux_daemon::withhold_many_pane(),
+        _ => {
+            eprintln!("usage: many_pane_probe [--no-many-pane]");
+            std::process::exit(2);
+        }
+    }
     if let Err(Closed(reason)) = run() {
         emit(json!({"type":"closed","reason":reason}));
         std::process::exit(1);

@@ -57,7 +57,7 @@ import type {
 } from "./contract.ts";
 import { ownedSsh } from "../owned-ssh.mjs";
 import { parseOptions } from "./options.mjs";
-import { probeRouteError, probeStart } from "./route.mjs";
+import { probeManyPaneError, probeRouteError, probeStart } from "./route.mjs";
 import {
   budgetVerdict,
   BUDGETS,
@@ -1846,16 +1846,12 @@ interface ProbeHandle {
 }
 
 function spawnProbe(fixture: Fixture, runDir: string, live: Live): ProbeHandle {
-  const child = spawn(options.probe!, [], {
+  // The probe offers 126 as the app does; a run without --many-pane measures the path without it.
+  const child = spawn(options.probe!, options.manyPane ? [] : ["--no-many-pane"], {
     env: {
       ...process.env,
       ...fixture.fleet.environment,
       TMUX: "",
-      // The app's preview gate (#975): an isolated runtime mode plus the flag.
-      // The daemon's capabilities answer still decides whether 126 is offered.
-      ...(options.manyPane
-        ? { TMUX_IDE_RUNTIME_MODE: "performance", TMUX_IDE_MANY_PANE_PREVIEW: "1" }
-        : {}),
       // SSH route: the fixture's `ssh` wrapper (its own config, keys and host alias) comes first.
       ...(fixture.ssh
         ? { PATH: `${fixture.ssh.path}:${process.env.PATH ?? "/usr/bin:/bin"}` }
@@ -2003,6 +1999,7 @@ async function scenarioProbe(
     // Read as unknown: an older probe sends no route at all.
     out.route = (ready as { route?: unknown }).route ?? null;
     out.routeError = probeRouteError(options.route, ready);
+    out.manyPaneError = probeManyPaneError(options.manyPane, ready);
     out.ready = {
       ...ready,
       boundary: "Rust probe's own clock: its ready line's openMs (probe start → every pane seeded)",
@@ -2396,6 +2393,8 @@ async function runCount(count: number) {
           // Like the client scenarios: a failure the probe scenario caught still fails the run.
           if (typeof probe.error === "string") errors.push(`probe: ${probe.error}`);
           else if (typeof probe.routeError === "string") errors.push(`probe: ${probe.routeError}`);
+          else if (typeof probe.manyPaneError === "string")
+            errors.push(`probe: ${probe.manyPaneError}`);
           for (const phase of ["chatty", "chattyLate", "quiet"]) {
             const record = probe[phase] as
               | { echo?: { error?: string | null }; position?: { reached: boolean | null } }

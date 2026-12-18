@@ -82,6 +82,7 @@ pub(in crate::tmux_snapshot) fn window(session: bool) -> (Local, mpsc::Receiver<
         selected_profile: None,
         resume: None,
         park: Default::default(),
+        listed_panes: Default::default(),
     };
     (local, receiver)
 }

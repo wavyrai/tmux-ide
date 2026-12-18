@@ -150,15 +150,85 @@ owner; splitting a large composition module by line count is not a release goal.
 The command center exposes a reusable protocol:
 
 ```text
-GET /api/sessions
-GET /api/project/:name
-GET /api/project/:name/panes
-GET /api/events
-WS  /ws/mirror/:session/:paneId
+GET  /api/sessions
+GET  /api/project/:name
+GET  /api/project/:name/panes
+GET  /api/events
+POST /api/v2/capabilities
+WS   /ws/events
+WS   /v2/terminal/pane-streams/redeem
 ```
+
+`/ws/events` carries daemon events. Terminal output and input use pane streams,
+described below.
 
 A future web client should consume this boundary. It must not introduce a second
 tmux authority or duplicate the OpenTUI runtime inside the website.
+
+## Pane streams: how the Mac app shows terminals
+
+One WebSocket carries all panes of one session, or of one window when the
+session has too many panes. The wire schemas are in
+`packages/contracts/src/pane-stream.ts` and `terminal-delivery.ts`. The daemon
+side is `terminal/pane-stream/` and
+`terminal/session-runtime/terminal-delivery-hub.ts` under
+`packages/daemon/src`. The app side is the Rust crate
+`apps/tmux-gpui/upstream/crates/herdr-client`.
+
+Opening a stream takes these steps:
+
+1. **Capabilities.** The app asks `POST /api/v2/capabilities?manyPane=1` (with
+   `nativeSurfaces=1` too for the local daemon). It keeps the answer for as long
+   as that daemon instance runs, so over SSH the first open after a daemon start
+   costs one extra request. If the
+   request fails, the app opens without capability 126 and asks again next time.
+2. **Attach.** `POST /api/v1/tmux-servers/:serverId/:generation/sessions/:liveSessionId/attach`
+   opens the session, returns its panes and issues a one-use ticket. When the
+   answer has no ticket, the app asks for one with `.../pane-streams/issue`. The
+   request offers capability numbers, and the daemon acts only on those.
+3. **Upgrade.** The app redeems the ticket on the pane-stream WebSocket. Over SSH
+   it dials the forwarded port and checks the daemon's identity on that socket
+   while step 2 is still running.
+
+Each pane then gets a full state (a seed) and patches after it. The app
+acknowledges each one.
+
+**Capability 126, many-pane mode.** The app offers 126 to every daemon that
+advertises it. There is no setting. With 126:
+
+- Each pane is in one of three states. A pane on screen is `visible` and live.
+  Up to four panes that were on screen most recently are `background` (warm) and
+  updated at most every 250 ms. Every other pane is `hidden`: the daemon sends
+  nothing for it, and seeds it when its window is first shown.
+- Opening a session loads only the window on screen. Choosing a pane of another
+  window opens a new stream for that window. The first visit waits for its
+  panes to load. A later visit resumes from the states the app still holds.
+  Until the new window is there, the app keeps the old one on screen, read-only,
+  for at most 2 s, and shows the chosen pane as selected. A failure shows at once.
+- A window that is shown again inside an open stream waits for its current
+  content. The app keeps the previous window up for at most 150 ms.
+- A patch may move rows up (a scroll) instead of sending every row again.
+- A pane that fails sends `pane-fault`. Its header shows a note, and the other
+  panes keep running.
+- Going to Home keeps the socket for 60 s with every pane hidden, so Back needs
+  no request. After a lost connection, the app names the states it still holds
+  (for up to 60 s), and the daemon sends only what changed.
+
+**Older versions.** A daemon that predates 126 does not advertise it and refuses
+unknown stream fields, so the app sends it neither the number nor the `manyPane`
+field. An older app never asks, and the daemon then serves every pane as visible
+until told otherwise. This older path stays for one release after the release
+that ships 126. A native surface source, which watches a single pane, does not
+offer 126.
+
+**Compression.** Only streams over SSH are compressed. The app asks with the
+upgrade header `X-Tmux-Ide-Compression: deflate-v1`. A daemon that answers with
+the same header sends every data message as one binary frame: a kind byte, then
+the body. `terminal/pane-stream/pane-stream-compression.ts` defines the format.
+An older daemon gives no answer and streams plainly. Local streams never ask.
+
+`apps/tmux-gpui/bridge/performance/README.md` describes the benchmark for this
+protocol.
 
 ## Configuration
 
@@ -209,9 +279,8 @@ or browser-only version of the TUI.
 client implementation. It is part of this repository, outside npm publication.
 Its Rust, bridge and packaged-app gates are separate from the terminal release
 gate; changes to shared daemon, contracts or tmux ownership still require terminal
-qualification. The native browser reuses the upstream painter
-and the existing TypeScript terminal delivery validator for session/pane
-selection, authenticated input, resize, scroll/copy and explicit Refresh recovery.
+qualification. The native app reuses the upstream painter, and its Rust client
+(`herdr-client`) speaks the pane-stream protocol above.
 Its theme picker shares the TUI's named preset catalog and palette projection.
 The daemon remains authoritative. Native alpha 0.1.0 build 2026101406 is publicly
 distributed for Apple Silicon with Developer ID signing and Apple notarization.

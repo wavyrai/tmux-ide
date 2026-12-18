@@ -213,6 +213,9 @@ pub(super) struct State {
     pub request: u64,
     pub input_ready: bool,
     pub retained_preview: bool,
+    /// The pane of another window that was chosen, while `retained_preview`
+    /// keeps the old window up. Shown as selected; never an input target.
+    pub switching_to: Option<String>,
     /// `Some(attempt)` while the stream is being re-established; the last frame
     /// stays on screen, read-only, with the attempt count and a Retry button.
     pub reconnect_attempt: Option<u32>,
@@ -278,6 +281,14 @@ pub(super) struct State {
     pub native_surfaces: Option<(DisplayFrame, Vec<crate::tmux_native_surface::Paint>)>,
 }
 impl State {
+    /// The pane to show as selected: the one just chosen in another window,
+    /// while the old window is still up, else the selected one. For what is
+    /// shown and for choosing the next window; never for input.
+    pub fn chosen_pane(&self) -> Option<&str> {
+        self.switching_to
+            .as_deref()
+            .or(self.selected_pane.as_deref())
+    }
     /// Browser chrome belongs to the visible window, independently of keyboard focus.
     pub(super) fn browser_pane_visible(&self, pane: &str) -> bool {
         let Some(selected) = self
@@ -703,6 +714,7 @@ impl Reader {
             request: p.request,
             input_ready: p.input_ready,
             retained_preview,
+            switching_to: None,
             reconnect_attempt: None,
             pane_held: None,
             reconnect_keys_lost: false,

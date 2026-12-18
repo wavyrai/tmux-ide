@@ -136,6 +136,7 @@ fn focus_and_pane_changes_cancel_editor_without_retiring_terminal() {
         selected_profile: None,
         resume: None,
         park: Default::default(),
+        listed_panes: Default::default(),
     };
     local.open_editor(request.clone()).unwrap();
     local.open_editor(request.clone()).unwrap();

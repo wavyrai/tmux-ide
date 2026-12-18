@@ -93,6 +93,7 @@ struct Asked {
 /// list sessions and issue an interactive terminal stream, windowed where the
 /// version allows it.
 fn ask_remote(version: &str, windowed: bool) -> (Option<String>, bool, Asked) {
+    super::super::native_surface_capability::forget_capabilities();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     let served = identity(version);
@@ -123,6 +124,17 @@ fn ask_remote(version: &str, windowed: bool) -> (Option<String>, bool, Asked) {
             &mut http,
             &json!({"version":sessions_version.parse::<u8>().unwrap(),"server":{"serverId":scope.server_id,"generation":INSTANCE},"sessions":[session]}),
         );
+        // Every released daemon answers the many-pane question with nothing:
+        // it reads only the query keys it knows.
+        let (path, _) = request(&mut http);
+        assert!(
+            path.starts_with("POST /api/v2/capabilities?manyPane=1 "),
+            "{path}"
+        );
+        reply(
+            &mut http,
+            &json!({"status":"ok","daemon":served,"capabilities":{}}),
+        );
         let (path, body) = request(&mut http);
         assert!(path.starts_with("POST "), "{path}");
         let body: Value = serde_json::from_slice(&body).unwrap();
@@ -146,6 +158,7 @@ fn ask_remote(version: &str, windowed: bool) -> (Option<String>, bool, Asked) {
     let handoff = client.issue_terminal(&selection(window)).unwrap();
     assert!(handoff.local_images.is_none() && !handoff.native_surfaces);
     assert_eq!(handoff.daemon_version, product_version);
+    assert!(!handoff.many_pane);
     let asked = server.join().unwrap();
     drop(client);
     drop(owner);
@@ -166,11 +179,16 @@ fn a_remote_daemon_gets_the_gates_of_its_proven_version() {
     let since_2_9_26 = json!([1, 101, 113, 118, 103, 104, 105, 106, 119, 123]);
     // 2.9.27 adds history on demand (122) and pipelined delivery (124).
     let since_2_9_27 = json!([1, 101, 113, 118, 103, 104, 105, 106, 119, 123, 122, 124]);
+    // 2.9.30 adds the chat badge (125).
+    let since_2_9_30 = json!([
+        1, 101, 113, 118, 103, 104, 105, 106, 119, 123, 122, 124, 125
+    ]);
     for (version, windows, offer) in [
         ("2.9.24", false, &before),
         ("2.9.25", false, &before),
         ("2.9.26", true, &since_2_9_26),
         ("2.9.27", true, &since_2_9_27),
+        ("2.9.31", true, &since_2_9_30),
         // A build that is not a release stays conservative, as it does locally.
         ("2.9.27-rc.1", false, &before),
     ] {
@@ -191,6 +209,8 @@ fn a_remote_daemon_gets_the_gates_of_its_proven_version() {
             windows.then(|| json!("window.two")).as_ref(),
             "{version}"
         );
+        // #1004: a released daemon refuses the unknown field.
+        assert!(asked.stream.get("manyPane").is_none(), "{version}");
     }
 }
 /// A version the daemon behind the tunnel does not prove on its socket is
@@ -209,7 +229,7 @@ fn a_version_the_tunnelled_daemon_does_not_prove_opens_no_route() {
     server.join().unwrap();
 }
 
-/// #975: with the preview on, the app asks the daemon for many-pane before
+/// #975, #1004: with no setting at all, the app asks the daemon for many-pane before
 /// it issues; 126 and `stream.manyPane` follow its answer, never its version.
 /// `advertise` is the daemon's answer: None for a daemon that refuses the
 /// request, as a released daemon without the field would ignore it. Returns
@@ -297,10 +317,7 @@ fn ask_remote_many_pane(advertise: Option<bool>) -> (Value, bool) {
     let owner = Owner::Remote(route.clone());
     let client = owner.select_server(&scope()).unwrap();
     assert_eq!(client.sessions().unwrap().len(), 1);
-    test_preview::set(true);
-    let handoff = client.issue_terminal(&selection(None));
-    test_preview::set(false);
-    let handoff = handoff.unwrap();
+    let handoff = client.issue_terminal(&selection(None)).unwrap();
     let (stream, asked) = server.join().unwrap();
     assert_eq!(handoff.many_pane, advertise == Some(true));
     drop(client);

@@ -10,18 +10,39 @@ use std::sync::Arc;
 struct Pending {
     presentation: State,
     request: u64,
+    /// The chosen pane, when the navigation names one.
+    target: Option<String>,
     deadline: u64,
     showing: bool,
 }
+/// How long the old window may stay up.
+const RETAIN_MS: u64 = 2000;
+
 #[derive(Default)]
 pub(super) struct Transition(Option<Pending>);
 impl Transition {
     pub fn clear(&mut self) {
         self.0 = None;
     }
-    pub fn begin(&mut self, state: &State, request: u64, now: u64) {
-        if state.frame.is_none() && self.0.as_ref().is_some_and(|p| p.request == request) {
-            return;
+    pub fn begin(&mut self, state: &State, request: u64, target: Option<&str>, now: u64) {
+        self.expire(now);
+        if state.frame.is_none()
+            && let Some(pending) = &mut self.0
+        {
+            if pending.request == request {
+                return;
+            }
+            // Another pane is chosen before the last one's window is up: the
+            // old window stays, for the last choice.
+            if target.is_some()
+                && state.surface == Surface::Workspace
+                && state.selected_session == pending.presentation.selected_session
+            {
+                pending.request = request;
+                pending.target = target.map(str::to_owned);
+                pending.deadline = now.saturating_add(RETAIN_MS);
+                return;
+            }
         }
         self.clear();
         let Some(DisplayFrame::Native(frame)) = &state.frame else {
@@ -58,7 +79,8 @@ impl Transition {
         self.0 = Some(Pending {
             presentation,
             request,
-            deadline: now.saturating_add(2000),
+            target: target.map(str::to_owned),
+            deadline: now.saturating_add(RETAIN_MS),
             showing: false,
         });
     }
@@ -75,7 +97,9 @@ impl Transition {
             return state.clone();
         };
         if !foreground
-            || state.presence_revision != pending.presentation.presence_revision
+            // A stream that is still connecting reports an older revision (0):
+            // only a newer one means the window's focus changed.
+            || state.presence_revision > pending.presentation.presence_revision
             || state.request > pending.request
             || state.surface != Surface::Workspace
             || state.selected_session != pending.presentation.selected_session
@@ -99,6 +123,7 @@ impl Transition {
             pending.showing = true;
             let mut result = pending.presentation.clone();
             result.request = pending.request;
+            result.switching_to = pending.target.clone();
             result.sessions = state.sessions.clone();
             result.fleet = state.fleet.clone();
             result.selected_server = state.selected_server.clone();
@@ -109,6 +134,10 @@ impl Transition {
             // state replaces it, so this is the view's one chance (#361).
             result.pane_split = state.pane_split.clone();
             return result;
+        }
+        // A failure was shown: a retry does not bring the old window back.
+        if state.frame.is_none() {
+            self.clear();
         }
         state.clone()
     }
@@ -132,10 +161,11 @@ impl super::SnapshotView {
     pub(super) fn retain_window_transition(
         &mut self,
         request: u64,
+        target: &str,
         cx: &mut gpui::Context<Self>,
     ) -> bool {
         let mut transition = Transition::default();
-        transition.begin(&self.browser_state, request, 0);
+        transition.begin(&self.browser_state, request, Some(target), 0);
         if transition.0.is_none() {
             return false;
         }

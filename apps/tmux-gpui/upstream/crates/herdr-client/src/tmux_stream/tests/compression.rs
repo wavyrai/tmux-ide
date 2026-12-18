@@ -152,3 +152,68 @@ fn a_compressed_stream_refuses_a_plain_text_frame() {
     client.cancel();
     served.join().unwrap();
 }
+
+/// #1003: what the app does on an SSH attach. The socket is dialed and proven
+/// before the stream opens, and the daemon's second message continues the
+/// deflate stream of its first. Only `deflate-v1` turns the inflater on.
+#[test]
+fn an_ssh_attach_on_a_prepared_socket_inflates_more_than_its_first_message() {
+    for answer in ["deflate-v1", "deflate-v2"] {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let (peer, identity) = super::remote::fixture();
+        let prepared = PreparedSocket::spawn(port, peer.clone(), WAIT);
+        // The one connection this daemon takes is the prepared socket.
+        let (mut stream, _) = listener.accept().unwrap();
+        stream.set_read_timeout(Some(WAIT)).unwrap();
+        answer_identity(&mut stream, &identity);
+        drop(listener);
+        let served = thread::spawn(move || {
+            let mut asked = None;
+            #[allow(clippy::result_large_err)]
+            let mut socket = tungstenite::accept_hdr(
+                stream,
+                |request: &Request, mut response: Response| -> Result<Response, ErrorResponse> {
+                    asked = request.headers().get("x-tmux-ide-compression").cloned();
+                    let headers = response.headers_mut();
+                    headers.insert("Sec-WebSocket-Protocol", SUBPROTOCOL.parse().unwrap());
+                    headers.insert("X-Tmux-Ide-Compression", answer.parse().unwrap());
+                    Ok(response)
+                },
+            )
+            .unwrap();
+            assert!(socket.read().unwrap().into_text().unwrap().contains("ps2_"));
+            let fault =
+                r#"{"type":"pane-fault","pane":"pane.one","reason":"backlog","retryInMs":0}"#;
+            let mut compress = Compress::new(Compression::default(), false);
+            for message in [super::transport::ready().as_str(), fault, fault] {
+                socket
+                    .send(if answer == "deflate-v1" {
+                        let frame = deflate(&mut compress, 0x01, message.as_bytes());
+                        tungstenite::Message::Binary(frame.into())
+                    } else {
+                        tungstenite::Message::Text(message.to_owned().into())
+                    })
+                    .unwrap();
+            }
+            // Hold the socket open until the client has read.
+            let _ = socket.read();
+            asked
+        });
+        let mut options = super::transport::options(port);
+        options.upgrade.prepared = Some(prepared);
+        let client = PaneStream::spawn_remote(options, peer).unwrap();
+        assert!(
+            matches!(first_event(&client), Ok(Event::Ready(_))),
+            "{answer}"
+        );
+        for _ in 0..2 {
+            assert!(
+                matches!(first_event(&client), Ok(Event::PaneFault(_))),
+                "{answer}"
+            );
+        }
+        client.cancel();
+        assert_eq!(served.join().unwrap().unwrap(), "deflate-v1", "{answer}");
+    }
+}

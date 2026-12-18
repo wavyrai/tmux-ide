@@ -77,8 +77,7 @@ mod create_pane;
 mod create_session;
 mod local_session;
 pub use capability::{
-    IssueCode, TerminalSelection, enable_chat_preview, enable_chat_preview_from,
-    enable_many_pane_preview, enable_many_pane_preview_from,
+    IssueCode, TerminalSelection, enable_chat_preview, enable_chat_preview_from, withhold_many_pane,
 };
 pub use create_pane::{
     AgentHarness, CreatedPane, CreatedPaneResource, NewPane, PaneCreateOutcome, PaneCreation,

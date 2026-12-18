@@ -252,10 +252,9 @@ fn with_many_pane(mut versions: Vec<u32>, granted: bool) -> Vec<u32> {
     versions
 }
 /// Whether a capabilities answer advertises many-pane:
-/// `capabilities.manyPane = {supported: true, protocolVersion: 126}`. Only
-/// with the preview on ([`enable_many_pane_preview`]) is it asked at all; a
-/// daemon that predates it refuses `stream.manyPane`, so it gets today's
-/// offer and issue body.
+/// `capabilities.manyPane = {supported: true, protocolVersion: 126}`. A
+/// daemon that predates it ignores the question and refuses
+/// `stream.manyPane`, so it gets the offer and issue body without them.
 pub(super) fn advertises_many_pane(answer: &[u8]) -> bool {
     #[derive(Deserialize)]
     struct Answer {
@@ -286,40 +285,19 @@ pub(super) fn advertises_many_pane(answer: &[u8]) -> bool {
 pub(super) const MANY_PANE_CAPABILITY_PATH: &str = "api/v2/capabilities?manyPane=1";
 /// Capability 126 (#975).
 pub(super) const MANY_PANE: u32 = 126;
-/// Whether the many-pane preview took effect ([`enable_many_pane_preview`]).
-static MANY_PANE_PREVIEW: AtomicBool = AtomicBool::new(false);
-/// Offers capability 126 (#975), for a dev try-out or a benchmark only: it
-/// takes effect only in an isolated runtime mode (`TMUX_IDE_RUNTIME_MODE`,
-/// as for the chat preview) and only with `TMUX_IDE_MANY_PANE_PREVIEW=1`.
-/// Returns whether it took effect.
-pub fn enable_many_pane_preview(runtime_mode: Option<&str>, flag: Option<&str>) -> bool {
-    enable_many_pane_preview_in(&MANY_PANE_PREVIEW, runtime_mode, flag)
+/// Whether an issue asks the daemon for many-pane: every terminal stream of
+/// the app does. A surface source (no `graphics`) watches one pane for a
+/// native surface and keeps its plain offer.
+fn asks_many_pane(graphics: bool, withheld: bool) -> bool {
+    graphics && !withheld
 }
-/// [`enable_many_pane_preview`] with the process's own environment, read
-/// through `var` (`std::env::var` in the app).
-pub fn enable_many_pane_preview_from(var: impl Fn(&str) -> Option<String>) -> bool {
-    let (mode, flag) = many_pane_preview_inputs(var);
-    enable_many_pane_preview(mode.as_deref(), flag.as_deref())
-}
-/// The two variables the many-pane preview reads.
-fn many_pane_preview_inputs(
-    var: impl Fn(&str) -> Option<String>,
-) -> (Option<String>, Option<String>) {
-    (
-        var("TMUX_IDE_RUNTIME_MODE"),
-        var("TMUX_IDE_MANY_PANE_PREVIEW"),
-    )
-}
-fn enable_many_pane_preview_in(
-    gate: &AtomicBool,
-    runtime_mode: Option<&str>,
-    flag: Option<&str>,
-) -> bool {
-    let on = chat_preview_wanted(runtime_mode, flag);
-    if on {
-        gate.store(true, Ordering::Relaxed);
-    }
-    on
+/// Set by [`withhold_many_pane`] only.
+static MANY_PANE_WITHHELD: AtomicBool = AtomicBool::new(false);
+/// Benchmark only: this process offers no capability 126, so the many-pane
+/// probe can measure the path a daemon without it gets. The app never calls it.
+#[doc(hidden)]
+pub fn withhold_many_pane() {
+    MANY_PANE_WITHHELD.store(true, Ordering::Relaxed);
 }
 /// The first daemon release with the per-machine bridge (remote copy): 2.9.29.
 /// 2.9.28 shipped without it. An earlier daemon is not asked for it at all.
@@ -548,7 +526,10 @@ impl ServerClient {
             .as_ref()
             .map(|(port, peer)| self.take_prepared().unwrap_or_else(|| prepare(*port, peer)));
         // #978: one capabilities request, cached per daemon instance.
-        let granted = self.granted_capabilities(graphics, many_pane_preview())?;
+        let granted = self.granted_capabilities(
+            graphics,
+            asks_many_pane(graphics, MANY_PANE_WITHHELD.load(Ordering::Relaxed)),
+        )?;
         let native_surfaces = granted.native_surfaces;
         // A verified SSH loopback forward is still remote. Never offer local
         // file leases unless this handoff carries actual local image access.
@@ -766,26 +747,3 @@ mod resume_tests;
 #[cfg(test)]
 #[path = "capability_tests.rs"]
 mod tests;
-/// Whether the many-pane preview is on for this issue.
-fn many_pane_preview() -> bool {
-    MANY_PANE_PREVIEW.load(Ordering::Relaxed) || test_preview::on()
-}
-/// A test's own preview, on its own thread only: the process-wide gate stays
-/// off for every other test.
-#[cfg(test)]
-pub(super) mod test_preview {
-    use std::cell::Cell;
-    thread_local!(static ON: Cell<bool> = const { Cell::new(false) });
-    pub(crate) fn on() -> bool {
-        ON.with(Cell::get)
-    }
-    pub(crate) fn set(on: bool) {
-        ON.with(|cell| cell.set(on));
-    }
-}
-#[cfg(not(test))]
-mod test_preview {
-    pub(super) fn on() -> bool {
-        false
-    }
-}

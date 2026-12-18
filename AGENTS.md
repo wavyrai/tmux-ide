@@ -336,5 +336,5 @@ tmux-ide command-center   # Start on 127.0.0.1:4000
 # GET  /api/project/:name               — Full project detail
 # GET  /api/project/:name/panes         — Live pane listing
 # GET  /api/events                      — SSE stream (real-time updates)
-# WS   /ws/mirror/:session/:paneId      — Terminal mirroring (raw ANSI)
+# WS   /v2/terminal/pane-streams/redeem — Terminal panes (see ARCHITECTURE.md)
 ```

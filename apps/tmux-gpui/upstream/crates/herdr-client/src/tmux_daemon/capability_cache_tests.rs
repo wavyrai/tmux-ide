@@ -26,6 +26,7 @@ fn reply(socket: &mut std::net::TcpStream, body: &serde_json::Value) {
     socket.write_all(head.as_bytes()).unwrap();
     socket.write_all(body.as_bytes()).unwrap();
 }
+/// The request line; an issue's body follows it on the next line.
 fn read(socket: &mut std::net::TcpStream) -> String {
     let mut bytes = Vec::new();
     while !bytes.ends_with(b"\r\n\r\n") {
@@ -40,7 +41,11 @@ fn read(socket: &mut std::net::TcpStream) -> String {
         .map_or(0, |(_, value)| value.trim().parse::<usize>().unwrap());
     let mut body = vec![0; length];
     socket.read_exact(&mut body).unwrap();
-    head.lines().next().unwrap_or_default().to_owned()
+    let line = head.lines().next().unwrap_or_default();
+    if line.contains("/pane-streams/issue") {
+        return format!("{line}\n{}", String::from_utf8(body).unwrap());
+    }
+    line.to_owned()
 }
 
 /// A local daemon that grants many-pane and native surfaces, and the request
@@ -144,7 +149,6 @@ fn an_issue_asks_one_capabilities_request_and_a_reconnect_asks_none() {
     forget_capabilities();
     let sandbox = super::super::tests::Sandbox::new();
     let (owner, seen) = daemon(&sandbox, INSTANCE, "2.9.31");
-    test_preview::set(true);
     let client = owner.select_server(&scope(INSTANCE)).unwrap();
     let _ = client.issue_terminal(&selection());
     // One request, for both questions where both are asked.
@@ -157,8 +161,35 @@ fn an_issue_asks_one_capabilities_request_and_a_reconnect_asks_none() {
     crate::tmux_daemon::forget_known_servers();
     let client = owner.select_server(&scope(INSTANCE)).unwrap();
     let _ = client.issue_terminal(&selection());
-    test_preview::set(false);
     assert_eq!(capability_requests(&seen).len(), 1, "{:?}", seen.lock());
+}
+
+/// Spelled out, not compared with the code that builds the path: a local
+/// daemon is asked for many-pane, and one that grants it is offered 126.
+#[test]
+fn a_local_daemon_that_grants_many_pane_is_offered_126() {
+    forget_capabilities();
+    let sandbox = super::super::tests::Sandbox::new();
+    let (owner, seen) = daemon(&sandbox, INSTANCE, "2.9.31");
+    let client = owner.select_server(&scope(INSTANCE)).unwrap();
+    let _ = client.issue_terminal(&selection());
+    let asked = capability_requests(&seen);
+    assert!(
+        asked.len() == 1 && asked[0].contains("manyPane=1"),
+        "{asked:?}"
+    );
+    let issues: Vec<serde_json::Value> = (seen.lock().unwrap().iter())
+        .filter_map(|line| line.split_once('\n'))
+        .map(|(_, body)| serde_json::from_str(body).unwrap())
+        .collect();
+    assert_eq!(issues.len(), 1);
+    let stream = &issues[0]["stream"];
+    let versions = &stream["terminalDelivery"]["protocolVersions"];
+    assert!(
+        versions.as_array().unwrap().contains(&126.into()),
+        "{versions}"
+    );
+    assert_eq!(stream["manyPane"], serde_json::json!({"warm": []}));
 }
 
 #[test]
@@ -166,7 +197,6 @@ fn another_daemon_instance_or_version_is_asked_again() {
     forget_capabilities();
     let sandbox = super::super::tests::Sandbox::new();
     let (owner, seen) = daemon(&sandbox, INSTANCE, "2.9.31");
-    test_preview::set(true);
     let client = owner.select_server(&scope(INSTANCE)).unwrap();
     let _ = client.issue_terminal(&selection());
     assert_eq!(capability_requests(&seen).len(), 1);
@@ -181,6 +211,5 @@ fn another_daemon_instance_or_version_is_asked_again() {
     let (owner, seen) = daemon(&third, OTHER, "2.9.31");
     let client = owner.select_server(&scope(OTHER)).unwrap();
     let _ = client.issue_terminal(&selection());
-    test_preview::set(false);
     assert_eq!(capability_requests(&seen).len(), 1);
 }
