@@ -487,3 +487,48 @@ fn a_window_route_is_published_as_a_window_stream() {
     });
     assert_eq!(windowed.last(), Some(true));
 }
+
+/// A window that is not on screen, with `panes` side by side.
+fn hidden_window(panes: &[(&str, &str)]) -> Layout {
+    let rows: Vec<serde_json::Value> = (panes.iter().enumerate())
+        .map(|(index, (pane, name))| serde_json::json!({"pane":pane,"displayName":name,"left":index * 10,"top":0,"width":9,"height":24,"active":index == 0}))
+        .collect();
+    serde_json::from_value(
+        serde_json::json!({"type":"layout","semanticWindowId":"other","windowName":"Logs",
+        "currentWindow":false,"cols":80,"rows":24,"zoomed":false,"panes":rows}),
+    )
+    .unwrap()
+}
+fn published_ids(events: &mpsc::Receiver<Incoming>) -> Option<Vec<String>> {
+    (events.try_iter())
+        .filter_map(|event| match event {
+            Incoming::Catalog(state) => Some(state.panes.iter().map(|p| p.id.clone()).collect()),
+            _ => None,
+        })
+        .last()
+}
+
+/// #1007: with many-pane mode a pane killed in a window that is not on
+/// screen stayed in the sidebar until that window was visited. The whole
+/// session's stream followed the change in place and the catalog took it,
+/// but the window in front published nothing: the list built from the
+/// layout matched the one the follow had already trimmed.
+#[test]
+fn a_pane_closed_in_a_hidden_window_is_published_in_front() {
+    let (mut local, events) = attached();
+    let all = ["left", "right", "far", "gone"];
+    let front = layout_of(&[("left", "Shell"), ("right", "Build")]);
+    let behind = hidden_window(&[("far", "Tail"), ("gone", "Victim")]);
+    let command = in_place(&local, vec![front.clone(), behind], &all, "left");
+    local.command(command).unwrap();
+    assert_eq!(published_ids(&events).unwrap(), all, "the first list");
+    let behind = hidden_window(&[("far", "Tail")]);
+    let command = in_place(&local, vec![front, behind], &all[..3], "left");
+    local.command(command).unwrap();
+    assert_eq!(ids(&local), all[..3]);
+    assert_eq!(
+        published_ids(&events),
+        Some(all[..3].iter().map(|id| (*id).to_owned()).collect()),
+        "the sidebar still lists the closed pane"
+    );
+}
