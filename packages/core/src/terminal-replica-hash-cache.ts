@@ -668,6 +668,11 @@ const ASCII_ENCODER = new TextEncoder();
 const CELL_BYTES_LIMIT = 4_096;
 const PLAIN_CELL_BYTES = new Map<string, Uint8Array>();
 const STYLED_CELL_BYTES = new Map<string, Uint8Array>();
+// A styled cell's string key costs two colour encodings per cell, the bulk of
+// hashing a coloured flood. A cell that is frozen with frozen colours never
+// changes, so its bytes are kept by identity: projected cells are interned,
+// so one coloured line's cells are a handful of objects.
+const IMMUTABLE_CELL_BYTES = new WeakMap<object, Uint8Array>();
 const ROW_TRAILER = ASCII_ENCODER.encode(";;");
 
 function canonicalNumber(value: number): string {
@@ -712,10 +717,15 @@ function cellBytes(cell: TerminalReplicaRow["cells"][number]): Uint8Array {
     background.kind === "default"
   )
     return PLAIN_CELL_BYTES.get(grapheme) ?? remember(PLAIN_CELL_BYTES, grapheme, encodeCell(cell));
+  const known = IMMUTABLE_CELL_BYTES.get(cell);
+  if (known) return known;
   const key = `${width}\u0000${attributes}\u0000${canonicalColor(foreground)}\u0000${canonicalColor(
     background,
   )}\u0000${grapheme}`;
-  return STYLED_CELL_BYTES.get(key) ?? remember(STYLED_CELL_BYTES, key, encodeCell(cell));
+  const bytes = STYLED_CELL_BYTES.get(key) ?? remember(STYLED_CELL_BYTES, key, encodeCell(cell));
+  if (Object.isFrozen(cell) && Object.isFrozen(foreground) && Object.isFrozen(background))
+    IMMUTABLE_CELL_BYTES.set(cell, bytes);
+  return bytes;
 }
 
 function hashRowBytes(
