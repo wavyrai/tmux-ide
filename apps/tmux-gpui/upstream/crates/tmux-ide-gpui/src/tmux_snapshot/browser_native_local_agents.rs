@@ -91,6 +91,10 @@ pub(super) struct Gate {
     enabled: bool,
     cycle: bool,
     due: Option<Instant>,
+    /// Card #1009: the due read may not run now (the window is in the
+    /// background without push, or a stage runs). It is then no wake-up time:
+    /// coming to the front and a daemon's notice each unpark the actor.
+    held: bool,
     /// Every observed session is on a daemon that pushes agent changes, so no
     /// periodic re-read is scheduled after a cycle.
     pushed: bool,
@@ -228,6 +232,9 @@ impl Gate {
         }
     }
     pub(super) fn wait(&self) -> Option<Duration> {
+        if self.held {
+            return None;
+        }
         self.due
             .map(|due| due.saturating_duration_since(Instant::now()))
     }
@@ -736,6 +743,7 @@ impl Local {
         // In the background only a daemon's notice reads; the periodic
         // re-read waits until the window is in front again.
         let reading = self.stage.is_none() && (self.foreground || self.agents.pushed);
+        self.agents.held = !reading;
         changed |= self.agents.poll(reading, now);
         changed |= std::mem::take(&mut self.agents.push_changed);
         self.state.agents_last_known = self.agents.last_known();
@@ -868,6 +876,9 @@ pub(super) const AGENT_UNCONFIRMED: &str =
 #[cfg(test)]
 #[path = "browser_native_local_agents_background_tests.rs"]
 mod background_tests;
+#[cfg(test)]
+#[path = "browser_native_local_agents_background_wake_tests.rs"]
+mod background_wake_tests;
 #[cfg(test)]
 #[path = "browser_native_local_quiet_link_fixture.rs"]
 pub(super) mod quiet_link_fixture;
