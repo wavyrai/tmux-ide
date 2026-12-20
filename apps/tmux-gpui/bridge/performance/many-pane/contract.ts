@@ -121,7 +121,7 @@ export interface ManyPaneClientOptions {
   /** Give up on an open after this long. */
   readonly openTimeoutMs: number;
   /**
-   * Many-pane v1 (#975), as the app does behind its preview flag: ask the
+   * Many-pane v1 (#975), as the app does: ask the
    * daemon for capability 126, and only if it is granted offer it and name
    * no warm panes, so panes outside the selected window open as status panes.
    */
@@ -175,6 +175,8 @@ export type ProbeLine =
       readonly openMs: number;
       /** The route its streams took (#984); the harness fails a run whose route differs or is missing. */
       readonly route: "local" | "ssh";
+      /** Whether its streams have capability 126 (#1004); the harness fails a run in the other mode. */
+      readonly manyPane: boolean;
     }
   | { readonly type: "echo"; readonly index: number; readonly latencyMs: number }
   | { readonly type: "echo-timeout"; readonly index: number }

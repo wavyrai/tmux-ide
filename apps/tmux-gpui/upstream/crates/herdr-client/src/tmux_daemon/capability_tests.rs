@@ -550,9 +550,9 @@ fn a_person_s_retry_is_named_only_to_a_daemon_that_knows_it() {
 }
 
 /// #975: capability 126 is offered last, only when granted, and never past
-/// the 16-number bound; the preview turns on only in an isolated mode.
+/// the 16-number bound; every terminal stream asks for it (#1004).
 #[test]
-fn many_pane_offered_only_with_preview_flag_in_isolated_mode() {
+fn many_pane_is_offered_last_and_every_terminal_stream_asks() {
     let base = issue_versions(true, true, true, true, Some("2.9.30"));
     assert!(!base.contains(&MANY_PANE), "never by version");
     let mut with_126 = base.clone();
@@ -566,32 +566,13 @@ fn many_pane_offered_only_with_preview_flag_in_isolated_mode() {
         with_many_pane(one_short, true).len(),
         MAX_OFFERED_VERSIONS_2_9_26
     );
-    for (mode, flag, on) in [
-        (Some("performance"), Some("1"), true),
-        (Some("development"), Some("1"), true),
-        (Some("test"), Some("1"), true),
-        (Some("production"), Some("1"), false),
-        (None, Some("1"), false),
-        (Some("performance"), Some("0"), false),
-        (Some("performance"), None, false),
-    ] {
-        let gate = AtomicBool::new(false);
-        assert_eq!(
-            enable_many_pane_preview_in(&gate, mode, flag),
-            on,
-            "{mode:?} {flag:?}"
-        );
-        assert_eq!(gate.load(Ordering::Relaxed), on, "{mode:?} {flag:?}");
-    }
-    let env = |name: &str| match name {
-        "TMUX_IDE_RUNTIME_MODE" => Some("performance".to_owned()),
-        "TMUX_IDE_MANY_PANE_PREVIEW" => Some("1".to_owned()),
-        _ => None,
-    };
-    assert_eq!(
-        many_pane_preview_inputs(env),
-        (Some("performance".to_owned()), Some("1".to_owned()))
-    );
+    // The whole offer to a daemon of this release leaves room for 126.
+    assert!(base.len() < MAX_OFFERED_VERSIONS_2_9_26);
+    // #1004: every terminal stream asks; a surface source and a probe that
+    // withholds it do not.
+    assert!(asks_many_pane(true, false));
+    assert!(!asks_many_pane(true, true));
+    assert!(!asks_many_pane(false, false));
 }
 
 /// #975: an offer with 126 names the panes that open visible (a window's
@@ -634,8 +615,8 @@ fn the_issue_request_carries_many_pane_only_with_126() {
 }
 
 /// #975 (owner, Q2: fallback for one release): 126 and `stream.manyPane` go
-/// only to a daemon whose capabilities answer advertises many-pane, and the
-/// daemon is asked only with the preview on. Any other daemon, the released
+/// only to a daemon whose capabilities answer advertises many-pane. Any other
+/// daemon, the released
 /// 2.9.26 to 2.9.31 included, gets today's offer and issue body.
 #[test]
 fn many_pane_is_offered_and_asked_for_only_by_the_daemons_grant() {
@@ -667,11 +648,11 @@ fn many_pane_is_offered_and_asked_for_only_by_the_daemons_grant() {
             body["stream"].get("manyPane").is_some(),
         )
     };
-    // The preview on, a daemon that does not advertise it: today's request.
+    // A daemon that does not advertise it: the request without both.
     assert_eq!(issued(advertises_many_pane(&silent)), (false, false));
     // Advertised: both the number and the selection are sent.
     assert_eq!(issued(advertises_many_pane(&advertised)), (true, true));
-    // The preview off, and no native surfaces: the daemon is not even asked.
+    // Neither many-pane nor native surfaces: the daemon is not asked.
     assert_eq!(
         super::super::native_surface_capability::capabilities_path(false, false),
         None
