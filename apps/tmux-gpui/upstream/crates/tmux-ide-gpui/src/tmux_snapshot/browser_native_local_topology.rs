@@ -174,11 +174,7 @@ impl Local {
 
 impl Local {
     fn publish_if(&mut self, changed: bool) -> Result<(), Error> {
-        if changed {
-            self.publish()
-        } else {
-            Ok(())
-        }
+        if changed { self.publish() } else { Ok(()) }
     }
     /// Takes the pane set of a stream that followed a pane change in place
     /// (capability 119). Panes that stayed keep their entry and order; added

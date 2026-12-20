@@ -534,27 +534,40 @@ fn a_pane_closed_in_a_hidden_window_is_published_in_front() {
 }
 
 /// #1007: a notice whose labels are not taken in front (it names another
-/// selected pane, or its layout still shows the closed pane) still publishes
-/// the pane set the stream followed.
+/// selected pane, its layout still shows the closed pane, or its layout
+/// lacks a pane of the set) still publishes the pane set the stream followed.
 #[test]
 fn a_followed_close_is_published_when_the_labels_are_not_taken() {
     let all = ["left", "right", "far", "gone"];
     let front = layout_of(&[("left", "Shell"), ("right", "Build")]);
-    for (selected, behind) in [
-        ("right", hidden_window(&[("far", "Tail")])),
-        ("left", hidden_window(&[("far", "Tail"), ("gone", "Victim")])),
-    ] {
+    for (case, (selected, layouts)) in [
+        (
+            "right",
+            vec![front.clone(), hidden_window(&[("far", "Tail")])],
+        ),
+        (
+            "left",
+            vec![
+                front.clone(),
+                hidden_window(&[("far", "Tail"), ("gone", "Victim")]),
+            ],
+        ),
+        ("left", vec![front.clone()]),
+    ]
+    .into_iter()
+    .enumerate()
+    {
         let (mut local, events) = attached();
         let first = hidden_window(&[("far", "Tail"), ("gone", "Victim")]);
         let command = in_place(&local, vec![front.clone(), first], &all, "left");
         local.command(command).unwrap();
         assert!(published_ids(&events).is_some());
-        let command = in_place(&local, vec![front.clone(), behind], &all[..3], selected);
+        let command = in_place(&local, layouts, &all[..3], selected);
         local.command(command).unwrap();
         assert_eq!(
             published_ids(&events),
             Some(all[..3].iter().map(|id| (*id).to_owned()).collect()),
-            "selected {selected}: the closed pane was not published"
+            "case {case}: the closed pane was not published"
         );
         assert_eq!(local.state.selected_pane.as_deref(), Some("left"));
     }
