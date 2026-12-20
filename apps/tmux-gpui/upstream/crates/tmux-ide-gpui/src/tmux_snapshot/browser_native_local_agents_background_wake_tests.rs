@@ -61,6 +61,24 @@ fn in_the_front_the_timer_still_wakes_the_actor() {
     );
 }
 
+/// In the background a daemon that pushes still reads on its timer: a due
+/// left from when push was lost, before push came back. That read is not
+/// held, so its time still wakes the actor.
+#[test]
+fn with_push_the_background_timer_still_wakes_the_actor() {
+    let mut local = held();
+    local.agents.pushed = true;
+    local.agents.due = Some(Instant::now() + Duration::from_secs(5));
+    local.agent_tick().unwrap();
+    assert!(
+        local
+            .agents
+            .wait()
+            .is_some_and(|wait| wait > Duration::ZERO),
+        "a read that may run in the background no longer wakes the actor"
+    );
+}
+
 #[test]
 fn coming_to_the_front_runs_the_held_read() {
     let mut local = held();
