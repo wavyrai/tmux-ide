@@ -44,6 +44,23 @@ fn a_held_read_is_no_wake_up_time() {
     );
 }
 
+/// In the front the 5 s re-read still wakes the actor: only a held read
+/// stops counting.
+#[test]
+fn in_the_front_the_timer_still_wakes_the_actor() {
+    let mut local = held();
+    presence(&mut local, true);
+    local.agents.due = Some(Instant::now() + Duration::from_secs(5));
+    local.agent_tick().unwrap();
+    assert!(
+        local
+            .agents
+            .wait()
+            .is_some_and(|wait| wait > Duration::ZERO),
+        "the front's re-read timer no longer wakes the actor"
+    );
+}
+
 #[test]
 fn coming_to_the_front_runs_the_held_read() {
     let mut local = held();
