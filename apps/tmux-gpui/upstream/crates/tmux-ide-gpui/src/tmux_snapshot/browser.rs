@@ -80,6 +80,20 @@ pub(super) fn window_too_large(pane_count: u64, largest_window: Option<u64>) -> 
         && largest_window.is_some_and(|largest| largest > NATIVE_STREAM_MAX_PANES)
 }
 impl Choice {
+    /// A pane nothing has named yet (#1013). It reads "Pane": its id is for
+    /// routing and is never shown.
+    pub(super) fn unnamed_pane(id: String) -> Self {
+        Self {
+            id,
+            label: "Pane".into(),
+            pane_count: None,
+            window_id: None,
+            window_label: None,
+            largest_window: None,
+            browser_icon: None,
+            display_name_source: None,
+        }
+    }
     pub(super) fn pane_count_label(&self) -> Option<String> {
         self.pane_count.map(|count| {
             let panes = format!("{count} {}", if count == 1 { "pane" } else { "panes" });

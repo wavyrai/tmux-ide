@@ -1,6 +1,7 @@
 //! Metadata from the authenticated native terminal controller, never cell transport.
 use super::*;
 use crate::tmux_snapshot::browser::NameSource;
+use herdr_client::tmux_topology::LayoutPane;
 use std::collections::BTreeSet;
 
 impl Local {
@@ -126,30 +127,30 @@ impl Local {
                 if row.browser_kind == Some(herdr_client::tmux_topology::BrowserKind::Plain) {
                     plain_browsers.insert(id.to_owned());
                 }
+                let (label, display_name_source) = self.pane_name(row, id);
                 choices.push(Choice {
                     id: id.into(),
-                    label: label(row.display_name.as_deref(), id),
+                    label,
                     pane_count: None,
                     window_id: Some(window_id.clone()),
                     browser_icon: row.browser_icon.clone(),
-                    display_name_source: row.display_name_source.map(name_source),
-                    window_label: Some(label(window.window_name.as_deref(), "Window")),
+                    display_name_source,
+                    window_label: Some(clean(window.window_name.as_deref(), "Window")),
                     largest_window: None,
                 });
             }
         }
         // Preserve original inventory order when topology has no window identity.
         for old in &self.state.panes {
-            if remaining.contains(old.id.as_str()) {
+            if remaining.contains(old.id.as_str())
+                && let Some(row) = (layouts.iter().flat_map(|window| &window.panes))
+                    .find(|row| row.pane.as_deref() == Some(&old.id))
+            {
+                let (label, display_name_source) = self.pane_name(row, &old.id);
                 choices.push(Choice {
-                    id: old.id.clone(),
-                    label: old.id.clone(),
-                    pane_count: None,
-                    window_id: None,
-                    browser_icon: None,
-                    display_name_source: None,
-                    window_label: None,
-                    largest_window: None,
+                    label,
+                    display_name_source,
+                    ..Choice::unnamed_pane(old.id.clone())
                 });
             }
         }
@@ -173,6 +174,31 @@ impl Local {
 }
 
 impl Local {
+    /// Keeps the panes listed now for the streams that follow. A pane that
+    /// has no name yet does not replace the one it had.
+    pub(super) fn remember_panes(&mut self) {
+        for pane in &self.state.panes {
+            let unnamed = *pane == Choice::unnamed_pane(pane.id.clone());
+            if !unnamed || !self.listed_panes.contains_key(&pane.id) {
+                self.listed_panes.insert(pane.id.clone(), pane.clone());
+            }
+        }
+    }
+    /// Pane `id` as last listed, or as a pane without a name.
+    pub(super) fn listed_pane(&self, id: &str) -> Choice {
+        (self.listed_panes.get(id).cloned()).unwrap_or_else(|| Choice::unnamed_pane(id.to_owned()))
+    }
+    /// The name a layout gives pane `id` and where it came from. The daemon
+    /// sends none for a pane it has not read yet: the known name stays.
+    fn pane_name(&self, row: &LayoutPane, id: &str) -> (String, Option<NameSource>) {
+        let name = clean(row.display_name.as_deref(), "");
+        if !name.is_empty() {
+            return (name, row.display_name_source.map(name_source));
+        }
+        let known = (self.state.panes.iter().find(|pane| pane.id == id).cloned())
+            .unwrap_or_else(|| self.listed_pane(id));
+        (known.label, known.display_name_source)
+    }
     fn publish_if(&mut self, changed: bool) -> Result<(), Error> {
         if changed { self.publish() } else { Ok(()) }
     }
@@ -200,16 +226,7 @@ impl Local {
             .collect();
         for id in stream_panes {
             if !panes.iter().any(|choice| &choice.id == id) {
-                panes.push(Choice {
-                    id: id.clone(),
-                    label: id.clone(),
-                    pane_count: None,
-                    window_id: None,
-                    browser_icon: None,
-                    display_name_source: None,
-                    window_label: None,
-                    largest_window: None,
-                });
+                panes.push(self.listed_pane(id));
             }
         }
         self.state.panes = panes;
@@ -236,16 +253,7 @@ impl Local {
         }
         for id in stream_panes {
             if !self.state.panes.iter().any(|choice| &choice.id == id) {
-                self.state.panes.push(Choice {
-                    id: id.clone(),
-                    label: id.clone(),
-                    pane_count: None,
-                    window_id: None,
-                    browser_icon: None,
-                    display_name_source: None,
-                    window_label: None,
-                    largest_window: None,
-                });
+                self.state.panes.push(self.listed_pane(id));
             }
         }
         true
@@ -263,7 +271,7 @@ fn name_source(source: herdr_client::tmux_topology::DisplayNameSource) -> NameSo
     }
 }
 
-fn label(value: Option<&str>, fallback: &str) -> String {
+fn clean(value: Option<&str>, fallback: &str) -> String {
     let clean: String = value
         .unwrap_or_default()
         .chars()

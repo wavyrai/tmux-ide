@@ -1,7 +1,7 @@
 //! A session with more panes than one stream carries opens one window at a
 //! time (#806): the stream is issued for that window's panes only. A session
 //! that fits is still streamed whole, so its window switches stay local.
-use super::{Choice, Error, Event, Incoming, Local, Route, Stage, Target};
+use super::{Error, Event, Incoming, Local, Route, Stage, Target};
 use crate::tmux_snapshot::browser::NATIVE_STREAM_MAX_PANES;
 use herdr_client::tmux_daemon::InventoryWindow;
 use herdr_client::{tmux_daemon::PreparedStream, tmux_handoff::Handoff};
@@ -141,19 +141,9 @@ impl Local {
         } else {
             Vec::new()
         };
-        self.state.panes = panes
-            .into_iter()
-            .map(|id| Choice {
-                label: id.clone(),
-                id,
-                pane_count: None,
-                window_id: None,
-                browser_icon: None,
-                display_name_source: None,
-                window_label: None,
-                largest_window: None,
-            })
-            .collect();
+        // A reconnect issues without an open, so the list is still here.
+        self.remember_panes();
+        self.state.panes = panes.iter().map(|id| self.listed_pane(id)).collect();
         self.state.status = "Connecting terminal".into();
         self.publish()?;
         // #978: Home may park this route only when its stream offered 126.

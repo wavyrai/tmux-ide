@@ -128,9 +128,10 @@ struct Local {
     resume: Option<resume::Resume>,
     /// #978: the route Home parked, and the open route that may be parked.
     park: park::Park,
-    /// The open session's panes as listed before an open cleared the list,
-    /// so a pane chosen while that open runs is still known.
-    listed_panes: std::collections::BTreeSet<String>,
+    /// The open session's panes as last listed, by id: a pane chosen while an
+    /// open runs is still known, and a new stream's panes keep their names
+    /// (#1013) until its layout arrives.
+    listed_panes: BTreeMap<String, Choice>,
 }
 /// What a remote copy must come from: this machine, and the tmux session of
 /// the open route as the catalog names it by the route's live id. The daemon
@@ -516,13 +517,11 @@ impl Local {
         for entry in aliases {
             self.targets.insert(entry.live.clone(), entry);
         }
-        let listed = std::mem::take(&mut self.state.panes)
-            .into_iter()
-            .map(|p| p.id);
         if self.state.selected_session.as_ref() != Some(&target.live) {
             self.listed_panes.clear();
         }
-        self.listed_panes.extend(listed);
+        self.remember_panes();
+        self.state.panes.clear();
         self.state.selected_session = Some(target.live.clone());
         self.state.selected_pane = None;
         if let Some(parked) = resumed {
