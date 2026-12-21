@@ -44,6 +44,9 @@ impl Local {
         let window_panes = (self.active.as_ref())
             .filter(|route| route.window.is_some())
             .map(|route| route.window_panes.clone());
+        // #1007: what the follow changed is published even when the labels
+        // below are not taken, or match the list the follow already trimmed.
+        let mut followed_change = false;
         if let Some(stream_panes) = &stream_panes {
             let before = (self.state.panes.clone(), self.state.selected_pane.clone());
             let followed = if window_panes.is_some() {
@@ -54,16 +57,11 @@ impl Local {
             if !followed {
                 return Ok(());
             }
-            if !self.foreground {
-                return if before != (self.state.panes.clone(), self.state.selected_pane.clone()) {
-                    self.publish()
-                } else {
-                    Ok(())
-                };
-            }
+            followed_change =
+                before != (self.state.panes.clone(), self.state.selected_pane.clone());
         }
         if !self.foreground || self.state.selected_pane.as_ref() != Some(&pane) {
-            return Ok(());
+            return self.publish_if(followed_change);
         }
         // The terminal controller already validated topology and revisions. The
         // metadata boundary additionally requires exactly its issued pane set;
@@ -81,7 +79,7 @@ impl Local {
             .as_ref()
             .map_or(self.state.panes.len(), Vec::len);
         if issued.is_empty() || issued.len() > 24 || issued.len() != issued_len {
-            return Ok(());
+            return self.publish_if(followed_change);
         }
         let mut received = BTreeSet::new();
         for window in &layouts {
@@ -89,7 +87,7 @@ impl Local {
                 if let Some(id) = row.pane.as_deref()
                     && ((!window_route && !issued.contains(id)) || !received.insert(id))
                 {
-                    return Ok(());
+                    return self.publish_if(followed_change);
                 }
             }
         }
@@ -100,7 +98,7 @@ impl Local {
         } else {
             received != issued
         } {
-            return Ok(());
+            return self.publish_if(followed_change);
         }
         let issued = if window_route { received } else { issued };
         let mut choices = Vec::with_capacity(issued.len());
@@ -161,7 +159,11 @@ impl Local {
         self.state.reader_panes = readers;
         self.state.plain_browsers = plain_browsers;
         self.state.chat_panes = chats;
-        if choices == self.state.panes && self.state.session_catalog_complete && !readers_changed {
+        if choices == self.state.panes
+            && self.state.session_catalog_complete
+            && !readers_changed
+            && !followed_change
+        {
             return Ok(());
         }
         self.state.panes = choices;
@@ -171,6 +173,9 @@ impl Local {
 }
 
 impl Local {
+    fn publish_if(&mut self, changed: bool) -> Result<(), Error> {
+        if changed { self.publish() } else { Ok(()) }
+    }
     /// Takes the pane set of a stream that followed a pane change in place
     /// (capability 119). Panes that stayed keep their entry and order; added
     /// ones are appended until the layout names them. The selected pane moves
