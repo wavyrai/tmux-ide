@@ -1,8 +1,8 @@
 #![allow(clippy::unwrap_used)]
 use super::*;
-use crate::tmux_ssh::{RemoteDescriptor, RemoteTransport};
+use crate::tmux_ssh::{RemoteDescriptor, RemoteTransport, fake_daemon::Request};
 use std::{
-    io::{Read, Write},
+    io::Write,
     net::{TcpListener, TcpStream},
     sync::{Mutex, mpsc},
     thread,
@@ -23,23 +23,27 @@ fn descriptor() -> RemoteDescriptor {
     )
     .unwrap()
 }
+/// Reads one request, which the real daemon would serve.
 fn request(stream: &mut TcpStream) {
     stream
         .set_read_timeout(Some(Duration::from_secs(3)))
         .unwrap();
-    let mut bytes = Vec::new();
-    while !bytes.ends_with(b"\r\n\r\n") {
-        let mut byte = [0];
-        stream.read_exact(&mut byte).unwrap();
-        bytes.push(byte[0]);
-        assert!(bytes.len() < 8192);
-    }
+    let request = Request::read(stream).unwrap();
+    assert_eq!(request.refusal("fixture"), None, "{}", request.head);
 }
 fn reply(stream: &mut TcpStream, body: serde_json::Value) {
+    reply_with(stream, 200, body);
+}
+/// `{}`, or the refusal the real daemon answers this request with.
+fn reply_as_daemon(stream: &mut TcpStream, request: &Request) {
+    let status = request.refusal("fixture").unwrap_or(200);
+    reply_with(stream, status, serde_json::json!({}));
+}
+fn reply_with(stream: &mut TcpStream, status: u16, body: serde_json::Value) {
     let body = serde_json::to_vec(&body).unwrap();
     write!(
         stream,
-        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n",
+        "HTTP/1.1 {status} X\r\nContent-Length: {}\r\n\r\n",
         body.len()
     )
     .unwrap();
@@ -58,7 +62,7 @@ fn fixture() -> RemoteTransport {
     route
 }
 /// A route whose daemon stays up: every connection is answered, the identity
-/// read with the fixture's identity and anything else with `{}`.
+/// read with the fixture's identity and anything else as the daemon would.
 fn serving_fixture() -> RemoteTransport {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
@@ -67,20 +71,13 @@ fn serving_fixture() -> RemoteTransport {
             let Ok(mut stream) = stream else { return };
             thread::spawn(move || {
                 loop {
-                    let mut bytes = Vec::new();
-                    while !bytes.ends_with(b"\r\n\r\n") {
-                        let mut byte = [0];
-                        if stream.read_exact(&mut byte).is_err() {
-                            return;
-                        }
-                        bytes.push(byte[0]);
-                    }
-                    let line = String::from_utf8_lossy(&bytes);
-                    let line = line.lines().next().unwrap_or_default();
-                    if line.contains("/identity") {
+                    let Some(request) = Request::read(&mut stream) else {
+                        return;
+                    };
+                    if request.path() == "/identity" {
                         reply(&mut stream, identity());
                     } else {
-                        reply(&mut stream, serde_json::json!({}));
+                        reply_as_daemon(&mut stream, &request);
                     }
                 }
             });
@@ -367,25 +364,14 @@ fn the_proof_of_a_route_has_one_bound() {
                 // The fixture's own connection answers at once.
                 let delay = Duration::from_millis(if index == 0 { 0 } else { 1500 });
                 loop {
-                    let mut bytes = Vec::new();
-                    while !bytes.ends_with(b"\r\n\r\n") {
-                        let mut byte = [0];
-                        if stream.read_exact(&mut byte).is_err() {
-                            return;
-                        }
-                        bytes.push(byte[0]);
-                    }
+                    let Some(request) = Request::read(&mut stream) else {
+                        return;
+                    };
                     thread::sleep(delay);
-                    let line = String::from_utf8_lossy(&bytes);
-                    if line
-                        .lines()
-                        .next()
-                        .unwrap_or_default()
-                        .contains("/identity")
-                    {
+                    if request.path() == "/identity" {
                         reply(&mut stream, identity());
                     } else {
-                        reply(&mut stream, serde_json::json!({}));
+                        reply_as_daemon(&mut stream, &request);
                     }
                 }
             });
@@ -449,25 +435,16 @@ fn a_reconnect_to_an_updated_daemon_takes_its_new_version() {
             thread::spawn(move || {
                 let started = daemon.lock().unwrap().clone();
                 loop {
-                    let mut bytes = Vec::new();
-                    while !bytes.ends_with(b"\r\n\r\n") {
-                        let mut byte = [0];
-                        if stream.read_exact(&mut byte).is_err() {
-                            return;
-                        }
-                        bytes.push(byte[0]);
-                    }
+                    let Some(request) = Request::read(&mut stream) else {
+                        return;
+                    };
                     if *daemon.lock().unwrap() != started {
                         return;
                     }
-                    let line = String::from_utf8_lossy(&bytes);
-                    let line = line.lines().next().unwrap_or_default();
-                    if line.contains("/identity") {
-                        reply(&mut stream, versioned(&started));
-                    } else if line.contains("/api/v1/tmux-servers ") {
-                        reply(&mut stream, servers.clone());
-                    } else {
-                        reply(&mut stream, serde_json::json!({}));
+                    match request.path() {
+                        "/identity" => reply(&mut stream, versioned(&started)),
+                        "/api/v1/tmux-servers" => reply(&mut stream, servers.clone()),
+                        _ => reply_as_daemon(&mut stream, &request),
                     }
                 }
             });
@@ -551,7 +528,8 @@ pub(super) enum Answer {
     SlowOnce(Duration, u16),
 }
 /// A route whose daemon stays up and answers each identity read at once and
-/// every other request as `answer` says. Its ssh (a fixture process) runs.
+/// every other request it would serve as `answer` says. Its ssh (a fixture
+/// process) runs.
 pub(super) fn answering_fixture(answer: Answer) -> RemoteTransport {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
@@ -562,18 +540,13 @@ pub(super) fn answering_fixture(answer: Answer) -> RemoteTransport {
             let slowed = slowed.clone();
             thread::spawn(move || {
                 loop {
-                    let mut bytes = Vec::new();
-                    while !bytes.ends_with(b"\r\n\r\n") {
-                        let mut byte = [0];
-                        if stream.read_exact(&mut byte).is_err() {
-                            return;
-                        }
-                        bytes.push(byte[0]);
-                    }
-                    let line = String::from_utf8_lossy(&bytes);
-                    let line = line.lines().next().unwrap_or_default().to_owned();
-                    let (status, body) = if line.contains("/identity") {
+                    let Some(request) = Request::read(&mut stream) else {
+                        return;
+                    };
+                    let (status, body) = if request.path() == "/identity" {
                         (200, identity())
+                    } else if let Some(refusal) = request.refusal("fixture") {
+                        (refusal, serde_json::json!({}))
                     } else {
                         match answer {
                             Answer::After(delay) => {

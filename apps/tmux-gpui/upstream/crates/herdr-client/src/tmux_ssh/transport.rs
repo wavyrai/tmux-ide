@@ -197,7 +197,7 @@ impl RemoteTransport {
             return Probe::Failed;
         }
         match self.request_until(deadline, |connection, left| {
-            connection.get_resource_within("api/v2/capabilities", left)
+            connection.capabilities_within(left)
         }) {
             Ok(_) => Probe::Answered,
             Err(error) if silent(&error) && self.tunnel.check().is_ok() => Probe::Silent,
@@ -208,7 +208,7 @@ impl RemoteTransport {
         if cancelled.load(Ordering::Acquire) {
             return Err(TransportError::Cancelled);
         }
-        let result = self.get_resource("api/v2/capabilities");
+        let result = self.request(VerifiedConnection::capabilities);
         if cancelled.load(Ordering::Acquire) {
             return Err(TransportError::Cancelled);
         }

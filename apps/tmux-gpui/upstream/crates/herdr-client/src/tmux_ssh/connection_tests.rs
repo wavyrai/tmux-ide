@@ -1,5 +1,6 @@
 #![allow(clippy::unwrap_used)]
 use super::*;
+use crate::tmux_ssh::fake_daemon::Request;
 use std::{
     io::{Read, Write},
     net::{TcpListener, TcpStream},
@@ -59,12 +60,9 @@ fn credentials_only_follow_identity_on_the_same_socket() {
             &serde_json::to_vec(&identity()).unwrap(),
             false,
         );
-        let next = request(&mut stream);
-        assert!(next.starts_with("GET /api/v2/capabilities "));
-        assert!(
-            next.to_ascii_lowercase()
-                .contains("authorization: bearer secret-fixture")
-        );
+        let next = Request::read(&mut stream).unwrap();
+        assert_eq!(next.path(), "/api/v2/capabilities");
+        assert_eq!(next.refusal("secret-fixture"), None, "{}", next.head);
         reply(&mut stream, b"{}", false);
     });
     let connection = VerifiedConnection::connect(port, descriptor()).unwrap();

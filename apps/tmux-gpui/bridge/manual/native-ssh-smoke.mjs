@@ -92,6 +92,7 @@ const server = createServer((request, response) => {
     response.end(JSON.stringify({ ok: true, ...identity }));
   } else if (
     request.url === "/api/v2/capabilities" &&
+    request.method === "POST" &&
     request.headers.authorization === `Bearer ${daemon.authToken}`
   ) {
     authenticatedRequests++;

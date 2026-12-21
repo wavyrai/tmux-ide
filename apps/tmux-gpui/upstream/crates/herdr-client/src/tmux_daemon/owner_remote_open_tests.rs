@@ -178,7 +178,7 @@ fn route_answer(line: &str) -> (u16, Value) {
         (200, opened())
     } else if line.contains("/inventory/") {
         (200, inventory())
-    } else if line.contains("/capabilities?") {
+    } else if line.starts_with("POST /api/v2/capabilities?") {
         (200, json!({"status":"ok","capabilities":{}}))
     } else {
         (500, json!({}))

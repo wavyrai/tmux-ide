@@ -16,11 +16,8 @@ fn cancelled_or_expired_route_never_starts_ssh() {
 
 #[test]
 fn owned_route_authenticates_and_retirement_fences_further_requests() {
-    use std::{
-        io::{Read, Write},
-        net::TcpListener,
-        process::Command,
-    };
+    use crate::tmux_ssh::fake_daemon::Request;
+    use std::{io::Write, net::TcpListener, process::Command};
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     let identity = serde_json::json!({"ok":true,"pid":123,"protocolVersion":4,"productVersion":"2.9.12","instanceId":"d9c81ebd-5785-45a3-9206-a2aa497d68fc","startedAt":"2026-10-25T02:00:00Z"});
@@ -45,19 +42,10 @@ fn owned_route_authenticates_and_retirement_fences_further_requests() {
             ("/identity", serde_json::to_vec(&identity).unwrap(), false),
             ("/api/v2/capabilities", b"{}".to_vec(), true),
         ] {
-            let mut bytes = Vec::new();
-            while !bytes.ends_with(b"\r\n\r\n") {
-                let mut byte = [0];
-                assert_eq!(stream.read(&mut byte).unwrap(), 1);
-                bytes.push(byte[0]);
-                assert!(bytes.len() < 8192);
-            }
-            let request = String::from_utf8(bytes).unwrap().to_ascii_lowercase();
-            assert!(request.starts_with(&format!("get {path} ")));
-            assert_eq!(
-                request.contains("authorization: bearer secret-fixture"),
-                auth
-            );
+            let request = Request::read(&mut stream).unwrap();
+            assert_eq!(request.path(), path);
+            assert_eq!(request.head.contains("Bearer secret-fixture"), auth);
+            assert_eq!(request.refusal("secret-fixture"), None, "{}", request.head);
             write!(
                 stream,
                 "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n",
