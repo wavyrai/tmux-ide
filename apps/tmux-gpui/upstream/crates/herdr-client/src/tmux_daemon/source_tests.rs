@@ -709,3 +709,34 @@ fn a_probe_that_gets_no_real_answer_is_failed() {
         route.shutdown_fixture().unwrap();
     }
 }
+
+/// Silence while ssh runs is slow; silence whose ssh exited meanwhile is a
+/// dead route, also while the probe still waits for a new connection's
+/// identity read.
+#[test]
+fn a_probe_whose_ssh_exits_while_it_waits_is_failed() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let (waiting_tx, waiting_rx) = mpsc::channel();
+    let daemon = thread::spawn(move || {
+        let (mut first, _) = listener.accept().unwrap();
+        request(&mut first);
+        reply(&mut first, identity());
+        let (mut second, _) = listener.accept().unwrap();
+        request(&mut second);
+        waiting_tx.send(()).unwrap();
+        // No answer: ends when the probe gives up.
+        assert!(Request::read(&mut second).is_none());
+    });
+    let route = RemoteTransport::fixture(port, descriptor()).unwrap();
+    // Takes the proven connection, so the probe needs a new one.
+    let lane = route.fork().unwrap();
+    let probe = thread::scope(|scope| {
+        let probe = scope.spawn(|| route.probe_within(Duration::from_secs(1)));
+        waiting_rx.recv_timeout(Duration::from_secs(3)).unwrap();
+        lane.retire();
+        probe.join().unwrap()
+    });
+    assert_eq!(probe, crate::tmux_ssh::Probe::Failed);
+    daemon.join().unwrap();
+}

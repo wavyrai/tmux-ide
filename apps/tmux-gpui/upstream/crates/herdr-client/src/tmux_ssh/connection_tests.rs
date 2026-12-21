@@ -69,6 +69,32 @@ fn credentials_only_follow_identity_on_the_same_socket() {
     assert_eq!(connection.capabilities().unwrap(), b"{}");
     server.join().unwrap();
 }
+/// A probe whose bound was spent on the identity read sends nothing more, and
+/// reports a timeout: silence, not a failure.
+#[test]
+fn a_capabilities_read_with_no_time_left_sends_nothing() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let server = thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        request(&mut stream);
+        reply(
+            &mut stream,
+            &serde_json::to_vec(&identity()).unwrap(),
+            false,
+        );
+        request(&mut stream)
+    });
+    let connection = VerifiedConnection::connect(port, descriptor()).unwrap();
+    let Err(ConnectionError::Network(ureq::Error::Io(error))) =
+        connection.capabilities_within(Duration::ZERO)
+    else {
+        panic!("not a timeout")
+    };
+    assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+    drop(connection);
+    assert_eq!(server.join().unwrap(), "");
+}
 #[test]
 fn closed_verified_socket_cannot_reconnect_with_credentials() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
