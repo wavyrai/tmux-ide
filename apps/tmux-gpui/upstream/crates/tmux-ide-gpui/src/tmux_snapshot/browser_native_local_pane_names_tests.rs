@@ -241,6 +241,10 @@ fn a_first_open_names_no_pane_by_its_id() {
 #[test]
 fn another_sessions_open_forgets_the_names() {
     let (mut local, events) = opened();
+    choose(&mut local, "pane.p3");
+    answer(&mut local, 30);
+    issue(&mut local);
+    drain(&events);
     local.state.selected_session = Some("another".into());
     local.state.panes.clear();
     local.open(9, key(&local, SMALL), None).unwrap();
