@@ -271,9 +271,7 @@ fn a_pane_that_joins_the_stream_reads_pane_until_the_layout_names_it() {
             let set: Vec<&str> = set.iter().map(String::as_str).collect();
             // The layout does not show the new pane yet.
             notice(&mut local, vec![], Some(&set));
-            let last = published(&events)
-                .pop()
-                .expect("the join was not published");
+            let last = published(&events).pop().unwrap();
             assert_eq!(last.last(), Some(&("pane.new".into(), NEUTRAL.into())));
             local.foreground = true;
             let rows: Vec<_> = set.iter().map(|id| (*id, Some("Split"))).collect();
