@@ -2,6 +2,8 @@
 //! catalog stays, and a notice names the session and what to do instead.
 use super::*;
 use herdr_client::tmux_daemon::Error as DaemonError;
+#[path = "browser_native_local_pane_names_tests.rs"]
+mod pane_names;
 #[path = "browser_native_local_window_open_tests.rs"]
 mod window_open;
 use herdr_client::tmux_daemon::{

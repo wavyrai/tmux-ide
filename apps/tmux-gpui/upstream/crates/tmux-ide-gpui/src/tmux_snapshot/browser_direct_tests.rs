@@ -515,6 +515,18 @@ fn idle_same_paint_skips_projection_but_authority_presence_and_request_refresh()
     s.request += 1;
     assert!(adapter.apply(&mut s, &shown, true, true, 5, 103).unwrap());
 }
+/// #1013: the terminal paints a new pane before the catalog lists it.
+#[test]
+fn a_painted_pane_the_catalog_does_not_list_is_not_named_by_its_id() {
+    let mut adapter = NativePresentation::new("scope", "workspace");
+    let mut s = state();
+    s.panes.clear();
+    let shown = window(snapshot(), 1, "one");
+    adapter.apply(&mut s, &shown, true, true, 4, 0).unwrap();
+    let pane = &s.panes[0];
+    assert_eq!((pane.id.as_str(), pane.label.as_str()), ("pane", "Pane"));
+    assert_eq!(pane.window_id.as_deref(), Some("window"));
+}
 #[test]
 fn replaced_catalog_reapplies_overlay_without_changing_native_paint() {
     let mut adapter = NativePresentation::new("scope", "workspace");
