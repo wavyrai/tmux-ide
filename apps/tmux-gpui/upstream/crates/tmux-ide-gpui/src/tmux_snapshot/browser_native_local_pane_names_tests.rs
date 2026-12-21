@@ -300,6 +300,46 @@ fn a_known_pane_that_joins_the_stream_brings_its_name() {
     assert_eq!(published(&events).last(), Some(&named(&set)));
 }
 
+/// The same in a session streamed whole.
+#[test]
+fn a_known_pane_that_rejoins_a_whole_session_stream_brings_its_name() {
+    let (mut local, events) = loaded(3);
+    local.open(4, key(&local, SMALL), None).unwrap();
+    answer(&mut local, 3);
+    issue(&mut local);
+    let names = panes(3);
+    let rows: Vec<(&str, String)> = names.iter().map(|id| (id.as_str(), name(id))).collect();
+    let rows: Vec<_> = (rows.iter())
+        .map(|(id, name)| (*id, Some(name.as_str())))
+        .collect();
+    notice(&mut local, vec![layout("window.a", &rows)], None);
+    choose(&mut local, "pane.p0");
+    answer(&mut local, 2);
+    issue(&mut local);
+    drain(&events);
+    let set: Vec<&str> = names.iter().map(String::as_str).collect();
+    notice(&mut local, vec![], Some(&set));
+    assert_eq!(published(&events).last(), Some(&named(&names)));
+}
+
+/// After a switch the list holds one window. A layout that names no pane of
+/// another window still lists it by the name it had there.
+#[test]
+fn a_layout_without_names_keeps_the_other_windows_names() {
+    let (mut local, events) = opened();
+    choose(&mut local, "pane.p3");
+    answer(&mut local, 30);
+    issue(&mut local);
+    drain(&events);
+    let mut layouts = all_layouts();
+    for pane in &mut layouts[2].panes {
+        pane.display_name = None;
+        pane.display_name_source = None;
+    }
+    notice(&mut local, layouts, None);
+    assert_eq!(published(&events).last(), Some(&named(&panes(30))));
+}
+
 /// The daemon sends no name for a pane it has not read yet, and an old one
 /// sends windows without an identity.
 #[test]

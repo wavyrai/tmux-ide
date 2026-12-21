@@ -174,15 +174,10 @@ impl Local {
 }
 
 impl Local {
-    /// Keeps the panes listed now for the streams that follow. A pane that
-    /// has no name yet does not replace the one it had.
+    /// Keeps the panes listed now for the streams that follow.
     pub(super) fn remember_panes(&mut self) {
-        for pane in &self.state.panes {
-            let unnamed = *pane == Choice::unnamed_pane(pane.id.clone());
-            if !unnamed || !self.listed_panes.contains_key(&pane.id) {
-                self.listed_panes.insert(pane.id.clone(), pane.clone());
-            }
-        }
+        let listed = self.state.panes.iter();
+        (self.listed_panes).extend(listed.map(|pane| (pane.id.clone(), pane.clone())));
     }
     /// Pane `id` as last listed, or as a pane without a name.
     pub(super) fn listed_pane(&self, id: &str) -> Choice {
