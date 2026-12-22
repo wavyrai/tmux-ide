@@ -463,11 +463,6 @@ impl SnapshotView {
         self.chrome.sync_motion(cx);
         self.chrome.sync(window, cx);
         let bezel = bezel_theme::Theme::of(cx).clone();
-        // Its own view, replayed while unchanged (`sidebar_view`).
-        let sidebar = self.sidebar_element(window, cx);
-        if !show_sidebar {
-            self.sidebar_unmounted();
-        }
         let status = self.status_or_window_size_notice(cx.background_executor().now());
         // Routine window navigation must not insert a notice beside the tabs:
         // its width would move the entire strip during every retained frame.
@@ -481,6 +476,15 @@ impl SnapshotView {
                 self.developer_mode.enabled,
                 self.browser_state.input_ready,
             );
+        let show_notice = show_status && !self.developer_mode.enabled && !is_home;
+        if !show_notice || self.title_strip(window) {
+            self.sidebar_view.notice.no_card();
+        }
+        // Its own view, replayed while unchanged (`sidebar_view`).
+        let sidebar = self.sidebar_element(window, cx);
+        if !show_sidebar {
+            self.sidebar_unmounted();
+        }
         let terminal = (self.browser_state.surface != browser::Surface::Home).then(|| {
             div()
                 .size_full()
@@ -541,28 +545,30 @@ impl SnapshotView {
                             .child(title)
                     }),
             )
-            .child(bezel_ui::scroll::Viewport::new(
-                "connection-status",
-                div()
-                    .id("connection-status")
-                    .debug_selector(|| "tmux-status-viewport".into())
-                    .flex_1()
-                    .min_w_0()
-                    .max_h(px(if self.developer_mode.enabled {
-                        72.
-                    } else {
-                        24.
-                    }))
-                    .px_2()
-                    .py_1()
-                    .children(super::design::ink_probe(|| "status-text".into()))
-                    .child(div().w_full().child(status)),
-                Axis::Vertical,
-            ));
+            .child(if self.developer_mode.enabled {
+                bezel_ui::scroll::Viewport::new(
+                    "connection-status",
+                    div()
+                        .id("connection-status")
+                        .debug_selector(|| "tmux-status-viewport".into())
+                        .flex_1()
+                        .min_w_0()
+                        .max_h(px(72.))
+                        .px_2()
+                        .py_1()
+                        .children(super::design::ink_probe(|| "status-text".into()))
+                        .child(div().w_full().child(status)),
+                    Axis::Vertical,
+                )
+                .into_any_element()
+            } else {
+                self.status_notice_text(status, self.title_strip(window), cx)
+                    .into_any_element()
+            });
         // Cards own their terminal background; the surrounding canvas exposes gutters.
         let content_background = self.canvas();
         let mut context = Some(context);
-        let notice = if show_status && !self.developer_mode.enabled && !is_home {
+        let notice = if show_notice {
             // The notice fades in over FADE_QUICK and leaves at once (#761).
             context.take().map(|notice| {
                 bezel_motion::fade_quick("top-row-notice-in", notice).into_any_element()

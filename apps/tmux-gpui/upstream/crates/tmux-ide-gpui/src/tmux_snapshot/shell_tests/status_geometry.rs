@@ -1,4 +1,5 @@
 use super::*;
+use crate::tmux_snapshot::{SnapshotView, browser};
 
 #[gpui::test]
 fn transient_status_preserves_terminal_geometry_without_resize(cx: &mut TestAppContext) {
@@ -69,5 +70,203 @@ fn transient_status_preserves_terminal_geometry_without_resize(cx: &mut TestAppC
         if ready {
             super::super::super::fit_test_support::settle(&view, cx, &receiver);
         }
+    }
+}
+
+/// A workspace with `sessions` sessions whose status shows as a notice.
+fn notice_fixture(
+    cx: &mut TestAppContext,
+    sessions: usize,
+) -> (Entity<SnapshotView>, &mut VisualTestContext) {
+    let (sender, receiver) = std::sync::mpsc::sync_channel(64);
+    std::mem::forget(receiver);
+    let (view, cx) = cx.add_window_view(|_, cx| browser_fixture(cx, sender));
+    view.update(cx, |view, _| {
+        view.developer_mode.enabled = false;
+        view.input_interrupted = false;
+        view.browser_state
+            .sessions
+            .extend((0..sessions).map(|index| browser::Choice {
+                id: format!("more-{index}"),
+                label: format!("more-{index}"),
+                pane_count: None,
+                window_id: None,
+                browser_icon: None,
+                display_name_source: None,
+                window_label: None,
+                largest_window: None,
+            }));
+    });
+    cx.simulate_resize(size(px(640.), px(400.)));
+    (view, cx)
+}
+
+/// Shows `status` and draws until the layout has settled: the notice is
+/// measured on one frame and its room is made on the next.
+fn show(
+    view: &Entity<SnapshotView>,
+    cx: &mut VisualTestContext,
+    status: &str,
+    interrupted: bool,
+) -> String {
+    view.update(cx, |view, cx| {
+        view.browser_state.status = status.into();
+        view.input_interrupted = interrupted;
+        cx.notify();
+    });
+    for _ in 0..3 {
+        cx.update(|window, cx| {
+            window.refresh();
+            window.draw(cx).clear(cx);
+        });
+    }
+    view.read_with(cx, |view, _| view.status_line())
+}
+
+/// How many lines `text` takes at the notice's width.
+fn lines(cx: &mut VisualTestContext, text: &str, width: Pixels) -> usize {
+    use bezel_theme::TextStyle as Role;
+    let text = SharedString::from(text.to_owned());
+    cx.update(|window, _| {
+        let run = window.text_style().to_run(text.len());
+        let size = px(Role::Caption.size());
+        let shaped = window
+            .text_system()
+            .shape_text(text, size, &[run], Some(width), None)
+            .unwrap();
+        shaped.iter().map(|l| l.wrap_boundaries().len() + 1).sum()
+    })
+}
+
+const LONGEST: [(&str, bool); 8] = [
+    ("Connected", true),
+    ("Window inactive — activate Tmux IDE to type", false),
+    ("Reconnecting terminal — showing previous frame", true),
+    (
+        "Creation outcome unconfirmed (4294967295); inspect sessions before creating another.",
+        true,
+    ),
+    (
+        "Connection lost. Reopen Tmux IDE to reconnect. The terminal stopped: \
+         the background service did not answer in time.",
+        false,
+    ),
+    ("Another tmux client is sizing this window (320×100)", false),
+    (
+        "Keys typed as the window lost focus were not sent. Type them again.",
+        true,
+    ),
+    ("Copy failed — try again", false),
+];
+
+/// #1024: no notice is cut in the middle of its text or of a line.
+#[gpui::test]
+fn the_sidebars_notice_shows_every_line(cx: &mut TestAppContext) {
+    let (view, cx) = notice_fixture(cx, 0);
+    show(&view, cx, "Loading", false);
+    let one = cx.debug_bounds("tmux-status-viewport").unwrap();
+    let line = one.size.height - px(8.);
+    let width = one.size.width - px(16.);
+    let mut most = 0;
+    for (status, interrupted) in LONGEST {
+        let said = show(&view, cx, status, interrupted);
+        let text = cx.debug_bounds("tmux-status-viewport").unwrap();
+        let card = cx.debug_bounds("sidebar-status-notice").unwrap();
+        let footer = cx.debug_bounds("tmux-sidebar-footer").unwrap();
+        let home = cx.debug_bounds("tmux-sidebar-home").unwrap();
+        let count = lines(cx, &said, width);
+        most = most.max(count);
+        assert_eq!(
+            text.size.height,
+            px(8.) + line * count as f32,
+            "{said}: {count} lines"
+        );
+        assert!(
+            text.top() >= card.top() && text.bottom() <= card.bottom(),
+            "{said}: {text:?} is cut by {card:?}"
+        );
+        assert!(card.bottom() <= footer.top(), "{said}: covers the footer");
+        assert!(card.top() >= home.bottom(), "{said}: covers Home");
+    }
+    assert!(most >= 4, "the longest notice wraps: {most}");
+}
+
+/// A text past the card's most lines ends in an ellipsis, and its tooltip
+/// says it all. One that fits has no tooltip.
+#[gpui::test]
+fn a_notice_too_long_for_its_card_is_shortened_and_its_tooltip_is_not(cx: &mut TestAppContext) {
+    let (view, cx) = notice_fixture(cx, 0);
+    let long = "Couldn't forward port 3000: the remote machine refused it. ".repeat(12);
+    for (status, shortened) in [("Copy failed — try again", false), (&long, true)] {
+        cx.simulate_mouse_move(point(px(500.), px(200.)), None, Modifiers::default());
+        show(&view, cx, "Loading", false);
+        let line = cx.debug_bounds("tmux-status-viewport").unwrap().size.height - px(8.);
+        show(&view, cx, status, false);
+        let text = cx.debug_bounds("tmux-status-viewport").unwrap();
+        let card = cx.debug_bounds("sidebar-status-notice").unwrap();
+        let home = cx.debug_bounds("tmux-sidebar-home").unwrap();
+        if shortened {
+            assert_eq!(text.size.height, px(8.) + line * 8., "whole lines only");
+        }
+        assert!(text.bottom() <= card.bottom() && card.top() > home.bottom());
+        cx.simulate_mouse_move(text.center(), None, Modifiers::default());
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(1));
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert_eq!(
+            cx.debug_bounds("tmux-full-text-tooltip").is_some(),
+            shortened,
+            "{status}"
+        );
+    }
+}
+
+/// The list ends above the notice, so its last row can be scrolled clear of
+/// it; the rows do not move when the notice comes, and the room goes with it.
+#[gpui::test]
+fn every_row_can_be_scrolled_clear_of_the_notice(cx: &mut TestAppContext) {
+    let (view, cx) = notice_fixture(cx, 30);
+    show(&view, cx, "Connected", false);
+    let first = cx.debug_bounds("tmux-sidebar-row-0").unwrap();
+    let list = cx.debug_bounds("session-list").unwrap();
+    show(&view, cx, "Connected", true);
+    let card = cx.debug_bounds("sidebar-status-notice").unwrap();
+    assert_eq!(cx.debug_bounds("tmux-sidebar-row-0").unwrap(), first);
+    let shorter = cx.debug_bounds("session-list").unwrap();
+    assert_eq!(shorter.bottom(), card.top(), "the list ends at the notice");
+    cx.simulate_event(ScrollWheelEvent {
+        position: shorter.center(),
+        delta: ScrollDelta::Pixels(point(px(0.), px(-5000.))),
+        ..Default::default()
+    });
+    show(&view, cx, "Connected", true);
+    let rows = view.read_with(cx, |view, _| {
+        crate::tmux_snapshot::browser_ui::sidebar::rows(&view.browser_state).len()
+    });
+    let last: &'static str = Box::leak(format!("tmux-sidebar-row-{}", rows - 1).into_boxed_str());
+    let last = cx.debug_bounds(last).unwrap();
+    assert!(last.bottom() <= card.top(), "{last:?} is under {card:?}");
+    show(&view, cx, "Connected", false);
+    assert!(cx.debug_bounds("sidebar-status-notice").is_none());
+    assert_eq!(
+        cx.debug_bounds("session-list").unwrap().bottom(),
+        list.bottom()
+    );
+}
+
+/// In the title strip, one row high, a notice takes one whole line.
+#[gpui::test]
+fn the_title_strips_notice_is_one_line_with_an_ellipsis(cx: &mut TestAppContext) {
+    let (view, cx) = notice_fixture(cx, 0);
+    view.update(cx, |view, _| view.sidebar_hidden = true);
+    show(&view, cx, "Loading", false);
+    let one = cx.debug_bounds("tmux-status-viewport").unwrap();
+    for (status, interrupted) in LONGEST {
+        let said = show(&view, cx, status, interrupted);
+        let text = cx.debug_bounds("tmux-status-viewport").unwrap();
+        let strip = cx.debug_bounds("application-drag-region").unwrap();
+        assert_eq!(text.size.height, one.size.height, "{said}");
+        assert!(text.left() >= strip.left() && text.right() <= strip.right());
     }
 }

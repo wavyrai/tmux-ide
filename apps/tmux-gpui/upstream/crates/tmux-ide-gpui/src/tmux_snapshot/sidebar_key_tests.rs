@@ -177,6 +177,9 @@ fn each_input_the_sidebar_reads_moves_its_field_and_the_key(cx: &mut TestAppCont
                 .scroll
                 .set_offset(point(px(0.), px(-12.)))
         }),
+        case!(notice_height, eight, |view, _, _| {
+            view.sidebar_view.notice.set_height(px(40.))
+        }),
         case!(theme, eight, |view, _, _| {
             view.browser_state.appearance = Some(appearance(0x202020))
         }),

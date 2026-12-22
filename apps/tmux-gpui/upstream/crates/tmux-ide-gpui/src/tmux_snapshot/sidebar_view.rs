@@ -40,6 +40,8 @@ pub(in crate::tmux_snapshot) struct Cache {
     faded_in: Rc<Cell<bool>>,
     /// The sizes of the rows, for the ones built as placeholders.
     rows: sidebar::window::RowWindow,
+    /// The status notice over the footer: the list ends above it (#1024).
+    pub(in crate::tmux_snapshot) notice: Rc<crate::tmux_snapshot::status_notice::Measured>,
 }
 
 #[cfg(test)]
@@ -223,6 +225,7 @@ impl SnapshotView {
                 self.browser_commands.is_some(),
             ),
             scroll: (f32::from(offset.x).to_bits(), f32::from(offset.y).to_bits()),
+            notice_height: f32::from(self.sidebar_view.notice.height()).to_bits(),
             theme: format!("{:?}", self.theme()),
             translucent: self.chrome.allowed(),
             reduce_motion: cx.reduce_motion(),
@@ -411,6 +414,7 @@ impl SnapshotView {
                     .track_scroll(&self.sidebar_keyboard.scroll)
                     .fill(),
             )
+            .child(div().flex_none().h(self.sidebar_view.notice.height()))
             .child(self.sidebar_footer(cx))
             .child(self.sidebar_view.rows.measure(shapes, &list, owner))
     }
@@ -462,6 +466,8 @@ pub(in crate::tmux_snapshot) struct Inputs {
     pub connection_card: Option<crate::tmux_snapshot::connection::Card>,
     /// A reveal moves the list by its scroll handle, outside any render.
     pub scroll: (u32, u32),
+    /// The room the status notice's card takes from the list.
+    pub notice_height: u32,
     pub theme: String,
     pub translucent: bool,
     pub reduce_motion: bool,
