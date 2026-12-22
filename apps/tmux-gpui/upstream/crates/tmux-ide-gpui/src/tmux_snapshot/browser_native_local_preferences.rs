@@ -176,6 +176,8 @@ impl Local {
         visits.marked_key(selected).map(str::to_owned)
     }
     pub(super) fn published_preferences(&mut self, state: &mut State) {
+        // Also with no fleet to mark: Home ends the mark before it lists any.
+        let active = self.marked_session();
         let Some(fleet) = &mut state.fleet else {
             self.preferences.actions.clear();
             return;
@@ -195,7 +197,6 @@ impl Local {
                 )
             })
             .collect();
-        let active = self.marked_session();
         self.preferences
             .project_published(fleet, &keys, active.as_deref());
     }
