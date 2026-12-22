@@ -34,7 +34,11 @@ type View<'a> = (
     &'a mut VisualTestContext,
 );
 fn open(cx: &mut TestAppContext) -> View<'_> {
-    let (sender, receiver) = mpsc::sync_channel(64);
+    open_with(cx, 64)
+}
+/// The window over a terminal loop with room for `room` commands at a time.
+fn open_with(cx: &mut TestAppContext, room: usize) -> View<'_> {
+    let (sender, receiver) = mpsc::sync_channel(room);
     let (view, cx) = cx.add_window_view(|w, cx| make_view(w, cx, sender));
     cx.update(|_, cx| {
         view.update(cx, |view, cx| {
@@ -107,6 +111,21 @@ fn fitted(view: &SnapshotView) -> crate::tmux_snapshot::display_frame::DisplayFr
             rows: vec![row; usize::from(height)],
         },
     ))
+}
+/// Leaves the terminal loop no room for another command.
+fn fill(view: &Entity<SnapshotView>, cx: &mut VisualTestContext) {
+    view.read_with(cx, |view, _| {
+        let sender = view.browser_commands.as_ref().unwrap();
+        while (sender.try_send(browser::Command::Home { request: 1 })).is_ok() {}
+    });
+}
+/// Chooses the far pane and lets its hold run out with one key in it.
+fn drop_one_key(view: &Entity<SnapshotView>, cx: &mut VisualTestContext) {
+    choose(view, cx, Selection::Pane(FAR.into()));
+    cx.simulate_keystrokes("a");
+    cx.update(|_, cx| view.update(cx, |view, _| view.age_pending_input()));
+    tick(view, cx);
+    assert!(read(view, cx, |view| view.input_interrupted));
 }
 /// What the terminal loop publishes while the chosen window's stream opens.
 fn opening(view: &Entity<SnapshotView>, cx: &mut VisualTestContext) -> browser::State {
@@ -482,12 +501,7 @@ fn one_click_on_another_pane_ends_the_block(cx: &mut TestAppContext) {
 #[gpui::test]
 fn keys_after_a_choice_that_was_not_sent_do_not_reach_the_old_pane(cx: &mut TestAppContext) {
     let (view, receiver, cx) = open(cx);
-    cx.update(|_, cx| {
-        view.update(cx, |view, _| {
-            let sender = view.browser_commands.as_ref().unwrap();
-            while (sender.try_send(browser::Command::Home { request: 1 })).is_ok() {}
-        });
-    });
+    fill(&view, cx);
     choose(&view, cx, Selection::Pane(FAR.into()));
     receiver.try_iter().for_each(drop);
     cx.simulate_keystrokes("a");
@@ -543,4 +557,204 @@ fn a_session_of_another_machine_starts_with_a_quiet_moment(cx: &mut TestAppConte
     pause(&view, cx, OVER);
     cx.simulate_keystrokes("l");
     assert_eq!(typed(&receiver), [(FAR.into(), None, "l".into())]);
+}
+
+/// The window's stream comes up on another pane and lists no target for the
+/// chosen one: the keys are dropped then, not at the limit.
+#[gpui::test]
+fn a_stream_up_on_another_pane_drops_the_keys_at_once(cx: &mut TestAppContext) {
+    let (view, receiver, cx) = open(cx);
+    choose(&view, cx, Selection::Pane(FAR.into()));
+    cx.simulate_keystrokes("a");
+    let mut state = up(&view, cx, OTHER);
+    state.input_targets.retain(|target| target.id == OTHER);
+    publish(&view, cx, state);
+    assert!(read(&view, cx, |view| view.input_interrupted));
+    assert_eq!(typed(&receiver), []);
+}
+
+/// Only the stream of the choice itself takes the keys or ends the block, not
+/// one of an earlier request that looks ready.
+#[gpui::test]
+fn an_older_stream_neither_takes_the_keys_nor_ends_the_block(cx: &mut TestAppContext) {
+    let older = |view: &Entity<SnapshotView>, cx: &mut VisualTestContext| {
+        let mut state = up(view, cx, FAR);
+        state.request -= 1;
+        for target in &mut state.input_targets {
+            target.token = "e".repeat(64);
+        }
+        cx.update(|_, cx| {
+            view.update(cx, |view, _| {
+                view.frame = state.frame.clone();
+                view.browser_state = state;
+            });
+        });
+        tick(view, cx);
+    };
+    let (view, receiver, cx) = open(cx);
+    choose(&view, cx, Selection::Pane(FAR.into()));
+    cx.simulate_keystrokes("a");
+    older(&view, cx);
+    assert_eq!(typed(&receiver), []);
+    let state = up(&view, cx, FAR);
+    publish(&view, cx, state);
+    assert_eq!(typed(&receiver), all(FAR, &["a"]));
+    choose(&view, cx, Selection::Pane(OTHER.into()));
+    drop_one_key(&view, cx);
+    older(&view, cx);
+    for _ in 0..2 {
+        pause(&view, cx, OVER);
+    }
+    assert!(read(&view, cx, |view| view.input_interrupted));
+}
+
+/// Keys refused for a gesture or a rejected target need the click, also when
+/// none has reached the chosen pane yet.
+#[gpui::test]
+fn a_gesture_or_a_rejected_target_needs_the_click(cx: &mut TestAppContext) {
+    for rejected in [false, true] {
+        let (view, _receiver, cx) = open(cx);
+        choose(&view, cx, Selection::Pane(FAR.into()));
+        let state = up(&view, cx, FAR);
+        publish(&view, cx, state);
+        let set = |on: bool, cx: &mut VisualTestContext| {
+            cx.update(|_, cx| {
+                view.update(cx, |view, _| {
+                    if rejected {
+                        view.browser_state.input_target_rejected = on;
+                    } else if on {
+                        view.resize_gesture = crate::tmux_snapshot::divider::tests::busy_owner();
+                    } else {
+                        view.resize_gesture = Default::default();
+                    }
+                });
+            });
+        };
+        set(true, cx);
+        cx.simulate_keystrokes("a");
+        assert!(read(&view, cx, |view| view.input_interrupted));
+        set(false, cx);
+        for _ in 0..2 {
+            pause(&view, cx, OVER);
+        }
+        let blocked = read(&view, cx, |view| view.input_interrupted);
+        assert!(blocked, "rejected: {rejected}");
+    }
+}
+
+/// Text still being composed when the session's pane becomes known is gone:
+/// what was typed around it is dropped too.
+#[gpui::test]
+fn a_composition_lost_while_a_session_opens_drops_the_rest(cx: &mut TestAppContext) {
+    let (view, receiver, cx) = open(cx);
+    on_home(&view, cx);
+    receiver.try_iter().for_each(drop);
+    choose(&view, cx, Selection::Session("session".into()));
+    cx.simulate_keystrokes("a");
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.replace_and_mark_text_in_range(None, "´", None, window, cx);
+            assert_eq!(view.marked, "´");
+        });
+    });
+    let state = catalog(&view, cx);
+    publish(&view, cx, state);
+    cx.simulate_keystrokes("b");
+    let state = up(&view, cx, FAR);
+    publish(&view, cx, state);
+    assert_eq!(typed(&receiver), []);
+    assert!(read(&view, cx, |view| view.input_interrupted));
+}
+
+/// The session's pane is known but the terminal loop has no room to open it:
+/// the keys are dropped, and the window says so.
+#[gpui::test]
+fn keys_for_a_session_that_cannot_be_opened_are_dropped_with_a_notice(cx: &mut TestAppContext) {
+    let (view, _receiver, cx) = open(cx);
+    on_home(&view, cx);
+    choose(&view, cx, Selection::Session("session".into()));
+    cx.simulate_keystrokes("a");
+    fill(&view, cx);
+    let state = catalog(&view, cx);
+    publish(&view, cx, state);
+    assert!(read(&view, cx, |view| view.input_interrupted));
+    assert!(read(&view, cx, |view| view
+        .status_line()
+        .contains("Not sent")));
+}
+
+/// Once the first held key went out the rest follow, also when the terminal
+/// loop takes them so slowly that the limit passes meanwhile.
+#[gpui::test]
+fn a_delivery_that_began_is_finished(cx: &mut TestAppContext) {
+    let (view, receiver, cx) = open_with(cx, 2);
+    choose(&view, cx, Selection::Pane(FAR.into()));
+    cx.simulate_keystrokes("a b c d e");
+    receiver.try_iter().for_each(drop);
+    let state = up(&view, cx, FAR);
+    publish(&view, cx, state);
+    cx.update(|_, cx| view.update(cx, |view, _| view.age_pending_input()));
+    let mut sent = Vec::new();
+    for _ in 0..8 {
+        sent.extend(typed(&receiver));
+        tick(&view, cx);
+    }
+    assert_eq!(sent, all(FAR, &["a", "b", "c", "d", "e"]));
+}
+
+/// The open failed and is tried again as a reconnect: the end of a dropped
+/// burst is refused when the stream is back, as without the failure.
+#[gpui::test]
+fn a_reconnect_does_not_let_the_end_of_a_burst_in(cx: &mut TestAppContext) {
+    let (view, receiver, cx) = open(cx);
+    choose(&view, cx, Selection::Pane(FAR.into()));
+    cx.simulate_keystrokes("a");
+    let mut state = opening(&view, cx);
+    state.reconnect_attempt = Some(1);
+    publish(&view, cx, state);
+    cx.update(|_, cx| view.update(cx, |view, _| view.age_pending_input()));
+    tick(&view, cx);
+    let state = browser::State {
+        reconnect_attempt: None,
+        ..up(&view, cx, FAR)
+    };
+    publish(&view, cx, state);
+    cx.simulate_keystrokes("b");
+    assert_eq!(typed(&receiver), []);
+    pause(&view, cx, OVER);
+    cx.simulate_keystrokes("c");
+    assert_eq!(typed(&receiver), [(FAR.into(), None, "c".into())]);
+}
+
+/// Anything else that blocks typing during a refused burst needs the click.
+#[gpui::test]
+fn another_cause_during_a_burst_needs_the_click(cx: &mut TestAppContext) {
+    let (view, _receiver, cx) = open(cx);
+    drop_one_key(&view, cx);
+    cx.update(|_, cx| view.update(cx, |view, cx| view.interrupt_input(cx)));
+    let state = up(&view, cx, FAR);
+    publish(&view, cx, state);
+    for _ in 0..2 {
+        pause(&view, cx, OVER);
+    }
+    assert!(read(&view, cx, |view| view.input_interrupted));
+}
+
+/// Another pane of the window on screen, chosen while the stream takes no
+/// input for a moment: keys wait for it as for any other pane.
+#[gpui::test]
+fn a_pane_of_this_window_holds_keys_while_the_stream_settles(cx: &mut TestAppContext) {
+    let (view, receiver, cx) = open(cx);
+    let mut state = up(&view, cx, OTHER);
+    publish(&view, cx, state.clone());
+    state.input_ready = false;
+    state.input_targets.clear();
+    publish(&view, cx, state);
+    receiver.try_iter().for_each(drop);
+    choose(&view, cx, Selection::Pane(FAR.into()));
+    cx.simulate_keystrokes("l enter");
+    assert_eq!(typed(&receiver), []);
+    let state = up(&view, cx, FAR);
+    publish(&view, cx, state);
+    assert_eq!(typed(&receiver), all(FAR, &["l", "Enter"]));
 }
