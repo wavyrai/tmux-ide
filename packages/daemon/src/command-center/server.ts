@@ -24,8 +24,7 @@ import { mountFleetClientStateRoute } from "./resources/fleet-client-state-route
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { existsSync, readdirSync } from "node:fs";
-import { join, dirname, basename } from "node:path";
-import { fileURLToPath } from "node:url";
+import { basename } from "node:path";
 import { Hono, type Context, type MiddlewareHandler } from "hono";
 import { streamSSE } from "hono/streaming";
 import { cors } from "hono/cors";
@@ -51,6 +50,7 @@ import { getSessionState, killSession, stopSessionMonitor } from "@tmux-ide/tmux
 import { writeConfig } from "../lib/yaml-io.ts";
 import { resolveConfig } from "../lib/resolved-config.ts";
 import { resolveProjectConfigContext } from "../lib/config-context.ts";
+import { templatesDir } from "../lib/templates-dir.ts";
 import { IdeConfigSchema } from "../schemas/ide-config.ts";
 import { getLogBuffer, subscribeLogs, type LogEntry } from "../lib/log.ts";
 import { zValidator } from "@hono/zod-validator";
@@ -2116,17 +2116,8 @@ export function createApp(options: CreateAppOptions = {}): Hono {
  * this map.
  */
 function listAvailableTemplates(): ProjectTemplate[] {
-  const __filename = fileURLToPath(import.meta.url);
-  const __dir = dirname(__filename);
-  // Repo-root templates/ — 4 levels up from packages/daemon/src/command-center/.
-  // Pre-fold this lived at <pkg>/templates (..,.. worked); post-fold the
-  // canonical templates dir is at the repo root.
-  const configuredTemplatesDir = process.env.TMUX_IDE_TEMPLATES_DIR;
-  const templatesDir =
-    configuredTemplatesDir && isAbsolute(configuredTemplatesDir)
-      ? configuredTemplatesDir
-      : join(__dir, "..", "..", "..", "..", "templates");
-  if (!existsSync(templatesDir)) return [];
+  const dir = templatesDir();
+  if (!existsSync(dir)) return [];
   const labels: Record<string, { label: string; description: string }> = {
     default: { label: "Default", description: "Single Claude pane + dev/shell row" },
     nextjs: {
@@ -2157,7 +2148,7 @@ function listAvailableTemplates(): ProjectTemplate[] {
       description: "Mission-driven layout with planner, validator, and researcher",
     },
   };
-  const entries = readdirSync(templatesDir).filter((f) => f.endsWith(".yml"));
+  const entries = readdirSync(dir).filter((f) => f.endsWith(".yml"));
   return entries
     .map((file) => {
       const id = file.replace(/\.yml$/, "");
