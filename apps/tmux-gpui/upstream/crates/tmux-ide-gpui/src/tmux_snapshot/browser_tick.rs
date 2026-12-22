@@ -153,7 +153,7 @@ impl SnapshotView {
         let poll = renderer_probe::runtime::enabled()
             || (self.browser_commands.is_some() && self.presence.unflushed())
             || self.resize_gesture.busy()
-            || self.pending_input.is_some()
+            || (self.pending_input.as_ref()).is_some_and(|held| !held.waits_unused(self))
             || self.attention.closing()
             || self.palette.closing()
             || self.graphics.store.changed_or_inflating();

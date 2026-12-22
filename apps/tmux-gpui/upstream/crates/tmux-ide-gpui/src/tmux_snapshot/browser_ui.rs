@@ -121,7 +121,12 @@ impl SnapshotView {
         }
         cx.stop_propagation();
     }
-    fn terminal_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn terminal_key(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.picker.is_some()
             || self.pane_actions.is_some()
             || self.new_session.is_some()

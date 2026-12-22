@@ -65,7 +65,7 @@ impl SnapshotView {
     }
 
     /// Takes the text typed for a pane just chosen while no pane shows.
-    fn awaited_text_input(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+    pub(super) fn awaited_text_input(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         let entity = cx.entity();
         self.switch_hold_waiting().then(|| {
             canvas(
