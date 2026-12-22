@@ -4,11 +4,11 @@
 use super::*;
 use crate::tmux_snapshot::pending_input::Target;
 
-const OLD: &str = "pane-a";
-const FAR: &str = "pane-far";
-const OTHER: &str = "pane-other";
+pub(super) const OLD: &str = "pane-a";
+pub(super) const FAR: &str = "pane-far";
+pub(super) const OTHER: &str = "pane-other";
 
-fn choice(id: &str, window: &str) -> browser::Choice {
+pub(super) fn choice(id: &str, window: &str) -> browser::Choice {
     browser::Choice {
         pane_count: None,
         id: id.into(),
@@ -20,7 +20,7 @@ fn choice(id: &str, window: &str) -> browser::Choice {
         display_name_source: None,
     }
 }
-fn ready(view: &mut SnapshotView, window_stream: bool) {
+pub(super) fn ready(view: &mut SnapshotView, window_stream: bool) {
     view.browser_state.request = view.browser_request;
     view.browser_state.input_ready = true;
     view.browser_state.presence_revision = 1;
@@ -51,7 +51,7 @@ fn region(id: &str) -> crate::tmux_snapshot::copy::Region {
     }
 }
 /// The new window's stream, up on `selected`.
-fn switched(view: &SnapshotView, selected: &str) -> browser::State {
+pub(super) fn switched(view: &SnapshotView, selected: &str) -> browser::State {
     let mut state = view.browser_state.clone();
     state.request = view.browser_request;
     state.input_ready = true;
@@ -159,9 +159,10 @@ fn keys_held_for_a_window_switch_are_dropped_when_in_doubt(cx: &mut TestAppConte
     }
 }
 
-/// A session streamed whole switches windows inside its stream: no hold.
+/// A session streamed whole switches windows inside its stream. The pane still
+/// takes no input until that window is up, so keys wait for it too (#1023).
 #[gpui::test]
-fn a_whole_session_stream_starts_no_switch_hold(cx: &mut TestAppContext) {
+fn a_whole_session_stream_holds_keys_for_the_chosen_pane(cx: &mut TestAppContext) {
     let (sender, receiver) = mpsc::sync_channel(32);
     let (view, cx) = cx.add_window_view(|w, cx| make_view(w, cx, sender));
     receiver.try_iter().for_each(drop);
@@ -169,7 +170,11 @@ fn a_whole_session_stream_starts_no_switch_hold(cx: &mut TestAppContext) {
         view.update(cx, |view, cx| {
             ready(view, false);
             view.select(Selection::Pane(FAR.into()), window, cx);
-            assert!(view.pending_input.is_none());
+            view.replace_text_in_range(None, "typed", window, cx);
+            assert!(sent(&receiver).is_empty(), "sent before the pane is up");
+            let state = switched(view, FAR);
+            view.apply_browser_state(Some(state), cx);
+            assert_eq!(sent(&receiver), [(FAR.into(), Some("b".repeat(64)))]);
         })
     });
 }
@@ -234,7 +239,7 @@ fn review_keys_typed_while_the_switch_preview_shows_reach_the_chosen_pane(cx: &m
 }
 
 /// A frame of the app's own terminal loop, the only kind that is kept up.
-fn native_frame() -> crate::tmux_snapshot::display_frame::DisplayFrame {
+pub(super) fn native_frame() -> crate::tmux_snapshot::display_frame::DisplayFrame {
     let cell = herdr_client::protocol::CellData {
         symbol: "x".into(),
         fg: 0,
@@ -264,7 +269,8 @@ fn selected_rows(view: &SnapshotView) -> Vec<String> {
 
 /// The old window stays up until the chosen one's stream is there. Meanwhile
 /// the chosen pane shows as selected from the click on, nothing typed or
-/// clicked reaches the old window's pane, and a second choice wins.
+/// clicked reaches the old window's pane, and a second choice wins: only what
+/// was typed after it is sent, to its pane.
 #[gpui::test]
 fn the_old_window_stays_up_read_only_with_the_chosen_pane_selected(cx: &mut TestAppContext) {
     let (sender, receiver) = mpsc::sync_channel(32);
@@ -296,7 +302,11 @@ fn the_old_window_stays_up_read_only_with_the_chosen_pane_selected(cx: &mut Test
                 view.replace_text_in_range(None, "typed", window, cx);
                 assert!(sent(&receiver).is_empty(), "typed into the old window");
             }
-            let state = switched(view, "pane-third");
+            let mut state = switched(view, "pane-third");
+            state.input_targets.push(Target {
+                id: "pane-third".into(),
+                token: "d".repeat(64),
+            });
             view.apply_browser_state(
                 Some(browser::State {
                     switching_to: None,
@@ -305,7 +315,8 @@ fn the_old_window_stays_up_read_only_with_the_chosen_pane_selected(cx: &mut Test
                 cx,
             );
             assert_eq!(selected_rows(view), ["pane-third"]);
-            assert!(sent(&receiver).is_empty(), "typed keys were sent later");
+            let third = ("pane-third".into(), Some("d".repeat(64)));
+            assert_eq!(sent(&receiver), [third], "typed for the first choice too");
         })
     });
 }

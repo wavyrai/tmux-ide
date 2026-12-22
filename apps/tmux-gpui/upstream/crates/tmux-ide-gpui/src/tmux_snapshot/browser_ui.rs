@@ -154,14 +154,21 @@ impl SnapshotView {
         }
         self.cancel_tab_focus_restore();
         self.cancel_tab_selection_restore();
-        // A split's hold takes keys while its stream is re-issued; so does
-        // the hold of a reconnect that only just began.
+        if self.repeats_refused_key(event, cx) {
+            cx.stop_propagation();
+            return;
+        }
+        // A split's hold takes keys while its stream is re-issued; so do the
+        // hold of a pane or session just chosen, and of a reconnect that only
+        // just began.
         if (self.browser_state.retained_preview
             && !self.split_hold_waiting()
+            && !self.switch_hold_waiting()
             && !self.reconnect_hold_takes_keys())
             || (self.resize_gesture.busy() && self.divider.is_none())
         {
             self.refuse_key(!event.keystroke.modifiers.platform, cx);
+            self.key_was_refused(event);
             cx.stop_propagation();
             return;
         }
@@ -192,10 +199,13 @@ impl SnapshotView {
             && !local_scroll
             && !self.offer_terminal_input(cx)
         {
+            self.key_was_refused(event);
             cx.stop_propagation();
             return;
         }
-        if (!self.presence.ready() && !self.focus_reclaim_ready()) || self.frame.is_none() {
+        if !self.switch_hold_waiting()
+            && ((!self.presence.ready() && !self.focus_reclaim_ready()) || self.frame.is_none())
+        {
             return;
         }
         let key = &event.keystroke;
@@ -351,7 +361,7 @@ impl SnapshotView {
         {
             super::renderer_probe::runtime::rejected();
             if terminal {
-                self.interrupt_input(cx);
+                self.refuse_typing(cx);
             }
             return;
         }
@@ -364,7 +374,10 @@ impl SnapshotView {
             return;
         }
         // Typing into a pane makes a copy from it the user's doing (remote copy).
-        if terminal && let Some(pane) = self.browser_state.selected_pane.as_deref() {
+        if terminal
+            && !self.switch_hold_waiting()
+            && let Some(pane) = self.browser_state.selected_pane.as_deref()
+        {
             let now = cx.background_executor().now();
             let session = self.browser_state.remote_copy.session.as_deref();
             self.remote_copy.note_input(session, pane, now);
@@ -382,6 +395,9 @@ impl SnapshotView {
             id,
             input,
         };
+        if terminal {
+            self.typing.reached_pane();
+        }
         if self
             .browser_commands
             .as_ref()
@@ -474,6 +490,7 @@ impl SnapshotView {
         // Keep failures and developer diagnostics visible without rearming input.
         let quiet_window_transition = self.browser_state.retained_preview
             && self.browser_state.status == "Switching window…"
+            && !self.typing.notice()
             && !self.developer_mode.enabled;
         let show_status = !quiet_window_transition
             && super::status_presentation::visible(

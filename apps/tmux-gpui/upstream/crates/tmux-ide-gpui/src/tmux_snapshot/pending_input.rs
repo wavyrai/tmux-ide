@@ -53,9 +53,9 @@ enum Kind {
     /// Typed while a dropped stream is put back: the target is the same pane,
     /// under the token its new stream gives it (`reconnect.rs`).
     Reconnect(reconnect::Hold),
-    /// Typed after choosing a pane of another window of a session streamed by
-    /// window (#806): the target is that pane, under the token its window's
-    /// new stream gives it (`window_switch.rs`).
+    /// Typed after choosing a pane of another window (#806) or a session
+    /// (#1023): the target is that pane, or the one the session opens on,
+    /// under the token its new stream gives it (`window_switch.rs`).
     Switch(window_switch::Hold),
     /// Typed while a window shown again waits for its fresh state: the target
     /// is the pane selected when it is up (`reveal.rs`).
@@ -129,21 +129,25 @@ impl Pending {
             || matches!(&self.kind, Kind::Switch(hold) if hold.waiting());
         !matches!(&self.kind, Kind::Split(hold) if hold.failed())
             && !matches!(&self.kind, Kind::Switch(hold) if hold.failed())
-            && self.started.elapsed() < self.limit()
+            && (matches!(&self.kind, Kind::Switch(hold) if hold.delivering)
+                || self.started.elapsed() < self.limit())
             && self.request == view.browser_request
             && (waiting || view.browser_state.selected_pane.as_ref() == Some(&self.id))
-            && view.browser_state.selected_session.as_ref() == Some(&self.session)
+            && match &self.kind {
+                Kind::Switch(hold) => self.switch_session(hold, view),
+                _ => view.browser_state.selected_session.as_ref() == Some(&self.session),
+            }
             && match self.kind {
                 Kind::Selection
                 | Kind::Viewport { .. }
                 | Kind::History { .. }
                 | Kind::Split(_)
-                | Kind::Switch(_)
                 | Kind::Reconnect(_)
                 | Kind::Reveal(_) => {
                     view.browser_state.presence_revision == self.presence && view.presence.ready()
                 }
-                Kind::Focus => {
+                // A stream that still connects reports an older revision.
+                Kind::Focus | Kind::Switch(_) => {
                     view.presence.queued_active_revision() == Some(self.presence)
                         && view.browser_state.presence_revision <= self.presence
                 }
@@ -234,7 +238,7 @@ impl SnapshotView {
         {
             self.pending_input = None;
         } else if self.pending_input.is_some() {
-            self.interrupt_input(cx);
+            self.refuse_typing(cx);
         }
     }
     pub(super) fn expire_pending_input(&mut self, cx: &mut Context<Self>) {
@@ -259,7 +263,7 @@ impl SnapshotView {
             if (self.pending_input.as_ref()).is_some_and(|p| matches!(p.kind, Kind::Reconnect(_))) {
                 self.connection.keys_not_sent += 1;
             }
-            self.interrupt_input(cx);
+            self.refuse_typing(cx);
         }
     }
     pub(super) fn flush_pending_input(&mut self, cx: &mut Context<Self>) {
@@ -315,7 +319,11 @@ impl SnapshotView {
                 return;
             };
             match sender.try_send(command) {
-                Ok(()) => pending.reconnect_delivering(),
+                Ok(()) => {
+                    pending.reconnect_delivering();
+                    pending.switch_delivering();
+                    self.typing.reached_pane();
+                }
                 Err(std::sync::mpsc::TrySendError::Full(command)) => {
                     // Retain only never-dispatched input, with its original deadline.
                     let browser::Command::Input { input, .. } = command else {

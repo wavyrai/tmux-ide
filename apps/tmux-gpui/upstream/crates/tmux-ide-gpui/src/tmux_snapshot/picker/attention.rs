@@ -208,6 +208,7 @@ impl SnapshotView {
         self.attention.active = None;
         self.picker = None;
         self.browser_request = pending.request;
+        self.typing.opens(self.browser_request);
         true
     }
     pub(in crate::tmux_snapshot) fn open_attention(

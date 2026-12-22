@@ -180,7 +180,7 @@ impl SnapshotView {
                 };
                 self.cancel_pointer();
                 self.pointer.serial = self.pointer.serial.saturating_add(1);
-                self.input_interrupted = false;
+                self.clear_input_latch();
                 self.clear_selection(cx);
                 self.pointer.held = Some((self.pointer.serial, btn, lease.clone()));
                 self.pointer.serial
@@ -249,7 +249,7 @@ impl SnapshotView {
         self.cancel_tab_selection_restore();
         if self.browser_state.retained_preview || self.resize_gesture.busy() {
             self.cancel_pointer();
-            self.interrupt_input(cx);
+            self.refuse_typing(cx);
             return;
         }
         if self.picker.is_some() || self.pane_actions.is_some() || self.new_session.is_some() {
@@ -307,13 +307,17 @@ impl SnapshotView {
                 && event.modifiers == Modifiers::default()
                 && self.focus_click_matches_selected(event.position)
             {
-                self.input_interrupted = false;
+                self.clear_input_latch();
                 self.terminal_focus.focus(window, cx);
                 return;
             }
             // An unresolved target change must not leave the old pane armed for typing.
-            self.interrupt_input(cx);
-            return;
+            // Output alone moves no pane: choosing another one needs no exact paint.
+            if !input_ready || event.modifiers != Modifiers::default() || !self.same_painted_focus()
+            {
+                self.interrupt_input(cx);
+                return;
+            }
         }
         let (Some((bounds, _)), Some(width)) = (self.input_geometry, self.input_cell_width) else {
             self.interrupt_input(cx);
@@ -336,12 +340,15 @@ impl SnapshotView {
         if let Some(id) = id {
             if self.browser_state.selected_pane.as_ref() != Some(&id) {
                 if input_ready {
+                    // The click ends any block, and what is typed from here
+                    // on is for the pane it chose.
+                    self.clear_input_latch();
                     self.select(Selection::Pane(id), window, cx);
                 }
             } else {
                 // Copying history is local; it cannot re-arm terminal input.
                 if input_ready {
-                    self.input_interrupted = false;
+                    self.clear_input_latch();
                 }
                 self.discard_composition(cx);
                 let (x, y) = (

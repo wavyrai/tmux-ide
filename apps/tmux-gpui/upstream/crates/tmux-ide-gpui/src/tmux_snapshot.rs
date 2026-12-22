@@ -85,6 +85,7 @@ mod terminal_links;
 mod terminal_render;
 #[cfg(test)]
 mod tests;
+mod typing_burst;
 #[cfg(feature = "visual-capture")]
 pub(crate) mod visual_capture;
 mod welcome;
@@ -375,6 +376,7 @@ fn show_owned(
                         browsing: browser.is_some(),
                         terminal_focus: cx.focus_handle(),
                         input_interrupted: false,
+                        typing: Default::default(),
                         pending_input: None,
                         picker: None,
                         attention: Default::default(),
@@ -478,6 +480,8 @@ struct SnapshotView {
     header_controls: pane_chrome::Controls,
     terminal_focus: FocusHandle,
     input_interrupted: bool,
+    /// Typing refused only until the burst it belongs to is over.
+    typing: typing_burst::Burst,
     pending_input: Option<pending_input::Pending>,
     picker: Option<picker::Picker>,
     attention: picker::attention::Owner,

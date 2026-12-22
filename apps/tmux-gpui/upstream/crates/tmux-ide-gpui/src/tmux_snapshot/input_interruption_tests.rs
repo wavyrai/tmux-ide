@@ -294,6 +294,8 @@ mod historical_selection_tests;
 #[path = "terminal_links/pointer_tests.rs"]
 mod terminal_link_pointer_tests;
 
+#[path = "input_interruption_tests/chosen_pane_typing.rs"]
+mod chosen_pane_typing;
 #[path = "input_interruption_tests/reconnect_hold.rs"]
 mod reconnect_hold;
 #[path = "input_interruption_tests/reconnect_hold_bounds.rs"]

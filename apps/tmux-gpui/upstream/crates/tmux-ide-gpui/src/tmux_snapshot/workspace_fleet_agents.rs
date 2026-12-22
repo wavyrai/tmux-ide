@@ -222,6 +222,7 @@ impl SnapshotView {
             self.workspace_fleet_agents.pending = None;
         } else if state.request == p.request {
             self.browser_request = p.request;
+            self.typing.opens(self.browser_request);
             self.workspace_fleet_agents.pending = None;
             self.pending_session_open = None;
             self.header_controls = Default::default();

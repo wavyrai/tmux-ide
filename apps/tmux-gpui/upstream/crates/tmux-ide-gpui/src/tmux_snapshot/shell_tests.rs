@@ -98,6 +98,7 @@ fn browser_fixture(
         browsing: true,
         terminal_focus: cx.focus_handle(),
         input_interrupted: true,
+        typing: Default::default(),
         pending_input: None,
         picker: None,
         attention: Default::default(),
