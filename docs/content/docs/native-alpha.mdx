@@ -32,6 +32,14 @@ discovers it from the standard native installation. The pane header provides
 back/forward, reload/stop and a Cmd-L address editor. The optional upstream
 `action` automation helper is not bundled.
 
+In 0.1.26 (not released yet), a session with many panes opens faster, because the app loads only
+the window on screen and loads another window when you first open it. The old window stays up
+until the new one is ready. This way of loading needs CLI/daemon 2.9.32 or later on the machine
+that runs tmux, this Mac or a remote one. With an older one, the app loads sessions as 0.1.25 does.
+The app also no longer closes a working SSH connection when the Mac's network changes, and no
+longer uses a full CPU core in the background after an SSH connection drops. Those two fixes work
+with older daemons too. See the [2.9.32 release notes](/docs/release-2-9-32).
+
 In 0.1.25, Cmd-V with a screenshot and no text on the clipboard, or a file dropped on
 the selected terminal pane, puts it on that pane's machine and pastes its path, so a coding
 agent there can open it. It needs CLI/daemon 2.9.31 or later on that machine; with an
