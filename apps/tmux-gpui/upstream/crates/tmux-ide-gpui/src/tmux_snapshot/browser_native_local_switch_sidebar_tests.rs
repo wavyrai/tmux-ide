@@ -264,9 +264,122 @@ fn only_the_session_that_was_open_stays_marked_open() {
     local.publish().unwrap();
     assert!(marked(&catalogs(&events).pop().unwrap()).is_empty());
 
+    // Home, then the same session again: not open before it is up.
     let (mut local, events, _) = at_rest();
-    local.cancel().unwrap();
-    drain(&events);
+    local.home(9).unwrap();
+    assert!(marked(&catalogs(&events).pop().unwrap()).is_empty());
+    local.state.selected_session = Some(live(SMALL));
     local.publish().unwrap();
     assert!(marked(&catalogs(&events).pop().unwrap()).is_empty());
+}
+
+/// The stream dropped, its tunnel too, and the window is behind others, where
+/// a stream that is back takes no input. Through every try, a daemon that
+/// came back with new ids included, the open session stays listed once.
+#[test]
+fn a_reconnect_lists_the_open_session_once_with_its_panes() {
+    use crate::tmux_snapshot::browser::native_transport::hold::Hold;
+    for restarted in [false, true] {
+        for foreground in [true, false] {
+            let (mut local, events, mut state) = at_rest();
+            let labels = |state: &State| -> Vec<String> {
+                (sidebar::rows(state).into_iter())
+                    .filter(|row| row.agent.is_none() && row.label != "Agent activity")
+                    .map(|row| row.label)
+                    .collect()
+            };
+            let before = labels(&state);
+            let mut hold = Hold::new(true);
+            hold.observe(&state);
+            hold.begin(&state, false);
+            state.frame = None;
+            state.input_ready = false;
+            let what = format!("restarted {restarted}, in front {foreground}");
+            let shown = hold.publication(&state);
+            assert_eq!(drawn(&shown), drawn(&state), "{what}: the drop");
+            local.foreground = foreground;
+            let check = |hold: &mut Hold, states: Vec<State>, when: &str| {
+                assert!(!states.is_empty(), "{what}: {when}");
+                for next in states {
+                    let shown = hold.publication(&next);
+                    assert!(shown.retained_preview, "{what}: {when}");
+                    let rows = labels(&shown);
+                    // An agent's name goes with its roster; the pane stays.
+                    let same = rows.iter().zip(&before).all(|(now, then)| {
+                        now == then || (now.as_str(), then.as_str()) == ("Shell 1", "Reviewer")
+                    });
+                    assert!(
+                        same && rows.len() == before.len(),
+                        "{what}: {when}: {rows:?}"
+                    );
+                }
+            };
+            let mut scope = local.active.as_ref().unwrap().target.scope.clone();
+            local.reconnect_start().unwrap();
+            check(&mut hold, catalogs(&events), "the drop");
+            // The daemon does not answer; the sessions are read again.
+            for _ in 0..2 {
+                local.reconnect_retry(reconnect::Failure::Other).unwrap();
+                local.reconnect_now(local.state.request).unwrap();
+                local.reconnect_tick().unwrap();
+                check(&mut hold, catalogs(&events), "a try");
+            }
+            let mut catalog = catalog(3);
+            if restarted {
+                scope.generation = uuid::Uuid::new_v4().to_string();
+            }
+            catalog.servers = vec![ServerRegistration::Online {
+                label: "Test".into(),
+                scope: scope.clone(),
+            }];
+            catalog.sessions[0].scope = scope;
+            local.stage = None;
+            local.submitted = false;
+            local.receive_catalog(catalog, true).unwrap();
+            check(&mut hold, catalogs(&events), "the sessions are back");
+            answer(&mut local, 20);
+            issue(&mut local);
+            check(&mut hold, catalogs(&events), "the stream is asked for");
+            notice(&mut local, whole(), None);
+            local.publish().unwrap();
+            let mut back = catalogs(&events).pop().unwrap();
+            paint(&mut back);
+            back.input_ready = foreground;
+            let shown = hold.publication(&back);
+            assert!(!shown.retained_preview);
+            let rows = labels(&shown);
+            assert_eq!(rows.len(), before.len(), "{what}: back: {rows:?}");
+            assert_eq!(rows.iter().filter(|row| *row == SMALL).count(), 1);
+            assert_eq!(rows[0], SMALL, "{what}: it still leads");
+        }
+    }
+}
+
+/// A machine that is away says so while its session's stream reconnects, and
+/// none of its sessions leads anywhere, the open one included.
+#[test]
+fn a_machine_that_is_away_keeps_its_words_and_gets_no_target() {
+    use crate::tmux_snapshot::browser::native_transport::hold::Hold;
+    let (_local, _events, mut state) = at_rest();
+    let mut hold = Hold::new(true);
+    hold.observe(&state);
+    hold.begin(&state, false);
+    state.frame = None;
+    state.input_ready = false;
+    let group = &mut state.fleet.as_mut().unwrap().groups[0];
+    group.state = fleet::Phase::Disconnected;
+    let since = Instant::now() - Duration::from_secs(20);
+    group.away = Some((since, std::time::SystemTime::now()));
+    let rows = sidebar::rows(&hold.publication(&state));
+    let small: Vec<_> = rows.iter().filter(|row| row.label == SMALL).collect();
+    assert_eq!(small.len(), 1);
+    assert_eq!(small[0].aside.as_deref(), Some("away"));
+    assert!(rows.iter().all(|row| !matches!(
+        row.target,
+        Some(
+            sidebar::Target::FleetSession { .. }
+                | sidebar::Target::Session(_)
+                | sidebar::Target::FleetAgent { .. }
+        )
+    )));
 }

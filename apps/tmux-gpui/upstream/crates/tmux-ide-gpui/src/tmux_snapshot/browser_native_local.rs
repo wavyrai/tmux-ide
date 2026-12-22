@@ -400,7 +400,6 @@ impl Local {
         // A quiet try under way ends too: what follows is not its answer
         // (#853 review, A8: a machine selected meanwhile).
         self.home.quiet = Default::default();
-        self.preferences.visits.forget();
         self.forget_agents();
         self.drop_link()
     }
@@ -521,6 +520,7 @@ impl Local {
         // Another session may have panes with the same ids.
         if self.state.selected_session.as_ref() == Some(&target.live) {
             self.remember_panes();
+            self.mark_reopened(&target)?;
         } else {
             self.listed_panes.clear();
         }

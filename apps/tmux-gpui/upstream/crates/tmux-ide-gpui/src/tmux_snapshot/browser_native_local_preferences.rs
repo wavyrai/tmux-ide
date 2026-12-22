@@ -167,12 +167,13 @@ impl Gate {
 }
 impl Local {
     /// The fleet entry to mark open.
-    fn marked_session(&self) -> Option<String> {
-        let selected = self.state.selected_session.as_deref();
-        self.preferences
-            .visits
-            .marked_key(selected)
-            .map(str::to_owned)
+    fn marked_session(&mut self) -> Option<String> {
+        let visits = &mut self.preferences.visits;
+        let Some(selected) = &self.state.selected_session else {
+            visits.forget();
+            return None;
+        };
+        visits.marked_key(selected).map(str::to_owned)
     }
     pub(super) fn published_preferences(&mut self, state: &mut State) {
         let Some(fleet) = &mut state.fleet else {
@@ -244,10 +245,10 @@ impl Local {
         Ok(())
     }
     pub(super) fn preference_projection(&mut self) -> Result<(), Error> {
+        let active = self.marked_session();
         let Some(identity) = &self.catalog_identity else {
             return Ok(());
         };
-        let active = self.marked_session();
         if let Some(fleet) = &mut self.state.fleet {
             self.preferences.project(
                 fleet,

@@ -25,13 +25,13 @@ impl<Owner: Clone + PartialEq> Visits<Owner> {
     }
     /// The key of the session to mark open: the attached one, else the last
     /// one while it is still `selected` and its next stream is on the way.
-    pub(super) fn marked_key(&self, selected: Option<&str>) -> Option<&str> {
+    pub(super) fn marked_key(&self, selected: &str) -> Option<&str> {
         self.active_key().or_else(|| {
             let (live, key) = self.last.as_ref()?;
-            (selected == Some(live)).then_some(key)
+            (selected == live).then_some(key)
         })
     }
-    /// The machine or its sessions are read afresh: none is known to be open.
+    /// No session is open: Home, a refresh, another machine, a stop.
     pub(in super::super) fn forget(&mut self) {
         self.last = None;
     }
@@ -94,6 +94,17 @@ impl Gate {
     }
 }
 impl Local {
+    /// The open session is opened again. A daemon that restarted lists it
+    /// under another key: the mark follows it.
+    pub(in super::super) fn mark_reopened(&mut self, target: &Target) -> Result<(), Error> {
+        if let (Some(identity), Some((live, key))) =
+            (&self.catalog_identity, &mut self.preferences.visits.last)
+            && *live == target.live
+        {
+            *key = identity.session_key(&self.machine_id, &target.scope, live, false)?;
+        }
+        Ok(())
+    }
     pub(in super::super) fn accept_visit(&mut self) -> Result<(), Error> {
         let (Some(identity), Some(route)) = (&self.catalog_identity, &self.active) else {
             return Ok(());
