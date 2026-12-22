@@ -128,6 +128,10 @@ struct Local {
     resume: Option<resume::Resume>,
     /// #978: the route Home parked, and the open route that may be parked.
     park: park::Park,
+    /// The open session's panes as last listed, by id: a pane chosen while an
+    /// open runs is still known, and a new stream's panes keep their names
+    /// (#1013) until its layout arrives.
+    listed_panes: BTreeMap<String, Choice>,
 }
 /// What a remote copy must come from: this machine, and the tmux session of
 /// the open route as the catalog names it by the route's live id. The daemon
@@ -286,6 +290,7 @@ fn generation(
         selected_profile: None,
         resume: None,
         park: Default::default(),
+        listed_panes: Default::default(),
     };
     if let Some(seen) = seen {
         local.resume_from(seen);
@@ -512,9 +517,15 @@ impl Local {
         for entry in aliases {
             self.targets.insert(entry.live.clone(), entry);
         }
+        // Another session may have panes with the same ids.
+        if self.state.selected_session.as_ref() == Some(&target.live) {
+            self.remember_panes();
+        } else {
+            self.listed_panes.clear();
+        }
+        self.state.panes.clear();
         self.state.selected_session = Some(target.live.clone());
         self.state.selected_pane = None;
-        self.state.panes.clear();
         if let Some(parked) = resumed {
             self.republish_kept_agents();
             return self.resumed(parked);

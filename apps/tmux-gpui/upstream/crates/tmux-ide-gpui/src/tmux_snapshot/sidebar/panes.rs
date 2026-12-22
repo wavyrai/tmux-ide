@@ -79,7 +79,7 @@ fn pane_row(state: &browser::State, session: &str, pane: &browser::Choice, depth
     Row {
         label: label(state, pane, agent),
         chat: badge.is_some() || agent.is_some_and(|a| a.chat.is_some()),
-        selected: state.selected_pane.as_ref() == Some(&pane.id),
+        selected: state.chosen_pane() == Some(pane.id.as_str()),
         target: Some(Target::Pane {
             session: session.to_owned(),
             id: pane.id.clone(),
@@ -96,8 +96,7 @@ pub(super) fn rows(state: &browser::State, depth: u8) -> Vec<Row> {
         return Vec::new();
     };
     // The same windows, in the same order, the titlebar's tabs used to show.
-    let windows =
-        crate::tmux_snapshot::navigation::windows(&state.panes, state.selected_pane.as_deref());
+    let windows = crate::tmux_snapshot::navigation::windows(&state.panes, state.chosen_pane());
     let mut out = Vec::new();
     for window in &windows {
         // A subheading only when there is more than one window. It is a

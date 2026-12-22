@@ -376,3 +376,71 @@ fn a_stream_issued_for_another_choice_or_while_inactive_is_issued_again() {
         assert!(local.active.is_none());
     }
 }
+
+/// Panes of two other windows chosen in quick succession: the second choice
+/// arrives while the first one's open has cleared the pane list, or after its
+/// issue narrowed the list to the first window. Each opens on the pane chosen,
+/// so fast clicks end on the last one.
+#[test]
+fn a_second_choice_during_an_open_opens_on_the_last_pane_chosen() {
+    let (mut local, _events) = loaded(3);
+    let windows = vec![
+        win("window.a", false, 0..10),
+        win("window.b", true, 10..20),
+        win("window.c", false, 20..30),
+    ];
+    opened(&mut local, Some(windows.clone()), None);
+    local.state.panes = panes(30)
+        .into_iter()
+        .map(|id| Choice {
+            label: id.clone(),
+            id,
+            pane_count: None,
+            window_id: None,
+            browser_icon: None,
+            display_name_source: None,
+            window_label: None,
+            largest_window: None,
+        })
+        .collect();
+    local.stage = None;
+    let first = local.state.request + 1;
+    let choose = |local: &mut Local, request: u64, id: &str| {
+        local
+            .command(Command::Pane {
+                request,
+                id: id.into(),
+            })
+            .unwrap();
+        let Some(Stage::Open { preferred, .. }) = &local.stage else {
+            panic!("the choice of {id} was dropped");
+        };
+        assert_eq!(preferred.as_deref(), Some(id));
+        assert_eq!(local.state.request, request);
+    };
+    choose(&mut local, first, "pane.p3");
+    // The first open has cleared the list: the next choice still opens.
+    assert!(local.state.panes.is_empty());
+    choose(&mut local, first + 1, "pane.p25");
+    // After an issue the list holds one window's panes only.
+    let Some(Stage::Open { target, preferred }) = local.stage.take() else {
+        unreachable!();
+    };
+    local
+        .completed(
+            Stage::Open { target, preferred },
+            CatalogResult::Opened {
+                workspace_name: "fixture".into(),
+                panes: panes(30),
+                windows: Some(windows),
+            },
+        )
+        .unwrap();
+    assert_eq!(issued(&local).0.as_deref(), Some("window.c"));
+    local.stage = None;
+    local
+        .state
+        .panes
+        .retain(|pane| pane.id.as_str() >= "pane.p20");
+    choose(&mut local, first + 2, "pane.p4");
+}

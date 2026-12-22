@@ -74,6 +74,7 @@ fn fixture() -> Local {
         selected_profile: None,
         resume: None,
         park: Default::default(),
+        listed_panes: Default::default(),
     }
 }
 fn observed(revision: u64) -> BrowserState {

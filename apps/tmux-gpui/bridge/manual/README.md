@@ -28,3 +28,4 @@ from the repository root with `node --import tsx apps/tmux-gpui/bridge/manual/<f
 - `native-visual-smoke.mjs`: visual capture of the native app; `--prepare-only` only prepares the tmux screen.
 - `native-window-nav-smoke.mjs`: GUI window navigation with a narrow window and long labels.
 - `packaged-app-smoke.mjs`: type into a packaged app and check the pane capture.
+- `route-probe-daemon.ts`: the daemon's HTTP routes from a named checkout, started by the ignored Rust test `a_reset_keeps_a_route_to_the_real_daemon_until_it_is_replaced` (#1012). `TMUX_IDE_TEST_ROUTE_DAEMON` names this checkout, or an older release's with its packages installed.

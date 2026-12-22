@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { probeRouteError, probeStart } from "./route.mjs";
+import { probeManyPaneError, probeRouteError, probeStart } from "./route.mjs";
 
 const fields = {
   daemonRecordPath: "/fleet/daemon.json",
@@ -38,4 +38,15 @@ test("a probe that took another route than asked, or named none, is a run error"
   );
   assert.match(probeRouteError("ssh", { type: "ready", panes: 4, openMs: 100 }), /named no route/);
   assert.match(probeRouteError("ssh", null), /named no route/);
+});
+
+test("a probe in the other mode than the run asked for is a run error (#1004)", () => {
+  const ready = (manyPane) => ({ type: "ready", panes: 4, openMs: 100, route: "local", manyPane });
+  assert.equal(probeManyPaneError(true, ready(true)), null);
+  assert.equal(probeManyPaneError(false, ready(false)), null);
+  assert.equal(probeManyPaneError(false, ready(undefined)), null);
+  assert.match(probeManyPaneError(true, ready(false)), /no capability 126/);
+  assert.match(probeManyPaneError(true, ready(undefined)), /no capability 126/);
+  assert.match(probeManyPaneError(true, null), /no capability 126/);
+  assert.match(probeManyPaneError(false, ready(true)), /did not ask/);
 });

@@ -1,10 +1,27 @@
 import { describe, expect, it } from "vitest";
 
+import cases from "./capability-request.cases.json" with { type: "json" };
 import { createApp } from "./server.ts";
 
 const OWNER = "capability-owner";
 
 describe("daemon capability negotiation", () => {
+  // The Mac app's SSH route check sends the first case. Its Rust tests hold their
+  // fake daemon to this same file (tmux_ssh/fake_daemon.rs, #1012).
+  it.each(cases)("answers $name with $status", async ({ method, bearer, body, status }) => {
+    const app = createApp({ remoteAccess: { ownerToken: OWNER } });
+    const token = bearer === "owner" ? OWNER : bearer;
+    const response = await app.request("http://localhost/api/v2/capabilities", {
+      method,
+      headers: {
+        "Content-Type": "application/json",
+        ...(token === null ? {} : { Authorization: `Bearer ${token}` }),
+      },
+      body,
+    });
+    expect(response.status).toBe(status);
+  });
+
   it("requires private owner authority", async () => {
     const app = createApp({ remoteAccess: { ownerToken: OWNER } });
     const response = await app.request("http://localhost/api/v2/capabilities", {

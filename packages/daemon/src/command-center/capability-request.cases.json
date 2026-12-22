@@ -1,0 +1,22 @@
+[
+  { "name": "the app's request", "method": "POST", "bearer": "owner", "body": "{}", "status": 200 },
+  { "name": "GET", "method": "GET", "bearer": "owner", "body": null, "status": 404 },
+  { "name": "PUT", "method": "PUT", "bearer": "owner", "body": "{}", "status": 404 },
+  { "name": "no bearer", "method": "POST", "bearer": null, "body": "{}", "status": 401 },
+  {
+    "name": "another daemon's bearer",
+    "method": "POST",
+    "bearer": "other",
+    "body": "{}",
+    "status": 401
+  },
+  { "name": "no body", "method": "POST", "bearer": "owner", "body": "", "status": 400 },
+  { "name": "not an object", "method": "POST", "bearer": "owner", "body": "[]", "status": 400 },
+  {
+    "name": "an unknown field",
+    "method": "POST",
+    "bearer": "owner",
+    "body": "{\"probe\":1}",
+    "status": 400
+  }
+]

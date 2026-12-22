@@ -178,6 +178,8 @@ fn route_answer(line: &str) -> (u16, Value) {
         (200, opened())
     } else if line.contains("/inventory/") {
         (200, inventory())
+    } else if line.starts_with("POST /api/v2/capabilities?") {
+        (200, json!({"status":"ok","capabilities":{}}))
     } else {
         (500, json!({}))
     }
@@ -334,18 +336,28 @@ fn a_daemon_that_attaches_opens_inventories_and_issues_in_one_request() {
     assert!(handoff.remote_peer.is_some() && handoff.local_images.is_none());
     assert!(handoff.upgrade.redeem_in_upgrade);
     assert!(handoff.upgrade.prepared.is_some());
-    // One request on the HTTP lane; the stream's socket was proven on its own.
+    // One attach on the HTTP lane, after the one capabilities request a daemon
+    // instance gets (#1004); the stream's socket was proven on its own.
     let seen = drained(&requests);
     let lanes: Vec<_> = seen
         .iter()
         .filter(|(_, l)| !l.starts_with("GET /identity "))
         .collect();
-    assert_eq!(lanes.len(), 1, "{seen:?}");
-    assert!(lanes[0].1.contains(&format!("/sessions/{LIVE}/attach ")));
+    assert_eq!(lanes.len(), 2, "{seen:?}");
+    assert!(lanes[0].1.contains("/capabilities?manyPane=1 "));
+    assert!(lanes[1].1.contains(&format!("/sessions/{LIVE}/attach ")));
     assert!(
         seen.iter()
             .any(|(i, l)| *i != lanes[0].0 && l.starts_with("GET /identity "))
     );
+    // The next attach to the same daemon instance is one request.
+    client.attach_session(LIVE, Some("pane.b"), 24).unwrap();
+    let again = drained(&requests);
+    let again: Vec<_> = (again.iter())
+        .filter(|(_, l)| !l.starts_with("GET /identity "))
+        .collect();
+    assert_eq!(again.len(), 1, "{again:?}");
+    assert!(again[0].1.contains("/attach "));
     let body = bodies.lock().unwrap()[0].clone();
     assert_eq!(
         (
@@ -499,11 +511,12 @@ fn an_attach_answered_404_falls_back_to_the_open_and_the_inventory() {
         .filter(|(_, l)| !l.starts_with("GET /identity "))
         .map(|(_, l)| l)
         .collect();
-    assert_eq!(lanes.len(), 3, "{lanes:?}");
+    assert_eq!(lanes.len(), 4, "{lanes:?}");
     assert!(
-        lanes[0].contains("/attach ")
-            && lanes[1].contains("/open ")
-            && lanes[2].contains("/inventory/")
+        lanes[0].contains("/capabilities?manyPane=1 ")
+            && lanes[1].contains("/attach ")
+            && lanes[2].contains("/open ")
+            && lanes[3].contains("/inventory/")
     );
     let handoff = client
         .issue_terminal(&TerminalSelection {

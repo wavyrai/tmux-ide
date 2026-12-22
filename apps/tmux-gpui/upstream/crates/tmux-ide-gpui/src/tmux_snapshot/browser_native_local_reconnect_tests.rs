@@ -62,6 +62,7 @@ fn fixture() -> (Local, mpsc::Receiver<Incoming>) {
             selected_profile: None,
             resume: None,
             park: Default::default(),
+            listed_panes: Default::default(),
         },
         receiver,
     )

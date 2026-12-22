@@ -2,6 +2,36 @@
 
 All notable changes to this project will be documented in this file.
 
+## 2.9.32
+
+Many panes (Mac app 0.1.26 with daemon 2.9.32):
+
+- The Mac app loads only the window on screen when it opens a session (#975, #1004). 2.9.31 loads every pane, in sessions of up to 24. The four panes you saw last stay up to date in the background, and the daemon sends no output for the other hidden panes. A session of 24 panes in 6 windows opened in about 0.35 s on one Mac, against 1.25 s in the same build with the new mode off, and in 0.9 s against 1.7 s over SSH with a 100 ms round trip.
+- The mode is on by itself when the machine that runs tmux, local or remote, has daemon 2.9.32. With an older daemon the app loads sessions the old way, and an older app works with the new daemon as before. There is no setting.
+- The first visit to a window waits for its panes to load. In the same build and test that took 264 ms with the mode on and 236 ms with it off, and 657 ms against 532 ms over SSH.
+- Going Home and back within a minute keeps the session's connection open (#978). In a benchmark with 24 panes, half of them printing all the time, back after 1 second at Home took 43 and 62 ms in two runs, against 427 ms with 2.9.31's app and daemon code. After 15 seconds it took about 0.6 s. After a dropped connection that returns within a minute, the app fetches only what changed.
+- A pane that fails shows a note in its header and is opened again by itself (#976). The other panes keep running.
+- Over SSH, pane output is compressed (#991). In a test with two panes scrolling at 100 lines a second, the new mode used 25 KB/s with compression and 442 KB/s without. That output was regular text; other output shrinks less.
+- A pane that prints without a pause ends on the right screen when it stops (#993, #980). With 2.9.31 it could stay on old output.
+- The daemon sends session, agent and saved-machine changes to Home and the sidebar as they happen, on every tmux server it manages (#979). An idle app makes no requests.
+
+Mac app 0.1.26, with any daemon:
+
+- The app no longer closes a working SSH connection when the Mac's network changes (#1012). Its check asked the daemon for something the daemon doesn't serve, so the check always failed and the session dropped for about a second. The fix is in the app, so it also helps with remote machines still on 2.9.31.
+- The app no longer uses a full CPU core in the background at Home after an SSH connection drops (#1009).
+- Switching to another window keeps the old window on screen, read-only, until the new one is ready, for at most 2 s (#1004). In tests without this, the terminal area stayed empty for 0.2 to 0.5 s. The pane you chose shows as selected at once, and fast clicks end on the last one.
+- The app sends typed keys before it reads more output, so a pane that prints all the time does not hold them up (#977).
+
+Daemon and CLI:
+
+- `tmux-ide init` works in a folder without a recognized stack, and `--template` finds the templates (#1019). In the installed 2.9.31, `init` stopped with an error there, `--template` said "not found", and a folder with a recognized stack got its config but not the built-in skills.
+- `tmux-ide init` keeps a folder name such as `2048`, `true` or `app #2` as the session's name (#415).
+- When a layout changes while one pane prints a lot, the other panes keep their newest output (#976).
+- The daemon's work for each update no longer depends on how long a pane's history is (#994).
+- Widget panes are recognized at every width (#414). At some widths a space was lost where a line wrapped, and the widget showed as a plain terminal.
+- Paths, titles and names that contain a bell, backspace, vertical tab or form feed character are read correctly (#416).
+- `tmux-ide --help` says which agents `--resume-agents` resumes by a captured id, and that Copilot resumes only by an id it reports itself (#529).
+
 ## 2.9.31
 
 Chat (preview):

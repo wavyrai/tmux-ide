@@ -139,7 +139,21 @@ impl VerifiedConnection {
     }
     /// Fixed endpoint prevents untrusted remote catalog data selecting a new host.
     pub fn capabilities(&self) -> Result<Vec<u8>, ConnectionError> {
-        self.get_resource("api/v2/capabilities")
+        self.capabilities_within(Duration::from_millis(2500))
+    }
+    /// `capabilities` with its own bound, for a caller with a deadline. The
+    /// daemon serves this read to a POST with an empty object only; a GET
+    /// answers 404 (card #1012).
+    pub(super) fn capabilities_within(
+        &self,
+        timeout: Duration,
+    ) -> Result<Vec<u8>, ConnectionError> {
+        if timeout.is_zero() {
+            return Err(ConnectionError::Network(
+                io::Error::new(io::ErrorKind::TimedOut, "SSH request deadline expired").into(),
+            ));
+        }
+        self.post_resource("api/v2/capabilities", b"{}", &[], timeout)
     }
     fn endpoint(&self, path: &str) -> Result<String, ConnectionError> {
         if !path.starts_with("api/")
@@ -150,29 +164,6 @@ impl VerifiedConnection {
             return Err(ConnectionError::Path);
         }
         Ok(format!("{}/{path}", self.base))
-    }
-    /// `get_resource` with its own bound, for a caller with a deadline.
-    pub(crate) fn get_resource_within(
-        &self,
-        path: &str,
-        timeout: Duration,
-    ) -> Result<Vec<u8>, ConnectionError> {
-        if timeout.is_zero() {
-            return Err(ConnectionError::Network(
-                io::Error::new(io::ErrorKind::TimedOut, "SSH request deadline expired").into(),
-            ));
-        }
-        let response = self
-            .agent
-            .get(self.endpoint(path)?)
-            .header("Authorization", self.descriptor.authorization())
-            .header("Cache-Control", "no-store")
-            .config()
-            .timeout_global(Some(timeout))
-            .build()
-            .call()
-            .map_err(ConnectionError::Network)?;
-        read_response(response)
     }
     pub(crate) fn get_resource(&self, path: &str) -> Result<Vec<u8>, ConnectionError> {
         let response = self

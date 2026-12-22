@@ -163,11 +163,12 @@ node --test apps/tmux-gpui/bridge/performance/many-pane/*.test.mjs
   `protocol-client.ts` next to the harness). `--rate <lines/s>` changes the
   chatty rate (default 100). `--no-trace` starts the daemon without
   `TMUX_IDE_SESSION_RUNTIME_TRACE_LOG`.
-- `--many-pane` asks for capability 126 (#975), as the app does behind its
-  preview flag. It also changes Home → back to the park and promote the app
+- `--many-pane` asks for capability 126 (#975), as the app does. It also changes Home → back to the park and promote the app
   does with 126, and adds the reconnect phases (see "Home → back and reconnect
-  with --many-pane" below). Without it the scenarios and their metrics are the
-  ones from #974.
+  with --many-pane" below). Without it neither client offers 126, the mode a
+  daemon without 126 gets: use it as the baseline. The harness starts the probe
+  with `--no-many-pane` for it. The probe's ready line names its mode
+  (`manyPane`), and a probe in the other mode fails the run.
 - `startDaemon` rebuilds `bin/cli.js`. Restore it with `git checkout bin/cli.js`
   before committing. The report records the sha256 of the bundle that ran.
 - The exit code is 0 only when every scenario ran without an error and cleanup
@@ -294,9 +295,9 @@ count, `stats.mjs` `BUDGETS`):
 | Home → back, each dwell | at most 50 ms, 300,000 bytes in, 0 requests, 0 upgrades |
 | `reconnectQuiet`        | at most 3 requests, 0 seeds                             |
 
-The Rust probe has no Home → back or reconnect line. The app's park
-(`Controller::park`) and resume path are not on main, so the probe cannot
-drive them yet. The protocol client is the budget's judge.
+The Rust probe has no Home → back or reconnect command, so it does not exercise
+the app's park (`Controller::park`) and resume code. The protocol client is the
+budget's judge.
 
 ### History position (#984)
 

@@ -43,18 +43,18 @@ impl ServerClient {
     /// at most, answered from the cache for the same daemon instance and
     /// product version. Native surfaces are an optional local optimization:
     /// unsupported or failed negotiation keeps the graphics fallback, and a
-    /// positive answer must match the authenticated daemon identity. Many-pane
-    /// is asked only with the preview on.
+    /// positive answer must match the authenticated daemon identity. A failed
+    /// request grants nothing and is asked again by the next issue.
     pub(super) fn granted_capabilities(
         &self,
         graphics: bool,
-        many_pane_preview: bool,
+        many_pane: bool,
     ) -> Result<Granted, Error> {
         let local = (graphics && cfg!(target_os = "macos"))
             .then(|| self.daemon.local().ok())
             .flatten()
             .filter(|local| self.scope().generation == local.record.instance_id);
-        let Some(path) = capabilities_path(local.is_some(), many_pane_preview) else {
+        let Some(path) = capabilities_path(local.is_some(), many_pane) else {
             return Ok(Granted::default());
         };
         let key = cache::Key {
@@ -80,8 +80,8 @@ impl ServerClient {
             }
             None => false,
         };
-        let many_pane = many_pane_preview
-            && (answer.as_deref()).is_some_and(super::capability::advertises_many_pane);
+        let many_pane =
+            many_pane && (answer.as_deref()).is_some_and(super::capability::advertises_many_pane);
         Ok(Granted {
             native_surfaces,
             many_pane,

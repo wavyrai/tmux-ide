@@ -232,3 +232,115 @@ fn review_keys_typed_while_the_switch_preview_shows_reach_the_chosen_pane(cx: &m
         })
     });
 }
+
+/// A frame of the app's own terminal loop, the only kind that is kept up.
+fn native_frame() -> crate::tmux_snapshot::display_frame::DisplayFrame {
+    let cell = herdr_client::protocol::CellData {
+        symbol: "x".into(),
+        fg: 0,
+        bg: 0,
+        modifier: 0,
+        skip: false,
+        hyperlink: None,
+    };
+    crate::tmux_snapshot::display_frame::DisplayFrame::Native(Arc::new(
+        crate::terminal_painter::NativeFrame {
+            width: 1,
+            height: 1,
+            cursor: None,
+            rows: vec![Arc::from([cell])],
+        },
+    ))
+}
+
+/// The panes the sidebar shows as selected.
+fn selected_rows(view: &SnapshotView) -> Vec<String> {
+    sidebar::rows(&view.browser_state)
+        .into_iter()
+        .filter(|row| row.selected)
+        .filter_map(|row| row.pane)
+        .collect()
+}
+
+/// The old window stays up until the chosen one's stream is there. Meanwhile
+/// the chosen pane shows as selected from the click on, nothing typed or
+/// clicked reaches the old window's pane, and a second choice wins.
+#[gpui::test]
+fn the_old_window_stays_up_read_only_with_the_chosen_pane_selected(cx: &mut TestAppContext) {
+    let (sender, receiver) = mpsc::sync_channel(32);
+    let (view, cx) = cx.add_window_view(|w, cx| make_view(w, cx, sender));
+    receiver.try_iter().for_each(drop);
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.frame = Some(native_frame());
+            ready(view, false);
+            view.browser_state
+                .panes
+                .push(choice("pane-third", "window.three"));
+            view.browser_state.sessions = vec![choice("session", "")];
+            for id in [FAR, "pane-third"] {
+                view.select(Selection::Pane(id.into()), window, cx);
+                let commands: Vec<_> = receiver.try_iter().collect();
+                assert!(
+                    matches!(commands.as_slice(), [browser::Command::Pane { id: sent, .. }] if sent == id)
+                );
+                assert_eq!(selected_rows(view), [id]);
+                // What the terminal loop publishes while the stream connects.
+                let mut state = view.browser_state.clone();
+                state.request = view.browser_request;
+                view.apply_browser_state(Some(state), cx);
+                assert_eq!(selected_rows(view), [id]);
+                assert!(view.browser_state.retained_preview && view.frame.is_some());
+                assert_eq!(view.browser_state.selected_pane.as_deref(), Some(OLD));
+                assert!(!view.terminal_input_ready());
+                view.replace_text_in_range(None, "typed", window, cx);
+                assert!(sent(&receiver).is_empty(), "typed into the old window");
+            }
+            let state = switched(view, "pane-third");
+            view.apply_browser_state(
+                Some(browser::State {
+                    switching_to: None,
+                    ..state
+                }),
+                cx,
+            );
+            assert_eq!(selected_rows(view), ["pane-third"]);
+            assert!(sent(&receiver).is_empty(), "typed keys were sent later");
+        })
+    });
+}
+
+/// "Next window" twice in a row, the second while the old window is still up,
+/// goes two windows on; "previous window" twice then comes back to the old one.
+#[gpui::test]
+fn next_window_goes_on_from_the_chosen_window(cx: &mut TestAppContext) {
+    let (sender, receiver) = mpsc::sync_channel(32);
+    let (view, cx) = cx.add_window_view(|w, cx| make_view(w, cx, sender));
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            ready(view, false);
+            view.browser_state
+                .panes
+                .push(choice("pane-third", "window.three"));
+            view.browser_state.sessions = vec![choice("session", "")];
+            receiver.try_iter().for_each(drop);
+            let mut chosen = Vec::new();
+            for key in ["cmd-}", "cmd-}", "cmd-{", "cmd-{"] {
+                view.browser_state.request = view.browser_request;
+                view.terminal_focus.focus(window, cx);
+                let event = KeyDownEvent {
+                    keystroke: Keystroke::parse(key).unwrap(),
+                    is_held: false,
+                    prefer_character_input: false,
+                    layout: Default::default(),
+                };
+                assert!(view.pane_shortcut_key(&event, window, cx));
+                chosen.extend(receiver.try_iter().filter_map(|command| match command {
+                    browser::Command::Pane { id, .. } => Some(id),
+                    _ => None,
+                }));
+            }
+            assert_eq!(chosen, [FAR, "pane-third", FAR, OLD]);
+        })
+    });
+}

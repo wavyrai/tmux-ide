@@ -378,7 +378,7 @@ pub(super) fn run_events<F: FnMut(Command) -> Result<(), Error>>(
             // the request is not lost. The native catalog recovers an inactive window too.
             if (presence.0 || hold.enabled()) && active.as_ref().is_some_and(|a| a.reissue) {
                 if let Some(current) = active.as_ref() {
-                    transition.begin(&state, current.request, now);
+                    transition.begin(&state, current.request, None, now);
                     let command = Command::NativeTerminalRefresh {
                         id: current.id.clone(),
                         request: current.request,
@@ -449,7 +449,7 @@ pub(super) fn run_events<F: FnMut(Command) -> Result<(), Error>>(
                         ..
                     }
                 ) {
-                    transition.begin(&state, state.request, now);
+                    transition.begin(&state, state.request, None, now);
                 }
                 if navigates(&command)
                     && let Some(value) = active.as_mut().and_then(|a| a.editor.cancel())
@@ -585,8 +585,8 @@ pub(super) fn run_events<F: FnMut(Command) -> Result<(), Error>>(
                     other => {
                         if navigates(&other) {
                             hold.clear();
-                            if let Command::Pane { request, .. } = &other {
-                                transition.begin(&state, *request, now);
+                            if let Command::Pane { request, id } = &other {
+                                transition.begin(&state, *request, Some(id), now);
                             } else {
                                 transition.clear();
                             }
