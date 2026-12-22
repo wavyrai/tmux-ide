@@ -50,6 +50,9 @@ assertNoPackagedContributorTests(files);
 for (const required of [
   "bin/cli.js",
   "scripts/postinstall.js",
+  "templates/default.yml",
+  "templates/skills/general-worker.md",
+  "templates/AGENTS.md",
   "packages/daemon/src/tui/main.ts",
   "packages/daemon/src/tui/compiled.ts",
   "packages/daemon/src/lib/tui-binary.ts",

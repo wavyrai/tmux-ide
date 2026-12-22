@@ -6,21 +6,19 @@ import {
   readdirSync,
   copyFileSync,
 } from "node:fs";
-import { resolve, join, basename, dirname } from "node:path";
-import { fileURLToPath } from "node:url";
-
-const __dirname = dirname(fileURLToPath(import.meta.url));
+import { join, basename } from "node:path";
 import { detectStack, suggestConfig } from "./detect.ts";
 import { outputError, printLayout } from "./lib/output.ts";
 import { writeConfig } from "./lib/yaml-io.ts";
 import { workspaceConfigToLegacyProjection } from "./lib/legacy-config-migration.ts";
 import { resolveProjectConfigContext } from "./lib/config-context.ts";
+import { templatesDir } from "./lib/templates-dir.ts";
 import type { IdeConfig } from "./types.ts";
 import { WorkspaceConfigV1SchemaZ } from "@tmux-ide/contracts";
 
 function copyTemplateSkills(targetDir: string): string[] {
   const created: string[] = [];
-  const templateSkillsDir = resolve(__dirname, "..", "..", "..", "templates", "skills");
+  const templateSkillsDir = join(templatesDir(), "skills");
   if (!existsSync(templateSkillsDir)) return created;
 
   mkdirSync(targetDir, { recursive: true });
@@ -83,7 +81,7 @@ function scaffoldValidationContract(dir: string): string[] {
 
 function scaffoldAgentsMd(dir: string, name: string): string[] {
   const created: string[] = [];
-  const agentsTemplatePath = resolve(__dirname, "..", "..", "..", "templates", "AGENTS.md");
+  const agentsTemplatePath = join(templatesDir(), "AGENTS.md");
   if (existsSync(agentsTemplatePath)) {
     const agentsPath = join(dir, "AGENTS.md");
     if (!existsSync(agentsPath)) {
@@ -137,7 +135,7 @@ export async function init({
 
   // If a specific template is requested, use it
   if (template) {
-    const templatePath = resolve(__dirname, "..", "..", "..", "templates", `${template}.yml`);
+    const templatePath = join(templatesDir(), `${template}.yml`);
     if (!existsSync(templatePath)) {
       outputError(`Template "${template}" not found`, "NOT_FOUND");
     }
@@ -192,7 +190,7 @@ export async function init({
     }
   } else {
     // Fallback to default template
-    const templatePath = resolve(__dirname, "..", "..", "..", "templates", "default.yml");
+    const templatePath = join(templatesDir(), "default.yml");
     let content = readFileSync(templatePath, "utf-8");
     content = content.replace(/^name: .+/m, `name: ${yamlScalar(name)}`);
     const yaml = (await import("js-yaml")).default;
