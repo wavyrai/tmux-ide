@@ -1,0 +1,73 @@
+---
+title: tmux-ide 2.9.32
+metaTitle: "What's new in 2.9.32"
+description: "Sessions with many panes open faster in the Mac app, and the app no longer closes working SSH connections when the Mac's network changes."
+---
+
+`2.9.32` and Mac app 0.1.26 change how the app loads a session with many panes.
+The app now loads the window on screen first, instead of every pane. The release
+also fixes SSH sessions that dropped when the Mac's network changed.
+
+## Sessions with many panes
+
+- The app loads only the window you are looking at. The four panes you saw last
+  stay up to date in the background. The daemon sends no output for the other
+  hidden panes.
+- A session of 24 panes in 6 windows opened in about 0.35 seconds on one Mac. The
+  same build took 1.25 seconds with the new mode off. Over SSH with a 100 ms round
+  trip it was 0.9 seconds against 1.7.
+- The first time you visit a window, its panes still have to load. With the new
+  mode on, that took 657 ms in the same SSH test. With it off, the same build took
+  532 ms. On one Mac without SSH it was 264 ms against 236 ms.
+- If you go Home and come back within a minute, the session's connection is still
+  open. In a benchmark with 24 panes, half of them printing all the time, coming
+  back after 1 second took 43 and 62 ms in two runs, against 427 ms with 2.9.31's
+  app and daemon code. After 15 seconds it took about 0.6 seconds.
+- After a dropped connection that returns within a minute, the app fetches only
+  what changed.
+- When one pane fails, its header says so and the app opens it again by itself.
+  The other panes keep running.
+- A pane that prints without a pause ends on the right screen when it stops. With
+  2.9.31 it could stay on old output.
+- Over SSH, pane output is compressed. In a test with two panes scrolling at 100
+  lines a second, the new mode used 25 KB/s with compression and 442 KB/s without.
+  That test printed regular text; other output shrinks less.
+- The daemon sends session and agent changes to Home and the sidebar as they
+  happen, on every tmux server it manages.
+
+You need Mac app 0.1.26, and 2.9.32 on the machine that runs tmux, whether that is
+this Mac or a remote machine. There is no setting. With an older daemon, the app
+loads sessions the way 0.1.25 does.
+
+## Fixes in the Mac app
+
+These come with Mac app 0.1.26 and also work with machines still on 2.9.31.
+
+- When the Mac's network changed, the app closed SSH connections that still
+  worked, and the session dropped for about a second. It now keeps them open.
+- After an SSH connection dropped, the app used a full CPU core while it was in
+  the background at Home. It no longer does.
+- When you switch windows, the old window stays on screen until the new one is
+  ready, for at most 2 seconds. In tests without this, the terminal area stayed
+  empty for 0.2 to 0.5 seconds. You can't type into the old window while you wait.
+- When you click through several windows quickly, you end on the last one.
+- The app sends typed keys before it reads more output, so a pane that prints all
+  the time does not hold them up.
+
+## Fixes in the CLI and daemon
+
+- Widget panes, such as the Markdown reader, are recognized at every width. At
+  some widths they showed as a plain terminal.
+- Paths, titles and names that contain control characters such as a bell or a form
+  feed are read correctly.
+- When a layout changes while one pane prints a lot, the other panes keep their
+  newest output.
+
+## Updating
+
+Update with `tmux-ide update` or rerun the installer, on each machine that runs
+tmux. A running older daemon restarts on 2.9.32 by itself; your tmux sessions
+keep running.
+
+Full list of changes:
+[CHANGELOG.md](https://github.com/wavyrai/tmux-ide/blob/main/CHANGELOG.md).
