@@ -493,6 +493,55 @@ fn a_pane_that_is_only_out_of_sight_keeps_its_name() {
     assert_eq!(shown(&local, "pane.new"), Some(NEUTRAL));
 }
 
+/// The same when the first thing to replace the whole list is a layout with
+/// a zoomed window. A name that layout changes is the one kept.
+#[test]
+fn a_zoomed_window_costs_no_names_and_a_rename_beside_it_is_kept() {
+    let (mut local, events) = opened();
+    let mut layouts = all_layouts();
+    layouts[2].zoomed = true;
+    layouts[2].panes.truncate(1);
+    layouts[1].panes[2].display_name = Some("Build".into());
+    let set = windows()[1].panes.clone();
+    let set: Vec<&str> = set.iter().map(String::as_str).collect();
+    notice(&mut local, layouts, Some(&set));
+    assert_eq!(shown(&local, "pane.p12"), Some("Build"));
+    switch(&mut local, &events, "pane.p20");
+    assert_eq!(shown(&local, "pane.p25"), Some("Shell 25"));
+    switch(&mut local, &events, "pane.p12");
+    assert_eq!(shown(&local, "pane.p12"), Some("Build"));
+}
+
+/// A notice without a layout says nothing about other windows' panes.
+#[test]
+fn a_notice_without_a_layout_forgets_no_pane() {
+    let (mut local, events) = opened();
+    switch(&mut local, &events, "pane.p3");
+    let set = windows()[0].panes.clone();
+    let set: Vec<&str> = set.iter().map(String::as_str).collect();
+    notice(&mut local, vec![], Some(&set));
+    switch(&mut local, &events, "pane.p20");
+    assert_eq!(shown(&local, "pane.p25"), Some("Shell 25"));
+}
+
+/// A daemon whose streams do not follow a close opens a new one, and its
+/// layout no longer has the closed pane.
+#[test]
+fn a_closed_pane_is_forgotten_without_in_place_changes_too() {
+    let (mut local, _events) = sharing();
+    let reopen = |local: &mut Local, count: usize| {
+        choose(local, "pane.p0");
+        answer(local, count);
+        issue(local);
+    };
+    reopen(&mut local, 2);
+    let rows = [("pane.p0", Some("API logs")), ("pane.p1", Some("Deploy"))];
+    notice(&mut local, vec![layout("window.a", &rows)], None);
+    reopen(&mut local, 3);
+    assert_eq!(shown(&local, "pane.p2"), Some(NEUTRAL));
+    assert_eq!(shown(&local, "pane.p1"), Some("Deploy"));
+}
+
 /// The open names each pane's window. A pane moved since the last layout
 /// keeps its name and not its old window.
 #[test]
