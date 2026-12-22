@@ -384,6 +384,115 @@ fn the_kept_names_do_not_grow_with_every_pane_that_was() {
     }
 }
 
+/// `all_layouts` as they are once pane `id` closed.
+fn layouts_without(id: &str) -> Vec<Layout> {
+    let mut layouts = all_layouts();
+    for window in &mut layouts {
+        window.panes.retain(|row| row.pane.as_deref() != Some(id));
+    }
+    layouts
+}
+/// Chooses `pane` and has the stream of its window issued.
+fn switch(local: &mut Local, events: &mpsc::Receiver<Incoming>, pane: &str) {
+    choose(local, pane);
+    answer(local, 30);
+    issue(local);
+    drain(events);
+}
+fn shown<'a>(local: &'a Local, id: &str) -> Option<&'a str> {
+    let pane = local.state.panes.iter().find(|pane| pane.id == id)?;
+    Some(&pane.label)
+}
+
+/// A closed pane's id can come back in the same session, on a pane that was
+/// started again. That pane is not the one that had the name.
+#[test]
+fn a_closed_panes_id_comes_back_without_its_name() {
+    // A session streamed whole.
+    let (mut local, _events) = sharing();
+    choose(&mut local, "pane.p0");
+    answer(&mut local, 3);
+    issue(&mut local);
+    local.foreground = false;
+    let all = ["pane.p0", "pane.p1", "pane.p2"];
+    notice(&mut local, vec![], Some(&all[..2]));
+    notice(&mut local, vec![], Some(&all));
+    assert_eq!(shown(&local, "pane.p2"), Some(NEUTRAL));
+    assert_eq!(shown(&local, "pane.p1"), Some("Deploy"));
+
+    // A window's stream: a pane of that window, then one of another window.
+    for (id, visit) in [("pane.p5", None), ("pane.p25", Some("pane.p20"))] {
+        let (mut local, events) = opened();
+        switch(&mut local, &events, "pane.p3");
+        local.foreground = false;
+        let set = windows()[0].panes.clone();
+        let set: Vec<&str> = set.iter().map(String::as_str).collect();
+        let left: Vec<&str> = set.iter().copied().filter(|pane| *pane != id).collect();
+        notice(&mut local, layouts_without(id), Some(&left));
+        assert_eq!(shown(&local, id), None, "{id} is still listed");
+        notice(&mut local, all_layouts(), Some(&set));
+        if let Some(pane) = visit {
+            switch(&mut local, &events, pane);
+        }
+        assert_eq!(shown(&local, id), Some(NEUTRAL), "{id}");
+        let named = local.state.panes.iter().filter(|p| p.label != NEUTRAL);
+        assert_eq!(named.count(), 9, "{id}: another pane lost its name");
+    }
+}
+
+/// Not closed: a pane that moved to another window, one a zoomed window
+/// hides, and one that joined after the layout was sent.
+#[test]
+fn a_pane_that_is_only_out_of_sight_keeps_its_name() {
+    for foreground in [true, false] {
+        // Moved from the stream's window to another one, and back.
+        let (mut local, events) = opened();
+        switch(&mut local, &events, "pane.p3");
+        local.foreground = foreground;
+        let set = windows()[0].panes.clone();
+        let left: Vec<&str> = (set.iter().map(String::as_str))
+            .filter(|pane| *pane != "pane.p5")
+            .collect();
+        let mut layouts = all_layouts();
+        let moved = layouts[0].panes.remove(5);
+        layouts[2].panes.push(moved);
+        notice(&mut local, layouts, Some(&left));
+        switch(&mut local, &events, "pane.p5");
+        assert_eq!(shown(&local, "pane.p5"), Some("Shell 5"), "{foreground}");
+
+        // Hidden: a zoomed window's layout shows one pane.
+        let (mut local, events) = opened();
+        switch(&mut local, &events, "pane.p3");
+        local.foreground = foreground;
+        let mut layouts = all_layouts();
+        layouts[2].zoomed = true;
+        layouts[2].panes.truncate(1);
+        let set: Vec<&str> = set.iter().map(String::as_str).collect();
+        notice(&mut local, layouts, Some(&set));
+        switch(&mut local, &events, "pane.p20");
+        assert_eq!(shown(&local, "pane.p25"), Some("Shell 25"), "{foreground}");
+    }
+    // A layout row without an id: some pane is there, and not which one.
+    let (mut local, events) = opened();
+    switch(&mut local, &events, "pane.p3");
+    let mut layouts = all_layouts();
+    layouts[2].panes[5].pane = None;
+    let set = windows()[0].panes.clone();
+    let set: Vec<&str> = set.iter().map(String::as_str).collect();
+    notice(&mut local, layouts, Some(&set));
+    switch(&mut local, &events, "pane.p20");
+    assert_eq!(shown(&local, "pane.p25"), Some("Shell 25"));
+    // The set names a new pane before the layout does.
+    let (mut local, events) = opened();
+    switch(&mut local, &events, "pane.p3");
+    local.foreground = false;
+    let mut set = windows()[0].panes.clone();
+    set.push("pane.new".into());
+    let set: Vec<&str> = set.iter().map(String::as_str).collect();
+    notice(&mut local, all_layouts(), Some(&set));
+    assert_eq!(shown(&local, "pane.new"), Some(NEUTRAL));
+}
+
 /// The open names each pane's window. A pane moved since the last layout
 /// keeps its name and not its old window.
 #[test]

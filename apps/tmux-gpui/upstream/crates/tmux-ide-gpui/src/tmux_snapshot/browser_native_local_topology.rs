@@ -1,7 +1,10 @@
 //! Metadata from the authenticated native terminal controller, never cell transport.
 use super::*;
 use crate::tmux_snapshot::browser::NameSource;
-use herdr_client::{tmux_daemon::InventoryWindow, tmux_topology::LayoutPane};
+use herdr_client::{
+    tmux_daemon::InventoryWindow,
+    tmux_topology::{Layout, LayoutPane},
+};
 use std::collections::BTreeSet;
 
 impl Local {
@@ -58,6 +61,7 @@ impl Local {
             if !followed {
                 return Ok(());
             }
+            self.forget_closed_panes(&layouts, stream_panes);
             followed_change =
                 before != (self.state.panes.clone(), self.state.selected_pane.clone());
         }
@@ -154,8 +158,12 @@ impl Local {
                 });
             }
         }
-        // The layout lists the session as it is now: earlier panes are gone.
-        self.listed_panes.clear();
+        if lists_every_pane(&layouts) {
+            self.listed_panes.clear();
+        } else {
+            // The panes a zoomed window hides leave the list, not the session.
+            self.remember_panes();
+        }
         let readers_changed = readers != self.state.reader_panes
             || plain_browsers != self.state.plain_browsers
             || chats != self.state.chat_panes;
@@ -180,6 +188,20 @@ impl Local {
     pub(super) fn remember_panes(&mut self) {
         let listed = self.state.panes.iter();
         (self.listed_panes).extend(listed.map(|pane| (pane.id.clone(), pane.clone())));
+    }
+    /// Forgets the panes that closed: neither a layout of the whole session nor
+    /// the stream's own set, which can be newer, has them. Their ids can come
+    /// back on other panes.
+    fn forget_closed_panes(&mut self, layouts: &[Layout], stream_panes: &[String]) {
+        if !lists_every_pane(layouts) {
+            return;
+        }
+        let open: BTreeSet<&str> = (layouts.iter().flat_map(|window| &window.panes))
+            .filter_map(|row| row.pane.as_deref())
+            .chain(stream_panes.iter().map(String::as_str))
+            .collect();
+        self.listed_panes.retain(|id, _| open.contains(id.as_str()));
+        (self.state.panes).retain(|pane| open.contains(pane.id.as_str()));
     }
     /// Takes the window from each kept pane that `windows` has in another one.
     pub(super) fn unplace_moved_panes(&mut self, windows: &[InventoryWindow]) {
@@ -230,10 +252,13 @@ impl Local {
         if (self.state.selected_pane.as_deref()).is_none_or(|held| !unique.contains(held)) {
             self.state.selected_pane = Some(selected.to_owned());
         }
-        let mut panes: Vec<Choice> = std::mem::take(&mut self.state.panes)
+        // The stream carries the whole session: a pane that leaves it closed.
+        let (mut panes, closed): (Vec<_>, Vec<_>) = std::mem::take(&mut self.state.panes)
             .into_iter()
-            .filter(|choice| unique.contains(choice.id.as_str()))
-            .collect();
+            .partition(|choice| unique.contains(choice.id.as_str()));
+        for pane in closed {
+            self.listed_panes.remove(&pane.id);
+        }
         for id in stream_panes {
             if !panes.iter().any(|choice| &choice.id == id) {
                 panes.push(self.listed_pane(id));
@@ -268,6 +293,14 @@ impl Local {
         }
         true
     }
+}
+
+/// Whether `layouts` show every pane of the session. The daemon sends all of
+/// its windows at once, but a zoomed window shows one pane only.
+fn lists_every_pane(layouts: &[Layout]) -> bool {
+    !layouts.is_empty()
+        && (layouts.iter())
+            .all(|window| !window.zoomed && window.panes.iter().all(|row| row.pane.is_some()))
 }
 
 fn name_source(source: herdr_client::tmux_topology::DisplayNameSource) -> NameSource {
