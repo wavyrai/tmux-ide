@@ -56,6 +56,11 @@ These come with Mac app 0.1.26 and also work with machines still on 2.9.31.
 
 ## Fixes in the CLI and daemon
 
+- `tmux-ide init` works in an empty folder, and `tmux-ide init --template` finds the
+  templates. In 2.9.31 both stopped with an error. In a folder with a recognized
+  stack, `init` now copies the built-in skills too.
+- `tmux-ide init` works in a folder named like a number, such as `2048`, or with a
+  `#` or `:` in its name.
 - Widget panes, such as the Markdown reader, are recognized at every width. At
   some widths they showed as a plain terminal.
 - Paths, titles and names that contain control characters such as a bell or a form
