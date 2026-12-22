@@ -158,6 +158,7 @@ impl SnapshotView {
         // the hold of a reconnect that only just began.
         if (self.browser_state.retained_preview
             && !self.split_hold_waiting()
+            && !self.fitting_hold()
             && !self.reconnect_hold_takes_keys())
             || (self.resize_gesture.busy() && self.divider.is_none())
         {

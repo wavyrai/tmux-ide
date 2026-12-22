@@ -201,9 +201,9 @@ impl SnapshotView {
             return true;
         }
         let machine = row.machine.as_deref().or_else(|| {
-            self.browser_state
-                .workspace_fleet_agents
-                .as_ref()
+            let state = &self.browser_state;
+            (state.workspace_fleet_agents.as_ref())
+                .or_else(|| state.drawn_fleet_agents())
                 .and_then(|p| p.sessions.get(&row.key))
                 .map(|scope| scope.machine.as_str())
         });
@@ -227,8 +227,7 @@ impl SnapshotView {
     /// roster), not another roster's row that shares the live id (F7, Home).
     fn in_open_workspace(&self, row: &Row) -> bool {
         self.browser_state
-            .workspace_agents
-            .as_ref()
+            .drawn_workspace_agents()
             .is_some_and(|w| {
                 w.session_id == row.session_id && w.roster.rows.iter().any(|r| r.key == row.key)
             })

@@ -145,11 +145,7 @@ pub(in crate::tmux_snapshot) fn waiting_agents(state: &browser::State) -> usize 
 pub(in crate::tmux_snapshot) fn waiting_rows(
     state: &browser::State,
 ) -> &[browser::home_agents::Row] {
-    match state
-        .workspace_fleet_agents
-        .as_ref()
-        .filter(|p| p.request == state.request && p.valid())
-    {
+    match state.drawn_fleet_agents() {
         Some(p) => &p.roster.rows,
         None => state
             .home_agents

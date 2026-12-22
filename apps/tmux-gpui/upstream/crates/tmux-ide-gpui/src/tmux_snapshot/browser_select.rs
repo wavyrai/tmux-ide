@@ -147,6 +147,7 @@ impl SnapshotView {
                 self.last_resize =
                     geometry::reselect_fit(self.last_resize, self.browser_request, request);
             }
+            let selected_in_place = same_window_pane.is_some();
             self.browser_request = request;
             self.pending_input = held_input;
             if recovering_rejected_input {
@@ -179,7 +180,12 @@ impl SnapshotView {
             if !(self.browser_state.retained_preview
                 && self.browser_state.status == "Switching window…")
             {
-                self.browser_state.status = "Loading selection".into();
+                // Another pane of the window that is up: nothing to say.
+                self.browser_state.status = if selected_in_place {
+                    String::new()
+                } else {
+                    "Loading selection".into()
+                };
             }
             self.browser_state.surface = if going_home {
                 browser::Surface::Home

@@ -98,11 +98,7 @@ fn row(label: String, detail: Option<String>) -> Row {
     }
 }
 pub(super) fn rows(state: &browser::State) -> Vec<Row> {
-    let Some(p) = state
-        .workspace_fleet_agents
-        .as_ref()
-        .filter(|p| p.request == state.request && p.valid())
-    else {
+    let Some(p) = state.drawn_fleet_agents() else {
         return Vec::new();
     };
     if state.surface != browser::Surface::Workspace {
@@ -132,7 +128,7 @@ pub(super) fn rows(state: &browser::State) -> Vec<Row> {
         let mut r = row(agent.name.clone(), Some(agent.context_label()));
         r.selected = p.selected_key.as_ref() == Some(&agent.key);
         r.agent = Some(agent.key.clone());
-        if p.roster.available(&agent.key) {
+        if state.agents_selectable() && p.roster.available(&agent.key) {
             r.target = Some(Target::FleetAgent {
                 scope: p.scope,
                 revision: p.roster.revision,

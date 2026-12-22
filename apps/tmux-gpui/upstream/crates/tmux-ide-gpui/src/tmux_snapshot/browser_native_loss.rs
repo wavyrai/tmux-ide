@@ -273,6 +273,9 @@ mod blur_tests;
 #[path = "browser_native_drop_tests.rs"]
 mod drop_tests;
 #[cfg(test)]
+#[path = "browser_native_fit_tests.rs"]
+mod fit_tests;
+#[cfg(test)]
 #[path = "browser_native_loop_harness.rs"]
 mod harness;
 /// The stream under `current` failed with `error`. Keys in flight or queued
