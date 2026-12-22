@@ -256,5 +256,8 @@ fn drop_exited(cached: &mut Option<crate::tmux_ssh::RemoteTransport>) -> Result<
     Ok(())
 }
 #[cfg(all(test, unix))]
+#[path = "source_real_daemon_tests.rs"]
+mod real_daemon_tests;
+#[cfg(all(test, unix))]
 #[path = "source_tests.rs"]
 mod tests;

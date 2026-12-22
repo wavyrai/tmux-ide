@@ -44,5 +44,7 @@ pub(crate) use transport::Probe;
 #[cfg(unix)]
 pub use transport::{RemoteTransport, TransportError};
 
+#[cfg(test)]
+pub(crate) mod fake_daemon;
 mod socket_identity;
 pub use socket_identity::{IdentityError, verify_socket_identity};

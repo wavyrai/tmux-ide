@@ -82,7 +82,7 @@ fn daemon(
             lines.lock().unwrap().push(line.clone());
             if line.contains("/identity") {
                 reply(&mut socket, &identity);
-            } else if line.contains("/capabilities") {
+            } else if line.starts_with("POST /api/v2/capabilities") {
                 reply(
                     &mut socket,
                     &serde_json::json!({"status":"ok","daemon":daemon,"capabilities":{
