@@ -282,8 +282,15 @@ fn assert_unnamed(local: &Local, when: &str) {
 /// command have the same one.
 #[test]
 fn a_direct_switch_to_another_session_takes_none_of_its_names() {
-    for foreground in [true, false] {
+    // From a list a layout gave, and from one kept by a window switch.
+    for (foreground, switched) in [(true, false), (false, false), (true, true), (false, true)] {
         let (mut local, events) = sharing();
+        if switched {
+            choose(&mut local, "pane.p1");
+            answer(&mut local, 3);
+            issue(&mut local);
+            drain(&events);
+        }
         go(&mut local, "other", 2);
         local.foreground = foreground;
         assert_eq!(local.state.panes.len(), 2);
