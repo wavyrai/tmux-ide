@@ -230,6 +230,12 @@ fn every_row_can_be_scrolled_clear_of_the_notice(cx: &mut TestAppContext) {
     show(&view, cx, "Connected", false);
     let first = cx.debug_bounds("tmux-sidebar-row-0").unwrap();
     let list = cx.debug_bounds("session-list").unwrap();
+    let footer = cx.debug_bounds("tmux-sidebar-footer").unwrap();
+    assert_eq!(
+        list.bottom(),
+        footer.top() - px(8.),
+        "without a notice the list ends at the footer's margin"
+    );
     show(&view, cx, "Connected", true);
     let card = cx.debug_bounds("sidebar-status-notice").unwrap();
     assert_eq!(cx.debug_bounds("tmux-sidebar-row-0").unwrap(), first);
@@ -269,4 +275,37 @@ fn the_title_strips_notice_is_one_line_with_an_ellipsis(cx: &mut TestAppContext)
         assert_eq!(text.size.height, one.size.height, "{said}");
         assert!(text.left() >= strip.left() && text.right() <= strip.right());
     }
+}
+
+/// The notice is measured on the frame it comes and the list makes room on
+/// the next: that frame is asked for once, and no more follow.
+#[gpui::test]
+fn a_new_notice_asks_for_one_more_frame(cx: &mut TestAppContext) {
+    use bezel_motion::AppExt as _;
+    // No fade: its own frames would redraw the window anyway.
+    cx.update(|cx| cx.set_reduced_motion(true));
+    let (view, cx) = notice_fixture(cx, 0);
+    show(&view, cx, "Connected", false);
+    let notified = std::rc::Rc::new(std::cell::Cell::new(0));
+    let count = notified.clone();
+    cx.update(|_, cx| {
+        cx.observe(&view, move |_, _| count.set(count.get() + 1))
+            .detach();
+    });
+    let frame = |cx: &mut VisualTestContext| {
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+        });
+        notified.set(0);
+        cx.update(|window, cx| {
+            window.simulate_next_frame(cx);
+        });
+        notified.get()
+    };
+    // What the fixture's own first frames asked for.
+    frame(cx);
+    assert_eq!(frame(cx), 0, "an idle window asks for nothing");
+    view.update(cx, |view, _| view.input_interrupted = true);
+    assert_eq!(frame(cx), 1, "the notice came");
+    assert_eq!(frame(cx), 0, "the room is made");
 }
