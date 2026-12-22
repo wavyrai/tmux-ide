@@ -44,6 +44,7 @@ pub(crate) fn on_regular_glass(bezel: &Theme) -> Theme {
 struct GlassTooltip {
     text: SharedString,
     keystroke: Option<SharedString>,
+    max_width: Option<Pixels>,
 }
 
 impl Render for GlassTooltip {
@@ -60,7 +61,11 @@ impl Render for GlassTooltip {
             .gap(px(Theme::SPACE))
             .text_style(TextStyle::Callout)
             .text_color(theme.text)
-            .child(self.text.clone())
+            .when_some(self.max_width, |card, width| {
+                card.debug_selector(|| "tmux-full-text-tooltip".into())
+                    .max_w(width)
+            })
+            .child(div().min_w_0().child(self.text.clone()))
             .when_some(self.keystroke.clone(), |card, keystroke| {
                 card.child(
                     div()
@@ -80,7 +85,22 @@ pub(crate) fn tooltip(
     cx: &mut App,
 ) -> AnyView {
     let text = text.into();
-    cx.new(|_| GlassTooltip { text, keystroke }).into()
+    cx.new(|_| GlassTooltip {
+        text,
+        keystroke,
+        max_width: None,
+    })
+    .into()
+}
+
+/// A tooltip for a text of any length: it wraps.
+pub(crate) fn wrapped_tooltip(text: SharedString, cx: &mut App) -> AnyView {
+    cx.new(|_| GlassTooltip {
+        text,
+        keystroke: None,
+        max_width: Some(px(320.)),
+    })
+    .into()
 }
 
 #[cfg(test)]

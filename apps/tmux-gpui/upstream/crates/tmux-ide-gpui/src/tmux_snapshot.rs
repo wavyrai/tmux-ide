@@ -77,6 +77,7 @@ mod session_history;
 mod session_open;
 mod session_tabs;
 mod shell;
+mod status_notice;
 mod status_presentation;
 mod stream;
 pub(crate) mod surfaces;
