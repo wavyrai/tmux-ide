@@ -517,10 +517,12 @@ impl Local {
         for entry in aliases {
             self.targets.insert(entry.live.clone(), entry);
         }
-        if self.state.selected_session.as_ref() != Some(&target.live) {
+        // Another session may have panes with the same ids.
+        if self.state.selected_session.as_ref() == Some(&target.live) {
+            self.remember_panes();
+        } else {
             self.listed_panes.clear();
         }
-        self.remember_panes();
         self.state.panes.clear();
         self.state.selected_session = Some(target.live.clone());
         self.state.selected_pane = None;

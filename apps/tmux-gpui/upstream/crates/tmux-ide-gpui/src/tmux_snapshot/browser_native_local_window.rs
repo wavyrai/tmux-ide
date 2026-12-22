@@ -77,6 +77,7 @@ impl Local {
         preferred: Option<String>,
         stream: Option<Box<PreparedStream>>,
     ) -> Result<(), Error> {
+        self.unplace_moved_panes(windows.as_deref().unwrap_or_default());
         let scoped = scope(&panes, windows.as_deref(), preferred.as_deref());
         let (panes, window, notice) = match scoped {
             Some(scoped) => (scoped.panes, Some(scoped.window), scoped.notice),
@@ -141,7 +142,8 @@ impl Local {
         } else {
             Vec::new()
         };
-        // A reconnect issues without an open, so the list is still here.
+        // A reconnect issues without an open, so its session's list is still
+        // here. An open has emptied it.
         self.remember_panes();
         self.state.panes = panes.iter().map(|id| self.listed_pane(id)).collect();
         self.state.status = "Connecting terminal".into();

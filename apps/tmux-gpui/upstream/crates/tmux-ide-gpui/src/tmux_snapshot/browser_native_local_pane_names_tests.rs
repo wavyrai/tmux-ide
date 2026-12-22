@@ -237,21 +237,195 @@ fn a_first_open_names_no_pane_by_its_id() {
     }
 }
 
-/// Names are kept per session, as the list of panes a choice may name is.
-#[test]
-fn another_sessions_open_forgets_the_names() {
-    let (mut local, events) = opened();
-    choose(&mut local, "pane.p3");
-    answer(&mut local, 30);
-    issue(&mut local);
+/// Opens the session named `label` as the window does, and has its stream
+/// issued for `count` panes.
+fn go(local: &mut Local, label: &str, count: usize) {
+    let request = local.state.request + 1;
+    let id = key(local, label);
+    local.command(Command::Session { request, id }).unwrap();
+    answer(local, count);
+    issue(local);
+}
+/// Two sessions with the same pane ids, as two projects that start the same
+/// command have: "small" is open with named panes, "other" is listed.
+fn sharing() -> (Local, mpsc::Receiver<Incoming>) {
+    let (mut local, events) = fixture();
+    let mut catalog = catalog(3);
+    (catalog.sessions[0].sessions).push(session("other", 2, Some(1)));
+    local.receive_catalog(catalog, false).unwrap();
+    go(&mut local, SMALL, 3);
+    let rows: Vec<_> = [
+        ("pane.p0", "API logs"),
+        ("pane.p1", "Deploy"),
+        ("pane.p2", "Tail"),
+    ]
+    .map(|(id, name)| (id, Some(name)))
+    .into();
+    notice(&mut local, vec![layout("window.a", &rows)], None);
     drain(&events);
-    local.state.selected_session = Some("another".into());
-    local.state.panes.clear();
-    local.open(9, key(&local, SMALL), None).unwrap();
-    answer(&mut local, 30);
+    assert_eq!(local.state.panes[0].label, "API logs");
+    (local, events)
+}
+fn assert_unnamed(local: &Local, when: &str) {
+    for pane in &local.state.panes {
+        assert_eq!(
+            (pane.label.as_str(), pane.window_label.as_deref()),
+            (NEUTRAL, None),
+            "{when}: {} is named after another session's pane",
+            pane.id
+        );
+        assert_eq!(pane.window_id, None, "{when}: {}", pane.id);
+    }
+}
+
+/// A pane id is not unique across sessions: panes started with the same
+/// command have the same one.
+#[test]
+fn a_direct_switch_to_another_session_takes_none_of_its_names() {
+    for foreground in [true, false] {
+        let (mut local, events) = sharing();
+        go(&mut local, "other", 2);
+        local.foreground = foreground;
+        assert_eq!(local.state.panes.len(), 2);
+        assert_unnamed(&local, "the switch");
+        let shown = published(&events).pop().unwrap();
+        assert!(shown.iter().all(|(_, label)| label == NEUTRAL), "{shown:?}");
+        // Nor when the new session's stream is replaced or gains the pane.
+        local.reconnect_start().unwrap();
+        local.reconnect_now(local.state.request).unwrap();
+        local.reconnect_tick().unwrap();
+        issue(&mut local);
+        assert_unnamed(&local, "a reconnect");
+        let set = ["pane.p0", "pane.p1", "pane.p2"];
+        notice(&mut local, vec![], Some(&set));
+        assert_eq!(local.state.panes.len(), 3);
+        assert_unnamed(&local, "a pane that joins");
+    }
+}
+
+/// The same by way of Home, which keeps the first session's stream and list
+/// for Back.
+#[test]
+fn a_switch_by_way_of_home_takes_no_names_and_back_has_its_own() {
+    let (mut local, events) = sharing();
+    let home = |local: &mut Local| {
+        let route = local.active.as_ref().unwrap();
+        let scope = route.target.scope.clone();
+        local.park.parkable = Some(route.id.clone());
+        let request = local.state.request + 1;
+        local.command(Command::Home { request }).unwrap();
+        let mut catalog = catalog(3);
+        catalog.servers = vec![ServerRegistration::Online {
+            label: "Test".into(),
+            scope: scope.clone(),
+        }];
+        catalog.sessions[0].scope = scope;
+        (catalog.sessions[0].sessions).push(session("other", 2, Some(1)));
+        local.stage = None;
+        local.receive_catalog(catalog, false).unwrap();
+        drain(&events);
+    };
+    home(&mut local);
+    let request = local.state.request + 1;
+    let id = key(&local, SMALL);
+    local.command(Command::Session { request, id }).unwrap();
+    assert_eq!(
+        local.state.panes[0].label, "API logs",
+        "Back lost its names"
+    );
+    drain(&events);
+    home(&mut local);
+    go(&mut local, "other", 2);
+    assert_unnamed(&local, "the switch");
+}
+
+/// A pane only the session left behind has is no choice in the new one.
+#[test]
+fn a_pane_of_the_session_left_behind_cannot_be_chosen() {
+    let (mut local, _events) = sharing();
+    let request = local.state.request + 1;
+    let id = key(&local, "other");
+    local.command(Command::Session { request, id }).unwrap();
+    choose(&mut local, "pane.p2");
+    let Some(Stage::Open { preferred, .. }) = &local.stage else {
+        panic!("the open went away");
+    };
+    assert_eq!((preferred, local.state.request), (&None, request));
+    answer(&mut local, 2);
     issue(&mut local);
-    let last = published(&events).pop().unwrap();
-    assert!(last.iter().all(|(_, label)| label == NEUTRAL), "{last:?}");
+    choose(&mut local, "pane.p2");
+    assert!(local.stage.is_none(), "the session was opened again");
+    assert_eq!(local.state.request, request);
+}
+
+/// The names kept for later streams are those of the panes a layout still
+/// lists: panes that come and go in a long session do not pile up.
+#[test]
+fn the_kept_names_do_not_grow_with_every_pane_that_was() {
+    let (mut local, events) = sharing();
+    for round in 0..8 {
+        choose(&mut local, "pane.p0");
+        answer(&mut local, 3);
+        issue(&mut local);
+        let new = format!("pane.new{round}");
+        let set = ["pane.p0", new.as_str()];
+        let rows = set.map(|id| (id, Some("Shell")));
+        notice(&mut local, vec![layout("window.a", &rows)], Some(&set));
+        drain(&events);
+        assert_eq!(local.state.panes.len(), 2);
+        assert!(local.listed_panes.len() <= 3, "round {round}");
+    }
+}
+
+/// The open names each pane's window. A pane moved since the last layout
+/// keeps its name and not its old window.
+#[test]
+fn a_moved_pane_is_not_listed_under_its_old_window() {
+    let (mut local, events) = loaded(3);
+    local.open(4, key(&local, SMALL), None).unwrap();
+    answer(&mut local, 3);
+    issue(&mut local);
+    let ids = panes(3);
+    let names: Vec<String> = ids.iter().map(|id| name(id)).collect();
+    let row = |i: usize| (ids[i].as_str(), Some(names[i].as_str()));
+    let layouts = vec![
+        layout("window.a", &[row(0), row(1)]),
+        layout("window.b", &[row(2)]),
+    ];
+    notice(&mut local, layouts, None);
+    choose(&mut local, "pane.p0");
+    let Some(stage) = local.stage.take() else {
+        panic!("expected an open");
+    };
+    let window = |id: &str, panes: &[usize]| InventoryWindow {
+        id: id.into(),
+        active: id == "window.a",
+        panes: panes.iter().map(|i| ids[*i].clone()).collect(),
+    };
+    local
+        .completed(
+            stage,
+            CatalogResult::Opened {
+                workspace_name: "fixture".into(),
+                panes: ids.clone(),
+                windows: Some(vec![window("window.a", &[0]), window("window.b", &[1, 2])]),
+            },
+        )
+        .unwrap();
+    local.foreground = false;
+    issue(&mut local);
+    assert_eq!(published(&events).last(), Some(&named(&ids)));
+    let windows: Vec<_> = (local.state.panes.iter())
+        .map(|pane| (pane.window_id.as_deref(), pane.window_label.as_deref()))
+        .collect();
+    assert_eq!(
+        windows,
+        [
+            (Some("window.a"), Some("Editor")),
+            (None, None),
+            (Some("window.b"), Some("Editor")),
+        ]
+    );
 }
 
 /// #1007 publishes a pane that joined the stream before a layout names it.

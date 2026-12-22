@@ -1,7 +1,7 @@
 //! Metadata from the authenticated native terminal controller, never cell transport.
 use super::*;
 use crate::tmux_snapshot::browser::NameSource;
-use herdr_client::tmux_topology::LayoutPane;
+use herdr_client::{tmux_daemon::InventoryWindow, tmux_topology::LayoutPane};
 use std::collections::BTreeSet;
 
 impl Local {
@@ -154,6 +154,8 @@ impl Local {
                 });
             }
         }
+        // The layout lists the session as it is now: earlier panes are gone.
+        self.listed_panes.clear();
         let readers_changed = readers != self.state.reader_panes
             || plain_browsers != self.state.plain_browsers
             || chats != self.state.chat_panes;
@@ -178,6 +180,19 @@ impl Local {
     pub(super) fn remember_panes(&mut self) {
         let listed = self.state.panes.iter();
         (self.listed_panes).extend(listed.map(|pane| (pane.id.clone(), pane.clone())));
+    }
+    /// Takes the window from each kept pane that `windows` has in another one.
+    pub(super) fn unplace_moved_panes(&mut self, windows: &[InventoryWindow]) {
+        for window in windows {
+            for id in &window.panes {
+                if let Some(pane) = self.listed_panes.get_mut(id)
+                    && pane.window_id.as_ref() != Some(&window.id)
+                {
+                    pane.window_id = None;
+                    pane.window_label = None;
+                }
+            }
+        }
     }
     /// Pane `id` as last listed, or as a pane without a name.
     pub(super) fn listed_pane(&self, id: &str) -> Choice {
