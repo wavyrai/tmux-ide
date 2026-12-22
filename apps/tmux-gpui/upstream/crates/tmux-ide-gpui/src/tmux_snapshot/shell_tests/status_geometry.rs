@@ -77,9 +77,12 @@ fn transient_status_preserves_terminal_geometry_without_resize(cx: &mut TestAppC
 fn notice_fixture(
     cx: &mut TestAppContext,
     sessions: usize,
-) -> (Entity<SnapshotView>, &mut VisualTestContext) {
+) -> (
+    Entity<SnapshotView>,
+    std::sync::mpsc::Receiver<browser::Command>,
+    &mut VisualTestContext,
+) {
     let (sender, receiver) = std::sync::mpsc::sync_channel(64);
-    std::mem::forget(receiver);
     let (view, cx) = cx.add_window_view(|_, cx| browser_fixture(cx, sender));
     view.update(cx, |view, _| {
         view.developer_mode.enabled = false;
@@ -98,7 +101,26 @@ fn notice_fixture(
             }));
     });
     cx.simulate_resize(size(px(640.), px(400.)));
-    (view, cx)
+    (view, receiver, cx)
+}
+
+/// Turns the wheel over the sidebar's list: down, or back up.
+fn wheel(cx: &mut VisualTestContext, by: f32) {
+    let list = cx.debug_bounds("session-list").unwrap();
+    cx.simulate_event(ScrollWheelEvent {
+        position: list.center(),
+        delta: ScrollDelta::Pixels(point(px(0.), px(by))),
+        ..Default::default()
+    });
+}
+
+/// The list's last row.
+fn last_row(view: &Entity<SnapshotView>, cx: &mut VisualTestContext) -> Bounds<Pixels> {
+    let rows = view.read_with(cx, |view, _| {
+        crate::tmux_snapshot::browser_ui::sidebar::rows(&view.browser_state).len()
+    });
+    let last = Box::leak(format!("tmux-sidebar-row-{}", rows - 1).into_boxed_str());
+    cx.debug_bounds(last).unwrap()
 }
 
 /// Shows `status` and draws until the layout has settled: the notice is
@@ -162,7 +184,7 @@ const LONGEST: [(&str, bool); 8] = [
 /// #1024: no notice is cut in the middle of its text or of a line.
 #[gpui::test]
 fn the_sidebars_notice_shows_every_line(cx: &mut TestAppContext) {
-    let (view, cx) = notice_fixture(cx, 0);
+    let (view, _receiver, cx) = notice_fixture(cx, 0);
     show(&view, cx, "Loading", false);
     let one = cx.debug_bounds("tmux-status-viewport").unwrap();
     let line = one.size.height - px(8.);
@@ -195,7 +217,7 @@ fn the_sidebars_notice_shows_every_line(cx: &mut TestAppContext) {
 /// says it all. One that fits has no tooltip.
 #[gpui::test]
 fn a_notice_too_long_for_its_card_is_shortened_and_its_tooltip_is_not(cx: &mut TestAppContext) {
-    let (view, cx) = notice_fixture(cx, 0);
+    let (view, _receiver, cx) = notice_fixture(cx, 0);
     let long = "Couldn't forward port 3000: the remote machine refused it. ".repeat(12);
     for (status, shortened) in [("Copy failed — try again", false), (&long, true)] {
         cx.simulate_mouse_move(point(px(500.), px(200.)), None, Modifiers::default());
@@ -219,6 +241,9 @@ fn a_notice_too_long_for_its_card_is_shortened_and_its_tooltip_is_not(cx: &mut T
             shortened,
             "{status}"
         );
+        if let Some(tooltip) = cx.debug_bounds("tmux-full-text-tooltip") {
+            assert!(tooltip.size.width <= px(320.), "it wraps: {tooltip:?}");
+        }
     }
 }
 
@@ -226,7 +251,7 @@ fn a_notice_too_long_for_its_card_is_shortened_and_its_tooltip_is_not(cx: &mut T
 /// it; the rows do not move when the notice comes, and the room goes with it.
 #[gpui::test]
 fn every_row_can_be_scrolled_clear_of_the_notice(cx: &mut TestAppContext) {
-    let (view, cx) = notice_fixture(cx, 30);
+    let (view, _receiver, cx) = notice_fixture(cx, 30);
     show(&view, cx, "Connected", false);
     let first = cx.debug_bounds("tmux-sidebar-row-0").unwrap();
     let list = cx.debug_bounds("session-list").unwrap();
@@ -241,18 +266,12 @@ fn every_row_can_be_scrolled_clear_of_the_notice(cx: &mut TestAppContext) {
     assert_eq!(cx.debug_bounds("tmux-sidebar-row-0").unwrap(), first);
     let shorter = cx.debug_bounds("session-list").unwrap();
     assert_eq!(shorter.bottom(), card.top(), "the list ends at the notice");
-    cx.simulate_event(ScrollWheelEvent {
-        position: shorter.center(),
-        delta: ScrollDelta::Pixels(point(px(0.), px(-5000.))),
-        ..Default::default()
-    });
+    wheel(cx, -5000.);
     show(&view, cx, "Connected", true);
-    let rows = view.read_with(cx, |view, _| {
-        crate::tmux_snapshot::browser_ui::sidebar::rows(&view.browser_state).len()
-    });
-    let last: &'static str = Box::leak(format!("tmux-sidebar-row-{}", rows - 1).into_boxed_str());
-    let last = cx.debug_bounds(last).unwrap();
+    let last = last_row(&view, cx);
     assert!(last.bottom() <= card.top(), "{last:?} is under {card:?}");
+    // Scrolled back to the top, the list has all its room again.
+    wheel(cx, 5000.);
     show(&view, cx, "Connected", false);
     assert!(cx.debug_bounds("sidebar-status-notice").is_none());
     assert_eq!(
@@ -261,10 +280,78 @@ fn every_row_can_be_scrolled_clear_of_the_notice(cx: &mut TestAppContext) {
     );
 }
 
+/// With the list at its end the notice may go, come back or change its
+/// height: the rows stay put. Scrolling back gives the room back.
+#[gpui::test]
+fn the_rows_stay_put_when_a_notice_goes_at_the_lists_end(cx: &mut TestAppContext) {
+    // Many sessions, and so few that the list scrolls only for the notice.
+    for sessions in [30, 7] {
+        let (view, _receiver, cx) = notice_fixture(cx, sessions);
+        show(&view, cx, "Connected", false);
+        let full = cx.debug_bounds("session-list").unwrap().bottom();
+        let long = LONGEST[3].0;
+        show(&view, cx, long, true);
+        let first = cx.debug_bounds("tmux-sidebar-row-0").unwrap();
+        wheel(cx, -5000.);
+        show(&view, cx, long, true);
+        let last = last_row(&view, cx);
+        assert_ne!(
+            cx.debug_bounds("tmux-sidebar-row-0"),
+            Some(first),
+            "{sessions}: the list scrolled"
+        );
+        for (status, interrupted) in [
+            ("Connected", true),
+            ("Connected", false),
+            ("Copy failed — try again", false),
+            ("Connected", false),
+        ] {
+            show(&view, cx, status, interrupted);
+            assert_eq!(last_row(&view, cx), last, "{sessions}: {status}");
+        }
+        assert!(cx.debug_bounds("session-list").unwrap().bottom() < full);
+        // Part of the way back gives part of the room back, and no jump.
+        wheel(cx, 10.);
+        show(&view, cx, "Connected", false);
+        let moved = last_row(&view, cx);
+        assert_eq!(moved.top() - last.top(), px(10.));
+        show(&view, cx, "Connected", false);
+        assert_eq!(last_row(&view, cx), moved);
+        wheel(cx, 5000.);
+        show(&view, cx, "Connected", false);
+        assert_eq!(cx.debug_bounds("session-list").unwrap().bottom(), full);
+    }
+}
+
+/// A press on a row at the list's end arrives though the notice goes before
+/// the button is released.
+#[gpui::test]
+fn a_press_on_a_row_outlives_the_notice(cx: &mut TestAppContext) {
+    let (view, receiver, cx) = notice_fixture(cx, 30);
+    // The state answers the view's own request, so a press is current.
+    view.update(cx, |view, _| {
+        view.browser_state.request = view.browser_request
+    });
+    show(&view, cx, "Connected", true);
+    wheel(cx, -5000.);
+    show(&view, cx, "Connected", true);
+    let at = last_row(&view, cx).center();
+    receiver.try_iter().for_each(drop);
+    cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::default());
+    show(&view, cx, "Connected", false);
+    assert!(cx.debug_bounds("sidebar-status-notice").is_none());
+    cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::default());
+    let opened = receiver.try_iter().find_map(|command| match command {
+        browser::Command::Session { id, .. } => Some(id),
+        _ => None,
+    });
+    assert_eq!(opened.as_deref(), Some("more-29"));
+}
+
 /// In the title strip, one row high, a notice takes one whole line.
 #[gpui::test]
 fn the_title_strips_notice_is_one_line_with_an_ellipsis(cx: &mut TestAppContext) {
-    let (view, cx) = notice_fixture(cx, 0);
+    let (view, _receiver, cx) = notice_fixture(cx, 0);
     view.update(cx, |view, _| view.sidebar_hidden = true);
     show(&view, cx, "Loading", false);
     let one = cx.debug_bounds("tmux-status-viewport").unwrap();
@@ -284,7 +371,7 @@ fn a_new_notice_asks_for_one_more_frame(cx: &mut TestAppContext) {
     use bezel_motion::AppExt as _;
     // No fade: its own frames would redraw the window anyway.
     cx.update(|cx| cx.set_reduced_motion(true));
-    let (view, cx) = notice_fixture(cx, 0);
+    let (view, _receiver, cx) = notice_fixture(cx, 0);
     show(&view, cx, "Connected", false);
     let notified = std::rc::Rc::new(std::cell::Cell::new(0));
     let count = notified.clone();
@@ -308,4 +395,13 @@ fn a_new_notice_asks_for_one_more_frame(cx: &mut TestAppContext) {
     view.update(cx, |view, _| view.input_interrupted = true);
     assert_eq!(frame(cx), 1, "the notice came");
     assert_eq!(frame(cx), 0, "the room is made");
+    // In the strip only the cut can ask: its tooltip needs a frame more.
+    view.update(cx, |view, _| view.input_interrupted = false);
+    frame(cx);
+    view.update(cx, |view, _| view.sidebar_hidden = true);
+    frame(cx);
+    assert_eq!(frame(cx), 0, "no notice in the strip");
+    view.update(cx, |view, _| view.input_interrupted = true);
+    assert_eq!(frame(cx), 1, "the text is cut");
+    assert_eq!(frame(cx), 0, "its tooltip is there");
 }

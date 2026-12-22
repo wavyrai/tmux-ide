@@ -478,7 +478,9 @@ impl SnapshotView {
             );
         let show_notice = show_status && !self.developer_mode.enabled && !is_home;
         if !show_notice || self.title_strip(window) {
-            self.sidebar_view.notice.no_card();
+            self.sidebar_view
+                .notice
+                .no_card(&self.sidebar_keyboard.scroll);
         }
         // Its own view, replayed while unchanged (`sidebar_view`).
         let sidebar = self.sidebar_element(window, cx);

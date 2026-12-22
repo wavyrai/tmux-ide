@@ -225,7 +225,7 @@ impl SnapshotView {
                 self.browser_commands.is_some(),
             ),
             scroll: (f32::from(offset.x).to_bits(), f32::from(offset.y).to_bits()),
-            notice_height: f32::from(self.sidebar_view.notice.height()).to_bits(),
+            notice_room: f32::from(self.sidebar_view.notice.room()).to_bits(),
             theme: format!("{:?}", self.theme()),
             translucent: self.chrome.allowed(),
             reduce_motion: cx.reduce_motion(),
@@ -234,6 +234,17 @@ impl SnapshotView {
             // Without the overlay the glyphs themselves animate.
             spinner_frame: (!slots.attached()).then(|| slots.frame()),
         }
+    }
+
+    /// A child of the status notice's card: it measures the card, and the
+    /// list makes room for it.
+    pub(in crate::tmux_snapshot) fn sidebar_notice_probe(
+        &self,
+        cx: &Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let list = self.sidebar_keyboard.scroll.clone();
+        let notice = self.sidebar_view.notice.clone();
+        notice.probe(list, cx.entity_id())
     }
 
     /// The sidebar's elements, built inside [`SidebarView`]'s render.
@@ -414,7 +425,7 @@ impl SnapshotView {
                     .track_scroll(&self.sidebar_keyboard.scroll)
                     .fill(),
             )
-            .child(div().flex_none().h(self.sidebar_view.notice.height()))
+            .child(div().flex_none().h(self.sidebar_view.notice.lay_out()))
             .child(self.sidebar_footer(cx))
             .child(self.sidebar_view.rows.measure(shapes, &list, owner))
     }
@@ -466,8 +477,8 @@ pub(in crate::tmux_snapshot) struct Inputs {
     pub connection_card: Option<crate::tmux_snapshot::connection::Card>,
     /// A reveal moves the list by its scroll handle, outside any render.
     pub scroll: (u32, u32),
-    /// The room the status notice's card takes from the list.
-    pub notice_height: u32,
+    /// The room the list leaves for the status notice's card.
+    pub notice_room: u32,
     pub theme: String,
     pub translucent: bool,
     pub reduce_motion: bool,

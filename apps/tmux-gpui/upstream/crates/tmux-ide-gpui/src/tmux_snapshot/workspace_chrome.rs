@@ -276,7 +276,7 @@ impl SnapshotView {
                     .px(px(super::shell::CONTENT_INSET))
                     .occlude()
                     .child(notice)
-                    .child(self.sidebar_view.notice.clone().probe(cx.entity_id()))
+                    .child(self.sidebar_notice_probe(cx))
                     .surface(&bezel, bezel.popover_surface)
             }));
         (None, column)

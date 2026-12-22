@@ -14,32 +14,56 @@ const LINES: usize = 8;
 /// The notice as last laid out. A change is drawn on the next frame.
 #[derive(Default)]
 pub(super) struct Measured {
-    /// The height of the sidebar's card; zero without one.
-    height: Cell<Pixels>,
+    /// The room the sidebar's list leaves over the footer: the card's
+    /// height, or what [`Self::held`] keeps of it.
+    room: Cell<Pixels>,
+    /// The room the list was last laid out with, which its scroll handle's
+    /// numbers go with.
+    laid: Cell<Pixels>,
     /// The text ends in an ellipsis.
     clipped: Cell<bool>,
 }
 
 impl Measured {
-    pub(super) fn height(&self) -> Pixels {
-        self.height.get()
+    pub(super) fn room(&self) -> Pixels {
+        self.room.get()
     }
 
-    /// No card this frame: the list takes its room back at once.
-    pub(super) fn no_card(&self) {
-        self.height.set(px(0.));
+    /// The room, as the list is laid out with it now.
+    pub(super) fn lay_out(&self) -> Pixels {
+        self.laid.set(self.room.get());
+        self.laid.get()
+    }
+
+    /// The part of the room the list is scrolled into. Taking it back would
+    /// pull the rows down, under a press if there is one, so it goes only as
+    /// the list is scrolled back.
+    fn held(&self, list: &ScrollHandle) -> Pixels {
+        let scrolled = -list.offset().y;
+        if scrolled <= px(0.) {
+            return px(0.);
+        }
+        let laid = self.laid.get();
+        (scrolled + laid - list.max_offset().y).clamp(px(0.), laid)
+    }
+
+    /// No card this frame: the list takes its room back, but for the part it
+    /// is scrolled into.
+    pub(super) fn no_card(&self, list: &ScrollHandle) {
+        self.room.set(self.held(list));
     }
 
     #[cfg(test)]
-    pub(super) fn set_height(&self, height: Pixels) {
-        self.height.set(height);
+    pub(super) fn set_room(&self, room: Pixels) {
+        self.room.set(room);
     }
 
     /// A child of the card that measures it.
-    pub(super) fn probe(self: Rc<Self>, owner: EntityId) -> impl IntoElement {
+    pub(super) fn probe(self: Rc<Self>, list: ScrollHandle, owner: EntityId) -> impl IntoElement {
         canvas(
             move |bounds, window, _| {
-                if self.height.replace(bounds.size.height) != bounds.size.height {
+                let room = bounds.size.height.max(self.held(&list));
+                if self.room.replace(room) != room {
                     window.on_next_frame(move |_, cx| cx.notify(owner));
                 }
             },
