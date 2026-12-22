@@ -116,7 +116,7 @@ impl Local {
             }
             Command::Pane { request, id } if request > self.state.request => {
                 if (self.state.panes.iter().any(|pane| pane.id == id)
-                    || self.listed_panes.contains(&id))
+                    || self.listed_panes.contains_key(&id))
                     && let Some(key) = self.state.selected_session.clone()
                 {
                     return self.open(request, key, Some(id));

@@ -1,6 +1,10 @@
 //! Metadata from the authenticated native terminal controller, never cell transport.
 use super::*;
 use crate::tmux_snapshot::browser::NameSource;
+use herdr_client::{
+    tmux_daemon::InventoryWindow,
+    tmux_topology::{Layout, LayoutPane},
+};
 use std::collections::BTreeSet;
 
 impl Local {
@@ -57,6 +61,7 @@ impl Local {
             if !followed {
                 return Ok(());
             }
+            self.forget_closed_panes(&layouts, stream_panes);
             followed_change =
                 before != (self.state.panes.clone(), self.state.selected_pane.clone());
         }
@@ -126,32 +131,38 @@ impl Local {
                 if row.browser_kind == Some(herdr_client::tmux_topology::BrowserKind::Plain) {
                     plain_browsers.insert(id.to_owned());
                 }
+                let (label, display_name_source) = self.pane_name(row, id);
                 choices.push(Choice {
                     id: id.into(),
-                    label: label(row.display_name.as_deref(), id),
+                    label,
                     pane_count: None,
                     window_id: Some(window_id.clone()),
                     browser_icon: row.browser_icon.clone(),
-                    display_name_source: row.display_name_source.map(name_source),
-                    window_label: Some(label(window.window_name.as_deref(), "Window")),
+                    display_name_source,
+                    window_label: Some(clean(window.window_name.as_deref(), "Window")),
                     largest_window: None,
                 });
             }
         }
         // Preserve original inventory order when topology has no window identity.
         for old in &self.state.panes {
-            if remaining.contains(old.id.as_str()) {
+            if remaining.contains(old.id.as_str())
+                && let Some(row) = (layouts.iter().flat_map(|window| &window.panes))
+                    .find(|row| row.pane.as_deref() == Some(&old.id))
+            {
+                let (label, display_name_source) = self.pane_name(row, &old.id);
                 choices.push(Choice {
-                    id: old.id.clone(),
-                    label: old.id.clone(),
-                    pane_count: None,
-                    window_id: None,
-                    browser_icon: None,
-                    display_name_source: None,
-                    window_label: None,
-                    largest_window: None,
+                    label,
+                    display_name_source,
+                    ..Choice::unnamed_pane(old.id.clone())
                 });
             }
+        }
+        if lists_every_pane(&layouts) {
+            self.listed_panes.clear();
+        } else {
+            // The panes a zoomed window hides leave the list, not the session.
+            self.remember_panes();
         }
         let readers_changed = readers != self.state.reader_panes
             || plain_browsers != self.state.plain_browsers
@@ -173,6 +184,53 @@ impl Local {
 }
 
 impl Local {
+    /// Keeps the panes listed now for the streams that follow.
+    pub(super) fn remember_panes(&mut self) {
+        let listed = self.state.panes.iter();
+        (self.listed_panes).extend(listed.map(|pane| (pane.id.clone(), pane.clone())));
+    }
+    /// Forgets the panes that closed: neither a layout of the whole session nor
+    /// the stream's own set, which can be newer, has them. Their ids can come
+    /// back on other panes.
+    fn forget_closed_panes(&mut self, layouts: &[Layout], stream_panes: &[String]) {
+        if !lists_every_pane(layouts) {
+            return;
+        }
+        let open: BTreeSet<&str> = (layouts.iter().flat_map(|window| &window.panes))
+            .filter_map(|row| row.pane.as_deref())
+            .chain(stream_panes.iter().map(String::as_str))
+            .collect();
+        self.listed_panes.retain(|id, _| open.contains(id.as_str()));
+        (self.state.panes).retain(|pane| open.contains(pane.id.as_str()));
+    }
+    /// Takes the window from each kept pane that `windows` has in another one.
+    pub(super) fn unplace_moved_panes(&mut self, windows: &[InventoryWindow]) {
+        for window in windows {
+            for id in &window.panes {
+                if let Some(pane) = self.listed_panes.get_mut(id)
+                    && pane.window_id.as_ref() != Some(&window.id)
+                {
+                    pane.window_id = None;
+                    pane.window_label = None;
+                }
+            }
+        }
+    }
+    /// Pane `id` as last listed, or as a pane without a name.
+    pub(super) fn listed_pane(&self, id: &str) -> Choice {
+        (self.listed_panes.get(id).cloned()).unwrap_or_else(|| Choice::unnamed_pane(id.to_owned()))
+    }
+    /// The name a layout gives pane `id` and where it came from. The daemon
+    /// sends none for a pane it has not read yet: the known name stays.
+    fn pane_name(&self, row: &LayoutPane, id: &str) -> (String, Option<NameSource>) {
+        let name = clean(row.display_name.as_deref(), "");
+        if !name.is_empty() {
+            return (name, row.display_name_source.map(name_source));
+        }
+        let known = (self.state.panes.iter().find(|pane| pane.id == id).cloned())
+            .unwrap_or_else(|| self.listed_pane(id));
+        (known.label, known.display_name_source)
+    }
     fn publish_if(&mut self, changed: bool) -> Result<(), Error> {
         if changed { self.publish() } else { Ok(()) }
     }
@@ -194,22 +252,16 @@ impl Local {
         if (self.state.selected_pane.as_deref()).is_none_or(|held| !unique.contains(held)) {
             self.state.selected_pane = Some(selected.to_owned());
         }
-        let mut panes: Vec<Choice> = std::mem::take(&mut self.state.panes)
+        // The stream carries the whole session: a pane that leaves it closed.
+        let (mut panes, closed): (Vec<_>, Vec<_>) = std::mem::take(&mut self.state.panes)
             .into_iter()
-            .filter(|choice| unique.contains(choice.id.as_str()))
-            .collect();
+            .partition(|choice| unique.contains(choice.id.as_str()));
+        for pane in closed {
+            self.listed_panes.remove(&pane.id);
+        }
         for id in stream_panes {
             if !panes.iter().any(|choice| &choice.id == id) {
-                panes.push(Choice {
-                    id: id.clone(),
-                    label: id.clone(),
-                    pane_count: None,
-                    window_id: None,
-                    browser_icon: None,
-                    display_name_source: None,
-                    window_label: None,
-                    largest_window: None,
-                });
+                panes.push(self.listed_pane(id));
             }
         }
         self.state.panes = panes;
@@ -236,20 +288,19 @@ impl Local {
         }
         for id in stream_panes {
             if !self.state.panes.iter().any(|choice| &choice.id == id) {
-                self.state.panes.push(Choice {
-                    id: id.clone(),
-                    label: id.clone(),
-                    pane_count: None,
-                    window_id: None,
-                    browser_icon: None,
-                    display_name_source: None,
-                    window_label: None,
-                    largest_window: None,
-                });
+                self.state.panes.push(self.listed_pane(id));
             }
         }
         true
     }
+}
+
+/// Whether `layouts` show every pane of the session. The daemon sends all of
+/// its windows at once, but a zoomed window shows one pane only.
+fn lists_every_pane(layouts: &[Layout]) -> bool {
+    !layouts.is_empty()
+        && (layouts.iter())
+            .all(|window| !window.zoomed && window.panes.iter().all(|row| row.pane.is_some()))
 }
 
 fn name_source(source: herdr_client::tmux_topology::DisplayNameSource) -> NameSource {
@@ -263,7 +314,7 @@ fn name_source(source: herdr_client::tmux_topology::DisplayNameSource) -> NameSo
     }
 }
 
-fn label(value: Option<&str>, fallback: &str) -> String {
+fn clean(value: Option<&str>, fallback: &str) -> String {
     let clean: String = value
         .unwrap_or_default()
         .chars()

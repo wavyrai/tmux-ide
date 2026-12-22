@@ -357,14 +357,8 @@ impl NativePresentation {
         for region in &paint.regions {
             if !choices.iter().any(|choice| choice.id == region.pane) {
                 choices.push(browser::Choice {
-                    id: region.pane.clone(),
-                    label: region.pane.clone(),
-                    pane_count: None,
                     window_id: Some(paint.window.clone()),
-                    browser_icon: None,
-                    display_name_source: None,
-                    window_label: None,
-                    largest_window: None,
+                    ..browser::Choice::unnamed_pane(region.pane.clone())
                 });
             }
         }
