@@ -52,7 +52,9 @@ impl SnapshotView {
     /// A latch from anything else (a gesture, a rejected target) still needs
     /// the terminal click.
     pub(super) fn release_refused_keys(&mut self) {
-        if !self.connection.keys_refused {
+        // A refused burst for a pane that never took input decides itself
+        // when it is over (`typing_burst.rs`).
+        if !self.connection.keys_refused || self.typing.blocks() {
             return;
         }
         let state = &self.browser_state;
@@ -66,7 +68,7 @@ impl SnapshotView {
         {
             self.connection.keys_refused = false;
             self.connection.keys_not_sent = 0;
-            self.input_interrupted = false;
+            self.clear_input_latch();
         }
     }
     pub(super) fn interrupt_input(&mut self, cx: &mut Context<Self>) {
@@ -84,6 +86,7 @@ impl SnapshotView {
         self.connection.keys_refused =
             hold && (self.connection.keys_refused || !self.input_interrupted);
         self.input_interrupted = true;
+        self.typing.end();
         self.discard_composition(cx);
         cx.notify();
     }
@@ -94,12 +97,16 @@ impl SnapshotView {
         if typed && self.counts_refused_keys() {
             self.connection.keys_not_sent += 1;
         }
-        self.interrupt_input(cx);
+        self.refuse_typing(cx);
     }
     /// Whether a key may go to the terminal now (or wait in a hold). A key
     /// refused while reconnecting counts toward the pane's "not sent".
     pub(super) fn offer_terminal_input(&mut self, cx: &mut Context<Self>) -> bool {
+        self.observe_typing(cx);
         let offered = self.offer_terminal(cx);
+        if !offered {
+            self.refuse_rest_of_burst(cx);
+        }
         if !offered && self.counts_refused_keys() {
             self.connection.keys_not_sent += 1;
         }
@@ -128,9 +135,10 @@ impl SnapshotView {
             && !self.hold_reconnect_input()
             && !self.hold_reveal_input()
         {
-            self.interrupt_input(cx);
+            self.refuse_typing(cx);
         }
-        // Only a current, ready terminal click clears this local latch. Publications,
+        // Only a current, ready terminal click clears this local latch, or the
+        // end of a burst that reached no pane (`typing_burst.rs`). Publications,
         // target changes and activation never turn an interrupted command into input.
         !self.input_interrupted
     }

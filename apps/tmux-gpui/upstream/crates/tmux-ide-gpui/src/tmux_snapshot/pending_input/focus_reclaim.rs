@@ -54,7 +54,9 @@ impl SnapshotView {
             self.painted_focus = self.current_focus_binding();
         }
     }
-    fn same_painted_focus(&self) -> bool {
+    /// The selected pane and every pane's place are as painted; only what
+    /// the panes show may have changed.
+    pub(in crate::tmux_snapshot) fn same_painted_focus(&self) -> bool {
         let Some(painted) = self.painted_focus.as_ref() else {
             return false;
         };

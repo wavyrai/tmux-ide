@@ -4,12 +4,43 @@
 use super::*;
 use crate::tmux_snapshot::{geometry, pending_input, session_open};
 impl SnapshotView {
+    /// The user chose `selection`.
     pub(in crate::tmux_snapshot) fn select(
         &mut self,
         selection: Selection,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.cancel_pending_input(cx);
+        self.typing_starts_over(match &selection {
+            Selection::Pane(id) => Some(id),
+            _ => None,
+        });
+        let request = self.browser_request;
+        self.go_to(selection, window, cx);
+        if self.browser_request == request {
+            // Not sent: the window stays where it is, and what is typed now
+            // was not meant for it.
+            self.interrupt_input(cx);
+        }
+    }
+    /// The session the user chose opens on `pane`: what they typed since
+    /// then waits for it.
+    pub(in crate::tmux_snapshot) fn open_session_pane(
+        &mut self,
+        pane: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let held = self.take_open_hold();
+        let marked = held.is_some() && !self.marked.is_empty();
+        self.typing_goes_to(&pane);
+        self.go_to(Selection::Pane(pane), window, cx);
+        if let Some(held) = held {
+            self.continue_open_hold(held, marked, cx);
+        }
+    }
+    fn go_to(&mut self, selection: Selection, window: &mut Window, cx: &mut Context<Self>) {
         let recovering_rejected_input = self.browser_state.input_target_rejected
             && matches!(&selection, Selection::Pane(id) if self.browser_state.selected_pane.as_ref() == Some(id));
         self.cancel_pending_input(cx);
@@ -77,13 +108,18 @@ impl SnapshotView {
             _ => None,
         };
         // A pane outside the stream (#806: another window of a session
-        // streamed by window) re-issues it: keys wait for that pane's stream.
+        // streamed by window) re-issues it, and a session opens one: keys wait
+        // for that stream. So do keys for a pane of this window while its own
+        // stream is not ready.
         let held_input = match (&same_window_pane, &selection) {
-            (Some(id), _) => pending_input::Pending::capture(self, request, id),
+            (Some(id), _) => pending_input::Pending::capture(self, request, id)
+                .or_else(|| pending_input::Pending::capture_switch(self, request, id)),
             (None, Selection::Pane(id)) => {
                 pending_input::Pending::capture_switch(self, request, id)
             }
-            _ => None,
+            _ => opening_session
+                .as_deref()
+                .and_then(|id| pending_input::Pending::capture_open(self, request, id)),
         };
         let command = match selection {
             Selection::WorkspaceAgent {
@@ -150,9 +186,10 @@ impl SnapshotView {
             let selected_in_place = same_window_pane.is_some();
             self.browser_request = request;
             self.pending_input = held_input;
+            self.typing.awaits(request);
             if recovering_rejected_input {
                 // Explicit recovery starts a new attachment; no failed input is retained.
-                self.input_interrupted = false;
+                self.clear_input_latch();
                 self.terminal_focus.focus(window, cx);
             }
             if self.pending_input.is_some() {

@@ -1,5 +1,5 @@
 //! One follow-up navigation for an exact session or acknowledged session admission.
-use super::{SnapshotView, browser, browser_ui::Selection};
+use super::{SnapshotView, browser};
 use gpui::{Context, Window};
 
 #[derive(Debug, PartialEq, Eq)]
@@ -84,7 +84,7 @@ impl SnapshotView {
         if let Some(pane) = pane {
             let restore_focus = self.session_tabs.focus.restore;
             let restore_selection = self.session_tabs.selections.restore;
-            self.select(Selection::Pane(pane), window, cx);
+            self.open_session_pane(pane, window, cx);
             self.session_tabs.focus.restore = restore_focus;
             self.session_tabs.selections.restore = restore_selection;
         }

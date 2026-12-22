@@ -38,7 +38,7 @@ impl SnapshotView {
         }
         self.cancel_pending_input(cx);
         self.discard_composition(cx);
-        self.input_interrupted = false;
+        self.clear_input_latch();
         self.pending_input = Some(Pending {
             kind: Kind::History {
                 offset: self.browser_state.history_offset,
