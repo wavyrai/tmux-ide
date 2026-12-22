@@ -147,7 +147,10 @@ pub(in crate::tmux_snapshot) fn waiting_rows(
 ) -> &[browser::home_agents::Row] {
     match state.drawn_fleet_agents() {
         Some(p) => &p.roster.rows,
-        None => state.drawn_home_agents().map_or(&[], |roster| &roster.rows),
+        None => state
+            .home_agents
+            .as_ref()
+            .map_or(&[], |roster| &roster.rows),
     }
 }
 

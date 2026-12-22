@@ -98,7 +98,20 @@ fn at_rest() -> (Local, mpsc::Receiver<Incoming>, State) {
     answer(&mut local, 20);
     issue(&mut local);
     local.state.workspace_agents = Some(agents(&live(SMALL)));
-    local.state.workspace_fleet_agents = Some(fleet_agents());
+    let mut fleet = fleet_agents();
+    // One is listed under its own session's heading, the other is not.
+    let ServerScope {
+        server_id,
+        generation,
+    } = local.targets[&live(SMALL)].scope.clone();
+    let scope = crate::tmux_snapshot::workspace_fleet_agents::SessionScope {
+        machine: "local".into(),
+        server: server_id,
+        generation,
+        session: live(BIG),
+    };
+    fleet.sessions.insert("agent-b".into(), scope);
+    local.state.workspace_fleet_agents = Some(fleet);
     drain(&events);
     notice(&mut local, whole(), None);
     ready(&mut local);
@@ -133,6 +146,11 @@ fn a_window_switch_moves_no_sidebar_row() {
     let waiting = sidebar::pane_row::waiting_agents(&state);
     assert_eq!(waiting, 1);
     let check = |what: &str, shown: &State| {
+        let rows = drawn(shown);
+        assert_eq!(labels(&rows), labels(&before), "{what}");
+        for (now, then) in rows.iter().zip(&before) {
+            assert_eq!(now, then, "{what}");
+        }
         assert_eq!(sidebar::pane_row::waiting_agents(shown), waiting, "{what}");
         let leads = (sidebar::rows(shown).into_iter())
             .any(|row| matches!(row.target, Some(sidebar::Target::FleetAgent { .. })));
@@ -140,11 +158,6 @@ fn a_window_switch_moves_no_sidebar_row() {
             leads, !shown.retained_preview,
             "{what}: agent rows lead somewhere"
         );
-        let rows = drawn(shown);
-        assert_eq!(labels(&rows), labels(&before), "{what}");
-        for (now, then) in rows.iter().zip(&before) {
-            assert_eq!(now, then, "{what}");
-        }
         assert_eq!(selected(shown), [name("pane.p13")], "{what}");
     };
     check("the click", &transition.publication(&state, true, 1));
@@ -173,6 +186,42 @@ fn a_window_switch_moves_no_sidebar_row() {
         paint(&mut state);
         check("at rest", &transition.publication(&state, true, 90));
     }
+}
+
+/// The preview draws the session's own agents and a chat no agent stands for
+/// yet, but not a roster that was not drawn before either.
+#[test]
+fn the_old_windows_preview_draws_what_the_state_lists() {
+    let (_local, _events, mut state) = at_rest();
+    let preview = |state: &State| {
+        let mut transition = Transition::default();
+        transition.begin(state, state.request + 1, Some("pane.p13"), 0);
+        let mut opening = state.clone();
+        opening.frame = None;
+        opening.status = "Opening terminal".into();
+        let shown = transition.publication(&opening, true, 1);
+        assert!(shown.retained_preview);
+        assert!(shown.workspace_agents.is_none() && shown.workspace_fleet_agents.is_none());
+        assert!(shown.chat_panes.is_empty());
+        shown
+    };
+    state.workspace_fleet_agents = None;
+    let badge = serde_json::json!({"chatId":"chat_one","harness":"claude-code"});
+    let badge = serde_json::from_value(badge).unwrap();
+    state.chat_panes.insert("pane.p2".into(), badge);
+    let rows = drawn(&state);
+    assert!(rows.iter().any(|row| row.starts_with("Reviewer")));
+    assert!(rows.iter().any(|row| row.starts_with("Chat · ")));
+    assert_eq!(drawn(&preview(&state)), rows);
+    // A roster of another request is not drawn, before or now.
+    let mut stale = fleet_agents();
+    stale.request = state.request + 7;
+    state.workspace_fleet_agents = Some(stale);
+    assert_eq!(drawn(&state), rows);
+    assert_eq!(drawn(&preview(&state)), rows);
+    // Whether the agents are last known is carried too.
+    state.agents_last_known = true;
+    assert!(preview(&state).agents_last_known);
 }
 
 /// What really changed shows at once, old window or not.

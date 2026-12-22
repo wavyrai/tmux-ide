@@ -168,8 +168,7 @@ impl Gate {
 impl Local {
     /// The fleet entry to mark open.
     fn marked_session(&self) -> Option<String> {
-        let selected = (self.state.selected_session.as_deref())
-            .filter(|_| self.state.surface == Surface::Workspace);
+        let selected = self.state.selected_session.as_deref();
         self.preferences
             .visits
             .marked_key(selected)

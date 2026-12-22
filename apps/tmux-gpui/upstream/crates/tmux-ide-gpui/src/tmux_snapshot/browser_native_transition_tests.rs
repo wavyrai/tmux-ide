@@ -1,3 +1,4 @@
+#![allow(clippy::unwrap_used)]
 use super::*;
 use herdr_client::protocol::CellData;
 fn live() -> State {
@@ -273,7 +274,7 @@ fn a_window_that_cannot_be_fitted_shows_after_a_moment_and_then_at_once() {
     let shown = t.publication(&stuck, true, 700);
     assert!(!shown.retained_preview && shown.input_ready);
     assert_eq!(shown_size(&shown), Some((120, 40)));
-    let mut again = |t: &mut Transition, size: (u16, u16)| {
+    let again = |t: &mut Transition, size: (u16, u16)| {
         t.begin(&sized(5, "old", size.0, size.1), 6, Some("new"), 1000);
         assert!(t.publication(&opening(6), true, 1010).retained_preview);
         t.publication(&sized(6, "new", 120, 40), true, 1020)
@@ -315,6 +316,15 @@ fn a_window_that_need_not_change_size_shows_at_once() {
     elsewhere.fitted(80, 24);
     assert!(first(&mut elsewhere, (100, 30), (120, 40)));
     assert!(first(&mut Transition::default(), (80, 24), (120, 40)));
+    // A re-issue of the same window names no other pane to wait for.
+    let mut t = Transition::default();
+    t.fitted(80, 24);
+    t.begin(&sized(4, "old", 80, 24), 5, None, 0);
+    assert!(t.publication(&opening(5), true, 10).retained_preview);
+    assert!(
+        !t.publication(&sized(5, "old", 120, 40), true, 20)
+            .retained_preview
+    );
     // A chat's or a reader's keys are its own, never held for its program.
     for chat in [true, false] {
         let mut t = switching();
@@ -328,6 +338,33 @@ fn a_window_that_need_not_change_size_shows_at_once() {
         }
         assert!(!t.publication(&state, true, 100).retained_preview);
     }
+}
+/// Only the chosen window's live frame is waited for, and only then is its
+/// size asked for.
+#[test]
+fn a_frame_of_something_else_is_not_waited_for() {
+    let live_frame = sized(5, "new", 120, 40);
+    let mut t = switching();
+    assert!(!t.wants_fit(&live_frame), "nothing is hidden yet");
+    let mut earlier = sized(4, "new", 120, 40);
+    earlier.input_ready = false;
+    assert_eq!(
+        shown_size(&t.publication(&earlier, true, 20)),
+        Some((120, 40))
+    );
+    let mut t = switching();
+    let mut history = sized(5, "new", 120, 40);
+    history.retained_preview = true;
+    history.input_ready = false;
+    assert_eq!(
+        shown_size(&t.publication(&history, true, 20)),
+        Some((120, 40))
+    );
+    let mut opened = opening(5);
+    opened.input_ready = true;
+    opened.selected_pane = Some("new".into());
+    let shown = switching().publication(&opened, true, 20);
+    assert!(shown.retained_preview && shown.fitting.is_none());
 }
 /// While the size is awaited, whatever else happens shows as before.
 #[test]

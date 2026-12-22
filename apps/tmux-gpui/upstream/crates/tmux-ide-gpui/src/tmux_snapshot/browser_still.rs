@@ -11,7 +11,6 @@ use std::collections::BTreeMap;
 pub(in crate::tmux_snapshot) struct Still {
     workspace: Option<home_agents::WorkspaceRoster>,
     fleet: Option<Publication>,
-    home: Option<home_agents::Roster>,
     chats: BTreeMap<String, ChatBadge>,
 }
 impl Still {
@@ -21,7 +20,6 @@ impl Still {
             workspace: state.workspace_agents.clone(),
             fleet: (state.workspace_fleet_agents.clone())
                 .filter(|p| p.request == state.request && p.valid()),
-            home: state.home_agents.clone(),
             chats: state.chat_panes.clone(),
         })
     }
@@ -37,9 +35,6 @@ impl State {
         (self.workspace_fleet_agents.as_ref())
             .filter(|p| p.request == self.request && p.valid())
             .or_else(|| self.still.as_ref()?.fleet.as_ref())
-    }
-    pub(in crate::tmux_snapshot) fn drawn_home_agents(&self) -> Option<&home_agents::Roster> {
-        (self.home_agents.as_ref()).or_else(|| self.still.as_ref()?.home.as_ref())
     }
     pub(in crate::tmux_snapshot) fn drawn_chat(&self, pane: &str) -> Option<&ChatBadge> {
         (self.chat_panes.get(pane)).or_else(|| self.still.as_ref()?.chats.get(pane))

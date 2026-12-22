@@ -414,6 +414,13 @@ fn a_key_refused_before_the_fit_is_not_followed_by_later_ones(cx: &mut TestAppCo
             let state = fitting(view, true);
             view.apply_browser_state(Some(state), cx);
             assert!(!view.fitting_hold());
+            // Nor is a key held for a window that is not kept back.
+            view.input_interrupted = false;
+            let mut state = fitting(view, true);
+            state.retained_preview = false;
+            view.apply_browser_state(Some(state), cx);
+            assert!(view.pending_input.is_none());
+            view.input_interrupted = true;
             view.replace_text_in_range(None, "tail", window, cx);
             let mut state = switched(view, FAR);
             state.fitting = None;
@@ -442,6 +449,9 @@ fn a_pane_of_the_shown_window_is_chosen_without_a_notice(cx: &mut TestAppContext
                 false,
                 view.browser_state.input_ready,
             ));
+            // Another window's pane, with no old window to keep up, still says so.
+            view.select(Selection::Pane(FAR.into()), window, cx);
+            assert_eq!(view.browser_state.status, "Loading selection");
         })
     });
 }
