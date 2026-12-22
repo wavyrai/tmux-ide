@@ -21,6 +21,7 @@ Mac app 0.1.26, with any daemon:
 - The app no longer uses a full CPU core in the background at Home after an SSH connection drops (#1009).
 - Switching to another window keeps the old window on screen, read-only, until the new one is ready, for at most 2 s (#1004). Before, the terminal area was empty in between. The pane you chose shows as selected at once, and fast clicks end on the last one instead of staying on the first.
 - A pane closed in a hidden window leaves the sidebar at once (#1007). Before, it left only after you visited that window.
+- Panes keep their names when you switch windows (#1013). Before, a pane could show an internal id until its window was active.
 - Typed keys no longer wait behind a pane that prints all the time, and a burst of output no longer ends the session (#977).
 
 Daemon and CLI:
