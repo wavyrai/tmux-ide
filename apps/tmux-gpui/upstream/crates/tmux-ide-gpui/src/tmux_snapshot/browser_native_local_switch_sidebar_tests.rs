@@ -266,8 +266,10 @@ fn only_the_session_that_was_open_stays_marked_open() {
 
     // Home, then the same session again: not open before it is up.
     let (mut local, events, _) = at_rest();
+    let fleet = local.state.fleet.clone();
     local.home(9).unwrap();
     assert!(marked(&catalogs(&events).pop().unwrap()).is_empty());
+    local.state.fleet = fleet;
     local.state.selected_session = Some(live(SMALL));
     local.publish().unwrap();
     assert!(marked(&catalogs(&events).pop().unwrap()).is_empty());
@@ -370,7 +372,10 @@ fn a_machine_that_is_away_keeps_its_words_and_gets_no_target() {
     group.state = fleet::Phase::Disconnected;
     let since = Instant::now() - Duration::from_secs(20);
     group.away = Some((since, std::time::SystemTime::now()));
-    let rows = sidebar::rows(&hold.publication(&state));
+    state.agents_last_known = true;
+    let shown = hold.publication(&state);
+    assert!(shown.agents_last_known, "its agents are last known");
+    let rows = sidebar::rows(&shown);
     let small: Vec<_> = rows.iter().filter(|row| row.label == SMALL).collect();
     assert_eq!(small.len(), 1);
     assert_eq!(small[0].aside.as_deref(), Some("away"));
