@@ -166,6 +166,15 @@ impl Gate {
     }
 }
 impl Local {
+    /// The fleet entry to mark open.
+    fn marked_session(&self) -> Option<String> {
+        let selected = (self.state.selected_session.as_deref())
+            .filter(|_| self.state.surface == Surface::Workspace);
+        self.preferences
+            .visits
+            .marked_key(selected)
+            .map(str::to_owned)
+    }
     pub(super) fn published_preferences(&mut self, state: &mut State) {
         let Some(fleet) = &mut state.fleet else {
             self.preferences.actions.clear();
@@ -186,7 +195,7 @@ impl Local {
                 )
             })
             .collect();
-        let active = self.preferences.visits.active_key().map(str::to_owned);
+        let active = self.marked_session();
         self.preferences
             .project_published(fleet, &keys, active.as_deref());
     }
@@ -239,7 +248,7 @@ impl Local {
         let Some(identity) = &self.catalog_identity else {
             return Ok(());
         };
-        let active = self.preferences.visits.active_key().map(str::to_owned);
+        let active = self.marked_session();
         if let Some(fleet) = &mut self.state.fleet {
             self.preferences.project(
                 fleet,

@@ -6,6 +6,8 @@ pub(in super::super) struct Visits<Owner = LocalOwnerStamp> {
     accepted: Option<(String, String)>,
     queued: bool,
     pending: VecDeque<(Owner, String)>,
+    /// #1022: the live session and key last accepted. For the sidebar only.
+    last: Option<(String, String)>,
 }
 impl<Owner> Default for Visits<Owner> {
     fn default() -> Self {
@@ -13,12 +15,25 @@ impl<Owner> Default for Visits<Owner> {
             accepted: None,
             queued: false,
             pending: VecDeque::new(),
+            last: None,
         }
     }
 }
 impl<Owner: Clone + PartialEq> Visits<Owner> {
     pub(in super::super) fn active_key(&self) -> Option<&str> {
         self.accepted.as_ref().map(|(_, key)| key.as_str())
+    }
+    /// The key of the session to mark open: the attached one, else the last
+    /// one while it is still `selected` and its next stream is on the way.
+    pub(super) fn marked_key(&self, selected: Option<&str>) -> Option<&str> {
+        self.active_key().or_else(|| {
+            let (live, key) = self.last.as_ref()?;
+            (selected == Some(live)).then_some(key)
+        })
+    }
+    /// The machine or its sessions are read afresh: none is known to be open.
+    pub(in super::super) fn forget(&mut self) {
+        self.last = None;
     }
     pub(in super::super) fn detach(&mut self) {
         self.accepted = None;
@@ -91,6 +106,7 @@ impl Local {
         )?;
         self.navigation.accept(route.request, &key);
         self.navigation.remember(&key, &self.machine_id);
+        self.preferences.visits.last = Some((route.target.live.clone(), key.clone()));
         self.preferences.visits.accept(route.id.clone(), key);
         self.preferences.enqueue_visit();
         self.accept_tab();

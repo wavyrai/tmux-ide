@@ -400,6 +400,7 @@ impl Local {
         // A quiet try under way ends too: what follows is not its answer
         // (#853 review, A8: a machine selected meanwhile).
         self.home.quiet = Default::default();
+        self.preferences.visits.forget();
         self.forget_agents();
         self.drop_link()
     }

@@ -3,6 +3,8 @@
 use super::*;
 use herdr_client::tmux_daemon::InventoryWindow;
 use herdr_client::tmux_topology::Layout;
+#[path = "browser_native_local_switch_sidebar_tests.rs"]
+mod switch_sidebar;
 
 const NEUTRAL: &str = "Pane";
 

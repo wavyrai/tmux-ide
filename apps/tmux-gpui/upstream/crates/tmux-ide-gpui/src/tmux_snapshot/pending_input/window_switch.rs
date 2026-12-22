@@ -65,9 +65,41 @@ impl SnapshotView {
             .as_ref()
             .is_some_and(|p| matches!(&p.kind, Kind::Switch(hold) if hold.waiting()))
     }
+    /// #1022: the chosen window's stream takes input and only its size is
+    /// awaited, so a key typed now is held for the pane, as it would have been
+    /// sent to it. A key refused earlier in the switch keeps its latch.
+    fn hold_while_fitting(&mut self) {
+        let state = &self.browser_state;
+        let (Some(id), Some(session)) = (state.fitting.clone(), state.selected_session.clone())
+        else {
+            return;
+        };
+        if self.pending_input.is_none() && state.retained_preview && !self.input_interrupted {
+            self.pending_input = Some(Pending {
+                kind: Kind::Switch(Hold {
+                    reissued: true,
+                    bound: false,
+                    stray: false,
+                }),
+                request: self.browser_request,
+                id,
+                token: String::new(),
+                session,
+                presence: state.presence_revision,
+                started: Instant::now(),
+                inputs: Vec::new(),
+                bytes: 0,
+            });
+        }
+    }
+    /// Whether a key typed on the old window is held for the new one now.
+    pub(in crate::tmux_snapshot) fn fitting_hold(&self) -> bool {
+        self.browser_state.fitting.is_some() && self.switch_hold_waiting()
+    }
     /// Records the old stream going away, then binds the hold to the chosen
     /// pane once the new stream takes input for it.
     pub(super) fn observe_switch_hold(&mut self) {
+        self.hold_while_fitting();
         let gone = !self.browser_state.input_ready
             || self.browser_state.retained_preview
             || self.frame.is_none();

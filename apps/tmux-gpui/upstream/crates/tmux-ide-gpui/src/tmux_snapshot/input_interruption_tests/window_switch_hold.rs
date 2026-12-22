@@ -344,3 +344,104 @@ fn next_window_goes_on_from_the_chosen_window(cx: &mut TestAppContext) {
         })
     });
 }
+
+/// The old window still up while the new one's stream takes input and only
+/// its size is awaited (#1022), as the terminal loop publishes it.
+fn fitting(view: &SnapshotView, ready: bool) -> browser::State {
+    let mut state = view.browser_state.clone();
+    state.request = view.browser_request;
+    state.retained_preview = true;
+    state.input_ready = false;
+    state.input_targets.clear();
+    state.switching_to = Some(FAR.into());
+    state.fitting = ready.then(|| FAR.into());
+    state.status = "Switching window…".into();
+    state
+}
+/// #1022: without the wait these keys went to the new window, so they still
+/// do. A session streamed whole has no hold from the click on.
+#[gpui::test]
+fn keys_typed_while_a_window_is_fitted_reach_it(cx: &mut TestAppContext) {
+    for ready_for_keys in [true, false] {
+        let (sender, receiver) = mpsc::sync_channel(32);
+        let (view, cx) = cx.add_window_view(|w, cx| make_view(w, cx, sender));
+        receiver.try_iter().for_each(drop);
+        cx.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                ready(view, false);
+                view.select(Selection::Pane(FAR.into()), window, cx);
+                receiver.try_iter().for_each(drop);
+                view.terminal_focus.focus(window, cx);
+                let state = fitting(view, ready_for_keys);
+                view.apply_browser_state(Some(state), cx);
+                assert_eq!(view.fitting_hold(), ready_for_keys);
+                view.terminal_key(&key("enter"), window, cx);
+                assert!(sent(&receiver).is_empty(), "nothing reaches the old window");
+                assert_eq!(view.input_interrupted, !ready_for_keys);
+                // The same state again keeps the hold and its keys.
+                let state = fitting(view, ready_for_keys);
+                view.apply_browser_state(Some(state), cx);
+                view.replace_text_in_range(None, "two", window, cx);
+                let mut state = switched(view, FAR);
+                state.fitting = None;
+                view.apply_browser_state(Some(state), cx);
+                let held = (FAR.to_owned(), Some("b".repeat(64)));
+                assert_eq!(
+                    sent(&receiver),
+                    if ready_for_keys {
+                        vec![held.clone(), held]
+                    } else {
+                        vec![]
+                    }
+                );
+            })
+        });
+    }
+}
+/// A key refused earlier in the switch keeps later ones back: a command
+/// never arrives without its start.
+#[gpui::test]
+fn a_key_refused_before_the_fit_is_not_followed_by_later_ones(cx: &mut TestAppContext) {
+    let (sender, receiver) = mpsc::sync_channel(32);
+    let (view, cx) = cx.add_window_view(|w, cx| make_view(w, cx, sender));
+    receiver.try_iter().for_each(drop);
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            ready(view, false);
+            view.select(Selection::Pane(FAR.into()), window, cx);
+            receiver.try_iter().for_each(drop);
+            view.input_interrupted = true;
+            let state = fitting(view, true);
+            view.apply_browser_state(Some(state), cx);
+            assert!(!view.fitting_hold());
+            view.replace_text_in_range(None, "tail", window, cx);
+            let mut state = switched(view, FAR);
+            state.fitting = None;
+            view.apply_browser_state(Some(state), cx);
+            assert!(sent(&receiver).is_empty());
+        })
+    });
+}
+/// #1022: choosing another pane of the window that is up says nothing.
+#[gpui::test]
+fn a_pane_of_the_shown_window_is_chosen_without_a_notice(cx: &mut TestAppContext) {
+    let (sender, _receiver) = mpsc::sync_channel(32);
+    let (view, cx) = cx.add_window_view(|w, cx| make_view(w, cx, sender));
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            ready(view, false);
+            view.browser_state.status = "Connected".into();
+            view.browser_state.regions = serde_json::from_str(&format!(
+                r#"[{{"id":"{OLD}","left":0,"top":0,"width":1,"height":1}},{{"id":"{OTHER}","left":0,"top":0,"width":1,"height":1}}]"#
+            ))
+            .unwrap();
+            view.select(Selection::Pane(OTHER.into()), window, cx);
+            assert_eq!(view.browser_state.selected_pane.as_deref(), Some(OTHER));
+            assert!(!crate::tmux_snapshot::status_presentation::visible(
+                &view.status_line(),
+                false,
+                view.browser_state.input_ready,
+            ));
+        })
+    });
+}

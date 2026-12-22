@@ -121,7 +121,7 @@ impl SnapshotView {
                         && ((view.presence.ready() && view.browser_state.input_ready)
                             || view.pending_input_ready()
                             || view.browser_state.native_focus_target.is_some())
-                        && !view.browser_state.retained_preview
+                        && (!view.browser_state.retained_preview || view.fitting_hold())
                         && view.selection.is_none()
                         && view.divider.is_none()
                         && !view.resize_gesture.busy()
