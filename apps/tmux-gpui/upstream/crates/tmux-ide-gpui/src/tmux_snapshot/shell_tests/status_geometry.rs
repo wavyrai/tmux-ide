@@ -285,10 +285,16 @@ fn every_row_can_be_scrolled_clear_of_the_notice(cx: &mut TestAppContext) {
 #[gpui::test]
 fn the_rows_stay_put_when_a_notice_goes_at_the_lists_end(cx: &mut TestAppContext) {
     // Many sessions, and so few that the list scrolls only for the notice.
-    for sessions in [30, 7] {
+    for sessions in [30, 6] {
         let (view, _receiver, cx) = notice_fixture(cx, sessions);
         show(&view, cx, "Connected", false);
         let full = cx.debug_bounds("session-list").unwrap().bottom();
+        if sessions == 6 {
+            let first = cx.debug_bounds("tmux-sidebar-row-0").unwrap();
+            wheel(cx, -5000.);
+            show(&view, cx, "Connected", false);
+            assert_eq!(cx.debug_bounds("tmux-sidebar-row-0").unwrap(), first);
+        }
         let long = LONGEST[3].0;
         show(&view, cx, long, true);
         let first = cx.debug_bounds("tmux-sidebar-row-0").unwrap();
@@ -309,17 +315,49 @@ fn the_rows_stay_put_when_a_notice_goes_at_the_lists_end(cx: &mut TestAppContext
             show(&view, cx, status, interrupted);
             assert_eq!(last_row(&view, cx), last, "{sessions}: {status}");
         }
-        assert!(cx.debug_bounds("session-list").unwrap().bottom() < full);
+        let held = cx.debug_bounds("session-list").unwrap().bottom();
+        assert!(held < full);
         // Part of the way back gives part of the room back, and no jump.
         wheel(cx, 10.);
         show(&view, cx, "Connected", false);
         let moved = last_row(&view, cx);
         assert_eq!(moved.top() - last.top(), px(10.));
+        let list = cx.debug_bounds("session-list").unwrap();
+        assert_eq!(list.bottom() - held, px(10.));
         show(&view, cx, "Connected", false);
         assert_eq!(last_row(&view, cx), moved);
         wheel(cx, 5000.);
         show(&view, cx, "Connected", false);
         assert_eq!(cx.debug_bounds("session-list").unwrap().bottom(), full);
+    }
+}
+
+/// A list that is not scrolled into the notice's room, at its top or in its
+/// middle, takes all of it back at once.
+#[gpui::test]
+fn a_list_clear_of_the_room_takes_it_back_at_once(cx: &mut TestAppContext) {
+    for (sessions, by, row) in [
+        (1, 0., "tmux-sidebar-row-0"),
+        (6, 0., "tmux-sidebar-row-0"),
+        (30, 0., "tmux-sidebar-row-0"),
+        (30, -200., "tmux-sidebar-row-10"),
+    ] {
+        let (view, _receiver, cx) = notice_fixture(cx, sessions);
+        show(&view, cx, "Connected", false);
+        let full = cx.debug_bounds("session-list").unwrap().bottom();
+        show(&view, cx, "Connected", true);
+        assert!(cx.debug_bounds("session-list").unwrap().bottom() < full);
+        wheel(cx, by);
+        show(&view, cx, "Connected", true);
+        let before = cx.debug_bounds(row).unwrap();
+        show(&view, cx, "Connected", false);
+        let list = cx.debug_bounds("session-list").unwrap();
+        assert_eq!(list.bottom(), full, "{sessions} sessions, {by}");
+        assert_eq!(
+            cx.debug_bounds(row),
+            Some(before),
+            "{sessions} sessions, {by}"
+        );
     }
 }
 
