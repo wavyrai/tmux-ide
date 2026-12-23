@@ -51,8 +51,28 @@ These come with Mac app 0.1.26 and also work with machines still on 2.9.31.
   ready, for at most 2 seconds. In tests without this, the terminal area stayed
   empty for 0.2 to 0.5 seconds. You can't type into the old window while you wait.
 - When you click through several windows quickly, you end on the last one.
+- The sidebar's rows stay in place when you switch windows. While a session
+  reconnects, the sidebar lists it once.
+- A window you open for the first time shows once, at its final size. The old
+  window stays up while tmux resizes the new one, for at most 0.6 seconds. On a
+  connection that needs longer, or when another tmux client holds the window at
+  another size, the window shows at the size it has.
+- Keys you type right after choosing a pane or a session wait for that pane and
+  arrive in order. In a test with 0.1.25, keys typed with no gap after the click
+  were lost in 7 of 8 switches.
+- If the chosen pane isn't ready within 3 seconds, or 5 seconds for a session, none
+  of those keys are sent and the app says "Not sent. Type again in a moment." Stop
+  typing for a second, then start the command again from the beginning. If you go on
+  where you were, only the rest of the command is sent.
+- Status notices in the sidebar show in full, up to 8 lines. A longer one ends in
+  "…", and its tooltip has the full text. With the sidebar hidden, a notice has one
+  line and the same tooltip.
 - The app sends typed keys before it reads more output, so a pane that prints all
   the time does not hold them up.
+
+Keys can still be lost right after you open something from a session tab, the
+session history, the command palette, Attention or an agent's row, and while a
+session on another machine loads. Wait until its terminal shows before you type.
 
 ## Fixes in the CLI and daemon
 
