@@ -61,6 +61,7 @@ function harness() {
   const setNote = (note: string | null) => {
     state.note = note;
   };
+  const surfaces: string[] = [];
   const startGeneration = createApplicationGenerationStarter({
     // The shell binding's own order: open, then ask again whether the open is wanted.
     binding: {
@@ -73,7 +74,7 @@ function harness() {
     sessionOwner: () => sessionOwner,
     focusOwner: () => null,
     setNote,
-    setSurface: () => undefined,
+    setSurface: (surface) => void surfaces.push(surface),
   });
   const selected: string[] = [];
   const navigator = createApplicationMachineAgentNavigator({
@@ -92,6 +93,7 @@ function harness() {
     state,
     duringOpen,
     selected,
+    surfaces,
     navigator,
     settleRoster: (current: boolean) => {
       state.rosterCurrent = current;
@@ -145,6 +147,15 @@ describe("a click on an agent while its session opens again (#1034)", () => {
       failure: "superseded",
     });
     expect(h.selected).toEqual([]);
+  });
+
+  it("leaves the screen as it is when the open is cancelled meanwhile", async () => {
+    const h = harness();
+    h.state.status = "unavailable";
+    h.duringOpen.push(() => h.navigator.cancel());
+    expect((await h.navigator.open("local", target)).opened).toBe(false);
+    expect(h.selected).toEqual([]);
+    expect(h.surfaces).toEqual([]);
   });
 
   it("cancels the open when another agent is chosen meanwhile", async () => {
