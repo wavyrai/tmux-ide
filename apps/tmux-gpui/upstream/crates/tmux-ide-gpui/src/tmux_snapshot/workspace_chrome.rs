@@ -265,19 +265,23 @@ impl SnapshotView {
             .child(div().flex_1().min_h_0().child(sidebar))
             .children(notice.map(|notice| {
                 use bezel_ui::surface::Surfaced as _;
-                bezel_ui::popover::popover_card(&bezel)
+                let card = bezel_ui::popover::popover_card(&bezel)
                     .debug_selector(|| "sidebar-status-notice".into())
+                    .px(px(super::shell::CONTENT_INSET))
+                    .occlude()
+                    .child(notice)
+                    .surface(&bezel, bezel.popover_surface);
+                // The probe measures this box, not the card from inside:
+                // without glass the card has a border, which would be missed.
+                div()
                     .absolute()
                     .bottom(px(super::browser_ui::sidebar::footer_height()))
                     .left(px(super::shell::CONTENT_INSET))
                     .w(px(
                         super::browser_ui::SIDEBAR_WIDTH - 2. * super::shell::CONTENT_INSET
                     ))
-                    .px(px(super::shell::CONTENT_INSET))
-                    .occlude()
-                    .child(notice)
+                    .child(card)
                     .child(self.sidebar_notice_probe(cx))
-                    .surface(&bezel, bezel.popover_surface)
             }));
         (None, column)
     }
