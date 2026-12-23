@@ -127,8 +127,10 @@ export function createApplicationMachineAgentNavigator(options: {
             prepared,
             origin,
             focus,
-            () =>
-              selected() && options.isCurrentTarget(machineId, target) && (admission?.() ?? true),
+            // Not the row: its roster re-reads while a session opens, and a "no"
+            // here ends the open without a word (#1034). The navigator lets the
+            // roster settle and checks the row itself before it selects a pane.
+            () => selected() && (admission?.() ?? true),
           ),
         selectPane: (paneId, _source, admission) =>
           admission ? options.selectPane(paneId, admission) : options.selectPane(paneId),

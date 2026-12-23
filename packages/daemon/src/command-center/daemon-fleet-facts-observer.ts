@@ -10,7 +10,7 @@ import {
   type AgentTurnCompletion,
 } from "./agent-status-watch.ts";
 import { isVisibleFleetSession, type AgentPaneStateReading } from "./discovery.ts";
-import { onFleetFactsReadRequested } from "./fleet-facts-trigger.ts";
+import { onFleetFactsReadRequested, type FleetFactsReadTiming } from "./fleet-facts-trigger.ts";
 
 export type FleetFactsDemand = "sessions" | "adopted" | "agents";
 
@@ -76,6 +76,8 @@ export class DaemonFleetFactsObserver {
   #unchangedTicks = 0;
   #changedThisTick = false;
   #rereadRequested = false;
+  /** A notice already set the pending timer; later notices keep its time. */
+  #noticePending = false;
   #releaseTrigger: (() => void) | null = null;
   readonly #setTimer: NonNullable<DaemonFleetFactsObserverOptions["setTimer"]>;
   readonly #clearTimer: NonNullable<DaemonFleetFactsObserverOptions["clearTimer"]>;
@@ -142,7 +144,7 @@ export class DaemonFleetFactsObserver {
     this.#waiters.add(waiter);
     this.#settleWaiters();
     if (this.#options.readOnRequest !== false)
-      this.#releaseTrigger ??= onFleetFactsReadRequested(() => this.requestRead());
+      this.#releaseTrigger ??= onFleetFactsReadRequested((timing) => this.requestRead(timing));
     this.#queueStart();
     let released = false;
     return {
@@ -174,14 +176,24 @@ export class DaemonFleetFactsObserver {
   }
 
   /**
-   * #979: read now instead of at the next tick (a tmux notification or the
-   * daemon's own mutation). A read already in flight is followed by one more,
-   * so a change made during it is not missed. Any trigger returns the poll to
-   * its base interval.
+   * #979: read "now" instead of at the next tick (an agent flip or the
+   * daemon's own mutation), or, for a tmux window or session notice, one base
+   * interval after the first notice ("next-poll", #1034). A read already in
+   * flight is followed by one more, so a change made during it is not missed.
+   * Any trigger returns the poll to its base interval.
    */
-  requestRead(): void {
+  requestRead(timing: FleetFactsReadTiming = "now"): void {
     if (this.#refs.size === 0) return;
     this.#unchangedTicks = 0;
+    if (timing === "next-poll") {
+      if (this.#startQueued || this.#noticePending) return;
+      this.#noticePending = true;
+      // The poll that follows a running read is this notice's read.
+      if (this.#running) return;
+      if (this.#timer) this.#clearTimer(this.#timer);
+      this.#schedulePoll(this.#intervalMs);
+      return;
+    }
     if (this.#running) {
       this.#rereadRequested = true;
       return;
@@ -196,6 +208,7 @@ export class DaemonFleetFactsObserver {
   #runOnce(onlyUnbaselined: boolean): Promise<void> {
     this.#startQueued = false;
     if (this.#running) return this.#running;
+    this.#noticePending = false;
     if (this.#timer) {
       this.#clearTimer(this.#timer);
       this.#timer = null;
@@ -236,11 +249,7 @@ export class DaemonFleetFactsObserver {
           this.#queueStart();
           return;
         }
-        this.#timer = this.#setTimer(
-          () => {
-            this.#timer = null;
-            void this.runOnce();
-          },
+        this.#schedulePoll(
           this.#unchangedTicks >= FLEET_FACTS_UNCHANGED_TICKS_BEFORE_DEEP_IDLE
             ? this.#deepIdleIntervalMs
             : this.#unchangedTicks >= FLEET_FACTS_UNCHANGED_TICKS_BEFORE_BACKOFF
@@ -250,6 +259,13 @@ export class DaemonFleetFactsObserver {
       },
     );
     return this.#running;
+  }
+
+  #schedulePoll(delayMs: number): void {
+    this.#timer = this.#setTimer(() => {
+      this.#timer = null;
+      void this.runOnce();
+    }, delayMs);
   }
 
   #queueStart(): void {
@@ -267,6 +283,7 @@ export class DaemonFleetFactsObserver {
     this.#releaseTrigger?.();
     this.#releaseTrigger = null;
     this.#rereadRequested = false;
+    this.#noticePending = false;
     this.#controller?.abort();
     this.#freshness.sessions.status = "stopped";
     this.#freshness.adopted.status = "stopped";
@@ -646,8 +663,8 @@ export const FLEET_FACTS_IDLE_POLL_MS = 1_000;
  * #979: after this many unchanged ticks in a row (about a minute), re-read
  * every {@link FLEET_FACTS_DEEP_IDLE_POLL_MS}. Sessions with an open control
  * channel still see an agent flip at once through the `@agent_state`
- * subscription, and the daemon's own mutations trigger a read; any change or
- * trigger returns to 500 ms.
+ * subscription, and the daemon's own mutations trigger a read. A window or
+ * session notice reads within 500 ms; any change or trigger returns to 500 ms.
  */
 export const FLEET_FACTS_UNCHANGED_TICKS_BEFORE_DEEP_IDLE = 60;
 export const FLEET_FACTS_DEEP_IDLE_POLL_MS = 5_000;

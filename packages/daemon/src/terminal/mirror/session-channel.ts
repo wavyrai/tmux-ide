@@ -3177,10 +3177,12 @@ export class SessionChannel {
       name === "sessions-changed"
     ) {
       this.opts.onWindowTopologyChanged?.();
-      requestFleetFactsRead();
+      requestFleetFactsRead("next-poll");
     }
     if (name === "subscription-changed" && rest.startsWith(`${AGENT_STATE_SUBSCRIPTION} `)) {
-      requestFleetFactsRead();
+      // tmux reports an empty value for every new pane, before its semantic
+      // stamp: that waits like the window notice (#1034). A state reads at once.
+      requestFleetFactsRead(/ :\s*\S/u.test(rest) ? "now" : "next-poll");
       return;
     }
     if (

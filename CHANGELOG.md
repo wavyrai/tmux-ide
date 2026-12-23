@@ -34,6 +34,7 @@ Daemon and CLI:
 
 - `tmux-ide init` works in a folder without a recognized stack, and `--template` finds the templates (#1019). In the installed 2.9.31, `init` stopped with an error there, `--template` said "not found", and a folder with a recognized stack got its config but not the built-in skills.
 - `tmux-ide init` keeps a folder name such as `2048`, `true` or `app #2` as the session's name (#415).
+- In the terminal app, a click on an agent whose session has to open again now opens that agent (#1034). Sometimes the session opened but the agent's pane was not selected, with no message.
 - When a layout changes while one pane prints a lot, the other panes keep their newest output (#976).
 - The daemon's work for each update no longer depends on how long a pane's history is (#994).
 - Widget panes are recognized at every width (#414). At some widths a space was lost where a line wrapped, and the widget showed as a plain terminal.
