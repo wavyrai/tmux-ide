@@ -920,3 +920,47 @@ fn an_unused_hold_ends_when_the_pane_is_up_without_a_target(cx: &mut TestAppCont
     cx.simulate_keystrokes("a");
     assert_eq!(typed(&receiver), [(FAR.into(), None, "a".into())]);
 }
+
+/// The first held key reached the pane, a later one is refused: what follows
+/// it must not run alone, so the block needs the click.
+#[gpui::test]
+fn a_refusal_after_a_held_key_arrived_needs_the_click(cx: &mut TestAppContext) {
+    let (view, receiver, cx) = open(cx);
+    choose(&view, cx, Selection::Pane(FAR.into()));
+    cx.simulate_keystrokes("a");
+    let state = up(&view, cx, FAR);
+    publish(&view, cx, state.clone());
+    assert_eq!(typed(&receiver), all(FAR, &["a"]));
+    let unready = browser::State {
+        input_ready: false,
+        input_targets: vec![],
+        ..state.clone()
+    };
+    publish(&view, cx, unready);
+    cx.simulate_keystrokes("b");
+    publish(&view, cx, state);
+    for _ in 0..2 {
+        pause(&view, cx, OVER);
+    }
+    assert!(read(&view, cx, |view| view.input_interrupted));
+}
+
+/// Typing for the pane just chosen is no input to the old one: a program
+/// there must not have its copy taken for the user's.
+#[gpui::test]
+fn typing_during_a_switch_is_not_noted_for_the_old_pane(cx: &mut TestAppContext) {
+    let (view, _receiver, cx) = open(cx);
+    let noted = |view: &SnapshotView| view.remote_copy.has_input("remote", OLD);
+    choose(&view, cx, Selection::Pane(FAR.into()));
+    cx.update(|_, cx| {
+        view.update(cx, |view, _| {
+            view.browser_state.remote_copy.session = Some("remote".into());
+        });
+    });
+    assert_eq!(
+        read(&view, cx, |view| view.browser_state.selected_pane.clone()),
+        Some(OLD.into())
+    );
+    cx.simulate_keystrokes("a");
+    assert!(!read(&view, cx, noted));
+}

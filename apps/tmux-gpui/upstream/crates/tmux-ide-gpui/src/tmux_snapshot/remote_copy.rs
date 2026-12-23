@@ -92,6 +92,11 @@ impl RemoteCopy {
             self.inputs.note(session, pane, now);
         }
     }
+    /// Whether input to `pane` was noted.
+    #[cfg(test)]
+    pub(super) fn has_input(&self, session: &str, pane: &str) -> bool {
+        self.inputs.last(session, pane).is_some()
+    }
     /// A copy from a pane. Returns the text to put on the pasteboard now,
     /// when the copy is plainly the user's doing; otherwise the pane offers it.
     pub(super) fn receive(
