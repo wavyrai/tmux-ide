@@ -17,6 +17,22 @@ impl SnapshotView {
             && self.frame.is_some()
             && self.browser_state.selected_pane.is_some()
     }
+    /// Whether the platform hands typed text to the terminal. That is not
+    /// input authority: the text is offered like any key, and is held, sent or
+    /// refused there. So this never depends on whether input is ready: a key
+    /// can begin the hold that takes it, and its text comes before the next
+    /// frame could ask for it. Text nobody asked for is lost without a word,
+    /// and what is typed after it would be sent alone.
+    pub(super) fn takes_platform_text(&self) -> bool {
+        self.browsing
+            && self.selection.is_none()
+            && self.divider.is_none()
+            && !self.resize_gesture.busy()
+            && self.picker.is_none()
+            && self.pane_actions.is_none()
+            && self.new_session.is_none()
+            && self.about.is_none()
+    }
     pub(super) fn historical_selection_ready(&self) -> bool {
         !self.browser_state.retained_preview
             && self.divider.is_none()
