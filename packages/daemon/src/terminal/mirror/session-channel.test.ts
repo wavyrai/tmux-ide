@@ -482,6 +482,15 @@ describe("fleet facts triggers (#979)", () => {
     await rig.channel.dispose();
   });
 
+  it("does not read at once for the empty @agent_state of a new pane (#1034)", async () => {
+    const rig = await startedRig();
+    const requests = vi.fn();
+    onTestFinished(onFleetFactsReadRequested(requests));
+    rig.sim.feedLines("%subscription-changed tmux-ide-agent-state $1 @2 1 %3 : ");
+    expect(requests.mock.calls).toEqual([["next-poll"]]);
+    await rig.channel.dispose();
+  });
+
   it.each(["sessions-changed", "session-renamed $1 renamed", "window-add @9", "window-close @9"])(
     "asks the fleet observer to read at its next poll on %s (#1034)",
     async (line) => {

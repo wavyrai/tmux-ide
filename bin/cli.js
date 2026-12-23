@@ -37176,7 +37176,7 @@ var init_session_channel = __esm({
           requestFleetFactsRead("next-poll");
         }
         if (name === "subscription-changed" && rest.startsWith(`${AGENT_STATE_SUBSCRIPTION} `)) {
-          requestFleetFactsRead();
+          requestFleetFactsRead(/ :\s*\S/u.test(rest) ? "now" : "next-poll");
           return;
         }
         if (name === "subscription-changed" && (rest.startsWith("tmux-ide-browser-icon ") || rest.startsWith("tmux-ide-reader ") || rest.startsWith("tmux-ide-chat ") || rest.startsWith("tmux-ide-browser-kind "))) {
