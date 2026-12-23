@@ -529,34 +529,155 @@ fn a_window_that_keeps_its_size_does_not_leave_typing_blocked(cx: &mut TestAppCo
     assert_eq!(typed(&receiver), [(FAR.into(), None, "b".into())]);
 }
 
-/// A session of another machine: its Home loads first, where no terminal
-/// takes keys. What was typed is dropped, and what is typed there is not seen,
-/// so nothing is sent until a quiet moment after the pane is up.
-#[gpui::test]
-fn a_session_of_another_machine_starts_with_a_quiet_moment(cx: &mut TestAppContext) {
-    let (view, receiver, cx) = open(cx);
-    on_home(&view, cx);
-    receiver.try_iter().for_each(drop);
-    choose(&view, cx, Selection::Session("session".into()));
-    cx.simulate_keystrokes("r m");
-    let loading = read(&view, cx, |view| browser::State {
+/// Home while the chosen session's machine loads its sessions.
+fn loading(view: &Entity<SnapshotView>, cx: &mut VisualTestContext) -> browser::State {
+    read(view, cx, |view| browser::State {
         request: view.browser_request,
         surface: browser::Surface::Home,
         home_phase: browser::HomePhase::Loading,
         presence_revision: 1,
         ..Default::default()
-    });
-    publish(&view, cx, loading);
+    })
+}
+/// Chooses a session from Home, as [`loading`] then shows it.
+fn choose_elsewhere(view: &Entity<SnapshotView>, cx: &mut VisualTestContext) {
+    on_home(view, cx);
+    choose(view, cx, Selection::Session("session".into()));
+}
+
+/// A session of another machine: its Home loads first. Keys typed there are
+/// for the session too, the first key or not.
+#[gpui::test]
+fn keys_typed_while_another_machine_loads_reach_the_session(cx: &mut TestAppContext) {
+    for first in ["", "r"] {
+        let (view, receiver, cx) = open(cx);
+        choose_elsewhere(&view, cx);
+        receiver.try_iter().for_each(drop);
+        if !first.is_empty() {
+            cx.simulate_keystrokes(first);
+        }
+        let state = loading(&view, cx);
+        publish(&view, cx, state);
+        cx.simulate_keystrokes("m");
+        // Its sessions are there, the chosen one opens next.
+        let state = browser::State {
+            home_phase: browser::HomePhase::Live,
+            ..loading(&view, cx)
+        };
+        publish(&view, cx, state);
+        cx.simulate_keystrokes("enter");
+        assert_eq!(typed(&receiver), []);
+        let state = catalog(&view, cx);
+        publish(&view, cx, state);
+        cx.simulate_keystrokes("x");
+        let state = up(&view, cx, FAR);
+        publish(&view, cx, state);
+        let keys: Vec<_> = [first, "m", "Enter", "x"]
+            .into_iter()
+            .filter(|key| !key.is_empty())
+            .collect();
+        assert_eq!(typed(&receiver), all(FAR, &keys));
+    }
+}
+
+/// Loading takes longer than keys are held. A burst begun there is refused to
+/// its end, whenever the pane comes up; the notice shows with the terminal.
+#[gpui::test]
+fn a_burst_begun_on_a_slow_home_is_refused_to_its_end(cx: &mut TestAppContext) {
+    let (view, receiver, cx) = open(cx);
+    choose_elsewhere(&view, cx);
+    receiver.try_iter().for_each(drop);
+    let state = loading(&view, cx);
+    publish(&view, cx, state);
+    cx.simulate_keystrokes("r");
+    cx.update(|_, cx| view.update(cx, |view, _| view.age_pending_input()));
+    tick(&view, cx);
+    cx.simulate_keystrokes("m");
+    assert!(read(&view, cx, |view| view.input_interrupted));
     pause(&view, cx, OVER * 4);
-    let now = cx.executor().now();
-    assert_eq!(read(&view, cx, |view| view.tick_next(now)), Next::Idle);
     let state = up(&view, cx, FAR);
     publish(&view, cx, state);
+    assert!(read(&view, cx, |view| view
+        .status_line()
+        .contains("Not sent")));
     cx.simulate_keystrokes("x enter");
     assert_eq!(typed(&receiver), [], "the end of the burst was sent");
     pause(&view, cx, OVER);
     cx.simulate_keystrokes("l");
     assert_eq!(typed(&receiver), [(FAR.into(), None, "l".into())]);
+}
+
+/// Nothing is typed until the pane is up, however long that takes: the first
+/// key then goes straight in, on another machine's session and on a pane.
+/// Meanwhile nothing keeps the window's loop running.
+#[gpui::test]
+fn typing_starts_at_once_when_nothing_was_typed_before(cx: &mut TestAppContext) {
+    for session in [true, false] {
+        let (view, receiver, cx) = open(cx);
+        let waiting = if session {
+            choose_elsewhere(&view, cx);
+            loading(&view, cx)
+        } else {
+            choose(&view, cx, Selection::Pane(FAR.into()));
+            opening(&view, cx)
+        };
+        publish(&view, cx, waiting.clone());
+        let now = cx.executor().now();
+        // The one deadline is the window-size notice's, 1 s from its frame.
+        let next = read(&view, cx, |view| view.tick_next(now));
+        let polls = matches!(next, Next::At(at) if at < now + OVER / 2);
+        assert!(!polls, "an unused hold keeps the loop running");
+        // Longer than any hold lasts.
+        cx.update(|_, cx| view.update(cx, |view, _| view.age_pending_input()));
+        publish(&view, cx, waiting);
+        if session {
+            let state = catalog(&view, cx);
+            publish(&view, cx, state);
+        }
+        let state = up(&view, cx, FAR);
+        publish(&view, cx, state);
+        receiver.try_iter().for_each(drop);
+        cx.simulate_keystrokes("l enter");
+        let plain = |key: &str| (FAR.to_owned(), None, key.to_owned());
+        assert_eq!(typed(&receiver), [plain("l"), plain("Enter")]);
+    }
+}
+
+/// The first key comes after a long wait: it is still held in full, and the
+/// limit counts from it.
+#[gpui::test]
+fn the_limit_counts_from_the_first_key(cx: &mut TestAppContext) {
+    let (view, receiver, cx) = open(cx);
+    choose_elsewhere(&view, cx);
+    receiver.try_iter().for_each(drop);
+    let state = loading(&view, cx);
+    publish(&view, cx, state);
+    cx.update(|_, cx| view.update(cx, |view, _| view.age_pending_input()));
+    cx.simulate_keystrokes("l s");
+    let state = up(&view, cx, FAR);
+    publish(&view, cx, state);
+    assert_eq!(typed(&receiver), all(FAR, &["l", "s"]));
+}
+
+/// Home's own keys are Home's: when it was chosen, after a failed load, and
+/// when it shows after a pane was chosen.
+#[gpui::test]
+fn home_takes_no_typing_when_no_session_is_on_its_way(cx: &mut TestAppContext) {
+    let (view, _receiver, cx) = open(cx);
+    on_home(&view, cx);
+    let state = loading(&view, cx);
+    publish(&view, cx, state);
+    assert!(!read(&view, cx, SnapshotView::home_takes_typing));
+    assert!(!read(&view, cx, |view| view.input_interrupted));
+    choose(&view, cx, Selection::Session("session".into()));
+    let mut state = loading(&view, cx);
+    state.home_phase = browser::HomePhase::Unavailable;
+    publish(&view, cx, state);
+    assert!(!read(&view, cx, SnapshotView::home_takes_typing));
+    choose(&view, cx, Selection::Pane(FAR.into()));
+    let state = loading(&view, cx);
+    publish(&view, cx, state);
+    assert!(!read(&view, cx, SnapshotView::home_takes_typing));
 }
 
 /// The window's stream comes up on another pane and lists no target for the
@@ -757,4 +878,89 @@ fn a_pane_of_this_window_holds_keys_while_the_stream_settles(cx: &mut TestAppCon
     let state = up(&view, cx, FAR);
     publish(&view, cx, state);
     assert_eq!(typed(&receiver), all(FAR, &["l", "Enter"]));
+}
+
+/// A visited session of another machine, chosen from history: no hold starts
+/// with it, so what is typed while Home loads is refused to its end. Without
+/// any typing there the first key goes straight in.
+#[gpui::test]
+fn typing_while_a_visited_session_loads_is_refused_to_its_end(cx: &mut TestAppContext) {
+    for typed_on_home in [true, false] {
+        let (view, receiver, cx) = open(cx);
+        cx.update(|_, cx| {
+            view.update(cx, |view, _| {
+                view.browser_request += 1;
+                view.typing.opens(view.browser_request);
+            });
+        });
+        let state = loading(&view, cx);
+        publish(&view, cx, state);
+        if typed_on_home {
+            cx.simulate_keystrokes("r m");
+        }
+        let state = up(&view, cx, FAR);
+        publish(&view, cx, state);
+        cx.simulate_keystrokes("x");
+        assert_eq!(typed(&receiver).len(), usize::from(!typed_on_home));
+    }
+}
+
+/// The pane is up but the stream names no target for it, and nothing was typed
+/// yet: the hold ends at its limit, and typing goes to the pane as usual.
+#[gpui::test]
+fn an_unused_hold_ends_when_the_pane_is_up_without_a_target(cx: &mut TestAppContext) {
+    let (view, receiver, cx) = open(cx);
+    choose(&view, cx, Selection::Pane(FAR.into()));
+    let mut state = up(&view, cx, FAR);
+    state.input_targets.clear();
+    publish(&view, cx, state);
+    cx.update(|_, cx| view.update(cx, |view, _| view.age_pending_input()));
+    tick(&view, cx);
+    receiver.try_iter().for_each(drop);
+    cx.simulate_keystrokes("a");
+    assert_eq!(typed(&receiver), [(FAR.into(), None, "a".into())]);
+}
+
+/// The first held key reached the pane, a later one is refused: what follows
+/// it must not run alone, so the block needs the click.
+#[gpui::test]
+fn a_refusal_after_a_held_key_arrived_needs_the_click(cx: &mut TestAppContext) {
+    let (view, receiver, cx) = open(cx);
+    choose(&view, cx, Selection::Pane(FAR.into()));
+    cx.simulate_keystrokes("a");
+    let state = up(&view, cx, FAR);
+    publish(&view, cx, state.clone());
+    assert_eq!(typed(&receiver), all(FAR, &["a"]));
+    let unready = browser::State {
+        input_ready: false,
+        input_targets: vec![],
+        ..state.clone()
+    };
+    publish(&view, cx, unready);
+    cx.simulate_keystrokes("b");
+    publish(&view, cx, state);
+    for _ in 0..2 {
+        pause(&view, cx, OVER);
+    }
+    assert!(read(&view, cx, |view| view.input_interrupted));
+}
+
+/// Typing for the pane just chosen is no input to the old one: a program
+/// there must not have its copy taken for the user's.
+#[gpui::test]
+fn typing_during_a_switch_is_not_noted_for_the_old_pane(cx: &mut TestAppContext) {
+    let (view, _receiver, cx) = open(cx);
+    let noted = |view: &SnapshotView| view.remote_copy.has_input("remote", OLD);
+    choose(&view, cx, Selection::Pane(FAR.into()));
+    cx.update(|_, cx| {
+        view.update(cx, |view, _| {
+            view.browser_state.remote_copy.session = Some("remote".into());
+        });
+    });
+    assert_eq!(
+        read(&view, cx, |view| view.browser_state.selected_pane.clone()),
+        Some(OLD.into())
+    );
+    cx.simulate_keystrokes("a");
+    assert!(!read(&view, cx, noted));
 }

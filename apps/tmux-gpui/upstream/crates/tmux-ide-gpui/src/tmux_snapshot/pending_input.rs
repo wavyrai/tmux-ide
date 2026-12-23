@@ -130,6 +130,7 @@ impl Pending {
         !matches!(&self.kind, Kind::Split(hold) if hold.failed())
             && !matches!(&self.kind, Kind::Switch(hold) if hold.failed())
             && (matches!(&self.kind, Kind::Switch(hold) if hold.delivering)
+                || self.waits_unused(view)
                 || self.started.elapsed() < self.limit())
             && self.request == view.browser_request
             && (waiting || view.browser_state.selected_pane.as_ref() == Some(&self.id))
@@ -153,7 +154,8 @@ impl Pending {
                 }
             }
             && !view.input_interrupted
-            && view.browser_state.surface == browser::Surface::Workspace
+            && (view.browser_state.surface == browser::Surface::Workspace
+                || matches!(&self.kind, Kind::Switch(hold) if hold.waits_on_home(view)))
             && !view.browser_state.input_target_rejected
             && (waiting || !view.browser_state.retained_preview)
             && match self.kind {
@@ -212,6 +214,9 @@ impl Pending {
             && reconnect::joined_len(self.inputs.iter().chain([&input])) > reconnect::MAX_INPUTS
         {
             return false;
+        }
+        if self.inputs.is_empty() && matches!(self.kind, Kind::Switch(_)) {
+            self.started = Instant::now();
         }
         self.bytes += bytes;
         self.inputs.push(input);

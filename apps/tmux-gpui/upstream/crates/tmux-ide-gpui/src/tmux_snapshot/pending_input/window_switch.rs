@@ -14,11 +14,11 @@
 //! target there.
 use super::*;
 
-/// From the click to the new window's stream taking input. A window's first
+/// From the first key to the new window's stream taking input. A window's first
 /// pane commits in under 0.8 s even with 3000 lines of history per pane
 /// (conn-daemon-o, 17 Nov, p50 under load), well inside this.
 pub(super) const SWITCH_LIMIT: Duration = Duration::from_secs(3);
-/// From choosing a session: its catalog is read before its stream is opened,
+/// The same for a session: its catalog is read before its stream is opened,
 /// each over SSH for another machine (0.7 s in all on 22 Dec 2026).
 pub(super) const OPEN_LIMIT: Duration = Duration::from_secs(5);
 
@@ -35,6 +35,11 @@ pub(in crate::tmux_snapshot) struct Hold {
 impl Hold {
     pub(super) fn waiting(&self) -> bool {
         !self.bound
+    }
+    /// Another machine's sessions load on Home before one of them opens.
+    pub(super) fn waits_on_home(&self, view: &SnapshotView) -> bool {
+        let failed = view.browser_state.home_phase == browser::HomePhase::Unavailable;
+        self.session && self.waiting() && !failed
     }
     pub(super) fn failed(&self) -> bool {
         self.stray
@@ -105,6 +110,14 @@ impl Pending {
             || (hold.session
                 && hold.waiting()
                 && (state.request != self.request || state.selected_session.is_none()))
+    }
+    /// Nothing was typed yet and the pane is not up: the limit counts from the
+    /// first key, however long the pane takes. A hold that ran out before
+    /// would leave the first keys refused.
+    pub(in crate::tmux_snapshot) fn waits_unused(&self, view: &SnapshotView) -> bool {
+        matches!(&self.kind, Kind::Switch(hold) if hold.waiting())
+            && self.inputs.is_empty()
+            && !view.terminal_input_ready()
     }
     /// The first held key was sent: the rest follow, all of them.
     pub(super) fn switch_delivering(&mut self) {

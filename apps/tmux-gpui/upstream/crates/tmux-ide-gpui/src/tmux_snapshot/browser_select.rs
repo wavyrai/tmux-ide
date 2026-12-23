@@ -186,7 +186,7 @@ impl SnapshotView {
             let selected_in_place = same_window_pane.is_some();
             self.browser_request = request;
             self.pending_input = held_input;
-            self.typing.awaits(request);
+            self.typing.awaits(request, opening_session.is_some());
             if recovering_rejected_input {
                 // Explicit recovery starts a new attachment; no failed input is retained.
                 self.clear_input_latch();

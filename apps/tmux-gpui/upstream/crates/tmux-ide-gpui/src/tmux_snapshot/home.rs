@@ -713,6 +713,10 @@ impl SnapshotView {
             .relative()
             .child(page.fill())
             .children(whats_new)
+            .when(self.home_takes_typing(), |home| {
+                home.on_key_down(cx.listener(Self::terminal_key))
+                    .children(self.awaited_text_input(cx))
+            })
             .into_any_element()
     }
 }

@@ -66,12 +66,13 @@ impl SnapshotView {
                     self.interrupt_input(cx);
                 }
                 self.release_refused_keys();
-                self.observe_typing(cx);
                 self.expire_pending_input(cx);
                 if !self.browser_state.input_ready && !self.pending_input_ready() {
                     self.discard_composition(cx);
                 }
                 self.flush_pending_input(cx);
+                // After the hold was settled: whether keys are held counts.
+                self.observe_typing(cx);
                 self.observe_pointer();
             }
             None => {

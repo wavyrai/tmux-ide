@@ -6,15 +6,23 @@
 //! command must never run without its beginning. That refusal lifts by itself
 //! once the chosen pane has taken input for [`QUIET`] with nothing typed: the
 //! keys still coming from the same burst are refused with it, and each one
-//! starts the wait again. The wait never starts before the pane is ready, as
-//! keys typed while no terminal shows (another machine's sessions load) are
-//! not seen here. A key still held down is refused however late it repeats.
+//! starts the wait again. A key still held down is refused however late it
+//! repeats.
+//!
+//! A session of another machine shows Home while that machine's sessions load.
+//! Home then hands typing over like the terminal would
+//! ([`SnapshotView::home_takes_typing`]), so it is held or refused as usual,
+//! and someone who typed nothing meanwhile types at once when the pane is up.
+//! Keys typed there unseen could be followed by the end of their command.
 //!
 //! Only a pane or session the user chose is treated this way, and only until
 //! the first key reaches its pane: nothing typed since the choice went
 //! anywhere then. Any other cause (a gesture, a rejected target, a pane that
 //! already took keys) still needs the terminal click.
-use super::SnapshotView;
+use super::{
+    SnapshotView,
+    browser::{HomePhase, Surface},
+};
 use gpui::{Context, KeyDownEvent};
 use std::time::{Duration, Instant};
 
@@ -29,6 +37,8 @@ pub(super) const NOT_SENT: &str = "Not sent. Type again in a moment.";
 pub(super) struct Burst {
     /// The request of the latest choice, until a key reached its pane.
     awaiting: Option<u64>,
+    /// That choice opens a session, not a pane of the one on screen.
+    opens_session: bool,
     /// The pane last chosen by name.
     chosen: Option<String>,
     /// When the last refused key came, while only such keys block typing.
@@ -56,14 +66,15 @@ impl Burst {
         self.refused = None;
     }
     /// `request` opens what the user chose.
-    pub(super) fn awaits(&mut self, request: u64) {
+    pub(super) fn awaits(&mut self, request: u64, opens_session: bool) {
         self.awaiting = Some(request);
+        self.opens_session = opens_session;
         self.ready = false;
     }
     /// `request` opens something the user chose without naming its pane.
     pub(super) fn opens(&mut self, request: u64) {
         self.chosen = None;
-        self.awaits(request);
+        self.awaits(request, true);
     }
     /// Typed input went to the pane.
     pub(super) fn reached_pane(&mut self) {
@@ -91,6 +102,20 @@ impl SnapshotView {
     pub(super) fn clear_input_latch(&mut self) {
         self.input_interrupted = false;
         self.typing.end();
+    }
+    /// Home shows only because the session the user chose is not there yet.
+    fn session_awaited_on_home(&self) -> bool {
+        self.browser_state.surface == Surface::Home
+            && self.typing.opens_session
+            && self.typing.awaiting == Some(self.browser_request)
+    }
+    /// Whether Home's page takes typing for the session being opened: while
+    /// its machine's sessions load, and for as long as keys wait for it. The
+    /// session opens straight from that load. After a failed one Home's own
+    /// keys work again.
+    pub(super) fn home_takes_typing(&self) -> bool {
+        self.session_awaited_on_home()
+            && (self.browser_state.home_phase == HomePhase::Loading || self.switch_hold_waiting())
     }
     /// No key has reached the pane the user chose, and nothing but its
     /// readiness stands in the way of typing.
@@ -165,7 +190,8 @@ impl SnapshotView {
             }
         }
         if self.typing.notice.is_some_and(|until| now >= until) {
-            self.typing.notice = None;
+            // Home has no place for the notice: it waits for the terminal.
+            self.typing.notice = self.session_awaited_on_home().then(|| now + NOTICE);
             cx.notify();
         }
     }
