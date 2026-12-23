@@ -34667,10 +34667,10 @@ function onFleetFactsReadRequested(listener) {
     listeners.delete(listener);
   };
 }
-function requestFleetFactsRead() {
+function requestFleetFactsRead(timing = "now") {
   for (const listener of [...listeners]) {
     try {
-      listener();
+      listener(timing);
     } catch {
     }
   }
@@ -37173,7 +37173,7 @@ var init_session_channel = __esm({
       onNotify(name, rest) {
         if (name === "window-add" || name === "window-close" || name === "unlinked-window-add" || name === "unlinked-window-close" || name === "session-renamed" || name === "sessions-changed") {
           this.opts.onWindowTopologyChanged?.();
-          requestFleetFactsRead();
+          requestFleetFactsRead("next-poll");
         }
         if (name === "subscription-changed" && rest.startsWith(`${AGENT_STATE_SUBSCRIPTION} `)) {
           requestFleetFactsRead();
@@ -82858,6 +82858,8 @@ var init_daemon_fleet_facts_observer = __esm({
       #unchangedTicks = 0;
       #changedThisTick = false;
       #rereadRequested = false;
+      /** A notice already set the pending timer; later notices keep its time. */
+      #noticePending = false;
       #releaseTrigger = null;
       #setTimer;
       #clearTimer;
@@ -82919,7 +82921,7 @@ var init_daemon_fleet_facts_observer = __esm({
         this.#waiters.add(waiter);
         this.#settleWaiters();
         if (this.#options.readOnRequest !== false)
-          this.#releaseTrigger ??= onFleetFactsReadRequested(() => this.requestRead());
+          this.#releaseTrigger ??= onFleetFactsReadRequested((timing) => this.requestRead(timing));
         this.#queueStart();
         let released = false;
         return {
@@ -82949,14 +82951,23 @@ var init_daemon_fleet_facts_observer = __esm({
         return this.#runOnce(false);
       }
       /**
-       * #979: read now instead of at the next tick (a tmux notification or the
-       * daemon's own mutation). A read already in flight is followed by one more,
-       * so a change made during it is not missed. Any trigger returns the poll to
-       * its base interval.
+       * #979: read "now" instead of at the next tick (an agent flip or the
+       * daemon's own mutation), or, for a tmux window or session notice, one base
+       * interval after the first notice ("next-poll", #1034). A read already in
+       * flight is followed by one more, so a change made during it is not missed.
+       * Any trigger returns the poll to its base interval.
        */
-      requestRead() {
+      requestRead(timing = "now") {
         if (this.#refs.size === 0) return;
         this.#unchangedTicks = 0;
+        if (timing === "next-poll") {
+          if (this.#startQueued || this.#noticePending) return;
+          this.#noticePending = true;
+          if (this.#running) return;
+          if (this.#timer) this.#clearTimer(this.#timer);
+          this.#schedulePoll(this.#intervalMs);
+          return;
+        }
         if (this.#running) {
           this.#rereadRequested = true;
           return;
@@ -82970,6 +82981,7 @@ var init_daemon_fleet_facts_observer = __esm({
       #runOnce(onlyUnbaselined) {
         this.#startQueued = false;
         if (this.#running) return this.#running;
+        this.#noticePending = false;
         if (this.#timer) {
           this.#clearTimer(this.#timer);
           this.#timer = null;
@@ -83001,16 +83013,18 @@ var init_daemon_fleet_facts_observer = __esm({
               this.#queueStart();
               return;
             }
-            this.#timer = this.#setTimer(
-              () => {
-                this.#timer = null;
-                void this.runOnce();
-              },
+            this.#schedulePoll(
               this.#unchangedTicks >= FLEET_FACTS_UNCHANGED_TICKS_BEFORE_DEEP_IDLE ? this.#deepIdleIntervalMs : this.#unchangedTicks >= FLEET_FACTS_UNCHANGED_TICKS_BEFORE_BACKOFF ? this.#idleIntervalMs : this.#intervalMs
             );
           }
         );
         return this.#running;
+      }
+      #schedulePoll(delayMs) {
+        this.#timer = this.#setTimer(() => {
+          this.#timer = null;
+          void this.runOnce();
+        }, delayMs);
       }
       #queueStart() {
         if (this.#running || this.#startQueued) return;
@@ -83026,6 +83040,7 @@ var init_daemon_fleet_facts_observer = __esm({
         this.#releaseTrigger?.();
         this.#releaseTrigger = null;
         this.#rereadRequested = false;
+        this.#noticePending = false;
         this.#controller?.abort();
         this.#freshness.sessions.status = "stopped";
         this.#freshness.adopted.status = "stopped";

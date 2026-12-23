@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 
 import { createApplicationGenerationStarter } from "./application-generation-starter.ts";
 import type { HomeAgentNavigationTarget } from "./application-home-agent-navigation.ts";
@@ -20,24 +20,24 @@ function harness() {
   const state = {
     status: "live" as OpenTuiGenerationHostSnapshot["status"],
     rendererEpoch: 1,
-    clientGeneration: 1,
-    listed: true,
+    machine: "local",
     rosterCurrent: true,
     note: null as string | null,
   };
-  const listeners = new Set<() => void>();
   const rosterSettled = new Set<(current: boolean) => void>();
   const client = {
     getSnapshot: () => ({
-      generation: state.clientGeneration,
+      generation: 1,
       semantic: {
-        sidebar: { agents: state.listed ? [{ id: "agent", paneId: "pane.agent" }] : [] },
+        sidebar: {
+          agents: [
+            { id: "agent", paneId: "pane.agent" },
+            { id: "other", paneId: "pane.other" },
+          ],
+        },
       },
     }),
-    subscribe: (_scope: string, listener: () => void) => {
-      listeners.add(listener);
-      return () => listeners.delete(listener);
-    },
+    subscribe: () => () => undefined,
   };
   const snapshot = () =>
     ({
@@ -75,25 +75,16 @@ function harness() {
     setNote,
     setSurface: () => undefined,
   });
-  const selected: { pane: string; admitted: boolean }[] = [];
+  const selected: string[] = [];
   const navigator = createApplicationMachineAgentNavigator({
-    selectedMachineId: () => "local",
+    selectedMachineId: () => state.machine,
     generationMachineId: () => "local",
     isCurrentTarget: () => state.rosterCurrent,
     waitForCurrentTarget: () => new Promise((resolve) => rosterSettled.add(resolve)),
     generation: snapshot,
     sessionName: () => "shared",
     startGeneration,
-    selectPane: (pane, admission) => {
-      if (!admission) {
-        selected.push({ pane, admitted: true });
-        return;
-      }
-      return admission.then((admitted) => {
-        selected.push({ pane, admitted });
-        return admitted ? ("selected" as const) : ("not-admitted" as const);
-      });
-    },
+    selectPane: (pane) => void selected.push(pane),
     showTerminals: () => undefined,
     setNote,
   });
@@ -102,9 +93,6 @@ function harness() {
     duringOpen,
     selected,
     navigator,
-    publish: () => {
-      for (const listener of [...listeners]) listener();
-    },
     settleRoster: (current: boolean) => {
       state.rosterCurrent = current;
       for (const resolve of [...rosterSettled]) resolve(current);
@@ -117,11 +105,7 @@ const settle = async () => {
   for (let turn = 0; turn < 20; turn += 1) await Promise.resolve();
 };
 
-afterEach(() => {
-  vi.useRealTimers();
-});
-
-describe("a click on an agent while its session rebinds (#1034)", () => {
+describe("a click on an agent while its session opens again (#1034)", () => {
   it("opens the agent when the roster re-reads while the session opens", async () => {
     const h = harness();
     h.state.status = "unavailable";
@@ -132,11 +116,11 @@ describe("a click on an agent while its session rebinds (#1034)", () => {
     await settle();
     h.settleRoster(true);
     expect(await result).toEqual({ opened: true });
-    expect(h.selected).toEqual([{ pane: "pane.agent", admitted: true }]);
+    expect(h.selected).toEqual(["pane.agent"]);
     expect(h.state.note).toBeNull();
   });
 
-  it("says so when the roster settles without the agent", async () => {
+  it("refuses an agent that is gone once the roster settles, and selects nothing", async () => {
     const h = harness();
     h.state.status = "unavailable";
     h.duringOpen.push(() => {
@@ -150,32 +134,32 @@ describe("a click on an agent while its session rebinds (#1034)", () => {
     expect(h.state.note).toContain("changed or disappeared");
   });
 
-  it("opens the agent when the renderer is replaced while the session lists it", async () => {
+  it("cancels the open when another machine is chosen meanwhile", async () => {
     const h = harness();
-    h.state.listed = false;
-    const result = h.navigator.open("local", target);
-    await settle();
-    h.state.status = "rebinding";
-    h.publish();
-    await settle();
-    h.state.status = "live";
-    h.state.rendererEpoch += 1;
-    h.state.listed = true;
-    h.publish();
-    expect(await result).toEqual({ opened: true });
-    expect(h.selected).toEqual([{ pane: "pane.agent", admitted: true }]);
-    expect(h.state.note).toBeNull();
+    h.state.status = "unavailable";
+    h.duringOpen.push(() => {
+      h.state.machine = "other";
+    });
+    expect(await h.navigator.open("local", target)).toEqual({
+      opened: false,
+      failure: "superseded",
+    });
+    expect(h.selected).toEqual([]);
   });
 
-  it("still refuses when the session's client is replaced during the wait", async () => {
+  it("cancels the open when another agent is chosen meanwhile", async () => {
     const h = harness();
-    h.state.listed = false;
-    const result = h.navigator.open("local", target);
-    await settle();
-    h.state.clientGeneration += 1;
-    h.state.listed = true;
-    h.publish();
-    expect(await result).toEqual({ opened: false, failure: "generation-changed" });
-    expect(h.selected).toEqual([{ pane: "pane.agent", admitted: false }]);
+    h.state.status = "unavailable";
+    const other = { ...target, key: "other", agentId: "other", paneId: "pane.other" };
+    let second: ReturnType<typeof h.navigator.open> | null = null;
+    h.duringOpen.push(() => {
+      second ??= h.navigator.open("local", other);
+    });
+    expect(await h.navigator.open("local", target)).toEqual({
+      opened: false,
+      failure: "superseded",
+    });
+    expect(await second).toEqual({ opened: true });
+    expect(h.selected).toEqual(["pane.other"]);
   });
 });

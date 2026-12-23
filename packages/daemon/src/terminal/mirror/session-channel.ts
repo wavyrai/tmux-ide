@@ -3177,7 +3177,7 @@ export class SessionChannel {
       name === "sessions-changed"
     ) {
       this.opts.onWindowTopologyChanged?.();
-      requestFleetFactsRead();
+      requestFleetFactsRead("next-poll");
     }
     if (name === "subscription-changed" && rest.startsWith(`${AGENT_STATE_SUBSCRIPTION} `)) {
       requestFleetFactsRead();

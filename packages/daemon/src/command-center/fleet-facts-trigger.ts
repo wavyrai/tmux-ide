@@ -1,23 +1,30 @@
 /**
- * #979: event-driven reads for the fleet-facts observers. A control channel's
- * topology notification, an `@agent_state` subscription change or the
- * daemon's own tmux mutation asks every running observer for an immediate
- * read instead of waiting for its next poll tick. Dependency-free so the
- * mirror's session channel can call it without importing the observer.
+ * #979: event-driven reads for the fleet-facts observers. An `@agent_state`
+ * subscription change or the daemon's own tmux mutation asks every running
+ * observer for an immediate read ("now"). A control channel's window or
+ * session notice asks for one a base poll interval later ("next-poll"): the
+ * new window's pane has no semantic stamp yet, and a client that re-reads the
+ * session then finds every pane unavailable and drops it (#1034).
+ * Dependency-free so the mirror's session channel can call it without
+ * importing the observer.
  */
-const listeners = new Set<() => void>();
+export type FleetFactsReadTiming = "now" | "next-poll";
 
-export function onFleetFactsReadRequested(listener: () => void): () => void {
+type Listener = (timing: FleetFactsReadTiming) => void;
+
+const listeners = new Set<Listener>();
+
+export function onFleetFactsReadRequested(listener: Listener): () => void {
   listeners.add(listener);
   return () => {
     listeners.delete(listener);
   };
 }
 
-export function requestFleetFactsRead(): void {
+export function requestFleetFactsRead(timing: FleetFactsReadTiming = "now"): void {
   for (const listener of [...listeners]) {
     try {
-      listener();
+      listener(timing);
     } catch {
       // A trigger only hastens a read; the poll remains authoritative.
     }
