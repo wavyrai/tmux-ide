@@ -208,9 +208,8 @@ impl SnapshotView {
             cx.stop_propagation();
             return;
         }
-        if !self.switch_hold_waiting()
-            && ((!self.presence.ready() && !self.focus_reclaim_ready()) || self.frame.is_none())
-        {
+        // A key that a hold takes goes on to it, whatever shows meanwhile.
+        if !self.pending_input_ready() && (!self.presence.ready() || self.frame.is_none()) {
             return;
         }
         let key = &event.keystroke;

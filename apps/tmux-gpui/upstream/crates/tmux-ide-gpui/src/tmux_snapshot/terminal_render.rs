@@ -64,10 +64,10 @@ impl SnapshotView {
             .into_any_element()
     }
 
-    /// Takes the text typed for a pane just chosen while no pane shows.
+    /// Takes the text typed while no pane shows.
     pub(super) fn awaited_text_input(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         let entity = cx.entity();
-        self.switch_hold_waiting().then(|| {
+        self.takes_platform_text().then(|| {
             canvas(
                 |_, _, _| (),
                 move |bounds, (), window, cx| {
@@ -136,23 +136,7 @@ impl SnapshotView {
                 }
                 entity.update(cx, |view, cx| {
                     view.glide_cursor(&painter, &frame, &resize_preview, window, cx);
-                    if view.browsing
-                        // Platform text delivery is not input authority. Keep it
-                        // installed across focus loss so the first returning commit
-                        // reaches the bounded admission gate before the next repaint.
-                        && ((view.presence.ready() && view.browser_state.input_ready)
-                            || view.pending_input_ready()
-                            || view.browser_state.native_focus_target.is_some())
-                        // Typed text is held for the pane just chosen.
-                        && (!view.browser_state.retained_preview || view.switch_hold_waiting())
-                        && view.selection.is_none()
-                        && view.divider.is_none()
-                        && !view.resize_gesture.busy()
-                        && view.picker.is_none()
-                        && view.pane_actions.is_none()
-                        && view.new_session.is_none()
-                        && view.about.is_none()
-                    {
+                    if view.takes_platform_text() {
                         window.handle_input(
                             &view.terminal_focus,
                             crate::input::ViewInputHandler::new(bounds, cx.entity()),

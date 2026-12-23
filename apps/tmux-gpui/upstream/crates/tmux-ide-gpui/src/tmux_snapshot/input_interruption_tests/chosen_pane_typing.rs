@@ -5,6 +5,8 @@ use super::window_switch_hold::*;
 use super::*;
 use crate::tmux_snapshot::{browser_tick::Next, pending_input::Target};
 
+#[path = "chosen_pane_typing/first_key.rs"]
+mod first_key;
 #[path = "chosen_pane_typing/home_loading.rs"]
 mod home_loading;
 
