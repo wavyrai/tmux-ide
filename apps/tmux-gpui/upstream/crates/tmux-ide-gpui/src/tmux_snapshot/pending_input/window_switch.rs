@@ -38,8 +38,7 @@ impl Hold {
     }
     /// Another machine's sessions load on Home before one of them opens.
     pub(super) fn waits_on_home(&self, view: &SnapshotView) -> bool {
-        let failed = view.browser_state.home_phase == browser::HomePhase::Unavailable;
-        self.session && self.waiting() && !failed
+        self.waiting() && view.home_takes_typing()
     }
     pub(super) fn failed(&self) -> bool {
         self.stray
