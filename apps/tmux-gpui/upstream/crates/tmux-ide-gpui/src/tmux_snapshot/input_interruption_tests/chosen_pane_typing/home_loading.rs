@@ -31,14 +31,7 @@ fn keys_typed_while_another_machine_loads_reach_the_session(cx: &mut TestAppCont
         }
         let state = loading(&view, cx);
         publish(&view, cx, state);
-        cx.simulate_keystrokes("m");
-        // Its sessions are there, the chosen one opens next.
-        let state = browser::State {
-            home_phase: browser::HomePhase::Live,
-            ..loading(&view, cx)
-        };
-        publish(&view, cx, state);
-        cx.simulate_keystrokes("enter");
+        cx.simulate_keystrokes("m enter");
         assert_eq!(typed(&receiver), []);
         let state = catalog(&view, cx);
         publish(&view, cx, state);
@@ -53,15 +46,10 @@ fn keys_typed_while_another_machine_loads_reach_the_session(cx: &mut TestAppCont
     }
 }
 
-/// While the saved machine is verified, Home still lists the fleet and its
-/// agents. `[` and `]`, R and M are Home's own keys there, but not for someone
-/// typing for the session: every key arrives, and Home's filter stays.
-#[gpui::test]
-fn home_leaves_its_own_keys_to_the_session_being_opened(cx: &mut TestAppContext) {
-    let (view, receiver, cx) = open(cx);
-    choose_elsewhere(&view, cx);
-    receiver.try_iter().for_each(drop);
-    let state = browser::State {
+/// `state` with a machine and an agent list on Home, as while the saved
+/// machine is verified.
+fn with_fleet(state: browser::State) -> browser::State {
+    browser::State {
         fleet: serde_json::from_value(serde_json::json!({
             "preferences": {"revision": 1, "phase": "ready", "error": null}, "omittedGroups": 0,
             "groups": [{"id": "local", "label": "Local", "state": "ready", "conflict": false,
@@ -72,11 +60,23 @@ fn home_leaves_its_own_keys_to_the_session_being_opened(cx: &mut TestAppContext)
             "revision": 1, "phase": "live", "observedSessions": 1, "totalSessions": 1,
             "truncatedSessions": 0, "truncatedRows": 0, "note": null, "rows": []}))
         .unwrap(),
-        ..loading(&view, cx)
-    };
+        ..state
+    }
+}
+
+/// While the saved machine is verified, Home still lists the fleet and its
+/// agents. `[` and `]`, R and M are Home's own keys there, but not for someone
+/// typing for the session: every key arrives, and Home's filter stays.
+#[gpui::test]
+fn home_leaves_its_own_keys_to_the_session_being_opened(cx: &mut TestAppContext) {
+    let (view, receiver, cx) = open(cx);
+    choose_elsewhere(&view, cx);
+    receiver.try_iter().for_each(drop);
+    let state = with_fleet(loading(&view, cx));
     publish(&view, cx, state);
     let filter = read(&view, cx, SnapshotView::home_fleet_view);
-    cx.simulate_keystrokes("a [ b ] r m / f d 1 tab");
+    cx.simulate_keystrokes("a [ b ] r m / f d 1 tab space enter escape backspace up shift-tab");
+    cx.simulate_keystrokes("left delete ctrl-c alt-up");
     assert!(read(&view, cx, SnapshotView::home_fleet_view) == filter);
     // With the keyboard on Home's own list, the same keys are Home's.
     cx.update(|window, cx| {
@@ -89,7 +89,10 @@ fn home_leaves_its_own_keys_to_the_session_being_opened(cx: &mut TestAppContext)
     assert!(read(&view, cx, SnapshotView::home_fleet_view) != filter);
     let state = up(&view, cx, FAR);
     publish(&view, cx, state);
-    let keys = ["a", "[", "b", "]", "r", "m", "/", "f", "d", "1", "Tab"];
+    let keys = [
+        "a", "[", "b", "]", "r", "m", "/", "f", "d", "1", "Tab", " ", "Enter", "Escape", "BSpace",
+        "Up", "S-Tab", "Left", "DC", "C-c",
+    ];
     assert_eq!(typed(&receiver), all(FAR, &keys));
 }
 
@@ -226,4 +229,142 @@ fn typing_while_a_visited_session_loads_is_refused_to_its_end(cx: &mut TestAppCo
         cx.simulate_keystrokes("x");
         assert_eq!(typed(&receiver).len(), usize::from(!typed_on_home));
     }
+}
+
+/// The app's own function keys act on Home as they do in a pane, and are
+/// never part of what is sent. One that opens something over Home ends the
+/// typing for the session: none of it is sent.
+#[gpui::test]
+fn the_apps_function_keys_are_not_typed_for_the_session(cx: &mut TestAppContext) {
+    for opens_over in [false, true] {
+        let (view, receiver, cx) = open(cx);
+        choose_elsewhere(&view, cx);
+        receiver.try_iter().for_each(drop);
+        let state = with_fleet(loading(&view, cx));
+        publish(&view, cx, state);
+        cx.simulate_keystrokes("a");
+        let hidden = read(&view, cx, |view| view.sidebar_hidden);
+        cx.simulate_keystrokes("f10");
+        assert_ne!(read(&view, cx, |view| view.sidebar_hidden), hidden);
+        if opens_over {
+            cx.simulate_keystrokes("f6");
+            assert!(read(&view, cx, |view| view.picker.is_some()));
+            tick(&view, cx);
+            cx.simulate_keystrokes("escape");
+        }
+        cx.simulate_keystrokes("b");
+        let state = up(&view, cx, FAR);
+        publish(&view, cx, state);
+        // Without a click, too, typing works again.
+        if opens_over {
+            assert_eq!(typed(&receiver), []);
+            pause(&view, cx, OVER);
+            assert!(!read(&view, cx, |view| view.input_interrupted));
+        }
+        let expected = if opens_over {
+            vec![]
+        } else {
+            all(FAR, &["a", "b"])
+        };
+        assert_eq!(typed(&receiver), expected, "opens_over: {opens_over}");
+    }
+}
+
+/// Every way a chosen session ends without its pane: the hold ends with it,
+/// used or not, nothing is sent, and Home's keys are Home's again.
+#[gpui::test]
+fn a_session_that_does_not_open_gives_home_its_keys_back(cx: &mut TestAppContext) {
+    use browser::{HomePhase, Surface};
+    let home = |state: browser::State, home_phase, notice: Option<&str>| browser::State {
+        home_phase,
+        home_notice: notice.map(str::to_owned),
+        ..with_fleet(state)
+    };
+    // What the catalog answers with, and whether the session's workspace
+    // showed before it.
+    let ways = [
+        (
+            "the load failed or was refused",
+            HomePhase::Unavailable,
+            None,
+            false,
+        ),
+        (
+            "refused with a notice",
+            HomePhase::Live,
+            Some("too many panes"),
+            false,
+        ),
+        ("listed without it", HomePhase::Live, None, false),
+        (
+            "opened, then refused, first answer",
+            HomePhase::Loading,
+            None,
+            true,
+        ),
+        (
+            "opened, then refused, not seen",
+            HomePhase::Loading,
+            Some("too many"),
+            false,
+        ),
+        ("opened, then gone", HomePhase::Live, Some("ended"), true),
+    ];
+    for (way, phase, notice, opened) in ways {
+        for used in [false, true] {
+            let label = format!("{way}, typed: {used}");
+            let (view, receiver, cx) = open(cx);
+            choose_elsewhere(&view, cx);
+            receiver.try_iter().for_each(drop);
+            let state = loading(&view, cx);
+            publish(&view, cx, state);
+            if used {
+                cx.simulate_keystrokes("r m");
+            }
+            if opened {
+                let mut state = catalog(&view, cx);
+                state.session_catalog_complete = false;
+                assert_eq!(state.surface, Surface::Workspace);
+                publish(&view, cx, state);
+            }
+            assert!(
+                read(&view, cx, |view| view.pending_input.is_some()),
+                "{label}"
+            );
+            let state = home(loading(&view, cx), phase, notice);
+            publish(&view, cx, state);
+            assert!(
+                read(&view, cx, |view| view.pending_input.is_none()),
+                "{label}"
+            );
+            let filter = read(&view, cx, SnapshotView::home_fleet_view);
+            cx.simulate_keystrokes("]");
+            assert!(
+                read(&view, cx, SnapshotView::home_fleet_view) != filter,
+                "{label}"
+            );
+            let focused = |view: &Entity<SnapshotView>, cx: &mut VisualTestContext| {
+                cx.update(|window, cx| view.read(cx).terminal_focus.is_focused(window))
+            };
+            assert!(focused(&view, cx), "{label}");
+            cx.simulate_keystrokes("tab");
+            assert!(!focused(&view, cx), "{label}: Tab was taken");
+            assert_eq!(typed(&receiver), [], "{label}");
+        }
+    }
+}
+
+/// The bridge to the catalog is gone: nothing can open, so nothing is taken.
+#[gpui::test]
+fn home_takes_no_typing_without_a_connection(cx: &mut TestAppContext) {
+    let (view, receiver, cx) = open(cx);
+    choose_elsewhere(&view, cx);
+    receiver.try_iter().for_each(drop);
+    let state = loading(&view, cx);
+    publish(&view, cx, state);
+    cx.simulate_keystrokes("a");
+    cx.update(|_, cx| view.update(cx, |view, cx| view.apply_browser_state(None, cx)));
+    assert!(!read(&view, cx, SnapshotView::home_takes_typing));
+    assert!(read(&view, cx, |view| view.pending_input.is_none()));
+    assert_eq!(typed(&receiver), []);
 }

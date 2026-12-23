@@ -37,7 +37,8 @@ pub(super) const NOT_SENT: &str = "Not sent. Type again in a moment.";
 pub(super) struct Burst {
     /// The request of the latest choice, until a key reached its pane.
     awaiting: Option<u64>,
-    /// That choice opens a session, not a pane of the one on screen.
+    /// That choice opens a session, and nothing of it has shown yet. Once its
+    /// workspace did, a Home for the same request means that it ended.
     opens_session: bool,
     /// The pane last chosen by name.
     chosen: Option<String>,
@@ -103,30 +104,30 @@ impl SnapshotView {
         self.input_interrupted = false;
         self.typing.end();
     }
-    /// Home shows only because the session the user chose is not there yet.
-    fn session_awaited_on_home(&self) -> bool {
-        self.browser_state.surface == Surface::Home
+    /// Whether Home shows only until the session the user chose opens: while
+    /// that session's machine loads. Its page then takes typing for it.
+    ///
+    /// Any other Home is an answer: the load failed or was refused, the
+    /// session has too many panes, or it is gone. The catalog opens the
+    /// session straight from the load and never shows a loaded Home first.
+    /// Nothing waits for the session then, and Home's keys are its own.
+    pub(super) fn home_takes_typing(&self) -> bool {
+        let state = &self.browser_state;
+        state.surface == Surface::Home
+            && state.home_phase == HomePhase::Loading
+            && state.home_notice.is_none()
+            && self.browser_commands.is_some()
             && self.typing.opens_session
             && self.typing.awaiting == Some(self.browser_request)
     }
-    /// Whether Home's page takes typing for the session being opened: while
-    /// its machine's sessions load, and for as long as keys wait for it. The
-    /// session opens straight from that load. After a failed one Home's own
-    /// keys work again.
-    pub(super) fn home_takes_typing(&self) -> bool {
-        self.session_awaited_on_home()
-            && (self.browser_state.home_phase == HomePhase::Loading || self.switch_hold_waiting())
-    }
-    /// No key has reached the pane the user chose, and nothing but its
-    /// readiness stands in the way of typing.
+    /// No key has reached the pane the user chose, and no gesture or rejected
+    /// target stands in the way of typing. A panel or picker opened over the
+    /// wait drops what was held, but the pane has still had none of it.
     fn choice_awaited(&self) -> bool {
         self.typing.awaiting == Some(self.browser_request)
             && !self.browser_state.input_target_rejected
             && self.divider.is_none()
             && !self.resize_gesture.busy()
-            && self.picker.is_none()
-            && self.pane_actions.is_none()
-            && self.new_session.is_none()
     }
     /// Refuses typing: until the burst is over when it was for a pane that
     /// has not had a key yet, until the terminal click otherwise.
@@ -172,6 +173,9 @@ impl SnapshotView {
     pub(super) fn observe_typing(&mut self, cx: &mut Context<Self>) {
         let now = cx.background_executor().now();
         let state = &self.browser_state;
+        if state.surface == Surface::Workspace && state.request == self.browser_request {
+            self.typing.opens_session = false;
+        }
         let ready = state.request == self.browser_request
             && (self.typing.chosen.as_ref())
                 .is_none_or(|pane| state.selected_pane.as_ref() == Some(pane))
@@ -191,7 +195,7 @@ impl SnapshotView {
         }
         if self.typing.notice.is_some_and(|until| now >= until) {
             // Home has no place for the notice: it waits for the terminal.
-            self.typing.notice = self.session_awaited_on_home().then(|| now + NOTICE);
+            self.typing.notice = self.home_takes_typing().then(|| now + NOTICE);
             cx.notify();
         }
     }
