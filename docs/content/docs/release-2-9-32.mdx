@@ -58,9 +58,9 @@ These come with Mac app 0.1.26 and also work with machines still on 2.9.31.
   connection that needs longer, or when another tmux client holds the window at
   another size, the window shows at the size it has.
 - Keys you type right after choosing a pane or a session wait for that pane and
-  arrive in order. In a test with 0.1.25, keys typed with no gap after the click
+  arrive in order, also while a session on another machine loads. In a test with 0.1.25, keys typed with no gap after the click
   were lost in 7 of 8 switches.
-- If the chosen pane isn't ready within 3 seconds, or 5 seconds for a session, none
+- If the pane isn't ready within 3 seconds of the first key, or 5 for a session, none
   of those keys are sent and the app says "Not sent. Type again in a moment." Stop
   typing for a second, then start the command again from the beginning. If you go on
   where you were, only the rest of the command is sent.
@@ -70,9 +70,9 @@ These come with Mac app 0.1.26 and also work with machines still on 2.9.31.
 - The app sends typed keys before it reads more output, so a pane that prints all
   the time does not hold them up.
 
-Keys can still be lost right after you open something from a session tab, the
-session history, the command palette, Attention or an agent's row, and while a
-session on another machine loads. Wait until its terminal shows before you type.
+When you open something from a session tab, the session history, the command
+palette, Attention or an agent's row, the first keys don't wait. They can be lost,
+or go to the pane you were in. Wait until the new terminal shows before you type.
 
 ## Fixes in the CLI and daemon
 
