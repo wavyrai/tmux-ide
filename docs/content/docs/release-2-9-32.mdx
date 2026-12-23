@@ -75,6 +75,11 @@ When you open something from a session tab, the session history, the command
 palette, Attention or an agent's row, the first keys don't wait. They can be lost,
 or go to the pane you were in. Wait until the new terminal shows before you type.
 
+After a dropped connection, if the pane says "keys not sent. Type them again when the
+connection is back.", stop, wait until the terminal is back, and type the command
+again from the beginning, because what you type straight on can arrive without its
+start.
+
 ## Fixes in the CLI and daemon
 
 - `tmux-ide init` works in an empty folder, and `tmux-ide init --template` finds the
