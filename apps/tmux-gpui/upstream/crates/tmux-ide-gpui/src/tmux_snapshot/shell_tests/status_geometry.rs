@@ -73,10 +73,16 @@ fn transient_status_preserves_terminal_geometry_without_resize(cx: &mut TestAppC
     }
 }
 
+/// Bezel's glass on and off. It is off with Reduce Transparency, Increase
+/// Contrast or an opaque window, and the card then has a border. Unset, a
+/// test draws with whatever this Mac's settings are.
+const GLASS: [bool; 2] = [true, false];
+
 /// A workspace with `sessions` sessions whose status shows as a notice.
 fn notice_fixture(
     cx: &mut TestAppContext,
     sessions: usize,
+    glass: bool,
 ) -> (
     Entity<SnapshotView>,
     std::sync::mpsc::Receiver<browser::Command>,
@@ -85,6 +91,7 @@ fn notice_fixture(
     let (sender, receiver) = std::sync::mpsc::sync_channel(64);
     let (view, cx) = cx.add_window_view(|_, cx| browser_fixture(cx, sender));
     view.update(cx, |view, _| {
+        view.chrome.force(glass);
         view.developer_mode.enabled = false;
         view.input_interrupted = false;
         view.browser_state
@@ -184,7 +191,14 @@ const LONGEST: [(&str, bool); 8] = [
 /// #1024: no notice is cut in the middle of its text or of a line.
 #[gpui::test]
 fn the_sidebars_notice_shows_every_line(cx: &mut TestAppContext) {
-    let (view, _receiver, cx) = notice_fixture(cx, 0);
+    for glass in GLASS {
+        eprintln!("glass: {glass}");
+        the_sidebars_notice_shows_every_line_with(cx, glass);
+    }
+}
+
+fn the_sidebars_notice_shows_every_line_with(cx: &mut TestAppContext, glass: bool) {
+    let (view, _receiver, cx) = notice_fixture(cx, 0, glass);
     show(&view, cx, "Loading", false);
     let one = cx.debug_bounds("tmux-status-viewport").unwrap();
     let line = one.size.height - px(8.);
@@ -217,7 +231,17 @@ fn the_sidebars_notice_shows_every_line(cx: &mut TestAppContext) {
 /// says it all. One that fits has no tooltip.
 #[gpui::test]
 fn a_notice_too_long_for_its_card_is_shortened_and_its_tooltip_is_not(cx: &mut TestAppContext) {
-    let (view, _receiver, cx) = notice_fixture(cx, 0);
+    for glass in GLASS {
+        eprintln!("glass: {glass}");
+        a_notice_too_long_for_its_card_is_shortened_and_its_tooltip_is_not_with(cx, glass);
+    }
+}
+
+fn a_notice_too_long_for_its_card_is_shortened_and_its_tooltip_is_not_with(
+    cx: &mut TestAppContext,
+    glass: bool,
+) {
+    let (view, _receiver, cx) = notice_fixture(cx, 0, glass);
     let long = "Couldn't forward port 3000: the remote machine refused it. ".repeat(12);
     for (status, shortened) in [("Copy failed — try again", false), (&long, true)] {
         cx.simulate_mouse_move(point(px(500.), px(200.)), None, Modifiers::default());
@@ -251,7 +275,14 @@ fn a_notice_too_long_for_its_card_is_shortened_and_its_tooltip_is_not(cx: &mut T
 /// it; the rows do not move when the notice comes, and the room goes with it.
 #[gpui::test]
 fn every_row_can_be_scrolled_clear_of_the_notice(cx: &mut TestAppContext) {
-    let (view, _receiver, cx) = notice_fixture(cx, 30);
+    for glass in GLASS {
+        eprintln!("glass: {glass}");
+        every_row_can_be_scrolled_clear_of_the_notice_with(cx, glass);
+    }
+}
+
+fn every_row_can_be_scrolled_clear_of_the_notice_with(cx: &mut TestAppContext, glass: bool) {
+    let (view, _receiver, cx) = notice_fixture(cx, 30, glass);
     show(&view, cx, "Connected", false);
     let first = cx.debug_bounds("tmux-sidebar-row-0").unwrap();
     let list = cx.debug_bounds("session-list").unwrap();
@@ -284,9 +315,19 @@ fn every_row_can_be_scrolled_clear_of_the_notice(cx: &mut TestAppContext) {
 /// height: the rows stay put. Scrolling back gives the room back.
 #[gpui::test]
 fn the_rows_stay_put_when_a_notice_goes_at_the_lists_end(cx: &mut TestAppContext) {
+    for glass in GLASS {
+        eprintln!("glass: {glass}");
+        the_rows_stay_put_when_a_notice_goes_at_the_lists_end_with(cx, glass);
+    }
+}
+
+fn the_rows_stay_put_when_a_notice_goes_at_the_lists_end_with(
+    cx: &mut TestAppContext,
+    glass: bool,
+) {
     // Many sessions, and so few that the list scrolls only for the notice.
     for sessions in [30, 6] {
-        let (view, _receiver, cx) = notice_fixture(cx, sessions);
+        let (view, _receiver, cx) = notice_fixture(cx, sessions, glass);
         show(&view, cx, "Connected", false);
         let full = cx.debug_bounds("session-list").unwrap().bottom();
         if sessions == 6 {
@@ -336,13 +377,20 @@ fn the_rows_stay_put_when_a_notice_goes_at_the_lists_end(cx: &mut TestAppContext
 /// middle, takes all of it back at once.
 #[gpui::test]
 fn a_list_clear_of_the_room_takes_it_back_at_once(cx: &mut TestAppContext) {
+    for glass in GLASS {
+        eprintln!("glass: {glass}");
+        a_list_clear_of_the_room_takes_it_back_at_once_with(cx, glass);
+    }
+}
+
+fn a_list_clear_of_the_room_takes_it_back_at_once_with(cx: &mut TestAppContext, glass: bool) {
     for (sessions, by, row) in [
         (1, 0., "tmux-sidebar-row-0"),
         (6, 0., "tmux-sidebar-row-0"),
         (30, 0., "tmux-sidebar-row-0"),
         (30, -200., "tmux-sidebar-row-10"),
     ] {
-        let (view, _receiver, cx) = notice_fixture(cx, sessions);
+        let (view, _receiver, cx) = notice_fixture(cx, sessions, glass);
         show(&view, cx, "Connected", false);
         let full = cx.debug_bounds("session-list").unwrap().bottom();
         show(&view, cx, "Connected", true);
@@ -365,7 +413,14 @@ fn a_list_clear_of_the_room_takes_it_back_at_once(cx: &mut TestAppContext) {
 /// the button is released.
 #[gpui::test]
 fn a_press_on_a_row_outlives_the_notice(cx: &mut TestAppContext) {
-    let (view, receiver, cx) = notice_fixture(cx, 30);
+    for glass in GLASS {
+        eprintln!("glass: {glass}");
+        a_press_on_a_row_outlives_the_notice_with(cx, glass);
+    }
+}
+
+fn a_press_on_a_row_outlives_the_notice_with(cx: &mut TestAppContext, glass: bool) {
+    let (view, receiver, cx) = notice_fixture(cx, 30, glass);
     // The state answers the view's own request, so a press is current.
     view.update(cx, |view, _| {
         view.browser_state.request = view.browser_request
@@ -389,7 +444,14 @@ fn a_press_on_a_row_outlives_the_notice(cx: &mut TestAppContext) {
 /// In the title strip, one row high, a notice takes one whole line.
 #[gpui::test]
 fn the_title_strips_notice_is_one_line_with_an_ellipsis(cx: &mut TestAppContext) {
-    let (view, _receiver, cx) = notice_fixture(cx, 0);
+    for glass in GLASS {
+        eprintln!("glass: {glass}");
+        the_title_strips_notice_is_one_line_with_an_ellipsis_with(cx, glass);
+    }
+}
+
+fn the_title_strips_notice_is_one_line_with_an_ellipsis_with(cx: &mut TestAppContext, glass: bool) {
+    let (view, _receiver, cx) = notice_fixture(cx, 0, glass);
     view.update(cx, |view, _| view.sidebar_hidden = true);
     show(&view, cx, "Loading", false);
     let one = cx.debug_bounds("tmux-status-viewport").unwrap();
@@ -406,10 +468,17 @@ fn the_title_strips_notice_is_one_line_with_an_ellipsis(cx: &mut TestAppContext)
 /// the next: that frame is asked for once, and no more follow.
 #[gpui::test]
 fn a_new_notice_asks_for_one_more_frame(cx: &mut TestAppContext) {
+    for glass in GLASS {
+        eprintln!("glass: {glass}");
+        a_new_notice_asks_for_one_more_frame_with(cx, glass);
+    }
+}
+
+fn a_new_notice_asks_for_one_more_frame_with(cx: &mut TestAppContext, glass: bool) {
     use bezel_motion::AppExt as _;
     // No fade: its own frames would redraw the window anyway.
     cx.update(|cx| cx.set_reduced_motion(true));
-    let (view, _receiver, cx) = notice_fixture(cx, 0);
+    let (view, _receiver, cx) = notice_fixture(cx, 0, glass);
     show(&view, cx, "Connected", false);
     let notified = std::rc::Rc::new(std::cell::Cell::new(0));
     let count = notified.clone();

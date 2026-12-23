@@ -58,7 +58,7 @@ impl Measured {
         self.room.set(room);
     }
 
-    /// A child of the card that measures it.
+    /// A child of the box round the card: it measures the card, border and all.
     pub(super) fn probe(self: Rc<Self>, list: ScrollHandle, owner: EntityId) -> impl IntoElement {
         canvas(
             move |bounds, window, _| {

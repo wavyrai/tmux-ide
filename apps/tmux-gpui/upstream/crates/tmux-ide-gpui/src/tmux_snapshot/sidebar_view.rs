@@ -236,8 +236,8 @@ impl SnapshotView {
         }
     }
 
-    /// A child of the status notice's card: it measures the card, and the
-    /// list makes room for it.
+    /// A child of the box round the status notice's card: it measures the
+    /// card, and the list makes room for it.
     pub(in crate::tmux_snapshot) fn sidebar_notice_probe(
         &self,
         cx: &Context<Self>,
