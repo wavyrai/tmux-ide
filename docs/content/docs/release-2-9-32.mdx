@@ -51,8 +51,34 @@ These come with Mac app 0.1.26 and also work with machines still on 2.9.31.
   ready, for at most 2 seconds. In tests without this, the terminal area stayed
   empty for 0.2 to 0.5 seconds. You can't type into the old window while you wait.
 - When you click through several windows quickly, you end on the last one.
+- In a session of up to 24 panes, the sidebar's rows stay in place when you switch
+  windows. In a larger one, the sidebar can briefly list only the new window's panes.
+- While a session reconnects, the sidebar lists it once.
+- A window you open for the first time shows once, at its final size. The old
+  window stays up while tmux resizes the new one, for at most 0.6 seconds. On a
+  connection that needs longer, or when another tmux client holds the window at
+  another size, the window shows at the size it has.
+- Keys you type right after choosing a pane or a session wait for that pane and
+  arrive in order, also while a session on another machine loads. In a test with
+  0.1.25, keys typed with no gap after the click were lost in 7 of 8 switches.
+- If the pane isn't ready within 3 seconds of the first key, or 5 for a session, none
+  of those keys are sent and the app says "Not sent. Type again in a moment." Stop
+  typing for a second, then start the command again from the beginning. If you go on
+  where you were, only the rest of the command is sent.
+- Status notices in the sidebar show in full, up to 8 lines. A longer one ends in
+  "…", and its tooltip has the full text. With the sidebar hidden, a notice has one
+  line and the same tooltip.
 - The app sends typed keys before it reads more output, so a pane that prints all
   the time does not hold them up.
+
+When you open something from a session tab, the session history, the command
+palette, Attention or an agent's row, the first keys don't wait. They can be lost,
+or go to the pane you were in. Wait until the new terminal shows before you type.
+
+After a dropped connection, if the pane says "keys not sent. Type them again when the
+connection is back.", stop, wait until the terminal is back, and type the command
+again from the beginning, because what you type straight on can arrive without its
+start.
 
 ## Fixes in the CLI and daemon
 

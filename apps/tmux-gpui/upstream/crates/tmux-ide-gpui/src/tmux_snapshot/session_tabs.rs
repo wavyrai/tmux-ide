@@ -249,6 +249,7 @@ impl SnapshotView {
             self.cancel_tab_selection_restore();
         } else if state.request == pending.request {
             self.browser_request = pending.request;
+            self.typing.opens(self.browser_request);
             self.pending_session_open = (!pending.closing
                 && state.surface == browser::Surface::Workspace
                 && state.selected_pane.is_none()

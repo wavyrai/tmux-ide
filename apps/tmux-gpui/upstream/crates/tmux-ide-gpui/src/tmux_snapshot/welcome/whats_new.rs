@@ -13,8 +13,8 @@ pub(in crate::tmux_snapshot) const RELEASES: &[(&str, &[&str])] = &[
         &[
             "Sessions with many panes open faster: the window on screen loads first. Needs tmux-ide 2.9.32.",
             "The old window stays up until the new one is ready, and fast clicks end on the last one.",
-            "A working SSH connection is no longer closed when this Mac's network changes.",
-            "The app no longer uses a full CPU core in the background after an SSH connection drops.",
+            "Keys typed right after you click a pane wait for it, and sidebar notices are no longer cut off.",
+            "SSH: a network change no longer closes a working connection, and a dropped one no longer uses a full CPU core.",
         ],
     ),
     (

@@ -9,7 +9,8 @@ pub(in crate::tmux_snapshot) fn row_agent<'a>(
     state: &'a browser::State,
     key: &str,
 ) -> Option<(&'a browser::home_agents::Row, bool)> {
-    if let Some(p) = state.workspace_fleet_agents.as_ref() {
+    if let Some(p) = (state.workspace_fleet_agents.as_ref()).or_else(|| state.drawn_fleet_agents())
+    {
         let agent = p.roster.rows.iter().find(|r| r.key == key)?;
         return Some((agent, !p.roster.available(key)));
     }
@@ -76,9 +77,9 @@ pub(super) fn integrate(state: &browser::State, rows: Vec<Row>) -> Vec<Row> {
     if state.surface == browser::Surface::Home {
         return integrate_home(state, rows);
     }
-    let Some(publication) = state.workspace_fleet_agents.as_ref().filter(|p| {
-        p.request == state.request && p.valid() && state.surface == browser::Surface::Workspace
-    }) else {
+    let Some(publication) =
+        (state.drawn_fleet_agents()).filter(|_| state.surface == browser::Surface::Workspace)
+    else {
         return rows;
     };
     let mut grouped: BTreeMap<(String, String), Vec<&browser::home_agents::Row>> = BTreeMap::new();
@@ -151,9 +152,7 @@ pub(super) fn integrate(state: &browser::State, rows: Vec<Row>) -> Vec<Row> {
             out.push(Row {
                 label: agent.name.clone(),
                 selected: publication.selected_key.as_ref() == Some(&agent.key),
-                target: publication
-                    .roster
-                    .available(&agent.key)
+                target: (state.agents_selectable() && publication.roster.available(&agent.key))
                     .then(|| Target::FleetAgent {
                         scope: publication.scope,
                         revision: publication.roster.revision,

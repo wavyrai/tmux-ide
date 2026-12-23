@@ -261,6 +261,7 @@ impl SnapshotView {
             self.palette.due = None;
             self.picker = None;
             self.browser_request = pending.request;
+            self.typing.opens(self.browser_request);
         }
     }
 }

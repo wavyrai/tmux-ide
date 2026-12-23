@@ -32,6 +32,30 @@ pub(super) enum Input {
         control: bool,
     },
 }
+impl Input {
+    /// A copy of a resize. Anything typed is never copied.
+    pub(super) fn resize(&self) -> Option<Self> {
+        let Self::Resize {
+            cols,
+            rows,
+            cell_width,
+            cell_height,
+            cell_width_milli,
+            cell_height_milli,
+        } = *self
+        else {
+            return None;
+        };
+        Some(Self::Resize {
+            cols,
+            rows,
+            cell_width,
+            cell_height,
+            cell_width_milli,
+            cell_height_milli,
+        })
+    }
+}
 pub(super) fn translate(key: &Keystroke) -> Option<Input> {
     let m = key.modifiers;
     if m.platform {

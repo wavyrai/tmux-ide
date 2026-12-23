@@ -3,7 +3,7 @@
 //! state never holds these pixels, and they grant no input.
 use crate::terminal_painter::NativeFrame;
 use crate::tmux_snapshot::{
-    browser::{HomePhase, State, Surface},
+    browser::{HomePhase, State, Surface, still},
     display_frame::DisplayFrame,
 };
 use std::sync::Arc;
@@ -154,6 +154,9 @@ impl Hold {
         let mut result = held.presentation.clone();
         result.request = state.request;
         result.sessions = state.sessions.clone();
+        // #1022: the sidebar goes on as `state` has it.
+        result.still = Some(still::Still::of(state));
+        result.agents_last_known = state.agents_last_known;
         result.fleet = state.fleet.clone();
         result.selected_server = state.selected_server.clone();
         result.appearance = state.appearance.clone();

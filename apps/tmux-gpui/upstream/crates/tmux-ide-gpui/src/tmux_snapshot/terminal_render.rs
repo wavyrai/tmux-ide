@@ -25,7 +25,12 @@ impl SnapshotView {
                     "If the connection was lost, reopen Tmux IDE to reconnect.",
                 )
             };
-            return shell::empty_pane(&bezel, title, hint).into_any_element();
+            return div()
+                .relative()
+                .size_full()
+                .child(shell::empty_pane(&bezel, title, hint))
+                .children(self.awaited_text_input(cx))
+                .into_any_element();
         }
         let cards = self.card_layout(width);
         // A frame this view renders only because a view inside it asked to
@@ -57,6 +62,23 @@ impl SnapshotView {
             .children(self.upload_toast(width, cx))
             .children(self.pane_move_layers(window, cx))
             .into_any_element()
+    }
+
+    /// Takes the text typed for a pane just chosen while no pane shows.
+    pub(super) fn awaited_text_input(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        let entity = cx.entity();
+        self.switch_hold_waiting().then(|| {
+            canvas(
+                |_, _, _| (),
+                move |bounds, (), window, cx| {
+                    let focus = entity.read(cx).terminal_focus.clone();
+                    let input = crate::input::ViewInputHandler::new(bounds, entity);
+                    window.handle_input(&focus, input, cx);
+                },
+            )
+            .absolute()
+            .inset_0()
+        })
     }
 
     /// The canvas that paints the grid, cards, images and native surfaces:
@@ -121,7 +143,8 @@ impl SnapshotView {
                         && ((view.presence.ready() && view.browser_state.input_ready)
                             || view.pending_input_ready()
                             || view.browser_state.native_focus_target.is_some())
-                        && !view.browser_state.retained_preview
+                        // Typed text is held for the pane just chosen.
+                        && (!view.browser_state.retained_preview || view.switch_hold_waiting())
                         && view.selection.is_none()
                         && view.divider.is_none()
                         && !view.resize_gesture.busy()

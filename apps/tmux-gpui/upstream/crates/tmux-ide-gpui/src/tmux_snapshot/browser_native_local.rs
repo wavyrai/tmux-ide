@@ -520,6 +520,7 @@ impl Local {
         // Another session may have panes with the same ids.
         if self.state.selected_session.as_ref() == Some(&target.live) {
             self.remember_panes();
+            self.mark_reopened(&target)?;
         } else {
             self.listed_panes.clear();
         }

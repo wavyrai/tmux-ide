@@ -16,7 +16,7 @@ pub(in crate::tmux_snapshot) struct Controls {
     /// What the session table shows: the left list's entry.
     pub(in crate::tmux_snapshot) fleet_view: fleet_nav::View,
     /// The left list's focus, for its arrow keys.
-    pub(super) fleet_nav: FocusHandle,
+    pub(in crate::tmux_snapshot) fleet_nav: FocusHandle,
     /// The session table's focus, for its arrow keys and Enter.
     pub(in crate::tmux_snapshot) fleet_table: FocusHandle,
     /// The table row the keyboard is on.
@@ -56,6 +56,11 @@ impl SnapshotView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        // Typed for the session being opened: a key taken here would leave a
+        // hole in it.
+        if self.home_takes_typing() && self.terminal_focus.is_focused(window) {
+            return false;
+        }
         if self.home_action_key(event, window, cx) {
             return true;
         }

@@ -166,7 +166,18 @@ impl Gate {
     }
 }
 impl Local {
+    /// The fleet entry to mark open.
+    fn marked_session(&mut self) -> Option<String> {
+        let visits = &mut self.preferences.visits;
+        let Some(selected) = &self.state.selected_session else {
+            visits.forget();
+            return None;
+        };
+        visits.marked_key(selected).map(str::to_owned)
+    }
     pub(super) fn published_preferences(&mut self, state: &mut State) {
+        // Also with no fleet to mark: Home ends the mark before it lists any.
+        let active = self.marked_session();
         let Some(fleet) = &mut state.fleet else {
             self.preferences.actions.clear();
             return;
@@ -186,7 +197,6 @@ impl Local {
                 )
             })
             .collect();
-        let active = self.preferences.visits.active_key().map(str::to_owned);
         self.preferences
             .project_published(fleet, &keys, active.as_deref());
     }
@@ -236,10 +246,10 @@ impl Local {
         Ok(())
     }
     pub(super) fn preference_projection(&mut self) -> Result<(), Error> {
+        let active = self.marked_session();
         let Some(identity) = &self.catalog_identity else {
             return Ok(());
         };
-        let active = self.preferences.visits.active_key().map(str::to_owned);
         if let Some(fleet) = &mut self.state.fleet {
             self.preferences.project(
                 fleet,

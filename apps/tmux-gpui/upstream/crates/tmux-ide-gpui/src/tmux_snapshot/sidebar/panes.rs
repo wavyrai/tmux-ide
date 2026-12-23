@@ -14,8 +14,7 @@ pub(in crate::tmux_snapshot) fn pane_agent<'a>(
     let session = state.selected_session.as_deref()?;
     let unique = |mut rows: Vec<&'a Agent>| (rows.len() == 1).then(|| rows.remove(0));
     if let Some(w) = state
-        .workspace_agents
-        .as_ref()
+        .drawn_workspace_agents()
         .filter(|w| w.session_id == session)
         && let Some(agent) = unique(
             w.roster
@@ -28,10 +27,7 @@ pub(in crate::tmux_snapshot) fn pane_agent<'a>(
         let live = matches!(w.roster.phase, Phase::Live | Phase::Partial);
         return Some((agent, !agent.available || !live));
     }
-    let p = state
-        .workspace_fleet_agents
-        .as_ref()
-        .filter(|p| p.request == state.request && p.valid())?;
+    let p = state.drawn_fleet_agents()?;
     let agent = unique(
         p.roster
             .rows
@@ -47,7 +43,7 @@ pub(in crate::tmux_snapshot) fn pane_agent<'a>(
 /// A chat's is its title (#896), or "Chat · <agent>" before the daemon has
 /// listed it.
 fn label(state: &browser::State, pane: &browser::Choice, agent: Option<&Agent>) -> String {
-    if let Some(badge) = state.chat_panes.get(&pane.id) {
+    if let Some(badge) = state.drawn_chat(&pane.id) {
         return match agent {
             Some(agent) => agent.name.clone(),
             None => format!(
@@ -69,7 +65,7 @@ fn pane_row(state: &browser::State, session: &str, pane: &browser::Choice, depth
     let agent = pane_agent(state, &pane.id).map(|(agent, _)| agent);
     // A chat pane the window knows before the daemon lists its agent takes
     // its badge's agent for its mark.
-    let badge = state.chat_panes.get(&pane.id);
+    let badge = state.drawn_chat(&pane.id);
     let kind = crate::tmux_snapshot::pane_chrome::pane_kind(
         agent
             .and_then(|a| a.harness.as_deref())

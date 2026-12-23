@@ -294,6 +294,8 @@ mod historical_selection_tests;
 #[path = "terminal_links/pointer_tests.rs"]
 mod terminal_link_pointer_tests;
 
+#[path = "input_interruption_tests/chosen_pane_typing.rs"]
+mod chosen_pane_typing;
 #[path = "input_interruption_tests/reconnect_hold.rs"]
 mod reconnect_hold;
 #[path = "input_interruption_tests/reconnect_hold_bounds.rs"]
@@ -304,6 +306,8 @@ mod reveal_hold;
 mod split_hold;
 #[path = "input_interruption_tests/uncertain_pointer.rs"]
 mod uncertain_pointer;
+#[path = "input_interruption_tests/window_fit_limit.rs"]
+mod window_fit_limit;
 #[path = "input_interruption_tests/window_switch_hold.rs"]
 mod window_switch_hold;
 

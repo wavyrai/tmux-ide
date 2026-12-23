@@ -71,6 +71,8 @@ impl SnapshotView {
                     self.discard_composition(cx);
                 }
                 self.flush_pending_input(cx);
+                // After the hold was settled: whether keys are held counts.
+                self.observe_typing(cx);
                 self.observe_pointer();
             }
             None => {

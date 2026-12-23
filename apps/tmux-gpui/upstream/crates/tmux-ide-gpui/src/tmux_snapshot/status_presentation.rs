@@ -19,6 +19,9 @@ impl super::SnapshotView {
         if state.reconnect_attempt.is_some() && !self.developer_mode.enabled {
             return String::new();
         }
+        if self.typing.notice() {
+            return super::typing_burst::NOT_SENT.into();
+        }
         if state.retained_preview {
             if state.reconnect_attempt.is_some() && self.input_interrupted {
                 format!("{INPUT_REFUSED} — {}", state.status)

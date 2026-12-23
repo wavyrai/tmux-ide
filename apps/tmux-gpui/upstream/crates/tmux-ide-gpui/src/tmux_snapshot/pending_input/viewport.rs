@@ -4,6 +4,7 @@ impl SnapshotView {
     pub(in crate::tmux_snapshot) fn capture_viewport_input(&mut self, cols: u16, rows: u16) {
         if !self.terminal_input_ready()
             || self.input_interrupted
+            || self.switch_hold_waiting()
             || self.selection.is_some()
             || self.browser_state.history_offset != 0
             || self

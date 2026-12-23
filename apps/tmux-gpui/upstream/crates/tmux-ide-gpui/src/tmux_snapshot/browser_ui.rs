@@ -121,7 +121,12 @@ impl SnapshotView {
         }
         cx.stop_propagation();
     }
-    fn terminal_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn terminal_key(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.picker.is_some()
             || self.pane_actions.is_some()
             || self.new_session.is_some()
@@ -154,14 +159,21 @@ impl SnapshotView {
         }
         self.cancel_tab_focus_restore();
         self.cancel_tab_selection_restore();
-        // A split's hold takes keys while its stream is re-issued; so does
-        // the hold of a reconnect that only just began.
+        if self.repeats_refused_key(event, cx) {
+            cx.stop_propagation();
+            return;
+        }
+        // A split's hold takes keys while its stream is re-issued; so do the
+        // hold of a pane or session just chosen, and of a reconnect that only
+        // just began.
         if (self.browser_state.retained_preview
             && !self.split_hold_waiting()
+            && !self.switch_hold_waiting()
             && !self.reconnect_hold_takes_keys())
             || (self.resize_gesture.busy() && self.divider.is_none())
         {
             self.refuse_key(!event.keystroke.modifiers.platform, cx);
+            self.key_was_refused(event);
             cx.stop_propagation();
             return;
         }
@@ -192,10 +204,13 @@ impl SnapshotView {
             && !local_scroll
             && !self.offer_terminal_input(cx)
         {
+            self.key_was_refused(event);
             cx.stop_propagation();
             return;
         }
-        if (!self.presence.ready() && !self.focus_reclaim_ready()) || self.frame.is_none() {
+        if !self.switch_hold_waiting()
+            && ((!self.presence.ready() && !self.focus_reclaim_ready()) || self.frame.is_none())
+        {
             return;
         }
         let key = &event.keystroke;
@@ -351,7 +366,7 @@ impl SnapshotView {
         {
             super::renderer_probe::runtime::rejected();
             if terminal {
-                self.interrupt_input(cx);
+                self.refuse_typing(cx);
             }
             return;
         }
@@ -364,7 +379,10 @@ impl SnapshotView {
             return;
         }
         // Typing into a pane makes a copy from it the user's doing (remote copy).
-        if terminal && let Some(pane) = self.browser_state.selected_pane.as_deref() {
+        if terminal
+            && !self.switch_hold_waiting()
+            && let Some(pane) = self.browser_state.selected_pane.as_deref()
+        {
             let now = cx.background_executor().now();
             let session = self.browser_state.remote_copy.session.as_deref();
             self.remote_copy.note_input(session, pane, now);
@@ -382,6 +400,9 @@ impl SnapshotView {
             id,
             input,
         };
+        if terminal {
+            self.typing.reached_pane();
+        }
         if self
             .browser_commands
             .as_ref()
@@ -463,17 +484,13 @@ impl SnapshotView {
         self.chrome.sync_motion(cx);
         self.chrome.sync(window, cx);
         let bezel = bezel_theme::Theme::of(cx).clone();
-        // Its own view, replayed while unchanged (`sidebar_view`).
-        let sidebar = self.sidebar_element(window, cx);
-        if !show_sidebar {
-            self.sidebar_unmounted();
-        }
         let status = self.status_or_window_size_notice(cx.background_executor().now());
         // Routine window navigation must not insert a notice beside the tabs:
         // its width would move the entire strip during every retained frame.
         // Keep failures and developer diagnostics visible without rearming input.
         let quiet_window_transition = self.browser_state.retained_preview
             && self.browser_state.status == "Switching window…"
+            && !self.typing.notice()
             && !self.developer_mode.enabled;
         let show_status = !quiet_window_transition
             && super::status_presentation::visible(
@@ -481,6 +498,17 @@ impl SnapshotView {
                 self.developer_mode.enabled,
                 self.browser_state.input_ready,
             );
+        let show_notice = show_status && !self.developer_mode.enabled && !is_home;
+        if !show_notice || self.title_strip(window) {
+            self.sidebar_view
+                .notice
+                .no_card(&self.sidebar_keyboard.scroll);
+        }
+        // Its own view, replayed while unchanged (`sidebar_view`).
+        let sidebar = self.sidebar_element(window, cx);
+        if !show_sidebar {
+            self.sidebar_unmounted();
+        }
         let terminal = (self.browser_state.surface != browser::Surface::Home).then(|| {
             div()
                 .size_full()
@@ -541,28 +569,30 @@ impl SnapshotView {
                             .child(title)
                     }),
             )
-            .child(bezel_ui::scroll::Viewport::new(
-                "connection-status",
-                div()
-                    .id("connection-status")
-                    .debug_selector(|| "tmux-status-viewport".into())
-                    .flex_1()
-                    .min_w_0()
-                    .max_h(px(if self.developer_mode.enabled {
-                        72.
-                    } else {
-                        24.
-                    }))
-                    .px_2()
-                    .py_1()
-                    .children(super::design::ink_probe(|| "status-text".into()))
-                    .child(div().w_full().child(status)),
-                Axis::Vertical,
-            ));
+            .child(if self.developer_mode.enabled {
+                bezel_ui::scroll::Viewport::new(
+                    "connection-status",
+                    div()
+                        .id("connection-status")
+                        .debug_selector(|| "tmux-status-viewport".into())
+                        .flex_1()
+                        .min_w_0()
+                        .max_h(px(72.))
+                        .px_2()
+                        .py_1()
+                        .children(super::design::ink_probe(|| "status-text".into()))
+                        .child(div().w_full().child(status)),
+                    Axis::Vertical,
+                )
+                .into_any_element()
+            } else {
+                self.status_notice_text(status, self.title_strip(window), cx)
+                    .into_any_element()
+            });
         // Cards own their terminal background; the surrounding canvas exposes gutters.
         let content_background = self.canvas();
         let mut context = Some(context);
-        let notice = if show_status && !self.developer_mode.enabled && !is_home {
+        let notice = if show_notice {
             // The notice fades in over FADE_QUICK and leaves at once (#761).
             context.take().map(|notice| {
                 bezel_motion::fade_quick("top-row-notice-in", notice).into_any_element()

@@ -243,6 +243,7 @@ fn capture_view(
         browsing: true,
         terminal_focus: focus,
         input_interrupted: false,
+        typing: Default::default(),
         pending_input: None,
         picker: None,
         attention: Default::default(),

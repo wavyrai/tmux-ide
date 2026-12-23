@@ -230,6 +230,11 @@ pub(super) struct State {
     /// The pane of another window that was chosen, while `retained_preview`
     /// keeps the old window up. Shown as selected; never an input target.
     pub switching_to: Option<String>,
+    /// #1022: the new window's pane, once its stream takes input and only
+    /// the window's size is awaited: keys are held for it, none is sent.
+    pub fitting: Option<String>,
+    /// #1022: the agents and chats to draw while the old window is up.
+    pub still: Option<Box<still::Still>>,
     /// `Some(attempt)` while the stream is being re-established; the last frame
     /// stays on screen, read-only, with the attempt count and a Retry button.
     pub reconnect_attempt: Option<u32>,
@@ -729,6 +734,8 @@ impl Reader {
             input_ready: p.input_ready,
             retained_preview,
             switching_to: None,
+            fitting: None,
+            still: None,
             reconnect_attempt: None,
             pane_held: None,
             reconnect_keys_lost: false,
@@ -801,6 +808,8 @@ fn rejection_reason(error: &Error) -> &'static str {
 
 #[path = "browser_native_transport.rs"]
 mod native_transport;
+#[path = "browser_still.rs"]
+pub(super) mod still;
 /// The terminal loop's admission of one command into its queue, for tests
 /// of what the view sends it.
 #[cfg(test)]

@@ -22,8 +22,11 @@ tmux client can still take over sizing.
 This build reduces work when updating terminal contents and images, and keeps
 terminal dimensions steady while connection-status text changes. After switching
 panes, immediate typing is held briefly until the selected pane is confirmed.
-If its identity changes before delivery, input is interrupted: reselect the pane
-and retype the command. Interrupted input is never automatically replayed.
+From 0.1.26, if that typing can't be delivered, none of it is sent and the app says
+"Not sent. Type again in a moment.": wait a second, then retype the
+whole command. When the
+app says "Input interrupted", click the terminal first. Input that was not sent is
+never replayed automatically.
 
 Normal GUI startup now owns discovery, catalogs, agent operations and SSH in
 Rust. Terminal updates apply changed rows while retaining unchanged content.
@@ -36,8 +39,12 @@ In 0.1.26 (not released yet), a session with many panes opens faster, because th
 the window on screen and loads another window when you first open it. The old window stays up
 until the new one is ready. This way of loading needs CLI/daemon 2.9.32 or later on the machine
 that runs tmux, this Mac or a remote one. With an older one, the app loads sessions as 0.1.25 does.
+Keys typed right after you choose a pane or a session wait for that pane, and the sidebar's status
+notices are no longer cut off after one line. In a session of up to 24 panes, the sidebar's rows stay
+in place when you switch windows; in a larger one, the sidebar can briefly list only the new window's
+panes.
 The app also no longer closes a working SSH connection when the Mac's network changes, and no
-longer uses a full CPU core in the background after an SSH connection drops. Those two fixes work
+longer uses a full CPU core in the background after an SSH connection drops. These fixes work
 with older daemons too. See the [2.9.32 release notes](/docs/release-2-9-32).
 
 In 0.1.25, Cmd-V with a screenshot and no text on the clipboard, or a file dropped on

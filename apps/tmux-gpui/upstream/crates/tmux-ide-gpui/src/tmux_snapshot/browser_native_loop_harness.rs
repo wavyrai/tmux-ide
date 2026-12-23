@@ -48,6 +48,8 @@ pub(super) struct Script {
     /// Once set, another client splits a pane in now (the route is re-leased);
     /// cleared by the daemon once the layout is out.
     pub(super) add_pane_now: Arc<AtomicBool>,
+    /// The window's columns as tmux has it, until the app fits it (#1022).
+    pub(super) cols: Option<u16>,
 }
 
 /// A daemon's pane stream: two panes, input granted on every request and
@@ -100,10 +102,8 @@ pub(super) fn daemon(listener: TcpListener, seen: mpsc::Sender<Value>, script: S
             json!({"type":"terminal-delivery-chunk","pane":pane,"transactionId":ID,"index":0,"data":SEED}),
         );
     }
-    send(
-        &mut socket,
-        json!({"type":"layout","semanticWindowId":"window","currentWindow":true,"cols":9,"rows":2,"zoomed":false,"paneBorderStatus":"off","panes":[{"pane":"left","left":0,"top":0,"width":4,"height":2,"active":true},{"pane":"right","left":5,"top":0,"width":4,"height":2,"active":false}]}),
-    );
+    let layout = |cols: u16| json!({"type":"layout","semanticWindowId":"window","currentWindow":true,"cols":cols,"rows":2,"zoomed":false,"paneBorderStatus":"off","panes":[{"pane":"left","left":0,"top":0,"width":4,"height":2,"active":true},{"pane":"right","left":5,"top":0,"width":4,"height":2,"active":false}]});
+    send(&mut socket, layout(script.cols.unwrap_or(9)));
     let mut revision = 1;
     let (mut input, mut geometry) = (false, false);
     // From here a read gives up after 20 ms, so held answers go out on time.
@@ -191,6 +191,13 @@ pub(super) fn daemon(listener: TcpListener, seen: mpsc::Sender<Value>, script: S
         }
         if kind == "input" {
             unanswered.push(value.clone());
+        }
+        if kind == "viewport" && script.cols.is_some() {
+            send(
+                &mut socket,
+                json!({"type":"viewport-ack","seq":value["seq"],"cols":value["cols"],"rows":value["rows"],"authorityLease":value["authorityLease"],"outcome":"ok"}),
+            );
+            send(&mut socket, layout(9));
         }
         let _ = seen.send(value);
     }

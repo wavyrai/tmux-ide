@@ -145,6 +145,7 @@ impl SnapshotView {
             // The old-request publication supplies the owner's truthful rejection status.
         } else if state.request == pending.request {
             self.browser_request = pending.request;
+            self.typing.opens(self.browser_request);
             self.session_history.pending = None;
             self.pending_session_open = (state.surface == browser::Surface::Workspace
                 && state.selected_pane.is_none()

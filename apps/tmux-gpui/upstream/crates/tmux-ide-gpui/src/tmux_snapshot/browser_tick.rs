@@ -153,13 +153,14 @@ impl SnapshotView {
         let poll = renderer_probe::runtime::enabled()
             || (self.browser_commands.is_some() && self.presence.unflushed())
             || self.resize_gesture.busy()
-            || self.pending_input.is_some()
+            || (self.pending_input.as_ref()).is_some_and(|held| !held.waits_unused(self))
             || self.attention.closing()
             || self.palette.closing()
             || self.graphics.store.changed_or_inflating();
         let deadlines = [
             poll.then_some(now + POLL),
             self.fit_settle.due_at(),
+            self.typing.due_at(),
             self.palette.due_at(),
             self.window_size.due_at(),
             self.images_lost.due_at(),
@@ -193,6 +194,7 @@ impl SnapshotView {
         }
         self.flush_resize_gesture(cx);
         self.flush_pending_input(cx);
+        self.observe_typing(cx);
         renderer_probe::runtime::tick();
         if !self.terminal_input_ready() || self.selection.is_some() || self.divider.is_some() {
             self.fit_settle.clear();

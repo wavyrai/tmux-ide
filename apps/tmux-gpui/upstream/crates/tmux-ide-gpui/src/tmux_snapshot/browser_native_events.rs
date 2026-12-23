@@ -1,5 +1,6 @@
 //! The terminal loop: one run, until its catalog or its window goes away.
 use super::*;
+use crate::tmux_snapshot::keys::Input;
 
 /// One run of the terminal loop, until its catalog or its window goes away.
 pub(super) fn run_events<F: FnMut(Command) -> Result<(), Error>>(
@@ -24,6 +25,8 @@ pub(super) fn run_events<F: FnMut(Command) -> Result<(), Error>>(
         let mut stopped: Option<diagnostics::Stop> = None;
         let mut previews = super::super::super::browser_native_preview::Cache::default();
         let mut transition = transition::Transition::default();
+        // #1022: the size the window last asked for, for the next window.
+        let mut fit: Option<Input> = None;
         let mut releases = loss::Releases::default();
         let mut browser_read_at = 0;
         let mut presence = seen.presence;
@@ -494,6 +497,10 @@ pub(super) fn run_events<F: FnMut(Command) -> Result<(), Error>>(
                         .as_mut()
                         .filter(|a| a.request == request)
                         .map_or(Ok(()), |a| {
+                            if let Input::Resize { cols, rows, .. } = input {
+                                transition.fitted(cols, rows);
+                                fit = input.resize();
+                            }
                             a.input(&id, input_target.as_deref(), input, now)
                         }),
                     Command::Pane { request, id }
@@ -672,6 +679,15 @@ pub(super) fn run_events<F: FnMut(Command) -> Result<(), Error>>(
             let expired = transition.expire(now);
             if changed || expired {
                 let publication = transition.publication(&state, presence.0, now);
+                if transition.wants_fit(&state)
+                    && let Some(current) = active.as_mut()
+                    && let Some(fit) = fit.as_ref().and_then(Input::resize)
+                {
+                    // The window asks for this too once it shows the frame.
+                    // A stream that cannot send it says so on its next poll.
+                    let pane = current.controller.selected().to_owned();
+                    let _ = current.input(&pane, None, fit, now);
+                }
                 let shown = hold.publication(&publication);
                 hold.observe(&shown);
                 send_state(incoming, &shown);

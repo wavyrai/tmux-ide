@@ -604,8 +604,7 @@ impl SnapshotView {
     fn pane_header_label(&self, header: &Header, width: f32, browser: Option<AnyElement>) -> Div {
         let agent = self
             .browser_state
-            .workspace_agents
-            .as_ref()
+            .drawn_workspace_agents()
             .and_then(|workspace| {
                 if self.browser_state.selected_session.as_ref() != Some(&workspace.session_id) {
                     return None;
