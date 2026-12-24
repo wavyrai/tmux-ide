@@ -208,3 +208,21 @@ fn a_jump_host_that_cannot_reach_the_target_is_unreachable() {
         );
     }
 }
+
+/// #935: servers list the refused methods in their own order, and one that
+/// gets too many keys cuts the link. Both need the user, not another try.
+#[test]
+fn every_refused_sign_in_is_an_authentication_failure() {
+    for said in [
+        "user@host: Permission denied (publickey,password).",
+        "user@host: Permission denied (gssapi-with-mic,publickey).",
+        "Received disconnect from 192.0.2.1 port 22:2: Too many authentication failures",
+    ] {
+        let mut diagnostics = Diagnostics::default();
+        diagnostics.observe(said.as_bytes());
+        assert!(
+            matches!(diagnostics.failure(), DiscoveryError::Authentication(_)),
+            "{said}"
+        );
+    }
+}

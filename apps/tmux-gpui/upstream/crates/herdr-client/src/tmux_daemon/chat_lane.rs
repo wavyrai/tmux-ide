@@ -341,7 +341,7 @@ fn supervise(source: &CatalogSource, shared: &Shared, timings: &Timings, wake: &
                     failures = if reached { 1 } else { failures + 1 };
                     state.enter(LaneState::Down { failures });
                     state.error = Some(error);
-                    timings.after(failures)
+                    crate::backoff::spread(timings.after(failures))
                 }
             }
         };

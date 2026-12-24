@@ -2,7 +2,7 @@
 use super::{Group, Phase};
 use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub(in crate::tmux_snapshot) struct Diagnostic {
     phase: ConnectionPhase,
@@ -17,7 +17,7 @@ enum ConnectionPhase {
     NeedsAttention,
     Disconnected,
 }
-#[derive(Clone, Copy, Deserialize, Serialize)]
+#[derive(Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 enum Failure {
     Unavailable,
@@ -29,6 +29,21 @@ enum Failure {
     SshHostKey,
     RemoteCliMissing,
     DaemonMissing,
+}
+impl Diagnostic {
+    /// Why a background machine's list failed, when the user can act on it.
+    #[cfg(unix)]
+    pub(in crate::tmux_snapshot) fn of(error: &herdr_client::tmux_daemon::Error) -> Option<Self> {
+        use herdr_client::tmux_daemon::SshRefusal;
+        let failure = match error.ssh_refusal()? {
+            SshRefusal::SignIn => Failure::SshAuthentication,
+            SshRefusal::HostKey => Failure::SshHostKey,
+        };
+        Some(Self {
+            phase: ConnectionPhase::NeedsAttention,
+            failure: Some(failure),
+        })
+    }
 }
 impl Group {
     /// Whether only the user can bring this machine back (r3): SSH credentials,

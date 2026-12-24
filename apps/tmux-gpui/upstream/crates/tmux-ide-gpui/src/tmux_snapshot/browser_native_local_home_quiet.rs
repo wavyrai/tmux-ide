@@ -11,6 +11,7 @@
 //! does a saved machine that answered as another environment: over SSH that
 //! stops at once ([`reconnect::SSH_IDENTITY`]), as recovery does.
 use super::*;
+use herdr_client::backoff;
 
 const FIRST: Duration = Duration::from_secs(1);
 const CAP_LOCAL: Duration = Duration::from_secs(5);
@@ -26,9 +27,7 @@ pub(super) struct Quiet {
 impl Quiet {
     fn delay(&self) -> Duration {
         let cap = if self.remote { CAP_REMOTE } else { CAP_LOCAL };
-        FIRST
-            .saturating_mul(1u32.checked_shl(self.tries.min(16)).unwrap_or(u32::MAX))
-            .min(cap)
+        backoff::spread(backoff::ceiling(FIRST, self.tries, cap))
     }
     pub(super) fn probing(&self) -> bool {
         self.probing
@@ -132,6 +131,9 @@ impl Local {
             // The machine began answering as another environment between two
             // tries: stop, as the first load would have.
             return self.unavailable(reconnect::SSH_IDENTITY);
+        }
+        if let Some(words) = blocked::words(error) {
+            return self.unavailable(words);
         }
         self.home.quiet.probing = false;
         self.home.quiet.due = Some(Instant::now() + self.home.quiet.delay());

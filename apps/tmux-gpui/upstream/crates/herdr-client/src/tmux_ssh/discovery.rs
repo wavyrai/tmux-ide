@@ -218,6 +218,13 @@ impl Diagnostics {
         self.authentication |= ["publickey", "password", "keyboard-interactive"]
             .iter()
             .any(|method| text.contains(&format!("permission denied ({method}")));
+        // ssh lists the methods in the server's order, so "gssapi-with-mic" may
+        // come first; a client that offers too many keys is cut off instead.
+        self.authentication |= text.lines().any(|line| {
+            super::said::permission_denied(line).is_some()
+                || (line.starts_with("received disconnect from ")
+                    && line.contains(": too many authentication failures"))
+        });
         self.unreachable |= text.lines().any(ssh_unreachable);
     }
     pub(super) fn failure(&self) -> DiscoveryError {

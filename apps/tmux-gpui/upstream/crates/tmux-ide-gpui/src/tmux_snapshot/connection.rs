@@ -113,6 +113,10 @@ pub(super) enum Act {
     AppUpdate,
     /// Over SSH, a different daemon answered for the machine.
     SshIdentity,
+    /// The machine refused the SSH sign-in (#935).
+    SshSignIn,
+    /// ssh can't confirm the machine's host key (#935).
+    SshHostKey,
 }
 /// The one card Home shows for it, and the slot's short label.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -129,6 +133,8 @@ pub(super) struct Card {
 pub(super) const KEEP_RUNNING: &str = "Your sessions keep running.";
 pub(super) const UPDATE_NEEDED: &str = "Update needed";
 pub(super) const SETUP_NEEDED: &str = "Set up needed";
+/// The slot's words while ssh refuses the machine: nothing tries it by itself.
+pub(super) const BLOCKED: &str = "Connection blocked";
 pub(super) const COULDNT_RECONNECT: &str = "Couldn't reconnect";
 pub(super) const CREDENTIALS_DETAIL: &str = "The background service refused this app's credentials. Refresh reads them again; if it still refuses, run tmux-ide doctor in Terminal.";
 
@@ -212,6 +218,8 @@ pub(super) fn card(state: &browser::State, connected: bool) -> Option<Card> {
                 &detail,
                 "Refresh sessions",
             ),
+            Act::SshSignIn => card(BLOCKED, "SSH sign-in refused", &detail, "Retry"),
+            Act::SshHostKey => card(BLOCKED, "Host key not confirmed", &detail, "Retry"),
             // Nothing in the app fixes an app that is too old: no button.
             Act::AppUpdate => Card {
                 action: None,
@@ -721,6 +729,17 @@ impl SnapshotView {
     /// The reconnect card's words, once a session stream's drop (or a hold
     /// on a suspect link) has lasted [`SPINNER_AFTER`]; `None` before.
     pub(super) fn reconnect_card(&self) -> Option<String> {
+        // ssh refused, and nothing tries again by itself: say so at once (#935).
+        if matches!(
+            self.browser_state.act,
+            Some(Act::SshSignIn | Act::SshHostKey)
+        ) && self.browser_state.reconnect_attempt.is_some()
+        {
+            return Some(crate::notifications::safe_text(
+                &self.browser_state.status,
+                240,
+            ));
+        }
         // The daemon said why: at once, whatever the clock (#872).
         if let Some(words) = self.held_card() {
             return Some(words);

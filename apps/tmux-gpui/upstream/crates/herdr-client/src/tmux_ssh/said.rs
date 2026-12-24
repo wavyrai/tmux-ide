@@ -115,9 +115,12 @@ fn ssh_line(line: &str) -> bool {
 
 /// `[user@host: ]Permission denied (<methods>).`, rebuilt without the user
 /// and host and without anything after it.
-fn permission_denied(line: &str) -> Option<String> {
+pub(super) fn permission_denied(line: &str) -> Option<String> {
     const WORDS: &str = "Permission denied (";
-    let at = line.find(WORDS)?;
+    // Discovery classifies lowercased lines.
+    let at = line
+        .find(WORDS)
+        .or_else(|| line.find("permission denied ("))?;
     if at != 0 && !line[..at].ends_with(": ") {
         return None;
     }

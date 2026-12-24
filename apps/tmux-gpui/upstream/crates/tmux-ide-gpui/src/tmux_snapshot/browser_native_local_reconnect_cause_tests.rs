@@ -313,7 +313,7 @@ fn a_wake_or_a_network_back_tries_at_once_and_starts_the_backoff_over() {
         local.reconnect_retry(Failure::Unreachable).unwrap();
     }
     let due = local.recovery.as_ref().unwrap().due.unwrap();
-    assert!(due > Instant::now() + Duration::from_secs(20));
+    assert!(due > Instant::now() + Duration::from_secs(12));
     local.reconnect_tick().unwrap();
     assert!(local.stage.is_none(), "tried before the backoff was over");
     crate::tmux_snapshot::connection::network_watch::simulate_wake();

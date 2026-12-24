@@ -127,6 +127,12 @@ pub use machine_add::PreparedMachine;
 pub use machine_watch::{MachineWatchCancellation, MachineWatchUpdate};
 mod open_session;
 mod owner;
+#[cfg(unix)]
+mod parked;
+#[cfg(all(test, unix))]
+mod ssh_recovery_live_tests;
+#[cfg(unix)]
+pub use parked::{SshRefusal, retry_parked_machines};
 mod source;
 pub use machines::{MachineChange, MachinePatch, SavedMachine, SavedMachineRegistry};
 pub use source::{CatalogSource, probe_routes, route_probe_rounds};
@@ -229,6 +235,7 @@ impl Error {
             #[cfg(unix)]
             Error::Remote(error) => match error.as_ref() {
                 crate::tmux_ssh::TransportError::Discovery(discovery) => discovery.said(),
+                crate::tmux_ssh::TransportError::Tunnel(tunnel) => tunnel.said(),
                 _ => None,
             },
             _ => None,

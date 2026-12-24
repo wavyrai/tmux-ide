@@ -30,6 +30,11 @@ const delay = (ms) => new Promise((r) => setTimeout(r, ms));
 const fail = () => new Error("Owned SSH fixture refused");
 /** A refusal that names the effective-configuration check it failed, never its value. */
 const refusedAt = (check) => Object.assign(fail(), { check });
+/** The app's own discover command: the same script, its arguments unquoted. */
+const nativeDiscoverCommand = remoteTmuxIdeCommand("discover").replace(
+  /'\\''([a-z-]+)'\\''/gu,
+  "$1",
+);
 export function fixturePath(path) {
   if (
     typeof path !== "string" ||
@@ -714,7 +719,7 @@ export async function createOwnedSshFixture({
     write("home/.zshenv", "export TMUX_IDE_D11_PRIVATE_SHELL=1\n");
     write(
       "dispatch.mjs",
-      `import{spawn}from'node:child_process';if(process.env.TMUX_IDE_D11_PRIVATE_SHELL!=='1'||process.env.SSH_ORIGINAL_COMMAND!==${JSON.stringify(remoteTmuxIdeCommand("discover"))}||process.env.HOME!==${JSON.stringify(join(root, "home"))}||process.env.ZDOTDIR!==${JSON.stringify(join(root, "home"))}||process.env.PATH!==${JSON.stringify(join(root, missingPath ? "empty" : "bin"))})process.exit(64);const c=spawn('tmux-ide',['remote-daemon-info','--json'],{stdio:'inherit',env:{HOME:process.env.HOME,ZDOTDIR:process.env.ZDOTDIR,PATH:process.env.PATH}});c.on('error',()=>{process.exitCode=127;});c.on('exit',(code)=>{process.exitCode=code??1;});\n`,
+      `import{spawn}from'node:child_process';if(process.env.TMUX_IDE_D11_PRIVATE_SHELL!=='1'||!${JSON.stringify([remoteTmuxIdeCommand("discover"), nativeDiscoverCommand])}.includes(process.env.SSH_ORIGINAL_COMMAND)||process.env.HOME!==${JSON.stringify(join(root, "home"))}||process.env.ZDOTDIR!==${JSON.stringify(join(root, "home"))}||process.env.PATH!==${JSON.stringify(join(root, missingPath ? "empty" : "bin"))})process.exit(64);const c=spawn('tmux-ide',['remote-daemon-info','--json'],{stdio:'inherit',env:{HOME:process.env.HOME,ZDOTDIR:process.env.ZDOTDIR,PATH:process.env.PATH}});c.on('error',()=>{process.exitCode=127;});c.on('exit',(code)=>{process.exitCode=code??1;});\n`,
     );
     await tool(node, ["--check", join(root, "bin/tmux-ide")]);
     await tool(node, ["--check", join(root, "dispatch.mjs")]);

@@ -1,6 +1,6 @@
 #![allow(clippy::unwrap_used)]
 use super::*;
-fn fixture() -> (Local, mpsc::Receiver<Incoming>) {
+pub(in super::super) fn fixture() -> (Local, mpsc::Receiver<Incoming>) {
     let path = PathBuf::from("/nonexistent-reconnect-test/daemon.json");
     let (events, receiver) = mpsc::sync_channel(32);
     let target = Target {
@@ -271,10 +271,21 @@ fn background_does_not_defer_reconnect_and_user_navigation_cancels_it() {
     local.home(8).unwrap();
     assert!(local.recovery.is_none());
 }
-/// The scheduled delay, floored to the 250 ms step so a slow runner cannot change it.
+/// The ceiling of the scheduled delay in ms, 0 for a try that is due now. The
+/// delay itself is spread over the upper half of its ceiling (#935).
 fn delay(local: &Local, before: Instant) -> u128 {
-    let due = local.recovery.as_ref().unwrap().due.unwrap();
-    due.duration_since(before).as_millis() / 250 * 250
+    let recovery = local.recovery.as_ref().unwrap();
+    let wait = recovery.due.unwrap().duration_since(before).as_millis();
+    if wait < 125 {
+        return 0;
+    }
+    let ceiling = recovery.ceiling().as_millis();
+    assert!(
+        // A slow runner may add a little.
+        (ceiling / 2..=ceiling + 200).contains(&wait),
+        "{wait} ms is not a spread {ceiling} ms"
+    );
+    ceiling
 }
 #[test]
 fn an_unreachable_daemon_is_retried_forever() {
@@ -401,6 +412,7 @@ fn stale_ready_does_not_clear_recovery() {
         network: 0,
         held: None,
         asked_by_person: false,
+        parked: false,
     });
     local
         .command(Command::NativeTerminalReady {

@@ -258,6 +258,34 @@ fn the_reconnect_card_retries_now(cx: &mut TestAppContext) {
     );
 }
 
+/// #935: an open session whose machine ssh refused says so at once, and its
+/// card is the way to try again.
+#[gpui::test]
+fn a_blocked_session_says_what_to_do_at_once_and_offers_the_retry(cx: &mut TestAppContext) {
+    let (sender, receiver) = mpsc::sync_channel(64);
+    let mut state = session_drop();
+    state.reconnect_attempt = Some(3);
+    state.act = Some(Act::SshSignIn);
+    state.status = "This machine refused the SSH sign-in.".into();
+    let (view, cx) = cx.add_window_view(|window, cx| fixture_view(window, cx, sender, 7, state));
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    view.read_with(cx, |view, _| {
+        assert_eq!(
+            view.pane_notice().as_deref(),
+            Some("This machine refused the SSH sign-in.")
+        );
+    });
+    assert!(cx.debug_bounds("tmux-connection-act").is_some());
+    while receiver.try_recv().is_ok() {}
+    let retry = cx.debug_bounds("tmux-reconnect-retry").unwrap();
+    cx.simulate_click(retry.center(), Modifiers::none());
+    assert!(
+        receiver
+            .try_iter()
+            .any(|c| matches!(c, browser::Command::RetryReconnect { request: 7 }))
+    );
+}
+
 #[test]
 fn the_pane_says_how_many_keys_were_not_sent_and_how_many_wait() {
     assert_eq!(not_sent_words(0), NOT_SENT);
@@ -482,6 +510,8 @@ fn each_act_needed_state_has_its_card_and_slot_label() {
         (Act::GaveUp, COULDNT_RECONNECT),
         (Act::SshIdentity, SETUP_NEEDED),
         (Act::AppUpdate, UPDATE_NEEDED),
+        (Act::SshSignIn, BLOCKED),
+        (Act::SshHostKey, BLOCKED),
     ] {
         let card = card(&with_act(act), true).unwrap();
         assert_eq!(card.slot, slot, "{act:?}");

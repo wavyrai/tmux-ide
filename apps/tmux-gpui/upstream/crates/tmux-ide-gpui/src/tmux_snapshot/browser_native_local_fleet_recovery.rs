@@ -6,7 +6,7 @@
 //! Authentication, host keys and other failures only the user can fix are
 //! never retried.
 use super::*;
-use herdr_client::tmux_daemon::Error as DaemonError;
+use herdr_client::{backoff, tmux_daemon::Error as DaemonError};
 /// The longest wait between two tries of an unreachable machine.
 pub(in crate::tmux_snapshot) const MAX_DELAY: Duration = Duration::from_secs(300);
 /// How long a machine stays connected before its next failure starts a new
@@ -27,23 +27,8 @@ struct Attempt {
 /// The delay before try `count + 1`: a random point, picked by `r` in
 /// [0, 1], in the upper half of min(5 min, 2^(count + 1) s).
 pub(super) fn delay(count: u32, r: f64) -> Duration {
-    let ceiling =
-        Duration::from_secs(2u64.checked_shl(count.min(16)).unwrap_or(u64::MAX)).min(MAX_DELAY);
-    let r = if r.is_finite() {
-        r.clamp(0.0, 1.0)
-    } else {
-        0.0
-    };
-    let half = ceiling / 2;
-    half + half.mul_f64(r)
-}
-/// A random number in [0, 1] from a v4 UUID's first 48 bits, all random.
-fn jitter() -> f64 {
-    let bytes = uuid::Uuid::new_v4().into_bytes();
-    let value = bytes[..6]
-        .iter()
-        .fold(0u64, |value, byte| (value << 8) | u64::from(*byte));
-    value as f64 / ((1u64 << 48) - 1) as f64
+    let ceiling = backoff::ceiling(Duration::from_secs(2), count, MAX_DELAY);
+    backoff::jittered(ceiling, r)
 }
 impl Retries {
     /// The machine answered. Its run of failures ends; the attempt is kept so
@@ -71,7 +56,7 @@ impl Retries {
         error: &DaemonError,
         now: Instant,
     ) {
-        self.failed_with(id, incarnation, error, now, jitter());
+        self.failed_with(id, incarnation, error, now, backoff::random());
     }
     /// [`Self::failed`] with the backoff's random point `r` given.
     pub(super) fn failed_with(

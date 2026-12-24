@@ -194,7 +194,7 @@ fn security_and_protocol_errors_never_schedule_recovery() {
         use herdr_client::tmux_ssh::{DiscoveryError, TransportError, TunnelError};
         for error in [
             TransportError::Discovery(DiscoveryError::Authentication(Default::default())),
-            TransportError::Tunnel(TunnelError::HostKey),
+            TransportError::Tunnel(TunnelError::HostKey(Default::default())),
         ] {
             assert!(!transient(&DaemonError::Remote(Box::new(error))));
         }

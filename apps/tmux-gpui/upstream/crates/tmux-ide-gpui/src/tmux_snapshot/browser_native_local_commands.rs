@@ -3,6 +3,7 @@ use super::*;
 impl Local {
     pub(super) fn command(&mut self, command: Command) -> Result<(), Error> {
         self.preempt_background_preference(&command)?;
+        blocked::unpark(&command);
         match command {
             Command::BrowserControls {
                 request,
@@ -320,7 +321,7 @@ impl Local {
                 }
                 Ok(())
             }
-            Command::RetryReconnect { request } => self.reconnect_now(request),
+            Command::RetryReconnect { request } => self.reconnect_asked(request),
             Command::NativeTerminalInterrupted {
                 id,
                 request,

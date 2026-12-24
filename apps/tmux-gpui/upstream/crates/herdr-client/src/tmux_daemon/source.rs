@@ -212,12 +212,16 @@ impl RemoteSource {
                 }
                 *opening = Some(cancelled.clone());
             }
-            let result = crate::tmux_ssh::RemoteTransport::connect(
-                &self.target,
-                self.expected_environment.as_deref(),
-                cancelled,
-                deadline,
-            );
+            let target = self.target.as_str();
+            let result = super::parked::PARKED.check(target).and_then(|()| {
+                crate::tmux_ssh::RemoteTransport::connect(
+                    &self.target,
+                    self.expected_environment.as_deref(),
+                    cancelled,
+                    deadline,
+                )
+                .inspect_err(|error| super::parked::PARKED.note(target, error))
+            });
             self.opening.lock().map_err(|_| Error::Retired)?.take();
             *cached = Some(result.map_err(super::owner::remote_error)?);
         }

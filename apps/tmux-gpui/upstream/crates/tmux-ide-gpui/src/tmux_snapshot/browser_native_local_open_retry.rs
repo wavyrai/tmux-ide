@@ -112,6 +112,9 @@ impl Local {
         if self.recovery.is_some() {
             // Bounded messages only: codes and numbers, no payloads.
             eprintln!("tmux-ide: reconnect attempt failed: {error}");
+            if let Some(words) = blocked::words(error) {
+                return self.reconnect_park(words);
+            }
             return self.reconnect_retry(failure);
         }
         let opening = match &stage {
@@ -125,7 +128,14 @@ impl Local {
             && self.state.surface == Surface::Workspace
         {
             eprintln!("tmux-ide: opening the session failed, trying again: {error}");
-            return self.reconnect_opening(target, pane, failure);
+            self.reconnect_opening(target, pane, failure)?;
+            return match blocked::words(error) {
+                Some(words) => self.reconnect_park(words),
+                None => Ok(()),
+            };
+        }
+        if let Some(words) = blocked::words(error) {
+            return self.unavailable(words);
         }
         if quiet::another_machine(error) {
             return self.unavailable(reconnect::SSH_IDENTITY);

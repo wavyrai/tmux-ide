@@ -7,6 +7,7 @@
 //! Only a failure that cannot recover by itself stops with a reason.
 use super::*;
 use crate::tmux_snapshot::connection::network_watch;
+use herdr_client::backoff;
 use herdr_client::tmux_daemon::{CatalogEventError, CatalogWatchError, Error as DaemonError};
 
 /// Backoff doubles from 250 ms to this cap, for as long as Home is in front.
@@ -66,7 +67,12 @@ pub(super) fn act(
         Some(CREDENTIALS) => Act::Credentials,
         Some(PLATFORM) => Act::Platform,
         Some(UNREADABLE) => Act::Unreadable,
+        Some(blocked::SIGN_IN) => Act::SshSignIn,
+        Some(blocked::HOST_KEY) => Act::SshHostKey,
         Some(_) => Act::Unreadable,
+        // Also in an open session, which stays on screen while it is parked.
+        None if state.status == blocked::SIGN_IN => Act::SshSignIn,
+        None if state.status == blocked::HOST_KEY => Act::SshHostKey,
         None if state.home_phase != HomePhase::Unavailable => return None,
         None if state.status == reconnect::GAVE_UP => Act::GaveUp,
         None if state.status == reconnect::UPDATE_APP => Act::AppUpdate,
@@ -76,6 +82,9 @@ pub(super) fn act(
 }
 pub(super) fn classify(error: &DaemonError) -> HomeFailure {
     use HomeFailure::{Fatal, Protocol, Retry};
+    if let Some(words) = blocked::words(error) {
+        return Fatal(words);
+    }
     match error {
         DaemonError::Incompatible(_) => Fatal(DAEMON_UPDATE),
         DaemonError::RecordFormat | DaemonError::RecordSecurity | DaemonError::Endpoint => {
@@ -172,13 +181,8 @@ impl Recovery {
             }
             HomeFailure::Retry => attempt.protocol = 0,
         }
-        let delay = Duration::from_millis(250)
-            .saturating_mul(
-                1u32.checked_shl(attempt.attempts.min(16))
-                    .unwrap_or(u32::MAX),
-            )
-            .min(MAX_DELAY);
-        attempt.due = Some(now + delay);
+        let ceiling = backoff::ceiling(Duration::from_millis(250), attempt.attempts, MAX_DELAY);
+        attempt.due = Some(now + backoff::spread(ceiling));
         Ok(())
     }
     /// Takes the attempt that is due, if any.

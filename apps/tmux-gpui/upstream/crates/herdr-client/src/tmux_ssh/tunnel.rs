@@ -1,7 +1,7 @@
 //! The GUI owns only the SSH forward process, never the remote daemon. Retirement
 //! is signalled immediately; bounded graceful shutdown and reaping happen off-UI.
 use super::{
-    RemoteDescriptor, SshTarget,
+    RemoteDescriptor, Said, SshTarget,
     discovery::{Diagnostics, nonblocking},
     tunnel_command,
 };
@@ -24,15 +24,24 @@ pub enum TunnelError {
     #[error("SSH tunnel I/O failed")]
     Io(#[source] Arc<io::Error>),
     #[error("SSH host key verification failed")]
-    HostKey,
+    HostKey(Said),
     #[error("SSH authentication failed")]
-    Authentication,
+    Authentication(Said),
     #[error("SSH tunnel exited")]
     Exited,
     #[error("SSH tunnel was retired")]
     Retired,
     #[error("SSH tunnel worker failed")]
     Worker,
+}
+impl TunnelError {
+    /// ssh's own one-line reason for the failure ([`Said`]).
+    pub fn said(&self) -> Option<&str> {
+        match self {
+            Self::HostKey(said) | Self::Authentication(said) => said.line(),
+            _ => None,
+        }
+    }
 }
 impl From<io::Error> for TunnelError {
     fn from(error: io::Error) -> Self {
@@ -199,9 +208,9 @@ impl Tunnel {
                     match child.0.try_wait() {
                         Ok(Some(_)) => {
                             break match diagnostics.failure() {
-                                super::DiscoveryError::HostKey(_) => TunnelError::HostKey,
-                                super::DiscoveryError::Authentication(_) => {
-                                    TunnelError::Authentication
+                                super::DiscoveryError::HostKey(said) => TunnelError::HostKey(said),
+                                super::DiscoveryError::Authentication(said) => {
+                                    TunnelError::Authentication(said)
                                 }
                                 _ => TunnelError::Exited,
                             };

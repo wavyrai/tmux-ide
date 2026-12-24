@@ -1,0 +1,155 @@
+// Real private OpenSSH, synthetic daemon HTTP: how the app's SSH connections
+// fail and come back (#935). Runs the client's ignored `ssh_recovery_live`
+// tests, one process each. Never touches ~/.ssh, a personal daemon or tmux.
+//
+//   node --import tsx apps/tmux-gpui/bridge/manual/native-ssh-recovery.mjs \
+//     ABS_CLIENT_TEST_BINARY
+import assert from "node:assert/strict";
+import process from "node:process";
+import console from "node:console";
+import { execFile, execFileSync, spawn } from "node:child_process";
+import { createServer } from "node:http";
+import { once } from "node:events";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { isAbsolute, join } from "node:path";
+import { randomBytes, randomUUID } from "node:crypto";
+import { clearInterval, setInterval } from "node:timers";
+import { promisify } from "node:util";
+import {
+  clientConfiguration,
+  createMacProcessIdentity,
+  createOwnedSshFixture,
+  ownedProcesses,
+} from "../../../../scripts/lib/owned-ssh-fixture.mjs";
+
+const [binary] = process.argv.slice(2);
+assert(binary && isAbsolute(binary), "Usage: native-ssh-recovery.mjs ABS_CLIENT_TEST_BINARY");
+const execute = promisify(execFile);
+process.umask(0o077);
+const root = mkdtempSync(join(realpathSync(tmpdir()), "sshrec-"));
+const env = { PATH: "/usr/bin:/bin", HOME: root, ZDOTDIR: root };
+const allocations = [];
+let witness, timer, flight;
+const tracker = ownedProcesses({
+  identify: (pid) => witness.identify(pid),
+  list: async () =>
+    execFileSync("/bin/ps", ["-axo", "pid=,ppid="], { encoding: "utf8" })
+      .trim()
+      .split("\n")
+      .map((line) => {
+        const [pid, ppid] = line.trim().split(/\s+/u).map(Number);
+        return { pid, ppid };
+      }),
+});
+const daemon = {
+  pid: process.pid,
+  port: 0,
+  protocolVersion: 4,
+  productVersion: "2.9.32",
+  instanceId: randomUUID(),
+  startedAt: new Date().toISOString(),
+  bindHostname: "127.0.0.1",
+  authToken: randomBytes(32).toString("base64url"),
+};
+const server = createServer((request, response) => {
+  if (request.url === "/identity") {
+    const identity = { ...daemon };
+    delete identity.authToken;
+    response.end(JSON.stringify({ ok: true, ...identity }));
+  } else {
+    response.writeHead(request.headers.authorization === `Bearer ${daemon.authToken}` ? 404 : 403);
+    response.end();
+  }
+});
+let failed = true;
+try {
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  daemon.port = server.address().port;
+  const onAllocated = (owner) => allocations.push(owner);
+  witness = await createMacProcessIdentity({ parent: root, onAllocated });
+  timer = setInterval(() => {
+    flight ??= tracker
+      .capture()
+      .catch(() => {})
+      .finally(() => (flight = undefined));
+  }, 100);
+  const fixture = await createOwnedSshFixture({
+    parent: root,
+    node: realpathSync(process.execPath),
+    targetPort: daemon.port,
+    processes: tracker,
+    handshake: () => ({ version: 1, daemon }),
+    onAllocated,
+  });
+  // A key the server does not know, and a host key ssh does not expect.
+  const extra = join(root, "extra");
+  mkdirSync(extra);
+  for (const name of ["other-client", "other-host"])
+    await execute("/usr/bin/ssh-keygen", ["-qt", "ed25519", "-N", "", "-f", join(extra, name)], {
+      env,
+    });
+  const otherHosts = join(extra, "known_hosts");
+  writeFileSync(
+    otherHosts,
+    `[127.0.0.1]:${fixture.port} ${readFileSync(join(extra, "other-host.pub"), "utf8")}`,
+  );
+  const alias = (name, options = {}) =>
+    clientConfiguration({
+      root: fixture.root,
+      account: fixture.account,
+      port: fixture.port,
+      alias: name,
+      sharing: false,
+      defaults: false,
+      ...options,
+    });
+  const config = join(extra, "config");
+  writeFileSync(
+    config,
+    [
+      alias("target"),
+      alias("wrong-key", { identity: join(extra, "other-client") }),
+      alias("wrong-host", { known: otherHosts }),
+    ].join(""),
+  );
+  const bin = join(extra, "bin");
+  mkdirSync(bin);
+  const log = join(extra, "ssh.log");
+  writeFileSync(
+    join(bin, "ssh"),
+    `#!/bin/sh\nkind=command\nfor a in "$@"; do case "$a" in -N) kind=forward;; -G) kind=resolve;; esac; done\necho "$$ $kind" >> '${log}'\nexec /usr/bin/ssh -F '${config}' "$@"\n`,
+    { mode: 0o700 },
+  );
+  const tests = (await execute(binary, ["--list", "--ignored", "ssh_recovery_live"])).stdout
+    .split("\n")
+    .filter((line) => line.endsWith(": test"))
+    .map((line) => line.slice(0, -": test".length));
+  assert(tests.length > 0, "the test binary has no ssh_recovery_live tests");
+  for (const test of tests) {
+    writeFileSync(log, "");
+    const child = spawn(binary, ["--ignored", "--exact", test, "--nocapture"], {
+      stdio: "inherit",
+      env: {
+        ...env,
+        PATH: `${bin}:${env.PATH}`,
+        TMUX_IDE_TEST_OWNED_SSH: "private-fixture",
+        TMUX_IDE_TEST_SSH_LOG: log,
+      },
+    });
+    tracker.retain(child);
+    const [code] = await once(child, "exit");
+    assert.equal(code, 0, `${test} failed`);
+  }
+  console.log(JSON.stringify({ passed: tests }));
+  failed = false;
+} finally {
+  clearInterval(timer);
+  await flight;
+  await tracker.dispose();
+  for (const allocation of allocations.reverse()) await allocation.disposeFiles();
+  server.close();
+  rmSync(root, { recursive: true, force: true });
+  if (failed) process.exitCode = 1;
+}
