@@ -21,6 +21,9 @@ vi.mock("../../lib/app-config.ts", async (importActual) => {
   return { ...actual, getAppConfig: () => ({ keys: actual.DEFAULT_KEYS }) };
 });
 
+// Adopting takes some 60 tmux commands; a loaded machine needs more than 5 s.
+vi.setConfig({ testTimeout: 30_000 });
+
 const { adoptSession, unadoptSession, STATUS_CLICK_KEY } = await import("./statusline.ts");
 const { ADOPTED_OPTION, enforcePaneChromeWindows } = await import("./updater.ts");
 const { PANE_CHROME_BORDER_FORMAT } = await import("../../lib/pane-chrome.ts");

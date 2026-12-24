@@ -479,14 +479,14 @@ const LEGACY_BINDS: string[][] = [
 ];
 
 export function adoptSession(session: string, switcherCmd = "tmux-ide switcher"): void {
-  saveSessionOptions(session);
+  saveSessionOptions(runTmux, session);
   for (const argv of adoptOptionCommands(session)) runTmux(argv);
   // The current window always gets the pane title row, with the agent chip in
   // it. tmux draws it only once a window has been split.
   const current = runTmux(["display-message", "-p", "-t", session, "#{window_id}"])
     .toString()
     .trim();
-  if (/^@\d+$/u.test(current)) overrideWindowOptions(current);
+  if (/^@\d+$/u.test(current)) overrideWindowOptions(runTmux, current);
   // Window options are window-local in tmux. Repair the whole session now;
   // the updater repeats this cheaply so externally-created windows converge.
   enforcePaneChromeWindows([session]);
@@ -543,7 +543,7 @@ export function adoptSession(session: string, switcherCmd = "tmux-ide switcher")
  */
 export function unadoptSession(session: string): void {
   // The session first: from then on the updater leaves its windows alone.
-  restoreSessionOptions(session);
+  restoreSessionOptions(runTmux, session);
   for (const argv of unadoptOptionCommands(session)) runTmux(argv);
   clearPaneChromeWindows([session]);
   clearPaneChips(session);
