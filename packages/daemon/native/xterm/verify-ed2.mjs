@@ -159,7 +159,7 @@ await check("native history limit is independent of captured-history capacity", 
     // Populate capture backing without triggering the clear policy itself.
     await write(term, Array.from({ length: 29 }, (_, i) => String(i)).join("\r\n"));
     assert.equal(term.buffer.active.baseY, 25);
-    await write(term, "\x1b[H\x1b[Jfirst\r\nsecond\x1b[2J");
+    await write(term, "\x1b[2;1H\x1b[J\x1b[H\x1b[2Kfirst\r\nsecond\x1b[2J");
     assert.equal(term.buffer.active.baseY, 23);
     assert.equal(lines(term)[0], "4");
     assert.deepEqual(lines(term).slice(21, 23), ["first", "second"]);
@@ -172,6 +172,61 @@ await check("native history limit is independent of captured-history capacity", 
     assert.equal(disabled.buffer.active.baseY, 0);
   } finally {
     disabled.dispose();
+  }
+});
+await check("ED0 at home moves the screen into history as ED2 does", async () => {
+  const term = create();
+  try {
+    await write(term, "one\r\ntwo\x1b[H\x1b[J");
+    assert.equal(term.buffer.active.baseY, 2);
+    assert.deepEqual(lines(term).slice(0, 2), ["one", "two"]);
+    await write(term, "x\x1b[1;2H\x1b[J");
+    assert.equal(term.buffer.active.baseY, 2);
+  } finally {
+    term.dispose();
+  }
+});
+await check("ED1 on a full bottom row without history does not throw", async () => {
+  const term = create({ cols: 2, rows: 1 });
+  try {
+    await write(term, "ab");
+    term.prioritizeNextWrite();
+    term.write("\x1b[1J");
+    assert.deepEqual(lines(term), [""]);
+  } finally {
+    term.dispose();
+  }
+});
+await check("a region below the first row scrolls its top line into history", async () => {
+  const text = "1\r\n2\r\n3\r\n4\r\n5\r\n6\r\n7\r\n8\x1b[2;3r\x1b[3;1HA\r\nB\r\nC";
+  const term = create({ tmuxScrollRegionHistory: true });
+  try {
+    await write(term, text);
+    assert.deepEqual(lines(term), ["1", "2", "3", "4", "6", "A", "5", "B", "C", "8"]);
+  } finally {
+    term.dispose();
+  }
+  const upstream = create();
+  try {
+    await write(upstream, text);
+    assert.equal(upstream.buffer.active.baseY, 4);
+  } finally {
+    upstream.dispose();
+  }
+});
+await check("no edit leaves half of a wide character", async () => {
+  for (const text of ["界\b\x1b[@", "\u200b", "\u0301x", "界\b\u0301", "ab界\b\x1b[2@"]) {
+    const term = create({ cols: 5, rows: 1 });
+    try {
+      await write(term, text);
+      const line = term.buffer.active.getLine(0);
+      for (let x = 0; x < 5; x++) {
+        const continuation = line.getCell(x).getWidth() === 0;
+        assert.equal(continuation, x > 0 && line.getCell(x - 1).getWidth() === 2);
+      }
+    } finally {
+      term.dispose();
+    }
   }
 });
 console.log(JSON.stringify({ passed: cases.length, cases }));

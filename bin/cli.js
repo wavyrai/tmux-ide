@@ -47162,6 +47162,53 @@ var init_pane_hold = __esm({
   }
 });
 
+// packages/daemon/src/terminal/session-runtime/pane-output-fault.ts
+function paneOutputFaultOrigin(error) {
+  if (!(error instanceof Error)) return { error: typeof error, at: null };
+  const stack = error.stack ?? "";
+  const messageAt = stack.indexOf(error.message);
+  const frames = messageAt < 0 ? "" : stack.slice(messageAt + error.message.length);
+  const frame = /\n\s+at (?:async )?([\w$.#<> ]{1,80}) \([^\n]*?:(\d+):\d+\)/u.exec(frames);
+  return {
+    error: /^\w{1,40}$/u.test(error.name) ? error.name : "Error",
+    at: frame ? `${frame[1]}:${frame[2]}` : null
+  };
+}
+var HOLD_AFTER_FAULTS, HOLD_BASE_MS, HOLD_MAX_MS, STREAK_RESET_MS, PaneOutputFaults;
+var init_pane_output_fault = __esm({
+  "packages/daemon/src/terminal/session-runtime/pane-output-fault.ts"() {
+    "use strict";
+    HOLD_AFTER_FAULTS = 2;
+    HOLD_BASE_MS = 2e3;
+    HOLD_MAX_MS = 3e4;
+    STREAK_RESET_MS = 6e4;
+    PaneOutputFaults = class {
+      #panes = /* @__PURE__ */ new Map();
+      #nowMs;
+      constructor(nowMs) {
+        this.#nowMs = nowMs;
+      }
+      note(semanticPaneId3) {
+        const now = this.#nowMs();
+        const pane = this.#panes.get(semanticPaneId3);
+        const faults = pane && now - pane.allowedAtMs < STREAK_RESET_MS ? pane.faults + 1 : 1;
+        const repeats = faults - HOLD_AFTER_FAULTS;
+        const holdMs = repeats < 0 ? 0 : Math.min(HOLD_MAX_MS, HOLD_BASE_MS * 2 ** repeats);
+        this.#panes.set(semanticPaneId3, { faults, allowedAtMs: now + holdMs });
+      }
+      /** The time left before this pane may be reseeded; null when it may be now. */
+      hold(semanticPaneId3) {
+        const pane = this.#panes.get(semanticPaneId3);
+        const retryInMs = pane ? Math.ceil(pane.allowedAtMs - this.#nowMs()) : 0;
+        return retryInMs > 0 ? { retryInMs, why: "failed" } : null;
+      }
+      forget(semanticPaneId3) {
+        this.#panes.delete(semanticPaneId3);
+      }
+    };
+  }
+});
+
 // packages/daemon/src/terminal/session-runtime/history-anchor-owner.ts
 import { randomUUID as randomUUID29 } from "node:crypto";
 var MAX_TOKENS, PROOF_TTL_MS, HistoryAnchorOwner;
@@ -52040,7 +52087,7 @@ var init_terminal_interpreter_backend = __esm({
   }
 });
 
-// node_modules/.pnpm/@tmux-ide+xterm-headless@file+packages+daemon+native+xterm+tmux-ide-xterm-headless-6.0.0-tmuxide.3-local.5.tgz/node_modules/@tmux-ide/xterm-headless/lib-headless/xterm-headless.mjs
+// node_modules/.pnpm/@tmux-ide+xterm-headless@file+packages+daemon+native+xterm+tmux-ide-xterm-headless-6.0.0-tmuxide.3-local.6.tgz/node_modules/@tmux-ide/xterm-headless/lib-headless/xterm-headless.mjs
 function stringFromCodePoint(codePoint) {
   if (codePoint > 65535) {
     codePoint -= 65536;
@@ -52485,7 +52532,7 @@ function isValidColorIndex(value) {
 }
 var __defProp2, __getOwnPropDesc2, __decorateClass, __decorateParam, StringToUtf32, Utf8ToUtf32, DEFAULT_COLOR, DEFAULT_ATTR, CHAR_DATA_ATTR_INDEX, CHAR_DATA_CHAR_INDEX, CHAR_DATA_WIDTH_INDEX, CHAR_DATA_CODE_INDEX, NULL_CELL_CHAR, NULL_CELL_WIDTH, NULL_CELL_CODE, WHITESPACE_CELL_CHAR, WHITESPACE_CELL_WIDTH, WHITESPACE_CELL_CODE, AttributeData, ExtendedAttrs, CellData, BufferLineApiView, BufferApiView, ErrorHandler, errorHandler, canceledName, CancellationError, ErrorNoTelemetry, _MonotonousArray, CompareResult, numberComparator, _CallbackIterable, _a, _b, SetWithKey, SetMap, Iterable, TRACK_DISPOSABLES, disposableTracker, _DisposableTracker, _DisposableStore, DisposableStore, Disposable, MutableDisposable, _Node, hasPerformanceNow, StopWatch, _enableListenerGCedWarning, _enableDisposeWithListenerWarning, _enableSnapshotPotentialLeakWarning, Event, _EventProfiling, EventProfiling, _globalLeakWarningThreshold, _LeakageMonitor, LeakageMonitor, Stacktrace, ListenerLeakError, ListenerRefusalError, id, UniqueContainer, compactionThreshold, forEachListener, _listenerFinalizers, Emitter, EventDeliveryQueuePrivate, BufferNamespaceApi, ParserApi, UnicodeApi, CELL_SIZE, DEFAULT_ATTR_DATA, $startIndex, CLEANUP_THRESHOLD, BufferLine, DI_TARGET, DI_DEPENDENCIES, serviceRegistry, IBufferService, ICoreMouseService, ICoreService, ICharsetService, IInstantiationService, ILogService, IOptionsService, IOscLinkService, IUnicodeService, IDecorationService, ServiceCollection, InstantiationService, optionsKeyToLogLevel, LOG_PREFIX, LogService, traceLogger, CircularList, isNode, userAgent, platform, isFirefox, isLegacyEdge, isSafari, isMac, isWindows, isLinux, isChromeOS, TaskQueue, PriorityTaskQueue, IdleTaskQueueInternal, IdleTaskQueue, _Marker, Marker, CHARSETS, DEFAULT_CHARSET, MAX_BUFFER_SIZE, Buffer2, BufferSet, MINIMUM_COLS, MINIMUM_ROWS, BufferService, DEFAULT_OPTIONS, FONT_WEIGHT_OPTIONS, OptionsService, DEFAULT_MODES, DEFAULT_DEC_PRIVATE_MODES, CoreService, DEFAULT_PROTOCOLS, S, DEFAULT_ENCODINGS, CoreMouseService, BMP_COMBINING, HIGH_COMBINING, table, UnicodeV6, UnicodeService, CharsetService, C0, C1, C1_ESCAPED, PAYLOAD_LIMIT, MAX_VALUE, MAX_SUBPARAMS, Params, EMPTY_HANDLERS, OscParser, OscHandler, EMPTY_HANDLERS2, DcsParser, EMPTY_PARAMS, DcsHandler, TransitionTable, NON_ASCII_PRINTABLE, VT500_TRANSITION_TABLE, EscapeSequenceParser, RGB_REX, HASH_REX, GLEVEL, MAX_PARSEBUFFER_LENGTH, STACK_LIMIT, SLOW_ASYNC_LIMIT, $temp, InputHandler, DirtyRowTracker, DISCARD_WATERMARK, WRITE_TIMEOUT_MS, WRITE_BUFFER_LENGTH_THRESHOLD, WriteBuffer, OscLinkService, hasWriteSyncWarnHappened, CoreTerminal, Terminal, AddonManager, CONSTRUCTOR_ONLY_OPTIONS, Terminal2;
 var init_xterm_headless = __esm({
-  "node_modules/.pnpm/@tmux-ide+xterm-headless@file+packages+daemon+native+xterm+tmux-ide-xterm-headless-6.0.0-tmuxide.3-local.5.tgz/node_modules/@tmux-ide/xterm-headless/lib-headless/xterm-headless.mjs"() {
+  "node_modules/.pnpm/@tmux-ide+xterm-headless@file+packages+daemon+native+xterm+tmux-ide-xterm-headless-6.0.0-tmuxide.3-local.6.tgz/node_modules/@tmux-ide/xterm-headless/lib-headless/xterm-headless.mjs"() {
     __defProp2 = Object.defineProperty;
     __getOwnPropDesc2 = Object.getOwnPropertyDescriptor;
     __decorateClass = (decorators, target, key2, kind) => {
@@ -54920,7 +54967,9 @@ ${stackTraceFormattedLines.join("\n")}
         pos %= this.length;
         if (n > 0 && n < this.length - pos) this.tmuxCellUsed = Math.max(this.tmuxCellUsed, this.length);
         if (pos && this.getWidth(pos - 1) === 2) {
-          this.setCellFromCodepoint(pos - 1, 0, 1, fillCellData);
+          if (++pos >= this.length) return;
+        } else if (this.getWidth(pos) === 0) {
+          this.setCellFromCodepoint(pos, 0, 1, fillCellData);
         }
         if (n < this.length - pos) {
           const cell = new CellData();
@@ -55027,6 +55076,9 @@ ${stackTraceFormattedLines.join("\n")}
             if (key2 >= cols) {
               delete this._extendedAttrs[key2];
             }
+          }
+          if (cols && this.getWidth(cols - 1) === 2) {
+            this.setCellFromCodepoint(cols - 1, 0, 1, fillCellData);
           }
         }
         this.length = cols;
@@ -56000,6 +56052,8 @@ ${stackTraceFormattedLines.join("\n")}
           }
           this.savedX = Math.min(this.savedX, newCols - 1);
           this.scrollTop = 0;
+        } else {
+          this.lines.maxLength = newMaxLength;
         }
         this.scrollBottom = newRows - 1;
         if (this._isReflowEnabled) {
@@ -56161,7 +56215,7 @@ ${stackTraceFormattedLines.join("\n")}
               if (this.y < newRows - 1) {
                 this.y++;
                 this.lines.pop();
-              } else {
+              } else if (Math.min(this.lines.maxLength, this.lines.length + countToInsert) > newRows) {
                 this.ybase++;
                 this.ydisp++;
               }
@@ -56437,16 +56491,17 @@ ${stackTraceFormattedLines.join("\n")}
     MINIMUM_COLS = 1;
     MINIMUM_ROWS = 1;
     BufferService = class extends Disposable {
-      constructor(optionsService) {
+      constructor(_optionsService) {
         super();
+        this._optionsService = _optionsService;
         this.isUserScrolling = false;
         this._onResize = this._register(new Emitter());
         this.onResize = this._onResize.event;
         this._onScroll = this._register(new Emitter());
         this.onScroll = this._onScroll.event;
-        this.cols = Math.max(optionsService.rawOptions.cols || 0, MINIMUM_COLS);
-        this.rows = Math.max(optionsService.rawOptions.rows || 0, MINIMUM_ROWS);
-        this.buffers = this._register(new BufferSet(optionsService, this));
+        this.cols = Math.max(_optionsService.rawOptions.cols || 0, MINIMUM_COLS);
+        this.rows = Math.max(_optionsService.rawOptions.rows || 0, MINIMUM_ROWS);
+        this.buffers = this._register(new BufferSet(_optionsService, this));
         this._register(this.buffers.onBufferActivate((e) => {
           this._onScroll.fire(e.activeBuffer.ydisp);
         }));
@@ -56465,6 +56520,39 @@ ${stackTraceFormattedLines.join("\n")}
       reset() {
         this.buffers.reset();
         this.isUserScrolling = false;
+      }
+      /** tmux moves the top line of any scrolled region into the normal screen's history. */
+      get scrollsRegionIntoHistory() {
+        const options = this._optionsService.rawOptions;
+        return options.tmuxScrollRegionHistory === true && (options.tmuxHistoryLimit >= 0 ? options.tmuxHistoryLimit : options.scrollback) > 0 && this.buffer === this.buffers.normal && this.buffer.hasScrollback;
+      }
+      /**
+       * Scroll a region that starts below row 0 as tmux does: its top line becomes
+       * the newest history line, above the rows over the region, which stay.
+       */
+      _scrollRegionIntoHistory(buffer, blank) {
+        const trimmed = buffer.lines.isFull ? 1 : 0;
+        if (trimmed) buffer.lines.trimStart(1);
+        const base2 = buffer.ybase - trimmed;
+        const top = base2 + buffer.scrollTop;
+        const bottom = base2 + buffer.scrollBottom;
+        const first = buffer.lines.get(base2);
+        const moved = buffer.lines.get(top);
+        const next = buffer.lines.get(top + 1);
+        const movedWasWrapped = moved.isWrapped;
+        const movedContinues = next?.isWrapped === true;
+        if (next && bottom > top) next.isWrapped = movedWasWrapped;
+        else blank.isWrapped = movedWasWrapped;
+        const below = buffer.scrollBottom < this.rows - 1 ? buffer.lines.get(bottom + 1) : void 0;
+        if (below) below.isWrapped = false;
+        moved.isWrapped = first.isWrapped;
+        first.isWrapped = movedContinues;
+        buffer.lines.splice(top, 1);
+        buffer.lines.splice(bottom, 0, blank);
+        buffer.lines.splice(base2, 0, moved);
+        buffer.ybase = base2 + 1;
+        if (!this.isUserScrolling) buffer.ydisp = buffer.ybase;
+        else buffer.ydisp = Math.max(0, buffer.ydisp - trimmed);
       }
       /**
        * Scroll the terminal down 1 row, creating a blank line.
@@ -56503,6 +56591,8 @@ ${stackTraceFormattedLines.join("\n")}
               buffer.ydisp = Math.max(buffer.ydisp - 1, 0);
             }
           }
+        } else if (this.scrollsRegionIntoHistory) {
+          this._scrollRegionIntoHistory(buffer, newLine.clone());
         } else {
           const scrollRegionHeight = bottomRow - topRow + 1;
           buffer.lines.shiftElements(topRow + 1, scrollRegionHeight - 1, -1);
@@ -56569,6 +56659,7 @@ ${stackTraceFormattedLines.join("\n")}
       scrollOnEraseInDisplay: false,
       tmuxScrollOnClear: false,
       tmuxHistoryLimit: -1,
+      tmuxScrollRegionHistory: false,
       scrollOnUserInput: true,
       scrollSensitivity: 1,
       screenReaderMode: false,
@@ -59402,6 +59493,8 @@ ${stackTraceFormattedLines.join("\n")}
         let bufferRow = this._activeBuffer.lines.get(this._activeBuffer.ybase + this._activeBuffer.y);
         this._dirtyRowTracker.markDirty(this._activeBuffer.y);
         if (this._activeBuffer.x && end - start3 > 0 && bufferRow.getWidth(this._activeBuffer.x - 1) === 2) {
+          while (start3 < end && this._unicodeService.wcwidth(data[start3]) === 0) start3++;
+          if (start3 === end) return;
           bufferRow.setCellFromCodepoint(this._activeBuffer.x - 1, 0, 1, curAttr);
         }
         let precedingJoinState = this._parser.precedingJoinState;
@@ -59456,15 +59549,25 @@ ${stackTraceFormattedLines.join("\n")}
               while (oldCol < cols) {
                 oldRow.setCellFromCodepoint(oldCol++, 0, 1, curAttr);
               }
+              this._resetLoneSecondCell(oldRow, cols, curAttr);
             } else {
               this._activeBuffer.x = cols - 1;
               if (chWidth === 2) {
+                precedingJoinState = 0;
                 continue;
               }
             }
           }
+          if (chWidth === 0 && !shouldJoin) {
+            this._combineAtCursor(bufferRow, code2);
+            continue;
+          }
           if (shouldJoin && this._activeBuffer.x) {
             const offset = bufferRow.getWidth(this._activeBuffer.x - 1) ? 1 : 2;
+            if (bufferRow.getWidth(this._activeBuffer.x - offset) !== oldWidth) {
+              this._combineAtCursor(bufferRow, code2);
+              continue;
+            }
             bufferRow.addCodepointToCell(
               this._activeBuffer.x - offset,
               code2,
@@ -59475,10 +59578,14 @@ ${stackTraceFormattedLines.join("\n")}
             }
             continue;
           }
+          if (!wraparoundMode && this._activeBuffer.x === cols - 1 && cols > 1 && bufferRow.getWidth(cols - 2) === 2) {
+            bufferRow.setCellFromCodepoint(cols - 2, 0, 1, curAttr);
+          }
           if (insertMode) {
             bufferRow.insertCells(this._activeBuffer.x, chWidth - oldWidth, this._activeBuffer.getNullCell(curAttr));
             if (bufferRow.getWidth(cols - 1) === 2) {
               bufferRow.setCellFromCodepoint(cols - 1, NULL_CELL_CODE, NULL_CELL_WIDTH, curAttr);
+              this._resetLoneSecondCell(bufferRow, cols, curAttr);
             }
           }
           bufferRow.setCellFromCodepoint(this._activeBuffer.x++, code2, chWidth, curAttr);
@@ -59489,10 +59596,30 @@ ${stackTraceFormattedLines.join("\n")}
           }
         }
         this._parser.precedingJoinState = precedingJoinState;
-        if (this._activeBuffer.x < cols && end - start3 > 0 && bufferRow.getWidth(this._activeBuffer.x) === 0 && !bufferRow.hasContent(this._activeBuffer.x)) {
-          bufferRow.setCellFromCodepoint(this._activeBuffer.x, 0, 1, curAttr);
+        if (end - start3 > 0) {
+          this._resetLoneSecondCell(bufferRow, this._activeBuffer.x, curAttr);
         }
         this._dirtyRowTracker.markDirty(this._activeBuffer.y);
+      }
+      /**
+       * Blank the second cell of a wide char whose first cell is gone. Also past the
+       * viewport: an alternate screen's line keeps its cells when the screen gets
+       * narrower, and shows them again when it grows.
+       */
+      _resetLoneSecondCell(line, x, attrs) {
+        if (x < line.length && line.getWidth(x) === 0 && !line.hasContent(x) && !(x && line.getWidth(x - 1) === 2)) {
+          line.setCellFromCodepoint(x, 0, 1, attrs);
+        }
+      }
+      /** As tmux: join `code` to the cell left of the cursor, or drop it at column 0. */
+      _combineAtCursor(line, code2) {
+        let column = this._activeBuffer.x - 1;
+        if (column > 0 && line.getWidth(column) === 0) column--;
+        if (column < 0) return;
+        if (!line.hasContent(column)) {
+          line.setCellFromCodepoint(column, 32, 1, line.loadCell(column, new CellData()));
+        }
+        line.addCodepointToCell(column, code2, 0);
       }
       /**
        * Forward registerCsiHandler from parser.
@@ -59968,7 +60095,9 @@ ${stackTraceFormattedLines.join("\n")}
       eraseInDisplay(params, respectProtect = false) {
         this._restrictCursor(this._bufferService.cols);
         let j;
-        switch (params.params[0]) {
+        let mode = params.params[0];
+        if (mode === 0 && !respectProtect && this._activeBuffer.x === 0 && this._activeBuffer.y === 0 && this._optionsService.rawOptions.tmuxScrollOnClear) mode = 2;
+        switch (mode) {
           case 0:
             j = this._activeBuffer.y;
             this._dirtyRowTracker.markDirty(j);
@@ -59983,7 +60112,11 @@ ${stackTraceFormattedLines.join("\n")}
             this._dirtyRowTracker.markDirty(j);
             this._eraseInBufferLine(j, 0, this._activeBuffer.x + 1, true, respectProtect);
             if (this._activeBuffer.x + 1 >= this._bufferService.cols) {
-              this._activeBuffer.lines.get(j + 1).isWrapped = false;
+              const next = j + 1 < this._bufferService.rows ? this._activeBuffer.lines.get(this._activeBuffer.ybase + j + 1) : void 0;
+              if (next) {
+                next.isWrapped = false;
+                this._dirtyRowTracker.markDirty(j + 1);
+              }
             }
             while (j--) {
               this._resetBufferLine(j, respectProtect);
@@ -60208,6 +60341,14 @@ ${stackTraceFormattedLines.join("\n")}
        */
       scrollUp(params) {
         let param = params.params[0] || 1;
+        if (this._bufferService.scrollsRegionIntoHistory) {
+          param = Math.min(param, this._activeBuffer.scrollBottom - this._activeBuffer.scrollTop + 1);
+          while (param--) {
+            this._bufferService.scroll(this._eraseAttrData());
+          }
+          this._dirtyRowTracker.markRangeDirty(this._activeBuffer.scrollTop, this._activeBuffer.scrollBottom);
+          return true;
+        }
         while (param--) {
           this._activeBuffer.lines.splice(this._activeBuffer.ybase + this._activeBuffer.scrollTop, 1);
           this._activeBuffer.lines.splice(this._activeBuffer.ybase + this._activeBuffer.scrollBottom, 0, this._activeBuffer.getBlankLine(this._eraseAttrData()));
@@ -64929,6 +65070,10 @@ var init_xterm_terminal_interpreter_backend = __esm({
       #scrollOnClear;
       /** #873: tmux history rows older than the oldest row held (see omittedHistory). */
       #omittedHistory = 0;
+      /** The first exception from parsing or a parser event; this parser's state is then unknown. */
+      #failure = null;
+      #writesWaiting = 0;
+      #prioritizeNextWrite = false;
       /** #873: the most history rows held; rows pushed past it count as left out. */
       #historyRowCap;
       constructor(options) {
@@ -64943,14 +65088,19 @@ var init_xterm_terminal_interpreter_backend = __esm({
           // adds before #collectHistory sees it.
           scrollback: historyLimit > 0 ? Math.max(options.scrollback, historyLimit) + 1 : options.scrollback,
           tmuxHistoryLimit: historyLimit,
+          tmuxScrollRegionHistory: true,
+          // It would print parser state to the daemon's log for every malformed byte.
+          logLevel: "off",
           allowProposedApi: true
         });
         this.#terminal.loadAddon(new import_addon_unicode11.Unicode11Addon());
         this.#terminal.unicode.activeVersion = "11";
-        this.#terminal.buffer.onBufferChange((buffer) => {
-          this.#bufferChangedSinceProjection = true;
-          if (this.#capturedAlternate && buffer.type === "normal") this.#nativeReseedRequired = true;
-        });
+        this.#terminal.buffer.onBufferChange(
+          (buffer) => this.#guard(() => {
+            this.#bufferChangedSinceProjection = true;
+            if (this.#capturedAlternate && buffer.type === "normal") this.#nativeReseedRequired = true;
+          })
+        );
         for (const [final, enabled] of [
           ["h", true],
           ["l", false]
@@ -64967,16 +65117,23 @@ var init_xterm_terminal_interpreter_backend = __esm({
         });
         this.#terminal.parser.registerCsiHandler({ final: "J" }, (params) => {
           if (params[0] === 3) this.#historyProjectionInvalidated = true;
-          if (params[0] === 2 && this.#nativeModesObserved && this.#scrollOnClear === void 0 && this.#terminal.buffer.active.type === "normal")
+          const { active: active3 } = this.#terminal.buffer;
+          const atHome = active3.cursorX === 0 && active3.cursorY === 0;
+          if (
+            // tmux may scroll the screen into history for both.
+            (params[0] === 2 || !params[0] && atHome) && this.#nativeModesObserved && this.#scrollOnClear === void 0 && active3.type === "normal"
+          )
             this.#nativeReseedRequired = true;
           return false;
         });
         const buffers = this.#terminal.buffer;
-        this.#terminal.onScroll(() => {
-          if (buffers.active.type !== "normal") return;
-          this.#scrollEpoch += 1;
-          this.#collectHistory();
-        });
+        this.#terminal.onScroll(
+          () => this.#guard(() => {
+            if (buffers.active.type !== "normal") return;
+            this.#scrollEpoch += 1;
+            this.#collectHistory();
+          })
+        );
         const core = this.#terminal._core;
         if (!core?.coreService) {
           this.#terminal.dispose();
@@ -65068,8 +65225,42 @@ var init_xterm_terminal_interpreter_backend = __esm({
       graphicsViewportTop() {
         return this.#terminal.buffer.active.baseY;
       }
+      /**
+       * xterm rethrows an exception from an event listener on a timer of its own,
+       * where nothing can catch it and the daemon ends. Keep it for the write.
+       */
+      #guard(listener) {
+        try {
+          listener();
+        } catch (error) {
+          this.#failure ??= { error };
+        }
+      }
+      /**
+       * Rejects when the parser throws. xterm parses a write on a timer of its own,
+       * where an exception ends the daemon and the write never settles; so the wait
+       * is here, and xterm parses inside this call.
+       */
       write(data) {
-        return new Promise((resolve47) => this.#terminal.write(data, resolve47));
+        const now = this.#prioritizeNextWrite && this.#writesWaiting === 0;
+        this.#prioritizeNextWrite = false;
+        this.#writesWaiting += 1;
+        return new Promise((resolve47, reject4) => {
+          const settle = () => this.#failure ? reject4(this.#failure.error) : resolve47();
+          const parse3 = () => {
+            this.#writesWaiting -= 1;
+            if (this.#failure) return settle();
+            try {
+              this.#terminal.prioritizeNextWrite();
+              this.#terminal.write(data, settle);
+            } catch (error) {
+              this.#failure ??= { error };
+              settle();
+            }
+          };
+          if (now) parse3();
+          else setTimeout(parse3);
+        });
       }
       canImportNativeGrid() {
         const buffer = this.#terminal.buffer.active._buffer;
@@ -65176,7 +65367,7 @@ var init_xterm_terminal_interpreter_backend = __esm({
         return line;
       }
       prioritizeNextWrite() {
-        this.#terminal.prioritizeNextWrite();
+        this.#prioritizeNextWrite = true;
       }
       registerOscHandler(identifier, handler) {
         const disposable = this.#terminal.parser.registerOscHandler(identifier, handler);
@@ -65186,6 +65377,7 @@ var init_xterm_terminal_interpreter_backend = __esm({
         if (cols !== this.cols && (cols === 1 || this.cols === 1)) this.#nativeReseedRequired = true;
         if (cols !== this.cols || rows !== this.rows) this.#historyProjectionInvalidated = true;
         this.#terminal.resize(cols, rows);
+        if (this.#failure) throw this.#failure.error;
       }
       setAuthoritativeCursor(x, y) {
         const active3 = this.#terminal.buffer.active;
@@ -66373,6 +66565,7 @@ var init_terminal_replica_interpreter = __esm({
       #prioritizeNextWrite = false;
       #nativeReseedRequested = false;
       #onNativeReseedRequired;
+      #onFault;
       #causalCell = null;
       #releaseCausalOsc = null;
       #tail = Promise.resolve();
@@ -66434,6 +66627,7 @@ var init_terminal_replica_interpreter = __esm({
         this.#historyRowCap = options.historyRowCap ?? DAEMON_HISTORY_ROW_CAP;
         this.#onRawCommit = options.onRawCommit;
         this.#onNativeReseedRequired = options.onNativeReseedRequired;
+        this.#onFault = options.onFault;
         this.#scheduler = options.scheduler ?? SYSTEM_SESSION_RUNTIME_SCHEDULER;
         this.#observability = options.observability ?? DISABLED_SESSION_RUNTIME_OBSERVABILITY;
         this.#backendFactory = options.backendFactory ?? createXtermTerminalInterpreterBackend;
@@ -66850,7 +67044,7 @@ var init_terminal_replica_interpreter = __esm({
             this.#pendingResize = null;
             this.#commit(false);
           });
-          this.#tail = run.catch(() => void 0);
+          this.#tail = run.catch((error) => this.#onFault?.(error));
         }, 250);
       }
       /**
@@ -67258,6 +67452,9 @@ var init_terminal_replica_owner = __esm({
   "packages/daemon/src/terminal/session-runtime/terminal-replica-owner.ts"() {
     "use strict";
     init_pane_hold();
+    init_log();
+    init_pane_output_fault();
+    init_stock_capture_fidelity();
     init_history_anchor_owner();
     init_layout_content_rows();
     init_native_grid_capture();
@@ -67278,6 +67475,7 @@ var init_terminal_replica_owner = __esm({
         this.semanticPaneId = semanticPaneId3;
         this.#onClosed = options.onClosed;
         this.#onFault = options.onFault;
+        this.#onOutputFault = options.onOutputFault;
         this.#scheduler = options.scheduler ?? SYSTEM_SESSION_RUNTIME_SCHEDULER;
         this.#observability = options.observability ?? DISABLED_SESSION_RUNTIME_OBSERVABILITY;
         this.#takeOutputTrace = options.takeOutputTrace;
@@ -67292,6 +67490,7 @@ var init_terminal_replica_owner = __esm({
           scheduler: options.scheduler,
           observability: options.observability,
           ...options.historyRowCap !== void 0 ? { historyRowCap: options.historyRowCap } : {},
+          onFault: (error) => this.#supervise(Promise.reject(error), "output"),
           onNativeReseedRequired: () => {
             if (this.#disposed || this.#reseed || this.#waitingForGeometryCapture) return;
             this.#waitingForGeometryCapture = true;
@@ -67342,13 +67541,13 @@ var init_terminal_replica_owner = __esm({
             });
           }
         });
-        this.#start = mirror.subscribe({
+        this.#start = (options.hold ? Promise.reject(new MirrorPaneHeldError(options.hold)) : mirror.subscribe({
           session,
           semanticPaneId: semanticPaneId3,
           nativeBootstrap: this.#interpreter.supportsNativeBootstrap(),
           onEvent: (event) => this.#observePane(event),
           onLayout: (event) => this.#observeLayout(event)
-        }).then((subscription) => {
+        })).then((subscription) => {
           if (this.#disposed) return subscription.close();
           this.#upstream = subscription;
           if (this.#listeners.size === 0) this.#schedulePark();
@@ -67369,6 +67568,8 @@ var init_terminal_replica_owner = __esm({
       #start;
       #upstream = null;
       #disposed = false;
+      #onOutputFault;
+      #outputFaulted = false;
       #parkTimer = null;
       #parked = false;
       // From the park until the next reseed lands, the replica is older than tmux.
@@ -67684,7 +67885,8 @@ var init_terminal_replica_owner = __esm({
                 type: "write",
                 data: event.data,
                 trace: this.#consumeOutputTrace()
-              })
+              }),
+              "output"
             );
         } else if (event.type === "cursor") {
           this.#waitingForGeometryCapture = false;
@@ -67731,7 +67933,8 @@ var init_terminal_replica_owner = __esm({
               y: event.y,
               wraparound: event.wraparound,
               observedModes: event.observedModes
-            })
+            }),
+            "output"
           );
         } else if (event.type === "fault") {
           this.#noteLifecycle("upstream-fault");
@@ -67798,7 +68001,8 @@ var init_terminal_replica_owner = __esm({
               this.#backfillFailures = 0;
               void this.#askForHistory(token2);
             } else this.#retryBackfill(token2, true);
-          })
+          }),
+          "output"
         );
       }
       #retryBackfill(token2, failed) {
@@ -67930,8 +68134,19 @@ var init_terminal_replica_owner = __esm({
           if (!this.#disposed) this.#upstream?.reseed("capture-retry");
         });
       }
-      #supervise(operation) {
+      /** `source` "output": the operation parses or projects this pane's own output. */
+      #supervise(operation, source = "tmux") {
         void operation.catch((error) => {
+          if (source === "output" && !this.#outputFaulted && !this.#disposed && // A refused capture is not broken: it has its own message to clients.
+          !(error instanceof StockCaptureTabUnavailableError)) {
+            this.#outputFaulted = true;
+            logger.warn("terminal-replica", "pane output broke its terminal model; reseeding it", {
+              pane: this.semanticPaneId,
+              workspace: this.session,
+              ...paneOutputFaultOrigin(error)
+            });
+            this.#onOutputFault?.();
+          }
           this.#historyAnchors.invalidate();
           this.#noteLifecycle("interpreter-fault");
           this.#interpreter.abort(error);
@@ -69337,11 +69552,7 @@ var init_terminal_delivery_hub = __esm({
             pane.pendingCanonicalCells = 0;
             for (const client of this.#clients.values())
               if (client.paneId === semanticPaneId3 && !client.closed)
-                this.#fault(
-                  client,
-                  "protocol-violation",
-                  "Terminal source update could not be validated"
-                );
+                this.#faultPane(client, "Terminal source update could not be validated");
           }
         } finally {
           pane.canonicalScheduled = false;
@@ -69404,8 +69615,14 @@ var init_terminal_delivery_hub = __esm({
         pane.latest = record2;
         pane.revisions.set(update.revision, record2);
         this.#pruneCanonicalRevisions(semanticPaneId3);
+        const ownerRestarted = update.type === "terminal.tombstone" && update.tombstone.reason === "session-restarted";
+        const reopening = [];
         for (const client of this.#clients.values()) {
           if (client.paneId !== semanticPaneId3 || client.closed || client.captureUnavailable) continue;
+          if (ownerRestarted && client.manyPane) {
+            reopening.push(client);
+            continue;
+          }
           if (!client.lifecycleOpenRecorded)
             client.lifecycleOpenRecorded = this.#recordDeliveryLifecycle(client, pane, "open");
           if (update.type === "terminal.tombstone" && (client.inFlight !== null || client.encoding !== null || client.visibility !== "visible" || client.projectionBaseline !== null)) {
@@ -69425,8 +69642,11 @@ var init_terminal_delivery_hub = __esm({
           pane.pendingCanonical.length = 0;
           pane.pendingCanonicalCells = 0;
           this.#scheduler.timer(() => {
-            if (this.#panes.get(semanticPaneId3) !== pane) return;
-            this.#panes.delete(semanticPaneId3);
+            const current = this.#panes.get(semanticPaneId3) === pane;
+            if (current) this.#panes.delete(semanticPaneId3);
+            for (const client of reopening)
+              if (!client.closed) this.#faultPane(client, "Terminal source restarted");
+            if (!current) return;
             this.#clearRetainedNativeBacking(pane);
             this.#clearPendingNativeBacking(pane);
             pane.pendingCanonical.length = 0;
@@ -69675,7 +69895,7 @@ var init_terminal_delivery_hub = __esm({
           failedSelectionObservation = semanticSelectionObservationFromError(error);
           this.#fault(
             client,
-            error instanceof TerminalDeliveryStateTooLargeError ? "state-too-large" : "protocol-violation",
+            client.manyPane || error instanceof TerminalDeliveryStateTooLargeError ? "state-too-large" : "protocol-violation",
             error instanceof Error ? error.message : String(error),
             failedSelectionObservation
           );
@@ -70487,7 +70707,7 @@ var init_terminal_delivery_hub = __esm({
         } catch (error) {
           this.#fault(
             client,
-            error instanceof TerminalDeliveryStateTooLargeError ? "state-too-large" : "protocol-violation",
+            client.manyPane || error instanceof TerminalDeliveryStateTooLargeError ? "state-too-large" : "protocol-violation",
             error instanceof Error ? error.message : String(error)
           );
         }
@@ -70579,6 +70799,14 @@ var init_terminal_delivery_hub = __esm({
         this.#pruneCanonicalRevisions(client.paneId);
         this.#schedule(client);
         this.#recordDeliveryStatus(client, this.#panes.get(client.paneId));
+      }
+      /**
+       * One pane's state could not be published. A 126 stream reopens that pane from
+       * a fresh seed, with its own backoff (`state-too-large` asks for that); any
+       * other client gets a fault that ends its stream.
+       */
+      #faultPane(client, message2) {
+        this.#fault(client, client.manyPane ? "state-too-large" : "protocol-violation", message2);
       }
       #fault(client, reason, message2, selectionObservation = null) {
         logDeliveryFault(client, reason);
@@ -71174,6 +71402,7 @@ var init_registry2 = __esm({
     init_mirror_service();
     init_semantic_mutation_executor();
     init_terminal_replica_owner();
+    init_pane_output_fault();
     init_terminal_delivery_hub();
     init_runtime_scheduler();
     init_runtime_observability();
@@ -71973,6 +72202,7 @@ var init_registry2 = __esm({
       #consumersByClientId = /* @__PURE__ */ new Map();
       #terminalReplicas = /* @__PURE__ */ new Map();
       #terminalReplicaClocks = /* @__PURE__ */ new Map();
+      #paneOutputFaults = new PaneOutputFaults(() => this.#scheduler.nowMs());
       /** The renderer's last reported cell size; every pane's image placements use it. */
       #cellPixels = null;
       #outputTraces;
@@ -72505,12 +72735,15 @@ var init_registry2 = __esm({
               },
               onClosed: () => {
                 if (this.#terminalReplicas.get(semanticPaneId3) !== candidate) return;
+                this.#paneOutputFaults.forget(semanticPaneId3);
                 this.#outputTraces?.clearPane(semanticPaneId3);
                 this.#terminalReplicas.delete(semanticPaneId3);
                 const current = this.#terminalReplicaClocks.get(semanticPaneId3) ?? clock;
                 current.epoch += 1;
                 this.#terminalReplicaClocks.set(semanticPaneId3, current);
               },
+              hold: this.#paneOutputFaults.hold(semanticPaneId3),
+              onOutputFault: () => this.#paneOutputFaults.note(semanticPaneId3),
               onFault: (error) => {
                 if (this.#terminalReplicas.get(semanticPaneId3) !== candidate) return;
                 if (error instanceof StockCaptureTabUnavailableError)

@@ -55,6 +55,9 @@ function recoveryClock() {
   };
 }
 
+/** Erases the screen without history: tmux moves it there for ED0 at home, as for ED2. */
+const ERASE_IN_PLACE = "\x1b[2;1H\x1b[J\x1b[H\x1b[2K";
+
 describe("terminal replica performance invariants", () => {
   it("coalesces 10k same-turn chunks into one parse and one dirty row", async () => {
     const updates: CanonicalTerminalReplicaUpdate[] = [];
@@ -133,7 +136,7 @@ describe("terminal replica performance invariants", () => {
       // Erase visible rows without pushing them into history, leaving one used row.
       await replica.enqueue({
         type: "write",
-        data: new TextEncoder().encode("\x1b[H\x1b[Jinitial"),
+        data: new TextEncoder().encode(`${ERASE_IN_PLACE}initial`),
       });
       const previous = replica.currentSnapshot();
       const before = replica.stats();
@@ -170,7 +173,10 @@ describe("terminal replica performance invariants", () => {
       observedModes: { scrollOnClear: true },
       bootstrap: "authoritative-stream",
     });
-    await replica.enqueue({ type: "write", data: new TextEncoder().encode("\x1b[H\x1b[Jinitial") });
+    await replica.enqueue({
+      type: "write",
+      data: new TextEncoder().encode(`${ERASE_IN_PLACE}initial`),
+    });
     const previous = replica.currentSnapshot();
     const before = replica.stats();
     await replica.enqueue({ type: "write", data: new TextEncoder().encode("\x1b[2J\x1b[Hnext") });
@@ -202,7 +208,7 @@ describe("terminal replica performance invariants", () => {
       });
       await replica.enqueue({
         type: "write",
-        data: new TextEncoder().encode(control + "\x1b[H\x1b[Jfresh\x1b[2J"),
+        data: new TextEncoder().encode(`${control}${ERASE_IN_PLACE}fresh\x1b[2J`),
       });
       const update = updates.at(-1);
       expect(update?.type).toBe("terminal.patch");

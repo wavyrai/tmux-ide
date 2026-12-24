@@ -202,6 +202,8 @@ export interface TerminalReplicaInterpreterOptions {
   }) => void;
   /** Request native truth without publishing an unknown saved-buffer projection. */
   readonly onNativeReseedRequired?: () => void;
+  /** Work no caller waits for (the synchronized-output recovery) failed. */
+  readonly onFault?: (error: unknown) => void;
   readonly scheduler?: SessionRuntimeScheduler;
   readonly observability?: SessionRuntimeObservability;
   /** Parser implementation only; SessionRuntime remains the sole state authority. */
@@ -245,6 +247,7 @@ export class TerminalReplicaInterpreter {
   #prioritizeNextWrite = false;
   #nativeReseedRequested = false;
   readonly #onNativeReseedRequired: (() => void) | undefined;
+  readonly #onFault: ((error: unknown) => void) | undefined;
   #causalCell: CausalCellLedger | null = null;
   #releaseCausalOsc: (() => void) | null = null;
   #tail: Promise<void> = Promise.resolve();
@@ -307,6 +310,7 @@ export class TerminalReplicaInterpreter {
     this.#historyRowCap = options.historyRowCap ?? DAEMON_HISTORY_ROW_CAP;
     this.#onRawCommit = options.onRawCommit;
     this.#onNativeReseedRequired = options.onNativeReseedRequired;
+    this.#onFault = options.onFault;
     this.#scheduler = options.scheduler ?? SYSTEM_SESSION_RUNTIME_SCHEDULER;
     this.#observability = options.observability ?? DISABLED_SESSION_RUNTIME_OBSERVABILITY;
     this.#backendFactory = options.backendFactory ?? createXtermTerminalInterpreterBackend;
@@ -851,7 +855,7 @@ export class TerminalReplicaInterpreter {
         this.#pendingResize = null;
         this.#commit(false);
       });
-      this.#tail = run.catch(() => undefined);
+      this.#tail = run.catch((error) => this.#onFault?.(error));
     }, 250);
   }
 

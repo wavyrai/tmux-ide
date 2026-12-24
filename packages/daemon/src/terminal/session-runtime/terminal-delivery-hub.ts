@@ -1566,11 +1566,7 @@ export class SessionRuntimeTerminalDeliveryHub {
         pane.pendingCanonicalCells = 0;
         for (const client of this.#clients.values())
           if (client.paneId === semanticPaneId && !client.closed)
-            this.#fault(
-              client,
-              "protocol-violation",
-              "Terminal source update could not be validated",
-            );
+            this.#faultPane(client, "Terminal source update could not be validated");
       }
     } finally {
       pane.canonicalScheduled = false;
@@ -1663,8 +1659,17 @@ export class SessionRuntimeTerminalDeliveryHub {
     pane.latest = record;
     pane.revisions.set(update.revision, record);
     this.#pruneCanonicalRevisions(semanticPaneId);
+    // The pane is still there: only its owner is replaced (its output broke the
+    // terminal model). A 126 client reopens the pane alone, once it is gone here.
+    const ownerRestarted =
+      update.type === "terminal.tombstone" && update.tombstone.reason === "session-restarted";
+    const reopening: ClientState[] = [];
     for (const client of this.#clients.values()) {
       if (client.paneId !== semanticPaneId || client.closed || client.captureUnavailable) continue;
+      if (ownerRestarted && client.manyPane) {
+        reopening.push(client);
+        continue;
+      }
       if (!client.lifecycleOpenRecorded)
         client.lifecycleOpenRecorded = this.#recordDeliveryLifecycle(client, pane, "open");
       if (
@@ -1690,8 +1695,11 @@ export class SessionRuntimeTerminalDeliveryHub {
       pane.pendingCanonical.length = 0;
       pane.pendingCanonicalCells = 0;
       this.#scheduler.timer(() => {
-        if (this.#panes.get(semanticPaneId) !== pane) return;
-        this.#panes.delete(semanticPaneId);
+        const current = this.#panes.get(semanticPaneId) === pane;
+        if (current) this.#panes.delete(semanticPaneId);
+        for (const client of reopening)
+          if (!client.closed) this.#faultPane(client, "Terminal source restarted");
+        if (!current) return;
         this.#clearRetainedNativeBacking(pane);
         this.#clearPendingNativeBacking(pane);
         pane.pendingCanonical.length = 0;
@@ -2049,7 +2057,7 @@ export class SessionRuntimeTerminalDeliveryHub {
       failedSelectionObservation = semanticSelectionObservationFromError(error);
       this.#fault(
         client,
-        error instanceof TerminalDeliveryStateTooLargeError
+        client.manyPane || error instanceof TerminalDeliveryStateTooLargeError
           ? "state-too-large"
           : "protocol-violation",
         error instanceof Error ? error.message : String(error),
@@ -3102,7 +3110,7 @@ export class SessionRuntimeTerminalDeliveryHub {
     } catch (error) {
       this.#fault(
         client,
-        error instanceof TerminalDeliveryStateTooLargeError
+        client.manyPane || error instanceof TerminalDeliveryStateTooLargeError
           ? "state-too-large"
           : "protocol-violation",
         error instanceof Error ? error.message : String(error),
@@ -3265,6 +3273,15 @@ export class SessionRuntimeTerminalDeliveryHub {
     this.#pruneCanonicalRevisions(client.paneId);
     this.#schedule(client);
     this.#recordDeliveryStatus(client, this.#panes.get(client.paneId));
+  }
+
+  /**
+   * One pane's state could not be published. A 126 stream reopens that pane from
+   * a fresh seed, with its own backoff (`state-too-large` asks for that); any
+   * other client gets a fault that ends its stream.
+   */
+  #faultPane(client: ClientState, message: string): void {
+    this.#fault(client, client.manyPane ? "state-too-large" : "protocol-violation", message);
   }
 
   #fault(

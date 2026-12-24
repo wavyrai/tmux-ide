@@ -54,6 +54,10 @@ export class XtermTerminalInterpreterBackend implements TerminalInterpreterBacke
   #scrollOnClear: boolean | undefined;
   /** #873: tmux history rows older than the oldest row held (see omittedHistory). */
   #omittedHistory = 0;
+  /** The first exception from parsing or a parser event; this parser's state is then unknown. */
+  #failure: { readonly error: unknown } | null = null;
+  #writesWaiting = 0;
+  #prioritizeNextWrite = false;
   /** #873: the most history rows held; rows pushed past it count as left out. */
   readonly #historyRowCap: number;
 
@@ -70,16 +74,21 @@ export class XtermTerminalInterpreterBackend implements TerminalInterpreterBacke
       scrollback:
         historyLimit > 0 ? Math.max(options.scrollback, historyLimit) + 1 : options.scrollback,
       tmuxHistoryLimit: historyLimit,
+      tmuxScrollRegionHistory: true,
+      // It would print parser state to the daemon's log for every malformed byte.
+      logLevel: "off",
       allowProposedApi: true,
     });
     this.#terminal.loadAddon(new Unicode11Addon());
     this.#terminal.unicode.activeVersion = "11";
-    this.#terminal.buffer.onBufferChange((buffer) => {
-      // A normal→alternate→normal round trip can occur within one write.
-      // Its scroll notifications are not normal-history append operations.
-      this.#bufferChangedSinceProjection = true;
-      if (this.#capturedAlternate && buffer.type === "normal") this.#nativeReseedRequired = true;
-    });
+    this.#terminal.buffer.onBufferChange((buffer) =>
+      this.#guard(() => {
+        // A normal→alternate→normal round trip can occur within one write.
+        // Its scroll notifications are not normal-history append operations.
+        this.#bufferChangedSinceProjection = true;
+        if (this.#capturedAlternate && buffer.type === "normal") this.#nativeReseedRequired = true;
+      }),
+    );
     // Stock tmux retains DECSET 1005 independently of SGR. xterm no longer
     // interprets it; retain the flag for renderer-neutral mouse encoding truth.
     for (const [final, enabled] of [
@@ -98,11 +107,14 @@ export class XtermTerminalInterpreterBackend implements TerminalInterpreterBacke
     });
     this.#terminal.parser.registerCsiHandler({ final: "J" }, (params) => {
       if (params[0] === 3) this.#historyProjectionInvalidated = true;
+      const { active } = this.#terminal.buffer;
+      const atHome = active.cursorX === 0 && active.cursorY === 0;
       if (
-        params[0] === 2 &&
+        // tmux may scroll the screen into history for both.
+        (params[0] === 2 || (!params[0] && atHome)) &&
         this.#nativeModesObserved &&
         this.#scrollOnClear === undefined &&
-        this.#terminal.buffer.active.type === "normal"
+        active.type === "normal"
       )
         this.#nativeReseedRequired = true;
       return false;
@@ -110,13 +122,15 @@ export class XtermTerminalInterpreterBackend implements TerminalInterpreterBacke
     // Read once: this runs for every line a flood prints, and the getter walks
     // xterm's options each time.
     const buffers = this.#terminal.buffer;
-    this.#terminal.onScroll(() => {
-      // tmux retains normal history while alternate rows scroll independently.
-      // Neither captured nor live alternate scrolling may trim that history.
-      if (buffers.active.type !== "normal") return;
-      this.#scrollEpoch += 1;
-      this.#collectHistory();
-    });
+    this.#terminal.onScroll(() =>
+      this.#guard(() => {
+        // tmux retains normal history while alternate rows scroll independently.
+        // Neither captured nor live alternate scrolling may trim that history.
+        if (buffers.active.type !== "normal") return;
+        this.#scrollEpoch += 1;
+        this.#collectHistory();
+      }),
+    );
     const core = (
       this.#terminal as unknown as {
         _core?: { coreService?: unknown };
@@ -260,8 +274,43 @@ export class XtermTerminalInterpreterBackend implements TerminalInterpreterBacke
     return this.#terminal.buffer.active.baseY;
   }
 
+  /**
+   * xterm rethrows an exception from an event listener on a timer of its own,
+   * where nothing can catch it and the daemon ends. Keep it for the write.
+   */
+  #guard(listener: () => void): void {
+    try {
+      listener();
+    } catch (error) {
+      this.#failure ??= { error };
+    }
+  }
+
+  /**
+   * Rejects when the parser throws. xterm parses a write on a timer of its own,
+   * where an exception ends the daemon and the write never settles; so the wait
+   * is here, and xterm parses inside this call.
+   */
   write(data: Uint8Array | string): Promise<void> {
-    return new Promise((resolve) => this.#terminal.write(data, resolve));
+    const now = this.#prioritizeNextWrite && this.#writesWaiting === 0;
+    this.#prioritizeNextWrite = false;
+    this.#writesWaiting += 1;
+    return new Promise((resolve, reject) => {
+      const settle = () => (this.#failure ? reject(this.#failure.error) : resolve());
+      const parse = () => {
+        this.#writesWaiting -= 1;
+        if (this.#failure) return settle();
+        try {
+          this.#terminal.prioritizeNextWrite();
+          this.#terminal.write(data, settle);
+        } catch (error) {
+          this.#failure ??= { error };
+          settle();
+        }
+      };
+      if (now) parse();
+      else setTimeout(parse);
+    });
   }
 
   canImportNativeGrid(): boolean {
@@ -424,7 +473,7 @@ export class XtermTerminalInterpreterBackend implements TerminalInterpreterBacke
   }
 
   prioritizeNextWrite(): void {
-    this.#terminal.prioritizeNextWrite();
+    this.#prioritizeNextWrite = true;
   }
 
   registerOscHandler(identifier: number, handler: (data: string) => boolean): () => void {
@@ -438,6 +487,7 @@ export class XtermTerminalInterpreterBackend implements TerminalInterpreterBacke
     if (cols !== this.cols && (cols === 1 || this.cols === 1)) this.#nativeReseedRequired = true;
     if (cols !== this.cols || rows !== this.rows) this.#historyProjectionInvalidated = true;
     this.#terminal.resize(cols, rows);
+    if (this.#failure) throw this.#failure.error;
   }
 
   setAuthoritativeCursor(x: number, y: number): void {
