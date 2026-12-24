@@ -37,6 +37,7 @@ import {
 } from "./owner-interaction-observation.ts";
 import { createNativeTmuxSessionCreator } from "./tmux-server-session-create.ts";
 import { createTmuxSessionMutationFence } from "./tmux-session-mutation-fence.ts";
+import { oncePerTurn } from "./once-per-turn.ts";
 import { createNativeTmuxSessionOpener } from "./tmux-server-session-open.ts";
 import { observedAgentSchema } from "./tmux-server-agent-admission.ts";
 import { createPaneEditorContextResolver } from "./tmux-pane-editor-context.ts";
@@ -1409,7 +1410,7 @@ async function startEmbeddedDaemonGeneration(
     await workspaceRegistry.load(() => readWorkspaceRegistrySessionInventory(registryTmuxRunner));
     const paneSourceCredentials = new PaneSourceCredentialAuthority({
       run: (args) => nativeGenerationTmuxRunner(args),
-      runAsync: (args, signal) => fleetFactsTmuxRunner(args, signal),
+      runAsync: (args, signal, options) => fleetFactsTmuxRunner(args, signal, options),
     });
     const sourceDiscovery = new PaneSourceDiscovery(paneSourceCredentials, () =>
       workspaceRegistry.list(),
@@ -1488,7 +1489,7 @@ async function startEmbeddedDaemonGeneration(
       daemonInstanceId: instanceId,
       registry: workspaceRegistry,
       tmuxAuthority,
-      io: { runTmux: fleetFactsTmuxRunner },
+      io: { runTmux: (args, options) => fleetFactsTmuxRunner(args, undefined, options) },
     });
     if (opts.restoreTmuxWorkspaces) {
       for (const workspace of workspaceRegistry.list()) {
@@ -1851,8 +1852,9 @@ async function startEmbeddedDaemonGeneration(
           createOwnedViewerAdapter: () => ownedViewerFactory?.(),
           nativeServerIdentity: initialNativeServerIdentity,
           executable: tmuxAuthority.executablePath,
-          resolveSocketPath: () =>
+          resolveSocketPath: oncePerTurn(() =>
             nativeGenerationTmuxRunner(["display-message", "-p", "#{socket_path}"]),
+          ),
           internalReadHookEmission: (runtimePaneId, marker) =>
             externalInteractionObserver.internalReadHookEmission(runtimePaneId, marker),
           ...(selector.kind === "path" ? { socketPath: selector.path } : {}),

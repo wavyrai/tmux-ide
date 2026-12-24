@@ -11,8 +11,10 @@ import { isVisibleFleetSession } from "../command-center/discovery.ts";
 import {
   ADOPTED_OPTION,
   hasValidPaneStamp,
+  parseSessionRecords,
   SEMANTIC_PANE_OPTION,
   SEMANTIC_WINDOW_OPTION,
+  SESSION_FORMAT,
   WorkspacePromotionAuthority,
 } from "./workspace-promotion.ts";
 import type { WorkspaceRegistry } from "./workspace-registry.ts";
@@ -22,7 +24,11 @@ import { shellEscape } from "./shell.ts";
 export function createNativeTmuxSessionOpener(options: {
   generation: string;
   registry: WorkspaceRegistry;
-  run(args: readonly string[]): Promise<string>;
+  run(
+    args: readonly string[],
+    signal?: AbortSignal,
+    options?: { readonly inventory?: boolean },
+  ): Promise<string>;
   assertOpen(): void;
 }) {
   let disposed = false;
@@ -37,12 +43,18 @@ export function createNativeTmuxSessionOpener(options: {
     // One row per pane: the session's identity, whether it is adopted, and
     // each window's and pane's stamp. tmux rejects tabs in session names, so
     // the name is the last field; a pane stamp with a tab is invalid anyway.
-    const records = await options.run([
+    // The session rows for a promotion come with it, in promotion's own format.
+    const listing = [
       "list-panes",
       "-a",
       "-F",
       `#{pid}\t#{session_id}\t#{session_created}\t#{${ADOPTED_OPTION}}\t#{${SEMANTIC_WINDOW_OPTION}}\t#{${SEMANTIC_PANE_OPTION}}\t#{session_name}`,
-    ]);
+      ";",
+      "list-sessions",
+      "-F",
+      SESSION_FORMAT,
+    ];
+    const records = await options.run(listing, undefined, { inventory: true });
     const rows = records
       .replace(/\n+$/u, "")
       .split("\n")
@@ -92,20 +104,20 @@ export function createNativeTmuxSessionOpener(options: {
     }
     // Each command checks the exact native session on the server accepting it.
     // A name-only validation followed by stamping would cross a session replacement.
-    const run = async (args: readonly string[]) => {
+    const run = async (
+      args: readonly string[],
+      runOptions?: { readonly inventory?: boolean },
+    ) => {
       assertOpen();
       const sentinel = `tmux-session-stale.${randomUUID()}`;
       const condition = `#{&&:#{==:#{session_id},${nativeSessionId}},#{==:#{session_created},${created}}}`;
       const command = args.map((arg) => (arg === ";" ? ";" : shellEscape(arg))).join(" ");
-      const output = await options.run([
-        "if-shell",
-        "-t",
-        nativeSessionId,
-        "-F",
-        condition,
-        command,
-        `display-message -p '${sentinel}'`,
-      ]);
+      const stale = `display-message -p '${sentinel}'`;
+      const output = await options.run(
+        ["if-shell", "-t", nativeSessionId, "-F", condition, command, stale],
+        undefined,
+        runOptions,
+      );
       assertOpen();
       if (output.trim() === sentinel)
         throw new Error("Selected live tmux session changed during admission");
@@ -115,7 +127,11 @@ export function createNativeTmuxSessionOpener(options: {
       ? await captureAgentAdmission(run, { id: nativeSessionId, name }, observed)
       : null;
     await agent?.verify(false);
+    const knownSession = parseSessionRecords(records).find(
+      (record) => record.sessionId === nativeSessionId && record.sessionName === name,
+    );
     const promotion = new WorkspacePromotionAuthority({
+      ...(knownSession ? { knownSession } : {}),
       daemonInstanceId: options.generation,
       registry: options.registry,
       io: { runTmux: run },

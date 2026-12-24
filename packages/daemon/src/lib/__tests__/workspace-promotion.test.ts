@@ -14,6 +14,7 @@ import {
 } from "../workspace-promotion.ts";
 import { WorkspaceAlreadyExistsError, type AddWorkspaceInput } from "../workspace-registry.ts";
 import { fleetSessionIdForName } from "../../command-center/resources/fleet-catalog.ts";
+import { tmuxCommandsOf } from "../../../test-support/tmux-batched-commands.ts";
 import { TmuxError } from "@tmux-ide/tmux-bridge";
 
 const DAEMON = "20000000-0000-4000-8000-000000000002";
@@ -250,12 +251,17 @@ class FakeRegistry {
   }
 }
 
+/** Each command of a batch reaches `runTmux` alone, in order, until one throws. */
 function io(
   mock: MockTmux,
-  overrides: Partial<WorkspacePromotionIo> = {},
+  { runTmux = mock.run, ...overrides }: Partial<WorkspacePromotionIo> = {},
 ): Partial<WorkspacePromotionIo> {
   return {
-    runTmux: mock.run,
+    runTmux: async (args) => {
+      const output: string[] = [];
+      for (const command of tmuxCommandsOf(args)) output.push(await runTmux(command));
+      return output.filter(Boolean).join("\n");
+    },
     canonicalProjectDir: (path) => path,
     now: () => NOW_MS,
     ...overrides,

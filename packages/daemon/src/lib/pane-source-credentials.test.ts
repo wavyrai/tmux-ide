@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { tmuxCommandsOf } from "../../test-support/tmux-batched-commands.ts";
 import {
   PANE_SOURCE_CREDENTIAL_OPTION,
   PaneSourceCredentialAuthority,
@@ -19,7 +20,9 @@ describe("PaneSourceCredentialAuthority", () => {
       throw new Error(`unexpected tmux call: ${args.join(" ")}`);
     };
     const run = vi.fn(execute);
-    const runAsync = vi.fn(async (args: readonly string[]) => execute(args));
+    const runAsync = vi.fn(async (args: readonly string[]) =>
+      tmuxCommandsOf(args).map(execute).join(""),
+    );
     const authority = new PaneSourceCredentialAuthority({ run, runAsync });
 
     await expect(
@@ -53,7 +56,7 @@ describe("PaneSourceCredentialAuthority", () => {
       run: () => "",
       runAsync: (args, signal) => {
         observedSignal = signal;
-        if (args[0] === "set-option") {
+        if (args[0] !== "list-panes") {
           setOptionCalls += 1;
           return Promise.resolve("");
         }
@@ -76,7 +79,7 @@ describe("PaneSourceCredentialAuthority", () => {
 
   it("reconciles credential grants through the async monitor shell", async () => {
     const installed = new Map<string, string>();
-    const runAsync = vi.fn(async (args: readonly string[]) => {
+    const run = vi.fn((args: readonly string[]): string => {
       if (args[0] === "list-panes") return `%1\tsemantic-1\t${installed.get("%1") ?? ""}`;
       if (args[0] === "set-option") {
         installed.set(args[3]!, args[5]!);
@@ -84,14 +87,9 @@ describe("PaneSourceCredentialAuthority", () => {
       }
       throw new Error(`unexpected tmux call: ${args.join(" ")}`);
     });
-    const run = vi.fn((args: readonly string[]) => {
-      if (args[0] === "list-panes") return `%1\tsemantic-1\t${installed.get("%1") ?? ""}`;
-      if (args[0] === "set-option") {
-        installed.set(args[3]!, args[5]!);
-        return "";
-      }
-      throw new Error(`unexpected tmux call: ${args.join(" ")}`);
-    });
+    const runAsync = vi.fn(async (args: readonly string[]) =>
+      tmuxCommandsOf(args).map(run).join(""),
+    );
     const authority = new PaneSourceCredentialAuthority({ run, runAsync });
 
     await authority.reconcileSessionAsync("alpha");

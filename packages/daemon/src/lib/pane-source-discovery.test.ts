@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { tmuxCommandsOf } from "../../test-support/tmux-batched-commands.ts";
 import { PaneSourceDiscovery } from "./pane-source-discovery.ts";
 import { PaneSourceCredentialAuthority } from "./pane-source-credentials.ts";
 
@@ -17,7 +18,9 @@ function fixture() {
     throw new Error("unexpected command");
   };
   const run = vi.fn(execute);
-  const runAsync = vi.fn(async (args: readonly string[]) => execute(args));
+  const runAsync = vi.fn(async (args: readonly string[]) =>
+    tmuxCommandsOf(args).map(execute).join(""),
+  );
   const authority = new PaneSourceCredentialAuthority({ run, runAsync });
   let workspaces = [{ sessionName: "session" }];
   const discovery = new PaneSourceDiscovery(authority, () => workspaces);
