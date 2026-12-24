@@ -1,4 +1,5 @@
 import {
+  TERMINAL_RUNTIME_INVENTORY_MAX_PANES,
   TERMINAL_RUNTIME_INVENTORY_RESOURCE_VERSION,
   TerminalRuntimeInventoryProjectionV1SchemaZ,
   TerminalRuntimeInventoryProjectionV2SchemaZ,
@@ -22,6 +23,44 @@ function floatingPaneIds(session: NativeTerminalRuntimeSessionSnapshot): Readonl
       pane.floating === true && pane.semanticPaneId !== null ? [pane.semanticPaneId] : [],
     ),
   );
+}
+
+/** A session with more panes than an inventory lists. */
+export class TooManyPanesError extends Error {
+  readonly limit = TERMINAL_RUNTIME_INVENTORY_MAX_PANES;
+  constructor(readonly count: number) {
+    super(`the session has ${count} panes, the limit is ${TERMINAL_RUNTIME_INVENTORY_MAX_PANES}`);
+    this.name = "TooManyPanesError";
+  }
+}
+
+/** A session that has panes, none of which can be attached now. */
+export class PanesUnavailableError extends Error {
+  constructor(
+    readonly count: number,
+    readonly reason: string,
+  ) {
+    super(`none of the session's ${count} panes can be attached: ${reason}`);
+    this.name = "PanesUnavailableError";
+  }
+}
+
+/**
+ * Refuses a session whose inventory would mislead a client that wants to open
+ * it: too many panes to list, or panes of which none is available, which an
+ * empty list would show as a session without panes. Floating panes are not
+ * listed (#882), so they do not count.
+ */
+export function assertOpenable(session: NativeTerminalRuntimeSessionSnapshot): void {
+  const tiled = session.panes.filter((pane) => pane.floating !== true).length;
+  if (tiled > TERMINAL_RUNTIME_INVENTORY_MAX_PANES) throw new TooManyPanesError(tiled);
+  if (tiled === 0) return;
+  const reasons = paneIdentities(session).flatMap(({ attachability }, index) =>
+    session.panes[index]!.floating === true
+      ? []
+      : [attachability.status === "available" ? null : attachability.reason],
+  );
+  if (!reasons.includes(null)) throw new PanesUnavailableError(tiled, reasons[0]!);
 }
 
 /** Pure, wire-safe agent-free topology projection. */

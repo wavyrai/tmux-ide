@@ -49,8 +49,11 @@ import {
   withAttachVisiblePanes,
 } from "./tmux-server-attach.ts";
 import {
+  assertOpenable,
+  PanesUnavailableError,
   projectTerminalRuntimeInventory,
   projectTerminalRuntimeInventoryV2,
+  TooManyPanesError,
 } from "./resources/terminal-runtime-inventory.ts";
 
 export interface TmuxServerRoutesOptions {
@@ -108,6 +111,11 @@ function failure(c: Context, error: unknown): Response {
     return c.json({ error: { code: error.code } }, 409);
   if (error instanceof z.ZodError || error instanceof SyntaxError || error instanceof TypeError)
     return c.json({ error: { code: "invalid-request" } }, 400);
+  if (error instanceof TooManyPanesError)
+    return c.json(
+      { error: { code: "too-many-panes", count: error.count, limit: error.limit } },
+      413,
+    );
   // Everything above tells the client its cause. This answer does not, and a
   // client can only retry it: the cause goes to the daemon's own log.
   const code = (error as { code?: unknown } | null)?.code;
@@ -118,6 +126,8 @@ function failure(c: Context, error: unknown): Response {
     ...(typeof code === "string" ? { errorCode: code.slice(0, 80) } : {}),
     error: (error instanceof Error ? error.message : String(error)).slice(0, 300),
   });
+  if (error instanceof PanesUnavailableError)
+    return c.json({ error: { code: "panes-unavailable", reason: error.reason } }, 503);
   return c.json({ error: { code: "server-unavailable" } }, 503);
 }
 type SessionRowsOwner = Pick<NativeTmuxServerOwner, "catalog" | "workspaceRegistry">;
@@ -419,6 +429,7 @@ export function mountTmuxServerRoutes(app: Hono, options: TmuxServerRoutesOption
           c.req.raw.signal,
         );
         if (!snapshot) return null;
+        assertOpenable(snapshot);
         const inventory = projectTerminalRuntimeInventoryV2(snapshot, 0);
         const selection = chooseAttachSelection(inventory, request.preferredPane, request.maxPanes);
         if (!selection)
@@ -546,6 +557,7 @@ export function mountTmuxServerRoutes(app: Hono, options: TmuxServerRoutesOption
           c.req.raw.signal,
         );
         if (!snapshot) return null;
+        assertOpenable(snapshot);
         return v2
           ? projectTerminalRuntimeInventoryV2(snapshot, 0)
           : projectTerminalRuntimeInventory(snapshot, 0);

@@ -133,4 +133,16 @@ describe.skipIf(!found).sequential("the first open of a session", () => {
     expect(body.issue.status).toBe("issued");
     expect(body.inventory.semanticPaneIds).toHaveLength(200);
   }, 120_000);
+
+  it("answers 257 panes with the count and the limit, and opens once one is closed", async () => {
+    const { attach, run } = await fixture(257);
+    const refused = await attach();
+    expect(refused.status, JSON.stringify(refused.body)).toBe(413);
+    expect(refused.body).toEqual({ error: { code: "too-many-panes", count: 257, limit: 256 } });
+    run("kill-window", "-t", "big:64");
+    const opened = await attach();
+    expect(opened.status, JSON.stringify(opened.body)).toBe(200);
+    expect(opened.body.inventory.semanticPaneIds).toHaveLength(256);
+    expect(opened.body.issue.status).toBe("issued");
+  }, 120_000);
 });

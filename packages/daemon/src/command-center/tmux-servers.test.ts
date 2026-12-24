@@ -940,6 +940,58 @@ describe("attach: open, inventory and issue in one request (attach-rtt)", () => 
     expect(owner.issue).not.toHaveBeenCalled();
   });
 
+  const inventoryPath = (f: Awaited<ReturnType<typeof fixture>>) =>
+    `${f.scope(f.a)}/inventory/same?version=2`;
+  const single = (count: number) =>
+    Array.from({ length: count }, (_, i) => ({
+      ...pane(`@${i}`, `pane.p${i}`, `window.w${i}`, 1, i === 0),
+      runtimePaneId: `%${i}`,
+    }));
+
+  it("opens 256 panes and answers too-many-panes for 257, with the count and the limit", async () => {
+    const f = await fixture();
+    const owner = f.ownersCreated[0]!;
+    owner.discover.mockResolvedValue({ ...snapshot, panes: single(256) });
+    expect((await attach(f, {})).response.status).toBe(200);
+    expect((await f.request(inventoryPath(f))).status).toBe(200);
+    owner.issue.mockClear();
+    // Whatever else is wrong with the catalog, the count is what the user can act on.
+    for (const catalogIssue of [null, "missing-semantic-stamp"]) {
+      owner.discover.mockResolvedValue({ ...snapshot, catalogIssue, panes: single(257) });
+      for (const response of [
+        (await attach(f, {})).response,
+        await f.request(inventoryPath(f)),
+        await f.request(`${f.scope(f.a)}/inventory/same`),
+      ]) {
+        expect(response.status).toBe(413);
+        expect(await response.json()).toEqual({
+          error: { code: "too-many-panes", count: 257, limit: 256 },
+        });
+      }
+    }
+    expect(owner.issue).not.toHaveBeenCalled();
+  });
+
+  it("does not count floating panes, which an inventory leaves out (#882)", async () => {
+    const f = await fixture();
+    const panes = single(257).map((entry, i) => (i === 256 ? { ...entry, floating: true } : entry));
+    f.ownersCreated[0]!.discover.mockResolvedValue({ ...snapshot, panes });
+    expect((await attach(f, {})).response.status).toBe(200);
+  });
+
+  it("never answers an empty success for a session whose panes are all unavailable", async () => {
+    const f = await fixture();
+    const owner = f.ownersCreated[0]!;
+    owner.discover.mockResolvedValue({ ...snapshot, catalogIssue: "missing-semantic-stamp" });
+    for (const response of [(await attach(f, {})).response, await f.request(inventoryPath(f))]) {
+      expect(response.status).toBe(503);
+      expect(await response.json()).toEqual({
+        error: { code: "panes-unavailable", reason: "missing-semantic-stamp" },
+      });
+    }
+    expect(owner.issue).not.toHaveBeenCalled();
+  });
+
   it("answers workspace-not-found when the opened session has no inventory", async () => {
     const f = await fixture();
     const owner = f.ownersCreated[0]!;
