@@ -104,9 +104,6 @@ export function createCommandCenterApp(
   const appOpts: CreateAppOptions = {
     remoteAccess: {
       bindHostname: access.hostname,
-      // The remote token counts only beyond loopback; the bypass slot makes
-      // the same token required on every bind.
-      token: access.token,
       localBypassToken: access.token,
       ownerToken: null,
     },

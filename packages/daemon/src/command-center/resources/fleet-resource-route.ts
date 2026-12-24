@@ -9,7 +9,7 @@ import { projectFleetCatalog } from "./fleet-catalog.ts";
 
 export interface FleetResourceRouteOptions {
   readonly daemon: DaemonInstanceIdentity;
-  /** Owner-only capability. Never the remote-access or local-bypass token. */
+  /** Owner-only capability. */
   readonly ownerToken: string | null;
   /** Source of truth for which sessions the app created (`appCreated`). */
   readonly registry: Pick<WorkspaceRegistry, "list">;

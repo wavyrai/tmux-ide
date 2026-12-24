@@ -24,7 +24,7 @@ describe("daemon runtime restart", () => {
       const restart = vi.fn();
       setDaemonRestartBackend(restart, INSTANCE);
       const app = createApp({
-        remoteAccess: { ownerToken: OWNER, token: "shared-remote-token", localBypassToken: OWNER },
+        remoteAccess: { ownerToken: OWNER, localBypassToken: OWNER },
       });
       const response = await app.request("http://localhost/api/v2/action/daemon.restart", {
         method: "POST",

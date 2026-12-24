@@ -162,7 +162,6 @@ describe.skipIf(!hasTmux).sequential("daemon idle tmux spawn overhead", () => {
     process.env.TMUX = `${socketPath},${process.pid},0`;
 
     handle = await startEmbeddedDaemon({
-      authToken: "remote-token-is-not-owner",
       localBypassToken: ownerToken,
       silent: true,
     });

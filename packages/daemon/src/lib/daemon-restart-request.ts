@@ -1,11 +1,5 @@
-import type { RemoteAccessRestartRequest } from "../command-center/actions/handlers/app-set-remote-access.ts";
-
-/** Runtime reset retains the effective listener configuration, not settings defaults. */
-export type DaemonRestartRequest =
-  | RemoteAccessRestartRequest
-  | {
-      kind: "runtime";
-      bindHostname: string;
-      token: string | null;
-      port: number;
-    };
+/** Start a fresh generation on the same port. It can't change the listener's address. */
+export interface DaemonRestartRequest {
+  kind: "runtime";
+  port: number;
+}

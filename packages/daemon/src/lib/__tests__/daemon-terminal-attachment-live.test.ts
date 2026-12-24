@@ -15,7 +15,6 @@ import {
 import { inspectCanonicalDaemonInfo } from "../canonical-daemon.ts";
 import { startEmbeddedDaemon, type EmbeddedDaemonHandle } from "../daemon-embed.ts";
 import { _setDefaultWorkspaceRegistryForTests, WorkspaceRegistry } from "../workspace-registry.ts";
-import { appSetRemoteAccessHandler } from "../../command-center/actions/handlers/app-set-remote-access.ts";
 
 const hasTmux = spawnSync("tmux", ["-V"], { stdio: "ignore" }).status === 0;
 
@@ -87,10 +86,9 @@ describe
       rmSync(root, { recursive: true, force: true });
     });
 
-    it("keeps the standalone handle current across two real settings restarts", async () => {
+    it("keeps the standalone handle current across two real restarts", async () => {
       handle = await startEmbeddedDaemon({
         bindHostname: "127.0.0.1",
-        authToken: null,
         localBypassToken: ownerToken,
         silent: true,
       });
@@ -100,10 +98,12 @@ describe
       const identities = new Set([callerHandle.instanceId]);
       for (let cycle = 0; cycle < 2; cycle++) {
         const oldIdentity = callerHandle.instanceId;
-        await appSetRemoteAccessHandler(
-          { enabled: false },
-          { deferRestart: (restart) => restart() },
-        );
+        const restarted = await fetch(`${callerHandle.apiBaseUrl}/api/v2/action/daemon.restart`, {
+          method: "POST",
+          headers: { Authorization: `Bearer ${ownerToken}`, "Content-Type": "application/json" },
+          body: JSON.stringify({ expectedInstanceId: oldIdentity }),
+        });
+        expect(await restarted.json()).toMatchObject({ ok: true });
         await vi.waitFor(() => expect(callerHandle.instanceId).not.toBe(oldIdentity), {
           timeout: 10_000,
         });
@@ -140,7 +140,6 @@ describe
         ),
       ).toContain(sessionName);
       handle = await startEmbeddedDaemon({
-        authToken: "remote-token-is-not-owner",
         localBypassToken: ownerToken,
         silent: true,
       });

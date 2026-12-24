@@ -1,9 +1,17 @@
 import { runtimeOwnedPath } from "./runtime-namespace.ts";
 import { resolveRuntimeNamespace } from "./runtime-namespace.ts";
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, join } from "node:path";
 
 export interface AppSettings {
+  /** The removed remote-access switch of 2.9.32 and older; see remote-access-removal.ts. */
   remoteAccess: {
     enabled: boolean;
     token: string | null;
@@ -32,7 +40,8 @@ function normalizeSettings(value: unknown): AppSettings {
   const enabled = (remote as { enabled?: unknown }).enabled === true;
   const rawToken = (remote as { token?: unknown }).token;
   const token = typeof rawToken === "string" && rawToken.length > 0 ? rawToken : null;
-  return { remoteAccess: { enabled, token } };
+  // Keys this version doesn't know belong to the user and are kept.
+  return { ...value, remoteAccess: { enabled, token } };
 }
 
 export function readAppSettings(): AppSettings {
@@ -46,7 +55,10 @@ export function readAppSettings(): AppSettings {
 }
 
 export function writeAppSettings(next: AppSettings): void {
-  const path = appSettingsPath();
+  let path = appSettingsPath();
+  // Write through a symlink: replacing the link would leave the old file, and
+  // a token in it, where the link points.
+  if (existsSync(path)) path = realpathSync(path);
   mkdirSync(dirname(path), { recursive: true });
   const tmp = `${path}.${process.pid}.${Date.now()}.tmp`;
   writeFileSync(tmp, `${JSON.stringify(normalizeSettings(next), null, 2)}\n`, "utf-8");

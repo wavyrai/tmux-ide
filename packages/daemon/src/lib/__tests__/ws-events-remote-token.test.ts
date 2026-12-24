@@ -1,4 +1,4 @@
-/** Card #919: the remote-access token is for the caller that asked for it. */
+/** Cards #919 and #1014: no event carries a remote-access token, and "on" is refused. */
 import { EventEmitter } from "node:events";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -44,7 +44,7 @@ afterEach(() => {
   rmSync(settingsDir, { recursive: true, force: true });
 });
 
-it("returns the remote-access token to the caller and in no event", async () => {
+it("refuses remote access on without an event, and reports off without a token field", async () => {
   const instanceId = "20000000-0000-4000-8000-000000000002";
   const socket = new EventsSocket();
   handleWsEventsConnection(socket as never, {
@@ -62,20 +62,17 @@ it("returns the remote-access token to the caller and in no event", async () => 
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ enabled }),
     });
-    return (await response.json()) as { result: { token: string | null } };
+    return (await response.json()) as { ok: boolean };
   };
 
-  const { token } = (await set(true)).result;
-  expect(token).toMatch(/^[\w-]{43}$/u);
-  await set(false);
+  expect((await set(true)).ok).toBe(false);
+  expect((await set(false)).ok).toBe(true);
 
   const completed = socket.sent
     .map((data) => JSON.parse(data))
     .filter((frame) => frame.type === "action.complete");
   expect(completed).toEqual([
-    { type: "action.complete", name: "app.setRemoteAccess", result: { enabled: true } },
     { type: "action.complete", name: "app.setRemoteAccess", result: { enabled: false } },
   ]);
-  expect(socket.sent.join("\n")).not.toContain(token);
   socket.close();
 });

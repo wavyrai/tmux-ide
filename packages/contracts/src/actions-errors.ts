@@ -58,4 +58,5 @@ export type ActionErrorCode =
   | "workspace_creation_failed"
   | "workspace_cleanup_unproven"
   | "workspace_resource_changed"
-  | "internal";
+  | "internal"
+  | "remote_access_removed";

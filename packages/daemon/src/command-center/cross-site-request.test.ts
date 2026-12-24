@@ -11,6 +11,7 @@ import { createApp } from "./server.ts";
  */
 
 const BYPASS = "local-bypass-credential-0123456789";
+const OWNER = "owner-credential-0123456789abcdef";
 const servers: Server[] = [];
 
 afterEach(async () => {
@@ -44,12 +45,10 @@ function mintToken(port: number, headers: Record<string, string>): Promise<Respo
   });
 }
 
-describe("REST gate on a remote bind", () => {
-  const REMOTE = "remote-credential-0123456789abcd";
-
-  async function startRemoteApp(): Promise<number> {
+describe("REST gate on a network bind", () => {
+  async function startNetworkApp(): Promise<number> {
     const app = createApp({
-      remoteAccess: { bindHostname: "0.0.0.0", token: REMOTE, localBypassToken: BYPASS },
+      remoteAccess: { bindHostname: "0.0.0.0", localBypassToken: BYPASS, ownerToken: OWNER },
     });
     const server = createServer(getRequestListener(app.fetch));
     servers.push(server);
@@ -57,12 +56,12 @@ describe("REST gate on a remote bind", () => {
     return (server.address() as AddressInfo).port;
   }
 
-  it("takes only the exact remote or bypass token", async () => {
-    const port = await startRemoteApp();
+  it("takes only the exact bypass or owner token", async () => {
+    const port = await startNetworkApp();
     const bearer = (token: string) => ({ Authorization: `Bearer ${token}` });
     expect((await mintToken(port, {})).status).toBe(401);
     expect((await mintToken(port, { Authorization: "Bearer " })).status).toBe(401);
-    for (const token of [REMOTE, BYPASS]) {
+    for (const token of [BYPASS, OWNER]) {
       expect((await mintToken(port, bearer(token.slice(0, -1)))).status).toBe(401);
       expect((await mintToken(port, bearer(`${token}x`))).status).toBe(401);
       // Exact means case and whitespace too. HTTP strips trailing whitespace

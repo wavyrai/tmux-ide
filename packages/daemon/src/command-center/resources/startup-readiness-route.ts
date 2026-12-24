@@ -27,7 +27,7 @@ export interface StartupReadinessAttachmentAuthority {
 
 export interface StartupReadinessRouteOptions {
   readonly daemon: DaemonInstanceIdentity;
-  /** Owner-only capability. Never the remote-access or local-bypass token. */
+  /** Owner-only capability. */
   readonly ownerToken: string | null;
   readonly registry: Pick<WorkspaceRegistry, "list">;
   /** Absent when this daemon generation has no attachment runtime. */

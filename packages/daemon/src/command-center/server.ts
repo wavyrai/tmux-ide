@@ -149,7 +149,6 @@ import { isAbsolute, resolve as pathResolve } from "node:path";
 import { randomUUID } from "node:crypto";
 import {
   classifyBrowserRequest,
-  isLoopbackBindHostname,
   rawHeaderValues,
   secretMatches,
   type BrowserRequestVerdict,
@@ -196,11 +195,12 @@ export interface CreateAppOptions {
   tmuxServerProof?: () => Promise<import("../lib/tmux-server-proof.ts").TmuxServerProof | null>;
   authService?: AuthService;
   authConfig?: AuthConfig;
+  /** The listener's address and the credentials it accepts. */
   remoteAccess?: {
     bindHostname?: string;
-    token?: string | null;
+    /** Opens `/api/*`, but not the routes that need `ownerToken`. */
     localBypassToken?: string | null;
-    /** Private owner-only capability. This is never the remote access token. */
+    /** Owner capability: opens `/api/*` and the owner-only routes. */
     ownerToken?: string | null;
   };
   daemonIdentity?: {
@@ -496,27 +496,14 @@ const requireOwnerCapability = (ownerToken: string | null): MiddlewareHandler =>
     mismatchMessage: "Host capability discovery requires owner authority",
   });
 
-/**
- * The credentials `/api/*` accepts. A remote-access token counts only when the
- * daemon binds beyond loopback; the local bypass and owner tokens count on
- * any bind.
- */
-function remoteAccessAuth(options: CreateAppOptions): {
-  credentials: readonly string[];
-  bindHostname: string;
-} {
-  const bindHostname = options.remoteAccess?.bindHostname ?? "127.0.0.1";
-  const remoteToken = isLoopbackBindHostname(bindHostname)
-    ? null
-    : (options.remoteAccess?.token ?? null);
+/** The credentials `/api/*` accepts, on any bind: the local bypass and owner tokens. */
+function apiCredentials(options: CreateAppOptions): readonly string[] {
   // An empty credential stays in the list: it keeps the gate closed, and
   // secretMatches never matches it.
-  const credentials = [
-    remoteToken,
+  return [
     options.remoteAccess?.localBypassToken ?? null,
     options.remoteAccess?.ownerToken ?? null,
   ].filter((credential): credential is string => credential !== null);
-  return { credentials, bindHostname };
 }
 
 const sseMetrics = {
@@ -694,15 +681,15 @@ export function createApp(options: CreateAppOptions = {}): Hono {
   }
 
   // Owner-only reads use the same early routing boundary as issuance below:
-  // remote/project credentials neither authorize nor block the owner bearer.
+  // project credentials neither authorize nor block the owner bearer.
   mountDiagnosticsRoute(app, {
     daemon: daemonInstanceIdentity,
     ownerToken: options.remoteAccess?.ownerToken ?? null,
   });
 
   // This exact route carries its own owner-only bearer and correlation gate.
-  // Mount it before remote and project auth so a valid host capability is
-  // neither rejected nor confused with any remotely shared user credential.
+  // Mount it before project auth so a valid host capability is neither
+  // rejected nor confused with a project's user credential.
   mountTerminalAttachmentIssueRoute(app, {
     daemonInstanceId: daemonIdentity.instanceId,
     ownerToken: options.remoteAccess?.ownerToken ?? null,
@@ -716,13 +703,11 @@ export function createApp(options: CreateAppOptions = {}): Hono {
     backend: options.paneStreamIssueBackend ?? null,
   });
 
-  // Bearer gate. Every request needs the local bypass or owner token, or the
-  // remote token on a remote bind. The routes mounted above it (automation,
-  // tmux servers, diagnostics, the terminal-attachment and pane-stream issue
-  // routes) skip this gate and carry their own owner gate instead; the
+  // Bearer gate. Every request needs the local bypass or owner token. The
+  // routes mounted above it (automation, tmux servers, diagnostics, the
+  // terminal-attachment and pane-stream issue routes) skip this gate and carry their own owner gate instead; the
   // browser-origin refusal above covers them too.
-  const remoteAuth = remoteAccessAuth(options);
-  app.use("/api/*", requireAuth(remoteAuth.credentials));
+  app.use("/api/*", requireAuth(apiCredentials(options)));
 
   // Auth middleware — passes through when method is "none"
   app.use("/*", authMiddleware(authService, authConfig));
@@ -980,7 +965,7 @@ export function createApp(options: CreateAppOptions = {}): Hono {
 
   // Credential-free endpoint binding. A desktop host reads the nonce from the
   // owner-only canonical record, probes this endpoint, and compares before it
-  // sends any remote-access or local-bypass credential.
+  // sends its credential.
   // Coalesce concurrent probes, but never reuse a completed server proof.
   let pendingTmuxProof: Promise<
     import("../lib/tmux-server-proof.ts").TmuxServerProof | null
@@ -1042,7 +1027,7 @@ export function createApp(options: CreateAppOptions = {}): Hono {
   // defaults to false and is passed `true` only for the fleet catalog and the
   // workspace resources). It is path-free by construction — `{workspaceName,
   // sessionName}` pairs and nothing else, asserted in `workspaces.test.ts` —
-  // and it still sits behind the remote-access gate on a non-loopback bind.
+  // and it still sits behind the `/api/*` bearer gate.
   // Gating it on the owner bearer would break every desktop workspace read
   // without withholding a single fact the owner-gated routes do not already
   // protect. V2 live rows carry the daemon-minted opaque Fleet session id;

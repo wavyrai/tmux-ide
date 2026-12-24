@@ -116,7 +116,6 @@ describe.skipIf(!executable).sequential("footprint in a hand-made session", () =
     const other = options("other");
     handle = await startEmbeddedDaemon({
       bindHostname: "127.0.0.1",
-      authToken: null,
       localBypassToken: ownerToken,
       silent: true,
     });

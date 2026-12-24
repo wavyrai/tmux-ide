@@ -104,8 +104,7 @@ export function shouldBroadcastGenericActionComplete(
 
 /**
  * What `/ws/events` says about a finished action. Every events client gets it,
- * so a result with a credential is reduced to the fact: the token goes only to
- * the caller, in the HTTP response.
+ * so the result that has a token field is reduced to the fact.
  */
 function broadcastResult(actionName: ActionName, result: unknown): unknown {
   return actionName === "app.setRemoteAccess"

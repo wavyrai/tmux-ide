@@ -90,7 +90,6 @@ describe.skipIf(!hasTmux).sequential("chat panes through the daemon, live tmux",
   };
   const startDaemon = async () =>
     startEmbeddedDaemon({
-      authToken: "remote-token-is-not-owner",
       localBypassToken: ownerToken,
       silent: true,
       // This worker runs the CLI's source under vitest; the pane runs the built CLI.

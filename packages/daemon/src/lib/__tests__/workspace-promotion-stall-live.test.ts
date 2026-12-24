@@ -133,7 +133,6 @@ describe.skipIf(!hasTmux).sequential("workspace promotion event-loop stall", () 
 
   it("keeps an external events client's ping round-trip bounded while a many-pane session is promoted", async () => {
     handle = await startEmbeddedDaemon({
-      authToken: "remote-token-is-not-owner",
       localBypassToken: ownerToken,
       silent: true,
     });

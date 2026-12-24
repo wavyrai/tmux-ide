@@ -221,24 +221,21 @@ describe.sequential("embedded daemon cooperative takeover", () => {
     connection.destroy();
   });
 
-  it("keeps the remotely shared token out of owner state during authenticated takeover", async () => {
+  it("takes over from an owner on a network bind with its credential", async () => {
     const owner = trackHandle(
       await startEmbeddedDaemon({
         bindHostname: "0.0.0.0",
-        authToken: "remotely-shared-secret",
         localBypassToken: "old-owner-secret",
         silent: true,
       }),
     );
     const oldInfo = readCanonicalDaemonInfo();
     expect(oldInfo).toMatchObject({ instanceId: owner.instanceId, authToken: "old-owner-secret" });
-    expect(JSON.stringify(oldInfo)).not.toContain("remotely-shared-secret");
 
     const replacement = trackHandle(
       await startEmbeddedDaemon({
         takeoverIfRunning: true,
         bindHostname: "127.0.0.1",
-        authToken: null,
         silent: true,
       }),
     );

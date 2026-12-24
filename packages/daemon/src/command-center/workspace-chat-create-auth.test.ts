@@ -18,11 +18,10 @@ const RESULT = {
   semanticPaneId: "pane.chat",
 };
 
-function appWith(create: ReturnType<typeof vi.fn>, token: string | null = null) {
+function appWith(create: ReturnType<typeof vi.fn>) {
   return createApp({
     remoteAccess: {
       bindHostname: "127.0.0.1",
-      token,
       localBypassToken: OWNER,
       ownerToken: OWNER,
     },
@@ -49,16 +48,14 @@ describe("workspace.chat.create owner gate", () => {
     expect(create).not.toHaveBeenCalled();
   });
 
-  it("refuses a wrong token and the remotely shared access token", async () => {
+  it("refuses a token that is not the owner's", async () => {
     const create = vi.fn();
-    const app = appWith(create, "remotely-shared-token");
-    for (const token of ["not-the-owner", "remotely-shared-token"]) {
-      const response = await post(app, {
-        Authorization: `Bearer ${token}`,
-        "X-Tmux-Ide-Operation-Id": OPERATION,
-      });
-      expect([401, 403]).toContain(response.status);
-    }
+    const app = appWith(create);
+    const response = await post(app, {
+      Authorization: "Bearer not-the-owner",
+      "X-Tmux-Ide-Operation-Id": OPERATION,
+    });
+    expect([401, 403]).toContain(response.status);
     expect(create).not.toHaveBeenCalled();
   });
 

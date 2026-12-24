@@ -10,7 +10,6 @@ describe("workspace pane create host capability", () => {
     const app = createApp({
       remoteAccess: {
         bindHostname: "127.0.0.1",
-        token: null,
         localBypassToken: HOST_TOKEN,
         ownerToken: HOST_TOKEN,
       },
@@ -61,7 +60,6 @@ describe("workspace pane create host capability", () => {
     const app = createApp({
       remoteAccess: {
         bindHostname: "127.0.0.1",
-        token: null,
         localBypassToken: HOST_TOKEN,
         ownerToken: HOST_TOKEN,
       },
@@ -87,12 +85,11 @@ describe("workspace pane create host capability", () => {
     });
   });
 
-  it("never accepts the remotely shared access token as the owner mutation capability", async () => {
+  it("never accepts another token as the owner mutation capability", async () => {
     const create = vi.fn();
     const app = createApp({
       remoteAccess: {
         bindHostname: "0.0.0.0",
-        token: "remotely-shared-token",
         localBypassToken: HOST_TOKEN,
         ownerToken: HOST_TOKEN,
       },
@@ -102,7 +99,7 @@ describe("workspace pane create host capability", () => {
     const response = await app.request("http://localhost/api/v2/action/workspace.pane.create", {
       method: "POST",
       headers: {
-        Authorization: "Bearer remotely-shared-token",
+        Authorization: "Bearer not-the-owner",
         "Content-Type": "application/json",
         "X-Tmux-Ide-Operation-Id": "10000000-0000-4000-8000-000000000001",
       },

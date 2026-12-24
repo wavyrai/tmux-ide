@@ -5,8 +5,7 @@ import type { Context, MiddlewareHandler } from "hono";
  * The one owner-bearer check for the daemon's HTTP surface.
  *
  * The owner token is the private, per-generation capability the Electron main
- * process holds. It is never the remote-access token and never the local
- * bypass token, so it is compared here and nowhere else: five routes used to
+ * process holds. It is compared here and nowhere else: five routes used to
  * carry their own byte-identical `bearerMatches` and their own idea of what an
  * absent credential means, which is five chances for the alpha's authorization
  * story to be wrong on one route.

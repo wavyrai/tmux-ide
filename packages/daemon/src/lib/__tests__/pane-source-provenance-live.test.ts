@@ -110,7 +110,6 @@ describe.skipIf(!hasTmux).sequential("authenticated pane provenance, full daemon
   const start = async (): Promise<EmbeddedDaemonHandle> => {
     const started = await startEmbeddedDaemon({
       sessionName: session,
-      authToken: "remote-token-is-not-owner",
       localBypassToken: ownerToken,
       silent: true,
     });

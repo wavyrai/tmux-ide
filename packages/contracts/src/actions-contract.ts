@@ -231,6 +231,10 @@ export const ConfigDisableTeamResultZ = ConfigResultZ;
 // app.*
 // ---------------------------------------------------------------------------
 
+/**
+ * Removed switch. `enabled: true` is refused with `remote_access_removed`;
+ * `enabled: false` answers with nulls. Kept so older clients get a valid answer.
+ */
 export const AppSetRemoteAccessInputZ = z.object({
   enabled: z.boolean(),
 });

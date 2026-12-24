@@ -152,7 +152,7 @@ incarnation/socket identity. A small owned keeper/fixture session can keep this
 server alive until `down`; expose it in status rather than hiding ownership in a
 user session. Daemon listener chooses a free loopback port, publishes through
 existing canonical election, and is verified with authenticated identity/health.
-No fixed shared port; remote access defaults off.
+No fixed shared port. The daemon listens on loopback only.
 
 One instance lifecycle lock serializes `up`, stop, restart, reset and artifact
 activation. Build staging uses a separate build lock; publication briefly takes

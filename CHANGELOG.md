@@ -12,7 +12,10 @@ tmux:
 
 Daemon:
 
-- Turning on remote access returns its token only to the caller. Until now, the `action.complete` event on `/ws/events` carried it to every connected client.
+- The remote-access switch is gone (#1014). It made the daemon listen on the network over plain HTTP, and its one token could type in every pane. The daemon now always listens on this machine only. To reach a machine from another one, use SSH: `tmux-ide app --ssh user@host`. Nothing changes for SSH connections and local clients.
+- If you had it on, the first start of the new daemon turns it off, deletes the token from `~/.tmux-ide/app-settings.json` and keeps your other settings. The next `tmux-ide` command you run in a terminal tells you once. The old token opens nothing any more: no HTTP route, no events and no terminal.
+- For one more release, `app.setRemoteAccess` still answers older clients: `enabled: false` works as before, and `enabled: true` is refused with the code `remote_access_removed`.
+- `startEmbeddedDaemon` no longer has the `authToken` option. It listens on 127.0.0.1 unless you pass `bindHostname`, and the only credential is the one in `daemon.json`.
 
 ## 2.9.32
 
