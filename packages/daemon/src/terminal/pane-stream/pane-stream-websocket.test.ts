@@ -3457,6 +3457,50 @@ describe("PaneStreamAdmissionCoordinator", () => {
         expect(socket.closed).toBeNull();
       });
 
+      const oneEach = (count: number) =>
+        Object.fromEntries(
+          Array.from({ length: count }, (_, i) => [`window.mirror.w${i + 1}`, [`pane.p${i + 1}`]]),
+        );
+
+      it.each([24, 25, 60, 256])("opens a session of %i windows (#1041)", async (count) => {
+        const { socket } = await openWindow(oneEach(count));
+        expect(socket.framesOfType("layout-snapshot")[0]!.layouts).toHaveLength(count);
+        expect(socket.closed).toBeNull();
+      });
+
+      it("closes a stream of the whole session at a 25th window, then issues only one window (#1041)", async () => {
+        const all = Object.values(oneEach(24)).flat();
+        const { h } = topologyHarness(all);
+        h.mirror.initialLayouts = windows(h, oneEach(24));
+        const whole = { panes: all, semanticDelivery: true, protocolVersions: IN_PLACE };
+        const { socket } = await connect(h, whole);
+        await vi.waitFor(() =>
+          expect(socket.framesOfType("terminal-delivery-ready")).toHaveLength(24),
+        );
+        publish(h, oneEach(25));
+        await vi.waitFor(() => expect(socket.closed).toMatchObject({ reason: "topology-changed" }));
+        // What an app does next: the same panes again, then the window it lists.
+        h.mirror.initialLayouts = windows(h, oneEach(25));
+        await expect(connect(h, whole)).rejects.toMatchObject({ code: "pane-not-found" });
+        const one = { ...whole, panes: ["pane.p1"], semanticWindowId: W1 };
+        const again = await connect(h, one);
+        await vi.waitFor(() =>
+          expect(again.socket.framesOfType("layout-snapshot")[0]!.layouts).toHaveLength(25),
+        );
+      });
+
+      it("follows a session past 24 windows, up to 256 (#1041)", async () => {
+        const { h, socket } = await openWindow(oneEach(24));
+        publish(h, oneEach(25));
+        await vi.waitFor(() =>
+          expect(socket.framesOfType("layout-snapshot").at(-1)!.layouts).toHaveLength(25),
+        );
+        expect(socket.closed).toBeNull();
+        publish(h, oneEach(257));
+        await vi.waitFor(() => expect(socket.closed).not.toBeNull());
+        expect(socket.framesOfType("error").at(-1)).toMatchObject({ code: "topology-changed" });
+      });
+
       it("still lists every window and pane of the session in its layout snapshot", async () => {
         const { socket } = await openWindow({
           [W1]: ["pane.one", "pane.two"],

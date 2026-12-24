@@ -8147,7 +8147,7 @@ import { z as z54 } from "zod";
 function paneHeldCloseReason(hold) {
   return `pane-held:${Math.max(1, Math.ceil(hold.retryInMs))}:${hold.why}`;
 }
-var PANE_STREAM_CLOCK_BOUNDS_CAPABILITY_V1, PaneStreamDiagnosticCapabilitySchemaZ, PANE_STREAM_PROTOCOL_VERSION, PANE_STREAM_ISSUE_PATH, PANE_STREAM_REDEEM_PATH, PANE_STREAM_WEBSOCKET_SUBPROTOCOL, PANE_STREAM_MAX_PANES, PANE_STREAM_MAX_OUTPUT_BYTES, PANE_STREAM_MAX_OUTPUT_BASE64_CHARS, PANE_STREAM_MAX_SEED_BYTES, PANE_STREAM_MAX_SEED_BASE64_CHARS, PANE_STREAM_MAX_HELD_DELTAS, PANE_STREAM_MAX_LAYOUT_PANES, PANE_STREAM_MAX_GRID_CELLS, PANE_STREAM_MAX_INPUT_SEQUENCE, PaneStreamSemanticPaneIdSchemaZ, PaneStreamViewerModeSchemaZ, PaneSetSchemaZ, PaneStreamResumeCursorSchemaZ, PaneStreamManyPaneSelectionSchemaZ, PaneStreamLeaseRequestSchemaZ, PANE_STREAM_PANE_HELD_CLOSE_CODE, PaneStreamRedemptionTicketSchemaZ, PaneStreamLoopbackWebSocketUrlSchemaZ, PaneStreamIssueDescriptorSchemaZ, PaneStreamIssueErrorSchemaZ, PaneStreamIssueResultSchemaZ, PaneStreamIssueMutationRequestSchemaZ, BoundedIdentitySchemaZ, PaneStreamRedeemFrameSchemaZ, PANE_STREAM_INPUT_LIFETIME_CAPABILITY_VERSION, PANE_STREAM_INPUT_BYTES_CAPABILITY_VERSION, PANE_STREAM_BROWSER_ICON_CAPABILITY_VERSION, PANE_STREAM_READER_CAPABILITY_VERSION, PANE_STREAM_BROWSER_KIND_CAPABILITY_VERSION, PANE_STREAM_CHAT_BADGE_CAPABILITY_VERSION, PANE_STREAM_MANY_PANE_CAPABILITY_VERSION, PANE_STREAM_TOPOLOGY_IN_PLACE_CAPABILITY_VERSION, PANE_STREAM_READER_TOPOLOGY_BUNDLE_CAPABILITY_VERSION, PaneStreamInputLifetimeSchemaZ, PaneStreamInputFrameMetadataShape, PaneStreamInputFrameSchemaZ, PaneStreamConsumedFrameSchemaZ, PaneStreamTerminalDeliveryAckFrameSchemaZ, PaneStreamTerminalProjectionReceiptFrameSchemaZ, PaneStreamTerminalProjectionMaterializeFrameSchemaZ, PaneStreamTerminalDeliveryHistoryRequestFrameSchemaZ, PaneStreamTerminalDeliveryNackFrameSchemaZ, PaneStreamTerminalDeliveryVisibilityFrameSchemaZ, PaneStreamSemanticIntentFrameSchemaZ, PaneStreamViewportFrameSchemaZ, PaneStreamAuthorityRequestIdSchemaZ, PaneStreamAuthorityGenerationSchemaZ, PaneStreamPresenceFrameSchemaZ, PaneStreamActivityFrameSchemaZ, PaneStreamAuthorityRequestFrameSchemaZ, PaneStreamAuthorityReleaseFrameSchemaZ, SharedMonotonicMicrosSchemaZ, PaneStreamClockProbeFrameSchemaZ, PaneStreamTerminalGraphicsRequestFrameSchemaZ, PaneStreamTerminalGraphicsLocalReleaseFrameSchemaZ, PaneStreamTerminalCellPixelsFrameSchemaZ, PaneStreamClientFrameSchemaZ, Base64SchemaZ, ServerSeqSchemaZ, GridCellSchemaZ, CellCoordinateSchemaZ, PaneStreamReadyFrameSchemaZ, PaneStreamSeedBatchFrameSchemaZ, PaneStreamOutputFrameSchemaZ, PaneStreamCursorFrameSchemaZ, BoundedDisplayNameSchemaZ, PaneDisplayNameSourceSchemaZ, PaneStreamLayoutFrameSchemaZ, PaneStreamLayoutSnapshotV1FrameSchemaZ, PaneStreamLayoutSnapshotV2FrameSchemaZ, PaneStreamLayoutSnapshotFrameSchemaZ, PaneStreamFlowFrameSchemaZ, PaneStreamTopologyFrameSchemaZ, PaneStreamClosedFrameSchemaZ, PaneStreamInputAckFrameSchemaZ, PaneStreamClockProbeAckFrameSchemaZ, PaneStreamCausalCellProofFrameSchemaZ, PaneStreamCausalCellFailureFrameSchemaZ, PaneStreamTerminalDeliveryReadyFrameSchemaZ, PaneStreamTerminalDeliveryEnvelopeFrameSchemaZ, PaneStreamTerminalProjectionEnvelopeFrameSchemaZ, PaneStreamTerminalDeliveryChunkFrameSchemaZ, PaneStreamTerminalDeliveryFaultFrameSchemaZ, PANE_STREAM_PANE_FAULT_REASONS, PANE_STREAM_PANE_FAULT_MAX_RETRY_MS, PaneStreamPaneFaultFrameSchemaZ, PaneStreamTerminalGraphicsFrameSchemaZ, PaneStreamTerminalGraphicsBlobFrameSchemaZ, PaneStreamTerminalGraphicsLocalFrameSchemaZ, PaneStreamSemanticIntentAckFrameSchemaZ, PaneStreamViewportAckFrameSchemaZ, PaneStreamAuthoritySnapshotFrameSchemaZ, PaneStreamAuthorityReceiptFrameSchemaZ, PaneStreamErrorFrameCodeSchemaZ, PaneStreamErrorFrameSchemaZ, PaneStreamServerFrameSchemaZ;
+var PANE_STREAM_CLOCK_BOUNDS_CAPABILITY_V1, PaneStreamDiagnosticCapabilitySchemaZ, PANE_STREAM_PROTOCOL_VERSION, PANE_STREAM_ISSUE_PATH, PANE_STREAM_REDEEM_PATH, PANE_STREAM_WEBSOCKET_SUBPROTOCOL, PANE_STREAM_MAX_PANES, PANE_STREAM_MAX_WINDOWS, PANE_STREAM_MAX_OUTPUT_BYTES, PANE_STREAM_MAX_OUTPUT_BASE64_CHARS, PANE_STREAM_MAX_SEED_BYTES, PANE_STREAM_MAX_SEED_BASE64_CHARS, PANE_STREAM_MAX_HELD_DELTAS, PANE_STREAM_MAX_LAYOUT_PANES, PANE_STREAM_MAX_GRID_CELLS, PANE_STREAM_MAX_INPUT_SEQUENCE, PaneStreamSemanticPaneIdSchemaZ, PaneStreamViewerModeSchemaZ, PaneSetSchemaZ, PaneStreamResumeCursorSchemaZ, PaneStreamManyPaneSelectionSchemaZ, PaneStreamLeaseRequestSchemaZ, PANE_STREAM_PANE_HELD_CLOSE_CODE, PaneStreamRedemptionTicketSchemaZ, PaneStreamLoopbackWebSocketUrlSchemaZ, PaneStreamIssueDescriptorSchemaZ, PaneStreamIssueErrorSchemaZ, PaneStreamIssueResultSchemaZ, PaneStreamIssueMutationRequestSchemaZ, BoundedIdentitySchemaZ, PaneStreamRedeemFrameSchemaZ, PANE_STREAM_INPUT_LIFETIME_CAPABILITY_VERSION, PANE_STREAM_INPUT_BYTES_CAPABILITY_VERSION, PANE_STREAM_BROWSER_ICON_CAPABILITY_VERSION, PANE_STREAM_READER_CAPABILITY_VERSION, PANE_STREAM_BROWSER_KIND_CAPABILITY_VERSION, PANE_STREAM_CHAT_BADGE_CAPABILITY_VERSION, PANE_STREAM_MANY_PANE_CAPABILITY_VERSION, PANE_STREAM_TOPOLOGY_IN_PLACE_CAPABILITY_VERSION, PANE_STREAM_READER_TOPOLOGY_BUNDLE_CAPABILITY_VERSION, PaneStreamInputLifetimeSchemaZ, PaneStreamInputFrameMetadataShape, PaneStreamInputFrameSchemaZ, PaneStreamConsumedFrameSchemaZ, PaneStreamTerminalDeliveryAckFrameSchemaZ, PaneStreamTerminalProjectionReceiptFrameSchemaZ, PaneStreamTerminalProjectionMaterializeFrameSchemaZ, PaneStreamTerminalDeliveryHistoryRequestFrameSchemaZ, PaneStreamTerminalDeliveryNackFrameSchemaZ, PaneStreamTerminalDeliveryVisibilityFrameSchemaZ, PaneStreamSemanticIntentFrameSchemaZ, PaneStreamViewportFrameSchemaZ, PaneStreamAuthorityRequestIdSchemaZ, PaneStreamAuthorityGenerationSchemaZ, PaneStreamPresenceFrameSchemaZ, PaneStreamActivityFrameSchemaZ, PaneStreamAuthorityRequestFrameSchemaZ, PaneStreamAuthorityReleaseFrameSchemaZ, SharedMonotonicMicrosSchemaZ, PaneStreamClockProbeFrameSchemaZ, PaneStreamTerminalGraphicsRequestFrameSchemaZ, PaneStreamTerminalGraphicsLocalReleaseFrameSchemaZ, PaneStreamTerminalCellPixelsFrameSchemaZ, PaneStreamClientFrameSchemaZ, Base64SchemaZ, ServerSeqSchemaZ, GridCellSchemaZ, CellCoordinateSchemaZ, PaneStreamReadyFrameSchemaZ, PaneStreamSeedBatchFrameSchemaZ, PaneStreamOutputFrameSchemaZ, PaneStreamCursorFrameSchemaZ, BoundedDisplayNameSchemaZ, PaneDisplayNameSourceSchemaZ, PaneStreamLayoutFrameSchemaZ, PaneStreamLayoutSnapshotV1FrameSchemaZ, PaneStreamLayoutSnapshotV2FrameSchemaZ, PaneStreamLayoutSnapshotFrameSchemaZ, PaneStreamFlowFrameSchemaZ, PaneStreamTopologyFrameSchemaZ, PaneStreamClosedFrameSchemaZ, PaneStreamInputAckFrameSchemaZ, PaneStreamClockProbeAckFrameSchemaZ, PaneStreamCausalCellProofFrameSchemaZ, PaneStreamCausalCellFailureFrameSchemaZ, PaneStreamTerminalDeliveryReadyFrameSchemaZ, PaneStreamTerminalDeliveryEnvelopeFrameSchemaZ, PaneStreamTerminalProjectionEnvelopeFrameSchemaZ, PaneStreamTerminalDeliveryChunkFrameSchemaZ, PaneStreamTerminalDeliveryFaultFrameSchemaZ, PANE_STREAM_PANE_FAULT_REASONS, PANE_STREAM_PANE_FAULT_MAX_RETRY_MS, PaneStreamPaneFaultFrameSchemaZ, PaneStreamTerminalGraphicsFrameSchemaZ, PaneStreamTerminalGraphicsBlobFrameSchemaZ, PaneStreamTerminalGraphicsLocalFrameSchemaZ, PaneStreamSemanticIntentAckFrameSchemaZ, PaneStreamViewportAckFrameSchemaZ, PaneStreamAuthoritySnapshotFrameSchemaZ, PaneStreamAuthorityReceiptFrameSchemaZ, PaneStreamErrorFrameCodeSchemaZ, PaneStreamErrorFrameSchemaZ, PaneStreamServerFrameSchemaZ;
 var init_pane_stream = __esm({
   "packages/contracts/src/pane-stream.ts"() {
     "use strict";
@@ -8177,6 +8177,7 @@ var init_pane_stream = __esm({
     PANE_STREAM_REDEEM_PATH = /* @__PURE__ */ (() => "/v2/terminal/pane-streams/redeem")();
     PANE_STREAM_WEBSOCKET_SUBPROTOCOL = /* @__PURE__ */ (() => "tmux-ide-pane-stream.v2")();
     PANE_STREAM_MAX_PANES = /* @__PURE__ */ (() => 24)();
+    PANE_STREAM_MAX_WINDOWS = /* @__PURE__ */ (() => WINDOW_LINK_MAX_LINKS)();
     PANE_STREAM_MAX_OUTPUT_BYTES = /* @__PURE__ */ (() => 256 * 1024)();
     PANE_STREAM_MAX_OUTPUT_BASE64_CHARS = /* @__PURE__ */ (() => Math.ceil(PANE_STREAM_MAX_OUTPUT_BYTES / 3) * 4)();
     PANE_STREAM_MAX_SEED_BYTES = /* @__PURE__ */ (() => 6 * 1024 * 1024)();
@@ -8529,7 +8530,7 @@ var init_pane_stream = __esm({
     PaneStreamLayoutSnapshotV1FrameSchemaZ = /* @__PURE__ */ (() => z54.object({
       type: z54.literal("layout-snapshot"),
       topologyEpoch: z54.number().int().nonnegative(),
-      layouts: z54.array(PaneStreamLayoutFrameSchemaZ).min(1).max(PANE_STREAM_MAX_PANES)
+      layouts: z54.array(PaneStreamLayoutFrameSchemaZ).min(1).max(PANE_STREAM_MAX_WINDOWS)
     }).strict().superRefine((snapshot2, context) => {
       const windows = /* @__PURE__ */ new Set();
       const panes = /* @__PURE__ */ new Set();
@@ -11167,7 +11168,7 @@ var init_terminal_graphics_compressed = __esm({
 
 // packages/contracts/src/terminal-runtime-inventory.ts
 import { z as z78 } from "zod";
-var TERMINAL_RUNTIME_INVENTORY_RESOURCE_VERSION, TerminalRuntimeInventoryProjectionV1SchemaZ, TerminalRuntimeInventoryWindowSchemaZ, TerminalRuntimeInventoryProjectionV2SchemaZ;
+var TERMINAL_RUNTIME_INVENTORY_RESOURCE_VERSION, TERMINAL_RUNTIME_INVENTORY_MAX_PANES, TerminalRuntimeInventoryProjectionV1SchemaZ, TerminalRuntimeInventoryWindowSchemaZ, TerminalRuntimeInventoryProjectionV2SchemaZ;
 var init_terminal_runtime_inventory = __esm({
   "packages/contracts/src/terminal-runtime-inventory.ts"() {
     "use strict";
@@ -11176,13 +11177,14 @@ var init_terminal_runtime_inventory = __esm({
     init_fleet_catalog();
     init_pane_appearance();
     TERMINAL_RUNTIME_INVENTORY_RESOURCE_VERSION = /* @__PURE__ */ (() => 1)();
+    TERMINAL_RUNTIME_INVENTORY_MAX_PANES = /* @__PURE__ */ (() => 256)();
     TerminalRuntimeInventoryProjectionV1SchemaZ = /* @__PURE__ */ (() => z78.object({
       workspaceName: DesktopWorkspaceNameSchemaZ,
       workspaceId: SemanticProductIdSchemaZ,
       sessionId: FleetSessionIdSchemaZ,
       /** Daemon-scoped revision observed by the terminal-runtime event lane. */
       resourceRevision: z78.number().int().nonnegative(),
-      semanticPaneIds: z78.array(TerminalAttachmentSemanticPaneIdSchemaZ).max(256).refine((values2) => new Set(values2).size === values2.length, "pane ids must be unique").refine(
+      semanticPaneIds: z78.array(TerminalAttachmentSemanticPaneIdSchemaZ).max(TERMINAL_RUNTIME_INVENTORY_MAX_PANES).refine((values2) => new Set(values2).size === values2.length, "pane ids must be unique").refine(
         (values2) => values2.every((value, index) => index === 0 || values2[index - 1] < value),
         "pane ids must be sorted"
       )
@@ -79083,6 +79085,39 @@ var init_compress_chunk = __esm({
   }
 });
 
+// packages/daemon/src/terminal/pane-stream/layout-snapshot-frame.ts
+function maxLayoutWindows(semanticWindowId) {
+  return semanticWindowId === null ? PANE_STREAM_MAX_PANES : PANE_STREAM_MAX_WINDOWS;
+}
+function layoutSnapshotFrame(facts) {
+  const parsed = PaneStreamLayoutSnapshotFrameSchemaZ.safeParse({
+    type: "layout-snapshot",
+    topologyEpoch: facts.topologyEpoch,
+    layouts: facts.layouts,
+    windowLinks: facts.windowLinks
+  });
+  if (!parsed.success) return null;
+  const frame = parsed.data;
+  const hasIcon = frame.layouts.some((layout) => layout.panes.some((pane) => pane.browserIcon));
+  if (!hasIcon || Buffer.byteLength(JSON.stringify(frame)) <= LAYOUT_SNAPSHOT_MAX_BYTES)
+    return frame;
+  return {
+    ...frame,
+    layouts: frame.layouts.map((layout) => ({
+      ...layout,
+      panes: layout.panes.map((pane) => pane.browserIcon ? { ...pane, browserIcon: null } : pane)
+    }))
+  };
+}
+var LAYOUT_SNAPSHOT_MAX_BYTES;
+var init_layout_snapshot_frame = __esm({
+  "packages/daemon/src/terminal/pane-stream/layout-snapshot-frame.ts"() {
+    "use strict";
+    init_src2();
+    LAYOUT_SNAPSHOT_MAX_BYTES = 1024 * 1024;
+  }
+});
+
 // packages/daemon/src/terminal/pane-stream/wire-ledger.ts
 function validBudget(budget2, owner) {
   if (!Number.isSafeInteger(budget2.maxOutstanding) || budget2.maxOutstanding <= 0 || !Number.isSafeInteger(budget2.resumeAt) || budget2.resumeAt < 0 || budget2.resumeAt > budget2.maxOutstanding) {
@@ -79364,13 +79399,13 @@ var init_pane_stream_websocket = __esm({
     init_src2();
     init_src2();
     init_pane_hold();
-    init_src2();
     init_log();
     init_src2();
     init_admission_util();
     init_registry2();
     init_terminal_delivery_observation_identity();
     init_lease_manager2();
+    init_layout_snapshot_frame();
     init_wire_ledger();
     PANE_STREAM_MAX_REDEMPTION_BYTES = 4 * 1024;
     PANE_STREAM_MAX_CONTROL_BYTES = 4 * 1024;
@@ -79570,7 +79605,16 @@ var init_pane_stream_websocket = __esm({
                 "pane-not-found",
                 "The panes are not exactly the panes of that window of the workspace session."
               );
-          }
+          } else if (
+            // Its layout would list more windows than such a stream may, so it would
+            // open only to close, each time. Refused, a client lists the session
+            // again and asks for one window (#1041).
+            request3.terminalDelivery !== void 0 && new Set(tiledPanes(described).map((pane) => pane.semanticWindowId)).size > maxLayoutWindows(null)
+          )
+            throw new PaneStreamAdmissionError(
+              "pane-not-found",
+              "The workspace session has too many windows for a stream without a window."
+            );
           const issued = await this.#leaseManager.issue(request3, {
             requestId,
             projectIdentity,
@@ -80448,9 +80492,10 @@ var init_pane_stream_websocket = __esm({
                 onAuthority: (snapshot2) => {
                   if (attempt !== layoutAttempt) return;
                   this.#recordDiagnosticLifecycle("pane-stream-layout-staged");
-                  if (snapshot2.layouts.length > PANE_STREAM_MAX_PANES) authorityMalformed = true;
-                  else if (!layoutActivated) stagedAuthority = snapshot2;
-                  else this.#onLayoutAuthority(snapshot2);
+                  if (layoutActivated) this.#onLayoutAuthority(snapshot2);
+                  else if (snapshot2.layouts.length > maxLayoutWindows(this.#descriptor.semanticWindowId))
+                    authorityMalformed = true;
+                  else stagedAuthority = snapshot2;
                 }
               });
             },
@@ -80462,12 +80507,11 @@ var init_pane_stream_websocket = __esm({
           }
           const authority3 = stagedAuthority;
           const stagedInitialFrames = authorityMalformed || authority3 === null || authority3.session !== this.#descriptor.sessionName || this.#descriptor.runtimeSessionId === null || authority3.runtimeSessionId !== this.#descriptor.runtimeSessionId || authority3.topologyEpoch < 0 ? null : this.#validateInitialLayout(authority3.layouts, expectedPaneIds);
-          if (!stagedInitialFrames || !PaneStreamLayoutSnapshotFrameSchemaZ.safeParse({
-            type: "layout-snapshot",
+          if (!stagedInitialFrames || !layoutSnapshotFrame({
             topologyEpoch: authority3?.topologyEpoch,
             layouts: stagedInitialFrames,
             windowLinks: authority3?.windowLinks
-          }).success) {
+          })) {
             await subscription.close().catch(() => void 0);
             this.#failTopologyChanged();
             return;
@@ -80539,12 +80583,12 @@ var init_pane_stream_websocket = __esm({
         }
         const authority2 = stagedAuthority;
         const initialFrames = authorityMalformed || authority2 === null || authority2.session !== this.#descriptor.sessionName || this.#descriptor.runtimeSessionId === null || authority2.runtimeSessionId !== this.#descriptor.runtimeSessionId || authority2.topologyEpoch < 0 ? null : this.#validateInitialLayout(authority2.layouts, expectedPaneIds);
-        if (!initialFrames || !PaneStreamLayoutSnapshotFrameSchemaZ.safeParse({
-          type: "layout-snapshot",
+        const initialSnapshot = initialFrames && layoutSnapshotFrame({
           topologyEpoch: authority2?.topologyEpoch,
           layouts: initialFrames,
           windowLinks: authority2?.windowLinks
-        }).success) {
+        });
+        if (!initialSnapshot) {
           await Promise.all(opened.map(({ delivery }) => delivery.close().catch(() => void 0)));
           this.#failTopologyChanged();
           return;
@@ -80558,12 +80602,7 @@ var init_pane_stream_websocket = __esm({
         this.#semanticLayouts.clear();
         for (const event of authority2.layouts)
           this.#semanticLayouts.set(event.semanticWindowId, event);
-        this.#sendFrame(null, {
-          type: "layout-snapshot",
-          topologyEpoch: authority2.topologyEpoch,
-          layouts: initialFrames,
-          windowLinks: authority2.windowLinks
-        });
+        this.#sendFrame(null, initialSnapshot);
         layoutActivated = true;
         this.#recordDiagnosticLifecycle("pane-stream-delivery-open");
         const visibleAtDelivery = new Set(
@@ -81414,12 +81453,8 @@ var init_pane_stream_websocket = __esm({
           void this.#reconcileTopology(snapshot2);
           return;
         }
-        if (!frames || windowChanged || !PaneStreamLayoutSnapshotFrameSchemaZ.safeParse({
-          type: "layout-snapshot",
-          topologyEpoch: snapshot2.topologyEpoch,
-          layouts: frames,
-          windowLinks: snapshot2.windowLinks
-        }).success) {
+        const frame = frames && !windowChanged ? layoutSnapshotFrame({ ...snapshot2, layouts: frames }) : null;
+        if (!frame) {
           this.#failTopologyChanged();
           return;
         }
@@ -81432,12 +81467,7 @@ var init_pane_stream_websocket = __esm({
         this.#semanticLayouts.clear();
         for (const event of snapshot2.layouts)
           this.#semanticLayouts.set(event.semanticWindowId, event);
-        this.#sendFrame(null, {
-          type: "layout-snapshot",
-          topologyEpoch: snapshot2.topologyEpoch,
-          layouts: frames,
-          windowLinks: snapshot2.windowLinks
-        });
+        this.#sendFrame(null, frame);
       }
       /** #806: the layout no longer shows this stream's window with exactly its panes. */
       #windowPaneSetChanged(snapshot2) {
@@ -81452,7 +81482,7 @@ var init_pane_stream_websocket = __esm({
       }
       /** The same session and runtime, a newer epoch, a layout a stream can carry. */
       #layoutAuthorityAdmissible(snapshot2) {
-        return snapshot2.session === this.#descriptor.sessionName && snapshot2.runtimeSessionId === this.#semanticRuntimeSessionId && snapshot2.topologyEpoch > this.#semanticTopologyEpoch && snapshot2.layouts.length <= PANE_STREAM_MAX_PANES;
+        return snapshot2.session === this.#descriptor.sessionName && snapshot2.runtimeSessionId === this.#semanticRuntimeSessionId && snapshot2.topologyEpoch > this.#semanticTopologyEpoch && snapshot2.layouts.length <= maxLayoutWindows(this.#descriptor.semanticWindowId);
       }
       #windowLinksAdmissible(snapshot2) {
         const previousLinks = this.#semanticWindowLinks;
@@ -81537,13 +81567,8 @@ var init_pane_stream_websocket = __esm({
         if (next.length === 0) return this.#topologyFailed("session has no panes");
         const frames = this.#validateInitialLayout(snapshot2.layouts, next);
         if (!frames) return "stale";
-        if (!PaneStreamLayoutSnapshotFrameSchemaZ.safeParse({
-          type: "layout-snapshot",
-          topologyEpoch: snapshot2.topologyEpoch,
-          layouts: frames,
-          windowLinks: snapshot2.windowLinks
-        }).success)
-          return this.#topologyFailed("layout snapshot invalid");
+        const frame = layoutSnapshotFrame({ ...snapshot2, layouts: frames });
+        if (!frame) return this.#topologyFailed("layout snapshot invalid");
         const window2 = this.#descriptor.semanticWindowId;
         let windowPanes = null;
         if (window2 !== null) {
@@ -81627,12 +81652,7 @@ var init_pane_stream_websocket = __esm({
           removed: removed.map((channel) => channel.semanticPaneId),
           added
         });
-        this.#sendFrame(null, {
-          type: "layout-snapshot",
-          topologyEpoch: snapshot2.topologyEpoch,
-          layouts: frames,
-          windowLinks: snapshot2.windowLinks
-        });
+        this.#sendFrame(null, frame);
         await this.#publishOpenedDeliveries(opened);
         if (faultUnopened)
           for (const { channel, error } of unopened) {
@@ -88963,6 +88983,15 @@ function floatingPaneIds(session) {
     )
   );
 }
+function assertOpenable(session) {
+  const tiled = session.panes.filter((pane) => pane.floating !== true).length;
+  if (tiled > TERMINAL_RUNTIME_INVENTORY_MAX_PANES) throw new TooManyPanesError(tiled);
+  if (tiled === 0) return;
+  const reasons = paneIdentities(session).flatMap(
+    ({ attachability }, index) => session.panes[index].floating === true ? [] : [attachability.status === "available" ? null : attachability.reason]
+  );
+  if (!reasons.includes(null)) throw new PanesUnavailableError(tiled, reasons[0]);
+}
 function projectTerminalRuntimeInventory(session, resourceRevision) {
   const shell = projectApplicationShellResource(session);
   const floating = floatingPaneIds(session);
@@ -89019,11 +89048,31 @@ function terminalRuntimeInventoryEnvelope(daemon, session, resourceRevision) {
     resource: projectTerminalRuntimeInventory(session, resourceRevision)
   };
 }
+var TooManyPanesError, PanesUnavailableError;
 var init_terminal_runtime_inventory2 = __esm({
   "packages/daemon/src/command-center/resources/terminal-runtime-inventory.ts"() {
     "use strict";
     init_src2();
     init_application_shell2();
+    TooManyPanesError = class extends Error {
+      constructor(count) {
+        super(`the session has ${count} panes, the limit is ${TERMINAL_RUNTIME_INVENTORY_MAX_PANES}`);
+        this.count = count;
+        this.name = "TooManyPanesError";
+      }
+      count;
+      limit = TERMINAL_RUNTIME_INVENTORY_MAX_PANES;
+    };
+    PanesUnavailableError = class extends Error {
+      constructor(count, reason) {
+        super(`none of the session's ${count} panes can be attached: ${reason}`);
+        this.count = count;
+        this.reason = reason;
+        this.name = "PanesUnavailableError";
+      }
+      count;
+      reason;
+    };
   }
 });
 
@@ -89072,6 +89121,11 @@ function failure(c, error) {
     return c.json({ error: { code: error.code } }, 409);
   if (error instanceof z134.ZodError || error instanceof SyntaxError || error instanceof TypeError)
     return c.json({ error: { code: "invalid-request" } }, 400);
+  if (error instanceof TooManyPanesError)
+    return c.json(
+      { error: { code: "too-many-panes", count: error.count, limit: error.limit } },
+      413
+    );
   const code2 = error?.code;
   logger.warn("tmux-server-routes", "request failed as server-unavailable", {
     method: c.req.method,
@@ -89080,6 +89134,8 @@ function failure(c, error) {
     ...typeof code2 === "string" ? { errorCode: code2.slice(0, 80) } : {},
     error: (error instanceof Error ? error.message : String(error)).slice(0, 300)
   });
+  if (error instanceof PanesUnavailableError)
+    return c.json({ error: { code: "panes-unavailable", reason: error.reason } }, 503);
   return c.json({ error: { code: "server-unavailable" } }, 503);
 }
 async function readTmuxServerSessionRows(owner, resolveSessionFavicon) {
@@ -89324,6 +89380,7 @@ function mountTmuxServerRoutes(app, options) {
           c.req.raw.signal
         );
         if (!snapshot2) return null;
+        assertOpenable(snapshot2);
         const inventory = projectTerminalRuntimeInventoryV2(snapshot2, 0);
         const selection = chooseAttachSelection(inventory, request3.preferredPane, request3.maxPanes);
         if (!selection)
@@ -89444,6 +89501,7 @@ function mountTmuxServerRoutes(app, options) {
           c.req.raw.signal
         );
         if (!snapshot2) return null;
+        assertOpenable(snapshot2);
         return v2 ? projectTerminalRuntimeInventoryV2(snapshot2, 0) : projectTerminalRuntimeInventory(snapshot2, 0);
       });
       return resource3 ? c.json({ version: v2 ? 2 : 1, server, resource: resource3 }) : c.json({ error: { code: "workspace-not-found" } }, 404);
