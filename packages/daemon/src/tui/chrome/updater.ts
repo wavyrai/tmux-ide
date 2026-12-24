@@ -179,7 +179,7 @@ export function enforcePaneChromeWindows(adoptedSessions: readonly string[]): vo
   const targets = paneChromeWindowTargetsFrom(listPaneChromeWindows(), adoptedSessions);
   for (const windowId of targets) {
     try {
-      overrideWindowOptions(windowId);
+      overrideWindowOptions(runTmux, windowId);
     } catch {
       // A window can disappear between the fleet probe and these writes. The
       // next tick repairs survivors; a closing window needs no repair.
@@ -193,7 +193,7 @@ export function clearPaneChromeWindows(sessions: readonly string[]): void {
   const targets = paneChromeWindowIdsFrom(listPaneChromeWindows(), sessions);
   for (const windowId of targets) {
     try {
-      restoreWindowOptions(windowId);
+      restoreWindowOptions(runTmux, windowId);
     } catch {
       // Same close-race as enforcement; disappearing windows are already clean.
     }

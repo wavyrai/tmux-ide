@@ -29,7 +29,11 @@ vi.mock("./lib/app-config.ts", async (original) => ({
   ...(await original<typeof import("./lib/app-config.ts")>()),
   loadAppConfig: () => ({ restore: prefs }),
 }));
-vi.mock("./tui/chrome/statusline.ts", () => ({ adoptSession: () => {} }));
+const adopted: string[] = [];
+vi.mock("./tui/chrome/statusline.ts", () => ({
+  adoptSession: (session: string) => adopted.push(session),
+}));
+vi.mock("./tui/chrome/updater.ts", () => ({ startUpdaterIfNeeded: () => {} }));
 const launched: string[] = [];
 vi.mock("./launch.ts", () => ({
   launch: async (dir: string) => {
@@ -82,6 +86,7 @@ let file = "";
 beforeEach(() => {
   calls.length = 0;
   launched.length = 0;
+  adopted.length = 0;
   failOn = null;
   prefs = { resumeAgents: false };
   dir = mkdtempSync(join(tmpdir(), "restore-fleet-"));
@@ -123,6 +128,24 @@ describe("restoreFleet", () => {
       resumeFromConfig: false,
     });
     expect(resumes()).toHaveLength(2);
+  });
+
+  it("gives the status bar back only to a session that showed it (#548)", async () => {
+    const snapshot = fleet();
+    const [api, web] = snapshot.sessions;
+    Object.assign(api!, { adopted: true, chrome: false });
+    Object.assign(web!, { adopted: true, chrome: true });
+    writeFileSync(file, JSON.stringify(snapshot));
+    await restoreFleet({ from: file, snapshotOnly: true });
+    expect(adopted).toEqual(["web"]);
+    expect(calls).toContainEqual(["set-option", "-t", "api", "@tmux_ide_adopted", "1"]);
+
+    // A snapshot of 2.9.32 or earlier does not say: adopt, as it did.
+    adopted.length = 0;
+    delete api!.chrome;
+    writeFileSync(file, JSON.stringify(snapshot));
+    await restoreFleet({ from: file, snapshotOnly: true });
+    expect(adopted).toEqual(["api", "web"]);
   });
 
   it("rebuilds the rest when one session fails, and lists the failure", async () => {
