@@ -24,6 +24,13 @@ import { hasSession, isProcessAlive, runTmux } from "@tmux-ide/tmux-bridge";
 import { ADOPTED_OPTION, CHIP_OPTION, UPDATER_SESSION, updaterSpawnArgv } from "./front-door.ts";
 import { DEFAULT_THEME, getAppConfig, type AppTheme } from "../../lib/app-config.ts";
 import {
+  forgetUpdater,
+  recordUpdater,
+  stopOtherUpdater,
+  UPDATER_PID_OPTION,
+} from "../../lib/chrome-updater-owner.ts";
+import {
+  getCurrentVersion,
   maybeCheckForUpdate,
   markUpdateNotified,
   type UpdateStatus,
@@ -84,8 +91,6 @@ export {
   updaterProbeArgv,
   updaterSpawnArgv,
 } from "./front-door.ts";
-/** Server option holding the running updater's pid (a lightweight single-owner guard). */
-export const UPDATER_PID_OPTION = "@tmux_ide_updater_pid";
 /** Default tick cadence — overridable via `updater.tickMs` in the app config. */
 export const TICK_MS = 2000;
 
@@ -671,13 +676,15 @@ export function updaterRunning(): boolean {
 }
 
 /**
- * Ensure the background updater is running: if the `_tmux-ide-chrome` session
+ * Ensure the background updater is running, in this version: one of another
+ * version is stopped first. If the `_tmux-ide-chrome` session
  * isn't up, start it detached running `tmux-ide chrome-updater`. `_`-internal
  * so it's hidden from the bar/switcher. Best-effort — a chrome failure must
  * never break adopt/launch.
  */
 export function startUpdaterIfNeeded(): void {
   try {
+    stopOtherUpdater(runTmux, getCurrentVersion());
     if (updaterRunning()) return;
     runTmux(updaterSpawnArgv());
   } catch {
@@ -715,7 +722,7 @@ function claimUpdater(): boolean {
   const existing = readUpdaterPid();
   if (existing !== null && existing !== process.pid && isProcessAlive(existing)) return false;
   try {
-    runTmux(["set-option", "-s", UPDATER_PID_OPTION, String(process.pid)]);
+    recordUpdater(runTmux, process.pid, getCurrentVersion());
   } catch {
     // if we can't record the pid, still run — the session-level guard suffices
   }
@@ -725,7 +732,7 @@ function claimUpdater(): boolean {
 /** Release ownership on shutdown (only if we still hold it). */
 function releaseUpdater(): void {
   try {
-    if (readUpdaterPid() === process.pid) runTmux(["set-option", "-s", "-u", UPDATER_PID_OPTION]);
+    if (readUpdaterPid() === process.pid) forgetUpdater(runTmux);
   } catch {
     // best-effort
   }

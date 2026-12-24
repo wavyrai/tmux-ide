@@ -2,6 +2,7 @@
  * Unit tests for the chrome updater's pure parts — the adopted-session parser
  * and the tick orchestration (with injected io, no live tmux).
  */
+import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
 import {
   adoptedSessionsFrom,
@@ -714,13 +715,17 @@ describe("createUnreachableCounter", () => {
 describe("updater argv builders (the app's async front door)", () => {
   it("probes with an exact-match has-session and spawns the loop detached", () => {
     expect(updaterProbeArgv()).toEqual(["has-session", "-t", `=${UPDATER_SESSION}`]);
-    expect(updaterSpawnArgv()).toEqual([
+    const cli = fileURLToPath(import.meta.url);
+    expect(updaterSpawnArgv(["/a node", cli])).toEqual([
       "new-session",
       "-d",
       "-s",
       UPDATER_SESSION,
-      "exec tmux-ide chrome-updater",
+      `exec '/a node' '${cli}' chrome-updater`,
     ]);
+    expect(updaterSpawnArgv(["/node", "/$bunfs/bin/cli.js"]).at(-1)).toBe(
+      "exec tmux-ide chrome-updater",
+    );
   });
 });
 
