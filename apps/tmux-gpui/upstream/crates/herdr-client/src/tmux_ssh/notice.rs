@@ -1,11 +1,12 @@
 //! Why a connection failed, in the words of the programs that know (#936): the
 //! last lines ssh wrote, and the end of the remote daemon's log when ssh got
 //! in but the daemon did not answer. Bounded, and redacted before it is kept.
-//! Anything can end up in a log file, so only the daemon's own lines are shown.
+//! Anything can end up in a log file, so only the daemon's own lines are shown,
+//! and for the errors of a daemon that can't start a text of the app's own.
 //! The log is only read (`tail`); nothing on the machine is started.
 use super::{
     ConnectionError, DiscoveryError, Error, RemoteDescriptor, RemoteFailure, SshTarget,
-    TransportError, command, discovery, redact,
+    TransportError, command, discovery, redact, startup,
 };
 use std::{
     fmt,
@@ -175,14 +176,20 @@ fn capped(text: &str, limit: usize) -> String {
 }
 /// The last lines the daemon's logger wrote (`packages/daemon/src/lib/log.ts`).
 /// Of each only the time, the level, the component and the message; every
-/// other field, and every other line, may hold anything and is dropped.
+/// other field, and every other line, may hold anything and is dropped, but
+/// for the known lines of a daemon that can't start (`startup`).
 fn entries(bytes: &[u8], known: &[&str]) -> Vec<String> {
-    let mut entries: Vec<String> = String::from_utf8_lossy(bytes)
-        .split('\n')
-        .rev()
-        .filter_map(|line| entry(line, known))
-        .take(LOG_LINES)
-        .collect();
+    let mut entries: Vec<String> = Vec::new();
+    for line in String::from_utf8_lossy(bytes).split('\n').rev() {
+        if entries.len() == LOG_LINES {
+            break;
+        }
+        // Its service starts it again and again: each reason shows once.
+        let startup = || startup::line(line).filter(|text| !entries.contains(text));
+        if let Some(entry) = entry(line, known).or_else(startup) {
+            entries.push(entry);
+        }
+    }
     entries.reverse();
     entries
 }

@@ -38,6 +38,8 @@ mod machine;
 mod notice;
 #[cfg(unix)]
 mod redact;
+#[cfg(unix)]
+mod startup;
 #[cfg(all(test, unix))]
 pub(crate) use machine::TIMEOUTS;
 #[cfg(unix)]

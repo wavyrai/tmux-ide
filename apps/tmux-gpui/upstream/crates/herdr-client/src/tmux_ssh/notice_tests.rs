@@ -307,6 +307,24 @@ fn only_the_daemons_own_log_lines_are_read_and_only_four_of_their_fields() {
     let shown = entries(line.to_string().as_bytes(), &[]).remove(0);
     assert!(shown.chars().count() < LINE + 80, "{shown}");
 }
+/// #936: a daemon that can't start prints plain text, over and over.
+#[test]
+fn a_daemon_that_cannot_start_says_why_once() {
+    let missing = r#"{"version":1,"error":{"code":"daemon-missing"}}"#;
+    let machine = Machine::new(missing, "exit 1");
+    let log = format!(
+        "{}{}",
+        logged("info", "started"),
+        "Port 4111 is already in use\nhunter2\n".repeat(20)
+    );
+    machine.write(".tmux-ide/service.stderr.log", &log);
+    assert_eq!(
+        machine.connect().notice().unwrap().text(),
+        "The end of the log on that machine:\n\
+         2026-10-25T02:03:04Z info daemon-lifecycle: started\n\
+         Port 4111 is already in use on that machine, so Tmux IDE couldn't start there. Stop what uses the port, then start Tmux IDE there again."
+    );
+}
 /// A log with nothing of the daemon's own in it: where it is, not what it says.
 #[test]
 fn a_log_with_other_text_only_is_named_and_not_shown() {
@@ -314,7 +332,7 @@ fn a_log_with_other_text_only_is_named_and_not_shown() {
     let machine = Machine::new(missing, "exit 1");
     machine.write(
         ".tmux-ide/service.stderr.log",
-        "Port 4111 is already in use\n",
+        "Port 4111 is already in use by hunter2\n",
     );
     let text = machine.connect().notice().unwrap().text();
     assert!(!text.contains("4111"), "{text}");
