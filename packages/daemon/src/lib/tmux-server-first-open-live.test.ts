@@ -22,11 +22,11 @@ afterEach(async () => {
 });
 
 /** A session of `panes` panes, four to a window, that tmux-ide has never opened. */
-async function fixture(panes: number) {
+async function fixture(panes: number, directory = "a-project-directory-of-usual-length") {
   const root = realpathSync(mkdtempSync("/tmp/tmux-first-open-"));
   const tmux = realpathSync(found);
   const socket = join(root, "s");
-  const project = join(root, "a-project-directory-of-usual-length");
+  const project = join(root, directory);
   mkdirSync(project, { recursive: true });
   const run = (...args: string[]) =>
     execFileSync(tmux, ["-S", socket, "-f", "/dev/null", ...args], {
@@ -126,8 +126,8 @@ describe.skipIf(!found).sequential("the first open of a session", () => {
       );
   }, 120_000);
 
-  it("opens 200 panes the first time (#1041)", async () => {
-    const { attach } = await fixture(200);
+  it("opens 200 panes in a deep directory the first time (#1041)", async () => {
+    const { attach } = await fixture(200, "deep-directory-name/".repeat(12));
     const { status, body } = await attach();
     expect(status, JSON.stringify(body)).toBe(200);
     expect(body.issue.status).toBe("issued");

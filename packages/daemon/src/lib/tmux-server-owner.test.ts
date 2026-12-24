@@ -1,3 +1,4 @@
+import { paneReadOf } from "../../test-support/tmux-shared-pane-read.ts";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
@@ -91,11 +92,9 @@ it("adopts spaced native names without poisoning healthy strict terminal invento
             .map((name, i) => [name, `$${i}`, "tmux-ide-session-v2"].join(separator))
             .join("\n"),
         };
-      const id = command.argv[command.argv.indexOf("-t") + 1];
-      const i = Number(id?.slice(1));
-      return {
-        status: "ok",
-        stdout: [
+      const row = (id: string) => {
+        const i = Number(id.slice(1));
+        return [
           names[i],
           `$${i}`,
           `@${i}`,
@@ -118,8 +117,9 @@ it("adopts spaced native names without poisoning healthy strict terminal invento
           "",
           "",
           "tmux-ide-pane-v2",
-        ].join(separator),
+        ].join(separator);
       };
+      return { status: "ok", stdout: paneReadOf(command.argv, row) };
     },
   };
   const inventory = await discoverWorkspaceRegistryTerminalInventory(registry, runner);

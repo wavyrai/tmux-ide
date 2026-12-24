@@ -76715,7 +76715,7 @@ function readErrorCode(error) {
 }
 function pinnedReadRunner(authority2, execute2) {
   return Object.freeze({
-    async run(command3, signal) {
+    async run(command3, signal, maxOutputBytes = MAX_TMUX_OUTPUT_BYTES2) {
       if (command3.executable !== "tmux" || signal?.aborted) return { status: "failed" };
       try {
         const guarded2 = authority2.nativeServerIdentity ? fenceNativeTmuxCommand(command3.argv, authority2.nativeServerIdentity) : null;
@@ -76728,7 +76728,7 @@ function pinnedReadRunner(authority2, execute2) {
           {
             cwd: authority2.trustedCwd,
             env: authority2.environment,
-            maxBuffer: MAX_TMUX_OUTPUT_BYTES2,
+            maxBuffer: maxOutputBytes,
             timeoutMs: TERMINAL_ATTACHMENT_TMUX_COMMAND_TIMEOUT_MS,
             ...signal ? { signal } : {}
           }
@@ -76736,10 +76736,12 @@ function pinnedReadRunner(authority2, execute2) {
         const value = guarded2 ? guarded2.verify(String(stdout)) : String(stdout);
         if (authority2.namedSocketFence && !authority2.namedSocketFence.isPinned())
           await authority2.namedSocketFence.resolveAsync(signal);
-        if (value.includes("\0") || Buffer.byteLength(value, "utf8") > MAX_TMUX_OUTPUT_BYTES2)
-          return { status: "failed" };
+        if (value.includes("\0")) return { status: "failed" };
+        if (Buffer.byteLength(value, "utf8") > maxOutputBytes) return { status: "output-limit" };
         return { status: "ok", stdout: value };
       } catch (error) {
+        if (error?.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER")
+          return { status: "output-limit" };
         const code2 = readErrorCode(error);
         if (code2 === "SESSION_NOT_FOUND") return { status: "not-found" };
         if (code2 === "ENVIRONMENT_VARIABLE_NOT_FOUND") return { status: "variable-not-found" };
@@ -76748,8 +76750,8 @@ function pinnedReadRunner(authority2, execute2) {
     }
   });
 }
-function strictLines2(stdout, maximum) {
-  if (typeof stdout !== "string" || stdout.includes("\0") || Buffer.byteLength(stdout, "utf8") > MAX_TMUX_OUTPUT_BYTES2) {
+function strictLines2(stdout, maximum, maximumBytes = MAX_TMUX_OUTPUT_BYTES2) {
+  if (typeof stdout !== "string" || stdout.includes("\0") || Buffer.byteLength(stdout, "utf8") > maximumBytes) {
     throw new NativeTerminalAttachmentRuntimeError("invalid-tmux-output");
   }
   const normalized = stdout.replace(/(?:\r?\n)+$/u, "");
@@ -76904,8 +76906,8 @@ async function awaitInventoryUnlessAborted(promise, signal) {
     signal.removeEventListener("abort", onAbort);
   }
 }
-async function requiredTmuxResult(runner, argv, signal) {
-  const result2 = await runner.run({ executable: "tmux", argv }, signal);
+async function requiredTmuxResult(runner, argv, signal, maxOutputBytes) {
+  const result2 = await runner.run({ executable: "tmux", argv }, signal, maxOutputBytes);
   if (result2.status === "not-found") return null;
   if (result2.status !== "ok") {
     throw new NativeTerminalAttachmentRuntimeError(
@@ -76941,7 +76943,7 @@ function parsePaneSnapshot(stdout, expected) {
   const panes = [];
   const runtimeIds = /* @__PURE__ */ new Map();
   const links = /* @__PURE__ */ new Map();
-  for (const line of strictLines2(stdout, MAX_DISCOVERED_PANES)) {
+  for (const line of strictLines2(stdout, MAX_DISCOVERED_PANES, MAX_INVENTORY_OUTPUT_BYTES)) {
     const fields = line.split(WIRE_SEPARATOR);
     if (fields.length !== 22 || fields[21] !== PANE_WIRE_SENTINEL) {
       throw new NativeTerminalAttachmentRuntimeError("invalid-tmux-output");
@@ -77038,6 +77040,96 @@ function parsePaneSnapshot(stdout, expected) {
     )
   };
 }
+function eachSessionRead(runner, signal) {
+  return async (sessions) => {
+    const read = /* @__PURE__ */ new Map();
+    for (const { id: id2 } of sessions) {
+      const argv = ["list-panes", "-s", "-t", id2, "-F", PANE_FORMAT];
+      const rows = await requiredTmuxResult(runner, argv, signal, MAX_INVENTORY_OUTPUT_BYTES);
+      if (rows !== null) read.set(id2, rows);
+    }
+    return read;
+  };
+}
+function sharedSessionRead(runner, signal) {
+  return async (sessions) => {
+    const wanted = new Set(sessions.map(({ id: id2 }) => id2));
+    const numbers = sessions.map(({ id: id2 }) => id2.slice(1)).join("|");
+    const filter = `#{m/r:^[$](${numbers})$,#{session_id}}`;
+    const argv = ["list-panes", "-a", "-f", filter, "-F", PANE_FORMAT];
+    const result2 = await runner.run(
+      { executable: "tmux", argv },
+      signal,
+      MAX_INVENTORY_OUTPUT_BYTES
+    );
+    if (result2.status === "output-limit") throw new SharedReadOutputLimit();
+    if (result2.status !== "ok")
+      throw new NativeTerminalAttachmentRuntimeError(
+        "discovery-failed",
+        `tmux-command-${result2.status}`
+      );
+    const rows = /* @__PURE__ */ new Map();
+    for (const line of result2.stdout.split("\n")) {
+      if (line === "") continue;
+      const id2 = line.split(WIRE_SEPARATOR, 2)[1];
+      if (id2 === void 0 || !RUNTIME_SESSION_ID.test(id2))
+        throw new NativeTerminalAttachmentRuntimeError("invalid-tmux-output");
+      if (!wanted.has(id2)) continue;
+      const own = rows.get(id2);
+      if (own) own.push(line);
+      else rows.set(id2, [line]);
+    }
+    return new Map([...rows].map(([id2, lines]) => [id2, lines.join("\n")]));
+  };
+}
+function sameTopology(first, second) {
+  return first.linksProof === second.linksProof && first.panes.length === second.panes.length && first.panes.every(
+    (pane, index) => TOPOLOGY_PROOF_KEYS.every((key2) => pane[key2] === second.panes[index][key2])
+  );
+}
+async function settledSessionPanes(sessions, read) {
+  const settled = /* @__PURE__ */ new Map();
+  if (sessions.length === 0) return settled;
+  const first = await read(sessions);
+  let moving = sessions.flatMap((identity4) => {
+    const rows = first.get(identity4.id);
+    return rows === void 0 ? [] : [{ identity: identity4, previous: parsePaneSnapshot(rows, identity4) }];
+  });
+  for (let attempt = 0; attempt < INVENTORY_FENCE_ATTEMPTS && moving.length > 0; attempt += 1) {
+    if (attempt > 0) await settleDelay(attempt);
+    const again = await read(moving.map(({ identity: identity4 }) => identity4));
+    moving = moving.flatMap(({ identity: identity4, previous }) => {
+      const rows = again.get(identity4.id);
+      if (rows === void 0)
+        throw new NativeTerminalAttachmentRuntimeError(
+          "discovery-failed",
+          "session-vanished-mid-read"
+        );
+      const next = parsePaneSnapshot(rows, identity4);
+      if (!sameTopology(previous, next)) return [{ identity: identity4, previous: next }];
+      settled.set(identity4.name, next.panes);
+      return [];
+    });
+  }
+  if (moving.length > 0)
+    throw new NativeTerminalAttachmentRuntimeError("discovery-failed", "topology-not-settled");
+  return settled;
+}
+async function settledPanesBySession(sessions, runner, signal) {
+  if (sessions.length > 1) {
+    try {
+      return await settledSessionPanes(sessions, sharedSessionRead(runner, signal));
+    } catch (error) {
+      if (!(error instanceof SharedReadOutputLimit)) throw error;
+    }
+  }
+  const panes = /* @__PURE__ */ new Map();
+  for (const session of sessions) {
+    const own = await settledSessionPanes([session], eachSessionRead(runner, signal));
+    for (const [name, facts] of own) panes.set(name, facts);
+  }
+  return panes;
+}
 async function discoverWorkspaceRegistryTerminalInventory(registry, runner, signal) {
   const workspaces = registry.list();
   if (workspaces.length > MAX_DISCOVERED_WORKSPACES) {
@@ -77050,45 +77142,11 @@ async function discoverWorkspaceRegistryTerminalInventory(registry, runner, sign
   const liveSessions2 = await liveSessionIdentities(runner, signal);
   const byName = new Map(liveSessions2.map((session) => [session.name, session]));
   const uniqueSessionNames = new Set(workspaces.map((workspace) => workspace.sessionName));
-  const bySessionName = /* @__PURE__ */ new Map();
-  for (const sessionName of uniqueSessionNames) {
-    const identity4 = byName.get(sessionName);
-    if (!identity4) continue;
-    const argv = ["list-panes", "-s", "-t", identity4.id, "-F", PANE_FORMAT];
-    const before = await requiredTmuxResult(runner, argv, signal);
-    if (before === null) continue;
-    const proofKeys = [
-      "sessionName",
-      "sessionId",
-      "windowId",
-      "runtimePaneId",
-      "windowPaneCount",
-      "sessionWindowCount",
-      "semanticPaneId",
-      "windowStamp",
-      "index"
-    ];
-    const matches = (first, second) => first.linksProof === second.linksProof && first.panes.length === second.panes.length && first.panes.every(
-      (pane, index) => proofKeys.every((key2) => pane[key2] === second.panes[index][key2])
-    );
-    let previous = parsePaneSnapshot(before, identity4);
-    let stable = null;
-    for (let attempt = 0; attempt < INVENTORY_FENCE_ATTEMPTS && !stable; attempt += 1) {
-      if (attempt > 0) await settleDelay(attempt);
-      const after = await requiredTmuxResult(runner, argv, signal);
-      if (after === null)
-        throw new NativeTerminalAttachmentRuntimeError(
-          "discovery-failed",
-          "session-vanished-mid-read"
-        );
-      const next = parsePaneSnapshot(after, identity4);
-      if (matches(previous, next)) stable = next;
-      else previous = next;
-    }
-    if (!stable)
-      throw new NativeTerminalAttachmentRuntimeError("discovery-failed", "topology-not-settled");
-    bySessionName.set(sessionName, stable.panes);
-  }
+  const bySessionName = await settledPanesBySession(
+    [...uniqueSessionNames].flatMap((name) => byName.get(name) ?? []),
+    runner,
+    signal
+  );
   const panes = [];
   for (const workspace of workspaces) {
     for (const pane of bySessionName.get(workspace.sessionName) ?? []) {
@@ -77151,7 +77209,7 @@ async function enumerateStartupMarkedViews(executor) {
 function createNativeTerminalAttachmentRuntime(options) {
   return new NativeTerminalAttachmentRuntime(options);
 }
-var MAX_TMUX_OUTPUT_BYTES2, TERMINAL_ATTACHMENT_TMUX_COMMAND_TIMEOUT_MS, STARTUP_ORPHAN_ENUMERATION_ATTEMPTS, MAX_DISCOVERED_WORKSPACES, MAX_DISCOVERED_PANES, MAX_GEOMETRY_CLIENTS, SAFE_SESSION_NAME, SAFE_TERMINAL_VALUE2, SAFE_COLOR_TERMINAL_VALUE, SAFE_LOCALE_VALUE2, INTEGER, VIEW_MISMATCH, SESSION_WIRE_SENTINEL, PANE_WIRE_SENTINEL, WIRE_SEPARATOR, RUNTIME_SESSION_ID, RUNTIME_WINDOW_ID, RUNTIME_PANE_ID2, ERROR_MESSAGES5, NativeTerminalAttachmentRuntimeError, nativeTerminalAttachmentRuntimeConstructions, SESSION_FORMAT2, PANE_FORMAT, INVENTORY_FENCE_ATTEMPTS, INVENTORY_STALE_RETRIES, settleDelay, NativeTerminalAttachmentGeometryResolver, WorkspaceTerminalInventoryRuntime, NativeTerminalAttachmentRuntime;
+var MAX_TMUX_OUTPUT_BYTES2, MAX_INVENTORY_OUTPUT_BYTES, TERMINAL_ATTACHMENT_TMUX_COMMAND_TIMEOUT_MS, STARTUP_ORPHAN_ENUMERATION_ATTEMPTS, MAX_DISCOVERED_WORKSPACES, MAX_DISCOVERED_PANES, MAX_GEOMETRY_CLIENTS, SAFE_SESSION_NAME, SAFE_TERMINAL_VALUE2, SAFE_COLOR_TERMINAL_VALUE, SAFE_LOCALE_VALUE2, INTEGER, VIEW_MISMATCH, SESSION_WIRE_SENTINEL, PANE_WIRE_SENTINEL, WIRE_SEPARATOR, RUNTIME_SESSION_ID, RUNTIME_WINDOW_ID, RUNTIME_PANE_ID2, ERROR_MESSAGES5, NativeTerminalAttachmentRuntimeError, nativeTerminalAttachmentRuntimeConstructions, SESSION_FORMAT2, PANE_FORMAT, INVENTORY_FENCE_ATTEMPTS, INVENTORY_STALE_RETRIES, settleDelay, SharedReadOutputLimit, TOPOLOGY_PROOF_KEYS, NativeTerminalAttachmentGeometryResolver, WorkspaceTerminalInventoryRuntime, NativeTerminalAttachmentRuntime;
 var init_native_runtime = __esm({
   "packages/daemon/src/terminal/attachments/native-runtime.ts"() {
     "use strict";
@@ -77169,6 +77227,7 @@ var init_native_runtime = __esm({
     init_semantic_pane_catalog();
     init_tmux_view_executor();
     MAX_TMUX_OUTPUT_BYTES2 = 128 * 1024;
+    MAX_INVENTORY_OUTPUT_BYTES = 1024 * 1024;
     TERMINAL_ATTACHMENT_TMUX_COMMAND_TIMEOUT_MS = 5e3;
     STARTUP_ORPHAN_ENUMERATION_ATTEMPTS = 2;
     MAX_DISCOVERED_WORKSPACES = 128;
@@ -77243,6 +77302,19 @@ var init_native_runtime = __esm({
     INVENTORY_FENCE_ATTEMPTS = 4;
     INVENTORY_STALE_RETRIES = 4;
     settleDelay = (attempt) => new Promise((resolve47) => setTimeout(resolve47, 25 * 2 ** (attempt - 1)));
+    SharedReadOutputLimit = class extends Error {
+    };
+    TOPOLOGY_PROOF_KEYS = [
+      "sessionName",
+      "sessionId",
+      "windowId",
+      "runtimePaneId",
+      "windowPaneCount",
+      "sessionWindowCount",
+      "semanticPaneId",
+      "windowStamp",
+      "index"
+    ];
     NativeTerminalAttachmentGeometryResolver = class {
       #catalog;
       #runner;
