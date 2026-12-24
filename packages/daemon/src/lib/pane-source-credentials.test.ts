@@ -100,6 +100,110 @@ describe("PaneSourceCredentialAuthority", () => {
     expect(authority.resolve(credential, "alpha", "semantic-1")).toBe("semantic-1");
   });
 
+  describe("an async pass that another one overtakes", () => {
+    /** Panes with stamps, their installed tokens, and a hook after each async tmux command. */
+    function fixture(count: number) {
+      const panes = new Map(
+        Array.from({ length: count }, (_, index) => [`%${index}`, "alpha"] as const),
+      );
+      const tokens = new Map<string, string>();
+      const run = vi.fn((args: readonly string[]): string => {
+        if (args[0] === "list-panes")
+          return [...panes]
+            .filter(([, session]) => `=${session}` === args[3])
+            .map(([pane]) => `${pane}\tpane.${pane.slice(1)}\t${tokens.get(pane) ?? ""}`)
+            .join("\n");
+        tokens.set(args[3]!, args[5]!);
+        return "";
+      });
+      const calls: string[] = [];
+      let after = (_call: number): void => undefined;
+      const authority = new PaneSourceCredentialAuthority({
+        run,
+        runAsync: async (args) => {
+          const output = tmuxCommandsOf(args).map(run).join("");
+          calls.push(args[0] === "list-panes" ? "list" : "set");
+          after(calls.length);
+          return output;
+        },
+      });
+      const binding = (pane: string, token = tokens.get(pane)) =>
+        authority.resolveBinding(token, panes.get(pane) ?? "alpha", undefined);
+      return {
+        ...{ panes, tokens, run, calls, authority, binding },
+        afterCall: (hook: typeof after) => (after = hook),
+      };
+    }
+
+    it.each([
+      ["its listing", 1, 1, ["list", "list"]],
+      ["its only batch", 1, 2, ["list", "set", "list"]],
+      ["the first of its batches", 200, 2, ["list", "set", "list"]],
+    ])(
+      "leaves the newer tokens alone when that happens after %s",
+      async (_when, count, call, expected) => {
+        const f = fixture(count);
+        let newer = new Map<string, string>();
+        f.afterCall((done) => {
+          if (done !== call) return;
+          f.authority.reconcileSession("alpha");
+          newer = new Map(f.tokens);
+        });
+        await f.authority.reconcileSessionAsync("alpha");
+        expect(f.calls).toEqual(expected);
+        expect(f.tokens).toEqual(newer);
+        for (const pane of f.panes.keys()) expect(f.binding(pane)?.runtimePaneId, pane).toBe(pane);
+        expect(f.tokens).toEqual(newer);
+      },
+    );
+
+    it("tries three times and then leaves the grants to the passes that overtook it", async () => {
+      const f = fixture(1);
+      f.afterCall(() => f.authority.reconcileSession("alpha"));
+      await f.authority.reconcileSessionAsync("alpha");
+      expect(f.calls).toEqual(["list", "list", "list"]);
+      expect(f.binding("%0")?.runtimePaneId).toBe("%0");
+    });
+
+    it("stops between batches when it is aborted, and grants none of its tokens", async () => {
+      const f = fixture(200);
+      const controller = new AbortController();
+      f.afterCall((done) => {
+        if (done === 2) controller.abort();
+      });
+      await expect(f.authority.reconcileSessionAsync("alpha", controller.signal)).rejects.toThrow();
+      expect(f.calls).toEqual(["list", "set"]);
+      expect(f.tokens.size).toBeGreaterThan(0);
+      for (const pane of f.tokens.keys()) expect(f.binding(pane)).toBeNull();
+    });
+
+    it("revokes the token it replaces", async () => {
+      const f = fixture(1);
+      await f.authority.reconcileSessionAsync("alpha");
+      const first = f.tokens.get("%0")!;
+      f.tokens.set("%0", "tampered-by-same-user-process");
+      await f.authority.reconcileSessionAsync("alpha");
+      expect(f.binding("%0")?.runtimePaneId).toBe("%0");
+      expect(f.binding("%0", first)).toBeNull();
+    });
+
+    it("revokes a closed pane's token by itself, and no other session's", async () => {
+      const f = fixture(2);
+      f.panes.set("%9", "beta");
+      await f.authority.reconcileSessionAsync("alpha");
+      await f.authority.reconcileSessionAsync("beta");
+      f.panes.delete("%0");
+      await f.authority.reconcileSessionAsync("alpha");
+      f.run.mockClear();
+      expect(f.binding("%0")).toBeNull();
+      // Refused as unknown, not after another look at tmux.
+      expect(f.run).not.toHaveBeenCalled();
+      const beta = f.tokens.get("%9");
+      expect(f.binding("%9")?.runtimePaneId).toBe("%9");
+      expect(f.tokens.get("%9")).toBe(beta);
+    });
+  });
+
   it("mints exact pane grants, revokes churn, and invalidates on generation restart", () => {
     let topology: ReadonlyArray<readonly [string, string]> = [
       ["%1", "pane.editor"],

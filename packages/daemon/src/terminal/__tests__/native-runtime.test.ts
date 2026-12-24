@@ -497,6 +497,57 @@ describe("workspace-registry semantic pane discovery", () => {
     },
   );
 
+  it("fences two linked windows changing places between inventory snapshots", async () => {
+    // The panes come in the same order and carry the same facts: only which
+    // window each index shows tells the two readings apart.
+    const { registry } = createRegistry("workspace.alpha", "session-a");
+    const shared = { windowId: "@1", paneId: "%1", stamp: "pane.one", windowStamp: "window.one" };
+    const other = { windowId: "@2", paneId: "%2", stamp: "pane.two", windowStamp: "window.two" };
+    const snapshot = (...windows: (typeof shared)[]) =>
+      windows
+        .map((window, windowIndex) =>
+          paneWire("session-a", {
+            ...{ ...window, windows: 3, windowIndex },
+            ...{ windowActive: windowIndex === 0, paneActive: true },
+          }),
+        )
+        .join("\n");
+    let reads = 0;
+    const base = inventoryRunner("session-a", "").runner;
+    const runner: TmuxAttachmentCommandRunner = {
+      run(command) {
+        if (command.argv[0] !== "list-panes") return base.run(command);
+        reads++;
+        return {
+          status: "ok",
+          stdout: reads % 2 ? snapshot(shared, other, shared) : snapshot(shared, shared, other),
+        };
+      },
+    };
+    await expect(
+      discoverWorkspaceRegistryTerminalInventory(registry, runner),
+    ).rejects.toMatchObject({ code: "discovery-failed" });
+  });
+
+  it("fences a window stamp that changes between inventory snapshots", async () => {
+    const { registry } = createRegistry("workspace.alpha", "session-a");
+    let reads = 0;
+    const base = inventoryRunner("session-a", "").runner;
+    const runner: TmuxAttachmentCommandRunner = {
+      run(command) {
+        if (command.argv[0] !== "list-panes") return base.run(command);
+        reads++;
+        return {
+          status: "ok",
+          stdout: paneWire("session-a", { windowStamp: reads % 2 ? "window.one" : "window.two" }),
+        };
+      },
+    };
+    await expect(
+      discoverWorkspaceRegistryTerminalInventory(registry, runner),
+    ).rejects.toMatchObject({ code: "discovery-failed" });
+  });
+
   it("fences link-index replacement between inventory snapshots", async () => {
     const { registry } = createRegistry("workspace.alpha", "session-a");
     let reads = 0;
