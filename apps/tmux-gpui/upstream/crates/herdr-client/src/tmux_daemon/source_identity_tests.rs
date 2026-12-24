@@ -153,6 +153,21 @@ fn a_name_that_moved_does_not_join_the_old_machines_new_tunnel() {
     let second = open(&spark, None);
     assert_ne!(discover(&moved).ok(), Some(second));
 }
+/// Nor does a name that ssh says nothing about any more.
+#[test]
+fn a_name_without_an_answer_does_not_join_a_tunnel_it_never_used() {
+    let names = Names::new();
+    names.lead("box", "one");
+    names.lead("spark", "one");
+    let (silent, spark) = (names.source("box"), names.source("spark"));
+    let first = open(&spark, None);
+    assert_eq!(discover(&silent).unwrap(), first);
+    std::fs::remove_file(names.0.join(format!("box-{}", names.id()))).unwrap();
+    assert_eq!(discover(&silent).unwrap(), first, "it used this one");
+    drop_link(&spark);
+    let second = open(&spark, None);
+    assert_ne!(discover(&silent).ok(), Some(second));
+}
 /// Whatever ssh's config said, a source that proved one machine never rides
 /// another's tunnel until a person says so.
 #[test]
