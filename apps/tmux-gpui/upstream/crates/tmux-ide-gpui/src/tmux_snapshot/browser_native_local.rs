@@ -973,6 +973,9 @@ mod reconnect_live_tests;
 #[cfg(test)]
 #[path = "browser_native_local_restart_live_tests.rs"]
 mod restart_live_tests;
+#[cfg(all(test, unix))]
+#[path = "browser_native_local_ssh_failure_tests.rs"]
+mod ssh_failure_tests;
 #[cfg(test)]
 #[path = "browser_native_local_tests.rs"]
 mod tests;

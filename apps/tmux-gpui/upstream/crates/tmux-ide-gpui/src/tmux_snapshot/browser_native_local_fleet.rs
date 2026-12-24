@@ -40,7 +40,7 @@ pub(super) struct Gate {
     catalogs: BTreeMap<String, FleetCatalog>,
     agent_groups: BTreeMap<String, bool>,
     failed: BTreeSet<String>,
-    /// Why a failed machine needs the user, for its row (#935).
+    /// Why a failed machine failed, for its row (#935, #936).
     reasons: BTreeMap<String, fleet::Diagnostic>,
     selections: BTreeMap<String, Selection>,
     pending: Option<(u64, String, CatalogTarget)>,
@@ -234,15 +234,12 @@ impl Gate {
             Err(error) => {
                 self.recovery
                     .failed(&event.route_id, event.incarnation, &error, Instant::now());
-                #[cfg(unix)]
                 let explained = match fleet::Diagnostic::of(&error) {
                     Some(reason) => {
                         self.reasons.insert(event.route_id.clone(), reason.clone()) != Some(reason)
                     }
                     None => self.reasons.remove(&event.route_id).is_some(),
                 };
-                #[cfg(not(unix))]
-                let explained = false;
                 self.failed.insert(event.route_id) || explained
             }
         }

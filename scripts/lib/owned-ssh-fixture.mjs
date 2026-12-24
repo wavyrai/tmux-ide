@@ -560,6 +560,8 @@ export async function createOwnedSshFixture({
   jump = false,
   missingPath = false,
   publicDiscoveryCli = null,
+  // Also runs the app's read of the service log, in the private home (#936).
+  logTail = false,
   handshake,
   handshakeTimeoutMs = 6000,
   processes,
@@ -719,7 +721,7 @@ export async function createOwnedSshFixture({
     write("home/.zshenv", "export TMUX_IDE_D11_PRIVATE_SHELL=1\n");
     write(
       "dispatch.mjs",
-      `import{spawn}from'node:child_process';if(process.env.TMUX_IDE_D11_PRIVATE_SHELL!=='1'||!${JSON.stringify([remoteTmuxIdeCommand("discover"), nativeDiscoverCommand])}.includes(process.env.SSH_ORIGINAL_COMMAND)||process.env.HOME!==${JSON.stringify(join(root, "home"))}||process.env.ZDOTDIR!==${JSON.stringify(join(root, "home"))}||process.env.PATH!==${JSON.stringify(join(root, missingPath ? "empty" : "bin"))})process.exit(64);const c=spawn('tmux-ide',['remote-daemon-info','--json'],{stdio:'inherit',env:{HOME:process.env.HOME,ZDOTDIR:process.env.ZDOTDIR,PATH:process.env.PATH}});c.on('error',()=>{process.exitCode=127;});c.on('exit',(code)=>{process.exitCode=code??1;});\n`,
+      `import{spawn}from'node:child_process';const asked=process.env.SSH_ORIGINAL_COMMAND??'';if(${logTail}&&/^\\/bin\\/sh -c 'set -- .*tail -c 4096/u.test(asked)){const c=spawn('/bin/sh',['-c',asked],{stdio:'inherit',env:{HOME:process.env.HOME,PATH:'/usr/bin:/bin'}});c.on('exit',(code)=>process.exit(code??1));await new Promise(()=>{});}if(process.env.TMUX_IDE_D11_PRIVATE_SHELL!=='1'||!${JSON.stringify([remoteTmuxIdeCommand("discover"), nativeDiscoverCommand])}.includes(process.env.SSH_ORIGINAL_COMMAND)||process.env.HOME!==${JSON.stringify(join(root, "home"))}||process.env.ZDOTDIR!==${JSON.stringify(join(root, "home"))}||process.env.PATH!==${JSON.stringify(join(root, missingPath ? "empty" : "bin"))})process.exit(64);const c=spawn('tmux-ide',['remote-daemon-info','--json'],{stdio:'inherit',env:{HOME:process.env.HOME,ZDOTDIR:process.env.ZDOTDIR,PATH:process.env.PATH}});c.on('error',()=>{process.exitCode=127;});c.on('exit',(code)=>{process.exitCode=code??1;});\n`,
     );
     await tool(node, ["--check", join(root, "bin/tmux-ide")]);
     await tool(node, ["--check", join(root, "dispatch.mjs")]);

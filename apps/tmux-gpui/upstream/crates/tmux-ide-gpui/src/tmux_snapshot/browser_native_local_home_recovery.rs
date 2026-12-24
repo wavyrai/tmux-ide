@@ -73,12 +73,33 @@ pub(super) fn act(
         // Also in an open session, which stays on screen while it is parked.
         None if state.status == blocked::SIGN_IN => Act::SshSignIn,
         None if state.status == blocked::HOST_KEY => Act::SshHostKey,
+        None if ssh_failed(state) => Act::SshFailed,
         None if state.home_phase != HomePhase::Unavailable => return None,
         None if state.status == reconnect::GAVE_UP => Act::GaveUp,
         None if state.status == reconnect::UPDATE_APP => Act::AppUpdate,
         None if state.status == reconnect::SSH_IDENTITY => Act::SshIdentity,
         None => return None,
     })
+}
+/// Tries a live Home makes before it says why its machine can't be reached:
+/// about four seconds of waits, besides what each try takes.
+const TRIES_BEFORE_REASON: u32 = 4;
+/// Home has a reason to show for the machine it could not reach (#936).
+fn ssh_failed(state: &State) -> bool {
+    let Some(failure) = state
+        .ssh_failure
+        .as_ref()
+        .filter(|_| state.surface == Surface::Home)
+    else {
+        return false;
+    };
+    match state.home_phase {
+        HomePhase::Unavailable => state.status == failure.words,
+        HomePhase::Live => state
+            .reconnect_attempt
+            .is_some_and(|tries| tries >= TRIES_BEFORE_REASON),
+        HomePhase::Loading => false,
+    }
 }
 pub(super) fn classify(error: &DaemonError) -> HomeFailure {
     use HomeFailure::{Fatal, Protocol, Retry};
@@ -217,6 +238,7 @@ impl Local {
     pub(super) fn home_catalog_failed(&mut self, error: DaemonError) -> Result<(), Error> {
         // Bounded messages only: codes and numbers, no payloads.
         eprintln!("tmux-ide: Home catalog failed: {error}");
+        self.note_ssh_failure(&error);
         match self.home.failed(classify(&error), Instant::now()) {
             Ok(()) => {
                 // The same daemon keeps its catalog and cursor for a resume;
@@ -353,6 +375,7 @@ impl Local {
     pub(super) fn home_recovered(&mut self) {
         self.quiet_found();
         self.home = Recovery::default();
+        self.state.ssh_failure = None;
     }
     /// Opening a session waits for Home to reconnect, and is refused with the
     /// reason after a failure that won't recover by itself.

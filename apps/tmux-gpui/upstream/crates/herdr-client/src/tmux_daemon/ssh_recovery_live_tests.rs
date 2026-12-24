@@ -1,4 +1,4 @@
-//! Real ssh against the owned private sshd (#935): run by
+//! Real ssh against the owned private sshd (#935, #936): run by
 //! `bridge/manual/native-ssh-recovery.mjs`, whose ssh wrapper logs each start.
 #![allow(clippy::unwrap_used)]
 use super::*;
@@ -87,4 +87,32 @@ fn a_dropped_link_connects_again() {
         tries += 1;
         assert!(tries < 20, "the link never came back");
     }
+}
+/// The notice of a connection that must fail, printed for the run's reader.
+fn notice(target: &str) -> String {
+    let error = connect(&source(target)).unwrap_err();
+    let notice = error.ssh_notice().unwrap();
+    eprintln!("{error:?}\n{notice}");
+    let token = std::env::var("TMUX_IDE_TEST_TOKEN").unwrap();
+    assert!(!notice.contains(&token) && !format!("{error:?}").contains(&token));
+    notice
+}
+#[test]
+#[ignore = "requires the owned sshd harness native-ssh-recovery.mjs"]
+fn a_stopped_daemon_shows_the_end_of_its_log() {
+    harness();
+    assert_eq!(
+        notice("target"),
+        "The end of the log on that machine:\naccepted [redacted]\nError: port 4111 is taken"
+    );
+}
+#[test]
+#[ignore = "requires the owned sshd harness native-ssh-recovery.mjs"]
+fn a_dead_daemon_with_a_record_shows_both_sides() {
+    harness();
+    assert_eq!(
+        notice("target"),
+        "SSH said:\nchannel 1: open failed: connect failed: Connection refused\n\
+         The end of the log on that machine:\naccepted [redacted]\nError: port 4111 is taken"
+    );
 }

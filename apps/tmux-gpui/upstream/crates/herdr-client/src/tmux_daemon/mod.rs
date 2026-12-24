@@ -233,11 +233,21 @@ impl Error {
     pub fn ssh_said(&self) -> Option<&str> {
         match self {
             #[cfg(unix)]
-            Error::Remote(error) => match error.as_ref() {
+            Error::Remote(error) => match error.cause() {
                 crate::tmux_ssh::TransportError::Discovery(discovery) => discovery.said(),
                 crate::tmux_ssh::TransportError::Tunnel(tunnel) => tunnel.said(),
                 _ => None,
             },
+            _ => None,
+        }
+    }
+    /// The last lines ssh wrote before the connection failed, and the end of
+    /// the remote daemon's log when it was asked for (#936): bounded and
+    /// redacted, for the user to read and copy.
+    pub fn ssh_notice(&self) -> Option<String> {
+        match self {
+            #[cfg(unix)]
+            Error::Remote(error) => error.notice().map(crate::tmux_ssh::Notice::text),
             _ => None,
         }
     }

@@ -121,12 +121,14 @@ impl Local {
     /// The quiet load failed: the window stays as it is until the next one,
     /// unless why it failed changed what Home should say (a daemon that was
     /// unreachable now answers 503 for its tmux server, or the reverse).
-    /// Only those two sentences are replaced; a failure for the same reason
+    /// Only those sentences and an SSH reason are replaced; a failure for the same reason
     /// publishes nothing.
     pub(super) fn quiet_failed(
         &mut self,
         error: &herdr_client::tmux_daemon::Error,
     ) -> Result<(), Error> {
+        let before = self.state.ssh_failure.take();
+        self.note_ssh_failure(error);
         if another_machine(error) {
             // The machine began answering as another environment between two
             // tries: stop, as the first load would have.
@@ -139,9 +141,15 @@ impl Local {
         self.home.quiet.due = Some(Instant::now() + self.home.quiet.delay());
         let words = self.stopped_words(true, error);
         let shown = self.state.status.as_str();
-        if shown != words
-            && (shown == open_retry::TMUX_NOT_ANSWERING || shown == open_retry::REFRESH_TO_RETRY)
-        {
+        let replaceable = shown == open_retry::TMUX_NOT_ANSWERING
+            || shown == open_retry::REFRESH_TO_RETRY
+            || before
+                .as_ref()
+                .is_some_and(|failure| failure.words == shown);
+        let told =
+            |failure: &Option<SshFailure>| failure.as_ref().is_some_and(|f| f.details.is_some());
+        // The machine's log may only be readable by now.
+        if (shown != words && replaceable) || (!told(&before) && told(&self.state.ssh_failure)) {
             self.state.status = words.into();
             return self.publish();
         }

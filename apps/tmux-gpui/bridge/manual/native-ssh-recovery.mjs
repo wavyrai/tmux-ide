@@ -1,5 +1,5 @@
 // Real private OpenSSH, synthetic daemon HTTP: how the app's SSH connections
-// fail and come back (#935). Runs the client's ignored `ssh_recovery_live`
+// fail and come back (#935, #936). Runs the client's ignored `ssh_recovery_live`
 // tests, one process each. Never touches ~/.ssh, a personal daemon or tmux.
 //
 //   node --import tsx apps/tmux-gpui/bridge/manual/native-ssh-recovery.mjs \
@@ -63,6 +63,8 @@ const server = createServer((request, response) => {
   }
 });
 let failed = true;
+let stopped = false;
+let serviceHome;
 try {
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
@@ -80,9 +82,18 @@ try {
     node: realpathSync(process.execPath),
     targetPort: daemon.port,
     processes: tracker,
-    handshake: () => ({ version: 1, daemon }),
+    logTail: true,
+    handshake: () =>
+      stopped ? { version: 1, error: { code: "daemon-missing" } } : { version: 1, daemon },
     onAllocated,
   });
+  // The service's log, with the daemon's token in it.
+  serviceHome = join(fixture.root, "home/.tmux-ide");
+  mkdirSync(serviceHome);
+  writeFileSync(
+    join(serviceHome, "service.stderr.log"),
+    `accepted ${daemon.authToken}\nError: port 4111 is taken\n`,
+  );
   // A key the server does not know, and a host key ssh does not expect.
   const extra = join(root, "extra");
   mkdirSync(extra);
@@ -125,10 +136,14 @@ try {
   const tests = (await execute(binary, ["--list", "--ignored", "ssh_recovery_live"])).stdout
     .split("\n")
     .filter((line) => line.endsWith(": test"))
-    .map((line) => line.slice(0, -": test".length));
+    .map((line) => line.slice(0, -": test".length))
+    .sort((a, b) => a.includes("a_dead_daemon") - b.includes("a_dead_daemon"));
   assert(tests.length > 0, "the test binary has no ssh_recovery_live tests");
   for (const test of tests) {
     writeFileSync(log, "");
+    stopped = test.endsWith("a_stopped_daemon_shows_the_end_of_its_log");
+    // Last of all: the daemon dies and its record stays.
+    if (test.endsWith("a_dead_daemon_with_a_record_shows_both_sides")) server.close();
     const child = spawn(binary, ["--ignored", "--exact", test, "--nocapture"], {
       stdio: "inherit",
       env: {
@@ -136,6 +151,7 @@ try {
         PATH: `${bin}:${env.PATH}`,
         TMUX_IDE_TEST_OWNED_SSH: "private-fixture",
         TMUX_IDE_TEST_SSH_LOG: log,
+        TMUX_IDE_TEST_TOKEN: daemon.authToken,
       },
     });
     tracker.retain(child);
@@ -148,6 +164,8 @@ try {
   clearInterval(timer);
   await flight;
   await tracker.dispose();
+  // The fixture removes only files it made.
+  if (serviceHome) rmSync(serviceHome, { recursive: true, force: true });
   for (const allocation of allocations.reverse()) await allocation.disposeFiles();
   server.close();
   rmSync(root, { recursive: true, force: true });

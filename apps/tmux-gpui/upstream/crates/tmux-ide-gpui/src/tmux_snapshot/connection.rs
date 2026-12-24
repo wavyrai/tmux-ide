@@ -117,6 +117,8 @@ pub(super) enum Act {
     SshSignIn,
     /// ssh can't confirm the machine's host key (#935).
     SshHostKey,
+    /// A saved machine could not be reached; the app keeps trying (#936).
+    SshFailed,
 }
 /// The one card Home shows for it, and the slot's short label.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -129,12 +131,15 @@ pub(super) struct Card {
     pub action: Option<&'static str>,
     /// A remote machine's retry token, when the action is to retry it.
     pub retry: Option<String>,
+    /// ssh's last lines and the end of the machine's log, redacted (#936).
+    pub log: Option<String>,
 }
 pub(super) const KEEP_RUNNING: &str = "Your sessions keep running.";
 pub(super) const UPDATE_NEEDED: &str = "Update needed";
 pub(super) const SETUP_NEEDED: &str = "Set up needed";
 /// The slot's words while ssh refuses the machine: nothing tries it by itself.
 pub(super) const BLOCKED: &str = "Connection blocked";
+pub(super) const COULDNT_CONNECT: &str = "Couldn't connect";
 pub(super) const COULDNT_RECONNECT: &str = "Couldn't reconnect";
 pub(super) const CREDENTIALS_DETAIL: &str = "The background service refused this app's credentials. Refresh reads them again; if it still refuses, run tmux-ide doctor in Terminal.";
 
@@ -170,8 +175,13 @@ pub(super) fn card(state: &browser::State, connected: bool) -> Option<Card> {
         detail: detail.into(),
         action: Some(action),
         retry: None,
+        log: None,
     };
     if let Some(act) = state.act {
+        let with_log = |card: Card| Card {
+            log: state.ssh_failure.as_ref().and_then(|f| f.details.clone()),
+            ..card
+        };
         let detail = crate::notifications::safe_text(&state.status, 240);
         return Some(match act {
             Act::DaemonUpdate => card(
@@ -218,8 +228,14 @@ pub(super) fn card(state: &browser::State, connected: bool) -> Option<Card> {
                 &detail,
                 "Refresh sessions",
             ),
-            Act::SshSignIn => card(BLOCKED, "SSH sign-in refused", &detail, "Retry"),
-            Act::SshHostKey => card(BLOCKED, "Host key not confirmed", &detail, "Retry"),
+            Act::SshSignIn => with_log(card(BLOCKED, "SSH sign-in refused", &detail, "Retry")),
+            Act::SshHostKey => with_log(card(BLOCKED, "Host key not confirmed", &detail, "Retry")),
+            Act::SshFailed => with_log(card(
+                COULDNT_CONNECT,
+                "Couldn't connect to this machine",
+                state.ssh_failure.as_ref().map_or(&*detail, |f| f.words),
+                "Retry",
+            )),
             // Nothing in the app fixes an app that is too old: no button.
             Act::AppUpdate => Card {
                 action: None,
@@ -264,6 +280,10 @@ pub(super) fn card(state: &browser::State, connected: bool) -> Option<Card> {
         detail: group.connection_hint().unwrap_or_default().into(),
         action: Some("Retry connection"),
         retry: group.retry.clone(),
+        log: group
+            .diagnostic
+            .as_ref()
+            .and_then(|d| d.details().map(str::to_owned)),
     })
 }
 
@@ -366,6 +386,23 @@ pub(super) fn waiting(state: &browser::State, connected: bool) -> Option<Kind> {
     }
     (state.home_phase == browser::HomePhase::Loading && state.local_setup.is_none())
         .then_some(Kind::Startup)
+}
+
+/// What ssh and the machine said, line by line in the terminal's font.
+fn failure_log(log: &str, bezel: &bezel_theme::Theme) -> Div {
+    div()
+        .debug_selector(|| "home-act-log".into())
+        .w_full()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .font_family(bezel.font_mono.clone())
+        .text_size(px(bezel_theme::TextStyle::Caption.size()))
+        .text_color(bezel.warning_muted)
+        .children(
+            log.lines()
+                .map(|line| div().w_full().truncate().child(line.to_owned())),
+        )
 }
 
 impl SnapshotView {
@@ -593,7 +630,10 @@ impl SnapshotView {
         let bezel = self.home_palette();
         let request = self.browser_request;
         let retry = card.retry.clone();
-        let details = format!("{}\n{}", card.title, card.detail);
+        let mut details = format!("{}\n{}", card.title, card.detail);
+        if let Some(log) = &card.log {
+            details = format!("{details}\n\n{log}");
+        }
         let action = card.action.map(|label| {
             action_button_on(
                 "home-act-action",
@@ -654,6 +694,7 @@ impl SnapshotView {
                     .children(super::design::ink_probe(|| "home-act-detail".into()))
                     .child(format!("{} {KEEP_RUNNING}", card.detail)),
             )
+            .children(card.log.map(|log| failure_log(&log, &bezel)))
             .child(
                 div()
                     .flex()
@@ -749,7 +790,14 @@ impl SnapshotView {
         let waited = held.map_or(dropped, |(_, waited)| waited.max(dropped));
         (waited >= SPINNER_AFTER
             && (self.browser_state.reconnect_attempt.is_some() || held.is_some()))
-        .then(|| reconnecting_words(held.map_or(0, |(keys, _)| keys)))
+        .then(|| {
+            let words = reconnecting_words(held.map_or(0, |(keys, _)| keys));
+            // Once the drop lasts, why the last try failed (#936).
+            match &self.browser_state.ssh_failure {
+                Some(why) if waited >= WORDS_AFTER => format!("{words} {}", why.words),
+                _ => words,
+            }
+        })
     }
 
     /// What the pane's toast says: the keys not sent, else the reconnect card.

@@ -258,6 +258,60 @@ fn the_reconnect_card_retries_now(cx: &mut TestAppContext) {
     );
 }
 
+/// #936: a drop that lasts says why the last try failed; a short one doesn't.
+#[gpui::test]
+fn a_long_reconnect_says_why_the_last_try_failed(cx: &mut TestAppContext) {
+    let (sender, _receiver) = mpsc::sync_channel(64);
+    let mut state = session_drop();
+    state.reconnect_attempt = Some(3);
+    state.ssh_failure = Some(browser::SshFailure {
+        machine: "spark".into(),
+        words: "SSH ended.",
+        said: None,
+        details: None,
+    });
+    let (view, cx) = cx.add_window_view(|window, cx| fixture_view(window, cx, sender, 7, state));
+    let (clock, at) = clock();
+    cx.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.connection.clock = clock;
+            view.observe_connection(cx);
+        })
+    });
+    let says = |view: &Entity<SnapshotView>, cx: &VisualTestContext| {
+        view.read_with(cx, |view, _| view.reconnect_card())
+            .is_some_and(|words| words.ends_with("SSH ended."))
+    };
+    at.set(S(3_000));
+    assert!(!says(&view, cx));
+    at.set(WORDS_AFTER);
+    assert!(says(&view, cx));
+}
+
+/// #936: Home's card shows what ssh and the machine said.
+#[gpui::test]
+fn the_card_paints_the_log_lines(cx: &mut TestAppContext) {
+    let (sender, _receiver) = mpsc::sync_channel(64);
+    let state = browser::State {
+        request: 7,
+        surface: browser::Surface::Home,
+        home_phase: browser::HomePhase::Unavailable,
+        act: Some(Act::SshFailed),
+        ssh_failure: Some(browser::SshFailure {
+            machine: "spark".into(),
+            words: "SSH ended.",
+            said: None,
+            details: Some("SSH said:\nchannel 2: open failed".into()),
+        }),
+        ..Default::default()
+    };
+    let (_, cx) = cx.add_window_view(|window, cx| fixture_view(window, cx, sender, 7, state));
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    let log = cx.debug_bounds("home-act-log").unwrap();
+    let card = cx.debug_bounds("home-act-card").unwrap();
+    assert!(log.size.height > px(20.) && card.contains(&log.origin));
+}
+
 /// #935: an open session whose machine ssh refused says so at once, and its
 /// card is the way to try again.
 #[gpui::test]

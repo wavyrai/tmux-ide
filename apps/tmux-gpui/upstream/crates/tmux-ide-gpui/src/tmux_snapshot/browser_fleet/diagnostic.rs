@@ -7,6 +7,10 @@ use serde::{Deserialize, Serialize};
 pub(in crate::tmux_snapshot) struct Diagnostic {
     phase: ConnectionPhase,
     failure: Option<Failure>,
+    /// ssh's last lines and the end of the machine's log, redacted; only for
+    /// the failures this process saw itself.
+    #[serde(skip)]
+    details: Option<String>,
 }
 #[derive(Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
@@ -29,20 +33,118 @@ enum Failure {
     SshHostKey,
     RemoteCliMissing,
     DaemonMissing,
+    /// ssh is in, but tmux-ide there gave no answer.
+    NotAnswering,
+    /// ssh ended by itself, before or after the forward was ready.
+    SshEnded,
+    /// ssh gave no answer in time.
+    SshSlow,
+}
+impl Failure {
+    /// What happened and what to do, in plain words.
+    const fn words(self) -> &'static str {
+        match self {
+            Self::Unavailable => "Cannot reach this machine. Check its connection and SSH access.",
+            Self::IdentityMismatch => {
+                "This SSH route reached a different machine. Review its settings."
+            }
+            Self::InvalidTarget => "Check the SSH alias in this machine’s settings.",
+            Self::InvalidDescriptor => {
+                "This app can't read the answer of Tmux IDE on this machine. Update both, then retry."
+            }
+            Self::Incompatible => {
+                "Tmux IDE on this machine and this app don't fit together. Update both, then retry."
+            }
+            Self::SshAuthentication => {
+                "SSH authentication failed. Check your SSH credentials, then retry."
+            }
+            Self::SshHostKey => {
+                "SSH host verification failed. Verify the host in your terminal, then retry."
+            }
+            Self::RemoteCliMissing => {
+                "tmux-ide was not found on this machine. Install it there or check its SSH PATH, then retry."
+            }
+            Self::DaemonMissing => {
+                "Tmux IDE isn't running on this machine. Start it there, then retry."
+            }
+            Self::NotAnswering => {
+                "SSH connected, but Tmux IDE on this machine didn't answer. Check that it runs there, then retry."
+            }
+            Self::SshEnded => {
+                "SSH ended before the connection was ready. Check that ssh works in Terminal, then retry."
+            }
+            Self::SshSlow => {
+                "This machine didn't answer over SSH in time. Check its connection, then retry."
+            }
+        }
+    }
+    /// Why the connection to a machine failed; `None` when it was not SSH, or
+    /// the app ended it.
+    #[cfg(unix)]
+    fn of(error: &herdr_client::tmux_daemon::Error) -> Option<Self> {
+        use herdr_client::tmux_daemon::{CatalogWatchError, Error as DaemonError};
+        use herdr_client::tmux_ssh::{
+            DiscoveryError as Discovery, Error, RemoteFailure, TransportError as Transport,
+            TunnelError as Tunnel,
+        };
+        let remote = match error {
+            DaemonError::Remote(remote) => remote.cause(),
+            DaemonError::CatalogWatch(watch) => match watch.as_ref() {
+                CatalogWatchError::Owner(owner) => return Self::of(owner),
+                _ => return None,
+            },
+            _ => return None,
+        };
+        Some(match remote {
+            Transport::Discovery(Discovery::Authentication(_))
+            | Transport::Tunnel(Tunnel::Authentication(_)) => Self::SshAuthentication,
+            Transport::Discovery(Discovery::HostKey(_)) | Transport::Tunnel(Tunnel::HostKey(_)) => {
+                Self::SshHostKey
+            }
+            Transport::Discovery(Discovery::Unreachable(_)) => Self::Unavailable,
+            Transport::Discovery(Discovery::MissingCli) => Self::RemoteCliMissing,
+            Transport::Discovery(Discovery::Timeout) => Self::SshSlow,
+            Transport::Discovery(Discovery::OutputLimit) => Self::InvalidDescriptor,
+            Transport::Discovery(Discovery::Descriptor(error)) => match error {
+                Error::Descriptor => Self::InvalidDescriptor,
+                Error::Incompatible(_) | Error::Remote(RemoteFailure::Incompatible) => {
+                    Self::Incompatible
+                }
+                Error::Remote(RemoteFailure::DaemonMissing) => Self::DaemonMissing,
+                Error::Remote(RemoteFailure::Unavailable) => Self::NotAnswering,
+                Error::Environment => Self::IdentityMismatch,
+                Error::Target | Error::Port => Self::InvalidTarget,
+            },
+            Transport::Discovery(Discovery::Exit(_) | Discovery::Io(_))
+            | Transport::Tunnel(Tunnel::Exited(_) | Tunnel::Io(_) | Tunnel::Worker) => {
+                Self::SshEnded
+            }
+            Transport::Connection(_) | Transport::Timeout => Self::NotAnswering,
+            Transport::Discovery(Discovery::Cancelled)
+            | Transport::Tunnel(Tunnel::Retired | Tunnel::ShutdownTimeout)
+            | Transport::Cancelled
+            | Transport::Explained { .. } => return None,
+        })
+    }
+    #[cfg(not(unix))]
+    fn of(_: &herdr_client::tmux_daemon::Error) -> Option<Self> {
+        None
+    }
 }
 impl Diagnostic {
-    /// Why a background machine's list failed, when the user can act on it.
-    #[cfg(unix)]
+    /// Why reaching a machine failed; `None` when it was not SSH.
     pub(in crate::tmux_snapshot) fn of(error: &herdr_client::tmux_daemon::Error) -> Option<Self> {
-        use herdr_client::tmux_daemon::SshRefusal;
-        let failure = match error.ssh_refusal()? {
-            SshRefusal::SignIn => Failure::SshAuthentication,
-            SshRefusal::HostKey => Failure::SshHostKey,
-        };
         Some(Self {
             phase: ConnectionPhase::NeedsAttention,
-            failure: Some(failure),
+            failure: Some(Failure::of(error)?),
+            details: error.ssh_notice(),
         })
+    }
+    pub(in crate::tmux_snapshot) fn words(&self) -> Option<&'static str> {
+        self.failure.map(Failure::words)
+    }
+    pub(in crate::tmux_snapshot) fn details(&self) -> Option<&str> {
+        self.details.as_deref()
     }
 }
 impl Group {
@@ -87,36 +189,9 @@ impl Group {
             // A ready transport does not imply an available catalog.
             return None;
         }
-        Some(match diagnostic.failure {
-            Some(Failure::Unavailable) => {
-                "Cannot reach this machine. Check its connection and SSH access."
-            }
-            Some(Failure::IdentityMismatch) => {
-                "This SSH route reached a different machine. Review its settings."
-            }
-            Some(Failure::InvalidTarget) => "Check the SSH alias in this machine’s settings.",
-            Some(Failure::InvalidDescriptor) => {
-                "The remote daemon returned an invalid response. Check its installation."
-            }
-            Some(Failure::Incompatible) => {
-                "The remote daemon needs an update before it can connect."
-            }
-            Some(Failure::SshAuthentication) => {
-                "SSH authentication failed. Check your SSH credentials, then retry."
-            }
-            Some(Failure::SshHostKey) => {
-                "SSH host verification failed. Verify the host in your terminal, then retry."
-            }
-            Some(Failure::RemoteCliMissing) => {
-                "tmux-ide was not found remotely. Check its installation and SSH PATH."
-            }
-            Some(Failure::DaemonMissing) => {
-                "No daemon is running on this machine. Start tmux-ide there to connect."
-            }
-            None if diagnostic.phase == ConnectionPhase::Reconnecting => {
-                "Reconnecting to this machine…"
-            }
-            None => return None,
+        diagnostic.words().or_else(|| {
+            (diagnostic.phase == ConnectionPhase::Reconnecting)
+                .then_some("Reconnecting to this machine…")
         })
     }
 }

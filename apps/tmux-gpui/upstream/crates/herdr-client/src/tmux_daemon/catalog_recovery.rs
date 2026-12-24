@@ -46,9 +46,9 @@ fn transient(error: &Error) -> bool {
         Error::Remote(error) => {
             use crate::tmux_ssh::{ConnectionError, DiscoveryError, TransportError, TunnelError};
             matches!(
-                error.as_ref(),
+                error.cause(),
                 TransportError::Timeout
-                    | TransportError::Tunnel(TunnelError::Exited | TunnelError::Io(_))
+                    | TransportError::Tunnel(TunnelError::Exited(_) | TunnelError::Io(_))
                     | TransportError::Discovery(
                         DiscoveryError::Timeout
                             | DiscoveryError::Io(_)

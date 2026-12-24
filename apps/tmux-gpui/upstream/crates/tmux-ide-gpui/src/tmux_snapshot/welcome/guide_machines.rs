@@ -114,11 +114,10 @@ pub(super) fn rows(state: &browser::State, connected: bool, attempt: Option<&Att
     let saved = state.machines.as_ref().map_or(&[][..], |r| &r.machines[..]);
     for profile in saved {
         let group = groups.iter().find(|g| g.id == profile.id);
-        let said = state
+        let why = state
             .ssh_failure
             .as_ref()
-            .filter(|f| f.machine == profile.id)
-            .map(|f| f.said.clone());
+            .filter(|f| f.machine == profile.id);
         // This guide's own add, now the machine Home shows, that stopped.
         let stopped = attempt.is_some_and(|a| a.target == profile.ssh_target)
             && state.surface == browser::Surface::Home
@@ -126,7 +125,7 @@ pub(super) fn rows(state: &browser::State, connected: bool, attempt: Option<&Att
         let ready = group.filter(|g| g.state == browser::fleet::Phase::Ready && !g.conflict);
         let failed = group
             .is_some_and(|g| g.conflict || g.state == browser::fleet::Phase::Disconnected)
-            || said.is_some()
+            || why.is_some()
             || stopped;
         let row = |status: &str, mark| Row {
             label: profile.label.clone(),
@@ -143,12 +142,7 @@ pub(super) fn rows(state: &browser::State, connected: bool, attempt: Option<&Att
         } else if failed {
             let conflict = group.is_some_and(|g| g.conflict);
             Row {
-                problem: Some(problem(
-                    &profile.label,
-                    &profile.ssh_target,
-                    said.as_deref(),
-                    conflict,
-                )),
+                problem: Some(problem(&profile.label, &profile.ssh_target, why, conflict)),
                 retry: Some(profile.ssh_target.clone()),
                 ..row("Couldn't connect", Mark::Problem)
             }
@@ -183,18 +177,25 @@ pub(super) fn rows(state: &browser::State, connected: bool, attempt: Option<&Att
     rows
 }
 
-/// A failure in plain words: ssh's own reason when it gave one.
-pub(super) fn problem(label: &str, target: &str, said: Option<&str>, conflict: bool) -> String {
+/// A failure in plain words: ssh's own reason when it gave one, else what the
+/// app found out.
+pub(super) fn problem(
+    label: &str,
+    target: &str,
+    why: Option<&browser::SshFailure>,
+    conflict: bool,
+) -> String {
     if conflict {
         return format!(
             "{label}: a different machine answered. Check its SSH settings, then try again. The machine stays saved."
         );
     }
-    match said {
-        Some(said) => {
+    match why.map(|why| (why.said.as_deref(), why.words)) {
+        Some((Some(said), _)) => {
             let end = if said.ends_with('.') { "" } else { "." };
             format!("{label}: ssh said: {said}{end} The machine stays saved.")
         }
+        Some((None, words)) => format!("{label}: {words} The machine stays saved."),
         None => format!(
             "{label}: couldn't connect. Check that ssh {target} works in Terminal, then try again. The machine stays saved."
         ),
@@ -612,7 +613,9 @@ pub(in crate::tmux_snapshot) fn capture(state: &mut browser::State) -> Result<()
     }))?);
     state.ssh_failure = Some(browser::SshFailure {
         machine: BUILD.into(),
-        said: "Permission denied (publickey).".into(),
+        words: "SSH authentication failed.",
+        said: Some("Permission denied (publickey).".into()),
+        details: None,
     });
     Ok(())
 }

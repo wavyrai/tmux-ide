@@ -10,7 +10,7 @@ use std::{
     net::TcpListener,
     process::{Child, ChildStdin, Command, Stdio},
     sync::{
-        Arc, Condvar, Mutex,
+        Arc, Condvar, Mutex, PoisonError,
         mpsc::{self, RecvTimeoutError, SyncSender},
     },
     thread::{self, JoinHandle},
@@ -28,7 +28,7 @@ pub enum TunnelError {
     #[error("SSH authentication failed")]
     Authentication(Said),
     #[error("SSH tunnel exited")]
-    Exited,
+    Exited(Said),
     #[error("SSH tunnel was retired")]
     Retired,
     #[error("SSH tunnel worker failed")]
@@ -38,7 +38,7 @@ impl TunnelError {
     /// ssh's own one-line reason for the failure ([`Said`]).
     pub fn said(&self) -> Option<&str> {
         match self {
-            Self::HostKey(said) | Self::Authentication(said) => said.line(),
+            Self::HostKey(said) | Self::Authentication(said) | Self::Exited(said) => said.line(),
             _ => None,
         }
     }
@@ -121,6 +121,7 @@ pub struct Tunnel {
     stop: SyncSender<()>,
     worker: JoinHandle<()>,
     closed: Arc<(Mutex<bool>, Condvar)>,
+    diagnostics: Arc<Mutex<Diagnostics>>,
 }
 impl Tunnel {
     /// Call from a worker. A released port reservation is only a routing hint;
@@ -131,6 +132,10 @@ impl Tunnel {
         let command = tunnel_command(target, port, descriptor).map_err(|_| TunnelError::Worker)?;
         drop(reservation);
         Self::spawn_command(command, port)
+    }
+    /// The end of the forward's stderr, readable also after [`Self::shutdown`].
+    pub(super) fn diagnostics(&self) -> Arc<Mutex<Diagnostics>> {
+        self.diagnostics.clone()
     }
     pub fn port(&self) -> u16 {
         self.port
@@ -182,37 +187,32 @@ impl Tunnel {
         let observed = state.clone();
         let closed = Arc::new((Mutex::new(false), Condvar::new()));
         let completion = closed.clone();
+        let diagnostics = Arc::new(Mutex::new(Diagnostics::default()));
+        let observing = diagnostics.clone();
         let (stop, stopped) = mpsc::sync_channel(1);
         let worker = thread::Builder::new()
             .name("tmux-ssh-tunnel".into())
             .spawn(move || {
-                let mut diagnostics = Diagnostics::default();
                 let result = loop {
-                    let mut buffer = [0; 4096];
-                    let mut read_error = None;
-                    for _ in 0..8 {
-                        match stderr.read(&mut buffer) {
-                            Ok(0) => break,
-                            Ok(count) => diagnostics.observe(&buffer[..count]),
-                            Err(error) if error.kind() == io::ErrorKind::WouldBlock => break,
-                            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
-                            Err(error) => {
-                                read_error = Some(error);
-                                break;
-                            }
-                        }
-                    }
-                    if let Some(error) = read_error {
+                    if let Err(error) = observe(&mut stderr, &observing) {
                         break TunnelError::from(error);
                     }
                     match child.0.try_wait() {
                         Ok(Some(_)) => {
-                            break match diagnostics.failure() {
+                            // What it wrote between the read above and its exit.
+                            let _ = observe(&mut stderr, &observing);
+                            let failure = observing
+                                .lock()
+                                .unwrap_or_else(PoisonError::into_inner)
+                                .failure();
+                            break match failure {
                                 super::DiscoveryError::HostKey(said) => TunnelError::HostKey(said),
                                 super::DiscoveryError::Authentication(said) => {
                                     TunnelError::Authentication(said)
                                 }
-                                _ => TunnelError::Exited,
+                                super::DiscoveryError::Unreachable(said)
+                                | super::DiscoveryError::Exit(said) => TunnelError::Exited(said),
+                                _ => TunnelError::Exited(Said::default()),
                             };
                         }
                         Err(error) => break TunnelError::from(error),
@@ -244,8 +244,26 @@ impl Tunnel {
             stop,
             worker,
             closed,
+            diagnostics,
         })
     }
+}
+/// Reads what the forward wrote to stderr, without waiting for more.
+fn observe(stderr: &mut impl Read, diagnostics: &Mutex<Diagnostics>) -> io::Result<()> {
+    let mut buffer = [0; 4096];
+    for _ in 0..8 {
+        match stderr.read(&mut buffer) {
+            Ok(0) => break,
+            Ok(count) => diagnostics
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .observe(&buffer[..count]),
+            Err(error) if error.kind() == io::ErrorKind::WouldBlock => break,
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(())
 }
 fn terminate(child: &mut Child) {
     if !matches!(child.try_wait(), Ok(None)) {

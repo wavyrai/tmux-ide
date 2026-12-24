@@ -751,7 +751,16 @@ impl SnapshotView {
                 .children(self.fleet_machine_header(index, group, several, view == View::All, cx));
             // A lone server is its machine; two or more get a line each.
             let server_rows = group.servers.len() > 1;
-            if let Some(message) = group.connection_hint() {
+            // While the machine is retried its row keeps quiet about why, until
+            // it counts as unreachable.
+            let retried = matches!(
+                self.machine_away(group),
+                Some(
+                    super::super::connection::Away::Quiet
+                        | super::super::connection::Away::Reconnecting
+                )
+            );
+            if let Some(message) = group.connection_hint().filter(|_| !retried) {
                 block = block.child(
                     self.fleet_note(message)
                         .debug_selector(move || format!("fleet-machine-guidance-{index}"))

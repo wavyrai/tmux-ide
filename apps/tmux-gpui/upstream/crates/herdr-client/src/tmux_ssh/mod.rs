@@ -31,6 +31,13 @@ mod connection;
 pub use connection::{ConnectionError, VerifiedConnection};
 
 #[cfg(unix)]
+mod notice;
+#[cfg(unix)]
+mod redact;
+#[cfg(unix)]
+pub use notice::Notice;
+
+#[cfg(unix)]
 mod tunnel;
 #[cfg(unix)]
 pub use tunnel::{Tunnel, TunnelError};

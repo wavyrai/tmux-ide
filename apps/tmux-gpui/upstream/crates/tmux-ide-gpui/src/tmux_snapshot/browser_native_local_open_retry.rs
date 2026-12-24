@@ -100,15 +100,7 @@ impl Local {
         error: &herdr_client::tmux_daemon::Error,
     ) -> Result<(), Error> {
         let failure = reconnect::Failure::of(error);
-        // ssh's own words for a saved machine it could not reach, for the
-        // setup guide; this Mac's daemon has none.
-        self.state.ssh_failure = error
-            .ssh_said()
-            .filter(|_| self.selected_profile.is_some())
-            .map(|said| SshFailure {
-                machine: self.machine_id.clone(),
-                said: said.into(),
-            });
+        self.note_ssh_failure(error);
         if self.recovery.is_some() {
             // Bounded messages only: codes and numbers, no payloads.
             eprintln!("tmux-ide: reconnect attempt failed: {error}");
@@ -148,7 +140,22 @@ impl Local {
         }
         Ok(())
     }
-    /// What a stopped Home says. A daemon that answers 503 to the catalog is
+    /// Keeps why the saved machine could not be reached, for Home's card, the
+    /// session's notice and the setup guide (#936). This Mac's daemon has no
+    /// such reason, and a failure that was not SSH clears the last one.
+    pub(super) fn note_ssh_failure(&mut self, error: &herdr_client::tmux_daemon::Error) {
+        self.state.ssh_failure = fleet::Diagnostic::of(error)
+            .filter(|_| self.selected_profile.is_some())
+            .and_then(|reason| {
+                Some(SshFailure {
+                    machine: self.machine_id.clone(),
+                    words: reason.words()?,
+                    said: error.ssh_said().map(str::to_owned),
+                    details: reason.details().map(str::to_owned),
+                })
+            });
+    }
+    /// What a stopped Home says. A connection that failed says why (#936). A daemon that answers 503 to the catalog is
     /// there, but its tmux server is not answering it: Home says that
     /// instead of "refresh", which cannot help (soak: a tmux server that
     /// could not finish kill-server answered nothing for an hour). Only for
@@ -160,6 +167,9 @@ impl Local {
         catalog: bool,
         error: &herdr_client::tmux_daemon::Error,
     ) -> &'static str {
+        if let Some(words) = fleet::Diagnostic::of(error).and_then(|reason| reason.words()) {
+            return words;
+        }
         let unanswered = matches!(error, herdr_client::tmux_daemon::Error::RequestStatus(503));
         if catalog && unanswered {
             TMUX_NOT_ANSWERING

@@ -17,7 +17,7 @@ pub enum SshRefusal {
 }
 impl SshRefusal {
     fn of(error: &TransportError) -> Option<(Self, &Said)> {
-        match error {
+        match error.cause() {
             TransportError::Discovery(DiscoveryError::Authentication(said))
             | TransportError::Tunnel(TunnelError::Authentication(said)) => {
                 Some((Self::SignIn, said))

@@ -1,5 +1,12 @@
 #![allow(clippy::unwrap_used)]
 use super::*;
+fn execute(
+    command: Command,
+    cancelled: &AtomicBool,
+    deadline: Instant,
+) -> Result<Vec<u8>, DiscoveryError> {
+    super::execute(command, cancelled, deadline, &mut Diagnostics::default())
+}
 fn shell(script: &str) -> Command {
     let mut command = Command::new("/bin/sh");
     command.args(["-c", script]);

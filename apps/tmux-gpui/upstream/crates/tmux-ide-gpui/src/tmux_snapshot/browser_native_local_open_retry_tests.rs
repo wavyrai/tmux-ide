@@ -353,9 +353,9 @@ fn a_machine_ssh_could_not_reach_publishes_ssh_s_own_reason() {
     local.stage_failed(Stage::Servers, &error).unwrap();
     let seen = last_catalog(&events).ssh_failure.unwrap();
     assert_eq!(seen.machine, local.machine_id);
-    assert_eq!(seen.said, said);
-    // A failure without ssh's words clears it.
+    assert_eq!(seen.said.as_deref(), Some(said));
+    // A failure without ssh's words clears them.
     let timeout = herdr_client::tmux_daemon::Error::Remote(Box::new(TransportError::Timeout));
     local.stage_failed(Stage::Servers, &timeout).unwrap();
-    assert_eq!(last_catalog(&events).ssh_failure, None);
+    assert_eq!(last_catalog(&events).ssh_failure.unwrap().said, None);
 }

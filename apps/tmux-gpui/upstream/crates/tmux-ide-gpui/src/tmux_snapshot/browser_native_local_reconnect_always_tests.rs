@@ -405,7 +405,7 @@ fn only_a_stop_the_user_must_clear_or_navigation_ends_the_quiet_search() {
     assert!(local.home.quiet.wait(Instant::now()).is_none());
 }
 
-fn build_machine() -> herdr_client::tmux_daemon::SavedMachine {
+pub(in super::super::super) fn build_machine() -> herdr_client::tmux_daemon::SavedMachine {
     herdr_client::tmux_daemon::SavedMachine {
         id: "11111111-1111-4111-8111-111111111111".into(),
         label: "Build".into(),
@@ -418,7 +418,7 @@ fn build_machine() -> herdr_client::tmux_daemon::SavedMachine {
 /// A Home stopped on a failed load with a saved SSH machine selected, as
 /// `stage_failed` leaves it. Its source is that machine.
 #[cfg(unix)]
-fn stopped_saved_machine() -> (Local, mpsc::Receiver<Incoming>) {
+pub(in super::super::super) fn stopped_saved_machine() -> (Local, mpsc::Receiver<Incoming>) {
     let (mut local, events) = fixture();
     local.active = None;
     local.state.selected_session = None;

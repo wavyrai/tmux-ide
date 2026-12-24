@@ -961,7 +961,7 @@ fn retry_during_an_attempt_in_flight_changes_nothing() {
 }
 
 #[path = "browser_native_local_reconnect_always_tests.rs"]
-mod always;
+pub(in super::super) mod always;
 #[path = "browser_native_local_reconnect_cause_tests.rs"]
 mod cause;
 #[path = "browser_native_local_reconnect_held_tests.rs"]

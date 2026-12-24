@@ -17,12 +17,18 @@ use std::{
     sync::{Arc, Mutex, mpsc},
 };
 
-/// ssh's one-line reason (`herdr_client::tmux_ssh::Said`) for a machine,
-/// by its saved id.
+/// Why the last try to reach a saved machine failed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct SshFailure {
+    /// The machine's saved id.
     pub machine: String,
-    pub said: String,
+    /// The app's own sentence: what happened and what to do.
+    pub words: &'static str,
+    /// ssh's one-line reason (`herdr_client::tmux_ssh::Said`).
+    pub said: Option<String>,
+    /// ssh's last lines and the end of the machine's log
+    /// (`herdr_client::tmux_ssh::Notice`), redacted.
+    pub details: Option<String>,
 }
 
 #[derive(Clone, Deserialize, PartialEq, Eq)]

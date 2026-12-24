@@ -31,9 +31,41 @@ impl SshTarget {
     }
 }
 const DISCOVER: &str = r#"export PATH="${PATH:-/usr/bin:/bin}:$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/home/linuxbrew/.linuxbrew/bin:$HOME/.npm-global/bin"; exec tmux-ide remote-daemon-info --json"#;
+/// The end of the file written last, of `set --`'s files that hold anything.
+const LOG_TAIL: &str = r#"ls -t -- "$@" 2>/dev/null | while IFS= read -r file; do if [ -f "$file" ] && [ -s "$file" ]; then tail -c 4096 "$file"; break; fi; done"#;
+/// Where a daemon that runs as a service writes, unless it says otherwise.
+const SERVICE_LOGS: &str =
+    r#""$HOME/.tmux-ide/service.stderr.log" "$HOME/.tmux-ide/service.stdout.log""#;
+
+/// `ssh`, from the PATH. A test puts its own program in its place.
+fn ssh() -> Command {
+    #[cfg(test)]
+    if let Some(program) = fake::program() {
+        return Command::new(program);
+    }
+    Command::new("ssh")
+}
 /// Read-only remote discovery. No shell profile, installer or daemon bootstrap.
 pub fn discovery_command(target: &SshTarget) -> Command {
-    let mut command = Command::new("ssh");
+    remote_script(target, DISCOVER)
+}
+/// Reads the end of the daemon's log, for a failed connection's notice. Only
+/// reads: `files` as the daemon named them, else the service's own.
+#[cfg(unix)]
+pub(super) fn log_command(target: &SshTarget, files: &[String]) -> Command {
+    let files = if files.is_empty() {
+        SERVICE_LOGS.to_owned()
+    } else {
+        files
+            .iter()
+            .map(|file| shell_quote(file))
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    remote_script(target, &format!("set -- {files}; {LOG_TAIL}"))
+}
+fn remote_script(target: &SshTarget, script: &str) -> Command {
+    let mut command = ssh();
     command.args([
         "-T",
         "-o",
@@ -43,7 +75,7 @@ pub fn discovery_command(target: &SshTarget) -> Command {
         "--",
         target.as_str(),
     ]);
-    command.arg(format!("/bin/sh -c {}", shell_quote(DISCOVER)));
+    command.arg(format!("/bin/sh -c {}", shell_quote(script)));
     command
 }
 /// Construction is not connection verification. The future transport must gate
@@ -56,7 +88,7 @@ pub fn tunnel_command(
     if local_port == 0 {
         return Err(Error::Port);
     }
-    let mut command = Command::new("ssh");
+    let mut command = ssh();
     command.args([
         "-N",
         "-T",
@@ -82,6 +114,18 @@ pub fn tunnel_command(
     ));
     command.args(["--", target.as_str()]);
     Ok(command)
+}
+/// Another program in place of ssh, for the tests of one thread.
+#[cfg(test)]
+pub(crate) mod fake {
+    use std::{cell::RefCell, path::PathBuf};
+    thread_local!(static PROGRAM: RefCell<Option<PathBuf>> = const { RefCell::new(None) });
+    pub(super) fn program() -> Option<PathBuf> {
+        PROGRAM.with_borrow(Clone::clone)
+    }
+    pub(crate) fn set(program: Option<PathBuf>) {
+        PROGRAM.set(program);
+    }
 }
 #[cfg(test)]
 #[path = "command_tests.rs"]

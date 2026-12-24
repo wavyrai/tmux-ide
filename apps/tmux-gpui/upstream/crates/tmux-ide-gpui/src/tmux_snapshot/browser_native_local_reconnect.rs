@@ -263,7 +263,7 @@ impl Failure {
 fn remote_environment_mismatch(remote: &herdr_client::tmux_ssh::TransportError) -> bool {
     use herdr_client::tmux_ssh::{DiscoveryError, Error, TransportError};
     matches!(
-        remote,
+        remote.cause(),
         TransportError::Discovery(DiscoveryError::Descriptor(Error::Environment))
     )
 }
@@ -277,6 +277,8 @@ impl Local {
         let Some(route) = self.active.as_ref() else {
             return Ok(());
         };
+        // What an earlier drop said is not this one's reason.
+        self.state.ssh_failure = None;
         let panes: Vec<String> = if route.window.is_some() {
             route.window_panes.clone()
         } else {
