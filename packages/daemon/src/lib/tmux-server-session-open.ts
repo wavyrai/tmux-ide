@@ -20,6 +20,19 @@ import {
 import type { WorkspaceRegistry } from "./workspace-registry.ts";
 import { shellEscape } from "./shell.ts";
 
+/**
+ * A tmux format that is true while the session is called `name`. As a pattern,
+ * because the literal comparison cannot hold a `#[`: tmux keeps the escape for
+ * it. Every character stands for itself but a `#`, which matches any one.
+ */
+function sessionNameIs(name: string): string {
+  const pattern = name
+    .replace(/[\\*?[]/gu, "\\$&")
+    .replaceAll("#", "?")
+    .replace(/[,}]/gu, "#$&");
+  return `#{m:${pattern},#{session_name}}`;
+}
+
 /** Owner-local bounded admission; all native IO must already fence the server generation. */
 export function createNativeTmuxSessionOpener(options: {
   generation: string;
@@ -103,14 +116,12 @@ export function createNativeTmuxSessionOpener(options: {
       return { workspaceName: aliases[0]!.name, liveSessionId };
     }
     // Each command checks the exact native session on the server accepting it.
-    // A name-only validation followed by stamping would cross a session replacement.
-    const run = async (
-      args: readonly string[],
-      runOptions?: { readonly inventory?: boolean },
-    ) => {
+    // A name-only validation followed by stamping would cross a session replacement,
+    // and an id-only one would register a renamed session under its old name.
+    const run = async (args: readonly string[], runOptions?: { readonly inventory?: boolean }) => {
       assertOpen();
       const sentinel = `tmux-session-stale.${randomUUID()}`;
-      const condition = `#{&&:#{==:#{session_id},${nativeSessionId}},#{==:#{session_created},${created}}}`;
+      const condition = `#{&&:#{&&:#{==:#{session_id},${nativeSessionId}},#{==:#{session_created},${created}}},${sessionNameIs(name)}}`;
       const command = args.map((arg) => (arg === ";" ? ";" : shellEscape(arg))).join(" ");
       const stale = `display-message -p '${sentinel}'`;
       const output = await options.run(
