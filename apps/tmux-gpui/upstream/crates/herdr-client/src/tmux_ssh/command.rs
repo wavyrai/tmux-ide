@@ -131,7 +131,18 @@ pub fn tunnel_command(
 /// Another program in place of ssh, for the tests of one thread.
 #[cfg(test)]
 pub(crate) mod fake {
-    use std::{cell::RefCell, path::PathBuf};
+    use std::{
+        cell::{Cell, RefCell},
+        path::PathBuf,
+    };
+    thread_local!(static PATIENT: Cell<bool> = const { Cell::new(false) });
+    /// Waits long for this thread's ssh to say where a name leads.
+    pub(crate) fn wait_long(patient: bool) {
+        PATIENT.set(patient);
+    }
+    pub(in super::super) fn patient() -> bool {
+        PATIENT.get()
+    }
     thread_local!(static PROGRAM: RefCell<Option<PathBuf>> = const { RefCell::new(None) });
     pub(super) fn program() -> Option<PathBuf> {
         PROGRAM.with_borrow(Clone::clone)
@@ -143,6 +154,7 @@ pub(crate) mod fake {
         program().is_some() || std::env::var_os("TMUX_IDE_TEST_OWNED_SSH").is_some()
     }
     pub(crate) fn set(program: Option<PathBuf>) {
+        PATIENT.set(program.is_some());
         PROGRAM.set(program);
     }
 }

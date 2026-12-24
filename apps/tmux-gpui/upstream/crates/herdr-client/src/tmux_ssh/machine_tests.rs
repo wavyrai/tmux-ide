@@ -78,6 +78,7 @@ fn ssh_is_asked_each_time_for_its_config_may_have_changed() {
 fn an_ssh_that_gives_no_answer_is_cut_off_and_not_asked_again_for_a_while() {
     let _alone = TIMEOUTS.lock().unwrap_or_else(PoisonError::into_inner);
     let ssh = Ssh::new("exec sleep 20");
+    command::fake::wait_long(false);
     let started = Instant::now();
     assert_eq!(ssh.ask(), None);
     let took = started.elapsed();

@@ -34,7 +34,7 @@ pub(crate) fn machine(target: &SshTarget, cancelled: &AtomicBool) -> Option<Stri
     let answer = discovery::execute(
         command::resolve_command(target),
         cancelled,
-        Instant::now() + LIMIT,
+        Instant::now() + limit(),
         &mut discovery::Diagnostics::default(),
     );
     if matches!(answer, Err(DiscoveryError::Timeout)) {
@@ -44,6 +44,15 @@ pub(crate) fn machine(target: &SshTarget, cancelled: &AtomicBool) -> Option<Stri
             .push((target.as_str().to_owned(), Instant::now()));
     }
     identity(target, &String::from_utf8_lossy(&answer.ok()?))
+}
+/// A busy machine may take seconds to start a test's ssh, which is no slow
+/// config: only the tests of the limit itself keep it.
+fn limit() -> Duration {
+    #[cfg(test)]
+    if command::fake::patient() {
+        return Duration::from_secs(60);
+    }
+    LIMIT
 }
 /// A person asks again: ssh is asked about `target`, or about every name, also
 /// when it ran out of time a moment ago.

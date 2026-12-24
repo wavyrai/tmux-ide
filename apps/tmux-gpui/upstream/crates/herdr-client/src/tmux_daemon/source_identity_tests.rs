@@ -362,12 +362,14 @@ fn a_person_who_connects_asks_an_ssh_that_ran_out_of_time_again() {
         let names = Names::new();
         names.lead("spark", "one");
         std::fs::write(names.0.join("slow"), "5").unwrap();
+        fake::wait_long(false);
         let spark = names.source("spark");
         for _ in 0..2 {
             assert!(discover(&spark).is_err());
             assert_eq!(names.calls(), 1);
         }
         std::fs::remove_file(names.0.join("slow")).unwrap();
+        fake::wait_long(true);
         ask(&spark);
         assert!(discover(&spark).is_err());
         assert_eq!(names.calls(), 2);
