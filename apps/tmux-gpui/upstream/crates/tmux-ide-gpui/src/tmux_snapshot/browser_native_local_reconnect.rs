@@ -170,6 +170,11 @@ impl Recovery {
     pub(super) fn waiting(&self) -> bool {
         self.due.is_some()
     }
+    /// Whether the next try is a person's.
+    #[cfg(test)]
+    pub(super) fn asked(&self) -> bool {
+        self.asked_by_person
+    }
     /// Shown as the attempt count beside the Reconnecting badge.
     pub(super) fn attempt(&self) -> u32 {
         self.attempts.max(1)
@@ -503,8 +508,15 @@ impl Local {
     }
     /// A person's Retry, which also ends a parked recovery's wait.
     pub(super) fn reconnect_asked(&mut self, request: u64) -> Result<(), Error> {
-        if request == self.state.request
-            && let Some(recovery) = self.recovery.as_mut()
+        if request == self.state.request {
+            self.reconnect_unpark()?;
+        }
+        self.reconnect_now(request)
+    }
+    /// Ends a parked recovery's wait: a try is due now. By itself that is not
+    /// a person's try, which alone may open panes the daemon holds.
+    pub(super) fn reconnect_unpark(&mut self) -> Result<(), Error> {
+        if let Some(recovery) = self.recovery.as_mut()
             && recovery.parked.take().is_some()
         {
             recovery.attempts = 0;
@@ -512,7 +524,7 @@ impl Local {
             self.state.status = RECONNECTING.into();
             self.publish()?;
         }
-        self.reconnect_now(request)
+        Ok(())
     }
     /// Try now instead of waiting out the backoff.
     pub(super) fn reconnect_now(&mut self, request: u64) -> Result<(), Error> {

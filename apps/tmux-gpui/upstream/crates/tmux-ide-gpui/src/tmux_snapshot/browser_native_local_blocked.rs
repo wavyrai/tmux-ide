@@ -80,7 +80,7 @@ impl Local {
         self.background_fleet.retry_sign_ins();
         if let Some(recovery) = &self.recovery {
             if recovery.parked.is_some_and(sign_in) {
-                return self.reconnect_asked(self.state.request);
+                return self.reconnect_unpark();
             }
         } else if self.sign_in_stopped_home() {
             self.quiet_now();

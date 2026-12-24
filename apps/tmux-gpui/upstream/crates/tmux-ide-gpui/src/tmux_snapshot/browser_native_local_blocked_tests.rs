@@ -349,6 +349,28 @@ fn a_session_refused_while_it_opens_waits_for_retry() {
         }
     }
 }
+/// Round 2 of the review: a try the app makes by itself may not open the panes
+/// the daemon holds; only a person's Retry does.
+#[test]
+fn a_try_after_a_wake_is_not_a_persons() {
+    for by_person in [false, true] {
+        let (mut local, _events) = fixture();
+        local.reconnect_start().unwrap();
+        let failed = refused(REFUSED[0]);
+        local.stage_failed(Stage::Servers, &failed).unwrap();
+        assert!(!local.recovery.as_ref().unwrap().waiting());
+        if by_person {
+            let request = local.state.request;
+            local.command(Command::RetryReconnect { request }).unwrap();
+        } else {
+            network_watch::simulate_wake();
+            local.sign_in_tick().unwrap();
+        }
+        let recovery = local.recovery.as_ref().unwrap();
+        assert!(recovery.waiting(), "no try is due");
+        assert_eq!(recovery.asked(), by_person);
+    }
+}
 /// #935: choosing a machine is a person's connect too.
 #[test]
 fn choosing_a_machine_lets_a_blocked_one_connect_again() {
