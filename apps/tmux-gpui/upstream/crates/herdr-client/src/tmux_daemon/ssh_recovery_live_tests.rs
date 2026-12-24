@@ -1,4 +1,4 @@
-//! Real ssh against the owned private sshd (#935, #936): run by
+//! Real ssh against the owned private sshd (#935, #936, #937): run by
 //! `bridge/manual/native-ssh-recovery.mjs`, whose ssh wrapper logs each start.
 #![allow(clippy::unwrap_used)]
 use super::*;
@@ -15,16 +15,15 @@ fn harness() {
         Ok("private-fixture")
     );
 }
-/// The started ssh processes: pid and whether it is a forward.
+/// The started ssh processes that connect: pid and whether it is a forward.
 fn started() -> Vec<(i32, bool)> {
     let log = PathBuf::from(std::env::var_os("TMUX_IDE_TEST_SSH_LOG").unwrap());
     std::fs::read_to_string(log)
         .unwrap_or_default()
         .lines()
-        .map(|line| {
-            let (pid, kind) = line.split_once(' ').unwrap();
-            (pid.parse().unwrap(), kind == "forward")
-        })
+        .map(|line| line.split_once(' ').unwrap())
+        .filter(|(_, kind)| *kind != "resolve")
+        .map(|(pid, kind)| (pid.parse().unwrap(), kind == "forward"))
         .collect()
 }
 fn source(alias: &str) -> CatalogSource {
@@ -115,4 +114,49 @@ fn a_dead_daemon_with_a_record_shows_both_sides() {
         "SSH said:\nchannel 1: open failed: connect failed: Connection refused\n\
          The end of the log on that machine:\naccepted [redacted]\nError: port 4111 is taken"
     );
+}
+fn forwards() -> usize {
+    started().iter().filter(|(_, forward)| *forward).count()
+}
+#[test]
+#[ignore = "requires the owned sshd harness native-ssh-recovery.mjs"]
+fn two_spellings_of_one_machine_open_one_forward() {
+    harness();
+    let (one, other) = (source("target"), source("same-machine"));
+    connect(&one).unwrap();
+    connect(&other).unwrap();
+    assert_eq!(forwards(), 1);
+    // The first one ends; the other still has the machine.
+    one.shutdown().unwrap();
+    connect(&other).unwrap();
+    assert_eq!(forwards(), 1);
+}
+/// #1016: the name leads somewhere else after an edit of ~/.ssh/config.
+#[test]
+#[ignore = "requires the owned sshd harness native-ssh-recovery.mjs"]
+fn a_refresh_follows_a_name_that_moved_and_keeps_one_that_did_not() {
+    harness();
+    let source = source("moved");
+    let discover = || source.discover(&Arc::new(AtomicBool::new(false))).unwrap();
+    let owner = discover();
+    source.reset(Some(&owner)).unwrap();
+    let owner = discover();
+    assert_eq!(forwards(), 1, "a healthy tunnel was replaced");
+    let path = PathBuf::from(std::env::var_os("TMUX_IDE_TEST_SSH_CONFIG").unwrap());
+    let config = std::fs::read_to_string(&path).unwrap();
+    let (before, moved) = config.split_once("Host moved\n").unwrap();
+    let port = moved
+        .lines()
+        .find_map(|line| line.strip_prefix(" Port "))
+        .unwrap();
+    let moved = moved.replacen(
+        "HostName 127.0.0.1",
+        &format!("HostName localhost\n HostKeyAlias [127.0.0.1]:{port}"),
+        1,
+    );
+    std::fs::write(&path, format!("{before}Host moved\n{moved}")).unwrap();
+    source.reset(Some(&owner)).unwrap();
+    drop(owner);
+    discover();
+    assert_eq!(forwards(), 2, "still on the old machine's tunnel");
 }

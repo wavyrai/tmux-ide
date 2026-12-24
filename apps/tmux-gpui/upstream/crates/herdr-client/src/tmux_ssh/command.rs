@@ -49,6 +49,13 @@ fn ssh() -> Command {
 pub fn discovery_command(target: &SshTarget) -> Command {
     remote_script(target, DISCOVER)
 }
+/// What ssh would do for `target`, as its config says. Connects to nothing.
+#[cfg(unix)]
+pub(super) fn resolve_command(target: &SshTarget) -> Command {
+    let mut command = ssh();
+    command.args(["-G", "--", target.as_str()]);
+    command
+}
 /// Reads the end of the daemon's log, for a failed connection's notice. Only
 /// reads: `files` as the daemon named them, else the service's own.
 #[cfg(unix)]

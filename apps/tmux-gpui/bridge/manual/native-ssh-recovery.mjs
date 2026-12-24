@@ -1,5 +1,5 @@
 // Real private OpenSSH, synthetic daemon HTTP: how the app's SSH connections
-// fail and come back (#935, #936). Runs the client's ignored `ssh_recovery_live`
+// fail and come back (#935, #936, #937). Runs the client's ignored `ssh_recovery_live`
 // tests, one process each. Never touches ~/.ssh, a personal daemon or tmux.
 //
 //   node --import tsx apps/tmux-gpui/bridge/manual/native-ssh-recovery.mjs \
@@ -57,6 +57,11 @@ const server = createServer((request, response) => {
     const identity = { ...daemon };
     delete identity.authToken;
     response.end(JSON.stringify({ ok: true, ...identity }));
+  } else if (
+    request.url === "/api/v2/capabilities" &&
+    request.headers.authorization === `Bearer ${daemon.authToken}`
+  ) {
+    response.end("{}");
   } else {
     response.writeHead(request.headers.authorization === `Bearer ${daemon.authToken}` ? 404 : 403);
     response.end();
@@ -121,6 +126,8 @@ try {
     config,
     [
       alias("target"),
+      alias("same-machine"),
+      alias("moved"),
       alias("wrong-key", { identity: join(extra, "other-client") }),
       alias("wrong-host", { known: otherHosts }),
     ].join(""),
@@ -139,7 +146,7 @@ try {
     .map((line) => line.slice(0, -": test".length))
     .sort((a, b) => a.includes("a_dead_daemon") - b.includes("a_dead_daemon"));
   assert(tests.length > 0, "the test binary has no ssh_recovery_live tests");
-  for (const test of tests) {
+  for (const test of tests.filter((name) => name.includes(process.env.ONLY ?? ""))) {
     writeFileSync(log, "");
     stopped = test.endsWith("a_stopped_daemon_shows_the_end_of_its_log");
     // Last of all: the daemon dies and its record stays.
@@ -151,6 +158,7 @@ try {
         PATH: `${bin}:${env.PATH}`,
         TMUX_IDE_TEST_OWNED_SSH: "private-fixture",
         TMUX_IDE_TEST_SSH_LOG: log,
+        TMUX_IDE_TEST_SSH_CONFIG: config,
         TMUX_IDE_TEST_TOKEN: daemon.authToken,
       },
     });

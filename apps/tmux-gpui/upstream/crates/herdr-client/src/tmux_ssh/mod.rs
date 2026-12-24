@@ -31,9 +31,13 @@ mod connection;
 pub use connection::{ConnectionError, VerifiedConnection};
 
 #[cfg(unix)]
+mod machine;
+#[cfg(unix)]
 mod notice;
 #[cfg(unix)]
 mod redact;
+#[cfg(unix)]
+pub(crate) use machine::{machine, recheck};
 #[cfg(unix)]
 pub use notice::Notice;
 
