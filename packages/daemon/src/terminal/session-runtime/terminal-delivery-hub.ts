@@ -52,6 +52,7 @@ import {
   type TerminalDeliveryOffer,
   type TerminalDeliveryServerMessage,
   type TerminalDeliveryVisibility,
+  type TerminalReplicaPatchPayload,
   type TerminalReplicaSnapshot,
   type TerminalReplicaRow,
   type TerminalDeliveryPatchPayload,
@@ -2897,9 +2898,18 @@ export class SessionRuntimeTerminalDeliveryHub {
           loadedTrim,
         )
       : semanticSeed(view);
-    // #978: a seed goes at the tail, not at the depth a proved trim kept:
-    // after a long dwell that is every row the pane printed meanwhile.
-    if (client.manyPane && baseline && plain.frame === "seed" && unloadedRows < seedDepth()) {
+    // #978: a seed goes at the seed depth, not at the depth a proved trim kept:
+    // after a long dwell, or in a flood, that is every row the pane printed
+    // meanwhile. #1017: so does an adjacent canonical patch past the patch
+    // bound. A client that held a short history whole was sent all of it, over
+    // the representation limit, and its stream ended as `state-too-large`.
+    if (
+      baseline &&
+      unloadedRows < seedDepth() &&
+      (plain.frame === "seed" ||
+        (plain.frame === "patch" &&
+          patchRowCount(plain.patch) * full.cols >= TERMINAL_DELIVERY_MAX_PATCH_CELLS))
+    ) {
       unloadedRows = seedDepth();
       unloaded = null;
       view = viewAt(unloadedRows);
@@ -3846,6 +3856,13 @@ function legacyDiffLimits(): DiffLimits {
     proof: { cells: TERMINAL_COMPACT_COOPERATIVE_SEED_CELLS },
     trimByValue: false,
   };
+}
+
+/** The grid and history rows a patch carries. */
+function patchRowCount(patch: TerminalReplicaPatchPayload): number {
+  return (
+    patch.rows.length + (patch.historyDelta?.append.length ?? 0) + (patch.history?.length ?? 0)
+  );
 }
 
 function semanticPayload(

@@ -3,6 +3,11 @@ import {
   isSchemaValidProjectedTerminalReplicaRow,
   TERMINAL_REPLICA_DEFAULT_COLOR,
 } from "./terminal-replica-owned-row.ts";
+import {
+  isPackedTerminalReplicaRow,
+  packedRowDigest,
+  packedRowInit,
+} from "./terminal-replica-packed-row.ts";
 import type { TerminalReplicaColor, TerminalReplicaRow } from "@tmux-ide/contracts";
 import {
   createBufferedFnv64,
@@ -428,6 +433,8 @@ export function hashTerminalReplicaRowCached(
   onMiss?: () => void,
   encodingCache?: TerminalReplicaRunEncodingCache,
 ): string {
+  const packed = packedRowInit(row);
+  if (packed) return packedRowDigest(packed);
   const cached = ROW_HASH_CACHE.get(row);
   if (cached) return cached;
   onMiss?.();
@@ -476,6 +483,8 @@ export async function hashTerminalReplicaRowCooperatively(
   yieldControl: () => Promise<void>,
   bytesPerSlice = 16 * 1_024,
 ): Promise<string> {
+  const packed = packedRowInit(row);
+  if (packed) return packedRowDigest(packed);
   const cached = ROW_HASH_CACHE.get(row);
   if (cached) return cached;
   const hash = new CanonicalFnv64();
@@ -642,7 +651,7 @@ export function primeTerminalReplicaRowHash(row: TerminalReplicaRow, digest: str
 }
 
 export function isTerminalReplicaRowDeeplyFrozen(row: TerminalReplicaRow): boolean {
-  if (DEEPLY_FROZEN_ROWS.has(row)) return true;
+  if (isPackedTerminalReplicaRow(row) || DEEPLY_FROZEN_ROWS.has(row)) return true;
   // Every owned-row constructor freezes the row, its cells and their colors.
   if (isOwnedTerminalReplicaRow(row as unknown)) {
     DEEPLY_FROZEN_ROWS.add(row);
@@ -682,7 +691,8 @@ function canonicalColor(color: TerminalReplicaColor): string {
   return `o2:s4:kind;s3:rgb;s5:value;${canonicalNumber(color.value)};`;
 }
 
-function encodeCell(cell: TerminalReplicaRow["cells"][number]): Uint8Array {
+/** The part of a cell's canonical bytes its grapheme and width fix. */
+export function encodeCanonicalCellText(cell: TerminalReplicaRow["cells"][number]): Uint8Array {
   const grapheme = cell.grapheme;
   let length = grapheme.length;
   for (let index = 0; index < grapheme.length; index += 1)
@@ -690,11 +700,25 @@ function encodeCell(cell: TerminalReplicaRow["cells"][number]): Uint8Array {
       length = UTF8_ENCODER.encode(grapheme).byteLength;
       break;
     }
+  return UTF8_ENCODER.encode(`a5:s${length}:${grapheme};${canonicalNumber(cell.width)}`);
+}
+
+/** The rest of them: its colors and attributes. */
+export function encodeCanonicalCellStyle(cell: TerminalReplicaRow["cells"][number]): Uint8Array {
   return UTF8_ENCODER.encode(
-    `a5:s${length}:${grapheme};${canonicalNumber(cell.width)}${canonicalColor(
-      cell.foreground,
-    )}${canonicalColor(cell.background)}${canonicalNumber(cell.attributes)};`,
+    `${canonicalColor(cell.foreground)}${canonicalColor(cell.background)}${canonicalNumber(
+      cell.attributes,
+    )};`,
   );
+}
+
+function encodeCell(cell: TerminalReplicaRow["cells"][number]): Uint8Array {
+  const text = encodeCanonicalCellText(cell);
+  const style = encodeCanonicalCellStyle(cell);
+  const bytes = new Uint8Array(text.byteLength + style.byteLength);
+  bytes.set(text);
+  bytes.set(style, text.byteLength);
+  return bytes;
 }
 
 function remember(cache: Map<string, Uint8Array>, key: string, bytes: Uint8Array): Uint8Array {

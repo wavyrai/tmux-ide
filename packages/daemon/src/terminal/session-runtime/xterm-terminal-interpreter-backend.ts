@@ -15,7 +15,8 @@ import type {
   TerminalReplicaRow,
   TerminalReplicaSnapshot,
 } from "@tmux-ide/contracts";
-import { createProjectedTerminalReplicaRowBuilder, sliceTerminalReplicaRows } from "@tmux-ide/core";
+import { PackedRowArena, sliceTerminalReplicaRows } from "@tmux-ide/core";
+import { projectXtermRow, type CachedRow } from "./xterm-row-projection.ts";
 import {
   DAEMON_HISTORY_ROW_CAP,
   type TerminalInterpreterBackend,
@@ -23,11 +24,19 @@ import {
   type TerminalInterpreterBackendProjection,
 } from "./terminal-interpreter-backend.ts";
 
+/** Only this file depends on the pinned xterm; the row reader takes its type from here. */
+export type XtermBuffer = Terminal["buffer"]["active"];
+
+/** Fewer appended rows than this are read with the commit: they cost well under 1 ms. */
+const PREPARE_HISTORY_MIN_ROWS = 256;
+
 /** Pinned xterm 6 adapter and the rollback oracle for native backends. */
 export class XtermTerminalInterpreterBackend implements TerminalInterpreterBackend {
   readonly kind = "xterm";
   readonly #terminal: Terminal;
+  /** Rows projected cell by cell; a packed row is found by its position instead. */
   readonly #rowCache = new WeakMap<object, CachedRow>();
+  #prepared: PreparedHistory | null = null;
   #scrollEpoch = 0;
   readonly #historyLimit: number;
   #collecting = false;
@@ -98,10 +107,13 @@ export class XtermTerminalInterpreterBackend implements TerminalInterpreterBacke
         this.#nativeReseedRequired = true;
       return false;
     });
+    // Read once: this runs for every line a flood prints, and the getter walks
+    // xterm's options each time.
+    const buffers = this.#terminal.buffer;
     this.#terminal.onScroll(() => {
       // tmux retains normal history while alternate rows scroll independently.
       // Neither captured nor live alternate scrolling may trim that history.
-      if (this.#terminal.buffer.active.type !== "normal") return;
+      if (buffers.active.type !== "normal") return;
       this.#scrollEpoch += 1;
       this.#collectHistory();
     });
@@ -185,9 +197,13 @@ export class XtermTerminalInterpreterBackend implements TerminalInterpreterBacke
    * rows as tmux's collection before it.
    */
   #setOmittedHistory(count: number): void {
+    // At the row cap every scroll counts one more row; xterm's option setter
+    // notifies its listeners even for the same value.
+    const changed = count > 0 !== this.#omittedHistory > 0;
     this.#omittedHistory = count;
-    this.#terminal.options.tmuxHistoryLimit =
-      count > 0 ? Number.MAX_SAFE_INTEGER : this.#historyLimit;
+    if (changed)
+      this.#terminal.options.tmuxHistoryLimit =
+        count > 0 ? Number.MAX_SAFE_INTEGER : this.#historyLimit;
   }
 
   #collectHistory(): void {
@@ -612,6 +628,81 @@ export class XtermTerminalInterpreterBackend implements TerminalInterpreterBacke
       : undefined;
   }
 
+  /**
+   * The rows that joined history since the last projection, when its scroll
+   * accounting proves them: then nothing older needs to be read again. ED2 may
+   * collect ten percent of native history before appending, so a negative
+   * length delta is still an incremental trim and append when no reset, resize
+   * or buffer transition came between.
+   */
+  #historyAppend(previous: TerminalReplicaSnapshot): HistoryAppend | null {
+    const scrolls = this.#scrollEpoch - this.#lastScrollEpoch;
+    if (
+      this.#historyProjectionInvalidated ||
+      this.#bufferChangedSinceProjection ||
+      this.#lastBufferType !== this.#terminal.buffer.active.type ||
+      previous.cols !== this.#terminal.cols ||
+      scrolls <= 0
+    )
+      return null;
+    const previousLength = previous.history.length;
+    const nextLength = this.#terminal.buffer.normal.viewportY;
+    const appended = nextLength - previousLength;
+    const trim = Math.min(previousLength, Math.max(0, scrolls - appended));
+    return { trim, retained: previousLength - trim, nextLength };
+  }
+
+  #preparedFor(
+    prepared: PreparedHistory,
+    previous: TerminalReplicaSnapshot,
+    append: HistoryAppend,
+  ): boolean {
+    return (
+      prepared.previous === previous &&
+      prepared.scrollEpoch === this.#scrollEpoch &&
+      prepared.retained === append.retained &&
+      prepared.retained + prepared.rows.length <= append.nextLength
+    );
+  }
+
+  /**
+   * Reads the next `count` rows that project(previous) will append to history,
+   * so a flood's commit can be spread over turns. The caller must not write to
+   * or resize this backend before that project call; if it does, the rows read
+   * here are not used. False once no rows are left.
+   */
+  prepareHistory(previous: TerminalReplicaSnapshot, count: number): boolean {
+    const append = this.#hasProjected ? this.#historyAppend(previous) : null;
+    if (!append) return false;
+    const total = append.nextLength - append.retained;
+    let prepared = this.#prepared;
+    if (!prepared || !this.#preparedFor(prepared, previous, append)) {
+      if (total <= PREPARE_HISTORY_MIN_ROWS) return false;
+      prepared = this.#prepared = {
+        previous,
+        scrollEpoch: this.#scrollEpoch,
+        retained: append.retained,
+        arena: this.#arenaFor(total),
+        rows: [],
+      };
+    }
+    const stats = { gridRowsRead: 0, historyRowsRead: 0, cellsRead: 0 };
+    const end = Math.min(total, prepared.rows.length + count);
+    for (let index = prepared.rows.length; index < end; index += 1)
+      prepared.rows.push(
+        this.#readRow(
+          this.#terminal.buffer.normal,
+          append.retained + index,
+          this.#terminal.cols,
+          "history",
+          stats,
+          previous.grid[index],
+          prepared.arena,
+        ),
+      );
+    return end < total;
+  }
+
   project(
     previous: TerminalReplicaSnapshot,
     dirty?: { start: number; end: number },
@@ -633,39 +724,54 @@ export class XtermTerminalInterpreterBackend implements TerminalInterpreterBacke
     const stats = { fullWalks: dirty ? 0 : 1, gridRowsRead: 0, historyRowsRead: 0, cellsRead: 0 };
     let history: readonly TerminalReplicaRow[] = canReuseHistory ? previous.history : [];
     let historyDelta: TerminalInterpreterBackendProjection["historyDelta"] = null;
-    const scrolls = this.#scrollEpoch - this.#lastScrollEpoch;
-    const previousLength = previous.history.length;
-    const nextLength = historyBuffer.viewportY;
-    const incrementalHistory =
-      !canReuseHistory &&
-      !this.#historyProjectionInvalidated &&
-      !this.#bufferChangedSinceProjection &&
-      this.#lastBufferType === buffer.type &&
-      previous.cols === this.#terminal.cols &&
-      scrolls > 0;
-    if (incrementalHistory) {
-      // ED2 may collect ten percent of native history before appending.
-      // A negative length delta is still an incremental trim/append when
-      // no reset, resize, or buffer transition invalidated scroll accounting.
-      const appended = nextLength - previousLength;
-      const trim = Math.min(previousLength, Math.max(0, scrolls - appended));
-      const retained = previousLength - trim;
+    const appendable = canReuseHistory ? null : this.#historyAppend(previous);
+    const prepared = this.#prepared;
+    this.#prepared = null;
+    if (appendable) {
+      const { trim, retained, nextLength } = appendable;
       const nextHistory = sliceTerminalReplicaRows(previous.history, trim);
-      for (let index = retained; index < nextLength; index += 1)
+      if (prepared && this.#preparedFor(prepared, previous, appendable)) {
+        for (const row of prepared.rows) nextHistory.push(row);
+        stats.historyRowsRead += prepared.rows.length;
+        stats.cellsRead += prepared.rows.length * this.#terminal.cols;
+      }
+      const arena = this.#arenaFor(nextLength - nextHistory.length);
+      for (let index = nextHistory.length; index < nextLength; index += 1)
         nextHistory.push(
-          this.#readRow(historyBuffer, index, this.#terminal.cols, "history", stats),
+          this.#readRow(
+            historyBuffer,
+            index,
+            this.#terminal.cols,
+            "history",
+            stats,
+            // The first rows to join history were the top of the screen.
+            previous.grid[index - retained],
+            arena,
+          ),
         );
       history = nextHistory;
       historyDelta = { trim, append: nextHistory.slice(retained) };
     } else if (!canReuseHistory && historyBuffer.viewportY > 0) {
       const nextHistory: TerminalReplicaRow[] = [];
+      const arena = this.#arenaFor(historyBuffer.viewportY);
+      // Rows prepended by the backfill, or trimmed, moved the others by as many.
+      const moved = historyBuffer.viewportY - previous.history.length;
       for (let index = 0; index < historyBuffer.viewportY; index += 1)
         nextHistory.push(
-          this.#readRow(historyBuffer, index, this.#terminal.cols, "history", stats),
+          this.#readRow(
+            historyBuffer,
+            index,
+            this.#terminal.cols,
+            "history",
+            stats,
+            previous.history[index - moved],
+            arena,
+          ),
         );
       history = nextHistory;
     }
     const grid: TerminalReplicaRow[] = [];
+    const scrolled = appendable ? appendable.nextLength - appendable.retained : 0;
     const canUseDirtyRange =
       dirty !== undefined && canReuseHistory && previous.rows === this.#terminal.rows;
     for (let row = 0; row < this.#terminal.rows; row += 1) {
@@ -673,7 +779,14 @@ export class XtermTerminalInterpreterBackend implements TerminalInterpreterBacke
         grid.push(previous.grid[row]!);
       else
         grid.push(
-          this.#readRow(buffer, buffer.viewportY + row, this.#terminal.cols, "grid", stats),
+          this.#readRow(
+            buffer,
+            buffer.viewportY + row,
+            this.#terminal.cols,
+            "grid",
+            stats,
+            previous.grid[row + scrolled],
+          ),
         );
     }
     this.#lastViewportY = historyBuffer.viewportY;
@@ -728,11 +841,19 @@ export class XtermTerminalInterpreterBackend implements TerminalInterpreterBacke
     cols: number,
     kind: "grid" | "history",
     stats: { gridRowsRead: number; historyRowsRead: number; cellsRead: number },
+    /** The row that was probably read from this line last time. */
+    candidate?: TerminalReplicaRow,
+    arena?: PackedRowArena,
   ): TerminalReplicaRow {
     if (kind === "grid") stats.gridRowsRead += 1;
     else stats.historyRowsRead += 1;
     stats.cellsRead += cols;
-    return projectRowCached(this.#rowCache, buffer, index, cols);
+    return projectXtermRow(this.#rowCache, buffer, index, cols, candidate, arena);
+  }
+
+  /** Shared storage for a batch of history rows: they are also dropped together. */
+  #arenaFor(rows: number): PackedRowArena | undefined {
+    return rows >= 64 ? new PackedRowArena(rows * this.#terminal.cols * 3) : undefined;
   }
 }
 
@@ -759,145 +880,20 @@ export function createXtermTerminalInterpreterBackend(
   return new XtermTerminalInterpreterBackend(options);
 }
 
-function projectRowCached(
-  cache: WeakMap<object, CachedRow>,
-  buffer: Terminal["buffer"]["active"],
-  index: number,
-  cols: number,
-): TerminalReplicaRow {
-  const line = buffer.getLine(index);
-  const cacheKey = (line as unknown as { _line?: object } | undefined)?._line ?? line;
-  let signature: string | null = null;
-  if (line && cacheKey) {
-    const data = lineData(line);
-    signature = data ? lineDataSignature(data) : null;
-    const prior = cache.get(cacheKey);
-    if (
-      prior &&
-      signature !== null &&
-      prior.signature === signature &&
-      prior.combined === lineCombinedSignature(line) &&
-      prior.wrapped === line.isWrapped
-    )
-      return prior.row;
-  }
-  const cell = buffer.getNullCell();
-  const builder = createProjectedTerminalReplicaRowBuilder();
-  for (let column = 0; column < cols; column += 1) {
-    line?.getCell(column, cell);
-    // Compute the same clipped cell values before selecting trusted blanks.
-    const grapheme = line && column + cell.getWidth() <= cols ? cell.getChars() : "";
-    const width = line && column + cell.getWidth() <= cols ? (cell.getWidth() as 0 | 1 | 2) : 1;
-    const foregroundKind = line ? cellColorKind(cell, "foreground") : "default";
-    const foregroundValue = line ? cell.getFgColor() : 0;
-    const backgroundKind = line ? cellColorKind(cell, "background") : "default";
-    const backgroundValue = line ? cell.getBgColor() : 0;
-    const attributes = line ? cellAttributes(cell) : 0;
-    builder.append(
-      grapheme,
-      width,
-      attributes,
-      foregroundKind,
-      foregroundValue,
-      backgroundKind,
-      backgroundValue,
-    );
-  }
-  const row = builder.finish(line?.isWrapped ?? false);
-  if (line && cacheKey && signature !== null)
-    cache.set(cacheKey, {
-      signature,
-      combined: lineCombinedSignature(line),
-      wrapped: line.isWrapped,
-      row,
-    });
-  return row;
+interface HistoryAppend {
+  /** Rows dropped from the start of the previous history. */
+  readonly trim: number;
+  readonly retained: number;
+  readonly nextLength: number;
 }
 
-interface CachedRow {
-  /** lineDataSignature of the line's words when `row` was projected from them. */
-  readonly signature: string;
-  readonly combined: string;
-  readonly wrapped: boolean;
-  readonly row: TerminalReplicaRow;
-}
-
-function lineData(line: object): Uint32Array | null {
-  const data = (line as { _line?: { _data?: Uint32Array } })._line?._data;
-  return data instanceof Uint32Array ? data : null;
-}
-
-function lineCombinedSignature(line: object): string {
-  const combined = (line as { _line?: { _combined?: Record<string, string> } })._line?._combined;
-  if (!combined) return "";
-  return Object.keys(combined)
-    .sort((left, right) => Number(left) - Number(right))
-    .map((key) => `${key.length}:${key}${combined[key]!.length}:${combined[key]}`)
-    .join(";");
-}
-
-const SIGNATURE_UNITS: number[] = [];
-
-/**
- * An exact string form of a line's cell words (three per cell: content, fg,
- * bg), so a cached row costs a short string instead of a copy of the words.
- * Equal signatures mean equal words: the string is the cell count (two
- * units), the low 16 bits of every content word, then runs of cells sharing
- * the rest of their words as (length, content >>> 16, fg low, fg high, bg
- * low, bg high). The words can be decoded back from it, so no two different
- * lines share a signature. Null when the words do not form whole cells.
- */
-export function lineDataSignature(data: Uint32Array): string | null {
-  const cells = data.length / 3;
-  if (!Number.isInteger(cells) || cells > 0xffff) return null;
-  const units = SIGNATURE_UNITS;
-  units.length = 0;
-  units.push(cells & 0xffff, 0);
-  for (let cell = 0; cell < cells; cell += 1) units.push(data[cell * 3]! & 0xffff);
-  let cell = 0;
-  while (cell < cells) {
-    const high = data[cell * 3]! >>> 16;
-    const fg = data[cell * 3 + 1]!;
-    const bg = data[cell * 3 + 2]!;
-    let end = cell + 1;
-    while (
-      end < cells &&
-      data[end * 3]! >>> 16 === high &&
-      data[end * 3 + 1] === fg &&
-      data[end * 3 + 2] === bg
-    )
-      end += 1;
-    units.push(end - cell, high, fg & 0xffff, fg >>> 16, bg & 0xffff, bg >>> 16);
-    cell = end;
-  }
-  let signature = "";
-  for (let start = 0; start < units.length; start += 8192)
-    signature += String.fromCharCode.apply(null, units.slice(start, start + 8192));
-  return signature;
-}
-
-function cellColorKind(
-  cell: ReturnType<Terminal["buffer"]["active"]["getNullCell"]>,
-  channel: "foreground" | "background",
-): TerminalReplicaColor["kind"] {
-  const rgb = channel === "foreground" ? cell.isFgRGB() : cell.isBgRGB();
-  const palette = channel === "foreground" ? cell.isFgPalette() : cell.isBgPalette();
-  if (rgb) return "rgb";
-  if (palette) return "indexed";
-  return "default";
-}
-
-function cellAttributes(cell: ReturnType<Terminal["buffer"]["active"]["getNullCell"]>): number {
-  return (
-    (cell.isBold() ? 1 : 0) |
-    (cell.isDim() ? 2 : 0) |
-    (cell.isItalic() ? 4 : 0) |
-    (cell.isUnderline() ? 8 : 0) |
-    (cell.isBlink() ? 16 : 0) |
-    (cell.isInverse() ? 32 : 0) |
-    (cell.isInvisible() ? 64 : 0) |
-    (cell.isStrikethrough() ? 128 : 0)
-  );
+/** History rows read ahead of the projection that appends them. */
+interface PreparedHistory {
+  readonly previous: TerminalReplicaSnapshot;
+  readonly scrollEpoch: number;
+  readonly retained: number;
+  readonly arena: PackedRowArena | undefined;
+  readonly rows: TerminalReplicaRow[];
 }
 
 interface NativeImportCell {
