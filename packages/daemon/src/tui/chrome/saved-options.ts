@@ -70,10 +70,21 @@ type Scope = readonly ["-t" | "-wt", string];
 const sessionScope = (session: string): Scope => ["-t", session];
 const windowScope = (windowId: string): Scope => ["-wt", windowId];
 
+/** The entries of a tmux array option set on exactly this scope, by index. */
+const ownEntries = (run: RunTmux, scope: Scope, array: string): string[] =>
+  readTmux(run, ["show-options", "-q", ...scope, array])
+    .split("\n")
+    .flatMap((line) => (line.startsWith(`${array}[`) ? [/\[(\d+)\]/u.exec(line)![1]!] : []));
+
 /** The value set on exactly this session or window, or null when it inherits. */
 function readOwn(run: RunTmux, scope: Scope, option: string): string | null {
   // `-v` prints an empty value and no value alike, so ask for the name first.
-  if (!readTmux(run, ["show-options", "-q", ...scope, option])) return null;
+  // For an entry of an array that lacks it, tmux also prints an empty value.
+  const entry = /^(.+)\[(\d+)\]$/u.exec(option);
+  const set = entry
+    ? ownEntries(run, scope, entry[1]!).includes(entry[2]!)
+    : readTmux(run, ["show-options", "-q", ...scope, option]) !== "";
+  if (!set) return null;
   return readTmux(run, ["show-options", "-qv", ...scope, option]).replace(/\n$/u, "");
 }
 
@@ -125,10 +136,51 @@ function restore(
   }
 }
 
-export const saveSessionOptions = (run: RunTmux, session: string): void =>
-  save(run, sessionScope(session), SESSION_OVERRIDES, statusRow);
-export const restoreSessionOptions = (run: RunTmux, session: string): void =>
-  restore(run, sessionScope(session), SESSION_OVERRIDES, statusRow);
+/**
+ * A session with any `status-format` entry of its own inherits none, so our
+ * second row alone would blank the first. Adopt therefore sets the first row
+ * too: a copy of the inherited one, itself recorded to tell it from the user's.
+ */
+const FIRST_ROW = "status-format[0]";
+const FIRST_ROW_COPY = "@tmux_ide_saved_status_format_0";
+const copyRecord = (value: string | null): string => `copy:${value}`;
+
+/** Runs after {@link save}, before the second row is written. */
+function keepFirstRow(run: RunTmux, scope: Scope): void {
+  const own = readOwn(run, scope, FIRST_ROW);
+  if (own !== null) {
+    if (readOwn(run, scope, FIRST_ROW_COPY) !== copyRecord(own)) return;
+  } else {
+    // The session's own rows, and with them a blank first one, are the user's.
+    if (readOwn(run, scope, statusRow.saved)?.startsWith("own:")) return;
+    if (ownEntries(run, scope, "status-format").some((index) => index !== "1")) return;
+  }
+  const inherited = readTmux(run, ["show-options", "-gqv", FIRST_ROW]).replace(/\n$/u, "");
+  write(run, scope, FIRST_ROW_COPY, copyRecord(inherited));
+  write(run, scope, FIRST_ROW, inherited);
+}
+
+/** Runs after {@link restore}: with other rows left, the copy is still needed. */
+function dropFirstRow(run: RunTmux, scope: Scope): void {
+  const record = readOwn(run, scope, FIRST_ROW_COPY);
+  if (record === null) return;
+  unset(run, scope, FIRST_ROW_COPY);
+  if (record !== copyRecord(readOwn(run, scope, FIRST_ROW))) return;
+  if (ownEntries(run, scope, "status-format").every((index) => index === "0"))
+    unset(run, scope, FIRST_ROW);
+}
+
+/** Remember what adopt is about to override in a session. */
+export function saveSessionOptions(run: RunTmux, session: string): void {
+  const scope = sessionScope(session);
+  save(run, scope, SESSION_OVERRIDES, statusRow);
+  keepFirstRow(run, scope);
+}
+export function restoreSessionOptions(run: RunTmux, session: string): void {
+  const scope = sessionScope(session);
+  restore(run, scope, SESSION_OVERRIDES, statusRow);
+  dropFirstRow(run, scope);
+}
 
 /**
  * A window as `list-windows -F` fields: its border position, `1` once adopt or

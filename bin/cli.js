@@ -18967,7 +18967,9 @@ var init_menu = __esm({
 
 // packages/daemon/src/tui/chrome/saved-options.ts
 function readOwn(run, scope2, option) {
-  if (!readTmux(run, ["show-options", "-q", ...scope2, option])) return null;
+  const entry = /^(.+)\[(\d+)\]$/u.exec(option);
+  const set = entry ? ownEntries(run, scope2, entry[1]).includes(entry[2]) : readTmux(run, ["show-options", "-q", ...scope2, option]) !== "";
+  if (!set) return null;
   return readTmux(run, ["show-options", "-qv", ...scope2, option]).replace(/\n$/u, "");
 }
 function write(run, scope2, option, value) {
@@ -18999,12 +19001,42 @@ function restore(run, scope2, overrides, marker) {
     else unset(run, scope2, option);
   }
 }
+function keepFirstRow(run, scope2) {
+  const own = readOwn(run, scope2, FIRST_ROW);
+  if (own !== null) {
+    if (readOwn(run, scope2, FIRST_ROW_COPY) !== copyRecord(own)) return;
+  } else {
+    if (readOwn(run, scope2, statusRow.saved)?.startsWith("own:")) return;
+    if (ownEntries(run, scope2, "status-format").some((index) => index !== "1")) return;
+  }
+  const inherited = readTmux(run, ["show-options", "-gqv", FIRST_ROW]).replace(/\n$/u, "");
+  write(run, scope2, FIRST_ROW_COPY, copyRecord(inherited));
+  write(run, scope2, FIRST_ROW, inherited);
+}
+function dropFirstRow(run, scope2) {
+  const record2 = readOwn(run, scope2, FIRST_ROW_COPY);
+  if (record2 === null) return;
+  unset(run, scope2, FIRST_ROW_COPY);
+  if (record2 !== copyRecord(readOwn(run, scope2, FIRST_ROW))) return;
+  if (ownEntries(run, scope2, "status-format").every((index) => index === "0"))
+    unset(run, scope2, FIRST_ROW);
+}
+function saveSessionOptions(run, session) {
+  const scope2 = sessionScope(session);
+  save(run, scope2, SESSION_OVERRIDES, statusRow);
+  keepFirstRow(run, scope2);
+}
+function restoreSessionOptions(run, session) {
+  const scope2 = sessionScope(session);
+  restore(run, scope2, SESSION_OVERRIDES, statusRow);
+  dropFirstRow(run, scope2);
+}
 function overrideWindowOptions(run, windowId) {
   const scope2 = windowScope(windowId);
   save(run, scope2, WINDOW_OVERRIDES, borderFormat);
   for (const { option, value } of WINDOW_OVERRIDES) write(run, scope2, option, value);
 }
-var STATUS_OPTION, SHOWS_CHROME_FORMAT, statusRow, SESSION_OVERRIDES, borderFormat, WINDOW_OVERRIDES, readTmux, sessionScope, windowScope, saveSessionOptions, restoreSessionOptions, WINDOW_BORDER_FIELDS, windowWasDrawn, restoreWindowOptions;
+var STATUS_OPTION, SHOWS_CHROME_FORMAT, statusRow, SESSION_OVERRIDES, borderFormat, WINDOW_OVERRIDES, readTmux, sessionScope, windowScope, ownEntries, FIRST_ROW, FIRST_ROW_COPY, copyRecord, WINDOW_BORDER_FIELDS, windowWasDrawn, restoreWindowOptions;
 var init_saved_options = __esm({
   "packages/daemon/src/tui/chrome/saved-options.ts"() {
     "use strict";
@@ -19037,8 +19069,10 @@ var init_saved_options = __esm({
     readTmux = (run, args) => run(["-u", ...args]).toString();
     sessionScope = (session) => ["-t", session];
     windowScope = (windowId) => ["-wt", windowId];
-    saveSessionOptions = (run, session) => save(run, sessionScope(session), SESSION_OVERRIDES, statusRow);
-    restoreSessionOptions = (run, session) => restore(run, sessionScope(session), SESSION_OVERRIDES, statusRow);
+    ownEntries = (run, scope2, array) => readTmux(run, ["show-options", "-q", ...scope2, array]).split("\n").flatMap((line) => line.startsWith(`${array}[`) ? [/\[(\d+)\]/u.exec(line)[1]] : []);
+    FIRST_ROW = "status-format[0]";
+    FIRST_ROW_COPY = "@tmux_ide_saved_status_format_0";
+    copyRecord = (value) => `copy:${value}`;
     WINDOW_BORDER_FIELDS = [
       "#{pane-border-status}",
       "#{?@tmux_ide_saved_pane_border_status,1,0}",

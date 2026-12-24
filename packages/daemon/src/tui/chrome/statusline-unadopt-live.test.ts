@@ -301,4 +301,77 @@ describe("unadopting a session whose options were the user's own (#548)", () => 
     expect(tmux("show-options", "-v", "-t", "custom", "status-format[1]")).toBe(`${row}\n`);
     expect(tmux("show-options", "-wv", "-t", window, "pane-border-format")).toBe(`${border}\n`);
   });
+
+  describe("the first status row", () => {
+    const first = (session: string) =>
+      tmux("display-message", "-p", "-t", session, "#{status-format[0]}").replace(/\n$/u, "");
+    const adoptedRow = "#[align=left]#{@tmux_ide_status}";
+
+    it("stays the one the session inherits, and follows it when adopting again", () => {
+      start("rows", 1);
+      const before = first("rows");
+      expect(before).not.toBe("");
+      adoptSession("rows");
+      expect(first("rows")).toBe(before);
+      tmux("set-option", "-g", "status-format[0]", "#{session_name} ▶ mine");
+      try {
+        adoptSession("rows");
+        expect(first("rows")).toBe("#{session_name} ▶ mine");
+      } finally {
+        tmux("set-option", "-gu", "status-format");
+      }
+      unadoptSession("rows");
+      expect(tmux("show-options", "-t", "rows")).toBe("");
+      expect(first("rows")).toBe(before);
+    });
+
+    it("stays the session's own", () => {
+      start("own-row", 1);
+      tmux("set-option", "-t", "own-row", "status-format[0]", "own");
+      const before = options("own-row");
+      adoptSession("own-row");
+      adoptSession("own-row");
+      expect(first("own-row")).toBe("own");
+      unadoptSession("own-row");
+      expect(options("own-row")).toEqual(before);
+    });
+
+    it("stays blank where the session's own rows leave it blank", () => {
+      start("blank-row", 1);
+      tmux("set-option", "-t", "blank-row", "status-format[1]", "second");
+      adoptSession("blank-row");
+      adoptSession("blank-row");
+      expect(first("blank-row")).toBe("");
+      unadoptSession("blank-row");
+      expect(first("blank-row")).toBe("");
+    });
+
+    it("comes back in a session an older release adopted", () => {
+      start("older-row", 1);
+      const inherited = first("older-row");
+      tmux("set-option", "-t", "older-row", "status-format[1]", adoptedRow);
+      expect(first("older-row")).toBe("");
+      adoptSession("older-row");
+      expect(first("older-row")).toBe(inherited);
+      unadoptSession("older-row");
+      expect(tmux("show-options", "-t", "older-row")).toBe("");
+    });
+
+    it("keeps what the user set there, or beside it, after adopting", () => {
+      start("later-row", 1);
+      const inherited = first("later-row");
+      adoptSession("later-row");
+      tmux("set-option", "-t", "later-row", "status-format[0]", "later");
+      adoptSession("later-row");
+      unadoptSession("later-row");
+      expect(tmux("show-options", "-t", "later-row")).toBe("status-format[0] later\n");
+
+      start("third-row", 1);
+      adoptSession("third-row");
+      tmux("set-option", "-t", "third-row", "status-format[2]", "third");
+      unadoptSession("third-row");
+      expect(first("third-row")).toBe(inherited);
+      expect(tmux("show-options", "-t", "third-row")).toContain("status-format[2] third");
+    });
+  });
 });
