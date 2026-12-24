@@ -1,7 +1,18 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { spawnSync } from "node:child_process";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { logger } from "./log.ts";
 import { retireRemoteAccessSetting, takeRemoteAccessNotice } from "./remote-access-removal.ts";
 
 let dir: string;
@@ -20,6 +31,7 @@ afterEach(() => {
     if (value === undefined) delete process.env[key];
     else process.env[key] = value;
   }
+  vi.restoreAllMocks();
   rmSync(dir, { recursive: true, force: true });
 });
 
@@ -53,4 +65,49 @@ it("says nothing when it was off, and still deletes a leftover token", () => {
   retireRemoteAccessSetting();
   expect(readFileSync(settingsFile(), "utf-8")).not.toContain("leftover");
   expect(takeRemoteAccessNotice()).toBeNull();
+});
+
+it.each([
+  ["cut off", '{"remoteAccess":{"enabled":true,"token":"old-token"'],
+  ["not JSON", "old-token"],
+])("warns that a %s file keeps its token, without its content", (_name, content) => {
+  const warn = vi.spyOn(logger, "warn").mockImplementation(() => undefined);
+  writeFileSync(settingsFile(), content);
+  retireRemoteAccessSetting();
+  expect(warn).toHaveBeenCalledOnce();
+  expect(warn.mock.calls[0]![2]).toEqual({ path: settingsFile(), reason: "not valid JSON" });
+  expect(JSON.stringify(warn.mock.calls)).not.toMatch(/old-token|remoteAccess/u);
+  expect(readFileSync(settingsFile(), "utf-8")).toBe(content);
+});
+
+it("does not warn about a good or a missing file", () => {
+  const warn = vi.spyOn(logger, "warn").mockImplementation(() => undefined);
+  retireRemoteAccessSetting();
+  writeFileSync(settingsFile(), '{"theme":"dusk"}');
+  retireRemoteAccessSetting();
+  expect(warn).not.toHaveBeenCalled();
+});
+
+it("removes only the settings copies that a crashed writer left", () => {
+  const dead = spawnSync(process.execPath, ["-e", ""]).pid;
+  const copy = (name: string) => writeFileSync(join(dir, name), '{"token":"old-token"}');
+  const abandoned = `app-settings.json.${dead}.1766600000000.tmp`;
+  const reusedPid = `app-settings.json.${process.pid}.1766600000001.tmp`;
+  const beingWritten = `app-settings.json.${process.pid}.1766600000002.tmp`;
+  const others = [
+    `app-settings.json.${dead}.tmp`,
+    `app-settings.json.${dead}.1766600000000.tmp.bak`,
+    `my-app-settings.json.${dead}.1766600000000.tmp`,
+    `app-settings.json.0.1766600000000.tmp`,
+    `daemon.json.${dead}.1766600000000.tmp`,
+  ];
+  for (const name of [abandoned, reusedPid, beingWritten, ...others]) copy(name);
+  utimesSync(join(dir, reusedPid), new Date(0), new Date(0));
+  const folder = `app-settings.json.${dead}.1766600000003.tmp`;
+  mkdirSync(join(dir, folder));
+  const link = `app-settings.json.${dead}.1766600000004.tmp`;
+  symlinkSync(join(dir, others[0]!), join(dir, link));
+
+  retireRemoteAccessSetting();
+  expect(readdirSync(dir).sort()).toEqual([beingWritten, ...others, folder, link].sort());
 });

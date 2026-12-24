@@ -11,7 +11,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { connect } from "node:net";
-import { networkInterfaces, tmpdir } from "node:os";
+import { hostname, networkInterfaces, tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { WebSocket } from "ws";
@@ -167,6 +167,24 @@ describe.sequential("a settings file with remote access on", () => {
       expect(await upgradeCloseCode(port, path, SHARED), path).toBe(1008);
       expect(await upgradeCloseCode(port, path, owner), path).toBeNull();
     }
+  });
+});
+
+describe.sequential("a caller that asks for a network address", () => {
+  it.each(["bindHostname", "hostname"] as const)("is refused through %s", async (option) => {
+    for (const address of ["0.0.0.0", "::", "", hostname(), ...networkAddresses()]) {
+      const started = startEmbeddedDaemon({ silent: true, [option]: address });
+      void started.then((handle) => (daemon = handle)).catch(() => undefined);
+      await expect(started, address).rejects.toThrow("this machine only");
+      expect(readCanonicalDaemonInfo()).toBeNull();
+    }
+  });
+
+  it("still gets localhost", async () => {
+    daemon = await startEmbeddedDaemon({ silent: true, bindHostname: "localhost" });
+    expect(["127.0.0.1", "::1"]).toContain(readCanonicalDaemonInfo()!.bindHostname);
+    for (const address of networkAddresses())
+      expect(await reachable(address, daemon.port)).toBe(false);
   });
 });
 

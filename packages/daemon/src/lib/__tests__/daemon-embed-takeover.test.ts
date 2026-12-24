@@ -221,10 +221,9 @@ describe.sequential("embedded daemon cooperative takeover", () => {
     connection.destroy();
   });
 
-  it("takes over from an owner on a network bind with its credential", async () => {
+  it("takes over from an owner with its credential", async () => {
     const owner = trackHandle(
       await startEmbeddedDaemon({
-        bindHostname: "0.0.0.0",
         localBypassToken: "old-owner-secret",
         silent: true,
       }),

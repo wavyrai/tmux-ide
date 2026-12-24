@@ -131,6 +131,7 @@ import {
   setDaemonRestartBackend,
 } from "../command-center/actions/handlers/daemon-shutdown.ts";
 import type { WorkspaceMultiplexerBackend } from "../command-center/actions/handlers/workspace-multiplexer.ts";
+import { isLoopbackAddress, resolveLoopbackName } from "./loopback-address.ts";
 import { retireRemoteAccessSetting } from "./remote-access-removal.ts";
 import {
   getDefaultWorkspaceRegistry,
@@ -286,6 +287,7 @@ export interface EmbeddedDaemonOptions {
   restoreTmuxWorkspaces?: boolean;
   sessionName?: string;
   port?: number;
+  /** A loopback address or `localhost`; anything else is refused. */
   bindHostname?: string;
   localBypassToken?: string | null;
   takeoverIfRunning?: boolean;
@@ -1248,9 +1250,11 @@ async function startEmbeddedDaemonGeneration(
   const tmuxServerIntent = resolveTmuxServerIntent();
   const sessionName = opts.sessionName ?? EMBEDDED_SESSION_NAME;
   const sessionless = opts.sessionName == null;
-  // Loopback unless the caller names another address. No settings file and no
-  // restart can choose the address.
-  const bindHostname = opts.bindHostname ?? opts.hostname ?? DEFAULT_HOSTNAME;
+  const requestedBind = opts.bindHostname ?? opts.hostname ?? DEFAULT_HOSTNAME;
+  // Awaited for a name only: for an address, the claim below stays synchronous.
+  const bindHostname = isLoopbackAddress(requestedBind)
+    ? requestedBind
+    : await resolveLoopbackName(requestedBind);
   const localBypassToken = opts.localBypassToken ?? generateLocalBypassToken();
   const claimIntent: CanonicalDaemonClaimIntent = opts.supervisionId
     ? { kind: "supervised", supervisionId: opts.supervisionId, predecessor: opts.predecessor }
@@ -1643,11 +1647,7 @@ async function startEmbeddedDaemonGeneration(
       await runtimeTraceWriter?.close(incomplete);
     };
     // Plugins reach the daemon's own routes over loopback with the owner token.
-    const pluginEndpoint = canonicalDaemonUrl(
-      "http",
-      bindHostname === "0.0.0.0" || bindHostname === "::" ? "127.0.0.1" : bindHostname,
-      port,
-    );
+    const pluginEndpoint = canonicalDaemonUrl("http", bindHostname, port);
     // Created now so its routes mount with the server; it spawns nothing until
     // start(), which runs once this generation is published.
     const pluginSupervisor =

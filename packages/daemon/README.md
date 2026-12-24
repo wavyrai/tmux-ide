@@ -20,6 +20,9 @@ const handle = await startEmbeddedDaemon({ port: 6060 });
 await handle.stop();
 ```
 
+The daemon listens on this machine only. `bindHostname` takes a loopback address
+or `localhost`; any other value is refused.
+
 `takeoverIfRunning: true` performs a cooperative, bounded handoff. It pins the
 shutdown request to the discovered `instanceId`, validates identity and wire
 protocol, sends the record's bearer credential when present, and waits for the
