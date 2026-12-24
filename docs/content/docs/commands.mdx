@@ -899,6 +899,11 @@ request needs `Authorization: Bearer <token>`, loopback included: the value of
 writes to `~/.tmux-ide/command-center-token` (mode 0600). It prints the file's
 path, never the token. `/health`, `/healthz` and `/identity` answer without it.
 
+With `--host` and a network address, other machines can reach the API over plain
+HTTP. The traffic and the token are not encrypted, and anyone who has the token
+can type into your terminals. The command prints this warning at every start.
+To reach a machine from another one, use [SSH](/docs/remote-machines) instead.
+
 | Flag       | Description                             |
 | ---------- | --------------------------------------- |
 | `--port N` | The port to listen on                   |

@@ -3,6 +3,7 @@ import { getRequestListener } from "@hono/node-server";
 import { createApp, type CreateAppOptions } from "./server.ts";
 import { AuthService } from "../lib/auth/auth-service.ts";
 import type { AuthConfig } from "../lib/auth/types.ts";
+import { isLoopbackAddress } from "../lib/loopback-address.ts";
 import {
   accessTokenPath,
   generateAccessToken,
@@ -25,6 +26,8 @@ export interface CommandCenterOptions {
   authConfig?: AuthConfig;
   /** Where the startup lines go (default: console.log). */
   log?: (line: string) => void;
+  /** Where the warning about a network address goes (default: console.error). */
+  warn?: (line: string) => void;
 }
 
 export interface CommandCenterAccess {
@@ -96,6 +99,15 @@ export function commandCenterStartupLines(access: CommandCenterAccess, port: num
   return lines;
 }
 
+/** Printed at every start on an address that other machines can reach. */
+export function commandCenterNetworkWarning(address: string): string {
+  return [
+    `Warning: other machines can reach this API on ${address}.`,
+    "The traffic and the token are not encrypted. Anyone who has the token can type into your terminals.",
+    "To reach this machine from another one, use SSH instead: tmux-ide app --ssh user@host",
+  ].join("\n");
+}
+
 /** The command center's app for an access decision. */
 export function createCommandCenterApp(
   access: CommandCenterAccess,
@@ -128,6 +140,12 @@ export async function startCommandCenter(options: CommandCenterOptions = {}): Pr
       server.off("error", reject);
       const address = server.address();
       const boundPort = typeof address === "object" && address ? address.port : port;
+      // The bound address, not the given name: a name can resolve to any address.
+      const bound = typeof address === "object" && address ? address.address : access.hostname;
+      if (!isLoopbackAddress(bound))
+        (options.warn ?? ((line: string) => console.error(line)))(
+          commandCenterNetworkWarning(bound),
+        );
       for (const line of commandCenterStartupLines(access, boundPort)) log(line);
       resolve(server);
     });

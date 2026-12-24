@@ -55,10 +55,16 @@ function tempDir(): string {
 
 async function start(options: Parameters<typeof startCommandCenter>[0]) {
   const lines: string[] = [];
-  const server = await startCommandCenter({ port: 0, log: (line) => lines.push(line), ...options });
+  const warnings: string[] = [];
+  const server = await startCommandCenter({
+    port: 0,
+    log: (line) => lines.push(line),
+    warn: (line) => warnings.push(line),
+    ...options,
+  });
   servers.push(server);
   const address = server.address() as AddressInfo;
-  return { address, lines };
+  return { address, lines, warnings };
 }
 
 /**
@@ -220,6 +226,44 @@ describe("tmux-ide command-center access", () => {
       `Command Center API on http://[::ffff:127.0.0.1]:${started.address.port}`,
     );
   });
+
+  it("warns on stderr at every start on a network address", async (ctx) => {
+    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      for (let run = 1; run <= 2; run += 1) {
+        const { lines } = await start({
+          // Not loopback by the rule, yet reachable only from this machine.
+          hostname: "::ffff:127.0.0.1",
+          token: "given-token-0123456789",
+          warn: undefined,
+        });
+        expect(errors).toHaveBeenCalledTimes(run);
+        const warning = String(errors.mock.calls.at(-1)![0]);
+        expect(warning).toContain("not encrypted");
+        expect(warning).toContain("type into your terminals");
+        expect(warning).toContain("SSH");
+        expect(warning).not.toContain("given-token");
+        expect(lines.join("\n")).not.toContain("Warning");
+      }
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === "EADDRNOTAVAIL" || code === "EAFNOSUPPORT") return ctx.skip();
+      throw error;
+    } finally {
+      errors.mockRestore();
+    }
+  });
+
+  it.each([undefined, "127.0.0.1", "::1", "localhost"])(
+    "does not warn on loopback (%s)",
+    async (hostname) => {
+      const { warnings } = await start({
+        ...(hostname ? { hostname } : {}),
+        token: "given-token-0123456789",
+      });
+      expect(warnings).toEqual([]);
+    },
+  );
 
   it("tightens a token file that already exists with a wider mode", () => {
     const tokenFile = join(tempDir(), "command-center-token");

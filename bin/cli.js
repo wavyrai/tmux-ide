@@ -121931,6 +121931,7 @@ __export(command_center_exports, {
   COMMAND_CENTER_TOKEN_ENV: () => COMMAND_CENTER_TOKEN_ENV,
   CommandCenterTokenError: () => CommandCenterTokenError,
   MIN_GIVEN_TOKEN_LENGTH: () => MIN_GIVEN_TOKEN_LENGTH,
+  commandCenterNetworkWarning: () => commandCenterNetworkWarning,
   commandCenterOptionsFromArgs: () => commandCenterOptionsFromArgs,
   commandCenterStartupLines: () => commandCenterStartupLines,
   createCommandCenterApp: () => createCommandCenterApp,
@@ -121970,6 +121971,13 @@ function commandCenterStartupLines(access, port) {
   }
   return lines;
 }
+function commandCenterNetworkWarning(address) {
+  return [
+    `Warning: other machines can reach this API on ${address}.`,
+    "The traffic and the token are not encrypted. Anyone who has the token can type into your terminals.",
+    "To reach this machine from another one, use SSH instead: tmux-ide app --ssh user@host"
+  ].join("\n");
+}
 function createCommandCenterApp(access, options = {}) {
   const appOpts = {
     remoteAccess: {
@@ -121995,6 +122003,11 @@ async function startCommandCenter(options = {}) {
       server.off("error", reject4);
       const address = server.address();
       const boundPort = typeof address === "object" && address ? address.port : port;
+      const bound2 = typeof address === "object" && address ? address.address : access.hostname;
+      if (!isLoopbackAddress(bound2))
+        (options.warn ?? ((line) => console.error(line)))(
+          commandCenterNetworkWarning(bound2)
+        );
       for (const line of commandCenterStartupLines(access, boundPort)) log(line);
       resolve47(server);
     });
@@ -122005,6 +122018,7 @@ var init_command_center = __esm({
   "packages/daemon/src/command-center/index.ts"() {
     "use strict";
     init_server2();
+    init_loopback_address();
     init_local_access_token();
     COMMAND_CENTER_TOKEN_ENV = "TMUX_IDE_COMMAND_CENTER_TOKEN";
     COMMAND_CENTER_TOKEN_FILE = "command-center-token";

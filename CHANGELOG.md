@@ -16,6 +16,7 @@ Daemon:
 - If you had it on, the first start of the new daemon turns it off, deletes the token from `~/.tmux-ide/app-settings.json` and keeps your other settings. You are told once, in a terminal, the next time you run `tmux-ide` or one of its commands `start`, `app`, `attach`, `daemon`, `doctor`, `ls`, `machines`, `restart`, `status`, `stop`, `team` or `update`. Other commands and the Mac app don't show the message. The old token opens nothing any more: no HTTP route, no events and no terminal. Copies of the settings file that a crashed daemon left behind are deleted too. A damaged settings file is left as it is, and the daemon's log says so.
 - For one more release, `app.setRemoteAccess` still answers older clients: `enabled: false` works as before, and `enabled: true` is refused with the code `remote_access_removed`.
 - `startEmbeddedDaemon` no longer has the `authToken` option. `bindHostname` takes only a loopback address or `localhost`, and the only credential is the one in `daemon.json`.
+- `tmux-ide command-center --host` with a network address now prints a warning at every start: the traffic and the token are not encrypted, and anyone who has the token can type into your terminals. Use SSH instead. This command is separate from the daemon and still listens on 127.0.0.1 by default.
 
 ## 2.9.32
 
