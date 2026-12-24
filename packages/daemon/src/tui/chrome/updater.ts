@@ -21,13 +21,7 @@
  * without a live tmux; `adoptedSessionsFrom` is a pure parser.
  */
 import { hasSession, isProcessAlive, runTmux } from "@tmux-ide/tmux-bridge";
-import {
-  ADOPTED_OPTION,
-  CHIP_OPTION,
-  PANE_CHROME_BORDER_FORMAT,
-  UPDATER_SESSION,
-  updaterSpawnArgv,
-} from "./front-door.ts";
+import { ADOPTED_OPTION, CHIP_OPTION, UPDATER_SESSION, updaterSpawnArgv } from "./front-door.ts";
 import { DEFAULT_THEME, getAppConfig, type AppTheme } from "../../lib/app-config.ts";
 import {
   maybeCheckForUpdate,
@@ -68,10 +62,15 @@ import {
   readSnapshot,
   writeSnapshot,
 } from "./snapshot.ts";
+import {
+  overrideWindowOptions,
+  restoreWindowOptions,
+  SHOWS_CHROME_FORMAT,
+  STATUS_OPTION,
+} from "./saved-options.ts";
 import { buildStatusline } from "./statusline.ts";
 
-/** Per-session user option holding the pre-rendered status-bar string. */
-export const STATUS_OPTION = "@tmux_ide_status";
+export { STATUS_OPTION };
 // The adopted marker, the updater session name, and their argv builders live
 // in the LEAF module front-door.ts (the unified app imports them without
 // pulling this module's fleet-scan graph); re-exported here for the chrome.
@@ -116,8 +115,9 @@ export function listAdoptedSessions(): string[] {
 }
 
 /**
- * Parse the single fleet-wide window probe into windows whose panel-chrome row
- * is missing. Kept pure so the per-tick enforcement has no hidden grammar.
+ * Parse the single fleet-wide window probe into windows of sessions that show
+ * tmux-ide's chrome and miss its pane title row. Kept pure so the per-tick
+ * enforcement has no hidden grammar.
  */
 export function paneChromeWindowTargetsFrom(
   lines: readonly string[],
@@ -126,8 +126,13 @@ export function paneChromeWindowTargetsFrom(
   const adopted = new Set(adoptedSessions);
   const targets: string[] = [];
   for (const line of lines) {
-    const [session = "", windowId = "", status = ""] = line.split("\t");
-    if (adopted.has(session) && /^@\d+$/u.test(windowId) && status !== "top") {
+    const [session = "", windowId = "", status = "", showsChrome = ""] = line.split("\t");
+    if (
+      adopted.has(session) &&
+      showsChrome === "1" &&
+      /^@\d+$/u.test(windowId) &&
+      status !== "top"
+    ) {
       targets.push(windowId);
     }
   }
@@ -156,7 +161,7 @@ function listPaneChromeWindows(): string[] {
     "list-windows",
     "-a",
     "-F",
-    "#{session_name}\t#{window_id}\t#{pane-border-status}",
+    `#{session_name}\t#{window_id}\t#{pane-border-status}\t${SHOWS_CHROME_FORMAT}`,
   ])
     .toString()
     .trim();
@@ -164,8 +169,9 @@ function listPaneChromeWindows(): string[] {
 }
 
 /**
- * Keep every window of every adopted session on the shared top-border chrome
- * contract. New tmux windows start with their own window options, so setting
+ * Keep every window of every session that shows the chrome on the shared
+ * top-border contract; a session the app only opened keeps its own borders
+ * (#548). New tmux windows start with their own window options, so setting
  * only the session's current window during adoption is insufficient.
  */
 export function enforcePaneChromeWindows(adoptedSessions: readonly string[]): void {
@@ -173,15 +179,7 @@ export function enforcePaneChromeWindows(adoptedSessions: readonly string[]): vo
   const targets = paneChromeWindowTargetsFrom(listPaneChromeWindows(), adoptedSessions);
   for (const windowId of targets) {
     try {
-      runTmux(["set-option", "-w", "-t", windowId, "pane-border-status", "top"]);
-      runTmux([
-        "set-option",
-        "-w",
-        "-t",
-        windowId,
-        "pane-border-format",
-        PANE_CHROME_BORDER_FORMAT,
-      ]);
+      overrideWindowOptions(windowId);
     } catch {
       // A window can disappear between the fleet probe and these writes. The
       // next tick repairs survivors; a closing window needs no repair.
@@ -189,16 +187,31 @@ export function enforcePaneChromeWindows(adoptedSessions: readonly string[]): vo
   }
 }
 
-/** Restore inherited pane-border options on every window being unadopted. */
+/** Put back the pane-border options of every window being unadopted. */
 export function clearPaneChromeWindows(sessions: readonly string[]): void {
   if (sessions.length === 0) return;
   const targets = paneChromeWindowIdsFrom(listPaneChromeWindows(), sessions);
   for (const windowId of targets) {
     try {
-      runTmux(["set-option", "-uw", "-t", windowId, "pane-border-status"]);
-      runTmux(["set-option", "-uw", "-t", windowId, "pane-border-format"]);
+      restoreWindowOptions(windowId);
     } catch {
       // Same close-race as enforcement; disappearing windows are already clean.
+    }
+  }
+}
+
+/** Remove the agent chip from every pane of a session being unadopted. */
+export function clearPaneChips(session: string): void {
+  const panes = runTmux(["list-panes", "-s", "-t", session, "-F", `#{pane_id}\t#{${CHIP_OPTION}}`])
+    .toString()
+    .split("\n");
+  for (const line of panes) {
+    const [paneId = "", chip = ""] = line.split("\t");
+    if (!/^%\d+$/u.test(paneId) || !chip) continue;
+    try {
+      runTmux(["set-option", "-up", "-t", paneId, CHIP_OPTION]);
+    } catch {
+      // The pane closed since the probe.
     }
   }
 }
@@ -403,7 +416,11 @@ function writeChips(
   if (!writeChip || !chipCache) return;
   const adoptedSet = new Set(adopted);
   for (const pane of panes) {
-    if (!adoptedSet.has(pane.sessionName)) continue;
+    if (!adoptedSet.has(pane.sessionName)) {
+      // `unadopt` removed the chip; a later adopt has to write it again.
+      chipCache.delete(pane.paneId);
+      continue;
+    }
     const chip = paneChip(pane.agent, pane.status, theme);
     if (chipCache.get(pane.paneId) === chip) continue;
     chipCache.set(pane.paneId, chip);

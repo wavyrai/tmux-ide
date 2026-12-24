@@ -2,6 +2,14 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+tmux:
+
+- Opening a session in the app no longer changes how it looks in plain tmux (#548). Up to 2.9.32, every window of a session you opened got `pane-border-status top` and a custom `pane-border-format`, and they stayed after the daemon stopped. Now opening sets only `@tmux_ide_*` and `@ide_*` labels, which tmux shows nowhere. Sessions created in the app no longer get the pane title row either; `tmux-ide adopt` still adds it. An update doesn't remove borders that are already there: run `tmux-ide unadopt <session>` for that.
+- `tmux-ide unadopt` puts back the status bar, mouse and pane border values you had set on the session and its windows, instead of clearing them (#548). It also no longer leaves the session with an empty status bar.
+- `tmux-ide restore` adds the status bar only to sessions that had it.
+
 ## 2.9.32
 
 Many panes (Mac app 0.1.26 with daemon 2.9.32):

@@ -75,9 +75,22 @@ tmux-ide adopt --all       # adopt every live (non-internal) session
 tmux-ide unadopt work      # remove the chrome; session keeps running
 ```
 
-Adoption is **purely additive tmux configuration**. There is no wrapper process
-between you and tmux. If tmux-ide crashes or you uninstall it, adopted sessions
-keep running as ordinary tmux without the decoration.
+Adoption sets tmux options and keys. There is no wrapper process between you and
+tmux, so adopted sessions keep running if tmux-ide stops. The options stay set
+too, because they live in the tmux server: the status bar and the pane title row
+stay on screen, without updates, until you run `unadopt` or the tmux server
+exits. Run `unadopt` on your adopted sessions before you uninstall tmux-ide.
+
+In the session, `adopt` overrides `status`, `status-interval`, `status-format[1]`
+and `mouse`. In its windows it overrides `pane-border-status` and
+`pane-border-format`. It first saves the values you had set on that session or
+window, and `unadopt` puts them back. An option you changed after `adopt` keeps
+your new value. Sessions adopted with 2.9.32 or earlier have no saved values, so
+there `unadopt` goes back to your global tmux settings.
+
+`unadopt` does not remove the `@tmux_ide_*` and `@ide_*` labels that opening a
+session [in the app](/docs/remote-machines#what-opening-a-session-changes-in-tmux)
+sets. tmux shows them nowhere.
 
 ## One interaction grammar
 

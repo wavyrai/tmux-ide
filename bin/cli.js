@@ -12694,7 +12694,7 @@ function parseAppConfig(input) {
   const glyphs = asObject(theme.glyphs);
   const updater = asObject(root.updater);
   const notifications = asObject(root.notifications);
-  const restore2 = asObject(root.restore);
+  const restore3 = asObject(root.restore);
   const updates = asObject(root.updates);
   const welcome = asObject(root.welcome);
   const integrations = asObject(root.integrations);
@@ -12750,7 +12750,7 @@ function parseAppConfig(input) {
       delaySeconds: pickNonNegInt(notifications.delaySeconds, D.notifications.delaySeconds),
       sound: pickChoice(notifications.sound, ["blocked", "all", "none"], D.notifications.sound)
     },
-    restore: { resumeAgents: pickBool(restore2.resumeAgents, D.restore.resumeAgents) },
+    restore: { resumeAgents: pickBool(restore3.resumeAgents, D.restore.resumeAgents) },
     updates: {
       check: pickBool(updates.check, D.updates.check),
       manifests: pickBool(updates.manifests, D.updates.manifests)
@@ -18965,6 +18965,88 @@ var init_menu = __esm({
   }
 });
 
+// packages/daemon/src/tui/chrome/saved-options.ts
+function readOwn(scope2, option) {
+  if (!runTmux(["show-options", "-q", ...scope2, option]).toString()) return null;
+  return runTmux(["show-options", "-qv", ...scope2, option]).toString().replace(/\n$/u, "");
+}
+function write(scope2, option, value) {
+  runTmux(["set-option", ...scope2, option, value.replace(/;$/u, "\\;")]);
+}
+function unset(scope2, option) {
+  runTmux(["set-option", "-u", ...scope2, option]);
+  const array = /^(.+)\[\d+\]$/u.exec(option)?.[1];
+  if (!array) return;
+  const left = runTmux(["show-options", "-q", ...scope2, array]).toString().trim();
+  if (left === array) runTmux(["set-option", "-u", ...scope2, array]);
+}
+function save(scope2, overrides, marker) {
+  if (isOurs(marker, readOwn(scope2, marker.option))) return;
+  for (const override of overrides) {
+    const { option, saved } = override;
+    const own = readOwn(scope2, option);
+    if (readOwn(scope2, saved) !== null && isOurs(override, own)) continue;
+    write(scope2, saved, own === null ? "inherited" : `own:${own}`);
+  }
+}
+function restore(scope2, overrides, marker) {
+  const unrecorded = isOurs(marker, readOwn(scope2, marker.option));
+  for (const override of overrides) {
+    const record2 = readOwn(scope2, override.saved);
+    if (record2 !== null) unset(scope2, override.saved);
+    if (record2 === null && !unrecorded) continue;
+    if (!isOurs(override, readOwn(scope2, override.option))) continue;
+    if (record2?.startsWith("own:")) write(scope2, override.option, record2.slice("own:".length));
+    else unset(scope2, override.option);
+  }
+}
+function overrideWindowOptions(windowId) {
+  const scope2 = windowScope(windowId);
+  save(scope2, WINDOW_OVERRIDES, borderFormat);
+  for (const { option, value } of WINDOW_OVERRIDES) write(scope2, option, value);
+}
+var STATUS_OPTION, SHOWS_CHROME_FORMAT, statusRow, SESSION_OVERRIDES, borderFormat, WINDOW_OVERRIDES, sessionScope, windowScope, isOurs, saveSessionOptions, restoreSessionOptions, restoreWindowOptions;
+var init_saved_options = __esm({
+  "packages/daemon/src/tui/chrome/saved-options.ts"() {
+    "use strict";
+    init_src();
+    init_pane_chrome();
+    STATUS_OPTION = "@tmux_ide_status";
+    SHOWS_CHROME_FORMAT = `#{m:*${STATUS_OPTION}*,#{status-format[1]}}`;
+    statusRow = {
+      option: "status-format[1]",
+      value: `#[align=left]#{${STATUS_OPTION}}`,
+      saved: "@tmux_ide_saved_status_format_1",
+      isOurs: (value) => value.includes(STATUS_OPTION)
+    };
+    SESSION_OVERRIDES = [
+      { option: "status", value: "2", saved: "@tmux_ide_saved_status" },
+      { option: "status-interval", value: "2", saved: "@tmux_ide_saved_status_interval" },
+      statusRow,
+      // Status-line clicks need mouse mode ON. NOTE: this also changes scroll
+      // behavior (the wheel enters copy-mode / scrolls pane history instead of the
+      // terminal's native scrollback).
+      { option: "mouse", value: "on", saved: "@tmux_ide_saved_mouse" }
+    ];
+    borderFormat = {
+      option: "pane-border-format",
+      value: PANE_CHROME_BORDER_FORMAT,
+      saved: "@tmux_ide_saved_pane_border_format",
+      isOurs: (value) => value.includes(PANE_CHROME_CHIP_OPTION)
+    };
+    WINDOW_OVERRIDES = [
+      { option: "pane-border-status", value: "top", saved: "@tmux_ide_saved_pane_border_status" },
+      borderFormat
+    ];
+    sessionScope = (session) => ["-t", session];
+    windowScope = (windowId) => ["-wt", windowId];
+    isOurs = (override, value) => value !== null && (override.isOurs?.(value) ?? value === override.value);
+    saveSessionOptions = (session) => save(sessionScope(session), SESSION_OVERRIDES, statusRow);
+    restoreSessionOptions = (session) => restore(sessionScope(session), SESSION_OVERRIDES, statusRow);
+    restoreWindowOptions = (windowId) => restore(windowScope(windowId), WINDOW_OVERRIDES, borderFormat);
+  }
+});
+
 // packages/daemon/src/lib/shell.ts
 function shellEscape(s) {
   return "'" + s.replace(/'/g, "'\\''") + "'";
@@ -19625,31 +19707,14 @@ function statusClickUnbindCommand() {
   return ["unbind-key", "-n", STATUS_CLICK_KEY];
 }
 function adoptOptionCommands(session) {
-  const format = `#[align=left]#{${STATUS_OPTION}}`;
   return [
-    ["set-option", "-t", session, "status", "2"],
-    ["set-option", "-t", session, "status-interval", "2"],
-    ["set-option", "-t", session, "status-format[1]", format],
-    // Status-line clicks need mouse mode ON. NOTE: this also changes scroll
-    // behavior (the wheel enters copy-mode / scrolls pane history instead of the
-    // terminal's native scrollback). Per-session (`-t`) so only adopted change.
-    ["set-option", "-t", session, "mouse", "on"],
-    // The current window gets the shared top chrome immediately. The updater
-    // repairs every other/currently-future window on its next tick.
-    ["set-option", "-t", session, "pane-border-status", "top"],
-    ["set-option", "-t", session, "pane-border-format", PANE_CHROME_BORDER_FORMAT],
+    ...SESSION_OVERRIDES.map(({ option, value }) => ["set-option", "-t", session, option, value]),
     // Marker the updater enumerates by (readable in list-sessions -F formats).
     ["set-option", "-t", session, ADOPTED_OPTION, "1"]
   ];
 }
 function unadoptOptionCommands(session) {
   return [
-    ["set-option", "-u", "-t", session, "status"],
-    ["set-option", "-u", "-t", session, "status-interval"],
-    ["set-option", "-u", "-t", session, "status-format[1]"],
-    ["set-option", "-u", "-t", session, "mouse"],
-    ["set-option", "-u", "-t", session, "pane-border-status"],
-    ["set-option", "-u", "-t", session, "pane-border-format"],
     ["set-option", "-u", "-t", session, ADOPTED_OPTION],
     ["set-option", "-u", "-t", session, STATUS_OPTION]
   ];
@@ -19678,7 +19743,10 @@ function prefixKeyBinds(keys, switcherCmd = "tmux-ide switcher") {
   return out;
 }
 function adoptSession(session, switcherCmd = "tmux-ide switcher") {
+  saveSessionOptions(session);
   for (const argv of adoptOptionCommands(session)) runTmux(argv);
+  const current = runTmux(["display-message", "-p", "-t", session, "#{window_id}"]).toString().trim();
+  if (/^@\d+$/u.test(current)) overrideWindowOptions(current);
   enforcePaneChromeWindows([session]);
   for (const legacy of LEGACY_BINDS) {
     try {
@@ -19705,8 +19773,10 @@ function adoptSession(session, switcherCmd = "tmux-ide switcher") {
   maybeOfferIntegrationPopup();
 }
 function unadoptSession(session) {
-  clearPaneChromeWindows([session]);
+  restoreSessionOptions(session);
   for (const argv of unadoptOptionCommands(session)) runTmux(argv);
+  clearPaneChromeWindows([session]);
+  clearPaneChips(session);
   if (listAdoptedSessions().length > 0) return;
   const keys = getAppConfig().keys;
   for (const undo of [
@@ -19748,10 +19818,10 @@ var init_statusline = __esm({
     "use strict";
     init_src();
     init_app_config();
-    init_pane_chrome();
     init_cheatsheet();
     init_menu();
     init_panels();
+    init_saved_options();
     init_sidebar();
     init_welcome();
     init_offer();
@@ -19986,12 +20056,12 @@ function decideTtyWrites(n, clients, prefs) {
   }
   return out;
 }
-function writeClientTty(write2) {
+function writeClientTty(write3) {
   if (resolveRuntimeNamespace().development) return;
   let fd = null;
   try {
-    fd = openSync4(write2.tty, fsConstants2.O_WRONLY | fsConstants2.O_NOCTTY | fsConstants2.O_NONBLOCK);
-    writeSync2(fd, write2.data);
+    fd = openSync4(write3.tty, fsConstants2.O_WRONLY | fsConstants2.O_NOCTTY | fsConstants2.O_NONBLOCK);
+    writeSync2(fd, write3.data);
   } catch {
   } finally {
     if (fd !== null) {
@@ -20405,9 +20475,11 @@ function nullable(value) {
 }
 function buildSnapshot(rawPanes, rawSessions, table2, savedAt = (/* @__PURE__ */ new Date()).toISOString()) {
   const adopted = /* @__PURE__ */ new Set();
+  const chrome = /* @__PURE__ */ new Set();
   for (const line of rawSessions) {
-    const [name = "", flag = ""] = line.split("	");
+    const [name = "", flag = "", showsChrome = ""] = line.split("	");
     if (name && flag === "1") adopted.add(name);
+    if (name && showsChrome === "1") chrome.add(name);
   }
   const sessions = /* @__PURE__ */ new Map();
   for (const line of rawPanes) {
@@ -20466,7 +20538,13 @@ function buildSnapshot(rawPanes, rawSessions, table2, savedAt = (/* @__PURE__ */
       panes: w.panes.slice().sort((a, b) => a.index - b.index)
     }));
     const cwd = windowList[0]?.panes[0]?.cwd ?? "";
-    out.push({ name, cwd, adopted: adopted.has(name), windows: windowList });
+    out.push({
+      name,
+      cwd,
+      adopted: adopted.has(name),
+      chrome: chrome.has(name),
+      windows: windowList
+    });
   }
   out.sort((a, b) => a.name.localeCompare(b.name));
   return { version: 1, savedAt, sessions: out };
@@ -20477,6 +20555,7 @@ function snapshotFingerprint(snapshot2) {
       name: s.name,
       cwd: s.cwd,
       adopted: s.adopted,
+      chrome: s.chrome,
       windows: s.windows.map((w) => ({
         index: w.index,
         name: w.name,
@@ -20585,6 +20664,7 @@ var init_snapshot2 = __esm({
     init_process_tree();
     init_daemon_crash_snapshot();
     init_sessions2();
+    init_saved_options();
     PaneSnapshotSchemaZ = z100.object({
       index: z100.number(),
       cwd: z100.string(),
@@ -20605,6 +20685,7 @@ var init_snapshot2 = __esm({
       name: z100.string(),
       cwd: z100.string(),
       adopted: z100.boolean(),
+      chrome: z100.boolean().optional(),
       windows: z100.array(WindowSnapshotSchemaZ)
     });
     FleetSnapshotSchemaZ = z100.object({
@@ -20627,7 +20708,11 @@ var init_snapshot2 = __esm({
       "#{@agent_hint}",
       "#{pane_title}"
     ].join("	");
-    SNAPSHOT_SESSION_FORMAT = ["#{session_name}", "#{@tmux_ide_adopted}"].join("	");
+    SNAPSHOT_SESSION_FORMAT = [
+      "#{session_name}",
+      "#{@tmux_ide_adopted}",
+      SHOWS_CHROME_FORMAT
+    ].join("	");
     defaultIo = {
       listPanes: () => runTmux(["list-panes", "-a", "-F", SNAPSHOT_PANE_FORMAT]).toString(),
       listSessions: () => runTmux(["list-sessions", "-F", SNAPSHOT_SESSION_FORMAT]).toString(),
@@ -20656,6 +20741,7 @@ __export(updater_exports, {
   UPDATER_SESSION: () => UPDATER_SESSION,
   UPDATER_UNREACHABLE_EXIT_TICKS: () => UPDATER_UNREACHABLE_EXIT_TICKS,
   adoptedSessionsFrom: () => adoptedSessionsFrom,
+  clearPaneChips: () => clearPaneChips,
   clearPaneChromeWindows: () => clearPaneChromeWindows,
   createUnreachableCounter: () => createUnreachableCounter,
   diffPaneTransitions: () => diffPaneTransitions,
@@ -20695,8 +20781,8 @@ function paneChromeWindowTargetsFrom(lines, adoptedSessions) {
   const adopted = new Set(adoptedSessions);
   const targets = [];
   for (const line of lines) {
-    const [session = "", windowId = "", status2 = ""] = line.split("	");
-    if (adopted.has(session) && /^@\d+$/u.test(windowId) && status2 !== "top") {
+    const [session = "", windowId = "", status2 = "", showsChrome = ""] = line.split("	");
+    if (adopted.has(session) && showsChrome === "1" && /^@\d+$/u.test(windowId) && status2 !== "top") {
       targets.push(windowId);
     }
   }
@@ -20716,7 +20802,7 @@ function listPaneChromeWindows() {
     "list-windows",
     "-a",
     "-F",
-    "#{session_name}	#{window_id}	#{pane-border-status}"
+    `#{session_name}	#{window_id}	#{pane-border-status}	${SHOWS_CHROME_FORMAT}`
   ]).toString().trim();
   return raw ? raw.split("\n") : [];
 }
@@ -20725,15 +20811,7 @@ function enforcePaneChromeWindows(adoptedSessions) {
   const targets = paneChromeWindowTargetsFrom(listPaneChromeWindows(), adoptedSessions);
   for (const windowId of targets) {
     try {
-      runTmux(["set-option", "-w", "-t", windowId, "pane-border-status", "top"]);
-      runTmux([
-        "set-option",
-        "-w",
-        "-t",
-        windowId,
-        "pane-border-format",
-        PANE_CHROME_BORDER_FORMAT
-      ]);
+      overrideWindowOptions(windowId);
     } catch {
     }
   }
@@ -20743,8 +20821,18 @@ function clearPaneChromeWindows(sessions) {
   const targets = paneChromeWindowIdsFrom(listPaneChromeWindows(), sessions);
   for (const windowId of targets) {
     try {
-      runTmux(["set-option", "-uw", "-t", windowId, "pane-border-status"]);
-      runTmux(["set-option", "-uw", "-t", windowId, "pane-border-format"]);
+      restoreWindowOptions(windowId);
+    } catch {
+    }
+  }
+}
+function clearPaneChips(session) {
+  const panes = runTmux(["list-panes", "-s", "-t", session, "-F", `#{pane_id}	#{${PANE_CHROME_CHIP_OPTION}}`]).toString().split("\n");
+  for (const line of panes) {
+    const [paneId = "", chip = ""] = line.split("	");
+    if (!/^%\d+$/u.test(paneId) || !chip) continue;
+    try {
+      runTmux(["set-option", "-up", "-t", paneId, PANE_CHROME_CHIP_OPTION]);
     } catch {
     }
   }
@@ -20794,7 +20882,10 @@ function writeChips(deps2, adopted, panes, theme) {
   if (!writeChip || !chipCache) return;
   const adoptedSet = new Set(adopted);
   for (const pane of panes) {
-    if (!adoptedSet.has(pane.sessionName)) continue;
+    if (!adoptedSet.has(pane.sessionName)) {
+      chipCache.delete(pane.paneId);
+      continue;
+    }
     const chip = paneChip(pane.agent, pane.status, theme);
     if (chipCache.get(pane.paneId) === chip) continue;
     chipCache.set(pane.paneId, chip);
@@ -21050,7 +21141,7 @@ function runUpdaterLoop() {
   process.on("SIGINT", shutdown);
   tick();
 }
-var STATUS_OPTION, UPDATER_PID_OPTION, TICK_MS, UPDATER_UNREACHABLE_EXIT_TICKS;
+var UPDATER_PID_OPTION, TICK_MS, UPDATER_UNREACHABLE_EXIT_TICKS;
 var init_updater = __esm({
   "packages/daemon/src/tui/chrome/updater.ts"() {
     "use strict";
@@ -21066,9 +21157,9 @@ var init_updater = __esm({
     init_notify();
     init_notify_state();
     init_snapshot2();
+    init_saved_options();
     init_statusline();
     init_front_door();
-    STATUS_OPTION = "@tmux_ide_status";
     UPDATER_PID_OPTION = "@tmux_ide_updater_pid";
     TICK_MS = 2e3;
     UPDATER_UNREACHABLE_EXIT_TICKS = 5;
@@ -28584,7 +28675,7 @@ var init_development_suspension = __esm({
 });
 
 // packages/daemon/src/lib/development-log.ts
-import { close, closeSync as closeSync7, constants as constants10, fstatSync as fstatSync5, ftruncate, openSync as openSync7, write } from "node:fs";
+import { close, closeSync as closeSync7, constants as constants10, fstatSync as fstatSync5, ftruncate, openSync as openSync7, write as write2 } from "node:fs";
 function createBoundedDevelopmentLog(path2, options = {}) {
   const limit = options.limitBytes ?? 1024 * 1024;
   const capacity = options.queueBytes ?? 64 * 1024;
@@ -28606,7 +28697,7 @@ function createBoundedDevelopmentLog(path2, options = {}) {
   let flight = null;
   const queue = [];
   const append = options.write ?? ((fd2, data) => new Promise(
-    (resolve47, reject4) => write(fd2, data, (error, written) => error ? reject4(error) : resolve47(written))
+    (resolve47, reject4) => write2(fd2, data, (error, written) => error ? reject4(error) : resolve47(written))
   ));
   const drain = async () => {
     try {
@@ -40776,7 +40867,7 @@ var init_native_journal_control_connection = __esm({
         }
         return lines[0];
       }
-      async #receive(flags, maxLines, signal, write2) {
+      async #receive(flags, maxLines, signal, write3) {
         signal.throwIfAborted();
         if (this.#failure) throw this.#failure;
         if (this.#pending) throw new Error("Native journal request already in flight");
@@ -40787,7 +40878,7 @@ var init_native_journal_control_connection = __esm({
             this.#pending = { flags, phase: "begin", maxLines, resolve: resolve47, reject: reject4 };
             this.#armPhaseDeadline();
             try {
-              write2();
+              write3();
             } catch {
               this.#fail("Native journal request write failed");
             }
@@ -43350,7 +43441,6 @@ var init_workspace_promotion2 = __esm({
     init_semantic_pane_catalog();
     init_fleet_catalog2();
     init_application_shell2();
-    init_pane_chrome();
     MAX_OPERATIONS = 128;
     MAX_REPLAYABLE_FAILURES2 = 64;
     MAX_TMUX_OUTPUT_BYTES = 128 * 1024;
@@ -43770,22 +43860,6 @@ var init_workspace_promotion2 = __esm({
                   pane.windowId,
                   SEMANTIC_WINDOW_OPTION2,
                   windowStamp
-                ]);
-                await this.#io.runTmux([
-                  "set-option",
-                  "-w",
-                  "-t",
-                  pane.windowId,
-                  "pane-border-status",
-                  "top"
-                ]);
-                await this.#io.runTmux([
-                  "set-option",
-                  "-w",
-                  "-t",
-                  pane.windowId,
-                  "pane-border-format",
-                  PANE_CHROME_BORDER_FORMAT
                 ]);
               }
             }
@@ -48441,7 +48515,7 @@ function hashRowBytes(row, native2) {
   const capacity = scratch.byteLength;
   let state = FNV64_OFFSET_BASIS;
   let length = 0;
-  const write2 = (bytes2) => {
+  const write3 = (bytes2) => {
     if (bytes2.byteLength <= capacity - length) {
       scratch.set(bytes2, length);
       length += bytes2.byteLength;
@@ -48459,9 +48533,9 @@ function hashRowBytes(row, native2) {
       }
     }
   };
-  write2(ASCII_ENCODER.encode(`a2:${row.wrapped ? "b1;" : "b0;"}a${row.cells.length}:`));
-  for (const cell of row.cells) write2(cellBytes(cell));
-  write2(ROW_TRAILER);
+  write3(ASCII_ENCODER.encode(`a2:${row.wrapped ? "b1;" : "b0;"}a${row.cells.length}:`));
+  for (const cell of row.cells) write3(cellBytes(cell));
+  write3(ROW_TRAILER);
   state = BigInt.asUintN(64, native2.update(state, length));
   return state.toString(16).padStart(16, "0");
 }
@@ -50078,16 +50152,16 @@ async function encodeCompactSemanticTerminalUpdateCooperatively(input, options) 
     fragments = [];
     characters = 0;
   };
-  const write2 = (fragment) => {
+  const write3 = (fragment) => {
     fragments.push(fragment);
     characters += fragment.length;
     if (characters >= 32 * 1024) flush();
   };
-  write2(
+  write3(
     '{"f":"s","k":' + JSON.stringify(COMPACT_SEMANTIC_KIND) + ',"r":' + header.revision + ',"s":[' + metadata.cols + "," + metadata.rows + ","
   );
   for (const rows of [grid, history]) {
-    write2("[");
+    write3("[");
     for (let index = 0; index < rows.length; index++) {
       const row = rows[index];
       const owned = isOwnedTerminalReplicaRow(row);
@@ -50098,13 +50172,13 @@ async function encodeCompactSemanticTerminalUpdateCooperatively(input, options) 
         compactEncodingLimit();
       cellCount += cells.length;
       if (cellCount > COMPACT_MAX_EXPANDED_CELLS) compactEncodingLimit();
-      if (index) write2(",");
-      write2("[" + (rowHeader.wrapped ? 1 : 0) + ",[");
+      if (index) write3(",");
+      write3("[" + (rowHeader.wrapped ? 1 : 0) + ",[");
       let prior = null, wroteRun = false;
       const emitRun = () => {
         if (!prior) return;
-        if (wroteRun) write2(",");
-        write2(JSON.stringify(prior));
+        if (wroteRun) write3(",");
+        write3(JSON.stringify(prior));
         wroteRun = true;
       };
       for (let offset2 = 0; offset2 < cells.length; offset2 += 256) {
@@ -50128,20 +50202,20 @@ async function encodeCompactSemanticTerminalUpdateCooperatively(input, options) 
         }
       }
       emitRun();
-      write2("]]");
+      write3("]]");
       if (owned) validatedOwnedEncodingRows.add(row);
     }
-    write2("],");
+    write3("],");
   }
-  write2(
+  write3(
     JSON.stringify(compactCursor(metadata.cursor)) + "," + JSON.stringify(compactModes(metadata.modes)) + ",["
   );
   if (placements.length > COMPACT_MAX_PLACEMENTS) compactEncodingLimit();
   for (let index = 0; index < placements.length; index++) {
     const placement = TerminalReplicaPlacementSchemaZ.parse(placements[index]);
-    if (index) write2(",");
+    if (index) write3(",");
     const encoded = JSON.stringify(compactPlacement(placement));
-    write2(encoded);
+    write3(encoded);
     encodedWork += encoded.length;
     if (++work >= 256 || encodedWork >= 32 * 1024) {
       work = 0;
@@ -50149,7 +50223,7 @@ async function encodeCompactSemanticTerminalUpdateCooperatively(input, options) 
       await yieldControl();
     }
   }
-  write2("]," + JSON.stringify(compactBootstrap(metadata.bootstrap)) + '],"v":1}');
+  write3("]," + JSON.stringify(compactBootstrap(metadata.bootstrap)) + '],"v":1}');
   flush();
   const bytes2 = new Uint8Array(total);
   let offset = 0, copied = 0;
@@ -88137,7 +88211,7 @@ function streamTmuxInteractions(c, server, journal, after, assertCurrent, observ
       unsubscribe();
       throw error;
     }
-    const write2 = async (frame) => {
+    const write3 = async (frame) => {
       const data = JSON.stringify(TmuxServerInteractionEventSchemaZ.parse(frame));
       let timer;
       try {
@@ -88160,14 +88234,14 @@ function streamTmuxInteractions(c, server, journal, after, assertCurrent, observ
       assertCurrent();
       const initialStatus = observation2.getSnapshot();
       let statusFingerprint = JSON.stringify(initialStatus);
-      await write2({ version: 1, server, type: "ready", after, observationStatus: initialStatus });
+      await write3({ version: 1, server, type: "ready", after, observationStatus: initialStatus });
       while (!stopped) {
         dirty = false;
         assertCurrent();
         const status2 = observation2.getSnapshot();
         const nextFingerprint = JSON.stringify(status2);
         if (nextFingerprint !== statusFingerprint) {
-          await write2({ version: 1, server, type: "status", observationStatus: status2 });
+          await write3({ version: 1, server, type: "status", observationStatus: status2 });
           statusFingerprint = nextFingerprint;
           continue;
         }
@@ -88175,7 +88249,7 @@ function streamTmuxInteractions(c, server, journal, after, assertCurrent, observ
         const receipts = replay.receipts.slice(0, TMUX_INTERACTION_BATCH_LIMIT);
         if (receipts.length) {
           const next = receipts.at(-1).sequence;
-          await write2({
+          await write3({
             version: 1,
             server,
             type: "batch",
@@ -88194,7 +88268,7 @@ function streamTmuxInteractions(c, server, journal, after, assertCurrent, observ
         wake = null;
       }
     } catch {
-      if (!stopped) await write2({ version: 1, server, type: "retired" }).catch(() => void 0);
+      if (!stopped) await write3({ version: 1, server, type: "retired" }).catch(() => void 0);
     } finally {
       unsubscribe();
       unsubscribeStatus();
@@ -105378,13 +105452,13 @@ function suggestConfig(dir, detected2) {
   bottom.push({ id: "shell", title: "Shell" });
   return config2;
 }
-async function detect(targetDir, { json: json3, write: write2 } = {}) {
+async function detect(targetDir, { json: json3, write: write3 } = {}) {
   const inputDir = resolve35(targetDir ?? ".");
-  const context = write2 ? await resolveProjectConfigContext(inputDir) : null;
+  const context = write3 ? await resolveProjectConfigContext(inputDir) : null;
   const dir = context?.configWriteRoot ?? inputDir;
   const detected2 = detectStack(dir);
   const suggested = suggestConfig(dir, detected2);
-  if (write2) {
+  if (write3) {
     writeConfig(dir, suggested);
     if (json3) {
       console.log(JSON.stringify({ detected: detected2, suggestedConfig: suggested, written: true }, null, 2));
@@ -114544,7 +114618,7 @@ __export(restore_exports, {
   countResumableAgents: () => countResumableAgents,
   paneResumeCommand: () => paneResumeCommand,
   readRestorePrefs: () => readRestorePrefs,
-  restore: () => restore,
+  restore: () => restore2,
   restoreConfigPath: () => restoreConfigPath,
   restoreFleet: () => restoreFleet,
   restorePrefs: () => restorePrefs
@@ -114693,7 +114767,7 @@ function liveSessions() {
     return [];
   }
 }
-async function restore(options = {}) {
+async function restore2(options = {}) {
   const { json: json3 = false, dryRun = false } = options;
   const outcome = await restoreFleet(options);
   reportPlan(outcome.plan, outcome.snapshot, { ...outcome, json: json3, dryRun });
@@ -114746,7 +114820,7 @@ async function restoreFleet({
       outcome.failed.push(session.name);
       return;
     }
-    if (session.adopted) safeAdopt(session.name);
+    if (session.adopted) safeAdopt(session);
     outcome.restored.push(session.name);
   };
   for (const action of plan.actions) {
@@ -114766,7 +114840,10 @@ async function restoreFleet({
 }
 function safeAdopt(session) {
   try {
-    adoptSession(session);
+    if (session.chrome === false) {
+      runTmux(adoptMarkArgv(session.name));
+      startUpdaterIfNeeded();
+    } else adoptSession(session.name);
   } catch {
   }
 }
@@ -114851,7 +114928,9 @@ var init_restore = __esm({
     init_app_config();
     init_errors2();
     init_project_registry();
+    init_chrome_front_door();
     init_statusline();
+    init_updater();
     init_snapshot2();
     SAFE_SESSION_ID2 = /^[A-Za-z0-9_-]+$/;
     AGENT_RESUME_COMMANDS = {
@@ -118433,12 +118512,12 @@ function readLegacyForMigration(legacyPath) {
 async function migrate(targetDir, {
   json: json3,
   dryRun,
-  write: write2,
+  write: write3,
   onAfterRead
 } = {}) {
   const dir = resolve44(targetDir ?? ".");
-  if (!dryRun && !write2) dryRun = true;
-  if (dryRun && write2) outputError("Use either --dry-run or --write, not both", "USAGE");
+  if (!dryRun && !write3) dryRun = true;
+  if (dryRun && write3) outputError("Use either --dry-run or --write, not both", "USAGE");
   try {
     const resolution = await resolveProject(dir);
     if (resolution.config.kind === "workspace") {
@@ -118458,10 +118537,10 @@ async function migrate(targetDir, {
     if (raw !== readLegacyForMigration(legacyPath).raw) {
       outputError("Legacy ide.yml changed during migration", "CONFIG_CHANGED");
     }
-    const writtenPath = write2 ? createWorkspaceConfig(writeRoot, result2.workspace) : null;
+    const writtenPath = write3 ? createWorkspaceConfig(writeRoot, result2.workspace) : null;
     const payload = {
       ok: true,
-      mode: write2 ? "write" : "dry-run",
+      mode: write3 ? "write" : "dry-run",
       legacyPath,
       workspacePath,
       written: writtenPath,
@@ -118474,7 +118553,7 @@ async function migrate(targetDir, {
       console.log(JSON.stringify(payload, null, 2));
       return;
     }
-    if (write2) console.log(`Created ${workspacePath}`);
+    if (write3) console.log(`Created ${workspacePath}`);
     else console.log(workspaceYaml.trimEnd());
     for (const diagnostic4 of result2.diagnostics) {
       console.log(`warning ${diagnostic4.code} at ${diagnostic4.path}: ${diagnostic4.message}`);
@@ -124118,14 +124197,14 @@ Known panels: ${POPUP_WIDGETS2.join(", ")}.`,
         });
       }
       const hold = setInterval(() => void 0, 1 << 30);
-      const restore2 = () => {
+      const restore3 = () => {
         clearInterval(hold);
         if (watchedFile) unwatchFile(watchedFile);
         process.stdout.write(PANE_WIDGET_RESTORE_SEQUENCE2);
         process.exit(0);
       };
-      process.on("SIGINT", restore2);
-      process.on("SIGTERM", restore2);
+      process.on("SIGINT", restore3);
+      process.on("SIGTERM", restore3);
       break;
     }
     case "serve": {

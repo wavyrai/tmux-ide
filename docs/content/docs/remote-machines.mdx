@@ -63,6 +63,27 @@ the active terminal workspace to its machine; matching session names on differen
 machines remain separate. If you also provide a session name, it opens on the
 first `--ssh` target.
 
+## What opening a session changes in tmux
+
+Connecting to a machine and listing its sessions changes nothing in a session you
+have not opened. Opening a session, on this computer or another one, sets options that
+start with `@tmux_ide_` or `@ide_` on that session, its windows and its panes.
+They are labels: tmux-ide recognizes panes by them, and tmux itself does nothing
+with them. A plain `tmux attach` shows the same status bar and pane borders as
+before. Only [`tmux-ide adopt`](/docs/the-dock) and sessions started from a
+workspace file with `tmux-ide` draw in tmux.
+
+The labels stay when the daemon stops, so that a restarted or updated daemon
+finds the same panes. They go when the pane, window or session closes.
+
+Opening a session also changes two settings of the whole tmux server, which stay
+until that server exits: a global `history-limit` below 10,000 is raised to
+10,000, and new panes get `TMUX_IDE_GRAPHICS=kitty` in their environment.
+
+Up to 2.9.32, opening a session also turned on `pane-border-status top` with a
+custom `pane-border-format` in each of its windows. Those stay after an update.
+`tmux-ide unadopt <session>`, run on that machine, removes them.
+
 ## Add a machine while the app runs
 
 Click **Add machine**, or press `Ctrl+G` to focus the machine sidebar and then
