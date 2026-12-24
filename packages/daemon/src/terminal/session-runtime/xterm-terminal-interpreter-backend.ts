@@ -25,6 +25,13 @@ import {
 } from "./terminal-interpreter-backend.ts";
 
 /** Only this file depends on the pinned xterm; the row reader takes its type from here. */
+import {
+  inheritParserState,
+  parserAtGround,
+  type InheritedParserState,
+  parserCore,
+} from "./xterm-parser-state.ts";
+
 export type XtermBuffer = Terminal["buffer"]["active"];
 
 /** Fewer appended rows than this are read with the commit: they cost well under 1 ms. */
@@ -509,13 +516,21 @@ export class XtermTerminalInterpreterBackend implements TerminalInterpreterBacke
     buffer.y = Math.max(0, Math.min(y, this.#terminal.rows - 1));
   }
 
+  parserAtGround(): boolean {
+    return parserAtGround(parserCore(this.#terminal));
+  }
+
+  inheritParserState(from: TerminalInterpreterBackend, state: InheritedParserState): void {
+    if (from instanceof XtermTerminalInterpreterBackend)
+      inheritParserState(parserCore(from.#terminal), parserCore(this.#terminal), state);
+  }
+
+  setHistorySize(size: number): void {
+    this.#setOmittedHistory(Math.max(0, size - (this.#normalBuffer()?.ybase ?? size)));
+  }
+
   setAuthoritativeWraparound(enabled: boolean): void {
-    const core = (
-      this.#terminal as unknown as {
-        _core: { coreService: { decPrivateModes: { wraparound: boolean } } };
-      }
-    )._core;
-    core.coreService.decPrivateModes.wraparound = enabled;
+    parserCore(this.#terminal).coreService.decPrivateModes.wraparound = enabled;
   }
 
   requiresNativeReseed(): boolean {

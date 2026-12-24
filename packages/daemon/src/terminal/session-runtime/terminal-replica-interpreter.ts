@@ -58,6 +58,14 @@ import {
   type KittyCommand,
   type KittyImageBudget,
 } from "../graphics/kitty-graphics.ts";
+import {
+  BACKLOG_PANE_BYTES,
+  OutputBacklog,
+  type BacklogAction,
+  type OutputBacklogBudget,
+} from "./output-backlog.ts";
+import { SkippedOutput } from "./skipped-output.ts";
+import type { InheritedParserState } from "./xterm-parser-state.ts";
 import type { TerminalGraphicsState } from "@tmux-ide/contracts";
 
 // Bound parser work per turn without changing byte-stream semantics. This is a
@@ -127,6 +135,8 @@ type PendingWrite = {
   reject: (error: unknown) => void;
 };
 type WriteGroup = {
+  /** tmux's state replaces these bytes: keep their effects, draw nothing. */
+  skipped: boolean;
   entries: PendingWrite[];
   bytes: number;
   scheduled: boolean;
@@ -174,6 +184,11 @@ export type TerminalReplicaInterpreterOperation =
       /** Exact owner lease fence, sampled immediately before replacement. */
       readonly validateBeforeCommit?: () => boolean;
       readonly onInvalidated?: () => void;
+      /**
+       * A stream cut: tmux's state after every write queued so far. Those
+       * writes are not drawn, and the new parser continues exactly there.
+       */
+      readonly cut?: Omit<InheritedParserState, "savedCursorMoved">;
     }
   | { readonly type: "close"; readonly reason: CloseReason };
 
@@ -202,6 +217,13 @@ export interface TerminalReplicaInterpreterOptions {
   }) => void;
   /** Request native truth without publishing an unknown saved-buffer projection. */
   readonly onNativeReseedRequired?: () => void;
+  /**
+   * The parser is too far behind this pane's output. `skip`: answer with a
+   * reseed that carries a `cut`, or `skipRefused`. `pause`: reseed the pane
+   * even at the cost of output. False when neither can start now.
+   */
+  readonly onBehind?: (action: BacklogAction) => boolean;
+  readonly backlogBudget?: OutputBacklogBudget;
   /** Work no caller waits for (the synchronized-output recovery) failed. */
   readonly onFault?: (error: unknown) => void;
   readonly scheduler?: SessionRuntimeScheduler;
@@ -265,6 +287,9 @@ export class TerminalReplicaInterpreter {
   // A coalesced write skipped its commit and counts on a queued write to publish.
   #coalescedCommitOwed = false;
   #pendingWrites: WriteGroup | null = null;
+  readonly #unfinishedGroups = new Set<WriteGroup>();
+  readonly #backlog: OutputBacklog;
+  readonly #skippedOutput = new SkippedOutput();
   #widgetGate = false;
   // kitty graphics: images outlive reseeds; the scanner owns split APCs.
   readonly #kittyScanner = new KittyApcScanner();
@@ -312,6 +337,11 @@ export class TerminalReplicaInterpreter {
     this.#onNativeReseedRequired = options.onNativeReseedRequired;
     this.#onFault = options.onFault;
     this.#scheduler = options.scheduler ?? SYSTEM_SESSION_RUNTIME_SCHEDULER;
+    this.#backlog = new OutputBacklog(
+      () => this.#scheduler.nowMs(),
+      (action) => !this.#closed && !this.#needsSeed && (options.onBehind?.(action) ?? false),
+      options.backlogBudget,
+    );
     this.#observability = options.observability ?? DISABLED_SESSION_RUNTIME_OBSERVABILITY;
     this.#backendFactory = options.backendFactory ?? createXtermTerminalInterpreterBackend;
     this.#backend = this.#backendFactory({
@@ -358,6 +388,7 @@ export class TerminalReplicaInterpreter {
       const group = (this.#pendingWrites ??= {
         entries: [],
         bytes: 0,
+        skipped: false,
         scheduled: false,
         flushQueued: false,
         trace,
@@ -366,15 +397,21 @@ export class TerminalReplicaInterpreter {
         group.entries.push({ data, offset: 0, resolve, reject });
         group.bytes += data.length;
       });
+      this.#unfinishedGroups.add(group);
       // Leave this group open while the parser awaits its callback. Scheduling
       // it once on the FIFO lets later arrivals join the next bounded batch.
       if (!group.scheduled && !group.flushQueued) {
         group.flushQueued = true;
         this.#scheduler.microtask(() => this.#scheduleWriteGroup(group));
       }
+      this.#backlog.arrived(data.length);
       return promise;
     }
     this.#flushWrites();
+    // A capture replaces what these writes would draw. A small queue in front
+    // of an ordinary recapture is still drawn: its bytes may not be in it.
+    if (operation.type === "reseed" && (operation.cut || this.#backlog.bytes > BACKLOG_PANE_BYTES))
+      for (const group of this.#unfinishedGroups) group.skipped = true;
     const admitted =
       operation.type === "reseed"
         ? {
@@ -385,7 +422,12 @@ export class TerminalReplicaInterpreter {
               : {}),
           }
         : operation;
-    return this.#append(admitted);
+    const applied = this.#append(admitted);
+    if (operation.type === "reseed") {
+      const settled = () => this.#backlog.skipped();
+      void applied.then(settled, settled);
+    }
+    return applied;
   }
 
   /**
@@ -416,6 +458,16 @@ export class TerminalReplicaInterpreter {
   /** #873: the most history rows the replica holds; the backfill stops there. */
   historyRowCap(): number {
     return this.#historyRowCap;
+  }
+
+  /** Output received and not yet parsed. */
+  queuedBytes(): number {
+    return this.#backlog.bytes;
+  }
+
+  /** tmux's state could not be read or placed; the queue is parsed on. */
+  skipRefused(): void {
+    this.#backlog.refused();
   }
 
   whenIdle(): Promise<void> {
@@ -553,6 +605,10 @@ export class TerminalReplicaInterpreter {
         // where HT stays cursor motion.
         const captured = operation.captureChunks ?? operation.chunks;
         let nextCaptured = 0;
+        // `capture-pane -e` prints line drawing between SO and SI and leaves it
+        // to the terminal's setup to have made G1 that set.
+        const shifts = paintCapturedTabs && captured.some((chunk) => chunk.includes(0x0e));
+        if (shifts) await this.#writeToBackend(replacement, "\x1b)0");
         let reconstructed = false;
         for (const chunk of operation.chunks) {
           const fromCapture =
@@ -562,14 +618,25 @@ export class TerminalReplicaInterpreter {
           if (fromCapture) nextCaptured += 1;
           if (fromCapture && chunk.includes(9)) {
             reconstructed = true;
-            await this.#writeStockCapture(replacement, chunk);
+            await this.#writeStockCapture(replacement, chunk, operation.cut?.tabs ?? null);
           } else await this.#writeToBackend(replacement, chunk);
+          if (operation.cut) await this.#nextParseTurn(replacement);
         }
+        if (shifts) await this.#writeToBackend(replacement, "\x0f\x1b)B");
         seedReconstructed = reconstructed;
         if (operation.wraparound !== undefined)
           replacement.setAuthoritativeWraparound(operation.wraparound);
         if (operation.observedModes) replacement.setAuthoritativeModes(operation.observedModes);
         replacement.setAuthoritativeCursor(operation.cursor.x, operation.cursor.y);
+        if (operation.cut) {
+          replacement.inheritParserState?.(this.#backend, {
+            ...operation.cut,
+            savedCursorMoved: this.#skippedOutput.savedCursorMoved,
+          });
+          // The capture held the newest rows only.
+          if (!operation.native && (operation.historySize ?? 0) > this.#historyRowCap)
+            replacement.setHistorySize?.(operation.historySize!);
+        }
         if (nativeCols !== operation.cols || nativeRows !== operation.rows)
           replacement.resize(operation.cols, operation.rows);
         if (operation.validateBeforeCommit && !operation.validateBeforeCommit()) {
@@ -581,6 +648,8 @@ export class TerminalReplicaInterpreter {
         replacement.dispose();
         throw error;
       }
+      if (operation.cut) this.#skippedOutput.replaced();
+      else this.#skippedOutput.reset();
       for (const chunk of operation.chunks) {
         this.#admitRaw(chunk);
         this.#observeMarkerBytes(chunk);
@@ -596,6 +665,8 @@ export class TerminalReplicaInterpreter {
       // reflow, history replacement and authoritative stream resets are ambiguous.
       const sameGraphicsBasis =
         operation.bootstrap === "painted-capture" &&
+        // Skipped output scrolled by an unknown number of rows.
+        !operation.cut &&
         previous.cols === replacement.cols &&
         previous.rows === replacement.rows &&
         previous.graphicsViewportTop?.() !== undefined &&
@@ -721,7 +792,8 @@ export class TerminalReplicaInterpreter {
     // see. Skipping it matters: every parser write settles on a later timer
     // turn, so a frame split into dozens of %output chunks would otherwise
     // serialize dozens of turns and fall behind a 30 fps image stream.
-    if (scanned.forward.byteLength === 0) {
+    const forward = this.#skippedOutput.resume(scanned.forward);
+    if (forward.byteLength === 0) {
       // The queued write a coalesced commit was counting on turned out to be
       // all image payload, and nothing else is queued: publish what it skipped.
       // Not inside a synchronized update: its end, or the sync recovery,
@@ -734,10 +806,12 @@ export class TerminalReplicaInterpreter {
     }
     // Scanning can prepend an escape retained from the previous chunk. Bound
     // the actual parser calls too, and union damage across every fragment.
-    for (let offset = 0; offset < scanned.forward.length; ) {
-      const end = parseTurnEnd(scanned.forward, offset);
-      if (offset > 0) await this.#nextParseTurn();
-      await this.#writeToBackend(this.#backend, scanned.forward.subarray(offset, end));
+    for (let offset = 0; offset < forward.length; ) {
+      const end = parseTurnEnd(forward, offset);
+      if (offset > 0) await this.#nextParseTurn(this.#backend);
+      const turn = forward.subarray(offset, end);
+      await this.#writeToBackend(this.#backend, turn);
+      this.#skippedOutput.observe(turn, this.#backend.parserAtGround?.() ?? false);
       offset = end;
       // The parser resets its dirty tracker per write. Synchronized output and
       // bounded fragments can both span writes before canonical publication.
@@ -807,11 +881,32 @@ export class TerminalReplicaInterpreter {
    * starts a write on a 1 ms timer unless told not to; that wait, once a turn,
    * would cost a flood more than the parsing.
    */
-  async #nextParseTurn(): Promise<void> {
+  async #nextParseTurn(backend: TerminalInterpreterBackend): Promise<void> {
     const yieldTask = this.#scheduler.yieldTask;
     if (!yieldTask) return;
     await new Promise<void>((resolve) => yieldTask(resolve));
-    this.#backend.prioritizeNextWrite();
+    backend.prioritizeNextWrite();
+  }
+
+  /** Output tmux's next state already holds: only its effects still happen. */
+  async #skip(data: Uint8Array): Promise<void> {
+    if (this.#closed || this.#nativeReseedRequested) return;
+    this.#pendingRaw = [];
+    this.#pendingRawBytes = 0;
+    this.#rawContinuityLost = true;
+    this.#observeMarkerBytes(data);
+    const scanned = this.#kittyScanner.scan(data);
+    for (const command of scanned.commands) this.#kittyPending.set(command.marker, command);
+    const effects = this.#skippedOutput.skip(scanned.forward);
+    for (let offset = 0; offset < effects.length; ) {
+      const end = parseTurnEnd(effects, offset);
+      if (offset > 0) await this.#nextParseTurn(this.#backend);
+      await this.#writeToBackend(this.#backend, effects.subarray(offset, end));
+      offset = end;
+    }
+    this.#pendingWriteDirty = undefined;
+    const yieldTask = this.#scheduler.yieldTask;
+    if (yieldTask) await new Promise<void>((resolve) => yieldTask(resolve));
   }
 
   /**
@@ -862,7 +957,7 @@ export class TerminalReplicaInterpreter {
   /**
    * Replay one stock `capture-pane -e` chunk. tmux stores a tab as one wide
    * cell and prints it as a single HT, without its width. Blank the cells up
-   * to the next default tab stop instead (ECH, then CUF): that is the cell tmux
+   * to the next tab stop (the pane's own when known, else the default) instead (ECH, then CUF): that is the cell tmux
    * made when the tab was written at this column, and erased cells take the
    * rendition the capture set for it, as tmux's blank tab cell does. tmux never
    * tabs into the last column (`input_c0_dispatch`).
@@ -874,14 +969,21 @@ export class TerminalReplicaInterpreter {
    * until that output scrolls away or is redrawn. The owner accepts the
    * resulting difference in history length (`reconstructedSeed`).
    */
-  async #writeStockCapture(backend: TerminalInterpreterBackend, chunk: Uint8Array): Promise<void> {
+  async #writeStockCapture(
+    backend: TerminalInterpreterBackend,
+    chunk: Uint8Array,
+    tabs: readonly number[] | null,
+  ): Promise<void> {
     let start = 0;
     for (;;) {
       const tab = chunk.indexOf(9, start);
       if (tab < 0) break;
       if (tab > start) await this.#writeToBackend(backend, chunk.subarray(start, tab));
       const column = backend.graphicsCursor!().x;
-      const stop = Math.min(backend.cols - 1, (Math.floor(column / 8) + 1) * 8);
+      const next = tabs
+        ? (tabs.find((stop) => stop > column) ?? backend.cols)
+        : (Math.floor(column / 8) + 1) * 8;
+      const stop = Math.min(backend.cols - 1, next);
       if (stop > column)
         await this.#writeToBackend(backend, `\x1b[${stop - column}X\x1b[${stop - column}C`);
       start = tab + 1;
@@ -1257,21 +1359,25 @@ export class TerminalReplicaInterpreter {
           }
           group.entries.splice(0, completed.length);
           group.bytes -= length;
+          this.#backlog.left(length);
+          this.#backlog.check();
           try {
-            // Backlog: bytes still in this group, or a newer untraced group
-            // already waiting behind it (a group that has not run yet always
-            // holds an entry). A traced group is a boundary: its commit must
-            // not carry these external bytes. Checked after parsing, when it
-            // is current.
-            await this.#write(
-              data,
-              group.trace,
-              () =>
-                group.entries.length > 0 ||
-                (this.#pendingWrites !== null &&
-                  this.#pendingWrites !== group &&
-                  this.#pendingWrites.trace === null),
-            );
+            if (group.skipped) await this.#skip(data);
+            else
+              // Backlog: bytes still in this group, or a newer untraced group
+              // already waiting behind it (a group that has not run yet always
+              // holds an entry). A traced group is a boundary: its commit must
+              // not carry these external bytes. Checked after parsing, when it
+              // is current.
+              await this.#write(
+                data,
+                group.trace,
+                () =>
+                  group.entries.length > 0 ||
+                  (this.#pendingWrites !== null &&
+                    this.#pendingWrites !== group &&
+                    this.#pendingWrites.trace === null),
+              );
           } catch (error) {
             for (const entry of completed) entry.reject(error);
             throw error;
@@ -1283,9 +1389,11 @@ export class TerminalReplicaInterpreter {
         // controls (including recovery reseeds and close) still execute.
         for (const entry of group.entries) entry.reject(error);
         group.entries.length = 0;
+        this.#backlog.left(group.bytes);
         group.bytes = 0;
         throw error;
       } finally {
+        this.#unfinishedGroups.delete(group);
         if (this.#pendingWrites === group) this.#pendingWrites = null;
       }
     });

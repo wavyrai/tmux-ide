@@ -150,6 +150,12 @@ export interface MirrorSubscription {
    * event follows).
    */
   requestNativeHistory?(request: NativeHistoryRequest): boolean;
+  /**
+   * Read tmux's current state with the newest `historyRows` history rows,
+   * without pausing the pane. The answer is one `cut` event in stream order.
+   * False when nothing was sent (no event follows).
+   */
+  requestStreamCut?(historyRows: number): boolean;
   readonly session: string;
   readonly semanticPaneId: string;
   /** Park delivery for this subscriber (offscreen freeze). Siblings and other
@@ -426,6 +432,7 @@ export class MirrorService {
       reseed: (reason) => handle.reseed(reason),
       readHistorySize: () => handle.readHistorySize(),
       requestNativeHistory: (historyRequest) => handle.requestNativeHistory(historyRequest),
+      requestStreamCut: (historyRows) => handle.requestStreamCut(historyRows),
       captureNativeBacking: () => handle.captureNativeBacking(),
       sendText: (text) => {
         this.assertWindowOwnership(request.session);

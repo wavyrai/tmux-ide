@@ -1,4 +1,5 @@
 import type { NativeGridCapture, NativeHistoryPiece } from "../mirror/native-grid-capture.ts";
+import type { InheritedParserState } from "./xterm-parser-state.ts";
 import type { MirrorObservedTerminalModes } from "../mirror/events.ts";
 import type {
   TerminalReplicaCursor,
@@ -52,6 +53,12 @@ export interface TerminalInterpreterBackend {
   setAuthoritativeCursor(x: number, y: number): void;
   /** Restore observed DECAWM after capture replay without changing other parser modes. */
   setAuthoritativeWraparound(enabled: boolean): void;
+  /** True when the parser is outside every escape sequence. */
+  parserAtGround?(): boolean;
+  /** Take over what the outgoing parser remembers and a capture does not say. */
+  inheritParserState?(from: TerminalInterpreterBackend, state: InheritedParserState): void;
+  /** tmux's whole history size after a capture of only its newest rows. */
+  setHistorySize?(size: number): void;
   /** Restore only supplied scalar observations after replaying capture bytes. */
   setAuthoritativeModes(modes: MirrorObservedTerminalModes): void;
   /** A pre-existing saved buffer became active without authoritative backing. */

@@ -15,13 +15,16 @@ import type {
   CausalCellProbeV1,
   SessionRuntimeGeneration,
 } from "@tmux-ide/contracts";
+import type { MirrorStreamCut } from "../mirror/stream-cut.ts";
 import type { MirrorLayoutEvent, MirrorPaneEvent, MirrorPaneHold } from "../mirror/events.ts";
 import type { MirrorService, MirrorSubscription } from "../mirror/mirror-service.ts";
 import { terminalReplicaRowsEqual } from "@tmux-ide/core";
 import type { NativeGridReadResult } from "../mirror/native-grid-reader.ts";
+import type { OutputBacklogBudget } from "./output-backlog.ts";
 import { projectNativeGridRow } from "../mirror/native-grid-projection.ts";
 import {
   TerminalReplicaInterpreter,
+  parseTurnEnd,
   type TerminalReplicaInterpreterStats,
 } from "./terminal-replica-interpreter.ts";
 import {
@@ -178,6 +181,8 @@ export class SessionRuntimeTerminalReplicaOwner {
       readonly takeOutputTrace?: () => SessionRuntimeTraceContext | null;
       /** #873: the most history rows held for this pane (DAEMON_HISTORY_ROW_CAP). */
       readonly historyRowCap?: number;
+      /** What the queued output of every pane may add up to; the daemon's by default. */
+      readonly backlogBudget?: OutputBacklogBudget;
     },
   ) {
     this.#onClosed = options.onClosed;
@@ -198,6 +203,15 @@ export class SessionRuntimeTerminalReplicaOwner {
       observability: options.observability,
       ...(options.historyRowCap !== undefined ? { historyRowCap: options.historyRowCap } : {}),
       onFault: (error) => this.#supervise(Promise.reject(error), "output"),
+      ...(options.backlogBudget ? { backlogBudget: options.backlogBudget } : {}),
+      onBehind: (action) => {
+        const upstream = this.#upstream;
+        if (!upstream || this.#disposed || this.#parked || this.#recapturing()) return false;
+        if (action === "skip")
+          return upstream.requestStreamCut?.(this.#interpreter.historyRowCap()) ?? false;
+        upstream.reseed("parser-behind");
+        return true;
+      },
       onNativeReseedRequired: () => {
         if (this.#disposed || this.#reseed || this.#waitingForGeometryCapture) return;
         this.#waitingForGeometryCapture = true;
@@ -598,7 +612,37 @@ export class SessionRuntimeTerminalReplicaOwner {
     }
   }
 
-  #observePane(event: MirrorPaneEvent): void {
+  /** The replica waits for a capture, or is older than tmux until one lands. */
+  #recapturing(): boolean {
+    return this.#stale || this.#reseed !== null || this.#waitingForGeometryCapture;
+  }
+
+  /** Every write queued so far is in the cut; the next delta continues it. */
+  #observeCut(cut: MirrorStreamCut | null): void {
+    if (this.#disposed) return;
+    if (!cut || this.#recapturing()) {
+      this.#interpreter.skipRefused();
+      return;
+    }
+    // Bounded pieces, so other panes' echo waits for one, not for the capture.
+    const data = cut.seed.data;
+    const pieces: Uint8Array[] = [];
+    for (let start = 0; start < data.length && !cut.seed.native; ) {
+      const end = parseTurnEnd(data, start);
+      pieces.push(data.subarray(start, end));
+      start = end;
+    }
+    this.#observePane(cut.reset);
+    if (cut.seed.native) this.#observePane(cut.seed);
+    else for (const piece of pieces) this.#observePane({ type: "seed", data: piece });
+    this.#observePane(cut.cursor, cut);
+  }
+
+  #observePane(event: MirrorPaneEvent, cut?: MirrorStreamCut): void {
+    if (event.type === "cut") {
+      this.#observeCut(event.cut);
+      return;
+    }
     if (event.type === "history") {
       this.#observeHistoryPiece(event.piece);
       return;
@@ -671,6 +715,9 @@ export class SessionRuntimeTerminalReplicaOwner {
                 cursor: { x: event.x, y: event.y },
                 wraparound: event.wraparound,
                 observedModes: event.observedModes,
+                ...(cut
+                  ? { cut: { tabs: cut.tabs, synchronizedOutput: cut.synchronizedOutput } }
+                  : {}),
                 bootstrap: "painted-capture",
                 validateBeforeCommit: () => this.#leaseIsCurrent(lease, reseed.subscriptionEpoch),
                 onInvalidated: () =>

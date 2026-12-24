@@ -233,6 +233,8 @@ export interface MirrorChannelIo {
     resultIndex: number,
     limits: ControlReplyLimits,
     onReply: (reply: ControlReply) => void,
+    /** Collect every block from this one to the result, in order. */
+    firstIndex?: number,
   ): void;
   /** Arm the single raw hook-body collector before invoking its hook. Raw
    * capture rows are consumed before ordinary control notification parsing. */
@@ -264,6 +266,7 @@ type ReplySink =
   | {
       kind: "command-list";
       state: {
+        readonly firstIndex: number;
         readonly resultIndex: number;
         readonly onReply: (reply: ControlReply) => void;
         readonly lines: string[];
@@ -355,8 +358,10 @@ export class ControlChannelCore {
     resultIndex: number,
     onReply: (reply: ControlReply) => void,
     budget?: ReplyBudget,
+    firstIndex = resultIndex,
   ): void {
     const state = {
+      firstIndex,
       resultIndex,
       onReply,
       lines: budget?.lines ?? [],
@@ -374,6 +379,7 @@ export class ControlChannelCore {
     index: number,
     limits: ControlReplyLimits,
     onReply: (reply: ControlReply) => void,
+    firstIndex = index,
   ): boolean {
     if (
       !Number.isSafeInteger(count) ||
@@ -381,12 +387,15 @@ export class ControlChannelCore {
       count > 64 ||
       !Number.isSafeInteger(index) ||
       index < 0 ||
-      index >= count
+      index >= count ||
+      !Number.isSafeInteger(firstIndex) ||
+      firstIndex < 0 ||
+      firstIndex > index
     )
       return false;
     if (!this.pushBounded(limits, onReply)) return false;
     const budget = this.pending.pop() as Extract<ReplySink, { kind: "bounded" }>;
-    this.pushCommandList(count, index, onReply, budget);
+    this.pushCommandList(count, index, onReply, budget, firstIndex);
     return true;
   }
 
@@ -799,7 +808,7 @@ export class ControlChannelCore {
         }
         if (sink.kind === "command-list") {
           if (event.kind === "end") sink.state.leadingErrorLines.length = 0;
-          if (event.kind === "end" && sink.index < sink.state.resultIndex && sink.state.budget) {
+          if (event.kind === "end" && sink.index < sink.state.firstIndex && sink.state.budget) {
             sink.state.lines.length = 0;
             sink.state.budget.bytes = 0;
           }
@@ -1605,11 +1614,12 @@ export class MirrorControlChannel implements MirrorChannelIo {
     index: number,
     limits: ControlReplyLimits,
     onReply: (reply: ControlReply) => void,
+    firstIndex = index,
   ): void {
     const proc = this.proc;
     if (
       !proc?.stdin?.writable ||
-      !this.core.pushBoundedCommandList(count, index, limits, onReply)
+      !this.core.pushBoundedCommandList(count, index, limits, onReply, firstIndex)
     ) {
       onReply({ ok: false, lines: [] });
       return;

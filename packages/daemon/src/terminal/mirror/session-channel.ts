@@ -118,6 +118,12 @@ import {
 } from "../../lib/tmux-window-link-guard.ts";
 import { FlowLedger } from "./flow-ledger.ts";
 import { requestFleetFactsRead } from "../../command-center/fleet-facts-trigger.ts";
+import {
+  OutputOrder,
+  STREAM_CUT_PROBE_SUFFIX,
+  readStreamCut,
+  type MirrorStreamCut,
+} from "./stream-cut.ts";
 import { PaneFeed, captureLinesFromAnsiBytes, parseCursorProbe } from "./pane-feed.ts";
 import { StockPaneSnapshot, type StockPaneSnapshotContext } from "./stock-pane-snapshot.ts";
 import type {
@@ -279,6 +285,8 @@ export type MirrorReseedReason =
   | "capture-retry"
   /** tmux paused the pane's output (pause-after). */
   | "backpressure"
+  /** The parser fell too far behind and no stream cut could be placed. */
+  | "parser-behind"
   /** Output held during a layout change went past its cap or changed window. */
   | "layout-overflow"
   /** A subscriber's feed went past its buffer. */
@@ -374,6 +382,8 @@ export interface PaneSubscriptionHandle {
   readHistorySize(): Promise<number | null>;
   /** #873: older native history rows, answered by one `history` event. */
   requestNativeHistory(request: NativeHistoryRequest): boolean;
+  /** tmux's current state at its place in the stream, as one `cut` event. */
+  requestStreamCut(historyRows: number): boolean;
   captureNativeBacking(): Promise<NativeGridReadResult>;
   readonly semanticPaneId: string;
   freeze(): void;
@@ -608,6 +618,7 @@ export class SessionChannel {
   private snapshotActive: SnapshotLease | null = null;
   private readonly observedPaused = new Set<string>();
   private readonly outputOrdinals = new Map<string, number>();
+  private readonly outputOrder = new OutputOrder();
   /**
    * Output that arrives while a window's layout change waits for its border
    * metadata, held per pane. A pane past its cap is reseeded alone; its
@@ -766,7 +777,10 @@ export class SessionChannel {
   constructor(opts: SessionChannelOptions) {
     this.opts = opts;
     this.io = opts.createIo({
-      onOutput: (pane, data, ageMs, timing) => this.onOutput(pane, data, ageMs, timing),
+      onOutput: (pane, data, ageMs, timing) => {
+        this.outputOrder.output(pane);
+        this.onOutput(pane, data, ageMs, timing);
+      },
       onNotify: (name, rest) => this.onNotify(name, rest),
       onExit: () => this.onChannelExit(),
     });
@@ -1277,6 +1291,7 @@ export class SessionChannel {
             !sub.closed && sub.pane === pane && this.panesBySemantic.get(semanticPaneId) === pane,
         ),
       requestNativeHistory: (request) => this.requestNativeHistory(sub, request),
+      requestStreamCut: (historyRows) => this.requestStreamCut(sub, historyRows),
       readHistorySize: () =>
         new Promise((resolve) => {
           const current = () =>
@@ -1895,6 +1910,67 @@ export class SessionChannel {
         sub.onEvent({ type: "history", piece });
       },
       NATIVE_HISTORY_PIECE_LIMITS,
+    );
+    return true;
+  }
+
+  /** See stream-cut.ts: the pane keeps printing and no output is lost. */
+  private requestStreamCut(sub: SubRecord, historyRows: number): boolean {
+    const pane = sub.pane;
+    const runtimeId = pane.runtimeId;
+    const { incarnation, windowRuntimeId } = pane;
+    const feedEpoch = sub.feed.reseedEpoch();
+    const current = () =>
+      !this.disposed &&
+      !sub.closed &&
+      !sub.frozen &&
+      sub.pane === pane &&
+      this.panesByRuntime.get(runtimeId) === pane &&
+      pane.incarnation === incarnation &&
+      pane.windowRuntimeId === windowRuntimeId &&
+      !this.recoveries.has(runtimeId) &&
+      !this.outputHeld(pane) &&
+      sub.feed.currentState() === "live" &&
+      sub.feed.reseedEpoch() === feedEpoch;
+    if (!this.io.commandListBoundedInline || !current()) return false;
+    const native = sub.nativeBootstrap && !this.nativeBootstrapUnavailable;
+    const limit = this.opts.historyLines;
+    const rows = Math.max(
+      0,
+      Math.min(
+        historyRows,
+        native ? this.nativeSeedHistoryRowsFor(pane) : (limit ?? Number.MAX_SAFE_INTEGER),
+      ),
+    );
+    this.input.flush();
+    const sent = this.outputOrder.count(runtimeId);
+    const marker = registerInternalReadOperation(runtimeId);
+    this.io.commandListBoundedInline(
+      `set-option -p -t ${runtimeId} ${INTERNAL_READ_OPERATION_OPTION} ${marker}` +
+        ` ; display-message -p -t ${runtimeId} "${RECOVERY_CURSOR_PROBE_FORMAT}${STREAM_CUT_PROBE_SUFFIX}"` +
+        ` ; capture-pane -p ${native ? "-R" : "-e -J"} -S -${rows} -t ${runtimeId}`,
+      3,
+      2,
+      { maxBytes: RECOVERY_CAPTURE_MAX_BYTES, maxLines: RECOVERY_CAPTURE_MAX_LINES },
+      (reply) => {
+        const exact = this.outputOrder.exact(runtimeId, sent);
+        if (reply.ok) this.clearInternalReadMarkerOption(runtimeId, marker);
+        else this.retireInternalReadMarker(runtimeId, marker);
+        if (sub.closed || this.disposed) return;
+        const [probe, ...lines] = reply.lines;
+        let cut: MirrorStreamCut | null = null;
+        if (reply.ok && exact && current() && probe !== undefined) {
+          const grid = native ? decodeNativeGridCapture(lines.join("\n"), { tail: true }) : null;
+          if (!native) cut = readStreamCut({ lines }, probe);
+          else if (grid && isNativeBootstrapCapture(grid))
+            cut = readStreamCut({ native: grid }, probe);
+          const size = this.layoutCaptureSizeFor(sub);
+          if (cut && size && (size.cols !== cut.reset.cols || size.rows !== cut.reset.rows))
+            cut = null;
+        }
+        sub.onEvent({ type: "cut", cut });
+      },
+      1,
     );
     return true;
   }
@@ -3752,6 +3828,7 @@ export class SessionChannel {
       this.cancelRecovery(runtime);
       this.panesByRuntime.delete(runtime);
       this.outputOrdinals.delete(runtime);
+      this.outputOrder.forget(runtime);
       this.panesBySemantic.delete(pane.semanticId);
       this.ledger.forget(runtime);
       this.ageByRuntime.delete(runtime);

@@ -34884,6 +34884,53 @@ var init_pane_feed = __esm({
   }
 });
 
+// packages/daemon/src/terminal/mirror/stream-cut.ts
+function readStreamCut(capture, probe) {
+  const [fields, sync, tabs] = probe.split("|");
+  if (fields === void 0 || sync === void 0 || tabs === void 0) return null;
+  const feed = new PaneFeed();
+  const epoch = feed.beginReseed();
+  if ("native" in capture) feed.captureNativeReply(epoch, capture.native);
+  else feed.captureReply(epoch, capture.lines);
+  const [reset, seed, cursor2] = feed.cursorReply(epoch, fields);
+  if (reset?.type !== "reset" || seed?.type !== "seed" || cursor2?.type !== "cursor") return null;
+  if (cursor2.y >= reset.rows) return null;
+  return {
+    reset,
+    seed,
+    cursor: cursor2,
+    tabs: /^[0-9]+(?:,[0-9]+)*$/u.test(tabs) ? tabs.split(",").map(Number) : null,
+    synchronizedOutput: sync === "1"
+  };
+}
+var orUnknown, STREAM_CUT_PROBE_SUFFIX, OutputOrder;
+var init_stream_cut = __esm({
+  "packages/daemon/src/terminal/mirror/stream-cut.ts"() {
+    "use strict";
+    init_pane_feed();
+    orUnknown = (field) => `#{?#{==:#{${field}},},unknown,#{${field}}}`;
+    STREAM_CUT_PROBE_SUFFIX = `|${orUnknown("synchronized_output_flag")}|${orUnknown("pane_tabs")}`;
+    OutputOrder = class {
+      #last = null;
+      #counts = /* @__PURE__ */ new Map();
+      output(pane) {
+        this.#last = pane;
+        this.#counts.set(pane, (this.#counts.get(pane) ?? 0) + 1);
+      }
+      forget(pane) {
+        this.#counts.delete(pane);
+      }
+      count(pane) {
+        return this.#counts.get(pane) ?? 0;
+      }
+      /** Whether a reply read now marks this pane's place; `sent` is the count when asked. */
+      exact(pane, sent) {
+        return this.#last === pane || this.count(pane) === sent;
+      }
+    };
+  }
+});
+
 // packages/daemon/src/terminal/mirror/stock-pane-snapshot.ts
 var StockPaneSnapshot;
 var init_stock_pane_snapshot = __esm({
@@ -35063,6 +35110,7 @@ var init_session_channel = __esm({
     init_tmux_window_link_guard();
     init_flow_ledger();
     init_fleet_facts_trigger();
+    init_stream_cut();
     init_pane_feed();
     init_stock_pane_snapshot();
     init_tmux_interaction_options();
@@ -35191,6 +35239,7 @@ var init_session_channel = __esm({
       snapshotActive = null;
       observedPaused = /* @__PURE__ */ new Set();
       outputOrdinals = /* @__PURE__ */ new Map();
+      outputOrder = new OutputOrder();
       /**
        * Output that arrives while a window's layout change waits for its border
        * metadata, held per pane. A pane past its cap is reseeded alone; its
@@ -35306,7 +35355,10 @@ var init_session_channel = __esm({
       constructor(opts) {
         this.opts = opts;
         this.io = opts.createIo({
-          onOutput: (pane, data, ageMs, timing) => this.onOutput(pane, data, ageMs, timing),
+          onOutput: (pane, data, ageMs, timing) => {
+            this.outputOrder.output(pane);
+            this.onOutput(pane, data, ageMs, timing);
+          },
           onNotify: (name, rest) => this.onNotify(name, rest),
           onExit: () => this.onChannelExit()
         });
@@ -35677,6 +35729,7 @@ var init_session_channel = __esm({
             () => !sub.closed && sub.pane === pane && this.panesBySemantic.get(semanticPaneId3) === pane
           ),
           requestNativeHistory: (request3) => this.requestNativeHistory(sub, request3),
+          requestStreamCut: (historyRows) => this.requestStreamCut(sub, historyRows),
           readHistorySize: () => new Promise((resolve47) => {
             const current = () => !this.disposed && !sub.closed && !sub.frozen && this.panesByRuntime.get(pane.runtimeId) === pane;
             if (!current()) {
@@ -36141,6 +36194,53 @@ var init_session_channel = __esm({
             sub.onEvent({ type: "history", piece });
           },
           NATIVE_HISTORY_PIECE_LIMITS
+        );
+        return true;
+      }
+      /** See stream-cut.ts: the pane keeps printing and no output is lost. */
+      requestStreamCut(sub, historyRows) {
+        const pane = sub.pane;
+        const runtimeId = pane.runtimeId;
+        const { incarnation, windowRuntimeId } = pane;
+        const feedEpoch = sub.feed.reseedEpoch();
+        const current = () => !this.disposed && !sub.closed && !sub.frozen && sub.pane === pane && this.panesByRuntime.get(runtimeId) === pane && pane.incarnation === incarnation && pane.windowRuntimeId === windowRuntimeId && !this.recoveries.has(runtimeId) && !this.outputHeld(pane) && sub.feed.currentState() === "live" && sub.feed.reseedEpoch() === feedEpoch;
+        if (!this.io.commandListBoundedInline || !current()) return false;
+        const native2 = sub.nativeBootstrap && !this.nativeBootstrapUnavailable;
+        const limit = this.opts.historyLines;
+        const rows = Math.max(
+          0,
+          Math.min(
+            historyRows,
+            native2 ? this.nativeSeedHistoryRowsFor(pane) : limit ?? Number.MAX_SAFE_INTEGER
+          )
+        );
+        this.input.flush();
+        const sent = this.outputOrder.count(runtimeId);
+        const marker = registerInternalReadOperation(runtimeId);
+        this.io.commandListBoundedInline(
+          `set-option -p -t ${runtimeId} ${INTERNAL_READ_OPERATION_OPTION} ${marker} ; display-message -p -t ${runtimeId} "${RECOVERY_CURSOR_PROBE_FORMAT}${STREAM_CUT_PROBE_SUFFIX}" ; capture-pane -p ${native2 ? "-R" : "-e -J"} -S -${rows} -t ${runtimeId}`,
+          3,
+          2,
+          { maxBytes: RECOVERY_CAPTURE_MAX_BYTES, maxLines: RECOVERY_CAPTURE_MAX_LINES },
+          (reply) => {
+            const exact = this.outputOrder.exact(runtimeId, sent);
+            if (reply.ok) this.clearInternalReadMarkerOption(runtimeId, marker);
+            else this.retireInternalReadMarker(runtimeId, marker);
+            if (sub.closed || this.disposed) return;
+            const [probe, ...lines] = reply.lines;
+            let cut = null;
+            if (reply.ok && exact && current() && probe !== void 0) {
+              const grid = native2 ? decodeNativeGridCapture(lines.join("\n"), { tail: true }) : null;
+              if (!native2) cut = readStreamCut({ lines }, probe);
+              else if (grid && isNativeBootstrapCapture(grid))
+                cut = readStreamCut({ native: grid }, probe);
+              const size = this.layoutCaptureSizeFor(sub);
+              if (cut && size && (size.cols !== cut.reset.cols || size.rows !== cut.reset.rows))
+                cut = null;
+            }
+            sub.onEvent({ type: "cut", cut });
+          },
+          1
         );
         return true;
       }
@@ -37606,6 +37706,7 @@ var init_session_channel = __esm({
           this.cancelRecovery(runtime);
           this.panesByRuntime.delete(runtime);
           this.outputOrdinals.delete(runtime);
+          this.outputOrder.forget(runtime);
           this.panesBySemantic.delete(pane.semanticId);
           this.ledger.forget(runtime);
           this.ageByRuntime.delete(runtime);
@@ -44585,8 +44686,9 @@ var init_control_channel = __esm({
         });
         return true;
       }
-      pushCommandList(replyCount, resultIndex, onReply, budget2) {
+      pushCommandList(replyCount, resultIndex, onReply, budget2, firstIndex = resultIndex) {
         const state = {
+          firstIndex,
           resultIndex,
           onReply,
           lines: budget2?.lines ?? [],
@@ -44598,12 +44700,12 @@ var init_control_channel = __esm({
         for (let index = 0; index < replyCount; index += 1)
           this.pending.push({ kind: "command-list", state, index });
       }
-      pushBoundedCommandList(count, index, limits, onReply) {
-        if (!Number.isSafeInteger(count) || count < 1 || count > 64 || !Number.isSafeInteger(index) || index < 0 || index >= count)
+      pushBoundedCommandList(count, index, limits, onReply, firstIndex = index) {
+        if (!Number.isSafeInteger(count) || count < 1 || count > 64 || !Number.isSafeInteger(index) || index < 0 || index >= count || !Number.isSafeInteger(firstIndex) || firstIndex < 0 || firstIndex > index)
           return false;
         if (!this.pushBounded(limits, onReply)) return false;
         const budget2 = this.pending.pop();
-        this.pushCommandList(count, index, onReply, budget2);
+        this.pushCommandList(count, index, onReply, budget2, firstIndex);
         return true;
       }
       /** Reserve wrapper acknowledgement plus fixed synchronous child replies as one group. */
@@ -44930,7 +45032,7 @@ var init_control_channel = __esm({
             }
             if (sink.kind === "command-list") {
               if (event.kind === "end") sink.state.leadingErrorLines.length = 0;
-              if (event.kind === "end" && sink.index < sink.state.resultIndex && sink.state.budget) {
+              if (event.kind === "end" && sink.index < sink.state.firstIndex && sink.state.budget) {
                 sink.state.lines.length = 0;
                 sink.state.budget.bytes = 0;
               }
@@ -45495,9 +45597,9 @@ var init_control_channel = __esm({
         proc.stdin.write(`${cmd}
 `);
       }
-      commandListBoundedInline(cmd, count, index, limits, onReply) {
+      commandListBoundedInline(cmd, count, index, limits, onReply, firstIndex = index) {
         const proc = this.proc;
-        if (!proc?.stdin?.writable || !this.core.pushBoundedCommandList(count, index, limits, onReply)) {
+        if (!proc?.stdin?.writable || !this.core.pushBoundedCommandList(count, index, limits, onReply, firstIndex)) {
           onReply({ ok: false, lines: [] });
           return;
         }
@@ -45898,6 +46000,7 @@ var init_mirror_service = __esm({
           reseed: (reason) => handle.reseed(reason),
           readHistorySize: () => handle.readHistorySize(),
           requestNativeHistory: (historyRequest) => handle.requestNativeHistory(historyRequest),
+          requestStreamCut: (historyRows) => handle.requestStreamCut(historyRows),
           captureNativeBacking: () => handle.captureNativeBacking(),
           sendText: (text2) => {
             this.assertWindowOwnership(request3.session);
@@ -65015,6 +65118,51 @@ var init_xterm_row_projection = __esm({
   }
 });
 
+// packages/daemon/src/terminal/session-runtime/xterm-parser-state.ts
+function parserCore(terminal) {
+  return terminal._core;
+}
+function parserAtGround(core) {
+  return core._inputHandler._parser.currentState === 0;
+}
+function inheritParserState(from, to, state) {
+  const attributes = (source) => {
+    const copy = source.clone();
+    copy.extended = source.extended.clone();
+    const link3 = copy.extended.urlId;
+    if (link3) {
+      const data = from._oscLinkService.getLinkData(link3);
+      copy.extended.urlId = data ? to._oscLinkService.registerLink(data) : 0;
+      copy.updateExtended();
+    }
+    return copy;
+  };
+  to._inputHandler._curAttrData = attributes(from._inputHandler._curAttrData);
+  to._charsetService._charsets = [...from._charsetService._charsets];
+  to._charsetService.glevel = from._charsetService.glevel;
+  to._charsetService.charset = from._charsetService.charset;
+  for (const name of ["normal", "alt"]) {
+    const old2 = from.buffers[name];
+    const buffer = to.buffers[name];
+    buffer.savedCurAttrData = attributes(old2.savedCurAttrData);
+    buffer.savedCharset = old2.savedCharset;
+    const moved = state.savedCursorMoved && buffer === to.buffers.active;
+    buffer.savedX = moved ? buffer.x : old2.savedX;
+    buffer.savedY = buffer.ybase + (moved ? buffer.y : Math.max(0, old2.savedY - old2.ybase));
+    if (state.tabs) buffer.tabs = Object.fromEntries(state.tabs.map((stop3) => [stop3, true]));
+  }
+  const modes = to.coreService.decPrivateModes;
+  const old = from.coreService.decPrivateModes;
+  modes.cursorStyle = old.cursorStyle;
+  modes.cursorBlink = old.cursorBlink;
+  modes.synchronizedOutput = state.synchronizedOutput;
+}
+var init_xterm_parser_state = __esm({
+  "packages/daemon/src/terminal/session-runtime/xterm-parser-state.ts"() {
+    "use strict";
+  }
+});
+
 // packages/daemon/src/terminal/session-runtime/xterm-terminal-interpreter-backend.ts
 function isCanonicalBlankSnapshot(snapshot2) {
   if (snapshot2.history.length > 0 || snapshot2.grid.length !== snapshot2.rows) return false;
@@ -65046,8 +65194,9 @@ var init_xterm_terminal_interpreter_backend = __esm({
     init_src3();
     init_xterm_row_projection();
     init_terminal_interpreter_backend();
+    init_xterm_parser_state();
     PREPARE_HISTORY_MIN_ROWS = 256;
-    XtermTerminalInterpreterBackend = class {
+    XtermTerminalInterpreterBackend = class _XtermTerminalInterpreterBackend {
       kind = "xterm";
       #terminal;
       /** Rows projected cell by cell; a packed row is found by its position instead. */
@@ -65387,9 +65536,18 @@ var init_xterm_terminal_interpreter_backend = __esm({
         buffer.x = Math.max(0, Math.min(x, this.#terminal.cols));
         buffer.y = Math.max(0, Math.min(y, this.#terminal.rows - 1));
       }
+      parserAtGround() {
+        return parserAtGround(parserCore(this.#terminal));
+      }
+      inheritParserState(from, state) {
+        if (from instanceof _XtermTerminalInterpreterBackend)
+          inheritParserState(parserCore(from.#terminal), parserCore(this.#terminal), state);
+      }
+      setHistorySize(size) {
+        this.#setOmittedHistory(Math.max(0, size - (this.#normalBuffer()?.ybase ?? size)));
+      }
       setAuthoritativeWraparound(enabled) {
-        const core = this.#terminal._core;
-        core.coreService.decPrivateModes.wraparound = enabled;
+        parserCore(this.#terminal).coreService.decPrivateModes.wraparound = enabled;
       }
       requiresNativeReseed() {
         return this.#nativeReseedRequired;
@@ -66493,6 +66651,367 @@ var init_kitty_graphics = __esm({
   }
 });
 
+// packages/daemon/src/terminal/session-runtime/output-backlog.ts
+var BACKLOG_MAX_AGE_MS, BACKLOG_AGE_MIN_BYTES, BACKLOG_PANE_BYTES, BACKLOG_DAEMON_BYTES, BACKLOG_SKIP_INTERVAL_MS, BACKLOG_RETRY_MS, BACKLOG_PANE_HARD_BYTES, BACKLOG_DAEMON_HARD_BYTES, PAUSE_INTERVAL_MS, ARRIVAL_BUCKET_MS, OutputBacklogBudget, daemonOutputBacklog, OutputBacklog;
+var init_output_backlog = __esm({
+  "packages/daemon/src/terminal/session-runtime/output-backlog.ts"() {
+    "use strict";
+    BACKLOG_MAX_AGE_MS = 500;
+    BACKLOG_AGE_MIN_BYTES = 1024 * 1024;
+    BACKLOG_PANE_BYTES = 8 * 1024 * 1024;
+    BACKLOG_DAEMON_BYTES = 32 * 1024 * 1024;
+    BACKLOG_SKIP_INTERVAL_MS = 1e3;
+    BACKLOG_RETRY_MS = 50;
+    BACKLOG_PANE_HARD_BYTES = 32 * 1024 * 1024;
+    BACKLOG_DAEMON_HARD_BYTES = 96 * 1024 * 1024;
+    PAUSE_INTERVAL_MS = 1e4;
+    ARRIVAL_BUCKET_MS = 10;
+    OutputBacklogBudget = class {
+      constructor(limitBytes = BACKLOG_DAEMON_BYTES, hardBytes = BACKLOG_DAEMON_HARD_BYTES) {
+        this.limitBytes = limitBytes;
+        this.hardBytes = hardBytes;
+      }
+      limitBytes;
+      hardBytes;
+      #members = /* @__PURE__ */ new Set();
+      #bytes = 0;
+      get bytes() {
+        return this.#bytes;
+      }
+      add(member, bytes2) {
+        this.#members.add(member);
+        this.#bytes += bytes2;
+        if (this.#bytes <= this.limitBytes) return;
+        const largest = this.largest();
+        if (largest !== member) largest?.check();
+      }
+      remove(member, bytes2) {
+        this.#bytes -= bytes2;
+        if (member.bytes === 0) this.#members.delete(member);
+      }
+      largest() {
+        let largest = null;
+        for (const member of this.#members)
+          if (!largest || member.bytes > largest.bytes) largest = member;
+        return largest;
+      }
+    };
+    daemonOutputBacklog = new OutputBacklogBudget();
+    OutputBacklog = class {
+      constructor(now, act, budget2 = daemonOutputBacklog) {
+        this.now = now;
+        this.act = act;
+        this.budget = budget2;
+      }
+      now;
+      act;
+      budget;
+      #arrivals = [];
+      #bytes = 0;
+      #asked = false;
+      #nextSkipAt = Number.NEGATIVE_INFINITY;
+      #nextPauseAt = Number.NEGATIVE_INFINITY;
+      get bytes() {
+        return this.#bytes;
+      }
+      /** Age of the oldest queued byte. */
+      ageMs() {
+        const oldest = this.#arrivals[0];
+        return oldest ? this.now() - oldest.at : 0;
+      }
+      arrived(bytes2) {
+        if (bytes2 === 0) return;
+        const at = this.now();
+        const last = this.#arrivals.at(-1);
+        if (last && at - last.at < ARRIVAL_BUCKET_MS) last.bytes += bytes2;
+        else this.#arrivals.push({ at, bytes: bytes2 });
+        this.#bytes += bytes2;
+        this.budget.add(this, bytes2);
+        this.check();
+      }
+      /** These bytes left the queue: parsed, skipped or refused. */
+      left(bytes2) {
+        const taken = Math.min(bytes2, this.#bytes);
+        this.#bytes -= taken;
+        this.budget.remove(this, taken);
+        let rest = taken;
+        while (rest > 0) {
+          const oldest = this.#arrivals[0];
+          if (oldest.bytes > rest) {
+            oldest.bytes -= rest;
+            return;
+          }
+          rest -= oldest.bytes;
+          this.#arrivals.shift();
+        }
+      }
+      check() {
+        const now = this.now();
+        if ((this.#bytes > BACKLOG_PANE_HARD_BYTES || this.budget.bytes > this.budget.hardBytes && this.budget.largest() === this) && now >= this.#nextPauseAt) {
+          this.#nextPauseAt = now + PAUSE_INTERVAL_MS;
+          this.act("pause");
+          return;
+        }
+        if (this.#asked || now < this.#nextSkipAt || !this.#behind()) return;
+        this.#asked = true;
+        if (!this.act("skip")) this.refused();
+      }
+      #behind() {
+        return this.#bytes > BACKLOG_PANE_BYTES || this.#bytes > BACKLOG_AGE_MIN_BYTES && this.ageMs() > BACKLOG_MAX_AGE_MS || this.budget.bytes > this.budget.limitBytes && this.budget.largest() === this;
+      }
+      /** A capture replaced the pane's state, by a skip or otherwise. */
+      skipped() {
+        this.#asked = false;
+        this.#nextSkipAt = this.now() + BACKLOG_SKIP_INTERVAL_MS;
+      }
+      /** tmux's state could not be used; the queue is parsed on meanwhile. */
+      refused() {
+        this.#asked = false;
+        this.#nextSkipAt = this.now() + BACKLOG_RETRY_MS;
+      }
+    };
+  }
+});
+
+// packages/daemon/src/terminal/session-runtime/skipped-output.ts
+function readSequence(data, start3) {
+  const intro = data[start3 + 1];
+  if (intro === void 0) return { kind: "esc", end: -1 };
+  if (intro === 93) return readString(data, start3 + 2, "osc");
+  if (intro === 80 || intro === 88 || intro === 94 || intro === 95)
+    return readString(data, start3 + 2, "string");
+  const csi = intro === 91;
+  const kind = csi ? "csi" : "esc";
+  for (let index = csi ? start3 + 2 : start3 + 1; index < data.length; index += 1) {
+    const byte = data[index];
+    if (byte === ESC2) return { kind: "text", end: index };
+    if (byte === CAN || byte === SUB || byte >= 128) return { kind: "text", end: index + 1 };
+    if (byte >= (csi ? 64 : 48) && byte < 127) return { kind, end: index + 1 };
+  }
+  return { kind, end: -1 };
+}
+function readString(data, from, kind) {
+  for (let index = from; index < data.length; index += 1) {
+    const byte = data[index];
+    if (byte === ESC2) {
+      if (index + 1 === data.length) return { kind, end: -1 };
+      return data[index + 1] === BACKSLASH ? { kind, end: index + 2 } : { kind, end: index, cut: true };
+    }
+    if (byte === CAN || byte === SUB) return { kind: "text", end: index + 1 };
+    if (byte === BEL && kind === "osc") return { kind, end: index + 1 };
+  }
+  return { kind, end: -1 };
+}
+function unfinishedCharacter(data) {
+  for (let back = 1; back <= 3 && back <= data.length; back += 1) {
+    const byte = data[data.length - back];
+    if (byte >= 192) {
+      const length = byte >= 240 ? 4 : byte >= 224 ? 3 : 2;
+      return back < length ? data.length - back : data.length;
+    }
+    if (byte < 128) break;
+  }
+  return data.length;
+}
+function nextControl(data, from, shifts) {
+  const escape = data.indexOf(ESC2, from);
+  let next = escape < 0 ? data.length : escape;
+  if (!shifts) return next;
+  for (let index = from; index < next; index += 1)
+    if (data[index] === SO || data[index] === SI) next = index;
+  return next;
+}
+var ESC2, BEL, CAN, SUB, SO, SI, BACKSLASH, MAX_UNFINISHED_BYTES, MAX_RENDITIONS, IGNORED_START, STRING_END, EMPTY2, SkippedOutput;
+var init_skipped_output = __esm({
+  "packages/daemon/src/terminal/session-runtime/skipped-output.ts"() {
+    "use strict";
+    ESC2 = 27;
+    BEL = 7;
+    CAN = 24;
+    SUB = 26;
+    SO = 14;
+    SI = 15;
+    BACKSLASH = 92;
+    MAX_UNFINISHED_BYTES = 2 * 1024 * 1024;
+    MAX_RENDITIONS = 4096;
+    IGNORED_START = { osc: "\x1B]6975;", string: "\x1B_", csi: "\x1B[>" };
+    STRING_END = Buffer.from("\x1B\\", "latin1");
+    EMPTY2 = new Uint8Array(0);
+    SkippedOutput = class {
+      /** The unfinished end of the output so far. */
+      #open = EMPTY2;
+      /** How much of it the current parser already has. */
+      #fed = 0;
+      /** The unfinished sequence passed its limit; its bytes are dropped. */
+      #overflow = null;
+      #savedCursorMoved = false;
+      #renditions = [];
+      /** DECSC ran while the cursor's position was unknown. */
+      get savedCursorMoved() {
+        return this.#savedCursorMoved;
+      }
+      /** The parser has taken these bytes; `ground` when it ended outside a sequence. */
+      observe(chunk, ground) {
+        if (chunk.length === 0) return;
+        if (ground && unfinishedCharacter(chunk) === chunk.length) {
+          this.reset();
+          return;
+        }
+        const data = this.#join(chunk);
+        if (!data) return;
+        let index = 0;
+        for (; ; ) {
+          index = nextControl(data, index, false);
+          if (index === data.length) break;
+          const sequence = readSequence(data, index);
+          if (sequence.end < 0) {
+            this.#keep(data, index, sequence.kind, true);
+            return;
+          }
+          index = sequence.end;
+        }
+        this.#keep(data, unfinishedCharacter(data), "text", true);
+      }
+      /** What the replaced parser must still be given of these dropped bytes. */
+      skip(chunk) {
+        const data = this.#join(chunk);
+        if (!data) return EMPTY2;
+        const fed = this.#fed;
+        const kept = [];
+        let index = 0;
+        const rest = (end) => kept.push(data.subarray(fed, end));
+        if (fed > 0 && data[0] !== ESC2) {
+          let end = 1;
+          while (end < data.length && end < 4 && data[end] >= 128 && data[end] < 192) end += 1;
+          if (end === data.length && unfinishedCharacter(data) === 0) {
+            this.#keep(data, 0, "text", false, fed);
+            return EMPTY2;
+          }
+          rest(end);
+          index = end;
+        }
+        while ((index = nextControl(data, index, true)) < data.length) {
+          const start3 = index;
+          if (data[start3] !== ESC2) {
+            this.#flushRenditions(kept);
+            index += 1;
+            kept.push(data.subarray(start3, index));
+            continue;
+          }
+          const sequence = readSequence(data, start3);
+          if (sequence.end < 0) {
+            this.#flushRenditions(kept);
+            this.#keep(data, start3, sequence.kind, false, start3 === 0 ? fed : 0);
+            return Buffer.concat(kept);
+          }
+          index = sequence.end;
+          if (start3 === 0 && fed > 0) {
+            rest(sequence.end);
+            if (sequence.cut) kept.push(STRING_END);
+            if (sequence.kind === "text") kept.push(Uint8Array.of(CAN));
+            this.#noteSavedCursor(data, 0, sequence);
+            continue;
+          }
+          this.#keepEffect(data, start3, sequence, kept);
+        }
+        this.#flushRenditions(kept);
+        this.#keep(data, unfinishedCharacter(data), "text", false);
+        return kept.length === 0 ? EMPTY2 : Buffer.concat(kept);
+      }
+      /** A new parser took over: it has none of the unfinished sequence. */
+      replaced() {
+        this.#fed = 0;
+        this.#savedCursorMoved = false;
+      }
+      /** The bytes for the parser, with what it still lacks of an unfinished one. */
+      resume(chunk) {
+        if (chunk.length === 0 || this.#fed >= this.#open.length) return chunk;
+        const missing = this.#open.subarray(this.#fed);
+        if (this.#fed === 0) this.reset();
+        else this.#open = this.#open.subarray(0, this.#fed);
+        return Buffer.concat([missing, chunk]);
+      }
+      /** Output was lost, or none is open: nothing before the next byte counts. */
+      reset() {
+        this.#open = EMPTY2;
+        this.#fed = 0;
+        this.#overflow = null;
+      }
+      /** The unfinished end with `chunk` after it; null while it is all dropped. */
+      #join(chunk) {
+        if (this.#overflow) {
+          const kind = this.#overflow;
+          const start3 = Buffer.from(IGNORED_START[kind], "latin1");
+          const held = this.#open.at(-1) === ESC2 ? Uint8Array.of(ESC2) : EMPTY2;
+          const data = Buffer.concat([start3, held, chunk]);
+          const end = readSequence(data, 0).end;
+          const fed = this.#fed > 0 ? start3.length + held.length : 0;
+          this.#open = EMPTY2;
+          this.#fed = 0;
+          if (end < 0) {
+            this.#open = chunk.at(-1) === ESC2 ? Buffer.concat([start3, Uint8Array.of(ESC2)]) : start3;
+            this.#fed = fed > 0 ? this.#open.length : 0;
+            return null;
+          }
+          this.#overflow = null;
+          this.#fed = fed;
+          return data;
+        }
+        return this.#open.length === 0 ? chunk : Buffer.concat([this.#open, chunk]);
+      }
+      #keep(data, start3, kind, taken, fed = 0) {
+        const length = data.length - start3;
+        if (length > MAX_UNFINISHED_BYTES && kind !== "text" && kind !== "esc") {
+          this.#overflow = kind;
+          const head4 = Buffer.from(IGNORED_START[kind], "latin1");
+          this.#open = data.at(-1) === ESC2 ? Buffer.concat([head4, Uint8Array.of(ESC2)]) : head4;
+          this.#fed = taken || fed > 0 ? this.#open.length : 0;
+          return;
+        }
+        this.#open = length === 0 ? EMPTY2 : data.slice(start3);
+        this.#fed = taken ? length : fed;
+      }
+      #flushRenditions(kept) {
+        kept.push(...this.#renditions);
+        this.#renditions = [];
+      }
+      #noteSavedCursor(data, start3, sequence) {
+        const body = Buffer.from(data.subarray(start3 + 1, sequence.end)).toString("latin1");
+        if (body === "7" || body === "[s" || /^\[\?[0-9;]*104[89][0-9;]*h$/u.test(body))
+          this.#savedCursorMoved = true;
+        else if (body === "c" || body === "[!p") this.#savedCursorMoved = false;
+      }
+      #keepEffect(data, start3, sequence, kept) {
+        const { kind, end } = sequence;
+        const bytes2 = data.subarray(start3, end);
+        const final = data[end - 1];
+        const first = data[start3 + 2];
+        if (kind === "csi" && final === 109 && (first < 60 || first === final)) {
+          const second = data[start3 + 3];
+          if (first === 109 || first === 59 || first === 48 && (second === 109 || second === 59))
+            this.#renditions = [];
+          this.#renditions.push(bytes2);
+          if (this.#renditions.length > MAX_RENDITIONS) this.#flushRenditions(kept);
+          return;
+        }
+        let keep = kind === "osc";
+        if (kind === "esc")
+          keep = bytes2.length > 2 || "78cno|}~".includes(String.fromCharCode(final));
+        else if (kind === "csi") {
+          const body = Buffer.from(data.subarray(start3 + 2, end)).toString("latin1");
+          keep = body === "s" || body === "u" || body === "!p" || body.endsWith(" q") || // Leaving the alternate screen restores the rendition saved on entry.
+          /^\?[0-9;]*(?:47|104[789])[0-9;]*[hl]$/u.test(body);
+        }
+        if (!keep) return;
+        this.#flushRenditions(kept);
+        this.#noteSavedCursor(data, start3, sequence);
+        kept.push(bytes2);
+        if (sequence.cut) kept.push(STRING_END);
+      }
+    };
+  }
+});
+
 // packages/daemon/src/terminal/session-runtime/terminal-replica-interpreter.ts
 function parseTurnEnd(data, start3) {
   const end = Math.min(data.length, start3 + MAX_PARSE_TURN_BYTES);
@@ -66537,6 +67056,8 @@ var init_terminal_replica_interpreter = __esm({
     init_xterm_terminal_interpreter_backend();
     init_causal_cell_ledger();
     init_kitty_graphics();
+    init_output_backlog();
+    init_skipped_output();
     MAX_INGEST_BATCH_BYTES = 256 * 1024;
     MAX_PARSE_TURN_BYTES = 16 * 1024;
     MAX_PARSE_TURN_LINES = 192;
@@ -66583,6 +67104,9 @@ var init_terminal_replica_interpreter = __esm({
       // A coalesced write skipped its commit and counts on a queued write to publish.
       #coalescedCommitOwed = false;
       #pendingWrites = null;
+      #unfinishedGroups = /* @__PURE__ */ new Set();
+      #backlog;
+      #skippedOutput = new SkippedOutput();
       #widgetGate = false;
       // kitty graphics: images outlive reseeds; the scanner owns split APCs.
       #kittyScanner = new KittyApcScanner();
@@ -66629,6 +67153,11 @@ var init_terminal_replica_interpreter = __esm({
         this.#onNativeReseedRequired = options.onNativeReseedRequired;
         this.#onFault = options.onFault;
         this.#scheduler = options.scheduler ?? SYSTEM_SESSION_RUNTIME_SCHEDULER;
+        this.#backlog = new OutputBacklog(
+          () => this.#scheduler.nowMs(),
+          (action) => !this.#closed && !this.#needsSeed && (options.onBehind?.(action) ?? false),
+          options.backlogBudget
+        );
         this.#observability = options.observability ?? DISABLED_SESSION_RUNTIME_OBSERVABILITY;
         this.#backendFactory = options.backendFactory ?? createXtermTerminalInterpreterBackend;
         this.#backend = this.#backendFactory({
@@ -66665,6 +67194,7 @@ var init_terminal_replica_interpreter = __esm({
           const group = this.#pendingWrites ??= {
             entries: [],
             bytes: 0,
+            skipped: false,
             scheduled: false,
             flushQueued: false,
             trace
@@ -66673,19 +67203,28 @@ var init_terminal_replica_interpreter = __esm({
             group.entries.push({ data, offset: 0, resolve: resolve47, reject: reject4 });
             group.bytes += data.length;
           });
+          this.#unfinishedGroups.add(group);
           if (!group.scheduled && !group.flushQueued) {
             group.flushQueued = true;
             this.#scheduler.microtask(() => this.#scheduleWriteGroup(group));
           }
+          this.#backlog.arrived(data.length);
           return promise;
         }
         this.#flushWrites();
+        if (operation.type === "reseed" && (operation.cut || this.#backlog.bytes > BACKLOG_PANE_BYTES))
+          for (const group of this.#unfinishedGroups) group.skipped = true;
         const admitted = operation.type === "reseed" ? {
           ...operation,
           chunks: operation.chunks.map((chunk) => Uint8Array.from(chunk)),
           ...operation.captureChunks ? { captureChunks: operation.captureChunks.map((chunk) => Uint8Array.from(chunk)) } : {}
         } : operation;
-        return this.#append(admitted);
+        const applied = this.#append(admitted);
+        if (operation.type === "reseed") {
+          const settled = () => this.#backlog.skipped();
+          void applied.then(settled, settled);
+        }
+        return applied;
       }
       /**
        * #873: prepend the older history rows of a piece read from tmux, in order
@@ -66713,6 +67252,14 @@ var init_terminal_replica_interpreter = __esm({
       /** #873: the most history rows the replica holds; the backfill stops there. */
       historyRowCap() {
         return this.#historyRowCap;
+      }
+      /** Output received and not yet parsed. */
+      queuedBytes() {
+        return this.#backlog.bytes;
+      }
+      /** tmux's state could not be read or placed; the queue is parsed on. */
+      skipRefused() {
+        this.#backlog.refused();
       }
       whenIdle() {
         this.#flushWrites();
@@ -66816,20 +67363,32 @@ var init_terminal_replica_interpreter = __esm({
               throw new Error("Native bootstrap requires a compatible interpreter");
             const captured = operation.captureChunks ?? operation.chunks;
             let nextCaptured = 0;
+            const shifts = paintCapturedTabs && captured.some((chunk) => chunk.includes(14));
+            if (shifts) await this.#writeToBackend(replacement, "\x1B)0");
             let reconstructed = false;
             for (const chunk of operation.chunks) {
               const fromCapture = paintCapturedTabs && nextCaptured < captured.length && Buffer.compare(chunk, captured[nextCaptured]) === 0;
               if (fromCapture) nextCaptured += 1;
               if (fromCapture && chunk.includes(9)) {
                 reconstructed = true;
-                await this.#writeStockCapture(replacement, chunk);
+                await this.#writeStockCapture(replacement, chunk, operation.cut?.tabs ?? null);
               } else await this.#writeToBackend(replacement, chunk);
+              if (operation.cut) await this.#nextParseTurn(replacement);
             }
+            if (shifts) await this.#writeToBackend(replacement, "\x0f\x1B)B");
             seedReconstructed = reconstructed;
             if (operation.wraparound !== void 0)
               replacement.setAuthoritativeWraparound(operation.wraparound);
             if (operation.observedModes) replacement.setAuthoritativeModes(operation.observedModes);
             replacement.setAuthoritativeCursor(operation.cursor.x, operation.cursor.y);
+            if (operation.cut) {
+              replacement.inheritParserState?.(this.#backend, {
+                ...operation.cut,
+                savedCursorMoved: this.#skippedOutput.savedCursorMoved
+              });
+              if (!operation.native && (operation.historySize ?? 0) > this.#historyRowCap)
+                replacement.setHistorySize?.(operation.historySize);
+            }
             if (nativeCols !== operation.cols || nativeRows !== operation.rows)
               replacement.resize(operation.cols, operation.rows);
             if (operation.validateBeforeCommit && !operation.validateBeforeCommit()) {
@@ -66841,6 +67400,8 @@ var init_terminal_replica_interpreter = __esm({
             replacement.dispose();
             throw error;
           }
+          if (operation.cut) this.#skippedOutput.replaced();
+          else this.#skippedOutput.reset();
           for (const chunk of operation.chunks) {
             this.#admitRaw(chunk);
             this.#observeMarkerBytes(chunk);
@@ -66850,7 +67411,8 @@ var init_terminal_replica_interpreter = __esm({
           this.#backend = replacement;
           this.#attachKitty(replacement);
           this.#attachClipboard(replacement);
-          const sameGraphicsBasis = operation.bootstrap === "painted-capture" && previous.cols === replacement.cols && previous.rows === replacement.rows && previous.graphicsViewportTop?.() !== void 0 && previous.graphicsViewportTop?.() === replacement.graphicsViewportTop?.() && previous.modes().alternateScreen === replacement.modes().alternateScreen;
+          const sameGraphicsBasis = operation.bootstrap === "painted-capture" && // Skipped output scrolled by an unknown number of rows.
+          !operation.cut && previous.cols === replacement.cols && previous.rows === replacement.rows && previous.graphicsViewportTop?.() !== void 0 && previous.graphicsViewportTop?.() === replacement.graphicsViewportTop?.() && previous.modes().alternateScreen === replacement.modes().alternateScreen;
           if (!sameGraphicsBasis) this.#kitty.dropCursorPlacements();
           this.#nativeReseedRequested = false;
           this.#seedOrdinal += 1;
@@ -66940,17 +67502,20 @@ var init_terminal_replica_interpreter = __esm({
         const scanned = this.#kittyScanner.scan(data);
         for (const command3 of scanned.commands) this.#kittyPending.set(command3.marker, command3);
         const parseStarted = this.#observability.enabled ? this.#observability.nowMicros() : 0;
-        if (scanned.forward.byteLength === 0) {
+        const forward = this.#skippedOutput.resume(scanned.forward);
+        if (forward.byteLength === 0) {
           if (this.#coalescedCommitOwed && !hasBacklog() && !this.#backend.modes().synchronizedOutput) {
             this.#commit(false, this.#pendingWriteDirty ?? void 0, trace);
             this.#publishGraphics();
           }
           return;
         }
-        for (let offset = 0; offset < scanned.forward.length; ) {
-          const end = parseTurnEnd(scanned.forward, offset);
-          if (offset > 0) await this.#nextParseTurn();
-          await this.#writeToBackend(this.#backend, scanned.forward.subarray(offset, end));
+        for (let offset = 0; offset < forward.length; ) {
+          const end = parseTurnEnd(forward, offset);
+          if (offset > 0) await this.#nextParseTurn(this.#backend);
+          const turn = forward.subarray(offset, end);
+          await this.#writeToBackend(this.#backend, turn);
+          this.#skippedOutput.observe(turn, this.#backend.parserAtGround?.() ?? false);
           offset = end;
           const dirty = this.#backend.dirtyRange();
           const pending = this.#pendingWriteDirty;
@@ -67001,11 +67566,31 @@ var init_terminal_replica_interpreter = __esm({
        * starts a write on a 1 ms timer unless told not to; that wait, once a turn,
        * would cost a flood more than the parsing.
        */
-      async #nextParseTurn() {
+      async #nextParseTurn(backend2) {
         const yieldTask = this.#scheduler.yieldTask;
         if (!yieldTask) return;
         await new Promise((resolve47) => yieldTask(resolve47));
-        this.#backend.prioritizeNextWrite();
+        backend2.prioritizeNextWrite();
+      }
+      /** Output tmux's next state already holds: only its effects still happen. */
+      async #skip(data) {
+        if (this.#closed || this.#nativeReseedRequested) return;
+        this.#pendingRaw = [];
+        this.#pendingRawBytes = 0;
+        this.#rawContinuityLost = true;
+        this.#observeMarkerBytes(data);
+        const scanned = this.#kittyScanner.scan(data);
+        for (const command3 of scanned.commands) this.#kittyPending.set(command3.marker, command3);
+        const effects = this.#skippedOutput.skip(scanned.forward);
+        for (let offset = 0; offset < effects.length; ) {
+          const end = parseTurnEnd(effects, offset);
+          if (offset > 0) await this.#nextParseTurn(this.#backend);
+          await this.#writeToBackend(this.#backend, effects.subarray(offset, end));
+          offset = end;
+        }
+        this.#pendingWriteDirty = void 0;
+        const yieldTask = this.#scheduler.yieldTask;
+        if (yieldTask) await new Promise((resolve47) => yieldTask(resolve47));
       }
       /**
        * Reads a large commit's history rows ahead of it, over several turns. The
@@ -67050,7 +67635,7 @@ var init_terminal_replica_interpreter = __esm({
       /**
        * Replay one stock `capture-pane -e` chunk. tmux stores a tab as one wide
        * cell and prints it as a single HT, without its width. Blank the cells up
-       * to the next default tab stop instead (ECH, then CUF): that is the cell tmux
+       * to the next tab stop (the pane's own when known, else the default) instead (ECH, then CUF): that is the cell tmux
        * made when the tab was written at this column, and erased cells take the
        * rendition the capture set for it, as tmux's blank tab cell does. tmux never
        * tabs into the last column (`input_c0_dispatch`).
@@ -67062,14 +67647,15 @@ var init_terminal_replica_interpreter = __esm({
        * until that output scrolls away or is redrawn. The owner accepts the
        * resulting difference in history length (`reconstructedSeed`).
        */
-      async #writeStockCapture(backend2, chunk) {
+      async #writeStockCapture(backend2, chunk, tabs) {
         let start3 = 0;
         for (; ; ) {
           const tab = chunk.indexOf(9, start3);
           if (tab < 0) break;
           if (tab > start3) await this.#writeToBackend(backend2, chunk.subarray(start3, tab));
           const column = backend2.graphicsCursor().x;
-          const stop3 = Math.min(backend2.cols - 1, (Math.floor(column / 8) + 1) * 8);
+          const next = tabs ? tabs.find((stop4) => stop4 > column) ?? backend2.cols : (Math.floor(column / 8) + 1) * 8;
+          const stop3 = Math.min(backend2.cols - 1, next);
           if (stop3 > column)
             await this.#writeToBackend(backend2, `\x1B[${stop3 - column}X\x1B[${stop3 - column}C`);
           start3 = tab + 1;
@@ -67393,12 +67979,16 @@ var init_terminal_replica_interpreter = __esm({
               }
               group.entries.splice(0, completed.length);
               group.bytes -= length;
+              this.#backlog.left(length);
+              this.#backlog.check();
               try {
-                await this.#write(
-                  data,
-                  group.trace,
-                  () => group.entries.length > 0 || this.#pendingWrites !== null && this.#pendingWrites !== group && this.#pendingWrites.trace === null
-                );
+                if (group.skipped) await this.#skip(data);
+                else
+                  await this.#write(
+                    data,
+                    group.trace,
+                    () => group.entries.length > 0 || this.#pendingWrites !== null && this.#pendingWrites !== group && this.#pendingWrites.trace === null
+                  );
               } catch (error) {
                 for (const entry of completed) entry.reject(error);
                 throw error;
@@ -67408,9 +67998,11 @@ var init_terminal_replica_interpreter = __esm({
           } catch (error) {
             for (const entry of group.entries) entry.reject(error);
             group.entries.length = 0;
+            this.#backlog.left(group.bytes);
             group.bytes = 0;
             throw error;
           } finally {
+            this.#unfinishedGroups.delete(group);
             if (this.#pendingWrites === group) this.#pendingWrites = null;
           }
         });
@@ -67491,6 +68083,15 @@ var init_terminal_replica_owner = __esm({
           observability: options.observability,
           ...options.historyRowCap !== void 0 ? { historyRowCap: options.historyRowCap } : {},
           onFault: (error) => this.#supervise(Promise.reject(error), "output"),
+          ...options.backlogBudget ? { backlogBudget: options.backlogBudget } : {},
+          onBehind: (action) => {
+            const upstream = this.#upstream;
+            if (!upstream || this.#disposed || this.#parked || this.#recapturing()) return false;
+            if (action === "skip")
+              return upstream.requestStreamCut?.(this.#interpreter.historyRowCap()) ?? false;
+            upstream.reseed("parser-behind");
+            return true;
+          },
           onNativeReseedRequired: () => {
             if (this.#disposed || this.#reseed || this.#waitingForGeometryCapture) return;
             this.#waitingForGeometryCapture = true;
@@ -67847,7 +68448,34 @@ var init_terminal_replica_owner = __esm({
           if (this.#historyDirty) this.#scheduleHistoryCheck();
         }
       }
-      #observePane(event) {
+      /** The replica waits for a capture, or is older than tmux until one lands. */
+      #recapturing() {
+        return this.#stale || this.#reseed !== null || this.#waitingForGeometryCapture;
+      }
+      /** Every write queued so far is in the cut; the next delta continues it. */
+      #observeCut(cut) {
+        if (this.#disposed) return;
+        if (!cut || this.#recapturing()) {
+          this.#interpreter.skipRefused();
+          return;
+        }
+        const data = cut.seed.data;
+        const pieces = [];
+        for (let start3 = 0; start3 < data.length && !cut.seed.native; ) {
+          const end = parseTurnEnd(data, start3);
+          pieces.push(data.subarray(start3, end));
+          start3 = end;
+        }
+        this.#observePane(cut.reset);
+        if (cut.seed.native) this.#observePane(cut.seed);
+        else for (const piece of pieces) this.#observePane({ type: "seed", data: piece });
+        this.#observePane(cut.cursor, cut);
+      }
+      #observePane(event, cut) {
+        if (event.type === "cut") {
+          this.#observeCut(event.cut);
+          return;
+        }
         if (event.type === "history") {
           this.#observeHistoryPiece(event.piece);
           return;
@@ -67914,6 +68542,7 @@ var init_terminal_replica_owner = __esm({
               cursor: { x: event.x, y: event.y },
               wraparound: event.wraparound,
               observedModes: event.observedModes,
+              ...cut ? { cut: { tabs: cut.tabs, synchronizedOutput: cut.synchronizedOutput } } : {},
               bootstrap: "painted-capture",
               validateBeforeCommit: () => this.#leaseIsCurrent(lease, reseed.subscriptionEpoch),
               onInvalidated: () => this.#retryReseedOrFault(
