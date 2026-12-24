@@ -1,19 +1,17 @@
 //! Which machine an SSH destination leads to (#937): `spark`, `me@spark` and
 //! `spark.local` can be one. ssh itself says (`ssh -G`), from the user's
 //! config; nothing connects, and nothing is resolved by the app.
-use super::{SshTarget, command, discovery};
+use super::{DiscoveryError, SshTarget, command, discovery};
 use std::{
     fmt::Write,
-    sync::{
-        Mutex, PoisonError,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::{Mutex, PoisonError, atomic::AtomicBool},
     time::{Duration, Instant},
 };
 
 /// A config with a slow `Match exec` must not hold a connection up for long.
 const LIMIT: Duration = Duration::from_secs(2);
-/// Nor again and again: how long an ssh that gave no answer is not asked.
+/// Nor again and again: how long an ssh that ran out of time is not asked. One
+/// that failed at once is, for its config may be fixed by now.
 const SILENT: Duration = Duration::from_secs(300);
 static UNANSWERED: Mutex<Vec<(String, Instant)>> = Mutex::new(Vec::new());
 
@@ -39,17 +37,26 @@ pub(crate) fn machine(target: &SshTarget, cancelled: &AtomicBool) -> Option<Stri
         Instant::now() + LIMIT,
         &mut discovery::Diagnostics::default(),
     );
-    let machine = answer
-        .ok()
-        .and_then(|answer| identity(target, &String::from_utf8_lossy(&answer)));
-    if machine.is_none() && !cancelled.load(Ordering::Acquire) {
+    if matches!(answer, Err(DiscoveryError::Timeout)) {
         UNANSWERED
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .push((target.as_str().to_owned(), Instant::now()));
     }
-    machine
+    identity(target, &String::from_utf8_lossy(&answer.ok()?))
 }
+/// A person asks again: ssh is asked about `target`, or about every name, also
+/// when it ran out of time a moment ago.
+pub(crate) fn ask_again(target: Option<&SshTarget>) {
+    UNANSWERED
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .retain(|(known, _)| target.is_some_and(|target| known != target.as_str()));
+}
+/// Held by the tests that wait for a timeout to be remembered, and by the one
+/// that has every timeout forgotten.
+#[cfg(test)]
+pub(crate) static TIMEOUTS: Mutex<()> = Mutex::new(());
 fn identity(target: &SshTarget, config: &str) -> Option<String> {
     let value = |key: &str| {
         config

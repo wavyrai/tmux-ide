@@ -1,13 +1,13 @@
 //! Whose tunnel a source rides (#937): only one opened to the machine ssh
 //! names now, and never silently one to a daemon that proves another machine.
 #![allow(clippy::unwrap_used)]
-use super::tests::serving_as;
+use super::tests::{described, proving, serve, serving_as};
 use super::*;
 use crate::tmux_ssh::{DiscoveryError, SshTarget, TransportError, fake};
-use std::{os::unix::fs::PermissionsExt, path::PathBuf};
+use std::{os::unix::fs::PermissionsExt, path::PathBuf, sync::PoisonError};
 
-/// An ssh that only answers `ssh -G`, from a file per name. It connects to
-/// nothing, so the tests put a tunnel where a connection would.
+/// An ssh that answers `ssh -G` from a file per name. It connects to nothing,
+/// so the tests put a tunnel where a connection would; `serving` changes that.
 struct Names(PathBuf);
 impl Names {
     fn new() -> Self {
@@ -17,7 +17,27 @@ impl Names {
         let program = root.join("ssh");
         std::fs::write(
             &program,
-            "#!/bin/sh\n[ \"$1\" = -G ] || exit 255\nroot=$(dirname \"$0\")\necho \"$3\" >> \"$root/calls\"\ncat \"$root/$3\"\n",
+            r#"#!/bin/sh
+root=$(dirname "$0")
+if [ "$1" = -G ]; then
+  echo "$3" >> "$root/calls"
+  if [ -e "$root/slow" ]; then sleep "$(cat "$root/slow")"; fi
+  if [ -e "$root/moves" ]; then
+    echo "user me"; echo "hostname $(wc -l < "$root/calls" | tr -d ' ')-$3"; echo "port 22"; exit
+  fi
+  cat "$root/$3"
+  # The config changes as soon as this answer is out.
+  if [ -e "$root/$3.next" ]; then mv "$root/$3.next" "$root/$3"; fi
+  exit
+fi
+[ -e "$root/daemon" ] || exit 255
+forward=
+for word in "$@"; do
+  if [ -n "$forward" ]; then echo "$word" | cut -d: -f2 >> "$root/forwards"; exec sleep 60; fi
+  if [ "$word" = -L ]; then forward=1; fi
+done
+cat "$root/daemon"
+"#,
         )
         .unwrap();
         std::fs::set_permissions(&program, PermissionsExt::from_mode(0o700)).unwrap();
@@ -40,10 +60,33 @@ impl Names {
         CatalogSource::remote(target, None)
     }
     fn calls(&self) -> usize {
-        std::fs::read_to_string(self.0.join("calls"))
+        self.count("calls")
+    }
+    fn count(&self, file: &str) -> usize {
+        std::fs::read_to_string(self.0.join(file))
             .unwrap_or_default()
             .lines()
             .count()
+    }
+    /// From here on it does connect: every forward leads to one daemon, which
+    /// this thread's own server plays.
+    fn serving(&self) {
+        let identity = proving(Some(FIRST));
+        std::fs::write(self.0.join("daemon"), described(identity.clone())).unwrap();
+        let root = self.0.clone();
+        std::thread::spawn(move || {
+            let mut served = 0;
+            while root.exists() {
+                let ports = std::fs::read_to_string(root.join("forwards")).unwrap_or_default();
+                for port in ports.lines().skip(served) {
+                    served += 1;
+                    let listener = std::net::TcpListener::bind(format!("127.0.0.1:{port}"));
+                    let identity = identity.clone();
+                    std::thread::spawn(move || serve(&listener.unwrap(), &identity));
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        });
     }
 }
 impl Drop for Names {
@@ -78,15 +121,14 @@ fn drop_link(source: &CatalogSource) {
 }
 const FIRST: &str = "1f0e4a52-6f0a-4f7e-9d3f-0d6a3c1b7e11";
 const SECOND: &str = "2f0e4a52-6f0a-4f7e-9d3f-0d6a3c1b7e22";
+const THIRD: &str = "3f0e4a52-6f0a-4f7e-9d3f-0d6a3c1b7e33";
 fn another_machine<T>(result: &Result<T, Error>) -> bool {
     let Err(Error::Remote(error)) = result else {
         return false;
     };
     matches!(
         error.cause(),
-        TransportError::Discovery(DiscoveryError::Descriptor(
-            crate::tmux_ssh::Error::Environment
-        ))
+        TransportError::Discovery(DiscoveryError::OtherMachine(_))
     )
 }
 
@@ -189,15 +231,145 @@ fn a_tunnel_to_a_daemon_that_proves_another_machine_is_refused() {
     drop_link(&spark);
     let back = open(&spark, Some(FIRST));
     assert_eq!(discover(&spark).unwrap(), back);
-    // Asking again before anything was refused gives up no proof.
-    spark.accept_machine();
+    // There is no machine to accept while none was refused.
+    assert!(!spark.accept_machine(SECOND));
     drop_link(&spark);
     let other = open(&spark, Some(SECOND));
     let second_window = names.source("spark");
+    let refused = discover(&spark);
+    assert_eq!(refused.as_ref().unwrap_err().other_machine(), Some(SECOND));
+    assert!(another_machine(&refused));
+    // A person read that, and uses it.
+    assert!(!spark.accept_machine(THIRD), "nobody read of this one");
     assert!(another_machine(&discover(&spark)));
-    // A person read that, and connects anyway.
-    spark.accept_machine();
+    assert!(spark.accept_machine(SECOND));
     assert_eq!(discover(&spark).unwrap(), other);
     // Only for the window they said it in, and for new ones.
     assert!(another_machine(&discover(&second_window)));
+    assert_eq!(discover(&names.source("spark")).unwrap(), other);
+}
+/// The machine a person accepts is the one they read of. By the time they
+/// choose, yet another one may answer: that one is news again.
+#[test]
+fn accepting_one_machine_does_not_accept_the_next() {
+    let names = Names::new();
+    names.lead("spark", "one");
+    let spark = names.source("spark");
+    open(&spark, Some(FIRST));
+    discover(&spark).unwrap();
+    drop_link(&spark);
+    open(&spark, Some(SECOND));
+    assert!(another_machine(&discover(&spark)));
+    assert!(spark.accept_machine(SECOND));
+    drop_link(&spark);
+    open(&spark, Some(THIRD));
+    let refused = discover(&spark);
+    assert_eq!(refused.as_ref().unwrap_err().other_machine(), Some(THIRD));
+    // The first message is out of date: its button does nothing now.
+    assert!(!spark.accept_machine(SECOND));
+    assert!(another_machine(&discover(&spark)));
+    // A machine that proves nothing can't be told apart: there is no accepting it.
+    drop_link(&spark);
+    open(&spark, None);
+    let unproven = discover(&spark);
+    assert!(another_machine(&unproven));
+    assert_eq!(unproven.unwrap_err().other_machine(), None);
+    assert!(!spark.accept_machine(THIRD));
+}
+/// A name that moves while its tunnel opens: that tunnel leads to the old
+/// machine, so it goes and one to the new machine opens. (Without the second
+/// question to ssh, the first tunnel stays in use under the old name.)
+#[test]
+fn a_name_that_moves_while_its_tunnel_opens_gets_another_tunnel() {
+    let names = Names::new();
+    names.serving();
+    names.lead("spark", "two");
+    let config = names.0.join(format!("spark-{}", names.id()));
+    std::fs::rename(&config, config.with_extension("next")).unwrap();
+    names.lead("spark", "one");
+    let spark = names.source("spark");
+    let tunnel = discover(&spark).unwrap();
+    assert_eq!(names.count("forwards"), 2);
+    // It is filed under the machine the name leads to now.
+    names.lead("other", "two");
+    assert_eq!(discover(&names.source("other")).unwrap(), tunnel);
+    assert_eq!(names.count("forwards"), 2);
+}
+/// A `Match exec` that answers differently each time: 52 connections in 15 s
+/// before the attempt ran out of time.
+#[test]
+fn a_name_that_never_stays_put_ends_the_attempt_and_says_so() {
+    let names = Names::new();
+    names.serving();
+    std::fs::write(names.0.join("moves"), "").unwrap();
+    let spark = names.source("spark");
+    let started = Instant::now();
+    let error = discover(&spark).err().unwrap();
+    assert!(
+        names.count("forwards") <= 2,
+        "{} tunnels in {:?}",
+        names.count("forwards"),
+        started.elapsed()
+    );
+    let Error::Remote(error) = error else {
+        panic!("{error}");
+    };
+    assert!(
+        matches!(
+            error.cause(),
+            TransportError::Discovery(DiscoveryError::Unsettled)
+        ),
+        "{error:?}"
+    );
+}
+/// A refresh asks ssh where the name leads now. Going away before ssh says so
+/// leaves that open: the old tunnel is not used unasked.
+#[test]
+fn a_refresh_cut_short_still_asks_ssh_the_next_time() {
+    let names = Names::new();
+    names.lead("spark", "one");
+    let spark = names.source("spark");
+    let first = open(&spark, None);
+    assert_eq!(discover(&spark).unwrap(), first);
+    names.lead("spark", "two");
+    spark.reset(None).unwrap();
+    std::fs::write(names.0.join("slow"), "1").unwrap();
+    let cancelled = Arc::new(AtomicBool::new(false));
+    let away = cancelled.clone();
+    let person = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(200));
+        away.store(true, Ordering::Release);
+    });
+    assert!(matches!(spark.discover(&cancelled), Err(Error::Retired)));
+    person.join().unwrap();
+    std::fs::remove_file(names.0.join("slow")).unwrap();
+    assert_ne!(
+        discover(&spark).ok(),
+        Some(first),
+        "the old machine's tunnel, though the name leads elsewhere"
+    );
+}
+/// An ssh that ran out of time is not asked on every try, but a refresh asks,
+/// and so does any other connect of a person.
+#[test]
+fn a_person_who_connects_asks_an_ssh_that_ran_out_of_time_again() {
+    let _alone = (crate::tmux_ssh::TIMEOUTS.lock()).unwrap_or_else(PoisonError::into_inner);
+    let asks: [fn(&CatalogSource); 2] = [
+        |source| source.reset(None).unwrap(),
+        |_| crate::tmux_daemon::retry_parked_machines(),
+    ];
+    for ask in asks {
+        let names = Names::new();
+        names.lead("spark", "one");
+        std::fs::write(names.0.join("slow"), "5").unwrap();
+        let spark = names.source("spark");
+        for _ in 0..2 {
+            assert!(discover(&spark).is_err());
+            assert_eq!(names.calls(), 1);
+        }
+        std::fs::remove_file(names.0.join("slow")).unwrap();
+        ask(&spark);
+        assert!(discover(&spark).is_err());
+        assert_eq!(names.calls(), 2);
+    }
 }

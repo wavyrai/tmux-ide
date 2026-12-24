@@ -17,6 +17,9 @@ pub(in crate::tmux_snapshot) struct Diagnostic {
     /// the failures this process saw itself.
     #[serde(skip)]
     details: Option<String>,
+    /// The different machine that answered, which a person may choose (#937).
+    #[serde(skip)]
+    other: Option<String>,
 }
 #[derive(Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
@@ -32,6 +35,12 @@ enum ConnectionPhase {
 enum Failure {
     Unavailable,
     IdentityMismatch,
+    /// Not the machine that answered here before.
+    OtherMachine,
+    /// Nor does it say which one it is.
+    UnprovenMachine,
+    /// ssh's config leads somewhere else each time.
+    UnsettledName,
     InvalidTarget,
     InvalidDescriptor,
     Incompatible,
@@ -54,6 +63,15 @@ impl Failure {
             Self::Unavailable => "Cannot reach this machine. Check its connection and SSH access.",
             Self::IdentityMismatch => {
                 "This SSH route reached a different machine. Review its settings."
+            }
+            Self::OtherMachine => {
+                "SSH now leads to a different machine than before. It may be a different computer. Check it before you use it."
+            }
+            Self::UnprovenMachine => {
+                "SSH may lead to a different machine now: the one that answers doesn't say which it is. Update Tmux IDE there, then retry."
+            }
+            Self::UnsettledName => {
+                "SSH gives changing answers for this name, so Tmux IDE can't tell which machine it means. Check its Match rules in ~/.ssh/config, then retry."
             }
             Self::InvalidTarget => "Check the SSH alias in this machine’s settings.",
             Self::InvalidDescriptor => {
@@ -116,6 +134,9 @@ impl Failure {
             Transport::Discovery(Discovery::Unreachable(_)) => Self::Unavailable,
             Transport::Discovery(Discovery::MissingCli) => Self::RemoteCliMissing,
             Transport::Discovery(Discovery::Timeout) => Self::SshSlow,
+            Transport::Discovery(Discovery::OtherMachine(Some(_))) => Self::OtherMachine,
+            Transport::Discovery(Discovery::OtherMachine(None)) => Self::UnprovenMachine,
+            Transport::Discovery(Discovery::Unsettled) => Self::UnsettledName,
             Transport::Discovery(Discovery::OutputLimit) => Self::InvalidDescriptor,
             Transport::Discovery(Discovery::Descriptor(error)) => match error {
                 Error::Descriptor => Self::InvalidDescriptor,
@@ -150,6 +171,7 @@ impl Diagnostic {
             phase: ConnectionPhase::NeedsAttention,
             failure: Some(Failure::of(error)?),
             details: error.ssh_notice(),
+            other: error.other_machine().map(str::to_owned),
         })
     }
     /// The machine refused the sign-in, which may pass later (`blocked`).
@@ -161,6 +183,9 @@ impl Diagnostic {
     }
     pub(in crate::tmux_snapshot) fn words(&self) -> Option<&'static str> {
         self.failure.map(Failure::words)
+    }
+    pub(in crate::tmux_snapshot) fn other_machine(&self) -> Option<&str> {
+        self.other.as_deref()
     }
     pub(in crate::tmux_snapshot) fn details(&self) -> Option<&str> {
         self.details.as_deref()
@@ -178,6 +203,9 @@ impl Group {
                         d.failure,
                         Some(
                             Failure::IdentityMismatch
+                                | Failure::OtherMachine
+                                | Failure::UnprovenMachine
+                                | Failure::UnsettledName
                                 | Failure::InvalidTarget
                                 | Failure::Incompatible
                                 | Failure::SshAuthentication

@@ -25,6 +25,9 @@ pub(in crate::tmux_snapshot) struct Group {
     pub conflict: bool,
     #[serde(default)]
     pub retry: Option<String>,
+    /// Uses the different machine that answered here (#937); in-process only.
+    #[serde(skip)]
+    pub accept: Option<String>,
     #[serde(default)]
     pub disconnect: Option<String>,
     /// Unreachable and being retried since then (r4); in-process only.

@@ -220,15 +220,22 @@ impl FleetRegistry {
             })
             .collect())
     }
-    /// A person's Retry of a machine whose row said that a different one
-    /// answers there: the retry that follows takes it. Never for one the app
-    /// makes by itself.
-    pub fn accept_machine(&self, id: &str) -> Result<(), FleetRegistryError> {
-        if let Some(route) = self.routes.get(id) {
-            // Every source of this name knows of the refusal.
-            route.binding.source()?.accept_machine();
+    /// A person read on this machine's row that the machine `environment`
+    /// answers there, and uses it: the retry that follows takes that one, and
+    /// no other. An old row's incarnation accepts nothing.
+    pub fn accept_machine(
+        &self,
+        id: &str,
+        expected: uuid::Uuid,
+        environment: &str,
+    ) -> Result<bool, FleetRegistryError> {
+        match self.routes.get(id) {
+            // The last source of this name knows of the refusal.
+            Some(route) if self.current(id, expected) => {
+                Ok(route.binding.source()?.accept_machine(environment))
+            }
+            _ => Ok(false),
         }
-        Ok(())
     }
     /// Explicit recovery after the caller rereads the local registry. Retire the
     /// captured transport and discovery state before issuing any new catalog IO.

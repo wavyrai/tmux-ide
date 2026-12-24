@@ -31,6 +31,13 @@ pub enum DiscoveryError {
     /// machine is likely off or away; retried like a timeout (r4).
     #[error("SSH could not reach the machine")]
     Unreachable(Said),
+    /// Another daemon answers for this machine than the one before; its
+    /// `environmentId`, when it proves one.
+    #[error("A different machine answered")]
+    OtherMachine(Option<String>),
+    /// ssh's config leads somewhere else each time it is asked.
+    #[error("ssh gives different answers for this name")]
+    Unsettled,
     #[error("SSH discovery I/O failed")]
     Io(#[from] io::Error),
     #[error(transparent)]

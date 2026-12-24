@@ -36,27 +36,37 @@ impl Default for SignIns {
 }
 impl Local {
     /// A command a person gave to connect: the next discovery may start ssh
-    /// again, and may take the different machine Home told them of. Every other
-    /// command leaves a blocked machine blocked. (The sidebar's Retry takes its
-    /// own machine in `fleet_apply_control`.)
+    /// again. Every other command leaves a blocked machine blocked. None of
+    /// them takes a different machine than before.
     pub(super) fn person_connects(&self, command: &Command) {
-        let again = matches!(
+        if matches!(
             command,
-            Command::RetryReconnect { .. } | Command::Refresh { .. }
-        );
-        if again && let Ok(source) = self.sources.observation_source() {
-            source.accept_machine();
-        }
-        if again
-            || matches!(
-                command,
-                Command::Machine { .. }
-                    | Command::MachineProfile { .. }
-                    | Command::FleetRetry { .. }
-            )
-        {
+            Command::RetryReconnect { .. }
+                | Command::Refresh { .. }
+                | Command::UseMachine { .. }
+                | Command::Machine { .. }
+                | Command::MachineProfile { .. }
+                | Command::FleetRetry { .. }
+                | Command::FleetUseMachine { .. }
+        ) {
             retry_parked_machines();
         }
+    }
+    /// "Use this machine" (#937): takes the machine the person read of, if it
+    /// still is the one that was refused, and looks Home's machine up again.
+    /// Yet another one that answers by then is refused with its own message.
+    pub(super) fn use_machine(
+        &mut self,
+        request: u64,
+        machine: &str,
+        environment: &str,
+    ) -> Result<(), Error> {
+        if machine == self.machine_id
+            && let Ok(source) = self.sources.observation_source()
+        {
+            source.accept_machine(environment);
+        }
+        self.home(request)
     }
     /// The Mac woke, its network changed or a person came back: whatever a
     /// refused sign-in stopped here gets one new try. The client lets ssh

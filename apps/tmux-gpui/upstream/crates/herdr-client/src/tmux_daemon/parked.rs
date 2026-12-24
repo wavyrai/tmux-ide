@@ -127,9 +127,11 @@ impl Parked {
     }
 }
 /// A person asked to connect again: the next discovery of every parked
-/// machine starts ssh. Never call it for a retry the app makes by itself.
+/// machine starts ssh, and asks it where each name leads. Never call it for a
+/// retry the app makes by itself.
 pub fn retry_parked_machines() {
     PARKED.clear();
+    crate::tmux_ssh::ask_again(None);
 }
 /// The Mac woke, its network changed, or a person came back to the app: they
 /// may have unlocked a key or plugged one in, so each machine that refused the

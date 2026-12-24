@@ -394,6 +394,7 @@ impl Local {
         self.quiet_found();
         self.home = Recovery::default();
         self.state.ssh_failure = None;
+        self.state.other_machine = None;
     }
     /// Opening a session waits for Home to reconnect, and is refused with the
     /// reason after a failure that won't recover by itself.

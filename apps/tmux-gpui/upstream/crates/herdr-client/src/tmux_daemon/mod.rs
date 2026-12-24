@@ -243,6 +243,25 @@ impl Error {
             _ => None,
         }
     }
+    /// The `environmentId` of the machine that answered instead of the one
+    /// before (#937): what a person who reads of it may accept, and nothing
+    /// else (`CatalogSource::accept_machine`).
+    pub fn other_machine(&self) -> Option<&str> {
+        match self {
+            #[cfg(unix)]
+            Error::Remote(error) => match error.cause() {
+                crate::tmux_ssh::TransportError::Discovery(
+                    crate::tmux_ssh::DiscoveryError::OtherMachine(other),
+                ) => other.as_deref(),
+                _ => None,
+            },
+            Error::CatalogWatch(watch) => match watch.as_ref() {
+                CatalogWatchError::Owner(owner) => owner.other_machine(),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
     /// The last lines ssh wrote before the connection failed, and the end of
     /// the remote daemon's log when it was asked for (#936): bounded and
     /// redacted, for the user to read and copy.

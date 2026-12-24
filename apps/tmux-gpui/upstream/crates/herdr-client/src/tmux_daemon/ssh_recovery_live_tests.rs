@@ -210,3 +210,41 @@ fn a_name_that_moves_while_its_tunnel_opens_opens_another() {
     connect(&source).unwrap();
     assert_eq!(forwards(), 2);
 }
+/// Round 2 of the review: a `Match exec` whose answer changes each time
+/// opened 52 connections in 15 s.
+#[test]
+#[ignore = "requires the owned sshd harness native-ssh-recovery.mjs"]
+fn a_name_that_never_stays_put_ends_the_attempt() {
+    harness();
+    let config = PathBuf::from(std::env::var_os("TMUX_IDE_TEST_SSH_CONFIG").unwrap());
+    let turn = config.with_extension("turn").display().to_string();
+    let names = std::fs::read_to_string(&config).unwrap();
+    let port = names
+        .lines()
+        .find_map(|line| line.strip_prefix(" Port "))
+        .unwrap();
+    // Two names of this host, turn by turn.
+    let rule = format!(
+        "Match originalhost moved exec \"if [ -e '{turn}' ]; then rm '{turn}'; else touch '{turn}'; false; fi\"\n HostName localhost\n HostKeyAlias [127.0.0.1]:{port}\nMatch all\n"
+    );
+    std::fs::write(&config, format!("{rule}{names}")).unwrap();
+    let asked = source("moved");
+    let first =
+        crate::tmux_ssh::machine(&SshTarget::parse("moved").unwrap(), &AtomicBool::new(false));
+    let second =
+        crate::tmux_ssh::machine(&SshTarget::parse("moved").unwrap(), &AtomicBool::new(false));
+    assert!(first.is_some() && second.is_some() && first != second);
+    let result = connect(&asked);
+    // Two tunnels, each after one look for the daemon.
+    assert_eq!(started().len(), 4, "{result:?}");
+    let Err(Error::Remote(error)) = result else {
+        panic!("{result:?}");
+    };
+    assert!(
+        matches!(
+            error.cause(),
+            crate::tmux_ssh::TransportError::Discovery(crate::tmux_ssh::DiscoveryError::Unsettled)
+        ),
+        "{error:?}"
+    );
+}

@@ -85,6 +85,7 @@ impl SnapshotView {
             selection,
             Selection::Home
                 | Selection::Refresh
+                | Selection::UseMachine(_)
                 | Selection::Machine(_)
                 | Selection::MachineProfile { .. }
                 | Selection::FleetServer(_)
@@ -163,6 +164,11 @@ impl SnapshotView {
             },
             Selection::Home => browser::Command::Home { request },
             Selection::Refresh => browser::Command::Refresh { request },
+            Selection::UseMachine(other) => browser::Command::UseMachine {
+                request,
+                machine: other.machine,
+                environment: other.environment,
+            },
         };
         let sent = self
             .browser_commands

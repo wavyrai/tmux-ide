@@ -74,9 +74,9 @@ impl Local {
                 action,
                 enabled,
             } => self.preference_command(request, revision, action, enabled),
-            command @ (Command::FleetRetry { .. } | Command::FleetDisconnect { .. }) => {
-                self.fleet_control(command)
-            }
+            command @ (Command::FleetRetry { .. }
+            | Command::FleetUseMachine { .. }
+            | Command::FleetDisconnect { .. }) => self.fleet_control(command),
             Command::NativeOwnerAction { request } => self.owner_action(request),
             Command::NativeEditorOpen { value } => self.open_editor(value),
             Command::NativeEditorCancel { value } => {
@@ -112,6 +112,11 @@ impl Local {
             // #978: Home may park the open route; a refresh closes it.
             Command::Home { request } if request > self.state.request => self.home_parking(request),
             Command::Refresh { request } if request > self.state.request => self.home(request),
+            Command::UseMachine {
+                request,
+                machine,
+                environment,
+            } if request > self.state.request => self.use_machine(request, &machine, &environment),
             Command::Session { request, id } if request > self.state.request => {
                 self.open(request, id, None)
             }
@@ -343,6 +348,7 @@ impl Local {
             Command::FleetSession { .. }
             | Command::Home { .. }
             | Command::Refresh { .. }
+            | Command::UseMachine { .. }
             | Command::Session { .. }
             | Command::Pane { .. } => Ok(()),
             // Unsupported development-path actions must not leave a pending

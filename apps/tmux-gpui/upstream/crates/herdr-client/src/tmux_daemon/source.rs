@@ -84,14 +84,21 @@ mod proof;
 #[cfg(unix)]
 #[path = "source_wake.rs"]
 mod wake;
+/// How many tunnels one discovery opens while the name keeps moving: a config
+/// edited meanwhile moves it once, a `Match exec` may never stop.
+#[cfg(unix)]
+const OPENINGS: usize = 2;
 /// What a source knows of the route it used last.
 #[cfg(unix)]
 #[derive(Default)]
 struct Used {
     /// The route itself; any other one must be asked for by name again.
     generation: Option<uuid::Uuid>,
-    /// Ask ssh where the name leads before using even that one.
-    recheck: bool,
+    /// How often a reset asked where the name leads now (#1016), and how many
+    /// of those an answer of ssh has settled: until all are, not even that
+    /// route is used unasked.
+    asked: u64,
+    settled: u64,
     proof: proof::Proof,
 }
 #[cfg(unix)]
@@ -164,7 +171,8 @@ impl CatalogSource {
         if let Self::Remote(source) = self {
             // Going Home or refreshing also reads ~/.ssh/config again (#1016).
             // The route itself stays: only a name that moved leaves it.
-            source.used().recheck = true;
+            source.used().asked += 1;
+            crate::tmux_ssh::ask_again(Some(&source.target));
         }
         #[cfg(unix)]
         if let (Self::Remote(source), Some(Owner::Remote(current))) = (self, current)
@@ -201,32 +209,37 @@ impl CatalogSource {
         let _ = current;
         Ok(())
     }
-    /// A person connects again after they were told that a different machine
-    /// answered: the next discovery takes it. Changes nothing before that, and
-    /// is never for a retry the app makes by itself.
-    pub fn accept_machine(&self) {
-        #[cfg(unix)]
-        if let Self::Remote(source) = self {
-            source.used().proof.accept(source.target.as_str());
-        }
-    }
-    /// Whether a different machine answered, and nobody accepted it yet.
-    #[doc(hidden)]
-    pub fn machine_refused(&self) -> bool {
+    /// A person read that the machine `environment` answered instead of the one
+    /// before, and chose to use it: the next discovery takes that one, and no
+    /// other. False when it is not the machine that was refused last. Never for
+    /// a refresh or a retry, whoever asks for it.
+    pub fn accept_machine(&self, environment: &str) -> bool {
         match self {
             Self::Local(_) => false,
             #[cfg(unix)]
-            Self::Remote(source) => source.used().proof.refused(),
+            Self::Remote(source) => {
+                (source.used().proof).accept(source.target.as_str(), environment)
+            }
         }
     }
-    /// Stands in for that answer in the app's tests, which have no ssh.
+    /// The machine this source takes, once one answered; for tests.
     #[doc(hidden)]
-    pub fn refuse_machine_fixture(&self) {
-        #[cfg(unix)]
-        if let Self::Remote(source) = self {
-            let mut used = source.used();
-            for environment in ["one", "another"] {
-                used.proof.holds(source.target.as_str(), Some(environment));
+    pub fn proven_machine(&self) -> Option<String> {
+        match self {
+            Self::Local(_) => None,
+            #[cfg(unix)]
+            Self::Remote(source) => source.used().proof.environment().map(str::to_owned),
+        }
+    }
+    /// Stands in for an answer of the machine `environment` in the app's
+    /// tests, which have no ssh: whether the source takes it.
+    #[doc(hidden)]
+    pub fn machine_answers_fixture(&self, environment: &str) -> bool {
+        match self {
+            Self::Local(_) => false,
+            #[cfg(unix)]
+            Self::Remote(source) => {
+                (source.used().proof).holds(source.target.as_str(), Some(environment))
             }
         }
     }
@@ -287,7 +300,7 @@ impl RemoteSource {
     }
     fn discover(&self, cancelled: &Arc<AtomicBool>) -> Result<Owner, Error> {
         let deadline = Instant::now() + Duration::from_secs(15);
-        loop {
+        for _ in 0..OPENINGS {
             self.live(cancelled)?;
             // The route it uses already leads to its machine, whatever the
             // config says by now. A busy one is another source's to open.
@@ -299,7 +312,7 @@ impl RemoteSource {
                 if let Some(route) = cached.as_ref()
                     && Some(route.generation()) == used.generation
                 {
-                    if !used.recheck {
+                    if used.settled == used.asked {
                         return fork(route);
                     }
                     keep = true;
@@ -309,6 +322,9 @@ impl RemoteSource {
                 return Ok(owner);
             }
         }
+        Err(super::owner::remote_error(
+            crate::tmux_ssh::DiscoveryError::Unsettled.into(),
+        ))
     }
     /// Joins or opens the route of the machine ssh names right now. `None`
     /// when the name moved while the route opened: that one is gone again.
@@ -318,7 +334,7 @@ impl RemoteSource {
         cancelled: &Arc<AtomicBool>,
         deadline: Instant,
     ) -> Result<Option<Owner>, Error> {
-        self.used().recheck = false;
+        let asked = self.used().asked;
         let machine = crate::tmux_ssh::machine(&self.target, cancelled);
         let route = match &machine {
             Some(machine) => self.settle(MachineName::Resolved(machine.clone())),
@@ -361,11 +377,13 @@ impl RemoteSource {
             .holds(self.target.as_str(), route.environment_id())
         {
             used.generation = None;
+            let other = route.environment_id().map(str::to_owned);
             return Err(super::owner::remote_error(
-                crate::tmux_ssh::DiscoveryError::from(crate::tmux_ssh::Error::Environment).into(),
+                crate::tmux_ssh::DiscoveryError::OtherMachine(other).into(),
             ));
         }
         used.generation = Some(route.generation());
+        used.settled = asked;
         fork(route).map(Some)
     }
     fn open(

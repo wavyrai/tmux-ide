@@ -76,6 +76,7 @@ fn ssh_is_asked_each_time_for_its_config_may_have_changed() {
 /// A slow `Match exec` costs a connection 2 s once, not each time.
 #[test]
 fn an_ssh_that_gives_no_answer_is_cut_off_and_not_asked_again_for_a_while() {
+    let _alone = TIMEOUTS.lock().unwrap_or_else(PoisonError::into_inner);
     let ssh = Ssh::new("exec sleep 20");
     let started = Instant::now();
     assert_eq!(ssh.ask(), None);
@@ -87,6 +88,17 @@ fn an_ssh_that_gives_no_answer_is_cut_off_and_not_asked_again_for_a_while() {
     assert!(took < Duration::from_secs(5), "waited {took:?}");
     assert_eq!(ssh.ask(), None);
     assert_eq!(ssh.calls(), 1);
+}
+/// Round 2 of the review: one typo in the config, and the corrected one was
+/// not read for five minutes, so a refresh stayed on the old machine.
+#[test]
+fn an_ssh_that_failed_at_once_is_asked_again_as_soon_as_its_config_is_fixed() {
+    let ssh = Ssh::new("cat \"$root/config\"");
+    assert_eq!(ssh.ask(), None);
+    std::fs::write(ssh.0.join("config"), "user me\n").unwrap();
+    assert_eq!(ssh.ask(), None);
+    std::fs::write(ssh.0.join("config"), "user me\nhostname two\nport 22\n").unwrap();
+    assert_eq!(ssh.ask(), Some("me at two port 22".into()));
 }
 /// Going away while ssh works says nothing about ssh.
 #[test]

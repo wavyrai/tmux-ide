@@ -54,6 +54,7 @@ mod navigation;
 mod new_pane;
 mod new_session;
 mod opaque_window;
+mod other_machine;
 mod pane_actions;
 mod pane_cards;
 mod pane_chrome;

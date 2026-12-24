@@ -436,6 +436,7 @@ impl Local {
             status: status.into(),
             // Why ssh could not reach the machine stays until the next try.
             ssh_failure: self.state.ssh_failure.take(),
+            other_machine: self.state.other_machine.take(),
             ..State::default()
         };
         self.publish()

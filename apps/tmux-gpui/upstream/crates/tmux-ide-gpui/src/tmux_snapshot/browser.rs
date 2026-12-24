@@ -278,6 +278,9 @@ pub(super) struct State {
     /// ssh's own reason the selected saved machine could not be reached,
     /// for the setup guide's Machines step. Worker-owned.
     pub ssh_failure: Option<SshFailure>,
+    /// The different machine that answered for the selected one (#937), which
+    /// only the user may choose. Worker-owned.
+    pub other_machine: Option<super::other_machine::OtherMachine>,
     /// Panes whose source the daemon closed; their headers say so (#701, #702).
     pub unavailable_panes: Vec<String>,
     /// Capability 126: faulted panes and their header notes.
@@ -754,6 +757,7 @@ impl Reader {
             window_stream: false,
             home_notice: None,
             ssh_failure: None,
+            other_machine: None,
             unavailable_panes: Vec::new(),
             faulted_panes: Vec::new(),
             native_frame_scope: p.native_frame_scope,

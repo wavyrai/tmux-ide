@@ -4,6 +4,7 @@
 //! stop at once on "Session has no attachable terminal panes", and only a
 //! refresh got the user into the session they had just made.
 use super::*;
+use crate::tmux_snapshot::other_machine::OtherMachine;
 
 pub(super) const NO_PANES: &str = "Session has no attachable terminal panes";
 pub(super) const REFRESH_TO_RETRY: &str = "Session changed or is unavailable — refresh to retry";
@@ -142,8 +143,14 @@ impl Local {
     }
     /// Keeps why the saved machine could not be reached, for Home's card, the
     /// session's notice and the setup guide (#936). This Mac's daemon has no
-    /// such reason, and a failure that was not SSH clears the last one.
+    /// such reason, and a failure that was not SSH clears the last one. So
+    /// does it the different machine a person may choose (#937).
     pub(super) fn note_ssh_failure(&mut self, error: &herdr_client::tmux_daemon::Error) {
+        self.state.other_machine = error.other_machine().map(|environment| OtherMachine {
+            machine: self.machine_id.clone(),
+            label: self.machine_label.clone(),
+            environment: environment.to_owned(),
+        });
         self.state.ssh_failure = fleet::Diagnostic::of(error)
             .filter(|_| self.selected_profile.is_some())
             .and_then(|reason| {

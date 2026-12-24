@@ -251,7 +251,7 @@ impl Failure {
             E::Network(_) | E::RecordChanged | E::OwnerExited => Self::Unreachable,
             E::RecordIo(error) if error.kind() == std::io::ErrorKind::NotFound => Self::Unreachable,
             E::IdentityFormat | E::IdentityChanged => Self::Identity,
-            // The saved machine's expected environment answered with another.
+            // Another machine than the saved one, or than the one before.
             #[cfg(unix)]
             E::Remote(remote) if remote_environment_mismatch(remote) => Self::Identity,
             E::Incompatible(_) => Self::Incompatible,
@@ -264,7 +264,9 @@ fn remote_environment_mismatch(remote: &herdr_client::tmux_ssh::TransportError) 
     use herdr_client::tmux_ssh::{DiscoveryError, Error, TransportError};
     matches!(
         remote.cause(),
-        TransportError::Discovery(DiscoveryError::Descriptor(Error::Environment))
+        TransportError::Discovery(
+            DiscoveryError::Descriptor(Error::Environment) | DiscoveryError::OtherMachine(Some(_))
+        )
     )
 }
 impl Local {
@@ -279,6 +281,7 @@ impl Local {
         };
         // What an earlier drop said is not this one's reason.
         self.state.ssh_failure = None;
+        self.state.other_machine = None;
         let panes: Vec<String> = if route.window.is_some() {
             route.window_panes.clone()
         } else {

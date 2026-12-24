@@ -14,16 +14,16 @@ fn identity() -> serde_json::Value {
 fn descriptor() -> RemoteDescriptor {
     describing(identity())
 }
-fn describing(mut value: serde_json::Value) -> RemoteDescriptor {
+fn describing(value: serde_json::Value) -> RemoteDescriptor {
+    RemoteDescriptor::parse(described(value).as_bytes(), None).unwrap()
+}
+/// What the daemon's `remote-daemon-info` prints.
+pub(super) fn described(mut value: serde_json::Value) -> String {
     value.as_object_mut().unwrap().remove("ok");
     value["port"] = 4111.into();
     value["bindHostname"] = "127.0.0.1".into();
     value["authToken"] = "fixture".into();
-    RemoteDescriptor::parse(
-        &serde_json::to_vec(&serde_json::json!({"version":1,"daemon":value})).unwrap(),
-        None,
-    )
-    .unwrap()
+    serde_json::json!({"version":1,"daemon":value}).to_string()
 }
 /// Reads one request, which the real daemon would serve.
 fn request(stream: &mut TcpStream) {
@@ -70,32 +70,37 @@ fn serving_fixture() -> RemoteTransport {
 }
 /// The same, of a daemon that proves this machine.
 pub(super) fn serving_as(environment: Option<&str>) -> RemoteTransport {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let identity = proving(environment);
+    let descriptor = describing(identity.clone());
+    thread::spawn(move || serve(&listener, &identity));
+    RemoteTransport::fixture(port, descriptor).unwrap()
+}
+pub(super) fn proving(environment: Option<&str>) -> serde_json::Value {
     let mut identity = identity();
     if let Some(environment) = environment {
         identity["environmentId"] = environment.into();
     }
-    let descriptor = describing(identity.clone());
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let port = listener.local_addr().unwrap().port();
-    thread::spawn(move || {
-        for stream in listener.incoming() {
-            let Ok(mut stream) = stream else { return };
-            let identity = identity.clone();
-            thread::spawn(move || {
-                loop {
-                    let Some(request) = Request::read(&mut stream) else {
-                        return;
-                    };
-                    if request.path() == "/identity" {
-                        reply(&mut stream, identity.clone());
-                    } else {
-                        reply_as_daemon(&mut stream, &request);
-                    }
+    identity
+}
+pub(super) fn serve(listener: &TcpListener, identity: &serde_json::Value) {
+    for stream in listener.incoming() {
+        let Ok(mut stream) = stream else { return };
+        let identity = identity.clone();
+        thread::spawn(move || {
+            loop {
+                let Some(request) = Request::read(&mut stream) else {
+                    return;
+                };
+                if request.path() == "/identity" {
+                    reply(&mut stream, identity.clone());
+                } else {
+                    reply_as_daemon(&mut stream, &request);
                 }
-            });
-        }
-    });
-    RemoteTransport::fixture(port, descriptor).unwrap()
+            }
+        });
+    }
 }
 fn route(owner: &Owner) -> &Arc<RemoteTransport> {
     match owner {

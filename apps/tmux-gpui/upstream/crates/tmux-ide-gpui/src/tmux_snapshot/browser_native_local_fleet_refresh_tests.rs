@@ -169,9 +169,9 @@ fn a_home_reload_rereads_a_healthy_machine() {
 }
 
 /// #937: a different machine answered under a background machine's name. Its
-/// row's Retry takes it; a registry read alone does not.
+/// row offers that one; neither its Retry nor a registry read takes it.
 #[test]
-fn only_the_rows_retry_takes_the_different_machine_it_was_told_of() {
+fn only_the_rows_own_button_takes_the_different_machine_it_was_told_of() {
     let (mut local, _events) = quiet_link_fixture::window(false);
     let machine = SavedMachine {
         ssh_target: format!("machine-{}.invalid", uuid::Uuid::new_v4().simple()),
@@ -186,28 +186,61 @@ fn only_the_rows_retry_takes_the_different_machine_it_was_told_of() {
         let target = herdr_client::tmux_ssh::SshTarget::parse(&machine.ssh_target).unwrap();
         CatalogSource::remote(target, None)
     };
-    source().refuse_machine_fixture();
-    local.registry_received(registry.clone()).unwrap();
-    assert!(source().machine_refused(), "taken without a person's word");
-    local.stage = None;
-    let retry = uuid::Uuid::new_v4().to_string();
-    let control = Control {
-        machine: machine.id.clone(),
-        incarnation: local.background_fleet.labels[&machine.id].1,
-        retry: true,
-        selected: false,
+    let first = source();
+    assert!(first.machine_answers_fixture("one"));
+    assert!(!first.machine_answers_fixture("another"));
+    // What the row's failed try leaves behind, and the buttons it then has.
+    let offered = |local: &mut Local| {
+        use herdr_client::tmux_ssh::{DiscoveryError, TransportError};
+        let error = herdr_client::tmux_daemon::Error::Remote(Box::new(TransportError::Discovery(
+            DiscoveryError::OtherMachine(Some("another".into())),
+        )));
+        let gate = &mut local.background_fleet;
+        gate.failed.insert(machine.id.clone());
+        let reason = fleet::Diagnostic::of(&error).unwrap();
+        gate.reasons.insert(machine.id.clone(), reason);
+        local.stage = None;
+        let mut state = local.state.clone();
+        state.fleet = serde_json::from_value(serde_json::json!({
+            "groups": [{"id": "local", "label": "Local", "state": "ready",
+                "conflict": false, "omittedSessions": 0, "sessions": []}],
+            "omittedGroups": 0,
+            "preferences": {"revision": 1, "phase": "ready", "error": null}
+        }))
+        .unwrap();
+        let identity = local.catalog_identity.clone();
+        (local.background_fleet)
+            .project(&mut state, &local.machine_id, identity.as_ref())
+            .unwrap();
+        let fleet = state.fleet.unwrap();
+        let row = fleet.groups.iter().find(|g| g.id == machine.id).unwrap();
+        (row.retry.clone().unwrap(), row.accept.clone().unwrap())
     };
-    local
-        .background_fleet
-        .controls
-        .insert(retry.clone(), control);
     let request = local.state.request;
+    // Each token does its own button's work only.
+    type Click = fn(u64, String, String) -> Command;
+    let clicks: [Click; 3] = [
+        |request, _, accept| Command::FleetRetry {
+            request,
+            retry: accept,
+        },
+        |request, accept, _| Command::FleetUseMachine { request, accept },
+        |request, retry, _| Command::FleetRetry { request, retry },
+    ];
+    for click in clicks {
+        let (retry, accept) = offered(&mut local);
+        local.command(click(request, retry, accept)).unwrap();
+        local.stage = None;
+        local.registry_received(registry.clone()).unwrap();
+        assert_eq!(source().proven_machine().as_deref(), Some("one"));
+    }
+    let (_, accept) = offered(&mut local);
     local
-        .command(Command::FleetRetry { request, retry })
+        .command(Command::FleetUseMachine { request, accept })
         .unwrap();
     local.stage = None;
     local.registry_received(registry).unwrap();
-    assert!(!source().machine_refused(), "Retry did not take it");
+    assert_eq!(source().proven_machine().as_deref(), Some("another"));
 }
 
 /// #935, the owner's rule: a background machine that refused the sign-in is

@@ -16,6 +16,7 @@
 //! deliver show "N keys not sent…" in the pane at once and move the slot
 //! straight to its words; they are never sent later.
 //! The thresholds read [`Watch`]'s clock, which tests replace.
+use super::other_machine::{USE, Use, words};
 use super::{SnapshotView, agent_indicator::FRAMES, browser};
 use gpui::{prelude::*, *};
 use std::{
@@ -133,6 +134,8 @@ pub(super) struct Card {
     pub action: Option<&'static str>,
     /// A remote machine's retry token, when the action is to retry it.
     pub retry: Option<String>,
+    /// The different machine the card is about, which its own button takes.
+    pub other: Option<Use>,
     /// ssh's last lines and the end of the machine's log, redacted (#936).
     pub log: Option<String>,
 }
@@ -177,6 +180,7 @@ pub(super) fn card(state: &browser::State, connected: bool) -> Option<Card> {
         detail: detail.into(),
         action: Some(action),
         retry: None,
+        other: None,
         log: None,
     };
     if let Some(act) = state.act {
@@ -224,12 +228,15 @@ pub(super) fn card(state: &browser::State, connected: bool) -> Option<Card> {
                 &detail,
                 "Refresh sessions",
             ),
-            Act::SshIdentity => card(
-                SETUP_NEEDED,
-                "A different machine answered",
-                &detail,
-                "Refresh sessions",
-            ),
+            Act::SshIdentity => Card {
+                other: state.other_machine.clone().map(Use::Home),
+                ..card(
+                    SETUP_NEEDED,
+                    "A different machine answered",
+                    &(state.other_machine.as_ref()).map_or(detail, |other| words(&other.label)),
+                    "Refresh sessions",
+                )
+            },
             Act::SshSignIn => with_log(card(BLOCKED, "SSH sign-in refused", &detail, "Retry")),
             Act::SshAgentLocked => with_log(card(BLOCKED, "SSH key locked", &detail, "Retry")),
             Act::SshHostKey => with_log(card(BLOCKED, "Host key not confirmed", &detail, "Retry")),
@@ -280,9 +287,14 @@ pub(super) fn card(state: &browser::State, connected: bool) -> Option<Card> {
             SETUP_NEEDED
         },
         title: format!("{} needs you", group.label),
-        detail: group.connection_hint().unwrap_or_default().into(),
+        detail: if group.accept.is_some() {
+            words(&group.label)
+        } else {
+            group.connection_hint().unwrap_or_default().into()
+        },
         action: Some("Retry connection"),
         retry: group.retry.clone(),
+        other: group.accept.clone().map(Use::Row),
         log: group
             .diagnostic
             .as_ref()
@@ -657,6 +669,21 @@ impl SnapshotView {
                 }
             }))
         });
+        let use_other = card.other.clone().map(|other| {
+            action_button_on(
+                "home-act-use",
+                Some(USE),
+                USE,
+                Icon::Check,
+                ButtonStyle::Secondary,
+                &bezel,
+            )
+            .debug_selector(|| "home-act-use".into())
+            .on_click(cx.listener(move |view, _, window, cx| {
+                cx.stop_propagation();
+                view.use_machine(request, &other, window, cx);
+            }))
+        });
         let copy = action_button_on(
             "home-act-copy",
             Some("Copy details"),
@@ -703,6 +730,7 @@ impl SnapshotView {
                     .flex()
                     .gap(px(bezel_theme::Theme::SPACE))
                     .children(action)
+                    .children(use_other)
                     .child(copy),
             )
             .into_any_element()

@@ -38,8 +38,10 @@ mod machine;
 mod notice;
 #[cfg(unix)]
 mod redact;
+#[cfg(all(test, unix))]
+pub(crate) use machine::TIMEOUTS;
 #[cfg(unix)]
-pub(crate) use machine::machine;
+pub(crate) use machine::{ask_again, machine};
 #[cfg(unix)]
 pub use notice::Notice;
 
