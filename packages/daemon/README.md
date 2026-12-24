@@ -21,7 +21,7 @@ await handle.stop();
 ```
 
 The daemon listens on this machine only. `bindHostname` takes a loopback address
-or `localhost`; any other value is refused.
+or a name that resolves to one; any other value is refused.
 
 `takeoverIfRunning: true` performs a cooperative, bounded handoff. It pins the
 shutdown request to the discovered `instanceId`, validates identity and wire

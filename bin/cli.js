@@ -91177,21 +91177,16 @@ function isLoopbackAddress(address) {
   if (!isIPv6(address) || address.includes("%")) return false;
   return new URL(`http://[${address}]`).hostname === "[::1]";
 }
-async function resolveLoopbackName(hostname4, resolve47 = resolveAll) {
-  if (hostname4.toLowerCase() === "localhost") {
-    const addresses = await resolve47(hostname4);
-    if (addresses[0] !== void 0 && addresses.every(isLoopbackAddress)) return addresses[0];
-  }
-  throw new DaemonStartupError(
-    `The daemon listens on this machine only and can't bind to ${JSON.stringify(hostname4)}. Use 127.0.0.1, ::1 or localhost, and SSH to reach it from another machine.`,
-    "bind_failed"
-  );
+async function resolveLoopbackBind(host, resolve47 = resolveAll) {
+  if (isLoopbackAddress(host)) return host;
+  if (host.trim() === "") return null;
+  const addresses = await resolve47(host).catch(() => []);
+  return addresses.every(isLoopbackAddress) ? addresses[0] ?? null : null;
 }
 var resolveAll;
 var init_loopback_address = __esm({
   "packages/daemon/src/lib/loopback-address.ts"() {
     "use strict";
-    init_errors2();
     resolveAll = async (hostname4) => (await lookup(hostname4, { all: true })).map(({ address }) => address);
   }
 });
@@ -111271,7 +111266,12 @@ async function startEmbeddedDaemonGeneration(opts) {
   const sessionName = opts.sessionName ?? EMBEDDED_SESSION_NAME;
   const sessionless = opts.sessionName == null;
   const requestedBind = opts.bindHostname ?? opts.hostname ?? DEFAULT_HOSTNAME;
-  const bindHostname = isLoopbackAddress(requestedBind) ? requestedBind : await resolveLoopbackName(requestedBind);
+  const bindHostname = isLoopbackAddress(requestedBind) ? requestedBind : await resolveLoopbackBind(requestedBind);
+  if (bindHostname === null)
+    throw new DaemonStartupError(
+      `The daemon listens on this machine only and can't bind to ${JSON.stringify(requestedBind)}. Use 127.0.0.1, ::1 or localhost, and SSH to reach it from another machine.`,
+      "bind_failed"
+    );
   const localBypassToken = opts.localBypassToken ?? generateLocalBypassToken();
   const claimIntent = opts.supervisionId ? { kind: "supervised", supervisionId: opts.supervisionId, predecessor: opts.predecessor } : { kind: "ordinary" };
   if (opts.supervisionId) {
@@ -121929,9 +121929,9 @@ var init_local_access_token = __esm({
 var command_center_exports = {};
 __export(command_center_exports, {
   COMMAND_CENTER_TOKEN_ENV: () => COMMAND_CENTER_TOKEN_ENV,
+  CommandCenterHostError: () => CommandCenterHostError,
   CommandCenterTokenError: () => CommandCenterTokenError,
   MIN_GIVEN_TOKEN_LENGTH: () => MIN_GIVEN_TOKEN_LENGTH,
-  commandCenterNetworkWarning: () => commandCenterNetworkWarning,
   commandCenterOptionsFromArgs: () => commandCenterOptionsFromArgs,
   commandCenterStartupLines: () => commandCenterStartupLines,
   createCommandCenterApp: () => createCommandCenterApp,
@@ -121942,8 +121942,8 @@ import { createServer as createServer6 } from "node:http";
 import { getRequestListener } from "@hono/node-server";
 function commandCenterOptionsFromArgs(values2) {
   return {
-    port: Number.parseInt(values2.port ?? "4000", 10),
-    ...values2.host ? { hostname: values2.host } : {}
+    port: Number.parseInt(values2.port ?? String(DEFAULT_CLI_PORT), 10),
+    ...values2.host !== void 0 ? { hostname: values2.host } : {}
   };
 }
 function resolveCommandCenterAccess(options, env = process.env) {
@@ -121971,13 +121971,6 @@ function commandCenterStartupLines(access, port) {
   }
   return lines;
 }
-function commandCenterNetworkWarning(address) {
-  return [
-    `Warning: other machines can reach this API on ${address}.`,
-    "The traffic and the token are not encrypted. Anyone who has the token can type into your terminals.",
-    "To reach this machine from another one, use SSH instead: tmux-ide app --ssh user@host"
-  ].join("\n");
-}
 function createCommandCenterApp(access, options = {}) {
   const appOpts = {
     remoteAccess: {
@@ -121993,7 +121986,10 @@ function createCommandCenterApp(access, options = {}) {
 async function startCommandCenter(options = {}) {
   const port = options.port ?? 6060;
   const log = options.log ?? ((line) => console.log(line));
-  const access = resolveCommandCenterAccess(options);
+  const requestedHost = options.hostname ?? "127.0.0.1";
+  const hostname4 = await resolveLoopbackBind(requestedHost);
+  if (hostname4 === null) throw new CommandCenterHostError(requestedHost, port);
+  const access = resolveCommandCenterAccess({ ...options, hostname: hostname4 });
   const app = createCommandCenterApp(access, options);
   const listener = getRequestListener(app.fetch);
   const server = createServer6(listener);
@@ -122003,17 +121999,12 @@ async function startCommandCenter(options = {}) {
       server.off("error", reject4);
       const address = server.address();
       const boundPort = typeof address === "object" && address ? address.port : port;
-      const bound2 = typeof address === "object" && address ? address.address : access.hostname;
-      if (!isLoopbackAddress(bound2))
-        (options.warn ?? ((line) => console.error(line)))(
-          commandCenterNetworkWarning(bound2)
-        );
       for (const line of commandCenterStartupLines(access, boundPort)) log(line);
       resolve47(server);
     });
   });
 }
-var COMMAND_CENTER_TOKEN_ENV, COMMAND_CENTER_TOKEN_FILE, MIN_GIVEN_TOKEN_LENGTH, CommandCenterTokenError;
+var COMMAND_CENTER_TOKEN_ENV, COMMAND_CENTER_TOKEN_FILE, MIN_GIVEN_TOKEN_LENGTH, CommandCenterTokenError, DEFAULT_CLI_PORT, CommandCenterHostError;
 var init_command_center = __esm({
   "packages/daemon/src/command-center/index.ts"() {
     "use strict";
@@ -122029,6 +122020,21 @@ var init_command_center = __esm({
           `${COMMAND_CENTER_TOKEN_ENV} must be at least ${MIN_GIVEN_TOKEN_LENGTH} characters; leave it unset to have a token generated.`
         );
         this.name = "CommandCenterTokenError";
+      }
+    };
+    DEFAULT_CLI_PORT = 4e3;
+    CommandCenterHostError = class extends Error {
+      constructor(host, requestedPort2) {
+        const port = requestedPort2 > 0 ? requestedPort2 : DEFAULT_CLI_PORT;
+        super(
+          [
+            `command-center can't listen on ${JSON.stringify(host)}. Network access was removed because the traffic wasn't encrypted. It listens on this machine only.`,
+            "To use it from another computer, start it here without --host and open an SSH tunnel there:",
+            `  ssh -N -L ${port}:127.0.0.1:${port} user@host`,
+            `The API is then at http://127.0.0.1:${port} on that computer.`
+          ].join("\n")
+        );
+        this.name = "CommandCenterHostError";
       }
     };
   }
@@ -122255,7 +122261,7 @@ var { positionals, values } = parseArgs4({
     help: { type: "boolean", short: "h" },
     version: { type: "boolean", short: "v" },
     port: { type: "string" },
-    // command-center: the bind host (loopback unless given)
+    // command-center: the bind host (loopback only)
     host: { type: "string" },
     // server: the deprecated PTY server starts only with this flag
     "allow-deprecated": { type: "boolean" },
@@ -122525,7 +122531,7 @@ ${bold3("Pane Messaging:")}
 
 ${bold3("Server:")}
   ${cyan2("tmux-ide serve")} [socket-path]         ${dim3("Foreground owner-only local NDJSON control socket")}
-  ${cyan2("tmux-ide command-center")} [--port N] [--host H]  ${dim3("Command-center HTTP API; loopback unless --host; token required")}
+  ${cyan2("tmux-ide command-center")} [--port N] [--host H]  ${dim3("Command-center HTTP API; this machine only; token required")}
   ${cyan2("tmux-ide server")} --allow-deprecated [--port N]  ${dim3("Deprecated loopback PTY server; token required")}
 
 ${bold3("Discover (in the TUI):")}
@@ -124367,11 +124373,16 @@ Known panels: ${POPUP_WIDGETS2.join(", ")}.`,
       );
     }
     case "command-center": {
-      const { CommandCenterTokenError: CommandCenterTokenError2, commandCenterOptionsFromArgs: commandCenterOptionsFromArgs2, startCommandCenter: startCommandCenter2 } = await Promise.resolve().then(() => (init_command_center(), command_center_exports));
+      const {
+        CommandCenterHostError: CommandCenterHostError2,
+        CommandCenterTokenError: CommandCenterTokenError2,
+        commandCenterOptionsFromArgs: commandCenterOptionsFromArgs2,
+        startCommandCenter: startCommandCenter2
+      } = await Promise.resolve().then(() => (init_command_center(), command_center_exports));
       try {
         await startCommandCenter2(commandCenterOptionsFromArgs2(values));
       } catch (error) {
-        if (error instanceof CommandCenterTokenError2) {
+        if (error instanceof CommandCenterTokenError2 || error instanceof CommandCenterHostError2) {
           throw new IdeError(error.message, { code: "USAGE", exitCode: 1 });
         }
         throw error;

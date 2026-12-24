@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 
 ## Unreleased
 
+Breaking change:
+
+- `tmux-ide command-center --host` accepts only this machine's loopback addresses: `127.0.0.1`, `::1`, another `127.x.x.x` address, or a name that resolves only to those, such as `localhost`. Up to 2.9.32 it also listened on network addresses, over plain HTTP, and anyone who had the token could type into your terminals. With `0.0.0.0` or any other address, the command now stops with an error. To use the API from another computer, start it without `--host` and run `ssh -N -L 4000:127.0.0.1:4000 user@host` on that computer. The token is still required, also on loopback.
+
 tmux:
 
 - Opening a session in the app no longer changes how it looks in plain tmux (#548). Up to 2.9.32, every window of a session you opened got `pane-border-status top` and a custom `pane-border-format`, and they stayed after the daemon stopped. Now opening sets only `@tmux_ide_*` and `@ide_*` labels, which tmux shows nowhere. Sessions created in the app no longer get the pane title row either; `tmux-ide adopt` still adds it. An update doesn't remove borders that are already there: run `tmux-ide unadopt <session>` for that.
@@ -15,8 +19,7 @@ Daemon:
 - The remote-access switch is gone (#1014). It made the daemon listen on the network over plain HTTP, and its one token could type in every pane. The daemon now always listens on this machine only. To reach a machine from another one, use SSH: `tmux-ide app --ssh user@host`. Nothing changes for SSH connections and local clients.
 - If you had it on, the first start of the new daemon turns it off, deletes the token from `~/.tmux-ide/app-settings.json` and keeps your other settings. You are told once, in a terminal, the next time you run `tmux-ide` or one of its commands `start`, `app`, `attach`, `daemon`, `doctor`, `ls`, `machines`, `restart`, `status`, `stop`, `team` or `update`. Other commands and the Mac app don't show the message. The old token opens nothing any more: no HTTP route, no events and no terminal. Copies of the settings file that a crashed daemon left behind are deleted too. A damaged settings file is left as it is, and the daemon's log says so.
 - For one more release, `app.setRemoteAccess` still answers older clients: `enabled: false` works as before, and `enabled: true` is refused with the code `remote_access_removed`.
-- `startEmbeddedDaemon` no longer has the `authToken` option. `bindHostname` takes only a loopback address or `localhost`, and the only credential is the one in `daemon.json`.
-- `tmux-ide command-center --host` with a network address now prints a warning at every start: the traffic and the token are not encrypted, and anyone who has the token can type into your terminals. Use SSH instead. This command is separate from the daemon and still listens on 127.0.0.1 by default.
+- `startEmbeddedDaemon` no longer has the `authToken` option. `bindHostname` takes only a loopback address or a name that resolves to one, and the only credential is the one in `daemon.json`.
 
 ## 2.9.32
 

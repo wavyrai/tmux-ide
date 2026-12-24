@@ -11,7 +11,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { connect } from "node:net";
-import { hostname, networkInterfaces, tmpdir } from "node:os";
+import { networkInterfaces, tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { WebSocket } from "ws";
@@ -172,7 +172,7 @@ describe.sequential("a settings file with remote access on", () => {
 
 describe.sequential("a caller that asks for a network address", () => {
   it.each(["bindHostname", "hostname"] as const)("is refused through %s", async (option) => {
-    for (const address of ["0.0.0.0", "::", "", hostname(), ...networkAddresses()]) {
+    for (const address of ["0.0.0.0", "::", "", "::ffff:127.0.0.1", ...networkAddresses()]) {
       const started = startEmbeddedDaemon({ silent: true, [option]: address });
       void started.then((handle) => (daemon = handle)).catch(() => undefined);
       await expect(started, address).rejects.toThrow("this machine only");

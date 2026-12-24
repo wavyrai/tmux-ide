@@ -131,7 +131,7 @@ import {
   setDaemonRestartBackend,
 } from "../command-center/actions/handlers/daemon-shutdown.ts";
 import type { WorkspaceMultiplexerBackend } from "../command-center/actions/handlers/workspace-multiplexer.ts";
-import { isLoopbackAddress, resolveLoopbackName } from "./loopback-address.ts";
+import { isLoopbackAddress, resolveLoopbackBind } from "./loopback-address.ts";
 import { retireRemoteAccessSetting } from "./remote-access-removal.ts";
 import {
   getDefaultWorkspaceRegistry,
@@ -287,7 +287,7 @@ export interface EmbeddedDaemonOptions {
   restoreTmuxWorkspaces?: boolean;
   sessionName?: string;
   port?: number;
-  /** A loopback address or `localhost`; anything else is refused. */
+  /** A loopback address, or a name that resolves to nothing else; the rest is refused. */
   bindHostname?: string;
   localBypassToken?: string | null;
   takeoverIfRunning?: boolean;
@@ -1254,7 +1254,13 @@ async function startEmbeddedDaemonGeneration(
   // Awaited for a name only: for an address, the claim below stays synchronous.
   const bindHostname = isLoopbackAddress(requestedBind)
     ? requestedBind
-    : await resolveLoopbackName(requestedBind);
+    : await resolveLoopbackBind(requestedBind);
+  if (bindHostname === null)
+    throw new DaemonStartupError(
+      `The daemon listens on this machine only and can't bind to ${JSON.stringify(requestedBind)}. ` +
+        "Use 127.0.0.1, ::1 or localhost, and SSH to reach it from another machine.",
+      "bind_failed",
+    );
   const localBypassToken = opts.localBypassToken ?? generateLocalBypassToken();
   const claimIntent: CanonicalDaemonClaimIntent = opts.supervisionId
     ? { kind: "supervised", supervisionId: opts.supervisionId, predecessor: opts.predecessor }

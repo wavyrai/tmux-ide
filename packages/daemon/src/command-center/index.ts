@@ -3,7 +3,7 @@ import { getRequestListener } from "@hono/node-server";
 import { createApp, type CreateAppOptions } from "./server.ts";
 import { AuthService } from "../lib/auth/auth-service.ts";
 import type { AuthConfig } from "../lib/auth/types.ts";
-import { isLoopbackAddress } from "../lib/loopback-address.ts";
+import { resolveLoopbackBind } from "../lib/loopback-address.ts";
 import {
   accessTokenPath,
   generateAccessToken,
@@ -16,7 +16,7 @@ const COMMAND_CENTER_TOKEN_FILE = "command-center-token";
 
 export interface CommandCenterOptions {
   port?: number;
-  /** Defaults to loopback. */
+  /** A loopback address, or a name that resolves to nothing else; 127.0.0.1 by default. */
   hostname?: string;
   /** The access token; else `TMUX_IDE_COMMAND_CENTER_TOKEN`; else generated. */
   token?: string;
@@ -26,8 +26,6 @@ export interface CommandCenterOptions {
   authConfig?: AuthConfig;
   /** Where the startup lines go (default: console.log). */
   log?: (line: string) => void;
-  /** Where the warning about a network address goes (default: console.error). */
-  warn?: (line: string) => void;
 }
 
 export interface CommandCenterAccess {
@@ -51,14 +49,32 @@ export class CommandCenterTokenError extends Error {
   }
 }
 
+const DEFAULT_CLI_PORT = 4000;
+
+export class CommandCenterHostError extends Error {
+  constructor(host: string, requestedPort: number) {
+    const port = requestedPort > 0 ? requestedPort : DEFAULT_CLI_PORT;
+    super(
+      [
+        `command-center can't listen on ${JSON.stringify(host)}. Network access was removed because ` +
+          "the traffic wasn't encrypted. It listens on this machine only.",
+        "To use it from another computer, start it here without --host and open an SSH tunnel there:",
+        `  ssh -N -L ${port}:127.0.0.1:${port} user@host`,
+        `The API is then at http://127.0.0.1:${port} on that computer.`,
+      ].join("\n"),
+    );
+    this.name = "CommandCenterHostError";
+  }
+}
+
 /** `tmux-ide command-center`'s arguments as start options. */
 export function commandCenterOptionsFromArgs(values: {
   readonly port?: string | undefined;
   readonly host?: string | undefined;
 }): CommandCenterOptions {
   return {
-    port: Number.parseInt(values.port ?? "4000", 10),
-    ...(values.host ? { hostname: values.host } : {}),
+    port: Number.parseInt(values.port ?? String(DEFAULT_CLI_PORT), 10),
+    ...(values.host !== undefined ? { hostname: values.host } : {}),
   };
 }
 
@@ -99,15 +115,6 @@ export function commandCenterStartupLines(access: CommandCenterAccess, port: num
   return lines;
 }
 
-/** Printed at every start on an address that other machines can reach. */
-export function commandCenterNetworkWarning(address: string): string {
-  return [
-    `Warning: other machines can reach this API on ${address}.`,
-    "The traffic and the token are not encrypted. Anyone who has the token can type into your terminals.",
-    "To reach this machine from another one, use SSH instead: tmux-ide app --ssh user@host",
-  ].join("\n");
-}
-
 /** The command center's app for an access decision. */
 export function createCommandCenterApp(
   access: CommandCenterAccess,
@@ -128,7 +135,11 @@ export function createCommandCenterApp(
 export async function startCommandCenter(options: CommandCenterOptions = {}): Promise<Server> {
   const port = options.port ?? 6060;
   const log = options.log ?? ((line: string) => console.log(line));
-  const access = resolveCommandCenterAccess(options);
+  const requestedHost = options.hostname ?? "127.0.0.1";
+  // Before the access decision, which can write a new token to disk.
+  const hostname = await resolveLoopbackBind(requestedHost);
+  if (hostname === null) throw new CommandCenterHostError(requestedHost, port);
+  const access = resolveCommandCenterAccess({ ...options, hostname });
   const app = createCommandCenterApp(access, options);
 
   const listener = getRequestListener(app.fetch);
@@ -140,12 +151,6 @@ export async function startCommandCenter(options: CommandCenterOptions = {}): Pr
       server.off("error", reject);
       const address = server.address();
       const boundPort = typeof address === "object" && address ? address.port : port;
-      // The bound address, not the given name: a name can resolve to any address.
-      const bound = typeof address === "object" && address ? address.address : access.hostname;
-      if (!isLoopbackAddress(bound))
-        (options.warn ?? ((line: string) => console.error(line)))(
-          commandCenterNetworkWarning(bound),
-        );
       for (const line of commandCenterStartupLines(access, boundPort)) log(line);
       resolve(server);
     });

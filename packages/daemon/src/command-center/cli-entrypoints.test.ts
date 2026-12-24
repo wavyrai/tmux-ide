@@ -43,6 +43,24 @@ describe("bin/cli.ts entry points", () => {
     expect(() => statSync(join(home, "server-token"))).toThrow();
   }, 90_000);
 
+  it.each(["0.0.0.0", ""])(
+    "refuses `command-center --host %j` and writes no token",
+    (host) => {
+      const home = tempHome();
+      const result = spawnSync(
+        process.execPath,
+        ["--import", TSX_LOADER, CLI, "command-center", "--port", "0", `--host=${host}`],
+        // A start that is not refused runs until the timeout.
+        { env: { ...process.env, TMUX_IDE_HOME: home }, encoding: "utf8", timeout: 20_000 },
+      );
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain("ssh -N -L 4000:127.0.0.1:4000 user@host");
+      expect(result.stdout).not.toContain("Command Center API on");
+      expect(() => statSync(join(home, "command-center-token"))).toThrow();
+    },
+    90_000,
+  );
+
   it("starts `command-center` on loopback by default", async () => {
     const home = tempHome();
     const child = spawn(

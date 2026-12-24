@@ -96,7 +96,7 @@ const { positionals, values } = parseArgs({
     help: { type: "boolean", short: "h" },
     version: { type: "boolean", short: "v" },
     port: { type: "string" },
-    // command-center: the bind host (loopback unless given)
+    // command-center: the bind host (loopback only)
     host: { type: "string" },
     // server: the deprecated PTY server starts only with this flag
     "allow-deprecated": { type: "boolean" },
@@ -384,7 +384,7 @@ ${bold("Pane Messaging:")}
 
 ${bold("Server:")}
   ${cyan("tmux-ide serve")} [socket-path]         ${dim("Foreground owner-only local NDJSON control socket")}
-  ${cyan("tmux-ide command-center")} [--port N] [--host H]  ${dim("Command-center HTTP API; loopback unless --host; token required")}
+  ${cyan("tmux-ide command-center")} [--port N] [--host H]  ${dim("Command-center HTTP API; this machine only; token required")}
   ${cyan("tmux-ide server")} --allow-deprecated [--port N]  ${dim("Deprecated loopback PTY server; token required")}
 
 ${bold("Discover (in the TUI):")}
@@ -2758,12 +2758,16 @@ try {
     }
 
     case "command-center": {
-      const { CommandCenterTokenError, commandCenterOptionsFromArgs, startCommandCenter } =
-        await import("../packages/daemon/src/command-center/index.ts");
+      const {
+        CommandCenterHostError,
+        CommandCenterTokenError,
+        commandCenterOptionsFromArgs,
+        startCommandCenter,
+      } = await import("../packages/daemon/src/command-center/index.ts");
       try {
         await startCommandCenter(commandCenterOptionsFromArgs(values));
       } catch (error) {
-        if (error instanceof CommandCenterTokenError) {
+        if (error instanceof CommandCenterTokenError || error instanceof CommandCenterHostError) {
           throw new IdeError(error.message, { code: "USAGE", exitCode: 1 });
         }
         throw error;
