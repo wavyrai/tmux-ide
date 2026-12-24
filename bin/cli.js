@@ -18967,8 +18967,8 @@ var init_menu = __esm({
 
 // packages/daemon/src/tui/chrome/saved-options.ts
 function readOwn(run, scope2, option) {
-  if (!run(["show-options", "-q", ...scope2, option]).toString()) return null;
-  return run(["show-options", "-qv", ...scope2, option]).toString().replace(/\n$/u, "");
+  if (!readTmux(run, ["show-options", "-q", ...scope2, option])) return null;
+  return readTmux(run, ["show-options", "-qv", ...scope2, option]).replace(/\n$/u, "");
 }
 function write(run, scope2, option, value) {
   run(["set-option", ...scope2, option, value.replace(/;$/u, "\\;")]);
@@ -18977,27 +18977,26 @@ function unset(run, scope2, option) {
   run(["set-option", "-u", ...scope2, option]);
   const array = /^(.+)\[\d+\]$/u.exec(option)?.[1];
   if (!array) return;
-  const left = run(["show-options", "-q", ...scope2, array]).toString().trim();
-  if (left === array) run(["set-option", "-u", ...scope2, array]);
+  if (readTmux(run, ["show-options", "-q", ...scope2, array]).trim() === array)
+    run(["set-option", "-u", ...scope2, array]);
 }
 function save(run, scope2, overrides, marker) {
-  if (isOurs(marker, readOwn(run, scope2, marker.option))) return;
-  for (const override of overrides) {
-    const { option, saved } = override;
+  const drawn = readOwn(run, scope2, marker.option) === marker.value;
+  for (const { option, value, saved } of overrides) {
     const own = readOwn(run, scope2, option);
-    if (readOwn(run, scope2, saved) !== null && isOurs(override, own)) continue;
+    if (own === value && (drawn || readOwn(run, scope2, saved) !== null)) continue;
     write(run, scope2, saved, own === null ? "inherited" : `own:${own}`);
   }
 }
 function restore(run, scope2, overrides, marker) {
-  const unrecorded = isOurs(marker, readOwn(run, scope2, marker.option));
-  for (const override of overrides) {
-    const record2 = readOwn(run, scope2, override.saved);
-    if (record2 !== null) unset(run, scope2, override.saved);
-    if (record2 === null && !unrecorded) continue;
-    if (!isOurs(override, readOwn(run, scope2, override.option))) continue;
-    if (record2?.startsWith("own:")) write(run, scope2, override.option, record2.slice("own:".length));
-    else unset(run, scope2, override.option);
+  const drawn = readOwn(run, scope2, marker.option) === marker.value;
+  for (const { option, value, saved } of overrides) {
+    const record2 = readOwn(run, scope2, saved);
+    if (record2 !== null) unset(run, scope2, saved);
+    if (record2 === null && !drawn) continue;
+    if (readOwn(run, scope2, option) !== value) continue;
+    if (record2?.startsWith("own:")) write(run, scope2, option, record2.slice("own:".length));
+    else unset(run, scope2, option);
   }
 }
 function overrideWindowOptions(run, windowId) {
@@ -19005,7 +19004,7 @@ function overrideWindowOptions(run, windowId) {
   save(run, scope2, WINDOW_OVERRIDES, borderFormat);
   for (const { option, value } of WINDOW_OVERRIDES) write(run, scope2, option, value);
 }
-var STATUS_OPTION, SHOWS_CHROME_FORMAT, statusRow, SESSION_OVERRIDES, borderFormat, WINDOW_OVERRIDES, sessionScope, windowScope, isOurs, saveSessionOptions, restoreSessionOptions, restoreWindowOptions;
+var STATUS_OPTION, SHOWS_CHROME_FORMAT, statusRow, SESSION_OVERRIDES, borderFormat, WINDOW_OVERRIDES, readTmux, sessionScope, windowScope, saveSessionOptions, restoreSessionOptions, WINDOW_BORDER_FIELDS, windowWasDrawn, restoreWindowOptions;
 var init_saved_options = __esm({
   "packages/daemon/src/tui/chrome/saved-options.ts"() {
     "use strict";
@@ -19015,8 +19014,7 @@ var init_saved_options = __esm({
     statusRow = {
       option: "status-format[1]",
       value: `#[align=left]#{${STATUS_OPTION}}`,
-      saved: "@tmux_ide_saved_status_format_1",
-      isOurs: (value) => value.includes(STATUS_OPTION)
+      saved: "@tmux_ide_saved_status_format_1"
     };
     SESSION_OVERRIDES = [
       { option: "status", value: "2", saved: "@tmux_ide_saved_status" },
@@ -19030,18 +19028,23 @@ var init_saved_options = __esm({
     borderFormat = {
       option: "pane-border-format",
       value: PANE_CHROME_BORDER_FORMAT,
-      saved: "@tmux_ide_saved_pane_border_format",
-      isOurs: (value) => value.includes(PANE_CHROME_CHIP_OPTION)
+      saved: "@tmux_ide_saved_pane_border_format"
     };
     WINDOW_OVERRIDES = [
       { option: "pane-border-status", value: "top", saved: "@tmux_ide_saved_pane_border_status" },
       borderFormat
     ];
+    readTmux = (run, args) => run(["-u", ...args]).toString();
     sessionScope = (session) => ["-t", session];
     windowScope = (windowId) => ["-wt", windowId];
-    isOurs = (override, value) => value !== null && (override.isOurs?.(value) ?? value === override.value);
     saveSessionOptions = (run, session) => save(run, sessionScope(session), SESSION_OVERRIDES, statusRow);
     restoreSessionOptions = (run, session) => restore(run, sessionScope(session), SESSION_OVERRIDES, statusRow);
+    WINDOW_BORDER_FIELDS = [
+      "#{pane-border-status}",
+      "#{?@tmux_ide_saved_pane_border_status,1,0}",
+      "#{pane-border-format}"
+    ];
+    windowWasDrawn = (recorded, format) => recorded === "1" || format === borderFormat.value;
     restoreWindowOptions = (run, windowId) => restore(run, windowScope(windowId), WINDOW_OVERRIDES, borderFormat);
   }
 });
@@ -19746,7 +19749,7 @@ function adoptSession(session, switcherCmd = "tmux-ide switcher") {
   for (const argv of adoptOptionCommands(session)) runTmux(argv);
   const current = runTmux(["display-message", "-p", "-t", session, "#{window_id}"]).toString().trim();
   if (/^@\d+$/u.test(current)) overrideWindowOptions(runTmux, current);
-  enforcePaneChromeWindows([session]);
+  enforcePaneChromeWindows([session], true);
   for (const legacy of LEGACY_BINDS) {
     try {
       runTmux(legacy);
@@ -20770,18 +20773,22 @@ function adoptedSessionsFrom(lines) {
 }
 function listAdoptedSessions() {
   try {
-    const raw = runTmux(["list-sessions", "-F", `#{session_name}	#{${ADOPTED_OPTION}}`]).toString().trim();
+    const raw = readTmux(runTmux, [
+      "list-sessions",
+      "-F",
+      `#{session_name}	#{${ADOPTED_OPTION}}`
+    ]).trim();
     return raw ? adoptedSessionsFrom(raw.split("\n")) : [];
   } catch {
     return [];
   }
 }
-function paneChromeWindowTargetsFrom(lines, adoptedSessions) {
+function paneChromeWindowTargetsFrom(lines, adoptedSessions, redraw = false) {
   const adopted = new Set(adoptedSessions);
   const targets = [];
   for (const line of lines) {
-    const [session = "", windowId = "", status2 = "", showsChrome = ""] = line.split("	");
-    if (adopted.has(session) && showsChrome === "1" && /^@\d+$/u.test(windowId) && status2 !== "top") {
+    const [session = "", windowId = "", showsChrome = "", status2 = "", recorded = "", ...format] = line.split("	");
+    if (adopted.has(session) && showsChrome === "1" && /^@\d+$/u.test(windowId) && status2 !== "top" && (redraw || !windowWasDrawn(recorded, format.join("	")))) {
       targets.push(windowId);
     }
   }
@@ -20797,17 +20804,17 @@ function paneChromeWindowIdsFrom(lines, sessions) {
   return targets;
 }
 function listPaneChromeWindows() {
-  const raw = runTmux([
+  const raw = readTmux(runTmux, [
     "list-windows",
     "-a",
     "-F",
-    `#{session_name}	#{window_id}	#{pane-border-status}	${SHOWS_CHROME_FORMAT}`
-  ]).toString().trim();
-  return raw ? raw.split("\n") : [];
+    ["#{session_name}", "#{window_id}", SHOWS_CHROME_FORMAT, ...WINDOW_BORDER_FIELDS].join("	")
+  ]);
+  return raw.split("\n").filter(Boolean);
 }
-function enforcePaneChromeWindows(adoptedSessions) {
+function enforcePaneChromeWindows(adoptedSessions, redraw = false) {
   if (adoptedSessions.length === 0) return;
-  const targets = paneChromeWindowTargetsFrom(listPaneChromeWindows(), adoptedSessions);
+  const targets = paneChromeWindowTargetsFrom(listPaneChromeWindows(), adoptedSessions, redraw);
   for (const windowId of targets) {
     try {
       overrideWindowOptions(runTmux, windowId);
@@ -20826,7 +20833,14 @@ function clearPaneChromeWindows(sessions) {
   }
 }
 function clearPaneChips(session) {
-  const panes = runTmux(["list-panes", "-s", "-t", session, "-F", `#{pane_id}	#{${PANE_CHROME_CHIP_OPTION}}`]).toString().split("\n");
+  const panes = readTmux(runTmux, [
+    "list-panes",
+    "-s",
+    "-t",
+    session,
+    "-F",
+    `#{pane_id}	#{${PANE_CHROME_CHIP_OPTION}}`
+  ]).split("\n");
   for (const line of panes) {
     const [paneId = "", chip = ""] = line.split("	");
     if (!/^%\d+$/u.test(paneId) || !chip) continue;

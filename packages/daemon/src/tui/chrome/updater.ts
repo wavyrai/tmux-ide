@@ -64,9 +64,12 @@ import {
 } from "./snapshot.ts";
 import {
   overrideWindowOptions,
+  readTmux,
   restoreWindowOptions,
   SHOWS_CHROME_FORMAT,
   STATUS_OPTION,
+  WINDOW_BORDER_FIELDS,
+  windowWasDrawn,
 } from "./saved-options.ts";
 import { buildStatusline } from "./statusline.ts";
 
@@ -105,9 +108,11 @@ export function adoptedSessionsFrom(lines: string[]): string[] {
 /** Enumerate adopted sessions from the live tmux server. Never throws. */
 export function listAdoptedSessions(): string[] {
   try {
-    const raw = runTmux(["list-sessions", "-F", `#{session_name}\t#{${ADOPTED_OPTION}}`])
-      .toString()
-      .trim();
+    const raw = readTmux(runTmux, [
+      "list-sessions",
+      "-F",
+      `#{session_name}\t#{${ADOPTED_OPTION}}`,
+    ]).trim();
     return raw ? adoptedSessionsFrom(raw.split("\n")) : [];
   } catch {
     return [];
@@ -116,22 +121,26 @@ export function listAdoptedSessions(): string[] {
 
 /**
  * Parse the single fleet-wide window probe into windows of sessions that show
- * tmux-ide's chrome and miss its pane title row. Kept pure so the per-tick
- * enforcement has no hidden grammar.
+ * tmux-ide's chrome and miss its pane title row. A window drawn before that
+ * has no title row now was changed by the user: it is left out, unless
+ * `redraw`. Kept pure so the per-tick enforcement has no hidden grammar.
  */
 export function paneChromeWindowTargetsFrom(
   lines: readonly string[],
   adoptedSessions: readonly string[],
+  redraw = false,
 ): string[] {
   const adopted = new Set(adoptedSessions);
   const targets: string[] = [];
   for (const line of lines) {
-    const [session = "", windowId = "", status = "", showsChrome = ""] = line.split("\t");
+    const [session = "", windowId = "", showsChrome = "", status = "", recorded = "", ...format] =
+      line.split("\t");
     if (
       adopted.has(session) &&
       showsChrome === "1" &&
       /^@\d+$/u.test(windowId) &&
-      status !== "top"
+      status !== "top" &&
+      (redraw || !windowWasDrawn(recorded, format.join("\t")))
     ) {
       targets.push(windowId);
     }
@@ -157,26 +166,26 @@ export function paneChromeWindowIdsFrom(
 }
 
 function listPaneChromeWindows(): string[] {
-  const raw = runTmux([
+  const raw = readTmux(runTmux, [
     "list-windows",
     "-a",
     "-F",
-    `#{session_name}\t#{window_id}\t#{pane-border-status}\t${SHOWS_CHROME_FORMAT}`,
-  ])
-    .toString()
-    .trim();
-  return raw ? raw.split("\n") : [];
+    ["#{session_name}", "#{window_id}", SHOWS_CHROME_FORMAT, ...WINDOW_BORDER_FIELDS].join("\t"),
+  ]);
+  return raw.split("\n").filter(Boolean);
 }
 
 /**
  * Keep every window of every session that shows the chrome on the shared
  * top-border contract; a session the app only opened keeps its own borders
  * (#548). New tmux windows start with their own window options, so setting
- * only the session's current window during adoption is insufficient.
+ * only the session's current window during adoption is insufficient. A window
+ * whose borders the user changed since stays as it is; `adopt` itself passes
+ * `redraw` to draw there again.
  */
-export function enforcePaneChromeWindows(adoptedSessions: readonly string[]): void {
+export function enforcePaneChromeWindows(adoptedSessions: readonly string[], redraw = false): void {
   if (adoptedSessions.length === 0) return;
-  const targets = paneChromeWindowTargetsFrom(listPaneChromeWindows(), adoptedSessions);
+  const targets = paneChromeWindowTargetsFrom(listPaneChromeWindows(), adoptedSessions, redraw);
   for (const windowId of targets) {
     try {
       overrideWindowOptions(runTmux, windowId);
@@ -202,9 +211,14 @@ export function clearPaneChromeWindows(sessions: readonly string[]): void {
 
 /** Remove the agent chip from every pane of a session being unadopted. */
 export function clearPaneChips(session: string): void {
-  const panes = runTmux(["list-panes", "-s", "-t", session, "-F", `#{pane_id}\t#{${CHIP_OPTION}}`])
-    .toString()
-    .split("\n");
+  const panes = readTmux(runTmux, [
+    "list-panes",
+    "-s",
+    "-t",
+    session,
+    "-F",
+    `#{pane_id}\t#{${CHIP_OPTION}}`,
+  ]).split("\n");
   for (const line of panes) {
     const [paneId = "", chip = ""] = line.split("\t");
     if (!/^%\d+$/u.test(paneId) || !chip) continue;

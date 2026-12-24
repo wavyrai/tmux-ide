@@ -21,6 +21,7 @@ import { buildStatusline } from "./statusline.ts";
 import { DEFAULT_THEME } from "../../lib/app-config.ts";
 import type { UpdateStatus } from "../../lib/update-check.ts";
 import { paneChip } from "./chip.ts";
+import { PANE_CHROME_BORDER_FORMAT } from "../../lib/pane-chrome.ts";
 import type { AgentEventInit } from "./events.ts";
 import type { AgentStatus } from "../detect/classify.ts";
 import type { PaneDetail } from "../team/sessions.ts";
@@ -91,18 +92,35 @@ describe("paneChromeWindowTargetsFrom", () => {
   it("selects only adopted windows that are not already using top chrome", () => {
     expect(
       paneChromeWindowTargetsFrom(
-        ["web\t@1\toff\t1", "web\t@2\ttop\t1", "api\t@3\tbottom\t1", "other\t@4\toff\t1"],
+        [
+          "web\t@1\t1\toff\t0\tx",
+          "web\t@2\t1\ttop\t0\tx",
+          "api\t@3\t1\tbottom\t0\tx",
+          "other\t@4\t1\toff\t0\tx",
+        ],
         ["web", "api"],
       ),
     ).toEqual(["@1", "@3"]);
   });
 
   it("leaves out a watched session that does not show the status bar (#548)", () => {
-    expect(paneChromeWindowTargetsFrom(["web\t@1\toff\t0"], ["web"])).toEqual([]);
+    expect(paneChromeWindowTargetsFrom(["web\t@1\t0\toff\t0\tx"], ["web"])).toEqual([]);
+  });
+
+  it("leaves out a window drawn before and changed since, unless redrawing", () => {
+    const lines = [
+      "web\t@1\t1\toff\t1\tx",
+      `web\t@2\t1\toff\t0\t${PANE_CHROME_BORDER_FORMAT}`,
+      "web\t@3\t1\toff\t0\tx",
+    ];
+    expect(paneChromeWindowTargetsFrom(lines, ["web"])).toEqual(["@3"]);
+    expect(paneChromeWindowTargetsFrom(lines, ["web"], true)).toEqual(["@1", "@2", "@3"]);
   });
 
   it("drops malformed window identities", () => {
-    expect(paneChromeWindowTargetsFrom(["web\t%1\toff\t1", "web\t\toff\t1"], ["web"])).toEqual([]);
+    expect(
+      paneChromeWindowTargetsFrom(["web\t%1\t1\toff\t0\tx", "web\t\t1\toff\t0\tx"], ["web"]),
+    ).toEqual([]);
   });
 });
 

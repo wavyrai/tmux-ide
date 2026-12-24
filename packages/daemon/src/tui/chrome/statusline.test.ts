@@ -533,7 +533,7 @@ describe("adoptSession key binds", () => {
     // Alt/prefix key are server-wide: unadopting one session removed them for
     // all adopted sessions on that server.
     runTmux.mockImplementation(((args: string[]) =>
-      args[0] === "list-sessions" ? "web\t\napi\t1\n" : "") as never);
+      args.includes("list-sessions") ? "web\t\napi\t1\n" : "") as never);
     try {
       unadoptSession("web");
       const calls = runTmux.mock.calls.map((c) => c[0] as string[]);
@@ -547,7 +547,7 @@ describe("adoptSession key binds", () => {
 
   it("removes the server-wide binds with the last adopted session", () => {
     runTmux.mockImplementation(((args: string[]) =>
-      args[0] === "list-sessions" ? "web\t\napi\t\n" : "") as never);
+      args.includes("list-sessions") ? "web\t\napi\t\n" : "") as never);
     try {
       unadoptSession("web");
       const calls = runTmux.mock.calls.map((c) => c[0] as string[]);

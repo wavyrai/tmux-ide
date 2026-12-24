@@ -4,7 +4,7 @@
  * tmux on a private -S socket: TMUX names it, so runTmux reaches only it.
  */
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
@@ -163,5 +163,142 @@ describe("unadopting a session whose options were the user's own (#548)", () => 
     expect(tmux("display-message", "-p", "-t", added, "#{pane-border-status}")).toBe("top\n");
     unadoptSession("watched");
     expect(tmux("show-options", "-w", "-t", added)).not.toContain("pane-border");
+  });
+
+  it("saves what the user changed between two adopts", () => {
+    start("again", 1);
+    tmux("set-option", "-t", "again", "mouse", "on");
+    adoptSession("again");
+    tmux("set-option", "-t", "again", "status", "off");
+    tmux("set-option", "-t", "again", "mouse", "off");
+    tmux("set-option", "-t", "again", "status-interval", "30");
+    adoptSession("again");
+    adoptSession("again");
+    expect(tmux("show-options", "-v", "-t", "again", "status")).toBe("2\n");
+    unadoptSession("again");
+    expect(lines(tmux("show-options", "-t", "again")).sort()).toEqual([
+      "mouse off",
+      "status off",
+      "status-interval 30",
+    ]);
+  });
+
+  it("saves nothing of its own for a session an older release adopted", () => {
+    const [window] = start("older", 1) as [string];
+    for (const [option, value] of [
+      ["status", "2"],
+      ["status-interval", "2"],
+      ["status-format[1]", "#[align=left]#{@tmux_ide_status}"],
+      ["mouse", "on"],
+      [ADOPTED_OPTION, "1"],
+    ] as const)
+      tmux("set-option", "-t", "older", option, value);
+    tmux("set-option", "-w", "-t", window, "pane-border-status", "top");
+    tmux("set-option", "-w", "-t", window, "pane-border-format", PANE_CHROME_BORDER_FORMAT);
+    adoptSession("older");
+    unadoptSession("older");
+    expect(options("older")).toEqual({ session: "", windows: [""], panes: [""] });
+  });
+
+  it("puts back empty values, outer spaces, tabs and other scripts in any locale", () => {
+    const [window] = start("odd", 1) as [string];
+    const other = start("odd2", 1)[0]!;
+    tmux("set-option", "-t", "odd", "status-format[1]", "  ▶ tab\tzażółć  ");
+    tmux("set-option", "-w", "-t", window, "pane-border-format", "");
+    tmux("set-option", "-w", "-t", other, "pane-border-format", " ▶ tab\tx ");
+    const before = [options("odd"), options("odd2")];
+    const saved = { TMUX: process.env.TMUX, PATH: process.env.PATH };
+    const locale = ["LANG", "LC_ALL", "LC_CTYPE"].map((name) => [name, process.env[name]] as const);
+    // Outside tmux nothing but the locale tells a tmux client to print UTF-8:
+    // $TMUX does too, so reach the private server by a wrapper instead.
+    const bin = join(root, "bin");
+    mkdirSync(bin, { recursive: true });
+    const real = execFileSync("/bin/sh", ["-c", "command -v tmux"], { encoding: "utf8" }).trim();
+    writeFileSync(join(bin, "tmux"), `#!/bin/sh\nexec '${real}' -S '${socket}' "$@"\n`, {
+      mode: 0o755,
+    });
+    try {
+      for (const [name] of locale) delete process.env[name];
+      delete process.env.TMUX;
+      process.env.PATH = `${bin}:${saved.PATH}`;
+      adoptSession("odd");
+      adoptSession("odd2");
+      const added = tmux(
+        "new-window",
+        "-dP",
+        "-F",
+        "#{window_id}",
+        "-t",
+        "odd",
+        "sleep 600",
+      ).trim();
+      enforcePaneChromeWindows(["odd"]);
+      expect(tmux("display-message", "-p", "-t", added, "#{pane-border-status}")).toBe("top\n");
+      tmux("set-option", "-p", "-t", window, "@tmux_ide_chip", "claude");
+      unadoptSession("odd");
+      // `odd2` is still adopted, so the server-wide keys stay.
+      expect(rootKeys()).toContain("tmux-ide switcher");
+      expect(tmux("show-options", "-w", "-t", added)).toBe("");
+      tmux("kill-window", "-t", added);
+      unadoptSession("odd2");
+    } finally {
+      process.env.TMUX = saved.TMUX;
+      process.env.PATH = saved.PATH;
+      for (const [name, value] of locale) if (value !== undefined) process.env[name] = value;
+    }
+    expect([options("odd"), options("odd2")]).toEqual(before);
+  });
+
+  it("leaves borders alone that the user turned off after adopting", () => {
+    const [first, second] = start("quiet", 2) as [string, string];
+    adoptSession("quiet");
+    for (const id of [first, second])
+      tmux("set-option", "-w", "-t", id, "pane-border-status", "off");
+    enforcePaneChromeWindows(["quiet"]);
+    for (const id of [first, second])
+      expect(tmux("show-options", "-wv", "-t", id, "pane-border-status")).toBe("off\n");
+    unadoptSession("quiet");
+    for (const id of [first, second])
+      expect(tmux("show-options", "-w", "-t", id)).toBe("pane-border-status off\n");
+
+    // Adopting again draws in every window, and keeps those values for later.
+    adoptSession("quiet");
+    for (const id of [first, second])
+      expect(tmux("show-options", "-wv", "-t", id, "pane-border-status")).toBe("top\n");
+    unadoptSession("quiet");
+    for (const id of [first, second])
+      expect(tmux("show-options", "-w", "-t", id)).toBe("pane-border-status off\n");
+  });
+
+  it("leaves borders alone that were turned off after an older release drew them", () => {
+    const [window] = start("older-off", 1) as [string];
+    tmux("set-option", "-t", "older-off", "status-format[1]", "#[align=left]#{@tmux_ide_status}");
+    tmux("set-option", "-t", "older-off", ADOPTED_OPTION, "1");
+    tmux("set-option", "-w", "-t", window, "pane-border-status", "off");
+    tmux("set-option", "-w", "-t", window, "pane-border-format", PANE_CHROME_BORDER_FORMAT);
+    enforcePaneChromeWindows(["older-off"]);
+    expect(tmux("show-options", "-wv", "-t", window, "pane-border-status")).toBe("off\n");
+  });
+
+  it("keeps the user's formats that only mention tmux-ide's options", () => {
+    const [window] = start("custom", 1) as [string];
+    const row = "#{@tmux_ide_status} MY CLOCK";
+    const border = "#{@tmux_ide_chip} #{pane_index}";
+    adoptSession("custom");
+    tmux("set-option", "-t", "custom", "status-format[1]", row);
+    tmux("set-option", "-w", "-t", window, "pane-border-format", border);
+    adoptSession("custom");
+    unadoptSession("custom");
+    expect(tmux("show-options", "-v", "-t", "custom", "status-format[1]")).toBe(`${row}\n`);
+    expect(tmux("show-options", "-wv", "-t", window, "pane-border-format")).toBe(`${border}\n`);
+    expect(tmux("show-options", "-t", "custom")).not.toMatch(/^(status|status-interval|mouse) /mu);
+    expect(tmux("show-options", "-w", "-t", window)).not.toContain("pane-border-status");
+
+    adoptSession("custom");
+    tmux("set-option", "-t", "custom", "status-format[1]", row);
+    tmux("set-option", "-w", "-t", window, "pane-border-format", border);
+    unadoptSession("custom");
+    expect(tmux("show-options", "-v", "-t", "custom", "status-format[1]")).toBe(`${row}\n`);
+    expect(tmux("show-options", "-wv", "-t", window, "pane-border-format")).toBe(`${border}\n`);
   });
 });

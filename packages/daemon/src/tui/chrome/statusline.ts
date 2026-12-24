@@ -489,7 +489,7 @@ export function adoptSession(session: string, switcherCmd = "tmux-ide switcher")
   if (/^@\d+$/u.test(current)) overrideWindowOptions(runTmux, current);
   // Window options are window-local in tmux. Repair the whole session now;
   // the updater repeats this cheaply so externally-created windows converge.
-  enforcePaneChromeWindows([session]);
+  enforcePaneChromeWindows([session], true);
   // Clear binds retired by newer chrome generations (best-effort).
   for (const legacy of LEGACY_BINDS) {
     try {
