@@ -99,6 +99,9 @@ impl Local {
         stage: Stage,
         error: &herdr_client::tmux_daemon::Error,
     ) -> Result<(), Error> {
+        if let Some(done) = self.open_over_the_limit(&stage, error) {
+            return done;
+        }
         let failure = reconnect::Failure::of(error);
         // ssh's own words for a saved machine it could not reach, for the
         // setup guide; this Mac's daemon has none.
