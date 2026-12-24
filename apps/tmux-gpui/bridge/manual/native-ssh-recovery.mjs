@@ -97,7 +97,15 @@ try {
   mkdirSync(serviceHome);
   writeFileSync(
     join(serviceHome, "service.stderr.log"),
-    `accepted ${daemon.authToken}\nError: port 4111 is taken\n`,
+    [
+      { level: "warn", msg: `accepted ${daemon.authToken}`, cookie: "a field" },
+      { level: "error", msg: "port 4111 is taken" },
+    ]
+      .map((line) =>
+        JSON.stringify({ ts: "2026-10-25T02:03:04.567Z", component: "daemon-lifecycle", ...line }),
+      )
+      .concat("Error: some other text", "")
+      .join("\n"),
   );
   // A key the server does not know, and a host key ssh does not expect.
   const extra = join(root, "extra");

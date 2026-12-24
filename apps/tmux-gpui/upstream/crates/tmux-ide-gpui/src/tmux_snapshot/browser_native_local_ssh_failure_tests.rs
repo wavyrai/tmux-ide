@@ -73,7 +73,7 @@ fn explained(error: TransportError) -> DaemonError {
         error: Box::new(error),
         notice: herdr_client::tmux_ssh::Notice::read(
             &[b"channel 2: open failed: connect failed: Connection refused"],
-            b"authToken=abc\nError: tmux server lost",
+            br#"{"ts":"2026-10-25T02:03:04.567Z","level":"error","component":"tmux","msg":"authToken=abc lost","err":"private"}"#,
             &[],
         ),
     })
@@ -92,7 +92,7 @@ fn the_card_shows_what_ssh_and_the_machine_said() {
     let log = card.log.unwrap();
     assert!(log.contains("Connection refused"), "{log}");
     assert!(
-        log.contains("authToken=[redacted]\nError: tmux server lost"),
+        log.ends_with("2026-10-25T02:03:04Z error tmux: authToken=[redacted] lost"),
         "{log}"
     );
     // Another reason for the next failure replaces it all.

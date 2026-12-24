@@ -32,10 +32,14 @@ impl SshTarget {
 }
 const DISCOVER: &str = r#"export PATH="${PATH:-/usr/bin:/bin}:$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/home/linuxbrew/.linuxbrew/bin:$HOME/.npm-global/bin"; exec tmux-ide remote-daemon-info --json"#;
 /// The end of the file written last, of `set --`'s files that hold anything.
-const LOG_TAIL: &str = r#"ls -t -- "$@" 2>/dev/null | while IFS= read -r file; do if [ -f "$file" ] && [ -s "$file" ]; then tail -c 4096 "$file"; break; fi; done"#;
-/// Where a daemon that runs as a service writes, unless it says otherwise.
-const SERVICE_LOGS: &str =
-    r#""$HOME/.tmux-ide/service.stderr.log" "$HOME/.tmux-ide/service.stdout.log""#;
+const LOG_TAIL: &str = r#"ls -t -- "$@" 2>/dev/null | while IFS= read -r file; do if [ -f "$file" ] && [ -s "$file" ]; then tail -c 16384 "$file"; break; fi; done"#;
+/// Where in the home a daemon that runs as a service writes, unless it says
+/// otherwise.
+#[cfg(unix)]
+pub(super) const SERVICE_LOGS: [&str; 2] = [
+    ".tmux-ide/service.stderr.log",
+    ".tmux-ide/service.stdout.log",
+];
 
 /// `ssh`, from the PATH. A test puts its own program in its place.
 fn ssh() -> Command {
@@ -61,7 +65,9 @@ pub(super) fn resolve_command(target: &SshTarget) -> Command {
 #[cfg(unix)]
 pub(super) fn log_command(target: &SshTarget, files: &[String]) -> Command {
     let files = if files.is_empty() {
-        SERVICE_LOGS.to_owned()
+        SERVICE_LOGS
+            .map(|file| format!("\"$HOME/{file}\""))
+            .join(" ")
     } else {
         files
             .iter()

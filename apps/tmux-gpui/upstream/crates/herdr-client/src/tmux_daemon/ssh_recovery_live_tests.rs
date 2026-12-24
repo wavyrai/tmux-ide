@@ -111,10 +111,7 @@ fn notice(target: &str) -> String {
 #[ignore = "requires the owned sshd harness native-ssh-recovery.mjs"]
 fn a_stopped_daemon_shows_the_end_of_its_log() {
     harness();
-    assert_eq!(
-        notice("target"),
-        "The end of the log on that machine:\naccepted [redacted]\nError: port 4111 is taken"
-    );
+    assert_eq!(notice("target"), LOG);
 }
 #[test]
 #[ignore = "requires the owned sshd harness native-ssh-recovery.mjs"]
@@ -122,10 +119,13 @@ fn a_dead_daemon_with_a_record_shows_both_sides() {
     harness();
     assert_eq!(
         notice("target"),
-        "SSH said:\nchannel 1: open failed: connect failed: Connection refused\n\
-         The end of the log on that machine:\naccepted [redacted]\nError: port 4111 is taken"
+        format!("SSH said:\nchannel 1: open failed: connect failed: Connection refused\n{LOG}")
     );
 }
+/// What is shown of the log the harness writes: its own lines, four fields.
+const LOG: &str = "The end of the log on that machine:\n\
+    2026-10-25T02:03:04Z warn daemon-lifecycle: accepted [redacted]\n\
+    2026-10-25T02:03:04Z error daemon-lifecycle: port 4111 is taken";
 fn forwards() -> usize {
     started().iter().filter(|(_, forward)| *forward).count()
 }

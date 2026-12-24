@@ -1,6 +1,7 @@
 //! Why a connection failed, in the words of the programs that know (#936): the
 //! last lines ssh wrote, and the end of the remote daemon's log when ssh got
 //! in but the daemon did not answer. Bounded, and redacted before it is kept.
+//! Anything can end up in a log file, so only the daemon's own lines are shown.
 //! The log is only read (`tail`); nothing on the machine is started.
 use super::{
     ConnectionError, DiscoveryError, Error, RemoteDescriptor, RemoteFailure, SshTarget,
@@ -19,7 +20,10 @@ const SSH_LINES: usize = 5;
 const LOG_LINES: usize = 12;
 /// The longest line kept, in characters.
 const LINE: usize = 240;
-/// How much of ssh's stderr is kept, and of the log read.
+/// The longest component of a log line and the longest path of a log.
+const COMPONENT: usize = 40;
+const PATH: usize = 240;
+/// How much of ssh's stderr is kept.
 pub(super) const TAIL: usize = 4096;
 /// A log read has its own bound: the connection's may have run out.
 const LOG_LIMIT: Duration = Duration::from_secs(3);
@@ -31,13 +35,20 @@ const LOG_FRESH: Duration = Duration::from_secs(60);
 #[derive(Clone, Default, PartialEq, Eq)]
 pub struct Notice {
     ssh: Vec<String>,
-    log: Vec<String>,
+    log: Log,
+}
+/// The end of the remote daemon's log, as far as it may be shown.
+#[derive(Clone, Default, PartialEq, Eq)]
+struct Log {
+    lines: Vec<String>,
+    /// Where it is, when it holds none of the daemon's own lines.
+    at: Option<String>,
 }
 impl fmt::Debug for Notice {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Notice")
             .field("ssh_lines", &self.ssh.len())
-            .field("log_lines", &self.log.len())
+            .field("log_lines", &self.log.lines.len())
             .finish()
     }
 }
@@ -47,11 +58,16 @@ impl Notice {
         let mut parts = Vec::new();
         for (title, lines) in [
             ("SSH said:", &self.ssh),
-            ("The end of the log on that machine:", &self.log),
+            ("The end of the log on that machine:", &self.log.lines),
         ] {
             if !lines.is_empty() {
                 parts.push(format!("{title}\n{}", lines.join("\n")));
             }
+        }
+        if let Some(at) = &self.log.at {
+            parts.push(format!(
+                "The log on that machine may say why. Read it there: {at}"
+            ));
         }
         parts.join("\n")
     }
@@ -65,11 +81,14 @@ impl Notice {
         ssh.drain(..ssh.len().saturating_sub(SSH_LINES));
         Self {
             ssh,
-            log: lines(log, LOG_LINES, known),
+            log: Log {
+                lines: entries(log, known),
+                at: None,
+            },
         }
     }
     pub(super) fn is_empty(&self) -> bool {
-        self.ssh.is_empty() && self.log.is_empty()
+        self.ssh.is_empty() && self.log == Log::default()
     }
 }
 
@@ -137,11 +156,7 @@ fn lines(bytes: &[u8], count: usize, known: &[&str]) -> Vec<String> {
         if lines.len() == count {
             break;
         }
-        let line = redact::line(line, known);
-        let line = match line.trim().char_indices().nth(LINE) {
-            Some((end, _)) => format!("{}…", &line.trim()[..end]),
-            None => line.trim().to_owned(),
-        };
+        let line = capped(&redact::line(line, known), LINE);
         // ssh says the same thing for every connection its forward refused.
         if !line.is_empty() && !lines.contains(&line) {
             lines.push(line);
@@ -151,29 +166,66 @@ fn lines(bytes: &[u8], count: usize, known: &[&str]) -> Vec<String> {
     lines
 }
 
-type Logs = Mutex<Vec<(String, Instant, Vec<String>)>>;
+fn capped(text: &str, limit: usize) -> String {
+    let text = text.trim();
+    match text.char_indices().nth(limit) {
+        Some((end, _)) => format!("{}…", &text[..end]),
+        None => text.to_owned(),
+    }
+}
+/// The last lines the daemon's logger wrote (`packages/daemon/src/lib/log.ts`).
+/// Of each only the time, the level, the component and the message; every
+/// other field, and every other line, may hold anything and is dropped.
+fn entries(bytes: &[u8], known: &[&str]) -> Vec<String> {
+    let mut entries: Vec<String> = String::from_utf8_lossy(bytes)
+        .split('\n')
+        .rev()
+        .filter_map(|line| entry(line, known))
+        .take(LOG_LINES)
+        .collect();
+    entries.reverse();
+    entries
+}
+fn entry(line: &str, known: &[&str]) -> Option<String> {
+    let line: serde_json::Value = serde_json::from_str(line).ok()?;
+    let field = |name: &str| line.get(name)?.as_str();
+    let at = chrono::DateTime::parse_from_rfc3339(field("ts")?).ok()?;
+    let level = field("level")?;
+    if !["debug", "info", "warn", "error"].contains(&level) {
+        return None;
+    }
+    let component = capped(&redact::line(field("component")?, known), COMPONENT);
+    let message = capped(&redact::line(field("msg")?, known), LINE);
+    Some(format!(
+        "{} {level} {component}: {message}",
+        at.to_utc().format("%Y-%m-%dT%H:%M:%SZ")
+    ))
+}
+
+type Logs = Mutex<Vec<(String, Instant, Log)>>;
 static LOGS: Logs = Mutex::new(Vec::new());
-/// The end of the daemon's log on `target`, read over ssh; empty when there is
-/// none, or it can't be read in time.
+/// The end of the daemon's log on `target`, read over ssh, or where it is when
+/// nothing in it is the daemon's own; empty when there is none, or it can't be
+/// read in time.
 fn log(
     target: &SshTarget,
     descriptor: Option<&RemoteDescriptor>,
     known: &[&str],
     cancelled: &AtomicBool,
-) -> Vec<String> {
-    let recent = |logs: &mut Vec<(String, Instant, Vec<String>)>| {
+) -> Log {
+    let recent = |logs: &mut Vec<(String, Instant, Log)>| {
         logs.retain(|(_, at, _)| at.elapsed() < LOG_FRESH);
         logs.iter()
             .find(|(known, ..)| known == target.as_str())
-            .map(|(_, _, lines)| lines.clone())
+            .map(|(_, _, log)| log.clone())
     };
-    if let Some(lines) = recent(&mut LOGS.lock().unwrap_or_else(PoisonError::into_inner)) {
-        return lines;
+    if let Some(log) = recent(&mut LOGS.lock().unwrap_or_else(PoisonError::into_inner)) {
+        return log;
     }
     let files = descriptor.and_then(RemoteDescriptor::log_files);
     if files.as_ref().is_some_and(Vec::is_empty) {
         // This daemon says it writes no file.
-        return Vec::new();
+        return Log::default();
     }
     let read = discovery::execute(
         command::log_command(target, files.as_deref().unwrap_or_default()),
@@ -182,14 +234,32 @@ fn log(
         &mut discovery::Diagnostics::default(),
     );
     if cancelled.load(Ordering::Acquire) {
-        return Vec::new();
+        return Log::default();
     }
     // A read that failed counts too: it may have hung for the whole limit.
-    let lines = read.map_or_else(|_| Vec::new(), |bytes| lines(&bytes, LOG_LINES, known));
+    let bytes = read.unwrap_or_default();
+    let lines = entries(&bytes, known);
+    let log = Log {
+        at: (lines.is_empty() && !bytes.is_empty()).then(|| place(files.as_deref())),
+        lines,
+    };
     let mut logs = LOGS.lock().unwrap_or_else(PoisonError::into_inner);
     logs.retain(|(known, ..)| known != target.as_str());
-    logs.push((target.as_str().to_owned(), Instant::now(), lines.clone()));
-    lines
+    logs.push((target.as_str().to_owned(), Instant::now(), log.clone()));
+    log
+}
+/// The files a log was read from, for a person to open there.
+fn place(files: Option<&[String]>) -> String {
+    match files {
+        Some(files) => files
+            .iter()
+            .map(|file| capped(&redact::visible(file), PATH))
+            .collect::<Vec<_>>()
+            .join(" or "),
+        None => command::SERVICE_LOGS
+            .map(|file| format!("~/{file}"))
+            .join(" or "),
+    }
 }
 
 #[cfg(test)]
