@@ -91029,7 +91029,10 @@ function writeAppSettings(next) {
   mkdirSync25(dirname36(path2), { recursive: true });
   const tmp = `${path2}.${process.pid}.${Date.now()}.tmp`;
   writeFileSync22(tmp, `${JSON.stringify(normalizeSettings(next), null, 2)}
-`, "utf-8");
+`, {
+    encoding: "utf-8",
+    mode: 384
+  });
   renameSync16(tmp, path2);
 }
 var DEFAULT_SETTINGS;
