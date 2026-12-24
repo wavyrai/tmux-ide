@@ -5967,6 +5967,7 @@ dependencies = [
  "objc2-core-foundation",
  "objc2-core-video",
  "objc2-foundation 0.3.2",
+ "proc-macro2",
  "raw-window-handle",
  "rustix",
  "serde",

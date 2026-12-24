@@ -294,3 +294,10 @@ show/hide, search and New session; Home is the sidebar's first row. The titlebar
 New window button, `create_window_from_strip`, the queue-error helper it used and
 the titlebar tab controls are removed; New Window stays in the menu bar (Cmd-T).
 Sidebar rows carry accessibility roles, labels and selection.
+
+## Spacing names and their check (#1027, 2026-12-24)
+
+`src/lattice.rs` holds the app's seven spacing values. Its test, `lattice/check.rs`,
+reads the app's source and fails on a padding, margin or gap that isn't one of them.
+`lattice/unmoved.txt` lists what isn't moved yet. `proc-macro2`, already in the build
+for every derive, becomes a test dependency to read Rust tokens. No screen changes.

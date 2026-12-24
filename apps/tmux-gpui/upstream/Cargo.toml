@@ -48,6 +48,8 @@ image                = { default-features = false, features = ["gif", "jpeg", "p
 usvg                 = { default-features = false, version = "=0.46.0" }
 # Helix's fzf-style scorer behind the command palette.
 nucleo-matcher       = "0.3.1"
+# Already in the build for every derive; tests read the app's source with it.
+proc-macro2          = { features = ["span-locations"], version = "1" }
 objc2                = "0.6.4"
 objc2-app-kit        = { default-features = false, features = ["NSApplication", "NSDockTile", "NSEvent", "NSImage", "NSImageRep", "NSPasteboard", "NSResponder", "NSTextInputContext", "NSView", "std"], version = "0.3.2" }
 objc2-foundation     = { default-features = false, features = ["NSBundle", "NSData", "NSError", "NSProcessInfo", "NSString", "std"], version = "0.3.2" }
