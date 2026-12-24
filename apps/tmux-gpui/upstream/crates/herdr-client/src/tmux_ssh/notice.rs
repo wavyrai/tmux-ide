@@ -8,7 +8,10 @@ use super::{
 };
 use std::{
     fmt,
-    sync::{Mutex, PoisonError, atomic::AtomicBool},
+    sync::{
+        Mutex, PoisonError,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -178,10 +181,11 @@ fn log(
         Instant::now() + LOG_LIMIT,
         &mut discovery::Diagnostics::default(),
     );
-    let Ok(bytes) = read else {
+    if cancelled.load(Ordering::Acquire) {
         return Vec::new();
-    };
-    let lines = lines(&bytes, LOG_LINES, known);
+    }
+    // A read that failed counts too: it may have hung for the whole limit.
+    let lines = read.map_or_else(|_| Vec::new(), |bytes| lines(&bytes, LOG_LINES, known));
     let mut logs = LOGS.lock().unwrap_or_else(PoisonError::into_inner);
     logs.retain(|(known, ..)| known != target.as_str());
     logs.push((target.as_str().to_owned(), Instant::now(), lines.clone()));

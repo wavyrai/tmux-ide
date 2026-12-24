@@ -15,7 +15,7 @@ fn credentials_go_and_the_rest_of_the_line_stays() {
         ),
         (
             "Authorization: Bearer abc.def ok".into(),
-            "Authorization: [redacted] ok",
+            "Authorization: [redacted]",
         ),
         (
             "sent Bearer abc.def, retry".into(),
@@ -51,6 +51,66 @@ fn credentials_go_and_the_rest_of_the_line_stays() {
         ),
     ] {
         assert_eq!(line(&text, &[]), shown);
+    }
+}
+/// The review of 9d30f1c16: a header's value is a secret to its end, a quoted
+/// one to its closing quote, whatever stands between.
+#[test]
+fn headers_quoted_values_and_query_keys_go_whole() {
+    for (text, shown) in [
+        ("Cookie: a=b; sid=SECRET", "Cookie: [redacted]"),
+        ("set-cookie: sid=SECRET; Path=/", "set-cookie: [redacted]"),
+        ("Authorization: token SECRET", "Authorization: [redacted]"),
+        (
+            r#"> proxy-authorization: Digest username="me", response="SECRET""#,
+            "> proxy-authorization: [redacted]",
+        ),
+        (
+            "authorization = Negotiate SECRET==",
+            "authorization = [redacted]",
+        ),
+        ("X-Api-Key: two SECRET", "X-Api-Key: [redacted]"),
+        (
+            r#"{"authorization":"Digest a, SECRET","port":4111}"#,
+            r#"{"authorization":"[redacted]","port":4111}"#,
+        ),
+        (
+            r#"{"msg":"{\"cookie\":\"a=b; SECRET\",\"a\":1}"}"#,
+            r#"{"msg":"{\"cookie\":\"[redacted]\",\"a\":1}"}"#,
+        ),
+        (
+            r#"password="two SECRET" next"#,
+            r#"password="[redacted]" next"#,
+        ),
+        ("password='two SECRET' next", "password='[redacted]' next"),
+        (r#"secret="a\"SECRET" next"#, r#"secret="[redacted]" next"#),
+        (
+            r#"password="never closed SECRET"#,
+            r#"password="[redacted]"#,
+        ),
+        ("GET /x?key=SECRET&a=1", "GET /x?key=[redacted]&a=1"),
+        ("GET /x?a=1&oauth=SECRET#f", "GET /x?a=1&oauth=[redacted]#f"),
+        (
+            "GET /x?sig_signature=SEC,RET",
+            "GET /x?sig_signature=[redacted]",
+        ),
+        ("bearer: SECRET", "bearer: [redacted]"),
+        (
+            "run --password 'two SECRET' now",
+            "run --password '[redacted]' now",
+        ),
+        ("run --api-key=SECRET now", "run --api-key=[redacted] now"),
+        ("sent Basic U0VDUkVUOg==", "sent Basic [redacted]"),
+        ("sent Bearer S:E*C'", "sent Bearer [redacted]'"),
+        // Words about a credential are not one.
+        (
+            "Host key verification failed.",
+            "Host key verification failed.",
+        ),
+        ("the token expired", "the token expired"),
+        ("key: enter", "key: enter"),
+    ] {
+        assert_eq!(line(text, &[]), shown, "{text}");
     }
 }
 #[test]

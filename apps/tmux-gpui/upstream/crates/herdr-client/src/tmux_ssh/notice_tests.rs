@@ -118,6 +118,51 @@ fn a_forward_that_never_gets_ready_shows_what_ssh_and_the_daemon_said() {
     assert_eq!(machine.connect().notice(), error.notice());
     assert_eq!(machine.calls(), calls + 2);
 }
+/// A log that can't be read, or says nothing, is not asked for again within a
+/// minute: a read that hangs costs a try 3 s.
+#[test]
+fn a_failed_log_read_is_remembered_and_a_hanging_one_is_cut_off() {
+    let missing = r#"{"version":1,"error":{"code":"daemon-missing"}}"#;
+    let hangs = Machine::new(missing, "exit 1");
+    // Only the log is slow: the discovery command names tmux-ide.
+    let ssh = std::fs::read_to_string(hangs.root.join("ssh")).unwrap();
+    hangs.write(
+        "ssh",
+        &ssh.replacen(
+            "if [ -n",
+            "case \"$last\" in *remote-daemon-info*) ;; *) exec sleep 30;; esac\nif [ -n",
+            1,
+        ),
+    );
+    let started = Instant::now();
+    assert!(hangs.connect().notice().is_none());
+    let took = started.elapsed();
+    assert!(
+        took >= Duration::from_millis(2_500),
+        "gave up after {took:?}"
+    );
+    assert!(took < Duration::from_secs(8), "waited {took:?}");
+    let empty = Machine::new(missing, "exit 1");
+    empty.connect();
+    for (machine, name) in [(&hangs, "a hanging log"), (&empty, "an empty log")] {
+        for _ in 0..3 {
+            machine.connect();
+        }
+        assert_eq!(machine.calls(), 4 + 1, "{name} was read again");
+    }
+    assert!(started.elapsed() < took + Duration::from_secs(3));
+}
+/// Going away while the log is read says nothing about the log.
+#[test]
+fn a_cancelled_log_read_is_not_remembered() {
+    let machine = Machine::new("", "exit 1");
+    machine.write(".tmux-ide/service.stderr.log", "stopped\n");
+    command::fake::set(Some(machine.root.join("ssh")));
+    let read = |cancelled| log(&machine.target, None, &[], &AtomicBool::new(cancelled));
+    assert!(read(true).is_empty());
+    assert_eq!(read(false), ["stopped"]);
+    command::fake::set(None);
+}
 /// No daemon runs there: the service's own log, and nothing is started.
 #[test]
 fn a_machine_without_a_daemon_shows_the_service_log() {
