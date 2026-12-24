@@ -6,17 +6,14 @@
  * the same session or window. It lives in the tmux server because it has to
  * outlast every tmux-ide process, and dies with what it describes.
  */
+import {
+  SAVED_STATUS_OPTION,
+  SHOWS_CHROME_FORMAT,
+  STATUS_OPTION,
+} from "../../lib/chrome-front-door.ts";
 import { PANE_CHROME_BORDER_FORMAT } from "../../lib/pane-chrome.ts";
 
-/** Per-session user option holding the pre-rendered status-bar string. */
-export const STATUS_OPTION = "@tmux_ide_status";
-
-/**
- * Whether a session shows tmux-ide's status bar, as a tmux format: `1` or `0`.
- * `@tmux_ide_adopted` cannot answer that. The app sets it on every session
- * it opens or creates, to have it watched; only `adopt` draws in the session.
- */
-export const SHOWS_CHROME_FORMAT = `#{m:*${STATUS_OPTION}*,#{status-format[1]}}`;
+export { SHOWS_CHROME_FORMAT, STATUS_OPTION };
 
 /**
  * `value` is what adopt writes. Every release since `adopt` exists wrote these
@@ -36,7 +33,7 @@ const statusRow: Override = {
 };
 
 export const SESSION_OVERRIDES: readonly Override[] = [
-  { option: "status", value: "2", saved: "@tmux_ide_saved_status" },
+  { option: "status", value: "2", saved: SAVED_STATUS_OPTION },
   { option: "status-interval", value: "2", saved: "@tmux_ide_saved_status_interval" },
   statusRow,
   // Status-line clicks need mouse mode ON. NOTE: this also changes scroll

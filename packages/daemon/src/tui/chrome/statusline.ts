@@ -37,10 +37,10 @@ import { maybeOfferIntegrationPopup } from "../integrations/offer.ts";
 import { kittyEscapeFor, kittyUserKeyIndex, kittyUserKeyName } from "./kitty-keys.ts";
 import {
   ADOPTED_OPTION,
+  anySessionShowsChrome,
   clearPaneChips,
   clearPaneChromeWindows,
   enforcePaneChromeWindows,
-  listAdoptedSessions,
   seedSessionStatus,
   startUpdaterIfNeeded,
   STATUS_OPTION,
@@ -550,10 +550,11 @@ export function unadoptSession(session: string): void {
   // The popup key, the status-click router, the right-click menus and every
   // Alt/prefix key are SERVER-wide binds. Another session on this server that
   // is still adopted keeps using them, so they go only with the last adopted
-  // session (this session's marker is already gone above). A probe that fails
-  // reads as "none left", as before. Best-effort so a missing bind (already
-  // unadopted) doesn't throw. Unbind the SAME configured keys adopt bound.
-  if (listAdoptedSessions().length > 0) return;
+  // session (this session's marker is already gone above); one the app only
+  // opened does not count. A probe that fails reads as "none left", as before.
+  // Best-effort so a missing bind (already unadopted) doesn't throw. Unbind
+  // the SAME configured keys adopt bound.
+  if (anySessionShowsChrome()) return;
   const keys = getAppConfig().keys;
   // The mouse binds (status-click router + the two right-click menu openers).
   for (const undo of [

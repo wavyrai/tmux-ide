@@ -18253,11 +18253,14 @@ function updaterProbeArgv() {
 function updaterSpawnArgv() {
   return ["new-session", "-d", "-s", UPDATER_SESSION, "exec tmux-ide chrome-updater"];
 }
-var ADOPTED_OPTION, UPDATER_SESSION;
+var ADOPTED_OPTION, STATUS_OPTION, SAVED_STATUS_OPTION, SHOWS_CHROME_FORMAT, UPDATER_SESSION;
 var init_chrome_front_door = __esm({
   "packages/daemon/src/lib/chrome-front-door.ts"() {
     "use strict";
     ADOPTED_OPTION = "@tmux_ide_adopted";
+    STATUS_OPTION = "@tmux_ide_status";
+    SAVED_STATUS_OPTION = "@tmux_ide_saved_status";
+    SHOWS_CHROME_FORMAT = `#{||:#{${SAVED_STATUS_OPTION}},#{m:??align=left???${STATUS_OPTION}?,#{status-format[1]}}}`;
     UPDATER_SESSION = "_tmux-ide-chrome";
   }
 });
@@ -19036,20 +19039,19 @@ function overrideWindowOptions(run, windowId) {
   save(run, scope2, WINDOW_OVERRIDES, borderFormat);
   for (const { option, value } of WINDOW_OVERRIDES) write(run, scope2, option, value);
 }
-var STATUS_OPTION, SHOWS_CHROME_FORMAT, statusRow, SESSION_OVERRIDES, borderFormat, WINDOW_OVERRIDES, readTmux, sessionScope, windowScope, ownEntries, FIRST_ROW, FIRST_ROW_COPY, copyRecord, WINDOW_BORDER_FIELDS, windowWasDrawn, restoreWindowOptions;
+var statusRow, SESSION_OVERRIDES, borderFormat, WINDOW_OVERRIDES, readTmux, sessionScope, windowScope, ownEntries, FIRST_ROW, FIRST_ROW_COPY, copyRecord, WINDOW_BORDER_FIELDS, windowWasDrawn, restoreWindowOptions;
 var init_saved_options = __esm({
   "packages/daemon/src/tui/chrome/saved-options.ts"() {
     "use strict";
+    init_chrome_front_door();
     init_pane_chrome();
-    STATUS_OPTION = "@tmux_ide_status";
-    SHOWS_CHROME_FORMAT = `#{m:*${STATUS_OPTION}*,#{status-format[1]}}`;
     statusRow = {
       option: "status-format[1]",
       value: `#[align=left]#{${STATUS_OPTION}}`,
       saved: "@tmux_ide_saved_status_format_1"
     };
     SESSION_OVERRIDES = [
-      { option: "status", value: "2", saved: "@tmux_ide_saved_status" },
+      { option: "status", value: "2", saved: SAVED_STATUS_OPTION },
       { option: "status-interval", value: "2", saved: "@tmux_ide_saved_status_interval" },
       statusRow,
       // Status-line clicks need mouse mode ON. NOTE: this also changes scroll
@@ -19813,7 +19815,7 @@ function unadoptSession(session) {
   for (const argv of unadoptOptionCommands(session)) runTmux(argv);
   clearPaneChromeWindows([session]);
   clearPaneChips(session);
-  if (listAdoptedSessions().length > 0) return;
+  if (anySessionShowsChrome()) return;
   const keys = getAppConfig().keys;
   for (const undo of [
     statusClickUnbindCommand(),
@@ -20777,6 +20779,7 @@ __export(updater_exports, {
   UPDATER_SESSION: () => UPDATER_SESSION,
   UPDATER_UNREACHABLE_EXIT_TICKS: () => UPDATER_UNREACHABLE_EXIT_TICKS,
   adoptedSessionsFrom: () => adoptedSessionsFrom,
+  anySessionShowsChrome: () => anySessionShowsChrome,
   clearPaneChips: () => clearPaneChips,
   clearPaneChromeWindows: () => clearPaneChromeWindows,
   createUnreachableCounter: () => createUnreachableCounter,
@@ -20815,6 +20818,17 @@ function listAdoptedSessions() {
     return raw ? adoptedSessionsFrom(raw.split("\n")) : [];
   } catch {
     return [];
+  }
+}
+function anySessionShowsChrome() {
+  try {
+    return readTmux(runTmux, [
+      "list-sessions",
+      "-F",
+      `#{&&:#{${ADOPTED_OPTION}},${SHOWS_CHROME_FORMAT}}`
+    ]).split("\n").includes("1");
+  } catch {
+    return false;
   }
 }
 function paneChromeWindowTargetsFrom(lines, adoptedSessions, redraw = false) {

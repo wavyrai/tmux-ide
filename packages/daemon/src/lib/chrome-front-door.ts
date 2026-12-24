@@ -1,6 +1,21 @@
 /** Engine-owned tmux facts used to enroll a session in chrome observation. */
 export const ADOPTED_OPTION = "@tmux_ide_adopted";
 
+/** Per-session option holding the pre-rendered status bar. */
+export const STATUS_OPTION = "@tmux_ide_status";
+
+/** The session's own `status`, saved by `adopt` for as long as it is adopted. */
+export const SAVED_STATUS_OPTION = "@tmux_ide_saved_status";
+
+/**
+ * Whether `adopt` drew in a session, as a tmux format: `1` or `0`.
+ * {@link ADOPTED_OPTION} cannot answer that. The app sets it on every session
+ * it opens or creates, to have it watched. Releases up to 2.9.32 saved nothing,
+ * so there the second row counts; the `?` stand for its `#[`, `]#{` and `}`.
+ */
+export const SHOWS_CHROME_FORMAT =
+  `#{||:#{${SAVED_STATUS_OPTION}},` + `#{m:??align=left???${STATUS_OPTION}?,#{status-format[1]}}}`;
+
 /** Hidden internal session that hosts the updater loop. */
 export const UPDATER_SESSION = "_tmux-ide-chrome";
 

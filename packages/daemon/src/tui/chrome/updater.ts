@@ -120,6 +120,24 @@ export function listAdoptedSessions(): string[] {
 }
 
 /**
+ * Whether a session on this server has the chrome `adopt` draws, as opposed to
+ * one the app only opened or created. Never throws.
+ */
+export function anySessionShowsChrome(): boolean {
+  try {
+    return readTmux(runTmux, [
+      "list-sessions",
+      "-F",
+      `#{&&:#{${ADOPTED_OPTION}},${SHOWS_CHROME_FORMAT}}`,
+    ])
+      .split("\n")
+      .includes("1");
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Parse the single fleet-wide window probe into windows of sessions that show
  * tmux-ide's chrome and miss its pane title row. A window drawn before that
  * has no title row now was changed by the user: it is left out, unless

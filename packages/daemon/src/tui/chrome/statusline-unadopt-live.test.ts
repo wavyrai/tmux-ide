@@ -9,11 +9,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
+const stopUpdater = vi.hoisted(() => vi.fn());
 vi.mock("./updater.ts", async (importActual) => ({
   ...(await importActual<typeof import("./updater.ts")>()),
   seedSessionStatus: () => {},
   startUpdaterIfNeeded: () => {},
-  stopUpdater: () => {},
+  stopUpdater,
 }));
 vi.mock("./welcome.ts", () => ({ maybeShowWelcomePopup: () => {} }));
 vi.mock("../../lib/app-config.ts", async (importActual) => {
@@ -71,6 +72,27 @@ describe("unadopting one of two adopted sessions on a server", () => {
 
     unadoptSession("api");
     expect(rootKeys()).not.toMatch(clickKey);
+  });
+
+  it("removes them with the last adopted session, whatever the app has open", () => {
+    const clickKey = new RegExp(`-T root\\s+${STATUS_CLICK_KEY}\\s`, "u");
+    tmux("new-session", "-d", "-s", "app-opened", "exec sleep 600");
+    tmux("set-option", "-t", "app-opened", ADOPTED_OPTION, "1");
+    adoptSession("web");
+    adoptSession("api");
+    // Adopted all the same when the user put a row of their own in place.
+    tmux("set-option", "-t", "api", "status-format[1]", "MY CLOCK");
+    stopUpdater.mockClear();
+    unadoptSession("web");
+    expect(rootKeys()).toMatch(clickKey);
+    expect(stopUpdater).not.toHaveBeenCalled();
+
+    unadoptSession("api");
+    expect(rootKeys()).not.toMatch(clickKey);
+    expect(stopUpdater).toHaveBeenCalledOnce();
+    expect(tmux("show-options", "-t", "app-opened")).toBe(`${ADOPTED_OPTION} 1\n`);
+    tmux("kill-session", "-t", "app-opened");
+    tmux("set-option", "-u", "-t", "api", "status-format");
   });
 });
 
@@ -276,8 +298,10 @@ describe("unadopting a session whose options were the user's own (#548)", () => 
     tmux("set-option", "-t", "older-off", ADOPTED_OPTION, "1");
     tmux("set-option", "-w", "-t", window, "pane-border-status", "off");
     tmux("set-option", "-w", "-t", window, "pane-border-format", PANE_CHROME_BORDER_FORMAT);
+    const added = tmux("new-window", "-dP", "-F", "#{window_id}", "-t", "older-off").trim();
     enforcePaneChromeWindows(["older-off"]);
     expect(tmux("show-options", "-wv", "-t", window, "pane-border-status")).toBe("off\n");
+    expect(tmux("show-options", "-wv", "-t", added, "pane-border-status")).toBe("top\n");
   });
 
   it("keeps the user's formats that only mention tmux-ide's options", () => {
