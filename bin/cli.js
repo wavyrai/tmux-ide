@@ -104813,6 +104813,9 @@ function shouldBroadcastGenericActionComplete(actionName, result2, unchangedAppW
   if (unchangedAppWindowMutation) return false;
   return !(isSemanticMultiplexerActionName(actionName) && WorkspaceMultiplexerMutationResultSchemaZ.safeParse(result2).success);
 }
+function broadcastResult(actionName, result2) {
+  return actionName === "app.setRemoteAccess" ? AppSetRemoteAccessResultZ.pick({ enabled: true }).parse(result2) : result2;
+}
 function resourceChangesForAction(actionName, result2) {
   if (actionName === "workspace.session.create") {
     const mutation = WorkspaceSessionCreateResultSchemaZ.safeParse(result2);
@@ -105051,7 +105054,7 @@ function createActionDispatcher(deps2 = {}) {
       unchangedAppWindowMutation
     )) {
       try {
-        broadcast(actionName, outputParsed.data);
+        broadcast(actionName, broadcastResult(actionName, outputParsed.data));
       } catch (err) {
         console.error("[actions] broadcast failed:", err);
       }

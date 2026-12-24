@@ -10,6 +10,10 @@ tmux:
 - `tmux-ide unadopt` puts back the status bar, mouse and pane border values you had set on the session and its windows, instead of clearing them (#548). It also no longer leaves the session with an empty status bar.
 - `tmux-ide restore` adds the status bar only to sessions that had it.
 
+Daemon:
+
+- Turning on remote access returns its token only to the caller. Until now, the `action.complete` event on `/ws/events` carried it to every connected client.
+
 ## 2.9.32
 
 Many panes (Mac app 0.1.26 with daemon 2.9.32):
