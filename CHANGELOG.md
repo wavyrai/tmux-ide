@@ -7,12 +7,17 @@ All notable changes to this project will be documented in this file.
 tmux:
 
 - Opening a session in the app no longer changes how it looks in plain tmux (#548). Up to 2.9.32, every window of a session you opened got `pane-border-status top` and a custom `pane-border-format`, and they stayed after the daemon stopped. Now opening sets only `@tmux_ide_*` and `@ide_*` labels, which tmux shows nowhere. Sessions created in the app no longer get the pane title row either; `tmux-ide adopt` still adds it. An update doesn't remove borders that are already there: run `tmux-ide unadopt <session>` for that.
-- `tmux-ide unadopt` puts back the status bar, mouse and pane border values you had set on the session and its windows, instead of clearing them (#548). It also no longer leaves the session with an empty status bar.
-- `tmux-ide restore` adds the status bar only to sessions that had it.
+- `tmux-ide unadopt` puts back the status bar, mouse and pane border values you had set on the session and its windows, instead of clearing them (#548). That includes what you changed between two adopts, and it no longer depends on the locale of the shell. It also no longer leaves the session with an empty status bar.
+- `tmux-ide adopt` keeps your normal status bar in the first row. Until now that row went blank.
+- Pane borders you turn off in a window of an adopted session stay off. Until now they came back within seconds.
+- Unadopting the last adopted session removes the server-wide chrome keys and stops the background updater, also when the app has opened other sessions. Until now those counted as adopted. Notifications and the event log then pause until the next adopt, or the next session or agent created in the app.
+- A background updater left running by another version is replaced when the daemon starts and on `tmux-ide adopt`. The one from 2.9.32 would go on drawing pane borders in sessions you open. If no session is adopted, the daemon stops it without starting a new one.
+- `tmux-ide restore` adds the status bar only to sessions that had it. Snapshots from 2.9.32 or earlier don't say which those are: restoring one still adds it to every session that was adopted, or opened or created in the app.
 
 Daemon:
 
 - Turning on remote access returns its token only to the caller. Until now, the `action.complete` event on `/ws/events` carried it to every connected client.
+- `app-settings.json`, which holds that token, is readable only by you (mode 0600). A file from an earlier version keeps mode 0644 until remote access settings are next written.
 
 ## 2.9.32
 

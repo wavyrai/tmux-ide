@@ -80,6 +80,11 @@ Opening a session also changes two settings of the whole tmux server, which stay
 until that server exits: a global `history-limit` below 10,000 is raised to
 10,000, and new panes get `TMUX_IDE_GRAPHICS=kitty` in their environment.
 
+While the daemon runs, the tmux server also has a global `after-send-keys` and a
+global `after-capture-pane` hook of tmux-ide's, whether or not a session is open.
+They tell the app when something types into a pane or reads it. They are added
+beside your own hooks, and go when the daemon stops normally.
+
 Up to 2.9.32, opening a session also turned on `pane-border-status top` with a
 custom `pane-border-format` in each of its windows. Those stay after an update.
 `tmux-ide unadopt <session>`, run on that machine, removes them.
