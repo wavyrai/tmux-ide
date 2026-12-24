@@ -361,13 +361,16 @@ describe("unadopting a session whose options were the user's own (#548)", () => 
     });
 
     it("stays blank where the session's own rows leave it blank", () => {
-      start("blank-row", 1);
-      tmux("set-option", "-t", "blank-row", "status-format[1]", "second");
-      adoptSession("blank-row");
-      adoptSession("blank-row");
-      expect(first("blank-row")).toBe("");
-      unadoptSession("blank-row");
-      expect(first("blank-row")).toBe("");
+      for (const own of ["status-format[1]", "status-format[2]"]) {
+        start("blank-row", 1);
+        tmux("set-option", "-t", "blank-row", own, "mine");
+        adoptSession("blank-row");
+        adoptSession("blank-row");
+        expect(first("blank-row")).toBe("");
+        unadoptSession("blank-row");
+        expect(tmux("show-options", "-t", "blank-row")).toBe(`${own} mine\n`);
+        tmux("kill-session", "-t", "blank-row");
+      }
     });
 
     it("comes back in a session an older release adopted", () => {
