@@ -70,7 +70,9 @@ async function fixture(panes: number, directory = "a-project-directory-of-usual-
   if (registration.state !== "online") throw new Error("owner offline");
   const { serverId, generation } = registration;
   const owner = manager.current({ serverId, generation });
-  const { liveSessionId } = (await owner.catalog())[0]!;
+  const { liveSessionId } = (await owner.catalog()).find(
+    ({ sessionName }) => sessionName === "big",
+  )!;
   const attach = async () => {
     const requestId = randomUUID();
     const response = await app.request(
@@ -105,16 +107,28 @@ async function fixture(panes: number, directory = "a-project-directory-of-usual-
 describe.skipIf(!found).sequential("the first open of a session", () => {
   // Counted, not timed: a process costs 4 to 13 ms, whatever the machine's load,
   // and before settings were batched this open started more than 330.
-  it("starts at most 20 tmux processes for 60 panes", async () => {
-    const { attach, counter, run } = await fixture(60);
-    const { result, processes } = await counter.during(attach);
-    expect(result.status).toBe(200);
-    expect(result.body.issue.status).toBe("issued");
-    expect(result.body.inventory.semanticPaneIds).toHaveLength(60);
+  //
+  // The open itself takes 18. Two things add to that on a slow machine, and
+  // neither belongs to it: the daemon looks after its hooks one second after it
+  // starts (left out below), and a viewer that did not get attached in time is
+  // attached again, for 5 more. That is rare, so one open of three without it
+  // is enough, while a step added to the open is in all three.
+  it("starts at most 18 tmux processes for 60 panes", async () => {
+    let own: string[] = [];
+    let run!: Awaited<ReturnType<typeof fixture>>["run"];
+    for (let attempt = 0; attempt < 3 && (attempt === 0 || own.length > 18); attempt += 1) {
+      const opened = await fixture(60);
+      run = opened.run;
+      const { result, processes } = await opened.counter.during(opened.attach);
+      expect(result.status).toBe(200);
+      expect(result.body.issue.status).toBe("issued");
+      expect(result.body.inventory.semanticPaneIds).toHaveLength(60);
+      own = processes.filter((line) => !line.includes("'show-hooks'"));
+    }
     expect(
-      processes.length,
-      processes.map((line) => line.replace(/^.*?start_time[^ ]* /su, "")).join("\n"),
-    ).toBeLessThanOrEqual(20);
+      own.length,
+      own.map((line) => line.replace(/^.*?start_time[^ ]* /su, "")).join("\n"),
+    ).toBeLessThanOrEqual(18);
     const stamps = run(
       ...["list-panes", "-s", "-t", "big", "-F"],
       "#{@tmux_ide_pane_id} #{@tmux_ide_window_id} #{@ide_type} #{@ide_role} #{@ide_name} #{@tmux_ide_source_credential_v1}",
@@ -145,4 +159,57 @@ describe.skipIf(!found).sequential("the first open of a session", () => {
     expect(opened.body.inventory.semanticPaneIds).toHaveLength(256);
     expect(opened.body.issue.status).toBe("issued");
   }, 120_000);
+
+  // An unopened session has unstamped panes, so the server-wide catalog has an
+  // issue and only the session's own proven inventory can open it. JSON doubles
+  // a quote, so that inventory passes 128 KiB long before the pane limit.
+  it.each([
+    ["200 panes in a deep directory", 200, "deep-directory-name/".repeat(12), ""],
+    ["60 panes with 1,000 quotes for a title", 60, undefined, '"'.repeat(1_000)],
+    ["100 panes with 900-character titles", 100, undefined, "t".repeat(900)],
+  ])(
+    "opens %s beside a session that was never opened",
+    async (_name, panes, directory, title) => {
+      const { attach, run } = await fixture(panes, directory);
+      run("new-session", "-d", "-s", "unopened", "exec sleep 600");
+      if (title)
+        for (const pane of run("list-panes", "-s", "-t", "big", "-F", "#{pane_id}").split("\n"))
+          run("select-pane", "-t", pane, "-T", title);
+      const { status, body } = await attach();
+      expect(status, JSON.stringify(body)).toBe(200);
+      expect(body.issue?.status, JSON.stringify(body)).toBe("issued");
+      expect(body.inventory.semanticPaneIds).toHaveLength(panes);
+    },
+    120_000,
+  );
+
+  // Such a session cannot be opened yet; the answer has to say so, where it was
+  // an empty list of panes with status 200.
+  it.each([
+    [
+      "with a window linked twice, beside a session that was never opened",
+      ["link-window -d -s big:0 -t big:7", "new-session -d -s unopened"],
+      "missing-semantic-stamp",
+    ],
+    [
+      "with a window linked into another session",
+      ["new-session -d -s away", "link-window -d -s big:0 -t away:7"],
+      "duplicate-runtime-pane-binding",
+    ],
+    [
+      "that is grouped with another",
+      ["new-session -d -t big -s big2"],
+      "duplicate-runtime-pane-binding",
+    ],
+  ])(
+    "answers why no pane of a session %s is available",
+    async (_name, commands, reason) => {
+      const { attach, run } = await fixture(8);
+      for (const command of commands) run(...command.split(" "));
+      const { status, body } = await attach();
+      expect(status, JSON.stringify(body)).toBe(503);
+      expect(body).toEqual({ error: { code: "panes-unavailable", reason } });
+    },
+    60_000,
+  );
 });

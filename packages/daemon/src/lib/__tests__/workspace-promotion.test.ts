@@ -1114,6 +1114,44 @@ describe("WorkspacePromotionAuthority", () => {
     });
   });
 
+  it("refuses a window that kept no stamp, though tmux took the command", async () => {
+    const mock = new MockTmux();
+    const window = mock.window(mock.session("fleet-unstamped", "$1"), "@1", "main");
+    mock.pane(window, "%1", { active: true });
+    const registry = new FakeRegistry();
+    const authority = new WorkspacePromotionAuthority({
+      daemonInstanceId: DAEMON,
+      registry,
+      io: io(mock, {
+        runTmux: (args) => (args.includes("@tmux_ide_window_id") ? "" : mock.run(args)),
+      }),
+    });
+    await expect(
+      authority.promote(request(fleetSessionIdForName("fleet-unstamped"))),
+    ).rejects.toMatchObject({ context: { reason: "missing_window_stamp" } });
+    expect(registry.list()).toHaveLength(0);
+  });
+
+  it("refuses two windows that carry one stamp", async () => {
+    const mock = new MockTmux();
+    const session = mock.session("fleet-copied", "$1");
+    for (const [index, id] of ["@1", "@2"].entries()) {
+      const window = mock.window(session, id, "main");
+      window.options.set("@tmux_ide_window_id", "window.promoted.copied");
+      mock.pane(window, `%${index + 1}`, { active: true });
+    }
+    const registry = new FakeRegistry();
+    const authority = new WorkspacePromotionAuthority({
+      daemonInstanceId: DAEMON,
+      registry,
+      io: io(mock),
+    });
+    await expect(
+      authority.promote(request(fleetSessionIdForName("fleet-copied"))),
+    ).rejects.toMatchObject({ context: { reason: "inconsistent_tmux_topology" } });
+    expect(registry.list()).toHaveLength(0);
+  });
+
   it("does not publish fleet enrollment when terminal verification fails", async () => {
     const mock = new MockTmux();
     const session = mock.session("fleet-unverified", "$1");

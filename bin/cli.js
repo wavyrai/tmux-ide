@@ -43058,9 +43058,11 @@ function oncePerTurn(read) {
   return () => {
     if (held) return held.value;
     held = { value: read() };
-    setImmediate(() => {
-      held = null;
-    });
+    queueMicrotask(
+      () => process.nextTick(() => {
+        held = null;
+      })
+    );
     return held.value;
   };
 }
@@ -44171,6 +44173,10 @@ var init_workspace_promotion2 = __esm({
 
 // packages/daemon/src/lib/tmux-server-session-open.ts
 import { randomUUID as randomUUID25 } from "node:crypto";
+function sessionNameIs(name) {
+  const pattern = name.replace(/[\\*?[]/gu, "\\$&").replaceAll("#", "?").replace(/[,}]/gu, "#$&");
+  return `#{m:${pattern},#{session_name}}`;
+}
 function createNativeTmuxSessionOpener(options) {
   let disposed = false;
   let tail2 = Promise.resolve();
@@ -44219,7 +44225,7 @@ function createNativeTmuxSessionOpener(options) {
     const run = async (args, runOptions) => {
       assertOpen();
       const sentinel = `tmux-session-stale.${randomUUID25()}`;
-      const condition = `#{&&:#{==:#{session_id},${nativeSessionId}},#{==:#{session_created},${created}}}`;
+      const condition = `#{&&:#{&&:#{==:#{session_id},${nativeSessionId}},#{==:#{session_created},${created}}},${sessionNameIs(name)}}`;
       const command3 = args.map((arg) => arg === ";" ? ";" : shellEscape(arg)).join(" ");
       const stale = `display-message -p '${sentinel}'`;
       const output = await options.run(
@@ -76797,7 +76803,7 @@ function viewport(cols, rows) {
   }
 }
 function projectTrustedMirrorInventory(trusted2, workspaceName, expectedSessionName) {
-  if (typeof trusted2 !== "object" || trusted2 === null || typeof trusted2.sessionName !== "string" || typeof trusted2.runtimeSessionId !== "string" || !Array.isArray(trusted2.panes) || trusted2.sessionName !== expectedSessionName || !RUNTIME_SESSION_ID.test(trusted2.runtimeSessionId) || trusted2.panes.length === 0 || trusted2.panes.length > MAX_DISCOVERED_PANES || Buffer.byteLength(JSON.stringify(trusted2), "utf8") > MAX_TMUX_OUTPUT_BYTES2) {
+  if (typeof trusted2 !== "object" || trusted2 === null || typeof trusted2.sessionName !== "string" || typeof trusted2.runtimeSessionId !== "string" || !Array.isArray(trusted2.panes) || trusted2.sessionName !== expectedSessionName || !RUNTIME_SESSION_ID.test(trusted2.runtimeSessionId) || trusted2.panes.length === 0 || trusted2.panes.length > MAX_DISCOVERED_PANES || Buffer.byteLength(JSON.stringify(trusted2), "utf8") > MAX_INVENTORY_OUTPUT_BYTES) {
     throw new NativeTerminalAttachmentRuntimeError("invalid-tmux-output");
   }
   const runtimePaneIds = /* @__PURE__ */ new Set();

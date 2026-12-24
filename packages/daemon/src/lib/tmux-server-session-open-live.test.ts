@@ -161,6 +161,96 @@ describe.skipIf(!hasTmux).sequential("scoped ordinary session admission", () => 
     expect(run(["display-message", "-p", "-t", "race", "#{@tmux_ide_pane_id}"])).toBe("");
     await expect(owner.openSession(selected.liveSessionId)).rejects.toThrow("no longer available");
   }, 15000);
+  /** Opens `name` while `during` runs once, before the first guarded command that has `marker`. */
+  async function openRacing(name: string, marker: string, during: () => void) {
+    const selected = (await owner.catalog()).find((s) => s.sessionName === name)!;
+    const [pid, startTime] = run(["display-message", "-p", "#{pid}\t#{start_time}"]).split("\t");
+    const nativeRun = createServerGenerationFencedTmuxAsyncRunner(authority, {
+      pid: pid!,
+      startTime: startTime!,
+    });
+    let raced = false;
+    const opener = createNativeTmuxSessionOpener({
+      generation: owner.generation,
+      registry: owner.workspaceRegistry,
+      assertOpen() {},
+      run: async (args) => {
+        if (args[0] === "if-shell" && !raced && args.at(-2)!.includes(marker)) {
+          raced = true;
+          during();
+        }
+        return nativeRun(args);
+      },
+    });
+    try {
+      return await opener.openSession(selected.liveSessionId);
+    } finally {
+      await opener.dispose();
+      expect(raced).toBe(true);
+    }
+  }
+  /** Sessions with a lasting entry; the catalog alone lists every session as volatile. */
+  const registered = () =>
+    owner.workspaceRegistry
+      .list()
+      .filter((entry) => !owner.workspaceRegistry.isVolatile(entry.name))
+      .map((entry) => entry.sessionName);
+  /** A new session called `name`; tmux stores some characters escaped, so also what it answers. */
+  function named(name: string) {
+    const id = run(["new-session", "-d", "-P", "-F", "#{session_id}", "exec sleep 300"]);
+    run(["rename-session", "-t", id, name.replaceAll("#", "##")]);
+    return { id, stored: run(["display-message", "-p", "-t", id, "#{session_name}"]) };
+  }
+  // A name tmux reads as part of the format would make the guard always true.
+  it.each(["name-before", "before, } and {", "#[fg=red]*?[a]"])(
+    "registers nothing under the old name of session %s, renamed after the listing",
+    async (name) => {
+      const { id, stored } = named(name);
+      const after = `renamed-${id.slice(1)}`;
+      await expect(
+        openRacing(stored, "list-panes", () => run(["rename-session", "-t", id, after])),
+      ).rejects.toThrow();
+      expect(registered()).not.toContain(stored);
+      expect(run(["display-message", "-p", "-t", id, "#{@tmux_ide_pane_id}"])).toBe("");
+      // The next open reads the new name.
+      const renamed = (await owner.catalog()).find((s) => s.sessionName === after)!;
+      await expect(owner.openSession(renamed.liveSessionId)).resolves.toMatchObject({
+        workspaceName: after,
+      });
+    },
+    15000,
+  );
+  it("does not answer an open whose session was renamed at the very end", async () => {
+    run(["new-session", "-d", "-s", "late-before", "exec sleep 300"]);
+    await expect(
+      openRacing("late-before", "#{session_id}'", () =>
+        run(["rename-session", "-t", "=late-before", "late-after"]),
+      ),
+    ).rejects.toThrow("changed during admission");
+  }, 15000);
+  it.each([
+    "comma, and } brace {",
+    "star * mark ? [set]",
+    "back\\slash",
+    "#[fg=red]style",
+    "hash # tag",
+    "100% it's $1; ok",
+    "$1",
+    "=equals",
+    "\u6f22\u5b57 \u00e9",
+  ])(
+    "opens a session called %s",
+    async (name) => {
+      const { id, stored } = named(name);
+      const session = (await owner.catalog()).find((s) => s.sessionName === stored)!;
+      await expect(owner.openSession(session.liveSessionId)).resolves.toMatchObject({
+        liveSessionId: session.liveSessionId,
+      });
+      expect(registered()).toContain(stored);
+      run(["kill-session", "-t", id]);
+    },
+    15000,
+  );
   it("fences mutation after native session replacement and leaves unscoped IO unchanged", async () => {
     const selected = (await owner.catalog()).find((entry) => entry.sessionName === "race")!;
     const fence = createTmuxSessionMutationFence();

@@ -557,7 +557,7 @@ function projectTrustedMirrorInventory(
     !RUNTIME_SESSION_ID.test(trusted.runtimeSessionId) ||
     trusted.panes.length === 0 ||
     trusted.panes.length > MAX_DISCOVERED_PANES ||
-    Buffer.byteLength(JSON.stringify(trusted), "utf8") > MAX_TMUX_OUTPUT_BYTES
+    Buffer.byteLength(JSON.stringify(trusted), "utf8") > MAX_INVENTORY_OUTPUT_BYTES
   ) {
     throw new NativeTerminalAttachmentRuntimeError("invalid-tmux-output");
   }
