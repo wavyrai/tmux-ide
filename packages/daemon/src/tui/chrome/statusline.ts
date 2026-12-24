@@ -37,14 +37,14 @@ import { maybeOfferIntegrationPopup } from "../integrations/offer.ts";
 import { kittyEscapeFor, kittyUserKeyIndex, kittyUserKeyName } from "./kitty-keys.ts";
 import {
   ADOPTED_OPTION,
-  anySessionShowsChrome,
   clearPaneChips,
   clearPaneChromeWindows,
   enforcePaneChromeWindows,
+  listDrawnSessions,
   seedSessionStatus,
   startUpdaterIfNeeded,
   STATUS_OPTION,
-  stopUpdater,
+  stopUpdaterIfUnneeded,
 } from "./updater.ts";
 
 /**
@@ -538,8 +538,8 @@ export function adoptSession(session: string, switcherCmd = "tmux-ide switcher")
 
 /**
  * Remove the chrome row from a session (put its own options back), drop the
- * adopted marker + status var, and stop the background updater when this was the
- * LAST adopted session.
+ * adopted marker + status var, and with the LAST adopted session the keys. The
+ * background updater stops when the app has no session open here either.
  */
 export function unadoptSession(session: string): void {
   // The session first: from then on the updater leaves its windows alone.
@@ -554,7 +554,7 @@ export function unadoptSession(session: string): void {
   // opened does not count. A probe that fails reads as "none left", as before.
   // Best-effort so a missing bind (already unadopted) doesn't throw. Unbind
   // the SAME configured keys adopt bound.
-  if (anySessionShowsChrome()) return;
+  if (listDrawnSessions().length > 0) return;
   const keys = getAppConfig().keys;
   // The mouse binds (status-click router + the two right-click menu openers).
   for (const undo of [
@@ -595,6 +595,6 @@ export function unadoptSession(session: string): void {
       // not bound — nothing to undo
     }
   }
-  // The updater only needs to run while something is adopted.
-  stopUpdater();
+  // The updater goes on for the notifications of sessions the app has open.
+  stopUpdaterIfUnneeded();
 }

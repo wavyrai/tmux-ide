@@ -2014,7 +2014,13 @@ async function startEmbeddedDaemonGeneration(
         ),
       );
       // An updater that outlived an update of tmux-ide still behaves as before it.
-      if (initialTmuxProof) replaceOtherUpdater(nativeGenerationTmuxRunner, getCurrentVersion());
+      if (initialTmuxProof) {
+        try {
+          replaceOtherUpdater(nativeGenerationTmuxRunner, getCurrentVersion());
+        } catch {
+          // The server went away: nothing to replace.
+        }
+      }
       const getTerminalAttachmentRuntime = (): NativeTerminalAttachmentRuntime => {
         if (terminalAttachmentRuntime) return terminalAttachmentRuntime;
         terminalAttachmentRuntime = createNativeTerminalAttachmentRuntime({

@@ -65,13 +65,12 @@ Adopting a session starts a small background updater in an internal
 - captures Codex and Cursor session ids for resume.
 
 Sessions and agents created from the app start the same updater, so these work
-whether or not you use the status bar. Unadopting the last adopted session stops
-it, also when the app has sessions open; the next session or agent you create in
-the app, or the next `adopt`, starts it again.
+whether or not you use the status bar. For those sessions it draws nothing and
+sets no keys. It keeps running after you unadopt the last session, for as long as
+the app has a session open or created on that server, and stops after that.
 
-After an update of tmux-ide, an updater of the old version may still be running.
-It is replaced when the new daemon starts, if a session is adopted, or by the
-next `tmux-ide adopt`. Without an adopted session, the new daemon only stops it.
+After an update of tmux-ide, the new daemon replaces an updater of the old
+version when it starts. So does the next `tmux-ide adopt`.
 
 ## Adopt, unadopt, and safety
 

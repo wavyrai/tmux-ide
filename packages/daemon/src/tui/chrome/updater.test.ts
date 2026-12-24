@@ -137,6 +137,34 @@ describe("paneChromeWindowIdsFrom", () => {
 });
 
 describe("runUpdaterTick", () => {
+  it("draws only in adopted sessions, and logs events for the watched ones", () => {
+    const drawn: string[] = [];
+    const events: AgentEventInit[] = [];
+    runUpdaterTick({
+      listAdopted: () => ["web", "api"],
+      listDrawn: () => ["api"],
+      computeProjects: (onPane) => {
+        for (const sessionName of ["web", "api"])
+          onPane({
+            sessionName,
+            paneId: `%${sessionName}`,
+            agent: "claude",
+            status: "working",
+            windowIndex: 0,
+          });
+        return [project("web"), project("api")];
+      },
+      writeStatus: (session) => drawn.push(session),
+      writeChip: (paneId) => drawn.push(paneId),
+      enforcePaneChrome: (sessions) => drawn.push(...sessions),
+      chipCache: new Map(),
+      prevState: new Map(),
+      appendEvents: (added) => events.push(...added),
+    });
+    expect(drawn).toEqual(["api", "api", "%api"]);
+    expect(events.map((event) => event.session)).toEqual(["web", "api"]);
+  });
+
   it("writes each adopted session its own bar with that session flagged active", () => {
     const projects = [project("web"), project("api")];
     const writes: Array<[string, string]> = [];

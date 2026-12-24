@@ -20,14 +20,19 @@
  * kills it. `runUpdaterTick` is factored to take injected io so it's unit-tested
  * without a live tmux; `adoptedSessionsFrom` is a pure parser.
  */
-import { hasSession, isProcessAlive, runTmux } from "@tmux-ide/tmux-bridge";
-import { ADOPTED_OPTION, CHIP_OPTION, UPDATER_SESSION, updaterSpawnArgv } from "./front-door.ts";
+import { isProcessAlive, runTmux } from "@tmux-ide/tmux-bridge";
+import { ADOPTED_OPTION, CHIP_OPTION } from "./front-door.ts";
 import { DEFAULT_THEME, getAppConfig, type AppTheme } from "../../lib/app-config.ts";
+import { DRAWN_FORMAT } from "../../lib/chrome-front-door.ts";
+import { shellEscape } from "../../lib/shell.ts";
 import {
-  forgetUpdater,
-  recordUpdater,
-  stopOtherUpdater,
-  UPDATER_PID_OPTION,
+  claimUpdaterRecord,
+  forgetUpdaterArgv,
+  readUpdaterRecord,
+  replaceOtherUpdater,
+  retireUpdaterArgv,
+  startUpdaterArgv,
+  stopUnneededUpdaterArgv,
 } from "../../lib/chrome-updater-owner.ts";
 import {
   getCurrentVersion,
@@ -73,7 +78,6 @@ import {
   overrideWindowOptions,
   readTmux,
   restoreWindowOptions,
-  SHOWS_CHROME_FORMAT,
   STATUS_OPTION,
   WINDOW_BORDER_FIELDS,
   windowWasDrawn,
@@ -125,20 +129,16 @@ export function listAdoptedSessions(): string[] {
 }
 
 /**
- * Whether a session on this server has the chrome `adopt` draws, as opposed to
- * one the app only opened or created. Never throws.
+ * The adopted sessions of this server, which `adopt` drew in, as opposed to
+ * those the app only opened or created. Never throws.
  */
-export function anySessionShowsChrome(): boolean {
+export function listDrawnSessions(): string[] {
   try {
-    return readTmux(runTmux, [
-      "list-sessions",
-      "-F",
-      `#{&&:#{${ADOPTED_OPTION}},${SHOWS_CHROME_FORMAT}}`,
-    ])
-      .split("\n")
-      .includes("1");
+    return adoptedSessionsFrom(
+      readTmux(runTmux, ["list-sessions", "-F", `#{session_name}\t${DRAWN_FORMAT}`]).split("\n"),
+    );
   } catch {
-    return false;
+    return [];
   }
 }
 
@@ -193,7 +193,7 @@ function listPaneChromeWindows(): string[] {
     "list-windows",
     "-a",
     "-F",
-    ["#{session_name}", "#{window_id}", SHOWS_CHROME_FORMAT, ...WINDOW_BORDER_FIELDS].join("\t"),
+    ["#{session_name}", "#{window_id}", DRAWN_FORMAT, ...WINDOW_BORDER_FIELDS].join("\t"),
   ]);
   return raw.split("\n").filter(Boolean);
 }
@@ -217,6 +217,22 @@ export function enforcePaneChromeWindows(adoptedSessions: readonly string[], red
       // next tick repairs survivors; a closing window needs no repair.
     }
   }
+  if (targets.length === 0) return;
+  // `unadopt` may have cleaned up between the probe and these writes.
+  const drawn = new Set(
+    listPaneChromeWindows()
+      .map((line) => line.split("\t"))
+      .filter(([, , shows]) => shows === "1")
+      .map(([, windowId]) => windowId),
+  );
+  for (const windowId of targets) {
+    if (drawn.has(windowId)) continue;
+    try {
+      restoreWindowOptions(runTmux, windowId);
+    } catch {
+      // closed meanwhile
+    }
+  }
 }
 
 /** Put back the pane-border options of every window being unadopted. */
@@ -232,40 +248,44 @@ export function clearPaneChromeWindows(sessions: readonly string[]): void {
   }
 }
 
-/** Remove the agent chip from every pane of a session being unadopted. */
+/** Remove the agent chip from every pane of a session being unadopted. A pane
+ *  without an agent has an empty one, which a format cannot tell from none. */
 export function clearPaneChips(session: string): void {
-  const panes = readTmux(runTmux, [
-    "list-panes",
-    "-s",
-    "-t",
-    session,
-    "-F",
-    `#{pane_id}\t#{${CHIP_OPTION}}`,
-  ]).split("\n");
-  for (const line of panes) {
-    const [paneId = "", chip = ""] = line.split("\t");
-    if (!/^%\d+$/u.test(paneId) || !chip) continue;
+  const panes = runTmux(["list-panes", "-s", "-t", session, "-F", "#{pane_id}"]).toString();
+  for (const paneId of panes.split("\n")) {
+    if (!/^%\d+$/u.test(paneId)) continue;
     try {
-      runTmux(["set-option", "-up", "-t", paneId, CHIP_OPTION]);
+      runTmux(["set-option", "-upq", "-t", paneId, CHIP_OPTION]);
     } catch {
       // The pane closed since the probe.
     }
   }
 }
 
+/**
+ * Set an option only where `adopt` still draws, checked by tmux in the same
+ * command: a tick that began before `unadopt` must not leave anything behind.
+ */
+function writeWhereDrawn(target: string, setOption: readonly string[]): void {
+  runTmux(["if-shell", "-F", "-t", target, DRAWN_FORMAT, setOption.map(shellEscape).join(" ")]);
+}
+
 /** Write a session's pre-rendered status var. */
 function writeSessionStatus(session: string, value: string): void {
-  runTmux(["set-option", "-t", session, STATUS_OPTION, value]);
+  writeWhereDrawn(`=${session}:`, ["set-option", "-t", `=${session}:`, STATUS_OPTION, value]);
 }
 
 /** Write a pane's pre-rendered chip var (empty string clears it → title fallback). */
 function writePaneChip(paneId: string, value: string): void {
-  runTmux(["set-option", "-p", "-t", paneId, CHIP_OPTION, value]);
+  writeWhereDrawn(paneId, ["set-option", "-p", "-t", paneId, CHIP_OPTION, value]);
 }
 
 /** The io a single tick needs — injectable so the orchestration is unit-tested. */
 export interface UpdaterTickDeps {
+  /** Every watched session: app-opened, app-created and adopted. */
   listAdopted: () => string[];
+  /** Those among them to draw in; default all. */
+  listDrawn?: () => string[];
   /**
    * Compute the fleet. The tick passes an `onPane` collector so per-pane detail
    * (agent + status) is recovered during the SAME scan the bars are built from
@@ -389,8 +409,8 @@ export function fleetStatuses(
 }
 
 /**
- * One tick: if any session is adopted, compute the fleet ONCE and write each
- * adopted session its own {@link buildStatusline} (its name flagged active so
+ * One tick: if any session is watched, compute the fleet ONCE and write each
+ * session `adopt` drew in its own {@link buildStatusline} (its name flagged active so
  * the per-session highlight is correct). PURE given its deps — no tmux, no
  * fleet scan when nothing is adopted.
  *
@@ -402,7 +422,8 @@ export function fleetStatuses(
 export function runUpdaterTick(deps: UpdaterTickDeps): void {
   const adopted = deps.listAdopted();
   if (adopted.length === 0) return;
-  deps.enforcePaneChrome?.(adopted);
+  const drawn = deps.listDrawn?.() ?? adopted;
+  deps.enforcePaneChrome?.(drawn);
   const theme = deps.theme ?? DEFAULT_THEME;
   // Collect per-pane detail during the fleet scan so chips need no second pass.
   const panes: PaneDetail[] = [];
@@ -412,10 +433,10 @@ export function runUpdaterTick(deps: UpdaterTickDeps): void {
   // every bar this tick when an update is pending.
   const update = deps.maybeCheckForUpdate?.();
   const extra = update ? updateSegment(update, theme) : "";
-  for (const session of adopted) {
+  for (const session of drawn) {
     deps.writeStatus(session, buildStatusline(projects, session, 12, theme, extra));
   }
-  writeChips(deps, adopted, panes, theme);
+  writeChips(deps, drawn, panes, theme);
   deps.captureSessionIds?.(panes);
   if (update?.updateAvailable && update.latest) dispatchUpdateToast(deps, update.latest);
   if (deps.prevState && deps.appendEvents) {
@@ -666,73 +687,53 @@ export function seedSessionStatus(session: string): void {
   }
 }
 
-/** Whether the updater session is already up. */
-export function updaterRunning(): boolean {
-  try {
-    return hasSession(UPDATER_SESSION);
-  } catch {
-    return false;
-  }
-}
-
 /**
  * Ensure the background updater is running, in this version: one of another
- * version is stopped first. If the `_tmux-ide-chrome` session
- * isn't up, start it detached running `tmux-ide chrome-updater`. `_`-internal
+ * version is replaced. It lives in the `_tmux-ide-chrome` session, `_`-internal
  * so it's hidden from the bar/switcher. Best-effort — a chrome failure must
  * never break adopt/launch.
  */
 export function startUpdaterIfNeeded(): void {
-  try {
-    stopOtherUpdater(runTmux, getCurrentVersion());
-    if (updaterRunning()) return;
-    runTmux(updaterSpawnArgv());
-  } catch {
-    // best-effort — the bar still works via the last-written var
-  }
+  for (const step of [
+    () => replaceOtherUpdater(runTmux, getCurrentVersion()),
+    () => runTmux(startUpdaterArgv()),
+  ])
+    try {
+      step();
+    } catch {
+      // best-effort — the bar still works via the last-written var
+    }
 }
 
-/** Kill the updater session (called when the last adopted session is unadopted). */
-export function stopUpdater(): void {
+/** Kill the updater session unless a session is still watched. */
+export function stopUpdaterIfUnneeded(): void {
   try {
-    if (updaterRunning()) runTmux(["kill-session", "-t", UPDATER_SESSION]);
+    runTmux(stopUnneededUpdaterArgv());
   } catch {
     // already gone — nothing to stop
   }
 }
 
-/** Read the pid the current updater owner recorded, or null when unset/garbage. */
-function readUpdaterPid(): number | null {
+/**
+ * Who runs the loop: this process (or nobody else that lives, then it claims
+ * the record), another live one, or null without a tmux server. This way a
+ * stray manual `chrome-updater` exits cleanly instead of double-writing.
+ */
+function claimUpdater(): "ours" | "other" | null {
   try {
-    const raw = runTmux(["show-option", "-s", "-v", UPDATER_PID_OPTION]).toString().trim();
-    const pid = Number(raw);
-    return raw && Number.isInteger(pid) ? pid : null;
+    const seen = readUpdaterRecord(runTmux);
+    if (seen === String(process.pid)) return "ours";
+    if (/^\d+$/u.test(seen) && isProcessAlive(Number(seen))) return "other";
+    return claimUpdaterRecord(runTmux, process.pid, getCurrentVersion(), seen) ? "ours" : "other";
   } catch {
-    // option never set (unset server user-options error out) — no owner
     return null;
   }
-}
-
-/**
- * Claim single-ownership of the loop. Returns false when another LIVE updater
- * already holds the pid option (so a stray manual `chrome-updater` exits
- * cleanly instead of double-writing). A dead/stale pid is reclaimed.
- */
-function claimUpdater(): boolean {
-  const existing = readUpdaterPid();
-  if (existing !== null && existing !== process.pid && isProcessAlive(existing)) return false;
-  try {
-    recordUpdater(runTmux, process.pid, getCurrentVersion());
-  } catch {
-    // if we can't record the pid, still run — the session-level guard suffices
-  }
-  return true;
 }
 
 /** Release ownership on shutdown (only if we still hold it). */
 function releaseUpdater(): void {
   try {
-    if (readUpdaterPid() === process.pid) forgetUpdater(runTmux);
+    runTmux(forgetUpdaterArgv(process.pid));
   } catch {
     // best-effort
   }
@@ -756,16 +757,9 @@ export function createUnreachableCounter(
   };
 }
 
-/** io — can we still talk to the tmux server? (A server with zero sessions
- *  exits, so `list-sessions` failing means the server itself is gone.) */
-function isServerReachable(): boolean {
-  try {
-    runTmux(["list-sessions", "-F", "#{session_name}"]);
-    return true;
-  } catch {
-    return false;
-  }
-}
+/** Stop the loop after this many CONSECUTIVE ticks without a watched session,
+ *  so that closing a session and opening the next does not restart it. */
+export const UPDATER_IDLE_EXIT_TICKS = 5;
 
 /**
  * Run the updater loop forever (the body of `tmux-ide chrome-updater`). Claims
@@ -777,7 +771,7 @@ function isServerReachable(): boolean {
  * loop logs once and exits instead of running headless forever.
  */
 export function runUpdaterLoop(): void {
-  if (!claimUpdater()) return;
+  if (claimUpdater() === "other") return;
   // Resolve the config once for the loop's lifetime — cadence + palette. A
   // config change (theme/keys/cadence) takes effect on the next updater start
   // (which a re-adopt triggers).
@@ -815,10 +809,12 @@ export function runUpdaterLoop(): void {
       Number(runTmux(["display-message", "-p", "#{start_time}"]).toString().trim()) * 1000,
   });
   const shouldGiveUp = createUnreachableCounter();
+  const shouldRetire = createUnreachableCounter(UPDATER_IDLE_EXIT_TICKS);
   const tick = () => {
     try {
       runUpdaterTick({
         listAdopted: listAdoptedSessions,
+        listDrawn: listDrawnSessions,
         computeProjects: (onPane) => listTeamProjects(tracker, { onPane }),
         writeStatus: writeSessionStatus,
         enforcePaneChrome: enforcePaneChromeWindows,
@@ -852,8 +848,19 @@ export function runUpdaterLoop(): void {
     } catch {
       // a failed snapshot just means staler disaster-recovery state
     }
+    const owner = claimUpdater();
+    if (owner === "other") return shutdown();
+    // Neither watching nor drawing has a session left. In the updater session
+    // tmux ends this process; a loop run by hand elsewhere goes on.
+    const pane = process.env.TMUX_PANE;
+    if (shouldRetire(owner === null || listAdoptedSessions().length > 0) && pane)
+      try {
+        runTmux(retireUpdaterArgv(pane));
+      } catch {
+        // the server is gone, see below
+      }
     // Self-exit when the server we exist to watch is gone (logged ONCE).
-    if (shouldGiveUp(isServerReachable())) {
+    if (shouldGiveUp(owner !== null)) {
       console.error(
         `tmux-ide chrome-updater: tmux server unreachable for ${UPDATER_UNREACHABLE_EXIT_TICKS} consecutive ticks — exiting`,
       );

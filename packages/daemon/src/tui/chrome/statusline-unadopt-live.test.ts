@@ -9,13 +9,22 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
-const stopUpdater = vi.hoisted(() => vi.fn());
 vi.mock("./updater.ts", async (importActual) => ({
   ...(await importActual<typeof import("./updater.ts")>()),
   seedSessionStatus: () => {},
   startUpdaterIfNeeded: () => {},
-  stopUpdater,
 }));
+const beforeOverride = vi.hoisted(() => ({ run: (): void => {} }));
+vi.mock("./saved-options.ts", async (importActual) => {
+  const actual = await importActual<typeof import("./saved-options.ts")>();
+  return {
+    ...actual,
+    overrideWindowOptions: (...args: Parameters<typeof actual.overrideWindowOptions>) => {
+      beforeOverride.run();
+      actual.overrideWindowOptions(...args);
+    },
+  };
+});
 vi.mock("./welcome.ts", () => ({ maybeShowWelcomePopup: () => {} }));
 vi.mock("../../lib/app-config.ts", async (importActual) => {
   const actual = await importActual<typeof import("../../lib/app-config.ts")>();
@@ -26,7 +35,7 @@ vi.mock("../../lib/app-config.ts", async (importActual) => {
 vi.setConfig({ testTimeout: 30_000 });
 
 const { adoptSession, unadoptSession, STATUS_CLICK_KEY } = await import("./statusline.ts");
-const { ADOPTED_OPTION, enforcePaneChromeWindows } = await import("./updater.ts");
+const { ADOPTED_OPTION, enforcePaneChromeWindows, UPDATER_SESSION } = await import("./updater.ts");
 const { PANE_CHROME_BORDER_FORMAT } = await import("../../lib/pane-chrome.ts");
 
 const root = mkdtempSync(join(tmpdir(), "tmux-ide-unadopt-"));
@@ -80,17 +89,20 @@ describe("unadopting one of two adopted sessions on a server", () => {
     tmux("set-option", "-t", "app-opened", ADOPTED_OPTION, "1");
     adoptSession("web");
     adoptSession("api");
+    tmux("new-session", "-d", "-s", UPDATER_SESSION, "exec sleep 600");
     // Adopted all the same when the user put a row of their own in place.
     tmux("set-option", "-t", "api", "status-format[1]", "MY CLOCK");
-    stopUpdater.mockClear();
     unadoptSession("web");
     expect(rootKeys()).toMatch(clickKey);
-    expect(stopUpdater).not.toHaveBeenCalled();
 
     unadoptSession("api");
     expect(rootKeys()).not.toMatch(clickKey);
-    expect(stopUpdater).toHaveBeenCalledOnce();
+    // The updater goes on for `app-opened`, and stops with it.
+    const updater = () => tmux("list-sessions", "-F", "#{session_name}").includes(UPDATER_SESSION);
+    expect(updater()).toBe(true);
     expect(tmux("show-options", "-t", "app-opened")).toBe(`${ADOPTED_OPTION} 1\n`);
+    unadoptSession("app-opened");
+    expect(updater()).toBe(false);
     tmux("kill-session", "-t", "app-opened");
     tmux("set-option", "-u", "-t", "api", "status-format");
   });
@@ -400,5 +412,28 @@ describe("unadopting a session whose options were the user's own (#548)", () => 
       expect(first("third-row")).toBe(inherited);
       expect(tmux("show-options", "-t", "third-row")).toContain("status-format[2] third");
     });
+  });
+
+  it("leaves nothing behind of an updater tick that began before", async () => {
+    start("tick", 1);
+    const before = options("tick");
+    adoptSession("tick");
+    tmux("new-window", "-d", "-t", "tick", "exec sleep 600");
+    beforeOverride.run = () => {
+      beforeOverride.run = () => {};
+      unadoptSession("tick");
+    };
+    enforcePaneChromeWindows(["tick"]);
+    const { seedSessionStatus } =
+      await vi.importActual<typeof import("./updater.ts")>("./updater.ts");
+    seedSessionStatus("tick");
+    expect(tmux("show-options", "-w", "-t", "tick:$")).toBe("");
+    tmux("kill-window", "-t", "tick:$");
+    expect(options("tick")).toEqual(before);
+
+    adoptSession("tick");
+    seedSessionStatus("tick");
+    expect(tmux("show-options", "-t", "tick")).toContain("@tmux_ide_status ");
+    unadoptSession("tick");
   });
 });

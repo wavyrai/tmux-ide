@@ -10,8 +10,8 @@ tmux:
 - `tmux-ide unadopt` puts back the status bar, mouse and pane border values you had set on the session and its windows, instead of clearing them (#548). That includes what you changed between two adopts, and it no longer depends on the locale of the shell. It also no longer leaves the session with an empty status bar.
 - `tmux-ide adopt` keeps your normal status bar in the first row. Until now that row went blank.
 - Pane borders you turn off in a window of an adopted session stay off. Until now they came back within seconds.
-- Unadopting the last adopted session removes the server-wide chrome keys and stops the background updater, also when the app has opened other sessions. Until now those counted as adopted. Notifications and the event log then pause until the next adopt, or the next session or agent created in the app.
-- A background updater left running by another version is replaced when the daemon starts and on `tmux-ide adopt`. The one from 2.9.32 would go on drawing pane borders in sessions you open. If no session is adopted, the daemon stops it without starting a new one.
+- Unadopting the last adopted session removes the server-wide chrome keys, also when the app has other sessions open. Notifications, the event log and session-id capture go on for those. The background updater stops when no session is adopted, opened or created in the app any more, also when you close the last one.
+- A background updater left running by another version is replaced when the daemon starts and on `tmux-ide adopt`, so notifications go on after an update. The one from 2.9.32 would go on drawing pane borders in sessions you open.
 - `tmux-ide restore` adds the status bar only to sessions that had it. Snapshots from 2.9.32 or earlier don't say which those are: restoring one still adds it to every session that was adopted, or opened or created in the app.
 
 Daemon:

@@ -20,6 +20,9 @@ export const SAVED_STATUS_OPTION = "@tmux_ide_saved_status";
 export const SHOWS_CHROME_FORMAT =
   `#{||:#{${SAVED_STATUS_OPTION}},` + `#{m:??align=left???${STATUS_OPTION}?,#{status-format[1]}}}`;
 
+/** Whether a session is adopted: watched, and drawn in by `adopt`. */
+export const DRAWN_FORMAT = `#{&&:#{${ADOPTED_OPTION}},${SHOWS_CHROME_FORMAT}}`;
+
 /** Hidden internal session that hosts the updater loop. */
 export const UPDATER_SESSION = "_tmux-ide-chrome";
 
