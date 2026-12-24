@@ -16,9 +16,12 @@ also fixes SSH sessions that dropped when the Mac's network changed.
 - A session of 24 panes in 6 windows opened in about 0.35 seconds on one Mac. The
   same build took 1.25 seconds with the new mode off. Over SSH with a 100 ms round
   trip it was 0.9 seconds against 1.7.
-- The first time you visit a window, its panes still have to load. With the new
-  mode on, that took 657 ms in the same SSH test. With it off, the same build took
-  532 ms. On one Mac without SSH it was 264 ms against 236 ms.
+- The first time you visit a window, its panes still have to load and tmux may have
+  to resize it. In the released app that took about 0.5 seconds on one Mac. Going
+  back to a window you had just seen took about 0.1 seconds.
+- A very large session can fail to open the first time, and the app gives no reason.
+  In a test, a session of 120 panes opened and one of 140 did not. 2.9.31 has the
+  same limit.
 - If you go Home and come back within a minute, the session's connection is still
   open. In a benchmark with 24 panes, half of them printing all the time, coming
   back after 1 second took 43 and 62 ms in two runs, against 427 ms with 2.9.31's
