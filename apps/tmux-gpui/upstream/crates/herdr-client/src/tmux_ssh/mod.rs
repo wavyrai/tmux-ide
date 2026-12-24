@@ -1,6 +1,8 @@
 //! tmux-ide SSH transport foundations. Decoded descriptors are not provenance:
 //! only an owned authenticated SSH exchange may establish a remote connection.
 mod command;
+#[cfg(all(test, unix))]
+pub(crate) use command::fake;
 mod descriptor;
 pub use command::{SshTarget, discovery_command, tunnel_command};
 pub use descriptor::{PeerIdentity, RemoteDescriptor, RemoteFailure};
@@ -37,7 +39,7 @@ mod notice;
 #[cfg(unix)]
 mod redact;
 #[cfg(unix)]
-pub(crate) use machine::{machine, recheck};
+pub(crate) use machine::machine;
 #[cfg(unix)]
 pub use notice::Notice;
 

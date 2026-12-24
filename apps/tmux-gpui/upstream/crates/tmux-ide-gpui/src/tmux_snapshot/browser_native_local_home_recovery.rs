@@ -69,6 +69,7 @@ pub(super) fn act(
         Some(UNREADABLE) => Act::Unreadable,
         Some(blocked::SIGN_IN) => Act::SshSignIn,
         Some(blocked::HOST_KEY) => Act::SshHostKey,
+        Some(reconnect::SSH_IDENTITY) => Act::SshIdentity,
         Some(_) => Act::Unreadable,
         // Also in an open session, which stays on screen while it is parked.
         None if state.status == blocked::SIGN_IN => Act::SshSignIn,
@@ -105,6 +106,9 @@ pub(super) fn classify(error: &DaemonError) -> HomeFailure {
     use HomeFailure::{Fatal, Protocol, Retry};
     if let Some(words) = blocked::words(error) {
         return Fatal(words);
+    }
+    if quiet::another_machine(error) {
+        return Fatal(reconnect::SSH_IDENTITY);
     }
     match error {
         DaemonError::Incompatible(_) => Fatal(DAEMON_UPDATE),

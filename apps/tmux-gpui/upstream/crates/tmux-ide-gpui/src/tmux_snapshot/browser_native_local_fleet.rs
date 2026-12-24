@@ -576,6 +576,7 @@ impl Local {
                 .lock()
                 .map_err(|_| Error::Invalid("fleet owner closed"))?;
             let changed = if control.retry {
+                registry.accept_machine(&control.machine)?;
                 registry.retry(&control.machine, control.incarnation)?
             } else {
                 registry.disconnect(&control.machine, control.incarnation)?

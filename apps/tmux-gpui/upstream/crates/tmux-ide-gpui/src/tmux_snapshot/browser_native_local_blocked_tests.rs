@@ -1,8 +1,9 @@
 //! #935: a machine that refuses the SSH sign-in, or whose host key ssh can't
 //! confirm, is not tried again until a person asks.
 #![allow(clippy::unwrap_used)]
-use super::reconnect::tests::fixture;
+use super::reconnect::tests::{always::stopped_saved_machine, fixture};
 use super::*;
+use crate::tmux_snapshot::connection::Act;
 use herdr_client::tmux_daemon::Error as DaemonError;
 use herdr_client::tmux_ssh::{DiscoveryError, Said, TransportError};
 
@@ -92,4 +93,53 @@ fn the_words_are_plain_and_say_what_to_do() {
         assert_eq!(crate::tmux_snapshot::connection::jargon(words), None);
         assert!(words.ends_with("then retry."));
     }
+}
+/// A saved machine of its own name, selected on a live Home.
+fn selected_machine() -> (Local, mpsc::Receiver<Incoming>, CatalogSource) {
+    let (mut local, events) = stopped_saved_machine();
+    let name = format!("machine-{}.invalid", uuid::Uuid::new_v4().simple());
+    let target = herdr_client::tmux_ssh::SshTarget::parse(&name).unwrap();
+    let source = CatalogSource::remote(target, None);
+    local.sources = NativeOwner::new(source.clone());
+    (local, events, source)
+}
+/// #937, review of 9d30f1c16: a different machine answered under this name.
+/// Only a person who asks again after Home said so gets it.
+#[test]
+fn a_different_machine_is_taken_only_when_a_person_asks_again() {
+    let (mut local, _events, source) = selected_machine();
+    let request = local.state.request;
+    source.refuse_machine_fixture();
+    for active in [false, true] {
+        let revision = local.presence_revision + 1;
+        local
+            .command(Command::Presence { active, revision })
+            .unwrap();
+    }
+    local
+        .command(Command::Home {
+            request: request + 1,
+        })
+        .unwrap();
+    assert!(source.machine_refused(), "taken without a person's word");
+    let request = request + 2;
+    local.command(Command::Refresh { request }).unwrap();
+    assert!(!source.machine_refused(), "Refresh did not take it");
+    source.refuse_machine_fixture();
+    local.command(Command::RetryReconnect { request }).unwrap();
+    assert!(!source.machine_refused(), "Retry did not take it");
+}
+#[test]
+fn a_live_home_whose_machine_became_another_stops_and_says_so() {
+    let (mut local, _events, _) = selected_machine();
+    local.state.home_phase = HomePhase::Live;
+    let error = DaemonError::Remote(Box::new(TransportError::Discovery(
+        DiscoveryError::Descriptor(herdr_client::tmux_ssh::Error::Environment),
+    )));
+    local.home_catalog_failed(error).unwrap();
+    assert!(!local.home.active(), "Home tries the other machine again");
+    assert_eq!(
+        home_recovery::act(local.home.fault(), &local.state),
+        Some(Act::SshIdentity)
+    );
 }

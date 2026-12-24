@@ -130,6 +130,12 @@ pub(crate) mod fake {
     pub(super) fn program() -> Option<PathBuf> {
         PROGRAM.with_borrow(Clone::clone)
     }
+    /// Whether a test may ask where a name leads: never the real ssh, which
+    /// would read the config of whoever runs the tests. The private sshd
+    /// harness puts its own ssh and config in the PATH.
+    pub(in super::super) fn answers() -> bool {
+        program().is_some() || std::env::var_os("TMUX_IDE_TEST_OWNED_SSH").is_some()
+    }
     pub(crate) fn set(program: Option<PathBuf>) {
         PROGRAM.set(program);
     }

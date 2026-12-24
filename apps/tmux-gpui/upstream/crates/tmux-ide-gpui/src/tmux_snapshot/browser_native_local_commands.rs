@@ -3,7 +3,7 @@ use super::*;
 impl Local {
     pub(super) fn command(&mut self, command: Command) -> Result<(), Error> {
         self.preempt_background_preference(&command)?;
-        blocked::unpark(&command);
+        self.person_connects(&command);
         match command {
             Command::BrowserControls {
                 request,

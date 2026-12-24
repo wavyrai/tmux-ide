@@ -220,6 +220,16 @@ impl FleetRegistry {
             })
             .collect())
     }
+    /// A person's Retry of a machine whose row said that a different one
+    /// answers there: the retry that follows takes it. Never for one the app
+    /// makes by itself.
+    pub fn accept_machine(&self, id: &str) -> Result<(), FleetRegistryError> {
+        if let Some(route) = self.routes.get(id) {
+            // Every source of this name knows of the refusal.
+            route.binding.source()?.accept_machine();
+        }
+        Ok(())
+    }
     /// Explicit recovery after the caller rereads the local registry. Retire the
     /// captured transport and discovery state before issuing any new catalog IO.
     /// An old row's incarnation cannot reset a replacement route.

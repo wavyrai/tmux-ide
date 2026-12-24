@@ -12,7 +12,9 @@ fn identity() -> serde_json::Value {
     serde_json::json!({"ok":true,"pid":123,"protocolVersion":4,"productVersion":"2.9.12","instanceId":"d9c81ebd-5785-45a3-9206-a2aa497d68fc","startedAt":"2026-10-25T02:00:00Z"})
 }
 fn descriptor() -> RemoteDescriptor {
-    let mut value = identity();
+    describing(identity())
+}
+fn describing(mut value: serde_json::Value) -> RemoteDescriptor {
     value.as_object_mut().unwrap().remove("ok");
     value["port"] = 4111.into();
     value["bindHostname"] = "127.0.0.1".into();
@@ -64,18 +66,28 @@ fn fixture() -> RemoteTransport {
 /// A route whose daemon stays up: every connection is answered, the identity
 /// read with the fixture's identity and anything else as the daemon would.
 fn serving_fixture() -> RemoteTransport {
+    serving_as(None)
+}
+/// The same, of a daemon that proves this machine.
+pub(super) fn serving_as(environment: Option<&str>) -> RemoteTransport {
+    let mut identity = identity();
+    if let Some(environment) = environment {
+        identity["environmentId"] = environment.into();
+    }
+    let descriptor = describing(identity.clone());
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     thread::spawn(move || {
         for stream in listener.incoming() {
             let Ok(mut stream) = stream else { return };
+            let identity = identity.clone();
             thread::spawn(move || {
                 loop {
                     let Some(request) = Request::read(&mut stream) else {
                         return;
                     };
                     if request.path() == "/identity" {
-                        reply(&mut stream, identity());
+                        reply(&mut stream, identity.clone());
                     } else {
                         reply_as_daemon(&mut stream, &request);
                     }
@@ -83,13 +95,20 @@ fn serving_fixture() -> RemoteTransport {
             });
         }
     });
-    RemoteTransport::fixture(port, descriptor()).unwrap()
+    RemoteTransport::fixture(port, descriptor).unwrap()
 }
 fn route(owner: &Owner) -> &Arc<RemoteTransport> {
     match owner {
         Owner::Remote(route) => route,
         _ => panic!("not remote"),
     }
+}
+/// A source of its own machine, with `route` open.
+fn holding(name: &str, route: RemoteTransport) -> CatalogSource {
+    let target = crate::tmux_ssh::SshTarget::parse(name).unwrap();
+    let source = CatalogSource::remote(target, None);
+    *slot_of(&source).lock().unwrap() = Some(route);
+    source
 }
 fn shutdown(owner: Owner) {
     let Owner::Remote(route) = owner else {
@@ -102,13 +121,7 @@ fn shutdown(owner: Owner) {
 }
 #[test]
 fn stale_worker_reset_cannot_retire_replacement_generation() {
-    let source = CatalogSource::Remote(Arc::new(RemoteSource {
-        target: crate::tmux_ssh::SshTarget::parse("fixture.invalid").unwrap(),
-        expected_environment: None,
-        route: Mutex::new(Arc::new(Mutex::new(Some(fixture())))),
-        opening: Mutex::new(None),
-        stopped: AtomicBool::new(false),
-    }));
+    let source = holding("stale-reset.invalid", fixture());
     let first = source.discover(&Arc::new(AtomicBool::new(false))).unwrap();
     let second = source.discover(&Arc::new(AtomicBool::new(false))).unwrap();
     assert_eq!(route(&first).generation(), route(&second).generation());
@@ -175,13 +188,7 @@ fn slow_lane_does_not_block_foreground_on_shared_tunnel() {
 
 #[test]
 fn shutdown_retires_all_lanes_and_prevents_rediscovery() {
-    let source = CatalogSource::Remote(Arc::new(RemoteSource {
-        target: crate::tmux_ssh::SshTarget::parse("fixture.invalid").unwrap(),
-        expected_environment: None,
-        route: Mutex::new(Arc::new(Mutex::new(Some(fixture())))),
-        opening: Mutex::new(None),
-        stopped: AtomicBool::new(false),
-    }));
+    let source = holding("all-lanes.invalid", fixture());
     let cancelled = Arc::new(AtomicBool::new(false));
     let first = source.discover(&cancelled).unwrap();
     let second = source.discover(&cancelled).unwrap();
@@ -196,7 +203,7 @@ fn shutdown_retires_all_lanes_and_prevents_rediscovery() {
 #[test]
 fn shutdown_cancels_pending_discovery_without_starting_a_connection() {
     let source = CatalogSource::remote(
-        crate::tmux_ssh::SshTarget::parse("fixture.invalid").unwrap(),
+        crate::tmux_ssh::SshTarget::parse("pending-discovery.invalid").unwrap(),
         None,
     );
     let cancelled = Arc::new(AtomicBool::new(false));
@@ -380,7 +387,7 @@ fn the_proof_of_a_route_has_one_bound() {
     let route = RemoteTransport::fixture(port, descriptor()).unwrap();
     // The fixture's proven connection is taken away: the proof needs a new one.
     let _lane = route.fork().unwrap();
-    let started = std::time::Instant::now();
+    let started = Instant::now();
     let probe = route.probe();
     let took = started.elapsed();
     assert_eq!(
@@ -674,14 +681,14 @@ fn a_reset_replaces_a_route_whose_daemon_answers_with_an_error() {
 #[test]
 fn a_probe_tells_a_slow_route_from_a_dead_one() {
     let slow = answering_fixture(Answer::After(Duration::from_secs(4)));
-    let started = std::time::Instant::now();
+    let started = Instant::now();
     assert_eq!(slow.probe(), crate::tmux_ssh::Probe::Silent);
     assert!(started.elapsed() < crate::tmux_ssh::PROOF_LIMIT + Duration::from_millis(400));
     slow.shutdown_fixture().unwrap();
     // fixture(): its listener closed after the identity read.
     let gone = fixture();
     let _lane = gone.fork().unwrap();
-    let started = std::time::Instant::now();
+    let started = Instant::now();
     assert_eq!(gone.probe(), crate::tmux_ssh::Probe::Failed);
     assert!(
         started.elapsed() < Duration::from_secs(1),
@@ -741,18 +748,6 @@ fn a_probe_whose_ssh_exits_while_it_waits_is_failed() {
     daemon.join().unwrap();
 }
 
-fn slot(source: &CatalogSource) -> SharedRoute {
-    match source {
-        CatalogSource::Remote(source) => source.route(),
-        CatalogSource::Local(_) => panic!("a local source"),
-    }
-}
-fn settle(source: &CatalogSource, machine: &str) {
-    match source {
-        CatalogSource::Remote(source) => source.settle_on(machine.into()),
-        CatalogSource::Local(_) => panic!("a local source"),
-    }
-}
 /// #937: spellings of one machine share its route, two accounts on one host
 /// don't, and #1016: a name that moved leaves the old machine's route to others.
 #[test]
@@ -764,7 +759,13 @@ fn sources_settle_on_the_route_of_the_machine_ssh_names() {
             environment.map(str::to_owned),
         )
     };
-    let same = |a: &CatalogSource, b: &CatalogSource| Arc::ptr_eq(&slot(a), &slot(b));
+    let settle = |source: &CatalogSource, machine: &str| match source {
+        CatalogSource::Remote(source) => {
+            source.settle(MachineName::Resolved(machine.into()));
+        }
+        CatalogSource::Local(_) => panic!("a local source"),
+    };
+    let same = |a: &CatalogSource, b: &CatalogSource| Arc::ptr_eq(&slot_of(a), &slot_of(b));
     let (me, you) = (format!("me at {id}"), format!("you at {id}"));
     let (short, long, other) = (
         source("spark", None),
@@ -778,18 +779,16 @@ fn sources_settle_on_the_route_of_the_machine_ssh_names() {
     assert!(same(&short, &long), "two spellings, two forwards");
     assert!(!same(&short, &other), "two accounts, one forward");
     assert!(!same(&short, &proven));
-    // The same answer again changes nothing, and a new source starts there.
-    let before = slot(&long);
+    // The same answer again changes nothing.
+    let before = slot_of(&long);
     settle(&long, &me);
-    assert!(Arc::ptr_eq(&before, &slot(&long)));
-    assert!(same(&source("me@spark", None), &short));
-    // The wake probe reaches the route once, not once per name.
-    let probed = wake::tests::every(&slot(&short));
-    assert_eq!(probed, 1);
+    assert!(Arc::ptr_eq(&before, &slot_of(&long)));
+    // The wake probe reaches the route once.
+    assert_eq!(wake::tests::every(&before), 1);
     // `spark` leads elsewhere now; `me@spark` stays.
     settle(&short, &format!("me at another {id}"));
     assert!(!same(&short, &long));
-    assert!(Arc::ptr_eq(&before, &slot(&long)));
+    assert!(Arc::ptr_eq(&before, &slot_of(&long)));
     // And onto a machine that has a route already.
     settle(&short, &you);
     assert!(same(&short, &other));

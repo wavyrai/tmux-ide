@@ -167,3 +167,45 @@ fn a_home_reload_rereads_a_healthy_machine() {
     assert!(gate.busy(), "the reload did not re-read it");
     gate.invalidate().unwrap();
 }
+
+/// #937: a different machine answered under a background machine's name. Its
+/// row's Retry takes it; a registry read alone does not.
+#[test]
+fn only_the_rows_retry_takes_the_different_machine_it_was_told_of() {
+    let (mut local, _events) = quiet_link_fixture::window(false);
+    let machine = SavedMachine {
+        ssh_target: format!("machine-{}.invalid", uuid::Uuid::new_v4().simple()),
+        ..saved_machine()
+    };
+    let registry = SavedMachineRegistry {
+        version: 1,
+        machines: vec![machine.clone()],
+    };
+    local.registry_received(registry.clone()).unwrap();
+    let source = || {
+        let target = herdr_client::tmux_ssh::SshTarget::parse(&machine.ssh_target).unwrap();
+        CatalogSource::remote(target, None)
+    };
+    source().refuse_machine_fixture();
+    local.registry_received(registry.clone()).unwrap();
+    assert!(source().machine_refused(), "taken without a person's word");
+    local.stage = None;
+    let retry = uuid::Uuid::new_v4().to_string();
+    let control = Control {
+        machine: machine.id.clone(),
+        incarnation: local.background_fleet.labels[&machine.id].1,
+        retry: true,
+        selected: false,
+    };
+    local
+        .background_fleet
+        .controls
+        .insert(retry.clone(), control);
+    let request = local.state.request;
+    local
+        .command(Command::FleetRetry { request, retry })
+        .unwrap();
+    local.stage = None;
+    local.registry_received(registry).unwrap();
+    assert!(!source().machine_refused(), "Retry did not take it");
+}

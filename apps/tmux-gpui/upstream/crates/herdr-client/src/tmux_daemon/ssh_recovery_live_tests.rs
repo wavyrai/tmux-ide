@@ -68,6 +68,11 @@ fn a_dropped_link_connects_again() {
     harness();
     let source = source("target");
     connect(&source).unwrap();
+    drop_link_and_reconnect(&source);
+}
+/// Kills the newest forward and asks again, as the app does after its backoff,
+/// until `source` has another one.
+fn drop_link_and_reconnect(source: &CatalogSource) {
     let forward = |log: &[(i32, bool)]| log.iter().filter(|(_, f)| *f).map(|(p, _)| *p).next_back();
     let first = forward(&started()).unwrap();
     rustix::process::kill_process(
@@ -75,14 +80,13 @@ fn a_dropped_link_connects_again() {
         rustix::process::Signal::KILL,
     )
     .unwrap();
-    // The app asks again after its backoff.
     let mut tries = 0;
     loop {
         std::thread::sleep(crate::backoff::spread(Duration::from_millis(250)));
-        if forward(&started()) != Some(first) && connect(&source).is_ok() {
+        if forward(&started()) != Some(first) && connect(source).is_ok() {
             break;
         }
-        let _ = connect(&source);
+        let _ = connect(source);
         tries += 1;
         assert!(tries < 20, "the link never came back");
     }
@@ -131,17 +135,8 @@ fn two_spellings_of_one_machine_open_one_forward() {
     connect(&other).unwrap();
     assert_eq!(forwards(), 1);
 }
-/// #1016: the name leads somewhere else after an edit of ~/.ssh/config.
-#[test]
-#[ignore = "requires the owned sshd harness native-ssh-recovery.mjs"]
-fn a_refresh_follows_a_name_that_moved_and_keeps_one_that_did_not() {
-    harness();
-    let source = source("moved");
-    let discover = || source.discover(&Arc::new(AtomicBool::new(false))).unwrap();
-    let owner = discover();
-    source.reset(Some(&owner)).unwrap();
-    let owner = discover();
-    assert_eq!(forwards(), 1, "a healthy tunnel was replaced");
+/// Edits ssh's config: `moved` now leads to another host.
+fn move_name() {
     let path = PathBuf::from(std::env::var_os("TMUX_IDE_TEST_SSH_CONFIG").unwrap());
     let config = std::fs::read_to_string(&path).unwrap();
     let (before, moved) = config.split_once("Host moved\n").unwrap();
@@ -155,8 +150,37 @@ fn a_refresh_follows_a_name_that_moved_and_keeps_one_that_did_not() {
         1,
     );
     std::fs::write(&path, format!("{before}Host moved\n{moved}")).unwrap();
+}
+/// #1016: the name leads somewhere else after an edit of ~/.ssh/config.
+#[test]
+#[ignore = "requires the owned sshd harness native-ssh-recovery.mjs"]
+fn a_refresh_follows_a_name_that_moved_and_keeps_one_that_did_not() {
+    harness();
+    let source = source("moved");
+    let discover = || source.discover(&Arc::new(AtomicBool::new(false))).unwrap();
+    let owner = discover();
+    source.reset(Some(&owner)).unwrap();
+    let owner = discover();
+    assert_eq!(forwards(), 1, "a healthy tunnel was replaced");
+    move_name();
     source.reset(Some(&owner)).unwrap();
     drop(owner);
     discover();
     assert_eq!(forwards(), 2, "still on the old machine's tunnel");
+}
+/// The review of 9d30f1c16: the background retry of a name that moved opened
+/// the new machine's tunnel where the old machine's other name found it.
+#[test]
+#[ignore = "requires the owned sshd harness native-ssh-recovery.mjs"]
+fn a_retry_of_a_name_that_moved_leaves_the_old_machine_to_its_other_name() {
+    harness();
+    let (moved, stays) = (source("moved"), source("target"));
+    connect(&moved).unwrap();
+    connect(&stays).unwrap();
+    assert_eq!(forwards(), 1);
+    move_name();
+    drop_link_and_reconnect(&moved);
+    assert_eq!(forwards(), 2);
+    connect(&stays).unwrap();
+    assert_eq!(forwards(), 3, "still on the tunnel to the other machine");
 }

@@ -122,16 +122,13 @@ try {
       ...options,
     });
   const config = join(extra, "config");
-  writeFileSync(
-    config,
-    [
-      alias("target"),
-      alias("same-machine"),
-      alias("moved"),
-      alias("wrong-key", { identity: join(extra, "other-client") }),
-      alias("wrong-host", { known: otherHosts }),
-    ].join(""),
-  );
+  const names = [
+    alias("target"),
+    alias("same-machine"),
+    alias("moved"),
+    alias("wrong-key", { identity: join(extra, "other-client") }),
+    alias("wrong-host", { known: otherHosts }),
+  ].join("");
   const bin = join(extra, "bin");
   mkdirSync(bin);
   const log = join(extra, "ssh.log");
@@ -148,6 +145,7 @@ try {
   assert(tests.length > 0, "the test binary has no ssh_recovery_live tests");
   for (const test of tests.filter((name) => name.includes(process.env.ONLY ?? ""))) {
     writeFileSync(log, "");
+    writeFileSync(config, names); // A test may edit it.
     stopped = test.endsWith("a_stopped_daemon_shows_the_end_of_its_log");
     // Last of all: the daemon dies and its record stays.
     if (test.endsWith("a_dead_daemon_with_a_record_shows_both_sides")) server.close();

@@ -1,9 +1,12 @@
 use super::{Error, LocalDaemon, owner::Owner};
-#[cfg(unix)]
-use std::sync::atomic::Ordering;
 use std::{
     path::PathBuf,
     sync::{Arc, atomic::AtomicBool},
+};
+#[cfg(unix)]
+use std::{
+    sync::{TryLockError, atomic::Ordering},
+    time::{Duration, Instant},
 };
 #[derive(Clone)]
 pub enum CatalogSource {
@@ -34,18 +37,16 @@ enum MachineName {
 /// The routes of the sources that exist, by machine. The app opened a source
 /// per window, picker and fleet row, and each opened its own SSH forward to the
 /// same machine; a healthy route is now shared, so one machine has one
-/// forward, however it is written (#937). A route may stand here under its
-/// machine and under each way it was written. Held weakly: the route ends with the last source of its machine.
+/// forward, however it is written (#937). A route keeps the key it was made
+/// for: what ssh says later never files it under another machine. Held weakly:
+/// the route ends with the last source of its machine.
 #[cfg(unix)]
 static ROUTES: std::sync::Mutex<Vec<(MachineKey, std::sync::Weak<RouteSlot>)>> =
     std::sync::Mutex::new(Vec::new());
 #[cfg(unix)]
-fn shared_route(
-    target: &crate::tmux_ssh::SshTarget,
-    expected_environment: Option<&str>,
-) -> SharedRoute {
+fn shared_route(name: MachineName, expected_environment: Option<&str>) -> SharedRoute {
     let key = MachineKey {
-        name: MachineName::Written(target.as_str().to_owned()),
+        name,
         environment: expected_environment.map(str::to_owned),
     };
     let Ok(mut routes) = ROUTES.lock() else {
@@ -78,14 +79,28 @@ pub fn route_probe_rounds() -> u64 {
     0
 }
 #[cfg(unix)]
+#[path = "source_proof.rs"]
+mod proof;
+#[cfg(unix)]
 #[path = "source_wake.rs"]
 mod wake;
+/// What a source knows of the route it used last.
+#[cfg(unix)]
+#[derive(Default)]
+struct Used {
+    /// The route itself; any other one must be asked for by name again.
+    generation: Option<uuid::Uuid>,
+    /// Ask ssh where the name leads before using even that one.
+    recheck: bool,
+    proof: proof::Proof,
+}
 #[cfg(unix)]
 pub struct RemoteSource {
     target: crate::tmux_ssh::SshTarget,
     expected_environment: Option<String>,
     /// Its machine's route; another one once the name leads elsewhere.
     route: std::sync::Mutex<SharedRoute>,
+    used: std::sync::Mutex<Used>,
     opening: std::sync::Mutex<Option<Arc<AtomicBool>>>,
     stopped: AtomicBool,
 }
@@ -95,11 +110,20 @@ impl CatalogSource {
         target: crate::tmux_ssh::SshTarget,
         expected_environment: Option<String>,
     ) -> Self {
-        let route = shared_route(&target, expected_environment.as_deref());
+        let name = target.as_str();
+        let used = Used {
+            proof: proof::Proof::last(name),
+            ..Used::default()
+        };
+        let route = shared_route(
+            MachineName::Written(name.to_owned()),
+            expected_environment.as_deref(),
+        );
         Self::Remote(Arc::new(RemoteSource {
             target,
             expected_environment,
             route: std::sync::Mutex::new(route),
+            used: std::sync::Mutex::new(used),
             opening: std::sync::Mutex::new(None),
             stopped: AtomicBool::new(false),
         }))
@@ -140,7 +164,7 @@ impl CatalogSource {
         if let Self::Remote(source) = self {
             // Going Home or refreshing also reads ~/.ssh/config again (#1016).
             // The route itself stays: only a name that moved leaves it.
-            crate::tmux_ssh::recheck(&source.target);
+            source.used().recheck = true;
         }
         #[cfg(unix)]
         if let (Self::Remote(source), Some(Owner::Remote(current))) = (self, current)
@@ -177,6 +201,35 @@ impl CatalogSource {
         let _ = current;
         Ok(())
     }
+    /// A person connects again after they were told that a different machine
+    /// answered: the next discovery takes it. Changes nothing before that, and
+    /// is never for a retry the app makes by itself.
+    pub fn accept_machine(&self) {
+        #[cfg(unix)]
+        if let Self::Remote(source) = self {
+            source.used().proof.accept(source.target.as_str());
+        }
+    }
+    /// Whether a different machine answered, and nobody accepted it yet.
+    #[doc(hidden)]
+    pub fn machine_refused(&self) -> bool {
+        match self {
+            Self::Local(_) => false,
+            #[cfg(unix)]
+            Self::Remote(source) => source.used().proof.refused(),
+        }
+    }
+    /// Stands in for that answer in the app's tests, which have no ssh.
+    #[doc(hidden)]
+    pub fn refuse_machine_fixture(&self) {
+        #[cfg(unix)]
+        if let Self::Remote(source) = self {
+            let mut used = source.used();
+            for environment in ["one", "another"] {
+                used.proof.holds(source.target.as_str(), Some(environment));
+            }
+        }
+    }
     /// Shutdown boundary after the app event loop, never an active UI callback.
     /// Stops owned forwarding only; local and remote daemons remain untouched.
     pub fn shutdown(&self) -> Result<(), Error> {
@@ -212,65 +265,70 @@ impl RemoteSource {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone()
     }
-    /// Takes the route of the machine ssh says the destination leads to.
-    /// Without an answer the source keeps the route it has.
-    fn settle(&self, cancelled: &AtomicBool) -> SharedRoute {
-        if let Some(machine) = crate::tmux_ssh::machine(&self.target, cancelled) {
-            self.settle_on(machine);
-        }
-        self.route()
+    fn used(&self) -> std::sync::MutexGuard<'_, Used> {
+        self.used
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
-    fn settle_on(&self, machine: String) {
-        let key = |name| MachineKey {
-            name,
-            environment: self.expected_environment.clone(),
-        };
-        let machine = key(MachineName::Resolved(machine));
-        let written = key(MachineName::Written(self.target.as_str().to_owned()));
-        let Ok(mut routes) = ROUTES.lock() else {
-            return;
-        };
-        routes.retain(|(_, route)| route.strong_count() > 0);
-        let mut own = self
+    /// Takes the route of `name`, and leaves the one it had.
+    fn settle(&self, name: MachineName) -> SharedRoute {
+        let route = shared_route(name, self.expected_environment.as_deref());
+        *self
             .route
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let settled = routes
-            .iter()
-            .find(|(known, _)| *known == machine)
-            .and_then(|(_, route)| route.upgrade());
-        let route = settled.unwrap_or_else(|| {
-            let another_machines = routes.iter().any(|(known, route)| {
-                matches!(known.name, MachineName::Resolved(_))
-                    && std::ptr::eq(route.as_ptr(), Arc::as_ptr(&own))
-            });
-            let route = if another_machines {
-                SharedRoute::default()
-            } else {
-                own.clone()
-            };
-            routes.push((machine, Arc::downgrade(&route)));
-            route
-        });
-        // The next source written this way starts on it.
-        routes.retain(|(known, _)| *known != written);
-        routes.push((written, Arc::downgrade(&route)));
-        *own = route;
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = route.clone();
+        route
     }
-    fn discover(&self, cancelled: &Arc<AtomicBool>) -> Result<Owner, Error> {
-        use std::{
-            sync::TryLockError,
-            time::{Duration, Instant},
-        };
-        let deadline = Instant::now() + Duration::from_secs(15);
+    fn live(&self, cancelled: &AtomicBool) -> Result<(), Error> {
         if cancelled.load(Ordering::Acquire) || self.stopped.load(Ordering::Acquire) {
             return Err(Error::Retired);
         }
-        let route = self.settle(cancelled);
-        let mut cached = loop {
-            if cancelled.load(Ordering::Acquire) || self.stopped.load(Ordering::Acquire) {
-                return Err(Error::Retired);
+        Ok(())
+    }
+    fn discover(&self, cancelled: &Arc<AtomicBool>) -> Result<Owner, Error> {
+        let deadline = Instant::now() + Duration::from_secs(15);
+        loop {
+            self.live(cancelled)?;
+            // The route it uses already leads to its machine, whatever the
+            // config says by now. A busy one is another source's to open.
+            let route = self.route();
+            let mut keep = false;
+            if let Ok(mut cached) = route.try_lock() {
+                drop_exited(&mut cached)?;
+                let used = self.used();
+                if let Some(route) = cached.as_ref()
+                    && Some(route.generation()) == used.generation
+                {
+                    if !used.recheck {
+                        return fork(route);
+                    }
+                    keep = true;
+                }
             }
+            if let Some(owner) = self.join(keep, cancelled, deadline)? {
+                return Ok(owner);
+            }
+        }
+    }
+    /// Joins or opens the route of the machine ssh names right now. `None`
+    /// when the name moved while the route opened: that one is gone again.
+    fn join(
+        &self,
+        keep: bool,
+        cancelled: &Arc<AtomicBool>,
+        deadline: Instant,
+    ) -> Result<Option<Owner>, Error> {
+        self.used().recheck = false;
+        let machine = crate::tmux_ssh::machine(&self.target, cancelled);
+        let route = match &machine {
+            Some(machine) => self.settle(MachineName::Resolved(machine.clone())),
+            // ssh doesn't say. Its own live route is still the right one;
+            // another machine's may not be.
+            None if keep => self.route(),
+            None => self.settle(MachineName::Written(self.target.as_str().to_owned())),
+        };
+        let mut cached = loop {
+            self.live(cancelled)?;
             if Instant::now() >= deadline {
                 return Err(super::owner::remote_error(
                     crate::tmux_ssh::TransportError::Timeout,
@@ -283,44 +341,63 @@ impl RemoteSource {
             }
         };
         drop_exited(&mut cached)?;
-        let created = cached.is_none();
-        if created {
-            {
-                let mut opening = self.opening.lock().map_err(|_| Error::Retired)?;
-                if self.stopped.load(Ordering::Acquire) {
-                    return Err(Error::Retired);
-                }
-                *opening = Some(cancelled.clone());
+        if cached.is_none() {
+            let opened = self.open(cancelled, deadline)?;
+            let moved =
+                machine.is_some() && crate::tmux_ssh::machine(&self.target, cancelled) != machine;
+            if moved || self.live(cancelled).is_err() {
+                opened
+                    .shutdown_owned()
+                    .map_err(super::owner::remote_error)?;
+                return self.live(cancelled).map(|()| None);
             }
-            let target = self.target.as_str();
-            let result = super::parked::PARKED.check(target).and_then(|()| {
-                crate::tmux_ssh::RemoteTransport::connect(
-                    &self.target,
-                    self.expected_environment.as_deref(),
-                    cancelled,
-                    deadline,
-                )
-                .inspect_err(|error| super::parked::PARKED.note(target, error))
-            });
-            self.opening.lock().map_err(|_| Error::Retired)?.take();
-            *cached = Some(result.map_err(super::owner::remote_error)?);
+            *cached = Some(opened);
         }
-        if cancelled.load(Ordering::Acquire) || self.stopped.load(Ordering::Acquire) {
-            if created {
-                if let Some(route) = cached.as_ref() {
-                    route.shutdown_owned().map_err(super::owner::remote_error)?;
-                }
-                cached.take();
-            }
-            return Err(Error::Retired);
+        self.live(cancelled)?;
+        let route = cached.as_ref().ok_or(Error::Retired)?;
+        let mut used = self.used();
+        if !used
+            .proof
+            .holds(self.target.as_str(), route.environment_id())
+        {
+            used.generation = None;
+            return Err(super::owner::remote_error(
+                crate::tmux_ssh::DiscoveryError::from(crate::tmux_ssh::Error::Environment).into(),
+            ));
         }
-        let route = cached
-            .as_ref()
-            .ok_or(Error::Retired)?
-            .fork()
-            .map_err(super::owner::remote_error)?;
-        Ok(Owner::Remote(Arc::new(route)))
+        used.generation = Some(route.generation());
+        fork(route).map(Some)
     }
+    fn open(
+        &self,
+        cancelled: &Arc<AtomicBool>,
+        deadline: Instant,
+    ) -> Result<crate::tmux_ssh::RemoteTransport, Error> {
+        {
+            let mut opening = self.opening.lock().map_err(|_| Error::Retired)?;
+            if self.stopped.load(Ordering::Acquire) {
+                return Err(Error::Retired);
+            }
+            *opening = Some(cancelled.clone());
+        }
+        let target = self.target.as_str();
+        let result = super::parked::PARKED.check(target).and_then(|()| {
+            crate::tmux_ssh::RemoteTransport::connect(
+                &self.target,
+                self.expected_environment.as_deref(),
+                cancelled,
+                deadline,
+            )
+            .inspect_err(|error| super::parked::PARKED.note(target, error))
+        });
+        self.opening.lock().map_err(|_| Error::Retired)?.take();
+        result.map_err(super::owner::remote_error)
+    }
+}
+#[cfg(unix)]
+fn fork(route: &crate::tmux_ssh::RemoteTransport) -> Result<Owner, Error> {
+    let route = route.fork().map_err(super::owner::remote_error)?;
+    Ok(Owner::Remote(Arc::new(route)))
 }
 
 /// A shared route whose forward has ended (the network went away, ssh
@@ -339,6 +416,9 @@ fn drop_exited(cached: &mut Option<crate::tmux_ssh::RemoteTransport>) -> Result<
     }
     Ok(())
 }
+#[cfg(all(test, unix))]
+#[path = "source_identity_tests.rs"]
+mod identity_tests;
 #[cfg(all(test, unix))]
 #[path = "source_real_daemon_tests.rs"]
 mod real_daemon_tests;
