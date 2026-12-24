@@ -57,9 +57,16 @@ fn a_refused_key_or_host_parks_until_retried() {
             assert_eq!(connect(source).unwrap_err().ssh_refusal(), Some(refusal));
         }
         assert_eq!(started().len(), before + 1, "{alias}: ssh ran again");
+        // A wake: one try for the sign-in, none for the host key.
+        retry_sign_ins_once(Duration::ZERO);
+        let tried = before + 1 + usize::from(refusal == SshRefusal::SignIn);
+        for _ in 0..2 {
+            assert!(connect(&source).is_err());
+            assert_eq!(started().len(), tried, "{alias}: after a wake");
+        }
         retry_parked_machines();
         assert!(connect(&source).is_err());
-        assert_eq!(started().len(), before + 2, "{alias}: Retry ran no ssh");
+        assert_eq!(started().len(), tried + 1, "{alias}: Retry ran no ssh");
     }
 }
 #[test]
@@ -183,4 +190,23 @@ fn a_retry_of_a_name_that_moved_leaves_the_old_machine_to_its_other_name() {
     assert_eq!(forwards(), 2);
     connect(&stays).unwrap();
     assert_eq!(forwards(), 3, "still on the tunnel to the other machine");
+}
+/// The config changes after ssh said where the name leads and before the
+/// tunnel is up: nobody can tell which machine it reached, so it goes.
+#[test]
+#[ignore = "requires the owned sshd harness native-ssh-recovery.mjs"]
+fn a_name_that_moves_while_its_tunnel_opens_opens_another() {
+    harness();
+    let source = source("moved");
+    std::thread::scope(|scope| {
+        let connected = scope.spawn(|| connect(&source));
+        while forwards() == 0 {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        move_name();
+        connected.join().unwrap().unwrap();
+    });
+    assert_eq!(forwards(), 2, "kept a tunnel opened under the old name");
+    connect(&source).unwrap();
+    assert_eq!(forwards(), 2);
 }

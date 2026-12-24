@@ -4,7 +4,11 @@
 
 /// What ssh said, when it said it in one of its own forms.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Said(Option<String>);
+pub struct Said(Option<String>, bool);
+
+/// How OpenSSH ends the line that says its agent has the key and won't use it:
+/// the agent or the key is locked, or a person declined.
+const AGENT_REFUSED: (&str, &str) = ("sign_and_send_pubkey: ", ": agent refused operation");
 
 /// strerror texts ssh reports for a connect that failed (macOS and Linux).
 const CONNECT_ERRORS: [&str; 7] = [
@@ -41,10 +45,14 @@ impl Said {
         let text = String::from_utf8_lossy(stderr);
         let lines: Vec<&str> = text.lines().map(|l| l.trim_end_matches('\r')).collect();
         if lines.contains(&WHOLE[0]) {
-            return Self(Some(WHOLE[0].into()));
+            return Self(Some(WHOLE[0].into()), false);
         }
         if let Some(denied) = lines.iter().rev().find_map(|l| permission_denied(l)) {
-            return Self(Some(denied));
+            let (start, end) = AGENT_REFUSED;
+            let agent = lines
+                .iter()
+                .any(|l| l.starts_with(start) && l.ends_with(end));
+            return Self(Some(denied), agent);
         }
         // A closed connection is what ssh says last after its reason (a
         // jump host's "open failed"), so it counts only when alone.
@@ -55,7 +63,11 @@ impl Said {
                 .find(|l| ssh_line(l) && closed == is_closed(l))
                 .map(|l| (*l).to_owned())
         };
-        Self(last(false).or_else(|| last(true)))
+        Self(last(false).or_else(|| last(true)), false)
+    }
+    /// The sign-in failed because this Mac's ssh agent would not use its key.
+    pub fn agent_refused(&self) -> bool {
+        self.1
     }
     pub fn line(&self) -> Option<&str> {
         self.0.as_deref()

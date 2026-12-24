@@ -301,7 +301,14 @@ fn the_card_paints_the_log_lines(cx: &mut TestAppContext) {
             machine: "spark".into(),
             words: "SSH ended.",
             said: None,
-            details: Some("SSH said:\nchannel 2: open failed".into()),
+            details: Some(
+                herdr_client::tmux_ssh::Notice::read(
+                    &[b"channel 2: open failed\ntoken=SECRET"],
+                    b"",
+                    &[],
+                )
+                .text(),
+            ),
         }),
         ..Default::default()
     };
@@ -310,6 +317,13 @@ fn the_card_paints_the_log_lines(cx: &mut TestAppContext) {
     let log = cx.debug_bounds("home-act-log").unwrap();
     let card = cx.debug_bounds("home-act-card").unwrap();
     assert!(log.size.height > px(20.) && card.contains(&log.origin));
+    // Copy details takes the log along, redacted as it is shown.
+    let copy = cx.debug_bounds("home-act-copy").unwrap();
+    cx.simulate_click(copy.center(), Modifiers::none());
+    let copied = cx.update(|_, cx| cx.read_from_clipboard()).unwrap();
+    let copied = copied.text().unwrap();
+    assert!(copied.starts_with("Couldn't connect to this machine\nSSH ended.\n"));
+    assert!(copied.ends_with("SSH said:\nchannel 2: open failed\ntoken=[redacted]"));
 }
 
 /// #935: an open session whose machine ssh refused says so at once, and its
@@ -565,6 +579,7 @@ fn each_act_needed_state_has_its_card_and_slot_label() {
         (Act::SshIdentity, SETUP_NEEDED),
         (Act::AppUpdate, UPDATE_NEEDED),
         (Act::SshSignIn, BLOCKED),
+        (Act::SshAgentLocked, BLOCKED),
         (Act::SshHostKey, BLOCKED),
     ] {
         let card = card(&with_act(act), true).unwrap();
@@ -613,6 +628,7 @@ fn a_remote_machine_only_the_user_can_fix_gets_the_card_with_its_retry() {
     };
     for (failure, slot) in [
         ("ssh-authentication", Some(SETUP_NEEDED)),
+        ("ssh-agent-locked", Some(SETUP_NEEDED)),
         ("ssh-host-key", Some(SETUP_NEEDED)),
         ("remote-cli-missing", Some(SETUP_NEEDED)),
         ("daemon-missing", Some(SETUP_NEEDED)),

@@ -1,20 +1,38 @@
 //! A machine ssh refuses (#935): it refused the sign-in, or ssh can't confirm
 //! its host key. Trying again by itself can't help and may lock the user out, so
 //! the machine is blocked: Home and an open session say what to do, and only a
-//! person's Retry, refresh or connect tries it again.
+//! person's Retry, refresh or connect tries it again. A refused sign-in alone
+//! also gets one try after each wake, network change and return to the app: the
+//! person may have unlocked the key meanwhile.
 use super::*;
+use crate::tmux_snapshot::connection::network_watch;
 use herdr_client::tmux_daemon::{SshRefusal, retry_parked_machines};
 
-pub(super) const SIGN_IN: &str = "This machine refused the SSH sign-in. Check that you can sign in with ssh in Terminal, then retry.";
+pub(super) use fleet::{AGENT_LOCKED, SIGN_IN};
 pub(super) const HOST_KEY: &str = "SSH can't confirm this machine's host key. Connect once with ssh in Terminal to check the key, then retry.";
+/// How soon a blocked window notices a wake or a return to the app.
+const NOTICE: Duration = Duration::from_secs(2);
 
 /// What the user reads when `error` blocks the machine; `None` when a later
 /// try may work by itself.
 pub(super) fn words(error: &herdr_client::tmux_daemon::Error) -> Option<&'static str> {
     Some(match error.ssh_refusal()? {
         SshRefusal::SignIn => SIGN_IN,
+        SshRefusal::AgentLocked => AGENT_LOCKED,
         SshRefusal::HostKey => HOST_KEY,
     })
+}
+/// Whether `words` say the sign-in was refused, which one try after a wake, a
+/// network change or a return to the app may pass. A host key's never are.
+pub(super) fn sign_in(words: &str) -> bool {
+    words == SIGN_IN || words == AGENT_LOCKED
+}
+/// The last wake, network change or return this window acted on.
+pub(super) struct SignIns(u64);
+impl Default for SignIns {
+    fn default() -> Self {
+        Self(network_watch::sign_in_epoch())
+    }
 }
 impl Local {
     /// A command a person gave to connect: the next discovery may start ssh
@@ -26,10 +44,8 @@ impl Local {
             command,
             Command::RetryReconnect { .. } | Command::Refresh { .. }
         );
-        if again {
-            if let Ok(source) = self.sources.observation_source() {
-                source.accept_machine();
-            }
+        if again && let Ok(source) = self.sources.observation_source() {
+            source.accept_machine();
         }
         if again
             || matches!(
@@ -41,5 +57,43 @@ impl Local {
         {
             retry_parked_machines();
         }
+    }
+    /// The Mac woke, its network changed or a person came back: whatever a
+    /// refused sign-in stopped here gets one new try. The client lets ssh
+    /// start once per machine (`retry_sign_ins_once`), whoever asks first; a
+    /// second refusal stops it all again.
+    pub(super) fn sign_in_tick(&mut self) -> Result<(), Error> {
+        let epoch = network_watch::sign_in_epoch();
+        if self.stage.is_some() || std::mem::replace(&mut self.sign_ins.0, epoch) == epoch {
+            return Ok(());
+        }
+        self.background_fleet.retry_sign_ins();
+        if let Some(recovery) = &self.recovery {
+            if recovery.parked.is_some_and(sign_in) {
+                return self.reconnect_asked(self.state.request);
+            }
+        } else if self.sign_in_stopped_home() {
+            self.quiet_now();
+        } else if self.home.fault().is_some_and(sign_in) {
+            return self.home_try_again();
+        }
+        Ok(())
+    }
+    fn sign_in_stopped_home(&self) -> bool {
+        self.active.is_none()
+            && self.state.surface == Surface::Home
+            && self.state.home_phase == HomePhase::Unavailable
+            && sign_in(&self.state.status)
+    }
+    /// How long the idle actor may park: nothing else wakes it for a try.
+    pub(super) fn sign_in_wait(&self) -> Option<Duration> {
+        let blocked = self.sign_in_stopped_home()
+            || self.home.fault().is_some_and(sign_in)
+            || self
+                .recovery
+                .as_ref()
+                .is_some_and(|r| r.parked.is_some_and(sign_in))
+            || self.background_fleet.sign_in_refused();
+        blocked.then_some(NOTICE)
     }
 }

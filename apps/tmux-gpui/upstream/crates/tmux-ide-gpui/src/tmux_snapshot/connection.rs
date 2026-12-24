@@ -115,6 +115,8 @@ pub(super) enum Act {
     SshIdentity,
     /// The machine refused the SSH sign-in (#935).
     SshSignIn,
+    /// This Mac's ssh agent or its key is locked.
+    SshAgentLocked,
     /// ssh can't confirm the machine's host key (#935).
     SshHostKey,
     /// A saved machine could not be reached; the app keeps trying (#936).
@@ -229,6 +231,7 @@ pub(super) fn card(state: &browser::State, connected: bool) -> Option<Card> {
                 "Refresh sessions",
             ),
             Act::SshSignIn => with_log(card(BLOCKED, "SSH sign-in refused", &detail, "Retry")),
+            Act::SshAgentLocked => with_log(card(BLOCKED, "SSH key locked", &detail, "Retry")),
             Act::SshHostKey => with_log(card(BLOCKED, "Host key not confirmed", &detail, "Retry")),
             Act::SshFailed => with_log(card(
                 COULDNT_CONNECT,
@@ -773,7 +776,7 @@ impl SnapshotView {
         // ssh refused, and nothing tries again by itself: say so at once (#935).
         if matches!(
             self.browser_state.act,
-            Some(Act::SshSignIn | Act::SshHostKey)
+            Some(Act::SshSignIn | Act::SshAgentLocked | Act::SshHostKey)
         ) && self.browser_state.reconnect_attempt.is_some()
         {
             return Some(crate::notifications::safe_text(

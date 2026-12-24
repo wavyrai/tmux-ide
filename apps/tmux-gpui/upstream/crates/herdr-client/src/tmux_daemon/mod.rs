@@ -132,7 +132,9 @@ mod parked;
 #[cfg(all(test, unix))]
 mod ssh_recovery_live_tests;
 #[cfg(unix)]
-pub use parked::{SshRefusal, retry_parked_machines};
+pub use parked::{
+    SshRefusal, machine_parked, park_machine_fixture, retry_parked_machines, retry_sign_ins_once,
+};
 mod source;
 pub use machines::{MachineChange, MachinePatch, SavedMachine, SavedMachineRegistry};
 pub use source::{CatalogSource, probe_routes, route_probe_rounds};

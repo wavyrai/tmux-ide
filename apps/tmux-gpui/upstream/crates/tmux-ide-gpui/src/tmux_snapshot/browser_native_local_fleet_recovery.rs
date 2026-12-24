@@ -4,7 +4,7 @@
 //! from a minute to 5 min in the Home stability plan the owner approved on
 //! 30 Nov 2026. A machine starts its backoff over only after 30 s connected.
 //! Authentication, host keys and other failures only the user can fix are
-//! never retried.
+//! never retried, but for the one try a refused sign-in gets (`blocked`).
 use super::*;
 use herdr_client::{backoff, tmux_daemon::Error as DaemonError};
 /// The longest wait between two tries of an unreachable machine.
@@ -91,6 +91,20 @@ impl Retries {
         if attempt.incarnation == incarnation && attempt.due.is_none() && !attempt.pending {
             attempt.due = Some(now + delay(attempt.count, r));
         }
+    }
+    /// One try now of a machine that is not retried by itself.
+    pub(super) fn once(&mut self, id: &str, incarnation: uuid::Uuid, now: Instant) {
+        self.0.insert(
+            id.into(),
+            Attempt {
+                incarnation,
+                count: 0,
+                due: Some(now),
+                pending: false,
+                since: (now, std::time::SystemTime::now()),
+                stable_since: None,
+            },
+        );
     }
     /// When an unreachable machine was first found so, while a run of
     /// failures is active. `None` once it answers again.

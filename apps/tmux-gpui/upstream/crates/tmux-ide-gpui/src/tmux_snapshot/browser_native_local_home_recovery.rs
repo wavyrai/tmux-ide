@@ -68,11 +68,13 @@ pub(super) fn act(
         Some(PLATFORM) => Act::Platform,
         Some(UNREADABLE) => Act::Unreadable,
         Some(blocked::SIGN_IN) => Act::SshSignIn,
+        Some(blocked::AGENT_LOCKED) => Act::SshAgentLocked,
         Some(blocked::HOST_KEY) => Act::SshHostKey,
         Some(reconnect::SSH_IDENTITY) => Act::SshIdentity,
         Some(_) => Act::Unreadable,
         // Also in an open session, which stays on screen while it is parked.
         None if state.status == blocked::SIGN_IN => Act::SshSignIn,
+        None if state.status == blocked::AGENT_LOCKED => Act::SshAgentLocked,
         None if state.status == blocked::HOST_KEY => Act::SshHostKey,
         None if ssh_failed(state) => Act::SshFailed,
         None if state.home_phase != HomePhase::Unavailable => return None,
@@ -283,6 +285,18 @@ impl Local {
             .chain(session.flatten())
             .chain(quiet)
             .min()
+    }
+    /// One new load of a live Home that had stopped on a fault.
+    pub(super) fn home_try_again(&mut self) -> Result<(), Error> {
+        self.home.fault = None;
+        self.home.active = Some(Attempt {
+            attempts: 0,
+            due: Some(Instant::now()),
+            protocol: 0,
+            network: network_watch::epoch(),
+        });
+        self.state.status = self.home.status();
+        self.publish()
     }
     pub(super) fn home_recovery_tick(&mut self) -> Result<(), Error> {
         self.session_lane_tick()?;

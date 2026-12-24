@@ -2,16 +2,22 @@
 //! (card #935). Trying again changes nothing until a person does something, and
 //! a server may lock out an address that keeps failing. So such a machine is
 //! parked: every later discovery of it, by any window or lane, gets the same
-//! answer without starting ssh, until [`retry_parked_machines`].
+//! answer without starting ssh, until [`retry_parked_machines`]. A refused
+//! sign-in alone also gets one try from [`retry_sign_ins_once`].
 use super::Error;
 use crate::tmux_ssh::{DiscoveryError, Said, TransportError, TunnelError};
-use std::sync::{Mutex, PoisonError};
+use std::{
+    sync::{Mutex, MutexGuard, PoisonError},
+    time::{Duration, Instant},
+};
 
 /// Why ssh won't connect until a person does something.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SshRefusal {
     /// The machine refused every sign-in method ssh tried.
     SignIn,
+    /// This Mac's ssh agent would not use its key: it is locked.
+    AgentLocked,
     /// ssh can't confirm the machine's host key, or it changed.
     HostKey,
 }
@@ -20,7 +26,15 @@ impl SshRefusal {
         match error.cause() {
             TransportError::Discovery(DiscoveryError::Authentication(said))
             | TransportError::Tunnel(TunnelError::Authentication(said)) => {
-                Some((Self::SignIn, said))
+                let locked = said.agent_refused();
+                Some((
+                    if locked {
+                        Self::AgentLocked
+                    } else {
+                        Self::SignIn
+                    },
+                    said,
+                ))
             }
             TransportError::Discovery(DiscoveryError::HostKey(said))
             | TransportError::Tunnel(TunnelError::HostKey(said)) => Some((Self::HostKey, said)),
@@ -30,7 +44,8 @@ impl SshRefusal {
 }
 impl Error {
     /// Set when ssh refused to connect in a way only a person can change:
-    /// nothing may try the machine again by itself.
+    /// nothing may try the machine again by itself, but for the one try
+    /// [`retry_sign_ins_once`] allows.
     pub fn ssh_refusal(&self) -> Option<SshRefusal> {
         match self {
             Self::Remote(error) => SshRefusal::of(error).map(|(refusal, _)| refusal),
@@ -39,45 +54,101 @@ impl Error {
     }
 }
 
+struct Entry {
+    target: String,
+    refusal: SshRefusal,
+    said: Said,
+    /// When ssh was refused.
+    since: Instant,
+    /// The next discovery may start ssh, once.
+    trial: bool,
+}
 /// The refusals by SSH target.
-pub(super) struct Parked(Mutex<Vec<(String, SshRefusal, Said)>>);
+pub(super) struct Parked(Mutex<Vec<Entry>>);
 pub(super) static PARKED: Parked = Parked::new();
 impl Parked {
     const fn new() -> Self {
         Self(Mutex::new(Vec::new()))
     }
+    fn entries(&self) -> MutexGuard<'_, Vec<Entry>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
     /// The refusal `target` is parked on, as its discovery failed with it.
+    /// `Ok` means ssh starts now: it takes the one try, if there is one.
     pub(super) fn check(&self, target: &str) -> Result<(), TransportError> {
-        let parked = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        let Some((_, refusal, said)) = parked.iter().find(|(known, ..)| known == target) else {
+        let mut entries = self.entries();
+        let Some(entry) = entries.iter_mut().find(|entry| entry.target == target) else {
             return Ok(());
         };
-        let said = said.clone();
-        Err(TransportError::Discovery(match refusal {
-            SshRefusal::SignIn => DiscoveryError::Authentication(said),
+        if std::mem::take(&mut entry.trial) {
+            return Ok(());
+        }
+        let said = entry.said.clone();
+        Err(TransportError::Discovery(match entry.refusal {
+            SshRefusal::SignIn | SshRefusal::AgentLocked => DiscoveryError::Authentication(said),
             SshRefusal::HostKey => DiscoveryError::HostKey(said),
         }))
     }
-    /// Parks `target` when `error` is a refusal.
-    pub(super) fn note(&self, target: &str, error: &TransportError) {
-        let Some((refusal, said)) = SshRefusal::of(error) else {
+    /// How the ssh that [`Self::check`] let start ended. A refusal parks
+    /// `target`. A machine that let ssh in is free again, and so is one ssh
+    /// could not reach: it refused nothing, so its one try is still to come.
+    /// Anything else (no answer in time, perhaps an agent that waits for a
+    /// person) leaves it parked.
+    pub(super) fn note<T>(&self, target: &str, result: &Result<T, TransportError>) {
+        let refused = result.as_ref().err().and_then(SshRefusal::of);
+        let reached = !matches!(
+            result.as_ref().map_err(TransportError::cause),
+            Err(TransportError::Discovery(DiscoveryError::Unreachable(_)))
+        );
+        if refused.is_none() && result.is_err() && reached {
             return;
-        };
-        let mut parked = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        parked.retain(|(known, ..)| known != target);
-        parked.push((target.to_owned(), refusal, said.clone()));
+        }
+        let mut entries = self.entries();
+        entries.retain(|entry| entry.target != target);
+        if let Some((refusal, said)) = refused {
+            entries.push(Entry {
+                target: target.to_owned(),
+                refusal,
+                said: said.clone(),
+                since: Instant::now(),
+                trial: false,
+            });
+        }
+    }
+    /// One more try for each refused sign-in, except those refused within
+    /// `settle`. Never for a host key.
+    fn try_once(&self, settle: Duration) {
+        for entry in self.entries().iter_mut() {
+            entry.trial |= entry.refusal != SshRefusal::HostKey && entry.since.elapsed() >= settle;
+        }
     }
     fn clear(&self) {
-        self.0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clear();
+        self.entries().clear();
     }
 }
 /// A person asked to connect again: the next discovery of every parked
 /// machine starts ssh. Never call it for a retry the app makes by itself.
 pub fn retry_parked_machines() {
     PARKED.clear();
+}
+/// The Mac woke, its network changed, or a person came back to the app: they
+/// may have unlocked a key or plugged one in, so each machine that refused the
+/// sign-in gets one new try. One change of network is told several times
+/// within seconds: `settle` keeps a refusal that recent from being tried again.
+pub fn retry_sign_ins_once(settle: Duration) {
+    PARKED.try_once(settle);
+}
+/// Parks a machine as its refusal would, for the app's tests, which have no ssh.
+#[doc(hidden)]
+pub fn park_machine_fixture(target: &str, error: TransportError) {
+    PARKED.note::<()>(target, &Err(error));
+}
+/// Whether a discovery of `target` would start ssh now. Takes no try.
+#[doc(hidden)]
+pub fn machine_parked(target: &str) -> bool {
+    let entries = PARKED.entries();
+    let entry = entries.iter().find(|entry| entry.target == target);
+    entry.is_some_and(|entry| !entry.trial)
 }
 
 #[cfg(test)]

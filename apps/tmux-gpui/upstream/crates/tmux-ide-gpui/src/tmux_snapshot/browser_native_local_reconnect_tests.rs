@@ -50,6 +50,7 @@ pub(in super::super) fn fixture() -> (Local, mpsc::Receiver<Incoming>) {
             recovery: None,
             flap: Default::default(),
             empty_open: Default::default(),
+            sign_ins: Default::default(),
             home: Default::default(),
             background_fleet: Default::default(),
             registry: Default::default(),
@@ -412,7 +413,7 @@ fn stale_ready_does_not_clear_recovery() {
         network: 0,
         held: None,
         asked_by_person: false,
-        parked: false,
+        parked: None,
     });
     local
         .command(Command::NativeTerminalReady {

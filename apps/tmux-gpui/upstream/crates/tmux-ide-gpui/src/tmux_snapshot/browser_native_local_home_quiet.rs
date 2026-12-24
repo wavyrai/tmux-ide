@@ -58,6 +58,14 @@ impl Local {
         self.home.quiet = quiet;
         Ok(())
     }
+    /// One quiet load now, for a Home that had stopped looking.
+    pub(super) fn quiet_now(&mut self) {
+        self.home.quiet = Quiet {
+            due: Some(Instant::now()),
+            remote: true,
+            ..Quiet::default()
+        };
+    }
     /// Starts the next quiet load when it is due. Publishes nothing.
     pub(super) fn quiet_tick(&mut self) -> Result<(), Error> {
         if self.home.quiet.due.is_none_or(|due| Instant::now() < due) || self.stage.is_some() {
@@ -143,6 +151,7 @@ impl Local {
         let shown = self.state.status.as_str();
         let replaceable = shown == open_retry::TMUX_NOT_ANSWERING
             || shown == open_retry::REFRESH_TO_RETRY
+            || blocked::sign_in(shown)
             || before
                 .as_ref()
                 .is_some_and(|failure| failure.words == shown);

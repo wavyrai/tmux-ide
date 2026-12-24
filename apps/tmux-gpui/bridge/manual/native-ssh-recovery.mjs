@@ -137,17 +137,19 @@ try {
     `#!/bin/sh\nkind=command\nfor a in "$@"; do case "$a" in -N) kind=forward;; -G) kind=resolve;; esac; done\necho "$$ $kind" >> '${log}'\nexec /usr/bin/ssh -F '${config}' "$@"\n`,
     { mode: 0o700 },
   );
+  const last = (name) => ["a_dead_daemon", "a_refused_key"].findIndex((it) => name.includes(it));
   const tests = (await execute(binary, ["--list", "--ignored", "ssh_recovery_live"])).stdout
     .split("\n")
     .filter((line) => line.endsWith(": test"))
     .map((line) => line.slice(0, -": test".length))
-    .sort((a, b) => a.includes("a_dead_daemon") - b.includes("a_dead_daemon"));
+    // sshd turns an address away for a while after a few refused sign-ins.
+    .sort((a, b) => last(a) - last(b));
   assert(tests.length > 0, "the test binary has no ssh_recovery_live tests");
   for (const test of tests.filter((name) => name.includes(process.env.ONLY ?? ""))) {
     writeFileSync(log, "");
     writeFileSync(config, names); // A test may edit it.
     stopped = test.endsWith("a_stopped_daemon_shows_the_end_of_its_log");
-    // Last of all: the daemon dies and its record stays.
+    // Late, for the daemon dies and its record stays.
     if (test.endsWith("a_dead_daemon_with_a_record_shows_both_sides")) server.close();
     const child = spawn(binary, ["--ignored", "--exact", test, "--nocapture"], {
       stdio: "inherit",

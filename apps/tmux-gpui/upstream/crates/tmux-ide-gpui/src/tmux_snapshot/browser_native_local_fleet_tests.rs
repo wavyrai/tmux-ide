@@ -432,7 +432,7 @@ fn a_background_machine_that_ssh_refused_says_why_until_it_answers() {
     for (error, says) in [
         (
             DiscoveryError::Authentication(Default::default()),
-            "SSH authentication failed",
+            "This machine refused the SSH sign-in",
         ),
         (
             DiscoveryError::HostKey(Default::default()),

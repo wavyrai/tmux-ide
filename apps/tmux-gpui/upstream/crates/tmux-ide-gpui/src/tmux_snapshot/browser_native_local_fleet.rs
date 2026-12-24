@@ -244,6 +244,26 @@ impl Gate {
             }
         }
     }
+    /// The machines in the background that refused the sign-in.
+    fn sign_ins_refused(&self) -> impl Iterator<Item = (&String, uuid::Uuid)> {
+        (self.reasons.iter())
+            .filter(|(id, reason)| {
+                reason.sign_in() && self.failed.contains(*id) && !self.disconnected.contains(*id)
+            })
+            .filter_map(|(id, _)| Some((id, self.labels.get(id)?.1)))
+    }
+    pub(super) fn sign_in_refused(&self) -> bool {
+        self.sign_ins_refused().next().is_some()
+    }
+    /// One try of each now (`blocked::sign_in_tick`).
+    pub(super) fn retry_sign_ins(&mut self) {
+        let refused: Vec<_> = (self.sign_ins_refused())
+            .map(|(id, incarnation)| (id.clone(), incarnation))
+            .collect();
+        for (id, incarnation) in refused {
+            self.recovery.once(&id, incarnation, Instant::now());
+        }
+    }
     pub(super) fn agent_group(&self, machine: &str) -> Option<bool> {
         self.agent_groups.get(machine).copied()
     }

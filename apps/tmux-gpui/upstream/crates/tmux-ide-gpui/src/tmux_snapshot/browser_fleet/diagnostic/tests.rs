@@ -42,7 +42,7 @@ fn canonical_failure_is_contextual_without_changing_catalog_or_authority() {
     assert!(
         value
             .connection_hint()
-            .is_some_and(|text| text.contains("SSH authentication failed"))
+            .is_some_and(|text| text.contains("can't enter a password"))
     );
     assert!(value.state == Phase::Disconnected);
     assert!(value.retry.is_none());

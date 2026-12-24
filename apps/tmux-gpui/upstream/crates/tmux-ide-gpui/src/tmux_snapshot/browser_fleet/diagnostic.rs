@@ -2,6 +2,12 @@
 use super::{Group, Phase};
 use serde::{Deserialize, Serialize};
 
+/// The machine refused every way ssh tried to sign in.
+pub(in crate::tmux_snapshot) const SIGN_IN: &str = "This machine refused the SSH sign-in. Tmux IDE needs a key or an SSH agent and can't enter a password. Check that ssh in Terminal signs in without one, then retry.";
+/// This Mac's ssh agent would not use its key.
+pub(in crate::tmux_snapshot) const AGENT_LOCKED: &str =
+    "Your SSH agent, or the key in it, is locked, so ssh couldn't sign in. Unlock it, then retry.";
+
 #[derive(Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub(in crate::tmux_snapshot) struct Diagnostic {
@@ -30,6 +36,7 @@ enum Failure {
     InvalidDescriptor,
     Incompatible,
     SshAuthentication,
+    SshAgentLocked,
     SshHostKey,
     RemoteCliMissing,
     DaemonMissing,
@@ -55,9 +62,8 @@ impl Failure {
             Self::Incompatible => {
                 "Tmux IDE on this machine and this app don't fit together. Update both, then retry."
             }
-            Self::SshAuthentication => {
-                "SSH authentication failed. Check your SSH credentials, then retry."
-            }
+            Self::SshAuthentication => SIGN_IN,
+            Self::SshAgentLocked => AGENT_LOCKED,
             Self::SshHostKey => {
                 "SSH host verification failed. Verify the host in your terminal, then retry."
             }
@@ -96,8 +102,14 @@ impl Failure {
             _ => return None,
         };
         Some(match remote {
-            Transport::Discovery(Discovery::Authentication(_))
-            | Transport::Tunnel(Tunnel::Authentication(_)) => Self::SshAuthentication,
+            Transport::Discovery(Discovery::Authentication(said))
+            | Transport::Tunnel(Tunnel::Authentication(said)) => {
+                if said.agent_refused() {
+                    Self::SshAgentLocked
+                } else {
+                    Self::SshAuthentication
+                }
+            }
             Transport::Discovery(Discovery::HostKey(_)) | Transport::Tunnel(Tunnel::HostKey(_)) => {
                 Self::SshHostKey
             }
@@ -140,6 +152,13 @@ impl Diagnostic {
             details: error.ssh_notice(),
         })
     }
+    /// The machine refused the sign-in, which may pass later (`blocked`).
+    pub(in crate::tmux_snapshot) fn sign_in(&self) -> bool {
+        matches!(
+            self.failure,
+            Some(Failure::SshAuthentication | Failure::SshAgentLocked)
+        )
+    }
     pub(in crate::tmux_snapshot) fn words(&self) -> Option<&'static str> {
         self.failure.map(Failure::words)
     }
@@ -162,6 +181,7 @@ impl Group {
                                 | Failure::InvalidTarget
                                 | Failure::Incompatible
                                 | Failure::SshAuthentication
+                                | Failure::SshAgentLocked
                                 | Failure::SshHostKey
                                 | Failure::RemoteCliMissing
                                 | Failure::DaemonMissing

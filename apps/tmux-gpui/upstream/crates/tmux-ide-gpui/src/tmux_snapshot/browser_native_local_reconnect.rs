@@ -66,7 +66,7 @@ pub(super) struct Recovery {
     /// #872: a person's "Retry now" hurried the next try: its lease says so.
     asked_by_person: bool,
     /// #935: ssh refused; no try is due until a person asks for one.
-    pub(super) parked: bool,
+    pub(super) parked: Option<&'static str>,
 }
 /// A daemon record's modification time and size. A restarted daemon writes a
 /// new record, so a change means the next try need not wait out its backoff.
@@ -147,7 +147,7 @@ impl Recovery {
             network: crate::tmux_snapshot::connection::network_watch::epoch(),
             held: None,
             asked_by_person: false,
-            parked: false,
+            parked: None,
         }
     }
     #[cfg(test)]
@@ -323,7 +323,7 @@ impl Local {
             network: crate::tmux_snapshot::connection::network_watch::epoch(),
             held: None,
             asked_by_person: false,
-            parked: false,
+            parked: None,
         });
         if fresh {
             // A new episode: the backoff and the one fleet retry start over.
@@ -402,7 +402,7 @@ impl Local {
             network: crate::tmux_snapshot::connection::network_watch::epoch(),
             held: None,
             asked_by_person: false,
-            parked: false,
+            parked: None,
         });
         self.reconnect_retry(failure)
     }
@@ -488,7 +488,7 @@ impl Local {
         let Some(recovery) = self.recovery.as_mut() else {
             return self.unavailable(words);
         };
-        recovery.parked = true;
+        recovery.parked = Some(words);
         recovery.due = None;
         recovery.held = None;
         // The next try looks the machine up again from the start.
@@ -502,7 +502,7 @@ impl Local {
     pub(super) fn reconnect_asked(&mut self, request: u64) -> Result<(), Error> {
         if request == self.state.request
             && let Some(recovery) = self.recovery.as_mut()
-            && std::mem::take(&mut recovery.parked)
+            && recovery.parked.take().is_some()
         {
             recovery.attempts = 0;
             recovery.due = Some(Instant::now());

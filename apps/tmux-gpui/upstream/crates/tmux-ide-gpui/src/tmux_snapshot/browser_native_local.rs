@@ -116,6 +116,7 @@ struct Local {
     recovery: Option<reconnect::Recovery>,
     flap: reconnect::Flap,
     empty_open: open_retry::EmptyOpen,
+    sign_ins: blocked::SignIns,
     home: home_recovery::Recovery,
     background_fleet: background_fleet::Gate,
     registry: registry::Gate,
@@ -280,6 +281,7 @@ fn generation(
         recovery: None,
         flap: Default::default(),
         empty_open: Default::default(),
+        sign_ins: Default::default(),
         home: Default::default(),
         background_fleet: Default::default(),
         registry: Default::default(),
@@ -617,6 +619,7 @@ impl Local {
         self.watch_tick()?;
         self.fleet_tick()?;
         self.selected_catalog_tick()?;
+        self.sign_in_tick()?;
         self.reconnect_tick()?;
         self.empty_open_tick()?;
         self.home_recovery_tick()?;
@@ -755,6 +758,7 @@ impl Local {
                 .into_iter()
                 .chain(self.home_recovery_wait())
                 .chain(self.empty_open_wait())
+                .chain(self.sign_in_wait())
                 .chain(self.sources.catalog_recheck_wait())
                 .chain(self.agents.wait())
                 .min()

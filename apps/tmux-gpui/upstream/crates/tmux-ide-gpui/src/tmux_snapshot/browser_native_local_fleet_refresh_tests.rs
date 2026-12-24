@@ -209,3 +209,51 @@ fn only_the_rows_retry_takes_the_different_machine_it_was_told_of() {
     local.registry_received(registry).unwrap();
     assert!(!source().machine_refused(), "Retry did not take it");
 }
+
+/// #935, the owner's rule: a background machine that refused the sign-in is
+/// tried once after a wake; one whose host key is in doubt is not.
+#[test]
+fn a_wake_tries_a_background_machine_that_refused_the_sign_in_once() {
+    use crate::tmux_snapshot::connection::network_watch;
+    use herdr_client::tmux_ssh::{DiscoveryError, TransportError};
+    for (refused, expected) in [
+        (DiscoveryError::Authentication(Default::default()), true),
+        (DiscoveryError::HostKey(Default::default()), false),
+    ] {
+        let (mut local, _events) = quiet_link_fixture::window(false);
+        let machine = saved_machine();
+        local
+            .registry_received(SavedMachineRegistry {
+                version: 1,
+                machines: vec![machine.clone()],
+            })
+            .unwrap();
+        local.stage = None;
+        let fail = |local: &mut Local, error| {
+            let incarnation = local.background_fleet.labels[&machine.id].1;
+            local.background_fleet.accept_catalog(FleetCatalogEvent {
+                route_id: machine.id.clone(),
+                incarnation,
+                result: Err(DaemonError::Remote(Box::new(TransportError::Discovery(
+                    error,
+                )))),
+            });
+        };
+        fail(&mut local, refused);
+        local.sign_in_tick().unwrap();
+        assert!(local.fleet_recovery_wait().is_none(), "tried at once");
+        assert_eq!(local.sign_in_wait().is_some(), expected);
+        network_watch::simulate_wake();
+        local.sign_in_tick().unwrap();
+        assert_eq!(
+            local.fleet_recovery_wait(),
+            expected.then_some(Duration::ZERO)
+        );
+        fail(
+            &mut local,
+            DiscoveryError::Authentication(Default::default()),
+        );
+        local.sign_in_tick().unwrap();
+        assert!(local.fleet_recovery_wait().is_none(), "a second try");
+    }
+}

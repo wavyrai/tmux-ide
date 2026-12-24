@@ -1,7 +1,7 @@
 //! Display-only fleet metadata. Opaque selection authority belongs to the bridge.
 #[path = "browser_fleet/diagnostic.rs"]
 mod diagnostic;
-pub(in crate::tmux_snapshot) use diagnostic::Diagnostic;
+pub(in crate::tmux_snapshot) use diagnostic::{AGENT_LOCKED, Diagnostic, SIGN_IN};
 use serde::Deserialize;
 use std::collections::HashSet;
 
