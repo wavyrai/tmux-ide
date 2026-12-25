@@ -31,7 +31,7 @@ fn phases() -> [Phase; 7] {
 }
 
 /// Every act, so a new one has to be checked too.
-fn acts() -> [Act; 12] {
+fn acts() -> [Act; 13] {
     let all = [
         Act::DaemonUpdate,
         Act::Record,
@@ -44,6 +44,7 @@ fn acts() -> [Act; 12] {
         Act::SshSignIn,
         Act::SshAgentLocked,
         Act::SshHostKey,
+        Act::SshUnsettled,
         Act::SshFailed,
     ];
     for act in all {
@@ -59,6 +60,7 @@ fn acts() -> [Act; 12] {
             | Act::SshSignIn
             | Act::SshAgentLocked
             | Act::SshHostKey
+            | Act::SshUnsettled
             | Act::SshFailed => {}
         }
     }

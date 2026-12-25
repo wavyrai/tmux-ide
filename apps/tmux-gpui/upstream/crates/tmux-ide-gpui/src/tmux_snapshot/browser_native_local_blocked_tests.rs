@@ -8,6 +8,11 @@ use herdr_client::tmux_daemon::Error as DaemonError;
 use herdr_client::tmux_ssh::{DiscoveryError, Said, TransportError};
 
 fn refused(said: &str) -> DaemonError {
+    if said == CHANGING {
+        return DaemonError::Remote(Box::new(TransportError::Discovery(
+            DiscoveryError::Unsettled,
+        )));
+    }
     let said = Said::from_stderr(said.as_bytes());
     let error = if said.line().is_some_and(|line| line.starts_with("Host key")) {
         DiscoveryError::HostKey(said)
@@ -18,7 +23,9 @@ fn refused(said: &str) -> DaemonError {
 }
 const LOCKED: &str = "sign_and_send_pubkey: signing failed for ED25519 \"/k\" from agent: agent refused operation\nPermission denied (publickey).";
 const HOST_KEY: &str = "Host key verification failed.";
-const REFUSED: [&str; 3] = ["Permission denied (publickey).", LOCKED, HOST_KEY];
+/// ssh said nothing itself: its config leads somewhere else each time (#937).
+const CHANGING: &str = "changing answers";
+const REFUSED: [&str; 4] = ["Permission denied (publickey).", LOCKED, HOST_KEY, CHANGING];
 /// A wake, then a return to the app after a while: each allows one try.
 const EVENTS: [fn(); 2] = [network_watch::simulate_wake, network_watch::simulate_return];
 
@@ -71,6 +78,13 @@ fn a_home_that_ssh_refused_is_not_loaded_again_by_itself() {
         local.home_catalog_failed(refused(said)).unwrap();
         assert!(!local.home.active(), "{said}: Home is still retrying");
         assert!(local.home.fault().is_some(), "{said}");
+        // Its card says why, and has a Retry.
+        let mut state = local.state.clone();
+        state.act = home_recovery::act(local.home.fault(), &state);
+        let card = crate::tmux_snapshot::connection::card(&state, true).unwrap();
+        assert_eq!(card.slot, crate::tmux_snapshot::connection::BLOCKED);
+        assert_eq!(card.action, Some("Retry"), "{said}");
+        assert!(card.detail.ends_with("then retry."), "{said}");
     }
 }
 /// Many windows that lost one machine together must not try it together.
@@ -90,7 +104,12 @@ fn the_waits_of_a_reconnect_are_spread_and_stay_under_their_ceiling() {
 
 #[test]
 fn the_words_are_plain_and_say_what_to_do() {
-    for words in [blocked::SIGN_IN, blocked::AGENT_LOCKED, blocked::HOST_KEY] {
+    for words in [
+        blocked::SIGN_IN,
+        blocked::AGENT_LOCKED,
+        blocked::HOST_KEY,
+        blocked::UNSETTLED,
+    ] {
         assert_eq!(crate::tmux_snapshot::connection::jargon(words), None);
         assert!(words.ends_with("then retry."));
     }

@@ -322,9 +322,10 @@ impl RemoteSource {
                 return Ok(owner);
             }
         }
-        Err(super::owner::remote_error(
-            crate::tmux_ssh::DiscoveryError::Unsettled.into(),
-        ))
+        // Not again by itself: each attempt opens this many tunnels for nothing.
+        let unsettled = Err(crate::tmux_ssh::DiscoveryError::Unsettled.into());
+        super::parked::PARKED.note(self.target.as_str(), &unsettled);
+        unsettled.map_err(super::owner::remote_error)
     }
     /// Joins or opens the route of the machine ssh names right now. `None`
     /// when the name moved while the route opened: that one is gone again.

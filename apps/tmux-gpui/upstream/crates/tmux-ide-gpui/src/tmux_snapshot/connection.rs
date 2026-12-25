@@ -120,6 +120,8 @@ pub(super) enum Act {
     SshAgentLocked,
     /// ssh can't confirm the machine's host key (#935).
     SshHostKey,
+    /// ssh gives changing answers for the machine's name (#937).
+    SshUnsettled,
     /// A saved machine could not be reached; the app keeps trying (#936).
     SshFailed,
 }
@@ -240,6 +242,9 @@ pub(super) fn card(state: &browser::State, connected: bool) -> Option<Card> {
             Act::SshSignIn => with_log(card(BLOCKED, "SSH sign-in refused", &detail, "Retry")),
             Act::SshAgentLocked => with_log(card(BLOCKED, "SSH key locked", &detail, "Retry")),
             Act::SshHostKey => with_log(card(BLOCKED, "Host key not confirmed", &detail, "Retry")),
+            Act::SshUnsettled => {
+                with_log(card(BLOCKED, "Machine name not clear", &detail, "Retry"))
+            }
             Act::SshFailed => with_log(card(
                 COULDNT_CONNECT,
                 "Couldn't connect to this machine",
@@ -804,7 +809,7 @@ impl SnapshotView {
         // ssh refused, and nothing tries again by itself: say so at once (#935).
         if matches!(
             self.browser_state.act,
-            Some(Act::SshSignIn | Act::SshAgentLocked | Act::SshHostKey)
+            Some(Act::SshSignIn | Act::SshAgentLocked | Act::SshHostKey | Act::SshUnsettled)
         ) && self.browser_state.reconnect_attempt.is_some()
         {
             return Some(crate::notifications::safe_text(

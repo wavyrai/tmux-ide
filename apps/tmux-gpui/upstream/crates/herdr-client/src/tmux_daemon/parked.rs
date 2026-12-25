@@ -1,9 +1,9 @@
-//! Machines that refused the SSH sign-in, or whose host key ssh can't confirm
-//! (card #935). Trying again changes nothing until a person does something, and
+//! Machines that refused the SSH sign-in, whose host key ssh can't confirm, or
+//! whose name ssh gives changing answers for (cards #935, #937). Trying again changes nothing until a person does something, and
 //! a server may lock out an address that keeps failing. So such a machine is
 //! parked: every later discovery of it, by any window or lane, gets the same
-//! answer without starting ssh, until [`retry_parked_machines`]. A refused
-//! sign-in alone also gets one try from [`retry_sign_ins_once`].
+//! answer without starting ssh, until [`retry_parked_machines`]. All
+//! but a host key also get one try from [`retry_sign_ins_once`].
 use super::Error;
 use crate::tmux_ssh::{DiscoveryError, Said, TransportError, TunnelError};
 use std::{
@@ -20,9 +20,12 @@ pub enum SshRefusal {
     AgentLocked,
     /// ssh can't confirm the machine's host key, or it changed.
     HostKey,
+    /// ssh's config leads somewhere else each time it is asked, also right
+    /// after the tunnel opened: every attempt costs connections and none stays.
+    Unsettled,
 }
 impl SshRefusal {
-    fn of(error: &TransportError) -> Option<(Self, &Said)> {
+    fn of(error: &TransportError) -> Option<(Self, Said)> {
         match error.cause() {
             TransportError::Discovery(DiscoveryError::Authentication(said))
             | TransportError::Tunnel(TunnelError::Authentication(said)) => {
@@ -33,11 +36,16 @@ impl SshRefusal {
                     } else {
                         Self::SignIn
                     },
-                    said,
+                    said.clone(),
                 ))
             }
             TransportError::Discovery(DiscoveryError::HostKey(said))
-            | TransportError::Tunnel(TunnelError::HostKey(said)) => Some((Self::HostKey, said)),
+            | TransportError::Tunnel(TunnelError::HostKey(said)) => {
+                Some((Self::HostKey, said.clone()))
+            }
+            TransportError::Discovery(DiscoveryError::Unsettled) => {
+                Some((Self::Unsettled, Said::default()))
+            }
             _ => None,
         }
     }
@@ -87,6 +95,7 @@ impl Parked {
         Err(TransportError::Discovery(match entry.refusal {
             SshRefusal::SignIn | SshRefusal::AgentLocked => DiscoveryError::Authentication(said),
             SshRefusal::HostKey => DiscoveryError::HostKey(said),
+            SshRefusal::Unsettled => DiscoveryError::Unsettled,
         }))
     }
     /// How the ssh that [`Self::check`] let start ended. A refusal parks
@@ -109,14 +118,14 @@ impl Parked {
             entries.push(Entry {
                 target: target.to_owned(),
                 refusal,
-                said: said.clone(),
+                said,
                 since: Instant::now(),
                 trial: false,
             });
         }
     }
-    /// One more try for each refused sign-in, except those refused within
-    /// `settle`. Never for a host key.
+    /// One more try for each, except those refused within `settle`. Never for a
+    /// host key.
     fn try_once(&self, settle: Duration) {
         for entry in self.entries().iter_mut() {
             entry.trial |= entry.refusal != SshRefusal::HostKey && entry.since.elapsed() >= settle;
@@ -134,8 +143,9 @@ pub fn retry_parked_machines() {
     crate::tmux_ssh::ask_again(None);
 }
 /// The Mac woke, its network changed, or a person came back to the app: they
-/// may have unlocked a key or plugged one in, so each machine that refused the
-/// sign-in gets one new try. One change of network is told several times
+/// may have unlocked a key or plugged one in, and a rule of ssh's config may
+/// depend on the network, so each parked machine gets one new try, but for a
+/// host key. One change of network is told several times
 /// within seconds: `settle` keeps a refusal that recent from being tried again.
 pub fn retry_sign_ins_once(settle: Duration) {
     PARKED.try_once(settle);

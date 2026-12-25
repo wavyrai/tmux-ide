@@ -7,6 +7,8 @@ pub(in crate::tmux_snapshot) const SIGN_IN: &str = "This machine refused the SSH
 /// This Mac's ssh agent would not use its key.
 pub(in crate::tmux_snapshot) const AGENT_LOCKED: &str =
     "Your SSH agent, or the key in it, is locked, so ssh couldn't sign in. Unlock it, then retry.";
+/// ssh's config leads somewhere else each time (#937).
+pub(in crate::tmux_snapshot) const UNSETTLED: &str = "SSH gives changing answers for this name, so Tmux IDE can't tell which machine it means. Check its Match rules in ~/.ssh/config, then retry.";
 
 #[derive(Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -70,9 +72,7 @@ impl Failure {
             Self::UnprovenMachine => {
                 "SSH may lead to a different machine now: the one that answers doesn't say which it is. Update Tmux IDE there, then retry."
             }
-            Self::UnsettledName => {
-                "SSH gives changing answers for this name, so Tmux IDE can't tell which machine it means. Check its Match rules in ~/.ssh/config, then retry."
-            }
+            Self::UnsettledName => UNSETTLED,
             Self::InvalidTarget => "Check the SSH alias in this machine’s settings.",
             Self::InvalidDescriptor => {
                 "This app can't read the answer of Tmux IDE on this machine. Update both, then retry."
@@ -174,11 +174,12 @@ impl Diagnostic {
             other: error.other_machine().map(str::to_owned),
         })
     }
-    /// The machine refused the sign-in, which may pass later (`blocked`).
+    /// What one try after a wake may pass (`blocked::sign_in`): a refused
+    /// sign-in, or changing answers of ssh.
     pub(in crate::tmux_snapshot) fn sign_in(&self) -> bool {
         matches!(
             self.failure,
-            Some(Failure::SshAuthentication | Failure::SshAgentLocked)
+            Some(Failure::SshAuthentication | Failure::SshAgentLocked | Failure::UnsettledName)
         )
     }
     pub(in crate::tmux_snapshot) fn words(&self) -> Option<&'static str> {

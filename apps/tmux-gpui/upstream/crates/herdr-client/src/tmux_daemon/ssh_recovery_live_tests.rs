@@ -248,4 +248,16 @@ fn a_name_that_never_stays_put_ends_the_attempt() {
         ),
         "{error:?}"
     );
+    // Then no ssh connects until something changed, and then for one attempt.
+    let stopped_at = |connections: usize| {
+        for _ in 0..3 {
+            let error = connect(&asked).unwrap_err();
+            assert_eq!(error.ssh_refusal(), Some(SshRefusal::Unsettled));
+            assert_eq!(started().len(), connections);
+        }
+    };
+    stopped_at(4);
+    retry_sign_ins_once(Duration::ZERO);
+    assert!(connect(&asked).is_err());
+    stopped_at(8);
 }

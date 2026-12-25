@@ -244,7 +244,8 @@ fn only_the_rows_own_button_takes_the_different_machine_it_was_told_of() {
 }
 
 /// #935, the owner's rule: a background machine that refused the sign-in is
-/// tried once after a wake; one whose host key is in doubt is not.
+/// tried once after a wake, and so is one whose name ssh gives changing answers
+/// for; one whose host key is in doubt is not.
 #[test]
 fn a_wake_tries_a_background_machine_that_refused_the_sign_in_once() {
     use crate::tmux_snapshot::connection::network_watch;
@@ -252,6 +253,7 @@ fn a_wake_tries_a_background_machine_that_refused_the_sign_in_once() {
     for (refused, expected) in [
         (DiscoveryError::Authentication(Default::default()), true),
         (DiscoveryError::HostKey(Default::default()), false),
+        (DiscoveryError::Unsettled, true),
     ] {
         let (mut local, _events) = quiet_link_fixture::window(false);
         let machine = saved_machine();

@@ -581,6 +581,7 @@ fn each_act_needed_state_has_its_card_and_slot_label() {
         (Act::SshSignIn, BLOCKED),
         (Act::SshAgentLocked, BLOCKED),
         (Act::SshHostKey, BLOCKED),
+        (Act::SshUnsettled, BLOCKED),
     ] {
         let card = card(&with_act(act), true).unwrap();
         assert_eq!(card.slot, slot, "{act:?}");

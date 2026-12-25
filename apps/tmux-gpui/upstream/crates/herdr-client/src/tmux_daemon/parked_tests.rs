@@ -110,6 +110,8 @@ fn a_refused_machine_answers_the_same_until_a_person_asks_and_others_connect() {
 /// for a parked machine.
 #[test]
 fn discovery_of_a_parked_machine_fails_at_once_without_ssh() {
+    // Other tests let every parked machine try again.
+    let _alone = (crate::tmux_ssh::TIMEOUTS.lock()).unwrap_or_else(PoisonError::into_inner);
     let target = crate::tmux_ssh::SshTarget::parse("parked-machine.invalid").unwrap();
     let source = CatalogSource::remote(target, None);
     fail(&PARKED, "parked-machine.invalid", denied());

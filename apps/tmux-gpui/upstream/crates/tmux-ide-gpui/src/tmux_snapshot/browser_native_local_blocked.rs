@@ -1,14 +1,14 @@
-//! A machine ssh refuses (#935): it refused the sign-in, or ssh can't confirm
-//! its host key. Trying again by itself can't help and may lock the user out, so
+//! A machine ssh refuses (#935): it refused the sign-in, ssh can't confirm its
+//! host key, or ssh gives changing answers for its name (#937). Trying again by itself can't help and may lock the user out, so
 //! the machine is blocked: Home and an open session say what to do, and only a
-//! person's Retry, refresh or connect tries it again. A refused sign-in alone
-//! also gets one try after each wake, network change and return to the app: the
-//! person may have unlocked the key meanwhile.
+//! person's Retry, refresh or connect tries it again. All but a host key
+//! also get one try after each wake, network change and return to the app: the
+//! person may have unlocked the key meanwhile, or be on another network.
 use super::*;
 use crate::tmux_snapshot::connection::network_watch;
 use herdr_client::tmux_daemon::{SshRefusal, retry_parked_machines};
 
-pub(super) use fleet::{AGENT_LOCKED, SIGN_IN};
+pub(super) use fleet::{AGENT_LOCKED, SIGN_IN, UNSETTLED};
 pub(super) const HOST_KEY: &str = "SSH can't confirm this machine's host key. Connect once with ssh in Terminal to check the key, then retry.";
 /// How soon a blocked window notices a wake or a return to the app.
 const NOTICE: Duration = Duration::from_secs(2);
@@ -20,12 +20,14 @@ pub(super) fn words(error: &herdr_client::tmux_daemon::Error) -> Option<&'static
         SshRefusal::SignIn => SIGN_IN,
         SshRefusal::AgentLocked => AGENT_LOCKED,
         SshRefusal::HostKey => HOST_KEY,
+        SshRefusal::Unsettled => UNSETTLED,
     })
 }
-/// Whether `words` say the sign-in was refused, which one try after a wake, a
-/// network change or a return to the app may pass. A host key's never are.
+/// Whether `words` say the sign-in was refused, or that ssh gives changing
+/// answers: one try after a wake, a network change or a return to the app may
+/// pass. A host key's never do.
 pub(super) fn sign_in(words: &str) -> bool {
-    words == SIGN_IN || words == AGENT_LOCKED
+    [SIGN_IN, AGENT_LOCKED, UNSETTLED].contains(&words)
 }
 /// The last wake, network change or return this window acted on.
 pub(super) struct SignIns(u64);

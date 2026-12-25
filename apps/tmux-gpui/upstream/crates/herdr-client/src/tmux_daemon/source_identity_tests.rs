@@ -299,6 +299,7 @@ fn a_name_that_moves_while_its_tunnel_opens_gets_another_tunnel() {
 /// before the attempt ran out of time.
 #[test]
 fn a_name_that_never_stays_put_ends_the_attempt_and_says_so() {
+    let _alone = (crate::tmux_ssh::TIMEOUTS.lock()).unwrap_or_else(PoisonError::into_inner);
     let names = Names::new();
     names.serving();
     std::fs::write(names.0.join("moves"), "").unwrap();
@@ -321,6 +322,50 @@ fn a_name_that_never_stays_put_ends_the_attempt_and_says_so() {
         ),
         "{error:?}"
     );
+}
+/// The review of c03371b73: such a name cost a live Home about 3,000
+/// connections an hour. Whoever asks, there is one new attempt for a wake, a
+/// network change, a return to the app or a person, and none between them.
+#[test]
+fn a_name_that_never_stays_put_is_left_alone_until_something_changed() {
+    let _alone = (crate::tmux_ssh::TIMEOUTS.lock()).unwrap_or_else(PoisonError::into_inner);
+    let names = Names::new();
+    names.serving();
+    std::fs::write(names.0.join("moves"), "").unwrap();
+    let (home, row) = (names.source("spark"), names.source("spark"));
+    let unsettled = |source: &CatalogSource| {
+        let Err(Error::Remote(error)) = discover(source) else {
+            return false;
+        };
+        matches!(
+            error.cause(),
+            TransportError::Discovery(DiscoveryError::Unsettled)
+        )
+    };
+    let mut opened = 0;
+    let events: [fn(); 4] = [
+        || {},
+        || crate::tmux_daemon::retry_sign_ins_once(Duration::ZERO),
+        || crate::tmux_daemon::retry_sign_ins_once(Duration::ZERO),
+        crate::tmux_daemon::retry_parked_machines,
+    ];
+    for event in events {
+        event();
+        opened += OPENINGS;
+        for _ in 0..5 {
+            assert!(unsettled(&home) && unsettled(&row));
+            home.reset(None).unwrap();
+            assert_eq!(names.count("forwards"), opened);
+        }
+    }
+    // The next try finds a name that stays put: it is free again.
+    std::fs::remove_file(names.0.join("moves")).unwrap();
+    names.lead("spark", "one");
+    assert!(unsettled(&home));
+    crate::tmux_daemon::retry_sign_ins_once(Duration::ZERO);
+    assert_eq!(discover(&home).unwrap(), discover(&row).unwrap());
+    drop_link(&home);
+    assert!(discover(&home).is_ok());
 }
 /// A refresh asks ssh where the name leads now. Going away before ssh says so
 /// leaves that open: the old tunnel is not used unasked.

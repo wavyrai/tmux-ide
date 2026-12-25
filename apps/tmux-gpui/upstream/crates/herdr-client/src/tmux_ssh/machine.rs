@@ -62,8 +62,8 @@ pub(crate) fn ask_again(target: Option<&SshTarget>) {
         .unwrap_or_else(PoisonError::into_inner)
         .retain(|(known, _)| target.is_some_and(|target| known != target.as_str()));
 }
-/// Held by the tests that wait for a timeout to be remembered, and by the one
-/// that has every timeout forgotten.
+/// Held by the tests that wait for a timeout or a refusal to be remembered,
+/// and by those that have every one forgotten.
 #[cfg(test)]
 pub(crate) static TIMEOUTS: Mutex<()> = Mutex::new(());
 fn identity(target: &SshTarget, config: &str) -> Option<String> {
