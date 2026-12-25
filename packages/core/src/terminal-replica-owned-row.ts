@@ -3,6 +3,7 @@ import type {
   TerminalReplicaColor,
   TerminalReplicaRow,
 } from "@tmux-ide/contracts";
+import { isPackedTerminalReplicaRow } from "./terminal-replica-packed-row.ts";
 
 // Ownership proves immutable, ordinary data properties, not schema validity.
 // There is no registration API: callers can only obtain ownership by copying.
@@ -14,7 +15,7 @@ export function isSchemaValidProjectedTerminalReplicaRow(row: unknown): boolean 
   return (
     typeof row === "object" &&
     row !== null &&
-    SCHEMA_VALID_PROJECTED_ROWS.has(row as TerminalReplicaRow)
+    (isPackedTerminalReplicaRow(row) || SCHEMA_VALID_PROJECTED_ROWS.has(row as TerminalReplicaRow))
   );
 }
 
@@ -57,11 +58,15 @@ export function freezeOwnedTerminalReplicaCell(cell: TerminalReplicaCell): Termi
 }
 
 export function isOwnedTerminalReplicaRow(row: unknown): row is TerminalReplicaRow {
-  return typeof row === "object" && row !== null && OWNED_ROWS.has(row as TerminalReplicaRow);
+  return (
+    typeof row === "object" &&
+    row !== null &&
+    (isPackedTerminalReplicaRow(row) || OWNED_ROWS.has(row as TerminalReplicaRow))
+  );
 }
 
 export function freezeOwnedTerminalReplicaRow(row: TerminalReplicaRow): TerminalReplicaRow {
-  if (OWNED_ROWS.has(row)) return row;
+  if (isPackedTerminalReplicaRow(row) || OWNED_ROWS.has(row)) return row;
   const frozen = Object.freeze({
     wrapped: row.wrapped,
     cells: Object.freeze(Array.from(row.cells, freezeOwnedTerminalReplicaCell)),
@@ -99,6 +104,44 @@ export function createOwnedTerminalReplicaRowBuilder() {
   });
 }
 
+/** One projected cell: shared when its scalars are schema-valid (`valid`). */
+export function projectedTerminalReplicaCell(
+  grapheme: string,
+  width: 0 | 1 | 2,
+  attributes: number,
+  foregroundKind: TerminalReplicaColor["kind"],
+  foregroundValue: number,
+  backgroundKind: TerminalReplicaColor["kind"],
+  backgroundValue: number,
+): { readonly cell: TerminalReplicaCell; readonly valid: boolean } {
+  if (typeof grapheme !== "string" || typeof width !== "number" || typeof attributes !== "number")
+    throw new TypeError("Projected terminal cell values must be primitive");
+  const foreground = projectedColor(foregroundKind, foregroundValue);
+  const background = projectedColor(backgroundKind, backgroundValue);
+  // Describe the emitted exact-key cell, preserving all original throws and
+  // invalid-but-owned construction. Default color does not emit its value.
+  const valid =
+    (width === 0 || width === 1 || width === 2) &&
+    Number.isInteger(attributes) &&
+    attributes >= 0 &&
+    attributes <= 0xff &&
+    projectedColorIsSchemaValid(foregroundKind, foregroundValue) &&
+    projectedColorIsSchemaValid(backgroundKind, backgroundValue);
+  const cell =
+    width === 1 &&
+    attributes === 0 &&
+    foreground === TERMINAL_REPLICA_DEFAULT_COLOR &&
+    background === TERMINAL_REPLICA_DEFAULT_COLOR &&
+    (grapheme === "" || grapheme === " ")
+      ? grapheme === ""
+        ? TERMINAL_REPLICA_EMPTY_CELL
+        : TERMINAL_REPLICA_SPACE_CELL
+      : valid
+        ? internedProjectedCell(grapheme, width, attributes, foreground, background)
+        : Object.freeze({ grapheme, width, foreground, background, attributes });
+  return { cell, valid };
+}
+
 /** Parser construction seam: accepts primitives, never caller-owned objects or
  * arrays. Ownership proves detached immutable data, not schema validity. */
 class ProjectedTerminalReplicaRowBuilder {
@@ -116,31 +159,15 @@ class ProjectedTerminalReplicaRowBuilder {
     backgroundValue: number,
   ): void {
     this.#assertOpen();
-    if (typeof grapheme !== "string" || typeof width !== "number" || typeof attributes !== "number")
-      throw new TypeError("Projected terminal cell values must be primitive");
-    const foreground = projectedColor(foregroundKind, foregroundValue);
-    const background = projectedColor(backgroundKind, backgroundValue);
-    // Describe the emitted exact-key cell, preserving all original throws and
-    // invalid-but-owned construction. Default color does not emit its value.
-    const valid =
-      (width === 0 || width === 1 || width === 2) &&
-      Number.isInteger(attributes) &&
-      attributes >= 0 &&
-      attributes <= 0xff &&
-      projectedColorIsSchemaValid(foregroundKind, foregroundValue) &&
-      projectedColorIsSchemaValid(backgroundKind, backgroundValue);
-    const cell =
-      width === 1 &&
-      attributes === 0 &&
-      foreground === TERMINAL_REPLICA_DEFAULT_COLOR &&
-      background === TERMINAL_REPLICA_DEFAULT_COLOR &&
-      (grapheme === "" || grapheme === " ")
-        ? grapheme === ""
-          ? TERMINAL_REPLICA_EMPTY_CELL
-          : TERMINAL_REPLICA_SPACE_CELL
-        : valid
-          ? internedProjectedCell(grapheme, width, attributes, foreground, background)
-          : Object.freeze({ grapheme, width, foreground, background, attributes });
+    const { cell, valid } = projectedTerminalReplicaCell(
+      grapheme,
+      width,
+      attributes,
+      foregroundKind,
+      foregroundValue,
+      backgroundKind,
+      backgroundValue,
+    );
     this.#cells.push(cell);
     this.#schemaValid = this.#schemaValid && valid;
   }

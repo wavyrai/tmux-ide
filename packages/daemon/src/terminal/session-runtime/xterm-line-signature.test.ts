@@ -1,7 +1,7 @@
 // #861: the row cache keeps a short exact signature of each line instead of a
 // copy of its words. Equal signatures must mean equal words.
 import { describe, expect, it } from "vitest";
-import { lineDataSignature } from "./xterm-terminal-interpreter-backend.ts";
+import { lineDataSignature } from "./xterm-row-projection.ts";
 
 describe("lineDataSignature", () => {
   const words = (...cells: [number, number, number][]) => Uint32Array.from(cells.flat());

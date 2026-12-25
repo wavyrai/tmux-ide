@@ -34075,7 +34075,7 @@ function decodeControlBytes(escaped) {
     const ch = escaped.charCodeAt(i);
     if (ch === 92 && // backslash
     i + 3 < escaped.length + 1 && isOctal(escaped.charCodeAt(i + 1)) && isOctal(escaped.charCodeAt(i + 2)) && isOctal(escaped.charCodeAt(i + 3))) {
-      out[n++] = parseInt(escaped.slice(i + 1, i + 4), 8) & 255;
+      out[n++] = escaped.charCodeAt(i + 1) - 48 << 6 | escaped.charCodeAt(i + 2) - 48 << 3 | escaped.charCodeAt(i + 3) - 48;
       i += 3;
     } else {
       out[n++] = ch & 255;
@@ -47162,6 +47162,53 @@ var init_pane_hold = __esm({
   }
 });
 
+// packages/daemon/src/terminal/session-runtime/pane-output-fault.ts
+function paneOutputFaultOrigin(error) {
+  if (!(error instanceof Error)) return { error: typeof error, at: null };
+  const stack = error.stack ?? "";
+  const messageAt = stack.indexOf(error.message);
+  const frames = messageAt < 0 ? "" : stack.slice(messageAt + error.message.length);
+  const frame = /\n\s+at (?:async )?([\w$.#<> ]{1,80}) \([^\n]*?:(\d+):\d+\)/u.exec(frames);
+  return {
+    error: /^\w{1,40}$/u.test(error.name) ? error.name : "Error",
+    at: frame ? `${frame[1]}:${frame[2]}` : null
+  };
+}
+var HOLD_AFTER_FAULTS, HOLD_BASE_MS, HOLD_MAX_MS, STREAK_RESET_MS, PaneOutputFaults;
+var init_pane_output_fault = __esm({
+  "packages/daemon/src/terminal/session-runtime/pane-output-fault.ts"() {
+    "use strict";
+    HOLD_AFTER_FAULTS = 2;
+    HOLD_BASE_MS = 2e3;
+    HOLD_MAX_MS = 3e4;
+    STREAK_RESET_MS = 6e4;
+    PaneOutputFaults = class {
+      #panes = /* @__PURE__ */ new Map();
+      #nowMs;
+      constructor(nowMs) {
+        this.#nowMs = nowMs;
+      }
+      note(semanticPaneId3) {
+        const now = this.#nowMs();
+        const pane = this.#panes.get(semanticPaneId3);
+        const faults = pane && now - pane.allowedAtMs < STREAK_RESET_MS ? pane.faults + 1 : 1;
+        const repeats = faults - HOLD_AFTER_FAULTS;
+        const holdMs = repeats < 0 ? 0 : Math.min(HOLD_MAX_MS, HOLD_BASE_MS * 2 ** repeats);
+        this.#panes.set(semanticPaneId3, { faults, allowedAtMs: now + holdMs });
+      }
+      /** The time left before this pane may be reseeded; null when it may be now. */
+      hold(semanticPaneId3) {
+        const pane = this.#panes.get(semanticPaneId3);
+        const retryInMs = pane ? Math.ceil(pane.allowedAtMs - this.#nowMs()) : 0;
+        return retryInMs > 0 ? { retryInMs, why: "failed" } : null;
+      }
+      forget(semanticPaneId3) {
+        this.#panes.delete(semanticPaneId3);
+      }
+    };
+  }
+});
+
 // packages/daemon/src/terminal/session-runtime/history-anchor-owner.ts
 import { randomUUID as randomUUID29 } from "node:crypto";
 var MAX_TOKENS, PROOF_TTL_MS, HistoryAnchorOwner;
@@ -47664,9 +47711,73 @@ var init_terminal_compact_capability = __esm({
   }
 });
 
+// packages/core/src/terminal-replica-packed-row.ts
+function createPackedTerminalReplicaRow(init2) {
+  return new PackedTerminalReplicaRow(init2);
+}
+function packedRowInit(row) {
+  return typeof row === "object" && row !== null ? PackedTerminalReplicaRow.init(row) : null;
+}
+function isPackedTerminalReplicaRow(row) {
+  return packedRowInit(row) !== null;
+}
+function terminalReplicaRowWidth(row) {
+  return packedRowInit(row)?.cols ?? row.cells.length;
+}
+function packedRowDigest(init2) {
+  return `${init2.high.toString(16).padStart(8, "0")}${init2.low.toString(16).padStart(8, "0")}`;
+}
+function packedRowsEqual(left, right) {
+  if (left.high !== right.high || left.low !== right.low) return false;
+  if (left.cols !== right.cols || left.wrapped !== right.wrapped || left.stored !== right.stored || left.combined || right.combined)
+    return null;
+  for (let index = 0; index < left.stored * 3; index += 1)
+    if (left.words[left.offset + index] !== right.words[right.offset + index]) return null;
+  return true;
+}
+var PACKED_ROW_CELLS_KEPT, PackedTerminalReplicaRow;
+var init_terminal_replica_packed_row = __esm({
+  "packages/core/src/terminal-replica-packed-row.ts"() {
+    "use strict";
+    PACKED_ROW_CELLS_KEPT = 512;
+    PackedTerminalReplicaRow = class _PackedTerminalReplicaRow {
+      static #kept = [];
+      static #next = 0;
+      static #cellsProperty = {
+        enumerable: true,
+        get() {
+          return this.#cells ?? this.#build();
+        }
+      };
+      wrapped;
+      #init;
+      #cells = null;
+      constructor(init2) {
+        this.wrapped = init2.wrapped;
+        this.#init = init2;
+        Object.defineProperty(this, "cells", _PackedTerminalReplicaRow.#cellsProperty);
+        Object.freeze(this);
+      }
+      static init(row) {
+        return #init in row ? row.#init : null;
+      }
+      #build() {
+        const cells = this.#init.buildCells(this.#init);
+        this.#cells = cells;
+        const kept = _PackedTerminalReplicaRow.#kept;
+        const evicted = kept[_PackedTerminalReplicaRow.#next];
+        if (evicted) evicted.#cells = null;
+        kept[_PackedTerminalReplicaRow.#next] = this;
+        _PackedTerminalReplicaRow.#next = (_PackedTerminalReplicaRow.#next + 1) % PACKED_ROW_CELLS_KEPT;
+        return cells;
+      }
+    };
+  }
+});
+
 // packages/core/src/terminal-replica-owned-row.ts
 function isSchemaValidProjectedTerminalReplicaRow(row) {
-  return typeof row === "object" && row !== null && SCHEMA_VALID_PROJECTED_ROWS.has(row);
+  return typeof row === "object" && row !== null && (isPackedTerminalReplicaRow(row) || SCHEMA_VALID_PROJECTED_ROWS.has(row));
 }
 function freezeColor(color3) {
   if (color3 === TERMINAL_REPLICA_DEFAULT_COLOR) return color3;
@@ -47681,10 +47792,10 @@ function freezeOwnedTerminalReplicaCell(cell) {
   });
 }
 function isOwnedTerminalReplicaRow(row) {
-  return typeof row === "object" && row !== null && OWNED_ROWS.has(row);
+  return typeof row === "object" && row !== null && (isPackedTerminalReplicaRow(row) || OWNED_ROWS.has(row));
 }
 function freezeOwnedTerminalReplicaRow(row) {
-  if (OWNED_ROWS.has(row)) return row;
+  if (isPackedTerminalReplicaRow(row) || OWNED_ROWS.has(row)) return row;
   const frozen = Object.freeze({
     wrapped: row.wrapped,
     cells: Object.freeze(Array.from(row.cells, freezeOwnedTerminalReplicaCell))
@@ -47717,6 +47828,15 @@ function createOwnedTerminalReplicaRowBuilder() {
       return row;
     }
   });
+}
+function projectedTerminalReplicaCell(grapheme, width, attributes, foregroundKind, foregroundValue, backgroundKind, backgroundValue) {
+  if (typeof grapheme !== "string" || typeof width !== "number" || typeof attributes !== "number")
+    throw new TypeError("Projected terminal cell values must be primitive");
+  const foreground = projectedColor(foregroundKind, foregroundValue);
+  const background = projectedColor(backgroundKind, backgroundValue);
+  const valid = (width === 0 || width === 1 || width === 2) && Number.isInteger(attributes) && attributes >= 0 && attributes <= 255 && projectedColorIsSchemaValid(foregroundKind, foregroundValue) && projectedColorIsSchemaValid(backgroundKind, backgroundValue);
+  const cell = width === 1 && attributes === 0 && foreground === TERMINAL_REPLICA_DEFAULT_COLOR && background === TERMINAL_REPLICA_DEFAULT_COLOR && (grapheme === "" || grapheme === " ") ? grapheme === "" ? TERMINAL_REPLICA_EMPTY_CELL : TERMINAL_REPLICA_SPACE_CELL : valid ? internedProjectedCell(grapheme, width, attributes, foreground, background) : Object.freeze({ grapheme, width, foreground, background, attributes });
+  return { cell, valid };
 }
 function projectedColorIsSchemaValid(kind, value) {
   return kind === "default" || Number.isInteger(value) && value >= 0 && value <= (kind === "indexed" ? 255 : 16777215);
@@ -47773,6 +47893,7 @@ var OWNED_ROWS, SCHEMA_VALID_PROJECTED_ROWS, TERMINAL_REPLICA_DEFAULT_COLOR, TER
 var init_terminal_replica_owned_row = __esm({
   "packages/core/src/terminal-replica-owned-row.ts"() {
     "use strict";
+    init_terminal_replica_packed_row();
     OWNED_ROWS = /* @__PURE__ */ new WeakSet();
     SCHEMA_VALID_PROJECTED_ROWS = /* @__PURE__ */ new WeakSet();
     TERMINAL_REPLICA_DEFAULT_COLOR = Object.freeze({ kind: "default" });
@@ -47793,12 +47914,15 @@ var init_terminal_replica_owned_row = __esm({
       #schemaValid = true;
       append(grapheme, width, attributes, foregroundKind, foregroundValue, backgroundKind, backgroundValue) {
         this.#assertOpen();
-        if (typeof grapheme !== "string" || typeof width !== "number" || typeof attributes !== "number")
-          throw new TypeError("Projected terminal cell values must be primitive");
-        const foreground = projectedColor(foregroundKind, foregroundValue);
-        const background = projectedColor(backgroundKind, backgroundValue);
-        const valid = (width === 0 || width === 1 || width === 2) && Number.isInteger(attributes) && attributes >= 0 && attributes <= 255 && projectedColorIsSchemaValid(foregroundKind, foregroundValue) && projectedColorIsSchemaValid(backgroundKind, backgroundValue);
-        const cell = width === 1 && attributes === 0 && foreground === TERMINAL_REPLICA_DEFAULT_COLOR && background === TERMINAL_REPLICA_DEFAULT_COLOR && (grapheme === "" || grapheme === " ") ? grapheme === "" ? TERMINAL_REPLICA_EMPTY_CELL : TERMINAL_REPLICA_SPACE_CELL : valid ? internedProjectedCell(grapheme, width, attributes, foreground, background) : Object.freeze({ grapheme, width, foreground, background, attributes });
+        const { cell, valid } = projectedTerminalReplicaCell(
+          grapheme,
+          width,
+          attributes,
+          foregroundKind,
+          foregroundValue,
+          backgroundKind,
+          backgroundValue
+        );
         this.#cells.push(cell);
         this.#schemaValid = this.#schemaValid && valid;
       }
@@ -47832,6 +47956,143 @@ var init_terminal_replica_owned_row = __esm({
       id: index + 1,
       color: color3
     }));
+  }
+});
+
+// packages/core/src/terminal-fnv64-cells.ts
+function fnv64Bytes(low, high, bytes2) {
+  for (let index = 0; index < bytes2.length; index += 1) {
+    const mixed = (low ^ bytes2[index]) >>> 0;
+    const product = mixed * PRIME_LOW;
+    high = Math.imul(high, PRIME_LOW) + Math.floor(product / 4294967296) + (mixed << 8) >>> 0;
+    low = product >>> 0;
+  }
+  return [low >>> 0, high >>> 0];
+}
+var FNV64_CELL_TABLE_LIMIT, PRIME_LOW, Fnv64CellTables;
+var init_terminal_fnv64_cells = __esm({
+  "packages/core/src/terminal-fnv64-cells.ts"() {
+    "use strict";
+    FNV64_CELL_TABLE_LIMIT = 1024;
+    PRIME_LOW = 435;
+    Fnv64CellTables = class {
+      size = 0;
+      /** P^n mod 2^64 for each table's byte count n, low then high word. */
+      multipliers = new Uint32Array(2 * 64);
+      /** T, low then high word, 256 pairs a table. */
+      tables = new Uint32Array(512 * 64);
+      filled = new Uint8Array(256 * 64);
+      /** The table of twice as many equal cells, or -1. */
+      doubled = new Int32Array(64).fill(-1);
+      #bytes = [];
+      #half = [];
+      /** No new strings then; doubling a table that exists may still go past it. */
+      get full() {
+        return this.size >= FNV64_CELL_TABLE_LIMIT;
+      }
+      clear() {
+        this.filled.fill(0, 0, this.size * 256);
+        this.doubled.fill(-1);
+        this.#bytes.length = 0;
+        this.#half.length = 0;
+        this.size = 0;
+      }
+      add(bytes2) {
+        let low = 1;
+        let high = 0;
+        for (let index = 0; index < bytes2.length; index += 1) {
+          const product = low * PRIME_LOW;
+          high = Math.imul(high, PRIME_LOW) + Math.floor(product / 4294967296) + (low << 8) >>> 0;
+          low = product >>> 0;
+        }
+        return this.#push(low, high, bytes2, -1);
+      }
+      /** The table for two of `id`'s byte strings; made on first use. */
+      double(id2) {
+        const known = this.doubled[id2];
+        if (known >= 0) return known;
+        const [low, high] = this.#product(
+          this.multipliers[2 * id2],
+          this.multipliers[2 * id2 + 1],
+          this.multipliers[2 * id2],
+          this.multipliers[2 * id2 + 1]
+        );
+        const next = this.#push(low, high, null, id2);
+        this.doubled[id2] = next;
+        return next;
+      }
+      /** Computes T[l] of a table: the string's result from state l, less l·P^n. */
+      fill(id2, l) {
+        let low = l;
+        let high = 0;
+        const bytes2 = this.#bytes[id2];
+        if (bytes2) [low, high] = fnv64Bytes(low, high, bytes2);
+        else
+          for (let pass = 0; pass < 2; pass += 1) [low, high] = this.apply(this.#half[id2], low, high);
+        const [baseLow, baseHigh] = this.#product(
+          l,
+          0,
+          this.multipliers[2 * id2],
+          this.multipliers[2 * id2 + 1]
+        );
+        const at = 512 * id2 + 2 * l;
+        this.tables[at] = low - baseLow;
+        this.tables[at + 1] = high - baseHigh - (low < baseLow ? 1 : 0);
+        this.filled[256 * id2 + l] = 1;
+      }
+      /** The state after one of `id`'s byte strings. The row reader inlines this. */
+      apply(id2, low, high) {
+        const l = low & 255;
+        if (this.filled[256 * id2 + l] === 0) this.fill(id2, l);
+        const [productLow, productHigh] = this.#product(
+          low,
+          high,
+          this.multipliers[2 * id2],
+          this.multipliers[2 * id2 + 1]
+        );
+        const at = 512 * id2 + 2 * l;
+        const sum = productLow + this.tables[at];
+        return [sum >>> 0, productHigh + this.tables[at + 1] + (sum > 4294967295 ? 1 : 0) >>> 0];
+      }
+      /** a·b mod 2^64, by 16-bit halves of the low words. */
+      #product(aLow, aHigh, bLow, bHigh) {
+        const a0 = aLow & 65535;
+        const a1 = aLow >>> 16;
+        const b0 = bLow & 65535;
+        const b1 = bLow >>> 16;
+        const middle = a0 * b1 + a1 * b0 + (a0 * b0 >>> 16);
+        return [
+          Math.imul(aLow, bLow) >>> 0,
+          a1 * b1 + Math.floor(middle / 65536) + (Math.imul(aHigh, bLow) >>> 0) + (Math.imul(aLow, bHigh) >>> 0) >>> 0
+        ];
+      }
+      #push(low, high, bytes2, half) {
+        const id2 = this.size;
+        if (id2 === this.doubled.length) this.#grow();
+        this.multipliers[2 * id2] = low;
+        this.multipliers[2 * id2 + 1] = high;
+        this.doubled[id2] = -1;
+        this.#bytes[id2] = bytes2;
+        this.#half[id2] = half;
+        this.size = id2 + 1;
+        return id2;
+      }
+      #grow() {
+        const capacity = this.doubled.length * 2;
+        const multipliers = new Uint32Array(2 * capacity);
+        multipliers.set(this.multipliers);
+        const tables = new Uint32Array(512 * capacity);
+        tables.set(this.tables);
+        const filled = new Uint8Array(256 * capacity);
+        filled.set(this.filled);
+        const doubled = new Int32Array(capacity).fill(-1);
+        doubled.set(this.doubled);
+        this.multipliers = multipliers;
+        this.tables = tables;
+        this.filled = filled;
+        this.doubled = doubled;
+      }
+    };
   }
 });
 
@@ -48314,6 +48575,8 @@ function writeColor(hash, color3) {
   }
 }
 function hashTerminalReplicaRowCached(row, onMiss, encodingCache) {
+  const packed = packedRowInit(row);
+  if (packed) return packedRowDigest(packed);
   const cached2 = ROW_HASH_CACHE.get(row);
   if (cached2) return cached2;
   onMiss?.();
@@ -48356,6 +48619,8 @@ function hashTerminalReplicaRowCached(row, onMiss, encodingCache) {
   return digest3;
 }
 async function hashTerminalReplicaRowCooperatively(row, yieldControl, bytesPerSlice = 16 * 1024) {
+  const packed = packedRowInit(row);
+  if (packed) return packedRowDigest(packed);
   const cached2 = ROW_HASH_CACHE.get(row);
   if (cached2) return cached2;
   const hash = new CanonicalFnv64();
@@ -48385,7 +48650,7 @@ async function hashTerminalReplicaRowCooperatively(row, yieldControl, bytesPerSl
   return digest3;
 }
 function isTerminalReplicaRowDeeplyFrozen(row) {
-  if (DEEPLY_FROZEN_ROWS.has(row)) return true;
+  if (isPackedTerminalReplicaRow(row) || DEEPLY_FROZEN_ROWS.has(row)) return true;
   if (isOwnedTerminalReplicaRow(row)) {
     DEEPLY_FROZEN_ROWS.add(row);
     return true;
@@ -48408,7 +48673,7 @@ function canonicalColor(color3) {
     return `o2:s5:index;${canonicalNumber(color3.index)}s4:kind;s7:indexed;;`;
   return `o2:s4:kind;s3:rgb;s5:value;${canonicalNumber(color3.value)};`;
 }
-function encodeCell(cell) {
+function encodeCanonicalCellText(cell) {
   const grapheme = cell.grapheme;
   let length = grapheme.length;
   for (let index = 0; index < grapheme.length; index += 1)
@@ -48416,11 +48681,22 @@ function encodeCell(cell) {
       length = UTF8_ENCODER.encode(grapheme).byteLength;
       break;
     }
+  return UTF8_ENCODER.encode(`a5:s${length}:${grapheme};${canonicalNumber(cell.width)}`);
+}
+function encodeCanonicalCellStyle(cell) {
   return UTF8_ENCODER.encode(
-    `a5:s${length}:${grapheme};${canonicalNumber(cell.width)}${canonicalColor(
-      cell.foreground
-    )}${canonicalColor(cell.background)}${canonicalNumber(cell.attributes)};`
+    `${canonicalColor(cell.foreground)}${canonicalColor(cell.background)}${canonicalNumber(
+      cell.attributes
+    )};`
   );
+}
+function encodeCell(cell) {
+  const text2 = encodeCanonicalCellText(cell);
+  const style = encodeCanonicalCellStyle(cell);
+  const bytes2 = new Uint8Array(text2.byteLength + style.byteLength);
+  bytes2.set(text2);
+  bytes2.set(style, text2.byteLength);
+  return bytes2;
 }
 function remember(cache3, key2, bytes2) {
   if (cache3.size >= CELL_BYTES_LIMIT) cache3.clear();
@@ -48470,6 +48746,7 @@ var init_terminal_replica_hash_cache = __esm({
   "packages/core/src/terminal-replica-hash-cache.ts"() {
     "use strict";
     init_terminal_replica_owned_row();
+    init_terminal_replica_packed_row();
     init_terminal_fnv64_wasm();
     ROW_HASH_CACHE = /* @__PURE__ */ new WeakMap();
     DEEPLY_FROZEN_ROWS = /* @__PURE__ */ new WeakSet();
@@ -48717,6 +48994,292 @@ var init_terminal_replica_hash_cache = __esm({
     PLAIN_CELL_BYTES = /* @__PURE__ */ new Map();
     STYLED_CELL_BYTES = /* @__PURE__ */ new Map();
     ROW_TRAILER = ASCII_ENCODER.encode(";;");
+  }
+});
+
+// packages/core/src/terminal-replica-packed-reader.ts
+function textSegment(content, cell, whole) {
+  const text2 = encodeCanonicalCellText(cell);
+  if (!whole) return new Segment(content, cell.width, text2);
+  const style = encodeCanonicalCellStyle(cell);
+  const bytes2 = new Uint8Array(text2.length + style.length);
+  bytes2.set(text2);
+  bytes2.set(style, text2.length);
+  return new Segment(content, cell.width, bytes2);
+}
+var PackedRowArena, Segment, TABLE_AFTER_USES, PACKED_SEGMENT_LIMIT, FULL_TABLE_CELLS, RECENT, HEADER_ENCODER, TerminalReplicaPackedReader, ROW_TRAILER2;
+var init_terminal_replica_packed_reader = __esm({
+  "packages/core/src/terminal-replica-packed-reader.ts"() {
+    "use strict";
+    init_terminal_fnv64_cells();
+    init_terminal_replica_hash_cache();
+    init_terminal_replica_packed_row();
+    PackedRowArena = class {
+      #words = new Uint32Array(0);
+      #used = 0;
+      #expected;
+      /** `words`: the most the rows can need; blocks are at most 64 KiB of it. */
+      constructor(words) {
+        this.#expected = words;
+      }
+      store(source, length) {
+        if (this.#words.length - this.#used < length) {
+          this.#words = new Uint32Array(Math.max(length, Math.min(16384, this.#expected)));
+          this.#used = 0;
+        }
+        const offset = this.#used;
+        for (let index = 0; index < length; index += 1) this.#words[offset + index] = source[index];
+        this.#used += length;
+        this.#expected -= length;
+        return { words: this.#words, offset };
+      }
+    };
+    Segment = class {
+      /** Its table in Fnv64CellTables; -1 while it is hashed byte by byte. */
+      table = -1;
+      uses = 0;
+      /** The word it was made from, for the direct-mapped lookups. */
+      key;
+      width;
+      bytes;
+      constructor(key2, width, bytes2) {
+        this.key = key2;
+        this.width = width;
+        this.bytes = bytes2;
+      }
+    };
+    TABLE_AFTER_USES = 4;
+    PACKED_SEGMENT_LIMIT = 16384;
+    FULL_TABLE_CELLS = 1 << 20;
+    RECENT = 256;
+    HEADER_ENCODER = new TextEncoder();
+    TerminalReplicaPackedReader = class {
+      #format;
+      #tables = new Fnv64CellTables();
+      #fullTableCells = 0;
+      #segments = 0;
+      #plain = /* @__PURE__ */ new Map();
+      #plainRecent = new Array(RECENT);
+      #texts = /* @__PURE__ */ new Map();
+      #textsRecent = new Array(RECENT);
+      #combined = /* @__PURE__ */ new Map();
+      #styles = /* @__PURE__ */ new Map();
+      #headers = /* @__PURE__ */ new Map();
+      #buildCells = (init2) => this.#build(init2);
+      #low = 0;
+      #high = 0;
+      constructor(format) {
+        this.#format = format;
+      }
+      /** Null when the line is not one packed row can hold: see PackedLineFormat.decode. */
+      read(line, cols, arena) {
+        const { words, wrapped } = line;
+        const end = cols * 3;
+        if (cols < 1 || words.length < end) return null;
+        if (this.#segments > PACKED_SEGMENT_LIMIT || this.#fullTableCells > FULL_TABLE_CELLS)
+          this.#restart();
+        const combinedMask = this.#format.combinedMask;
+        let combined = null;
+        [this.#low, this.#high] = this.#header(cols, wrapped);
+        let style = null;
+        let styleForeground = 0;
+        let styleBackground = 0;
+        let stored = cols;
+        let previousWidth = 1;
+        let column = 0;
+        while (column < cols) {
+          const at = column * 3;
+          const content = words[at];
+          const foreground = words[at + 1];
+          const background = words[at + 2];
+          if (foreground !== styleForeground || background !== styleBackground) {
+            styleForeground = foreground;
+            styleBackground = background;
+            style = null;
+            if (foreground !== 0 || background !== 0) {
+              style = this.#style(content, foreground, background, line.combined[column]);
+              if (!style) return null;
+            }
+          }
+          let segment;
+          let run = 1;
+          if ((content & combinedMask) !== 0) {
+            const text2 = line.combined[column];
+            if (text2 === void 0) return null;
+            (combined ??= /* @__PURE__ */ new Map()).set(column, text2);
+            segment = this.#combinedText(content, foreground, background, text2, style === null);
+          } else {
+            segment = (style ? this.#textsRecent : this.#plainRecent)[content & RECENT - 1];
+            if (segment?.key !== content)
+              segment = this.#text(content, foreground, background, style === null);
+            let next = at + 3;
+            while (next < end && words[next] === content && words[next + 1] === foreground && words[next + 2] === background)
+              next += 3;
+            run = next / 3 - column;
+          }
+          if (!segment) return null;
+          const width = segment.width;
+          if ((width !== 1 || previousWidth === 2) && (run > 1 || previousWidth === 2 !== (width === 0)))
+            return null;
+          previousWidth = width;
+          column += run;
+          if (column === cols) stored = cols - run + 1;
+          if (!style) this.#hash(segment, run);
+          else
+            for (let count = 0; count < run; count += 1) {
+              this.#hash(segment, 1);
+              this.#hash(style, 1);
+            }
+        }
+        if (previousWidth === 2) return null;
+        this.#hashBytes(ROW_TRAILER2);
+        const length = stored * 3;
+        const kept = arena?.store(words, length) ?? { words: words.slice(0, length), offset: 0 };
+        return createPackedTerminalReplicaRow({
+          wrapped,
+          cols,
+          words: kept.words,
+          offset: kept.offset,
+          stored,
+          combined,
+          high: this.#high,
+          low: this.#low,
+          buildCells: this.#buildCells
+        });
+      }
+      /** Whether `row` is what `read` returns for this line now. */
+      matches(row, line, cols) {
+        const init2 = packedRowInit(row);
+        if (!init2 || init2.cols !== cols || init2.wrapped !== line.wrapped) return false;
+        const { words, offset, stored, combined } = init2;
+        const source = line.words;
+        const end = cols * 3;
+        if (source.length < end) return false;
+        const last = (stored - 1) * 3;
+        for (let index = 0; index < last; index += 1)
+          if (source[index] !== words[offset + index]) return false;
+        for (let index = last; index < end; index += 3)
+          if (source[index] !== words[offset + last] || source[index + 1] !== words[offset + last + 1] || source[index + 2] !== words[offset + last + 2])
+            return false;
+        if (combined) {
+          for (const [column, text2] of combined) if (line.combined[column] !== text2) return false;
+        }
+        return true;
+      }
+      /** Takes the state past `run` copies of the segment's bytes. */
+      #hash(segment, run) {
+        const tables = this.#tables;
+        if (segment.table < 0) {
+          segment.uses += run;
+          if (tables.full) this.#fullTableCells += run;
+          else if (segment.uses >= TABLE_AFTER_USES) segment.table = tables.add(segment.bytes);
+          if (segment.table < 0) {
+            for (let count = 0; count < run; count += 1) this.#hashBytes(segment.bytes);
+            return;
+          }
+        }
+        let low = this.#low;
+        let high = this.#high;
+        for (let count = run, table2 = segment.table; ; table2 = tables.double(table2)) {
+          if ((count & 1) === 1) {
+            const l = low & 255;
+            if (tables.filled[256 * table2 + l] === 0) tables.fill(table2, l);
+            const multiplier = tables.multipliers[2 * table2];
+            const a0 = low & 65535;
+            const a1 = low >>> 16;
+            const b0 = multiplier & 65535;
+            const b1 = multiplier >>> 16;
+            const middle = a0 * b1 + a1 * b0 + (a0 * b0 >>> 16);
+            const entry = 512 * table2 + 2 * l;
+            const sum = (Math.imul(low, multiplier) >>> 0) + tables.tables[entry];
+            high = a1 * b1 + Math.floor(middle / 65536) + (Math.imul(high, multiplier) >>> 0) + (Math.imul(low, tables.multipliers[2 * table2 + 1]) >>> 0) + tables.tables[entry + 1] + (sum > 4294967295 ? 1 : 0) >>> 0;
+            low = sum >>> 0;
+          }
+          count >>>= 1;
+          if (count === 0) break;
+        }
+        this.#low = low;
+        this.#high = high;
+      }
+      #hashBytes(bytes2) {
+        [this.#low, this.#high] = fnv64Bytes(this.#low, this.#high, bytes2);
+      }
+      #build({ words, offset, stored, cols, combined }) {
+        const cells = [];
+        let cell = null;
+        for (let column = 0; column < stored; column += 1) {
+          const at = offset + column * 3;
+          cell = this.#format.decode(words[at], words[at + 1], words[at + 2], combined?.get(column));
+          if (!cell) throw new TypeError("A packed terminal row lost its cell decoding");
+          cells.push(cell);
+        }
+        while (cells.length < cols) cells.push(cell);
+        return Object.freeze(cells);
+      }
+      #restart() {
+        this.#tables.clear();
+        this.#fullTableCells = 0;
+        this.#segments = 0;
+        this.#plain = /* @__PURE__ */ new Map();
+        this.#plainRecent = new Array(RECENT);
+        this.#texts = /* @__PURE__ */ new Map();
+        this.#textsRecent = new Array(RECENT);
+        this.#combined = /* @__PURE__ */ new Map();
+        this.#styles = /* @__PURE__ */ new Map();
+      }
+      /** Null when the format refuses the cell. */
+      #text(content, foreground, background, plain) {
+        const known = plain ? this.#plain : this.#texts;
+        let segment = known.get(content);
+        if (!segment) {
+          const cell = this.#format.decode(content, foreground, background, void 0);
+          if (!cell) return null;
+          segment = textSegment(content, cell, plain);
+          known.set(content, segment);
+          this.#segments += 1;
+        }
+        (plain ? this.#plainRecent : this.#textsRecent)[content & RECENT - 1] = segment;
+        return segment;
+      }
+      #combinedText(content, foreground, background, text2, plain) {
+        const key2 = `${plain ? "p" : "s"}${content}:${text2}`;
+        let segment = this.#combined.get(key2);
+        if (!segment) {
+          const cell = this.#format.decode(content, foreground, background, text2);
+          if (!cell) return null;
+          segment = textSegment(content, cell, plain);
+          this.#combined.set(key2, segment);
+          this.#segments += 1;
+        }
+        return segment;
+      }
+      #style(content, foreground, background, text2) {
+        let byBackground = this.#styles.get(foreground);
+        let segment = byBackground?.get(background);
+        if (!segment) {
+          const cell = this.#format.decode(content, foreground, background, text2);
+          if (!cell) return null;
+          segment = new Segment(foreground, 1, encodeCanonicalCellStyle(cell));
+          if (!byBackground) this.#styles.set(foreground, byBackground = /* @__PURE__ */ new Map());
+          byBackground.set(background, segment);
+          this.#segments += 1;
+        }
+        return segment;
+      }
+      /** The state after a row's `a2:<wrapped>a<cols>:`. */
+      #header(cols, wrapped) {
+        const key2 = cols * 2 + (wrapped ? 1 : 0);
+        let state = this.#headers.get(key2);
+        if (!state) {
+          const header = HEADER_ENCODER.encode(`a2:${wrapped ? "b1;" : "b0;"}a${cols}:`);
+          state = fnv64Bytes(2216829733, 3421674724, header);
+          if (this.#headers.size >= 256) this.#headers.clear();
+          this.#headers.set(key2, state);
+        }
+        return state;
+      }
+    };
+    ROW_TRAILER2 = HEADER_ENCODER.encode(";;");
   }
 });
 
@@ -49003,7 +49566,15 @@ async function applyTerminalReplicaUpdateCooperatively(current, update, options)
       [gridSources, grid]
     ]) {
       for (const row of sources) {
-        if (row.cells.length !== cols) return complete(conflict());
+        if (terminalReplicaRowWidth(row) !== cols) return complete(conflict());
+        if (isPackedTerminalReplicaRow(row)) {
+          target.push(row);
+          if (++work >= 256) {
+            work = 0;
+            await yieldControl();
+          }
+          continue;
+        }
         const owned = isOwnedTerminalReplicaRow(row);
         const builder = owned ? null : createOwnedTerminalReplicaRowBuilder();
         let priorWidth = -1;
@@ -49081,7 +49652,7 @@ function applyTerminalReplicaPatchProfiled(current, patch, profile, instrumentat
   const preparedRows = [];
   const prepareStarted = readProfileClock(instrumentation);
   for (const change of patch.rows) {
-    if (change.index >= rows || change.row.cells.length !== cols || seen.has(change.index)) {
+    if (change.index >= rows || terminalReplicaRowWidth(change.row) !== cols || seen.has(change.index)) {
       throw new TypeError("Malformed terminal replica row patch");
     }
     seen.add(change.index);
@@ -49091,10 +49662,12 @@ function applyTerminalReplicaPatchProfiled(current, patch, profile, instrumentat
   if (profile) profile.counts.patchedRows += preparedRows.length;
   const cursor2 = patch.cursor ?? current.cursor;
   if (cursor2.x >= cols || cursor2.y >= rows) throw new TypeError("Terminal cursor is out of bounds");
-  if (patch.history?.some((row) => row.cells.length !== cols || !terminalReplicaRowIsValid(row)))
+  if (patch.history?.some(
+    (row) => terminalReplicaRowWidth(row) !== cols || !terminalReplicaRowIsValid(row)
+  ))
     throw new TypeError("Malformed terminal replica history");
   if (patch.history !== void 0 && patch.historyDelta !== void 0 || (patch.historyDelta?.trim ?? 0) > current.history.length || patch.historyDelta?.append.some(
-    (row) => row.cells.length !== cols || !terminalReplicaRowIsValid(row)
+    (row) => terminalReplicaRowWidth(row) !== cols || !terminalReplicaRowIsValid(row)
   ))
     throw new TypeError("Malformed terminal replica history delta");
   if (patch.placements?.some(
@@ -49103,7 +49676,7 @@ function applyTerminalReplicaPatchProfiled(current, patch, profile, instrumentat
     throw new TypeError("Terminal placement is out of bounds");
   if (cols !== current.cols) {
     const retainedHistory = patch.history ?? (patch.historyDelta ? [...current.history.slice(patch.historyDelta.trim), ...patch.historyDelta.append] : current.history);
-    if (retainedHistory.some((row) => row.cells.length !== cols))
+    if (retainedHistory.some((row) => terminalReplicaRowWidth(row) !== cols))
       throw new TypeError("A dimension patch retained old-width terminal history");
   }
   if ((cols !== current.cols || rows !== current.rows) && patch.placements === void 0 && current.placements.some(
@@ -49115,7 +49688,7 @@ function applyTerminalReplicaPatchProfiled(current, patch, profile, instrumentat
     const empty2 = blankRow(cols);
     grid = Array.from({ length: rows }, (_, index) => {
       const prior = current.grid[index];
-      return prior && prior.cells.length === cols ? prior : empty2;
+      return prior && terminalReplicaRowWidth(prior) === cols ? prior : empty2;
     });
   } else {
     grid = current.grid;
@@ -49169,8 +49742,14 @@ function terminalReplicaRowsEqual(left, right) {
   return terminalReplicaRowsEqualProfiled(left, right);
 }
 function terminalReplicaRowsEqualProfiled(left, right, profile) {
-  if (!left || left === right || left.wrapped !== right.wrapped || left.cells.length !== right.cells.length)
-    return left === right;
+  if (!left || left === right || left.wrapped !== right.wrapped) return left === right;
+  const leftPacked = packedRowInit(left);
+  const rightPacked = packedRowInit(right);
+  if (leftPacked && rightPacked) {
+    const equal = packedRowsEqual(leftPacked, rightPacked);
+    if (equal !== null) return equal;
+  }
+  if (left.cells.length !== right.cells.length) return false;
   for (let index = 0; index < left.cells.length; index += 1) {
     if (profile) profile.counts.comparedCells += 1;
     const a = left.cells[index];
@@ -49257,7 +49836,7 @@ function blankRow(cols) {
   });
 }
 function validateAndFreezeRow(row, profile) {
-  if (VALIDATED_PATCH_ROWS.has(row)) return row;
+  if (isPackedTerminalReplicaRow(row) || VALIDATED_PATCH_ROWS.has(row)) return row;
   for (let index = 0; index < row.cells.length; index += 1) {
     const cell = row.cells[index];
     if (profile) profile.counts.validatedCells += 1;
@@ -49287,7 +49866,7 @@ function freezeSnapshot(snapshot2) {
   });
 }
 function assembleTerminalReplicaSnapshot(snapshot2) {
-  if (snapshot2.grid.length !== snapshot2.rows || snapshot2.cursor.x >= snapshot2.cols || snapshot2.cursor.y >= snapshot2.rows || snapshot2.grid.some((row) => row.cells.length !== snapshot2.cols)) {
+  if (snapshot2.grid.length !== snapshot2.rows || snapshot2.cursor.x >= snapshot2.cols || snapshot2.cursor.y >= snapshot2.rows || snapshot2.grid.some((row) => terminalReplicaRowWidth(row) !== snapshot2.cols)) {
     throw new TypeError("Malformed trusted terminal replica snapshot");
   }
   return Object.freeze({
@@ -49410,12 +49989,12 @@ function hashTerminalReplicaRows(rows, profile, instrumentation) {
   const cached2 = ROW_ARRAY_HASH_CACHE.get(rows);
   if (cached2) return cached2.hash.toString(16).padStart(16, "0");
   const encodingCache = rows.length >= 64 ? new TerminalReplicaRunEncodingCache() : void 0;
-  let hash = 0n;
-  for (const row of rows)
-    hash = BigInt.asUintN(
-      64,
-      hash * ROW_SEQUENCE_BASE + BigInt(`0x${hashTerminalReplicaRow(row, profile, instrumentation, encodingCache)}`)
-    );
+  const hash = foldRowHashes(
+    rows,
+    0,
+    rows.length,
+    (row) => hashTerminalReplicaRow(row, profile, instrumentation, encodingCache)
+  );
   if (Object.isFrozen(rows) && rows.every(isTerminalReplicaRowDeeplyFrozen))
     ROW_ARRAY_HASH_CACHE.set(rows, { hash, length: rows.length });
   return hash.toString(16).padStart(16, "0");
@@ -49488,22 +50067,44 @@ function sliceTerminalReplicaRows(rows, start3, end = rows.length) {
   return copy;
 }
 function rowsDeltaHash(previous, prior, trim, append) {
-  let hash = prior.hash;
-  for (let index = 0; index < trim; index += 1) {
-    const exponent = prior.length - 1 - index;
-    const contribution = BigInt.asUintN(
-      64,
-      BigInt(`0x${hashTerminalReplicaRow(previous[index])}`) * pow64(ROW_SEQUENCE_BASE, exponent)
-    );
-    hash = BigInt.asUintN(64, hash - contribution);
+  let hash = 0n;
+  if (trim < prior.length) {
+    hash = prior.hash;
+    if (trim > 0)
+      hash -= foldRowHashes(previous, 0, trim, (row) => hashTerminalReplicaRow(row)) * pow64(ROW_SEQUENCE_BASE, prior.length - trim);
   }
+  if (append.length === 0) return BigInt.asUintN(64, hash);
   const encodingCache = append.length >= 64 ? new TerminalReplicaRunEncodingCache() : void 0;
-  for (const row of append)
-    hash = BigInt.asUintN(
-      64,
-      hash * ROW_SEQUENCE_BASE + BigInt(`0x${hashTerminalReplicaRow(row, void 0, void 0, encodingCache)}`)
-    );
-  return hash;
+  const appended = foldRowHashes(
+    append,
+    0,
+    append.length,
+    (row) => hashTerminalReplicaRow(row, void 0, void 0, encodingCache)
+  );
+  return BigInt.asUintN(64, hash * pow64(ROW_SEQUENCE_BASE, append.length) + appended);
+}
+function foldRowHashes(rows, start3, end, hashRow) {
+  let low = 0;
+  let high = 0;
+  for (let index = start3; index < end; index += 1) {
+    const row = rows[index];
+    const packed = packedRowInit(row);
+    let rowLow;
+    let rowHigh;
+    if (packed) {
+      rowLow = packed.low;
+      rowHigh = packed.high;
+    } else {
+      const digest3 = hashRow(row);
+      rowHigh = Number.parseInt(digest3.slice(0, 8), 16);
+      rowLow = Number.parseInt(digest3.slice(8), 16);
+    }
+    const product = low * 435;
+    const sum = (product >>> 0) + rowLow;
+    high = Math.imul(high, 435) + Math.floor(product / 4294967296) + (low << 8) + rowHigh + (sum > 4294967295 ? 1 : 0) >>> 0;
+    low = sum >>> 0;
+  }
+  return BigInt(high) << 32n | BigInt(low);
 }
 function recordHistoryWindow(previous, next, trim) {
   if (!Object.isFrozen(previous)) return;
@@ -49537,13 +50138,15 @@ function terminalReplicaSnapshotIsValid(snapshot2) {
   if (snapshot2.grid.length !== snapshot2.rows || snapshot2.cursor.x >= snapshot2.cols || snapshot2.cursor.y >= snapshot2.rows)
     return false;
   for (const row of [...snapshot2.history, ...snapshot2.grid]) {
-    if (row.cells.length !== snapshot2.cols || !terminalReplicaRowIsValid(row)) return false;
+    if (terminalReplicaRowWidth(row) !== snapshot2.cols || !terminalReplicaRowIsValid(row))
+      return false;
   }
   return snapshot2.placements.every(
     (placement) => placement.row < snapshot2.rows && placement.column < snapshot2.cols && placement.row + placement.rows <= snapshot2.rows && placement.column + placement.columns <= snapshot2.cols
   );
 }
 function terminalReplicaRowIsValid(row) {
+  if (isPackedTerminalReplicaRow(row)) return true;
   for (let index = 0; index < row.cells.length; index += 1) {
     const width = row.cells[index].width;
     if (width === 2 && row.cells[index + 1]?.width !== 0) return false;
@@ -49558,6 +50161,8 @@ var init_terminal_replica2 = __esm({
     init_terminal_compact_capability();
     init_terminal_replica_owned_row();
     init_terminal_replica_owned_row();
+    init_terminal_replica_packed_reader();
+    init_terminal_replica_packed_row();
     init_terminal_replica_hash_cache();
     VALIDATED_PATCH_ROWS = /* @__PURE__ */ new WeakSet();
     ROW_ARRAY_HASH_CACHE = /* @__PURE__ */ new WeakMap();
@@ -51482,7 +52087,7 @@ var init_terminal_interpreter_backend = __esm({
   }
 });
 
-// node_modules/.pnpm/@tmux-ide+xterm-headless@file+packages+daemon+native+xterm+tmux-ide-xterm-headless-6.0.0-tmuxide.3-local.5.tgz/node_modules/@tmux-ide/xterm-headless/lib-headless/xterm-headless.mjs
+// node_modules/.pnpm/@tmux-ide+xterm-headless@file+packages+daemon+native+xterm+tmux-ide-xterm-headless-6.0.0-tmuxide.3-local.6.tgz/node_modules/@tmux-ide/xterm-headless/lib-headless/xterm-headless.mjs
 function stringFromCodePoint(codePoint) {
   if (codePoint > 65535) {
     codePoint -= 65536;
@@ -51927,7 +52532,7 @@ function isValidColorIndex(value) {
 }
 var __defProp2, __getOwnPropDesc2, __decorateClass, __decorateParam, StringToUtf32, Utf8ToUtf32, DEFAULT_COLOR, DEFAULT_ATTR, CHAR_DATA_ATTR_INDEX, CHAR_DATA_CHAR_INDEX, CHAR_DATA_WIDTH_INDEX, CHAR_DATA_CODE_INDEX, NULL_CELL_CHAR, NULL_CELL_WIDTH, NULL_CELL_CODE, WHITESPACE_CELL_CHAR, WHITESPACE_CELL_WIDTH, WHITESPACE_CELL_CODE, AttributeData, ExtendedAttrs, CellData, BufferLineApiView, BufferApiView, ErrorHandler, errorHandler, canceledName, CancellationError, ErrorNoTelemetry, _MonotonousArray, CompareResult, numberComparator, _CallbackIterable, _a, _b, SetWithKey, SetMap, Iterable, TRACK_DISPOSABLES, disposableTracker, _DisposableTracker, _DisposableStore, DisposableStore, Disposable, MutableDisposable, _Node, hasPerformanceNow, StopWatch, _enableListenerGCedWarning, _enableDisposeWithListenerWarning, _enableSnapshotPotentialLeakWarning, Event, _EventProfiling, EventProfiling, _globalLeakWarningThreshold, _LeakageMonitor, LeakageMonitor, Stacktrace, ListenerLeakError, ListenerRefusalError, id, UniqueContainer, compactionThreshold, forEachListener, _listenerFinalizers, Emitter, EventDeliveryQueuePrivate, BufferNamespaceApi, ParserApi, UnicodeApi, CELL_SIZE, DEFAULT_ATTR_DATA, $startIndex, CLEANUP_THRESHOLD, BufferLine, DI_TARGET, DI_DEPENDENCIES, serviceRegistry, IBufferService, ICoreMouseService, ICoreService, ICharsetService, IInstantiationService, ILogService, IOptionsService, IOscLinkService, IUnicodeService, IDecorationService, ServiceCollection, InstantiationService, optionsKeyToLogLevel, LOG_PREFIX, LogService, traceLogger, CircularList, isNode, userAgent, platform, isFirefox, isLegacyEdge, isSafari, isMac, isWindows, isLinux, isChromeOS, TaskQueue, PriorityTaskQueue, IdleTaskQueueInternal, IdleTaskQueue, _Marker, Marker, CHARSETS, DEFAULT_CHARSET, MAX_BUFFER_SIZE, Buffer2, BufferSet, MINIMUM_COLS, MINIMUM_ROWS, BufferService, DEFAULT_OPTIONS, FONT_WEIGHT_OPTIONS, OptionsService, DEFAULT_MODES, DEFAULT_DEC_PRIVATE_MODES, CoreService, DEFAULT_PROTOCOLS, S, DEFAULT_ENCODINGS, CoreMouseService, BMP_COMBINING, HIGH_COMBINING, table, UnicodeV6, UnicodeService, CharsetService, C0, C1, C1_ESCAPED, PAYLOAD_LIMIT, MAX_VALUE, MAX_SUBPARAMS, Params, EMPTY_HANDLERS, OscParser, OscHandler, EMPTY_HANDLERS2, DcsParser, EMPTY_PARAMS, DcsHandler, TransitionTable, NON_ASCII_PRINTABLE, VT500_TRANSITION_TABLE, EscapeSequenceParser, RGB_REX, HASH_REX, GLEVEL, MAX_PARSEBUFFER_LENGTH, STACK_LIMIT, SLOW_ASYNC_LIMIT, $temp, InputHandler, DirtyRowTracker, DISCARD_WATERMARK, WRITE_TIMEOUT_MS, WRITE_BUFFER_LENGTH_THRESHOLD, WriteBuffer, OscLinkService, hasWriteSyncWarnHappened, CoreTerminal, Terminal, AddonManager, CONSTRUCTOR_ONLY_OPTIONS, Terminal2;
 var init_xterm_headless = __esm({
-  "node_modules/.pnpm/@tmux-ide+xterm-headless@file+packages+daemon+native+xterm+tmux-ide-xterm-headless-6.0.0-tmuxide.3-local.5.tgz/node_modules/@tmux-ide/xterm-headless/lib-headless/xterm-headless.mjs"() {
+  "node_modules/.pnpm/@tmux-ide+xterm-headless@file+packages+daemon+native+xterm+tmux-ide-xterm-headless-6.0.0-tmuxide.3-local.6.tgz/node_modules/@tmux-ide/xterm-headless/lib-headless/xterm-headless.mjs"() {
     __defProp2 = Object.defineProperty;
     __getOwnPropDesc2 = Object.getOwnPropertyDescriptor;
     __decorateClass = (decorators, target, key2, kind) => {
@@ -54362,7 +54967,9 @@ ${stackTraceFormattedLines.join("\n")}
         pos %= this.length;
         if (n > 0 && n < this.length - pos) this.tmuxCellUsed = Math.max(this.tmuxCellUsed, this.length);
         if (pos && this.getWidth(pos - 1) === 2) {
-          this.setCellFromCodepoint(pos - 1, 0, 1, fillCellData);
+          if (++pos >= this.length) return;
+        } else if (this.getWidth(pos) === 0) {
+          this.setCellFromCodepoint(pos, 0, 1, fillCellData);
         }
         if (n < this.length - pos) {
           const cell = new CellData();
@@ -54469,6 +55076,9 @@ ${stackTraceFormattedLines.join("\n")}
             if (key2 >= cols) {
               delete this._extendedAttrs[key2];
             }
+          }
+          if (cols && this.getWidth(cols - 1) === 2) {
+            this.setCellFromCodepoint(cols - 1, 0, 1, fillCellData);
           }
         }
         this.length = cols;
@@ -55442,6 +56052,8 @@ ${stackTraceFormattedLines.join("\n")}
           }
           this.savedX = Math.min(this.savedX, newCols - 1);
           this.scrollTop = 0;
+        } else {
+          this.lines.maxLength = newMaxLength;
         }
         this.scrollBottom = newRows - 1;
         if (this._isReflowEnabled) {
@@ -55603,7 +56215,7 @@ ${stackTraceFormattedLines.join("\n")}
               if (this.y < newRows - 1) {
                 this.y++;
                 this.lines.pop();
-              } else {
+              } else if (Math.min(this.lines.maxLength, this.lines.length + countToInsert) > newRows) {
                 this.ybase++;
                 this.ydisp++;
               }
@@ -55879,16 +56491,17 @@ ${stackTraceFormattedLines.join("\n")}
     MINIMUM_COLS = 1;
     MINIMUM_ROWS = 1;
     BufferService = class extends Disposable {
-      constructor(optionsService) {
+      constructor(_optionsService) {
         super();
+        this._optionsService = _optionsService;
         this.isUserScrolling = false;
         this._onResize = this._register(new Emitter());
         this.onResize = this._onResize.event;
         this._onScroll = this._register(new Emitter());
         this.onScroll = this._onScroll.event;
-        this.cols = Math.max(optionsService.rawOptions.cols || 0, MINIMUM_COLS);
-        this.rows = Math.max(optionsService.rawOptions.rows || 0, MINIMUM_ROWS);
-        this.buffers = this._register(new BufferSet(optionsService, this));
+        this.cols = Math.max(_optionsService.rawOptions.cols || 0, MINIMUM_COLS);
+        this.rows = Math.max(_optionsService.rawOptions.rows || 0, MINIMUM_ROWS);
+        this.buffers = this._register(new BufferSet(_optionsService, this));
         this._register(this.buffers.onBufferActivate((e) => {
           this._onScroll.fire(e.activeBuffer.ydisp);
         }));
@@ -55907,6 +56520,39 @@ ${stackTraceFormattedLines.join("\n")}
       reset() {
         this.buffers.reset();
         this.isUserScrolling = false;
+      }
+      /** tmux moves the top line of any scrolled region into the normal screen's history. */
+      get scrollsRegionIntoHistory() {
+        const options = this._optionsService.rawOptions;
+        return options.tmuxScrollRegionHistory === true && (options.tmuxHistoryLimit >= 0 ? options.tmuxHistoryLimit : options.scrollback) > 0 && this.buffer === this.buffers.normal && this.buffer.hasScrollback;
+      }
+      /**
+       * Scroll a region that starts below row 0 as tmux does: its top line becomes
+       * the newest history line, above the rows over the region, which stay.
+       */
+      _scrollRegionIntoHistory(buffer, blank) {
+        const trimmed = buffer.lines.isFull ? 1 : 0;
+        if (trimmed) buffer.lines.trimStart(1);
+        const base2 = buffer.ybase - trimmed;
+        const top = base2 + buffer.scrollTop;
+        const bottom = base2 + buffer.scrollBottom;
+        const first = buffer.lines.get(base2);
+        const moved = buffer.lines.get(top);
+        const next = buffer.lines.get(top + 1);
+        const movedWasWrapped = moved.isWrapped;
+        const movedContinues = next?.isWrapped === true;
+        if (next && bottom > top) next.isWrapped = movedWasWrapped;
+        else blank.isWrapped = movedWasWrapped;
+        const below = buffer.scrollBottom < this.rows - 1 ? buffer.lines.get(bottom + 1) : void 0;
+        if (below) below.isWrapped = false;
+        moved.isWrapped = first.isWrapped;
+        first.isWrapped = movedContinues;
+        buffer.lines.splice(top, 1);
+        buffer.lines.splice(bottom, 0, blank);
+        buffer.lines.splice(base2, 0, moved);
+        buffer.ybase = base2 + 1;
+        if (!this.isUserScrolling) buffer.ydisp = buffer.ybase;
+        else buffer.ydisp = Math.max(0, buffer.ydisp - trimmed);
       }
       /**
        * Scroll the terminal down 1 row, creating a blank line.
@@ -55945,6 +56591,8 @@ ${stackTraceFormattedLines.join("\n")}
               buffer.ydisp = Math.max(buffer.ydisp - 1, 0);
             }
           }
+        } else if (this.scrollsRegionIntoHistory) {
+          this._scrollRegionIntoHistory(buffer, newLine.clone());
         } else {
           const scrollRegionHeight = bottomRow - topRow + 1;
           buffer.lines.shiftElements(topRow + 1, scrollRegionHeight - 1, -1);
@@ -56011,6 +56659,7 @@ ${stackTraceFormattedLines.join("\n")}
       scrollOnEraseInDisplay: false,
       tmuxScrollOnClear: false,
       tmuxHistoryLimit: -1,
+      tmuxScrollRegionHistory: false,
       scrollOnUserInput: true,
       scrollSensitivity: 1,
       screenReaderMode: false,
@@ -58844,6 +59493,8 @@ ${stackTraceFormattedLines.join("\n")}
         let bufferRow = this._activeBuffer.lines.get(this._activeBuffer.ybase + this._activeBuffer.y);
         this._dirtyRowTracker.markDirty(this._activeBuffer.y);
         if (this._activeBuffer.x && end - start3 > 0 && bufferRow.getWidth(this._activeBuffer.x - 1) === 2) {
+          while (start3 < end && this._unicodeService.wcwidth(data[start3]) === 0) start3++;
+          if (start3 === end) return;
           bufferRow.setCellFromCodepoint(this._activeBuffer.x - 1, 0, 1, curAttr);
         }
         let precedingJoinState = this._parser.precedingJoinState;
@@ -58898,15 +59549,25 @@ ${stackTraceFormattedLines.join("\n")}
               while (oldCol < cols) {
                 oldRow.setCellFromCodepoint(oldCol++, 0, 1, curAttr);
               }
+              this._resetLoneSecondCell(oldRow, cols, curAttr);
             } else {
               this._activeBuffer.x = cols - 1;
               if (chWidth === 2) {
+                precedingJoinState = 0;
                 continue;
               }
             }
           }
+          if (chWidth === 0 && !shouldJoin) {
+            this._combineAtCursor(bufferRow, code2);
+            continue;
+          }
           if (shouldJoin && this._activeBuffer.x) {
             const offset = bufferRow.getWidth(this._activeBuffer.x - 1) ? 1 : 2;
+            if (bufferRow.getWidth(this._activeBuffer.x - offset) !== oldWidth) {
+              this._combineAtCursor(bufferRow, code2);
+              continue;
+            }
             bufferRow.addCodepointToCell(
               this._activeBuffer.x - offset,
               code2,
@@ -58917,10 +59578,14 @@ ${stackTraceFormattedLines.join("\n")}
             }
             continue;
           }
+          if (!wraparoundMode && this._activeBuffer.x === cols - 1 && cols > 1 && bufferRow.getWidth(cols - 2) === 2) {
+            bufferRow.setCellFromCodepoint(cols - 2, 0, 1, curAttr);
+          }
           if (insertMode) {
             bufferRow.insertCells(this._activeBuffer.x, chWidth - oldWidth, this._activeBuffer.getNullCell(curAttr));
             if (bufferRow.getWidth(cols - 1) === 2) {
               bufferRow.setCellFromCodepoint(cols - 1, NULL_CELL_CODE, NULL_CELL_WIDTH, curAttr);
+              this._resetLoneSecondCell(bufferRow, cols, curAttr);
             }
           }
           bufferRow.setCellFromCodepoint(this._activeBuffer.x++, code2, chWidth, curAttr);
@@ -58931,10 +59596,30 @@ ${stackTraceFormattedLines.join("\n")}
           }
         }
         this._parser.precedingJoinState = precedingJoinState;
-        if (this._activeBuffer.x < cols && end - start3 > 0 && bufferRow.getWidth(this._activeBuffer.x) === 0 && !bufferRow.hasContent(this._activeBuffer.x)) {
-          bufferRow.setCellFromCodepoint(this._activeBuffer.x, 0, 1, curAttr);
+        if (end - start3 > 0) {
+          this._resetLoneSecondCell(bufferRow, this._activeBuffer.x, curAttr);
         }
         this._dirtyRowTracker.markDirty(this._activeBuffer.y);
+      }
+      /**
+       * Blank the second cell of a wide char whose first cell is gone. Also past the
+       * viewport: an alternate screen's line keeps its cells when the screen gets
+       * narrower, and shows them again when it grows.
+       */
+      _resetLoneSecondCell(line, x, attrs) {
+        if (x < line.length && line.getWidth(x) === 0 && !line.hasContent(x) && !(x && line.getWidth(x - 1) === 2)) {
+          line.setCellFromCodepoint(x, 0, 1, attrs);
+        }
+      }
+      /** As tmux: join `code` to the cell left of the cursor, or drop it at column 0. */
+      _combineAtCursor(line, code2) {
+        let column = this._activeBuffer.x - 1;
+        if (column > 0 && line.getWidth(column) === 0) column--;
+        if (column < 0) return;
+        if (!line.hasContent(column)) {
+          line.setCellFromCodepoint(column, 32, 1, line.loadCell(column, new CellData()));
+        }
+        line.addCodepointToCell(column, code2, 0);
       }
       /**
        * Forward registerCsiHandler from parser.
@@ -59410,7 +60095,9 @@ ${stackTraceFormattedLines.join("\n")}
       eraseInDisplay(params, respectProtect = false) {
         this._restrictCursor(this._bufferService.cols);
         let j;
-        switch (params.params[0]) {
+        let mode = params.params[0];
+        if (mode === 0 && !respectProtect && this._activeBuffer.x === 0 && this._activeBuffer.y === 0 && this._optionsService.rawOptions.tmuxScrollOnClear) mode = 2;
+        switch (mode) {
           case 0:
             j = this._activeBuffer.y;
             this._dirtyRowTracker.markDirty(j);
@@ -59425,7 +60112,11 @@ ${stackTraceFormattedLines.join("\n")}
             this._dirtyRowTracker.markDirty(j);
             this._eraseInBufferLine(j, 0, this._activeBuffer.x + 1, true, respectProtect);
             if (this._activeBuffer.x + 1 >= this._bufferService.cols) {
-              this._activeBuffer.lines.get(j + 1).isWrapped = false;
+              const next = j + 1 < this._bufferService.rows ? this._activeBuffer.lines.get(this._activeBuffer.ybase + j + 1) : void 0;
+              if (next) {
+                next.isWrapped = false;
+                this._dirtyRowTracker.markDirty(j + 1);
+              }
             }
             while (j--) {
               this._resetBufferLine(j, respectProtect);
@@ -59650,6 +60341,14 @@ ${stackTraceFormattedLines.join("\n")}
        */
       scrollUp(params) {
         let param = params.params[0] || 1;
+        if (this._bufferService.scrollsRegionIntoHistory) {
+          param = Math.min(param, this._activeBuffer.scrollBottom - this._activeBuffer.scrollTop + 1);
+          while (param--) {
+            this._bufferService.scroll(this._eraseAttrData());
+          }
+          this._dirtyRowTracker.markRangeDirty(this._activeBuffer.scrollTop, this._activeBuffer.scrollBottom);
+          return true;
+        }
         while (param--) {
           this._activeBuffer.lines.splice(this._activeBuffer.ybase + this._activeBuffer.scrollTop, 1);
           this._activeBuffer.lines.splice(this._activeBuffer.ybase + this._activeBuffer.scrollBottom, 0, this._activeBuffer.getBlankLine(this._eraseAttrData()));
@@ -64176,27 +64875,38 @@ ${r3.join("\n")}
   }
 });
 
-// packages/daemon/src/terminal/session-runtime/xterm-terminal-interpreter-backend.ts
-function isCanonicalBlankSnapshot(snapshot2) {
-  if (snapshot2.history.length > 0 || snapshot2.grid.length !== snapshot2.rows) return false;
-  return snapshot2.grid.every(
-    (row) => !row.wrapped && row.cells.length === snapshot2.cols && row.cells.every(
-      (cell) => (cell.grapheme || " ") === " " && cell.width === 1 && cell.attributes === 0 && cell.foreground.kind === "default" && cell.background.kind === "default"
-    )
-  );
+// packages/daemon/src/terminal/session-runtime/xterm-row-projection.ts
+function packedLine(buffer, line) {
+  const inner = line._line;
+  if (!(inner?._data instanceof Uint32Array) || !inner._combined) return null;
+  if (!decodingCell) {
+    const cell = buffer.getNullCell();
+    if (typeof cell.content !== "number" || typeof cell.combinedData !== "string") return null;
+    decodingCell = cell;
+  }
+  return {
+    words: inner._data,
+    combined: inner._combined,
+    wrapped: line.isWrapped
+  };
 }
-function createXtermTerminalInterpreterBackend(options) {
-  return new XtermTerminalInterpreterBackend(options);
-}
-function projectRowCached(cache3, buffer, index, cols) {
+function projectXtermRow(cache3, buffer, index, cols, candidate, arena) {
   const line = buffer.getLine(index);
   const cacheKey2 = line?._line ?? line;
   let signature = null;
   if (line && cacheKey2) {
+    const packed = packedLine(buffer, line);
+    if (packed) {
+      if (candidate && PACKED_READER.matches(candidate, packed, cols)) return candidate;
+      const row2 = PACKED_READER.read(packed, cols, arena);
+      if (row2) return row2;
+    }
+    const prior = cache3.get(cacheKey2);
     const data = lineData(line);
     signature = data ? lineDataSignature(data) : null;
-    const prior = cache3.get(cacheKey2);
-    if (prior && signature !== null && prior.signature === signature && prior.combined === lineCombinedSignature(line) && prior.wrapped === line.isWrapped)
+    if (prior && // A narrower alternate screen keeps its lines' words, so equal words can
+    // still be a row of the old width.
+    prior.row.cells.length === cols && signature !== null && prior.signature === signature && prior.combined === lineCombinedSignature(line) && prior.wrapped === line.isWrapped)
       return prior.row;
   }
   const cell = buffer.getNullCell();
@@ -64272,6 +64982,51 @@ function cellColorKind(cell, channel) {
 function cellAttributes(cell) {
   return (cell.isBold() ? 1 : 0) | (cell.isDim() ? 2 : 0) | (cell.isItalic() ? 4 : 0) | (cell.isUnderline() ? 8 : 0) | (cell.isBlink() ? 16 : 0) | (cell.isInverse() ? 32 : 0) | (cell.isInvisible() ? 64 : 0) | (cell.isStrikethrough() ? 128 : 0);
 }
+var XTERM_HAS_EXTENDED, XTERM_IS_COMBINED, decodingCell, PACKED_READER, SIGNATURE_UNITS;
+var init_xterm_row_projection = __esm({
+  "packages/daemon/src/terminal/session-runtime/xterm-row-projection.ts"() {
+    "use strict";
+    init_src3();
+    XTERM_HAS_EXTENDED = 268435456;
+    XTERM_IS_COMBINED = 2097152;
+    decodingCell = null;
+    PACKED_READER = new TerminalReplicaPackedReader({
+      combinedMask: XTERM_IS_COMBINED,
+      decode: (content, foreground, background, combined) => {
+        const cell = decodingCell;
+        if (!cell || (background & XTERM_HAS_EXTENDED) !== 0) return null;
+        cell.content = content;
+        cell.fg = foreground;
+        cell.bg = background;
+        cell.combinedData = combined ?? "";
+        const projected = projectedTerminalReplicaCell(
+          cell.getChars(),
+          cell.getWidth(),
+          cellAttributes(cell),
+          cellColorKind(cell, "foreground"),
+          cell.getFgColor(),
+          cellColorKind(cell, "background"),
+          cell.getBgColor()
+        );
+        return projected.valid ? projected.cell : null;
+      }
+    });
+    SIGNATURE_UNITS = [];
+  }
+});
+
+// packages/daemon/src/terminal/session-runtime/xterm-terminal-interpreter-backend.ts
+function isCanonicalBlankSnapshot(snapshot2) {
+  if (snapshot2.history.length > 0 || snapshot2.grid.length !== snapshot2.rows) return false;
+  return snapshot2.grid.every(
+    (row) => !row.wrapped && row.cells.length === snapshot2.cols && row.cells.every(
+      (cell) => (cell.grapheme || " ") === " " && cell.width === 1 && cell.attributes === 0 && cell.foreground.kind === "default" && cell.background.kind === "default"
+    )
+  );
+}
+function createXtermTerminalInterpreterBackend(options) {
+  return new XtermTerminalInterpreterBackend(options);
+}
 function nativeImportAttributes(cell) {
   const color3 = (value) => value.kind === "default" ? 0 : value.kind === "indexed" ? 33554432 | value.index : 50331648 | value.value;
   const a = cell.attributes;
@@ -64280,7 +65035,7 @@ function nativeImportAttributes(cell) {
     color3(cell.background) | (a & 2 ? 134217728 : 0) | (a & 4 ? 67108864 : 0)
   ];
 }
-var import_addon_unicode11, XtermTerminalInterpreterBackend, SIGNATURE_UNITS;
+var import_addon_unicode11, PREPARE_HISTORY_MIN_ROWS, XtermTerminalInterpreterBackend;
 var init_xterm_terminal_interpreter_backend = __esm({
   "packages/daemon/src/terminal/session-runtime/xterm-terminal-interpreter-backend.ts"() {
     "use strict";
@@ -64289,11 +65044,15 @@ var init_xterm_terminal_interpreter_backend = __esm({
     init_xterm_headless();
     import_addon_unicode11 = __toESM(require_addon_unicode11(), 1);
     init_src3();
+    init_xterm_row_projection();
     init_terminal_interpreter_backend();
+    PREPARE_HISTORY_MIN_ROWS = 256;
     XtermTerminalInterpreterBackend = class {
       kind = "xterm";
       #terminal;
+      /** Rows projected cell by cell; a packed row is found by its position instead. */
       #rowCache = /* @__PURE__ */ new WeakMap();
+      #prepared = null;
       #scrollEpoch = 0;
       #historyLimit;
       #collecting = false;
@@ -64311,6 +65070,10 @@ var init_xterm_terminal_interpreter_backend = __esm({
       #scrollOnClear;
       /** #873: tmux history rows older than the oldest row held (see omittedHistory). */
       #omittedHistory = 0;
+      /** The first exception from parsing or a parser event; this parser's state is then unknown. */
+      #failure = null;
+      #writesWaiting = 0;
+      #prioritizeNextWrite = false;
       /** #873: the most history rows held; rows pushed past it count as left out. */
       #historyRowCap;
       constructor(options) {
@@ -64325,14 +65088,19 @@ var init_xterm_terminal_interpreter_backend = __esm({
           // adds before #collectHistory sees it.
           scrollback: historyLimit > 0 ? Math.max(options.scrollback, historyLimit) + 1 : options.scrollback,
           tmuxHistoryLimit: historyLimit,
+          tmuxScrollRegionHistory: true,
+          // It would print parser state to the daemon's log for every malformed byte.
+          logLevel: "off",
           allowProposedApi: true
         });
         this.#terminal.loadAddon(new import_addon_unicode11.Unicode11Addon());
         this.#terminal.unicode.activeVersion = "11";
-        this.#terminal.buffer.onBufferChange((buffer) => {
-          this.#bufferChangedSinceProjection = true;
-          if (this.#capturedAlternate && buffer.type === "normal") this.#nativeReseedRequired = true;
-        });
+        this.#terminal.buffer.onBufferChange(
+          (buffer) => this.#guard(() => {
+            this.#bufferChangedSinceProjection = true;
+            if (this.#capturedAlternate && buffer.type === "normal") this.#nativeReseedRequired = true;
+          })
+        );
         for (const [final, enabled] of [
           ["h", true],
           ["l", false]
@@ -64349,15 +65117,23 @@ var init_xterm_terminal_interpreter_backend = __esm({
         });
         this.#terminal.parser.registerCsiHandler({ final: "J" }, (params) => {
           if (params[0] === 3) this.#historyProjectionInvalidated = true;
-          if (params[0] === 2 && this.#nativeModesObserved && this.#scrollOnClear === void 0 && this.#terminal.buffer.active.type === "normal")
+          const { active: active3 } = this.#terminal.buffer;
+          const atHome = active3.cursorX === 0 && active3.cursorY === 0;
+          if (
+            // tmux may scroll the screen into history for both.
+            (params[0] === 2 || !params[0] && atHome) && this.#nativeModesObserved && this.#scrollOnClear === void 0 && active3.type === "normal"
+          )
             this.#nativeReseedRequired = true;
           return false;
         });
-        this.#terminal.onScroll(() => {
-          if (this.#terminal.buffer.active.type !== "normal") return;
-          this.#scrollEpoch += 1;
-          this.#collectHistory();
-        });
+        const buffers = this.#terminal.buffer;
+        this.#terminal.onScroll(
+          () => this.#guard(() => {
+            if (buffers.active.type !== "normal") return;
+            this.#scrollEpoch += 1;
+            this.#collectHistory();
+          })
+        );
         const core = this.#terminal._core;
         if (!core?.coreService) {
           this.#terminal.dispose();
@@ -64407,8 +65183,10 @@ var init_xterm_terminal_interpreter_backend = __esm({
        * rows as tmux's collection before it.
        */
       #setOmittedHistory(count) {
+        const changed = count > 0 !== this.#omittedHistory > 0;
         this.#omittedHistory = count;
-        this.#terminal.options.tmuxHistoryLimit = count > 0 ? Number.MAX_SAFE_INTEGER : this.#historyLimit;
+        if (changed)
+          this.#terminal.options.tmuxHistoryLimit = count > 0 ? Number.MAX_SAFE_INTEGER : this.#historyLimit;
       }
       #collectHistory() {
         const buffer = this.#normalBuffer();
@@ -64447,8 +65225,42 @@ var init_xterm_terminal_interpreter_backend = __esm({
       graphicsViewportTop() {
         return this.#terminal.buffer.active.baseY;
       }
+      /**
+       * xterm rethrows an exception from an event listener on a timer of its own,
+       * where nothing can catch it and the daemon ends. Keep it for the write.
+       */
+      #guard(listener) {
+        try {
+          listener();
+        } catch (error) {
+          this.#failure ??= { error };
+        }
+      }
+      /**
+       * Rejects when the parser throws. xterm parses a write on a timer of its own,
+       * where an exception ends the daemon and the write never settles; so the wait
+       * is here, and xterm parses inside this call.
+       */
       write(data) {
-        return new Promise((resolve47) => this.#terminal.write(data, resolve47));
+        const now = this.#prioritizeNextWrite && this.#writesWaiting === 0;
+        this.#prioritizeNextWrite = false;
+        this.#writesWaiting += 1;
+        return new Promise((resolve47, reject4) => {
+          const settle = () => this.#failure ? reject4(this.#failure.error) : resolve47();
+          const parse3 = () => {
+            this.#writesWaiting -= 1;
+            if (this.#failure) return settle();
+            try {
+              this.#terminal.prioritizeNextWrite();
+              this.#terminal.write(data, settle);
+            } catch (error) {
+              this.#failure ??= { error };
+              settle();
+            }
+          };
+          if (now) parse3();
+          else setTimeout(parse3);
+        });
       }
       canImportNativeGrid() {
         const buffer = this.#terminal.buffer.active._buffer;
@@ -64555,7 +65367,7 @@ var init_xterm_terminal_interpreter_backend = __esm({
         return line;
       }
       prioritizeNextWrite() {
-        this.#terminal.prioritizeNextWrite();
+        this.#prioritizeNextWrite = true;
       }
       registerOscHandler(identifier, handler) {
         const disposable = this.#terminal.parser.registerOscHandler(identifier, handler);
@@ -64565,6 +65377,7 @@ var init_xterm_terminal_interpreter_backend = __esm({
         if (cols !== this.cols && (cols === 1 || this.cols === 1)) this.#nativeReseedRequired = true;
         if (cols !== this.cols || rows !== this.rows) this.#historyProjectionInvalidated = true;
         this.#terminal.resize(cols, rows);
+        if (this.#failure) throw this.#failure.error;
       }
       setAuthoritativeCursor(x, y) {
         const active3 = this.#terminal.buffer.active;
@@ -64656,6 +65469,63 @@ var init_xterm_terminal_interpreter_backend = __esm({
         const tracker = this.#terminal._core?._inputHandler?._dirtyRowTracker;
         return typeof tracker?.start === "number" && typeof tracker.end === "number" ? { start: tracker.start, end: tracker.end } : void 0;
       }
+      /**
+       * The rows that joined history since the last projection, when its scroll
+       * accounting proves them: then nothing older needs to be read again. ED2 may
+       * collect ten percent of native history before appending, so a negative
+       * length delta is still an incremental trim and append when no reset, resize
+       * or buffer transition came between.
+       */
+      #historyAppend(previous) {
+        const scrolls = this.#scrollEpoch - this.#lastScrollEpoch;
+        if (this.#historyProjectionInvalidated || this.#bufferChangedSinceProjection || this.#lastBufferType !== this.#terminal.buffer.active.type || previous.cols !== this.#terminal.cols || scrolls <= 0)
+          return null;
+        const previousLength = previous.history.length;
+        const nextLength = this.#terminal.buffer.normal.viewportY;
+        const appended = nextLength - previousLength;
+        const trim = Math.min(previousLength, Math.max(0, scrolls - appended));
+        return { trim, retained: previousLength - trim, nextLength };
+      }
+      #preparedFor(prepared, previous, append) {
+        return prepared.previous === previous && prepared.scrollEpoch === this.#scrollEpoch && prepared.retained === append.retained && prepared.retained + prepared.rows.length <= append.nextLength;
+      }
+      /**
+       * Reads the next `count` rows that project(previous) will append to history,
+       * so a flood's commit can be spread over turns. The caller must not write to
+       * or resize this backend before that project call; if it does, the rows read
+       * here are not used. False once no rows are left.
+       */
+      prepareHistory(previous, count) {
+        const append = this.#hasProjected ? this.#historyAppend(previous) : null;
+        if (!append) return false;
+        const total = append.nextLength - append.retained;
+        let prepared = this.#prepared;
+        if (!prepared || !this.#preparedFor(prepared, previous, append)) {
+          if (total <= PREPARE_HISTORY_MIN_ROWS) return false;
+          prepared = this.#prepared = {
+            previous,
+            scrollEpoch: this.#scrollEpoch,
+            retained: append.retained,
+            arena: this.#arenaFor(total),
+            rows: []
+          };
+        }
+        const stats = { gridRowsRead: 0, historyRowsRead: 0, cellsRead: 0 };
+        const end = Math.min(total, prepared.rows.length + count);
+        for (let index = prepared.rows.length; index < end; index += 1)
+          prepared.rows.push(
+            this.#readRow(
+              this.#terminal.buffer.normal,
+              append.retained + index,
+              this.#terminal.cols,
+              "history",
+              stats,
+              previous.grid[index],
+              prepared.arena
+            )
+          );
+        return end < total;
+      }
       project(previous, dirty) {
         const buffer = this.#terminal.buffer.active;
         const historyBuffer = this.#terminal.buffer.normal;
@@ -64665,37 +65535,67 @@ var init_xterm_terminal_interpreter_backend = __esm({
         const stats = { fullWalks: dirty ? 0 : 1, gridRowsRead: 0, historyRowsRead: 0, cellsRead: 0 };
         let history = canReuseHistory ? previous.history : [];
         let historyDelta = null;
-        const scrolls = this.#scrollEpoch - this.#lastScrollEpoch;
-        const previousLength = previous.history.length;
-        const nextLength = historyBuffer.viewportY;
-        const incrementalHistory = !canReuseHistory && !this.#historyProjectionInvalidated && !this.#bufferChangedSinceProjection && this.#lastBufferType === buffer.type && previous.cols === this.#terminal.cols && scrolls > 0;
-        if (incrementalHistory) {
-          const appended = nextLength - previousLength;
-          const trim = Math.min(previousLength, Math.max(0, scrolls - appended));
-          const retained = previousLength - trim;
+        const appendable = canReuseHistory ? null : this.#historyAppend(previous);
+        const prepared = this.#prepared;
+        this.#prepared = null;
+        if (appendable) {
+          const { trim, retained, nextLength } = appendable;
           const nextHistory = sliceTerminalReplicaRows(previous.history, trim);
-          for (let index = retained; index < nextLength; index += 1)
+          if (prepared && this.#preparedFor(prepared, previous, appendable)) {
+            for (const row of prepared.rows) nextHistory.push(row);
+            stats.historyRowsRead += prepared.rows.length;
+            stats.cellsRead += prepared.rows.length * this.#terminal.cols;
+          }
+          const arena = this.#arenaFor(nextLength - nextHistory.length);
+          for (let index = nextHistory.length; index < nextLength; index += 1)
             nextHistory.push(
-              this.#readRow(historyBuffer, index, this.#terminal.cols, "history", stats)
+              this.#readRow(
+                historyBuffer,
+                index,
+                this.#terminal.cols,
+                "history",
+                stats,
+                // The first rows to join history were the top of the screen.
+                previous.grid[index - retained],
+                arena
+              )
             );
           history = nextHistory;
           historyDelta = { trim, append: nextHistory.slice(retained) };
         } else if (!canReuseHistory && historyBuffer.viewportY > 0) {
           const nextHistory = [];
+          const arena = this.#arenaFor(historyBuffer.viewportY);
+          const moved = historyBuffer.viewportY - previous.history.length;
           for (let index = 0; index < historyBuffer.viewportY; index += 1)
             nextHistory.push(
-              this.#readRow(historyBuffer, index, this.#terminal.cols, "history", stats)
+              this.#readRow(
+                historyBuffer,
+                index,
+                this.#terminal.cols,
+                "history",
+                stats,
+                previous.history[index - moved],
+                arena
+              )
             );
           history = nextHistory;
         }
         const grid = [];
+        const scrolled = appendable ? appendable.nextLength - appendable.retained : 0;
         const canUseDirtyRange = dirty !== void 0 && canReuseHistory && previous.rows === this.#terminal.rows;
         for (let row = 0; row < this.#terminal.rows; row += 1) {
           if (canUseDirtyRange && (row < dirty.start || row > dirty.end))
             grid.push(previous.grid[row]);
           else
             grid.push(
-              this.#readRow(buffer, buffer.viewportY + row, this.#terminal.cols, "grid", stats)
+              this.#readRow(
+                buffer,
+                buffer.viewportY + row,
+                this.#terminal.cols,
+                "grid",
+                stats,
+                previous.grid[row + scrolled]
+              )
             );
         }
         this.#lastViewportY = historyBuffer.viewportY;
@@ -64729,14 +65629,17 @@ var init_xterm_terminal_interpreter_backend = __esm({
           blink: service?.decPrivateModes?.cursorBlink ?? this.#terminal.options.cursorBlink ?? false
         };
       }
-      #readRow(buffer, index, cols, kind, stats) {
+      #readRow(buffer, index, cols, kind, stats, candidate, arena) {
         if (kind === "grid") stats.gridRowsRead += 1;
         else stats.historyRowsRead += 1;
         stats.cellsRead += cols;
-        return projectRowCached(this.#rowCache, buffer, index, cols);
+        return projectXtermRow(this.#rowCache, buffer, index, cols, candidate, arena);
+      }
+      /** Shared storage for a batch of history rows: they are also dropped together. */
+      #arenaFor(rows) {
+        return rows >= 64 ? new PackedRowArena(rows * this.#terminal.cols * 3) : void 0;
       }
     };
-    SIGNATURE_UNITS = [];
   }
 });
 
@@ -65591,6 +66494,13 @@ var init_kitty_graphics = __esm({
 });
 
 // packages/daemon/src/terminal/session-runtime/terminal-replica-interpreter.ts
+function parseTurnEnd(data, start3) {
+  const end = Math.min(data.length, start3 + MAX_PARSE_TURN_BYTES);
+  let lines = 0;
+  for (let index = start3; index < end; index += 1)
+    if (data[index] === 10 && ++lines === MAX_PARSE_TURN_LINES) return index + 1;
+  return end;
+}
 function projectPlacements(rows, viewportRows, cols) {
   const marker = detectWidgetMarkerFromReplicaRows(rows);
   if (!marker) return [];
@@ -65610,7 +66520,7 @@ function projectPlacements(rows, viewportRows, cols) {
     }
   ];
 }
-var MAX_INGEST_BATCH_BYTES, COALESCED_COMMIT_INTERVAL_MS, COALESCED_COMMIT_REST_FACTOR, COALESCED_COMMIT_MAX_REST_MS, TerminalReplicaInterpreter;
+var MAX_INGEST_BATCH_BYTES, MAX_PARSE_TURN_BYTES, MAX_PARSE_TURN_LINES, COMMIT_TURN_MS, COMMIT_TURN_ROWS, COALESCED_COMMIT_INTERVAL_MS, COALESCED_COMMIT_REST_FACTOR, COALESCED_COMMIT_MAX_REST_MS, TerminalReplicaInterpreter;
 var init_terminal_replica_interpreter = __esm({
   "packages/daemon/src/terminal/session-runtime/terminal-replica-interpreter.ts"() {
     "use strict";
@@ -65628,8 +66538,12 @@ var init_terminal_replica_interpreter = __esm({
     init_causal_cell_ledger();
     init_kitty_graphics();
     MAX_INGEST_BATCH_BYTES = 256 * 1024;
+    MAX_PARSE_TURN_BYTES = 16 * 1024;
+    MAX_PARSE_TURN_LINES = 192;
+    COMMIT_TURN_MS = 3;
+    COMMIT_TURN_ROWS = 64;
     COALESCED_COMMIT_INTERVAL_MS = 16;
-    COALESCED_COMMIT_REST_FACTOR = 1;
+    COALESCED_COMMIT_REST_FACTOR = 3;
     COALESCED_COMMIT_MAX_REST_MS = 100;
     TerminalReplicaInterpreter = class {
       #nativeSeedBackingCandidate;
@@ -65651,6 +66565,7 @@ var init_terminal_replica_interpreter = __esm({
       #prioritizeNextWrite = false;
       #nativeReseedRequested = false;
       #onNativeReseedRequired;
+      #onFault;
       #causalCell = null;
       #releaseCausalOsc = null;
       #tail = Promise.resolve();
@@ -65712,6 +66627,7 @@ var init_terminal_replica_interpreter = __esm({
         this.#historyRowCap = options.historyRowCap ?? DAEMON_HISTORY_ROW_CAP;
         this.#onRawCommit = options.onRawCommit;
         this.#onNativeReseedRequired = options.onNativeReseedRequired;
+        this.#onFault = options.onFault;
         this.#scheduler = options.scheduler ?? SYSTEM_SESSION_RUNTIME_SCHEDULER;
         this.#observability = options.observability ?? DISABLED_SESSION_RUNTIME_OBSERVABILITY;
         this.#backendFactory = options.backendFactory ?? createXtermTerminalInterpreterBackend;
@@ -66031,11 +66947,11 @@ var init_terminal_replica_interpreter = __esm({
           }
           return;
         }
-        for (let offset = 0; offset < scanned.forward.length; offset += MAX_INGEST_BATCH_BYTES) {
-          await this.#writeToBackend(
-            this.#backend,
-            scanned.forward.subarray(offset, offset + MAX_INGEST_BATCH_BYTES)
-          );
+        for (let offset = 0; offset < scanned.forward.length; ) {
+          const end = parseTurnEnd(scanned.forward, offset);
+          if (offset > 0) await this.#nextParseTurn();
+          await this.#writeToBackend(this.#backend, scanned.forward.subarray(offset, end));
+          offset = end;
           const dirty = this.#backend.dirtyRange();
           const pending = this.#pendingWriteDirty;
           this.#pendingWriteDirty = pending === null ? dirty : pending === void 0 || dirty === void 0 ? void 0 : {
@@ -66069,9 +66985,53 @@ var init_terminal_replica_interpreter = __esm({
             this.#coalescedCommitOwed = true;
             return;
           }
-          this.#commit(false, this.#backend.dirtyRange(), trace);
+          const startedAt = this.#scheduler.nowMs();
+          const dirty = this.#backend.dirtyRange();
+          const turns = this.#prepareHistory();
+          if (turns) {
+            await turns;
+            if (this.#closed) return;
+          }
+          this.#commit(false, dirty, trace, startedAt);
         }
         this.#publishGraphics();
+      }
+      /**
+       * Lets other work run between two parser turns of one write. The parser
+       * starts a write on a 1 ms timer unless told not to; that wait, once a turn,
+       * would cost a flood more than the parsing.
+       */
+      async #nextParseTurn() {
+        const yieldTask = this.#scheduler.yieldTask;
+        if (!yieldTask) return;
+        await new Promise((resolve47) => yieldTask(resolve47));
+        this.#backend.prioritizeNextWrite();
+      }
+      /**
+       * Reads a large commit's history rows ahead of it, over several turns. The
+       * operation queue waits for this write, so nothing changes the backend or
+       * the snapshot meanwhile; readers keep seeing the last published state.
+       * Null, without a turn, when the commit is small: a keystroke's echo never
+       * waits here.
+       */
+      #prepareHistory() {
+        const backend2 = this.#backend;
+        const yieldTask = this.#scheduler.yieldTask;
+        if (!backend2.prepareHistory || !yieldTask) return null;
+        const turn = () => {
+          const startedAt = this.#scheduler.nowMs();
+          do {
+            if (!backend2.prepareHistory(this.#snapshot, COMMIT_TURN_ROWS)) return false;
+          } while (this.#scheduler.nowMs() - startedAt < COMMIT_TURN_MS);
+          return true;
+        };
+        if (!backend2.prepareHistory(this.#snapshot, 0)) return null;
+        return (async () => {
+          do
+            await new Promise((resolve47) => yieldTask(resolve47));
+          while (turn());
+          await new Promise((resolve47) => yieldTask(resolve47));
+        })();
       }
       #scheduleSyncRecovery() {
         if (this.#syncRecovery || this.#closed) return;
@@ -66084,7 +67044,7 @@ var init_terminal_replica_interpreter = __esm({
             this.#pendingResize = null;
             this.#commit(false);
           });
-          this.#tail = run.catch(() => void 0);
+          this.#tail = run.catch((error) => this.#onFault?.(error));
         }, 250);
       }
       /**
@@ -66145,8 +67105,8 @@ var init_terminal_replica_interpreter = __esm({
         );
         return now - this.#lastCommitEndMs >= rest;
       }
-      #commit(forceSeed, dirty, trace = null) {
-        this.#lastCommitAtMs = this.#scheduler.nowMs();
+      #commit(forceSeed, dirty, trace = null, startedAtMs = this.#scheduler.nowMs()) {
+        this.#lastCommitAtMs = startedAtMs;
         this.#coalescedCommitOwed = false;
         try {
           this.#commitNow(forceSeed, dirty, trace);
@@ -66492,6 +67452,9 @@ var init_terminal_replica_owner = __esm({
   "packages/daemon/src/terminal/session-runtime/terminal-replica-owner.ts"() {
     "use strict";
     init_pane_hold();
+    init_log();
+    init_pane_output_fault();
+    init_stock_capture_fidelity();
     init_history_anchor_owner();
     init_layout_content_rows();
     init_native_grid_capture();
@@ -66512,6 +67475,7 @@ var init_terminal_replica_owner = __esm({
         this.semanticPaneId = semanticPaneId3;
         this.#onClosed = options.onClosed;
         this.#onFault = options.onFault;
+        this.#onOutputFault = options.onOutputFault;
         this.#scheduler = options.scheduler ?? SYSTEM_SESSION_RUNTIME_SCHEDULER;
         this.#observability = options.observability ?? DISABLED_SESSION_RUNTIME_OBSERVABILITY;
         this.#takeOutputTrace = options.takeOutputTrace;
@@ -66526,6 +67490,7 @@ var init_terminal_replica_owner = __esm({
           scheduler: options.scheduler,
           observability: options.observability,
           ...options.historyRowCap !== void 0 ? { historyRowCap: options.historyRowCap } : {},
+          onFault: (error) => this.#supervise(Promise.reject(error), "output"),
           onNativeReseedRequired: () => {
             if (this.#disposed || this.#reseed || this.#waitingForGeometryCapture) return;
             this.#waitingForGeometryCapture = true;
@@ -66576,13 +67541,13 @@ var init_terminal_replica_owner = __esm({
             });
           }
         });
-        this.#start = mirror.subscribe({
+        this.#start = (options.hold ? Promise.reject(new MirrorPaneHeldError(options.hold)) : mirror.subscribe({
           session,
           semanticPaneId: semanticPaneId3,
           nativeBootstrap: this.#interpreter.supportsNativeBootstrap(),
           onEvent: (event) => this.#observePane(event),
           onLayout: (event) => this.#observeLayout(event)
-        }).then((subscription) => {
+        })).then((subscription) => {
           if (this.#disposed) return subscription.close();
           this.#upstream = subscription;
           if (this.#listeners.size === 0) this.#schedulePark();
@@ -66603,6 +67568,8 @@ var init_terminal_replica_owner = __esm({
       #start;
       #upstream = null;
       #disposed = false;
+      #onOutputFault;
+      #outputFaulted = false;
       #parkTimer = null;
       #parked = false;
       // From the park until the next reseed lands, the replica is older than tmux.
@@ -66918,7 +67885,8 @@ var init_terminal_replica_owner = __esm({
                 type: "write",
                 data: event.data,
                 trace: this.#consumeOutputTrace()
-              })
+              }),
+              "output"
             );
         } else if (event.type === "cursor") {
           this.#waitingForGeometryCapture = false;
@@ -66965,7 +67933,8 @@ var init_terminal_replica_owner = __esm({
               y: event.y,
               wraparound: event.wraparound,
               observedModes: event.observedModes
-            })
+            }),
+            "output"
           );
         } else if (event.type === "fault") {
           this.#noteLifecycle("upstream-fault");
@@ -67032,7 +68001,8 @@ var init_terminal_replica_owner = __esm({
               this.#backfillFailures = 0;
               void this.#askForHistory(token2);
             } else this.#retryBackfill(token2, true);
-          })
+          }),
+          "output"
         );
       }
       #retryBackfill(token2, failed) {
@@ -67164,8 +68134,19 @@ var init_terminal_replica_owner = __esm({
           if (!this.#disposed) this.#upstream?.reseed("capture-retry");
         });
       }
-      #supervise(operation) {
+      /** `source` "output": the operation parses or projects this pane's own output. */
+      #supervise(operation, source = "tmux") {
         void operation.catch((error) => {
+          if (source === "output" && !this.#outputFaulted && !this.#disposed && // A refused capture is not broken: it has its own message to clients.
+          !(error instanceof StockCaptureTabUnavailableError)) {
+            this.#outputFaulted = true;
+            logger.warn("terminal-replica", "pane output broke its terminal model; reseeding it", {
+              pane: this.semanticPaneId,
+              workspace: this.session,
+              ...paneOutputFaultOrigin(error)
+            });
+            this.#onOutputFault?.();
+          }
           this.#historyAnchors.invalidate();
           this.#noteLifecycle("interpreter-fault");
           this.#interpreter.abort(error);
@@ -67469,6 +68450,9 @@ function legacyDiffLimits() {
     proof: { cells: TERMINAL_COMPACT_COOPERATIVE_SEED_CELLS },
     trimByValue: false
   };
+}
+function patchRowCount(patch) {
+  return patch.rows.length + (patch.historyDelta?.append.length ?? 0) + (patch.history?.length ?? 0);
 }
 function semanticPayload(baselineRevision, baseline, target, baselineIncarnation, limits = legacyDiffLimits(), provedTrim) {
   const update = target.update;
@@ -68568,11 +69552,7 @@ var init_terminal_delivery_hub = __esm({
             pane.pendingCanonicalCells = 0;
             for (const client of this.#clients.values())
               if (client.paneId === semanticPaneId3 && !client.closed)
-                this.#fault(
-                  client,
-                  "protocol-violation",
-                  "Terminal source update could not be validated"
-                );
+                this.#faultPane(client, "Terminal source update could not be validated");
           }
         } finally {
           pane.canonicalScheduled = false;
@@ -68635,8 +69615,14 @@ var init_terminal_delivery_hub = __esm({
         pane.latest = record2;
         pane.revisions.set(update.revision, record2);
         this.#pruneCanonicalRevisions(semanticPaneId3);
+        const ownerRestarted = update.type === "terminal.tombstone" && update.tombstone.reason === "session-restarted";
+        const reopening = [];
         for (const client of this.#clients.values()) {
           if (client.paneId !== semanticPaneId3 || client.closed || client.captureUnavailable) continue;
+          if (ownerRestarted && client.manyPane) {
+            reopening.push(client);
+            continue;
+          }
           if (!client.lifecycleOpenRecorded)
             client.lifecycleOpenRecorded = this.#recordDeliveryLifecycle(client, pane, "open");
           if (update.type === "terminal.tombstone" && (client.inFlight !== null || client.encoding !== null || client.visibility !== "visible" || client.projectionBaseline !== null)) {
@@ -68656,8 +69642,11 @@ var init_terminal_delivery_hub = __esm({
           pane.pendingCanonical.length = 0;
           pane.pendingCanonicalCells = 0;
           this.#scheduler.timer(() => {
-            if (this.#panes.get(semanticPaneId3) !== pane) return;
-            this.#panes.delete(semanticPaneId3);
+            const current = this.#panes.get(semanticPaneId3) === pane;
+            if (current) this.#panes.delete(semanticPaneId3);
+            for (const client of reopening)
+              if (!client.closed) this.#faultPane(client, "Terminal source restarted");
+            if (!current) return;
             this.#clearRetainedNativeBacking(pane);
             this.#clearPendingNativeBacking(pane);
             pane.pendingCanonical.length = 0;
@@ -68906,7 +69895,7 @@ var init_terminal_delivery_hub = __esm({
           failedSelectionObservation = semanticSelectionObservationFromError(error);
           this.#fault(
             client,
-            error instanceof TerminalDeliveryStateTooLargeError ? "state-too-large" : "protocol-violation",
+            client.manyPane || error instanceof TerminalDeliveryStateTooLargeError ? "state-too-large" : "protocol-violation",
             error instanceof Error ? error.message : String(error),
             failedSelectionObservation
           );
@@ -69557,7 +70546,7 @@ var init_terminal_delivery_hub = __esm({
           limits,
           loadedTrim
         ) : semanticSeed(view);
-        if (client.manyPane && baseline && plain.frame === "seed" && unloadedRows < seedDepth()) {
+        if (baseline && unloadedRows < seedDepth() && (plain.frame === "seed" || plain.frame === "patch" && patchRowCount(plain.patch) * full.cols >= TERMINAL_DELIVERY_MAX_PATCH_CELLS)) {
           unloadedRows = seedDepth();
           unloaded = null;
           view = viewAt(unloadedRows);
@@ -69718,7 +70707,7 @@ var init_terminal_delivery_hub = __esm({
         } catch (error) {
           this.#fault(
             client,
-            error instanceof TerminalDeliveryStateTooLargeError ? "state-too-large" : "protocol-violation",
+            client.manyPane || error instanceof TerminalDeliveryStateTooLargeError ? "state-too-large" : "protocol-violation",
             error instanceof Error ? error.message : String(error)
           );
         }
@@ -69810,6 +70799,14 @@ var init_terminal_delivery_hub = __esm({
         this.#pruneCanonicalRevisions(client.paneId);
         this.#schedule(client);
         this.#recordDeliveryStatus(client, this.#panes.get(client.paneId));
+      }
+      /**
+       * One pane's state could not be published. A 126 stream reopens that pane from
+       * a fresh seed, with its own backoff (`state-too-large` asks for that); any
+       * other client gets a fault that ends its stream.
+       */
+      #faultPane(client, message2) {
+        this.#fault(client, client.manyPane ? "state-too-large" : "protocol-violation", message2);
       }
       #fault(client, reason, message2, selectionObservation = null) {
         logDeliveryFault(client, reason);
@@ -70405,6 +71402,7 @@ var init_registry2 = __esm({
     init_mirror_service();
     init_semantic_mutation_executor();
     init_terminal_replica_owner();
+    init_pane_output_fault();
     init_terminal_delivery_hub();
     init_runtime_scheduler();
     init_runtime_observability();
@@ -71204,6 +72202,7 @@ var init_registry2 = __esm({
       #consumersByClientId = /* @__PURE__ */ new Map();
       #terminalReplicas = /* @__PURE__ */ new Map();
       #terminalReplicaClocks = /* @__PURE__ */ new Map();
+      #paneOutputFaults = new PaneOutputFaults(() => this.#scheduler.nowMs());
       /** The renderer's last reported cell size; every pane's image placements use it. */
       #cellPixels = null;
       #outputTraces;
@@ -71736,12 +72735,15 @@ var init_registry2 = __esm({
               },
               onClosed: () => {
                 if (this.#terminalReplicas.get(semanticPaneId3) !== candidate) return;
+                this.#paneOutputFaults.forget(semanticPaneId3);
                 this.#outputTraces?.clearPane(semanticPaneId3);
                 this.#terminalReplicas.delete(semanticPaneId3);
                 const current = this.#terminalReplicaClocks.get(semanticPaneId3) ?? clock;
                 current.epoch += 1;
                 this.#terminalReplicaClocks.set(semanticPaneId3, current);
               },
+              hold: this.#paneOutputFaults.hold(semanticPaneId3),
+              onOutputFault: () => this.#paneOutputFaults.note(semanticPaneId3),
               onFault: (error) => {
                 if (this.#terminalReplicas.get(semanticPaneId3) !== candidate) return;
                 if (error instanceof StockCaptureTabUnavailableError)

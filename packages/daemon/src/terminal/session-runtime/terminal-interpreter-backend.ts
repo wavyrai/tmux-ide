@@ -64,6 +64,12 @@ export interface TerminalInterpreterBackend {
   startHistoryCollection?(): void;
   modes(): TerminalReplicaModes;
   dirtyRange(): { readonly start: number; readonly end: number } | undefined;
+  /**
+   * #1000: read up to `count` of the history rows the next `project(previous)`
+   * will append; true while more are left. Nothing may touch the backend
+   * between these calls and that projection.
+   */
+  prepareHistory?(previous: TerminalReplicaSnapshot, count: number): boolean;
   project(
     previous: TerminalReplicaSnapshot,
     dirty?: { readonly start: number; readonly end: number },

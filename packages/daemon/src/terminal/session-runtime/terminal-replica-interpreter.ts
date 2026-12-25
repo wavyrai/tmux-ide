@@ -64,6 +64,32 @@ import type { TerminalGraphicsState } from "@tmux-ide/contracts";
 // batch bound, not a producer queue cap: upstream pressure must preserve bytes.
 const MAX_INGEST_BATCH_BYTES = 256 * 1024;
 /**
+ * #1000: the bytes and line feeds the parser takes in one turn. It parses a
+ * chunk without a pause. A line feed that scrolls costs far more than a byte of
+ * text (about 4 µs), so 32 KiB of short lines alone took over 20 ms.
+ * A turn is about 3 ms, which leaves room for a garbage collection beside it.
+ */
+const MAX_PARSE_TURN_BYTES = 16 * 1024;
+const MAX_PARSE_TURN_LINES = 192;
+
+/** Where the parser turn that starts at `start` ends. */
+export function parseTurnEnd(data: Uint8Array, start: number): number {
+  const end = Math.min(data.length, start + MAX_PARSE_TURN_BYTES);
+  let lines = 0;
+  for (let index = start; index < end; index += 1)
+    if (data[index] === 0x0a && ++lines === MAX_PARSE_TURN_LINES) return index + 1;
+  return end;
+}
+
+/**
+ * #1000: a flood's commit reads the rows that joined history in turns of about
+ * this long, so other panes' input and output wait for one turn, not for the
+ * whole commit.
+ */
+export const COMMIT_TURN_MS = 3;
+/** Rows read between two looks at the clock: well under 1 ms at 300 columns. */
+const COMMIT_TURN_ROWS = 64;
+/**
  * Under a flood, publish at most one commit per display interval (daemon perf
  * F1). Each commit projects, diffs and hashes the replica; committing after
  * every parsed chunk kept the daemon off tmux's control pipe, so tmux itself
@@ -79,9 +105,15 @@ export const COALESCED_COMMIT_INTERVAL_MS = 16;
  * alone never skips anything: the next chunk always arrives "late". After a
  * commit the interpreter therefore also reads queued output for this many
  * times the commit's own cost before it commits again, so at most one part in
- * (1 + factor) of a flood goes to commits (half, at 1).
+ * (1 + factor) of a flood goes to commits (a quarter, at 3).
+ *
+ * The cost is wall time, other panes' work between the commit's turns included,
+ * so floods also commit less often on a busy daemon. The factor was 1 while a
+ * commit took 200 ms; #1000 made commits about ten times cheaper, and at 1 the
+ * daemon spent the gain on ten times as many frames, each a full screen and
+ * history tail on the wire.
  */
-export const COALESCED_COMMIT_REST_FACTOR = 1;
+export const COALESCED_COMMIT_REST_FACTOR = 3;
 /**
  * Upper bound of that rest. A skipped frame can still wait longer when the
  * queued write behind it opens a synchronized update: then it is published
@@ -170,6 +202,8 @@ export interface TerminalReplicaInterpreterOptions {
   }) => void;
   /** Request native truth without publishing an unknown saved-buffer projection. */
   readonly onNativeReseedRequired?: () => void;
+  /** Work no caller waits for (the synchronized-output recovery) failed. */
+  readonly onFault?: (error: unknown) => void;
   readonly scheduler?: SessionRuntimeScheduler;
   readonly observability?: SessionRuntimeObservability;
   /** Parser implementation only; SessionRuntime remains the sole state authority. */
@@ -213,6 +247,7 @@ export class TerminalReplicaInterpreter {
   #prioritizeNextWrite = false;
   #nativeReseedRequested = false;
   readonly #onNativeReseedRequired: (() => void) | undefined;
+  readonly #onFault: ((error: unknown) => void) | undefined;
   #causalCell: CausalCellLedger | null = null;
   #releaseCausalOsc: (() => void) | null = null;
   #tail: Promise<void> = Promise.resolve();
@@ -275,6 +310,7 @@ export class TerminalReplicaInterpreter {
     this.#historyRowCap = options.historyRowCap ?? DAEMON_HISTORY_ROW_CAP;
     this.#onRawCommit = options.onRawCommit;
     this.#onNativeReseedRequired = options.onNativeReseedRequired;
+    this.#onFault = options.onFault;
     this.#scheduler = options.scheduler ?? SYSTEM_SESSION_RUNTIME_SCHEDULER;
     this.#observability = options.observability ?? DISABLED_SESSION_RUNTIME_OBSERVABILITY;
     this.#backendFactory = options.backendFactory ?? createXtermTerminalInterpreterBackend;
@@ -698,11 +734,11 @@ export class TerminalReplicaInterpreter {
     }
     // Scanning can prepend an escape retained from the previous chunk. Bound
     // the actual parser calls too, and union damage across every fragment.
-    for (let offset = 0; offset < scanned.forward.length; offset += MAX_INGEST_BATCH_BYTES) {
-      await this.#writeToBackend(
-        this.#backend,
-        scanned.forward.subarray(offset, offset + MAX_INGEST_BATCH_BYTES),
-      );
+    for (let offset = 0; offset < scanned.forward.length; ) {
+      const end = parseTurnEnd(scanned.forward, offset);
+      if (offset > 0) await this.#nextParseTurn();
+      await this.#writeToBackend(this.#backend, scanned.forward.subarray(offset, end));
+      offset = end;
       // The parser resets its dirty tracker per write. Synchronized output and
       // bounded fragments can both span writes before canonical publication.
       const dirty = this.#backend.dirtyRange();
@@ -754,9 +790,55 @@ export class TerminalReplicaInterpreter {
         this.#coalescedCommitOwed = true;
         return;
       }
-      this.#commit(false, this.#backend.dirtyRange(), trace);
+      const startedAt = this.#scheduler.nowMs();
+      const dirty = this.#backend.dirtyRange();
+      const turns = this.#prepareHistory();
+      if (turns) {
+        await turns;
+        if (this.#closed) return;
+      }
+      this.#commit(false, dirty, trace, startedAt);
     }
     this.#publishGraphics();
+  }
+
+  /**
+   * Lets other work run between two parser turns of one write. The parser
+   * starts a write on a 1 ms timer unless told not to; that wait, once a turn,
+   * would cost a flood more than the parsing.
+   */
+  async #nextParseTurn(): Promise<void> {
+    const yieldTask = this.#scheduler.yieldTask;
+    if (!yieldTask) return;
+    await new Promise<void>((resolve) => yieldTask(resolve));
+    this.#backend.prioritizeNextWrite();
+  }
+
+  /**
+   * Reads a large commit's history rows ahead of it, over several turns. The
+   * operation queue waits for this write, so nothing changes the backend or
+   * the snapshot meanwhile; readers keep seeing the last published state.
+   * Null, without a turn, when the commit is small: a keystroke's echo never
+   * waits here.
+   */
+  #prepareHistory(): Promise<void> | null {
+    const backend = this.#backend;
+    const yieldTask = this.#scheduler.yieldTask;
+    if (!backend.prepareHistory || !yieldTask) return null;
+    const turn = (): boolean => {
+      const startedAt = this.#scheduler.nowMs();
+      do {
+        if (!backend.prepareHistory!(this.#snapshot, COMMIT_TURN_ROWS)) return false;
+      } while (this.#scheduler.nowMs() - startedAt < COMMIT_TURN_MS);
+      return true;
+    };
+    if (!backend.prepareHistory(this.#snapshot, 0)) return null;
+    return (async () => {
+      // The parser has just used this turn.
+      do await new Promise<void>((resolve) => yieldTask(resolve));
+      while (turn());
+      await new Promise<void>((resolve) => yieldTask(resolve));
+    })();
   }
 
   #scheduleSyncRecovery(): void {
@@ -773,7 +855,7 @@ export class TerminalReplicaInterpreter {
         this.#pendingResize = null;
         this.#commit(false);
       });
-      this.#tail = run.catch(() => undefined);
+      this.#tail = run.catch((error) => this.#onFault?.(error));
     }, 250);
   }
 
@@ -844,8 +926,9 @@ export class TerminalReplicaInterpreter {
     forceSeed: boolean,
     dirty?: { start: number; end: number },
     trace: SessionRuntimeTraceContext | null = null,
+    startedAtMs = this.#scheduler.nowMs(),
   ): void {
-    this.#lastCommitAtMs = this.#scheduler.nowMs();
+    this.#lastCommitAtMs = startedAtMs;
     this.#coalescedCommitOwed = false;
     try {
       this.#commitNow(forceSeed, dirty, trace);

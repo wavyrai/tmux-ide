@@ -43,7 +43,11 @@ export function decodeControlBytes(escaped: string): Uint8Array {
       isOctal(escaped.charCodeAt(i + 2)) &&
       isOctal(escaped.charCodeAt(i + 3))
     ) {
-      out[n++] = parseInt(escaped.slice(i + 1, i + 4), 8) & 0xff;
+      // Arithmetic, not parseInt of a slice: a flood has two escapes a line.
+      out[n++] =
+        ((escaped.charCodeAt(i + 1) - 0x30) << 6) |
+        ((escaped.charCodeAt(i + 2) - 0x30) << 3) |
+        (escaped.charCodeAt(i + 3) - 0x30);
       i += 3;
     } else {
       out[n++] = ch & 0xff;
