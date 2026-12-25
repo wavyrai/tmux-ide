@@ -51,7 +51,7 @@ import {
 import {
   assertOpenable,
   PanesUnavailableError,
-  SharedWindowsError,
+  refusalHeaders,
   projectTerminalRuntimeInventory,
   projectTerminalRuntimeInventoryV2,
   TooManyPanesError,
@@ -117,10 +117,6 @@ function failure(c: Context, error: unknown): Response {
       { error: { code: "too-many-panes", count: error.count, limit: error.limit } },
       413,
     );
-  // Its own status: a client that only reads the status can tell it from a 503,
-  // which it may ask again, and 409 already means that the server changed.
-  if (error instanceof SharedWindowsError)
-    return c.json({ error: { code: "panes-unavailable", reason: "shares-windows" } }, 422);
   // Everything above tells the client its cause. This answer does not, and a
   // client can only retry it: the cause goes to the daemon's own log.
   const code = (error as { code?: unknown } | null)?.code;
@@ -434,11 +430,11 @@ export function mountTmuxServerRoutes(app: Hono, options: TmuxServerRoutesOption
           c.req.raw.signal,
         );
         if (!snapshot) return null;
-        assertOpenable(snapshot);
+        const refusal = assertOpenable(snapshot);
         const inventory = projectTerminalRuntimeInventoryV2(snapshot, 0);
         const selection = chooseAttachSelection(inventory, request.preferredPane, request.maxPanes);
         if (!selection)
-          return { kind: "attached" as const, opened, inventory, selection, issue: null };
+          return { kind: "attached" as const, opened, inventory, selection, issue: null, refusal };
         // The window is the daemon's to choose, never the client's.
         const stream = { ...request.issue.stream };
         delete stream.semanticWindowId;
@@ -477,19 +473,24 @@ export function mountTmuxServerRoutes(app: Hono, options: TmuxServerRoutesOption
           inventory,
           selection,
           issue: (await issued.json()) as unknown,
+          refusal,
         };
       });
       if (!result) return c.json({ error: { code: "workspace-not-found" } }, 404);
       if (result.kind === "refused") return result.refused;
-      return c.json({
-        version: 1,
-        server,
-        workspaceName: result.opened.workspaceName,
-        liveSessionId,
-        inventory: result.inventory,
-        selection: result.selection,
-        issue: result.issue,
-      });
+      return c.json(
+        {
+          version: 1,
+          server,
+          workspaceName: result.opened.workspaceName,
+          liveSessionId,
+          inventory: result.inventory,
+          selection: result.selection,
+          issue: result.issue,
+        },
+        200,
+        refusalHeaders(result.refusal),
+      );
     }),
   );
   app.get(
@@ -545,7 +546,7 @@ export function mountTmuxServerRoutes(app: Hono, options: TmuxServerRoutesOption
       const workspaceName = workspaceSchema.parse(c.req.param("workspaceName"));
       // #806: version 2 also names each window and its panes.
       const v2 = c.req.query("version") === "2";
-      const resource = await options.owners.withOwner(server, async (owner) => {
+      const answer = await options.owners.withOwner(server, async (owner) => {
         const sessions = await owner.catalog();
         const workspace = owner.workspaceRegistry.get(workspaceName);
         if (!workspace) return null;
@@ -562,13 +563,16 @@ export function mountTmuxServerRoutes(app: Hono, options: TmuxServerRoutesOption
           c.req.raw.signal,
         );
         if (!snapshot) return null;
-        assertOpenable(snapshot);
-        return v2
-          ? projectTerminalRuntimeInventoryV2(snapshot, 0)
-          : projectTerminalRuntimeInventory(snapshot, 0);
+        const refusal = assertOpenable(snapshot);
+        const project = v2 ? projectTerminalRuntimeInventoryV2 : projectTerminalRuntimeInventory;
+        return { resource: project(snapshot, 0), refusal };
       });
-      return resource
-        ? c.json({ version: v2 ? 2 : 1, server, resource })
+      return answer
+        ? c.json(
+            { version: v2 ? 2 : 1, server, resource: answer.resource },
+            200,
+            refusalHeaders(answer.refusal),
+          )
         : c.json({ error: { code: "workspace-not-found" } }, 404);
     }),
   );

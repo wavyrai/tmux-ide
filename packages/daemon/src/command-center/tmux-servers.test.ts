@@ -6,7 +6,10 @@ import { Hono } from "hono";
 import { describe, expect, it, vi } from "vitest";
 import { TmuxServerOwners } from "../lib/tmux-server-owners.ts";
 import type { NativeTmuxServerOwner } from "../lib/tmux-server-owner.ts";
-import { projectTerminalRuntimeInventory } from "./resources/terminal-runtime-inventory.ts";
+import {
+  projectTerminalRuntimeInventory,
+  REFUSAL_HEADER,
+} from "./resources/terminal-runtime-inventory.ts";
 import { mountTmuxServerRoutes } from "./tmux-servers.ts";
 import { logger } from "../lib/log.ts";
 
@@ -992,20 +995,101 @@ describe("attach: open, inventory and issue in one request (attach-rtt)", () => 
     expect(owner.issue).not.toHaveBeenCalled();
   });
 
-  it.each([
-    ["shares-windows", "duplicate-runtime-pane-binding", 422],
-    ["not-verified", "missing-semantic-stamp", 503],
-  ] as const)("answers %s with that reason and its own status", async (refusal, issue, status) => {
+  it("answers not-verified, which can pass, with 503 and that reason", async () => {
     const f = await fixture();
     const owner = f.ownersCreated[0]!;
-    owner.discover.mockResolvedValue({ ...snapshot, catalogIssue: issue, refusal });
+    owner.discover.mockResolvedValue({
+      ...snapshot,
+      catalogIssue: "missing-semantic-stamp",
+      refusal: "not-verified",
+    });
     for (const response of [(await attach(f, {})).response, await f.request(inventoryPath(f))]) {
-      expect(response.status).toBe(status);
+      expect(response.status).toBe(503);
+      expect(response.headers.get(REFUSAL_HEADER)).toBeNull();
       expect(await response.json()).toEqual({
-        error: { code: "panes-unavailable", reason: refusal },
+        error: { code: "panes-unavailable", reason: "not-verified" },
       });
     }
     expect(owner.issue).not.toHaveBeenCalled();
+  });
+
+  // Apps up to 2.9.32 stop on an empty list and ask again after an error, and
+  // refuse a field they don't know: the reason can only be in a header.
+  it("answers a session that shares windows as 2.9.32 did, with the reason in a header", async () => {
+    const f = await fixture();
+    const owner = f.ownersCreated[0]!;
+    owner.discover.mockResolvedValue({
+      ...snapshot,
+      catalogIssue: "duplicate-runtime-pane-binding",
+      refusal: "shares-windows",
+    });
+    const attached = (await attach(f, {})).response;
+    const listed = await f.request(inventoryPath(f));
+    const listedV1 = await f.request(`${f.scope(f.a)}/inventory/same`);
+    for (const response of [attached, listed, listedV1]) {
+      expect(response.status).toBe(200);
+      expect(response.headers.get(REFUSAL_HEADER)).toBe("shares-windows");
+    }
+    const body = await attached.json();
+    expect(Object.keys(body).sort()).toEqual([
+      "inventory",
+      "issue",
+      "liveSessionId",
+      "selection",
+      "server",
+      "version",
+      "workspaceName",
+    ]);
+    expect(body).toMatchObject({
+      version: 1,
+      inventory: { semanticPaneIds: [], windows: [] },
+      selection: null,
+      issue: null,
+    });
+    const { resource } = await listed.json();
+    expect(resource).toMatchObject({ semanticPaneIds: [], windows: [] });
+    const v1 = await listedV1.json();
+    expect(v1.resource).toMatchObject({ semanticPaneIds: [] });
+    expect(v1.resource).not.toHaveProperty("windows");
+    expect(owner.issue).not.toHaveBeenCalled();
+  });
+
+  it("opens a session without the header, and one with no pane in its layout as empty", async () => {
+    const f = await fixture();
+    const owner = f.ownersCreated[0]!;
+    expect((await attach(f, {})).response.headers.get(REFUSAL_HEADER)).toBeNull();
+    const floating = { ...single(1)[0]!, floating: true };
+    for (const panes of [[], [floating]]) {
+      // Nothing is unavailable: there is nothing to list.
+      owner.discover.mockResolvedValue({
+        ...snapshot,
+        catalogIssue: "missing-semantic-stamp",
+        panes,
+      });
+      for (const response of [(await attach(f, {})).response, await f.request(inventoryPath(f))]) {
+        expect(response.status).toBe(200);
+        expect(response.headers.get(REFUSAL_HEADER)).toBeNull();
+      }
+    }
+  });
+
+  it("gives the reason of a pane in the layout, not of a floating one", async () => {
+    const f = await fixture();
+    const [first, second] = single(2);
+    const floating = { ...first!, floating: true };
+    const unstamped = { ...second!, semanticPaneId: null };
+    const discover = f.ownersCreated[0]!.discover;
+    // An available floating pane does not make the session one that opens.
+    discover.mockResolvedValue({ ...snapshot, panes: [floating, unstamped] });
+    const alone = (await attach(f, {})).response;
+    expect(alone.status).toBe(503);
+    const { error } = await alone.json();
+    // Nor does the reason of an unavailable one stand for the session.
+    discover.mockResolvedValue({
+      ...snapshot,
+      panes: [{ ...floating, semanticPaneId: "not a pane id" }, unstamped],
+    });
+    expect(await (await attach(f, {})).response.json()).toEqual({ error });
   });
 
   it("answers workspace-not-found when the opened session has no inventory", async () => {

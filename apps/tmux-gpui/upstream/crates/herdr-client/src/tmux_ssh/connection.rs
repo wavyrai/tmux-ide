@@ -26,6 +26,8 @@ pub enum ConnectionError {
     Identity,
     #[error("Remote daemon returned HTTP {0}")]
     Status(u16),
+    #[error("The session shares windows with another tmux session")]
+    SharesWindows,
 }
 
 #[derive(Debug)]
@@ -206,6 +208,9 @@ fn read_response(
 ) -> Result<Vec<u8>, ConnectionError> {
     if response.status().as_u16() != 200 {
         return Err(ConnectionError::Status(response.status().as_u16()));
+    }
+    if crate::tmux_daemon::says_shares_windows(response.headers()) {
+        return Err(ConnectionError::SharesWindows);
     }
     response
         .body_mut()

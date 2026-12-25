@@ -54,8 +54,18 @@ fn reloaded(local: &mut Local, events: &mpsc::Receiver<Incoming>, panes: u32, ve
 
 #[test]
 fn an_old_daemon_opens_24_windows_and_a_25th_ends_on_home() {
-    // No version, or one that is not a release, is taken for an old daemon.
-    for version in [None, Some("2.9.32"), Some("2.9.26"), Some("2.9.33-dev")] {
+    // No version, or one without the three numbers, is taken for an old daemon.
+    for version in [
+        None,
+        Some("2.9.32"),
+        Some("2.9.26"),
+        Some("2.9.32+abc"),
+        Some("2.9.32-beta.40"),
+        Some("dev"),
+        Some("2.9"),
+        Some("2.9.33.1"),
+        Some("2.9.x-33"),
+    ] {
         let (mut local, events) = loaded(3);
         local.service_version = version.map(Into::into);
         let stage = asked(&mut local, 4);
@@ -82,7 +92,17 @@ fn an_old_daemon_opens_24_windows_and_a_25th_ends_on_home() {
 
 #[test]
 fn a_new_daemon_opens_more_than_24_windows_one_at_a_time() {
-    for version in ["2.9.33", "2.10.0", "3.0.0"] {
+    // What follows the three numbers does not count.
+    for version in [
+        "2.9.33",
+        "2.10.0",
+        "3.0.0",
+        "2.9.33-dev",
+        "2.9.34-beta.1",
+        "3.0.0-next.0",
+        "2.9.33+abc",
+        "2.9.33-rc.1+abc.2",
+    ] {
         let (mut local, _events) = loaded(3);
         local.service_version = Some(version.into());
         let stage = asked(&mut local, 4);
@@ -120,13 +140,13 @@ fn a_session_the_daemon_finds_too_large_ends_on_home() {
     }
 }
 
-/// 422 is the daemon's word for a session that shares windows with another.
+/// The daemon says in a header that a session shares windows with another.
 #[test]
 fn a_session_that_shares_windows_ends_on_home() {
     let (mut local, events) = loaded(3);
     let stage = asked(&mut local, 6);
     local
-        .stage_failed(stage, &DaemonError::RequestStatus(422))
+        .stage_failed(stage, &DaemonError::SharesWindows)
         .unwrap();
     drain(&events);
     assert_stopped(
@@ -152,7 +172,7 @@ fn a_session_that_shares_windows_ends_on_home() {
     };
     local.recovery = Some(reconnect::Recovery::of(target.clone()));
     local
-        .stage_failed(stage, &DaemonError::RequestStatus(422))
+        .stage_failed(stage, &DaemonError::SharesWindows)
         .unwrap();
     drain(&events);
     assert_stopped(&local, 8, &["shares windows"]);
@@ -170,11 +190,12 @@ fn panes_that_are_not_ready_are_asked_for_again() {
     assert!(local.state.home_notice.is_none());
 }
 
-/// A 2.9.32 daemon answers 400 or 503 for the same session, every time.
+/// A 2.9.32 daemon answers 400 or 503 for the same session, every time. Any
+/// other error has its own reason, however large the session is.
 #[test]
 fn an_older_daemons_refusal_counts_only_for_a_session_known_to_be_too_large() {
-    for status in [400, 503] {
-        for (listed, stops) in [(256, false), (257, true)] {
+    for (status, too_large) in [(400, true), (503, true), (401, false), (500, false)] {
+        for (listed, stops) in [(256, false), (257, too_large)] {
             let (mut local, events) = loaded(3);
             for choice in &mut local.state.sessions {
                 choice.pane_count = Some(listed);
@@ -196,13 +217,20 @@ fn an_older_daemons_refusal_counts_only_for_a_session_known_to_be_too_large() {
 }
 
 /// The same refusal, when the panes would fit but an old daemon's windows do
-/// not: 256 panes in 64 windows get a 503 from 2.9.32.
+/// not: 120 windows get a 503 from 2.9.32, each time. No other status has to do
+/// with windows, and says why itself: 401 is a credential, 400 is this app's
+/// own request.
 #[test]
 fn an_older_daemons_refusal_counts_the_windows_the_catalog_lists() {
-    for (version, windows, stops) in [
-        ("2.9.32", 25, true),
-        ("2.9.32", 24, false),
-        ("2.9.33", 25, false),
+    for (version, windows, status, stops) in [
+        ("2.9.32", 25, 503, true),
+        ("2.9.32", 24, 503, false),
+        ("2.9.33", 25, 503, false),
+        ("2.9.32", 25, 400, false),
+        ("2.9.32", 25, 401, false),
+        ("2.9.32", 25, 403, false),
+        ("2.9.32", 25, 404, false),
+        ("2.9.32", 25, 500, false),
     ] {
         let (mut local, events) = loaded(3);
         local.service_version = Some(version.into());
@@ -212,13 +240,21 @@ fn an_older_daemons_refusal_counts_the_windows_the_catalog_lists() {
             session.window_count = Some(windows);
         }
         local
-            .stage_failed(stage, &DaemonError::RequestStatus(503))
+            .stage_failed(stage, &DaemonError::RequestStatus(status))
             .unwrap();
         drain(&events);
         if stops {
             assert_stopped(&local, 6, &["“small” has 25 windows."]);
         } else {
-            assert!(local.recovery.is_some(), "{version} {windows}");
+            assert!(local.state.home_notice.is_none(), "{version} {status}");
+            let (mut plain, _events) = loaded(3);
+            let stage = asked(&mut plain, 6);
+            plain
+                .stage_failed(stage, &DaemonError::RequestStatus(status))
+                .unwrap();
+            assert_eq!(local.state.surface, plain.state.surface, "{status}");
+            assert_eq!(local.state.status, plain.state.status, "{status}");
+            assert_eq!(local.recovery.is_some(), plain.recovery.is_some());
         }
     }
 }

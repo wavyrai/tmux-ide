@@ -14,14 +14,12 @@ const OLD_MAX_WINDOWS: u64 = 24;
 /// The first daemon release that shows 256 windows. Not yet set by a release:
 /// the PM confirms it when the daemon side ships.
 const WINDOWS_SINCE: [u64; 3] = [2, 9, 33];
-/// A daemon's answer for a session that shares a window with another session.
-/// Unlike a 503 it stays so until a person changes it. The daemon answers it
-/// for nothing else on an open.
-const SHARES_WINDOWS: u16 = 422;
-/// Whether a daemon of this version shows more than [`OLD_MAX_WINDOWS`]. Only
-/// a plain release number counts.
+/// Whether a daemon of this version shows more than [`OLD_MAX_WINDOWS`]. Its
+/// major, minor and patch numbers decide: a beta of 2.9.34 or a build of
+/// 2.9.33 shows them too.
 fn shows_many_windows(version: Option<&str>) -> bool {
     version
+        .and_then(|v| v.split(['-', '+']).next())
         .and_then(|v| v.split('.').map(|part| part.parse().ok()).collect())
         .is_some_and(|parts: Vec<u64>| parts.len() == 3 && parts[..] >= WINDOWS_SINCE[..])
 }
@@ -105,9 +103,11 @@ impl Local {
     }
     /// An open the daemon refused for what the session is, so that asking again
     /// changes nothing: it shares windows with another session, or it is too
-    /// large. A daemon that has a word for too large answers 413; an older one
-    /// answers another error for the same session, each time it is asked, so
-    /// the last catalog decides.
+    /// large. A daemon that has a word for too large answers 413. One before
+    /// [`WINDOWS_SINCE`] answers 503 for too many windows, and 400 or 503 for
+    /// too many panes, each time it is asked. It answers those for other
+    /// reasons too, so the last catalog decides. Any other status has its own
+    /// reason and message.
     /// `None` when that is not why: the failure is then handled as any other.
     pub(super) fn open_refused_for_good(
         &mut self,
@@ -117,18 +117,19 @@ impl Local {
         let (Stage::Open { target, .. } | Stage::AgentOpen { target, .. }) = stage else {
             return None;
         };
-        let DaemonError::RequestStatus(status) = error else {
-            return None;
+        let status = match error {
+            DaemonError::SharesWindows => {
+                return Some(self.home_with_notice(self.shared_windows_notice(target)));
+            }
+            DaemonError::RequestStatus(status @ (400 | 413 | 503)) => *status,
+            _ => return None,
         };
-        if *status == SHARES_WINDOWS {
-            return Some(self.home_with_notice(self.shared_windows_notice(target)));
-        }
         let count = (self.state.sessions.iter())
             .find(|choice| choice.id == target.live)
             .and_then(|choice| choice.pane_count)
             .filter(|count| *count > SESSION_MAX_PANES);
-        if *status != 413 && count.is_none() {
-            let windows = self.listed_windows(target)?;
+        if status != 413 && count.is_none() {
+            let windows = self.listed_windows(target).filter(|_| status == 503)?;
             return self
                 .too_many_windows(windows)
                 .then(|| self.home_with_notice(self.window_notice(target, windows)));

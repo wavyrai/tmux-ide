@@ -89001,12 +89001,12 @@ function floatingPaneIds(session) {
 function assertOpenable(session) {
   const tiled = session.panes.filter((pane) => pane.floating !== true).length;
   if (tiled > TERMINAL_RUNTIME_INVENTORY_MAX_PANES) throw new TooManyPanesError(tiled);
-  if (tiled === 0) return;
+  if (tiled === 0) return null;
   const reasons = paneIdentities(session).flatMap(
     ({ attachability }, index) => session.panes[index].floating === true ? [] : [attachability.status === "available" ? null : attachability.reason]
   );
-  if (reasons.includes(null)) return;
-  if (session.refusal === "shares-windows") throw new SharedWindowsError();
+  if (reasons.includes(null)) return null;
+  if (session.refusal === "shares-windows") return session.refusal;
   throw new PanesUnavailableError(tiled, session.refusal ?? reasons[0]);
 }
 function projectTerminalRuntimeInventory(session, resourceRevision) {
@@ -89065,7 +89065,7 @@ function terminalRuntimeInventoryEnvelope(daemon, session, resourceRevision) {
     resource: projectTerminalRuntimeInventory(session, resourceRevision)
   };
 }
-var TooManyPanesError, SharedWindowsError, PanesUnavailableError;
+var TooManyPanesError, REFUSAL_HEADER, refusalHeaders, PanesUnavailableError;
 var init_terminal_runtime_inventory2 = __esm({
   "packages/daemon/src/command-center/resources/terminal-runtime-inventory.ts"() {
     "use strict";
@@ -89080,12 +89080,8 @@ var init_terminal_runtime_inventory2 = __esm({
       count;
       limit = TERMINAL_RUNTIME_INVENTORY_MAX_PANES;
     };
-    SharedWindowsError = class extends Error {
-      constructor() {
-        super("the session shares windows with another session");
-        this.name = "SharedWindowsError";
-      }
-    };
+    REFUSAL_HEADER = "x-tmux-ide-refusal";
+    refusalHeaders = (refusal2) => refusal2 ? { [REFUSAL_HEADER]: refusal2 } : {};
     PanesUnavailableError = class extends Error {
       constructor(count, reason) {
         super(`none of the session's ${count} panes can be attached: ${reason}`);
@@ -89149,8 +89145,6 @@ function failure(c, error) {
       { error: { code: "too-many-panes", count: error.count, limit: error.limit } },
       413
     );
-  if (error instanceof SharedWindowsError)
-    return c.json({ error: { code: "panes-unavailable", reason: "shares-windows" } }, 422);
   const code2 = error?.code;
   logger.warn("tmux-server-routes", "request failed as server-unavailable", {
     method: c.req.method,
@@ -89405,11 +89399,11 @@ function mountTmuxServerRoutes(app, options) {
           c.req.raw.signal
         );
         if (!snapshot2) return null;
-        assertOpenable(snapshot2);
+        const refusal2 = assertOpenable(snapshot2);
         const inventory = projectTerminalRuntimeInventoryV2(snapshot2, 0);
         const selection = chooseAttachSelection(inventory, request3.preferredPane, request3.maxPanes);
         if (!selection)
-          return { kind: "attached", opened, inventory, selection, issue: null };
+          return { kind: "attached", opened, inventory, selection, issue: null, refusal: refusal2 };
         const stream = { ...request3.issue.stream };
         delete stream.semanticWindowId;
         const body = {
@@ -89443,20 +89437,25 @@ function mountTmuxServerRoutes(app, options) {
           opened,
           inventory,
           selection,
-          issue: await issued.json()
+          issue: await issued.json(),
+          refusal: refusal2
         };
       });
       if (!result2) return c.json({ error: { code: "workspace-not-found" } }, 404);
       if (result2.kind === "refused") return result2.refused;
-      return c.json({
-        version: 1,
-        server,
-        workspaceName: result2.opened.workspaceName,
-        liveSessionId,
-        inventory: result2.inventory,
-        selection: result2.selection,
-        issue: result2.issue
-      });
+      return c.json(
+        {
+          version: 1,
+          server,
+          workspaceName: result2.opened.workspaceName,
+          liveSessionId,
+          inventory: result2.inventory,
+          selection: result2.selection,
+          issue: result2.issue
+        },
+        200,
+        refusalHeaders(result2.refusal)
+      );
     })
   );
   app.get(
@@ -89512,7 +89511,7 @@ function mountTmuxServerRoutes(app, options) {
       const server = scope2(c);
       const workspaceName = workspaceSchema.parse(c.req.param("workspaceName"));
       const v2 = c.req.query("version") === "2";
-      const resource3 = await options.owners.withOwner(server, async (owner) => {
+      const answer = await options.owners.withOwner(server, async (owner) => {
         const sessions = await owner.catalog();
         const workspace = owner.workspaceRegistry.get(workspaceName);
         if (!workspace) return null;
@@ -89526,10 +89525,15 @@ function mountTmuxServerRoutes(app, options) {
           c.req.raw.signal
         );
         if (!snapshot2) return null;
-        assertOpenable(snapshot2);
-        return v2 ? projectTerminalRuntimeInventoryV2(snapshot2, 0) : projectTerminalRuntimeInventory(snapshot2, 0);
+        const refusal2 = assertOpenable(snapshot2);
+        const project = v2 ? projectTerminalRuntimeInventoryV2 : projectTerminalRuntimeInventory;
+        return { resource: project(snapshot2, 0), refusal: refusal2 };
       });
-      return resource3 ? c.json({ version: v2 ? 2 : 1, server, resource: resource3 }) : c.json({ error: { code: "workspace-not-found" } }, 404);
+      return answer ? c.json(
+        { version: v2 ? 2 : 1, server, resource: answer.resource },
+        200,
+        refusalHeaders(answer.refusal)
+      ) : c.json({ error: { code: "workspace-not-found" } }, 404);
     })
   );
   app.get(

@@ -11,6 +11,7 @@ import {
 } from "@tmux-ide/contracts";
 import { skipWithoutTerminals } from "../../test-support/free-terminals.ts";
 import { createTmuxProcessCounter } from "../../test-support/tmux-process-counter.ts";
+import { REFUSAL_HEADER } from "../command-center/resources/terminal-runtime-inventory.ts";
 import { mountTmuxServerRoutes } from "../command-center/tmux-servers.ts";
 import { createNativeTmuxServerOwner, type NativeTmuxServerOwner } from "./tmux-server-owner.ts";
 import { TmuxServerOwners } from "./tmux-server-owners.ts";
@@ -107,7 +108,8 @@ async function fixture(
         }),
       },
     );
-    return { status: response.status, body: await response.json() };
+    const refusal = response.headers.get(REFUSAL_HEADER);
+    return { status: response.status, refusal, body: await response.json() };
   };
   return { attach, counter, run };
 }
@@ -211,9 +213,16 @@ describe.skipIf(!found).sequential("the first open of a session", () => {
   );
 
   // Two viewers would size a shared window against each other: such a session
-  // cannot be opened yet. The answer says so, where it was an empty list of
-  // panes with status 200, and it is no fault of any other session.
-  const shares = { error: { code: "panes-unavailable", reason: "shares-windows" } };
+  // cannot be opened yet. The answer is an empty list, on which released apps
+  // stop, and says why in a header. It is no fault of any other session.
+  const expectRefused = (
+    answer: Awaited<ReturnType<Awaited<ReturnType<typeof fixture>>["attach"]>>,
+  ) =>
+    expect(answer, JSON.stringify(answer.body)).toMatchObject({
+      status: 200,
+      refusal: "shares-windows",
+      body: { inventory: { semanticPaneIds: [], windows: [] }, selection: null, issue: null },
+    });
   it.for([
     [
       "with a window linked into another session",
@@ -231,11 +240,10 @@ describe.skipIf(!found).sequential("the first open of a session", () => {
     async ([, commands, end], context) => {
       const { attach, run } = await fixture(context, 8);
       for (const command of commands) run(...command.split(" "));
-      const refused = await attach();
-      expect(refused.status, JSON.stringify(refused.body)).toBe(422);
-      expect(refused.body).toEqual(shares);
+      expectRefused(await attach());
       for (const command of end) run(...command.split(" "));
       const opened = await attach();
+      expect(opened.refusal).toBeNull();
       expect(opened.status, JSON.stringify(opened.body)).toBe(200);
       expect(opened.body.issue?.status, JSON.stringify(opened.body)).toBe("issued");
     },
@@ -264,8 +272,6 @@ describe.skipIf(!found).sequential("the first open of a session", () => {
     const { attach, run } = await fixture(context, 8);
     expect((await attach()).status).toBe(200);
     run("new-session", "-d", "-t", "big", "-s", "other");
-    const refused = await attach();
-    expect(refused.status, JSON.stringify(refused.body)).toBe(422);
-    expect(refused.body).toEqual(shares);
+    expectRefused(await attach());
   }, 60_000);
 });

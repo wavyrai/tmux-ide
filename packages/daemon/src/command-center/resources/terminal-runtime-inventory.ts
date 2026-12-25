@@ -35,16 +35,20 @@ export class TooManyPanesError extends Error {
 }
 
 /**
- * A session that shares a window with another session. Two viewers of one
- * window would size it against each other, so neither can be attached until a
- * person ends the sharing.
+ * Why a session is answered with an empty list of panes, on that 200 answer.
+ * Apps up to 2.9.32 stop on an empty list, but ask again after any error
+ * status, and refuse a field they do not know. A header is the one place that
+ * tells a newer app the reason and changes nothing for them.
  */
-export class SharedWindowsError extends Error {
-  constructor() {
-    super("the session shares windows with another session");
-    this.name = "SharedWindowsError";
-  }
-}
+export const REFUSAL_HEADER = "x-tmux-ide-refusal";
+/**
+ * The session shares a window with another session. Two viewers of one window
+ * would size it against each other, so neither can be attached until a person
+ * ends the sharing.
+ */
+export type OpenRefusal = "shares-windows";
+export const refusalHeaders = (refusal: OpenRefusal | null): Record<string, string> =>
+  refusal ? { [REFUSAL_HEADER]: refusal } : {};
 
 /** A session that has panes, none of which can be attached now. */
 export class PanesUnavailableError extends Error {
@@ -62,18 +66,21 @@ export class PanesUnavailableError extends Error {
  * it: too many panes to list, or panes of which none is available, which an
  * empty list would show as a session without panes. Floating panes are not
  * listed (#882), so they do not count.
+ *
+ * Returns the reason for a session that is to be answered with its empty list
+ * after all, and null for one that opens.
  */
-export function assertOpenable(session: NativeTerminalRuntimeSessionSnapshot): void {
+export function assertOpenable(session: NativeTerminalRuntimeSessionSnapshot): OpenRefusal | null {
   const tiled = session.panes.filter((pane) => pane.floating !== true).length;
   if (tiled > TERMINAL_RUNTIME_INVENTORY_MAX_PANES) throw new TooManyPanesError(tiled);
-  if (tiled === 0) return;
+  if (tiled === 0) return null;
   const reasons = paneIdentities(session).flatMap(({ attachability }, index) =>
     session.panes[index]!.floating === true
       ? []
       : [attachability.status === "available" ? null : attachability.reason],
   );
-  if (reasons.includes(null)) return;
-  if (session.refusal === "shares-windows") throw new SharedWindowsError();
+  if (reasons.includes(null)) return null;
+  if (session.refusal === "shares-windows") return session.refusal;
   throw new PanesUnavailableError(tiled, session.refusal ?? reasons[0]!);
 }
 
