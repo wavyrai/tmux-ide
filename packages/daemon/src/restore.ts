@@ -472,7 +472,7 @@ export async function restoreFleet({
       const ok = await launchProject(action.dir, json);
       if (ok) {
         const snap = snapshot.sessions.find((s) => s.name === action.session);
-        if (snap?.app) runTmux(watchForAppArgv(sessionTarget(runTmux, action.session)));
+        if (snap?.app) safeWatchForApp(snap.name);
         outcome.launched.push(action.session);
       } else {
         // Launch failed — fall back to a raw rebuild from the snapshot so the
@@ -520,6 +520,18 @@ async function launchProject(dir: string, json: boolean): Promise<boolean> {
     return false;
   } finally {
     console.log = restoreLog;
+  }
+}
+
+/**
+ * Label a relaunched session as the app's. Its config may name the session
+ * otherwise by now, and then there is none to label: restore goes on.
+ */
+function safeWatchForApp(name: string): void {
+  try {
+    runTmux(watchForAppArgv(sessionTarget(runTmux, name)));
+  } catch {
+    // the label only matters to a later `unadopt`
   }
 }
 

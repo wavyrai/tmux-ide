@@ -6,17 +6,19 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { watchForAppArgv } from "./lib/chrome-updater-owner.ts";
 import type { FleetSnapshot } from "./tui/chrome/snapshot.ts";
 
 const calls: string[][] = [];
 let failOn: ((args: string[]) => boolean) | null = null;
 let prefs = { resumeAgents: false };
+let liveSessions = "";
 
 vi.mock("@tmux-ide/tmux-bridge", () => ({
   runTmux: (args: string[]) => {
     calls.push(args);
     if (failOn?.(args)) throw new Error(`tmux failed: ${args.join(" ")}`);
-    if (args.includes("#{session_id} #{session_name}")) return "$1 api\n$2 web\n";
+    if (args.includes("#{session_id} #{session_name}")) return liveSessions;
     if (args[0] === "list-sessions") return "";
     if (args.includes("-P")) return args[0] === "split-window" ? "%2" : "@1";
     if (args[0] === "display-message") return "%1";
@@ -89,6 +91,7 @@ beforeEach(() => {
   launched.length = 0;
   adopted.length = 0;
   failOn = null;
+  liveSessions = "$1 api\n$2 web\n";
   prefs = { resumeAgents: false };
   dir = mkdtempSync(join(tmpdir(), "restore-fleet-"));
   file = join(dir, "snapshot.json");
@@ -160,6 +163,28 @@ describe("restoreFleet", () => {
     expect(calls.filter((argv) => argv.includes("@tmux_ide_adopted"))).toEqual([
       ["set-option", "-t", "$1:", "@tmux_ide_adopted", "1"],
     ]);
+  });
+
+  it("labels a relaunched session the app has too", async () => {
+    const snapshot = fleet();
+    Object.assign(snapshot.sessions[0]!, { adopted: true, chrome: true, app: true });
+    writeFileSync(file, JSON.stringify(snapshot));
+    await restoreFleet({ from: file });
+    expect(calls).toContainEqual(watchForAppArgv("$1:"));
+  });
+
+  it("goes on when a relaunched project no longer starts a session of that name", async () => {
+    const snapshot = fleet();
+    for (const session of snapshot.sessions)
+      Object.assign(session, { adopted: true, chrome: true, app: true });
+    writeFileSync(file, JSON.stringify(snapshot));
+    // The config of "api" now names its session "other".
+    liveSessions = "$1 other\n$2 web\n";
+    const outcome = await restoreFleet({ from: file });
+    expect(outcome.launched).toEqual(["api"]);
+    expect(outcome.restored).toEqual(["web"]);
+    expect(outcome.failed).toEqual([]);
+    expect(adopted).toEqual(["web"]);
   });
 
   it("rebuilds the rest when one session fails, and lists the failure", async () => {

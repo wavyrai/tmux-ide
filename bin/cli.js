@@ -115076,7 +115076,7 @@ async function restoreFleet({
       const ok2 = await launchProject(action.dir, json3);
       if (ok2) {
         const snap = snapshot2.sessions.find((s) => s.name === action.session);
-        if (snap?.app) runTmux(watchForAppArgv(sessionTarget(runTmux, action.session)));
+        if (snap?.app) safeWatchForApp(snap.name);
         outcome.launched.push(action.session);
       } else {
         const snap = snapshot2.sessions.find((s) => s.name === action.session);
@@ -115110,6 +115110,12 @@ async function launchProject(dir, json3) {
     return false;
   } finally {
     console.log = restoreLog;
+  }
+}
+function safeWatchForApp(name) {
+  try {
+    runTmux(watchForAppArgv(sessionTarget(runTmux, name)));
+  } catch {
   }
 }
 function reportPlan(plan, snapshot2, { json: json3, dryRun, restored, launched, resumed, resumeAgents, failed }) {
