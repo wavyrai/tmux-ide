@@ -445,6 +445,22 @@ fn a_start_error_with_anything_after_it_is_old_and_the_file_is_named() {
         let text = shown(&format!("{output}Node.js v24.11.1\n"));
         assert!(!text.contains(&known(line)), "{text}");
     }
+    // Of its own error only what it prints there, in that order.
+    let error = "Error [ERR_X]: x\n    at a (b:1:2)";
+    for (rest, whole) in [
+        ("", true),
+        ("\n    at c", true),
+        ("\nNode.js v24.11.1", true),
+        (" {\n  code: 'ERR_X'\n}\n\nNode.js v24.11.1", true),
+        ("\n  code: 'ERR_X'\n}", false),
+        (" {\n  code: 'ERR_X'\nhunter2", false),
+        (" {\n  code: 'ERR_X'\n  hunter2", false),
+        ("\nhunter2\n    at c", false),
+    ] {
+        let text = shown(&format!("{error}{rest}\n"));
+        assert_eq!(text.contains("the error ERR_X."), whole, "{rest}: {text}");
+        assert_eq!(text.ends_with(FILE), !whole, "{rest}: {text}");
+    }
     // The daemon's lines may be older than what it doesn't say.
     let text = shown(&format!("{}{UNKNOWN}", logged("info", "started")));
     assert!(text.contains("Z info daemon-lifecycle"), "{text}");

@@ -330,28 +330,36 @@ fn the_card_paints_the_log_lines(cx: &mut TestAppContext) {
 /// card is the way to try again.
 #[gpui::test]
 fn a_blocked_session_says_what_to_do_at_once_and_offers_the_retry(cx: &mut TestAppContext) {
-    let (sender, receiver) = mpsc::sync_channel(64);
-    let mut state = session_drop();
-    state.reconnect_attempt = Some(3);
-    state.act = Some(Act::SshSignIn);
-    state.status = "This machine refused the SSH sign-in.".into();
-    let (view, cx) = cx.add_window_view(|window, cx| fixture_view(window, cx, sender, 7, state));
-    cx.update(|window, cx| window.draw(cx).clear(cx));
-    view.read_with(cx, |view, _| {
-        assert_eq!(
-            view.pane_notice().as_deref(),
-            Some("This machine refused the SSH sign-in.")
+    for act in [
+        Act::SshSignIn,
+        Act::SshAgentLocked,
+        Act::SshHostKey,
+        Act::SshUnsettled,
+    ] {
+        let (sender, receiver) = mpsc::sync_channel(64);
+        let mut state = session_drop();
+        state.reconnect_attempt = Some(3);
+        state.act = Some(act);
+        state.status = "This machine refused the SSH sign-in.".into();
+        let (view, cx) =
+            cx.add_window_view(|window, cx| fixture_view(window, cx, sender, 7, state));
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        view.read_with(cx, |view, _| {
+            assert_eq!(
+                view.pane_notice().as_deref(),
+                Some("This machine refused the SSH sign-in.")
+            );
+        });
+        assert!(cx.debug_bounds("tmux-connection-act").is_some());
+        while receiver.try_recv().is_ok() {}
+        let retry = cx.debug_bounds("tmux-reconnect-retry").unwrap();
+        cx.simulate_click(retry.center(), Modifiers::none());
+        assert!(
+            receiver
+                .try_iter()
+                .any(|c| matches!(c, browser::Command::RetryReconnect { request: 7 }))
         );
-    });
-    assert!(cx.debug_bounds("tmux-connection-act").is_some());
-    while receiver.try_recv().is_ok() {}
-    let retry = cx.debug_bounds("tmux-reconnect-retry").unwrap();
-    cx.simulate_click(retry.center(), Modifiers::none());
-    assert!(
-        receiver
-            .try_iter()
-            .any(|c| matches!(c, browser::Command::RetryReconnect { request: 7 }))
-    );
+    }
 }
 
 #[test]

@@ -59,6 +59,15 @@ fn a_refused_sign_in_or_host_key_stops_a_sessions_reconnect_until_retry() {
         assert!(local.stage.is_some(), "{said}: Retry did nothing");
     }
 }
+/// Home's card says why, and has a Retry.
+fn assert_blocked_card(local: &Local, said: &str) {
+    let mut state = local.state.clone();
+    state.act = home_recovery::act(local.home.fault(), &state);
+    let card = crate::tmux_snapshot::connection::card(&state, true).unwrap();
+    assert_eq!(card.slot, crate::tmux_snapshot::connection::BLOCKED);
+    assert_eq!(card.action, Some("Retry"), "{said}");
+    assert!(card.detail.ends_with("then retry."), "{said}");
+}
 #[test]
 fn a_home_that_ssh_refused_is_not_loaded_again_by_itself() {
     for said in REFUSED {
@@ -68,6 +77,7 @@ fn a_home_that_ssh_refused_is_not_loaded_again_by_itself() {
         local.stage_failed(Stage::Servers, &refused(said)).unwrap();
         assert!(local.home.quiet.wait(Instant::now()).is_none(), "{said}");
         assert!(local.state.status.ends_with("then retry."), "{said}");
+        assert_blocked_card(&local, said);
         // A quiet try that finds it out stops the same way.
         local.unavailable_retrying("away").unwrap();
         local.quiet_failed(&refused(said)).unwrap();
@@ -78,13 +88,7 @@ fn a_home_that_ssh_refused_is_not_loaded_again_by_itself() {
         local.home_catalog_failed(refused(said)).unwrap();
         assert!(!local.home.active(), "{said}: Home is still retrying");
         assert!(local.home.fault().is_some(), "{said}");
-        // Its card says why, and has a Retry.
-        let mut state = local.state.clone();
-        state.act = home_recovery::act(local.home.fault(), &state);
-        let card = crate::tmux_snapshot::connection::card(&state, true).unwrap();
-        assert_eq!(card.slot, crate::tmux_snapshot::connection::BLOCKED);
-        assert_eq!(card.action, Some("Retry"), "{said}");
-        assert!(card.detail.ends_with("then retry."), "{said}");
+        assert_blocked_card(&local, said);
     }
 }
 /// Many windows that lost one machine together must not try it together.
