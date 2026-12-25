@@ -1028,7 +1028,8 @@ describe("attach: open, inventory and issue in one request (attach-rtt)", () => 
     const listedV1 = await f.request(`${f.scope(f.a)}/inventory/same`);
     for (const response of [attached, listed, listedV1]) {
       expect(response.status).toBe(200);
-      expect(response.headers.get(REFUSAL_HEADER)).toBe("shares-windows");
+      // The Mac app reads this name, so it is spelled out here.
+      expect(response.headers.get("x-tmux-ide-refusal")).toBe("shares-windows");
     }
     const body = await attached.json();
     expect(Object.keys(body).sort()).toEqual([
