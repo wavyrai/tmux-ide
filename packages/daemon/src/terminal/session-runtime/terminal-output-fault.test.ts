@@ -253,6 +253,13 @@ describe("an exception in an xterm listener, which no caller of xterm can catch"
 });
 
 describe("a parser that failed", () => {
+  it("rejects a write that the parser left unfinished", async () => {
+    vi.spyOn(Terminal.prototype, "write").mockImplementation(() => {});
+    const parser = new XtermTerminalInterpreterBackend({ cols: 4, rows: 2, scrollback: 10 });
+    await expect(parser.write(encode("a"))).rejects.toThrow("did not finish a write");
+    parser.dispose();
+  });
+
   it("is never used again: no parse, resize or import on its unknown state", async () => {
     poisonParser();
     const parser = new XtermTerminalInterpreterBackend({ cols: 4, rows: 2, scrollback: 10 });
