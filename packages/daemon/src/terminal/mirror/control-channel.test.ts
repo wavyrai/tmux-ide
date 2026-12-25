@@ -54,6 +54,21 @@ describe("retained control client attach policy", () => {
 });
 
 describe("ControlChannelCore reply ownership", () => {
+  it("collects several blocks of one command list, and only those", () => {
+    const core = new ControlChannelCore({ onOutput: vi.fn(), onNotify: vi.fn(), onExit: vi.fn() });
+    const reply = vi.fn();
+    const limits = { maxBytes: 1024, maxLines: 8 };
+    expect(core.pushBoundedCommandList(3, 1, limits, reply, 2)).toBe(false);
+    expect(core.pushBoundedCommandList(3, 2, limits, reply, 1)).toBe(true);
+    const block = (id: number, lines: string[]) =>
+      [`%begin 100 ${id} 1`, ...lines, `%end 100 ${id} 1`, ""].join("\n");
+    core.feed(block(1, ["not this"]) + block(2, ["probe"]));
+    expect(reply).not.toHaveBeenCalled();
+    core.feed(block(3, ["row 1", "row 2"]));
+    expect(reply).toHaveBeenCalledExactlyOnceWith({ ok: true, lines: ["probe", "row 1", "row 2"] });
+    expect(core.pendingCount).toBe(0);
+  });
+
   it.each([{ branchLines: [] }, { branchLines: [""] }])(
     "keeps capture and cursor replies after marker cleanup branch %j",
     ({ branchLines }) => {

@@ -310,6 +310,38 @@ describe.skipIf(!hasTmux)("a pane that skips to tmux's state", () => {
     }
   }, 120_000);
 
+  it("stays under the daemon's hard limit when several sessions flood at once", async () => {
+    const LINES = 300_000;
+    const rig = server();
+    const clips = clipboardTexts();
+    try {
+      rig.tmux("start-server", ";", "set-option", "-g", "history-limit", "2000");
+      const names = ["s0", "s1", "s2", "s3"];
+      for (const name of names)
+        rig.tmux("new-session", "-d", "-s", name, "-x", "80", "-y", "24", rig.program(LINES, name));
+      const budget = new OutputBacklogBudget(1024 * 1024, 32 * 1024 * 1024);
+      const panes: Pane[] = [];
+      for (const name of names) panes.push(await rig.owner(name, 0, budget));
+      let peak = 0;
+      const watch = setInterval(() => void (peak = Math.max(peak, budget.bytes)), 5);
+      for (const name of names) rig.tmux("send-keys", "-t", name, "Enter");
+      for (const [index, pane] of panes.entries()) await shows(pane, `${names[index]}-END`);
+      clearInterval(watch);
+      // A pane that has just skipped waits, so the first limit can be passed;
+      // the second, where a pane is paused and loses output, is not reached.
+      expect(peak).toBeLessThan(budget.hardBytes);
+      expect(peak).toBeGreaterThan(budget.limitBytes);
+      expect(panes.flatMap((pane) => pane.cuts.reseeds)).toEqual([]);
+      for (const name of names)
+        expect(clips(name)).toEqual(
+          Array.from({ length: LINES / 1000 }, (_, n) => `${name}${(n + 1) * 1000}`),
+        );
+      await vi.waitFor(() => expect(budget.bytes).toBe(0));
+    } finally {
+      await rig.dispose();
+    }
+  }, 120_000);
+
   // tmux 3.7's server can die when a pane respawns while a control client reads
   // its flood; it does so with a bare `tmux -C` client too, and 3.8a does not.
   it.each([

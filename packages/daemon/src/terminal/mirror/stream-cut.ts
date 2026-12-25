@@ -12,7 +12,7 @@
  * caller asks again.
  *
  * Checked against tmux 3.7 and 3.8a (control.c, control_write_pending) and by
- * stream-cut-live.test.ts. Pausing instead would lose output: tmux discards
+ * terminal-replica-catchup-live.test.ts. Pausing instead would lose output: tmux discards
  * what it has not sent yet when a pane pauses.
  */
 import type { MirrorPaneEvent } from "./events.ts";

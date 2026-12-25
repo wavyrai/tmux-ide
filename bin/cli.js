@@ -67635,10 +67635,11 @@ var init_terminal_replica_interpreter = __esm({
       /**
        * Replay one stock `capture-pane -e` chunk. tmux stores a tab as one wide
        * cell and prints it as a single HT, without its width. Blank the cells up
-       * to the next tab stop (the pane's own when known, else the default) instead (ECH, then CUF): that is the cell tmux
-       * made when the tab was written at this column, and erased cells take the
-       * rendition the capture set for it, as tmux's blank tab cell does. tmux never
-       * tabs into the last column (`input_c0_dispatch`).
+       * to the next tab stop instead (ECH, then CUF): the pane's own stops when
+       * known, else the default ones. That is the cell tmux made when the tab was
+       * written at this column, and erased cells take the rendition the capture
+       * set for it, as tmux's blank tab cell does. tmux never tabs into the last
+       * column (`input_c0_dispatch`).
        * Where this differs from tmux: a row edited after its tab was written
        * (insert or delete character) or written under custom tab stops is columns
        * off in that row. A line reflowed by a resize is worse: tmux keeps the tab

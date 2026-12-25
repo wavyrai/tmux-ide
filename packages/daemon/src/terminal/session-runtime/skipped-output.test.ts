@@ -94,7 +94,7 @@ describe("SkippedOutput", () => {
     output.replaced();
     const carried = output.resume(bytes("aaa\x07ok"));
     expect(carried.length).toBeLessThan(32);
-    expect(text(carried)).toMatch(/^\x1b\]6975;aaa\x07ok$/u);
+    expect(text(carried)).toBe("\x1b]6975;aaa\x07ok");
     const again = new SkippedOutput();
     again.skip(bytes("\x1b]52;c;"));
     for (let sent = 0; sent < MAX_UNFINISHED_BYTES * 2; sent += piece.length) again.skip(piece);

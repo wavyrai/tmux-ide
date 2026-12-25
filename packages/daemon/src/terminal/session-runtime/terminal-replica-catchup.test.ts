@@ -1,12 +1,19 @@
 // #1000 follow-up: the parser's queue is bounded, and what a skip leaves out
 // still has its effects. No tmux: the mirror is a stand-in that answers a cut.
 import { afterEach, expect, it, vi } from "vitest";
-import type { TerminalReplicaSnapshot } from "@tmux-ide/contracts";
+import { widgetMarkerAnnouncement, type TerminalReplicaSnapshot } from "@tmux-ide/contracts";
 import type { MirrorLayoutEvent, MirrorPaneEvent } from "../mirror/events.ts";
 import type { MirrorService, MirrorSubscription } from "../mirror/mirror-service.ts";
 import type { MirrorStreamCut } from "../mirror/stream-cut.ts";
 import { daemonRemoteClipboardHub } from "../remote-bridge/clipboard-hub.ts";
-import { BACKLOG_SKIP_INTERVAL_MS } from "./output-backlog.ts";
+import {
+  BACKLOG_SKIP_INTERVAL_MS,
+  OutputBacklogBudget,
+  daemonOutputBacklog,
+} from "./output-backlog.ts";
+import type { HistoryAnchorProof } from "./history-anchor-owner.ts";
+import { TerminalReplicaInterpreter } from "./terminal-replica-interpreter.ts";
+import { createXtermTerminalInterpreterBackend } from "./xterm-terminal-interpreter-backend.ts";
 import { SessionRuntimeTerminalReplicaOwner } from "./terminal-replica-owner.ts";
 
 const MB = 1024 * 1024;
@@ -89,6 +96,7 @@ async function open() {
   await vi.waitFor(() => expect(emit).toBeTypeOf("function"));
   seed(cutOf("start"));
   let snapshot!: TerminalReplicaSnapshot;
+  let proof!: HistoryAnchorProof;
   const read = async () => {
     const late = await owner.subscribe((update) => {
       if (update.type === "terminal.seed") snapshot = update.snapshot;
@@ -96,7 +104,10 @@ async function open() {
     await late.close();
     return snapshot;
   };
-  await owner.subscribe(() => undefined);
+  await owner.subscribe((update) => {
+    const { workspaceName, semanticPaneId, generation, incarnation, revision, stateHash } = update;
+    proof = { workspaceName, semanticPaneId, generation, incarnation, revision, stateHash };
+  });
   // No skip right after a capture, the first one included.
   await new Promise((resolve) => setTimeout(resolve, BACKLOG_SKIP_INTERVAL_MS + 50));
   const output = (data: string | Uint8Array) =>
@@ -104,6 +115,7 @@ async function open() {
   return {
     owner,
     faults,
+    proof: () => proof,
     requestStreamCut,
     reseed,
     seed,
@@ -234,19 +246,106 @@ it("never asks for output that keeps up", async () => {
   await pane.owner.dispose();
 }, 60_000);
 
-it("survives a capture that breaks the parser, as any output does", async () => {
+it("keeps a widget whose marker was dropped with the queue", async () => {
+  const pane = await open();
+  const marker = widgetMarkerAnnouncement("markdown", { text: "x" });
+  pane.output(flood(9 * MB));
+  pane.output(marker.slice(0, 9));
+  pane.output(marker.slice(9));
+  expect(pane.requestStreamCut).toHaveBeenCalledTimes(1);
+  const line = marker.trim();
+  const rows = Array.from({ length: Math.ceil(line.length / COLS) }, (_, at) =>
+    line.slice(at * COLS, (at + 1) * COLS),
+  );
+  const cut = cutOf("");
+  // As tmux captures it: one line, wrapped by the terminal.
+  pane.answer({
+    ...cut,
+    seed: { type: "seed", data: bytes(line + "\r\n".repeat(ROWS - rows.length)) },
+    cursor: { type: "cursor", x: 0, y: ROWS - 1 },
+  });
+  pane.output("after");
+  const state = await pane.shows("after");
+  expect(state.placements).toMatchObject([{ id: "markdown", kind: "widget" }]);
+  await pane.owner.dispose();
+});
+
+it("tells a reader who scrolled up that the place is lost", async () => {
+  const pane = await open();
+  pane.output("old line\r\n".repeat(50));
+  await vi.waitFor(async () => expect((await pane.read()).history.length).toBeGreaterThan(40));
+  const anchor = pane.owner.captureHistoryAnchor(pane.proof(), 3);
+  if (anchor.status !== "captured") throw new Error(anchor.status);
+  expect(pane.owner.resolveHistoryAnchor(pane.proof(), anchor.token)).toMatchObject({
+    status: "resolved",
+    historyIndex: 3,
+  });
+  pane.output(flood(9 * MB));
+  pane.answer(cutOf("now"));
+  await pane.shows("now");
+  expect(pane.owner.resolveHistoryAnchor(pane.proof(), anchor.token)).toEqual({ status: "lost" });
+  await pane.owner.dispose();
+});
+
+it.each(["closes", "faults"])(
+  "frees its part of the daemon's limit when it %s",
+  async (end) => {
+    const pane = await open();
+    const before = daemonOutputBacklog.bytes;
+    pane.output(flood(6 * MB));
+    expect(daemonOutputBacklog.bytes).toBeGreaterThan(before);
+    if (end === "closes") await pane.owner.dispose();
+    else {
+      pane.output(flood(3 * MB));
+      // This state breaks the parser; the fault takes the pane down with its queue.
+      const scrolling = { top: 5, bottom: 99, origin: false };
+      pane.answer(
+        cutOf("x", { cursor: { type: "cursor", x: 0, y: 0, observedModes: { scrolling } } }),
+      );
+      pane.output(flood(6 * MB));
+      await vi.waitFor(() => expect(pane.faults).toHaveLength(1));
+    }
+    // A reply that comes late finds nothing to change.
+    pane.answer(cutOf("late"));
+    await vi.waitFor(() => expect(daemonOutputBacklog.bytes).toBe(0), { timeout: 10_000 });
+    await pane.owner.dispose();
+  },
+  30_000,
+);
+
+it("reads a captured tab at the pane's own stops", async () => {
   const pane = await open();
   pane.output(flood(9 * MB));
-  pane.answer(
-    cutOf("x", {
-      cursor: {
-        type: "cursor",
-        x: 0,
-        y: 0,
-        observedModes: { scrolling: { top: 5, bottom: 99, origin: false } },
-      },
-    }),
-  );
-  await vi.waitFor(() => expect(pane.faults).toHaveLength(1));
+  pane.answer(cutOf("a\tb\tc", { tabs: [3, 9], cursor: { type: "cursor", x: 0, y: 1 } }));
+  pane.output("next");
+  const state = await pane.shows("next");
+  expect(lineText(state.grid[0]!)).toBe("a  b     c");
   await pane.owner.dispose();
+});
+
+it("frees the rest of a queue whose parser broke", async () => {
+  const budget = new OutputBacklogBudget();
+  const replica = new TerminalReplicaInterpreter({
+    generation: "00000000-0000-4000-8000-000000000001",
+    workspaceName: "work",
+    semanticPaneId: "pane-a",
+    incarnation: "test:0",
+    initialRevision: 0,
+    cols: COLS,
+    rows: ROWS,
+    backlogBudget: budget,
+    onUpdate: () => undefined,
+    backendFactory: (options) => {
+      const backend = createXtermTerminalInterpreterBackend(options);
+      backend.write = () => Promise.reject(new Error("broken"));
+      return backend;
+    },
+  });
+  const writes = Array.from({ length: 40 }, () =>
+    replica.enqueue({ type: "write", data: flood(64 * 1024) }),
+  );
+  expect(budget.bytes).toBe(40 * 64 * 1024);
+  const settled = await Promise.allSettled(writes);
+  expect(settled.some(({ status }) => status === "rejected")).toBe(true);
+  expect(budget.bytes).toBe(0);
 });
