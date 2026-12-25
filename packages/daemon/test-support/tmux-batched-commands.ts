@@ -17,11 +17,18 @@ function scriptCommands(script: string): string[][] {
 }
 
 /**
- * The single commands a fake tmux must run for one call: those of a batch
- * from `tmuxSettingBatches`, in order, or the call itself.
+ * The single commands a fake tmux must run for one call: those between `;`
+ * arguments, and of a batch from `tmuxSettingBatches` the ones in it, in order.
  */
 export function tmuxCommandsOf(args: readonly string[]): readonly (readonly string[])[] {
-  return args.length === 4 && args[0] === "if-shell" && args[2] === "1"
-    ? scriptCommands(args[3]!)
-    : [args];
+  const commands: string[][] = [[]];
+  for (const arg of args) {
+    if (arg === ";") commands.push([]);
+    else commands.at(-1)!.push(arg);
+  }
+  return commands.flatMap((command) =>
+    command.length === 4 && command[0] === "if-shell" && command[2] === "1"
+      ? scriptCommands(command[3]!)
+      : [command],
+  );
 }
