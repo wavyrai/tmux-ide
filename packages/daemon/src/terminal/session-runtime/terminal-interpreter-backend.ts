@@ -52,6 +52,8 @@ export interface TerminalInterpreterBackend {
   setAuthoritativeCursor(x: number, y: number): void;
   /** Restore observed DECAWM after capture replay without changing other parser modes. */
   setAuthoritativeWraparound(enabled: boolean): void;
+  /** tmux's whole history size after a capture of only its newest rows. */
+  setHistorySize?(size: number): void;
   /** Restore only supplied scalar observations after replaying capture bytes. */
   setAuthoritativeModes(modes: MirrorObservedTerminalModes): void;
   /** A pre-existing saved buffer became active without authoritative backing. */

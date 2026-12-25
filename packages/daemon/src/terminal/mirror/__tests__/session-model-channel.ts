@@ -122,12 +122,12 @@ export class SessionModelChannel implements MirrorChannelIo {
           this.drain(spec.nonce, result.failureReason ?? "retired", () => spec.onSettled(result));
         } else spec.onSettled(result);
       },
-      onDrained: (reason) => {
+      onDrained: (reason, replyBytes) => {
         cancelTimeout();
         this.observer.trace({ type: "drained", nonce: spec.nonce, reason });
         this.drains.push({ nonce: spec.nonce, reason });
         if (this.collector?.nonce === spec.nonce) this.collector = null;
-        spec.onDrained?.(reason);
+        spec.onDrained?.(reason, replyBytes);
       },
     });
     if (accepted) {

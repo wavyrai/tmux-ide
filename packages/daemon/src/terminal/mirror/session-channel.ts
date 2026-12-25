@@ -116,6 +116,7 @@ import {
   buildNativeWindowLinkPaneSelectGuard,
   classifyNativeWindowLinkGuardResult,
 } from "../../lib/tmux-window-link-guard.ts";
+import { watchDrain } from "./drain-watch.ts";
 import { FlowLedger } from "./flow-ledger.ts";
 import { requestFleetFactsRead } from "../../command-center/fleet-facts-trigger.ts";
 import { PaneFeed, captureLinesFromAnsiBytes, parseCursorProbe } from "./pane-feed.ts";
@@ -186,6 +187,8 @@ const RECOVERY_CAPTURE_MAX_BYTES = 16 * 1024 * 1024;
 // Both the wire-byte cap and this finite allocation bound remain enforced.
 const RECOVERY_CAPTURE_MAX_LINES = RECOVERY_CAPTURE_MAX_BYTES / 64;
 const RECOVERY_CURSOR_MAX_BYTES = 1_024;
+/** After a capture that was too large: the screen and this much history, then the screen alone. */
+const RECOVERY_REDUCED_HISTORY_ROWS = 256;
 /** #873: a seed's width when the layout does not know the pane yet. */
 const NATIVE_SEED_FALLBACK_COLS = 512;
 const NATIVE_HISTORY_PIECE_LIMITS = {
@@ -415,6 +418,11 @@ interface PaneRecord {
   failedRecoveries: number;
   /** Until this monotonic time a new recovery fails without asking tmux. */
   recoveryHoldUntilMs: number;
+  /**
+   * The most history rows a recovery asks for, once a capture was too large;
+   * null while the pane's whole history fits. A cleared history ends it.
+   */
+  captureHistoryRows: number | null;
   /** Why the last counted failure failed, for a refusal to say (#872). */
   heldWhy: MirrorPaneHoldWhy;
 }
@@ -1825,8 +1833,14 @@ export class SessionChannel {
     const rows = size
       ? nativeSeedHistoryRows(size.cols, size.rows)
       : nativeSeedHistoryRows(NATIVE_SEED_FALLBACK_COLS, 1);
+    return Math.min(rows, this.captureHistoryRowsFor(pane) ?? rows);
+  }
+
+  /** History rows a text capture of this pane asks for; undefined for all of them. */
+  private captureHistoryRowsFor(pane: PaneRecord): number | undefined {
     const limit = this.opts.historyLines;
-    return limit === undefined ? rows : Math.min(limit, rows);
+    const reduced = pane.captureHistoryRows;
+    return reduced === null ? limit : Math.min(reduced, limit ?? reduced);
   }
 
   /**
@@ -2200,7 +2214,13 @@ export class SessionChannel {
       lease.cancelFence?.();
       void this.io.dispose();
     };
-    lease.cancelFence = this.scheduleRecovery(failed, RECOVERY_ABSOLUTE_DEADLINE_MS);
+    lease.cancelFence = watchDrain({
+      session: this.opts.session,
+      request: "snapshot-commands",
+      channelBytes: () => this.io.receivedBytes?.() ?? 0,
+      schedule: (callback, delayMs) => this.scheduleRecovery(callback, delayMs),
+      onStuck: failed,
+    });
     const done = (reply: ControlReply) => {
       if (this.snapshotActive !== lease) return;
       if (!reply.ok || reply.lines.length !== 1 || reply.lines[0] !== token) {
@@ -2811,10 +2831,10 @@ export class SessionChannel {
     const body =
       `set-option -po -t ${pane.runtimeId} ${INTERNAL_READ_OPERATION_OPTION} ${internalReadMarker}` +
       ` ; ${sentinel("start")}` +
-      ` ; capture-pane -p ${nativeCapture ? "-R" : "-e -J"} -S -${nativeCapture ? this.nativeSeedHistoryRowsFor(pane) : (this.opts.historyLines ?? "")} -t ${pane.runtimeId}` +
+      ` ; capture-pane -p ${nativeCapture ? "-R" : "-e -J"} -S -${nativeCapture ? this.nativeSeedHistoryRowsFor(pane) : (this.captureHistoryRowsFor(pane) ?? "")} -t ${pane.runtimeId}` +
       ` ; ${sentinel("capture-end")}` +
       (dualCapture
-        ? ` ; capture-pane -p -e -J -S -${this.opts.historyLines ?? ""} -t ${pane.runtimeId} ; ${sentinel("ansi-capture-end")}`
+        ? ` ; capture-pane -p -e -J -S -${this.captureHistoryRowsFor(pane) ?? ""} -t ${pane.runtimeId} ; ${sentinel("ansi-capture-end")}`
         : "") +
       ` ; display-message -p -t ${pane.runtimeId} "${RECOVERY_CURSOR_PROBE_FORMAT}"` +
       ` ; ${sentinel("cursor-end")}` +
@@ -2846,6 +2866,7 @@ export class SessionChannel {
       }
       lease.wireNonce = nonce;
       this.observedPaused.delete(pane.runtimeId);
+      const askedRows = pane.captureHistoryRows;
       const armed = this.io.armAtomicPaneSnapshotCollector!(
         {
           nonce,
@@ -2855,12 +2876,19 @@ export class SessionChannel {
           maxCursorBytes: RECOVERY_CURSOR_MAX_BYTES,
           observerCommandCount: safeObserver ? 2 : 0,
           dualCapture,
-          onDrained: (reason) => {
+          onDrained: (reason, replyBytes) => {
             if (lease.wireNonce === nonce) lease.wireNonce = null;
             if (reason === "channel-exit") {
               lease.retry = false;
               return;
             }
+            // Too late to say so itself, this capture was too large as well.
+            if (
+              reason === "fence" &&
+              replyBytes > RECOVERY_CAPTURE_MAX_BYTES &&
+              pane.captureHistoryRows === askedRows
+            )
+              this.captureLessOf(pane);
             this.releaseSnapshotLease(lease);
           },
           onProgress: (progress) => this.noteAtomicCollectorProgress(recovery, nonce, progress),
@@ -2886,6 +2914,11 @@ export class SessionChannel {
             observerEmitted = result.observerEmissionObserved && safeObserver;
             cleanupHook();
             if (settled) return;
+            if (
+              result.failureReason === "capture-byte-cap" ||
+              result.failureReason === "capture-line-cap"
+            )
+              this.captureWasTooLarge(pane, recovery);
             if (!result.ok || !participantsExact() || result.cursorLine === null) {
               fail(result.statusObserved);
               return;
@@ -2941,7 +2974,9 @@ export class SessionChannel {
                 .map((event) =>
                   event.type === "seed" && sub.nativeBootstrap && !nativeCapture
                     ? { ...event, requiresNativeRecapture: true }
-                    : event,
+                    : event.type === "cursor" && askedRows !== null
+                      ? { ...event, historyRows: askedRows }
+                      : event,
                 ),
             }));
             if (!participantsExact() || deliveries.some(({ events }) => events.length === 0)) {
@@ -3059,6 +3094,37 @@ export class SessionChannel {
     if (recovery.lease) this.retireSnapshotLease(recovery.lease);
   }
 
+  /** A capture was too large: ask for less, or say so when there is no less. */
+  private captureLessOf(pane: PaneRecord): void {
+    if (pane.captureHistoryRows === 0) {
+      pane.heldWhy = "too-large";
+      return;
+    }
+    // Failures to capture more say nothing about the next try.
+    pane.failedRecoveries = 0;
+    pane.recoveryHoldUntilMs = 0;
+    pane.captureHistoryRows =
+      pane.captureHistoryRows === null
+        ? Math.min(RECOVERY_REDUCED_HISTORY_ROWS, this.opts.historyLines ?? Infinity)
+        : 0;
+  }
+
+  /** The next try asks for less; a screen too large on its own fails the pane. */
+  private captureWasTooLarge(pane: PaneRecord, recovery: RecoveryRecord): void {
+    if (this.recoveryPane(recovery) !== pane) return;
+    if (pane.captureHistoryRows === 0) {
+      this.failRecovery(recovery, "command-error");
+      return;
+    }
+    this.captureLessOf(pane);
+    // The rest of the large reply passes first, however long that takes: the
+    // smaller capture gets its own time, from when it can start.
+    recovery.cancelNoProgressDeadline?.();
+    recovery.cancelNoProgressDeadline = null;
+    recovery.cancelAbsoluteDeadline?.();
+    recovery.cancelAbsoluteDeadline = null;
+  }
+
   private restartRecoveryAfterOutputOverflow(
     pane: PaneRecord,
     reseedReason: "output-overflow" | "layout-overflow",
@@ -3078,7 +3144,10 @@ export class SessionChannel {
     if (failureReason !== "held-after-failures") {
       pane.failedRecoveries += 1;
       pane.heldWhy =
-        recovery.collectorFailureReason === "capture-byte-cap" ? "too-large" : "failed";
+        recovery.collectorFailureReason === "capture-byte-cap" ||
+        recovery.collectorFailureReason === "capture-line-cap"
+          ? "too-large"
+          : "failed";
       const repeats = pane.failedRecoveries - RECOVERY_HOLD_AFTER_FAILURES;
       if (repeats >= 0)
         pane.recoveryHoldUntilMs =
@@ -3232,6 +3301,7 @@ export class SessionChannel {
           if (cleared) {
             pane.failedRecoveries = 0;
             pane.recoveryHoldUntilMs = 0;
+            pane.captureHistoryRows = null;
           }
           // A quiet native clear writes no PTY bytes. Reuse the ordered seed path.
           if (cleared && !this.recoveries.has(pane.runtimeId)) {
@@ -4495,6 +4565,7 @@ export class SessionChannel {
         snapshotLayoutGeneration: 0,
         failedRecoveries: 0,
         recoveryHoldUntilMs: 0,
+        captureHistoryRows: null,
         heldWhy: "failed",
       };
       this.panesByRuntime.set(record.runtimeId, record);

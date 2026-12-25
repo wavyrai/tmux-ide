@@ -156,6 +156,8 @@ export type TerminalReplicaInterpreterOperation =
       readonly historyLimit?: number;
       /** Actual captured retention can exceed the native limit after reflow. */
       readonly historySize?: number;
+      /** The most history rows the capture asked for, when not all of them. */
+      readonly historyRows?: number;
       /** Raw tmux pane dimensions at which capture bytes were painted. */
       readonly nativeCols?: number;
       readonly nativeRows?: number;
@@ -572,6 +574,9 @@ export class TerminalReplicaInterpreter {
         replacement.setAuthoritativeCursor(operation.cursor.x, operation.cursor.y);
         if (nativeCols !== operation.cols || nativeRows !== operation.rows)
           replacement.resize(operation.cols, operation.rows);
+        // The capture held the newest rows only.
+        if (!operation.native && (operation.historySize ?? 0) > (operation.historyRows ?? Infinity))
+          replacement.setHistorySize?.(operation.historySize!);
         if (operation.validateBeforeCommit && !operation.validateBeforeCommit()) {
           replacement.dispose();
           operation.onInvalidated?.();

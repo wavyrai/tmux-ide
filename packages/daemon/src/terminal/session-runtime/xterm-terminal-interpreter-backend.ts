@@ -513,6 +513,10 @@ export class XtermTerminalInterpreterBackend implements TerminalInterpreterBacke
     buffer.y = Math.max(0, Math.min(y, this.#terminal.rows - 1));
   }
 
+  setHistorySize(size: number): void {
+    this.#setOmittedHistory(Math.max(0, size - (this.#normalBuffer()?.ybase ?? size)));
+  }
+
   setAuthoritativeWraparound(enabled: boolean): void {
     const core = (
       this.#terminal as unknown as {

@@ -34614,6 +34614,51 @@ var init_tmux_window_link_guard = __esm({
   }
 });
 
+// packages/daemon/src/terminal/mirror/drain-watch.ts
+function watchDrain(options) {
+  const first = options.channelBytes();
+  let last = first;
+  let ticks = 0;
+  let silent = 0;
+  let ended = false;
+  let cancel = options.schedule(tick, TICK_MS2);
+  function tick() {
+    if (ended) return;
+    const bytes2 = options.channelBytes();
+    ticks += 1;
+    silent = bytes2 === last ? silent + 1 : 0;
+    last = bytes2;
+    if (silent < SILENT_TICKS && ticks < TOTAL_TICKS) {
+      cancel = options.schedule(tick, TICK_MS2);
+      return;
+    }
+    ended = true;
+    logger.warn("terminal-mirror", "a tmux reply did not end; closing its control channel", {
+      session: options.session,
+      request: options.request,
+      why: silent >= SILENT_TICKS ? "silent" : "too long",
+      waitedMs: ticks * TICK_MS2,
+      channelBytes: bytes2 - first,
+      ...options.replyBytes ? { replyBytes: options.replyBytes() } : {}
+    });
+    options.onStuck();
+  }
+  return () => {
+    ended = true;
+    cancel();
+  };
+}
+var TICK_MS2, SILENT_TICKS, TOTAL_TICKS;
+var init_drain_watch = __esm({
+  "packages/daemon/src/terminal/mirror/drain-watch.ts"() {
+    "use strict";
+    init_log();
+    TICK_MS2 = 5e3;
+    SILENT_TICKS = 3;
+    TOTAL_TICKS = 12;
+  }
+});
+
 // packages/daemon/src/terminal/mirror/flow-ledger.ts
 var FlowLedger;
 var init_flow_ledger = __esm({
@@ -35041,7 +35086,7 @@ function defaultMirrorPaneId() {
 function defaultMirrorWindowId() {
   return `window.mirror.${randomBytes3(8).toString("hex")}`;
 }
-var TMUX_SERVER_HOSTNAME, STRUCTURAL_NOTIFICATIONS, NATIVE_CLIENT_NOTIFICATIONS, NATIVE_CLIENT_SUBSCRIPTION, AGENT_STATE_SUBSCRIPTION, SYNC_DEBOUNCE_MS, DISPLAY_NAME_SYNC_INTERVAL_MS, RECOVERY_COMMAND_DEADLINE_MS, RECOVERY_NO_PROGRESS_DEADLINE_MS, RECOVERY_ABSOLUTE_DEADLINE_MS, RECOVERY_MAX_ATTEMPTS, LAYOUT_HOLD_PANE_MAX_BYTES, LAYOUT_HOLD_PANE_MAX_RECORDS, RECOVERY_HOLD_AFTER_FAILURES, RECOVERY_HOLD_BASE_MS, RECOVERY_HOLD_MAX_MS, MAX_QUEUED_SNAPSHOTS, RECOVERY_CAPTURE_MAX_BYTES, RECOVERY_CAPTURE_MAX_LINES, RECOVERY_CURSOR_MAX_BYTES, NATIVE_SEED_FALLBACK_COLS, NATIVE_HISTORY_PIECE_LIMITS, RECOVERY_CURSOR_PROBE_FORMAT, FAILED_RESEED_RESULT, SplitLayoutPublicationPending, SessionChannel;
+var TMUX_SERVER_HOSTNAME, STRUCTURAL_NOTIFICATIONS, NATIVE_CLIENT_NOTIFICATIONS, NATIVE_CLIENT_SUBSCRIPTION, AGENT_STATE_SUBSCRIPTION, SYNC_DEBOUNCE_MS, DISPLAY_NAME_SYNC_INTERVAL_MS, RECOVERY_COMMAND_DEADLINE_MS, RECOVERY_NO_PROGRESS_DEADLINE_MS, RECOVERY_ABSOLUTE_DEADLINE_MS, RECOVERY_MAX_ATTEMPTS, LAYOUT_HOLD_PANE_MAX_BYTES, LAYOUT_HOLD_PANE_MAX_RECORDS, RECOVERY_HOLD_AFTER_FAILURES, RECOVERY_HOLD_BASE_MS, RECOVERY_HOLD_MAX_MS, MAX_QUEUED_SNAPSHOTS, RECOVERY_CAPTURE_MAX_BYTES, RECOVERY_CAPTURE_MAX_LINES, RECOVERY_CURSOR_MAX_BYTES, RECOVERY_REDUCED_HISTORY_ROWS, NATIVE_SEED_FALLBACK_COLS, NATIVE_HISTORY_PIECE_LIMITS, RECOVERY_CURSOR_PROBE_FORMAT, FAILED_RESEED_RESULT, SplitLayoutPublicationPending, SessionChannel;
 var init_session_channel = __esm({
   "packages/daemon/src/terminal/mirror/session-channel.ts"() {
     "use strict";
@@ -35061,6 +35106,7 @@ var init_session_channel = __esm({
     init_live_session_identity();
     init_window_link_authority();
     init_tmux_window_link_guard();
+    init_drain_watch();
     init_flow_ledger();
     init_fleet_facts_trigger();
     init_pane_feed();
@@ -35100,6 +35146,7 @@ var init_session_channel = __esm({
     RECOVERY_CAPTURE_MAX_BYTES = 16 * 1024 * 1024;
     RECOVERY_CAPTURE_MAX_LINES = RECOVERY_CAPTURE_MAX_BYTES / 64;
     RECOVERY_CURSOR_MAX_BYTES = 1024;
+    RECOVERY_REDUCED_HISTORY_ROWS = 256;
     NATIVE_SEED_FALLBACK_COLS = 512;
     NATIVE_HISTORY_PIECE_LIMITS = {
       maxBytes: RECOVERY_CAPTURE_MAX_BYTES,
@@ -36092,8 +36139,13 @@ var init_session_channel = __esm({
       nativeSeedHistoryRowsFor(pane) {
         const size = this.layoutSizeFor(pane.runtimeId);
         const rows = size ? nativeSeedHistoryRows(size.cols, size.rows) : nativeSeedHistoryRows(NATIVE_SEED_FALLBACK_COLS, 1);
+        return Math.min(rows, this.captureHistoryRowsFor(pane) ?? rows);
+      }
+      /** History rows a text capture of this pane asks for; undefined for all of them. */
+      captureHistoryRowsFor(pane) {
         const limit = this.opts.historyLines;
-        return limit === void 0 ? rows : Math.min(limit, rows);
+        const reduced = pane.captureHistoryRows;
+        return reduced === null ? limit : Math.min(reduced, limit ?? reduced);
       }
       /**
        * #873: read history rows `endRow - rows .. endRow - 1` (tmux's numbers,
@@ -36394,7 +36446,13 @@ var init_session_channel = __esm({
           lease.cancelFence?.();
           void this.io.dispose();
         };
-        lease.cancelFence = this.scheduleRecovery(failed, RECOVERY_ABSOLUTE_DEADLINE_MS);
+        lease.cancelFence = watchDrain({
+          session: this.opts.session,
+          request: "snapshot-commands",
+          channelBytes: () => this.io.receivedBytes?.() ?? 0,
+          schedule: (callback, delayMs) => this.scheduleRecovery(callback, delayMs),
+          onStuck: failed
+        });
         const done = (reply) => {
           if (this.snapshotActive !== lease) return;
           if (!reply.ok || reply.lines.length !== 1 || reply.lines[0] !== token2) {
@@ -36880,7 +36938,7 @@ var init_session_channel = __esm({
         }
         const sentinel = (kind) => `display-message -p -l -t ${pane.runtimeId} "%tmux-ide-atomic-v1 ${nonce} ${kind}"`;
         const observerCommands = safeObserver ? ` ; ${boundedTmuxInteractionAppendCommand(observer.bufferName, observer.record)} ; wait-for -S ${observer.signalChannel}` : "";
-        const body = `set-option -po -t ${pane.runtimeId} ${INTERNAL_READ_OPERATION_OPTION} ${internalReadMarker} ; ${sentinel("start")} ; capture-pane -p ${nativeCapture ? "-R" : "-e -J"} -S -${nativeCapture ? this.nativeSeedHistoryRowsFor(pane) : this.opts.historyLines ?? ""} -t ${pane.runtimeId} ; ${sentinel("capture-end")}` + (dualCapture ? ` ; capture-pane -p -e -J -S -${this.opts.historyLines ?? ""} -t ${pane.runtimeId} ; ${sentinel("ansi-capture-end")}` : "") + ` ; display-message -p -t ${pane.runtimeId} "${RECOVERY_CURSOR_PROBE_FORMAT}" ; ${sentinel("cursor-end")} ; refresh-client -A ${tmuxSingleQuote(`${pane.runtimeId}:continue`)}` + observerCommands + ` ; if-shell -t ${pane.runtimeId} -F "#{==:#{${INTERNAL_READ_OPERATION_OPTION}},${internalReadMarker}}" ` + tmuxSingleQuote(`set-option -pu -t ${pane.runtimeId} ${INTERNAL_READ_OPERATION_OPTION}`) + ` ${tmuxSingleQuote(`${sentinel("marker-rejected")}`)} ; ${sentinel("status-ok")} ; set-option -pu -t ${pane.runtimeId} ${hookName} ; ${sentinel("complete")}`;
+        const body = `set-option -po -t ${pane.runtimeId} ${INTERNAL_READ_OPERATION_OPTION} ${internalReadMarker} ; ${sentinel("start")} ; capture-pane -p ${nativeCapture ? "-R" : "-e -J"} -S -${nativeCapture ? this.nativeSeedHistoryRowsFor(pane) : this.captureHistoryRowsFor(pane) ?? ""} -t ${pane.runtimeId} ; ${sentinel("capture-end")}` + (dualCapture ? ` ; capture-pane -p -e -J -S -${this.captureHistoryRowsFor(pane) ?? ""} -t ${pane.runtimeId} ; ${sentinel("ansi-capture-end")}` : "") + ` ; display-message -p -t ${pane.runtimeId} "${RECOVERY_CURSOR_PROBE_FORMAT}" ; ${sentinel("cursor-end")} ; refresh-client -A ${tmuxSingleQuote(`${pane.runtimeId}:continue`)}` + observerCommands + ` ; if-shell -t ${pane.runtimeId} -F "#{==:#{${INTERNAL_READ_OPERATION_OPTION}},${internalReadMarker}}" ` + tmuxSingleQuote(`set-option -pu -t ${pane.runtimeId} ${INTERNAL_READ_OPERATION_OPTION}`) + ` ${tmuxSingleQuote(`${sentinel("marker-rejected")}`)} ; ${sentinel("status-ok")} ; set-option -pu -t ${pane.runtimeId} ${hookName} ; ${sentinel("complete")}`;
         this.input.flush();
         const invoke = (reply) => {
           if (settled || !this.snapshotLeaseCurrent(lease)) {
@@ -36900,6 +36958,7 @@ var init_session_channel = __esm({
           }
           lease.wireNonce = nonce;
           this.observedPaused.delete(pane.runtimeId);
+          const askedRows = pane.captureHistoryRows;
           const armed = this.io.armAtomicPaneSnapshotCollector(
             {
               nonce,
@@ -36909,12 +36968,14 @@ var init_session_channel = __esm({
               maxCursorBytes: RECOVERY_CURSOR_MAX_BYTES,
               observerCommandCount: safeObserver ? 2 : 0,
               dualCapture,
-              onDrained: (reason) => {
+              onDrained: (reason, replyBytes) => {
                 if (lease.wireNonce === nonce) lease.wireNonce = null;
                 if (reason === "channel-exit") {
                   lease.retry = false;
                   return;
                 }
+                if (reason === "fence" && replyBytes > RECOVERY_CAPTURE_MAX_BYTES && pane.captureHistoryRows === askedRows)
+                  this.captureLessOf(pane);
                 this.releaseSnapshotLease(lease);
               },
               onProgress: (progress) => this.noteAtomicCollectorProgress(recovery, nonce, progress),
@@ -36940,6 +37001,8 @@ var init_session_channel = __esm({
                 observerEmitted = result2.observerEmissionObserved && safeObserver;
                 cleanupHook();
                 if (settled) return;
+                if (result2.failureReason === "capture-byte-cap" || result2.failureReason === "capture-line-cap")
+                  this.captureWasTooLarge(pane, recovery);
                 if (!result2.ok || !participantsExact() || result2.cursorLine === null) {
                   fail5(result2.statusObserved);
                   return;
@@ -36981,7 +37044,7 @@ var init_session_channel = __esm({
                   sub,
                   epoch,
                   events: sub.feed.cursorReply(epoch, result2.cursorLine, fallbackSize).map(
-                    (event) => event.type === "seed" && sub.nativeBootstrap && !nativeCapture ? { ...event, requiresNativeRecapture: true } : event
+                    (event) => event.type === "seed" && sub.nativeBootstrap && !nativeCapture ? { ...event, requiresNativeRecapture: true } : event.type === "cursor" && askedRows !== null ? { ...event, historyRows: askedRows } : event
                   )
                 }));
                 if (!participantsExact() || deliveries.some(({ events }) => events.length === 0)) {
@@ -37091,6 +37154,29 @@ var init_session_channel = __esm({
         this.observeRecovery(pane, recovery, "converged", null);
         if (recovery.lease) this.retireSnapshotLease(recovery.lease);
       }
+      /** A capture was too large: ask for less, or say so when there is no less. */
+      captureLessOf(pane) {
+        if (pane.captureHistoryRows === 0) {
+          pane.heldWhy = "too-large";
+          return;
+        }
+        pane.failedRecoveries = 0;
+        pane.recoveryHoldUntilMs = 0;
+        pane.captureHistoryRows = pane.captureHistoryRows === null ? Math.min(RECOVERY_REDUCED_HISTORY_ROWS, this.opts.historyLines ?? Infinity) : 0;
+      }
+      /** The next try asks for less; a screen too large on its own fails the pane. */
+      captureWasTooLarge(pane, recovery) {
+        if (this.recoveryPane(recovery) !== pane) return;
+        if (pane.captureHistoryRows === 0) {
+          this.failRecovery(recovery, "command-error");
+          return;
+        }
+        this.captureLessOf(pane);
+        recovery.cancelNoProgressDeadline?.();
+        recovery.cancelNoProgressDeadline = null;
+        recovery.cancelAbsoluteDeadline?.();
+        recovery.cancelAbsoluteDeadline = null;
+      }
       restartRecoveryAfterOutputOverflow(pane, reseedReason) {
         const recovery = this.recoveries.get(pane.runtimeId);
         if (recovery) this.retrySnapshot(recovery);
@@ -37101,7 +37187,7 @@ var init_session_channel = __esm({
         if (!pane) return;
         if (failureReason !== "held-after-failures") {
           pane.failedRecoveries += 1;
-          pane.heldWhy = recovery.collectorFailureReason === "capture-byte-cap" ? "too-large" : "failed";
+          pane.heldWhy = recovery.collectorFailureReason === "capture-byte-cap" || recovery.collectorFailureReason === "capture-line-cap" ? "too-large" : "failed";
           const repeats = pane.failedRecoveries - RECOVERY_HOLD_AFTER_FAILURES;
           if (repeats >= 0)
             pane.recoveryHoldUntilMs = this.recoveryNowMs() + Math.min(RECOVERY_HOLD_MAX_MS, RECOVERY_HOLD_BASE_MS * 2 ** repeats);
@@ -37212,6 +37298,7 @@ var init_session_channel = __esm({
               if (cleared) {
                 pane.failedRecoveries = 0;
                 pane.recoveryHoldUntilMs = 0;
+                pane.captureHistoryRows = null;
               }
               if (cleared && !this.recoveries.has(pane.runtimeId)) {
                 for (const sub of pane.subs)
@@ -38159,6 +38246,7 @@ var init_session_channel = __esm({
             snapshotLayoutGeneration: 0,
             failedRecoveries: 0,
             recoveryHoldUntilMs: 0,
+            captureHistoryRows: null,
             heldWhy: "failed"
           };
           this.panesByRuntime.set(record2.runtimeId, record2);
@@ -44526,7 +44614,7 @@ function waitForExit(proc, timeoutMs) {
     proc.once("exit", onExit);
   });
 }
-var NATIVE_VIEWER_PRIMITIVES, ATOMIC_CAPTURE_BYTE_HARD_CAP, ATOMIC_CAPTURE_LINE_HARD_CAP, ATOMIC_CURSOR_BYTE_HARD_CAP, ControlChannelCore, KITTY_GRAPHICS_SETUP, MINIMUM_HISTORY_LIMIT, DEFAULT_PAUSE_AFTER_SECONDS, MirrorControlChannel;
+var NATIVE_VIEWER_PRIMITIVES, ATOMIC_CAPTURE_BYTE_HARD_CAP, ATOMIC_CAPTURE_LINE_HARD_CAP, ATOMIC_CURSOR_BYTE_HARD_CAP, RETIRED_ROW_BYTES, ControlChannelCore, KITTY_GRAPHICS_SETUP, MINIMUM_HISTORY_LIMIT, DEFAULT_PAUSE_AFTER_SECONDS, MirrorControlChannel;
 var init_control_channel = __esm({
   "packages/daemon/src/terminal/mirror/control-channel.ts"() {
     "use strict";
@@ -44536,6 +44624,7 @@ var init_control_channel = __esm({
     init_native_operation_command();
     init_native_operation_reply();
     init_control2();
+    init_drain_watch();
     NATIVE_VIEWER_PRIMITIVES = /* @__PURE__ */ new Set([
       "send-keys",
       "capture-pane",
@@ -44547,6 +44636,7 @@ var init_control_channel = __esm({
     ATOMIC_CAPTURE_BYTE_HARD_CAP = 16 * 1024 * 1024;
     ATOMIC_CAPTURE_LINE_HARD_CAP = ATOMIC_CAPTURE_BYTE_HARD_CAP / 64;
     ATOMIC_CURSOR_BYTE_HARD_CAP = 1024;
+    RETIRED_ROW_BYTES = 64 * 1024;
     ControlChannelCore = class {
       constructor(handlers, nowMicros) {
         this.handlers = handlers;
@@ -44556,6 +44646,7 @@ var init_control_channel = __esm({
       nowMicros;
       buffer = "";
       droppingOversizedReplyLine = false;
+      received = 0;
       bufferReceivedAtMicros = null;
       inReply = false;
       currentReplyNum = null;
@@ -44703,6 +44794,27 @@ var init_control_channel = __esm({
         collector.spec.onSettled(result2);
         return true;
       }
+      /**
+       * tmux ends a block with the number and flags it began with. A captured row
+       * can read like the end of another block; it is a row, not an end.
+       */
+      parse(line) {
+        const event = parseControlLine(line, this.inReply);
+        return this.inReply && (event.kind === "end" || event.kind === "error") && (event.num !== this.currentReplyNum || event.flags !== this.currentReplyFlags) ? { kind: "reply-line", line } : event;
+      }
+      /** Stop a capture at its cap: the rest is dropped as it arrives. */
+      overflowAtomicCollector(collector, reason) {
+        collector.failureReason ??= reason;
+        this.retireAtomicPaneSnapshotCollector(collector.spec.nonce, reason);
+      }
+      /** Bytes received so far, of every kind. */
+      get receivedBytes() {
+        return this.received;
+      }
+      /** Bytes of the retired collector's own reply, dropped so far. */
+      get retiredReplyBytes() {
+        return this.atomicCollector?.retired ? this.atomicCollector.totalBytes : 0;
+      }
       /** Caller has validated the separate ordinary command's exact fence reply. */
       releaseRetiredCollector(nonce) {
         const collector = this.atomicCollector;
@@ -44713,7 +44825,7 @@ var init_control_channel = __esm({
       }
       notifyAtomicDrained(collector, reason) {
         try {
-          collector.spec.onDrained?.(reason);
+          collector.spec.onDrained?.(reason, collector.totalBytes);
         } catch {
           this.failRetiredDrain("snapshot drain callback failed");
         }
@@ -44728,19 +44840,10 @@ var init_control_channel = __esm({
       consumeRetiredSnapshotLine(line) {
         const collector = this.atomicCollector;
         if (!collector?.retired) return false;
-        const event = parseControlLine(line, this.inReply);
+        const event = this.parse(line);
         if (this.inReply && this.currentReplyFlags === 0) {
           collector.totalBytes += Buffer.byteLength(line, "latin1") + 1;
-          collector.totalLines += 1;
-          if (collector.totalBytes > collector.spec.maxCaptureBytes + 64 * 1024 || collector.totalLines > collector.spec.maxCaptureLines + 64) {
-            this.failRetiredDrain("retired snapshot drain exceeded bounds");
-            return true;
-          }
           if (event.kind === "end" || event.kind === "error") {
-            if (event.flags !== 0 || event.num !== this.currentReplyNum) {
-              this.failRetiredDrain("invalid retired snapshot framing");
-              return true;
-            }
             this.inReply = false;
             this.currentReplyNum = null;
             this.currentReplyFlags = null;
@@ -44769,8 +44872,11 @@ var init_control_channel = __esm({
       }
       feed(chunk, receivedAtMicros) {
         if (this.failed) return;
+        this.received += chunk.length;
         if (this.droppingOversizedReplyLine) {
           const newline = chunk.indexOf("\n");
+          if (this.atomicCollector?.retired && this.currentReplyFlags === 0)
+            this.atomicCollector.totalBytes += newline < 0 ? chunk.length : newline + 1;
           if (newline < 0) return;
           chunk = chunk.slice(newline + 1);
           this.droppingOversizedReplyLine = false;
@@ -44791,10 +44897,23 @@ var init_control_channel = __esm({
             return;
           }
         }
-        if (this.atomicCollector?.retired && this.buffer.length > this.atomicCollector.spec.maxCaptureBytes + 64 * 1024) {
-          this.buffer = "";
-          this.failRetiredDrain("retired snapshot partial line exceeded bounds");
-          return;
+        const collector = this.atomicCollector;
+        if (collector && this.buffer.length > RETIRED_ROW_BYTES) {
+          const limit = collector.spec.maxCaptureBytes + 64 * 1024;
+          const row = this.inReply && this.currentReplyFlags === 0;
+          if (row && (collector.retired || collector.started && this.buffer.length > limit)) {
+            if (!collector.retired) this.overflowAtomicCollector(collector, "capture-byte-cap");
+            if (collector.retired) collector.totalBytes += this.buffer.length;
+            this.buffer = "";
+            this.bufferReceivedAtMicros = null;
+            this.droppingOversizedReplyLine = true;
+            return;
+          }
+          if (collector.retired && this.buffer.length > limit) {
+            this.buffer = "";
+            this.failRetiredDrain("retired snapshot partial line exceeded bounds");
+            return;
+          }
         }
         const head4 = this.currentBudget();
         const partialLimit = head4 ? Math.max(head4.limits.maxBytes, this.buffer.startsWith("%") ? 1024 : 0) : 0;
@@ -44845,7 +44964,7 @@ var init_control_channel = __esm({
       }
       handleLine(line, receivedAtMicros) {
         if (this.consumeAtomicPaneSnapshotLine(line)) return;
-        const event = parseControlLine(line, this.inReply);
+        const event = this.parse(line);
         const timing = receivedAtMicros !== null && this.nowMicros ? Object.freeze({
           receivedAtMicros,
           parsedAtMicros: this.nowMicros()
@@ -45021,7 +45140,7 @@ var init_control_channel = __esm({
           collector.failureReason ??= "capture-byte-cap";
         if (collector.spec.kind === "pause") return this.consumeOwnedPauseLine(line, token2);
         const shift = collector.spec.dualCapture ? 2 : 0;
-        const guard = parseControlLine(line, this.inReply);
+        const guard = this.parse(line);
         if (guard.kind === "begin") {
           if (guard.flags !== 0 || this.inReply) collector.failureReason ??= "sentinel-order";
           this.inReply = true;
@@ -45085,14 +45204,14 @@ var init_control_channel = __esm({
         collector.blockContentCount += 1;
         if (collector.blockOrdinal === 1 || shift && collector.blockOrdinal === 3) {
           collector.captureBytes += Buffer.byteLength(line, "latin1") + 1;
-          if (collector.captureBytes > collector.spec.maxCaptureBytes)
-            collector.failureReason ??= "capture-byte-cap";
-          if (collector.captureLines.length + collector.ansiCaptureLines.length >= collector.spec.maxCaptureLines)
-            collector.failureReason ??= "capture-line-cap";
-          else
-            (collector.blockOrdinal === 1 ? collector.captureLines : collector.ansiCaptureLines).push(
-              line
-            );
+          const tooLong = collector.captureLines.length + collector.ansiCaptureLines.length >= collector.spec.maxCaptureLines;
+          if (tooLong || collector.captureBytes > collector.spec.maxCaptureBytes) {
+            this.overflowAtomicCollector(collector, tooLong ? "capture-line-cap" : "capture-byte-cap");
+            return true;
+          }
+          (collector.blockOrdinal === 1 ? collector.captureLines : collector.ansiCaptureLines).push(
+            line
+          );
           this.reportAtomicPaneSnapshotProgress(collector);
           return true;
         }
@@ -45154,7 +45273,7 @@ var init_control_channel = __esm({
       }
       consumeOwnedPauseLine(line, token2) {
         const collector = this.atomicCollector;
-        const guard = parseControlLine(line, this.inReply);
+        const guard = this.parse(line);
         if (guard.kind === "begin") {
           if (guard.flags !== 0 || this.inReply || !Number.isSafeInteger(guard.num) || guard.num < 0)
             collector.failureReason ??= "sentinel-order";
@@ -45510,14 +45629,15 @@ var init_control_channel = __esm({
         const owner = {
           nonce: spec.nonce,
           timer: null,
-          drainTimer: null,
+          request: spec.kind === "pause" ? "pause" : "capture",
+          cancelDrain: null,
           retiring: false,
           completed: false
         };
         const clear = () => {
           if (owner.timer) clearTimeout(owner.timer);
-          if (owner.drainTimer) clearTimeout(owner.drainTimer);
-          owner.timer = owner.drainTimer = null;
+          owner.cancelDrain?.();
+          owner.timer = owner.cancelDrain = null;
           if (this.atomicCollectorOwner === owner) this.atomicCollectorOwner = null;
         };
         const wrapped = {
@@ -45536,9 +45656,9 @@ var init_control_channel = __esm({
             }
             spec.onSettled(result2);
           },
-          onDrained: (reason) => {
+          onDrained: (reason, replyBytes) => {
             clear();
-            spec.onDrained?.(reason);
+            spec.onDrained?.(reason, replyBytes);
           }
         };
         if (!this.core.armAtomicPaneSnapshotCollector(wrapped)) return false;
@@ -45568,8 +45688,18 @@ var init_control_channel = __esm({
             void this.dispose();
           }
         };
-        owner.drainTimer = setTimeout(() => abort("retired snapshot drain timed out"), 5e3);
-        owner.drainTimer.unref?.();
+        owner.cancelDrain = watchDrain({
+          session: this.opts.session,
+          request: owner.request,
+          channelBytes: () => this.core.receivedBytes,
+          replyBytes: () => this.core.retiredReplyBytes,
+          schedule: (callback, delayMs) => {
+            const timer = setTimeout(callback, delayMs);
+            timer.unref?.();
+            return () => clearTimeout(timer);
+          },
+          onStuck: () => abort("retired snapshot drain timed out")
+        });
         try {
           this.core.retireAtomicPaneSnapshotCollector(nonce, reason);
           settle?.();
@@ -45599,6 +45729,9 @@ var init_control_channel = __esm({
         proc.stdin.write(`${cmd}
 `);
       }
+      receivedBytes() {
+        return this.core.receivedBytes;
+      }
       get inputErrorCount() {
         return this.core.inputErrorCount;
       }
@@ -45614,7 +45747,7 @@ var init_control_channel = __esm({
         this.retireNativeViewer();
         const collectorOwner = this.atomicCollectorOwner;
         if (collectorOwner?.timer) clearTimeout(collectorOwner.timer);
-        if (collectorOwner?.drainTimer) clearTimeout(collectorOwner.drainTimer);
+        collectorOwner?.cancelDrain?.();
         const proc = this.proc;
         this.proc = null;
         if (!proc) return;
@@ -65413,6 +65546,9 @@ var init_xterm_terminal_interpreter_backend = __esm({
         buffer.x = Math.max(0, Math.min(x, this.#terminal.cols));
         buffer.y = Math.max(0, Math.min(y, this.#terminal.rows - 1));
       }
+      setHistorySize(size) {
+        this.#setOmittedHistory(Math.max(0, size - (this.#normalBuffer()?.ybase ?? size)));
+      }
       setAuthoritativeWraparound(enabled) {
         const core = this.#terminal._core;
         core.coreService.decPrivateModes.wraparound = enabled;
@@ -66858,6 +66994,8 @@ var init_terminal_replica_interpreter = __esm({
             replacement.setAuthoritativeCursor(operation.cursor.x, operation.cursor.y);
             if (nativeCols !== operation.cols || nativeRows !== operation.rows)
               replacement.resize(operation.cols, operation.rows);
+            if (!operation.native && (operation.historySize ?? 0) > (operation.historyRows ?? Infinity))
+              replacement.setHistorySize?.(operation.historySize);
             if (operation.validateBeforeCommit && !operation.validateBeforeCommit()) {
               replacement.dispose();
               operation.onInvalidated?.();
@@ -67932,6 +68070,7 @@ var init_terminal_replica_owner = __esm({
               native: reseed.native,
               historyLimit: event.historyLimit,
               historySize: event.historySize,
+              historyRows: event.historyRows,
               trace: reseed.trace,
               // tmux can retain an offscreen x after a non-reflow width shrink
               // (screen_resize_cursor), as well as x === cols for wrap pending.
@@ -68711,7 +68850,7 @@ function logDeliveryFault(client, reason, cause) {
     workspace: client.deliveryWorkspaceName
   });
 }
-var MAX_CANONICAL_REVISIONS, MAX_RAW_JOURNAL_BYTES, MAX_REPRESENTATION_CACHE_ENTRIES, MAX_REPRESENTATION_CACHE_BYTES, MAX_CLIENTS, HISTORY_FRAME_MAX_BYTES, MAX_PANES, MAX_PENDING_CANONICAL_CELLS, MAX_CONNECTIONS, BACKGROUND_CADENCE_MS, TERMINAL_DELIVERY_CONNECTION_UNACKED_BYTES, TERMINAL_DELIVERY_CONNECTION_HOLD_MS, TERMINAL_DELIVERY_CONNECTION_CONGESTED_MS, TERMINAL_DELIVERY_RESUME_HOLD_MS, TERMINAL_DELIVERY_MAX_RESUME_BASES, TERMINAL_DELIVERY_RESUME_BYTES_PER_CELL, TERMINAL_DELIVERY_MAX_RESUME_BYTES, TERMINAL_DELIVERY_PROOF_CELLS, TERMINAL_DELIVERY_MAX_PATCH_CELLS, DeferredProjectionEncoding, DeferredSeedEncoding, ExactSemanticRepresentationSelectionError, TerminalDeliveryRepresentationSelectionError, TerminalDeliveryPreaccountLimitError, SessionRuntimeTerminalDeliveryHub;
+var MAX_CANONICAL_REVISIONS, MAX_RAW_JOURNAL_BYTES, MAX_REPRESENTATION_CACHE_ENTRIES, MAX_REPRESENTATION_CACHE_BYTES, MAX_CLIENTS, HISTORY_FRAME_MAX_BYTES, MAX_PANES, MAX_OPEN_PANES, MAX_PENDING_CANONICAL_CELLS, MAX_CONNECTIONS, BACKGROUND_CADENCE_MS, TERMINAL_DELIVERY_CONNECTION_UNACKED_BYTES, TERMINAL_DELIVERY_CONNECTION_HOLD_MS, TERMINAL_DELIVERY_CONNECTION_CONGESTED_MS, TERMINAL_DELIVERY_RESUME_HOLD_MS, TERMINAL_DELIVERY_MAX_RESUME_BASES, TERMINAL_DELIVERY_RESUME_BYTES_PER_CELL, TERMINAL_DELIVERY_MAX_RESUME_BYTES, TERMINAL_DELIVERY_PROOF_CELLS, TERMINAL_DELIVERY_MAX_PATCH_CELLS, DeferredProjectionEncoding, DeferredSeedEncoding, ExactSemanticRepresentationSelectionError, TerminalDeliveryRepresentationSelectionError, TerminalDeliveryPreaccountLimitError, SessionRuntimeTerminalDeliveryHub;
 var init_terminal_delivery_hub = __esm({
   "packages/daemon/src/terminal/session-runtime/terminal-delivery-hub.ts"() {
     "use strict";
@@ -68734,6 +68873,7 @@ var init_terminal_delivery_hub = __esm({
     MAX_CLIENTS = 64;
     HISTORY_FRAME_MAX_BYTES = 128 * 1024;
     MAX_PANES = 32;
+    MAX_OPEN_PANES = 3;
     MAX_PENDING_CANONICAL_CELLS = 1e6;
     MAX_CONNECTIONS = MAX_CLIENTS * MAX_PANES;
     BACKGROUND_CADENCE_MS = 100;
@@ -68866,7 +69006,10 @@ var init_terminal_delivery_hub = __esm({
         this.#pendingClients.set(key2, { clientId, paneId: semanticPaneId3 });
         try {
           let pane;
+          let tried = 0;
           do {
+            if (tried++ === MAX_OPEN_PANES)
+              throw new Error("Terminal pane kept ending while it was opened");
             pane = initialVisibility === "hidden" ? this.#paneFor(semanticPaneId3) : await this.#ensurePane(semanticPaneId3);
           } while (this.#panes.get(semanticPaneId3) !== pane && !this.#closed);
           if (this.#closed) throw new Error("Terminal delivery hub is closed");
