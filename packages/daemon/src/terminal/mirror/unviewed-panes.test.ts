@@ -23,12 +23,16 @@ class RefusingChannel extends SimulatedChannel {
 }
 
 async function rig(Channel = SimulatedChannel) {
+  const state = fixtureState();
+  const answer = fixtureAutoReply(state);
+  // A capture gets an empty answer: it fails, but later replies stay in step.
+  const answerAll = (command: string) => answer(command) ?? [];
   const timers: { run: () => void; delayMs: number; cancelled: boolean }[] = [];
   const syncs: (() => void)[] = [];
   let sim!: SimulatedChannel;
   const channel = new SessionChannel({
     session: FIXTURE.session,
-    createIo: (handlers) => (sim = new Channel(handlers, fixtureAutoReply(fixtureState()))),
+    createIo: (handlers) => (sim = new Channel(handlers, answerAll)),
     scheduleSync: (callback) => {
       syncs.push(callback);
       return () => {};
@@ -43,7 +47,17 @@ async function rig(Channel = SimulatedChannel) {
   const elapse = () => {
     for (const timer of timers.splice(0)) if (!timer.cancelled) timer.run();
   };
-  return { channel, sim, timers, syncs, elapse };
+  /** Runs a sync that a notification asked for, to its end. */
+  const sync = async () => {
+    sim.feedLines("%subscription-changed tmux-ide-pane-name $1 @1 0 %2 : new title zsh");
+    const lists = () => sim.written.filter((command) => command.startsWith("list-panes -s"));
+    const listed = lists().length;
+    expect(syncs.length).toBeGreaterThan(0);
+    syncs.splice(0).forEach((run) => run());
+    await vi.waitFor(() => expect(lists().length).toBeGreaterThan(listed));
+    await new Promise((resolve) => setImmediate(resolve));
+  };
+  return { channel, sim, state, timers, syncs, sync, elapse };
 }
 
 describe("panes nobody views (#1062)", () => {
@@ -63,17 +77,11 @@ describe("panes nobody views (#1062)", () => {
   });
 
   it("works on when tmux refuses the pause, without asking again and again", async () => {
-    const { channel, sim, syncs, elapse } = await rig(RefusingChannel);
+    const { channel, sim, sync, elapse } = await rig(RefusingChannel);
     // %1 only: the fixture forgets %3's stamp, so %3 is a new pane at every sync.
     const asked = () => pauses(sim.written).filter((command) => command.includes("%1:pause"));
     expect(asked()).toHaveLength(1);
-    sim.feedLines("%subscription-changed tmux-ide-pane-name $1 @1 0 %2 : new title zsh");
-    const lists = () => sim.written.filter((command) => command.startsWith("list-panes -s"));
-    const listed = lists().length;
-    expect(syncs.length).toBeGreaterThan(0);
-    syncs.splice(0).forEach((run) => run());
-    await vi.waitFor(() => expect(lists().length).toBeGreaterThan(listed));
-    await new Promise((resolve) => setImmediate(resolve));
+    await sync();
     expect(asked()).toHaveLength(1);
     sim.output("%1", "unviewed");
     const from = sim.written.length;
@@ -115,17 +123,68 @@ describe("panes nobody views (#1062)", () => {
     await channel.dispose();
   });
 
-  it("reads names again when an unviewed pane's name changes, not for a viewed one", async () => {
+  it("keeps a viewed pane and one in its wait running through a sync", async () => {
+    const { channel, sim, sync, elapse } = await rig();
+    channel.subscribePane("pane.alpha", () => {});
+    const beta = channel.subscribePane("pane.beta", () => {});
+    beta.close();
+    const from = sim.written.length;
+    const asked = (pane: string) =>
+      pauses(sim.written.slice(from)).filter((command) => command.includes(`'${pane}:pause'`));
+    await sync();
+    // The sync did pause what was due: %3 is a new pane at every sync.
+    expect(asked("%3")).toHaveLength(1);
+    expect(asked("%1")).toEqual([]);
+    expect(asked("%2")).toEqual([]);
+    elapse();
+    expect(asked("%1")).toEqual([]);
+    expect(asked("%2")).toHaveLength(1);
+    await channel.dispose();
+  });
+
+  it("asks nothing for a pane that closed during its wait", async () => {
+    const { channel, sim, state, sync, elapse } = await rig();
+    channel.subscribePane("pane.beta", () => {}).close();
+    state.truthRows = state.truthRows.filter((row) => !row.startsWith("%2"));
+    state.descriptorRows = state.descriptorRows.filter((row) => !row.startsWith("%2"));
+    await sync();
+    expect(channel.describe().panes.map((pane) => pane.semanticPaneId)).not.toContain("pane.beta");
+    const from = sim.written.length;
+    elapse();
+    expect(sim.written.slice(from).join()).not.toContain("%2:pause");
+    await channel.dispose();
+  });
+
+  it("drops the waits when the session goes", async () => {
+    const { channel, timers } = await rig();
+    channel.subscribePane("pane.alpha", () => {}).close();
+    expect(timers.map((timer) => timer.cancelled)).toEqual([false]);
+    await channel.dispose();
+    expect(timers.map((timer) => timer.cancelled)).toEqual([true]);
+  });
+
+  it("ends a pause of ours when a frozen viewer thaws, before its capture", async () => {
+    const { channel } = await rig();
+    const viewer = channel.subscribePane("pane.alpha", () => {});
+    viewer.freeze();
+    expect(channel.flowSnapshot().requested).toContain("pane.alpha");
+    viewer.thaw();
+    expect(channel.flowSnapshot().requested).not.toContain("pane.alpha");
+    await channel.dispose();
+  });
+
+  it("reads names again when any pane's name changes", async () => {
     const { channel, sim, syncs } = await rig();
     const change = (pane: string) =>
       sim.feedLines(`%subscription-changed tmux-ide-pane-name $1 @1 0 ${pane} : new title zsh`);
     syncs.splice(0).forEach((run) => run());
     await vi.waitFor(() => expect(syncs).toHaveLength(0));
     channel.subscribePane("pane.alpha", () => {});
-    change("%1");
-    expect(syncs).toHaveLength(0);
-    change("%2");
-    expect(syncs).toHaveLength(1);
+    for (const pane of ["%1", "%2"]) {
+      change(pane);
+      expect(syncs).toHaveLength(1);
+      syncs.splice(0).forEach((run) => run());
+    }
     await channel.dispose();
   });
 

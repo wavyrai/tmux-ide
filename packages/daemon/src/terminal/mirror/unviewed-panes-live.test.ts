@@ -145,6 +145,27 @@ describe.skipIf(!binary)("panes nobody views", () => {
     await layout.close();
   });
 
+  it("leave a viewed pane running when its window is split", async () => {
+    const viewed = createPane("split", "cat");
+    const layout = await mirror.subscribeLayout("split", () => {});
+    const [first] = await semanticPanes("split");
+    const { viewer } = await shown(ownerFor("split", first!));
+    const late = tmux("split-window", "-d", "-t", "split", "-P", "-F", "#{pane_id}", "cat");
+    await vi.waitFor(async () => expect(await semanticPanes("split")).toHaveLength(2));
+    await delay(300);
+    // The new size alone lets the pane go on. The first output causes a sync
+    // that changes no size, so the second shows whether that one paused it.
+    for (const text of ["hello", "again"]) {
+      observed.clear();
+      for (const pane of [viewed, late]) tmux("send-keys", "-t", pane, text, "Enter");
+      await vi.waitFor(() => expect(outputs(first!)).toBeGreaterThan(0));
+      await delay(300);
+      expect([...observed.keys()]).toEqual([first]);
+    }
+    await viewer.close();
+    await layout.close();
+  });
+
   it("a pane created later goes quiet too", async () => {
     createPane("later", "cat");
     const layout = await mirror.subscribeLayout("later", () => {});
@@ -164,15 +185,36 @@ describe.skipIf(!binary)("panes nobody views", () => {
     const layout = await mirror.subscribeLayout("titles", () => {});
     await semanticPanes("titles");
     const name = async () => (await mirror.describeSession("titles")).panes[0]!.displayName;
+    // Past the reads that follow the start: only the name's own notice is left.
+    await delay(1500);
     for (const title of ["building docs", "running tests"]) {
       writeFileSync(
         tmux("display-message", "-p", "-t", pane, "#{pane_tty}"),
         `\x1b]2;${title}\x07`,
       );
       await vi.waitFor(async () => expect(await name()).toBe(title), { timeout: 3000 });
+      await delay(1500);
     }
+    tmux("set-option", "-p", "-t", pane, "@ide_name", "chosen name");
+    await vi.waitFor(async () => expect(await name()).toBe("chosen name"), { timeout: 3000 });
     await layout.close();
-  });
+  }, 20_000);
+
+  it("do not keep a silent viewed pane from showing its new name", async () => {
+    const viewed = createPane("rename", "cat");
+    tmux("new-window", "-d", "-t", "rename", "cat");
+    const layout = await mirror.subscribeLayout("rename", () => {});
+    const [first] = await semanticPanes("rename");
+    const { viewer } = await shown(ownerFor("rename", first!));
+    await delay(1500);
+    tmux("select-pane", "-t", viewed, "-T", "quiet rename");
+    const name = async () =>
+      (await mirror.describeSession("rename")).panes.find((pane) => pane.semanticPaneId === first)!
+        .displayName;
+    await vi.waitFor(async () => expect(await name()).toBe("quiet rename"), { timeout: 3000 });
+    await viewer.close();
+    await layout.close();
+  }, 20_000);
 
   it("run as fast as with no client", async () => {
     const done = join(root, "done");

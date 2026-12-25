@@ -154,8 +154,8 @@ const NATIVE_CLIENT_NOTIFICATIONS = new Set([
 const NATIVE_CLIENT_SUBSCRIPTION = "tmux-ide-native-clients";
 /** #979: an `@agent_state` change on any pane of the session. */
 export const AGENT_STATE_SUBSCRIPTION = "tmux-ide-agent-state";
-/** #1062: what a pane's name comes from; an unviewed pane sends no output that
- *  would make the channel read it again. */
+/** #1062: what a pane's name comes from. Only a viewed pane's output makes the
+ *  channel read names again, and a renamed pane may be silent. */
 const PANE_NAME_SUBSCRIPTION = "tmux-ide-pane-name";
 
 const SYNC_DEBOUNCE_MS = 40;
@@ -852,7 +852,7 @@ export class SessionChannel {
     // #979: an agent's hook stamps @agent_state; the fleet observer reads at once.
     this.io.send(`refresh-client -B '${AGENT_STATE_SUBSCRIPTION}:%*:#{@agent_state}'`);
     this.io.send(
-      `refresh-client -B '${PANE_NAME_SUBSCRIPTION}:%*:#{pane_title} #{pane_current_command}'`,
+      `refresh-client -B '${PANE_NAME_SUBSCRIPTION}:%*:#{pane_title} #{pane_current_command} #{@ide_name}'`,
     );
     if (this.opts.onNativeClientActivity || this.opts.onNativeClientPresence) {
       // tmux does not guarantee `%client-attached` is broadcast to an
@@ -1953,8 +1953,10 @@ export class SessionChannel {
     if (!sub.frozen || sub.closed) return;
     sub.frozen = false;
     const runtime = sub.pane.runtimeId;
-    if (this.ledger.isRequested(runtime) || this.ledger.isBackpressured(runtime))
-      this.beginRecovery(sub.pane, "requested", "resume");
+    const paused = this.ledger.isRequested(runtime) || this.ledger.isBackpressured(runtime);
+    // As in subscribePane: a capture that fails must not leave it requested.
+    this.ledger.clearRequest(runtime);
+    if (paused) this.beginRecovery(sub.pane, "requested", "resume");
     else this.reseedPlain(sub, "resume");
     this.recoverSticky();
   }
@@ -3218,9 +3220,9 @@ export class SessionChannel {
       return;
     }
     if (name === "subscription-changed" && rest.startsWith(`${PANE_NAME_SUBSCRIPTION} `)) {
-      // A viewed pane's output already has its name read again.
-      const pane = this.panesByRuntime.get(/^\S+ \S+ \S+ \S+ (%[0-9]+) /u.exec(rest)?.[1] ?? "");
-      if (!pane || !this.isViewed(pane)) this.scheduleSync();
+      // This read serves the output that follows too.
+      this.lastDisplayNameSyncAtMs = Date.now();
+      this.scheduleSync();
       return;
     }
     if (

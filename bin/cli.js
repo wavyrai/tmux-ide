@@ -35587,7 +35587,7 @@ var init_session_channel = __esm({
         this.io.send("refresh-client -B 'tmux-ide-scroll-on-clear:%*:#{scroll-on-clear}'");
         this.io.send(`refresh-client -B '${AGENT_STATE_SUBSCRIPTION}:%*:#{@agent_state}'`);
         this.io.send(
-          `refresh-client -B '${PANE_NAME_SUBSCRIPTION}:%*:#{pane_title} #{pane_current_command}'`
+          `refresh-client -B '${PANE_NAME_SUBSCRIPTION}:%*:#{pane_title} #{pane_current_command} #{@ide_name}'`
         );
         if (this.opts.onNativeClientActivity || this.opts.onNativeClientPresence) {
           this.io.send(`refresh-client -B '${NATIVE_CLIENT_SUBSCRIPTION}::#{session_attached}'`);
@@ -36395,8 +36395,9 @@ var init_session_channel = __esm({
         if (!sub.frozen || sub.closed) return;
         sub.frozen = false;
         const runtime = sub.pane.runtimeId;
-        if (this.ledger.isRequested(runtime) || this.ledger.isBackpressured(runtime))
-          this.beginRecovery(sub.pane, "requested", "resume");
+        const paused = this.ledger.isRequested(runtime) || this.ledger.isBackpressured(runtime);
+        this.ledger.clearRequest(runtime);
+        if (paused) this.beginRecovery(sub.pane, "requested", "resume");
         else this.reseedPlain(sub, "resume");
         this.recoverSticky();
       }
@@ -37415,8 +37416,8 @@ var init_session_channel = __esm({
           return;
         }
         if (name === "subscription-changed" && rest.startsWith(`${PANE_NAME_SUBSCRIPTION} `)) {
-          const pane = this.panesByRuntime.get(/^\S+ \S+ \S+ \S+ (%[0-9]+) /u.exec(rest)?.[1] ?? "");
-          if (!pane || !this.isViewed(pane)) this.scheduleSync();
+          this.lastDisplayNameSyncAtMs = Date.now();
+          this.scheduleSync();
           return;
         }
         if (name === "subscription-changed" && (rest.startsWith("tmux-ide-browser-icon ") || rest.startsWith("tmux-ide-reader ") || rest.startsWith("tmux-ide-chat ") || rest.startsWith("tmux-ide-browser-kind "))) {
