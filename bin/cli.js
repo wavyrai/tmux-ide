@@ -47315,12 +47315,28 @@ var init_pane_output_fault = __esm({
 
 // packages/daemon/src/terminal/session-runtime/history-anchor-owner.ts
 import { randomUUID as randomUUID29 } from "node:crypto";
-var MAX_TOKENS, PROOF_TTL_MS, HistoryAnchorOwner;
+function sameText(left, right) {
+  if (!left || !right) return false;
+  const text2 = (row) => row.cells.map((cell) => cell.grapheme || (cell.width === 0 ? "" : " ")).join("").trimEnd();
+  return left === right || text2(left) === text2(right);
+}
+function historyRowsAbove(held, next) {
+  if (held.cols !== next.cols || held.rows !== next.rows || held.modes.alternateScreen || next.modes.alternateScreen || !held.grid.every((row, index) => sameText(row, next.grid[index])))
+    return null;
+  const above = next.history.length - held.history.length;
+  const shared2 = Math.min(held.history.length, next.history.length);
+  const step = Math.max(1, Math.floor(shared2 / COMPARED_ROWS));
+  for (let back = 1; back <= shared2; back += step)
+    if (!sameText(held.history.at(-back), next.history.at(-back))) return null;
+  return above;
+}
+var MAX_TOKENS, PROOF_TTL_MS, COMPARED_ROWS, HistoryAnchorOwner;
 var init_history_anchor_owner = __esm({
   "packages/daemon/src/terminal/session-runtime/history-anchor-owner.ts"() {
     "use strict";
     MAX_TOKENS = 32;
     PROOF_TTL_MS = 5 * 6e4;
+    COMPARED_ROWS = 64;
     HistoryAnchorOwner = class {
       constructor(now = () => performance.now()) {
         this.now = now;
@@ -47338,13 +47354,26 @@ var init_history_anchor_owner = __esm({
         this.#tokens.clear();
         this.#proofs.clear();
       }
-      observe(update) {
+      /**
+       * `held` is what the pane showed before a seed that only reads more of its
+       * history: rows keep their anchors, by their distance from the newest one.
+       */
+      observe(update, held = null) {
         if (update.type === "terminal.tombstone") {
           this.invalidate();
           return;
         }
         if (update.type === "terminal.seed") {
-          this.invalidate();
+          const above = held && this.#continues(update) ? historyRowsAbove(held, update.snapshot) : null;
+          if (above === null) this.invalidate();
+          else {
+            for (const [token2, { ordinal }] of this.#tokens) {
+              const index = ordinal - this.#first;
+              if (!sameText(held.history[index], update.snapshot.history[index + above]))
+                this.#tokens.delete(token2);
+            }
+            this.#first -= above;
+          }
           this.#length = update.snapshot.history.length;
           this.#current = {
             workspaceName: update.workspaceName,
@@ -47357,6 +47386,7 @@ var init_history_anchor_owner = __esm({
             rows: update.rows,
             alternate: update.snapshot.modes.alternateScreen
           };
+          this.#prune();
           this.#remember();
           return;
         }
@@ -47424,6 +47454,9 @@ var init_history_anchor_owner = __esm({
           proof: { workspaceName, semanticPaneId: semanticPaneId3, generation, incarnation, revision, stateHash },
           historyIndex: entry.ordinal - this.#first
         };
+      }
+      #continues(seed) {
+        return this.#admitIdentity(seed) === null;
       }
       #admitIdentity(proof) {
         const current = this.#current;
@@ -65276,11 +65309,10 @@ function inheritParserState(from, to, state) {
     const copy = source.clone();
     copy.extended = source.extended.clone();
     const link3 = copy.extended.urlId;
-    if (link3) {
-      const data = from._oscLinkService.getLinkData(link3);
-      copy.extended.urlId = data ? to._oscLinkService.registerLink(data) : 0;
-      copy.updateExtended();
-    }
+    if (link3)
+      copy.extended.urlId = to._oscLinkService.registerLink(
+        from._oscLinkService.getLinkData(link3) ?? { uri: "" }
+      );
     return copy;
   };
   to._charsetService._charsets = [...from._charsetService._charsets];
@@ -67245,7 +67277,7 @@ var init_terminal_replica_interpreter = __esm({
           return promise;
         }
         this.#flushWrites();
-        if (operation.type === "reseed" && (operation.cut || this.#backlog.bytes > BACKLOG_PANE_BYTES))
+        if (operation.type === "reseed" && (operation.cut && !operation.cut.drawsQueue || this.#backlog.bytes > (operation.cut ? BACKLOG_AGE_MIN_BYTES : BACKLOG_PANE_BYTES)))
           for (const group of this.#unfinishedGroups) group.skipped = true;
         const admitted = operation.type === "reseed" ? {
           ...operation,
@@ -67426,6 +67458,7 @@ var init_terminal_replica_interpreter = __esm({
               replacement.resize(operation.cols, operation.rows);
             replacement.startHistoryCollection?.();
             await this.#prepareHistory(replacement);
+            if (operation.cut?.drawsQueue && this.#coalescedCommitOwed) this.#commit(false);
             if (operation.validateBeforeCommit && !operation.validateBeforeCommit()) {
               replacement.dispose();
               operation.onInvalidated?.();
@@ -68138,7 +68171,10 @@ var init_terminal_replica_owner = __esm({
             this.#supervise(this.#start.then(() => this.#recaptureNative()));
           },
           onUpdate: (update, trace) => {
-            this.#historyAnchors.observe(update);
+            this.#historyAnchors.observe(
+              update,
+              update.type === "terminal.seed" ? this.#heldBeforeHistory : null
+            );
             this.#publishedIncarnation = update.incarnation;
             if (update.type === "terminal.seed") {
               this.#bootstrapped = true;
@@ -68226,6 +68262,10 @@ var init_terminal_replica_owner = __esm({
       #cutsAsked = [];
       /** When the last skip left history in tmux that is still to be read, or null. */
       #historyOwedSince = null;
+      /** Someone reads that history now. */
+      #historyWanted = false;
+      /** What the pane showed before a capture that only reads more history. */
+      #heldBeforeHistory = null;
       #lastOutputAt = 0;
       #backlogBudget;
       #historyTimer = null;
@@ -68258,6 +68298,7 @@ var init_terminal_replica_owner = __esm({
       captureHistoryAnchor(proof, historyIndex) {
         if (this.#disposed || this.#stale || this.#reseed || this.#waitingForGeometryCapture)
           return { status: "unavailable" };
+        this.wantHistory();
         return this.#historyAnchors.capture(proof, historyIndex);
       }
       resolveHistoryAnchor(proof, token2) {
@@ -68297,6 +68338,7 @@ var init_terminal_replica_owner = __esm({
         const initial = this.#interpreter.currentSeed();
         if (!initial || this.#stale || this.#reseed || this.#waitingForGeometryCapture)
           return { status: "changed" };
+        this.wantHistory();
         if (this.#interpreter.omittedHistory() > 0) return { status: "mismatch" };
         const epoch = this.#subscriptionEpoch;
         const captured = await upstream.captureNativeBacking();
@@ -68348,6 +68390,7 @@ var init_terminal_replica_owner = __esm({
             listener(seed, null);
           } catch {
           }
+          this.wantHistory();
           this.#unpark();
         } catch (error) {
           this.#listeners.delete(listener);
@@ -68491,22 +68534,39 @@ var init_terminal_replica_owner = __esm({
       }
       #requestCut(purpose) {
         const cap = this.#interpreter.historyRowCap();
-        const rows = purpose === "skip" ? Math.min(BACKLOG_SKIP_HISTORY_ROWS, cap) : cap;
+        const few = purpose === "skip" && !this.#historyWanted;
+        const rows = few ? Math.min(BACKLOG_SKIP_HISTORY_ROWS, cap) : cap;
         const asked = this.#upstream?.requestStreamCut?.(rows) ?? false;
         if (asked) this.#cutsAsked.push(purpose);
         return asked;
       }
+      /**
+       * Someone opens the pane or reads back in it. Rows that a skip left in tmux
+       * are fetched now, not when the pane is quiet: until then the history would
+       * end early, and nothing would say so.
+       */
+      wantHistory() {
+        if (this.#historyOwedSince === null || this.#historyWanted || this.#disposed) return;
+        this.#historyWanted = true;
+        if (!this.#backfillTimer) return;
+        this.#backfillTimer.cancel();
+        this.#backfillTimer = null;
+        void this.#askForHistory(this.#backfillToken);
+      }
       /** After a flood: the whole history once, which the skips left in tmux. */
       #askForSkippedHistory(token2, skippedAt) {
         const now = this.#scheduler.nowMs();
-        const over = this.#interpreter.queuedBytes() === 0 && (now - this.#lastOutputAt >= BACKLOG_QUIET_MS || now - skippedAt >= BACKLOG_KEPT_UP_MS);
+        const over = this.#historyWanted || this.#interpreter.queuedBytes() === 0 && (now - this.#lastOutputAt >= BACKLOG_QUIET_MS || now - skippedAt >= BACKLOG_KEPT_UP_MS);
         if (over && this.#cutsAsked.length === 0 && this.#backlogBudget.takeHistoryTurn(now))
           this.#requestCut("history");
         this.#backfillTimer?.cancel();
-        this.#backfillTimer = this.#scheduler.timer(() => {
-          this.#backfillTimer = null;
-          void this.#askForHistory(token2);
-        }, BACKLOG_QUIET_MS);
+        this.#backfillTimer = this.#scheduler.timer(
+          () => {
+            this.#backfillTimer = null;
+            void this.#askForHistory(token2);
+          },
+          this.#historyWanted ? BACKLOG_RETRY_MS : BACKLOG_QUIET_MS
+        );
       }
       /**
        * The parser cannot go on without a capture. Prefer one at an exact place in
@@ -68544,14 +68604,17 @@ var init_terminal_replica_owner = __esm({
           pieces.push(data.subarray(start3, end));
           start3 = end;
         }
-        this.#observePane(cut.reset);
+        const history = purpose === "history";
+        this.#observePane(cut.reset, cut, history);
         if (cut.seed.native) this.#observePane(cut.seed);
         else for (const piece of pieces) this.#observePane({ type: "seed", data: piece });
-        this.#observePane(cut.cursor, cut);
+        this.#observePane(cut.cursor, cut, history);
         if (purpose === "skip" && !cut.seed.native && (cut.cursor.historySize ?? 0) > cut.historyRows)
           this.#historyOwedSince = this.#scheduler.nowMs();
+        else this.#historyWanted = false;
       }
-      #observePane(event, cut) {
+      /** `history`: a cut that only reads more of what the pane already shows. */
+      #observePane(event, cut, history = false) {
         if (event.type === "cut") {
           this.#observeCut(event.cut);
           return;
@@ -68566,7 +68629,8 @@ var init_terminal_replica_owner = __esm({
           this.#scheduleHistoryCheck();
         }
         if (event.type === "reset") {
-          this.#historyAnchors.invalidate();
+          if (!history) this.#historyAnchors.invalidate();
+          this.#heldBeforeHistory = null;
           this.#cancelBackfill();
           this.#historyOwedSince = null;
           this.#historyDirty = true;
@@ -68637,11 +68701,15 @@ var init_terminal_replica_owner = __esm({
                 cut: {
                   tabs: cut.tabs,
                   synchronizedOutput: cut.synchronizedOutput,
-                  historyRows: cut.historyRows
+                  historyRows: cut.historyRows,
+                  drawsQueue: history
                 }
               } : {},
               bootstrap: "painted-capture",
-              validateBeforeCommit: () => this.#leaseIsCurrent(lease, reseed.subscriptionEpoch),
+              validateBeforeCommit: () => {
+                if (history) this.#heldBeforeHistory = this.#interpreter.currentSnapshot();
+                return this.#leaseIsCurrent(lease, reseed.subscriptionEpoch);
+              },
               onInvalidated: () => this.#retryReseedOrFault(
                 "terminal reseed layout lease crossed",
                 reseed,
@@ -69634,6 +69702,7 @@ var init_terminal_delivery_hub = __esm({
           client.lifecycleOpenRecorded = this.#recordDeliveryLifecycle(client, pane, "open");
           this.#schedule(client);
           this.#recordDeliveryStatus(client, pane);
+          this.#wantHistory(client);
           return {
             negotiation,
             closed,
@@ -69662,6 +69731,7 @@ var init_terminal_delivery_hub = __esm({
                 this.#cancelEncoding(client);
               if (client.visibility === "visible" || client.visibility === "background")
                 this.#schedule(client);
+              this.#wantHistory(client);
               this.#recordDeliveryStatus(client, this.#panes.get(client.paneId));
             },
             close: async () => this.#closeClient(client),
@@ -69869,6 +69939,7 @@ var init_terminal_delivery_hub = __esm({
         if (visibility === "hidden" || visibility === "frozen") this.#cancelEncoding(client);
         this.#syncSource(client.paneId);
         if (visibility === "visible" || visibility === "background") this.#schedule(client);
+        this.#wantHistory(client);
         this.#recordDeliveryStatus(client, this.#panes.get(client.paneId));
       }
       /**
@@ -71464,7 +71535,11 @@ var init_terminal_delivery_hub = __esm({
         }
         client.pendingHistoryRows = parsed.data.maxRows;
         client.revisionSinceHistoryRequest = false;
+        this.#wantHistory(client);
         this.#schedule(client);
+      }
+      #wantHistory(client) {
+        if (client.visibility === "visible") this.#panes.get(client.paneId)?.owner?.wantHistory?.();
       }
       #projectionReceipt(client, input) {
         const receipt = TerminalProjectionReceiptSchemaZ.parse(input);
