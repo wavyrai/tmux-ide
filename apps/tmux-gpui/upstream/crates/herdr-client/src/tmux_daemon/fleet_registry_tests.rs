@@ -230,3 +230,33 @@ fn pushed_agent_rows_are_handed_over_only_for_the_current_route() {
     assert_eq!(fleet.agent_changes(&machine.id, current), vec![pushed()]);
     fleet.invalidate().unwrap();
 }
+
+/// #937: "Use this machine" on a row that was replaced meanwhile takes nothing.
+/// The row that stands there now asks its own question.
+#[test]
+fn only_the_current_row_accepts_a_different_machine() {
+    let mut fleet = fleet();
+    let machine = SavedMachine {
+        ssh_target: format!("machine-{}.invalid", uuid::Uuid::new_v4().simple()),
+        expected_environment_id: None,
+        ..profile()
+    };
+    fleet.reconcile(registry(&machine), "local").unwrap();
+    let source = || {
+        let target = crate::tmux_ssh::SshTarget::parse(&machine.ssh_target).unwrap();
+        CatalogSource::remote(target, None)
+    };
+    let first = source();
+    assert!(first.machine_answers_fixture("one"));
+    assert!(!first.machine_answers_fixture("another"));
+    let old = incarnation(&fleet, &machine.id);
+    let now = fleet.retry(&machine.id, old).unwrap().unwrap();
+    for stale in [old, uuid::Uuid::new_v4()] {
+        assert!(!fleet.accept_machine(&machine.id, stale, "another").unwrap());
+        assert_eq!(source().proven_machine().as_deref(), Some("one"));
+    }
+    assert!(!fleet.accept_machine("local", now, "another").unwrap());
+    assert!(fleet.accept_machine(&machine.id, now, "another").unwrap());
+    assert_eq!(source().proven_machine().as_deref(), Some("another"));
+    fleet.invalidate().unwrap();
+}

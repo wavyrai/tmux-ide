@@ -73,3 +73,7 @@ impl SnapshotView {
         cx.notify();
     }
 }
+
+#[cfg(test)]
+#[path = "other_machine_tests.rs"]
+mod tests;
