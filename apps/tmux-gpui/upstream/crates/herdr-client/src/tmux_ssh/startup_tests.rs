@@ -147,6 +147,8 @@ fn the_daemon_still_prints_these_lines() {
             "packages/daemon/src/lib/node-requirement.ts",
             &[
                 "`tmux-ide needs Node.js ${MINIMUM_NODE_MAJOR} or newer; this is Node.js ${versions.node}.\\n`",
+                "`Upgrade Node.js, or use the installer, which brings its own runtime:\\n`",
+                "`  curl -fsSL https://tmux-ide.com/install.sh | sh\\n`",
             ],
         ),
         (

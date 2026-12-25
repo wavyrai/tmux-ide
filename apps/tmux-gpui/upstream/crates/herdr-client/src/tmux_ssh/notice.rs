@@ -42,8 +42,26 @@ pub struct Notice {
 #[derive(Clone, Default, PartialEq, Eq)]
 struct Log {
     lines: Vec<String>,
-    /// Where it is, when it holds none of the daemon's own lines.
+    /// Why the daemon didn't start, when that ends the log (`startup`).
+    start: Option<String>,
+    /// Where it is, when it says something that may not be shown.
     at: Option<String>,
+}
+impl Log {
+    /// From the end of a log; `at` says where that is.
+    fn read(bytes: &[u8], known: &[&str], at: impl FnOnce() -> String) -> Self {
+        let text = String::from_utf8_lossy(bytes);
+        let said: Vec<&str> = text.split('\n').filter(|l| !l.trim().is_empty()).collect();
+        let start = startup::last(&said);
+        // Its end is shown, and no start error was left out for being old.
+        let whole = said.last().is_none_or(|end| entry(end, known).is_some())
+            && !said.iter().any(|line| startup::line(line).is_some());
+        Self {
+            lines: entries(&said, known),
+            at: (start.is_none() && !whole).then(at),
+            start,
+        }
+    }
 }
 impl fmt::Debug for Notice {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -65,6 +83,9 @@ impl Notice {
                 parts.push(format!("{title}\n{}", lines.join("\n")));
             }
         }
+        if let Some(start) = &self.log.start {
+            parts.push(format!("The last start error in the log:\n{start}"));
+        }
         if let Some(at) = &self.log.at {
             parts.push(format!(
                 "The log on that machine may say why. Read it there: {at}"
@@ -82,10 +103,7 @@ impl Notice {
         ssh.drain(..ssh.len().saturating_sub(SSH_LINES));
         Self {
             ssh,
-            log: Log {
-                lines: entries(log, known),
-                at: None,
-            },
+            log: Log::read(log, known, || place(None)),
         }
     }
     pub(super) fn is_empty(&self) -> bool {
@@ -174,22 +192,12 @@ fn capped(text: &str, limit: usize) -> String {
         None => text.to_owned(),
     }
 }
-/// The last lines the daemon's logger wrote (`packages/daemon/src/lib/log.ts`).
+/// The last of `lines` the daemon's logger wrote (`packages/daemon/src/lib/log.ts`).
 /// Of each only the time, the level, the component and the message; every
-/// other field, and every other line, may hold anything and is dropped, but
-/// for the known lines of a daemon that can't start (`startup`).
-fn entries(bytes: &[u8], known: &[&str]) -> Vec<String> {
-    let mut entries: Vec<String> = Vec::new();
-    for line in String::from_utf8_lossy(bytes).split('\n').rev() {
-        if entries.len() == LOG_LINES {
-            break;
-        }
-        // Its service starts it again and again: each reason shows once.
-        let startup = || startup::line(line).filter(|text| !entries.contains(text));
-        if let Some(entry) = entry(line, known).or_else(startup) {
-            entries.push(entry);
-        }
-    }
+/// other field, and every other line, may hold anything and is dropped.
+fn entries(lines: &[&str], known: &[&str]) -> Vec<String> {
+    let entries = lines.iter().rev().filter_map(|line| entry(line, known));
+    let mut entries: Vec<String> = entries.take(LOG_LINES).collect();
     entries.reverse();
     entries
 }
@@ -212,7 +220,7 @@ fn entry(line: &str, known: &[&str]) -> Option<String> {
 type Logs = Mutex<Vec<(String, Instant, Log)>>;
 static LOGS: Logs = Mutex::new(Vec::new());
 /// The end of the daemon's log on `target`, read over ssh, or where it is when
-/// nothing in it is the daemon's own; empty when there is none, or it can't be
+/// its end may not be shown; empty when there is none, or it can't be
 /// read in time.
 fn log(
     target: &SshTarget,
@@ -245,11 +253,7 @@ fn log(
     }
     // A read that failed counts too: it may have hung for the whole limit.
     let bytes = read.unwrap_or_default();
-    let lines = entries(&bytes, known);
-    let log = Log {
-        at: (lines.is_empty() && !bytes.is_empty()).then(|| place(files.as_deref())),
-        lines,
-    };
+    let log = Log::read(&bytes, known, || place(files.as_deref()));
     let mut logs = LOGS.lock().unwrap_or_else(PoisonError::into_inner);
     logs.retain(|(known, ..)| known != target.as_str());
     logs.push((target.as_str().to_owned(), Instant::now(), log.clone()));

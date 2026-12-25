@@ -287,42 +287,146 @@ fn only_the_daemons_own_log_lines_are_read_and_only_four_of_their_fields() {
         // Half a line, as the end of a file that is being written.
         logged("info", "SECRET")[..90].to_owned(),
     ] {
-        assert_eq!(entries(foreign.as_bytes(), &[]), [""; 0], "{foreign}");
+        assert_eq!(entries(&[&foreign], &[]), [""; 0], "{foreign}");
     }
     let shown = "2026-10-25T02:03:04Z info daemon-lifecycle: kept";
-    assert_eq!(entries(logged("info", "kept").as_bytes(), &[]), [shown]);
+    assert_eq!(entries(&[&logged("info", "kept")], &[]), [shown]);
     for extra in ["note", "authToken", "2026"] {
         let line = with(extra, "SECRET".into());
-        assert_eq!(entries(line.as_bytes(), &[]), [shown]);
+        assert_eq!(entries(&[&line], &[]), [shown]);
     }
     // Each part is bounded, redacted and free of control characters.
     let mut line: serde_json::Value = serde_json::from_str(&logged("warn", "x")).unwrap();
     line["component"] = format!("\u{1b}[31mtoken=SECRET {}", "c ".repeat(99)).into();
     line["msg"] = format!("a\nb\u{202e} password: two SECRET {}", "x ".repeat(999)).into();
-    let shown = entries(line.to_string().as_bytes(), &[]).remove(0);
+    let shown = entries(&[&line.to_string()], &[]).remove(0);
     assert!(shown.ends_with(": ab password: [redacted]"), "{shown}");
     assert!(shown.chars().count() < 100, "{shown}");
     assert!(!shown.contains("SECRET") && !shown.contains(char::is_control));
     line["msg"] = "word ".repeat(999).into();
-    let shown = entries(line.to_string().as_bytes(), &[]).remove(0);
+    let shown = entries(&[&line.to_string()], &[]).remove(0);
     assert!(shown.chars().count() < LINE + 80, "{shown}");
 }
-/// #936: a daemon that can't start prints plain text, over and over.
+/// What a daemon that can't start leaves in its log, provoked in the real one
+/// (macOS, Node.js 24; the old Node.js is 22), and the line that says why.
+const STARTS: [(&str, &str); 7] = [
+    (PORT, PORT),
+    (
+        "Invalid daemon port: 99999\n",
+        "Invalid daemon port: 99999\n",
+    ),
+    (
+        "Failed to bind daemon on port 81\n",
+        "Failed to bind daemon on port 81\n",
+    ),
+    (
+        "Canonical daemon metadata at /home/me/.tmux-ide/daemon.json is malformed-json. Its owner is not proven dead, so another daemon will not be started.\n",
+        "Canonical daemon metadata at /home/me/.tmux-ide/daemon.json is malformed-json. Its owner is not proven dead, so another daemon will not be started.\n",
+    ),
+    (
+        "Matching supervisor reservation required before startup; run daemon reserve-supervisor <id> in this namespace first.\n",
+        "Matching supervisor reservation required before startup; run daemon reserve-supervisor <id> in this namespace first.\n",
+    ),
+    (
+        "tmux-ide needs Node.js 24 or newer; this is Node.js 22.23.1.\nUpgrade Node.js, or use the installer, which brings its own runtime:\n  curl -fsSL https://tmux-ide.com/install.sh | sh\n",
+        "tmux-ide needs Node.js 24 or newer; this is Node.js 22.23.1.\n",
+    ),
+    (CRASH, "Error [ERR_MODULE_NOT_FOUND]: x\n"),
+];
+const PORT: &str = "Port 4111 is already in use\n";
+const CRASH: &str = r"node:internal/modules/package_json_reader:316
+  throw new ERR_MODULE_NOT_FOUND(packageName, fileURLToPath(base), null);
+        ^
+
+Error [ERR_MODULE_NOT_FOUND]: Cannot find package 'zod' imported from /home/me/bin/cli.js
+    at Object.getPackageJSONURL (node:internal/modules/package_json_reader:316:9)
+    at packageResolve (node:internal/modules/esm/resolve:768:81)
+    at #link (node:internal/modules/esm/module_job:208:49) {
+  code: 'ERR_MODULE_NOT_FOUND'
+}
+
+Node.js v24.11.1
+";
+/// A crash nobody knows: Node.js names no code of its own.
+const UNKNOWN: &str = r"file:///home/me/bin/cli.js:9
+throw new Error('hunter2');
+      ^
+
+Error: hunter2
+    at file:///home/me/bin/cli.js:9:7
+    at ModuleJob.run (node:internal/modules/esm/module_job:343:25)
+
+Node.js v24.11.1
+";
+const FILE: &str = "The log on that machine may say why. Read it there: ~/.tmux-ide/service.stderr.log or ~/.tmux-ide/service.stdout.log";
+fn shown(log: &str) -> String {
+    Notice::read(&[], log.as_bytes(), &[]).text()
+}
+fn known(line: &str) -> String {
+    startup::line(line.trim_end()).unwrap()
+}
+/// #936: each start error the daemon prints ends its log, and shows once
+/// however often its service starts it again. It has no time, so it is not
+/// said to be new.
 #[test]
-fn a_daemon_that_cannot_start_says_why_once() {
+fn a_start_error_that_ends_the_log_shows() {
+    for (output, line) in STARTS {
+        let start = format!("The last start error in the log:\n{}", known(line));
+        for log in [
+            output.to_owned(),
+            output.repeat(20),
+            format!("{output}\n \n"),
+        ] {
+            assert_eq!(shown(&log), start, "{log}");
+        }
+        assert_eq!(shown(&format!("{PORT}{UNKNOWN}{output}")), start);
+        // The daemon's own lines before it stay beside it.
+        let log = format!("{}{output}", logged("info", "started"));
+        let text = shown(&log);
+        assert!(text.contains("Z info daemon-lifecycle"), "{text}");
+        assert!(text.ends_with(&start), "{text}");
+    }
+}
+/// The review of c03371b73: an old "port in use" stood for today's crash.
+#[test]
+fn a_start_error_with_anything_after_it_is_old_and_the_file_is_named() {
+    let after = [
+        UNKNOWN.to_owned(),
+        "hunter2\n".into(),
+        "    hunter2\n".into(),
+        "}\n".into(),
+        "Node.js v24.11.1\nhunter2\n".into(),
+        "    at hunter2\n  hunter2\n".into(),
+        "    at x {\n  code: 'x'\nhunter2\n}\n".into(),
+        logged("info", "started"),
+    ];
+    for (output, line) in STARTS {
+        for after in &after {
+            let text = shown(&format!("{output}{after}"));
+            assert!(!text.contains(&known(line)), "{output}{after}: {text}");
+            assert!(text.ends_with(FILE), "{output}{after}: {text}");
+            assert!(!text.contains("hunter2"), "{text}");
+        }
+    }
+    // Node.js's own lines belong to its own error only.
+    for (output, line) in &STARTS[..6] {
+        let text = shown(&format!("{output}Node.js v24.11.1\n"));
+        assert!(!text.contains(&known(line)), "{text}");
+    }
+    // The daemon's lines may be older than what it doesn't say.
+    let text = shown(&format!("{}{UNKNOWN}", logged("info", "started")));
+    assert!(text.contains("Z info daemon-lifecycle"), "{text}");
+    assert!(text.ends_with(FILE), "{text}");
+}
+/// The whole way: read over ssh, and shown.
+#[test]
+fn a_daemon_that_cannot_start_says_why() {
     let missing = r#"{"version":1,"error":{"code":"daemon-missing"}}"#;
     let machine = Machine::new(missing, "exit 1");
-    let log = format!(
-        "{}{}",
-        logged("info", "started"),
-        "Port 4111 is already in use\nhunter2\n".repeat(20)
-    );
-    machine.write(".tmux-ide/service.stderr.log", &log);
+    machine.write(".tmux-ide/service.stderr.log", &PORT.repeat(20));
     assert_eq!(
         machine.connect().notice().unwrap().text(),
-        "The end of the log on that machine:\n\
-         2026-10-25T02:03:04Z info daemon-lifecycle: started\n\
-         Port 4111 is already in use on that machine, so Tmux IDE couldn't start there. Stop what uses the port, then start Tmux IDE there again."
+        format!("The last start error in the log:\n{}", known(PORT))
     );
 }
 /// A log with nothing of the daemon's own in it: where it is, not what it says.
