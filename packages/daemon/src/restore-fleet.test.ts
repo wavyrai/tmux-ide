@@ -148,6 +148,19 @@ describe("restoreFleet", () => {
     expect(adopted).toEqual(["api", "web"]);
   });
 
+  it("marks a session the app has too before adopting it, so unadopt can tell", async () => {
+    const snapshot = fleet();
+    const [api, web] = snapshot.sessions;
+    Object.assign(api!, { adopted: true, chrome: true, app: true });
+    Object.assign(web!, { adopted: true, chrome: true, app: false });
+    writeFileSync(file, JSON.stringify(snapshot));
+    await restoreFleet({ from: file, snapshotOnly: true });
+    expect(adopted).toEqual(["api", "web"]);
+    expect(calls.filter((argv) => argv.includes("@tmux_ide_adopted"))).toEqual([
+      ["set-option", "-t", "api", "@tmux_ide_adopted", "1"],
+    ]);
+  });
+
   it("rebuilds the rest when one session fails, and lists the failure", async () => {
     failOn = (args) => args[0] === "new-session" && args.includes("api");
     const outcome = await restoreFleet({ from: file, snapshotOnly: true });

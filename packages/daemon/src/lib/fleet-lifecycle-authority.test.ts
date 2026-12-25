@@ -3,7 +3,7 @@ import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { updaterSpawnArgv } from "./chrome-front-door.ts";
+import { startUpdaterArgv } from "./chrome-updater-owner.ts";
 import type { Workspace } from "@tmux-ide/contracts";
 import type { FleetSessionFacts } from "../command-center/discovery.ts";
 import {
@@ -123,7 +123,7 @@ describe("FleetLifecycleAuthority", () => {
       `=${result.workspaceName}`,
       "NO_COLOR",
     ]);
-    expect(calls).toContainEqual(updaterSpawnArgv());
+    expect(calls).toContainEqual(startUpdaterArgv());
   });
 
   it("replays without a second mutation and rejects conflicting operation reuse", async () => {

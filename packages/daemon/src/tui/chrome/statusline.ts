@@ -31,6 +31,8 @@ import {
   saveSessionOptions,
   SESSION_OVERRIDES,
 } from "./saved-options.ts";
+import { APP_SESSION_OPTION } from "../../lib/chrome-front-door.ts";
+import { unwatchForUnadoptArgv, watchForAdoptArgv } from "../../lib/chrome-updater-owner.ts";
 import { sidebarToggleBindCommand } from "./sidebar.ts";
 import { maybeShowWelcomePopup } from "./welcome.ts";
 import { maybeOfferIntegrationPopup } from "../integrations/offer.ts";
@@ -395,13 +397,13 @@ export function adoptOptionCommands(session: string): string[][] {
 
 /**
  * PURE — the per-session `set-option -u` argv unadopt applies to tmux-ide's own
- * options: the adopted marker + status var. The options tmux itself acts on go
- * back to what the session had, see {@link ./saved-options.ts}.
+ * options: the status var and the label that the app has the session too. The
+ * options tmux itself acts on go back to what the session had, see {@link ./saved-options.ts}.
  */
 export function unadoptOptionCommands(session: string): string[][] {
   return [
-    ["set-option", "-u", "-t", session, ADOPTED_OPTION],
     ["set-option", "-u", "-t", session, STATUS_OPTION],
+    ["set-option", "-u", "-t", session, APP_SESSION_OPTION],
   ];
 }
 
@@ -479,6 +481,11 @@ const LEGACY_BINDS: string[][] = [
 ];
 
 export function adoptSession(session: string, switcherCmd = "tmux-ide switcher"): void {
+  const target = `=${session}:`;
+  // An older updater draws over borders without saving them, from the moment
+  // the session is marked: ours first.
+  startUpdaterIfNeeded();
+  runTmux(watchForAdoptArgv(target));
   saveSessionOptions(runTmux, session);
   for (const argv of adoptOptionCommands(session)) runTmux(argv);
   // The current window always gets the pane title row, with the agent chip in
@@ -486,7 +493,7 @@ export function adoptSession(session: string, switcherCmd = "tmux-ide switcher")
   const current = runTmux(["display-message", "-p", "-t", session, "#{window_id}"])
     .toString()
     .trim();
-  if (/^@\d+$/u.test(current)) overrideWindowOptions(runTmux, current);
+  if (/^@\d+$/u.test(current)) overrideWindowOptions(runTmux, target + current);
   // Window options are window-local in tmux. Repair the whole session now;
   // the updater repeats this cheaply so externally-created windows converge.
   enforcePaneChromeWindows([session], true);
@@ -537,12 +544,15 @@ export function adoptSession(session: string, switcherCmd = "tmux-ide switcher")
 }
 
 /**
- * Remove the chrome row from a session (put its own options back), drop the
- * adopted marker + status var, and with the LAST adopted session the keys. The
- * background updater stops when the app has no session open here either.
+ * Remove the chrome from a session (put its own options back), and with the
+ * LAST adopted session the keys. The marker by which the updater watches it
+ * goes too, unless the app opened or created the session: notifications and the
+ * event log go on there. The updater stops when it watches none any more.
  */
 export function unadoptSession(session: string): void {
-  // The session first: from then on the updater leaves its windows alone.
+  // Whether to go on watching it for the app shows only while it is drawn in.
+  runTmux(unwatchForUnadoptArgv(`=${session}:`));
+  // Then the session: from there on the updater leaves its windows alone.
   restoreSessionOptions(runTmux, session);
   for (const argv of unadoptOptionCommands(session)) runTmux(argv);
   clearPaneChromeWindows([session]);

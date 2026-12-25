@@ -8,8 +8,9 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { UPDATER_SESSION } from "./chrome-front-door.ts";
+import { APP_SESSION_OPTION, UPDATER_SESSION } from "./chrome-front-door.ts";
 import {
+  awaitUpdaterRecord,
   claimUpdaterRecord,
   forgetUpdaterArgv,
   replaceOtherUpdater as replace,
@@ -20,6 +21,9 @@ import {
   UPDATER_IDLE_OPTION,
   UPDATER_PID_OPTION,
   UPDATER_VERSION_OPTION,
+  unwatchForUnadoptArgv,
+  watchForAdoptArgv,
+  watchForAppArgv,
 } from "./chrome-updater-owner.ts";
 
 vi.setConfig({ testTimeout: 30_000 });
@@ -93,6 +97,22 @@ describe("replaceOtherUpdater", () => {
     expect(sessions()).toEqual([UPDATER_SESSION, "work"]);
     expect(updaterPid()).not.toBe(old);
     expect(run(["show-options", "-s"])).not.toContain("@tmux_ide_updater");
+  });
+
+  it("replaces one that runs under the shell of its pane, as with tcsh or ksh", async () => {
+    markOpened("work");
+    run(["new-session", "-d", "-s", UPDATER_SESSION, "sleep 600; :"]);
+    const child = await vi.waitFor(() => {
+      const pid = execFileSync("pgrep", ["-P", String(updaterPid())], { encoding: "utf8" }).trim();
+      expect(pid).toMatch(/^\d+$/u);
+      return Number(pid);
+    });
+    run(["set-option", "-s", UPDATER_PID_OPTION, String(child)]);
+    const shell = updaterPid();
+    replaceOtherUpdater(run, VERSION);
+    expect(updaterPid()).not.toBe(shell);
+    await vi.waitFor(() => expect(alive(shell)).toBe(false));
+    await vi.waitFor(() => expect(alive(child)).toBe(false));
   });
 
   it("only stops it where no session is watched, until the app opens one", () => {
@@ -223,5 +243,67 @@ describe("one updater, while a session needs it", () => {
     const only = run(["list-panes", "-a", "-F", "#{pane_id}"]).trim();
     run(retireUpdaterArgv(only));
     expect(sessions()).toEqual([UPDATER_SESSION]);
+  });
+});
+
+describe("awaitUpdaterRecord", () => {
+  it("waits for one that has not recorded itself yet, and not for ours", async () => {
+    run(["new-session", "-d", "-s", UPDATER_SESSION, "exec sleep 600"]);
+    const pid = updaterPid();
+    let asked = 0;
+    const recordsLater = (args: string[]) => {
+      if ((asked += 1) === 3) run(["set-option", "-s", UPDATER_PID_OPTION, String(pid)]);
+      return run(args);
+    };
+    awaitUpdaterRecord(recordsLater, SPAWN, 20_000);
+    expect(asked).toBe(3);
+
+    run(["set-option", "-su", UPDATER_PID_OPTION]);
+    asked = 10;
+    awaitUpdaterRecord(recordsLater, SPAWN, 0);
+    expect(asked).toBe(11);
+
+    run(["kill-session", "-t", `=${UPDATER_SESSION}`]);
+    run(SPAWN);
+    awaitUpdaterRecord(recordsLater, SPAWN, 20_000);
+    expect(asked).toBe(12);
+  });
+});
+
+describe("whose session it is, for unadopt", () => {
+  const label = (option: string) => run(["show-options", "-qv", "-t", "work", option]).trim();
+  const watched = () => label("@tmux_ide_adopted") === "1";
+
+  it("lets go of a session that only adopt took", () => {
+    run(watchForAdoptArgv("=work:"));
+    markAdopted("work");
+    expect(label(APP_SESSION_OPTION)).toBe("");
+    run(unwatchForUnadoptArgv("=work:"));
+    expect(watched()).toBe(false);
+  });
+
+  it.each([
+    [
+      "opened before adopt",
+      () => (markOpened("work"), run(watchForAdoptArgv("=work:")), markAdopted("work")),
+    ],
+    ["opened after adopt", () => (markAdopted("work"), run(watchForAppArgv("=work:")))],
+    ["not adopted", () => run(watchForAppArgv("=work:"))],
+    ...["@tmux_ide_workspace_promoted_v1", "@tmux_ide_workspace_open_v1"].map(
+      (option) =>
+        [
+          `adopted, with ${option} of an earlier release`,
+          () => (markAdopted("work"), run(["set-option", "-t", "work", option, "1"])),
+        ] as const,
+    ),
+  ] as const)("keeps watching a session the app has: %s", (_how, prepare) => {
+    prepare();
+    run(unwatchForUnadoptArgv("=work:"));
+    expect(watched()).toBe(true);
+  });
+
+  it("adds no label to a session that is only opened", () => {
+    run(watchForAppArgv("=work:"));
+    expect(label(APP_SESSION_OPTION)).toBe("");
   });
 });

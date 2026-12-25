@@ -48,7 +48,7 @@ import {
   WorkspaceAlreadyExistsError,
   type AddWorkspaceInput,
 } from "./workspace-registry.ts";
-import { resumeUpdaterArgv } from "./chrome-updater-owner.ts";
+import { resumeUpdaterArgv, watchForAppArgv } from "./chrome-updater-owner.ts";
 import { analyzeTrustedSemanticPaneCatalog } from "../terminal/attachments/semantic-pane-catalog.ts";
 import { fleetSessionIdForName } from "../command-center/resources/fleet-catalog.ts";
 import {
@@ -755,7 +755,16 @@ export class WorkspacePromotionAuthority {
     session: SessionRecord,
     identity: PromotionIdentity,
   ): Promise<void> {
-    if (session.adopted) return;
+    if (session.adopted) {
+      // Adopted from a terminal, perhaps, and perhaps being unadopted by now.
+      try {
+        await this.#io.runTmux(watchForAppArgv(session.sessionId));
+        await this.#io.runTmux(resumeUpdaterArgv());
+      } catch {
+        // It opens all the same.
+      }
+      return;
+    }
     try {
       await this.#io.runTmux(["set-option", "-t", session.sessionId, ADOPTED_OPTION, "1"]);
     } catch (error) {

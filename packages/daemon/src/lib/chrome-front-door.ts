@@ -23,6 +23,25 @@ export const SHOWS_CHROME_FORMAT =
 /** Whether a session is adopted: watched, and drawn in by `adopt`. */
 export const DRAWN_FORMAT = `#{&&:#{${ADOPTED_OPTION}},${SHOWS_CHROME_FORMAT}}`;
 
+/**
+ * Per-session label on an adopted session that the app opened or created too:
+ * `unadopt` ends only what `adopt` draws there. {@link KEEP_WATCHED_FORMAT}
+ */
+export const APP_SESSION_OPTION = "@tmux_ide_app_session";
+
+/**
+ * Whether a watched session stays watched after `unadopt`. The app labels what
+ * it opens in one of two ways, except a session it had registered before. One
+ * `adopt` never drew in can only be watched because of the app.
+ */
+export const KEEP_WATCHED_FORMAT =
+  `#{&&:#{${ADOPTED_OPTION}},#{||:#{${APP_SESSION_OPTION}},` +
+  `#{||:#{@tmux_ide_workspace_promoted_v1},` +
+  `#{||:#{@tmux_ide_workspace_open_v1},#{!=:${SHOWS_CHROME_FORMAT},1}}}}}`;
+
+/** `1` once the app needs to label nothing more in a session it opens. */
+export const WATCHED_FOR_APP_FORMAT = `#{&&:#{${ADOPTED_OPTION}},#{||:#{${APP_SESSION_OPTION}},#{!=:${SHOWS_CHROME_FORMAT},1}}}`;
+
 /** Hidden internal session that hosts the updater loop. */
 export const UPDATER_SESSION = "_tmux-ide-chrome";
 

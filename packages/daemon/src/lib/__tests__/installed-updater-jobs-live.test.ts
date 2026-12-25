@@ -6,9 +6,12 @@
  * `cli.js` to update from, in place of a stand-in.
  */
 import { execFileSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { TmuxServersResourceSchemaZ } from "@tmux-ide/contracts";
+import { createTmuxServerClient } from "@tmux-ide/daemon-client/tmux-server-client";
 import { ADOPTED_OPTION, UPDATER_SESSION } from "../chrome-front-door.ts";
 import { UPDATER_PID_OPTION, UPDATER_VERSION_OPTION } from "../chrome-updater-owner.ts";
 import {
@@ -197,9 +200,121 @@ describe.skipIf(!tmuxAvailable).sequential("the chrome updater's two jobs (live)
     await expectNotified("opened");
     expect([look("opened"), look("work")]).toEqual(before);
 
-    // Neither job has a session left.
+    // Unadopting takes nothing from a session that is only the app's.
     await run("unadopt", "opened");
-    expect(running()).toBe(false);
+    await expectNotified("opened");
+    // Neither job has a session left.
+    fleet.tmux("kill-session", "-t", "=opened");
+    await fleet.until(() => (running() ? null : true), "updater stopped");
+  });
+
+  describe("unadopt, where the app had the session at some point", () => {
+    let daemon: Awaited<ReturnType<PrivateFleet["startDaemon"]>>;
+    const app = async () => {
+      const { info } = daemon;
+      const baseUrl = `http://127.0.0.1:${info.port}`;
+      const ownerToken = info.localBypassToken ?? info.authToken!;
+      const response = await fetch(`${baseUrl}/api/v1/tmux-servers`, {
+        headers: { authorization: `Bearer ${ownerToken}` },
+      });
+      const server = TmuxServersResourceSchemaZ.parse(await response.json()).servers[0]!;
+      return createTmuxServerClient(
+        {
+          baseUrl,
+          ownerToken,
+          hostClientId: `jobs:${randomUUID()}`,
+          origin: "tmux-ide://app",
+          timeoutMs: 20_000,
+        },
+        { serverId: server.serverId, generation: server.generation! },
+      );
+    };
+    const steps = {
+      open: async () => {
+        const client = await app();
+        const { sessions } = await client.sessions();
+        await client.openSession(
+          sessions.find((entry) => entry.sessionName === "work")!.liveSessionId,
+        );
+        client.dispose();
+      },
+      adopt: () => run("adopt", "work"),
+      unadopt: () => run("unadopt", "work"),
+      restart: async () => {
+        daemon.child.kill("SIGTERM");
+        await fleet.bounded(fleet.exit(daemon.child), "daemon stop");
+        daemon = await fleet.startDaemon();
+      },
+      /** As `workspace.session.create` leaves a session the app never opened. */
+      created: async () => {
+        fleet.tmux("set-option", "-t", "work", ADOPTED_OPTION, "1");
+      },
+      /** A new session with the name of one the app has registered. */
+      recreated: async () => {
+        await steps.open();
+        daemon.child.kill("SIGTERM");
+        await fleet.bounded(fleet.exit(daemon.child), "daemon stop");
+        fleet.tmux("rename-session", "-t", "=work", "gone");
+        fleet.tmux("new-session", "-d", "-s", "work", "exec sleep 600");
+        fleet.tmux("kill-session", "-t", "=gone");
+        ownValues();
+        daemon = await fleet.startDaemon();
+      },
+      /** `tmux-ide <dir>` stamps its panes itself, without the app. */
+      stamped: async () => {
+        fleet.tmux("set-option", "-p", "-t", "work", "@tmux_ide_pane_id", "pane.launch.1");
+        fleet.tmux("set-option", "-w", "-t", "work", "@tmux_ide_window_id", "window.launch.1");
+      },
+    };
+    /** What tmux acts on, and the labels only `adopt` sets. */
+    const drawn = () =>
+      look("work")
+        .split("\n")
+        .filter(
+          (line) =>
+            line && (!line.startsWith("@") || /^@tmux_ide_(saved|status|chip|app)/u.test(line)),
+        );
+    const ownValues = () => {
+      fleet.tmux("set-option", "-t", "work", "status-interval", "7");
+      fleet.tmux("set-option", "-w", "-t", "work", "pane-border-status", "bottom");
+    };
+    const prepare = async () => {
+      fleet.tmux("kill-session", "-t", "=opened");
+      ownValues();
+      daemon = await fleet.startDaemon();
+      return drawn();
+    };
+
+    it.each<(keyof typeof steps)[]>([
+      ["open", "adopt", "unadopt"],
+      ["adopt", "open", "unadopt"],
+      ["adopt", "unadopt", "open"],
+      ["created", "adopt", "unadopt"],
+      ["open", "adopt", "unadopt", "adopt", "restart", "unadopt"],
+      ["stamped", "open", "unadopt", "adopt", "open", "unadopt", "unadopt"],
+      ["recreated", "adopt", "open", "unadopt"],
+      ["recreated", "stamped", "adopt", "open", "unadopt"],
+      ["stamped", "adopt", "restart", "open", "adopt", "unadopt"],
+    ])("%s, %s, %s, …: only the drawing goes", async (...order) => {
+      const before = await prepare();
+      for (const step of order) await steps[step]();
+      expect(drawn()).toEqual(before);
+      expect(ourKeys()).toEqual([]);
+      await expectNotified("work");
+      await ticks();
+      expect(running()).toBe(true);
+    });
+
+    it("everything goes where the app never had it", async () => {
+      await prepare();
+      const before = look("work");
+      await steps.adopt();
+      await ours();
+      await steps.unadopt();
+      expect(look("work")).toBe(before);
+      expect(ourKeys()).toEqual([]);
+      expect(running()).toBe(false);
+    });
   });
 
   it("stops once the last session it watches is closed", async () => {

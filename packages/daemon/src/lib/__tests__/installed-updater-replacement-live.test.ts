@@ -4,7 +4,8 @@
  * stand-in that records itself as 2.9.32 does. TMUX_IDE_OLD_CLI names a real
  * older `cli.js` to run in its place.
  */
-import { readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { UPDATER_SESSION } from "../chrome-front-door.ts";
@@ -88,4 +89,80 @@ describe.skipIf(!tmuxAvailable).sequential("replacing an older chrome updater (l
     child.kill("SIGTERM");
     await fleet.bounded(fleet.exit(child), "daemon stop");
   }, 90_000);
+
+  /** The released 2.9.32 CLI from this clone's tags; null in a shallow one. */
+  const released = (): string | null => {
+    const show = (path: string) =>
+      execFileSync("git", ["-C", repoRoot, "show", `v2.9.32:${path}`], {
+        maxBuffer: 64 * 1024 * 1024,
+        stdio: ["ignore", "pipe", "ignore"],
+      });
+    try {
+      const at = join(fleet.root, "released");
+      mkdirSync(join(at, "bin"), { recursive: true });
+      writeFileSync(join(at, "bin/cli.js"), show("bin/cli.js"));
+      writeFileSync(join(at, "package.json"), show("package.json"));
+      symlinkSync(join(repoRoot, "node_modules"), join(at, "node_modules"));
+      return join(at, "bin/cli.js");
+    } catch {
+      return null;
+    }
+  };
+
+  it("on adopt, before that updater draws over borders not saved yet", async () => {
+    writeFileSync(fleet.env.TMUX_IDE_CONFIG!, JSON.stringify({ updater: { tickMs: 250 } }));
+    const old = process.env.TMUX_IDE_OLD_CLI ?? released();
+    // Draws as 2.9.32 does, only without a pause.
+    const standIn = join(fleet.root, "old-updater.sh");
+    writeFileSync(
+      standIn,
+      `tmux set-option -s ${UPDATER_PID_OPTION} $$
+while :; do
+  tmux list-windows -a -F '#{@tmux_ide_adopted} #{pane-border-status} #{window_id}' |
+    grep '^1' | grep -v ' top ' | while read -r _ _ id; do
+      tmux set-option -w -t "$id" pane-border-status top
+      tmux set-option -w -t "$id" pane-border-format old
+    done
+done
+`,
+    );
+    const windows = () =>
+      fleet
+        .tmux("list-windows", "-t", "=mine", "-F", "#{window_id}")
+        .split("\n")
+        .map((id) => fleet.tmux("show-options", "-w", "-t", id));
+    const lost: string[] = [];
+    for (let round = 0; round < (old ? 40 : 10); round += 1) {
+      fleet.tmuxStatus("kill-session", "-t", `=${UPDATER_SESSION}`);
+      fleet.tmuxStatus("kill-session", "-t", "=mine");
+      fleet.tmux("new-session", "-d", "-s", "mine", "exec sleep 600");
+      for (let i = 0; i < 3; i += 1) fleet.tmux("new-window", "-d", "-t", "mine", "exec sleep 600");
+      for (const id of fleet
+        .tmux("list-windows", "-t", "=mine", "-F", "#{window_id}")
+        .split("\n")) {
+        fleet.tmux("set-option", "-w", "-t", id, "pane-border-status", "bottom");
+        fleet.tmux("set-option", "-w", "-t", id, "pane-border-format", `mine ${id}`);
+      }
+      const before = windows();
+      fleet.tmux(
+        "new-session",
+        "-d",
+        "-s",
+        UPDATER_SESSION,
+        old ? `exec '${process.execPath}' '${old}' chrome-updater` : `exec sh '${standIn}'`,
+      );
+      // Every third round it has not recorded itself yet when adopt starts.
+      const pid = panePid();
+      if (round % 3 !== 0)
+        await fleet.until(() => (option(UPDATER_PID_OPTION) === pid ? true : null), "old updater");
+      for (const verb of ["adopt", "unadopt"]) {
+        const result = await fleet.bounded(fleet.exit(fleet.cli([verb, "mine"])), verb, 40_000);
+        expect(result.code, result.stderr).toBe(0);
+      }
+      const after = windows();
+      if (JSON.stringify(after) !== JSON.stringify(before))
+        lost.push(`round ${round}: ${after.join(" | ")}`);
+    }
+    expect(lost).toEqual([]);
+  }, 900_000);
 });

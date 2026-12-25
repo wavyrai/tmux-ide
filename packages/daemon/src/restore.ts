@@ -28,6 +28,7 @@ import { appConfigPath, loadAppConfig, parseAppConfig } from "./lib/app-config.t
 import { IdeError } from "./lib/errors.ts";
 import { listProjects } from "./lib/project-registry.ts";
 import { adoptMarkArgv } from "./lib/chrome-front-door.ts";
+import { watchForAppArgv } from "./lib/chrome-updater-owner.ts";
 import { adoptSession } from "./tui/chrome/statusline.ts";
 import { startUpdaterIfNeeded } from "./tui/chrome/updater.ts";
 import {
@@ -469,8 +470,11 @@ export async function restoreFleet({
     if (action.kind === "skip") continue;
     if (action.kind === "launch") {
       const ok = await launchProject(action.dir, json);
-      if (ok) outcome.launched.push(action.session);
-      else {
+      if (ok) {
+        const snap = snapshot.sessions.find((s) => s.name === action.session);
+        if (snap?.app) runTmux(watchForAppArgv(`=${action.session}:`));
+        outcome.launched.push(action.session);
+      } else {
         // Launch failed — fall back to a raw rebuild from the snapshot so the
         // session still comes back.
         const snap = snapshot.sessions.find((s) => s.name === action.session);
@@ -489,8 +493,9 @@ export async function restoreFleet({
  */
 function safeAdopt(session: SessionSnapshot): void {
   try {
+    // Watched before it is drawn in: so `adopt` can tell that the app has it.
+    if (session.chrome === false || session.app) runTmux(adoptMarkArgv(session.name));
     if (session.chrome === false) {
-      runTmux(adoptMarkArgv(session.name));
       startUpdaterIfNeeded();
     } else adoptSession(session.name);
   } catch {

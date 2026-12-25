@@ -261,8 +261,8 @@ describe("adoptOptionCommands", () => {
 describe("unadoptOptionCommands", () => {
   const cmds = unadoptOptionCommands("web");
 
-  it("unsets the marker and the status var", () => {
-    expect(cmds).toContainEqual(["set-option", "-u", "-t", "web", ADOPTED_OPTION]);
+  it("unsets the status var, and leaves the marker to unwatchForUnadoptArgv", () => {
+    expect(cmds.flat()).not.toContain(ADOPTED_OPTION);
     expect(cmds).toContainEqual(["set-option", "-u", "-t", "web", STATUS_OPTION]);
   });
 
@@ -537,7 +537,7 @@ describe("adoptSession key binds", () => {
     try {
       unadoptSession("web");
       const calls = runTmux.mock.calls.map((c) => c[0] as string[]);
-      expect(calls).toContainEqual(["set-option", "-u", "-t", "web", ADOPTED_OPTION]);
+      expect(calls).toContainEqual(["set-option", "-u", "-t", "web", STATUS_OPTION]);
       expect(calls.filter((argv) => argv[0] === "unbind-key")).toEqual([]);
       expect(calls.filter((argv) => argv[0] === "set-option" && argv[1] === "-su")).toEqual([]);
     } finally {

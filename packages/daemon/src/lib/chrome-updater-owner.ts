@@ -15,7 +15,15 @@
  * depends on the state of the server is therefore one tmux command that checks
  * and acts: tmux runs it without letting another client in between.
  */
-import { ADOPTED_OPTION, UPDATER_SESSION, updaterSpawnArgv } from "./chrome-front-door.ts";
+import { execFileSync } from "node:child_process";
+import {
+  ADOPTED_OPTION,
+  APP_SESSION_OPTION,
+  KEEP_WATCHED_FORMAT,
+  SHOWS_CHROME_FORMAT,
+  UPDATER_SESSION,
+  updaterSpawnArgv,
+} from "./chrome-front-door.ts";
 import { shellEscape } from "./shell.ts";
 
 /** Server option holding the running updater's pid (a lightweight single-owner guard). */
@@ -39,10 +47,11 @@ type RunTmux = (args: string[]) => string | Buffer;
 const ANY_WATCHED = `#{S:#{${ADOPTED_OPTION}}}`;
 const NO_UPDATER_SESSION = `#{==:#{S:#{==:#{session_name},${UPDATER_SESSION}}},#{S:0}}`;
 
-const command = (argv: readonly string[]): string => argv.map(shellEscape).join(" ");
-const commands = (...list: string[]): string => list.join(" ; ");
+/** One tmux command as text, for a body of {@link when}. */
+export const command = (argv: readonly string[]): string => argv.map(shellEscape).join(" ");
+export const commands = (...list: string[]): string => list.join(" ; ");
 /** One tmux command that runs `body` if `condition` holds, for `target`. */
-const when = (condition: string, body: string, target?: string): string[] => [
+export const when = (condition: string, body: string, target?: string): string[] => [
   "if-shell",
   "-F",
   ...(target ? ["-t", target] : []),
@@ -57,6 +66,39 @@ const FORGET = commands(unset(UPDATER_PID_OPTION), unset(UPDATER_VERSION_OPTION)
 export const startUpdaterArgv = (spawn: readonly string[] = updaterSpawnArgv()): string[] =>
   when(NO_UPDATER_SESSION, command(spawn));
 
+const mark = (target: string, option: string): string =>
+  command(["set-option", "-t", target, option, "1"]);
+
+/**
+ * Watch a session because the app has it. In a session that is adopted as well,
+ * a label tells `unadopt` so; one that is not gets no label.
+ */
+export const watchForAppArgv = (target: string): string[] =>
+  when(
+    "1",
+    commands(
+      mark(target, ADOPTED_OPTION),
+      command(when(SHOWS_CHROME_FORMAT, mark(target, APP_SESSION_OPTION), target)),
+    ),
+    target,
+  );
+
+/** The first step of `adopt`: a watched session it never drew in is the app's. */
+export const watchForAdoptArgv = (target: string): string[] =>
+  when(
+    `#{&&:#{${ADOPTED_OPTION}},#{!=:${SHOWS_CHROME_FORMAT},1}}`,
+    mark(target, APP_SESSION_OPTION),
+    target,
+  );
+
+/** The first step of `unadopt`: watch no longer, unless the app has the session. */
+export const unwatchForUnadoptArgv = (target: string): string[] =>
+  when(
+    `#{!=:${KEEP_WATCHED_FORMAT},1}`,
+    command(["set-option", "-u", "-t", target, ADOPTED_OPTION]),
+    target,
+  );
+
 /** For a session the app just opened: see {@link UPDATER_IDLE_OPTION}. */
 export const resumeUpdaterArgv = (spawn: readonly string[] = updaterSpawnArgv()): string[] =>
   when(`#{&&:#{${UPDATER_IDLE_OPTION}},${NO_UPDATER_SESSION}}`, command(spawn));
@@ -65,7 +107,11 @@ export const resumeUpdaterArgv = (spawn: readonly string[] = updaterSpawnArgv())
 export const stopUnneededUpdaterArgv = (): string[] =>
   when(
     `#{==:${ANY_WATCHED},}`,
-    commands(FORGET, command(["kill-session", "-t", `=${UPDATER_SESSION}`])),
+    commands(
+      set(UPDATER_IDLE_OPTION, "1"),
+      FORGET,
+      command(["kill-session", "-t", `=${UPDATER_SESSION}`]),
+    ),
   );
 
 /**
@@ -111,11 +157,66 @@ export function claimUpdaterRecord(
 export const forgetUpdaterArgv = (pid: number): string[] =>
   when(`#{==:#{${UPDATER_PID_OPTION}},${pid}}`, FORGET);
 
+/** Whether process `pid` is `ancestor` or runs under it. */
+function runsUnder(pid: string, ancestor: string): boolean {
+  if (pid === ancestor) return true;
+  const parents = new Map(
+    execFileSync("ps", ["-axo", "pid=,ppid="], { encoding: "utf8" })
+      .split("\n")
+      .map((line) => line.trim().split(/\s+/u) as [string, string]),
+  );
+  const seen = new Set<string>();
+  for (let at = parents.get(pid); at && !seen.has(at); at = parents.get(at)) {
+    if (at === ancestor) return true;
+    seen.add(at);
+  }
+  return false;
+}
+
+/**
+ * The panes of the updater session. `recorded` is set where the recorded pid
+ * runs in the pane: neither the name nor the pid alone will do. Releases up to
+ * 2.9.32 start it without `exec`, and some shells (tcsh, ksh) then stay its parent.
+ */
+function updaterPanes(run: RunTmux) {
+  return run([
+    "list-panes",
+    "-a",
+    "-F",
+    `#{==:#{session_name},${UPDATER_SESSION}} #{pane_id} #{pane_pid} [#{${UPDATER_PID_OPTION}}] #{pane_start_command}`,
+  ])
+    .toString()
+    .split("\n")
+    .flatMap((line) => {
+      const [, paneId, panePid, pid, start] = /^1 (%\d+) (\d+) \[(\d*)\] ?(.*)$/u.exec(line) ?? [];
+      if (!paneId || !panePid) return [];
+      const recorded = pid && runsUnder(pid, panePid) ? pid : null;
+      return [{ paneId, panePid, recorded, start: start ?? "" }];
+    });
+}
+
+/**
+ * Wait until the process in the updater session has recorded itself. One that
+ * still starts cannot be told by its version, and would draw as soon as it is
+ * up. Ours, known by its command, needs no wait, and a session of that name
+ * without an updater gets no more than `limitMs`.
+ */
+export function awaitUpdaterRecord(
+  run: RunTmux,
+  spawn: readonly string[] = updaterSpawnArgv(),
+  limitMs = 3_000,
+): void {
+  const deadline = Date.now() + limitMs;
+  const pause = new Int32Array(new SharedArrayBuffer(4));
+  while (updaterPanes(run).some((pane) => !pane.recorded && !pane.start.includes(spawn.at(-1)!))) {
+    if (Date.now() >= deadline) return;
+    Atomics.wait(pause, 0, 0, 50);
+  }
+}
+
 /**
  * Replace the updater of this tmux server if it runs another version than
- * `version`: with ours while a session is watched, with nothing otherwise. It
- * has to be the process that recorded itself, still running in a pane of the
- * updater session: neither the name nor the pid alone will do.
+ * `version`: with ours while a session is watched, with nothing otherwise.
  */
 export function replaceOtherUpdater(
   run: RunTmux,
@@ -123,26 +224,14 @@ export function replaceOtherUpdater(
   spawn: readonly string[] = updaterSpawnArgv(),
 ): void {
   if (version === "unknown") return;
-  const panes = run([
-    "list-panes",
-    "-a",
-    "-F",
-    `#{pane_id} #{pane_pid} #{${UPDATER_PID_OPTION}} #{session_name}`,
-  ])
-    .toString()
-    .split("\n")
-    .map((line) => line.split(" "));
-  const updater = panes.find(
-    ([, pid, recorded, ...session]) =>
-      pid && pid === recorded && session.join(" ") === UPDATER_SESSION,
-  );
+  const updater = updaterPanes(run).find((pane) => pane.recorded);
   if (!updater) return;
-  const [paneId, pid] = updater as [string, string];
+  const { paneId, panePid, recorded } = updater;
   const running = run(["show-options", "-sqv", UPDATER_VERSION_OPTION]).toString().trim();
-  if (running === `${pid} ${version}`) return;
+  if (running === `${recorded} ${version}`) return;
   run(
     when(
-      `#{&&:#{==:#{pane_pid},${pid}},#{==:#{${UPDATER_PID_OPTION}},${pid}}}`,
+      `#{&&:#{==:#{pane_pid},${panePid}},#{==:#{${UPDATER_PID_OPTION}},${recorded}}}`,
       commands(
         command(["kill-pane", "-t", paneId]),
         FORGET,

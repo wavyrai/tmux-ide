@@ -36,6 +36,7 @@ vi.setConfig({ testTimeout: 30_000 });
 
 const { adoptSession, unadoptSession, STATUS_CLICK_KEY } = await import("./statusline.ts");
 const { ADOPTED_OPTION, enforcePaneChromeWindows, UPDATER_SESSION } = await import("./updater.ts");
+const { overrideWindowOptions, restoreWindowOptions } = await import("./saved-options.ts");
 const { PANE_CHROME_BORDER_FORMAT } = await import("../../lib/pane-chrome.ts");
 
 const root = mkdtempSync(join(tmpdir(), "tmux-ide-unadopt-"));
@@ -102,8 +103,11 @@ describe("unadopting one of two adopted sessions on a server", () => {
     expect(updater()).toBe(true);
     expect(tmux("show-options", "-t", "app-opened")).toBe(`${ADOPTED_OPTION} 1\n`);
     unadoptSession("app-opened");
-    expect(updater()).toBe(false);
+    expect(updater()).toBe(true);
+    expect(tmux("show-options", "-t", "app-opened")).toBe(`${ADOPTED_OPTION} 1\n`);
     tmux("kill-session", "-t", "app-opened");
+    unadoptSession("api");
+    expect(updater()).toBe(false);
     tmux("set-option", "-u", "-t", "api", "status-format");
   });
 });
@@ -175,6 +179,8 @@ describe("unadopting a session whose options were the user's own (#548)", () => 
     }
     tmux("set-option", "-t", "opened", ADOPTED_OPTION, "1");
     unadoptSession("opened");
+    expect(tmux("show-options", "-qv", "-t", "opened", ADOPTED_OPTION)).toBe("1\n");
+    tmux("set-option", "-u", "-t", "opened", ADOPTED_OPTION);
     expect(options("opened")).toEqual(before);
   });
 
@@ -412,6 +418,33 @@ describe("unadopting a session whose options were the user's own (#548)", () => 
       expect(first("third-row")).toBe(inherited);
       expect(tmux("show-options", "-t", "third-row")).toContain("status-format[2] third");
     });
+  });
+
+  it("keeps borders another process drew, or put back, in between", () => {
+    const [id] = start("race", 1) as [string];
+    tmux("set-option", "-w", "-t", "race", "pane-border-status", "bottom");
+    tmux("set-option", "-w", "-t", "race", "pane-border-format", 'it\'s; #{x} "q" $H ~ \\ ;');
+    const before = options("race");
+    adoptSession("race");
+    unadoptSession("race");
+    expect(options("race")).toEqual(before);
+
+    // Adopted, with this window not drawn yet and two processes about to.
+    tmux("set-option", "-t", "race", ADOPTED_OPTION, "1");
+    tmux("set-option", "-t", "race", "@tmux_ide_saved_status", "inherited");
+    const target = `=race:${id}`;
+    const direct = (args: string[]) => tmux(...args);
+    const drawWhile = (other: () => void) =>
+      overrideWindowOptions((args) => {
+        if (args[0] === "if-shell") other();
+        return direct(args);
+      }, target);
+    drawWhile(() => overrideWindowOptions(direct, target));
+    expect(tmux("show-options", "-wv", "-t", id, "pane-border-status")).toBe("top\n");
+    // Read as drawn, and put back before the write: nothing to put back later.
+    drawWhile(() => restoreWindowOptions(direct, id));
+    unadoptSession("race");
+    expect(options("race")).toEqual(before);
   });
 
   it("leaves nothing behind of an updater tick that began before", async () => {

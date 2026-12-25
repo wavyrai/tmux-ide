@@ -6,7 +6,9 @@
  * the same session or window. It lives in the tmux server because it has to
  * outlast every tmux-ide process, and dies with what it describes.
  */
+import { command, commands, when } from "../../lib/chrome-updater-owner.ts";
 import {
+  DRAWN_FORMAT,
   SAVED_STATUS_OPTION,
   SHOWS_CHROME_FORMAT,
   STATUS_OPTION,
@@ -101,18 +103,25 @@ function unset(run: RunTmux, scope: Scope, option: string): void {
 }
 
 /**
- * Remember each value about to be overridden. `marker` is the override whose
- * value only tmux-ide writes: while it is in place, a value like tmux-ide's
- * that has no record was written by a release that kept none, so it is not the
- * user's. Any other value is, also one set since the last adopt.
+ * What to remember of each value about to be overridden. `marker` is the
+ * override whose value only tmux-ide writes: while it is in place, a value like
+ * tmux-ide's that has no record was written by a release that kept none, so it
+ * is not the user's. Any other value is, also one set since the last adopt.
  */
-function save(run: RunTmux, scope: Scope, overrides: readonly Override[], marker: Override): void {
+function recordsToSave(
+  run: RunTmux,
+  scope: Scope,
+  overrides: readonly Override[],
+  marker: Override,
+): (readonly [option: string, record: string])[] {
+  const records: (readonly [string, string])[] = [];
   const drawn = readOwn(run, scope, marker.option) === marker.value;
   for (const { option, value, saved } of overrides) {
     const own = readOwn(run, scope, option);
     if (own === value && (drawn || readOwn(run, scope, saved) !== null)) continue;
-    write(run, scope, saved, own === null ? "inherited" : `own:${own}`);
+    records.push([saved, own === null ? "inherited" : `own:${own}`]);
   }
+  return records;
 }
 
 /** Put back each value that is still the one adopt wrote; a later change stays. */
@@ -142,7 +151,7 @@ const FIRST_ROW = "status-format[0]";
 const FIRST_ROW_COPY = "@tmux_ide_saved_status_format_0";
 const copyRecord = (value: string | null): string => `copy:${value}`;
 
-/** Runs after {@link save}, before the second row is written. */
+/** Runs after the records are written, before the second row is written. */
 function keepFirstRow(run: RunTmux, scope: Scope): void {
   const own = readOwn(run, scope, FIRST_ROW);
   if (own !== null) {
@@ -170,7 +179,8 @@ function dropFirstRow(run: RunTmux, scope: Scope): void {
 /** Remember what adopt is about to override in a session. */
 export function saveSessionOptions(run: RunTmux, session: string): void {
   const scope = sessionScope(session);
-  save(run, scope, SESSION_OVERRIDES, statusRow);
+  for (const [option, record] of recordsToSave(run, scope, SESSION_OVERRIDES, statusRow))
+    write(run, scope, option, record);
   keepFirstRow(run, scope);
 }
 export function restoreSessionOptions(run: RunTmux, session: string): void {
@@ -196,11 +206,28 @@ export const WINDOW_BORDER_FIELDS = [
 export const windowWasDrawn = (recorded: string, format: string): boolean =>
   recorded === "1" || format === borderFormat.value;
 
-/** Draw the pane title strip on one window, remembering what it had. */
-export function overrideWindowOptions(run: RunTmux, windowId: string): void {
-  const scope = windowScope(windowId);
-  save(run, scope, WINDOW_OVERRIDES, borderFormat);
-  for (const { option, value } of WINDOW_OVERRIDES) write(run, scope, option, value);
+/**
+ * Draw the pane title strip on one window, remembering what it had. `target`
+ * is `=session:@id`: the session has to be adopted still, and the window not
+ * drawn by another process since its values were read. tmux checks that and
+ * writes everything in one command, so `adopt`, `unadopt` and the updater
+ * can meet here without losing a value.
+ */
+export function overrideWindowOptions(run: RunTmux, target: string): void {
+  const scope = windowScope(target);
+  const recorded = readOwn(run, scope, WINDOW_OVERRIDES[0]!.saved) !== null;
+  const records = recordsToSave(run, scope, WINDOW_OVERRIDES, borderFormat);
+  const writes = [
+    ...records,
+    ...WINDOW_OVERRIDES.map(({ option, value }) => [option, value] as const),
+  ].map(([option, value]) => command(["set-option", ...scope, option, value]));
+  run(
+    when(
+      `#{&&:${DRAWN_FORMAT},#{==:#{?${WINDOW_OVERRIDES[0]!.saved},1,0},${recorded ? 1 : 0}}}`,
+      commands(...writes),
+      target,
+    ),
+  );
 }
 export const restoreWindowOptions = (run: RunTmux, windowId: string): void =>
   restore(run, windowScope(windowId), WINDOW_OVERRIDES, borderFormat);

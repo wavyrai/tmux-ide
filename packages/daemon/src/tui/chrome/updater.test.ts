@@ -101,7 +101,7 @@ describe("paneChromeWindowTargetsFrom", () => {
         ],
         ["web", "api"],
       ),
-    ).toEqual(["@1", "@3"]);
+    ).toEqual(["=web:@1", "=api:@3"]);
   });
 
   it("leaves out a watched session that does not show the status bar (#548)", () => {
@@ -114,8 +114,12 @@ describe("paneChromeWindowTargetsFrom", () => {
       `web\t@2\t1\toff\t0\t${PANE_CHROME_BORDER_FORMAT}`,
       "web\t@3\t1\toff\t0\tx",
     ];
-    expect(paneChromeWindowTargetsFrom(lines, ["web"])).toEqual(["@3"]);
-    expect(paneChromeWindowTargetsFrom(lines, ["web"], true)).toEqual(["@1", "@2", "@3"]);
+    expect(paneChromeWindowTargetsFrom(lines, ["web"])).toEqual(["=web:@3"]);
+    expect(paneChromeWindowTargetsFrom(lines, ["web"], true)).toEqual([
+      "=web:@1",
+      "=web:@2",
+      "=web:@3",
+    ]);
   });
 
   it("drops malformed window identities", () => {

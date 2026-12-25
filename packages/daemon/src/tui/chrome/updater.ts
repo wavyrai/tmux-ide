@@ -16,8 +16,8 @@
  * `status-format[1]` at a bare `#{@tmux_ide_status}` read — near-free, no spawn.
  *
  * The loop is HOSTED IN TMUX: `adoptSession` spins up a hidden `_tmux-ide-chrome`
- * session running `tmux-ide chrome-updater`, and unadopting the last session
- * kills it. `runUpdaterTick` is factored to take injected io so it's unit-tested
+ * session running `tmux-ide chrome-updater`, and it stops when no
+ * session is watched any more. `runUpdaterTick` is factored to take injected io so it's unit-tested
  * without a live tmux; `adoptedSessionsFrom` is a pure parser.
  */
 import { isProcessAlive, runTmux } from "@tmux-ide/tmux-bridge";
@@ -26,6 +26,7 @@ import { DEFAULT_THEME, getAppConfig, type AppTheme } from "../../lib/app-config
 import { DRAWN_FORMAT } from "../../lib/chrome-front-door.ts";
 import { shellEscape } from "../../lib/shell.ts";
 import {
+  awaitUpdaterRecord,
   claimUpdaterRecord,
   forgetUpdaterArgv,
   readUpdaterRecord,
@@ -165,7 +166,7 @@ export function paneChromeWindowTargetsFrom(
       status !== "top" &&
       (redraw || !windowWasDrawn(recorded, format.join("\t")))
     ) {
-      targets.push(windowId);
+      targets.push(`=${session}:${windowId}`);
     }
   }
   return targets;
@@ -209,28 +210,12 @@ function listPaneChromeWindows(): string[] {
 export function enforcePaneChromeWindows(adoptedSessions: readonly string[], redraw = false): void {
   if (adoptedSessions.length === 0) return;
   const targets = paneChromeWindowTargetsFrom(listPaneChromeWindows(), adoptedSessions, redraw);
-  for (const windowId of targets) {
+  for (const target of targets) {
     try {
-      overrideWindowOptions(runTmux, windowId);
+      overrideWindowOptions(runTmux, target);
     } catch {
       // A window can disappear between the fleet probe and these writes. The
       // next tick repairs survivors; a closing window needs no repair.
-    }
-  }
-  if (targets.length === 0) return;
-  // `unadopt` may have cleaned up between the probe and these writes.
-  const drawn = new Set(
-    listPaneChromeWindows()
-      .map((line) => line.split("\t"))
-      .filter(([, , shows]) => shows === "1")
-      .map(([, windowId]) => windowId),
-  );
-  for (const windowId of targets) {
-    if (drawn.has(windowId)) continue;
-    try {
-      restoreWindowOptions(runTmux, windowId);
-    } catch {
-      // closed meanwhile
     }
   }
 }
@@ -695,6 +680,7 @@ export function seedSessionStatus(session: string): void {
  */
 export function startUpdaterIfNeeded(): void {
   for (const step of [
+    () => awaitUpdaterRecord(runTmux),
     () => replaceOtherUpdater(runTmux, getCurrentVersion()),
     () => runTmux(startUpdaterArgv()),
   ])
