@@ -420,6 +420,14 @@ export class KittyImageStore {
     this.#bytes = 0;
   }
 
+  /** `rows` lines were added above the normal screen, and nothing else changed. */
+  moveCursorPlacements(rows: number): void {
+    if (rows === 0) return;
+    const placements = this.#cursorPlacements;
+    for (const [index, placement] of placements.entries())
+      if (!placement.alternate) placements[index] = { ...placement, line: placement.line + rows };
+  }
+
   /** The coordinate basis changed: tmux holds no record to restore cursor anchors. */
   dropCursorPlacements(): void {
     if (this.#cursorPlacements.length === 0) return;

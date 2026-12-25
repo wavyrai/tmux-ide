@@ -682,16 +682,22 @@ export class TerminalReplicaInterpreter {
       // A capture replay does not erase graphics already observed by this owner.
       // Keep anchors only when both backends agree on their coordinate basis;
       // reflow, history replacement and authoritative stream resets are ambiguous.
-      const sameGraphicsBasis =
+      const alternate = previous.modes().alternateScreen;
+      const top = previous.graphicsViewportTop?.();
+      const nextTop = replacement.graphicsViewportTop?.();
+      const comparable =
         operation.bootstrap === "painted-capture" &&
-        // Skipped output scrolled by an unknown number of rows.
-        !operation.cut &&
         previous.cols === replacement.cols &&
         previous.rows === replacement.rows &&
-        previous.graphicsViewportTop?.() !== undefined &&
-        previous.graphicsViewportTop?.() === replacement.graphicsViewportTop?.() &&
-        previous.modes().alternateScreen === replacement.modes().alternateScreen;
-      if (!sameGraphicsBasis) this.#kitty.dropCursorPlacements();
+        top !== undefined &&
+        nextTop !== undefined &&
+        alternate === replacement.modes().alternateScreen;
+      // A cut that drew the whole queue shows the same screen, below more
+      // history. After any other, output was skipped: it scrolled by an unknown
+      // number of rows. The alternate screen says nothing about the normal one.
+      if (comparable && operation.cut?.drawsQueue && !alternate)
+        this.#kitty.moveCursorPlacements(nextTop - top);
+      else if (!comparable || operation.cut || top !== nextTop) this.#kitty.dropCursorPlacements();
       this.#nativeReseedRequested = false;
       this.#seedOrdinal += 1;
       this.#reconstructedSeed = seedReconstructed ? this.#seedOrdinal : null;

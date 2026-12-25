@@ -8,12 +8,14 @@ import type { MirrorStreamCut } from "../mirror/stream-cut.ts";
 import { daemonRemoteClipboardHub } from "../remote-bridge/clipboard-hub.ts";
 import {
   BACKLOG_KEPT_UP_MS,
+  BACKLOG_QUIET_MS,
   BACKLOG_SKIP_HISTORY_ROWS,
   BACKLOG_SKIP_INTERVAL_MS,
   OutputBacklogBudget,
   daemonOutputBacklog,
 } from "./output-backlog.ts";
 import type { HistoryAnchorProof } from "./history-anchor-owner.ts";
+import { SYSTEM_SESSION_RUNTIME_SCHEDULER } from "./runtime-scheduler.ts";
 import { TerminalReplicaInterpreter } from "./terminal-replica-interpreter.ts";
 import {
   XtermTerminalInterpreterBackend,
@@ -82,7 +84,45 @@ const layout: MirrorLayoutEvent = {
   ],
 };
 
-async function open(upstream: Partial<MirrorSubscription> = {}) {
+/** Time that passes only when the test says so; parsing still takes real turns. */
+function manualClock() {
+  let now = 0;
+  const timers = new Set<{ readonly due: number; readonly task: () => void }>();
+  const settle = async () => {
+    for (let turn = 0; turn < 5; turn += 1) await new Promise((resolve) => setImmediate(resolve));
+  };
+  return {
+    now: () => now,
+    scheduler: {
+      ...SYSTEM_SESSION_RUNTIME_SCHEDULER,
+      nowMs: () => now,
+      timer: (task: () => void, delayMs: number) => {
+        const timer = { due: now + delayMs, task };
+        timers.add(timer);
+        return { cancel: () => void timers.delete(timer) };
+      },
+    },
+    async advance(ms: number) {
+      const until = now + ms;
+      for (;;) {
+        await settle();
+        const next = [...timers]
+          .filter(({ due }) => due <= until)
+          .sort((left, right) => left.due - right.due)[0];
+        if (!next) break;
+        now = Math.max(now, next.due);
+        timers.delete(next);
+        next.task();
+      }
+      now = until;
+    },
+  };
+}
+
+async function open(
+  upstream: Partial<MirrorSubscription> = {},
+  clock?: ReturnType<typeof manualClock>,
+) {
   let emit!: (event: MirrorPaneEvent) => void;
   let relayout!: (event: MirrorLayoutEvent) => void;
   const requestStreamCut = vi.fn<(rows: number) => boolean>(() => true);
@@ -110,6 +150,7 @@ async function open(upstream: Partial<MirrorSubscription> = {}) {
     {
       incarnation: "test:0",
       initialRevision: 0,
+      ...(clock ? { scheduler: clock.scheduler } : {}),
       onFault: (error) => void faults.push(error),
     },
   );
@@ -134,7 +175,8 @@ async function open(upstream: Partial<MirrorSubscription> = {}) {
     proof = { workspaceName, semanticPaneId, generation, incarnation, revision, stateHash };
   });
   // No skip right after a capture, the first one included.
-  await new Promise((resolve) => setTimeout(resolve, BACKLOG_SKIP_INTERVAL_MS + 50));
+  if (clock) await clock.advance(BACKLOG_SKIP_INTERVAL_MS + 50);
+  else await new Promise((resolve) => setTimeout(resolve, BACKLOG_SKIP_INTERVAL_MS + 50));
   const output = (data: string | Uint8Array) =>
     emit({ type: "delta", data: typeof data === "string" ? bytes(data) : data });
   return {
@@ -146,6 +188,9 @@ async function open(upstream: Partial<MirrorSubscription> = {}) {
     seed,
     output,
     read,
+    /** Every byte sent so far is parsed. */
+    settled: () =>
+      vi.waitFor(() => expect(daemonOutputBacklog.bytes).toBe(0), { timeout: 20_000, interval: 1 }),
     answer: (cut: MirrorStreamCut | null) => emit({ type: "cut", cut }),
     tooLarge: () => emit({ type: "cut", cut: null, failed: true }),
     close: () => emit({ type: "closed" }),
@@ -557,25 +602,30 @@ function skipCut(last: string): MirrorStreamCut {
 }
 
 it("captures few rows in a flood, and tmux's whole history once after it", async () => {
-  const pane = await open({ readHistorySize: async () => 9_001 - ROWS });
+  const clock = manualClock();
+  const pane = await open({ readHistorySize: async () => 9_001 - ROWS }, clock);
   const asked = () => pane.requestStreamCut.mock.calls.map(([rows]) => rows);
   pane.output(flood(9 * MB));
   pane.answer(skipCut("first"));
   expect((await pane.shows("first")).history).toHaveLength(BACKLOG_SKIP_HISTORY_ROWS);
   // Still flooding: the next skip comes before the history is asked for.
-  await new Promise((resolve) => setTimeout(resolve, 150));
+  await clock.advance(150);
+  expect(asked()).toHaveLength(1);
   pane.output(flood(28 * MB));
+  await clock.advance(BACKLOG_SKIP_INTERVAL_MS);
   await vi.waitFor(() => expect(asked()).toHaveLength(2), { timeout: 20_000 });
   pane.answer(skipCut("second"));
   await pane.shows("second");
-  await vi.waitFor(() => expect(asked()).toHaveLength(3), { timeout: 5_000 });
+  await clock.advance(2 * BACKLOG_QUIET_MS);
+  expect(asked()).toHaveLength(3);
   expect(asked().slice(0, 2)).toEqual([BACKLOG_SKIP_HISTORY_ROWS, BACKLOG_SKIP_HISTORY_ROWS]);
   // Once, however long tmux takes to answer.
-  await new Promise((resolve) => setTimeout(resolve, 700));
+  await clock.advance(700);
   expect(asked()).toHaveLength(3);
   // A refused one is asked again, and output that follows is not lost.
   pane.answer(null);
-  await vi.waitFor(() => expect(asked()).toHaveLength(4), { timeout: 5_000 });
+  await clock.advance(BACKLOG_QUIET_MS);
+  expect(asked()).toHaveLength(4);
   expect(asked().slice(2)).toEqual([10_000, 10_000]);
   const whole = deepCut("second");
   pane.answer({ ...whole, cursor: { ...whole.cursor, historySize: 9_001 - ROWS } });
@@ -584,7 +634,7 @@ it("captures few rows in a flood, and tmux's whole history once after it", async
   expect(state.history.map(lineText)).toEqual(
     Array.from({ length: 9_001 - ROWS }, (_, index) => `held ${index}`),
   );
-  await new Promise((resolve) => setTimeout(resolve, 800));
+  await clock.advance(800);
   expect(asked()).toHaveLength(4);
   // The history check knew at every step what the replica left out.
   expect(pane.reseed).not.toHaveBeenCalled();
@@ -592,17 +642,21 @@ it("captures few rows in a flood, and tmux's whole history once after it", async
 }, 60_000);
 
 it("reads the history of a pane that keeps printing, once it has kept up", async () => {
-  const pane = await open();
+  const clock = manualClock();
+  const pane = await open({}, clock);
   pane.output(flood(9 * MB));
   pane.answer(skipCut("cut"));
   await pane.shows("cut");
-  const since = performance.now();
-  const printing = setInterval(() => pane.output("."), 50);
-  await vi.waitFor(() => expect(pane.requestStreamCut).toHaveBeenLastCalledWith(10_000), {
-    timeout: 20_000,
-  });
-  clearInterval(printing);
-  expect(performance.now() - since).toBeGreaterThan(BACKLOG_KEPT_UP_MS - 500);
+  const since = clock.now();
+  while (pane.requestStreamCut.mock.calls.length < 2 && clock.now() - since < 10_000) {
+    pane.output(".");
+    // Drawn before time goes on: this pane keeps up.
+    await pane.settled();
+    await clock.advance(50);
+  }
+  expect(pane.requestStreamCut).toHaveBeenLastCalledWith(10_000);
+  expect(clock.now() - since).toBeGreaterThanOrEqual(BACKLOG_KEPT_UP_MS);
+  expect(clock.now() - since).toBeLessThanOrEqual(BACKLOG_KEPT_UP_MS + 2 * BACKLOG_QUIET_MS);
   await pane.owner.dispose();
 }, 60_000);
 
@@ -907,3 +961,30 @@ it("asks for half the history when a capture is too large, and gives up at the f
   expect(pane.faults).toEqual([]);
   await pane.owner.dispose();
 }, 20_000);
+
+it("keeps an image drawn after the flood where it is when the history arrives", async () => {
+  const pane = await open();
+  let placements: readonly { readonly row: number; readonly column: number }[] = [];
+  pane.owner.subscribeGraphics((state) => void (placements = state.placements));
+  const placed = () => placements.map(({ row, column }) => [row, column]);
+  pane.output(flood(9 * MB));
+  pane.answer(skipCut("cut"));
+  await pane.shows("cut");
+  pane.output("\x1b_Ga=T,q=2,f=24,s=1,v=1,i=1,c=2,r=1;AAEC\x1b\\ img");
+  await pane.shows("img");
+  expect(placed()).toEqual([[ROWS - 1, 3]]);
+  await vi.waitFor(() => expect(pane.requestStreamCut).toHaveBeenLastCalledWith(10_000), {
+    timeout: 5_000,
+  });
+  // Output tmux had already applied is drawn first, and moves the image up.
+  pane.output("\r\nmore");
+  pane.answer(deepCut("more"));
+  await vi.waitFor(async () => expect((await pane.read()).history.length).toBeGreaterThan(8_000), {
+    timeout: 20_000,
+  });
+  expect(placed()).toEqual([[ROWS - 2, 3]]);
+  pane.output("\r\nlast");
+  await pane.shows("last");
+  expect(placed()).toEqual([[ROWS - 3, 3]]);
+  await pane.owner.dispose();
+}, 60_000);
