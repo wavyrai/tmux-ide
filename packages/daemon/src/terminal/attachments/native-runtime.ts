@@ -1993,20 +1993,20 @@ export class WorkspaceTerminalInventoryRuntime {
     // The cross-window guard applies only to this new cold exception; it is not
     // a claim that a retained session carries a permanent global certificate.
     // A pane in two sessions is a fault of those two only: any others grouped
-    // on the server say nothing about this one.
+    // on the server say nothing about this one. A session's own list has each
+    // pane once: both readers merge a window linked twice and refuse the rest.
     const sharesWindows = sharesPanes(panes, inventory.panes);
-    const duplicateRuntimePaneBinding = sharesWindows || sessionCatalog.duplicateRuntimePaneBinding;
     const coldAmbiguous =
       inventory.catalog.invalidRuntimeProof ||
       inventory.catalog.duplicateSemanticStamp ||
-      duplicateRuntimePaneBinding;
+      sharesWindows;
     const missingElsewhere = !trustedInventory && inventory.catalog.missingSemanticStamp;
     const allowColdQualification =
       !coldAmbiguous && (!missingElsewhere || !hasWindowStampCollision(inventory.catalog.rows));
     let catalogIssue: NativeTerminalInventoryCatalogIssue | null = inventory.catalog
       .invalidRuntimeProof
       ? "invalid-runtime-proof"
-      : duplicateRuntimePaneBinding
+      : sharesWindows
         ? "duplicate-runtime-pane-binding"
         : inventory.catalog.missingSemanticStamp
           ? "missing-semantic-stamp"

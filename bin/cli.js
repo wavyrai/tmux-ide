@@ -77817,11 +77817,10 @@ var init_native_runtime = __esm({
         const sessionCatalog = analyzeInventoryPanes(panes);
         const shouldPrewarm = !sessionCatalog.invalidRuntimeProof && !sessionCatalog.missingSemanticStamp && !sessionCatalog.duplicateSemanticStamp && !sessionCatalog.duplicateRuntimePaneBinding && hasCompleteWindowIdentity(sessionCatalog.rows);
         const sharesWindows = sharesPanes(panes, inventory.panes);
-        const duplicateRuntimePaneBinding = sharesWindows || sessionCatalog.duplicateRuntimePaneBinding;
-        const coldAmbiguous = inventory.catalog.invalidRuntimeProof || inventory.catalog.duplicateSemanticStamp || duplicateRuntimePaneBinding;
+        const coldAmbiguous = inventory.catalog.invalidRuntimeProof || inventory.catalog.duplicateSemanticStamp || sharesWindows;
         const missingElsewhere = !trustedInventory && inventory.catalog.missingSemanticStamp;
         const allowColdQualification = !coldAmbiguous && (!missingElsewhere || !hasWindowStampCollision(inventory.catalog.rows));
-        let catalogIssue = inventory.catalog.invalidRuntimeProof ? "invalid-runtime-proof" : duplicateRuntimePaneBinding ? "duplicate-runtime-pane-binding" : inventory.catalog.missingSemanticStamp ? "missing-semantic-stamp" : inventory.catalog.duplicateSemanticStamp ? "duplicate-semantic-stamp" : null;
+        let catalogIssue = inventory.catalog.invalidRuntimeProof ? "invalid-runtime-proof" : sharesWindows ? "duplicate-runtime-pane-binding" : inventory.catalog.missingSemanticStamp ? "missing-semantic-stamp" : inventory.catalog.duplicateSemanticStamp ? "duplicate-semantic-stamp" : null;
         if (shouldPrewarm && (trustedInventory || allowColdQualification) && this.#prewarmSessionRuntime) {
           const coldRuntimeSessionId = active3.sessionId;
           const qualified = await awaitInventoryUnlessAborted(
