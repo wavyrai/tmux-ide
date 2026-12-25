@@ -65137,7 +65137,6 @@ function inheritParserState(from, to, state) {
     }
     return copy;
   };
-  to._inputHandler._curAttrData = attributes(from._inputHandler._curAttrData);
   to._charsetService._charsets = [...from._charsetService._charsets];
   to._charsetService.glevel = from._charsetService.glevel;
   to._charsetService.charset = from._charsetService.charset;
@@ -65151,6 +65150,7 @@ function inheritParserState(from, to, state) {
     buffer.savedY = buffer.ybase + (moved ? buffer.y : Math.max(0, old2.savedY - old2.ybase));
     if (state.tabs) buffer.tabs = Object.fromEntries(state.tabs.map((stop3) => [stop3, true]));
   }
+  to._inputHandler._curAttrData = attributes(from._inputHandler._curAttrData);
   const modes = to.coreService.decPrivateModes;
   const old = from.coreService.decPrivateModes;
   modes.cursorStyle = old.cursorStyle;
@@ -65537,11 +65537,12 @@ var init_xterm_terminal_interpreter_backend = __esm({
         buffer.y = Math.max(0, Math.min(y, this.#terminal.rows - 1));
       }
       parserAtGround() {
-        return parserAtGround(parserCore(this.#terminal));
+        return !this.#failure && parserAtGround(parserCore(this.#terminal));
       }
       inheritParserState(from, state) {
-        if (from instanceof _XtermTerminalInterpreterBackend)
-          inheritParserState(parserCore(from.#terminal), parserCore(this.#terminal), state);
+        if (!(from instanceof _XtermTerminalInterpreterBackend)) return;
+        if (from.#failure) throw from.#failure.error;
+        inheritParserState(parserCore(from.#terminal), parserCore(this.#terminal), state);
       }
       setHistorySize(size) {
         this.#setOmittedHistory(Math.max(0, size - (this.#normalBuffer()?.ybase ?? size)));
@@ -65778,13 +65779,13 @@ var init_xterm_terminal_interpreter_backend = __esm({
       }
       #cursorState() {
         const buffer = this.#terminal.buffer.active;
-        const service = this.#terminal._core?.coreService;
+        const service = parserCore(this.#terminal).coreService;
         return {
           x: Math.min(buffer.cursorX, this.#terminal.cols - 1),
           y: Math.min(buffer.cursorY, this.#terminal.rows - 1),
-          hidden: service?.isCursorHidden === true,
-          style: service?.decPrivateModes?.cursorStyle ?? this.#terminal.options.cursorStyle ?? "block",
-          blink: service?.decPrivateModes?.cursorBlink ?? this.#terminal.options.cursorBlink ?? false
+          hidden: service.isCursorHidden,
+          style: service.decPrivateModes.cursorStyle ?? this.#terminal.options.cursorStyle ?? "block",
+          blink: service.decPrivateModes.cursorBlink ?? this.#terminal.options.cursorBlink ?? false
         };
       }
       #readRow(buffer, index, cols, kind, stats, candidate, arena) {

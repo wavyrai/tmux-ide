@@ -42,8 +42,9 @@ interface XtermParserCore {
   };
   buffers: { normal: ParserBuffer; alt: ParserBuffer; active: ParserBuffer };
   coreService: {
+    isCursorHidden: boolean;
     decPrivateModes: {
-      cursorStyle?: string;
+      cursorStyle?: "block" | "underline" | "bar";
       cursorBlink?: boolean;
       synchronizedOutput: boolean;
       wraparound: boolean;
@@ -76,7 +77,6 @@ export function inheritParserState(
     }
     return copy;
   };
-  to._inputHandler._curAttrData = attributes(from._inputHandler._curAttrData);
   to._charsetService._charsets = [...from._charsetService._charsets];
   to._charsetService.glevel = from._charsetService.glevel;
   to._charsetService.charset = from._charsetService.charset;
@@ -91,6 +91,8 @@ export function inheritParserState(
     buffer.savedY = buffer.ybase + (moved ? buffer.y : Math.max(0, old.savedY - old.ybase));
     if (state.tabs) buffer.tabs = Object.fromEntries(state.tabs.map((stop) => [stop, true]));
   }
+  // Last: registering a link can free one that only the pen holds.
+  to._inputHandler._curAttrData = attributes(from._inputHandler._curAttrData);
   const modes = to.coreService.decPrivateModes;
   const old = from.coreService.decPrivateModes;
   modes.cursorStyle = old.cursorStyle;

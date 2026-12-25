@@ -517,12 +517,14 @@ export class XtermTerminalInterpreterBackend implements TerminalInterpreterBacke
   }
 
   parserAtGround(): boolean {
-    return parserAtGround(parserCore(this.#terminal));
+    return !this.#failure && parserAtGround(parserCore(this.#terminal));
   }
 
   inheritParserState(from: TerminalInterpreterBackend, state: InheritedParserState): void {
-    if (from instanceof XtermTerminalInterpreterBackend)
-      inheritParserState(parserCore(from.#terminal), parserCore(this.#terminal), state);
+    if (!(from instanceof XtermTerminalInterpreterBackend)) return;
+    // After a throw the parser's state is unknown.
+    if (from.#failure) throw from.#failure.error;
+    inheritParserState(parserCore(from.#terminal), parserCore(this.#terminal), state);
   }
 
   setHistorySize(size: number): void {
@@ -878,25 +880,13 @@ export class XtermTerminalInterpreterBackend implements TerminalInterpreterBacke
 
   #cursorState(): TerminalReplicaSnapshot["cursor"] {
     const buffer = this.#terminal.buffer.active;
-    const service = (
-      this.#terminal as unknown as {
-        _core?: {
-          coreService?: {
-            isCursorHidden?: boolean;
-            decPrivateModes?: {
-              cursorStyle?: "block" | "underline" | "bar";
-              cursorBlink?: boolean;
-            };
-          };
-        };
-      }
-    )._core?.coreService;
+    const service = parserCore(this.#terminal).coreService;
     return {
       x: Math.min(buffer.cursorX, this.#terminal.cols - 1),
       y: Math.min(buffer.cursorY, this.#terminal.rows - 1),
-      hidden: service?.isCursorHidden === true,
-      style: service?.decPrivateModes?.cursorStyle ?? this.#terminal.options.cursorStyle ?? "block",
-      blink: service?.decPrivateModes?.cursorBlink ?? this.#terminal.options.cursorBlink ?? false,
+      hidden: service.isCursorHidden,
+      style: service.decPrivateModes.cursorStyle ?? this.#terminal.options.cursorStyle ?? "block",
+      blink: service.decPrivateModes.cursorBlink ?? this.#terminal.options.cursorBlink ?? false,
     };
   }
 
