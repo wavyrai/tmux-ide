@@ -99,7 +99,7 @@ try {
     join(serviceHome, "service.stderr.log"),
     [
       { level: "warn", msg: `accepted ${daemon.authToken}`, cookie: "a field" },
-      { level: "error", msg: "port 4111 is taken" },
+      { level: "error", msg: "stop missed the signal deadline; exiting anyway" },
     ]
       .map((line) =>
         JSON.stringify({ ts: "2026-10-25T02:03:04.567Z", component: "daemon-lifecycle", ...line }),

@@ -6,7 +6,7 @@
 //! The log is only read (`tail`); nothing on the machine is started.
 use super::{
     ConnectionError, DiscoveryError, Error, RemoteDescriptor, RemoteFailure, SshTarget,
-    TransportError, command, discovery, redact, startup,
+    TransportError, command, discovery, messages, redact, startup,
 };
 use std::{
     fmt,
@@ -193,7 +193,7 @@ fn capped(text: &str, limit: usize) -> String {
     }
 }
 /// The last of `lines` the daemon's logger wrote (`packages/daemon/src/lib/log.ts`).
-/// Of each only the time, the level, the component and the message; every
+/// Of each only the time, the level, the component and a fixed message; every
 /// other field, and every other line, may hold anything and is dropped.
 fn entries(lines: &[&str], known: &[&str]) -> Vec<String> {
     let entries = lines.iter().rev().filter_map(|line| entry(line, known));
@@ -209,12 +209,13 @@ fn entry(line: &str, known: &[&str]) -> Option<String> {
     if !["debug", "info", "warn", "error"].contains(&level) {
         return None;
     }
-    let component = capped(&redact::line(field("component")?, known), COMPONENT);
-    let message = capped(&redact::line(field("msg")?, known), LINE);
-    Some(format!(
-        "{} {level} {component}: {message}",
-        at.to_utc().format("%Y-%m-%dT%H:%M:%SZ")
-    ))
+    let (component, message) = (field("component")?, field("msg")?);
+    let at = at.to_utc().format("%Y-%m-%dT%H:%M:%SZ");
+    if messages::fixed(component, message) {
+        return Some(format!("{at} {level} {component}: {message}"));
+    }
+    let component = capped(&redact::line(component, known), COMPONENT);
+    Some(format!("{at} {level} {component}"))
 }
 
 type Logs = Mutex<Vec<(String, Instant, Log)>>;

@@ -35,6 +35,8 @@ pub use connection::{ConnectionError, VerifiedConnection};
 #[cfg(unix)]
 mod machine;
 #[cfg(unix)]
+mod messages;
+#[cfg(unix)]
 mod notice;
 #[cfg(unix)]
 mod redact;

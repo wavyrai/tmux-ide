@@ -80,6 +80,8 @@ fn descriptor() -> String {
     .to_string()
 }
 
+/// A message of the component `logged` names, as the daemon's source has it.
+const FIXED: &str = "stop missed the signal deadline; exiting anyway";
 /// A line as the daemon's logger writes it (`packages/daemon/src/lib/log.ts`).
 fn logged(level: &str, msg: &str) -> String {
     serde_json::json!({
@@ -97,12 +99,10 @@ fn a_forward_that_never_gets_ready_shows_what_ssh_and_the_daemon_said() {
         &descriptor(),
         "echo 'channel 2: open failed: connect failed: Connection refused' >&2; exec /bin/sleep 60",
     );
-    let log: String = (0..40)
-        .map(|n| logged("info", &format!("line {n}.")))
-        .collect();
+    let log = logged("info", FIXED) + &logged("info", "FIELD").repeat(40);
     let end = [
         logged("warn", &format!("auth {TOKEN} accepted")),
-        logged("error", "tmux server lost"),
+        logged("error", FIXED),
     ];
     machine.write("daemon's.log", &format!("{log}{}", end.concat()));
     let error = machine.connect();
@@ -113,20 +113,23 @@ fn a_forward_that_never_gets_ready_shows_what_ssh_and_the_daemon_said() {
     let text = error.notice().unwrap().text();
     assert!(text.contains("channel 2: open failed: connect failed: Connection refused"));
     assert!(
-        text.ends_with(
-            "2026-10-25T02:03:04Z warn daemon-lifecycle: auth [redacted] accepted\n\
-             2026-10-25T02:03:04Z error daemon-lifecycle: tmux server lost"
-        ),
+        text.ends_with(&format!(
+            "2026-10-25T02:03:04Z info daemon-lifecycle\n\
+             2026-10-25T02:03:04Z warn daemon-lifecycle\n\
+             2026-10-25T02:03:04Z error daemon-lifecycle: {FIXED}"
+        )),
         "{text}"
     );
+    // Its last twelve lines, and of the others nothing.
+    assert_eq!(text.matches("daemon-lifecycle").count(), LOG_LINES);
     assert!(
-        text.contains("line 39.") && !text.contains("line 1.") && !text.contains("FIELD"),
+        text.matches(FIXED).count() == 1 && !text.contains("FIELD"),
         "{text}"
     );
     for shown in [&text, &format!("{error:?}"), &format!("{error}")] {
         assert!(!shown.contains(TOKEN) && !shown.contains(&TOKEN[..20]));
     }
-    assert!(!format!("{error:?}").contains("tmux server lost"));
+    assert!(!format!("{error:?}").contains(FIXED));
     // The next try within a minute does not ask for the log again.
     let calls = machine.calls();
     assert_eq!(calls, 3);
@@ -171,13 +174,15 @@ fn a_failed_log_read_is_remembered_and_a_hanging_one_is_cut_off() {
 #[test]
 fn a_cancelled_log_read_is_not_remembered() {
     let machine = Machine::new("", "exit 1");
-    machine.write(".tmux-ide/service.stderr.log", &logged("error", "stopped"));
+    machine.write(".tmux-ide/service.stderr.log", &logged("error", FIXED));
     command::fake::set(Some(machine.root.join("ssh")));
     let read = |cancelled| log(&machine.target, None, &[], &AtomicBool::new(cancelled));
     assert!(read(true) == Log::default());
     assert_eq!(
         read(false).lines,
-        ["2026-10-25T02:03:04Z error daemon-lifecycle: stopped"]
+        [format!(
+            "2026-10-25T02:03:04Z error daemon-lifecycle: {FIXED}"
+        )]
     );
     command::fake::set(None);
 }
@@ -189,10 +194,7 @@ fn a_machine_without_a_daemon_shows_the_service_log() {
         "exit 1",
     );
     machine.write(".tmux-ide/service.stderr.log", "");
-    machine.write(
-        ".tmux-ide/service.stdout.log",
-        &logged("error", "stopped: port 4111 is taken"),
-    );
+    machine.write(".tmux-ide/service.stdout.log", &logged("error", FIXED));
     let error = machine.connect();
     assert!(matches!(
         error.cause(),
@@ -202,7 +204,9 @@ fn a_machine_without_a_daemon_shows_the_service_log() {
     ));
     assert_eq!(
         error.notice().unwrap().text(),
-        "The end of the log on that machine:\n2026-10-25T02:03:04Z error daemon-lifecycle: stopped: port 4111 is taken"
+        format!(
+            "The end of the log on that machine:\n2026-10-25T02:03:04Z error daemon-lifecycle: {FIXED}"
+        )
     );
     assert_eq!(machine.calls(), 2);
 }
@@ -268,7 +272,7 @@ fn a_cut_first_line_and_an_endless_line_are_bounded() {
 #[test]
 fn only_the_daemons_own_log_lines_are_read_and_only_four_of_their_fields() {
     let with = |key: &str, value: serde_json::Value| {
-        let mut line: serde_json::Value = serde_json::from_str(&logged("info", "kept")).unwrap();
+        let mut line: serde_json::Value = serde_json::from_str(&logged("info", FIXED)).unwrap();
         line[key] = value;
         line.to_string()
     };
@@ -289,23 +293,51 @@ fn only_the_daemons_own_log_lines_are_read_and_only_four_of_their_fields() {
     ] {
         assert_eq!(entries(&[&foreign], &[]), [""; 0], "{foreign}");
     }
-    let shown = "2026-10-25T02:03:04Z info daemon-lifecycle: kept";
-    assert_eq!(entries(&[&logged("info", "kept")], &[]), [shown]);
+    let shown = format!("2026-10-25T02:03:04Z info daemon-lifecycle: {FIXED}");
+    assert_eq!(entries(&[&logged("info", FIXED)], &[]), [&*shown]);
     for extra in ["note", "authToken", "2026"] {
         let line = with(extra, "SECRET".into());
-        assert_eq!(entries(&[&line], &[]), [shown]);
+        assert_eq!(entries(&[&line], &[]), [&*shown]);
     }
     // Each part is bounded, redacted and free of control characters.
     let mut line: serde_json::Value = serde_json::from_str(&logged("warn", "x")).unwrap();
     line["component"] = format!("\u{1b}[31mtoken=SECRET {}", "c ".repeat(99)).into();
-    line["msg"] = format!("a\nb\u{202e} password: two SECRET {}", "x ".repeat(999)).into();
     let shown = entries(&[&line.to_string()], &[]).remove(0);
-    assert!(shown.ends_with(": ab password: [redacted]"), "{shown}");
-    assert!(shown.chars().count() < 100, "{shown}");
+    assert!(shown.contains(" warn token=[redacted]"), "{shown}");
+    assert!(shown.chars().count() < 80, "{shown}");
     assert!(!shown.contains("SECRET") && !shown.contains(char::is_control));
-    line["msg"] = "word ".repeat(999).into();
-    let shown = entries(&[&line.to_string()], &[]).remove(0);
-    assert!(shown.chars().count() < LINE + 80, "{shown}");
+}
+/// The review of c03371b73: a message may carry a path, a command or another
+/// program's words. Only one that is fixed in the daemon's source shows.
+#[test]
+fn a_message_with_anything_of_its_own_does_not_show() {
+    let line = |component: &str, msg: &str| {
+        let mut line: serde_json::Value = serde_json::from_str(&logged("warn", msg)).unwrap();
+        line["component"] = component.into();
+        entries(&[&line.to_string()], &[]).remove(0)
+    };
+    let at = "2026-10-25T02:03:04Z warn";
+    for (component, msg) in [
+        // As the real daemon wrote it when tmux was missing.
+        (
+            "chat",
+            "chat panes: tmux could not be listed, so no chat was restored: TmuxError: /home/me",
+        ),
+        ("auth", "Unsupported key type: ssh-rsa"),
+        ("daemon-lifecycle", "FIXED"),
+        ("daemon-lifecycle", &format!("{FIXED} /home/me")),
+        ("daemon-lifecycle", &format!("/home/me {FIXED}")),
+        ("daemon-lifecycle", &format!("{FIXED}\n")),
+        ("daemon-lifecycle", ""),
+        // Another component's words.
+        ("chat", FIXED),
+    ] {
+        assert_eq!(line(component, msg), format!("{at} {component}"));
+    }
+    assert_eq!(
+        line("daemon-lifecycle", FIXED),
+        format!("{at} daemon-lifecycle: {FIXED}")
+    );
 }
 /// What a daemon that can't start leaves in its log, provoked in the real one
 /// (macOS, Node.js 24; the old Node.js is 22), and the line that says why.

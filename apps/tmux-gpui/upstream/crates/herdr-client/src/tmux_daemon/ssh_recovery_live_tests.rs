@@ -122,10 +122,11 @@ fn a_dead_daemon_with_a_record_shows_both_sides() {
         format!("SSH said:\nchannel 1: open failed: connect failed: Connection refused\n{LOG}")
     );
 }
-/// What is shown of the log the harness writes: its own lines, four fields.
+/// What is shown of the log the harness writes: its own lines, and only a fixed message.
 const LOG: &str = "The end of the log on that machine:\n\
-    2026-10-25T02:03:04Z warn daemon-lifecycle: accepted [redacted]\n\
-    2026-10-25T02:03:04Z error daemon-lifecycle: port 4111 is taken";
+    2026-10-25T02:03:04Z warn daemon-lifecycle\n\
+    2026-10-25T02:03:04Z error daemon-lifecycle: stop missed the signal deadline; exiting anyway\n\
+    The log on that machine may say why. Read it there: ~/.tmux-ide/service.stderr.log or ~/.tmux-ide/service.stdout.log";
 fn forwards() -> usize {
     started().iter().filter(|(_, forward)| *forward).count()
 }
