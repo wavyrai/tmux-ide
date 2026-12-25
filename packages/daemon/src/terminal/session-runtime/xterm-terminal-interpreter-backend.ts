@@ -16,6 +16,7 @@ import type {
   TerminalReplicaSnapshot,
 } from "@tmux-ide/contracts";
 import { PackedRowArena, sliceTerminalReplicaRows } from "@tmux-ide/core";
+import { wholeHistory, type HistoryAppend, type PreparedHistory } from "./prepared-history.ts";
 import { projectXtermRow, type CachedRow } from "./xterm-row-projection.ts";
 import {
   DAEMON_HISTORY_ROW_CAP,
@@ -728,18 +729,21 @@ export class XtermTerminalInterpreterBackend implements TerminalInterpreterBacke
       prepared.previous === previous &&
       prepared.scrollEpoch === this.#scrollEpoch &&
       prepared.retained === append.retained &&
-      prepared.retained + prepared.rows.length <= append.nextLength
+      prepared.nextLength === append.nextLength
     );
   }
 
   /**
    * Reads the next `count` rows that project(previous) will append to history,
-   * so a flood's commit can be spread over turns. The caller must not write to
-   * or resize this backend before that project call; if it does, the rows read
-   * here are not used. False once no rows are left.
+   * or of the whole history before the first projection, so a large commit can
+   * be spread over turns. The caller must not write to or resize this backend
+   * before that project call; if it does, the rows read here are not used.
+   * False once no rows are left.
    */
   prepareHistory(previous: TerminalReplicaSnapshot, count: number): boolean {
-    const append = this.#hasProjected ? this.#historyAppend(previous) : null;
+    const append = this.#hasProjected
+      ? this.#historyAppend(previous)
+      : wholeHistory(previous, this.#terminal.buffer.normal.viewportY);
     if (!append) return false;
     const total = append.nextLength - append.retained;
     let prepared = this.#prepared;
@@ -749,6 +753,7 @@ export class XtermTerminalInterpreterBackend implements TerminalInterpreterBacke
         previous,
         scrollEpoch: this.#scrollEpoch,
         retained: append.retained,
+        nextLength: append.nextLength,
         arena: this.#arenaFor(total),
         rows: [],
       };
@@ -763,7 +768,9 @@ export class XtermTerminalInterpreterBackend implements TerminalInterpreterBacke
           this.#terminal.cols,
           "history",
           stats,
-          previous.grid[index],
+          this.#hasProjected
+            ? previous.grid[index]
+            : previous.history[index + previous.history.length - total],
           prepared.arena,
         ),
       );
@@ -819,11 +826,15 @@ export class XtermTerminalInterpreterBackend implements TerminalInterpreterBacke
       history = nextHistory;
       historyDelta = { trim, append: nextHistory.slice(retained) };
     } else if (!canReuseHistory && historyBuffer.viewportY > 0) {
-      const nextHistory: TerminalReplicaRow[] = [];
-      const arena = this.#arenaFor(historyBuffer.viewportY);
+      const whole = wholeHistory(previous, historyBuffer.viewportY);
+      const ready = !this.#hasProjected && prepared && this.#preparedFor(prepared, previous, whole);
+      const nextHistory = ready ? prepared.rows : [];
+      stats.historyRowsRead += nextHistory.length;
+      stats.cellsRead += nextHistory.length * this.#terminal.cols;
+      const arena = this.#arenaFor(historyBuffer.viewportY - nextHistory.length);
       // Rows prepended by the backfill, or trimmed, moved the others by as many.
       const moved = historyBuffer.viewportY - previous.history.length;
-      for (let index = 0; index < historyBuffer.viewportY; index += 1)
+      for (let index = nextHistory.length; index < historyBuffer.viewportY; index += 1)
         nextHistory.push(
           this.#readRow(
             historyBuffer,
@@ -933,22 +944,6 @@ export function createXtermTerminalInterpreterBackend(
   options: TerminalInterpreterBackendFactoryOptions,
 ): TerminalInterpreterBackend {
   return new XtermTerminalInterpreterBackend(options);
-}
-
-interface HistoryAppend {
-  /** Rows dropped from the start of the previous history. */
-  readonly trim: number;
-  readonly retained: number;
-  readonly nextLength: number;
-}
-
-/** History rows read ahead of the projection that appends them. */
-interface PreparedHistory {
-  readonly previous: TerminalReplicaSnapshot;
-  readonly scrollEpoch: number;
-  readonly retained: number;
-  readonly arena: PackedRowArena | undefined;
-  readonly rows: TerminalReplicaRow[];
 }
 
 interface NativeImportCell {

@@ -24,7 +24,9 @@ it("places a reply only where no newer output can have overtaken it", () => {
 });
 
 it("refuses a reply it cannot read in full", () => {
-  expect(readStreamCut({ lines: ["a", "b"] }, "")).toBeNull();
-  expect(readStreamCut({ lines: ["a", "b"] }, "3 1|0")).toBeNull();
-  expect(readStreamCut({ lines: ["a", "b"] }, probe("0", "8").replace(/^3 1/u, "x y"))).toBeNull();
+  expect(readStreamCut({ lines: ["a", "b"] }, "", 10)).toBeNull();
+  expect(readStreamCut({ lines: ["a", "b"] }, "3 1|0", 10)).toBeNull();
+  expect(
+    readStreamCut({ lines: ["a", "b"] }, probe("0", "8").replace(/^3 1/u, "x y"), 10),
+  ).toBeNull();
 });

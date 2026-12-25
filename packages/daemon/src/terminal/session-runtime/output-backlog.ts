@@ -18,6 +18,18 @@ export const BACKLOG_PANE_BYTES = 8 * 1024 * 1024;
 export const BACKLOG_DAEMON_BYTES = 32 * 1024 * 1024;
 /** From one skip to the next request, so a long flood shows parsed frames. */
 export const BACKLOG_SKIP_INTERVAL_MS = 1_000;
+/**
+ * The history a skip captures. tmux runs on one thread, and capturing 10,000
+ * rows holds it for about 50 ms: every other pane's echo waits. During a flood
+ * those rows are gone by the next skip, so the rest is read once, after it.
+ */
+export const BACKLOG_SKIP_HISTORY_ROWS = 256;
+/** The flood is over when the pane printed nothing for this long, */
+export const BACKLOG_QUIET_MS = 250;
+/** or when it still prints and has kept up since the last skip for this long. */
+export const BACKLOG_KEPT_UP_MS = 3_000;
+/** Between two panes' reads of that rest: input goes to tmux in between. */
+export const BACKLOG_HISTORY_SPACING_MS = 100;
 /** tmux's reply could not be placed in the stream: ask again after this. */
 export const BACKLOG_RETRY_MS = 50;
 /**
@@ -44,6 +56,7 @@ export interface OutputBacklogMember {
 export class OutputBacklogBudget {
   readonly #members = new Set<OutputBacklogMember>();
   #bytes = 0;
+  #nextHistoryAt = Number.NEGATIVE_INFINITY;
 
   constructor(
     readonly limitBytes = BACKLOG_DAEMON_BYTES,
@@ -66,6 +79,13 @@ export class OutputBacklogBudget {
   remove(member: OutputBacklogMember, bytes: number): void {
     this.#bytes -= bytes;
     if (member.bytes === 0) this.#members.delete(member);
+  }
+
+  /** Whether a pane may read its whole history now; true takes the turn. */
+  takeHistoryTurn(now: number): boolean {
+    if (now < this.#nextHistoryAt) return false;
+    this.#nextHistoryAt = now + BACKLOG_HISTORY_SPACING_MS;
+    return true;
   }
 
   largest(): OutputBacklogMember | null {

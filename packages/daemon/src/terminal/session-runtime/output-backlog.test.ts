@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  BACKLOG_HISTORY_SPACING_MS,
   BACKLOG_AGE_MIN_BYTES,
   BACKLOG_MAX_AGE_MS,
   BACKLOG_PANE_BYTES,
@@ -103,4 +104,11 @@ describe("OutputBacklog", () => {
     backlog.left(500);
     expect([backlog.bytes, backlog.ageMs()]).toEqual([0, 0]);
   });
+});
+
+it("spaces the panes' reads of their whole history", () => {
+  const budget = new OutputBacklogBudget();
+  expect(budget.takeHistoryTurn(1_000)).toBe(true);
+  expect(budget.takeHistoryTurn(1_000 + BACKLOG_HISTORY_SPACING_MS - 1)).toBe(false);
+  expect(budget.takeHistoryTurn(1_000 + BACKLOG_HISTORY_SPACING_MS)).toBe(true);
 });

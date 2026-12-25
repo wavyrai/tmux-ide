@@ -150,6 +150,8 @@ export type TerminalReplicaInterpreterOperation =
       readonly type: "write";
       readonly data: Uint8Array;
       readonly trace?: SessionRuntimeTraceContext | null;
+      /** A capture on its way replaces what this draws; do only the rest. */
+      readonly effectsOnly?: boolean;
     }
   | {
       readonly type: "cursor";
@@ -188,7 +190,10 @@ export type TerminalReplicaInterpreterOperation =
        * A stream cut: tmux's state after every write queued so far. Those
        * writes are not drawn, and the new parser continues exactly there.
        */
-      readonly cut?: Omit<InheritedParserState, "savedCursorMoved">;
+      readonly cut?: Omit<InheritedParserState, "savedCursorMoved"> & {
+        /** The most history rows the capture could hold. */
+        readonly historyRows: number;
+      };
     }
   | { readonly type: "close"; readonly reason: CloseReason };
 
@@ -380,15 +385,17 @@ export class TerminalReplicaInterpreter {
     if (operation.type === "write") {
       const data = operation.data.slice();
       const trace = operation.trace ?? null;
+      const skipped = operation.effectsOnly === true;
       if (
         this.#pendingWrites &&
-        (this.#pendingWrites.trace?.traceId ?? null) !== (trace?.traceId ?? null)
+        ((this.#pendingWrites.trace?.traceId ?? null) !== (trace?.traceId ?? null) ||
+          this.#pendingWrites.skipped !== skipped)
       )
         this.#flushWrites();
       const group = (this.#pendingWrites ??= {
         entries: [],
         bytes: 0,
-        skipped: false,
+        skipped,
         scheduled: false,
         flushQueued: false,
         trace,
@@ -634,11 +641,15 @@ export class TerminalReplicaInterpreter {
             savedCursorMoved: this.#skippedOutput.savedCursorMoved,
           });
           // The capture held the newest rows only.
-          if (!operation.native && (operation.historySize ?? 0) > this.#historyRowCap)
+          if (!operation.native && (operation.historySize ?? 0) > operation.cut.historyRows)
             replacement.setHistorySize?.(operation.historySize!);
         }
         if (nativeCols !== operation.cols || nativeRows !== operation.rows)
           replacement.resize(operation.cols, operation.rows);
+        // Read the captured history here, while readers and the queue still
+        // have the old parser: the commit after the swap must be one turn.
+        replacement.startHistoryCollection?.();
+        await this.#prepareHistory(replacement);
         if (operation.validateBeforeCommit && !operation.validateBeforeCommit()) {
           replacement.dispose();
           operation.onInvalidated?.();
@@ -654,7 +665,6 @@ export class TerminalReplicaInterpreter {
         this.#admitRaw(chunk);
         this.#observeMarkerBytes(chunk);
       }
-      replacement.startHistoryCollection?.();
       const previous = this.#backend;
       this.#backend = replacement;
       this.#attachKitty(replacement);
@@ -774,7 +784,9 @@ export class TerminalReplicaInterpreter {
     continuedTrace: SessionRuntimeTraceContext | null,
     hasBacklog: () => boolean = () => false,
   ): Promise<void> {
-    if (this.#closed || this.#nativeReseedRequested) return;
+    if (this.#closed) return;
+    // The parser waits for a capture, but a copy in this output still counts.
+    if (this.#nativeReseedRequested) return this.#skip(data);
     // This optional id is only a controlled next-output probe. It is not a
     // causal assertion: unrelated external tmux output arriving first may
     // consume the armed probe and become the measured output.
@@ -890,7 +902,7 @@ export class TerminalReplicaInterpreter {
 
   /** Output tmux's next state already holds: only its effects still happen. */
   async #skip(data: Uint8Array): Promise<void> {
-    if (this.#closed || this.#nativeReseedRequested) return;
+    if (this.#closed) return;
     this.#pendingRaw = [];
     this.#pendingRawBytes = 0;
     this.#rawContinuityLost = true;
@@ -911,13 +923,12 @@ export class TerminalReplicaInterpreter {
 
   /**
    * Reads a large commit's history rows ahead of it, over several turns. The
-   * operation queue waits for this write, so nothing changes the backend or
+   * operation queue waits for this operation, so nothing changes the backend or
    * the snapshot meanwhile; readers keep seeing the last published state.
    * Null, without a turn, when the commit is small: a keystroke's echo never
    * waits here.
    */
-  #prepareHistory(): Promise<void> | null {
-    const backend = this.#backend;
+  #prepareHistory(backend = this.#backend): Promise<void> | null {
     const yieldTask = this.#scheduler.yieldTask;
     if (!backend.prepareHistory || !yieldTask) return null;
     const turn = (): boolean => {

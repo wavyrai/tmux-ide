@@ -20,7 +20,14 @@ import type { MirrorLayoutEvent, MirrorPaneEvent, MirrorPaneHold } from "../mirr
 import type { MirrorService, MirrorSubscription } from "../mirror/mirror-service.ts";
 import { terminalReplicaRowsEqual } from "@tmux-ide/core";
 import type { NativeGridReadResult } from "../mirror/native-grid-reader.ts";
-import type { OutputBacklogBudget } from "./output-backlog.ts";
+import {
+  BACKLOG_KEPT_UP_MS,
+  BACKLOG_QUIET_MS,
+  BACKLOG_RETRY_MS,
+  BACKLOG_SKIP_HISTORY_ROWS,
+  daemonOutputBacklog,
+  type OutputBacklogBudget,
+} from "./output-backlog.ts";
 import { projectNativeGridRow } from "../mirror/native-grid-projection.ts";
 import {
   TerminalReplicaInterpreter,
@@ -54,6 +61,11 @@ export type TerminalReplicaSourceSubscription = TerminalReplicaSubscription;
  * enough that switching away and back stays warm.
  */
 export const PARK_AFTER_MS = 10_000;
+/** Why a cut was asked for; only a skip is content with the newest rows. */
+type CutPurpose = "skip" | "parser" | "history";
+/** Unpaused captures tried for a parser that cannot go on, before a pausing one. */
+const NATIVE_CUT_TRIES = 3;
+
 /**
  * #873 backfill: a native seed can leave out the oldest history rows; the
  * owner then asks tmux for them piece by piece. A null answer (output crossed
@@ -148,6 +160,14 @@ export class SessionRuntimeTerminalReplicaOwner {
   #bootstrapped = false;
   #publishedIncarnation: string | null = null;
   #waitingForGeometryCapture = false;
+  /** The parser asked for that capture: tries left without a pause, or null. */
+  #nativeCutTries: number | null = null;
+  /** Cuts asked for and not answered; tmux answers them in order. */
+  readonly #cutsAsked: CutPurpose[] = [];
+  /** When the last skip left history in tmux that is still to be read, or null. */
+  #historyOwedSince: number | null = null;
+  #lastOutputAt = 0;
+  readonly #backlogBudget: OutputBacklogBudget;
   #historyTimer: SessionRuntimeTimer | null = null;
   #historyChecking = false;
   #historyDirty = false;
@@ -191,6 +211,7 @@ export class SessionRuntimeTerminalReplicaOwner {
     this.#scheduler = options.scheduler ?? SYSTEM_SESSION_RUNTIME_SCHEDULER;
     this.#observability = options.observability ?? DISABLED_SESSION_RUNTIME_OBSERVABILITY;
     this.#takeOutputTrace = options.takeOutputTrace;
+    this.#backlogBudget = options.backlogBudget ?? daemonOutputBacklog;
     this.#interpreter = new TerminalReplicaInterpreter({
       generation,
       workspaceName: session,
@@ -203,12 +224,11 @@ export class SessionRuntimeTerminalReplicaOwner {
       observability: options.observability,
       ...(options.historyRowCap !== undefined ? { historyRowCap: options.historyRowCap } : {}),
       onFault: (error) => this.#supervise(Promise.reject(error), "output"),
-      ...(options.backlogBudget ? { backlogBudget: options.backlogBudget } : {}),
+      backlogBudget: this.#backlogBudget,
       onBehind: (action) => {
         const upstream = this.#upstream;
         if (!upstream || this.#disposed || this.#parked || this.#recapturing()) return false;
-        if (action === "skip")
-          return upstream.requestStreamCut?.(this.#interpreter.historyRowCap()) ?? false;
+        if (action === "skip") return this.#requestCut("skip");
         upstream.reseed("parser-behind");
         return true;
       },
@@ -217,12 +237,8 @@ export class SessionRuntimeTerminalReplicaOwner {
         this.#waitingForGeometryCapture = true;
         this.#historyAnchors.invalidate();
         this.#cancelBackfill();
-        this.#supervise(
-          this.#start.then(() => {
-            if (!this.#disposed && this.#waitingForGeometryCapture)
-              this.#upstream?.reseed("native-recapture");
-          }),
-        );
+        this.#nativeCutTries = NATIVE_CUT_TRIES;
+        this.#supervise(this.#start.then(() => this.#recaptureNative()));
       },
       onUpdate: (update, trace) => {
         this.#historyAnchors.observe(update);
@@ -612,6 +628,46 @@ export class SessionRuntimeTerminalReplicaOwner {
     }
   }
 
+  #requestCut(purpose: CutPurpose): boolean {
+    const cap = this.#interpreter.historyRowCap();
+    const rows = purpose === "skip" ? Math.min(BACKLOG_SKIP_HISTORY_ROWS, cap) : cap;
+    const asked = this.#upstream?.requestStreamCut?.(rows) ?? false;
+    if (asked) this.#cutsAsked.push(purpose);
+    return asked;
+  }
+
+  /** After a flood: the whole history once, which the skips left in tmux. */
+  #askForSkippedHistory(token: number, skippedAt: number): void {
+    const now = this.#scheduler.nowMs();
+    const over =
+      this.#interpreter.queuedBytes() === 0 &&
+      (now - this.#lastOutputAt >= BACKLOG_QUIET_MS || now - skippedAt >= BACKLOG_KEPT_UP_MS);
+    if (over && this.#cutsAsked.length === 0 && this.#backlogBudget.takeHistoryTurn(now))
+      this.#requestCut("history");
+    // The cut's own reset cancels this; a refused one is asked again.
+    this.#backfillTimer?.cancel();
+    this.#backfillTimer = this.#scheduler.timer(() => {
+      this.#backfillTimer = null;
+      void this.#askForHistory(token);
+    }, BACKLOG_QUIET_MS);
+  }
+
+  /**
+   * The parser cannot go on without a capture. Prefer one at an exact place in
+   * the output: for a pausing one tmux discards the output it has not sent,
+   * and a copy in it would be lost.
+   */
+  #recaptureNative(): void {
+    if (this.#disposed || !this.#waitingForGeometryCapture || this.#reseed) return;
+    if (this.#cutsAsked.length > 0) return;
+    if (this.#nativeCutTries) {
+      this.#nativeCutTries -= 1;
+      if (this.#requestCut("parser")) return;
+    }
+    this.#nativeCutTries = null;
+    this.#upstream?.reseed("native-recapture");
+  }
+
   /** The replica waits for a capture, or is older than tmux until one lands. */
   #recapturing(): boolean {
     return this.#stale || this.#reseed !== null || this.#waitingForGeometryCapture;
@@ -619,9 +675,12 @@ export class SessionRuntimeTerminalReplicaOwner {
 
   /** Every write queued so far is in the cut; the next delta continues it. */
   #observeCut(cut: MirrorStreamCut | null): void {
+    const purpose = this.#cutsAsked.shift();
     if (this.#disposed) return;
-    if (!cut || this.#recapturing()) {
-      this.#interpreter.skipRefused();
+    const forParser = this.#nativeCutTries !== null && !this.#stale && this.#reseed === null;
+    if (!cut || (this.#recapturing() && !forParser)) {
+      if (purpose === "skip") this.#interpreter.skipRefused();
+      if (forParser) this.#scheduler.timer(() => this.#recaptureNative(), BACKLOG_RETRY_MS);
       return;
     }
     // Bounded pieces, so other panes' echo waits for one, not for the capture.
@@ -636,6 +695,9 @@ export class SessionRuntimeTerminalReplicaOwner {
     if (cut.seed.native) this.#observePane(cut.seed);
     else for (const piece of pieces) this.#observePane({ type: "seed", data: piece });
     this.#observePane(cut.cursor, cut);
+    // A native seed's missing rows come in pieces (#873).
+    if (purpose === "skip" && !cut.seed.native && (cut.cursor.historySize ?? 0) > cut.historyRows)
+      this.#historyOwedSince = this.#scheduler.nowMs();
   }
 
   #observePane(event: MirrorPaneEvent, cut?: MirrorStreamCut): void {
@@ -649,6 +711,7 @@ export class SessionRuntimeTerminalReplicaOwner {
     }
     if (event.type === "delta") {
       this.#historyDirty = true;
+      this.#lastOutputAt = this.#scheduler.nowMs();
       this.#scheduleHistoryCheck();
     }
     if (event.type === "reset") {
@@ -657,6 +720,9 @@ export class SessionRuntimeTerminalReplicaOwner {
       // already-started reseed.
       this.#historyAnchors.invalidate();
       this.#cancelBackfill();
+      this.#historyOwedSince = null;
+      // A history check under way compares tmux with the replica before this.
+      this.#historyDirty = true;
       this.#reseed = {
         nativeCols: event.cols,
         nativeRows: event.rows,
@@ -667,7 +733,14 @@ export class SessionRuntimeTerminalReplicaOwner {
         trace: this.#consumeOutputTrace(),
       };
     } else if (event.type === "seed" || event.type === "delta") {
-      if (this.#waitingForGeometryCapture && !this.#reseed) return;
+      if (this.#waitingForGeometryCapture && !this.#reseed) {
+        if (event.type === "delta")
+          this.#supervise(
+            this.#interpreter.enqueue({ type: "write", data: event.data, effectsOnly: true }),
+            "output",
+          );
+        return;
+      }
       if (this.#reseed) {
         if (event.type === "seed" && event.requiresNativeRecapture)
           this.#reseed.requiresNativeRecapture = true;
@@ -688,6 +761,7 @@ export class SessionRuntimeTerminalReplicaOwner {
         );
     } else if (event.type === "cursor") {
       this.#waitingForGeometryCapture = false;
+      this.#nativeCutTries = null;
       const reseed = this.#reseed;
       this.#reseed = null;
       // A completed capture after the park makes the replica current again.
@@ -716,7 +790,13 @@ export class SessionRuntimeTerminalReplicaOwner {
                 wraparound: event.wraparound,
                 observedModes: event.observedModes,
                 ...(cut
-                  ? { cut: { tabs: cut.tabs, synchronizedOutput: cut.synchronizedOutput } }
+                  ? {
+                      cut: {
+                        tabs: cut.tabs,
+                        synchronizedOutput: cut.synchronizedOutput,
+                        historyRows: cut.historyRows,
+                      },
+                    }
                   : {}),
                 bootstrap: "painted-capture",
                 validateBeforeCommit: () => this.#leaseIsCurrent(lease, reseed.subscriptionEpoch),
@@ -793,13 +873,18 @@ export class SessionRuntimeTerminalReplicaOwner {
       return;
     const omitted = this.#interpreter.omittedHistory();
     const upstream = this.#upstream;
-    if (omitted <= 0 || !upstream?.requestNativeHistory) return;
+    if (omitted <= 0 || !upstream) return;
     const snapshot = this.#interpreter.currentSnapshot();
     // tmux reads the normal screen's history; the piece is prepended there.
     if (snapshot.modes.alternateScreen) {
       this.#retryBackfill(token, false);
       return;
     }
+    if (this.#historyOwedSince !== null) {
+      this.#askForSkippedHistory(token, this.#historyOwedSince);
+      return;
+    }
+    if (!upstream.requestNativeHistory) return;
     // #873: the daemon holds at most the cap; rows past it stay in tmux, left
     // out for good, and are never asked for.
     const room = this.#interpreter.historyRowCap() - snapshot.history.length;

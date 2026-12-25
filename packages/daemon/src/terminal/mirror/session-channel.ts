@@ -1961,9 +1961,9 @@ export class SessionChannel {
         let cut: MirrorStreamCut | null = null;
         if (reply.ok && exact && current() && probe !== undefined) {
           const grid = native ? decodeNativeGridCapture(lines.join("\n"), { tail: true }) : null;
-          if (!native) cut = readStreamCut({ lines }, probe);
+          if (!native) cut = readStreamCut({ lines }, probe, rows);
           else if (grid && isNativeBootstrapCapture(grid))
-            cut = readStreamCut({ native: grid }, probe);
+            cut = readStreamCut({ native: grid }, probe, rows);
           const size = this.layoutCaptureSizeFor(sub);
           if (cut && size && (size.cols !== cut.reset.cols || size.rows !== cut.reset.rows))
             cut = null;

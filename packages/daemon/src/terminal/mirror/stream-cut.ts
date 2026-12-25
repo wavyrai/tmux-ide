@@ -28,6 +28,8 @@ export interface MirrorStreamCut {
   /** Tab stops; null when this tmux does not report them. */
   readonly tabs: readonly number[] | null;
   readonly synchronizedOutput: boolean;
+  /** The most history rows the capture could hold; tmux may have more. */
+  readonly historyRows: number;
 }
 
 const orUnknown = (field: string) => `#{?#{==:#{${field}},},unknown,#{${field}}}`;
@@ -62,6 +64,7 @@ export class OutputOrder {
 export function readStreamCut(
   capture: { lines: readonly string[] } | { native: NativeGridCapture },
   probe: string,
+  historyRows: number,
 ): MirrorStreamCut | null {
   const [fields, sync, tabs] = probe.split("|");
   if (fields === undefined || sync === undefined || tabs === undefined) return null;
@@ -78,5 +81,6 @@ export function readStreamCut(
     cursor,
     tabs: /^[0-9]+(?:,[0-9]+)*$/u.test(tabs) ? tabs.split(",").map(Number) : null,
     synchronizedOutput: sync === "1",
+    historyRows,
   };
 }
