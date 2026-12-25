@@ -540,6 +540,13 @@ export interface NativeApplicationShellSessionSnapshot {
 /** Agent-free topology facts used by the terminal-runtime inventory resource. */
 export interface NativeTerminalRuntimeSessionSnapshot extends NativeApplicationShellSessionSnapshot {
   readonly workspaceName: string;
+  /**
+   * What `catalogIssue` means for this session, where the issue itself does not
+   * say: it shares a window with another session, which stays so until a person
+   * changes it, or nothing is wrong with its own panes and the proof of them
+   * did not finish.
+   */
+  readonly refusal?: "shares-windows" | "not-verified";
 }
 
 function projectTrustedMirrorInventory(
@@ -623,12 +630,15 @@ function projectTrustedMirrorInventory(
       ...(pane.floating === true ? { floating: true } : {}),
     });
   });
+  // `sessionWindowCount` counts a window once for each time it is linked, and
+  // this list has each window once: links the channel has already proved.
   if (
     activeCount !== 1 ||
     panes.some(
       (pane) =>
         pane.windowPaneCount !== windowCounts.get(pane.windowId) ||
-        pane.sessionWindowCount !== windowCounts.size,
+        pane.sessionWindowCount !== panes[0]!.sessionWindowCount ||
+        pane.sessionWindowCount < windowCounts.size,
     )
   ) {
     throw new NativeTerminalAttachmentRuntimeError("invalid-tmux-output");
@@ -670,6 +680,16 @@ function hasWindowStampCollision(rows: readonly TrustedSemanticPaneSnapshot[]): 
     windows.set(row.windowStamp, row.windowId);
   }
   return false;
+}
+
+/** Whether a pane of `panes` is also listed for a session outside them. */
+function sharesPanes(
+  panes: readonly NativeTerminalInventoryPaneSnapshot[],
+  all: readonly NativeTerminalInventoryPaneSnapshot[],
+): boolean {
+  const own = new Set(panes);
+  const ids = new Set(panes.map((pane) => pane.runtimePaneId));
+  return all.some((pane) => !own.has(pane) && ids.has(pane.runtimePaneId));
 }
 
 function hasCompleteWindowIdentity(rows: readonly TrustedSemanticPaneSnapshot[]): boolean {
@@ -1972,17 +1992,21 @@ export class WorkspaceTerminalInventoryRuntime {
     // Missing-stamp error precedence must not hide another global ambiguity.
     // The cross-window guard applies only to this new cold exception; it is not
     // a claim that a retained session carries a permanent global certificate.
+    // A pane in two sessions is a fault of those two only: any others grouped
+    // on the server say nothing about this one.
+    const sharesWindows = sharesPanes(panes, inventory.panes);
+    const duplicateRuntimePaneBinding = sharesWindows || sessionCatalog.duplicateRuntimePaneBinding;
     const coldAmbiguous =
       inventory.catalog.invalidRuntimeProof ||
       inventory.catalog.duplicateSemanticStamp ||
-      inventory.catalog.duplicateRuntimePaneBinding;
+      duplicateRuntimePaneBinding;
     const missingElsewhere = !trustedInventory && inventory.catalog.missingSemanticStamp;
     const allowColdQualification =
       !coldAmbiguous && (!missingElsewhere || !hasWindowStampCollision(inventory.catalog.rows));
     let catalogIssue: NativeTerminalInventoryCatalogIssue | null = inventory.catalog
       .invalidRuntimeProof
       ? "invalid-runtime-proof"
-      : inventory.catalog.duplicateRuntimePaneBinding
+      : duplicateRuntimePaneBinding
         ? "duplicate-runtime-pane-binding"
         : inventory.catalog.missingSemanticStamp
           ? "missing-semantic-stamp"
@@ -2092,8 +2116,17 @@ export class WorkspaceTerminalInventoryRuntime {
     const adoptionRetry = retryIfReplaced();
     if (adoptionRetry) return adoptionRetry;
     this.#observeWorkspaceSession?.(workspace.name, workspace.sessionName);
+    const refusal =
+      catalogIssue === null
+        ? null
+        : sharesWindows
+          ? ("shares-windows" as const)
+          : shouldPrewarm
+            ? ("not-verified" as const)
+            : null;
     return Object.freeze({
       workspaceName: workspace.name,
+      ...(refusal ? { refusal } : {}),
       name: workspace.sessionName,
       runtimeSessionId: active.sessionId,
       dir: workspace.projectDir,

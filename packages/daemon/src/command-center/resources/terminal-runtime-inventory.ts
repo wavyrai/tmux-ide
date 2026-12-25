@@ -34,6 +34,18 @@ export class TooManyPanesError extends Error {
   }
 }
 
+/**
+ * A session that shares a window with another session. Two viewers of one
+ * window would size it against each other, so neither can be attached until a
+ * person ends the sharing.
+ */
+export class SharedWindowsError extends Error {
+  constructor() {
+    super("the session shares windows with another session");
+    this.name = "SharedWindowsError";
+  }
+}
+
 /** A session that has panes, none of which can be attached now. */
 export class PanesUnavailableError extends Error {
   constructor(
@@ -60,7 +72,9 @@ export function assertOpenable(session: NativeTerminalRuntimeSessionSnapshot): v
       ? []
       : [attachability.status === "available" ? null : attachability.reason],
   );
-  if (!reasons.includes(null)) throw new PanesUnavailableError(tiled, reasons[0]!);
+  if (reasons.includes(null)) return;
+  if (session.refusal === "shares-windows") throw new SharedWindowsError();
+  throw new PanesUnavailableError(tiled, session.refusal ?? reasons[0]!);
 }
 
 /** Pure, wire-safe agent-free topology projection. */

@@ -51,6 +51,7 @@ import {
 import {
   assertOpenable,
   PanesUnavailableError,
+  SharedWindowsError,
   projectTerminalRuntimeInventory,
   projectTerminalRuntimeInventoryV2,
   TooManyPanesError,
@@ -116,6 +117,10 @@ function failure(c: Context, error: unknown): Response {
       { error: { code: "too-many-panes", count: error.count, limit: error.limit } },
       413,
     );
+  // Its own status: a client that only reads the status can tell it from a 503,
+  // which it may ask again, and 409 already means that the server changed.
+  if (error instanceof SharedWindowsError)
+    return c.json({ error: { code: "panes-unavailable", reason: "shares-windows" } }, 422);
   // Everything above tells the client its cause. This answer does not, and a
   // client can only retry it: the cause goes to the daemon's own log.
   const code = (error as { code?: unknown } | null)?.code;

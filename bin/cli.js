@@ -76842,7 +76842,7 @@ function projectTrustedMirrorInventory(trusted2, workspaceName, expectedSessionN
     });
   });
   if (activeCount !== 1 || panes.some(
-    (pane) => pane.windowPaneCount !== windowCounts.get(pane.windowId) || pane.sessionWindowCount !== windowCounts.size
+    (pane) => pane.windowPaneCount !== windowCounts.get(pane.windowId) || pane.sessionWindowCount !== panes[0].sessionWindowCount || pane.sessionWindowCount < windowCounts.size
   )) {
     throw new NativeTerminalAttachmentRuntimeError("invalid-tmux-output");
   }
@@ -76881,6 +76881,11 @@ function hasWindowStampCollision(rows) {
     windows.set(row.windowStamp, row.windowId);
   }
   return false;
+}
+function sharesPanes(panes, all) {
+  const own = new Set(panes);
+  const ids = new Set(panes.map((pane) => pane.runtimePaneId));
+  return all.some((pane) => !own.has(pane) && ids.has(pane.runtimePaneId));
 }
 function hasCompleteWindowIdentity(rows) {
   const stamps = /* @__PURE__ */ new Map();
@@ -77811,10 +77816,12 @@ var init_native_runtime = __esm({
         let active3 = panes.find((pane) => pane.active) ?? panes[0];
         const sessionCatalog = analyzeInventoryPanes(panes);
         const shouldPrewarm = !sessionCatalog.invalidRuntimeProof && !sessionCatalog.missingSemanticStamp && !sessionCatalog.duplicateSemanticStamp && !sessionCatalog.duplicateRuntimePaneBinding && hasCompleteWindowIdentity(sessionCatalog.rows);
-        const coldAmbiguous = inventory.catalog.invalidRuntimeProof || inventory.catalog.duplicateSemanticStamp || inventory.catalog.duplicateRuntimePaneBinding;
+        const sharesWindows = sharesPanes(panes, inventory.panes);
+        const duplicateRuntimePaneBinding = sharesWindows || sessionCatalog.duplicateRuntimePaneBinding;
+        const coldAmbiguous = inventory.catalog.invalidRuntimeProof || inventory.catalog.duplicateSemanticStamp || duplicateRuntimePaneBinding;
         const missingElsewhere = !trustedInventory && inventory.catalog.missingSemanticStamp;
         const allowColdQualification = !coldAmbiguous && (!missingElsewhere || !hasWindowStampCollision(inventory.catalog.rows));
-        let catalogIssue = inventory.catalog.invalidRuntimeProof ? "invalid-runtime-proof" : inventory.catalog.duplicateRuntimePaneBinding ? "duplicate-runtime-pane-binding" : inventory.catalog.missingSemanticStamp ? "missing-semantic-stamp" : inventory.catalog.duplicateSemanticStamp ? "duplicate-semantic-stamp" : null;
+        let catalogIssue = inventory.catalog.invalidRuntimeProof ? "invalid-runtime-proof" : duplicateRuntimePaneBinding ? "duplicate-runtime-pane-binding" : inventory.catalog.missingSemanticStamp ? "missing-semantic-stamp" : inventory.catalog.duplicateSemanticStamp ? "duplicate-semantic-stamp" : null;
         if (shouldPrewarm && (trustedInventory || allowColdQualification) && this.#prewarmSessionRuntime) {
           const coldRuntimeSessionId = active3.sessionId;
           const qualified = await awaitInventoryUnlessAborted(
@@ -77896,8 +77903,10 @@ var init_native_runtime = __esm({
         const adoptionRetry = retryIfReplaced();
         if (adoptionRetry) return adoptionRetry;
         this.#observeWorkspaceSession?.(workspace.name, workspace.sessionName);
+        const refusal2 = catalogIssue === null ? null : sharesWindows ? "shares-windows" : shouldPrewarm ? "not-verified" : null;
         return Object.freeze({
           workspaceName: workspace.name,
+          ...refusal2 ? { refusal: refusal2 } : {},
           name: workspace.sessionName,
           runtimeSessionId: active3.sessionId,
           dir: workspace.projectDir,
@@ -88996,7 +89005,9 @@ function assertOpenable(session) {
   const reasons = paneIdentities(session).flatMap(
     ({ attachability }, index) => session.panes[index].floating === true ? [] : [attachability.status === "available" ? null : attachability.reason]
   );
-  if (!reasons.includes(null)) throw new PanesUnavailableError(tiled, reasons[0]);
+  if (reasons.includes(null)) return;
+  if (session.refusal === "shares-windows") throw new SharedWindowsError();
+  throw new PanesUnavailableError(tiled, session.refusal ?? reasons[0]);
 }
 function projectTerminalRuntimeInventory(session, resourceRevision) {
   const shell = projectApplicationShellResource(session);
@@ -89054,7 +89065,7 @@ function terminalRuntimeInventoryEnvelope(daemon, session, resourceRevision) {
     resource: projectTerminalRuntimeInventory(session, resourceRevision)
   };
 }
-var TooManyPanesError, PanesUnavailableError;
+var TooManyPanesError, SharedWindowsError, PanesUnavailableError;
 var init_terminal_runtime_inventory2 = __esm({
   "packages/daemon/src/command-center/resources/terminal-runtime-inventory.ts"() {
     "use strict";
@@ -89068,6 +89079,12 @@ var init_terminal_runtime_inventory2 = __esm({
       }
       count;
       limit = TERMINAL_RUNTIME_INVENTORY_MAX_PANES;
+    };
+    SharedWindowsError = class extends Error {
+      constructor() {
+        super("the session shares windows with another session");
+        this.name = "SharedWindowsError";
+      }
     };
     PanesUnavailableError = class extends Error {
       constructor(count, reason) {
@@ -89132,6 +89149,8 @@ function failure(c, error) {
       { error: { code: "too-many-panes", count: error.count, limit: error.limit } },
       413
     );
+  if (error instanceof SharedWindowsError)
+    return c.json({ error: { code: "panes-unavailable", reason: "shares-windows" } }, 422);
   const code2 = error?.code;
   logger.warn("tmux-server-routes", "request failed as server-unavailable", {
     method: c.req.method,

@@ -196,3 +196,22 @@ fn a_try_that_fails_without_a_held_close_ends_the_hold() {
         Some(Duration::from_secs(4))
     );
 }
+
+/// A session grouped with another while it is open: the daemon grants the old
+/// lease and closes the stream, each time. The second close asks the catalog,
+/// whose open says why, instead of leasing the same panes for ever.
+#[test]
+fn a_lease_whose_stream_the_daemon_closes_too_is_not_asked_for_again() {
+    let (mut local, _events) = attached();
+    local.command(interrupted(Cause::Closed)).unwrap();
+    assert!(!next_issue(&mut local), "the first try is one fresh lease");
+    local.stage = None;
+    leased(&mut local);
+    local.command(interrupted(Cause::Closed)).unwrap();
+    let recovery = local.recovery.as_ref().unwrap();
+    assert!(recovery.rebind.is_none(), "the same lease again");
+    assert!(recovery.due.unwrap() <= Instant::now());
+    local.reconnect_tick().unwrap();
+    assert!(matches!(local.stage, Some(Stage::Servers)));
+    assert_eq!(local.state.surface, Surface::Workspace);
+}

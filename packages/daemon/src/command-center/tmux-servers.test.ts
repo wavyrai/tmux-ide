@@ -992,6 +992,22 @@ describe("attach: open, inventory and issue in one request (attach-rtt)", () => 
     expect(owner.issue).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ["shares-windows", "duplicate-runtime-pane-binding", 422],
+    ["not-verified", "missing-semantic-stamp", 503],
+  ] as const)("answers %s with that reason and its own status", async (refusal, issue, status) => {
+    const f = await fixture();
+    const owner = f.ownersCreated[0]!;
+    owner.discover.mockResolvedValue({ ...snapshot, catalogIssue: issue, refusal });
+    for (const response of [(await attach(f, {})).response, await f.request(inventoryPath(f))]) {
+      expect(response.status).toBe(status);
+      expect(await response.json()).toEqual({
+        error: { code: "panes-unavailable", reason: refusal },
+      });
+    }
+    expect(owner.issue).not.toHaveBeenCalled();
+  });
+
   it("answers workspace-not-found when the opened session has no inventory", async () => {
     const f = await fixture();
     const owner = f.ownersCreated[0]!;

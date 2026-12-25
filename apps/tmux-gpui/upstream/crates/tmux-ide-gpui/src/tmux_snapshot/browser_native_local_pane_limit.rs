@@ -14,6 +14,10 @@ const OLD_MAX_WINDOWS: u64 = 24;
 /// The first daemon release that shows 256 windows. Not yet set by a release:
 /// the PM confirms it when the daemon side ships.
 const WINDOWS_SINCE: [u64; 3] = [2, 9, 33];
+/// A daemon's answer for a session that shares a window with another session.
+/// Unlike a 503 it stays so until a person changes it. The daemon answers it
+/// for nothing else on an open.
+const SHARES_WINDOWS: u16 = 422;
 /// Whether a daemon of this version shows more than [`OLD_MAX_WINDOWS`]. Only
 /// a plain release number counts.
 fn shows_many_windows(version: Option<&str>) -> bool {
@@ -99,12 +103,13 @@ impl Local {
              or attach to it with tmux {place}."
         )
     }
-    /// An open the daemon refused because the session is too large for it. A
-    /// daemon that has a word for it answers 413; an older one answers another
-    /// error for the same session, each time it is asked, so the last catalog
-    /// decides.
+    /// An open the daemon refused for what the session is, so that asking again
+    /// changes nothing: it shares windows with another session, or it is too
+    /// large. A daemon that has a word for too large answers 413; an older one
+    /// answers another error for the same session, each time it is asked, so
+    /// the last catalog decides.
     /// `None` when that is not why: the failure is then handled as any other.
-    pub(super) fn open_over_the_limit(
+    pub(super) fn open_refused_for_good(
         &mut self,
         stage: &Stage,
         error: &DaemonError,
@@ -115,6 +120,9 @@ impl Local {
         let DaemonError::RequestStatus(status) = error else {
             return None;
         };
+        if *status == SHARES_WINDOWS {
+            return Some(self.home_with_notice(self.shared_windows_notice(target)));
+        }
         let count = (self.state.sessions.iter())
             .find(|choice| choice.id == target.live)
             .and_then(|choice| choice.pane_count)
@@ -137,6 +145,14 @@ impl Local {
              Close panes until it has {SESSION_MAX_PANES} or fewer, or attach to it with tmux \
              {place}."
         )))
+    }
+    fn shared_windows_notice(&self, target: &Target) -> String {
+        let label = self.limit_label(target);
+        let place = self.attach_place();
+        format!(
+            "“{label}” shares windows with another tmux session. Tmux IDE can't show a session \
+             like that yet. Attach to it with tmux {place}."
+        )
     }
     /// The session's window count in the last catalog.
     fn listed_windows(&self, target: &Target) -> Option<u64> {

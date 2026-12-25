@@ -3,12 +3,13 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { Hono } from "hono";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, type TestContext } from "vitest";
 import {
   PANE_STREAM_PROTOCOL_VERSION,
   tmuxServerPaneStreamPath,
   TMUX_SERVERS_API_PATH,
 } from "@tmux-ide/contracts";
+import { skipWithoutTerminals } from "../../test-support/free-terminals.ts";
 import { createTmuxProcessCounter } from "../../test-support/tmux-process-counter.ts";
 import { mountTmuxServerRoutes } from "../command-center/tmux-servers.ts";
 import { createNativeTmuxServerOwner, type NativeTmuxServerOwner } from "./tmux-server-owner.ts";
@@ -22,7 +23,12 @@ afterEach(async () => {
 });
 
 /** A session of `panes` panes, four to a window, that tmux-ide has never opened. */
-async function fixture(panes: number, directory = "a-project-directory-of-usual-length") {
+async function fixture(
+  context: TestContext,
+  panes: number,
+  directory = "a-project-directory-of-usual-length",
+) {
+  skipWithoutTerminals(context, panes);
   const root = realpathSync(mkdtempSync("/tmp/tmux-first-open-"));
   const tmux = realpathSync(found);
   const socket = join(root, "s");
@@ -54,6 +60,8 @@ async function fixture(panes: number, directory = "a-project-directory-of-usual-
   const size = ["-x", "200", "-y", "50"];
   run("new-session", "-d", "-s", "big", ...size, "-c", project, "exec sleep 600");
   for (let left = panes, window = 0; left > 0; left -= 4, window += 1) {
+    // Again on the way: another run may be taking them at the same time.
+    skipWithoutTerminals(context, left);
     if (window > 0) run("new-window", "-d", "-t", "big:", "-c", project, "exec sleep 600");
     for (let pane = 1; pane < Math.min(4, left); pane += 1)
       run(
@@ -113,11 +121,11 @@ describe.skipIf(!found).sequential("the first open of a session", () => {
   // starts (left out below), and a viewer that did not get attached in time is
   // attached again, for 5 more. That is rare, so one open of three without it
   // is enough, while a step added to the open is in all three.
-  it("starts at most 18 tmux processes for 60 panes", async () => {
+  it("starts at most 18 tmux processes for 60 panes", async (context) => {
     let own: string[] = [];
     let run!: Awaited<ReturnType<typeof fixture>>["run"];
     for (let attempt = 0; attempt < 3 && (attempt === 0 || own.length > 18); attempt += 1) {
-      const opened = await fixture(60);
+      const opened = await fixture(context, 60);
       run = opened.run;
       const { result, processes } = await opened.counter.during(opened.attach);
       expect(result.status).toBe(200);
@@ -140,16 +148,16 @@ describe.skipIf(!found).sequential("the first open of a session", () => {
       );
   }, 120_000);
 
-  it("opens 200 panes in a deep directory the first time (#1041)", async () => {
-    const { attach } = await fixture(200, "deep-directory-name/".repeat(12));
+  it("opens 200 panes in a deep directory the first time (#1041)", async (context) => {
+    const { attach } = await fixture(context, 200, "deep-directory-name/".repeat(12));
     const { status, body } = await attach();
     expect(status, JSON.stringify(body)).toBe(200);
     expect(body.issue.status).toBe("issued");
     expect(body.inventory.semanticPaneIds).toHaveLength(200);
   }, 120_000);
 
-  it("answers 257 panes with the count and the limit, and opens once one is closed", async () => {
-    const { attach, run } = await fixture(257);
+  it("answers 257 panes with the count and the limit, and opens once one is closed", async (context) => {
+    const { attach, run } = await fixture(context, 257);
     const refused = await attach();
     expect(refused.status, JSON.stringify(refused.body)).toBe(413);
     expect(refused.body).toEqual({ error: { code: "too-many-panes", count: 257, limit: 256 } });
@@ -163,14 +171,14 @@ describe.skipIf(!found).sequential("the first open of a session", () => {
   // An unopened session has unstamped panes, so the server-wide catalog has an
   // issue and only the session's own proven inventory can open it. JSON doubles
   // a quote, so that inventory passes 128 KiB long before the pane limit.
-  it.each([
+  it.for([
     ["200 panes in a deep directory", 200, "deep-directory-name/".repeat(12), ""],
     ["60 panes with 1,000 quotes for a title", 60, undefined, '"'.repeat(1_000)],
     ["100 panes with 900-character titles", 100, undefined, "t".repeat(900)],
-  ])(
+  ] as const)(
     "opens %s beside a session that was never opened",
-    async (_name, panes, directory, title) => {
-      const { attach, run } = await fixture(panes, directory);
+    async ([, panes, directory, title], context) => {
+      const { attach, run } = await fixture(context, panes, directory);
       run("new-session", "-d", "-s", "unopened", "exec sleep 600");
       if (title)
         for (const pane of run("list-panes", "-s", "-t", "big", "-F", "#{pane_id}").split("\n"))
@@ -183,33 +191,81 @@ describe.skipIf(!found).sequential("the first open of a session", () => {
     120_000,
   );
 
-  // Such a session cannot be opened yet; the answer has to say so, where it was
-  // an empty list of panes with status 200.
-  it.each([
-    [
-      "with a window linked twice, beside a session that was never opened",
-      ["link-window -d -s big:0 -t big:7", "new-session -d -s unopened"],
-      "missing-semantic-stamp",
-    ],
-    [
-      "with a window linked into another session",
-      ["new-session -d -s away", "link-window -d -s big:0 -t away:7"],
-      "duplicate-runtime-pane-binding",
-    ],
-    [
-      "that is grouped with another",
-      ["new-session -d -t big -s big2"],
-      "duplicate-runtime-pane-binding",
-    ],
-  ])(
-    "answers why no pane of a session %s is available",
-    async (_name, commands, reason) => {
-      const { attach, run } = await fixture(8);
-      for (const command of commands) run(...command.split(" "));
-      const { status, body } = await attach();
-      expect(status, JSON.stringify(body)).toBe(503);
-      expect(body).toEqual({ error: { code: "panes-unavailable", reason } });
+  it.for([[], ["new-session -d -s unopened"]])(
+    "opens a session with one window linked twice, and %j",
+    async (others, context) => {
+      const { attach, run } = await fixture(context, 8);
+      for (const command of ["link-window -d -s big:0 -t big:7", ...others])
+        run(...command.split(" "));
+      const opened = await attach();
+      expect(opened.status, JSON.stringify(opened.body)).toBe(200);
+      expect(opened.body.issue?.status, JSON.stringify(opened.body)).toBe("issued");
+      expect(opened.body.inventory.semanticPaneIds).toHaveLength(8);
+      // Closing one link leaves the window, and the session opens as before.
+      run("unlink-window", "-t", "big:0");
+      const again = await attach();
+      expect(again.status, JSON.stringify(again.body)).toBe(200);
+      expect(again.body.inventory.semanticPaneIds).toHaveLength(8);
     },
     60_000,
   );
+
+  // Two viewers would size a shared window against each other: such a session
+  // cannot be opened yet. The answer says so, where it was an empty list of
+  // panes with status 200, and it is no fault of any other session.
+  const shares = { error: { code: "panes-unavailable", reason: "shares-windows" } };
+  it.for([
+    [
+      "with a window linked into another session",
+      ["new-session -d -s other", "link-window -d -s big:0 -t other:7"],
+      ["unlink-window -t other:7"],
+    ],
+    ["that is grouped with another", ["new-session -d -t big -s other"], ["kill-session -t other"]],
+    [
+      "that is grouped, beside a session that was never opened",
+      ["new-session -d -t big -s other", "new-session -d -s unopened"],
+      ["kill-session -t other"],
+    ],
+  ] as const)(
+    "refuses a session %s until that ends",
+    async ([, commands, end], context) => {
+      const { attach, run } = await fixture(context, 8);
+      for (const command of commands) run(...command.split(" "));
+      const refused = await attach();
+      expect(refused.status, JSON.stringify(refused.body)).toBe(422);
+      expect(refused.body).toEqual(shares);
+      for (const command of end) run(...command.split(" "));
+      const opened = await attach();
+      expect(opened.status, JSON.stringify(opened.body)).toBe(200);
+      expect(opened.body.issue?.status, JSON.stringify(opened.body)).toBe("issued");
+    },
+    60_000,
+  );
+
+  it.for([
+    ["first", false],
+    ["next", true],
+  ] as const)(
+    "opens a session the %s time while two others share windows",
+    async ([, before], context) => {
+      const { attach, run } = await fixture(context, 8);
+      if (before) expect((await attach()).status).toBe(200);
+      run("new-session", "-d", "-s", "one", "exec sleep 600");
+      run("new-session", "-d", "-t", "one", "-s", "two");
+      const { status, body } = await attach();
+      expect(status, JSON.stringify(body)).toBe(200);
+      expect(body.issue?.status, JSON.stringify(body)).toBe("issued");
+      expect(body.inventory.semanticPaneIds).toHaveLength(8);
+    },
+    60_000,
+  );
+
+  it("refuses a session that is grouped after it was opened", async (context) => {
+    const { attach, run } = await fixture(context, 8);
+    expect((await attach()).status).toBe(200);
+    run("new-session", "-d", "-t", "big", "-s", "other");
+    const refused = await attach();
+    expect(refused.status, JSON.stringify(refused.body)).toBe(422);
+    expect(refused.body).toEqual(shares);
+  }, 60_000);
 });

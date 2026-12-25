@@ -1457,14 +1457,19 @@ describe("async terminal inventory reads", () => {
     await f.runtime.whenReady();
     try {
       for (let i = 0; i < 2; i++) {
-        await expect(
-          f.runtime.discoverTerminalRuntimeSession("runtime:session"),
-        ).resolves.toMatchObject({
-          catalogIssue:
-            _name === "masked runtime alias"
-              ? "duplicate-runtime-pane-binding"
-              : "missing-semantic-stamp",
-        });
+        const found = await f.runtime.discoverTerminalRuntimeSession("runtime:session");
+        const shared = _name === "masked runtime alias";
+        expect(found?.catalogIssue).toBe(
+          shared ? "duplicate-runtime-pane-binding" : "missing-semantic-stamp",
+        );
+        // Its own missing stamp speaks for itself; the last one is only not proved.
+        expect(found?.refusal).toBe(
+          shared
+            ? "shares-windows"
+            : _name === "cross-window stamp collision"
+              ? "not-verified"
+              : undefined,
+        );
       }
       expect(f.prewarm).not.toHaveBeenCalled();
       expect(f.candidate).not.toHaveBeenCalled();
@@ -1514,6 +1519,37 @@ describe("async terminal inventory reads", () => {
       expect(f.read).toHaveBeenCalledTimes(3);
       expect(f.prewarm).toHaveBeenCalledOnce();
       expect(f.candidate).not.toHaveBeenCalled();
+    } finally {
+      f.runtime.dispose();
+    }
+  });
+
+  it.each([
+    ["one window linked twice", [2], null],
+    ["fewer links than windows", [0], "missing-semantic-stamp"],
+    ["windows that disagree on the links", [2, 3], "missing-semantic-stamp"],
+  ])("reads the channel's own list with %s", async (_name, counts, catalogIssue) => {
+    const inventory = trustedInventory(
+      counts.map((_count, index) => ({
+        paneId: `%${index + 3}`,
+        windowId: `@${index + 2}`,
+        semanticPaneId: index === 0 ? "pane.agent" : `pane.more${index}`,
+        semanticWindowId: index === 0 ? "window.promoted.abc123" : `window.more${index}`,
+        active: index === 0,
+      })),
+    );
+    const panes = inventory.panes.map((pane, index) => ({
+      ...pane,
+      sessionWindowCount: counts[index]!,
+    }));
+    const f = coldHandoffFixture({
+      candidate: async () => ({ inventory: { ...inventory, panes }, token: {} }),
+    });
+    await f.runtime.whenReady();
+    try {
+      const found = await f.runtime.discoverTerminalRuntimeSession("runtime:session");
+      expect(found?.catalogIssue).toBe(catalogIssue);
+      expect(found?.refusal).toBe(catalogIssue === null ? undefined : "not-verified");
     } finally {
       f.runtime.dispose();
     }

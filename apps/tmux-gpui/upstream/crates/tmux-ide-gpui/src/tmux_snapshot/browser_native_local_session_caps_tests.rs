@@ -120,6 +120,56 @@ fn a_session_the_daemon_finds_too_large_ends_on_home() {
     }
 }
 
+/// 422 is the daemon's word for a session that shares windows with another.
+#[test]
+fn a_session_that_shares_windows_ends_on_home() {
+    let (mut local, events) = loaded(3);
+    let stage = asked(&mut local, 6);
+    local
+        .stage_failed(stage, &DaemonError::RequestStatus(422))
+        .unwrap();
+    drain(&events);
+    assert_stopped(
+        &local,
+        6,
+        &[
+            "“small” shares windows with another tmux session. Tmux IDE can't show a session \
+           like that yet. Attach to it with tmux in Terminal.",
+        ],
+    );
+    // The user may ask again, and gets in once the sharing has ended.
+    reloaded(&mut local, &events, 3, "2.9.33");
+    let stage = asked(&mut local, 7);
+    assert!(local.state.home_notice.is_none(), "a new try clears it");
+    answered(&mut local, stage, 2);
+    assert!(matches!(local.stage, Some(Stage::Issue { .. })));
+
+    // It was open, and was grouped meanwhile: the reconnect ends as well.
+    let (mut local, events) = loaded(3);
+    let stage = asked(&mut local, 8);
+    let Stage::Open { target, .. } = &stage else {
+        unreachable!()
+    };
+    local.recovery = Some(reconnect::Recovery::of(target.clone()));
+    local
+        .stage_failed(stage, &DaemonError::RequestStatus(422))
+        .unwrap();
+    drain(&events);
+    assert_stopped(&local, 8, &["shares windows"]);
+}
+
+/// Panes that are only not ready yet get a 503: the app keeps trying.
+#[test]
+fn panes_that_are_not_ready_are_asked_for_again() {
+    let (mut local, _events) = loaded(3);
+    let stage = asked(&mut local, 6);
+    local
+        .stage_failed(stage, &DaemonError::RequestStatus(503))
+        .unwrap();
+    assert!(local.recovery.is_some());
+    assert!(local.state.home_notice.is_none());
+}
+
 /// A 2.9.32 daemon answers 400 or 503 for the same session, every time.
 #[test]
 fn an_older_daemons_refusal_counts_only_for_a_session_known_to_be_too_large() {

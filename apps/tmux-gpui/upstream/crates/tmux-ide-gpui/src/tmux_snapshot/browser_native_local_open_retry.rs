@@ -99,7 +99,7 @@ impl Local {
         stage: Stage,
         error: &herdr_client::tmux_daemon::Error,
     ) -> Result<(), Error> {
-        if let Some(done) = self.open_over_the_limit(&stage, error) {
+        if let Some(done) = self.open_refused_for_good(&stage, error) {
             return done;
         }
         let failure = reconnect::Failure::of(error);
