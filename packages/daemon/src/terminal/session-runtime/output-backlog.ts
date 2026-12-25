@@ -48,6 +48,7 @@ export class OutputBacklogBudget {
   constructor(
     readonly limitBytes = BACKLOG_DAEMON_BYTES,
     readonly hardBytes = BACKLOG_DAEMON_HARD_BYTES,
+    readonly skipIntervalMs = BACKLOG_SKIP_INTERVAL_MS,
   ) {}
 
   get bytes(): number {
@@ -157,7 +158,7 @@ export class OutputBacklog implements OutputBacklogMember {
   /** A capture replaced the pane's state, by a skip or otherwise. */
   skipped(): void {
     this.#asked = false;
-    this.#nextSkipAt = this.now() + BACKLOG_SKIP_INTERVAL_MS;
+    this.#nextSkipAt = this.now() + this.budget.skipIntervalMs;
   }
 
   /** tmux's state could not be used; the queue is parsed on meanwhile. */

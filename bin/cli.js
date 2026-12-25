@@ -66667,12 +66667,14 @@ var init_output_backlog = __esm({
     PAUSE_INTERVAL_MS = 1e4;
     ARRIVAL_BUCKET_MS = 10;
     OutputBacklogBudget = class {
-      constructor(limitBytes = BACKLOG_DAEMON_BYTES, hardBytes = BACKLOG_DAEMON_HARD_BYTES) {
+      constructor(limitBytes = BACKLOG_DAEMON_BYTES, hardBytes = BACKLOG_DAEMON_HARD_BYTES, skipIntervalMs = BACKLOG_SKIP_INTERVAL_MS) {
         this.limitBytes = limitBytes;
         this.hardBytes = hardBytes;
+        this.skipIntervalMs = skipIntervalMs;
       }
       limitBytes;
       hardBytes;
+      skipIntervalMs;
       #members = /* @__PURE__ */ new Set();
       #bytes = 0;
       get bytes() {
@@ -66762,7 +66764,7 @@ var init_output_backlog = __esm({
       /** A capture replaced the pane's state, by a skip or otherwise. */
       skipped() {
         this.#asked = false;
-        this.#nextSkipAt = this.now() + BACKLOG_SKIP_INTERVAL_MS;
+        this.#nextSkipAt = this.now() + this.budget.skipIntervalMs;
       }
       /** tmux's state could not be used; the queue is parsed on meanwhile. */
       refused() {
