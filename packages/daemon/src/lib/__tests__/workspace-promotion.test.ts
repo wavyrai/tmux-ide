@@ -318,6 +318,37 @@ describe("WorkspacePromotionAuthority", () => {
       expect(mock.paneOption("%2")!.options.get("@tmux_ide_pane_id")).toMatch(/^pane\.promoted\./u);
     },
   );
+  it.each([
+    { session: "adopted", updater: "starts" },
+    { session: "adopted", updater: "fails" },
+    { session: "ordinary", updater: "starts" },
+    { session: "ordinary", updater: "fails" },
+  ])("wakes an idle updater for an $session session; it $updater", async ({ session, updater }) => {
+    const mock = new MockTmux();
+    const { name, sessionId } = adoptedAgentSession(mock);
+    const { options } = mock.sessionOf(sessionId)!;
+    if (session === "ordinary") options.delete("@tmux_ide_adopted");
+    const registry = new FakeRegistry();
+    let wakes = 0;
+    const authority = new WorkspacePromotionAuthority({
+      daemonInstanceId: DAEMON,
+      registry,
+      io: io(mock, {
+        runTmux: (args) => {
+          if (args[0] !== "if-shell") return mock.run(args);
+          if (args.some((arg) => arg.includes("@tmux_ide_updater_idle"))) {
+            wakes += 1;
+            if (updater === "fails") throw new TmuxError("no updater", "TMUX_UNAVAILABLE");
+          }
+          return "";
+        },
+      }),
+    });
+    await authority.promote(request(fleetSessionIdForName(name)));
+    expect(wakes).toBe(1);
+    expect(options.get("@tmux_ide_adopted")).toBe("1");
+    expect(registry.list()).toHaveLength(1);
+  });
   it("promotes an adopted session: stamps panes, classifies the agent, admits to the registry", async () => {
     const mock = new MockTmux();
     const { name } = adoptedAgentSession(mock);
