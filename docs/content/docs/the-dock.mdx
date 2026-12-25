@@ -65,7 +65,12 @@ Adopting a session starts a small background updater in an internal
 - captures Codex and Cursor session ids for resume.
 
 Sessions and agents created from the app start the same updater, so these work
-whether or not you use the status bar.
+whether or not you use the status bar. For those sessions it draws nothing and
+sets no keys. It runs for as long as the server has a session that is adopted, or
+that you opened or created in the app, and stops after that.
+
+After an update of tmux-ide, the new daemon replaces an updater of the old
+version when it starts. So does the next `tmux-ide adopt`.
 
 ## Adopt, unadopt, and safety
 
@@ -85,8 +90,19 @@ In the session, `adopt` overrides `status`, `status-interval`, `status-format[1]
 and `mouse`. In its windows it overrides `pane-border-status` and
 `pane-border-format`. It first saves the values you had set on that session or
 window, and `unadopt` puts them back. An option you changed after `adopt` keeps
-your new value. Sessions adopted with 2.9.32 or earlier have no saved values, so
+your new value, and pane borders you turned off in a window stay off. Adopting
+the session again overrides your changes, but saves them for `unadopt`.
+
+tmux has no way to inherit only some rows of the status bar, so `adopt` also puts
+a copy of your global `status-format[0]` on the session, unless the session has
+rows of its own. If you change the global one, adopt the session again.
+
+Sessions adopted with 2.9.32 or earlier have no saved values, so
 there `unadopt` goes back to your global tmux settings.
+
+`unadopt` removes what tmux-ide draws and, with the last adopted session, its
+keys; notifications, the event log and session-id capture go on for a session you
+also opened or created in the app, and end for any other.
 
 `unadopt` does not remove the `@tmux_ide_*` and `@ide_*` labels that opening a
 session [in the app](/docs/remote-machines#what-opening-a-session-changes-in-tmux)

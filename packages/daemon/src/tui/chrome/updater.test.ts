@@ -2,6 +2,7 @@
  * Unit tests for the chrome updater's pure parts — the adopted-session parser
  * and the tick orchestration (with injected io, no live tmux).
  */
+import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
 import {
   adoptedSessionsFrom,
@@ -21,6 +22,7 @@ import { buildStatusline } from "./statusline.ts";
 import { DEFAULT_THEME } from "../../lib/app-config.ts";
 import type { UpdateStatus } from "../../lib/update-check.ts";
 import { paneChip } from "./chip.ts";
+import { PANE_CHROME_BORDER_FORMAT } from "../../lib/pane-chrome.ts";
 import type { AgentEventInit } from "./events.ts";
 import type { AgentStatus } from "../detect/classify.ts";
 import type { PaneDetail } from "../team/sessions.ts";
@@ -91,18 +93,35 @@ describe("paneChromeWindowTargetsFrom", () => {
   it("selects only adopted windows that are not already using top chrome", () => {
     expect(
       paneChromeWindowTargetsFrom(
-        ["web\t@1\toff\t1", "web\t@2\ttop\t1", "api\t@3\tbottom\t1", "other\t@4\toff\t1"],
+        [
+          "web\t$1:@1\t1\toff\t0\tx",
+          "web\t$1:@2\t1\ttop\t0\tx",
+          "api\t$1:@3\t1\tbottom\t0\tx",
+          "other\t$1:@4\t1\toff\t0\tx",
+        ],
         ["web", "api"],
       ),
-    ).toEqual(["@1", "@3"]);
+    ).toEqual(["$1:@1", "$1:@3"]);
   });
 
   it("leaves out a watched session that does not show the status bar (#548)", () => {
-    expect(paneChromeWindowTargetsFrom(["web\t@1\toff\t0"], ["web"])).toEqual([]);
+    expect(paneChromeWindowTargetsFrom(["web\t$1:@1\t0\toff\t0\tx"], ["web"])).toEqual([]);
+  });
+
+  it("leaves out a window drawn before and changed since, unless redrawing", () => {
+    const lines = [
+      "web\t$1:@1\t1\toff\t1\tx",
+      `web\t$1:@2\t1\toff\t0\t${PANE_CHROME_BORDER_FORMAT}`,
+      "web\t$1:@3\t1\toff\t0\tx",
+    ];
+    expect(paneChromeWindowTargetsFrom(lines, ["web"])).toEqual(["$1:@3"]);
+    expect(paneChromeWindowTargetsFrom(lines, ["web"], true)).toEqual(["$1:@1", "$1:@2", "$1:@3"]);
   });
 
   it("drops malformed window identities", () => {
-    expect(paneChromeWindowTargetsFrom(["web\t%1\toff\t1", "web\t\toff\t1"], ["web"])).toEqual([]);
+    expect(
+      paneChromeWindowTargetsFrom(["web\t%1\t1\toff\t0\tx", "web\t\t1\toff\t0\tx"], ["web"]),
+    ).toEqual([]);
   });
 });
 
@@ -110,14 +129,42 @@ describe("paneChromeWindowIdsFrom", () => {
   it("selects every valid window in the requested sessions", () => {
     expect(
       paneChromeWindowIdsFrom(
-        ["web\t@1\toff", "web\t@2\ttop", "api\t@3\tbottom", "other\t@4\toff"],
+        ["web\t$1:@1\toff", "web\t$1:@2\ttop", "api\t$1:@3\tbottom", "other\t$1:@4\toff"],
         ["web", "api"],
       ),
-    ).toEqual(["@1", "@2", "@3"]);
+    ).toEqual(["$1:@1", "$1:@2", "$1:@3"]);
   });
 });
 
 describe("runUpdaterTick", () => {
+  it("draws only in adopted sessions, and logs events for the watched ones", () => {
+    const drawn: string[] = [];
+    const events: AgentEventInit[] = [];
+    runUpdaterTick({
+      listAdopted: () => ["web", "api"],
+      listDrawn: () => ["api"],
+      computeProjects: (onPane) => {
+        for (const sessionName of ["web", "api"])
+          onPane({
+            sessionName,
+            paneId: `%${sessionName}`,
+            agent: "claude",
+            status: "working",
+            windowIndex: 0,
+          });
+        return [project("web"), project("api")];
+      },
+      writeStatus: (session) => drawn.push(session),
+      writeChip: (paneId) => drawn.push(paneId),
+      enforcePaneChrome: (sessions) => drawn.push(...sessions),
+      chipCache: new Map(),
+      prevState: new Map(),
+      appendEvents: (added) => events.push(...added),
+    });
+    expect(drawn).toEqual(["api", "api", "%api"]);
+    expect(events.map((event) => event.session)).toEqual(["web", "api"]);
+  });
+
   it("writes each adopted session its own bar with that session flagged active", () => {
     const projects = [project("web"), project("api")];
     const writes: Array<[string, string]> = [];
@@ -696,13 +743,17 @@ describe("createUnreachableCounter", () => {
 describe("updater argv builders (the app's async front door)", () => {
   it("probes with an exact-match has-session and spawns the loop detached", () => {
     expect(updaterProbeArgv()).toEqual(["has-session", "-t", `=${UPDATER_SESSION}`]);
-    expect(updaterSpawnArgv()).toEqual([
+    const cli = fileURLToPath(import.meta.url);
+    expect(updaterSpawnArgv(["/a node", cli])).toEqual([
       "new-session",
       "-d",
       "-s",
       UPDATER_SESSION,
-      "exec tmux-ide chrome-updater",
+      `exec '/a node' '${cli}' chrome-updater`,
     ]);
+    expect(updaterSpawnArgv(["/node", "/$bunfs/bin/cli.js"]).at(-1)).toBe(
+      "exec tmux-ide chrome-updater",
+    );
   });
 });
 

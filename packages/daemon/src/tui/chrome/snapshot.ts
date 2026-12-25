@@ -31,7 +31,7 @@ import {
   type CrashSnapshotSource,
 } from "../../lib/daemon-crash-snapshot.ts";
 import { isListableSession } from "../team/sessions.ts";
-import { SHOWS_CHROME_FORMAT } from "./saved-options.ts";
+import { KEEP_WATCHED_FORMAT, SHOWS_CHROME_FORMAT } from "../../lib/chrome-front-door.ts";
 
 // ---------------------------------------------------------------------------
 // Model
@@ -82,6 +82,8 @@ export interface SessionSnapshot {
   adopted: boolean;
   /** Whether it showed the status bar; absent in snapshots before #548. */
   chrome?: boolean;
+  /** Whether `unadopt` would leave it watched, because the app has it too. */
+  app?: boolean;
   windows: WindowSnapshot[];
 }
 
@@ -119,6 +121,7 @@ const SessionSnapshotSchemaZ = z.object({
   cwd: z.string(),
   adopted: z.boolean(),
   chrome: z.boolean().optional(),
+  app: z.boolean().optional(),
   windows: z.array(WindowSnapshotSchemaZ),
 });
 
@@ -154,6 +157,7 @@ export const SNAPSHOT_SESSION_FORMAT = [
   "#{session_name}",
   "#{@tmux_ide_adopted}",
   SHOWS_CHROME_FORMAT,
+  KEEP_WATCHED_FORMAT,
 ].join("\t");
 
 /** A bare interactive shell — restores as a plain pane, records no command. */
@@ -203,10 +207,12 @@ export function buildSnapshot(
   // Adopted flag per session (marker field exactly "1").
   const adopted = new Set<string>();
   const chrome = new Set<string>();
+  const app = new Set<string>();
   for (const line of rawSessions) {
-    const [name = "", flag = "", showsChrome = ""] = line.split("\t");
+    const [name = "", flag = "", showsChrome = "", keep = ""] = line.split("\t");
     if (name && flag === "1") adopted.add(name);
     if (name && showsChrome === "1") chrome.add(name);
+    if (name && keep === "1") app.add(name);
   }
 
   // Group panes → session → window, preserving insertion but sorting at the end.
@@ -285,6 +291,7 @@ export function buildSnapshot(
       cwd,
       adopted: adopted.has(name),
       chrome: chrome.has(name),
+      app: app.has(name),
       windows: windowList,
     });
   }
@@ -309,6 +316,7 @@ export function snapshotFingerprint(snapshot: FleetSnapshot): string {
       cwd: s.cwd,
       adopted: s.adopted,
       chrome: s.chrome,
+      app: s.app,
       windows: s.windows.map((w) => ({
         index: w.index,
         name: w.name,

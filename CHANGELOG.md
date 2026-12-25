@@ -11,8 +11,15 @@ Breaking change:
 tmux:
 
 - Opening a session in the app no longer changes how it looks in plain tmux (#548). Up to 2.9.32, every window of a session you opened got `pane-border-status top` and a custom `pane-border-format`, and they stayed after the daemon stopped. Now opening sets only `@tmux_ide_*` and `@ide_*` labels, which tmux shows nowhere. Sessions created in the app no longer get the pane title row either; `tmux-ide adopt` still adds it. An update doesn't remove borders that are already there: run `tmux-ide unadopt <session>` for that.
-- `tmux-ide unadopt` puts back the status bar, mouse and pane border values you had set on the session and its windows, instead of clearing them (#548). It also no longer leaves the session with an empty status bar.
-- `tmux-ide restore` adds the status bar only to sessions that had it.
+- `tmux-ide unadopt` puts back the status bar, mouse and pane border values you had set on the session and its windows, instead of clearing them (#548). That includes what you changed between two adopts, and it no longer depends on the locale of the shell. It also no longer leaves the session with an empty status bar.
+- `tmux-ide adopt` keeps your normal status bar in the first row. Until now that row went blank.
+- `tmux-ide unadopt` removes what tmux-ide draws and its keys, but notifications, the event log and session-id capture go on for a session you also opened or created in the app. If you adopted it with 2.9.32 or earlier, open it once in the app before you unadopt it, or they can end.
+- Adopting a session while the background updater of 2.9.32 still runs no longer loses the pane borders you had set. That updater overwrote them before `adopt` had saved them.
+- `tmux-ide adopt` and `tmux-ide unadopt` take only the exact name of a session. Until now, `adopt z` could draw in another session, one with a window called `zsh` or with a name that starts with `z`, and still print "adopted z". Names with `:` or a leading `=` or `$` work too.
+- Pane borders you turn off in a window of an adopted session stay off. Until now they came back within seconds.
+- Unadopting the last adopted session removes the server-wide chrome keys, also when the app has other sessions open. The background updater stops when no session is adopted, opened or created in the app any more, also when you close the last one.
+- A background updater left running by another version is replaced when the daemon starts and on `tmux-ide adopt`, so notifications go on after an update. The one from 2.9.32 would go on drawing pane borders in sessions you open.
+- `tmux-ide restore` adds the status bar only to sessions that had it. Snapshots from 2.9.32 or earlier don't say which those are: restoring one still adds it to every session that was adopted, or opened or created in the app.
 
 Daemon:
 
@@ -20,6 +27,7 @@ Daemon:
 - If you had it on, the first start of the new daemon turns it off, deletes the token from `~/.tmux-ide/app-settings.json` and keeps your other settings. You are told once, in a terminal, the next time you run `tmux-ide` or one of its commands `start`, `app`, `attach`, `daemon`, `doctor`, `ls`, `machines`, `restart`, `status`, `stop`, `team` or `update`. Other commands and the Mac app don't show the message. The old token opens nothing any more: no HTTP route, no events and no terminal. Copies of the settings file that a crashed daemon left behind are deleted too. A damaged settings file is left as it is, and the daemon's log says so.
 - For one more release, `app.setRemoteAccess` still answers older clients: `enabled: false` works as before, and `enabled: true` is refused with the code `remote_access_removed`.
 - `startEmbeddedDaemon` no longer has the `authToken` option. `bindHostname` takes only a loopback address or a name that resolves to one, and the only credential is the one in `daemon.json`.
+- `app-settings.json` is now written readable only by you (mode 0600). A file from an earlier version keeps mode 0644 until tmux-ide next writes it, which includes the removal of the old token.
 
 ## 2.9.32
 

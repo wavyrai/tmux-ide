@@ -61,6 +61,11 @@ export function writeAppSettings(next: AppSettings): void {
   if (existsSync(path)) path = realpathSync(path);
   mkdirSync(dirname(path), { recursive: true });
   const tmp = `${path}.${process.pid}.${Date.now()}.tmp`;
-  writeFileSync(tmp, `${JSON.stringify(normalizeSettings(next), null, 2)}\n`, "utf-8");
+  // It holds the remote-access token. The rename also replaces a file that an
+  // older release left readable by everyone.
+  writeFileSync(tmp, `${JSON.stringify(normalizeSettings(next), null, 2)}\n`, {
+    encoding: "utf-8",
+    mode: 0o600,
+  });
   renameSync(tmp, path);
 }

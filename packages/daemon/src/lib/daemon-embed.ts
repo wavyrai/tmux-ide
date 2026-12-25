@@ -158,6 +158,8 @@ import { WorkspaceOpenHandoffCoordinator } from "./workspace-open-handoff.ts";
 import { FleetLifecycleAuthority } from "./fleet-lifecycle-authority.ts";
 import { AppWindowMutationAuthority } from "./app-window-mutation.ts";
 import { WorkspaceMultiplexerAuthority } from "./workspace-multiplexer-verbs.ts";
+import { replaceOtherUpdater } from "./chrome-updater-owner.ts";
+import { getCurrentVersion } from "./update-check.ts";
 import { TmuxExternalInteractionObserver } from "./tmux-external-interaction-observer.ts";
 import { createOrphanedControlClientWatch } from "./orphaned-control-clients.ts";
 import {
@@ -2002,6 +2004,14 @@ async function startEmbeddedDaemonGeneration(
           () => ["disposed", "failed"].includes(snapshotInventory.lifecycleState()),
         ),
       );
+      // An updater that outlived an update of tmux-ide still behaves as before it.
+      if (initialTmuxProof) {
+        try {
+          replaceOtherUpdater(nativeGenerationTmuxRunner, getCurrentVersion());
+        } catch {
+          // The server went away: nothing to replace.
+        }
+      }
       const getTerminalAttachmentRuntime = (): NativeTerminalAttachmentRuntime => {
         if (terminalAttachmentRuntime) return terminalAttachmentRuntime;
         terminalAttachmentRuntime = createNativeTerminalAttachmentRuntime({

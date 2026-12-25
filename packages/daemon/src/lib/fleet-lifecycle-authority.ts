@@ -20,7 +20,8 @@ import {
   fleetSessionIdForName,
   projectFleetCatalog,
 } from "../command-center/resources/fleet-catalog.ts";
-import { adoptMarkArgv, updaterProbeArgv, updaterSpawnArgv } from "./chrome-front-door.ts";
+import { adoptMarkArgv } from "./chrome-front-door.ts";
+import { startUpdaterArgv, watchForAppArgv } from "./chrome-updater-owner.ts";
 import {
   INTERRUPT_TAP_GAP_MS,
   RESTART_GRACE_MS,
@@ -172,11 +173,7 @@ export class FleetLifecycleAuthority {
       this.#runTmux(["set-environment", "-t", identity.sessionName, "TMUX_IDE", "1"]);
       this.#runTmux(adoptMarkArgv(identity.sessionName));
       if (this.#ensureChromeUpdater) {
-        try {
-          this.#runTmux(updaterProbeArgv());
-        } catch {
-          this.#runTmux(updaterSpawnArgv());
-        }
+        this.#runTmux(startUpdaterArgv());
       }
       if (!existing)
         this.#registry.add({
@@ -383,7 +380,6 @@ export class FleetLifecycleAuthority {
         cwd,
         truecolorShellCommand(input.command),
       ]).trim();
-      this.#runTmux(adoptMarkArgv(sessionName));
     }
 
     if (!/^%[0-9]+$/u.test(paneId)) {
@@ -395,16 +391,14 @@ export class FleetLifecycleAuthority {
     }
     const semanticPaneId = `pane.agent.${randomUUID()}`;
     try {
+      // The new pane names its session by id, whatever the session is called.
+      if (!createdSession) this.#runTmux(watchForAppArgv(paneId));
       this.#runTmux(["set-option", "-p", "-t", paneId, "@tmux_ide_pane_id", semanticPaneId]);
       this.#runTmux(["set-option", "-p", "-t", paneId, "@agent_launch", input.command]);
       this.#runTmux(["set-option", "-p", "-t", paneId, "@agent_hint", input.harness]);
       this.#runTmux(["select-pane", "-t", paneId, "-T", input.displayTitle]);
       if (this.#ensureChromeUpdater) {
-        try {
-          this.#runTmux(updaterProbeArgv());
-        } catch {
-          this.#runTmux(updaterSpawnArgv());
-        }
+        this.#runTmux(startUpdaterArgv());
       }
     } catch (error) {
       if (createdSession) this.#tryTmux(["kill-session", "-t", sessionName]);

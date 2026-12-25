@@ -9,7 +9,6 @@ import { liveSessionIdForNativeIdentity } from "../terminal/protocol/live-sessio
 import { fleetSessionIdForName } from "../command-center/resources/fleet-catalog.ts";
 import { isVisibleFleetSession } from "../command-center/discovery.ts";
 import {
-  ADOPTED_OPTION,
   hasValidPaneStamp,
   parseSessionRecords,
   SEMANTIC_PANE_OPTION,
@@ -18,6 +17,7 @@ import {
   WorkspacePromotionAuthority,
 } from "./workspace-promotion.ts";
 import type { WorkspaceRegistry } from "./workspace-registry.ts";
+import { WATCHED_FOR_APP_FORMAT } from "./chrome-front-door.ts";
 import { shellEscape } from "./shell.ts";
 
 /**
@@ -61,7 +61,7 @@ export function createNativeTmuxSessionOpener(options: {
       "list-panes",
       "-a",
       "-F",
-      `#{pid}\t#{session_id}\t#{session_created}\t#{${ADOPTED_OPTION}}\t#{${SEMANTIC_WINDOW_OPTION}}\t#{${SEMANTIC_PANE_OPTION}}\t#{session_name}`,
+      `#{pid}\t#{session_id}\t#{session_created}\t${WATCHED_FOR_APP_FORMAT}\t#{${SEMANTIC_WINDOW_OPTION}}\t#{${SEMANTIC_PANE_OPTION}}\t#{session_name}`,
       ";",
       "list-sessions",
       "-F",

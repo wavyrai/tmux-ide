@@ -51,7 +51,9 @@ const CUSTOM_THEME: AppTheme = {
 // adoptSession funnels every tmux mutation through runTmux; spy on it and stub
 // the updater's io so we can assert the exact key binds adopt applies without
 // touching a real tmux server.
-const runTmux = vi.fn(() => "");
+const namesOnly = (args?: string[]) =>
+  args?.includes("#{session_id} #{session_name}") ? "$1 web\n$2 api\n" : "";
+const runTmux = vi.fn(namesOnly);
 vi.mock("@tmux-ide/tmux-bridge", () => ({
   runTmux: (...args: unknown[]) => runTmux(...(args as [])),
 }));
@@ -261,8 +263,8 @@ describe("adoptOptionCommands", () => {
 describe("unadoptOptionCommands", () => {
   const cmds = unadoptOptionCommands("web");
 
-  it("unsets the marker and the status var", () => {
-    expect(cmds).toContainEqual(["set-option", "-u", "-t", "web", ADOPTED_OPTION]);
+  it("unsets the status var, and leaves the marker to unwatchForUnadoptArgv", () => {
+    expect(cmds.flat()).not.toContain(ADOPTED_OPTION);
     expect(cmds).toContainEqual(["set-option", "-u", "-t", "web", STATUS_OPTION]);
   });
 
@@ -532,29 +534,33 @@ describe("adoptSession key binds", () => {
     // The popup key, the status-click router, the right-click menus and every
     // Alt/prefix key are server-wide: unadopting one session removed them for
     // all adopted sessions on that server.
-    runTmux.mockImplementation(((args: string[]) =>
-      args[0] === "list-sessions" ? "web\t\napi\t1\n" : "") as never);
+    runTmux.mockImplementation(
+      ((args: string[]) =>
+        namesOnly(args) || (args.includes("list-sessions") ? "web\t0\napi\t1\n" : "")) as never,
+    );
     try {
       unadoptSession("web");
       const calls = runTmux.mock.calls.map((c) => c[0] as string[]);
-      expect(calls).toContainEqual(["set-option", "-u", "-t", "web", ADOPTED_OPTION]);
+      expect(calls).toContainEqual(["set-option", "-u", "-t", "$1:", STATUS_OPTION]);
       expect(calls.filter((argv) => argv[0] === "unbind-key")).toEqual([]);
       expect(calls.filter((argv) => argv[0] === "set-option" && argv[1] === "-su")).toEqual([]);
     } finally {
-      runTmux.mockImplementation(() => "");
+      runTmux.mockImplementation(namesOnly);
     }
   });
 
   it("removes the server-wide binds with the last adopted session", () => {
-    runTmux.mockImplementation(((args: string[]) =>
-      args[0] === "list-sessions" ? "web\t\napi\t\n" : "") as never);
+    runTmux.mockImplementation(
+      ((args: string[]) =>
+        namesOnly(args) || (args.includes("list-sessions") ? "web\t0\napi\t0\n" : "")) as never,
+    );
     try {
       unadoptSession("web");
       const calls = runTmux.mock.calls.map((c) => c[0] as string[]);
       expect(calls).toContainEqual(statusClickUnbindCommand());
       expect(calls.filter((argv) => argv[0] === "unbind-key").length).toBeGreaterThan(3);
     } finally {
-      runTmux.mockImplementation(() => "");
+      runTmux.mockImplementation(namesOnly);
     }
   });
 });

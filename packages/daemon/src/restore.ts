@@ -27,7 +27,8 @@ import { runTmux } from "@tmux-ide/tmux-bridge";
 import { appConfigPath, loadAppConfig, parseAppConfig } from "./lib/app-config.ts";
 import { IdeError } from "./lib/errors.ts";
 import { listProjects } from "./lib/project-registry.ts";
-import { adoptMarkArgv } from "./lib/chrome-front-door.ts";
+import { adoptMarkArgv, sessionTarget } from "./lib/chrome-front-door.ts";
+import { watchForAppArgv } from "./lib/chrome-updater-owner.ts";
 import { adoptSession } from "./tui/chrome/statusline.ts";
 import { startUpdaterIfNeeded } from "./tui/chrome/updater.ts";
 import {
@@ -469,8 +470,11 @@ export async function restoreFleet({
     if (action.kind === "skip") continue;
     if (action.kind === "launch") {
       const ok = await launchProject(action.dir, json);
-      if (ok) outcome.launched.push(action.session);
-      else {
+      if (ok) {
+        const snap = snapshot.sessions.find((s) => s.name === action.session);
+        if (snap?.app) safeWatchForApp(snap.name);
+        outcome.launched.push(action.session);
+      } else {
         // Launch failed — fall back to a raw rebuild from the snapshot so the
         // session still comes back.
         const snap = snapshot.sessions.find((s) => s.name === action.session);
@@ -489,8 +493,10 @@ export async function restoreFleet({
  */
 function safeAdopt(session: SessionSnapshot): void {
   try {
+    // Watched before it is drawn in: so `adopt` can tell that the app has it.
+    if (session.chrome === false || session.app)
+      runTmux(adoptMarkArgv(sessionTarget(runTmux, session.name)));
     if (session.chrome === false) {
-      runTmux(adoptMarkArgv(session.name));
       startUpdaterIfNeeded();
     } else adoptSession(session.name);
   } catch {
@@ -514,6 +520,18 @@ async function launchProject(dir: string, json: boolean): Promise<boolean> {
     return false;
   } finally {
     console.log = restoreLog;
+  }
+}
+
+/**
+ * Label a relaunched session as the app's. Its config may name the session
+ * otherwise by now, and then there is none to label: restore goes on.
+ */
+function safeWatchForApp(name: string): void {
+  try {
+    runTmux(watchForAppArgv(sessionTarget(runTmux, name)));
+  } catch {
+    // the label only matters to a later `unadopt`
   }
 }
 
