@@ -21,6 +21,18 @@ import {
 } from "./xterm-terminal-interpreter-backend.ts";
 import { SessionRuntimeTerminalReplicaOwner } from "./terminal-replica-owner.ts";
 
+const reads = vi.hoisted(() => ({ rows: 0 }));
+vi.mock("./xterm-row-projection.ts", async (load) => {
+  const real = await load<typeof import("./xterm-row-projection.ts")>();
+  return {
+    ...real,
+    projectXtermRow: (...args: Parameters<typeof real.projectXtermRow>) => {
+      reads.rows += 1;
+      return real.projectXtermRow(...args);
+    },
+  };
+});
+
 const MB = 1024 * 1024;
 const COLS = 40;
 const ROWS = 6;
@@ -372,18 +384,17 @@ const deepCut = (last: string): MirrorStreamCut => ({
   cursor: { type: "cursor", x: last.length, y: ROWS - 1, historyLimit: 10_000 },
 });
 
-/** The rows the replacement parser reads in each turn, and the turns themselves. */
+/** Calls `onSlice` after each slice, and counts the rows a commit itself reads. */
 function watchTurns() {
   const prototype = XtermTerminalInterpreterBackend.prototype;
   const { prepareHistory, project } = prototype;
-  const seen = { turns: [] as number[], atOnce: 0, onSlice: null as (() => void) | null };
+  const seen = { inCommit: 0, onSlice: null as (() => void) | null };
   vi.spyOn(prototype, "prepareHistory").mockImplementation(function (
     this: XtermTerminalInterpreterBackend,
     previous,
     count,
   ) {
     const more = prepareHistory.call(this, previous, count);
-    if (count > 0) seen.turns.push(count);
     seen.onSlice?.();
     return more;
   });
@@ -392,11 +403,9 @@ function watchTurns() {
     previous,
     dirty,
   ) {
-    // What was prepared since the last projection is not read in this turn.
-    const prepared = seen.turns.reduce((sum, count) => sum + count, 0);
-    seen.turns = [];
+    const before = reads.rows;
     const result = project.call(this, previous, dirty);
-    seen.atOnce = Math.max(seen.atOnce, result.stats.historyRowsRead - prepared);
+    seen.inCommit = Math.max(seen.inCommit, reads.rows - before);
     return result;
   });
   return seen;
@@ -416,7 +425,7 @@ it("reads a cut's history over many turns, and places the output after it", asyn
   };
   const state = await pane.shows("cut then done");
   expect(slices).toBeGreaterThan(100);
-  expect(seen.atOnce).toBeLessThan(300);
+  expect(seen.inCommit).toBeLessThan(300);
   expect(state.history.map(lineText)).toEqual(
     Array.from({ length: 9_001 - ROWS }, (_, index) => `held ${index}`),
   );
@@ -507,7 +516,8 @@ it("does every copy around the end of a captured alternate screen, without a pau
   const full = cutOf("full screen");
   pane.answer({ ...full, cursor: { ...full.cursor, observedModes: { alternateScreen: true } } });
   await pane.shows("full screen");
-  pane.output(`\x1b[?1049l${copy("two")}`);
+  // More than one batch: the second finds the parser waiting for its capture.
+  pane.output(`\x1b[?1049l${"line\r\n".repeat(60_000)}${copy("two")}`);
   await vi.waitFor(() => expect(pane.requestStreamCut).toHaveBeenCalledTimes(2));
   pane.output(copy("three"));
   pane.answer(null);
@@ -555,6 +565,9 @@ it("captures few rows in a flood, and tmux's whole history once after it", async
   await pane.shows("second");
   await vi.waitFor(() => expect(asked()).toHaveLength(3), { timeout: 5_000 });
   expect(asked().slice(0, 2)).toEqual([BACKLOG_SKIP_HISTORY_ROWS, BACKLOG_SKIP_HISTORY_ROWS]);
+  // Once, however long tmux takes to answer.
+  await new Promise((resolve) => setTimeout(resolve, 700));
+  expect(asked()).toHaveLength(3);
   // A refused one is asked again, and output that follows is not lost.
   pane.answer(null);
   await vi.waitFor(() => expect(asked()).toHaveLength(4), { timeout: 5_000 });
@@ -600,5 +613,45 @@ it("leaves the skipped history in tmux while a full-screen program runs", async 
   await vi.waitFor(() => expect(pane.requestStreamCut).toHaveBeenLastCalledWith(10_000), {
     timeout: 5_000,
   });
+  await pane.owner.dispose();
+}, 60_000);
+
+it("waits for its turn to read the history", async () => {
+  const pane = await open();
+  const turn = vi.spyOn(daemonOutputBacklog, "takeHistoryTurn").mockReturnValue(false);
+  pane.output(flood(9 * MB));
+  pane.answer(skipCut("cut"));
+  await vi.waitFor(() => expect(turn.mock.calls.length).toBeGreaterThan(1), { timeout: 10_000 });
+  expect(pane.requestStreamCut).toHaveBeenCalledTimes(1);
+  turn.mockReturnValue(true);
+  await vi.waitFor(() => expect(pane.requestStreamCut).toHaveBeenLastCalledWith(10_000), {
+    timeout: 5_000,
+  });
+  await pane.owner.dispose();
+}, 60_000);
+
+it("draws no output that follows a resize before the capture at the new size", async () => {
+  const published = vi.spyOn(daemonRemoteClipboardHub, "publish");
+  const pane = await open();
+  pane.output(" before");
+  pane.resize(COLS + 10);
+  pane.output(` after\x1b]52;c;${Buffer.from("copied").toString("base64")}\x07`);
+  const state = await pane.shows("before");
+  await vi.waitFor(() => expect(published).toHaveBeenCalledTimes(1));
+  expect(lineText(state.grid[0]!)).toBe("start before");
+  expect(lineText((await pane.read()).grid[0]!)).toBe("start before");
+  await pane.owner.dispose();
+});
+
+it("reads the history behind a full-screen program over many turns too", async () => {
+  const pane = await open();
+  const seen = watchTurns();
+  pane.output(flood(9 * MB));
+  const cut = deepCut("full screen");
+  pane.answer({ ...cut, cursor: { ...cut.cursor, observedModes: { alternateScreen: true } } });
+  const state = await pane.shows("full screen");
+  expect(state.modes.alternateScreen).toBe(true);
+  expect(state.history).toHaveLength(9_001 - ROWS);
+  expect(seen.inCommit).toBeLessThan(300);
   await pane.owner.dispose();
 }, 60_000);
