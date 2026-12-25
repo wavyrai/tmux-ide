@@ -258,6 +258,50 @@ describe("capability 126: a pane whose source ends", () => {
   });
 });
 
+describe("capability 126: a pane's source while a client is opening it", () => {
+  it("is released when a hidden client takes over a visible one's delivery", async () => {
+    const { hub, open, owner } = rig();
+    const first = await open("pane-a", MANY_PANE);
+    if (!first.negotiation.accepted) throw new Error("not negotiated");
+    // The socket was lost: the pane comes back as a status pane, with a cursor
+    // that names the delivery still open here.
+    await hub.open("stream-again", "pane-a", MANY_PANE, () => {}, undefined, undefined, {
+      manyPane: true,
+      initialVisibility: "hidden",
+      resume: {
+        deliveryNonce: first.negotiation.negotiated.deliveryNonce,
+        incarnation: `${generation}:0`,
+        revision: 0,
+        hash: hashTerminalReplicaSnapshot(blankTerminalReplicaSnapshot(2, 1)),
+      },
+    });
+    await settle();
+    expect(owner("pane-a")!.subscriptions).toBe(1);
+    expect(owner("pane-a")!.closes).toBe(1);
+  });
+
+  it("stays when the client that asked for it hides first", async () => {
+    const { open, owner } = rig();
+    const first = await open("pane-a", MANY_PANE, "hidden");
+    first.setVisibility("visible");
+    const second = open("pane-a", MANY_PANE, undefined, "stream-again");
+    first.setVisibility("hidden");
+    await second;
+    await settle();
+    expect(owner("pane-a")!.subscriptions - owner("pane-a")!.closes).toBe(1);
+  });
+
+  it("closes with its last client while another pane is opening", async () => {
+    const { open, owner } = rig();
+    const first = await open("pane-a", MANY_PANE);
+    const other = open("pane-b", MANY_PANE);
+    await first.close();
+    expect(owner("pane-a")!.closes).toBe(1);
+    await other;
+    expect(owner("pane-b")!.closes).toBe(0);
+  });
+});
+
 describe("capability 126: visible, warm and status panes (#975)", () => {
   it("a status pane makes no owner, subscribes no source and gets no seed", async () => {
     const { open, envelopes, made } = rig();

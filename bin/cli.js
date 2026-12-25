@@ -68865,7 +68865,10 @@ var init_terminal_delivery_hub = __esm({
           throw new Error("Terminal delivery connection limit reached");
         this.#pendingClients.set(key2, { clientId, paneId: semanticPaneId3 });
         try {
-          const pane = initialVisibility === "hidden" ? this.#paneFor(semanticPaneId3) : await this.#ensurePane(semanticPaneId3);
+          let pane;
+          do {
+            pane = initialVisibility === "hidden" ? this.#paneFor(semanticPaneId3) : await this.#ensurePane(semanticPaneId3);
+          } while (this.#panes.get(semanticPaneId3) !== pane && !this.#closed);
           if (this.#closed) throw new Error("Terminal delivery hub is closed");
           let resolveClosed;
           const closed = new Promise((resolve47) => {
@@ -68924,6 +68927,7 @@ var init_terminal_delivery_hub = __esm({
           const resumption = manyPane && options.resume ? this.#resume(client, pane, options.resume, negotiation.negotiated) : null;
           const resumed = resumption?.resumed ?? null;
           this.#clients.set(key2, client);
+          this.#pendingClients.delete(key2);
           if (resumption?.retire) void this.#closeClient(resumption.retire).catch(() => void 0);
           if (initialVisibility === "background") this.#admitWarm(client);
           client.lifecycleOpenRecorded = this.#recordDeliveryLifecycle(client, pane, "open");
@@ -68995,7 +68999,7 @@ var init_terminal_delivery_hub = __esm({
             }
           };
         } finally {
-          this.#pendingClients.delete(key2);
+          if (this.#pendingClients.delete(key2)) await this.#leavePane(semanticPaneId3);
         }
       }
       /**
@@ -69193,23 +69197,26 @@ var init_terminal_delivery_hub = __esm({
           } else this.#schedule(client);
         }
       }
-      /** Subscribe or release a pane's source as its clients come and go on screen. */
+      /** A client that is still opening waits for the pane's source. */
+      #opening(semanticPaneId3) {
+        return [...this.#pendingClients.values()].some(({ paneId }) => paneId === semanticPaneId3);
+      }
+      /**
+       * Subscribe or release a pane's source as its clients come and go on screen.
+       *
+       * A client is opening (in #pendingClients, waiting for the source), open and
+       * live, open and hidden, or retired (closed). A pane's source is unwanted,
+       * starting (`wanted`, no `source`), or running. The rule: it is wanted while
+       * a client is opening or live, and only then. Whatever changes a client's
+       * state calls this, or #leavePane, which does.
+       */
       #syncSource(semanticPaneId3) {
         const pane = this.#panes.get(semanticPaneId3);
         if (!pane || this.#closed) return;
-        const live = [...this.#clients.values()].some(
+        const live = this.#opening(semanticPaneId3) || [...this.#clients.values()].some(
           (client) => client.paneId === semanticPaneId3 && this.#live(client)
         );
-        if (live && !pane.wanted)
-          this.#retain(semanticPaneId3, pane).catch((error) => {
-            for (const client of [...this.#clients.values()])
-              if (client.paneId === semanticPaneId3 && !client.closed)
-                this.#fault(
-                  client,
-                  "source-closed",
-                  error instanceof Error ? error.message : "Terminal source did not open"
-                );
-          });
+        if (live && !pane.wanted) this.#retain(semanticPaneId3, pane).catch(() => void 0);
         else if (!live && pane.wanted) this.#release(pane);
       }
       /** Stop listening to the source; with no other listener its owner parks. */
@@ -69483,6 +69490,13 @@ var init_terminal_delivery_hub = __esm({
             this.#panes.delete(semanticPaneId3);
             this.#clearPendingNativeBacking(pane);
             this.#clearRetainedNativeBacking(pane);
+            for (const client of [...this.#clients.values()])
+              if (client.paneId === semanticPaneId3 && !client.closed)
+                this.#fault(
+                  client,
+                  "source-closed",
+                  error instanceof Error ? error.message : "Terminal source did not open"
+                );
           }
           throw error;
         });
@@ -69528,10 +69542,7 @@ var init_terminal_delivery_hub = __esm({
         });
       }
       #faultPendingBudget(semanticPaneId3, pane) {
-        pane.canonicalAbort.abort();
-        this.#clearPendingNativeBacking(pane);
-        pane.pendingCanonical.length = 0;
-        pane.pendingCanonicalCells = 0;
+        this.#endPane(semanticPaneId3, pane);
         for (const client of this.#clients.values())
           if (client.paneId === semanticPaneId3 && !client.closed)
             this.#fault(
@@ -69539,6 +69550,14 @@ var init_terminal_delivery_hub = __esm({
               "state-too-large",
               "Terminal source exceeded the pending update budget; reopen for a fresh snapshot"
             );
+      }
+      /** A pane whose state is lost. Its clients are faulted; one that opens now gets a new pane. */
+      #endPane(semanticPaneId3, pane) {
+        pane.canonicalAbort.abort();
+        this.#release(pane);
+        this.#clearRetainedNativeBacking(pane);
+        this.#panes.delete(semanticPaneId3);
+        this.#clearCache();
       }
       /** The state the first queued patch applies to: a seed in reduction, else the published one. */
       #pendingCanonicalBase(pane) {
@@ -69572,10 +69591,7 @@ var init_terminal_delivery_hub = __esm({
           }
         } catch {
           if (!pane.canonicalAbort.signal.aborted && this.#panes.get(semanticPaneId3) === pane) {
-            pane.canonicalAbort.abort();
-            this.#clearPendingNativeBacking(pane);
-            pane.pendingCanonical.length = 0;
-            pane.pendingCanonicalCells = 0;
+            this.#endPane(semanticPaneId3, pane);
             for (const client of this.#clients.values())
               if (client.paneId === semanticPaneId3 && !client.closed)
                 this.#faultPane(client, "Terminal source update could not be validated");
@@ -69642,13 +69658,9 @@ var init_terminal_delivery_hub = __esm({
         pane.revisions.set(update.revision, record2);
         this.#pruneCanonicalRevisions(semanticPaneId3);
         const ownerRestarted = update.type === "terminal.tombstone" && update.tombstone.reason === "session-restarted";
-        const reopening = [];
         for (const client of this.#clients.values()) {
           if (client.paneId !== semanticPaneId3 || client.closed || client.captureUnavailable) continue;
-          if (ownerRestarted && client.manyPane) {
-            reopening.push(client);
-            continue;
-          }
+          if (ownerRestarted && client.manyPane) continue;
           if (!client.lifecycleOpenRecorded)
             client.lifecycleOpenRecorded = this.#recordDeliveryLifecycle(client, pane, "open");
           if (update.type === "terminal.tombstone" && (client.inFlight !== null || client.encoding !== null || client.visibility !== "visible" || client.projectionBaseline !== null)) {
@@ -69669,10 +69681,13 @@ var init_terminal_delivery_hub = __esm({
           pane.pendingCanonicalCells = 0;
           this.#scheduler.timer(() => {
             const current = this.#panes.get(semanticPaneId3) === pane;
-            if (current) this.#panes.delete(semanticPaneId3);
-            for (const client of reopening)
-              if (!client.closed) this.#faultPane(client, "Terminal source restarted");
             if (!current) return;
+            this.#panes.delete(semanticPaneId3);
+            if (ownerRestarted) {
+              for (const client of this.#clients.values())
+                if (client.paneId === semanticPaneId3 && client.manyPane && !client.closed)
+                  this.#faultPane(client, "Terminal source restarted");
+            }
             this.#clearRetainedNativeBacking(pane);
             this.#clearPendingNativeBacking(pane);
             pane.pendingCanonical.length = 0;
@@ -70957,14 +70972,16 @@ var init_terminal_delivery_hub = __esm({
           this.#pressure.delete(client.clientId);
         } else this.#releaseBudget(client.clientId);
         this.#pruneCanonicalRevisions(client.paneId);
-        if ([...this.#pendingClients.values()].some((pending) => pending.paneId === client.paneId))
-          return;
-        if ([...this.#clients.values()].some((candidate) => candidate.paneId === client.paneId)) {
-          if (client.manyPane) this.#syncSource(client.paneId);
+        await this.#leavePane(client.paneId);
+      }
+      /** After a client left: release the source nobody watches, drop a pane nobody has. */
+      async #leavePane(semanticPaneId3) {
+        if (this.#opening(semanticPaneId3) || [...this.#clients.values()].some((candidate) => candidate.paneId === semanticPaneId3)) {
+          this.#syncSource(semanticPaneId3);
           return;
         }
-        const pane = this.#panes.get(client.paneId);
-        this.#panes.delete(client.paneId);
+        const pane = this.#panes.get(semanticPaneId3);
+        this.#panes.delete(semanticPaneId3);
         if (pane) {
           this.#clearRetainedNativeBacking(pane);
           pane.canonicalAbort.abort();
