@@ -44,6 +44,8 @@ const MAX_COMMAND_BYTES = 32 * 1024;
 const MAX_ENVIRONMENT_ENTRIES = 64;
 const MAX_ENVIRONMENT_BYTES = 64 * 1024;
 const TMUX_OUTPUT_BYTES = 64 * 1024;
+/** A listing with a line per pane; long paths make 200 panes well over 64 KiB (#1041). */
+export const TMUX_INVENTORY_OUTPUT_BYTES = 1024 * 1024;
 
 const CREATION_OPTION = "@tmux_ide_creation_id";
 const HARNESS_OPTION = "@tmux_ide_harness";
@@ -278,6 +280,8 @@ export interface WorkspaceTmuxRunOptions {
 /** Async capture may include two bounded private metadata lines before terminal output. */
 export interface WorkspaceTmuxAsyncRunOptions extends WorkspaceTmuxRunOptions {
   readonly maxOutputBytes?: number;
+  /** The output grows with the session's panes: allow {@link TMUX_INVENTORY_OUTPUT_BYTES}. */
+  readonly inventory?: boolean;
 }
 
 /**
@@ -384,13 +388,14 @@ export function createPinnedWorkspaceTmuxAsyncRunner(
     const preserveTrailingNewlines = runOptions?.preserveTrailingNewlines === true;
     if (!Number.isSafeInteger(maxBuffer) || maxBuffer < 1 || maxBuffer > TMUX_OUTPUT_BYTES + 2050)
       throw new TypeError("Pinned async tmux output bound is invalid.");
+    const outputBytes = runOptions?.inventory === true ? TMUX_INVENTORY_OUTPUT_BYTES : maxBuffer;
     const selector = socketIdentity
       ? ["-S", revalidateUnixSocketIdentity(socketIdentity)]
       : socketArgv;
     const execute = (selector: string[]) =>
       boundedTmuxRead(executablePath, [...selector, "-u", ...args], {
         env: environment,
-        maxBuffer,
+        maxBuffer: outputBytes,
         timeoutMs,
         signal,
       }).then((stdout) => (preserveTrailingNewlines ? stdout : stdout.replace(/(?:\r?\n)+$/u, "")));

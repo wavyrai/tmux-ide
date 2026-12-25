@@ -1,12 +1,18 @@
 import { randomBytes, randomUUID } from "node:crypto";
 
+import { tmuxSettingBatches } from "./tmux-setting-batches.ts";
+
 export const PANE_SOURCE_CREDENTIAL_OPTION = "@tmux_ide_source_credential_v1";
 export const PANE_SOURCE_CREDENTIAL_HEADER = "X-Tmux-Ide-Pane-Source-Credential";
 export const STARTUP_PANE_CREDENTIAL_TIMEOUT_MS = 2_000;
 
 export interface PaneSourceCredentialTmux {
   run(args: readonly string[]): string;
-  runAsync?: (args: readonly string[], signal?: AbortSignal) => Promise<string>;
+  runAsync?: (
+    args: readonly string[],
+    signal?: AbortSignal,
+    options?: { readonly inventory?: boolean },
+  ) => Promise<string>;
 }
 
 export interface PaneSourceBinding {
@@ -114,12 +120,13 @@ export class PaneSourceCredentialAuthority {
           `#{pane_id}\t#{@tmux_ide_pane_id}\t#{${PANE_SOURCE_CREDENTIAL_OPTION}}`,
         ],
         signal,
+        { inventory: true },
       );
       signal?.throwIfAborted();
       if ((this.#sessionRevisions.get(session) ?? 0) !== revision) continue;
 
       const live = new Set<string>();
-      let raced = false;
+      const minted: { paneKey: string; token: string; grant: CredentialGrant }[] = [];
       for (const row of rows.split("\n")) {
         const [runtimePaneId, semanticPaneId, installedToken = ""] = row.split("\t");
         if (!runtimePaneId || !semanticPaneId) continue;
@@ -130,26 +137,37 @@ export class PaneSourceCredentialAuthority {
         if (existing?.semanticPaneId === semanticPaneId && installedToken === existingToken)
           continue;
 
-        const token = randomBytes(32).toString("base64url");
-        await runAsync(
-          ["set-option", "-p", "-t", runtimePaneId, PANE_SOURCE_CREDENTIAL_OPTION, token],
-          signal,
-        );
-        signal?.throwIfAborted();
-        if ((this.#sessionRevisions.get(session) ?? 0) !== revision) {
-          raced = true;
-          break;
-        }
-        if (existingToken) this.#grants.delete(existingToken);
-        this.#tokensByPane.set(paneKey, token);
-        this.#grants.set(token, {
-          bindingId: randomUUID(),
-          session,
-          runtimePaneId,
-          semanticPaneId,
+        minted.push({
+          paneKey,
+          token: randomBytes(32).toString("base64url"),
+          grant: { bindingId: randomUUID(), session, runtimePaneId, semanticPaneId },
         });
       }
-      if (raced) continue;
+      const commands = tmuxSettingBatches(
+        minted.map(({ token, grant }) => [
+          {
+            scope: "pane",
+            target: grant.runtimePaneId,
+            option: PANE_SOURCE_CREDENTIAL_OPTION,
+            value: token,
+          },
+        ]),
+      );
+      for (const command of commands) {
+        await runAsync(command, signal);
+        signal?.throwIfAborted();
+        if ((this.#sessionRevisions.get(session) ?? 0) !== revision) break;
+      }
+      if ((this.#sessionRevisions.get(session) ?? 0) !== revision) continue;
+      // Granted only once every pane carries its token: after a failure or a
+      // race halfway, tmux holds tokens nobody was granted, and the next pass
+      // replaces them.
+      for (const { paneKey, token, grant } of minted) {
+        const replaced = this.#tokensByPane.get(paneKey);
+        if (replaced) this.#grants.delete(replaced);
+        this.#tokensByPane.set(paneKey, token);
+        this.#grants.set(token, grant);
+      }
       for (const [paneKey, token] of this.#tokensByPane) {
         if (!paneKey.startsWith(`${session}\0`) || live.has(paneKey)) continue;
         this.#tokensByPane.delete(paneKey);

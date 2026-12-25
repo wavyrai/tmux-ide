@@ -1,3 +1,4 @@
+import { paneReadOf } from "../../../test-support/tmux-shared-pane-read.ts";
 import { EventEmitter } from "node:events";
 import { chmodSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
@@ -496,6 +497,57 @@ describe("workspace-registry semantic pane discovery", () => {
     },
   );
 
+  it("fences two linked windows changing places between inventory snapshots", async () => {
+    // The panes come in the same order and carry the same facts: only which
+    // window each index shows tells the two readings apart.
+    const { registry } = createRegistry("workspace.alpha", "session-a");
+    const shared = { windowId: "@1", paneId: "%1", stamp: "pane.one", windowStamp: "window.one" };
+    const other = { windowId: "@2", paneId: "%2", stamp: "pane.two", windowStamp: "window.two" };
+    const snapshot = (...windows: (typeof shared)[]) =>
+      windows
+        .map((window, windowIndex) =>
+          paneWire("session-a", {
+            ...{ ...window, windows: 3, windowIndex },
+            ...{ windowActive: windowIndex === 0, paneActive: true },
+          }),
+        )
+        .join("\n");
+    let reads = 0;
+    const base = inventoryRunner("session-a", "").runner;
+    const runner: TmuxAttachmentCommandRunner = {
+      run(command) {
+        if (command.argv[0] !== "list-panes") return base.run(command);
+        reads++;
+        return {
+          status: "ok",
+          stdout: reads % 2 ? snapshot(shared, other, shared) : snapshot(shared, shared, other),
+        };
+      },
+    };
+    await expect(
+      discoverWorkspaceRegistryTerminalInventory(registry, runner),
+    ).rejects.toMatchObject({ code: "discovery-failed" });
+  });
+
+  it("fences a window stamp that changes between inventory snapshots", async () => {
+    const { registry } = createRegistry("workspace.alpha", "session-a");
+    let reads = 0;
+    const base = inventoryRunner("session-a", "").runner;
+    const runner: TmuxAttachmentCommandRunner = {
+      run(command) {
+        if (command.argv[0] !== "list-panes") return base.run(command);
+        reads++;
+        return {
+          status: "ok",
+          stdout: paneWire("session-a", { windowStamp: reads % 2 ? "window.one" : "window.two" }),
+        };
+      },
+    };
+    await expect(
+      discoverWorkspaceRegistryTerminalInventory(registry, runner),
+    ).rejects.toMatchObject({ code: "discovery-failed" });
+  });
+
   it("fences link-index replacement between inventory snapshots", async () => {
     const { registry } = createRegistry("workspace.alpha", "session-a");
     let reads = 0;
@@ -537,8 +589,7 @@ describe("workspace-registry semantic pane discovery", () => {
               ].join("\n") + "\n",
           };
         }
-        const target = command.argv[command.argv.indexOf("-t") + 1]!;
-        return { status: "ok", stdout: snapshots.get(target) ?? "" };
+        return { status: "ok", stdout: paneReadOf(command.argv, (id) => snapshots.get(id)) };
       },
     };
     const inventory = await discoverWorkspaceRegistryTerminalInventory(registry, runner);
@@ -1341,12 +1392,14 @@ describe("async terminal inventory reads", () => {
           ].join("\n") + "\n"
         );
       if (args[0] === "list-panes")
-        return args[args.indexOf("-t") + 1] === "$7"
-          ? applicationShellPaneWire("runtime:session", {
-              windowStamp: "window.promoted.abc123",
-              ...options.target,
-            }) + "\n"
-          : (otherRows ?? other.join(INVENTORY_SEPARATOR)) + "\n";
+        return paneReadOf(args, (id) =>
+          id === "$7"
+            ? applicationShellPaneWire("runtime:session", {
+                windowStamp: "window.promoted.abc123",
+                ...options.target,
+              })
+            : (otherRows ?? other.join(INVENTORY_SEPARATOR)),
+        );
       return "";
     });
     const adopted = vi.fn();
@@ -1376,7 +1429,7 @@ describe("async terminal inventory reads", () => {
       await expect(
         f.runtime.discoverTerminalRuntimeSession("runtime:session"),
       ).resolves.toMatchObject({ runtimeSessionId: "$7", catalogIssue: null });
-      expect(f.read).toHaveBeenCalledTimes(5);
+      expect(f.read).toHaveBeenCalledTimes(3);
       expect(f.prewarm).toHaveBeenCalledExactlyOnceWith(
         "runtime:session",
         "$7",
@@ -1387,7 +1440,7 @@ describe("async terminal inventory reads", () => {
       await expect(
         f.runtime.discoverTerminalRuntimeSession("runtime:session"),
       ).resolves.toMatchObject({ catalogIssue: null });
-      expect(f.read).toHaveBeenCalledTimes(5);
+      expect(f.read).toHaveBeenCalledTimes(3);
       expect(f.other).toEqual(before);
     } finally {
       f.runtime.dispose();
@@ -1441,7 +1494,7 @@ describe("async terminal inventory reads", () => {
         await expect(
           f.runtime.discoverTerminalRuntimeSession("runtime:session"),
         ).resolves.toMatchObject({ catalogIssue: "missing-semantic-stamp" });
-        expect(f.read).toHaveBeenCalledTimes(5);
+        expect(f.read).toHaveBeenCalledTimes(3);
         expect(f.prewarm).toHaveBeenCalledOnce();
         expect(f.candidate).toHaveBeenCalledTimes(failure === "prewarm" ? 0 : 1);
         expect(f.adopted).not.toHaveBeenCalled();
@@ -1458,7 +1511,7 @@ describe("async terminal inventory reads", () => {
       await expect(
         f.runtime.discoverTerminalRuntimeSession("runtime:session"),
       ).resolves.toMatchObject({ catalogIssue: null });
-      expect(f.read).toHaveBeenCalledTimes(5);
+      expect(f.read).toHaveBeenCalledTimes(3);
       expect(f.prewarm).toHaveBeenCalledOnce();
       expect(f.candidate).not.toHaveBeenCalled();
     } finally {
@@ -1475,7 +1528,7 @@ describe("async terminal inventory reads", () => {
       ).rejects.toMatchObject({ code: "discovery-failed" });
       expect(f.candidate).toHaveBeenCalledTimes(2);
       expect(f.adopted).not.toHaveBeenCalled();
-      expect(f.read).toHaveBeenCalledTimes(5);
+      expect(f.read).toHaveBeenCalledTimes(3);
     } finally {
       f.runtime.dispose();
     }
@@ -1585,7 +1638,7 @@ describe("async terminal inventory reads", () => {
       expect(f.prewarm.mock.calls.map((call) => call[1])).toEqual(["$7", "$8"]);
       expect(f.adopted).toHaveBeenCalledOnce();
       expect(f.adopted.mock.calls[0]![1].panes[0].sessionId).toBe("$8");
-      expect(f.read).toHaveBeenCalledTimes(5);
+      expect(f.read).toHaveBeenCalledTimes(3);
     } finally {
       f.runtime.dispose();
     }
@@ -3054,13 +3107,13 @@ describe("native terminal attachment runtime lifecycle", () => {
             )
             .join("\n");
         }
-        const target = argv[argv.indexOf("-t") + 1];
-        const index = registry.list().findIndex((_entry, row) => `$${row + 7}` === target);
-        const workspace = registry.list()[index]!;
-        return `${applicationShellPaneWire(workspace.sessionName)
-          .replace("$7", target!)
-          .replace("@2", `@${index + 2}`)
-          .replace("%3", `%${index + 3}`)}\n`;
+        return paneReadOf(argv, (target) => {
+          const index = registry.list().findIndex((_entry, row) => `$${row + 7}` === target);
+          return applicationShellPaneWire(registry.list()[index]!.sessionName)
+            .replace("$7", target)
+            .replace("@2", `@${index + 2}`)
+            .replace("%3", `%${index + 3}`);
+        });
       },
     });
     await runtime.whenReady();
@@ -3077,7 +3130,8 @@ describe("native terminal attachment runtime lifecycle", () => {
       "runtime:beta",
       "runtime:session",
     ]);
-    expect(calls).toBe(6);
+    // The aborted read, then the sessions and two reads of both together.
+    expect(calls).toBe(4);
     await runtime.dispose();
   });
 

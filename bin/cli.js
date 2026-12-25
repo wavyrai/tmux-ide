@@ -25627,10 +25627,11 @@ function createPinnedWorkspaceTmuxAsyncRunner(authority2, options = {}) {
     const preserveTrailingNewlines = runOptions?.preserveTrailingNewlines === true;
     if (!Number.isSafeInteger(maxBuffer) || maxBuffer < 1 || maxBuffer > TMUX_OUTPUT_BYTES + 2050)
       throw new TypeError("Pinned async tmux output bound is invalid.");
+    const outputBytes = runOptions?.inventory === true ? TMUX_INVENTORY_OUTPUT_BYTES : maxBuffer;
     const selector = socketIdentity ? ["-S", revalidateUnixSocketIdentity(socketIdentity)] : socketArgv;
     const execute2 = (selector2) => boundedTmuxRead(executablePath, [...selector2, "-u", ...args], {
       env: environment,
-      maxBuffer,
+      maxBuffer: outputBytes,
       timeoutMs,
       signal
     }).then((stdout) => preserveTrailingNewlines ? stdout : stdout.replace(/(?:\r?\n)+$/u, ""));
@@ -25855,7 +25856,7 @@ function boundedAuthorityLimit(value, fallback) {
   }
   return value;
 }
-var MAX_LIVE_OR_UNSAFE_OPERATIONS, MAX_REPLAYABLE_FAILURES, MAX_COMMAND_ARGUMENTS, MAX_COMMAND_ARGUMENT_BYTES, MAX_COMMAND_BYTES, MAX_ENVIRONMENT_ENTRIES, MAX_ENVIRONMENT_BYTES, TMUX_OUTPUT_BYTES, CREATION_OPTION, HARNESS_OPTION, MISSION_OPTION, SEMANTIC_PANE_OPTION, ERROR_MESSAGES, WorkspacePaneCreationError, PINNED_SYNC_TMUX_TIMEOUT_MS, DEFAULT_IO, WorkspacePaneCreationAuthority;
+var MAX_LIVE_OR_UNSAFE_OPERATIONS, MAX_REPLAYABLE_FAILURES, MAX_COMMAND_ARGUMENTS, MAX_COMMAND_ARGUMENT_BYTES, MAX_COMMAND_BYTES, MAX_ENVIRONMENT_ENTRIES, MAX_ENVIRONMENT_BYTES, TMUX_OUTPUT_BYTES, TMUX_INVENTORY_OUTPUT_BYTES, CREATION_OPTION, HARNESS_OPTION, MISSION_OPTION, SEMANTIC_PANE_OPTION, ERROR_MESSAGES, WorkspacePaneCreationError, PINNED_SYNC_TMUX_TIMEOUT_MS, DEFAULT_IO, WorkspacePaneCreationAuthority;
 var init_workspace_pane_creation2 = __esm({
   "packages/daemon/src/lib/workspace-pane-creation.ts"() {
     "use strict";
@@ -25882,6 +25883,7 @@ var init_workspace_pane_creation2 = __esm({
     MAX_ENVIRONMENT_ENTRIES = 64;
     MAX_ENVIRONMENT_BYTES = 64 * 1024;
     TMUX_OUTPUT_BYTES = 64 * 1024;
+    TMUX_INVENTORY_OUTPUT_BYTES = 1024 * 1024;
     CREATION_OPTION = "@tmux_ide_creation_id";
     HARNESS_OPTION = "@tmux_ide_harness";
     MISSION_OPTION = "@tmux_ide_mission";
@@ -27148,6 +27150,47 @@ var init_canonical_daemon_bootstrap = __esm({
   }
 });
 
+// packages/daemon/src/lib/tmux-setting-batches.ts
+function tmuxWord(value) {
+  if (PLAIN_WORD.test(value)) return value;
+  return value.split(/([\r\n])/u).map((part) => part === "\n" ? "\\n" : part === "\r" ? "\\r" : part && shellEscape(part)).join("") || "''";
+}
+function settingCommand({ scope: scope2, target, option, value }) {
+  const flag = scope2 === "session" ? "" : scope2 === "window" ? " -w" : " -p";
+  return `set-option${flag} -t ${tmuxWord(target)} ${tmuxWord(option)} ${tmuxWord(value)}`;
+}
+function wireBytes(command3) {
+  return Buffer.byteLength(shellEscape(shellEscape(command3)), "utf8");
+}
+function tmuxSettingBatches(groups, read = []) {
+  const batches = [];
+  let script = "";
+  const flush = () => {
+    if (script) batches.push(["if-shell", "-F", "1", script]);
+    script = "";
+  };
+  const parts = [
+    ...groups.map((group) => group.map(settingCommand).join(" ; ")),
+    read.map(tmuxWord).join(" ")
+  ];
+  for (const next of parts) {
+    if (next === "") continue;
+    if (script && wireBytes(`${script} ; ${next}`) > TMUX_SETTING_BATCH_BYTES) flush();
+    script = script ? `${script} ; ${next}` : next;
+  }
+  flush();
+  return batches;
+}
+var TMUX_SETTING_BATCH_BYTES, PLAIN_WORD;
+var init_tmux_setting_batches = __esm({
+  "packages/daemon/src/lib/tmux-setting-batches.ts"() {
+    "use strict";
+    init_shell();
+    TMUX_SETTING_BATCH_BYTES = 12 * 1024;
+    PLAIN_WORD = /^(?:%[0-9]+|[A-Za-z0-9_@][A-Za-z0-9_@.:/-]*)$/u;
+  }
+});
+
 // packages/daemon/src/lib/pane-source-credentials.ts
 import { randomBytes as randomBytes2, randomUUID as randomUUID8 } from "node:crypto";
 async function reconcilePaneSourceCredentialsAtStartup(authority2, sessions, timeoutMs = STARTUP_PANE_CREDENTIAL_TIMEOUT_MS) {
@@ -27172,6 +27215,7 @@ var PANE_SOURCE_CREDENTIAL_OPTION, PANE_SOURCE_CREDENTIAL_HEADER, STARTUP_PANE_C
 var init_pane_source_credentials = __esm({
   "packages/daemon/src/lib/pane-source-credentials.ts"() {
     "use strict";
+    init_tmux_setting_batches();
     PANE_SOURCE_CREDENTIAL_OPTION = "@tmux_ide_source_credential_v1";
     PANE_SOURCE_CREDENTIAL_HEADER = "X-Tmux-Ide-Pane-Source-Credential";
     STARTUP_PANE_CREDENTIAL_TIMEOUT_MS = 2e3;
@@ -27258,12 +27302,13 @@ var init_pane_source_credentials = __esm({
               "-F",
               `#{pane_id}	#{@tmux_ide_pane_id}	#{${PANE_SOURCE_CREDENTIAL_OPTION}}`
             ],
-            signal
+            signal,
+            { inventory: true }
           );
           signal?.throwIfAborted();
           if ((this.#sessionRevisions.get(session) ?? 0) !== revision) continue;
           const live = /* @__PURE__ */ new Set();
-          let raced = false;
+          const minted = [];
           for (const row of rows.split("\n")) {
             const [runtimePaneId, semanticPaneId3, installedToken = ""] = row.split("	");
             if (!runtimePaneId || !semanticPaneId3) continue;
@@ -27273,26 +27318,34 @@ var init_pane_source_credentials = __esm({
             const existing = existingToken ? this.#grants.get(existingToken) : void 0;
             if (existing?.semanticPaneId === semanticPaneId3 && installedToken === existingToken)
               continue;
-            const token2 = randomBytes2(32).toString("base64url");
-            await runAsync(
-              ["set-option", "-p", "-t", runtimePaneId, PANE_SOURCE_CREDENTIAL_OPTION, token2],
-              signal
-            );
-            signal?.throwIfAborted();
-            if ((this.#sessionRevisions.get(session) ?? 0) !== revision) {
-              raced = true;
-              break;
-            }
-            if (existingToken) this.#grants.delete(existingToken);
-            this.#tokensByPane.set(paneKey2, token2);
-            this.#grants.set(token2, {
-              bindingId: randomUUID8(),
-              session,
-              runtimePaneId,
-              semanticPaneId: semanticPaneId3
+            minted.push({
+              paneKey: paneKey2,
+              token: randomBytes2(32).toString("base64url"),
+              grant: { bindingId: randomUUID8(), session, runtimePaneId, semanticPaneId: semanticPaneId3 }
             });
           }
-          if (raced) continue;
+          const commands2 = tmuxSettingBatches(
+            minted.map(({ token: token2, grant }) => [
+              {
+                scope: "pane",
+                target: grant.runtimePaneId,
+                option: PANE_SOURCE_CREDENTIAL_OPTION,
+                value: token2
+              }
+            ])
+          );
+          for (const command3 of commands2) {
+            await runAsync(command3, signal);
+            signal?.throwIfAborted();
+            if ((this.#sessionRevisions.get(session) ?? 0) !== revision) break;
+          }
+          if ((this.#sessionRevisions.get(session) ?? 0) !== revision) continue;
+          for (const { paneKey: paneKey2, token: token2, grant } of minted) {
+            const replaced = this.#tokensByPane.get(paneKey2);
+            if (replaced) this.#grants.delete(replaced);
+            this.#tokensByPane.set(paneKey2, token2);
+            this.#grants.set(token2, grant);
+          }
           for (const [paneKey2, token2] of this.#tokensByPane) {
             if (!paneKey2.startsWith(`${session}\0`) || live.has(paneKey2)) continue;
             this.#tokensByPane.delete(paneKey2);
@@ -34274,10 +34327,10 @@ function decodeNativeAtomicDualSnapshot(reply, expected, maxBytes = NATIVE_ATOMI
   const unknown2 = { status: "unknown" };
   if (!reply.ok || !validLimit(maxBytes) || reply.lines.length < 5 || reply.lines.length > NATIVE_ATOMIC_DUAL_MAX_RECORDS + 1 || !TargetSchema.safeParse(expected).success)
     return unknown2;
-  let wireBytes = 0;
+  let wireBytes2 = 0;
   for (const line of reply.lines) {
-    wireBytes += line.length + 1;
-    if (wireBytes > maxBytes || /[^\x20-\x7e]/u.test(line)) return unknown2;
+    wireBytes2 += line.length + 1;
+    if (wireBytes2 > maxBytes || /[^\x20-\x7e]/u.test(line)) return unknown2;
   }
   try {
     const metadata = DualMetadataSchema.parse(JSON.parse(reply.lines[0]));
@@ -43198,6 +43251,26 @@ var init_tmux_session_mutation_fence = __esm({
   }
 });
 
+// packages/daemon/src/lib/once-per-turn.ts
+function oncePerTurn(read) {
+  let held = null;
+  return () => {
+    if (held) return held.value;
+    held = { value: read() };
+    queueMicrotask(
+      () => process.nextTick(() => {
+        held = null;
+      })
+    );
+    return held.value;
+  };
+}
+var init_once_per_turn = __esm({
+  "packages/daemon/src/lib/once-per-turn.ts"() {
+    "use strict";
+  }
+});
+
 // packages/daemon/src/lib/tmux-server-agent-admission.ts
 import { z as z111 } from "zod";
 async function captureAgentAdmission(run, session, observed) {
@@ -43490,48 +43563,14 @@ var init_semantic_pane_catalog = __esm({
   }
 });
 
-// packages/daemon/src/lib/workspace-promotion.ts
-import { createHash as createHash19 } from "node:crypto";
-import { realpath as realpath4, stat as stat2 } from "node:fs/promises";
-function boundedAuthorityLimit2(value, fallback) {
-  if (value === void 0) return fallback;
-  if (!Number.isInteger(value) || value < 1 || value > MAX_OPERATIONS) {
-    throw new TypeError(`authority limit must be an integer from 1 to ${MAX_OPERATIONS}`);
-  }
-  return value;
-}
+// packages/daemon/src/lib/workspace-promotion-inventory.ts
 function boundedTmuxOutput(value) {
-  if (value.includes("\0") || Buffer.byteLength(value, "utf8") > MAX_TMUX_OUTPUT_BYTES) {
+  if (value.includes("\0") || Buffer.byteLength(value, "utf8") > TMUX_INVENTORY_OUTPUT_BYTES) {
     throw new WorkspacePromotionError("promotion_verification_failed", {
       reason: "invalid_tmux_output"
     });
   }
   return value.replace(/(?:\r?\n)+$/u, "");
-}
-function safeBaseName(name) {
-  const value = name.normalize("NFKD").replace(/[\u0300-\u036f]/gu, "").toLowerCase().replace(/[^a-z0-9_-]+/gu, "-").replace(/-+/gu, "-").replace(/^[-_]+|[-_]+$/gu, "").slice(0, 64);
-  return value || "session";
-}
-function sanitizeLabel(value, fallback) {
-  const stripped = Array.from(value, (character) => {
-    const codePoint = character.codePointAt(0);
-    return codePoint <= 31 || codePoint >= 127 && codePoint <= 159 ? " " : character;
-  }).join("");
-  const normalized = stripped.replace(/\s+/gu, " ").trim().slice(0, 80);
-  return normalized || fallback;
-}
-function isInternalSession(name) {
-  return name.startsWith("_") || name.startsWith("zz-");
-}
-function hasValidPaneStamp(value) {
-  return value.length > 0 && value.length <= 128 && VALID_SEMANTIC_PANE_ID.test(value) && !value.startsWith(RESERVED_DISCOVERED_PREFIX);
-}
-function derivePromotionIdentity(sessionName) {
-  const key2 = createHash19("sha256").update("tmux-ide.workspace.promote.v1\0", "utf8").update(sessionName, "utf8").digest("hex").slice(0, 32);
-  return Object.freeze({
-    workspaceName: `${safeBaseName(sessionName)}-${key2}`,
-    sessionName
-  });
 }
 function positiveInteger2(value) {
   if (!/^[1-9][0-9]*$/u.test(value)) return null;
@@ -43613,37 +43652,11 @@ function parseVerifyPanes(output) {
   }
   return panes;
 }
-function resource(workspaceName) {
-  return { resourceVersion: 1, workspaceName };
-}
-function requestFingerprint(request3) {
-  return JSON.stringify(request3);
-}
-function classifiedAsyncRunner(tmuxAuthority) {
-  const run = createPinnedWorkspaceTmuxAsyncRunner(
-    tmuxAuthority ?? resolveWorkspacePaneTmuxAuthority()
-  );
-  return (args) => run(args).catch((error) => {
-    throw error instanceof TmuxError ? error : classifyTmuxError(error);
-  });
-}
-function digest2(value) {
-  return createHash19("sha256").update(value).digest("hex").slice(0, 20);
-}
-var MAX_OPERATIONS, MAX_REPLAYABLE_FAILURES2, MAX_TMUX_OUTPUT_BYTES, ADOPTED_OPTION2, SESSION_PROMOTED_MARKER_OPTION, SESSION_WORKSPACE_OPTION, SESSION_OPERATION_OPTION, SEMANTIC_PANE_OPTION3, SEMANTIC_WINDOW_OPTION2, FIELD, SENTINEL, SESSION_FORMAT, PANE_SCAN_FORMAT, PANE_VERIFY_FORMAT, ERROR_MESSAGES3, PROMOTION_PROOF_ATTEMPTS, WorkspacePromotionError, VALID_SEMANTIC_PANE_ID, RESERVED_DISCOVERED_PREFIX, DEFAULT_IO3, WorkspacePromotionAuthority;
-var init_workspace_promotion2 = __esm({
-  "packages/daemon/src/lib/workspace-promotion.ts"() {
+var ADOPTED_OPTION2, SESSION_PROMOTED_MARKER_OPTION, SESSION_WORKSPACE_OPTION, SESSION_OPERATION_OPTION, SEMANTIC_PANE_OPTION3, SEMANTIC_WINDOW_OPTION2, FIELD, SENTINEL, SESSION_FORMAT, PANE_SCAN_FORMAT, PANE_VERIFY_FORMAT, ERROR_MESSAGES3, WorkspacePromotionError;
+var init_workspace_promotion_inventory = __esm({
+  "packages/daemon/src/lib/workspace-promotion-inventory.ts"() {
     "use strict";
-    init_src2();
-    init_src();
     init_workspace_pane_creation2();
-    init_workspace_registry();
-    init_semantic_pane_catalog();
-    init_fleet_catalog2();
-    init_application_shell2();
-    MAX_OPERATIONS = 128;
-    MAX_REPLAYABLE_FAILURES2 = 64;
-    MAX_TMUX_OUTPUT_BYTES = 128 * 1024;
     ADOPTED_OPTION2 = "@tmux_ide_adopted";
     SESSION_PROMOTED_MARKER_OPTION = "@tmux_ide_workspace_promoted_v1";
     SESSION_WORKSPACE_OPTION = "@tmux_ide_workspace_name";
@@ -43702,7 +43715,6 @@ var init_workspace_promotion2 = __esm({
       operation_conflict: "The operation id was already used for another promotion intent.",
       operation_capacity: "The daemon has reached its bounded workspace-promote operation capacity."
     };
-    PROMOTION_PROOF_ATTEMPTS = 3;
     WorkspacePromotionError = class extends Error {
       code;
       context;
@@ -43713,6 +43725,81 @@ var init_workspace_promotion2 = __esm({
         this.context = Object.freeze({ ...context });
       }
     };
+  }
+});
+
+// packages/daemon/src/lib/workspace-promotion.ts
+import { createHash as createHash19 } from "node:crypto";
+import { realpath as realpath4, stat as stat2 } from "node:fs/promises";
+function boundedAuthorityLimit2(value, fallback) {
+  if (value === void 0) return fallback;
+  if (!Number.isInteger(value) || value < 1 || value > MAX_OPERATIONS) {
+    throw new TypeError(`authority limit must be an integer from 1 to ${MAX_OPERATIONS}`);
+  }
+  return value;
+}
+function safeBaseName(name) {
+  const value = name.normalize("NFKD").replace(/[\u0300-\u036f]/gu, "").toLowerCase().replace(/[^a-z0-9_-]+/gu, "-").replace(/-+/gu, "-").replace(/^[-_]+|[-_]+$/gu, "").slice(0, 64);
+  return value || "session";
+}
+function sanitizeLabel(value, fallback) {
+  const stripped = Array.from(value, (character) => {
+    const codePoint = character.codePointAt(0);
+    return codePoint <= 31 || codePoint >= 127 && codePoint <= 159 ? " " : character;
+  }).join("");
+  const normalized = stripped.replace(/\s+/gu, " ").trim().slice(0, 80);
+  return normalized || fallback;
+}
+function isInternalSession(name) {
+  return name.startsWith("_") || name.startsWith("zz-");
+}
+function hasValidPaneStamp(value) {
+  return value.length > 0 && value.length <= 128 && VALID_SEMANTIC_PANE_ID.test(value) && !value.startsWith(RESERVED_DISCOVERED_PREFIX);
+}
+function derivePromotionIdentity(sessionName) {
+  const key2 = createHash19("sha256").update("tmux-ide.workspace.promote.v1\0", "utf8").update(sessionName, "utf8").digest("hex").slice(0, 32);
+  return Object.freeze({
+    workspaceName: `${safeBaseName(sessionName)}-${key2}`,
+    sessionName
+  });
+}
+function resource(workspaceName) {
+  return { resourceVersion: 1, workspaceName };
+}
+function requestFingerprint(request3) {
+  return JSON.stringify(request3);
+}
+function classifiedAsyncRunner(tmuxAuthority) {
+  const run = createPinnedWorkspaceTmuxAsyncRunner(
+    tmuxAuthority ?? resolveWorkspacePaneTmuxAuthority()
+  );
+  return (args, options) => run(args, void 0, options).catch((error) => {
+    throw error instanceof TmuxError ? error : classifyTmuxError(error);
+  });
+}
+function verifyInventoryArgs(sessionId) {
+  return ["list-panes", "-s", "-t", sessionId, "-F", PANE_VERIFY_FORMAT];
+}
+function digest2(value) {
+  return createHash19("sha256").update(value).digest("hex").slice(0, 20);
+}
+var MAX_OPERATIONS, MAX_REPLAYABLE_FAILURES2, PROMOTION_PROOF_ATTEMPTS, VALID_SEMANTIC_PANE_ID, RESERVED_DISCOVERED_PREFIX, DEFAULT_IO3, WorkspacePromotionAuthority;
+var init_workspace_promotion2 = __esm({
+  "packages/daemon/src/lib/workspace-promotion.ts"() {
+    "use strict";
+    init_src2();
+    init_src();
+    init_workspace_pane_creation2();
+    init_workspace_registry();
+    init_semantic_pane_catalog();
+    init_workspace_promotion_inventory();
+    init_tmux_setting_batches();
+    init_fleet_catalog2();
+    init_application_shell2();
+    init_workspace_promotion_inventory();
+    MAX_OPERATIONS = 128;
+    MAX_REPLAYABLE_FAILURES2 = 64;
+    PROMOTION_PROOF_ATTEMPTS = 3;
     VALID_SEMANTIC_PANE_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/u;
     RESERVED_DISCOVERED_PREFIX = "terminal.discovered.";
     DEFAULT_IO3 = {
@@ -43731,6 +43818,7 @@ var init_workspace_promotion2 = __esm({
       #daemonInstanceId;
       #registry;
       #io;
+      #knownSession;
       #completedOperations = /* @__PURE__ */ new Map();
       #failures = /* @__PURE__ */ new Map();
       #maxReplayOperations;
@@ -43740,6 +43828,7 @@ var init_workspace_promotion2 = __esm({
       #disposed = false;
       #disposePromise = null;
       constructor(options) {
+        this.#knownSession = options.knownSession ?? null;
         this.#daemonInstanceId = options.daemonInstanceId;
         this.#registry = options.registry ?? getDefaultWorkspaceRegistry();
         this.#io = {
@@ -43812,9 +43901,9 @@ var init_workspace_promotion2 = __esm({
               workspaceName: alreadyRegistered.name,
               sessionName: session.sessionName
             };
-            await this.#stampPaneInventory(request3, session, registeredIdentity);
+            const { stamped } = await this.#stampPaneInventory(request3, session, registeredIdentity);
             this.#assertActive(request3.operationId);
-            await this.#verifyPromotedInventory(session.sessionId, registeredIdentity);
+            await this.#verifyPromotedInventory(session.sessionId, registeredIdentity, stamped);
             await this.#publishFleetEnrollment(request3, session, registeredIdentity);
             return this.#succeed(request3, fingerprint2, alreadyRegistered.name, session.sessionName, {
               replayed: true
@@ -43824,10 +43913,11 @@ var init_workspace_promotion2 = __esm({
           this.#assertConflictFreeIdentity(identity4);
           let canonicalRoot;
           for (let attempt = 1; ; attempt += 1) {
-            canonicalRoot = await this.#stampSession(request3, session, identity4);
+            const stamp2 = await this.#stampSession(request3, session, identity4);
+            canonicalRoot = stamp2.canonicalRoot;
             this.#assertActive(request3.operationId);
             try {
-              await this.#verifyPromotedInventory(session.sessionId, identity4);
+              await this.#verifyPromotedInventory(session.sessionId, identity4, stamp2.stamped);
               break;
             } catch (error) {
               if (attempt >= PROMOTION_PROOF_ATTEMPTS || !(error instanceof WorkspacePromotionError) || error.context.reason !== "inventory_changed_during_proof")
@@ -43905,7 +43995,7 @@ var init_workspace_promotion2 = __esm({
         }
       }
       async #resolveSession(sessionId) {
-        const records = await this.#listSessions();
+        const records = this.#knownSession ? [this.#knownSession] : await this.#listSessions();
         const matches = records.filter(
           (record2) => fleetSessionIdForName(record2.sessionName) === sessionId
         );
@@ -43920,7 +44010,9 @@ var init_workspace_promotion2 = __esm({
       }
       async #listSessions() {
         try {
-          return parseSessionRecords(await this.#io.runTmux(["list-sessions", "-F", SESSION_FORMAT]));
+          return parseSessionRecords(
+            await this.#io.runTmux(["list-sessions", "-F", SESSION_FORMAT], { inventory: true })
+          );
         } catch (error) {
           if (this.#io.isTmuxUnavailable(error)) return [];
           throw error;
@@ -43962,48 +44054,34 @@ var init_workspace_promotion2 = __esm({
       }
       /**
        * Stamp the session in place — additive, never overwriting a valid pane stamp
-       * — and return the canonical project dir captured from its active pane. Every
-       * `set-option` failure maps to `stamp_failed`; the caller has not yet touched
-       * the registry, so a failure here leaves the session harmless.
+       * — and return the canonical project dir captured from its active pane, with
+       * the inventory as it stood right after the last stamp. Every `set-option`
+       * failure maps to `stamp_failed`; the caller has not yet touched the
+       * registry, so a failure here leaves the session harmless.
        */
       async #stampSession(request3, session, identity4) {
-        const scanned = await this.#stampPaneInventory(request3, session, identity4);
-        try {
-          for (const [option, value] of [
-            [SESSION_OPERATION_OPTION, request3.operationId],
-            [SESSION_WORKSPACE_OPTION, identity4.workspaceName],
-            [SESSION_PROMOTED_MARKER_OPTION, "1"]
-          ]) {
-            await this.#io.runTmux(["set-option", "-t", session.sessionId, option, value]);
-          }
-        } catch (error) {
-          throw new WorkspacePromotionError(
-            "stamp_failed",
-            { operationId: request3.operationId, workspaceName: identity4.workspaceName },
-            error
-          );
-        }
-        return await this.#resolveProjectDir(session, scanned);
+        const { scanned, stamped } = await this.#stampPaneInventory(request3, session, identity4, [
+          [SESSION_OPERATION_OPTION, request3.operationId],
+          [SESSION_WORKSPACE_OPTION, identity4.workspaceName],
+          [SESSION_PROMOTED_MARKER_OPTION, "1"]
+        ]);
+        return { canonicalRoot: await this.#resolveProjectDir(session, scanned), stamped };
       }
       /**
        * Stamp every pane and window of the session — additive, never overwriting a
-       * valid pane stamp — and return the scanned inventory. Session-level options
-       * are deliberately NOT written here: this also runs for an already-registered
-       * session, which may be an m32-open workspace whose provenance must never
-       * acquire the promotion marker.
+       * valid pane stamp — and return the scanned inventory, with the proof's first
+       * read taken by the last stamping command. `sessionOptions` go last; an
+       * already-registered session passes none, as it may be an m32-open workspace
+       * whose provenance must never acquire the promotion marker.
        */
-      async #stampPaneInventory(request3, session, identity4) {
+      async #stampPaneInventory(request3, session, identity4, sessionOptions = []) {
         let scanned;
         try {
           scanned = parseScanPanes(
-            await this.#io.runTmux([
-              "list-panes",
-              "-s",
-              "-t",
-              session.sessionId,
-              "-F",
-              PANE_SCAN_FORMAT
-            ])
+            await this.#io.runTmux(
+              ["list-panes", "-s", "-t", session.sessionId, "-F", PANE_SCAN_FORMAT],
+              { inventory: true }
+            )
           );
         } catch (error) {
           if (error instanceof WorkspacePromotionError) throw error;
@@ -44032,38 +44110,37 @@ var init_workspace_promotion2 = __esm({
         scanned = [...uniqueScan.values()];
         const nowSec = Math.floor(this.#io.now() / 1e3);
         const reconciledWindows = /* @__PURE__ */ new Set();
-        try {
-          for (const pane of scanned) {
-            if (!hasValidPaneStamp(pane.semanticPaneId)) {
-              const paneStamp = `pane.promoted.${digest2(`${session.sessionName}\0${pane.paneId}`)}`;
-              await this.#io.runTmux([
-                "set-option",
-                "-p",
-                "-t",
-                pane.paneId,
-                SEMANTIC_PANE_OPTION3,
-                paneStamp
-              ]);
-              for (const [option, value] of this.#ideDefaults(pane, nowSec)) {
-                if (value === null) continue;
-                await this.#io.runTmux(["set-option", "-p", "-t", pane.paneId, option, value]);
-              }
-            }
-            if (!reconciledWindows.has(pane.windowId)) {
-              reconciledWindows.add(pane.windowId);
-              if (pane.semanticWindowId.length === 0) {
-                const windowStamp = `window.promoted.${digest2(`${session.sessionName}\0${pane.windowId}`)}`;
-                await this.#io.runTmux([
-                  "set-option",
-                  "-w",
-                  "-t",
-                  pane.windowId,
-                  SEMANTIC_WINDOW_OPTION2,
-                  windowStamp
-                ]);
-              }
-            }
+        const groups = [];
+        for (const pane of scanned) {
+          if (!hasValidPaneStamp(pane.semanticPaneId)) {
+            const setting = { scope: "pane", target: pane.paneId };
+            const value = `pane.promoted.${digest2(`${session.sessionName}\0${pane.paneId}`)}`;
+            const group = [{ ...setting, option: SEMANTIC_PANE_OPTION3, value }];
+            for (const [option, value2] of this.#ideDefaults(pane, nowSec))
+              if (value2 !== null) group.push({ ...setting, option, value: value2 });
+            groups.push(group);
           }
+          if (reconciledWindows.has(pane.windowId)) continue;
+          reconciledWindows.add(pane.windowId);
+          if (pane.semanticWindowId.length === 0) {
+            const value = `window.promoted.${digest2(`${session.sessionName}\0${pane.windowId}`)}`;
+            groups.push([
+              { scope: "window", target: pane.windowId, option: SEMANTIC_WINDOW_OPTION2, value }
+            ]);
+          }
+        }
+        groups.push(
+          sessionOptions.map(([option, value]) => ({
+            scope: "session",
+            target: session.sessionId,
+            option,
+            value
+          }))
+        );
+        let stamped = "";
+        try {
+          for (const command3 of tmuxSettingBatches(groups, verifyInventoryArgs(session.sessionId)))
+            stamped = await this.#io.runTmux(command3, { inventory: true });
         } catch (error) {
           throw new WorkspacePromotionError(
             "stamp_failed",
@@ -44071,7 +44148,7 @@ var init_workspace_promotion2 = __esm({
             error
           );
         }
-        return scanned;
+        return { scanned, stamped };
       }
       /**
        * Resolve a durable project root for the workspace registry. Real fleets
@@ -44137,17 +44214,18 @@ var init_workspace_promotion2 = __esm({
       }
       /**
        * Promotion-mode admission. Runs the SAME catalog-integrity and topology
-       * checks m32 uses (no missing/duplicate/invalid stamps, inventory captured
-       * twice unchanged, consistent per-window shape) but WITHOUT the m32
+       * checks m32 uses (no missing/duplicate/invalid stamps, inventory unchanged
+       * since `stamped`, consistent per-window shape) but WITHOUT the m32
        * initial-Terminal-window assertion — a promoted session may have any number
        * of windows and multi-pane windows.
        */
-      async #verifyPromotedInventory(sessionId, identity4) {
+      async #verifyPromotedInventory(sessionId, identity4, stamped) {
         let panes;
         try {
-          const args = ["list-panes", "-s", "-t", sessionId, "-F", PANE_VERIFY_FORMAT];
-          const before = boundedTmuxOutput(await this.#io.runTmux(args));
-          const after = boundedTmuxOutput(await this.#io.runTmux(args));
+          const before = boundedTmuxOutput(stamped);
+          const after = boundedTmuxOutput(
+            await this.#io.runTmux(verifyInventoryArgs(sessionId), { inventory: true })
+          );
           if (before !== after) {
             throw new WorkspacePromotionError("promotion_verification_failed", {
               reason: "inventory_changed_during_proof"
@@ -44294,6 +44372,10 @@ var init_workspace_promotion2 = __esm({
 
 // packages/daemon/src/lib/tmux-server-session-open.ts
 import { randomUUID as randomUUID25 } from "node:crypto";
+function sessionNameIs(name) {
+  const pattern = name.replace(/[\\*?[]/gu, "\\$&").replaceAll("#", "?").replace(/[,}]/gu, "#$&");
+  return `#{m:${pattern},#{session_name}}`;
+}
 function createNativeTmuxSessionOpener(options) {
   let disposed = false;
   let tail2 = Promise.resolve();
@@ -44304,12 +44386,17 @@ function createNativeTmuxSessionOpener(options) {
   };
   const open5 = async (liveSessionId, observed) => {
     assertOpen();
-    const records = await options.run([
+    const listing = [
       "list-panes",
       "-a",
       "-F",
-      `#{pid}	#{session_id}	#{session_created}	#{${ADOPTED_OPTION2}}	#{${SEMANTIC_WINDOW_OPTION2}}	#{${SEMANTIC_PANE_OPTION3}}	#{session_name}`
-    ]);
+      `#{pid}	#{session_id}	#{session_created}	#{${ADOPTED_OPTION2}}	#{${SEMANTIC_WINDOW_OPTION2}}	#{${SEMANTIC_PANE_OPTION3}}	#{session_name}`,
+      ";",
+      "list-sessions",
+      "-F",
+      SESSION_FORMAT
+    ];
+    const records = await options.run(listing, void 0, { inventory: true });
     const rows = records.replace(/\n+$/u, "").split("\n").map((line) => line.split("	")).filter((fields) => fields.length >= 7).map((fields) => ({
       // A tab can only come from a window or pane stamp: such a row never
       // takes the fast path below.
@@ -44334,20 +44421,17 @@ function createNativeTmuxSessionOpener(options) {
       assertOpen();
       return { workspaceName: aliases[0].name, liveSessionId };
     }
-    const run = async (args) => {
+    const run = async (args, runOptions) => {
       assertOpen();
       const sentinel = `tmux-session-stale.${randomUUID25()}`;
-      const condition = `#{&&:#{==:#{session_id},${nativeSessionId}},#{==:#{session_created},${created}}}`;
+      const condition = `#{&&:#{&&:#{==:#{session_id},${nativeSessionId}},#{==:#{session_created},${created}}},${sessionNameIs(name)}}`;
       const command3 = args.map((arg) => arg === ";" ? ";" : shellEscape(arg)).join(" ");
-      const output = await options.run([
-        "if-shell",
-        "-t",
-        nativeSessionId,
-        "-F",
-        condition,
-        command3,
-        `display-message -p '${sentinel}'`
-      ]);
+      const stale = `display-message -p '${sentinel}'`;
+      const output = await options.run(
+        ["if-shell", "-t", nativeSessionId, "-F", condition, command3, stale],
+        void 0,
+        runOptions
+      );
       assertOpen();
       if (output.trim() === sentinel)
         throw new Error("Selected live tmux session changed during admission");
@@ -44355,7 +44439,11 @@ function createNativeTmuxSessionOpener(options) {
     };
     const agent = observed ? await captureAgentAdmission(run, { id: nativeSessionId, name }, observed) : null;
     await agent?.verify(false);
+    const knownSession = parseSessionRecords(records).find(
+      (record2) => record2.sessionId === nativeSessionId && record2.sessionName === name
+    );
     const promotion = new WorkspacePromotionAuthority({
+      ...knownSession ? { knownSession } : {},
       daemonInstanceId: options.generation,
       registry: options.registry,
       io: { runTmux: run }
@@ -76526,7 +76614,7 @@ function planCanonicalTmuxAttachmentClientCommand(input) {
   ]);
 }
 function boundedOutput(stdout) {
-  if (typeof stdout !== "string" || stdout.includes("\0") || Buffer.byteLength(stdout, "utf8") > MAX_TMUX_OUTPUT_BYTES2) {
+  if (typeof stdout !== "string" || stdout.includes("\0") || Buffer.byteLength(stdout, "utf8") > MAX_TMUX_OUTPUT_BYTES) {
     throw new TmuxAttachmentViewExecutorError("invalid-tmux-output");
   }
   return stdout.replace(/(?:\r?\n)+$/u, "");
@@ -76600,14 +76688,14 @@ function canonicalPlanFor(operation) {
     throw new TmuxAttachmentViewExecutorError("invalid-request");
   }
 }
-var MAX_TMUX_OUTPUT_BYTES2, MAX_ENUMERATED_VIEWS, MAX_ENUMERATED_WINDOWS_PER_VIEW, MAX_WINDOW_PANES, MAX_MARKER_OUTPUT_ROWS, SOURCE_PROOF_MISMATCH_SENTINEL, VIEW_PROOF_MISMATCH_SENTINEL, RuntimeSessionIdSchemaZ3, RuntimeWindowIdSchemaZ3, RuntimePaneIdSchemaZ3, MarkerPattern2, ViewNamePattern, TmuxAttachmentClientTransportError, ERROR_MESSAGES4, TmuxAttachmentViewExecutorError, TmuxAttachmentOperationSerializer, productionRunner, TmuxAttachmentClientTransportInputSchemaZ, TmuxAttachmentViewExecutor;
+var MAX_TMUX_OUTPUT_BYTES, MAX_ENUMERATED_VIEWS, MAX_ENUMERATED_WINDOWS_PER_VIEW, MAX_WINDOW_PANES, MAX_MARKER_OUTPUT_ROWS, SOURCE_PROOF_MISMATCH_SENTINEL, VIEW_PROOF_MISMATCH_SENTINEL, RuntimeSessionIdSchemaZ3, RuntimeWindowIdSchemaZ3, RuntimePaneIdSchemaZ3, MarkerPattern2, ViewNamePattern, TmuxAttachmentClientTransportError, ERROR_MESSAGES4, TmuxAttachmentViewExecutorError, TmuxAttachmentOperationSerializer, productionRunner, TmuxAttachmentClientTransportInputSchemaZ, TmuxAttachmentViewExecutor;
 var init_tmux_view_executor = __esm({
   "packages/daemon/src/terminal/attachments/tmux-view-executor.ts"() {
     "use strict";
     init_src();
     init_src2();
     init_grouped_tmux();
-    MAX_TMUX_OUTPUT_BYTES2 = 128 * 1024;
+    MAX_TMUX_OUTPUT_BYTES = 128 * 1024;
     MAX_ENUMERATED_VIEWS = 256;
     MAX_ENUMERATED_WINDOWS_PER_VIEW = 16;
     MAX_WINDOW_PANES = 256;
@@ -76663,7 +76751,7 @@ var init_tmux_view_executor = __esm({
         try {
           const stdout = runTmux([...command3.argv], {
             encoding: "utf8",
-            maxBuffer: MAX_TMUX_OUTPUT_BYTES2,
+            maxBuffer: MAX_TMUX_OUTPUT_BYTES,
             stdio: ["ignore", "pipe", "pipe"]
           });
           return { status: "ok", stdout: String(stdout) };
@@ -77835,14 +77923,14 @@ function pinnedRunner(authority2, execute2, startupPolicy) {
           {
             cwd: authority2.trustedCwd,
             env: authority2.environment,
-            maxBuffer: MAX_TMUX_OUTPUT_BYTES3,
+            maxBuffer: MAX_TMUX_OUTPUT_BYTES2,
             timeoutMs: TERMINAL_ATTACHMENT_TMUX_COMMAND_TIMEOUT_MS
           }
         );
         const value = guarded2 ? guarded2.verify(String(stdout)) : String(stdout);
         if (authority2.namedSocketFence && !authority2.namedSocketFence.isPinned())
           authority2.namedSocketFence.resolve();
-        if (value.includes("\0") || Buffer.byteLength(value, "utf8") > MAX_TMUX_OUTPUT_BYTES3) {
+        if (value.includes("\0") || Buffer.byteLength(value, "utf8") > MAX_TMUX_OUTPUT_BYTES2) {
           return { status: "failed" };
         }
         return { status: "ok", stdout: value };
@@ -77881,7 +77969,7 @@ function readErrorCode(error) {
 }
 function pinnedReadRunner(authority2, execute2) {
   return Object.freeze({
-    async run(command3, signal) {
+    async run(command3, signal, maxOutputBytes = MAX_TMUX_OUTPUT_BYTES2) {
       if (command3.executable !== "tmux" || signal?.aborted) return { status: "failed" };
       try {
         const guarded2 = authority2.nativeServerIdentity ? fenceNativeTmuxCommand(command3.argv, authority2.nativeServerIdentity) : null;
@@ -77894,7 +77982,7 @@ function pinnedReadRunner(authority2, execute2) {
           {
             cwd: authority2.trustedCwd,
             env: authority2.environment,
-            maxBuffer: MAX_TMUX_OUTPUT_BYTES3,
+            maxBuffer: maxOutputBytes,
             timeoutMs: TERMINAL_ATTACHMENT_TMUX_COMMAND_TIMEOUT_MS,
             ...signal ? { signal } : {}
           }
@@ -77902,10 +77990,12 @@ function pinnedReadRunner(authority2, execute2) {
         const value = guarded2 ? guarded2.verify(String(stdout)) : String(stdout);
         if (authority2.namedSocketFence && !authority2.namedSocketFence.isPinned())
           await authority2.namedSocketFence.resolveAsync(signal);
-        if (value.includes("\0") || Buffer.byteLength(value, "utf8") > MAX_TMUX_OUTPUT_BYTES3)
-          return { status: "failed" };
+        if (value.includes("\0")) return { status: "failed" };
+        if (Buffer.byteLength(value, "utf8") > maxOutputBytes) return { status: "output-limit" };
         return { status: "ok", stdout: value };
       } catch (error) {
+        if (error?.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER")
+          return { status: "output-limit" };
         const code2 = readErrorCode(error);
         if (code2 === "SESSION_NOT_FOUND") return { status: "not-found" };
         if (code2 === "ENVIRONMENT_VARIABLE_NOT_FOUND") return { status: "variable-not-found" };
@@ -77914,8 +78004,8 @@ function pinnedReadRunner(authority2, execute2) {
     }
   });
 }
-function strictLines2(stdout, maximum) {
-  if (typeof stdout !== "string" || stdout.includes("\0") || Buffer.byteLength(stdout, "utf8") > MAX_TMUX_OUTPUT_BYTES3) {
+function strictLines2(stdout, maximum, maximumBytes = MAX_TMUX_OUTPUT_BYTES2) {
+  if (typeof stdout !== "string" || stdout.includes("\0") || Buffer.byteLength(stdout, "utf8") > maximumBytes) {
     throw new NativeTerminalAttachmentRuntimeError("invalid-tmux-output");
   }
   const normalized = stdout.replace(/(?:\r?\n)+$/u, "");
@@ -77959,7 +78049,7 @@ function viewport(cols, rows) {
   }
 }
 function projectTrustedMirrorInventory(trusted2, workspaceName, expectedSessionName) {
-  if (typeof trusted2 !== "object" || trusted2 === null || typeof trusted2.sessionName !== "string" || typeof trusted2.runtimeSessionId !== "string" || !Array.isArray(trusted2.panes) || trusted2.sessionName !== expectedSessionName || !RUNTIME_SESSION_ID.test(trusted2.runtimeSessionId) || trusted2.panes.length === 0 || trusted2.panes.length > MAX_DISCOVERED_PANES || Buffer.byteLength(JSON.stringify(trusted2), "utf8") > MAX_TMUX_OUTPUT_BYTES3) {
+  if (typeof trusted2 !== "object" || trusted2 === null || typeof trusted2.sessionName !== "string" || typeof trusted2.runtimeSessionId !== "string" || !Array.isArray(trusted2.panes) || trusted2.sessionName !== expectedSessionName || !RUNTIME_SESSION_ID.test(trusted2.runtimeSessionId) || trusted2.panes.length === 0 || trusted2.panes.length > MAX_DISCOVERED_PANES || Buffer.byteLength(JSON.stringify(trusted2), "utf8") > MAX_INVENTORY_OUTPUT_BYTES) {
     throw new NativeTerminalAttachmentRuntimeError("invalid-tmux-output");
   }
   const runtimePaneIds = /* @__PURE__ */ new Set();
@@ -78070,8 +78160,8 @@ async function awaitInventoryUnlessAborted(promise, signal) {
     signal.removeEventListener("abort", onAbort);
   }
 }
-async function requiredTmuxResult(runner, argv, signal) {
-  const result2 = await runner.run({ executable: "tmux", argv }, signal);
+async function requiredTmuxResult(runner, argv, signal, maxOutputBytes) {
+  const result2 = await runner.run({ executable: "tmux", argv }, signal, maxOutputBytes);
   if (result2.status === "not-found") return null;
   if (result2.status !== "ok") {
     throw new NativeTerminalAttachmentRuntimeError(
@@ -78107,7 +78197,7 @@ function parsePaneSnapshot(stdout, expected) {
   const panes = [];
   const runtimeIds = /* @__PURE__ */ new Map();
   const links = /* @__PURE__ */ new Map();
-  for (const line of strictLines2(stdout, MAX_DISCOVERED_PANES)) {
+  for (const line of strictLines2(stdout, MAX_DISCOVERED_PANES, MAX_INVENTORY_OUTPUT_BYTES)) {
     const fields = line.split(WIRE_SEPARATOR);
     if (fields.length !== 22 || fields[21] !== PANE_WIRE_SENTINEL) {
       throw new NativeTerminalAttachmentRuntimeError("invalid-tmux-output");
@@ -78204,6 +78294,96 @@ function parsePaneSnapshot(stdout, expected) {
     )
   };
 }
+function eachSessionRead(runner, signal) {
+  return async (sessions) => {
+    const read = /* @__PURE__ */ new Map();
+    for (const { id: id2 } of sessions) {
+      const argv = ["list-panes", "-s", "-t", id2, "-F", PANE_FORMAT];
+      const rows = await requiredTmuxResult(runner, argv, signal, MAX_INVENTORY_OUTPUT_BYTES);
+      if (rows !== null) read.set(id2, rows);
+    }
+    return read;
+  };
+}
+function sharedSessionRead(runner, signal) {
+  return async (sessions) => {
+    const wanted = new Set(sessions.map(({ id: id2 }) => id2));
+    const numbers = sessions.map(({ id: id2 }) => id2.slice(1)).join("|");
+    const filter = `#{m/r:^[$](${numbers})$,#{session_id}}`;
+    const argv = ["list-panes", "-a", "-f", filter, "-F", PANE_FORMAT];
+    const result2 = await runner.run(
+      { executable: "tmux", argv },
+      signal,
+      MAX_INVENTORY_OUTPUT_BYTES
+    );
+    if (result2.status === "output-limit") throw new SharedReadOutputLimit();
+    if (result2.status !== "ok")
+      throw new NativeTerminalAttachmentRuntimeError(
+        "discovery-failed",
+        `tmux-command-${result2.status}`
+      );
+    const rows = /* @__PURE__ */ new Map();
+    for (const line of result2.stdout.split("\n")) {
+      if (line === "") continue;
+      const id2 = line.split(WIRE_SEPARATOR, 2)[1];
+      if (id2 === void 0 || !RUNTIME_SESSION_ID.test(id2))
+        throw new NativeTerminalAttachmentRuntimeError("invalid-tmux-output");
+      if (!wanted.has(id2)) continue;
+      const own = rows.get(id2);
+      if (own) own.push(line);
+      else rows.set(id2, [line]);
+    }
+    return new Map([...rows].map(([id2, lines]) => [id2, lines.join("\n")]));
+  };
+}
+function sameTopology(first, second) {
+  return first.linksProof === second.linksProof && first.panes.length === second.panes.length && first.panes.every(
+    (pane, index) => TOPOLOGY_PROOF_KEYS.every((key2) => pane[key2] === second.panes[index][key2])
+  );
+}
+async function settledSessionPanes(sessions, read) {
+  const settled = /* @__PURE__ */ new Map();
+  if (sessions.length === 0) return settled;
+  const first = await read(sessions);
+  let moving = sessions.flatMap((identity4) => {
+    const rows = first.get(identity4.id);
+    return rows === void 0 ? [] : [{ identity: identity4, previous: parsePaneSnapshot(rows, identity4) }];
+  });
+  for (let attempt = 0; attempt < INVENTORY_FENCE_ATTEMPTS && moving.length > 0; attempt += 1) {
+    if (attempt > 0) await settleDelay(attempt);
+    const again = await read(moving.map(({ identity: identity4 }) => identity4));
+    moving = moving.flatMap(({ identity: identity4, previous }) => {
+      const rows = again.get(identity4.id);
+      if (rows === void 0)
+        throw new NativeTerminalAttachmentRuntimeError(
+          "discovery-failed",
+          "session-vanished-mid-read"
+        );
+      const next = parsePaneSnapshot(rows, identity4);
+      if (!sameTopology(previous, next)) return [{ identity: identity4, previous: next }];
+      settled.set(identity4.name, next.panes);
+      return [];
+    });
+  }
+  if (moving.length > 0)
+    throw new NativeTerminalAttachmentRuntimeError("discovery-failed", "topology-not-settled");
+  return settled;
+}
+async function settledPanesBySession(sessions, runner, signal) {
+  if (sessions.length > 1) {
+    try {
+      return await settledSessionPanes(sessions, sharedSessionRead(runner, signal));
+    } catch (error) {
+      if (!(error instanceof SharedReadOutputLimit)) throw error;
+    }
+  }
+  const panes = /* @__PURE__ */ new Map();
+  for (const session of sessions) {
+    const own = await settledSessionPanes([session], eachSessionRead(runner, signal));
+    for (const [name, facts] of own) panes.set(name, facts);
+  }
+  return panes;
+}
 async function discoverWorkspaceRegistryTerminalInventory(registry, runner, signal) {
   const workspaces = registry.list();
   if (workspaces.length > MAX_DISCOVERED_WORKSPACES) {
@@ -78216,45 +78396,11 @@ async function discoverWorkspaceRegistryTerminalInventory(registry, runner, sign
   const liveSessions2 = await liveSessionIdentities(runner, signal);
   const byName = new Map(liveSessions2.map((session) => [session.name, session]));
   const uniqueSessionNames = new Set(workspaces.map((workspace) => workspace.sessionName));
-  const bySessionName = /* @__PURE__ */ new Map();
-  for (const sessionName of uniqueSessionNames) {
-    const identity4 = byName.get(sessionName);
-    if (!identity4) continue;
-    const argv = ["list-panes", "-s", "-t", identity4.id, "-F", PANE_FORMAT];
-    const before = await requiredTmuxResult(runner, argv, signal);
-    if (before === null) continue;
-    const proofKeys = [
-      "sessionName",
-      "sessionId",
-      "windowId",
-      "runtimePaneId",
-      "windowPaneCount",
-      "sessionWindowCount",
-      "semanticPaneId",
-      "windowStamp",
-      "index"
-    ];
-    const matches = (first, second) => first.linksProof === second.linksProof && first.panes.length === second.panes.length && first.panes.every(
-      (pane, index) => proofKeys.every((key2) => pane[key2] === second.panes[index][key2])
-    );
-    let previous = parsePaneSnapshot(before, identity4);
-    let stable = null;
-    for (let attempt = 0; attempt < INVENTORY_FENCE_ATTEMPTS && !stable; attempt += 1) {
-      if (attempt > 0) await settleDelay(attempt);
-      const after = await requiredTmuxResult(runner, argv, signal);
-      if (after === null)
-        throw new NativeTerminalAttachmentRuntimeError(
-          "discovery-failed",
-          "session-vanished-mid-read"
-        );
-      const next = parsePaneSnapshot(after, identity4);
-      if (matches(previous, next)) stable = next;
-      else previous = next;
-    }
-    if (!stable)
-      throw new NativeTerminalAttachmentRuntimeError("discovery-failed", "topology-not-settled");
-    bySessionName.set(sessionName, stable.panes);
-  }
+  const bySessionName = await settledPanesBySession(
+    [...uniqueSessionNames].flatMap((name) => byName.get(name) ?? []),
+    runner,
+    signal
+  );
   const panes = [];
   for (const workspace of workspaces) {
     for (const pane of bySessionName.get(workspace.sessionName) ?? []) {
@@ -78317,7 +78463,7 @@ async function enumerateStartupMarkedViews(executor) {
 function createNativeTerminalAttachmentRuntime(options) {
   return new NativeTerminalAttachmentRuntime(options);
 }
-var MAX_TMUX_OUTPUT_BYTES3, TERMINAL_ATTACHMENT_TMUX_COMMAND_TIMEOUT_MS, STARTUP_ORPHAN_ENUMERATION_ATTEMPTS, MAX_DISCOVERED_WORKSPACES, MAX_DISCOVERED_PANES, MAX_GEOMETRY_CLIENTS, SAFE_SESSION_NAME, SAFE_TERMINAL_VALUE2, SAFE_COLOR_TERMINAL_VALUE, SAFE_LOCALE_VALUE2, INTEGER, VIEW_MISMATCH, SESSION_WIRE_SENTINEL, PANE_WIRE_SENTINEL, WIRE_SEPARATOR, RUNTIME_SESSION_ID, RUNTIME_WINDOW_ID, RUNTIME_PANE_ID2, ERROR_MESSAGES5, NativeTerminalAttachmentRuntimeError, nativeTerminalAttachmentRuntimeConstructions, SESSION_FORMAT2, PANE_FORMAT, INVENTORY_FENCE_ATTEMPTS, INVENTORY_STALE_RETRIES, settleDelay, NativeTerminalAttachmentGeometryResolver, WorkspaceTerminalInventoryRuntime, NativeTerminalAttachmentRuntime;
+var MAX_TMUX_OUTPUT_BYTES2, MAX_INVENTORY_OUTPUT_BYTES, TERMINAL_ATTACHMENT_TMUX_COMMAND_TIMEOUT_MS, STARTUP_ORPHAN_ENUMERATION_ATTEMPTS, MAX_DISCOVERED_WORKSPACES, MAX_DISCOVERED_PANES, MAX_GEOMETRY_CLIENTS, SAFE_SESSION_NAME, SAFE_TERMINAL_VALUE2, SAFE_COLOR_TERMINAL_VALUE, SAFE_LOCALE_VALUE2, INTEGER, VIEW_MISMATCH, SESSION_WIRE_SENTINEL, PANE_WIRE_SENTINEL, WIRE_SEPARATOR, RUNTIME_SESSION_ID, RUNTIME_WINDOW_ID, RUNTIME_PANE_ID2, ERROR_MESSAGES5, NativeTerminalAttachmentRuntimeError, nativeTerminalAttachmentRuntimeConstructions, SESSION_FORMAT2, PANE_FORMAT, INVENTORY_FENCE_ATTEMPTS, INVENTORY_STALE_RETRIES, settleDelay, SharedReadOutputLimit, TOPOLOGY_PROOF_KEYS, NativeTerminalAttachmentGeometryResolver, WorkspaceTerminalInventoryRuntime, NativeTerminalAttachmentRuntime;
 var init_native_runtime = __esm({
   "packages/daemon/src/terminal/attachments/native-runtime.ts"() {
     "use strict";
@@ -78334,7 +78480,8 @@ var init_native_runtime = __esm({
     init_pty_tmux_attachment_launcher();
     init_semantic_pane_catalog();
     init_tmux_view_executor();
-    MAX_TMUX_OUTPUT_BYTES3 = 128 * 1024;
+    MAX_TMUX_OUTPUT_BYTES2 = 128 * 1024;
+    MAX_INVENTORY_OUTPUT_BYTES = 1024 * 1024;
     TERMINAL_ATTACHMENT_TMUX_COMMAND_TIMEOUT_MS = 5e3;
     STARTUP_ORPHAN_ENUMERATION_ATTEMPTS = 2;
     MAX_DISCOVERED_WORKSPACES = 128;
@@ -78409,6 +78556,19 @@ var init_native_runtime = __esm({
     INVENTORY_FENCE_ATTEMPTS = 4;
     INVENTORY_STALE_RETRIES = 4;
     settleDelay = (attempt) => new Promise((resolve47) => setTimeout(resolve47, 25 * 2 ** (attempt - 1)));
+    SharedReadOutputLimit = class extends Error {
+    };
+    TOPOLOGY_PROOF_KEYS = [
+      "sessionName",
+      "sessionId",
+      "windowId",
+      "runtimePaneId",
+      "windowPaneCount",
+      "sessionWindowCount",
+      "semanticPaneId",
+      "windowStamp",
+      "index"
+    ];
     NativeTerminalAttachmentGeometryResolver = class {
       #catalog;
       #runner;
@@ -79133,7 +79293,7 @@ var init_native_runtime = __esm({
           proofCommandExecutor: (executable, argv, executionOptions) => execute2(executable, argv, {
             cwd: executionOptions.cwd,
             env: executionOptions.env,
-            maxBuffer: MAX_TMUX_OUTPUT_BYTES3,
+            maxBuffer: MAX_TMUX_OUTPUT_BYTES2,
             timeoutMs: executionOptions.timeoutMs
           })
         });
@@ -85262,7 +85422,8 @@ function createNativeTmuxServerCatalog(workspaceRegistry, run, assertOpen = () =
           "#{pid}	#{session_id}	#{session_created}	#{session_name}	#{pane_id}	#{window_id}	#{session_activity}	#{session_path}"
         ].map(shellEscape).join(" ")
       ],
-      AbortSignal.timeout(2e3)
+      AbortSignal.timeout(2e3),
+      { inventory: true }
     ).catch((error) => {
       tell("unanswered");
       throw error;
@@ -85410,11 +85571,12 @@ async function createNativeTmuxServerOwner(options) {
       assertOpen();
       return generationRun(args);
     },
-    runAsync: async (args, signal) => {
+    runAsync: async (args, signal, runOptions) => {
       assertOpen();
       const output = await generationRunAsync(
         args,
-        AbortSignal.any([credentialLifetime.signal, ...signal ? [signal] : []])
+        AbortSignal.any([credentialLifetime.signal, ...signal ? [signal] : []]),
+        runOptions
       );
       assertOpen();
       return output;
@@ -85506,7 +85668,9 @@ async function createNativeTmuxServerOwner(options) {
       }),
       executable: authority2.executablePath,
       socketPath,
-      resolveSocketPath: () => generationRun(["display-message", "-p", "#{socket_path}"]),
+      resolveSocketPath: oncePerTurn(
+        () => generationRun(["display-message", "-p", "#{socket_path}"])
+      ),
       nativeServerIdentity,
       internalReadHookEmission: (pane, marker) => observer.internalReadHookEmission(pane, marker)
     }
@@ -85855,6 +86019,7 @@ var init_tmux_server_owner = __esm({
     init_pane_source_credentials();
     init_tmux_server_session_create();
     init_tmux_session_mutation_fence();
+    init_once_per_turn();
     init_tmux_server_session_open();
     init_tmux_server_agent_admission();
     init_tmux_pane_editor_context();
@@ -92266,7 +92431,7 @@ function boundedAuthorityLimit3(value, fallback) {
   return value;
 }
 function boundedTmuxOutput2(value) {
-  if (value.includes("\0") || Buffer.byteLength(value, "utf8") > MAX_TMUX_OUTPUT_BYTES4) {
+  if (value.includes("\0") || Buffer.byteLength(value, "utf8") > MAX_TMUX_OUTPUT_BYTES3) {
     throw new WorkspaceOpenError("workspace_unavailable", { reason: "invalid_tmux_output" });
   }
   return value.replace(/(?:\r?\n)+$/u, "");
@@ -92415,7 +92580,7 @@ function resource2(identity4) {
     initialPaneId: identity4.initialPaneId
   };
 }
-var MAX_OPERATIONS2, MAX_REPLAYABLE_FAILURES3, MAX_TMUX_OUTPUT_BYTES4, SESSION_MARKER_OPTION, SESSION_WORKSPACE_OPTION2, SESSION_OPERATION_OPTION2, SEMANTIC_PANE_OPTION4, SEMANTIC_WINDOW_OPTION3, SESSION_FORMAT3, PANE_FORMAT2, ERROR_MESSAGES6, WorkspaceOpenError, DEFAULT_IO4, WorkspaceOpenAuthority;
+var MAX_OPERATIONS2, MAX_REPLAYABLE_FAILURES3, MAX_TMUX_OUTPUT_BYTES3, SESSION_MARKER_OPTION, SESSION_WORKSPACE_OPTION2, SESSION_OPERATION_OPTION2, SEMANTIC_PANE_OPTION4, SEMANTIC_WINDOW_OPTION3, SESSION_FORMAT3, PANE_FORMAT2, ERROR_MESSAGES6, WorkspaceOpenError, DEFAULT_IO4, WorkspaceOpenAuthority;
 var init_workspace_open2 = __esm({
   "packages/daemon/src/lib/workspace-open.ts"() {
     "use strict";
@@ -92428,7 +92593,7 @@ var init_workspace_open2 = __esm({
     init_tmux_terminal_color();
     MAX_OPERATIONS2 = 128;
     MAX_REPLAYABLE_FAILURES3 = 64;
-    MAX_TMUX_OUTPUT_BYTES4 = 128 * 1024;
+    MAX_TMUX_OUTPUT_BYTES3 = 128 * 1024;
     SESSION_MARKER_OPTION = "@tmux_ide_workspace_open_v1";
     SESSION_WORKSPACE_OPTION2 = "@tmux_ide_workspace_name";
     SESSION_OPERATION_OPTION2 = "@tmux_ide_workspace_open_operation";
@@ -112421,7 +112586,7 @@ async function startEmbeddedDaemonGeneration(opts) {
     await workspaceRegistry.load(() => readWorkspaceRegistrySessionInventory(registryTmuxRunner));
     const paneSourceCredentials = new PaneSourceCredentialAuthority({
       run: (args) => nativeGenerationTmuxRunner(args),
-      runAsync: (args, signal) => fleetFactsTmuxRunner(args, signal)
+      runAsync: (args, signal, options) => fleetFactsTmuxRunner(args, signal, options)
     });
     const sourceDiscovery = new PaneSourceDiscovery(
       paneSourceCredentials,
@@ -112481,7 +112646,7 @@ async function startEmbeddedDaemonGeneration(opts) {
       daemonInstanceId: instanceId,
       registry: workspaceRegistry,
       tmuxAuthority,
-      io: { runTmux: fleetFactsTmuxRunner }
+      io: { runTmux: (args, options) => fleetFactsTmuxRunner(args, void 0, options) }
     });
     if (opts.restoreTmuxWorkspaces) {
       for (const workspace of workspaceRegistry.list()) {
@@ -112786,7 +112951,9 @@ async function startEmbeddedDaemonGeneration(opts) {
           createOwnedViewerAdapter: () => ownedViewerFactory?.(),
           nativeServerIdentity: initialNativeServerIdentity,
           executable: tmuxAuthority.executablePath,
-          resolveSocketPath: () => nativeGenerationTmuxRunner(["display-message", "-p", "#{socket_path}"]),
+          resolveSocketPath: oncePerTurn(
+            () => nativeGenerationTmuxRunner(["display-message", "-p", "#{socket_path}"])
+          ),
           internalReadHookEmission: (runtimePaneId, marker) => externalInteractionObserver.internalReadHookEmission(runtimePaneId, marker),
           ...selector.kind === "path" ? { socketPath: selector.path } : {},
           ...selector.kind === "name" && selector.name !== "default" ? { socketName: selector.name } : {}
@@ -113781,6 +113948,7 @@ var init_daemon_embed = __esm({
     init_owner_interaction_observation();
     init_tmux_server_session_create();
     init_tmux_session_mutation_fence();
+    init_once_per_turn();
     init_tmux_server_session_open();
     init_tmux_server_agent_admission();
     init_tmux_pane_editor_context();
