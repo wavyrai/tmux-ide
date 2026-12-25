@@ -1,0 +1,83 @@
+---
+title: tmux-ide 2.9.33
+metaTitle: "What's new in 2.9.33"
+description: "Typing stays quick while a pane prints a lot, sessions open faster, the app says why an SSH connection failed, and the remote-access switch is gone."
+---
+
+`2.9.33` and Mac app 0.1.27 are about speed and about SSH connections you can
+trust. The release also removes the remote-access switch, and opening a session no
+longer changes how it looks in plain tmux.
+
+## Before you update
+
+- **Remote access is gone.** The switch made the daemon listen on the network
+  without encryption. If you had it on, the new daemon turns it off and deletes its
+  token. To reach another machine, use [SSH](/docs/remote-machines).
+- **`tmux-ide command-center --host` takes only addresses of this machine**, such
+  as `127.0.0.1`. With `0.0.0.0` or a network address it stops with an error. See
+  [the command](/docs/commands) for the SSH tunnel to use instead.
+- **Update the app and tmux-ide together**, on this Mac and on the machines you
+  connect to.
+
+## Speed
+
+Measured on one Mac, 2.9.33's daemon against 2.9.32's, both with Mac app 0.1.26 or
+a test client. The times are medians.
+
+| What                                           | 2.9.32  | 2.9.33 |
+| ---------------------------------------------- | ------- | ------ |
+| A typed key shows while a pane floods with log | 314 ms  | 8 ms   |
+| The pane is up to date after a 20 second flood | 11.8 s  | 4.4 s  |
+| First open of a session with 1 pane            | 191 ms  | 131 ms |
+| First open of a session with 20 panes          | 608 ms  | 161 ms |
+| First open of a session with 60 panes          | 1392 ms | 239 ms |
+
+Typing without a flood, and opening a session again, take as long as before.
+
+## Crashes and limits
+
+- Some plain output, such as clearing the screen up to the cursor at the wrong
+  moment, could end the daemon. It no longer does. If a pane's output still causes an
+  error, only that pane loads again.
+- Sessions with 25 to 256 windows open. Until now the app tried again and again.
+- A session that can't open says why on Home, and the app stops trying. This is for
+  sessions with too many windows or panes, and for sessions that share windows with
+  another tmux session, which the app can't show yet.
+- Two sessions that share windows no longer keep the other sessions on that tmux
+  server from opening.
+
+## SSH connections
+
+- When a connection fails, the app says why in plain words: a refused sign-in, a
+  locked SSH key, an unknown host key, or a service that didn't start. It shows what
+  the machine said, with passwords and tokens left out.
+- After a refused sign-in the app stops trying, so the machine doesn't lock you out.
+  It tries once more when the Mac wakes, the network changes, or you come back to the
+  app after a minute. An unknown host key waits for you.
+- Two names for the same machine share one connection.
+- If a different machine answers under a name you saved, the app refuses it until you
+  press **Use this machine**.
+
+These come with Mac app 0.1.27 and also work with machines on an older version.
+
+## Your own tmux settings
+
+- Opening a session in the app no longer adds a title row above its panes in plain
+  tmux. Rows that an earlier version added stay until you run
+  `tmux-ide unadopt <session>` on that machine.
+- `tmux-ide unadopt` puts back the status bar, mouse and border settings you had.
+- **If you adopted a session with 2.9.32 or earlier and also use it in the app**, open
+  it once in the app before you run `unadopt`. Otherwise its notifications can stop.
+- `tmux-ide adopt` and `unadopt` take only the exact name of a session.
+- `tmux-ide restore` adds the status bar only to sessions that had it.
+
+See [what opening a session changes in tmux](/docs/remote-machines#what-opening-a-session-changes-in-tmux).
+
+## Updating
+
+Update with `tmux-ide update` or rerun the installer, on each machine that runs
+tmux. A running older daemon restarts on 2.9.33 by itself; your tmux sessions
+keep running.
+
+Full list of changes:
+[CHANGELOG.md](https://github.com/wavyrai/tmux-ide/blob/main/CHANGELOG.md).

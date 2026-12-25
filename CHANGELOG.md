@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## 2.9.33
 
 Breaking change:
 
@@ -20,6 +20,26 @@ tmux:
 - Unadopting the last adopted session removes the server-wide chrome keys, also when the app has other sessions open. The background updater stops when no session is adopted, opened or created in the app any more, also when you close the last one.
 - A background updater left running by another version is replaced when the daemon starts and on `tmux-ide adopt`, so notifications go on after an update. The one from 2.9.32 would go on drawing pane borders in sessions you open.
 - `tmux-ide restore` adds the status bar only to sessions that had it. Snapshots from 2.9.32 or earlier don't say which those are: restoring one still adds it to every session that was adopted, or opened or created in the app.
+
+Speed:
+
+- A pane that prints without a pause no longer holds up the daemon (#1000). In a test on one Mac, a typed key showed after 8 ms during such a flood, against 314 ms in 2.9.32 (medians), and the pane was up to date 4.4 s after a flood of 20 s, against 11.8 s.
+- The first open of a session starts at most 18 tmux processes, for any number of panes up to 60 in the test; 2.9.32 started about 340 for 60 panes. On one Mac, 20 panes opened in 161 ms against 608 ms, and 60 panes in 239 ms against 1392 ms.
+
+Crashes and limits:
+
+- Pane output can no longer end the daemon. Clearing the screen up to the cursor over a full bottom row did, and text inserted inside a wide character or a scroll region below the first row could end the pane's stream. If a pane's output still causes an error, only that pane loads again.
+- A client that held a pane's short history no longer loses its stream during a flood (#1017).
+- Sessions with up to 256 windows open (#1041). With more than 24, the daemon closed the stream each time and the app kept trying.
+- A session of about 120 panes or more opens the first time (#1041).
+- A window linked twice in one session opens. Two sessions that share windows no longer keep the other sessions of that tmux server from opening. A session that does share windows can't be shown yet, and the app says so.
+
+Mac app 0.1.27:
+
+- A failed SSH connection says why, with the last lines of ssh or of the machine's daemon log, without passwords and tokens (#936).
+- After a refused SSH sign-in the app tries once more on a wake, a network change or a return to the app, and otherwise waits for Retry. An unconfirmed host key waits for Retry (#935).
+- Two names for one SSH machine share a connection, and a name that moved to another machine never uses the old machine's (#937). When a different machine answers under a saved name, the app refuses it until you press "Use this machine".
+- A session with too many windows or panes, or one that shares windows, returns to Home with one notice, and the app stops trying (#1041).
 
 Daemon:
 

@@ -35,6 +35,12 @@ discovers it from the standard native installation. The pane header provides
 back/forward, reload/stop and a Cmd-L address editor. The optional upstream
 `action` automation helper is not bundled.
 
+In 0.1.27 (not released yet), a failed SSH connection says why, a refused sign-in is not tried
+again and again, and a different machine that answers under a saved name is refused until you
+accept it. These work with older daemons too. A session that can't open says why on Home; for
+sessions that share windows, that needs CLI/daemon 2.9.33 on the machine that runs tmux. See the
+[2.9.33 release notes](/docs/release-2-9-33).
+
 In 0.1.26, a session with many panes opens faster, because the app loads only
 the window on screen and loads another window when you first open it. The old window stays up
 until the new one is ready. This way of loading needs CLI/daemon 2.9.32 or later on the machine
