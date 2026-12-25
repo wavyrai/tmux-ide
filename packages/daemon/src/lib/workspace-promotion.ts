@@ -549,26 +549,31 @@ export class WorkspacePromotionAuthority {
     if (session.adopted) {
       // Adopted from a terminal, perhaps, and perhaps being unadopted by now.
       try {
-        await this.#io.runTmux(watchForAppArgv(session.sessionId));
-        await this.#io.runTmux(resumeUpdaterArgv());
+        await this.#io.runTmux([
+          ...watchForAppArgv(session.sessionId),
+          ";",
+          ...resumeUpdaterArgv(),
+        ]);
       } catch {
         // It opens all the same.
       }
       return;
     }
+    const enroll = ["set-option", "-t", session.sessionId, ADOPTED_OPTION, "1"];
     try {
-      await this.#io.runTmux(["set-option", "-t", session.sessionId, ADOPTED_OPTION, "1"]);
+      await this.#io.runTmux([...enroll, ";", ...resumeUpdaterArgv()]);
+      return;
+    } catch {
+      // Perhaps only the updater: the session opens without it all the same.
+    }
+    try {
+      await this.#io.runTmux(enroll);
     } catch (error) {
       throw new WorkspacePromotionError(
         "stamp_failed",
         { operationId: request.operationId, workspaceName: identity.workspaceName },
         error,
       );
-    }
-    try {
-      await this.#io.runTmux(resumeUpdaterArgv());
-    } catch {
-      // Without it the session opens all the same.
     }
   }
 

@@ -44284,24 +44284,29 @@ var init_workspace_promotion2 = __esm({
       async #publishFleetEnrollment(request3, session, identity4) {
         if (session.adopted) {
           try {
-            await this.#io.runTmux(watchForAppArgv(session.sessionId));
-            await this.#io.runTmux(resumeUpdaterArgv());
+            await this.#io.runTmux([
+              ...watchForAppArgv(session.sessionId),
+              ";",
+              ...resumeUpdaterArgv()
+            ]);
           } catch {
           }
           return;
         }
+        const enroll = ["set-option", "-t", session.sessionId, ADOPTED_OPTION2, "1"];
         try {
-          await this.#io.runTmux(["set-option", "-t", session.sessionId, ADOPTED_OPTION2, "1"]);
+          await this.#io.runTmux([...enroll, ";", ...resumeUpdaterArgv()]);
+          return;
+        } catch {
+        }
+        try {
+          await this.#io.runTmux(enroll);
         } catch (error) {
           throw new WorkspacePromotionError(
             "stamp_failed",
             { operationId: request3.operationId, workspaceName: identity4.workspaceName },
             error
           );
-        }
-        try {
-          await this.#io.runTmux(resumeUpdaterArgv());
-        } catch {
         }
       }
       /**
