@@ -66538,6 +66538,13 @@ var init_kitty_graphics = __esm({
         this.#used.clear();
         this.#bytes = 0;
       }
+      /** `rows` lines were added above the normal screen, and nothing else changed. */
+      moveCursorPlacements(rows) {
+        if (rows === 0) return;
+        const placements = this.#cursorPlacements;
+        for (const [index, placement] of placements.entries())
+          if (!placement.alternate) placements[index] = { ...placement, line: placement.line + rows };
+      }
       /** The coordinate basis changed: tmux holds no record to restore cursor anchors. */
       dropCursorPlacements() {
         if (this.#cursorPlacements.length === 0) return;
@@ -67478,9 +67485,13 @@ var init_terminal_replica_interpreter = __esm({
           this.#backend = replacement;
           this.#attachKitty(replacement);
           this.#attachClipboard(replacement);
-          const sameGraphicsBasis = operation.bootstrap === "painted-capture" && // Skipped output scrolled by an unknown number of rows.
-          !operation.cut && previous.cols === replacement.cols && previous.rows === replacement.rows && previous.graphicsViewportTop?.() !== void 0 && previous.graphicsViewportTop?.() === replacement.graphicsViewportTop?.() && previous.modes().alternateScreen === replacement.modes().alternateScreen;
-          if (!sameGraphicsBasis) this.#kitty.dropCursorPlacements();
+          const alternate = previous.modes().alternateScreen;
+          const top = previous.graphicsViewportTop?.();
+          const nextTop = replacement.graphicsViewportTop?.();
+          const comparable = operation.bootstrap === "painted-capture" && previous.cols === replacement.cols && previous.rows === replacement.rows && top !== void 0 && nextTop !== void 0 && alternate === replacement.modes().alternateScreen;
+          if (comparable && operation.cut?.drawsQueue && !alternate)
+            this.#kitty.moveCursorPlacements(nextTop - top);
+          else if (!comparable || operation.cut || top !== nextTop) this.#kitty.dropCursorPlacements();
           this.#nativeReseedRequested = false;
           this.#seedOrdinal += 1;
           this.#reconstructedSeed = seedReconstructed ? this.#seedOrdinal : null;
