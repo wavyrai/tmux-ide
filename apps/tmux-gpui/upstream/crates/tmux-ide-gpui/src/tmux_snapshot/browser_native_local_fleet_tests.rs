@@ -420,3 +420,44 @@ fn a_disconnected_machine_is_not_away() {
         .unwrap();
     assert!(off.fleet.as_ref().unwrap().groups[1].away.is_none());
 }
+
+/// #935: a machine in the background that ssh refused says what to do; it only
+/// read "Disconnected".
+#[cfg(unix)]
+#[test]
+fn a_background_machine_that_ssh_refused_says_why_until_it_answers() {
+    use herdr_client::tmux_ssh::{DiscoveryError, TransportError};
+    let own = catalog("local-env", "local-generation", 1);
+    let remote = catalog("remote-env", "remote-generation", 1);
+    for (error, says) in [
+        (
+            DiscoveryError::Authentication(Default::default()),
+            "This machine refused the SSH sign-in",
+        ),
+        (
+            DiscoveryError::HostKey(Default::default()),
+            "SSH host verification failed",
+        ),
+    ] {
+        let mut gate = Gate::default();
+        add(&mut gate, "remote", remote.clone());
+        let incarnation = gate.labels["remote"].1;
+        let mut hint = |result| {
+            assert!(
+                gate.accept_catalog(herdr_client::tmux_daemon::FleetCatalogEvent {
+                    route_id: "remote".into(),
+                    incarnation,
+                    result,
+                })
+            );
+            let mut state = state(&own);
+            gate.project(&mut state, "local", Some(&own.identity))
+                .unwrap();
+            state.fleet.unwrap().groups[1].connection_hint()
+        };
+        let error =
+            herdr_client::tmux_daemon::Error::Remote(Box::new(TransportError::Discovery(error)));
+        assert!(hint(Err(error)).is_some_and(|hint| hint.starts_with(says)));
+        assert_eq!(hint(Ok(remote.clone())), None);
+    }
+}

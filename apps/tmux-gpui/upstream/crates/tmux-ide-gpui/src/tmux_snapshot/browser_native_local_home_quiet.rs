@@ -11,6 +11,7 @@
 //! does a saved machine that answered as another environment: over SSH that
 //! stops at once ([`reconnect::SSH_IDENTITY`]), as recovery does.
 use super::*;
+use herdr_client::backoff;
 
 const FIRST: Duration = Duration::from_secs(1);
 const CAP_LOCAL: Duration = Duration::from_secs(5);
@@ -26,9 +27,7 @@ pub(super) struct Quiet {
 impl Quiet {
     fn delay(&self) -> Duration {
         let cap = if self.remote { CAP_REMOTE } else { CAP_LOCAL };
-        FIRST
-            .saturating_mul(1u32.checked_shl(self.tries.min(16)).unwrap_or(u32::MAX))
-            .min(cap)
+        backoff::spread(backoff::ceiling(FIRST, self.tries, cap))
     }
     pub(super) fn probing(&self) -> bool {
         self.probing
@@ -58,6 +57,14 @@ impl Local {
         quiet.due = Some(Instant::now() + quiet.delay());
         self.home.quiet = quiet;
         Ok(())
+    }
+    /// One quiet load now, for a Home that had stopped looking.
+    pub(super) fn quiet_now(&mut self) {
+        self.home.quiet = Quiet {
+            due: Some(Instant::now()),
+            remote: true,
+            ..Quiet::default()
+        };
     }
     /// Starts the next quiet load when it is due. Publishes nothing.
     pub(super) fn quiet_tick(&mut self) -> Result<(), Error> {
@@ -122,24 +129,36 @@ impl Local {
     /// The quiet load failed: the window stays as it is until the next one,
     /// unless why it failed changed what Home should say (a daemon that was
     /// unreachable now answers 503 for its tmux server, or the reverse).
-    /// Only those two sentences are replaced; a failure for the same reason
+    /// Only those sentences and an SSH reason are replaced; a failure for the same reason
     /// publishes nothing.
     pub(super) fn quiet_failed(
         &mut self,
         error: &herdr_client::tmux_daemon::Error,
     ) -> Result<(), Error> {
+        let before = self.state.ssh_failure.take();
+        self.note_ssh_failure(error);
         if another_machine(error) {
             // The machine began answering as another environment between two
             // tries: stop, as the first load would have.
             return self.unavailable(reconnect::SSH_IDENTITY);
         }
+        if let Some(words) = blocked::words(error) {
+            return self.unavailable(words);
+        }
         self.home.quiet.probing = false;
         self.home.quiet.due = Some(Instant::now() + self.home.quiet.delay());
         let words = self.stopped_words(true, error);
         let shown = self.state.status.as_str();
-        if shown != words
-            && (shown == open_retry::TMUX_NOT_ANSWERING || shown == open_retry::REFRESH_TO_RETRY)
-        {
+        let replaceable = shown == open_retry::TMUX_NOT_ANSWERING
+            || shown == open_retry::REFRESH_TO_RETRY
+            || blocked::sign_in(shown)
+            || before
+                .as_ref()
+                .is_some_and(|failure| failure.words == shown);
+        let told =
+            |failure: &Option<SshFailure>| failure.as_ref().is_some_and(|f| f.details.is_some());
+        // The machine's log may only be readable by now.
+        if (shown != words && replaceable) || (!told(&before) && told(&self.state.ssh_failure)) {
             self.state.status = words.into();
             return self.publish();
         }

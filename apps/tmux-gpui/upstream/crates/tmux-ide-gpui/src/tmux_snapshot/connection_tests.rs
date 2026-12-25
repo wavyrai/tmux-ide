@@ -258,6 +258,110 @@ fn the_reconnect_card_retries_now(cx: &mut TestAppContext) {
     );
 }
 
+/// #936: a drop that lasts says why the last try failed; a short one doesn't.
+#[gpui::test]
+fn a_long_reconnect_says_why_the_last_try_failed(cx: &mut TestAppContext) {
+    let (sender, _receiver) = mpsc::sync_channel(64);
+    let mut state = session_drop();
+    state.reconnect_attempt = Some(3);
+    state.ssh_failure = Some(browser::SshFailure {
+        machine: "spark".into(),
+        words: "SSH ended.",
+        said: None,
+        details: None,
+    });
+    let (view, cx) = cx.add_window_view(|window, cx| fixture_view(window, cx, sender, 7, state));
+    let (clock, at) = clock();
+    cx.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.connection.clock = clock;
+            view.observe_connection(cx);
+        })
+    });
+    let says = |view: &Entity<SnapshotView>, cx: &VisualTestContext| {
+        view.read_with(cx, |view, _| view.reconnect_card())
+            .is_some_and(|words| words.ends_with("SSH ended."))
+    };
+    at.set(S(3_000));
+    assert!(!says(&view, cx));
+    at.set(WORDS_AFTER);
+    assert!(says(&view, cx));
+}
+
+/// #936: Home's card shows what ssh and the machine said.
+#[gpui::test]
+fn the_card_paints_the_log_lines(cx: &mut TestAppContext) {
+    let (sender, _receiver) = mpsc::sync_channel(64);
+    let state = browser::State {
+        request: 7,
+        surface: browser::Surface::Home,
+        home_phase: browser::HomePhase::Unavailable,
+        act: Some(Act::SshFailed),
+        ssh_failure: Some(browser::SshFailure {
+            machine: "spark".into(),
+            words: "SSH ended.",
+            said: None,
+            details: Some(
+                herdr_client::tmux_ssh::Notice::read(
+                    &[b"channel 2: open failed\ntoken=SECRET"],
+                    b"",
+                    &[],
+                )
+                .text(),
+            ),
+        }),
+        ..Default::default()
+    };
+    let (_, cx) = cx.add_window_view(|window, cx| fixture_view(window, cx, sender, 7, state));
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    let log = cx.debug_bounds("home-act-log").unwrap();
+    let card = cx.debug_bounds("home-act-card").unwrap();
+    assert!(log.size.height > px(20.) && card.contains(&log.origin));
+    // Copy details takes the log along, redacted as it is shown.
+    let copy = cx.debug_bounds("home-act-copy").unwrap();
+    cx.simulate_click(copy.center(), Modifiers::none());
+    let copied = cx.update(|_, cx| cx.read_from_clipboard()).unwrap();
+    let copied = copied.text().unwrap();
+    assert!(copied.starts_with("Couldn't connect to this machine\nSSH ended.\n"));
+    assert!(copied.ends_with("SSH said:\nchannel 2: open failed\ntoken=[redacted]"));
+}
+
+/// #935: an open session whose machine ssh refused says so at once, and its
+/// card is the way to try again.
+#[gpui::test]
+fn a_blocked_session_says_what_to_do_at_once_and_offers_the_retry(cx: &mut TestAppContext) {
+    for act in [
+        Act::SshSignIn,
+        Act::SshAgentLocked,
+        Act::SshHostKey,
+        Act::SshUnsettled,
+    ] {
+        let (sender, receiver) = mpsc::sync_channel(64);
+        let mut state = session_drop();
+        state.reconnect_attempt = Some(3);
+        state.act = Some(act);
+        state.status = "This machine refused the SSH sign-in.".into();
+        let (view, cx) =
+            cx.add_window_view(|window, cx| fixture_view(window, cx, sender, 7, state));
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        view.read_with(cx, |view, _| {
+            assert_eq!(
+                view.pane_notice().as_deref(),
+                Some("This machine refused the SSH sign-in.")
+            );
+        });
+        assert!(cx.debug_bounds("tmux-connection-act").is_some());
+        while receiver.try_recv().is_ok() {}
+        let retry = cx.debug_bounds("tmux-reconnect-retry").unwrap();
+        cx.simulate_click(retry.center(), Modifiers::none());
+        assert!(
+            receiver
+                .try_iter()
+                .any(|c| matches!(c, browser::Command::RetryReconnect { request: 7 }))
+        );
+    }
+}
+
 #[test]
 fn the_pane_says_how_many_keys_were_not_sent_and_how_many_wait() {
     assert_eq!(not_sent_words(0), NOT_SENT);
@@ -482,6 +586,10 @@ fn each_act_needed_state_has_its_card_and_slot_label() {
         (Act::GaveUp, COULDNT_RECONNECT),
         (Act::SshIdentity, SETUP_NEEDED),
         (Act::AppUpdate, UPDATE_NEEDED),
+        (Act::SshSignIn, BLOCKED),
+        (Act::SshAgentLocked, BLOCKED),
+        (Act::SshHostKey, BLOCKED),
+        (Act::SshUnsettled, BLOCKED),
     ] {
         let card = card(&with_act(act), true).unwrap();
         assert_eq!(card.slot, slot, "{act:?}");
@@ -529,6 +637,7 @@ fn a_remote_machine_only_the_user_can_fix_gets_the_card_with_its_retry() {
     };
     for (failure, slot) in [
         ("ssh-authentication", Some(SETUP_NEEDED)),
+        ("ssh-agent-locked", Some(SETUP_NEEDED)),
         ("ssh-host-key", Some(SETUP_NEEDED)),
         ("remote-cli-missing", Some(SETUP_NEEDED)),
         ("daemon-missing", Some(SETUP_NEEDED)),

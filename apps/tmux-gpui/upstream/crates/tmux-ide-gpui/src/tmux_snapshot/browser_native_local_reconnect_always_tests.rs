@@ -19,6 +19,22 @@ fn delays(local: &mut Local, tries: usize) -> Vec<u128> {
     delays
 }
 
+fn quiet_wait(local: &Local) -> u128 {
+    let wait = local.home.quiet.wait(Instant::now()).unwrap();
+    wait.as_millis()
+}
+/// Each wait is in the upper half of its ceiling (#935); a slow runner may
+/// take a little off.
+fn assert_spread(waits: &[u128], ceilings: &[u128]) {
+    assert_eq!(waits.len(), ceilings.len());
+    for (wait, ceiling) in waits.iter().zip(ceilings) {
+        assert!(
+            (ceiling / 2 - 200..=*ceiling).contains(wait),
+            "{wait} ms is not a spread {ceiling} ms"
+        );
+    }
+}
+
 #[test]
 fn the_first_try_is_at_once_and_a_local_daemon_is_retried_every_five_seconds_at_most() {
     let (mut local, _events) = attached();
@@ -346,9 +362,7 @@ fn a_home_that_failed_to_load_keeps_looking_for_the_daemon_without_repainting() 
     );
     let mut waits = Vec::new();
     for _ in 0..5 {
-        let wait = local.home.quiet.wait(Instant::now()).unwrap().as_millis();
-        // Rounded to the half second so a slow runner cannot change it.
-        waits.push((wait + 250) / 500 * 500);
+        waits.push(quiet_wait(&local));
         // Not before it is due.
         local.quiet_tick().unwrap();
         assert!(local.stage.is_none());
@@ -363,7 +377,7 @@ fn a_home_that_failed_to_load_keeps_looking_for_the_daemon_without_repainting() 
             .unwrap();
         assert!(events.try_recv().is_err(), "a quiet retry repainted Home");
     }
-    assert_eq!(waits, [1000, 2000, 4000, 5000, 5000]);
+    assert_spread(&waits, &[1000, 2000, 4000, 5000, 5000]);
     // The daemon answered: Home starts over as after Refresh.
     assert!(local.home.quiet.due_now());
     local.quiet_tick().unwrap();
@@ -391,7 +405,7 @@ fn only_a_stop_the_user_must_clear_or_navigation_ends_the_quiet_search() {
     assert!(local.home.quiet.wait(Instant::now()).is_none());
 }
 
-fn build_machine() -> herdr_client::tmux_daemon::SavedMachine {
+pub(in super::super::super) fn build_machine() -> herdr_client::tmux_daemon::SavedMachine {
     herdr_client::tmux_daemon::SavedMachine {
         id: "11111111-1111-4111-8111-111111111111".into(),
         label: "Build".into(),
@@ -404,7 +418,7 @@ fn build_machine() -> herdr_client::tmux_daemon::SavedMachine {
 /// A Home stopped on a failed load with a saved SSH machine selected, as
 /// `stage_failed` leaves it. Its source is that machine.
 #[cfg(unix)]
-fn stopped_saved_machine() -> (Local, mpsc::Receiver<Incoming>) {
+pub(in super::super::super) fn stopped_saved_machine() -> (Local, mpsc::Receiver<Incoming>) {
     let (mut local, events) = fixture();
     local.active = None;
     local.state.selected_session = None;
@@ -463,8 +477,7 @@ fn a_saved_machine_home_that_failed_to_load_reloads_by_itself_after_verifying_it
     );
     let mut waits = Vec::new();
     for _ in 0..6 {
-        let wait = local.home.quiet.wait(Instant::now()).unwrap().as_millis();
-        waits.push((wait + 250) / 500 * 500);
+        waits.push(quiet_wait(&local));
         assert!(verified(&mut local, vec![build_machine()]));
         // The catalog read failed again: the window stays, the next try waits.
         local.stage = None;
@@ -475,7 +488,7 @@ fn a_saved_machine_home_that_failed_to_load_reloads_by_itself_after_verifying_it
         assert!(local.selected_profile.is_some());
     }
     // An SSH try may start a connection: the cap is thirty seconds.
-    assert_eq!(waits, [1000, 2000, 4000, 8000, 16000, 30000]);
+    assert_spread(&waits, &[1000, 2000, 4000, 8000, 16000, 30000]);
     // The machine answered: Home starts over, as after Refresh.
     assert!(verified(&mut local, vec![build_machine()]));
     local.home_recovered();
@@ -628,7 +641,7 @@ fn a_rewritten_daemon_record_is_tried_at_once() {
     }
     let tries = local.recovery.as_ref().unwrap().attempt();
     let due = local.recovery.as_ref().unwrap().due.unwrap();
-    assert!(due > Instant::now() + Duration::from_secs(4));
+    assert!(due > Instant::now() + Duration::from_secs(2));
     // Nothing changed: the backoff stands.
     local.reconnect_tick().unwrap();
     assert!(local.stage.is_none());

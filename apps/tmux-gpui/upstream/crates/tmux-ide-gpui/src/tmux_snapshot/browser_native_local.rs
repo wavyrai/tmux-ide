@@ -34,6 +34,8 @@ struct Route {
 mod agents;
 #[path = "browser_native_local_fleet.rs"]
 mod background_fleet;
+#[path = "browser_native_local_blocked.rs"]
+mod blocked;
 #[path = "browser_native_local_browser.rs"]
 mod browser_controls;
 #[path = "browser_native_local_catalog.rs"]
@@ -114,6 +116,7 @@ struct Local {
     recovery: Option<reconnect::Recovery>,
     flap: reconnect::Flap,
     empty_open: open_retry::EmptyOpen,
+    sign_ins: blocked::SignIns,
     home: home_recovery::Recovery,
     background_fleet: background_fleet::Gate,
     registry: registry::Gate,
@@ -278,6 +281,7 @@ fn generation(
         recovery: None,
         flap: Default::default(),
         empty_open: Default::default(),
+        sign_ins: Default::default(),
         home: Default::default(),
         background_fleet: Default::default(),
         registry: Default::default(),
@@ -432,6 +436,7 @@ impl Local {
             status: status.into(),
             // Why ssh could not reach the machine stays until the next try.
             ssh_failure: self.state.ssh_failure.take(),
+            other_machine: self.state.other_machine.take(),
             ..State::default()
         };
         self.publish()
@@ -615,6 +620,7 @@ impl Local {
         self.watch_tick()?;
         self.fleet_tick()?;
         self.selected_catalog_tick()?;
+        self.sign_in_tick()?;
         self.reconnect_tick()?;
         self.empty_open_tick()?;
         self.home_recovery_tick()?;
@@ -753,6 +759,7 @@ impl Local {
                 .into_iter()
                 .chain(self.home_recovery_wait())
                 .chain(self.empty_open_wait())
+                .chain(self.sign_in_wait())
                 .chain(self.sources.catalog_recheck_wait())
                 .chain(self.agents.wait())
                 .min()
@@ -939,6 +946,9 @@ impl Local {
 #[path = "browser_native_local_agent_idle_live_tests.rs"]
 mod agent_idle_live_tests;
 #[cfg(test)]
+#[path = "browser_native_local_blocked_tests.rs"]
+mod blocked_tests;
+#[cfg(test)]
 #[path = "browser_native_local_fault_log_live_tests.rs"]
 mod fault_log_live_tests;
 #[cfg(test)]
@@ -968,6 +978,9 @@ mod reconnect_live_tests;
 #[cfg(test)]
 #[path = "browser_native_local_restart_live_tests.rs"]
 mod restart_live_tests;
+#[cfg(all(test, unix))]
+#[path = "browser_native_local_ssh_failure_tests.rs"]
+mod ssh_failure_tests;
 #[cfg(test)]
 #[path = "browser_native_local_tests.rs"]
 mod tests;

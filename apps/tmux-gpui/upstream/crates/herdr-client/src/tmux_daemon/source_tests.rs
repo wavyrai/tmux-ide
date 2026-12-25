@@ -12,16 +12,18 @@ fn identity() -> serde_json::Value {
     serde_json::json!({"ok":true,"pid":123,"protocolVersion":4,"productVersion":"2.9.12","instanceId":"d9c81ebd-5785-45a3-9206-a2aa497d68fc","startedAt":"2026-10-25T02:00:00Z"})
 }
 fn descriptor() -> RemoteDescriptor {
-    let mut value = identity();
+    describing(identity())
+}
+fn describing(value: serde_json::Value) -> RemoteDescriptor {
+    RemoteDescriptor::parse(described(value).as_bytes(), None).unwrap()
+}
+/// What the daemon's `remote-daemon-info` prints.
+pub(super) fn described(mut value: serde_json::Value) -> String {
     value.as_object_mut().unwrap().remove("ok");
     value["port"] = 4111.into();
     value["bindHostname"] = "127.0.0.1".into();
     value["authToken"] = "fixture".into();
-    RemoteDescriptor::parse(
-        &serde_json::to_vec(&serde_json::json!({"version":1,"daemon":value})).unwrap(),
-        None,
-    )
-    .unwrap()
+    serde_json::json!({"version":1,"daemon":value}).to_string()
 }
 /// Reads one request, which the real daemon would serve.
 fn request(stream: &mut TcpStream) {
@@ -64,32 +66,54 @@ fn fixture() -> RemoteTransport {
 /// A route whose daemon stays up: every connection is answered, the identity
 /// read with the fixture's identity and anything else as the daemon would.
 fn serving_fixture() -> RemoteTransport {
+    serving_as(None)
+}
+/// The same, of a daemon that proves this machine.
+pub(super) fn serving_as(environment: Option<&str>) -> RemoteTransport {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
-    thread::spawn(move || {
-        for stream in listener.incoming() {
-            let Ok(mut stream) = stream else { return };
-            thread::spawn(move || {
-                loop {
-                    let Some(request) = Request::read(&mut stream) else {
-                        return;
-                    };
-                    if request.path() == "/identity" {
-                        reply(&mut stream, identity());
-                    } else {
-                        reply_as_daemon(&mut stream, &request);
-                    }
+    let identity = proving(environment);
+    let descriptor = describing(identity.clone());
+    thread::spawn(move || serve(&listener, &identity));
+    RemoteTransport::fixture(port, descriptor).unwrap()
+}
+pub(super) fn proving(environment: Option<&str>) -> serde_json::Value {
+    let mut identity = identity();
+    if let Some(environment) = environment {
+        identity["environmentId"] = environment.into();
+    }
+    identity
+}
+pub(super) fn serve(listener: &TcpListener, identity: &serde_json::Value) {
+    for stream in listener.incoming() {
+        let Ok(mut stream) = stream else { return };
+        let identity = identity.clone();
+        thread::spawn(move || {
+            loop {
+                let Some(request) = Request::read(&mut stream) else {
+                    return;
+                };
+                if request.path() == "/identity" {
+                    reply(&mut stream, identity.clone());
+                } else {
+                    reply_as_daemon(&mut stream, &request);
                 }
-            });
-        }
-    });
-    RemoteTransport::fixture(port, descriptor()).unwrap()
+            }
+        });
+    }
 }
 fn route(owner: &Owner) -> &Arc<RemoteTransport> {
     match owner {
         Owner::Remote(route) => route,
         _ => panic!("not remote"),
     }
+}
+/// A source of its own machine, with `route` open.
+fn holding(name: &str, route: RemoteTransport) -> CatalogSource {
+    let target = crate::tmux_ssh::SshTarget::parse(name).unwrap();
+    let source = CatalogSource::remote(target, None);
+    *slot_of(&source).lock().unwrap() = Some(route);
+    source
 }
 fn shutdown(owner: Owner) {
     let Owner::Remote(route) = owner else {
@@ -102,13 +126,7 @@ fn shutdown(owner: Owner) {
 }
 #[test]
 fn stale_worker_reset_cannot_retire_replacement_generation() {
-    let source = CatalogSource::Remote(Arc::new(RemoteSource {
-        target: crate::tmux_ssh::SshTarget::parse("fixture.invalid").unwrap(),
-        expected_environment: None,
-        route: Arc::new(Mutex::new(Some(fixture()))),
-        opening: Mutex::new(None),
-        stopped: AtomicBool::new(false),
-    }));
+    let source = holding("stale-reset.invalid", fixture());
     let first = source.discover(&Arc::new(AtomicBool::new(false))).unwrap();
     let second = source.discover(&Arc::new(AtomicBool::new(false))).unwrap();
     assert_eq!(route(&first).generation(), route(&second).generation());
@@ -117,7 +135,7 @@ fn stale_worker_reset_cannot_retire_replacement_generation() {
     let CatalogSource::Remote(shared) = &source else {
         panic!("not remote")
     };
-    *shared.route.lock().unwrap() = Some(fixture());
+    *shared.route().lock().unwrap() = Some(fixture());
     source.reset(Some(&second)).unwrap();
     let replacement = source.discover(&Arc::new(AtomicBool::new(false))).unwrap();
     assert_ne!(route(&first).generation(), route(&replacement).generation());
@@ -175,13 +193,7 @@ fn slow_lane_does_not_block_foreground_on_shared_tunnel() {
 
 #[test]
 fn shutdown_retires_all_lanes_and_prevents_rediscovery() {
-    let source = CatalogSource::Remote(Arc::new(RemoteSource {
-        target: crate::tmux_ssh::SshTarget::parse("fixture.invalid").unwrap(),
-        expected_environment: None,
-        route: Arc::new(Mutex::new(Some(fixture()))),
-        opening: Mutex::new(None),
-        stopped: AtomicBool::new(false),
-    }));
+    let source = holding("all-lanes.invalid", fixture());
     let cancelled = Arc::new(AtomicBool::new(false));
     let first = source.discover(&cancelled).unwrap();
     let second = source.discover(&cancelled).unwrap();
@@ -196,7 +208,7 @@ fn shutdown_retires_all_lanes_and_prevents_rediscovery() {
 #[test]
 fn shutdown_cancels_pending_discovery_without_starting_a_connection() {
     let source = CatalogSource::remote(
-        crate::tmux_ssh::SshTarget::parse("fixture.invalid").unwrap(),
+        crate::tmux_ssh::SshTarget::parse("pending-discovery.invalid").unwrap(),
         None,
     );
     let cancelled = Arc::new(AtomicBool::new(false));
@@ -219,7 +231,7 @@ fn shutdown_cancels_pending_discovery_without_starting_a_connection() {
 fn sources_of_one_machine_share_one_route() {
     let target = |host: &str| crate::tmux_ssh::SshTarget::parse(host).unwrap();
     let route = |source: &CatalogSource| match source {
-        CatalogSource::Remote(source) => source.route.clone(),
+        CatalogSource::Remote(source) => source.route(),
         CatalogSource::Local(_) => panic!("not remote"),
     };
     let a = CatalogSource::remote(target("share-a.invalid"), None);
@@ -264,7 +276,7 @@ fn sources_of_one_machine_share_one_route() {
 fn one_sources_reset_keeps_the_others_route() {
     let target = crate::tmux_ssh::SshTarget::parse("share-probe.invalid").unwrap();
     let slot = |source: &CatalogSource| match source {
-        CatalogSource::Remote(source) => source.route.clone(),
+        CatalogSource::Remote(source) => source.route(),
         CatalogSource::Local(_) => panic!("not remote"),
     };
     let a = CatalogSource::remote(target.clone(), None);
@@ -291,7 +303,7 @@ fn one_sources_reset_keeps_the_others_route() {
 fn a_failed_shared_route_is_cleared_for_every_source() {
     let target = crate::tmux_ssh::SshTarget::parse("share-broken.invalid").unwrap();
     let slot = |source: &CatalogSource| match source {
-        CatalogSource::Remote(source) => source.route.clone(),
+        CatalogSource::Remote(source) => source.route(),
         CatalogSource::Local(_) => panic!("not remote"),
     };
     let a = CatalogSource::remote(target.clone(), None);
@@ -318,7 +330,7 @@ fn a_failed_shared_route_is_cleared_for_every_source() {
 fn a_route_to_a_gone_daemon_is_replaced_while_shared() {
     let target = crate::tmux_ssh::SshTarget::parse("share-stale.invalid").unwrap();
     let slot = |source: &CatalogSource| match source {
-        CatalogSource::Remote(source) => source.route.clone(),
+        CatalogSource::Remote(source) => source.route(),
         CatalogSource::Local(_) => panic!("not remote"),
     };
     let a = CatalogSource::remote(target.clone(), None);
@@ -380,7 +392,7 @@ fn the_proof_of_a_route_has_one_bound() {
     let route = RemoteTransport::fixture(port, descriptor()).unwrap();
     // The fixture's proven connection is taken away: the proof needs a new one.
     let _lane = route.fork().unwrap();
-    let started = std::time::Instant::now();
+    let started = Instant::now();
     let probe = route.probe();
     let took = started.elapsed();
     assert_eq!(
@@ -457,7 +469,7 @@ fn a_reconnect_to_an_updated_daemon_takes_its_new_version() {
     let CatalogSource::Remote(shared) = &source else {
         panic!("not remote")
     };
-    *shared.route.lock().unwrap() =
+    *shared.route().lock().unwrap() =
         Some(RemoteTransport::fixture(port, descriptor("2.9.25")).unwrap());
     let old = source.discover(&Arc::new(AtomicBool::new(false))).unwrap();
     let client = old.select_server(&scope).unwrap();
@@ -467,13 +479,13 @@ fn a_reconnect_to_an_updated_daemon_takes_its_new_version() {
     // The old route cannot reach the new daemon: its descriptor's version is
     // not what the new daemon's identity says.
     assert_eq!(
-        shared.route.lock().unwrap().as_ref().unwrap().probe(),
+        shared.route().lock().unwrap().as_ref().unwrap().probe(),
         crate::tmux_ssh::Probe::Failed
     );
     source.reset(Some(&old)).unwrap();
-    assert!(shared.route.lock().unwrap().is_none());
+    assert!(shared.route().lock().unwrap().is_none());
     // In place of SSH discovery, which reads the new daemon's record.
-    *shared.route.lock().unwrap() =
+    *shared.route().lock().unwrap() =
         Some(RemoteTransport::fixture(port, descriptor("2.9.27")).unwrap());
     let new = source.discover(&Arc::new(AtomicBool::new(false))).unwrap();
     let updated = new.select_server(&scope).unwrap();
@@ -593,7 +605,7 @@ pub(super) fn answering_fixture(answer: Answer) -> RemoteTransport {
 }
 fn slot_of(source: &CatalogSource) -> SharedRoute {
     match source {
-        CatalogSource::Remote(source) => source.route.clone(),
+        CatalogSource::Remote(source) => source.route(),
         CatalogSource::Local(_) => panic!("not remote"),
     }
 }
@@ -674,14 +686,14 @@ fn a_reset_replaces_a_route_whose_daemon_answers_with_an_error() {
 #[test]
 fn a_probe_tells_a_slow_route_from_a_dead_one() {
     let slow = answering_fixture(Answer::After(Duration::from_secs(4)));
-    let started = std::time::Instant::now();
+    let started = Instant::now();
     assert_eq!(slow.probe(), crate::tmux_ssh::Probe::Silent);
     assert!(started.elapsed() < crate::tmux_ssh::PROOF_LIMIT + Duration::from_millis(400));
     slow.shutdown_fixture().unwrap();
     // fixture(): its listener closed after the identity read.
     let gone = fixture();
     let _lane = gone.fork().unwrap();
-    let started = std::time::Instant::now();
+    let started = Instant::now();
     assert_eq!(gone.probe(), crate::tmux_ssh::Probe::Failed);
     assert!(
         started.elapsed() < Duration::from_secs(1),
@@ -739,4 +751,50 @@ fn a_probe_whose_ssh_exits_while_it_waits_is_failed() {
     });
     assert_eq!(probe, crate::tmux_ssh::Probe::Failed);
     daemon.join().unwrap();
+}
+
+/// #937: spellings of one machine share its route, two accounts on one host
+/// don't, and #1016: a name that moved leaves the old machine's route to others.
+#[test]
+fn sources_settle_on_the_route_of_the_machine_ssh_names() {
+    let id = uuid::Uuid::new_v4().simple().to_string();
+    let source = |target: &str, environment: Option<&str>| {
+        CatalogSource::remote(
+            crate::tmux_ssh::SshTarget::parse(&format!("{target}{id}")).unwrap(),
+            environment.map(str::to_owned),
+        )
+    };
+    let settle = |source: &CatalogSource, machine: &str| match source {
+        CatalogSource::Remote(source) => {
+            source.settle(MachineName::Resolved(machine.into()));
+        }
+        CatalogSource::Local(_) => panic!("a local source"),
+    };
+    let same = |a: &CatalogSource, b: &CatalogSource| Arc::ptr_eq(&slot_of(a), &slot_of(b));
+    let (me, you) = (format!("me at {id}"), format!("you at {id}"));
+    let (short, long, other) = (
+        source("spark", None),
+        source("me@spark", None),
+        source("you@spark", None),
+    );
+    let proven = source("spark", Some("environment"));
+    for (source, machine) in [(&short, &me), (&long, &me), (&other, &you), (&proven, &me)] {
+        settle(source, machine);
+    }
+    assert!(same(&short, &long), "two spellings, two forwards");
+    assert!(!same(&short, &other), "two accounts, one forward");
+    assert!(!same(&short, &proven));
+    // The same answer again changes nothing.
+    let before = slot_of(&long);
+    settle(&long, &me);
+    assert!(Arc::ptr_eq(&before, &slot_of(&long)));
+    // The wake probe reaches the route once.
+    assert_eq!(wake::tests::every(&before), 1);
+    // `spark` leads elsewhere now; `me@spark` stays.
+    settle(&short, &format!("me at another {id}"));
+    assert!(!same(&short, &long));
+    assert!(Arc::ptr_eq(&before, &slot_of(&long)));
+    // And onto a machine that has a route already.
+    settle(&short, &you);
+    assert!(same(&short, &other));
 }

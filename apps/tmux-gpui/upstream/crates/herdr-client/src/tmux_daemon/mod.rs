@@ -127,6 +127,14 @@ pub use machine_add::PreparedMachine;
 pub use machine_watch::{MachineWatchCancellation, MachineWatchUpdate};
 mod open_session;
 mod owner;
+#[cfg(unix)]
+mod parked;
+#[cfg(all(test, unix))]
+mod ssh_recovery_live_tests;
+#[cfg(unix)]
+pub use parked::{
+    SshRefusal, machine_parked, park_machine_fixture, retry_parked_machines, retry_sign_ins_once,
+};
 mod source;
 pub use machines::{MachineChange, MachinePatch, SavedMachine, SavedMachineRegistry};
 pub use source::{CatalogSource, probe_routes, route_probe_rounds};
@@ -227,10 +235,40 @@ impl Error {
     pub fn ssh_said(&self) -> Option<&str> {
         match self {
             #[cfg(unix)]
-            Error::Remote(error) => match error.as_ref() {
+            Error::Remote(error) => match error.cause() {
                 crate::tmux_ssh::TransportError::Discovery(discovery) => discovery.said(),
+                crate::tmux_ssh::TransportError::Tunnel(tunnel) => tunnel.said(),
                 _ => None,
             },
+            _ => None,
+        }
+    }
+    /// The `environmentId` of the machine that answered instead of the one
+    /// before (#937): what a person who reads of it may accept, and nothing
+    /// else (`CatalogSource::accept_machine`).
+    pub fn other_machine(&self) -> Option<&str> {
+        match self {
+            #[cfg(unix)]
+            Error::Remote(error) => match error.cause() {
+                crate::tmux_ssh::TransportError::Discovery(
+                    crate::tmux_ssh::DiscoveryError::OtherMachine(other),
+                ) => other.as_deref(),
+                _ => None,
+            },
+            Error::CatalogWatch(watch) => match watch.as_ref() {
+                CatalogWatchError::Owner(owner) => owner.other_machine(),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+    /// The last lines ssh wrote before the connection failed, and the end of
+    /// the remote daemon's log when it was asked for (#936): bounded and
+    /// redacted, for the user to read and copy.
+    pub fn ssh_notice(&self) -> Option<String> {
+        match self {
+            #[cfg(unix)]
+            Error::Remote(error) => error.notice().map(crate::tmux_ssh::Notice::text),
             _ => None,
         }
     }

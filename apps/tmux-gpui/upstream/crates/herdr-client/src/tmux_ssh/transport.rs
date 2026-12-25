@@ -1,12 +1,14 @@
 //! Worker-owned remote route: discovery, forward lifetime and authenticated HTTP.
 //! A replacement route is explicit; no remote daemon bootstrap or action replay.
 use super::{
-    ConnectionError, DiscoveryError, RemoteDescriptor, SshTarget, Tunnel, TunnelError,
-    VerifiedConnection, discover,
+    ConnectionError, DiscoveryError, Notice, RemoteDescriptor, SshTarget, Tunnel, TunnelError,
+    VerifiedConnection,
+    discovery::{Diagnostics, discover_observed},
+    notice::Evidence,
 };
 use std::{
     sync::{
-        Arc, Mutex,
+        Arc, Mutex, PoisonError,
         atomic::{AtomicBool, Ordering},
     },
     thread,
@@ -25,6 +27,28 @@ pub enum TransportError {
     Cancelled,
     #[error("SSH connection deadline expired")]
     Timeout,
+    /// Any of the others, with what ssh and the machine said about it (#936).
+    #[error("{error}")]
+    Explained {
+        #[source]
+        error: Box<TransportError>,
+        notice: Notice,
+    },
+}
+impl TransportError {
+    /// The failure itself, without its notice. Match on this one.
+    pub fn cause(&self) -> &Self {
+        match self {
+            Self::Explained { error, .. } => error.cause(),
+            other => other,
+        }
+    }
+    pub fn notice(&self) -> Option<&Notice> {
+        match self {
+            Self::Explained { notice, .. } => Some(notice),
+            _ => None,
+        }
+    }
 }
 /// The whole of `RemoteTransport::proven`: identity read and request.
 pub(crate) const PROOF_LIMIT: Duration = Duration::from_millis(2500);
@@ -44,10 +68,43 @@ impl RemoteTransport {
         deadline: Instant,
     ) -> Result<Self, TransportError> {
         check(cancelled, deadline)?;
-        let descriptor = Arc::new(discover(target, expected_environment, cancelled, deadline)?);
+        let mut evidence = Evidence::default();
+        Self::connect_observed(
+            target,
+            expected_environment,
+            cancelled,
+            deadline,
+            &mut evidence,
+        )
+        .map_err(|error| evidence.explain(target, error, cancelled))
+    }
+    fn connect_observed(
+        target: &SshTarget,
+        expected_environment: Option<&str>,
+        cancelled: &AtomicBool,
+        deadline: Instant,
+        evidence: &mut Evidence,
+    ) -> Result<Self, TransportError> {
+        let mut diagnostics = Diagnostics::default();
+        let descriptor = discover_observed(
+            target,
+            expected_environment,
+            cancelled,
+            deadline,
+            &mut diagnostics,
+        );
+        evidence.stderr.push(diagnostics.tail().to_vec());
+        let descriptor = Arc::new(descriptor?);
+        evidence.descriptor = Some(descriptor.clone());
         check(cancelled, deadline)?;
         let tunnel = Tunnel::spawn(target, &descriptor)?;
-        Self::finish_connect(tunnel, descriptor, cancelled, deadline)
+        let diagnostics = tunnel.diagnostics();
+        let connected = Self::finish_connect(tunnel, descriptor, cancelled, deadline);
+        if connected.is_err() {
+            let said = diagnostics.lock().unwrap_or_else(PoisonError::into_inner);
+            evidence.stderr.push(said.tail().to_vec());
+        }
+        connected
     }
     fn finish_connect(
         tunnel: Tunnel,

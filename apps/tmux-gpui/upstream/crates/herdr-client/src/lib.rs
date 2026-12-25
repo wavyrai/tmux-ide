@@ -1,6 +1,7 @@
 //! The tmux-ide native client: tmux control, delivery and daemon transport.
 #![doc = include_str!("../README.md")]
 
+pub mod backoff;
 mod error;
 mod options;
 mod surface_images;

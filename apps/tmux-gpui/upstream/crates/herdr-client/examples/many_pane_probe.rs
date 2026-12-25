@@ -304,12 +304,14 @@ impl Drop for Remote {
 fn remote_closed(error: tmux_daemon::Error) -> Closed {
     eprintln!("many-pane probe: {error}");
     Closed(match &error {
-        tmux_daemon::Error::Remote(inner) => match **inner {
+        tmux_daemon::Error::Remote(inner) => match inner.cause() {
             TransportError::Discovery(_) => "ssh-discovery",
             TransportError::Tunnel(_) => "ssh-tunnel",
             TransportError::Connection(_) => "ssh-connection",
             TransportError::Timeout => "ssh-timeout",
             TransportError::Cancelled => "cancelled",
+            // `cause` never answers with this one.
+            TransportError::Explained { .. } => "probe-error",
         },
         tmux_daemon::Error::Retired => "cancelled",
         _ => "probe-error",

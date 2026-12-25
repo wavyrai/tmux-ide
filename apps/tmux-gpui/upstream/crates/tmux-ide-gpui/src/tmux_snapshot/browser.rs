@@ -17,12 +17,18 @@ use std::{
     sync::{Arc, Mutex, mpsc},
 };
 
-/// ssh's one-line reason (`herdr_client::tmux_ssh::Said`) for a machine,
-/// by its saved id.
+/// Why the last try to reach a saved machine failed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct SshFailure {
+    /// The machine's saved id.
     pub machine: String,
-    pub said: String,
+    /// The app's own sentence: what happened and what to do.
+    pub words: &'static str,
+    /// ssh's one-line reason (`herdr_client::tmux_ssh::Said`).
+    pub said: Option<String>,
+    /// ssh's last lines and the end of the machine's log
+    /// (`herdr_client::tmux_ssh::Notice`), redacted.
+    pub details: Option<String>,
 }
 
 #[derive(Clone, Deserialize, PartialEq, Eq)]
@@ -272,6 +278,9 @@ pub(super) struct State {
     /// ssh's own reason the selected saved machine could not be reached,
     /// for the setup guide's Machines step. Worker-owned.
     pub ssh_failure: Option<SshFailure>,
+    /// The different machine that answered for the selected one (#937), which
+    /// only the user may choose. Worker-owned.
+    pub other_machine: Option<super::other_machine::OtherMachine>,
     /// Panes whose source the daemon closed; their headers say so (#701, #702).
     pub unavailable_panes: Vec<String>,
     /// Capability 126: faulted panes and their header notes.
@@ -748,6 +757,7 @@ impl Reader {
             window_stream: false,
             home_notice: None,
             ssh_failure: None,
+            other_machine: None,
             unavailable_panes: Vec::new(),
             faulted_panes: Vec::new(),
             native_frame_scope: p.native_frame_scope,

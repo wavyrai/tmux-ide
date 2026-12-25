@@ -1,6 +1,7 @@
 //! Display-only fleet metadata. Opaque selection authority belongs to the bridge.
 #[path = "browser_fleet/diagnostic.rs"]
 mod diagnostic;
+pub(in crate::tmux_snapshot) use diagnostic::{AGENT_LOCKED, Diagnostic, SIGN_IN, UNSETTLED};
 use serde::Deserialize;
 use std::collections::HashSet;
 
@@ -20,10 +21,13 @@ pub(in crate::tmux_snapshot) struct Group {
     pub id: String,
     pub label: String,
     pub state: Phase,
-    pub diagnostic: Option<diagnostic::Diagnostic>,
+    pub diagnostic: Option<Diagnostic>,
     pub conflict: bool,
     #[serde(default)]
     pub retry: Option<String>,
+    /// Uses the different machine that answered here (#937); in-process only.
+    #[serde(skip)]
+    pub accept: Option<String>,
     #[serde(default)]
     pub disconnect: Option<String>,
     /// Unreachable and being retried since then (r4); in-process only.

@@ -7,13 +7,16 @@
 //! ends only when the stream is ready, when the session ended (its server is
 //! online without it, or stayed away for [`AWAY_LIMIT`]), or on a stop no
 //! retry can pass
-//! ([`UPDATE_APP`], [`SSH_IDENTITY`]). A new daemon authorizes an old server generation only for
+//! ([`UPDATE_APP`], [`SSH_IDENTITY`]). A machine that refuses the SSH sign-in
+//! or whose host key ssh can't confirm parks it (`blocked`, #935): the session
+//! stays on screen and only a person's Retry tries again. A new daemon authorizes an old server generation only for
 //! the same local daemon record, or over SSH the same saved machine (or
 //! started-for destination) and remote environment, with the identical server and live session
 //! (`reconnect_catalog`), so retrying through a daemon update can never bind
 //! the window to another session. An identity failure over SSH stops at once,
 //! and recovery never repeats owner mutations.
 use super::*;
+use herdr_client::backoff;
 
 /// What a rebind needs to re-issue a lease without reading the catalog again.
 #[derive(Clone)]
@@ -62,6 +65,8 @@ pub(super) struct Recovery {
     held: Option<PaneHeld>,
     /// #872: a person's "Retry now" hurried the next try: its lease says so.
     asked_by_person: bool,
+    /// #935: ssh refused; no try is due until a person asks for one.
+    pub(super) parked: Option<&'static str>,
 }
 /// A daemon record's modification time and size. A restarted daemon writes a
 /// new record, so a change means the next try need not wait out its backoff.
@@ -142,10 +147,33 @@ impl Recovery {
             network: crate::tmux_snapshot::connection::network_watch::epoch(),
             held: None,
             asked_by_person: false,
+            parked: None,
         }
+    }
+    #[cfg(test)]
+    pub(super) fn make_due(&mut self) {
+        self.due = Some(Instant::now());
+    }
+    /// The wait an SSH machine's recovery takes after `attempts` failed tries.
+    #[cfg(test)]
+    pub(super) fn remote_wait(attempts: u32) -> Duration {
+        let mut recovery = Self::of(Target {
+            scope: ServerScope {
+                server_id: "server".into(),
+                generation: "generation".into(),
+            },
+            live: "$1".into(),
+        });
+        recovery.attempts = attempts;
+        recovery.delay()
     }
     pub(super) fn waiting(&self) -> bool {
         self.due.is_some()
+    }
+    /// Whether the next try is a person's.
+    #[cfg(test)]
+    pub(super) fn asked(&self) -> bool {
+        self.asked_by_person
     }
     /// Shown as the attempt count beside the Reconnecting badge.
     pub(super) fn attempt(&self) -> u32 {
@@ -159,10 +187,15 @@ impl Recovery {
     pub(super) fn attempts(&self) -> u32 {
         self.attempts
     }
-    /// The wait before the next try: none before the first, then 250 ms
+    /// The wait before the next try: a random point in the upper half of
+    /// [`Self::ceiling`], so windows that dropped together don't return together.
+    fn delay(&self) -> Duration {
+        backoff::spread(self.ceiling())
+    }
+    /// The longest wait before the next try: none before the first, then 250 ms
     /// doubling to the cap. A local try is a record read and a loopback
     /// request; over SSH it may start a transport, so the cap is longer.
-    fn delay(&self) -> Duration {
+    fn ceiling(&self) -> Duration {
         let Some(failed) = self.attempts.checked_sub(1) else {
             return Duration::ZERO;
         };
@@ -171,9 +204,7 @@ impl Recovery {
         } else {
             MAX_DELAY_REMOTE
         };
-        Duration::from_millis(250)
-            .saturating_mul(1u32.checked_shl(failed.min(16)).unwrap_or(u32::MAX))
-            .min(cap)
+        backoff::ceiling(Duration::from_millis(250), failed, cap)
     }
 }
 const MAX_DELAY_LOCAL: Duration = Duration::from_secs(5);
@@ -225,7 +256,7 @@ impl Failure {
             E::Network(_) | E::RecordChanged | E::OwnerExited => Self::Unreachable,
             E::RecordIo(error) if error.kind() == std::io::ErrorKind::NotFound => Self::Unreachable,
             E::IdentityFormat | E::IdentityChanged => Self::Identity,
-            // The saved machine's expected environment answered with another.
+            // Another machine than the saved one, or than the one before.
             #[cfg(unix)]
             E::Remote(remote) if remote_environment_mismatch(remote) => Self::Identity,
             E::Incompatible(_) => Self::Incompatible,
@@ -237,8 +268,10 @@ impl Failure {
 fn remote_environment_mismatch(remote: &herdr_client::tmux_ssh::TransportError) -> bool {
     use herdr_client::tmux_ssh::{DiscoveryError, Error, TransportError};
     matches!(
-        remote,
-        TransportError::Discovery(DiscoveryError::Descriptor(Error::Environment))
+        remote.cause(),
+        TransportError::Discovery(
+            DiscoveryError::Descriptor(Error::Environment) | DiscoveryError::OtherMachine(Some(_))
+        )
     )
 }
 impl Local {
@@ -251,6 +284,9 @@ impl Local {
         let Some(route) = self.active.as_ref() else {
             return Ok(());
         };
+        // What an earlier drop said is not this one's reason.
+        self.state.ssh_failure = None;
+        self.state.other_machine = None;
         let panes: Vec<String> = if route.window.is_some() {
             route.window_panes.clone()
         } else {
@@ -295,6 +331,7 @@ impl Local {
             network: crate::tmux_snapshot::connection::network_watch::epoch(),
             held: None,
             asked_by_person: false,
+            parked: None,
         });
         if fresh {
             // A new episode: the backoff and the one fleet retry start over.
@@ -373,6 +410,7 @@ impl Local {
             network: crate::tmux_snapshot::connection::network_watch::epoch(),
             held: None,
             asked_by_person: false,
+            parked: None,
         });
         self.reconnect_retry(failure)
     }
@@ -452,7 +490,43 @@ impl Local {
             rebind.selected = pane.to_owned();
         }
     }
-    /// The Retry button: try now instead of waiting out the backoff.
+    /// ssh refused the machine: no try is due until a person's Retry
+    /// (`blocked.rs`). The session stays on screen with `words`.
+    pub(super) fn reconnect_park(&mut self, words: &'static str) -> Result<(), Error> {
+        let Some(recovery) = self.recovery.as_mut() else {
+            return self.unavailable(words);
+        };
+        recovery.parked = Some(words);
+        recovery.due = None;
+        recovery.held = None;
+        // The next try looks the machine up again from the start.
+        recovery.rediscover_owner = true;
+        self.stage = None;
+        self.submitted = false;
+        self.state.status = words.into();
+        self.publish()
+    }
+    /// A person's Retry, which also ends a parked recovery's wait.
+    pub(super) fn reconnect_asked(&mut self, request: u64) -> Result<(), Error> {
+        if request == self.state.request {
+            self.reconnect_unpark()?;
+        }
+        self.reconnect_now(request)
+    }
+    /// Ends a parked recovery's wait: a try is due now. By itself that is not
+    /// a person's try, which alone may open panes the daemon holds.
+    pub(super) fn reconnect_unpark(&mut self) -> Result<(), Error> {
+        if let Some(recovery) = self.recovery.as_mut()
+            && recovery.parked.take().is_some()
+        {
+            recovery.attempts = 0;
+            recovery.due = Some(Instant::now());
+            self.state.status = RECONNECTING.into();
+            self.publish()?;
+        }
+        Ok(())
+    }
+    /// Try now instead of waiting out the backoff.
     pub(super) fn reconnect_now(&mut self, request: u64) -> Result<(), Error> {
         if request != self.state.request {
             return Ok(());

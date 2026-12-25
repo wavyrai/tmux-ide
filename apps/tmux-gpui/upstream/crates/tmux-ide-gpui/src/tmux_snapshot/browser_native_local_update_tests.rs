@@ -147,7 +147,7 @@ fn a_new_daemon_slow_to_serve_its_catalog_is_retried_with_a_capped_backoff() {
         rediscover(&mut local);
     }
     assert_eq!(local.state.status, RECONNECTING);
-    assert!(waited > Duration::from_secs(150), "{waited:?}");
+    assert!(waited > Duration::from_secs(90), "{waited:?}");
     // The daemon came up: the same session is listed and reopened.
     new_daemon_lists(&mut local, &target);
     assert!(local.reconnect_catalog().unwrap());
@@ -199,7 +199,7 @@ fn a_listed_session_that_keeps_failing_to_open_is_retried_at_the_cap() {
             .reconnect_retry(Failure::of(&E::RequestStatus(500)))
             .unwrap();
         let wait = local.recovery.as_ref().unwrap().due.unwrap() - Instant::now();
-        assert!(cycles < 6 || wait > Duration::from_millis(4900), "{wait:?}");
+        assert!(cycles < 6 || wait > Duration::from_millis(2400), "{wait:?}");
         rediscover(&mut local);
         cycles += 1;
     }

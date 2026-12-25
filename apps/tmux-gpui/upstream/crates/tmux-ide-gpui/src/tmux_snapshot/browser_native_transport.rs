@@ -144,6 +144,7 @@ fn navigates(command: &Command) -> bool {
             | Command::Session { .. }
             | Command::Machine { .. }
             | Command::Refresh { .. }
+            | Command::UseMachine { .. }
             | Command::SessionTab { .. }
             | Command::SessionHistory { .. }
             | Command::FleetSession { .. }

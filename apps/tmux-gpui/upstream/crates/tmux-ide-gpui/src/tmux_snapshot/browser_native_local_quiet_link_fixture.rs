@@ -70,6 +70,7 @@ pub(in crate::tmux_snapshot) fn window(session: bool) -> (Local, mpsc::Receiver<
         recovery: None,
         flap: Default::default(),
         empty_open: Default::default(),
+        sign_ins: Default::default(),
         home: Default::default(),
         background_fleet: Default::default(),
         registry: Default::default(),

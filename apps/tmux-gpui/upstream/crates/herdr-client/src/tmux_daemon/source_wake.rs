@@ -39,10 +39,17 @@ fn every_route() -> Vec<SharedRoute> {
     ROUTES
         .lock()
         .map(|routes| {
-            routes
-                .iter()
-                .filter_map(|(_, route)| route.upgrade())
-                .collect()
+            let mut every: Vec<SharedRoute> = Vec::new();
+            for route in routes.iter().filter_map(|(_, route)| route.upgrade()) {
+                // One route stands there under several names.
+                if !every
+                    .iter()
+                    .any(|known| std::sync::Arc::ptr_eq(known, &route))
+                {
+                    every.push(route);
+                }
+            }
+            every
         })
         .unwrap_or_default()
 }
@@ -178,4 +185,4 @@ fn probe_route(slot: &RouteSlot, limit: Duration) -> Probed {
 }
 #[cfg(test)]
 #[path = "source_wake_tests.rs"]
-mod tests;
+pub(super) mod tests;

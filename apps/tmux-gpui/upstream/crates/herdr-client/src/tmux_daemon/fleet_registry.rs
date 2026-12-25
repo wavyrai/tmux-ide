@@ -220,6 +220,23 @@ impl FleetRegistry {
             })
             .collect())
     }
+    /// A person read on this machine's row that the machine `environment`
+    /// answers there, and uses it: the retry that follows takes that one, and
+    /// no other. An old row's incarnation accepts nothing.
+    pub fn accept_machine(
+        &self,
+        id: &str,
+        expected: uuid::Uuid,
+        environment: &str,
+    ) -> Result<bool, FleetRegistryError> {
+        match self.routes.get(id) {
+            // The last source of this name knows of the refusal.
+            Some(route) if self.current(id, expected) => {
+                Ok(route.binding.source()?.accept_machine(environment))
+            }
+            _ => Ok(false),
+        }
+    }
     /// Explicit recovery after the caller rereads the local registry. Retire the
     /// captured transport and discovery state before issuing any new catalog IO.
     /// An old row's incarnation cannot reset a replacement route.

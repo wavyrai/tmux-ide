@@ -28,6 +28,8 @@ struct Control {
     machine: String,
     incarnation: uuid::Uuid,
     retry: bool,
+    /// The machine a retry takes, when a person read that it answered.
+    accept: Option<String>,
     selected: bool,
 }
 #[cfg(unix)]
@@ -40,6 +42,8 @@ pub(super) struct Gate {
     catalogs: BTreeMap<String, FleetCatalog>,
     agent_groups: BTreeMap<String, bool>,
     failed: BTreeSet<String>,
+    /// Why a failed machine failed, for its row (#935, #936).
+    reasons: BTreeMap<String, fleet::Diagnostic>,
     selections: BTreeMap<String, Selection>,
     pending: Option<(u64, String, CatalogTarget)>,
     conflict: bool,
@@ -138,6 +142,7 @@ impl Gate {
                 .retain(|id, _| self.labels.get(id).map(|v| v.1) == labels.get(id).map(|v| v.1));
             self.failed
                 .retain(|id| self.labels.get(id).map(|v| v.1) == labels.get(id).map(|v| v.1));
+            self.reasons.retain(|id, _| self.failed.contains(id));
             self.selections.retain(|_, selection| {
                 labels
                     .get(&selection.machine)
@@ -180,6 +185,7 @@ impl Gate {
         self.catalogs.clear();
         self.agent_groups.clear();
         self.failed.clear();
+        self.reasons.clear();
         self.selections.clear();
         #[cfg(unix)]
         if let Some(registry) = &mut self.registry {
@@ -219,6 +225,7 @@ impl Gate {
         match event.result {
             Ok(catalog) => {
                 self.recovery.success(&event.route_id, Instant::now());
+                self.reasons.remove(&event.route_id);
                 let recovered = self.failed.remove(&event.route_id);
                 if self.catalogs.get(&event.route_id) == Some(&catalog) {
                     return recovered;
@@ -229,8 +236,34 @@ impl Gate {
             Err(error) => {
                 self.recovery
                     .failed(&event.route_id, event.incarnation, &error, Instant::now());
-                self.failed.insert(event.route_id)
+                let explained = match fleet::Diagnostic::of(&error) {
+                    Some(reason) => {
+                        self.reasons.insert(event.route_id.clone(), reason.clone()) != Some(reason)
+                    }
+                    None => self.reasons.remove(&event.route_id).is_some(),
+                };
+                self.failed.insert(event.route_id) || explained
             }
+        }
+    }
+    /// The machines in the background that refused the sign-in.
+    fn sign_ins_refused(&self) -> impl Iterator<Item = (&String, uuid::Uuid)> {
+        (self.reasons.iter())
+            .filter(|(id, reason)| {
+                reason.sign_in() && self.failed.contains(*id) && !self.disconnected.contains(*id)
+            })
+            .filter_map(|(id, _)| Some((id, self.labels.get(id)?.1)))
+    }
+    pub(super) fn sign_in_refused(&self) -> bool {
+        self.sign_ins_refused().next().is_some()
+    }
+    /// One try of each now (`blocked::sign_in_tick`).
+    pub(super) fn retry_sign_ins(&mut self) {
+        let refused: Vec<_> = (self.sign_ins_refused())
+            .map(|(id, incarnation)| (id.clone(), incarnation))
+            .collect();
+        for (id, incarnation) in refused {
+            self.recovery.once(&id, incarnation, Instant::now());
         }
     }
     pub(super) fn agent_group(&self, machine: &str) -> Option<bool> {
@@ -261,6 +294,9 @@ impl Gate {
                 .recovery
                 .away(id)
                 .filter(|_| !self.disconnected.contains(id));
+            if self.failed.contains(id) && !self.disconnected.contains(id) {
+                group.diagnostic = self.reasons.get(id).cloned();
+            }
             groups.insert(id.clone(), group);
         }
         let mut identities = Vec::new();
@@ -366,23 +402,30 @@ impl Gate {
             {
                 let retry = group.state == fleet::Phase::Disconnected;
                 if retry || group.id != "local" {
-                    let control = Control {
+                    let control = |accept| Control {
                         machine: group.id.clone(),
                         incarnation: *incarnation,
                         retry,
+                        accept,
                         selected: false,
                     };
-                    let token = previous_controls
-                        .iter()
-                        .find(|(_, old)| **old == control)
-                        .map(|(token, _)| token.clone())
-                        .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+                    let mut token = |control: Control| {
+                        let token = previous_controls
+                            .iter()
+                            .find(|(_, old)| **old == control)
+                            .map(|(token, _)| token.clone())
+                            .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+                        self.controls.insert(token.clone(), control);
+                        token
+                    };
+                    let shown = Some(token(control(None)));
                     if retry {
-                        group.retry = Some(token.clone());
+                        let other = group.diagnostic.as_ref().and_then(|d| d.other_machine());
+                        group.accept = other.map(|other| token(control(Some(other.to_owned()))));
+                        group.retry = shown;
                     } else {
-                        group.disconnect = Some(token.clone());
+                        group.disconnect = shown;
                     }
-                    self.controls.insert(token, control);
                 }
             }
             if group.id == selected
@@ -394,6 +437,7 @@ impl Gate {
                     machine: selected.into(),
                     incarnation: self.selected_epoch,
                     retry: false,
+                    accept: None,
                     selected: true,
                 };
                 let token = previous_controls
@@ -430,6 +474,7 @@ fn group(
         diagnostic: None,
         conflict: false,
         retry: None,
+        accept: None,
         disconnect: None,
         away: None,
         omitted_sessions: 0,
@@ -497,12 +542,13 @@ fn group(
 }
 impl Local {
     pub(super) fn fleet_control(&mut self, command: Command) -> Result<(), Error> {
-        let (request, token, retry) = match command {
-            Command::FleetRetry { request, retry } => (request, retry, true),
+        let (request, token, retry, accepts) = match command {
+            Command::FleetRetry { request, retry } => (request, retry, true, false),
+            Command::FleetUseMachine { request, accept } => (request, accept, true, true),
             Command::FleetDisconnect {
                 request,
                 disconnect,
-            } => (request, disconnect, false),
+            } => (request, disconnect, false, false),
             _ => return Ok(()),
         };
         let refreshing = matches!(self.stage, Some(Stage::Machines { change: None }));
@@ -518,7 +564,7 @@ impl Local {
             .background_fleet
             .controls
             .get(&token)
-            .filter(|c| c.retry == retry)
+            .filter(|c| c.retry == retry && c.accept.is_some() == accepts)
             .cloned()
         else {
             return Ok(());
@@ -562,6 +608,9 @@ impl Local {
                 .lock()
                 .map_err(|_| Error::Invalid("fleet owner closed"))?;
             let changed = if control.retry {
+                if let Some(other) = &control.accept {
+                    registry.accept_machine(&control.machine, control.incarnation, other)?;
+                }
                 registry.retry(&control.machine, control.incarnation)?
             } else {
                 registry.disconnect(&control.machine, control.incarnation)?

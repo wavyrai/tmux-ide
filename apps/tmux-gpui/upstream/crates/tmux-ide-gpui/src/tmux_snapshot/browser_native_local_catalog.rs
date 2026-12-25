@@ -155,6 +155,7 @@ impl Local {
                 diagnostic: None,
                 conflict: false,
                 retry: None,
+                accept: None,
                 disconnect: None,
                 away: None,
                 omitted_sessions: 0,

@@ -62,6 +62,7 @@ fn fixture() -> Local {
         recovery: None,
         flap: Default::default(),
         empty_open: Default::default(),
+        sign_ins: Default::default(),
         home: Default::default(),
         background_fleet: Default::default(),
         registry: Default::default(),

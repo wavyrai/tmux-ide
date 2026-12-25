@@ -30,9 +30,9 @@ fn failures_are_classified_without_remote_diagnostics() {
         let tunnel = Tunnel::spawn_command(shell(script), 1234).unwrap();
         let error = wait_exit(&tunnel);
         if host_key {
-            assert!(matches!(error, TunnelError::HostKey));
+            assert!(matches!(error, TunnelError::HostKey(_)));
         } else {
-            assert!(matches!(error, TunnelError::Authentication));
+            assert!(matches!(error, TunnelError::Authentication(_)));
         }
         assert!(!format!("{error:?}").contains("secret"));
         tunnel.shutdown().unwrap();
@@ -228,7 +228,7 @@ fn the_guard_passes_on_the_forwards_exit_and_stderr() {
         1234,
     )
     .unwrap();
-    assert!(matches!(wait_exit(&tunnel), TunnelError::HostKey));
+    assert!(matches!(wait_exit(&tunnel), TunnelError::HostKey(_)));
     tunnel.shutdown().unwrap();
 }
 
