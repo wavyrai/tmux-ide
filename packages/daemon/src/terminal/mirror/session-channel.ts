@@ -116,6 +116,7 @@ import {
   buildNativeWindowLinkPaneSelectGuard,
   classifyNativeWindowLinkGuardResult,
 } from "../../lib/tmux-window-link-guard.ts";
+import { LeftPanes, pausePanesCommand } from "./unviewed-panes.ts";
 import { FlowLedger } from "./flow-ledger.ts";
 import { requestFleetFactsRead } from "../../command-center/fleet-facts-trigger.ts";
 import { PaneFeed, captureLinesFromAnsiBytes, parseCursorProbe } from "./pane-feed.ts";
@@ -153,6 +154,9 @@ const NATIVE_CLIENT_NOTIFICATIONS = new Set([
 const NATIVE_CLIENT_SUBSCRIPTION = "tmux-ide-native-clients";
 /** #979: an `@agent_state` change on any pane of the session. */
 export const AGENT_STATE_SUBSCRIPTION = "tmux-ide-agent-state";
+/** #1062: what a pane's name comes from; an unviewed pane sends no output that
+ *  would make the channel read it again. */
+const PANE_NAME_SUBSCRIPTION = "tmux-ide-pane-name";
 
 const SYNC_DEBOUNCE_MS = 40;
 /** Foreground-command labels follow output, but never turn a busy pane into a probe loop. */
@@ -331,6 +335,8 @@ export interface SessionChannelOptions {
    *  cancel function. */
   scheduleSync?: (callback: () => void, delayMs: number) => () => void;
   scheduleRecovery?: (callback: () => void, delayMs: number) => () => void;
+  /** Timer for the wait before a left pane is paused — injectable for tests. */
+  scheduleUnviewedPause?: (callback: () => void, delayMs: number) => () => void;
   recoveryNowMs?: () => number;
   generateAtomicHookNonce?: () => string;
   internalReadHookEmission?: (
@@ -607,6 +613,7 @@ export class SessionChannel {
   private readonly snapshotQueue = new Map<string, RecoveryRecord>();
   private snapshotActive: SnapshotLease | null = null;
   private readonly observedPaused = new Set<string>();
+  private readonly leftPanes: LeftPanes<PaneRecord>;
   private readonly outputOrdinals = new Map<string, number>();
   /**
    * Output that arrives while a window's layout change waits for its border
@@ -798,6 +805,10 @@ export class SessionChannel {
           }
         : undefined,
     });
+    this.leftPanes = new LeftPanes(
+      (panes) => this.pauseUnviewed(panes),
+      opts.scheduleUnviewedPause,
+    );
     this.discovery = new SessionDescriptorDiscovery({
       query: () =>
         this.io.request(
@@ -840,6 +851,9 @@ export class SessionChannel {
     this.io.send("refresh-client -B 'tmux-ide-scroll-on-clear:%*:#{scroll-on-clear}'");
     // #979: an agent's hook stamps @agent_state; the fleet observer reads at once.
     this.io.send(`refresh-client -B '${AGENT_STATE_SUBSCRIPTION}:%*:#{@agent_state}'`);
+    this.io.send(
+      `refresh-client -B '${PANE_NAME_SUBSCRIPTION}:%*:#{pane_title} #{pane_current_command}'`,
+    );
     if (this.opts.onNativeClientActivity || this.opts.onNativeClientPresence) {
       // tmux does not guarantee `%client-attached` is broadcast to an
       // existing control client. A format subscription is the documented,
@@ -1252,7 +1266,9 @@ export class SessionChannel {
       closed: false,
     };
     sub.feed.abortCurrent();
+    const firstViewer = pane.subs.size === 0;
     pane.subs.add(sub);
+    this.leftPanes.returned(pane);
     // A paused pane gains an unfrozen watcher: release the park before the
     // seed so the capture reflects a flowing pane.
     const recoveryReason = this.ledger.isRequested(pane.runtimeId)
@@ -1260,11 +1276,14 @@ export class SessionChannel {
       : this.ledger.isBackpressured(pane.runtimeId)
         ? "backpressure"
         : null;
+    // The request ends with the first viewer, not with a capture that may fail:
+    // recovery must not leave a viewed pane paused as asked for.
+    this.ledger.clearRequest(pane.runtimeId);
     if (recoveryReason)
       this.beginRecovery(
         pane,
         recoveryReason,
-        recoveryReason === "backpressure" ? "backpressure" : "resume",
+        recoveryReason === "backpressure" ? "backpressure" : firstViewer ? "open" : "resume",
       );
     else this.reseedPlain(sub, "open");
     this.emitLayoutSnapshot(sub);
@@ -1661,6 +1680,7 @@ export class SessionChannel {
     this.cancelSync = null;
     for (const runtime of [...this.recoveries.keys()]) this.cancelRecovery(runtime);
     this.discovery.dispose();
+    this.leftPanes.dispose();
     this.input.flush();
     this.opts.ownedViewer?.dispose();
     for (const pane of this.panesByRuntime.values()) {
@@ -1937,11 +1957,6 @@ export class SessionChannel {
       this.beginRecovery(sub.pane, "requested", "resume");
     else this.reseedPlain(sub, "resume");
     this.recoverSticky();
-  }
-
-  private continuePane(runtime: string): void {
-    this.io.send(`refresh-client -A '${runtime}:continue'`);
-    this.ledger.noteContinued(runtime);
   }
 
   private scheduleRecovery(callback: () => void, delayMs: number): () => void {
@@ -3149,12 +3164,29 @@ export class SessionChannel {
       this.retrySnapshot(activeRecovery);
     if ([...pane.subs].every((candidate) => candidate.closed || candidate.frozen))
       this.cancelRecovery(pane.runtimeId);
-    // Ticket return on departure: a pane parked by a now-gone subscriber must
-    // not stay paused forever.
-    if (pane.subs.size === 0 && this.ledger.isRequested(pane.runtimeId)) {
-      this.ledger.clearRequest(pane.runtimeId);
-      this.continuePane(pane.runtimeId);
-    }
+    if (!this.isViewed(pane)) this.leftPanes.left(pane);
+  }
+
+  private isViewed(pane: PaneRecord): boolean {
+    for (const sub of pane.subs) if (!sub.closed && !sub.frozen) return true;
+    return false;
+  }
+
+  /**
+   * Stop the output of panes nobody views (#1062). They stay paused until a
+   * viewer's capture continues them. The pause is sent even when the ledger
+   * has it: a recovery its last viewer left may have continued the pane. A
+   * pane whose pause tmux refuses keeps sending, as before.
+   */
+  private pauseUnviewed(panes: readonly PaneRecord[]): void {
+    if (this.disposed) return;
+    const due = panes.filter(
+      (pane) => this.panesByRuntime.get(pane.runtimeId) === pane && !this.isViewed(pane),
+    );
+    if (due.length === 0) return;
+    // Before the command: tmux's own %pause must read as asked for.
+    for (const pane of due) this.ledger.requestPause(pane.runtimeId);
+    this.io.send(pausePanesCommand(due.map((pane) => pane.runtimeId)));
   }
 
   // ── Notifications (channel order is the invariant) ──────────────────────
@@ -3183,6 +3215,12 @@ export class SessionChannel {
       // tmux reports an empty value for every new pane, before its semantic
       // stamp: that waits like the window notice (#1034). A state reads at once.
       requestFleetFactsRead(/ :\s*\S/u.test(rest) ? "now" : "next-poll");
+      return;
+    }
+    if (name === "subscription-changed" && rest.startsWith(`${PANE_NAME_SUBSCRIPTION} `)) {
+      // A viewed pane's output already has its name read again.
+      const pane = this.panesByRuntime.get(/^\S+ \S+ \S+ \S+ (%[0-9]+) /u.exec(rest)?.[1] ?? "");
+      if (!pane || !this.isViewed(pane)) this.scheduleSync();
       return;
     }
     if (
@@ -4515,6 +4553,11 @@ export class SessionChannel {
       degraded: diagnostic.degraded,
     }));
     this.degraded = reconciliation.degraded;
+    this.pauseUnviewed(
+      [...this.panesByRuntime.values()].filter(
+        (pane) => !this.ledger.isRequested(pane.runtimeId) && !this.leftPanes.isWaiting(pane),
+      ),
+    );
     /*
      * Re-emit every window's layout now that panes carry semantic identity.
      *

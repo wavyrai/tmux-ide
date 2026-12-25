@@ -34759,6 +34759,70 @@ var init_tmux_window_link_guard = __esm({
   }
 });
 
+// packages/daemon/src/terminal/mirror/unviewed-panes.ts
+function pausePanesCommand(runtimePaneIds) {
+  return `refresh-client${runtimePaneIds.map((pane) => ` -A '${pane}:pause'`).join("")}`;
+}
+var UNVIEWED_PAUSE_AFTER_MS, unrefTimer, LeftPanes;
+var init_unviewed_panes = __esm({
+  "packages/daemon/src/terminal/mirror/unviewed-panes.ts"() {
+    "use strict";
+    UNVIEWED_PAUSE_AFTER_MS = 1e4;
+    unrefTimer = (callback, delayMs) => {
+      const timer = setTimeout(callback, delayMs);
+      timer.unref?.();
+      return () => clearTimeout(timer);
+    };
+    LeftPanes = class {
+      #waiting = /* @__PURE__ */ new Map();
+      #batch = null;
+      #pause;
+      #schedule;
+      constructor(pause, schedule = unrefTimer) {
+        this.#pause = pause;
+        this.#schedule = schedule;
+      }
+      /** The pane has no viewer from now on; an earlier wait starts again. */
+      left(pane) {
+        this.returned(pane);
+        if (!this.#batch) {
+          const panes2 = /* @__PURE__ */ new Set();
+          const cancel2 = this.#schedule(() => {
+            const due = [...panes2];
+            for (const candidate of due) this.#waiting.delete(candidate);
+            if (due.length > 0) this.#pause(due);
+          }, UNVIEWED_PAUSE_AFTER_MS);
+          const batch = { panes: panes2, cancel: cancel2 };
+          this.#batch = batch;
+          queueMicrotask(() => {
+            if (this.#batch === batch) this.#batch = null;
+          });
+        }
+        const { panes, cancel } = this.#batch;
+        panes.add(pane);
+        this.#waiting.set(pane, () => {
+          panes.delete(pane);
+          if (panes.size === 0) {
+            cancel();
+            if (this.#batch?.panes === panes) this.#batch = null;
+          }
+        });
+      }
+      returned(pane) {
+        const forget = this.#waiting.get(pane);
+        this.#waiting.delete(pane);
+        forget?.();
+      }
+      isWaiting(pane) {
+        return this.#waiting.has(pane);
+      }
+      dispose() {
+        for (const pane of [...this.#waiting.keys()]) this.returned(pane);
+      }
+    };
+  }
+});
+
 // packages/daemon/src/terminal/mirror/flow-ledger.ts
 var FlowLedger;
 var init_flow_ledger = __esm({
@@ -35186,7 +35250,7 @@ function defaultMirrorPaneId() {
 function defaultMirrorWindowId() {
   return `window.mirror.${randomBytes3(8).toString("hex")}`;
 }
-var TMUX_SERVER_HOSTNAME, STRUCTURAL_NOTIFICATIONS, NATIVE_CLIENT_NOTIFICATIONS, NATIVE_CLIENT_SUBSCRIPTION, AGENT_STATE_SUBSCRIPTION, SYNC_DEBOUNCE_MS, DISPLAY_NAME_SYNC_INTERVAL_MS, RECOVERY_COMMAND_DEADLINE_MS, RECOVERY_NO_PROGRESS_DEADLINE_MS, RECOVERY_ABSOLUTE_DEADLINE_MS, RECOVERY_MAX_ATTEMPTS, LAYOUT_HOLD_PANE_MAX_BYTES, LAYOUT_HOLD_PANE_MAX_RECORDS, RECOVERY_HOLD_AFTER_FAILURES, RECOVERY_HOLD_BASE_MS, RECOVERY_HOLD_MAX_MS, MAX_QUEUED_SNAPSHOTS, RECOVERY_CAPTURE_MAX_BYTES, RECOVERY_CAPTURE_MAX_LINES, RECOVERY_CURSOR_MAX_BYTES, NATIVE_SEED_FALLBACK_COLS, NATIVE_HISTORY_PIECE_LIMITS, RECOVERY_CURSOR_PROBE_FORMAT, FAILED_RESEED_RESULT, SplitLayoutPublicationPending, SessionChannel;
+var TMUX_SERVER_HOSTNAME, STRUCTURAL_NOTIFICATIONS, NATIVE_CLIENT_NOTIFICATIONS, NATIVE_CLIENT_SUBSCRIPTION, AGENT_STATE_SUBSCRIPTION, PANE_NAME_SUBSCRIPTION, SYNC_DEBOUNCE_MS, DISPLAY_NAME_SYNC_INTERVAL_MS, RECOVERY_COMMAND_DEADLINE_MS, RECOVERY_NO_PROGRESS_DEADLINE_MS, RECOVERY_ABSOLUTE_DEADLINE_MS, RECOVERY_MAX_ATTEMPTS, LAYOUT_HOLD_PANE_MAX_BYTES, LAYOUT_HOLD_PANE_MAX_RECORDS, RECOVERY_HOLD_AFTER_FAILURES, RECOVERY_HOLD_BASE_MS, RECOVERY_HOLD_MAX_MS, MAX_QUEUED_SNAPSHOTS, RECOVERY_CAPTURE_MAX_BYTES, RECOVERY_CAPTURE_MAX_LINES, RECOVERY_CURSOR_MAX_BYTES, NATIVE_SEED_FALLBACK_COLS, NATIVE_HISTORY_PIECE_LIMITS, RECOVERY_CURSOR_PROBE_FORMAT, FAILED_RESEED_RESULT, SplitLayoutPublicationPending, SessionChannel;
 var init_session_channel = __esm({
   "packages/daemon/src/terminal/mirror/session-channel.ts"() {
     "use strict";
@@ -35206,6 +35270,7 @@ var init_session_channel = __esm({
     init_live_session_identity();
     init_window_link_authority();
     init_tmux_window_link_guard();
+    init_unviewed_panes();
     init_flow_ledger();
     init_fleet_facts_trigger();
     init_pane_feed();
@@ -35230,6 +35295,7 @@ var init_session_channel = __esm({
     ]);
     NATIVE_CLIENT_SUBSCRIPTION = "tmux-ide-native-clients";
     AGENT_STATE_SUBSCRIPTION = "tmux-ide-agent-state";
+    PANE_NAME_SUBSCRIPTION = "tmux-ide-pane-name";
     SYNC_DEBOUNCE_MS = 40;
     DISPLAY_NAME_SYNC_INTERVAL_MS = 750;
     RECOVERY_COMMAND_DEADLINE_MS = 500;
@@ -35335,6 +35401,7 @@ var init_session_channel = __esm({
       snapshotQueue = /* @__PURE__ */ new Map();
       snapshotActive = null;
       observedPaused = /* @__PURE__ */ new Set();
+      leftPanes;
       outputOrdinals = /* @__PURE__ */ new Map();
       /**
        * Output that arrives while a window's layout change waits for its border
@@ -35481,6 +35548,10 @@ var init_session_channel = __esm({
             );
           } : void 0
         });
+        this.leftPanes = new LeftPanes(
+          (panes) => this.pauseUnviewed(panes),
+          opts.scheduleUnviewedPause
+        );
         this.discovery = new SessionDescriptorDiscovery({
           query: () => this.io.request(
             `list-panes -s -t "${this.opts.session}" -F "${SESSION_PANE_DESCRIPTOR_FORMAT}"`
@@ -35515,6 +35586,9 @@ var init_session_channel = __esm({
         this.io.send("refresh-client -B 'tmux-ide-pane-history:%*:#{history_size}'");
         this.io.send("refresh-client -B 'tmux-ide-scroll-on-clear:%*:#{scroll-on-clear}'");
         this.io.send(`refresh-client -B '${AGENT_STATE_SUBSCRIPTION}:%*:#{@agent_state}'`);
+        this.io.send(
+          `refresh-client -B '${PANE_NAME_SUBSCRIPTION}:%*:#{pane_title} #{pane_current_command}'`
+        );
         if (this.opts.onNativeClientActivity || this.opts.onNativeClientPresence) {
           this.io.send(`refresh-client -B '${NATIVE_CLIENT_SUBSCRIPTION}::#{session_attached}'`);
         }
@@ -35805,13 +35879,16 @@ var init_session_channel = __esm({
           closed: false
         };
         sub.feed.abortCurrent();
+        const firstViewer = pane.subs.size === 0;
         pane.subs.add(sub);
+        this.leftPanes.returned(pane);
         const recoveryReason = this.ledger.isRequested(pane.runtimeId) ? "requested" : this.ledger.isBackpressured(pane.runtimeId) ? "backpressure" : null;
+        this.ledger.clearRequest(pane.runtimeId);
         if (recoveryReason)
           this.beginRecovery(
             pane,
             recoveryReason,
-            recoveryReason === "backpressure" ? "backpressure" : "resume"
+            recoveryReason === "backpressure" ? "backpressure" : firstViewer ? "open" : "resume"
           );
         else this.reseedPlain(sub, "open");
         this.emitLayoutSnapshot(sub);
@@ -36108,6 +36185,7 @@ var init_session_channel = __esm({
         this.cancelSync = null;
         for (const runtime of [...this.recoveries.keys()]) this.cancelRecovery(runtime);
         this.discovery.dispose();
+        this.leftPanes.dispose();
         this.input.flush();
         this.opts.ownedViewer?.dispose();
         for (const pane of this.panesByRuntime.values()) {
@@ -36321,10 +36399,6 @@ var init_session_channel = __esm({
           this.beginRecovery(sub.pane, "requested", "resume");
         else this.reseedPlain(sub, "resume");
         this.recoverSticky();
-      }
-      continuePane(runtime) {
-        this.io.send(`refresh-client -A '${runtime}:continue'`);
-        this.ledger.noteContinued(runtime);
       }
       scheduleRecovery(callback, delayMs) {
         if (this.opts.scheduleRecovery) return this.opts.scheduleRecovery(callback, delayMs);
@@ -37302,10 +37376,26 @@ var init_session_channel = __esm({
           this.retrySnapshot(activeRecovery);
         if ([...pane.subs].every((candidate) => candidate.closed || candidate.frozen))
           this.cancelRecovery(pane.runtimeId);
-        if (pane.subs.size === 0 && this.ledger.isRequested(pane.runtimeId)) {
-          this.ledger.clearRequest(pane.runtimeId);
-          this.continuePane(pane.runtimeId);
-        }
+        if (!this.isViewed(pane)) this.leftPanes.left(pane);
+      }
+      isViewed(pane) {
+        for (const sub of pane.subs) if (!sub.closed && !sub.frozen) return true;
+        return false;
+      }
+      /**
+       * Stop the output of panes nobody views (#1062). They stay paused until a
+       * viewer's capture continues them. The pause is sent even when the ledger
+       * has it: a recovery its last viewer left may have continued the pane. A
+       * pane whose pause tmux refuses keeps sending, as before.
+       */
+      pauseUnviewed(panes) {
+        if (this.disposed) return;
+        const due = panes.filter(
+          (pane) => this.panesByRuntime.get(pane.runtimeId) === pane && !this.isViewed(pane)
+        );
+        if (due.length === 0) return;
+        for (const pane of due) this.ledger.requestPause(pane.runtimeId);
+        this.io.send(pausePanesCommand(due.map((pane) => pane.runtimeId)));
       }
       // ── Notifications (channel order is the invariant) ──────────────────────
       observeSnapshotMetadata(pane, cursorLine) {
@@ -37322,6 +37412,11 @@ var init_session_channel = __esm({
         }
         if (name === "subscription-changed" && rest.startsWith(`${AGENT_STATE_SUBSCRIPTION} `)) {
           requestFleetFactsRead(/ :\s*\S/u.test(rest) ? "now" : "next-poll");
+          return;
+        }
+        if (name === "subscription-changed" && rest.startsWith(`${PANE_NAME_SUBSCRIPTION} `)) {
+          const pane = this.panesByRuntime.get(/^\S+ \S+ \S+ \S+ (%[0-9]+) /u.exec(rest)?.[1] ?? "");
+          if (!pane || !this.isViewed(pane)) this.scheduleSync();
           return;
         }
         if (name === "subscription-changed" && (rest.startsWith("tmux-ide-browser-icon ") || rest.startsWith("tmux-ide-reader ") || rest.startsWith("tmux-ide-chat ") || rest.startsWith("tmux-ide-browser-kind "))) {
@@ -38321,6 +38416,11 @@ var init_session_channel = __esm({
           degraded: diagnostic4.degraded
         }));
         this.degraded = reconciliation.degraded;
+        this.pauseUnviewed(
+          [...this.panesByRuntime.values()].filter(
+            (pane) => !this.ledger.isRequested(pane.runtimeId) && !this.leftPanes.isWaiting(pane)
+          )
+        );
         if (publish) {
           for (const runtimeId of this.layoutByWindow.keys()) this.emitLayout(runtimeId);
           this.emitLayoutAuthority();
