@@ -41,6 +41,8 @@ usvg.workspace                 = true
 base64.workspace               = true
 
 [dev-dependencies]
+# Reads the app's own source for the spacing check (src/lattice/source.rs).
+proc-macro2.workspace = true
 tungstenite.workspace = true
 gpui = { features = ["test-support"], workspace = true }
 

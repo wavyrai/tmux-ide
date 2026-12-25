@@ -17,6 +17,7 @@ mod gpui_fresh_tests;
 mod gpui_isolated_reuse_tests;
 mod icons;
 mod input;
+mod lattice;
 mod notifications;
 mod plural;
 mod search_input;

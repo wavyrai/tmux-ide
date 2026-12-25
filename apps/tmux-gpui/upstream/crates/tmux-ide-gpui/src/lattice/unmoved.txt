@@ -1,0 +1,431 @@
+# Spacing that #1028 still has to move onto the names in src/lattice.rs: a
+# file, then how often it has each value. Only ever shorten this list; the test
+# in check.rs fails on new spacing and on an entry that is already fixed.
+
+chat_kit/composer.rs
+  1 .gap(px(4.))
+  1 .gap(px(6.))
+  2 .gap(px(8.))
+  1 .ml(px(4.))
+  1 .pb(px(12.))
+  1 .pl(px(12.))
+  1 .pl(px(7.))
+  1 .pr(px(8.))
+  1 .pr(px(9.))
+  1 .pr(px(REMOVE / 2.))
+  1 .pt(px(REMOVE / 2.))
+  1 .px(px(12.))
+  1 .py(px(8.))
+
+chat_kit/gallery.rs
+  1 .gap(px(1.))
+  1 .gap(px(10.))
+  1 .gap(px(18.))
+  1 .gap(px(5.))
+  3 .gap(px(6.))
+  1 .gap(px(8.))
+  1 .mb(px(4.))
+  1 .mt(px(14.))
+  1 .mt(px(22.))
+  1 .p(px(24.))
+  1 .p(px(8.))
+  2 .px(px(8.))
+
+chat_kit/header.rs
+  1 .gap(px(3.))
+  1 .gap(px(5.))
+  2 .gap(px(6.))
+  2 .gap(px(8.))
+  1 .ml(px(4.))
+  1 .mt(px(24.))
+  1 .p(px(4.))
+  2 .px(px(10.))
+  1 .px(px(6.))
+  1 .px(px(8.))
+  1 .snap_to_window_with_margin(px(8.))
+
+chat_kit/not_installed.rs
+  1 .gap(px(12.))
+  3 .gap(px(8.))
+  2 .mt(px(4.))
+  1 .pb(px(60.))
+  1 .pt(px(24.))
+  2 .px(px(10.))
+  1 .px(px(40.))
+  1 .py(px(9.))
+
+chat_kit/pane.rs
+  1 .gap(px(9.))
+  1 .mt(px(10.))
+  1 .mx(px(12.))
+  1 .pb(px(12.))
+  1 .pt(px(14.))
+  1 .px(px(10.))
+  1 .px(px(16.))
+  1 .py(px(8.))
+
+chat_kit/permission.rs
+  1 .gap(px(6.))
+  4 .gap(px(8.))
+  1 .mt(px(26.))
+  1 .p(px(4.))
+  1 .px(px(12.))
+  1 .px(px(4.))
+  2 .px(px(8.))
+  1 .py(px(10.))
+  1 .py(px(6.))
+  1 .snap_to_window_with_margin(px(8.))
+
+chat_kit/playground.rs
+  1 .gap(px(2.))
+  1 .m(px(8.))
+  1 .px(px(10.))
+  1 .px(px(8.))
+  1 .px(px(9.))
+  1 .py(px(4.))
+
+chat_kit/rows.rs
+  1 .gap(px(10.))
+  2 .gap(px(6.))
+  1 .mb(px(7.))
+  1 .pb(px(12.))
+  1 .px(px(11.))
+  1 .py(px(8.))
+
+chat_kit/steps.rs
+  2 .gap(px(4.))
+  1 .gap(px(8.))
+  1 .pl(px(10.))
+  1 .pr(px(8.))
+  1 .px(px(10.))
+
+chat_kit/style.rs
+  1 .gap(px(4.))
+  1 .gap(px(5.))
+  1 .gap(px(6.))
+  1 .px(px(11.))
+  1 .px(px(6.))
+  2 .px(px(7.))
+  1 .px(px(8.))
+  1 .py(px(4.))
+
+search_input.rs
+  1 .px_2()
+  1 .py_1()
+
+terminal_painter.rs
+  1 const SCROLLBAR_INSET = 1.
+
+tmux_snapshot/about.rs
+  1 .gap_0p5()
+  1 .gap_1()
+  1 .gap_2()
+  1 .gap_3()
+  1 .px(px(10.))
+
+tmux_snapshot/agent_indicator.rs
+  1 .gap(px(2.))
+  1 .gap(px(4.))
+  1 .px(px(7.))
+
+tmux_snapshot/browser_toolbar.rs
+  1 .gap(px(bezel_theme::Theme::SPACE / 2.))
+  2 .gap(space)
+  1 .gap_1()
+  1 .p(space)
+  1 .px(px(bezel_theme::Theme::SPACE / 2.))
+
+tmux_snapshot/browser_ui.rs
+  2 .px_2()
+  2 .py_1()
+
+tmux_snapshot/chat.rs
+  1 .gap(px(bezel_theme::Theme::SPACE))
+
+tmux_snapshot/connection.rs
+  2 .gap(px(4.))
+  1 .gap(px(6.))
+  1 .gap(px(8.))
+  2 .gap(px(bezel_theme::Theme::SPACE))
+  1 .mx(px(16.))
+  1 .p(px(bezel_theme::Theme::SPACE * 2.))
+  1 .pb(px(bezel_theme::Theme::SPACE * 3.))
+  1 .px_1()
+  2 .px_2()
+  1 .px_3()
+  1 .py_2()
+
+tmux_snapshot/controls.rs
+  1 .gap(px(CONTENT_GAP))
+  1 .px(px(10.))
+  1 const CONTENT_GAP = 6.
+
+tmux_snapshot/glass_ink.rs
+  1 .gap(px(Theme::SPACE))
+  1 .px(px(8.0))
+  1 .py(px(5.0))
+
+tmux_snapshot/home.rs
+  1 .gap(px(6.))
+  1 .gap(px(SPACE * 1.5))
+  2 .gap(px(SPACE * 2.))
+  1 .gap(px(SPACE))
+  1 .mt(px(SPACE))
+  1 .px(px(8.))
+  1 .py(px(6.))
+  1 const SPACE = bezel_theme::Theme::SPACE
+
+tmux_snapshot/home/agents.rs
+  1 .gap(px(6.))
+  2 .gap(px(SPACE))
+  1 .px(px(SPACE))
+
+tmux_snapshot/home/aside_link.rs
+  1 .px(px(6.))
+  1 const GAP = 20.
+
+tmux_snapshot/home/fleet.rs
+  1 .gap(px(4.))
+  2 .gap(px(6.))
+  2 .gap(px(SPACE))
+  1 .gap(px(aside_link::GAP))
+  2 .pb(px(SPACE))
+  2 .pl(px(ROW_INDENT))
+  1 .pr(px(ROW_GAP))
+  1 .pt(px(SPACE))
+  2 .px(px(10.))
+  1 .px(px(ROW_GAP))
+  1 .px(px(SPACE))
+  1 const ROW_GAP = SPACE * 1.5
+  1 const ROW_INDENT = 36.
+
+tmux_snapshot/home/fleet_rows.rs
+  1 .gap(px(5.))
+  1 .gap(px(6.))
+  3 .gap(px(ROW_GAP))
+  1 .gap(px(SPACE * 1.5))
+  1 .pb(px(4.))
+  1 .pl(px(6.))
+  1 .pr(px(8.))
+  2 .px(px(ROW_GAP))
+
+tmux_snapshot/home/recovery.rs
+  1 .gap(px(SPACE))
+
+tmux_snapshot/new_pane/picker.rs
+  3 .gap_2()
+  2 .gap_3()
+  1 .p_2()
+  1 .p_3()
+  1 .pb_2()
+  1 .pt_1()
+  1 .px(px(EDGE))
+  3 .px_2()
+  1 .py(px(EDGE))
+  3 .py_1()
+
+tmux_snapshot/new_session.rs
+  1 .gap_2()
+  1 .mt_4()
+  1 .p_3()
+  3 .px_2()
+  3 .py_1()
+
+tmux_snapshot/pane_actions.rs
+  2 .gap_2()
+  1 .p_2()
+  1 .px_2()
+  1 .py_1()
+
+tmux_snapshot/pane_actions/menu_render.rs
+  1 .p(px(MENU_PAD))
+  1 const MENU_PAD = 4.
+
+tmux_snapshot/pane_cards.rs
+  1 const GAP = 10.
+  1 const PAD = 10.
+  1 const V_PAD = 4.
+
+tmux_snapshot/pane_chrome.rs
+  1 .gap(px(7.))
+  1 .pr(px(action_width(header, width) + if self.header_mode_visible(header, width) { MODE_WIDTH + 2. } else { 2. }))
+  1 .px(px(if self.card_layout(width).is_some() { super::pane_cards::PAD } else { width.min(4.) }))
+  1 const ACTS_PAD = 6.
+
+tmux_snapshot/pane_close.rs
+  3 .gap(px(8.))
+  1 .mt(px(1.))
+  1 .mt(px(14.))
+  2 .mt(px(6.))
+  1 .pb(px(12.))
+  1 .pt(px(14.))
+  1 .px(px(10.))
+  1 .px(px(14.))
+  1 .snap_to_window_with_margin(px(MARGIN))
+  1 const GAP = 6.
+  1 const MARGIN = 8.
+
+tmux_snapshot/pane_move/view.rs
+  1 .gap_2()
+  1 .gap_3()
+  1 .px_2()
+  1 .px_3()
+  1 .py_1()
+  1 .py_2()
+
+tmux_snapshot/pane_upload.rs
+  1 .mx(px(16.))
+  1 .pb(px(bezel_theme::Theme::SPACE * 3.))
+  1 .px_3()
+  1 .py_2()
+
+tmux_snapshot/picker/machine.rs
+  1 .gap_2()
+  1 .gap_3()
+  1 .px_2()
+  1 .py_1()
+
+tmux_snapshot/picker/machine_edit.rs
+  1 .gap_3()
+  2 .px_2()
+  2 .py_1()
+
+tmux_snapshot/picker/machine_remove.rs
+  1 .gap_3()
+  3 .px_2()
+  3 .py_1()
+
+tmux_snapshot/picker/new_agent.rs
+  3 .gap_2()
+
+tmux_snapshot/picker/render.rs
+  1 .gap(px(14.))
+  1 .gap(px(5.))
+  1 .gap_1()
+  1 .gap_2()
+  1 .pt((viewport.height / 6.).min(px(80.)))
+  1 .pt_2()
+  5 .px_2()
+  5 .py_1()
+
+tmux_snapshot/picker/saved_machines.rs
+  1 .gap_2()
+
+tmux_snapshot/picker/theme_style.rs
+  2 .gap_1()
+  1 .gap_2()
+  1 .gap_3()
+  1 .pb_2()
+  1 .px_2()
+
+tmux_snapshot/port_forwards.rs
+  1 .gap_1()
+  1 .px(px(bezel_theme::Theme::SPACE / 2.))
+
+tmux_snapshot/reader.rs
+  1 .px_2()
+  1 .py_1()
+
+tmux_snapshot/reader/header.rs
+  1 .gap(px(bezel_theme::Theme::SPACE))
+  1 .gap_1()
+  1 .px_2()
+
+tmux_snapshot/reader/view.rs
+  1 .p(px(SIDE))
+  2 .pb_3()
+  1 .px(px(SIDE))
+  1 .py(px(SIDE * 0.75))
+
+tmux_snapshot/remote_copy.rs
+  1 .gap_1()
+  2 .px(px(bezel_theme::Theme::SPACE / 2.))
+
+tmux_snapshot/shell.rs
+  1 .p(px(CONTENT_INSET / 2.))
+  1 const CONTENT_INSET = bezel_theme::Theme::CONTENT_INSET
+
+tmux_snapshot/sidebar.rs
+  1 .gap(px(if tiled { 8. } else { 6. }))
+  1 .mt(px(10.))
+  1 .mt(px(3.))
+  1 .pl(px(if window { indent + 28. } else { indent }))
+  1 .pr_2()
+  1 .py(px(if session || tiled { 5. } else { 3. }))
+
+tmux_snapshot/sidebar/footer.rs
+  1 .m(px(bezel_theme::Theme::SPACE))
+
+tmux_snapshot/sidebar/window.rs
+  1 .mt(space.lead - GAP)
+  1 const GAP = px(2.)
+
+tmux_snapshot/sidebar_view.rs
+  1 .gap(px(2.))
+  1 .p(px(bezel_theme::Theme::SPACE))
+
+tmux_snapshot/status_notice.rs
+  1 .px_2()
+  1 .py_1()
+
+tmux_snapshot/welcome/guide_keys.rs
+  1 .gap(px(12.))
+  1 .gap(px(4.))
+  1 .gap(px(6.))
+  1 .gap(px(8.))
+  1 .px(px(10.))
+  1 .py(px(6.))
+
+tmux_snapshot/welcome/guide_look.rs
+  1 .gap(px(14.))
+  1 .gap(px(16.))
+  1 .gap(px(2.))
+  1 .gap(px(3.))
+  1 .gap(px(4.))
+  1 .gap(px(5.))
+  2 .gap(px(6.))
+  1 .gap(px(8.))
+  1 .pt(px(10.))
+  2 .px(px(10.))
+  1 .px(px(6.))
+  1 .px(px(7.))
+  1 .py(px(3.))
+  1 .py(px(4.))
+  1 .py(px(6.))
+  1 .py(px(7.))
+
+tmux_snapshot/welcome/guide_machines.rs
+  2 .gap(px(12.))
+  2 .gap(px(6.))
+  2 .gap(px(8.))
+  1 .px(px(16.))
+  1 .py(px(10.))
+
+tmux_snapshot/welcome/render.rs
+  2 .gap(px(12.))
+  2 .gap(px(16.))
+  2 .gap(px(4.))
+  1 .gap(px(6.))
+  1 .gap(px(8.))
+  1 .mb(px(32.))
+  1 .mt(px(48.))
+  1 .pt(px(12.))
+  1 .px(px(16.))
+  1 .px(px(24.))
+  1 .px(px(6.))
+  1 .py(px(10.))
+  1 .py(px(2.))
+
+tmux_snapshot/welcome/whats_new.rs
+  1 .gap(px(6.))
+  2 .gap(px(8.))
+  1 .p(px(14.))
+
+tmux_snapshot/workspace_chrome.rs
+  2 .gap_1()
+  1 .p(px(super::shell::CONTENT_INSET))
+  1 .pl(px(super::shell::CONTENT_INSET))
+  1 .pr(px(bezel_theme::Theme::SPACE))
+  1 .pr_2()
+  1 .pt(px(crate::titlebar::row_inset(height)))
+  1 .px(px(super::shell::CONTENT_INSET))
