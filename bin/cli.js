@@ -15866,7 +15866,7 @@ var require_package = __commonJS({
         "dev:pilotty": "node scripts/pilotty-dev.mjs",
         test: "pnpm run test:unit",
         "test:unit": "pnpm run build:cli && pnpm -r --workspace-concurrency=1 --filter @tmux-ide/daemon --filter @tmux-ide/contracts --filter @tmux-ide/core --filter @tmux-ide/daemon-client --filter @tmux-ide/sdk run test",
-        "test:daemon-bun": "bun test --preload ./packages/daemon/test-support/tmux-isolation-bun-preload.ts ./packages/daemon/src/lib/canonical-daemon-supervision.test.ts ./packages/daemon/src/lib/canonical-daemon.test.ts ./packages/daemon/src/lib/auth/middleware.test.ts ./packages/daemon/src/command-center/actions/handlers/daemon-shutdown.test.ts ./packages/daemon/src/command-center/actions/handlers/app-set-remote-access.test.ts ./packages/daemon/src/command-center/resources/application-shell.test.ts ./packages/daemon/src/command-center/resources/agent-graph-overlay.test.ts ./packages/daemon/src/tui/mirror/runtime/runtime-layout-presentation.test.ts ./packages/daemon/src/tui/mirror/runtime/terminal-fast-lane-renderer-adapter.test.ts ./packages/daemon/src/tui/mirror/runtime/terminal-pane-input-router.test.ts",
+        "test:daemon-bun": "bun test --preload ./packages/daemon/test-support/tmux-isolation-bun-preload.ts ./packages/daemon/src/lib/canonical-daemon-supervision.test.ts ./packages/daemon/src/lib/canonical-daemon.test.ts ./packages/daemon/src/lib/app-settings.test.ts ./packages/daemon/src/lib/auth/middleware.test.ts ./packages/daemon/src/command-center/actions/handlers/daemon-shutdown.test.ts ./packages/daemon/src/command-center/actions/handlers/app-set-remote-access.test.ts ./packages/daemon/src/command-center/resources/application-shell.test.ts ./packages/daemon/src/command-center/resources/agent-graph-overlay.test.ts ./packages/daemon/src/tui/mirror/runtime/runtime-layout-presentation.test.ts ./packages/daemon/src/tui/mirror/runtime/terminal-fast-lane-renderer-adapter.test.ts ./packages/daemon/src/tui/mirror/runtime/terminal-pane-input-router.test.ts",
         lint: "eslint bin scripts packages/contracts/src packages/core/src packages/daemon-client/src packages/sdk/src packages/tmux-bridge/src packages/daemon/src",
         "lint:workspace": "turbo run lint",
         format: "prettier --write .",
@@ -18269,8 +18269,14 @@ var init_shell = __esm({
 
 // packages/daemon/src/lib/chrome-front-door.ts
 import { existsSync as existsSync10 } from "node:fs";
-function adoptMarkArgv(session) {
-  return ["set-option", "-t", session, ADOPTED_OPTION, "1"];
+function sessionTarget(run, name) {
+  const line = run(["-u", "list-sessions", "-F", "#{session_id} #{session_name}"]).toString().split("\n").find((entry) => entry.slice(entry.indexOf(" ") + 1) === name);
+  if (!line)
+    throw new IdeError(`No tmux session is named "${name}".`, { code: "SESSION_NOT_FOUND" });
+  return `${line.slice(0, line.indexOf(" "))}:`;
+}
+function adoptMarkArgv(target) {
+  return ["set-option", "-t", target, ADOPTED_OPTION, "1"];
 }
 function updaterProbeArgv() {
   return ["has-session", "-t", `=${UPDATER_SESSION}`];
@@ -18284,6 +18290,7 @@ var init_chrome_front_door = __esm({
   "packages/daemon/src/lib/chrome-front-door.ts"() {
     "use strict";
     init_cli_command();
+    init_errors2();
     init_shell();
     ADOPTED_OPTION = "@tmux_ide_adopted";
     STATUS_OPTION = "@tmux_ide_status";
@@ -18368,22 +18375,24 @@ function replaceOtherUpdater(run, version, spawn18 = updaterSpawnArgv()) {
   if (version === "unknown") return;
   const updater = updaterPanes(run).find((pane) => pane.recorded);
   if (!updater) return;
-  const { paneId, panePid, recorded } = updater;
+  const { paneId, recorded } = updater;
   const running = run(["show-options", "-sqv", UPDATER_VERSION_OPTION]).toString().trim();
   if (running === `${recorded} ${version}`) return;
   run(
     when(
-      `#{&&:#{==:#{pane_pid},${panePid}},#{==:#{${UPDATER_PID_OPTION}},${recorded}}}`,
+      // Another client may have replaced it by now, in this same pane.
+      `#{==:#{${UPDATER_PID_OPTION}},${recorded}}`,
       commands(
-        command2(["kill-pane", "-t", paneId]),
+        command2(["respawn-pane", "-k", "-t", paneId, spawn18.at(-1)]),
         FORGET,
-        command2(["if-shell", "-F", ANY_WATCHED, command2(spawn18), set(UPDATER_IDLE_OPTION, "1")])
+        // Until ours has recorded itself.
+        set(UPDATER_IDLE_OPTION, "1")
       ),
       paneId
     )
   );
 }
-var UPDATER_PID_OPTION, UPDATER_VERSION_OPTION, UPDATER_IDLE_OPTION, ANY_WATCHED, NO_UPDATER_SESSION, command2, commands, when, set, unset, FORGET, startUpdaterArgv, mark, watchForAppArgv, watchForAdoptArgv, unwatchForUnadoptArgv, resumeUpdaterArgv, stopUnneededUpdaterArgv, retireUpdaterArgv, readUpdaterRecord, forgetUpdaterArgv;
+var UPDATER_PID_OPTION, UPDATER_VERSION_OPTION, UPDATER_IDLE_OPTION, ANY_WATCHED, NOT_LAST_SESSION, NO_UPDATER_SESSION, command2, commands, when, set, unset, FORGET, startUpdaterArgv, mark, watchForAppArgv, watchForAdoptArgv, unwatchForUnadoptArgv, resumeUpdaterArgv, stopUnneededUpdaterArgv, retireUpdaterArgv, readUpdaterRecord, forgetUpdaterArgv;
 var init_chrome_updater_owner = __esm({
   "packages/daemon/src/lib/chrome-updater-owner.ts"() {
     "use strict";
@@ -18393,6 +18402,7 @@ var init_chrome_updater_owner = __esm({
     UPDATER_VERSION_OPTION = "@tmux_ide_updater_version";
     UPDATER_IDLE_OPTION = "@tmux_ide_updater_idle";
     ANY_WATCHED = `#{S:#{${ADOPTED_OPTION}}}`;
+    NOT_LAST_SESSION = "#{!=:#{S:x},x}";
     NO_UPDATER_SESSION = `#{==:#{S:#{==:#{session_name},${UPDATER_SESSION}}},#{S:0}}`;
     command2 = (argv) => argv.map(shellEscape).join(" ");
     commands = (...list) => list.join(" ; ");
@@ -18428,7 +18438,7 @@ var init_chrome_updater_owner = __esm({
     );
     resumeUpdaterArgv = (spawn18 = updaterSpawnArgv()) => when(`#{&&:#{${UPDATER_IDLE_OPTION}},${NO_UPDATER_SESSION}}`, command2(spawn18));
     stopUnneededUpdaterArgv = () => when(
-      `#{==:${ANY_WATCHED},}`,
+      `#{&&:#{==:${ANY_WATCHED},},${NOT_LAST_SESSION}}`,
       commands(
         set(UPDATER_IDLE_OPTION, "1"),
         FORGET,
@@ -18436,7 +18446,7 @@ var init_chrome_updater_owner = __esm({
       )
     );
     retireUpdaterArgv = (paneId) => when(
-      `#{&&:#{==:#{session_name},${UPDATER_SESSION}},#{&&:#{==:${ANY_WATCHED},},#{!=:#{S:x},x}}}`,
+      `#{&&:#{==:#{session_name},${UPDATER_SESSION}},#{&&:#{==:${ANY_WATCHED},},${NOT_LAST_SESSION}}}`,
       commands(set(UPDATER_IDLE_OPTION, "1"), FORGET, command2(["kill-pane", "-t", paneId])),
       paneId
     );
@@ -19910,17 +19920,17 @@ function statusClickBindCommand(switcherCmd = "tmux-ide switcher", cheatsheetCmd
 function statusClickUnbindCommand() {
   return ["unbind-key", "-n", STATUS_CLICK_KEY];
 }
-function adoptOptionCommands(session) {
+function adoptOptionCommands(target) {
   return [
-    ...SESSION_OVERRIDES.map(({ option, value }) => ["set-option", "-t", session, option, value]),
+    ...SESSION_OVERRIDES.map(({ option, value }) => ["set-option", "-t", target, option, value]),
     // Marker the updater enumerates by (readable in list-sessions -F formats).
-    ["set-option", "-t", session, ADOPTED_OPTION, "1"]
+    ["set-option", "-t", target, ADOPTED_OPTION, "1"]
   ];
 }
-function unadoptOptionCommands(session) {
+function unadoptOptionCommands(target) {
   return [
-    ["set-option", "-u", "-t", session, STATUS_OPTION],
-    ["set-option", "-u", "-t", session, APP_SESSION_OPTION]
+    ["set-option", "-u", "-t", target, STATUS_OPTION],
+    ["set-option", "-u", "-t", target, APP_SESSION_OPTION]
   ];
 }
 function altKeyBinds(keys, switcherCmd = "tmux-ide switcher") {
@@ -19947,12 +19957,12 @@ function prefixKeyBinds(keys, switcherCmd = "tmux-ide switcher") {
   return out;
 }
 function adoptSession(session, switcherCmd = "tmux-ide switcher") {
-  const target = `=${session}:`;
+  const target = sessionTarget(runTmux, session);
   startUpdaterIfNeeded();
   runTmux(watchForAdoptArgv(target));
-  saveSessionOptions(runTmux, session);
-  for (const argv of adoptOptionCommands(session)) runTmux(argv);
-  const current = runTmux(["display-message", "-p", "-t", session, "#{window_id}"]).toString().trim();
+  saveSessionOptions(runTmux, target);
+  for (const argv of adoptOptionCommands(target)) runTmux(argv);
+  const current = runTmux(["display-message", "-p", "-t", target, "#{window_id}"]).toString().trim();
   if (/^@\d+$/u.test(current)) overrideWindowOptions(runTmux, target + current);
   enforcePaneChromeWindows([session], true);
   for (const legacy of LEGACY_BINDS) {
@@ -19980,11 +19990,12 @@ function adoptSession(session, switcherCmd = "tmux-ide switcher") {
   maybeOfferIntegrationPopup();
 }
 function unadoptSession(session) {
-  runTmux(unwatchForUnadoptArgv(`=${session}:`));
-  restoreSessionOptions(runTmux, session);
-  for (const argv of unadoptOptionCommands(session)) runTmux(argv);
+  const target = sessionTarget(runTmux, session);
+  runTmux(unwatchForUnadoptArgv(target));
+  restoreSessionOptions(runTmux, target);
+  for (const argv of unadoptOptionCommands(target)) runTmux(argv);
   clearPaneChromeWindows([session]);
-  clearPaneChips(session);
+  clearPaneChips(target);
   if (listDrawnSessions().length > 0) return;
   const keys = getAppConfig().keys;
   for (const undo of [
@@ -21010,9 +21021,9 @@ function paneChromeWindowTargetsFrom(lines, adoptedSessions, redraw = false) {
   const adopted = new Set(adoptedSessions);
   const targets = [];
   for (const line of lines) {
-    const [session = "", windowId = "", showsChrome = "", status2 = "", recorded = "", ...format] = line.split("	");
-    if (adopted.has(session) && showsChrome === "1" && /^@\d+$/u.test(windowId) && status2 !== "top" && (redraw || !windowWasDrawn(recorded, format.join("	")))) {
-      targets.push(`=${session}:${windowId}`);
+    const [session = "", window2 = "", showsChrome = "", status2 = "", recorded = "", ...format] = line.split("	");
+    if (adopted.has(session) && showsChrome === "1" && SESSION_WINDOW.test(window2) && status2 !== "top" && (redraw || !windowWasDrawn(recorded, format.join("	")))) {
+      targets.push(window2);
     }
   }
   return targets;
@@ -21021,8 +21032,8 @@ function paneChromeWindowIdsFrom(lines, sessions) {
   const selected = new Set(sessions);
   const targets = [];
   for (const line of lines) {
-    const [session = "", windowId = ""] = line.split("	");
-    if (selected.has(session) && /^@\d+$/u.test(windowId)) targets.push(windowId);
+    const [session = "", window2 = ""] = line.split("	");
+    if (selected.has(session) && SESSION_WINDOW.test(window2)) targets.push(window2);
   }
   return targets;
 }
@@ -21031,7 +21042,9 @@ function listPaneChromeWindows() {
     "list-windows",
     "-a",
     "-F",
-    ["#{session_name}", "#{window_id}", DRAWN_FORMAT, ...WINDOW_BORDER_FIELDS].join("	")
+    ["#{session_name}", "#{session_id}:#{window_id}", DRAWN_FORMAT, ...WINDOW_BORDER_FIELDS].join(
+      "	"
+    )
   ]);
   return raw.split("\n").filter(Boolean);
 }
@@ -21048,15 +21061,15 @@ function enforcePaneChromeWindows(adoptedSessions, redraw = false) {
 function clearPaneChromeWindows(sessions) {
   if (sessions.length === 0) return;
   const targets = paneChromeWindowIdsFrom(listPaneChromeWindows(), sessions);
-  for (const windowId of targets) {
+  for (const target of targets) {
     try {
-      restoreWindowOptions(runTmux, windowId);
+      restoreWindowOptions(runTmux, target);
     } catch {
     }
   }
 }
-function clearPaneChips(session) {
-  const panes = runTmux(["list-panes", "-s", "-t", session, "-F", "#{pane_id}"]).toString();
+function clearPaneChips(target) {
+  const panes = runTmux(["list-panes", "-s", "-t", target, "-F", "#{pane_id}"]).toString();
   for (const paneId of panes.split("\n")) {
     if (!/^%\d+$/u.test(paneId)) continue;
     try {
@@ -21069,7 +21082,8 @@ function writeWhereDrawn(target, setOption) {
   runTmux(["if-shell", "-F", "-t", target, DRAWN_FORMAT, setOption.map(shellEscape).join(" ")]);
 }
 function writeSessionStatus(session, value) {
-  writeWhereDrawn(`=${session}:`, ["set-option", "-t", `=${session}:`, STATUS_OPTION, value]);
+  const target = sessionTarget(runTmux, session);
+  writeWhereDrawn(target, ["set-option", "-t", target, STATUS_OPTION, value]);
 }
 function writePaneChip(paneId, value) {
   writeWhereDrawn(paneId, ["set-option", "-p", "-t", paneId, PANE_CHROME_CHIP_OPTION, value]);
@@ -21364,7 +21378,7 @@ function runUpdaterLoop() {
   process.on("SIGINT", shutdown);
   tick();
 }
-var TICK_MS, UPDATER_UNREACHABLE_EXIT_TICKS, UPDATER_IDLE_EXIT_TICKS;
+var TICK_MS, SESSION_WINDOW, UPDATER_UNREACHABLE_EXIT_TICKS, UPDATER_IDLE_EXIT_TICKS;
 var init_updater = __esm({
   "packages/daemon/src/tui/chrome/updater.ts"() {
     "use strict";
@@ -21387,6 +21401,7 @@ var init_updater = __esm({
     init_statusline();
     init_front_door();
     TICK_MS = 2e3;
+    SESSION_WINDOW = /^\$\d+:@\d+$/u;
     UPDATER_UNREACHABLE_EXIT_TICKS = 5;
     UPDATER_IDLE_EXIT_TICKS = 5;
   }
@@ -42954,7 +42969,6 @@ var init_fleet_lifecycle_authority = __esm({
             cwd,
             truecolorShellCommand(input.command)
           ]).trim();
-          this.#runTmux(watchForAppArgv(`=${sessionName}:`));
         }
         if (!/^%[0-9]+$/u.test(paneId)) {
           if (createdSession) this.#tryTmux(["kill-session", "-t", sessionName]);
@@ -42965,6 +42979,7 @@ var init_fleet_lifecycle_authority = __esm({
         }
         const semanticPaneId3 = `pane.agent.${randomUUID23()}`;
         try {
+          if (!createdSession) this.#runTmux(watchForAppArgv(paneId));
           this.#runTmux(["set-option", "-p", "-t", paneId, "@tmux_ide_pane_id", semanticPaneId3]);
           this.#runTmux(["set-option", "-p", "-t", paneId, "@agent_launch", input.command]);
           this.#runTmux(["set-option", "-p", "-t", paneId, "@agent_hint", input.harness]);
@@ -115061,7 +115076,7 @@ async function restoreFleet({
       const ok2 = await launchProject(action.dir, json3);
       if (ok2) {
         const snap = snapshot2.sessions.find((s) => s.name === action.session);
-        if (snap?.app) runTmux(watchForAppArgv(`=${action.session}:`));
+        if (snap?.app) runTmux(watchForAppArgv(sessionTarget(runTmux, action.session)));
         outcome.launched.push(action.session);
       } else {
         const snap = snapshot2.sessions.find((s) => s.name === action.session);
@@ -115075,7 +115090,8 @@ async function restoreFleet({
 }
 function safeAdopt(session) {
   try {
-    if (session.chrome === false || session.app) runTmux(adoptMarkArgv(session.name));
+    if (session.chrome === false || session.app)
+      runTmux(adoptMarkArgv(sessionTarget(runTmux, session.name)));
     if (session.chrome === false) {
       startUpdaterIfNeeded();
     } else adoptSession(session.name);

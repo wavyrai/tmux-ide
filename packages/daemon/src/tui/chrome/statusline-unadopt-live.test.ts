@@ -205,6 +205,48 @@ describe("unadopting a session whose options were the user's own (#548)", () => 
     expect(tmux("show-options", "-w", "-t", added)).not.toContain("pane-border");
   });
 
+  it("draws in every window at once, also where the user had turned that off", () => {
+    const ids = start("all", 3);
+    const drawn = () =>
+      ids.map((id) => tmux("display-message", "-p", "-t", id, "#{pane-border-status}").trim());
+    adoptSession("all");
+    expect(drawn()).toEqual(["top", "top", "top"]);
+    tmux("set-option", "-w", "-t", ids[1]!, "pane-border-status", "off");
+    adoptSession("all");
+    expect(drawn()).toEqual(["top", "top", "top"]);
+    unadoptSession("all");
+    expect(drawn()).toEqual(["off", "off", "off"]);
+  });
+
+  it("adopts no other session for a name that only resembles one", () => {
+    const [window] = start("resembled", 1) as [string];
+    tmux("rename-window", "-t", window, "zsh");
+    const before = [tmux("show-options", "-t", "resembled"), rootKeys()];
+    for (const act of [adoptSession, unadoptSession])
+      for (const name of ["z", "resemb", "=resembled"]) expect(() => act(name)).toThrow(name);
+    expect([tmux("show-options", "-t", "resembled"), rootKeys()]).toEqual(before);
+  });
+
+  it.each(["a.b", "c:d", "=eq", "$0", "$x"])("adopts and unadopts a session named %s", (name) => {
+    tmux("new-session", "-d", "-s", name, "exec sleep 600");
+    const id = tmux("list-sessions", "-F", "#{session_id} #{session_name}")
+      .split("\n")
+      .find((line) => line.endsWith(` ${name}`))!
+      .split(" ")[0]!;
+    const others = () =>
+      lines(tmux("list-sessions", "-F", "#{session_id}"))
+        .filter((other) => other !== id)
+        .map((other) => options(`${other}:`));
+    const [own, rest] = [options(`${id}:`), others()];
+    adoptSession(name);
+    expect(tmux("show-options", "-v", "-t", `${id}:`, "status")).toBe("2\n");
+    expect(tmux("display-message", "-p", "-t", `${id}:`, "#{pane-border-status}")).toBe("top\n");
+    unadoptSession(name);
+    expect(options(`${id}:`)).toEqual(own);
+    expect(others()).toEqual(rest);
+    tmux("kill-session", "-t", `${id}:`);
+  });
+
   it("saves what the user changed between two adopts", () => {
     start("again", 1);
     tmux("set-option", "-t", "again", "mouse", "on");
@@ -432,7 +474,7 @@ describe("unadopting a session whose options were the user's own (#548)", () => 
     // Adopted, with this window not drawn yet and two processes about to.
     tmux("set-option", "-t", "race", ADOPTED_OPTION, "1");
     tmux("set-option", "-t", "race", "@tmux_ide_saved_status", "inherited");
-    const target = `=race:${id}`;
+    const target = `race:${id}`;
     const direct = (args: string[]) => tmux(...args);
     const drawWhile = (other: () => void) =>
       overrideWindowOptions((args) => {

@@ -8,7 +8,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { APP_SESSION_OPTION, UPDATER_SESSION } from "./chrome-front-door.ts";
+import { APP_SESSION_OPTION, sessionTarget, UPDATER_SESSION } from "./chrome-front-door.ts";
 import {
   awaitUpdaterRecord,
   claimUpdaterRecord,
@@ -96,7 +96,20 @@ describe("replaceOtherUpdater", () => {
     await vi.waitFor(() => expect(alive(old)).toBe(false));
     expect(sessions()).toEqual([UPDATER_SESSION, "work"]);
     expect(updaterPid()).not.toBe(old);
-    expect(run(["show-options", "-s"])).not.toContain("@tmux_ide_updater");
+    expect(run(["show-options", "-s"])).not.toContain("@tmux_ide_updater_pid");
+  });
+
+  it("keeps the tmux server when the old updater is its last session", async () => {
+    const old = startOldUpdater();
+    run(["set-option", "-s", "@mine", "kept"]);
+    run(["kill-session", "-t", "=work"]);
+    replaceOtherUpdater(run, VERSION);
+    await vi.waitFor(() => expect(alive(old)).toBe(false));
+    expect(sessions()).toEqual([UPDATER_SESSION]);
+    expect(run(["show-options", "-sqv", "@mine"])).toBe("kept\n");
+    // Nor does unadopt end it.
+    run(stopUnneededUpdaterArgv());
+    expect(sessions()).toEqual([UPDATER_SESSION]);
   });
 
   it("replaces one that runs under the shell of its pane, as with tcsh or ksh", async () => {
@@ -115,15 +128,18 @@ describe("replaceOtherUpdater", () => {
     await vi.waitFor(() => expect(alive(child)).toBe(false));
   });
 
-  it("only stops it where no session is watched, until the app opens one", () => {
+  it("comes back for the next session the app opens if ours never got to run", () => {
     startOldUpdater();
     replaceOtherUpdater(run, VERSION);
-    expect(sessions()).toEqual(["work"]);
+    run(["kill-session", "-t", `=${UPDATER_SESSION}`]);
     run(resumeUpdaterArgv(SPAWN));
     expect(sessions()).toEqual([UPDATER_SESSION, "work"]);
   });
 
-  it("does nothing when another client replaced it in between", () => {
+  it.each([
+    ["and it runs", true],
+    ["and it still starts", false],
+  ])("does nothing when another client replaced it in between, %s", (_state, claimed) => {
     markOpened("work");
     startOldUpdater();
     let ours = 0;
@@ -131,12 +147,14 @@ describe("replaceOtherUpdater", () => {
       if (args[0] === "if-shell") {
         replaceOtherUpdater(run, VERSION);
         ours = updaterPid();
-        claimUpdaterRecord(run, ours, VERSION, "");
+        if (claimed) claimUpdaterRecord(run, ours, VERSION, "");
       }
       return run(args);
     }, VERSION);
     expect(updaterPid()).toBe(ours);
-    expect(run(["show-options", "-sqv", UPDATER_VERSION_OPTION]).trim()).toBe(`${ours} ${VERSION}`);
+    expect(run(["show-options", "-sqv", UPDATER_VERSION_OPTION]).trim()).toBe(
+      claimed ? `${ours} ${VERSION}` : "",
+    );
   });
 
   it("replaces another recorded version and leaves its own", () => {
@@ -147,16 +165,16 @@ describe("replaceOtherUpdater", () => {
     replaceOtherUpdater(run, "unknown");
     expect(updaterPid()).toBe(pid);
     replaceOtherUpdater(run, "9.9.10");
-    expect(sessions()).toEqual(["work"]);
+    expect(updaterPid()).not.toBe(pid);
     expect(run(["show-options", "-sqv", UPDATER_PID_OPTION])).toBe("");
     expect(run(["show-options", "-sqv", UPDATER_VERSION_OPTION])).toBe("");
   });
 
   it("does not take an old updater for its own by a record left behind", () => {
     run(["set-option", "-s", UPDATER_VERSION_OPTION, `1 ${VERSION}`]);
-    startOldUpdater();
+    const old = startOldUpdater();
     replaceOtherUpdater(run, VERSION);
-    expect(sessions()).toEqual(["work"]);
+    expect(updaterPid()).not.toBe(old);
   });
 
   it("leaves a session of that name alone that is no recorded updater", () => {
@@ -305,5 +323,21 @@ describe("whose session it is, for unadopt", () => {
   it("adds no label to a session that is only opened", () => {
     run(watchForAppArgv("=work:"));
     expect(label(APP_SESSION_OPTION)).toBe("");
+  });
+});
+
+describe("sessionTarget", () => {
+  it("finds a session by exactly its name, whatever tmux would take it for", () => {
+    run(["rename-window", "-t", "=work:", "zsh"]);
+    // `$0` is the id of another session here, `wor` the start of its name.
+    for (const name of ["a.b", "c:d", "=eq", "$0", "$x", "@1", "%1", "ż ó"]) {
+      run(["new-session", "-d", "-s", name, "exec sleep 600"]);
+      const target = sessionTarget(run, name);
+      expect(run(["-u", "display-message", "-p", "-t", target, "#{session_name}"])).toBe(
+        `${name}\n`,
+      );
+    }
+    for (const name of ["z", "zsh", "wor", "=work", "work:", "eq", ""])
+      expect(() => sessionTarget(run, name)).toThrow("No tmux session is named");
   });
 });

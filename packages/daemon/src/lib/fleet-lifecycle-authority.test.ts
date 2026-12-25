@@ -3,7 +3,7 @@ import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { startUpdaterArgv } from "./chrome-updater-owner.ts";
+import { startUpdaterArgv, watchForAppArgv } from "./chrome-updater-owner.ts";
 import type { Workspace } from "@tmux-ide/contracts";
 import type { FleetSessionFacts } from "../command-center/discovery.ts";
 import {
@@ -315,6 +315,7 @@ describe("FleetLifecycleAuthority", () => {
     expect(calls).toContainEqual(["set-environment", "-t", "=demo", "COLORTERM", "truecolor"]);
     expect(calls).toContainEqual(["set-environment", "-t", "=demo", "COLORFGBG", "15;0"]);
     expect(calls.some((args) => args.includes("@tmux_ide_pane_id"))).toBe(true);
+    expect(calls).toContainEqual(watchForAppArgv("%2"));
     expect(panes).toHaveLength(2);
   });
 

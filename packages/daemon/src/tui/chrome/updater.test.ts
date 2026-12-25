@@ -94,32 +94,28 @@ describe("paneChromeWindowTargetsFrom", () => {
     expect(
       paneChromeWindowTargetsFrom(
         [
-          "web\t@1\t1\toff\t0\tx",
-          "web\t@2\t1\ttop\t0\tx",
-          "api\t@3\t1\tbottom\t0\tx",
-          "other\t@4\t1\toff\t0\tx",
+          "web\t$1:@1\t1\toff\t0\tx",
+          "web\t$1:@2\t1\ttop\t0\tx",
+          "api\t$1:@3\t1\tbottom\t0\tx",
+          "other\t$1:@4\t1\toff\t0\tx",
         ],
         ["web", "api"],
       ),
-    ).toEqual(["=web:@1", "=api:@3"]);
+    ).toEqual(["$1:@1", "$1:@3"]);
   });
 
   it("leaves out a watched session that does not show the status bar (#548)", () => {
-    expect(paneChromeWindowTargetsFrom(["web\t@1\t0\toff\t0\tx"], ["web"])).toEqual([]);
+    expect(paneChromeWindowTargetsFrom(["web\t$1:@1\t0\toff\t0\tx"], ["web"])).toEqual([]);
   });
 
   it("leaves out a window drawn before and changed since, unless redrawing", () => {
     const lines = [
-      "web\t@1\t1\toff\t1\tx",
-      `web\t@2\t1\toff\t0\t${PANE_CHROME_BORDER_FORMAT}`,
-      "web\t@3\t1\toff\t0\tx",
+      "web\t$1:@1\t1\toff\t1\tx",
+      `web\t$1:@2\t1\toff\t0\t${PANE_CHROME_BORDER_FORMAT}`,
+      "web\t$1:@3\t1\toff\t0\tx",
     ];
-    expect(paneChromeWindowTargetsFrom(lines, ["web"])).toEqual(["=web:@3"]);
-    expect(paneChromeWindowTargetsFrom(lines, ["web"], true)).toEqual([
-      "=web:@1",
-      "=web:@2",
-      "=web:@3",
-    ]);
+    expect(paneChromeWindowTargetsFrom(lines, ["web"])).toEqual(["$1:@3"]);
+    expect(paneChromeWindowTargetsFrom(lines, ["web"], true)).toEqual(["$1:@1", "$1:@2", "$1:@3"]);
   });
 
   it("drops malformed window identities", () => {
@@ -133,10 +129,10 @@ describe("paneChromeWindowIdsFrom", () => {
   it("selects every valid window in the requested sessions", () => {
     expect(
       paneChromeWindowIdsFrom(
-        ["web\t@1\toff", "web\t@2\ttop", "api\t@3\tbottom", "other\t@4\toff"],
+        ["web\t$1:@1\toff", "web\t$1:@2\ttop", "api\t$1:@3\tbottom", "other\t$1:@4\toff"],
         ["web", "api"],
       ),
-    ).toEqual(["@1", "@2", "@3"]);
+    ).toEqual(["$1:@1", "$1:@2", "$1:@3"]);
   });
 });
 

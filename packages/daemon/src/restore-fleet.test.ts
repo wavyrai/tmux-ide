@@ -16,6 +16,7 @@ vi.mock("@tmux-ide/tmux-bridge", () => ({
   runTmux: (args: string[]) => {
     calls.push(args);
     if (failOn?.(args)) throw new Error(`tmux failed: ${args.join(" ")}`);
+    if (args.includes("#{session_id} #{session_name}")) return "$1 api\n$2 web\n";
     if (args[0] === "list-sessions") return "";
     if (args.includes("-P")) return args[0] === "split-window" ? "%2" : "@1";
     if (args[0] === "display-message") return "%1";
@@ -138,7 +139,7 @@ describe("restoreFleet", () => {
     writeFileSync(file, JSON.stringify(snapshot));
     await restoreFleet({ from: file, snapshotOnly: true });
     expect(adopted).toEqual(["web"]);
-    expect(calls).toContainEqual(["set-option", "-t", "api", "@tmux_ide_adopted", "1"]);
+    expect(calls).toContainEqual(["set-option", "-t", "$1:", "@tmux_ide_adopted", "1"]);
 
     // A snapshot of 2.9.32 or earlier does not say: adopt, as it did.
     adopted.length = 0;
@@ -157,7 +158,7 @@ describe("restoreFleet", () => {
     await restoreFleet({ from: file, snapshotOnly: true });
     expect(adopted).toEqual(["api", "web"]);
     expect(calls.filter((argv) => argv.includes("@tmux_ide_adopted"))).toEqual([
-      ["set-option", "-t", "api", "@tmux_ide_adopted", "1"],
+      ["set-option", "-t", "$1:", "@tmux_ide_adopted", "1"],
     ]);
   });
 

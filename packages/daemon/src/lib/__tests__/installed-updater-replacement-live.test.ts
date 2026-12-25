@@ -78,7 +78,7 @@ describe.skipIf(!tmuxAvailable).sequential("replacing an older chrome updater (l
   }, 90_000);
 
   it("when the daemon starts, and then draws nothing in a session the app opened", async () => {
-    fleet.tmux("kill-session", "-t", `=${UPDATER_SESSION}`);
+    fleet.tmuxStatus("kill-session", "-t", `=${UPDATER_SESSION}`);
     const old = await startOld();
     const { child } = await fleet.startDaemon();
     await ours(old);
@@ -89,6 +89,35 @@ describe.skipIf(!tmuxAvailable).sequential("replacing an older chrome updater (l
     child.kill("SIGTERM");
     await fleet.bounded(fleet.exit(child), "daemon stop");
   }, 90_000);
+
+  it("as the last session, without ending the server or freezing the snapshot", async () => {
+    // The daemon looks at the snapshot every 30 s.
+    const file = join(fleet.env.TMUX_IDE_HOME!, "snapshot.json");
+    const listed = () =>
+      (JSON.parse(readFileSync(file, "utf8")) as { sessions: { name: string }[] }).sessions.map(
+        (session) => session.name,
+      );
+    fleet.tmuxStatus("kill-session", "-t", `=${UPDATER_SESSION}`);
+    const old = await startOld();
+    for (const name of ["work", "opened"]) fleet.tmux("kill-session", "-t", `=${name}`);
+    const server = fleet.tmux("display-message", "-p", "#{pid}");
+    // What the old updater wrote before the user closed that session.
+    writeFileSync(
+      file,
+      JSON.stringify({
+        version: 1,
+        savedAt: new Date().toISOString(),
+        sessions: [{ name: "closed", cwd: "/", adopted: true, windows: [] }],
+      }),
+    );
+    const { child } = await fleet.startDaemon();
+    await ours(old);
+    expect(fleet.tmux("display-message", "-p", "#{pid}")).toBe(server);
+    fleet.tmux("new-session", "-d", "-s", "work", "exec sleep 600");
+    await fleet.until(() => (listed().join() === "work" ? true : null), "a new snapshot", 75_000);
+    child.kill("SIGTERM");
+    await fleet.bounded(fleet.exit(child), "daemon stop");
+  }, 180_000);
 
   /** The released 2.9.32 CLI from this clone's tags; null in a shallow one. */
   const released = (): string | null => {
@@ -155,12 +184,25 @@ done
       const pid = panePid();
       if (round % 3 !== 0)
         await fleet.until(() => (option(UPDATER_PID_OPTION) === pid ? true : null), "old updater");
-      for (const verb of ["adopt", "unadopt"]) {
-        const result = await fleet.bounded(fleet.exit(fleet.cli([verb, "mine"])), verb, 40_000);
+      const adopting = fleet.exit(fleet.cli(["adopt", "mine"]));
+      // Windows made while `adopt` runs, the way a user sets one up.
+      for (let i = 0; i < 6; i += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        const id = fleet.tmux("new-window", "-dP", "-F", "#{window_id}", "-t", "mine", "sleep 600");
+        fleet.tmux("set-option", "-w", "-t", id, "pane-border-status", "bottom");
+        fleet.tmux("set-option", "-w", "-t", id, "pane-border-format", `mine ${id}`);
+        before.push(`pane-border-format "mine ${id}"\npane-border-status bottom`);
+      }
+      for (const [verb, exit] of [
+        ["adopt", adopting],
+        ["unadopt", null],
+      ] as const) {
+        const done = exit ?? fleet.exit(fleet.cli([verb, "mine"]));
+        const result = await fleet.bounded(done, verb, 40_000);
         expect(result.code, result.stderr).toBe(0);
       }
       const after = windows();
-      if (JSON.stringify(after) !== JSON.stringify(before))
+      if (JSON.stringify(after.sort()) !== JSON.stringify(before.sort()))
         lost.push(`round ${round}: ${after.join(" | ")}`);
     }
     expect(lost).toEqual([]);

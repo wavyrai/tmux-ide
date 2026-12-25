@@ -11,6 +11,7 @@ tmux:
 - `tmux-ide adopt` keeps your normal status bar in the first row. Until now that row went blank.
 - `tmux-ide unadopt` removes what tmux-ide draws and its keys, but notifications, the event log and session-id capture go on for a session you also opened or created in the app. If you adopted it with 2.9.32 or earlier, open it once in the app before you unadopt it, or they can end.
 - Adopting a session while the background updater of 2.9.32 still runs no longer loses the pane borders you had set. That updater overwrote them before `adopt` had saved them.
+- `tmux-ide adopt` and `tmux-ide unadopt` take only the exact name of a session. Until now, `adopt z` could draw in another session, one with a window called `zsh` or with a name that starts with `z`, and still print "adopted z". Names with `:` or a leading `=` or `$` work too.
 - Pane borders you turn off in a window of an adopted session stay off. Until now they came back within seconds.
 - Unadopting the last adopted session removes the server-wide chrome keys, also when the app has other sessions open. The background updater stops when no session is adopted, opened or created in the app any more, also when you close the last one.
 - A background updater left running by another version is replaced when the daemon starts and on `tmux-ide adopt`, so notifications go on after an update. The one from 2.9.32 would go on drawing pane borders in sessions you open.

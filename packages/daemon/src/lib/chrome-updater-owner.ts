@@ -45,6 +45,8 @@ type RunTmux = (args: string[]) => string | Buffer;
 
 /** `1` per watched session of the server, so empty when there is none. */
 const ANY_WATCHED = `#{S:#{${ADOPTED_OPTION}}}`;
+/** Ending the last session of the server ends the server. */
+const NOT_LAST_SESSION = "#{!=:#{S:x},x}";
 const NO_UPDATER_SESSION = `#{==:#{S:#{==:#{session_name},${UPDATER_SESSION}}},#{S:0}}`;
 
 /** One tmux command as text, for a body of {@link when}. */
@@ -106,7 +108,7 @@ export const resumeUpdaterArgv = (spawn: readonly string[] = updaterSpawnArgv())
 /** Stop the updater unless a session is still watched. */
 export const stopUnneededUpdaterArgv = (): string[] =>
   when(
-    `#{==:${ANY_WATCHED},}`,
+    `#{&&:#{==:${ANY_WATCHED},},${NOT_LAST_SESSION}}`,
     commands(
       set(UPDATER_IDLE_OPTION, "1"),
       FORGET,
@@ -121,7 +123,7 @@ export const stopUnneededUpdaterArgv = (): string[] =>
  */
 export const retireUpdaterArgv = (paneId: string): string[] =>
   when(
-    `#{&&:#{==:#{session_name},${UPDATER_SESSION}},#{&&:#{==:${ANY_WATCHED},},#{!=:#{S:x},x}}}`,
+    `#{&&:#{==:#{session_name},${UPDATER_SESSION}},#{&&:#{==:${ANY_WATCHED},},${NOT_LAST_SESSION}}}`,
     commands(set(UPDATER_IDLE_OPTION, "1"), FORGET, command(["kill-pane", "-t", paneId])),
     paneId,
   );
@@ -216,7 +218,9 @@ export function awaitUpdaterRecord(
 
 /**
  * Replace the updater of this tmux server if it runs another version than
- * `version`: with ours while a session is watched, with nothing otherwise.
+ * `version`. Ours takes over its pane, so the session never goes: it can be the
+ * last one, and without it the server ends, which the daemon and `tmux-ide
+ * restore` read as a crash. With no session watched, ours retires by itself.
  */
 export function replaceOtherUpdater(
   run: RunTmux,
@@ -226,16 +230,18 @@ export function replaceOtherUpdater(
   if (version === "unknown") return;
   const updater = updaterPanes(run).find((pane) => pane.recorded);
   if (!updater) return;
-  const { paneId, panePid, recorded } = updater;
+  const { paneId, recorded } = updater;
   const running = run(["show-options", "-sqv", UPDATER_VERSION_OPTION]).toString().trim();
   if (running === `${recorded} ${version}`) return;
   run(
     when(
-      `#{&&:#{==:#{pane_pid},${panePid}},#{==:#{${UPDATER_PID_OPTION}},${recorded}}}`,
+      // Another client may have replaced it by now, in this same pane.
+      `#{==:#{${UPDATER_PID_OPTION}},${recorded}}`,
       commands(
-        command(["kill-pane", "-t", paneId]),
+        command(["respawn-pane", "-k", "-t", paneId, spawn.at(-1)!]),
         FORGET,
-        command(["if-shell", "-F", ANY_WATCHED, command(spawn), set(UPDATER_IDLE_OPTION, "1")]),
+        // Until ours has recorded itself.
+        set(UPDATER_IDLE_OPTION, "1"),
       ),
       paneId,
     ),

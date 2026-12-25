@@ -23,7 +23,7 @@
 import { isProcessAlive, runTmux } from "@tmux-ide/tmux-bridge";
 import { ADOPTED_OPTION, CHIP_OPTION } from "./front-door.ts";
 import { DEFAULT_THEME, getAppConfig, type AppTheme } from "../../lib/app-config.ts";
-import { DRAWN_FORMAT } from "../../lib/chrome-front-door.ts";
+import { DRAWN_FORMAT, sessionTarget } from "../../lib/chrome-front-door.ts";
 import { shellEscape } from "../../lib/shell.ts";
 import {
   awaitUpdaterRecord,
@@ -143,6 +143,9 @@ export function listDrawnSessions(): string[] {
   }
 }
 
+/** A window in a session, by their ids: a target that fits any session name. */
+const SESSION_WINDOW = /^\$\d+:@\d+$/u;
+
 /**
  * Parse the single fleet-wide window probe into windows of sessions that show
  * tmux-ide's chrome and miss its pane title row. A window drawn before that
@@ -157,16 +160,16 @@ export function paneChromeWindowTargetsFrom(
   const adopted = new Set(adoptedSessions);
   const targets: string[] = [];
   for (const line of lines) {
-    const [session = "", windowId = "", showsChrome = "", status = "", recorded = "", ...format] =
+    const [session = "", window = "", showsChrome = "", status = "", recorded = "", ...format] =
       line.split("\t");
     if (
       adopted.has(session) &&
       showsChrome === "1" &&
-      /^@\d+$/u.test(windowId) &&
+      SESSION_WINDOW.test(window) &&
       status !== "top" &&
       (redraw || !windowWasDrawn(recorded, format.join("\t")))
     ) {
-      targets.push(`=${session}:${windowId}`);
+      targets.push(window);
     }
   }
   return targets;
@@ -183,8 +186,8 @@ export function paneChromeWindowIdsFrom(
   const selected = new Set(sessions);
   const targets: string[] = [];
   for (const line of lines) {
-    const [session = "", windowId = ""] = line.split("\t");
-    if (selected.has(session) && /^@\d+$/u.test(windowId)) targets.push(windowId);
+    const [session = "", window = ""] = line.split("\t");
+    if (selected.has(session) && SESSION_WINDOW.test(window)) targets.push(window);
   }
   return targets;
 }
@@ -194,7 +197,9 @@ function listPaneChromeWindows(): string[] {
     "list-windows",
     "-a",
     "-F",
-    ["#{session_name}", "#{window_id}", DRAWN_FORMAT, ...WINDOW_BORDER_FIELDS].join("\t"),
+    ["#{session_name}", "#{session_id}:#{window_id}", DRAWN_FORMAT, ...WINDOW_BORDER_FIELDS].join(
+      "\t",
+    ),
   ]);
   return raw.split("\n").filter(Boolean);
 }
@@ -224,9 +229,9 @@ export function enforcePaneChromeWindows(adoptedSessions: readonly string[], red
 export function clearPaneChromeWindows(sessions: readonly string[]): void {
   if (sessions.length === 0) return;
   const targets = paneChromeWindowIdsFrom(listPaneChromeWindows(), sessions);
-  for (const windowId of targets) {
+  for (const target of targets) {
     try {
-      restoreWindowOptions(runTmux, windowId);
+      restoreWindowOptions(runTmux, target);
     } catch {
       // Same close-race as enforcement; disappearing windows are already clean.
     }
@@ -235,8 +240,8 @@ export function clearPaneChromeWindows(sessions: readonly string[]): void {
 
 /** Remove the agent chip from every pane of a session being unadopted. A pane
  *  without an agent has an empty one, which a format cannot tell from none. */
-export function clearPaneChips(session: string): void {
-  const panes = runTmux(["list-panes", "-s", "-t", session, "-F", "#{pane_id}"]).toString();
+export function clearPaneChips(target: string): void {
+  const panes = runTmux(["list-panes", "-s", "-t", target, "-F", "#{pane_id}"]).toString();
   for (const paneId of panes.split("\n")) {
     if (!/^%\d+$/u.test(paneId)) continue;
     try {
@@ -257,7 +262,8 @@ function writeWhereDrawn(target: string, setOption: readonly string[]): void {
 
 /** Write a session's pre-rendered status var. */
 function writeSessionStatus(session: string, value: string): void {
-  writeWhereDrawn(`=${session}:`, ["set-option", "-t", `=${session}:`, STATUS_OPTION, value]);
+  const target = sessionTarget(runTmux, session);
+  writeWhereDrawn(target, ["set-option", "-t", target, STATUS_OPTION, value]);
 }
 
 /** Write a pane's pre-rendered chip var (empty string clears it → title fallback). */

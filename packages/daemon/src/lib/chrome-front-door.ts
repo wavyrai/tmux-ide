@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs";
 import { resolveCliCommand } from "./cli-command.ts";
+import { IdeError } from "./errors.ts";
 import { shellEscape } from "./shell.ts";
 
 /** Engine-owned tmux facts used to enroll a session in chrome observation. */
@@ -39,14 +40,30 @@ export const KEEP_WATCHED_FORMAT =
   `#{||:#{@tmux_ide_workspace_promoted_v1},` +
   `#{||:#{@tmux_ide_workspace_open_v1},#{!=:${SHOWS_CHROME_FORMAT},1}}}}}`;
 
+/**
+ * The tmux target of the session named exactly `name`, by its id. Given a bare
+ * name, tmux also accepts the start of another session's name, or a window
+ * called that in another session. `=name:` rules that out, but not for a name
+ * with `:` in it or `$` before it, which tmux 3.8 allows.
+ */
+export function sessionTarget(run: (args: string[]) => string | Buffer, name: string): string {
+  const line = run(["-u", "list-sessions", "-F", "#{session_id} #{session_name}"])
+    .toString()
+    .split("\n")
+    .find((entry) => entry.slice(entry.indexOf(" ") + 1) === name);
+  if (!line)
+    throw new IdeError(`No tmux session is named "${name}".`, { code: "SESSION_NOT_FOUND" });
+  return `${line.slice(0, line.indexOf(" "))}:`;
+}
+
 /** `1` once the app needs to label nothing more in a session it opens. */
 export const WATCHED_FOR_APP_FORMAT = `#{&&:#{${ADOPTED_OPTION}},#{||:#{${APP_SESSION_OPTION}},#{!=:${SHOWS_CHROME_FORMAT},1}}}`;
 
 /** Hidden internal session that hosts the updater loop. */
 export const UPDATER_SESSION = "_tmux-ide-chrome";
 
-export function adoptMarkArgv(session: string): string[] {
-  return ["set-option", "-t", session, ADOPTED_OPTION, "1"];
+export function adoptMarkArgv(target: string): string[] {
+  return ["set-option", "-t", target, ADOPTED_OPTION, "1"];
 }
 
 export function updaterProbeArgv(): string[] {

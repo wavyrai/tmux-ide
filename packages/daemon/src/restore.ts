@@ -27,7 +27,7 @@ import { runTmux } from "@tmux-ide/tmux-bridge";
 import { appConfigPath, loadAppConfig, parseAppConfig } from "./lib/app-config.ts";
 import { IdeError } from "./lib/errors.ts";
 import { listProjects } from "./lib/project-registry.ts";
-import { adoptMarkArgv } from "./lib/chrome-front-door.ts";
+import { adoptMarkArgv, sessionTarget } from "./lib/chrome-front-door.ts";
 import { watchForAppArgv } from "./lib/chrome-updater-owner.ts";
 import { adoptSession } from "./tui/chrome/statusline.ts";
 import { startUpdaterIfNeeded } from "./tui/chrome/updater.ts";
@@ -472,7 +472,7 @@ export async function restoreFleet({
       const ok = await launchProject(action.dir, json);
       if (ok) {
         const snap = snapshot.sessions.find((s) => s.name === action.session);
-        if (snap?.app) runTmux(watchForAppArgv(`=${action.session}:`));
+        if (snap?.app) runTmux(watchForAppArgv(sessionTarget(runTmux, action.session)));
         outcome.launched.push(action.session);
       } else {
         // Launch failed — fall back to a raw rebuild from the snapshot so the
@@ -494,7 +494,8 @@ export async function restoreFleet({
 function safeAdopt(session: SessionSnapshot): void {
   try {
     // Watched before it is drawn in: so `adopt` can tell that the app has it.
-    if (session.chrome === false || session.app) runTmux(adoptMarkArgv(session.name));
+    if (session.chrome === false || session.app)
+      runTmux(adoptMarkArgv(sessionTarget(runTmux, session.name)));
     if (session.chrome === false) {
       startUpdaterIfNeeded();
     } else adoptSession(session.name);

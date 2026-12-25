@@ -380,7 +380,6 @@ export class FleetLifecycleAuthority {
         cwd,
         truecolorShellCommand(input.command),
       ]).trim();
-      this.#runTmux(watchForAppArgv(`=${sessionName}:`));
     }
 
     if (!/^%[0-9]+$/u.test(paneId)) {
@@ -392,6 +391,8 @@ export class FleetLifecycleAuthority {
     }
     const semanticPaneId = `pane.agent.${randomUUID()}`;
     try {
+      // The new pane names its session by id, whatever the session is called.
+      if (!createdSession) this.#runTmux(watchForAppArgv(paneId));
       this.#runTmux(["set-option", "-p", "-t", paneId, "@tmux_ide_pane_id", semanticPaneId]);
       this.#runTmux(["set-option", "-p", "-t", paneId, "@agent_launch", input.command]);
       this.#runTmux(["set-option", "-p", "-t", paneId, "@agent_hint", input.harness]);

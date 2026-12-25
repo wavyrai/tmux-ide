@@ -31,7 +31,7 @@ import {
   saveSessionOptions,
   SESSION_OVERRIDES,
 } from "./saved-options.ts";
-import { APP_SESSION_OPTION } from "../../lib/chrome-front-door.ts";
+import { APP_SESSION_OPTION, sessionTarget } from "../../lib/chrome-front-door.ts";
 import { unwatchForUnadoptArgv, watchForAdoptArgv } from "../../lib/chrome-updater-owner.ts";
 import { sidebarToggleBindCommand } from "./sidebar.ts";
 import { maybeShowWelcomePopup } from "./welcome.ts";
@@ -387,11 +387,11 @@ export function statusClickUnbindCommand(): string[] {
  * no per-tick spawn), mouse mode for status clicks, and the adopted marker the
  * updater enumerates by. All `-t <session>` so only adopted sessions change.
  */
-export function adoptOptionCommands(session: string): string[][] {
+export function adoptOptionCommands(target: string): string[][] {
   return [
-    ...SESSION_OVERRIDES.map(({ option, value }) => ["set-option", "-t", session, option, value]),
+    ...SESSION_OVERRIDES.map(({ option, value }) => ["set-option", "-t", target, option, value]),
     // Marker the updater enumerates by (readable in list-sessions -F formats).
-    ["set-option", "-t", session, ADOPTED_OPTION, "1"],
+    ["set-option", "-t", target, ADOPTED_OPTION, "1"],
   ];
 }
 
@@ -400,10 +400,10 @@ export function adoptOptionCommands(session: string): string[][] {
  * options: the status var and the label that the app has the session too. The
  * options tmux itself acts on go back to what the session had, see {@link ./saved-options.ts}.
  */
-export function unadoptOptionCommands(session: string): string[][] {
+export function unadoptOptionCommands(target: string): string[][] {
   return [
-    ["set-option", "-u", "-t", session, STATUS_OPTION],
-    ["set-option", "-u", "-t", session, APP_SESSION_OPTION],
+    ["set-option", "-u", "-t", target, STATUS_OPTION],
+    ["set-option", "-u", "-t", target, APP_SESSION_OPTION],
   ];
 }
 
@@ -481,16 +481,16 @@ const LEGACY_BINDS: string[][] = [
 ];
 
 export function adoptSession(session: string, switcherCmd = "tmux-ide switcher"): void {
-  const target = `=${session}:`;
+  const target = sessionTarget(runTmux, session);
   // An older updater draws over borders without saving them, from the moment
   // the session is marked: ours first.
   startUpdaterIfNeeded();
   runTmux(watchForAdoptArgv(target));
-  saveSessionOptions(runTmux, session);
-  for (const argv of adoptOptionCommands(session)) runTmux(argv);
+  saveSessionOptions(runTmux, target);
+  for (const argv of adoptOptionCommands(target)) runTmux(argv);
   // The current window always gets the pane title row, with the agent chip in
   // it. tmux draws it only once a window has been split.
-  const current = runTmux(["display-message", "-p", "-t", session, "#{window_id}"])
+  const current = runTmux(["display-message", "-p", "-t", target, "#{window_id}"])
     .toString()
     .trim();
   if (/^@\d+$/u.test(current)) overrideWindowOptions(runTmux, target + current);
@@ -550,13 +550,14 @@ export function adoptSession(session: string, switcherCmd = "tmux-ide switcher")
  * event log go on there. The updater stops when it watches none any more.
  */
 export function unadoptSession(session: string): void {
+  const target = sessionTarget(runTmux, session);
   // Whether to go on watching it for the app shows only while it is drawn in.
-  runTmux(unwatchForUnadoptArgv(`=${session}:`));
+  runTmux(unwatchForUnadoptArgv(target));
   // Then the session: from there on the updater leaves its windows alone.
-  restoreSessionOptions(runTmux, session);
-  for (const argv of unadoptOptionCommands(session)) runTmux(argv);
+  restoreSessionOptions(runTmux, target);
+  for (const argv of unadoptOptionCommands(target)) runTmux(argv);
   clearPaneChromeWindows([session]);
-  clearPaneChips(session);
+  clearPaneChips(target);
   // The popup key, the status-click router, the right-click menus and every
   // Alt/prefix key are SERVER-wide binds. Another session on this server that
   // is still adopted keeps using them, so they go only with the last adopted
