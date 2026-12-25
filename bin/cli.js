@@ -34885,7 +34885,7 @@ var init_pane_feed = __esm({
 });
 
 // packages/daemon/src/terminal/mirror/stream-cut.ts
-function readStreamCut(capture, probe) {
+function readStreamCut(capture, probe, historyRows) {
   const [fields, sync, tabs] = probe.split("|");
   if (fields === void 0 || sync === void 0 || tabs === void 0) return null;
   const feed = new PaneFeed();
@@ -34900,7 +34900,8 @@ function readStreamCut(capture, probe) {
     seed,
     cursor: cursor2,
     tabs: /^[0-9]+(?:,[0-9]+)*$/u.test(tabs) ? tabs.split(",").map(Number) : null,
-    synchronizedOutput: sync === "1"
+    synchronizedOutput: sync === "1",
+    historyRows
   };
 }
 var orUnknown, STREAM_CUT_PROBE_SUFFIX, OutputOrder;
@@ -36231,9 +36232,9 @@ var init_session_channel = __esm({
             let cut = null;
             if (reply.ok && exact && current() && probe !== void 0) {
               const grid = native2 ? decodeNativeGridCapture(lines.join("\n"), { tail: true }) : null;
-              if (!native2) cut = readStreamCut({ lines }, probe);
+              if (!native2) cut = readStreamCut({ lines }, probe, rows);
               else if (grid && isNativeBootstrapCapture(grid))
-                cut = readStreamCut({ native: grid }, probe);
+                cut = readStreamCut({ native: grid }, probe, rows);
               const size = this.layoutCaptureSizeFor(sub);
               if (cut && size && (size.cols !== cut.reset.cols || size.rows !== cut.reset.rows))
                 cut = null;
@@ -51947,6 +51948,141 @@ var init_src3 = __esm({
   }
 });
 
+// packages/daemon/src/terminal/session-runtime/output-backlog.ts
+var BACKLOG_MAX_AGE_MS, BACKLOG_AGE_MIN_BYTES, BACKLOG_PANE_BYTES, BACKLOG_DAEMON_BYTES, BACKLOG_SKIP_INTERVAL_MS, BACKLOG_SKIP_HISTORY_ROWS, BACKLOG_QUIET_MS, BACKLOG_KEPT_UP_MS, BACKLOG_HISTORY_SPACING_MS, BACKLOG_RETRY_MS, BACKLOG_PANE_HARD_BYTES, BACKLOG_DAEMON_HARD_BYTES, PAUSE_INTERVAL_MS, ARRIVAL_BUCKET_MS, OutputBacklogBudget, daemonOutputBacklog, OutputBacklog;
+var init_output_backlog = __esm({
+  "packages/daemon/src/terminal/session-runtime/output-backlog.ts"() {
+    "use strict";
+    BACKLOG_MAX_AGE_MS = 500;
+    BACKLOG_AGE_MIN_BYTES = 1024 * 1024;
+    BACKLOG_PANE_BYTES = 8 * 1024 * 1024;
+    BACKLOG_DAEMON_BYTES = 32 * 1024 * 1024;
+    BACKLOG_SKIP_INTERVAL_MS = 1e3;
+    BACKLOG_SKIP_HISTORY_ROWS = 256;
+    BACKLOG_QUIET_MS = 250;
+    BACKLOG_KEPT_UP_MS = 3e3;
+    BACKLOG_HISTORY_SPACING_MS = 100;
+    BACKLOG_RETRY_MS = 50;
+    BACKLOG_PANE_HARD_BYTES = 32 * 1024 * 1024;
+    BACKLOG_DAEMON_HARD_BYTES = 96 * 1024 * 1024;
+    PAUSE_INTERVAL_MS = 1e4;
+    ARRIVAL_BUCKET_MS = 10;
+    OutputBacklogBudget = class {
+      constructor(limitBytes = BACKLOG_DAEMON_BYTES, hardBytes = BACKLOG_DAEMON_HARD_BYTES, skipIntervalMs = BACKLOG_SKIP_INTERVAL_MS) {
+        this.limitBytes = limitBytes;
+        this.hardBytes = hardBytes;
+        this.skipIntervalMs = skipIntervalMs;
+      }
+      limitBytes;
+      hardBytes;
+      skipIntervalMs;
+      #members = /* @__PURE__ */ new Set();
+      #bytes = 0;
+      #nextHistoryAt = Number.NEGATIVE_INFINITY;
+      get bytes() {
+        return this.#bytes;
+      }
+      add(member, bytes2) {
+        this.#members.add(member);
+        this.#bytes += bytes2;
+        if (this.#bytes <= this.limitBytes) return;
+        const largest = this.largest();
+        if (largest !== member) largest?.check();
+      }
+      remove(member, bytes2) {
+        this.#bytes -= bytes2;
+        if (member.bytes === 0) this.#members.delete(member);
+      }
+      /** Whether a pane may read its whole history now; true takes the turn. */
+      takeHistoryTurn(now) {
+        if (now < this.#nextHistoryAt) return false;
+        this.#nextHistoryAt = now + BACKLOG_HISTORY_SPACING_MS;
+        return true;
+      }
+      largest() {
+        let largest = null;
+        for (const member of this.#members)
+          if (!largest || member.bytes > largest.bytes) largest = member;
+        return largest;
+      }
+    };
+    daemonOutputBacklog = new OutputBacklogBudget();
+    OutputBacklog = class {
+      constructor(now, act, budget2 = daemonOutputBacklog) {
+        this.now = now;
+        this.act = act;
+        this.budget = budget2;
+      }
+      now;
+      act;
+      budget;
+      #arrivals = [];
+      #bytes = 0;
+      #asked = false;
+      #nextSkipAt = Number.NEGATIVE_INFINITY;
+      #nextPauseAt = Number.NEGATIVE_INFINITY;
+      get bytes() {
+        return this.#bytes;
+      }
+      /** Age of the oldest queued byte. */
+      ageMs() {
+        const oldest = this.#arrivals[0];
+        return oldest ? this.now() - oldest.at : 0;
+      }
+      arrived(bytes2) {
+        if (bytes2 === 0) return;
+        const at = this.now();
+        const last = this.#arrivals.at(-1);
+        if (last && at - last.at < ARRIVAL_BUCKET_MS) last.bytes += bytes2;
+        else this.#arrivals.push({ at, bytes: bytes2 });
+        this.#bytes += bytes2;
+        this.budget.add(this, bytes2);
+        this.check();
+      }
+      /** These bytes left the queue: parsed, skipped or refused. */
+      left(bytes2) {
+        const taken = Math.min(bytes2, this.#bytes);
+        this.#bytes -= taken;
+        this.budget.remove(this, taken);
+        let rest = taken;
+        while (rest > 0) {
+          const oldest = this.#arrivals[0];
+          if (oldest.bytes > rest) {
+            oldest.bytes -= rest;
+            return;
+          }
+          rest -= oldest.bytes;
+          this.#arrivals.shift();
+        }
+      }
+      check() {
+        const now = this.now();
+        if ((this.#bytes > BACKLOG_PANE_HARD_BYTES || this.budget.bytes > this.budget.hardBytes && this.budget.largest() === this) && now >= this.#nextPauseAt) {
+          this.#nextPauseAt = now + PAUSE_INTERVAL_MS;
+          this.act("pause");
+          return;
+        }
+        if (this.#asked || now < this.#nextSkipAt || !this.#behind()) return;
+        this.#asked = true;
+        if (!this.act("skip")) this.refused();
+      }
+      #behind() {
+        return this.#bytes > BACKLOG_PANE_BYTES || this.#bytes > BACKLOG_AGE_MIN_BYTES && this.ageMs() > BACKLOG_MAX_AGE_MS || this.budget.bytes > this.budget.limitBytes && this.budget.largest() === this;
+      }
+      /** A capture replaced the pane's state, by a skip or otherwise. */
+      skipped() {
+        this.#asked = false;
+        this.#nextSkipAt = this.now() + this.budget.skipIntervalMs;
+      }
+      /** tmux's state could not be used; the queue is parsed on meanwhile. */
+      refused() {
+        this.#asked = false;
+        this.#nextSkipAt = this.now() + BACKLOG_RETRY_MS;
+      }
+    };
+  }
+});
+
 // packages/daemon/src/terminal/mirror/native-grid-projection.ts
 function color2(value) {
   if (value < 0 || value === 8 || value === 9) return defaultColor;
@@ -64978,6 +65114,16 @@ ${r3.join("\n")}
   }
 });
 
+// packages/daemon/src/terminal/session-runtime/prepared-history.ts
+function wholeHistory(previous, length) {
+  return { trim: previous.history.length, retained: 0, nextLength: length };
+}
+var init_prepared_history = __esm({
+  "packages/daemon/src/terminal/session-runtime/prepared-history.ts"() {
+    "use strict";
+  }
+});
+
 // packages/daemon/src/terminal/session-runtime/xterm-row-projection.ts
 function packedLine(buffer, line) {
   const inner = line._line;
@@ -65192,6 +65338,7 @@ var init_xterm_terminal_interpreter_backend = __esm({
     init_xterm_headless();
     import_addon_unicode11 = __toESM(require_addon_unicode11(), 1);
     init_src3();
+    init_prepared_history();
     init_xterm_row_projection();
     init_terminal_interpreter_backend();
     init_xterm_parser_state();
@@ -65646,16 +65793,17 @@ var init_xterm_terminal_interpreter_backend = __esm({
         return { trim, retained: previousLength - trim, nextLength };
       }
       #preparedFor(prepared, previous, append) {
-        return prepared.previous === previous && prepared.scrollEpoch === this.#scrollEpoch && prepared.retained === append.retained && prepared.retained + prepared.rows.length <= append.nextLength;
+        return prepared.previous === previous && prepared.scrollEpoch === this.#scrollEpoch && prepared.retained === append.retained && prepared.nextLength === append.nextLength;
       }
       /**
        * Reads the next `count` rows that project(previous) will append to history,
-       * so a flood's commit can be spread over turns. The caller must not write to
-       * or resize this backend before that project call; if it does, the rows read
-       * here are not used. False once no rows are left.
+       * or of the whole history before the first projection, so a large commit can
+       * be spread over turns. The caller must not write to or resize this backend
+       * before that project call; if it does, the rows read here are not used.
+       * False once no rows are left.
        */
       prepareHistory(previous, count) {
-        const append = this.#hasProjected ? this.#historyAppend(previous) : null;
+        const append = this.#hasProjected ? this.#historyAppend(previous) : wholeHistory(previous, this.#terminal.buffer.normal.viewportY);
         if (!append) return false;
         const total = append.nextLength - append.retained;
         let prepared = this.#prepared;
@@ -65665,6 +65813,7 @@ var init_xterm_terminal_interpreter_backend = __esm({
             previous,
             scrollEpoch: this.#scrollEpoch,
             retained: append.retained,
+            nextLength: append.nextLength,
             arena: this.#arenaFor(total),
             rows: []
           };
@@ -65679,7 +65828,7 @@ var init_xterm_terminal_interpreter_backend = __esm({
               this.#terminal.cols,
               "history",
               stats,
-              previous.grid[index],
+              this.#hasProjected ? previous.grid[index] : previous.history[index + previous.history.length - total],
               prepared.arena
             )
           );
@@ -65722,10 +65871,14 @@ var init_xterm_terminal_interpreter_backend = __esm({
           history = nextHistory;
           historyDelta = { trim, append: nextHistory.slice(retained) };
         } else if (!canReuseHistory && historyBuffer.viewportY > 0) {
-          const nextHistory = [];
-          const arena = this.#arenaFor(historyBuffer.viewportY);
+          const whole = wholeHistory(previous, historyBuffer.viewportY);
+          const ready = !this.#hasProjected && prepared && this.#preparedFor(prepared, previous, whole);
+          const nextHistory = ready ? prepared.rows : [];
+          stats.historyRowsRead += nextHistory.length;
+          stats.cellsRead += nextHistory.length * this.#terminal.cols;
+          const arena = this.#arenaFor(historyBuffer.viewportY - nextHistory.length);
           const moved = historyBuffer.viewportY - previous.history.length;
-          for (let index = 0; index < historyBuffer.viewportY; index += 1)
+          for (let index = nextHistory.length; index < historyBuffer.viewportY; index += 1)
             nextHistory.push(
               this.#readRow(
                 historyBuffer,
@@ -66652,130 +66805,6 @@ var init_kitty_graphics = __esm({
   }
 });
 
-// packages/daemon/src/terminal/session-runtime/output-backlog.ts
-var BACKLOG_MAX_AGE_MS, BACKLOG_AGE_MIN_BYTES, BACKLOG_PANE_BYTES, BACKLOG_DAEMON_BYTES, BACKLOG_SKIP_INTERVAL_MS, BACKLOG_RETRY_MS, BACKLOG_PANE_HARD_BYTES, BACKLOG_DAEMON_HARD_BYTES, PAUSE_INTERVAL_MS, ARRIVAL_BUCKET_MS, OutputBacklogBudget, daemonOutputBacklog, OutputBacklog;
-var init_output_backlog = __esm({
-  "packages/daemon/src/terminal/session-runtime/output-backlog.ts"() {
-    "use strict";
-    BACKLOG_MAX_AGE_MS = 500;
-    BACKLOG_AGE_MIN_BYTES = 1024 * 1024;
-    BACKLOG_PANE_BYTES = 8 * 1024 * 1024;
-    BACKLOG_DAEMON_BYTES = 32 * 1024 * 1024;
-    BACKLOG_SKIP_INTERVAL_MS = 1e3;
-    BACKLOG_RETRY_MS = 50;
-    BACKLOG_PANE_HARD_BYTES = 32 * 1024 * 1024;
-    BACKLOG_DAEMON_HARD_BYTES = 96 * 1024 * 1024;
-    PAUSE_INTERVAL_MS = 1e4;
-    ARRIVAL_BUCKET_MS = 10;
-    OutputBacklogBudget = class {
-      constructor(limitBytes = BACKLOG_DAEMON_BYTES, hardBytes = BACKLOG_DAEMON_HARD_BYTES, skipIntervalMs = BACKLOG_SKIP_INTERVAL_MS) {
-        this.limitBytes = limitBytes;
-        this.hardBytes = hardBytes;
-        this.skipIntervalMs = skipIntervalMs;
-      }
-      limitBytes;
-      hardBytes;
-      skipIntervalMs;
-      #members = /* @__PURE__ */ new Set();
-      #bytes = 0;
-      get bytes() {
-        return this.#bytes;
-      }
-      add(member, bytes2) {
-        this.#members.add(member);
-        this.#bytes += bytes2;
-        if (this.#bytes <= this.limitBytes) return;
-        const largest = this.largest();
-        if (largest !== member) largest?.check();
-      }
-      remove(member, bytes2) {
-        this.#bytes -= bytes2;
-        if (member.bytes === 0) this.#members.delete(member);
-      }
-      largest() {
-        let largest = null;
-        for (const member of this.#members)
-          if (!largest || member.bytes > largest.bytes) largest = member;
-        return largest;
-      }
-    };
-    daemonOutputBacklog = new OutputBacklogBudget();
-    OutputBacklog = class {
-      constructor(now, act, budget2 = daemonOutputBacklog) {
-        this.now = now;
-        this.act = act;
-        this.budget = budget2;
-      }
-      now;
-      act;
-      budget;
-      #arrivals = [];
-      #bytes = 0;
-      #asked = false;
-      #nextSkipAt = Number.NEGATIVE_INFINITY;
-      #nextPauseAt = Number.NEGATIVE_INFINITY;
-      get bytes() {
-        return this.#bytes;
-      }
-      /** Age of the oldest queued byte. */
-      ageMs() {
-        const oldest = this.#arrivals[0];
-        return oldest ? this.now() - oldest.at : 0;
-      }
-      arrived(bytes2) {
-        if (bytes2 === 0) return;
-        const at = this.now();
-        const last = this.#arrivals.at(-1);
-        if (last && at - last.at < ARRIVAL_BUCKET_MS) last.bytes += bytes2;
-        else this.#arrivals.push({ at, bytes: bytes2 });
-        this.#bytes += bytes2;
-        this.budget.add(this, bytes2);
-        this.check();
-      }
-      /** These bytes left the queue: parsed, skipped or refused. */
-      left(bytes2) {
-        const taken = Math.min(bytes2, this.#bytes);
-        this.#bytes -= taken;
-        this.budget.remove(this, taken);
-        let rest = taken;
-        while (rest > 0) {
-          const oldest = this.#arrivals[0];
-          if (oldest.bytes > rest) {
-            oldest.bytes -= rest;
-            return;
-          }
-          rest -= oldest.bytes;
-          this.#arrivals.shift();
-        }
-      }
-      check() {
-        const now = this.now();
-        if ((this.#bytes > BACKLOG_PANE_HARD_BYTES || this.budget.bytes > this.budget.hardBytes && this.budget.largest() === this) && now >= this.#nextPauseAt) {
-          this.#nextPauseAt = now + PAUSE_INTERVAL_MS;
-          this.act("pause");
-          return;
-        }
-        if (this.#asked || now < this.#nextSkipAt || !this.#behind()) return;
-        this.#asked = true;
-        if (!this.act("skip")) this.refused();
-      }
-      #behind() {
-        return this.#bytes > BACKLOG_PANE_BYTES || this.#bytes > BACKLOG_AGE_MIN_BYTES && this.ageMs() > BACKLOG_MAX_AGE_MS || this.budget.bytes > this.budget.limitBytes && this.budget.largest() === this;
-      }
-      /** A capture replaced the pane's state, by a skip or otherwise. */
-      skipped() {
-        this.#asked = false;
-        this.#nextSkipAt = this.now() + this.budget.skipIntervalMs;
-      }
-      /** tmux's state could not be used; the queue is parsed on meanwhile. */
-      refused() {
-        this.#asked = false;
-        this.#nextSkipAt = this.now() + BACKLOG_RETRY_MS;
-      }
-    };
-  }
-});
-
 // packages/daemon/src/terminal/session-runtime/skipped-output.ts
 function readSequence(data, start3) {
   const intro = data[start3 + 1];
@@ -67192,12 +67221,13 @@ var init_terminal_replica_interpreter = __esm({
         if (operation.type === "write") {
           const data = operation.data.slice();
           const trace = operation.trace ?? null;
-          if (this.#pendingWrites && (this.#pendingWrites.trace?.traceId ?? null) !== (trace?.traceId ?? null))
+          const skipped = operation.effectsOnly === true;
+          if (this.#pendingWrites && ((this.#pendingWrites.trace?.traceId ?? null) !== (trace?.traceId ?? null) || this.#pendingWrites.skipped !== skipped))
             this.#flushWrites();
           const group = this.#pendingWrites ??= {
             entries: [],
             bytes: 0,
-            skipped: false,
+            skipped,
             scheduled: false,
             flushQueued: false,
             trace
@@ -67389,11 +67419,13 @@ var init_terminal_replica_interpreter = __esm({
                 ...operation.cut,
                 savedCursorMoved: this.#skippedOutput.savedCursorMoved
               });
-              if (!operation.native && (operation.historySize ?? 0) > this.#historyRowCap)
+              if (!operation.native && (operation.historySize ?? 0) > operation.cut.historyRows)
                 replacement.setHistorySize?.(operation.historySize);
             }
             if (nativeCols !== operation.cols || nativeRows !== operation.rows)
               replacement.resize(operation.cols, operation.rows);
+            replacement.startHistoryCollection?.();
+            await this.#prepareHistory(replacement);
             if (operation.validateBeforeCommit && !operation.validateBeforeCommit()) {
               replacement.dispose();
               operation.onInvalidated?.();
@@ -67409,7 +67441,6 @@ var init_terminal_replica_interpreter = __esm({
             this.#admitRaw(chunk);
             this.#observeMarkerBytes(chunk);
           }
-          replacement.startHistoryCollection?.();
           const previous = this.#backend;
           this.#backend = replacement;
           this.#attachKitty(replacement);
@@ -67497,7 +67528,8 @@ var init_terminal_replica_interpreter = __esm({
         return true;
       }
       async #write(data, continuedTrace, hasBacklog = () => false) {
-        if (this.#closed || this.#nativeReseedRequested) return;
+        if (this.#closed) return;
+        if (this.#nativeReseedRequested) return this.#skip(data);
         const trace = continuedTrace;
         this.#admitRaw(data);
         this.#stats.parseBatches += 1;
@@ -67577,7 +67609,7 @@ var init_terminal_replica_interpreter = __esm({
       }
       /** Output tmux's next state already holds: only its effects still happen. */
       async #skip(data) {
-        if (this.#closed || this.#nativeReseedRequested) return;
+        if (this.#closed) return;
         this.#pendingRaw = [];
         this.#pendingRawBytes = 0;
         this.#rawContinuityLost = true;
@@ -67597,13 +67629,12 @@ var init_terminal_replica_interpreter = __esm({
       }
       /**
        * Reads a large commit's history rows ahead of it, over several turns. The
-       * operation queue waits for this write, so nothing changes the backend or
+       * operation queue waits for this operation, so nothing changes the backend or
        * the snapshot meanwhile; readers keep seeing the last published state.
        * Null, without a turn, when the commit is small: a keystroke's echo never
        * waits here.
        */
-      #prepareHistory() {
-        const backend2 = this.#backend;
+      #prepareHistory(backend2 = this.#backend) {
         const yieldTask = this.#scheduler.yieldTask;
         if (!backend2.prepareHistory || !yieldTask) return null;
         const turn = () => {
@@ -68043,7 +68074,7 @@ function layoutLeaseEqual(left, right) {
 function diagnosticInteger(value) {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : null;
 }
-var PARK_AFTER_MS, BACKFILL_FIRST_RETRY_MS, BACKFILL_MAX_RETRY_MS, BACKFILL_MAX_FAILURES, BACKFILL_ALTERNATE_WAIT_MS, SessionRuntimeTerminalReplicaOwner;
+var PARK_AFTER_MS, NATIVE_CUT_TRIES, BACKFILL_FIRST_RETRY_MS, BACKFILL_MAX_RETRY_MS, BACKFILL_MAX_FAILURES, BACKFILL_ALTERNATE_WAIT_MS, SessionRuntimeTerminalReplicaOwner;
 var init_terminal_replica_owner = __esm({
   "packages/daemon/src/terminal/session-runtime/terminal-replica-owner.ts"() {
     "use strict";
@@ -68055,11 +68086,13 @@ var init_terminal_replica_owner = __esm({
     init_layout_content_rows();
     init_native_grid_capture();
     init_src3();
+    init_output_backlog();
     init_native_grid_projection();
     init_terminal_replica_interpreter();
     init_runtime_scheduler();
     init_runtime_observability();
     PARK_AFTER_MS = 1e4;
+    NATIVE_CUT_TRIES = 3;
     BACKFILL_FIRST_RETRY_MS = 250;
     BACKFILL_MAX_RETRY_MS = 4e3;
     BACKFILL_MAX_FAILURES = 16;
@@ -68075,6 +68108,7 @@ var init_terminal_replica_owner = __esm({
         this.#scheduler = options.scheduler ?? SYSTEM_SESSION_RUNTIME_SCHEDULER;
         this.#observability = options.observability ?? DISABLED_SESSION_RUNTIME_OBSERVABILITY;
         this.#takeOutputTrace = options.takeOutputTrace;
+        this.#backlogBudget = options.backlogBudget ?? daemonOutputBacklog;
         this.#interpreter = new TerminalReplicaInterpreter({
           generation,
           workspaceName: session,
@@ -68087,12 +68121,11 @@ var init_terminal_replica_owner = __esm({
           observability: options.observability,
           ...options.historyRowCap !== void 0 ? { historyRowCap: options.historyRowCap } : {},
           onFault: (error) => this.#supervise(Promise.reject(error), "output"),
-          ...options.backlogBudget ? { backlogBudget: options.backlogBudget } : {},
+          backlogBudget: this.#backlogBudget,
           onBehind: (action) => {
             const upstream = this.#upstream;
             if (!upstream || this.#disposed || this.#parked || this.#recapturing()) return false;
-            if (action === "skip")
-              return upstream.requestStreamCut?.(this.#interpreter.historyRowCap()) ?? false;
+            if (action === "skip") return this.#requestCut("skip");
             upstream.reseed("parser-behind");
             return true;
           },
@@ -68101,12 +68134,8 @@ var init_terminal_replica_owner = __esm({
             this.#waitingForGeometryCapture = true;
             this.#historyAnchors.invalidate();
             this.#cancelBackfill();
-            this.#supervise(
-              this.#start.then(() => {
-                if (!this.#disposed && this.#waitingForGeometryCapture)
-                  this.#upstream?.reseed("native-recapture");
-              })
-            );
+            this.#nativeCutTries = NATIVE_CUT_TRIES;
+            this.#supervise(this.#start.then(() => this.#recaptureNative()));
           },
           onUpdate: (update, trace) => {
             this.#historyAnchors.observe(update);
@@ -68191,6 +68220,14 @@ var init_terminal_replica_owner = __esm({
       #bootstrapped = false;
       #publishedIncarnation = null;
       #waitingForGeometryCapture = false;
+      /** The parser asked for that capture: tries left without a pause, or null. */
+      #nativeCutTries = null;
+      /** Cuts asked for and not answered; tmux answers them in order. */
+      #cutsAsked = [];
+      /** When the last skip left history in tmux that is still to be read, or null. */
+      #historyOwedSince = null;
+      #lastOutputAt = 0;
+      #backlogBudget;
       #historyTimer = null;
       #historyChecking = false;
       #historyDirty = false;
@@ -68452,15 +68489,52 @@ var init_terminal_replica_owner = __esm({
           if (this.#historyDirty) this.#scheduleHistoryCheck();
         }
       }
+      #requestCut(purpose) {
+        const cap = this.#interpreter.historyRowCap();
+        const rows = purpose === "skip" ? Math.min(BACKLOG_SKIP_HISTORY_ROWS, cap) : cap;
+        const asked = this.#upstream?.requestStreamCut?.(rows) ?? false;
+        if (asked) this.#cutsAsked.push(purpose);
+        return asked;
+      }
+      /** After a flood: the whole history once, which the skips left in tmux. */
+      #askForSkippedHistory(token2, skippedAt) {
+        const now = this.#scheduler.nowMs();
+        const over = this.#interpreter.queuedBytes() === 0 && (now - this.#lastOutputAt >= BACKLOG_QUIET_MS || now - skippedAt >= BACKLOG_KEPT_UP_MS);
+        if (over && this.#cutsAsked.length === 0 && this.#backlogBudget.takeHistoryTurn(now))
+          this.#requestCut("history");
+        this.#backfillTimer?.cancel();
+        this.#backfillTimer = this.#scheduler.timer(() => {
+          this.#backfillTimer = null;
+          void this.#askForHistory(token2);
+        }, BACKLOG_QUIET_MS);
+      }
+      /**
+       * The parser cannot go on without a capture. Prefer one at an exact place in
+       * the output: for a pausing one tmux discards the output it has not sent,
+       * and a copy in it would be lost.
+       */
+      #recaptureNative() {
+        if (this.#disposed || !this.#waitingForGeometryCapture || this.#reseed) return;
+        if (this.#cutsAsked.length > 0) return;
+        if (this.#nativeCutTries) {
+          this.#nativeCutTries -= 1;
+          if (this.#requestCut("parser")) return;
+        }
+        this.#nativeCutTries = null;
+        this.#upstream?.reseed("native-recapture");
+      }
       /** The replica waits for a capture, or is older than tmux until one lands. */
       #recapturing() {
         return this.#stale || this.#reseed !== null || this.#waitingForGeometryCapture;
       }
       /** Every write queued so far is in the cut; the next delta continues it. */
       #observeCut(cut) {
+        const purpose = this.#cutsAsked.shift();
         if (this.#disposed) return;
-        if (!cut || this.#recapturing()) {
-          this.#interpreter.skipRefused();
+        const forParser = this.#nativeCutTries !== null && !this.#stale && this.#reseed === null;
+        if (!cut || this.#recapturing() && !forParser) {
+          if (purpose === "skip") this.#interpreter.skipRefused();
+          if (forParser) this.#scheduler.timer(() => this.#recaptureNative(), BACKLOG_RETRY_MS);
           return;
         }
         const data = cut.seed.data;
@@ -68474,6 +68548,8 @@ var init_terminal_replica_owner = __esm({
         if (cut.seed.native) this.#observePane(cut.seed);
         else for (const piece of pieces) this.#observePane({ type: "seed", data: piece });
         this.#observePane(cut.cursor, cut);
+        if (purpose === "skip" && !cut.seed.native && (cut.cursor.historySize ?? 0) > cut.historyRows)
+          this.#historyOwedSince = this.#scheduler.nowMs();
       }
       #observePane(event, cut) {
         if (event.type === "cut") {
@@ -68486,11 +68562,14 @@ var init_terminal_replica_owner = __esm({
         }
         if (event.type === "delta") {
           this.#historyDirty = true;
+          this.#lastOutputAt = this.#scheduler.nowMs();
           this.#scheduleHistoryCheck();
         }
         if (event.type === "reset") {
           this.#historyAnchors.invalidate();
           this.#cancelBackfill();
+          this.#historyOwedSince = null;
+          this.#historyDirty = true;
           this.#reseed = {
             nativeCols: event.cols,
             nativeRows: event.rows,
@@ -68501,7 +68580,14 @@ var init_terminal_replica_owner = __esm({
             trace: this.#consumeOutputTrace()
           };
         } else if (event.type === "seed" || event.type === "delta") {
-          if (this.#waitingForGeometryCapture && !this.#reseed) return;
+          if (this.#waitingForGeometryCapture && !this.#reseed) {
+            if (event.type === "delta")
+              this.#supervise(
+                this.#interpreter.enqueue({ type: "write", data: event.data, effectsOnly: true }),
+                "output"
+              );
+            return;
+          }
           if (this.#reseed) {
             if (event.type === "seed" && event.requiresNativeRecapture)
               this.#reseed.requiresNativeRecapture = true;
@@ -68522,6 +68608,7 @@ var init_terminal_replica_owner = __esm({
             );
         } else if (event.type === "cursor") {
           this.#waitingForGeometryCapture = false;
+          this.#nativeCutTries = null;
           const reseed = this.#reseed;
           this.#reseed = null;
           if (reseed && !this.#parked) this.#stale = false;
@@ -68546,7 +68633,13 @@ var init_terminal_replica_owner = __esm({
               cursor: { x: event.x, y: event.y },
               wraparound: event.wraparound,
               observedModes: event.observedModes,
-              ...cut ? { cut: { tabs: cut.tabs, synchronizedOutput: cut.synchronizedOutput } } : {},
+              ...cut ? {
+                cut: {
+                  tabs: cut.tabs,
+                  synchronizedOutput: cut.synchronizedOutput,
+                  historyRows: cut.historyRows
+                }
+              } : {},
               bootstrap: "painted-capture",
               validateBeforeCommit: () => this.#leaseIsCurrent(lease, reseed.subscriptionEpoch),
               onInvalidated: () => this.#retryReseedOrFault(
@@ -68604,12 +68697,17 @@ var init_terminal_replica_owner = __esm({
           return;
         const omitted = this.#interpreter.omittedHistory();
         const upstream = this.#upstream;
-        if (omitted <= 0 || !upstream?.requestNativeHistory) return;
+        if (omitted <= 0 || !upstream) return;
         const snapshot2 = this.#interpreter.currentSnapshot();
         if (snapshot2.modes.alternateScreen) {
           this.#retryBackfill(token2, false);
           return;
         }
+        if (this.#historyOwedSince !== null) {
+          this.#askForSkippedHistory(token2, this.#historyOwedSince);
+          return;
+        }
+        if (!upstream.requestNativeHistory) return;
         const room = this.#interpreter.historyRowCap() - snapshot2.history.length;
         if (room <= 0) return;
         const sent = upstream.requestNativeHistory({
