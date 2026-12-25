@@ -68,7 +68,7 @@ import {
   SessionRuntimeTerminalTextInputSchemaZ,
 } from "./session-runtime.ts";
 import { WorkspaceMultiplexerMutationResultSchemaZ } from "./workspace-multiplexer.ts";
-import { WindowLinkTopologySchemaZ } from "./window-links.ts";
+import { WINDOW_LINK_MAX_LINKS, WindowLinkTopologySchemaZ } from "./window-links.ts";
 
 export const PANE_STREAM_CLOCK_BOUNDS_CAPABILITY_V1 = "clock-bounds-v1" as const;
 export const PaneStreamDiagnosticCapabilitySchemaZ = z.union([
@@ -101,6 +101,11 @@ export const PANE_STREAM_WEBSOCKET_SUBPROTOCOL = "tmux-ide-pane-stream.v2" as co
 
 /** Perf-plan ceiling (~16-24 live nodes) with headroom; enforced at issue. */
 export const PANE_STREAM_MAX_PANES = 24;
+/**
+ * The most windows one layout snapshot lists: as many as window links. Not the
+ * pane limit: a stream of one window (#806) lists every window of its session.
+ */
+export const PANE_STREAM_MAX_WINDOWS = WINDOW_LINK_MAX_LINKS;
 /** One live `output` frame's raw payload bound, pre-base64. */
 export const PANE_STREAM_MAX_OUTPUT_BYTES = 256 * 1024;
 export const PANE_STREAM_MAX_OUTPUT_BASE64_CHARS = Math.ceil(PANE_STREAM_MAX_OUTPUT_BYTES / 3) * 4;
@@ -758,7 +763,7 @@ export const PaneStreamLayoutSnapshotV1FrameSchemaZ = z
   .object({
     type: z.literal("layout-snapshot"),
     topologyEpoch: z.number().int().nonnegative(),
-    layouts: z.array(PaneStreamLayoutFrameSchemaZ).min(1).max(PANE_STREAM_MAX_PANES),
+    layouts: z.array(PaneStreamLayoutFrameSchemaZ).min(1).max(PANE_STREAM_MAX_WINDOWS),
   })
   .strict()
   .superRefine((snapshot, context) => {

@@ -311,6 +311,7 @@ impl Local {
         // The daemon closed the stream itself: it is there. Try now, from the
         // start of the backoff, also when a recovery was already under way.
         let fresh = cause.daemon_spoke() && self.flap.fresh();
+        let already = self.recovery.is_some();
         let mut recovery = self.recovery.take().unwrap_or_else(|| Recovery {
             target: route.target.clone(),
             pane: self.state.selected_pane.clone(),
@@ -362,6 +363,10 @@ impl Local {
             Cause::Identity if std::mem::replace(&mut recovery.identity_retried, true) => {
                 recovery.rebind = None;
             }
+            // The daemon issued the lease of this recovery and closed its
+            // stream too. Only an open says what is wrong with the session
+            // now: another lease can end the same way for ever.
+            Cause::Closed if already => recovery.rebind = None,
             // A link that went silent may be an SSH forward on a network that
             // went away: the first try probes the route. A route whose ssh
             // exited or whose daemon answers with an error is replaced; a

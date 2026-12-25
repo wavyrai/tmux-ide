@@ -41,7 +41,7 @@ import {
 } from "@tmux-ide/contracts";
 import { MirrorPaneHeldError } from "../mirror/pane-hold.ts";
 import { inflateSync } from "node:zlib";
-import { PaneStreamLayoutSnapshotFrameSchemaZ, type WindowLinkTopology } from "@tmux-ide/contracts";
+import { type WindowLinkTopology } from "@tmux-ide/contracts";
 import type {
   TerminalDeliveryGraphics,
   TerminalDeliveryResumeCursor,
@@ -131,6 +131,7 @@ import {
   type PaneStreamLeaseBinding,
   type PaneStreamLeaseDescriptor,
 } from "./lease-manager.ts";
+import { layoutSnapshotFrame, maxLayoutWindows } from "./layout-snapshot-frame.ts";
 import {
   DEFAULT_PANE_STREAM_FLOW_BUDGETS,
   PaneStreamWireLedger,
@@ -758,7 +759,18 @@ export class PaneStreamAdmissionCoordinator {
             "pane-not-found",
             "The panes are not exactly the panes of that window of the workspace session.",
           );
-      }
+      } else if (
+        // Its layout would list more windows than such a stream may, so it would
+        // open only to close, each time. Refused, a client lists the session
+        // again and asks for one window (#1041).
+        request.terminalDelivery !== undefined &&
+        new Set(tiledPanes(described).map((pane) => pane.semanticWindowId)).size >
+          maxLayoutWindows(null)
+      )
+        throw new PaneStreamAdmissionError(
+          "pane-not-found",
+          "The workspace session has too many windows for a stream without a window.",
+        );
 
       const issued = await this.#leaseManager.issue(request, {
         requestId,
@@ -1967,9 +1979,13 @@ export class PaneStreamLiveConnection {
             onAuthority: (snapshot) => {
               if (attempt !== layoutAttempt) return;
               this.#recordDiagnosticLifecycle("pane-stream-layout-staged");
-              if (snapshot.layouts.length > PANE_STREAM_MAX_PANES) authorityMalformed = true;
-              else if (!layoutActivated) stagedAuthority = snapshot;
-              else this.#onLayoutAuthority(snapshot);
+              // A live stream refuses a layout over the limit itself, and says so.
+              if (layoutActivated) this.#onLayoutAuthority(snapshot);
+              else if (
+                snapshot.layouts.length > maxLayoutWindows(this.#descriptor.semanticWindowId)
+              )
+                authorityMalformed = true;
+              else stagedAuthority = snapshot;
             },
           });
         },
@@ -1991,12 +2007,11 @@ export class PaneStreamLiveConnection {
           : this.#validateInitialLayout(authority.layouts, expectedPaneIds);
       if (
         !stagedInitialFrames ||
-        !PaneStreamLayoutSnapshotFrameSchemaZ.safeParse({
-          type: "layout-snapshot",
+        !layoutSnapshotFrame({
           topologyEpoch: authority?.topologyEpoch,
           layouts: stagedInitialFrames,
           windowLinks: authority?.windowLinks,
-        }).success
+        })
       ) {
         await subscription.close().catch(() => undefined);
         this.#failTopologyChanged();
@@ -2109,15 +2124,14 @@ export class PaneStreamLiveConnection {
       authority.topologyEpoch < 0
         ? null
         : this.#validateInitialLayout(authority.layouts, expectedPaneIds);
-    if (
-      !initialFrames ||
-      !PaneStreamLayoutSnapshotFrameSchemaZ.safeParse({
-        type: "layout-snapshot",
+    const initialSnapshot =
+      initialFrames &&
+      layoutSnapshotFrame({
         topologyEpoch: authority?.topologyEpoch,
         layouts: initialFrames,
         windowLinks: authority?.windowLinks,
-      }).success
-    ) {
+      });
+    if (!initialSnapshot) {
       await Promise.all(opened.map(({ delivery }) => delivery.close().catch(() => undefined)));
       this.#failTopologyChanged();
       return;
@@ -2131,12 +2145,7 @@ export class PaneStreamLiveConnection {
     this.#semanticLayouts.clear();
     for (const event of authority!.layouts)
       this.#semanticLayouts.set(event.semanticWindowId as string, event);
-    this.#sendFrame(null, {
-      type: "layout-snapshot",
-      topologyEpoch: authority!.topologyEpoch,
-      layouts: initialFrames,
-      windowLinks: authority!.windowLinks,
-    });
+    this.#sendFrame(null, initialSnapshot);
     layoutActivated = true;
     this.#recordDiagnosticLifecycle("pane-stream-delivery-open");
 
@@ -3170,16 +3179,9 @@ export class PaneStreamLiveConnection {
       void this.#reconcileTopology(snapshot);
       return;
     }
-    if (
-      !frames ||
-      windowChanged ||
-      !PaneStreamLayoutSnapshotFrameSchemaZ.safeParse({
-        type: "layout-snapshot",
-        topologyEpoch: snapshot.topologyEpoch,
-        layouts: frames,
-        windowLinks: snapshot.windowLinks,
-      }).success
-    ) {
+    const frame =
+      frames && !windowChanged ? layoutSnapshotFrame({ ...snapshot, layouts: frames }) : null;
+    if (!frame) {
       this.#failTopologyChanged();
       return;
     }
@@ -3192,12 +3194,7 @@ export class PaneStreamLiveConnection {
     this.#semanticLayouts.clear();
     for (const event of snapshot.layouts)
       this.#semanticLayouts.set(event.semanticWindowId as string, event);
-    this.#sendFrame(null, {
-      type: "layout-snapshot",
-      topologyEpoch: snapshot.topologyEpoch,
-      layouts: frames,
-      windowLinks: snapshot.windowLinks,
-    });
+    this.#sendFrame(null, frame);
   }
 
   /** #806: the layout no longer shows this stream's window with exactly its panes. */
@@ -3220,7 +3217,7 @@ export class PaneStreamLiveConnection {
       snapshot.session === this.#descriptor.sessionName &&
       snapshot.runtimeSessionId === this.#semanticRuntimeSessionId &&
       snapshot.topologyEpoch > this.#semanticTopologyEpoch &&
-      snapshot.layouts.length <= PANE_STREAM_MAX_PANES
+      snapshot.layouts.length <= maxLayoutWindows(this.#descriptor.semanticWindowId)
     );
   }
 
@@ -3330,15 +3327,8 @@ export class PaneStreamLiveConnection {
     if (next.length === 0) return this.#topologyFailed("session has no panes");
     const frames = this.#validateInitialLayout(snapshot.layouts, next);
     if (!frames) return "stale";
-    if (
-      !PaneStreamLayoutSnapshotFrameSchemaZ.safeParse({
-        type: "layout-snapshot",
-        topologyEpoch: snapshot.topologyEpoch,
-        layouts: frames,
-        windowLinks: snapshot.windowLinks,
-      }).success
-    )
-      return this.#topologyFailed("layout snapshot invalid");
+    const frame = layoutSnapshotFrame({ ...snapshot, layouts: frames });
+    if (!frame) return this.#topologyFailed("layout snapshot invalid");
     // #806: a stream issued for one window follows that window's panes, as the
     // trusted inventory places them, and the same layout must show that window
     // with exactly those panes (a zoomed window shows one of them).
@@ -3461,12 +3451,7 @@ export class PaneStreamLiveConnection {
       removed: removed.map((channel) => channel.semanticPaneId),
       added,
     });
-    this.#sendFrame(null, {
-      type: "layout-snapshot",
-      topologyEpoch: snapshot.topologyEpoch,
-      layouts: frames,
-      windowLinks: snapshot.windowLinks,
-    });
+    this.#sendFrame(null, frame);
     await this.#publishOpenedDeliveries(opened);
     if (faultUnopened)
       for (const { channel, error } of unopened) {

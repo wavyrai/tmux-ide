@@ -53,11 +53,11 @@ fn request_with_headers(
     stream.read_exact(&mut body).unwrap();
     Some((first, headers, body))
 }
-fn reply(stream: &mut TcpStream, status: u16, body: &Value) {
+fn reply(stream: &mut TcpStream, status: u16, headers: &str, body: &Value) {
     let bytes = serde_json::to_vec(body).unwrap();
     write!(
         stream,
-        "HTTP/1.1 {status} X\r\nContent-Length: {}\r\n\r\n",
+        "HTTP/1.1 {status} X\r\n{headers}Content-Length: {}\r\n\r\n",
         bytes.len()
     )
     .unwrap();
@@ -79,6 +79,21 @@ fn daemon(
     version: &'static str,
     idle: Duration,
     answer: impl Fn(&str, &[u8]) -> (u16, Value) + Send + Sync + 'static,
+) -> (
+    u16,
+    crate::tmux_ssh::RemoteDescriptor,
+    mpsc::Receiver<(usize, String)>,
+) {
+    daemon_with_headers(version, idle, move |line, body| {
+        let (status, value) = answer(line, body);
+        (status, "", value)
+    })
+}
+/// `daemon`, whose answers carry the given header lines too.
+fn daemon_with_headers(
+    version: &'static str,
+    idle: Duration,
+    answer: impl Fn(&str, &[u8]) -> (u16, &'static str, Value) + Send + Sync + 'static,
 ) -> (
     u16,
     crate::tmux_ssh::RemoteDescriptor,
@@ -108,10 +123,10 @@ fn daemon(
                 while let Some((line, body)) = request(&mut stream, idle) {
                     let _ = seen.send((index, line.clone()));
                     if line.starts_with("GET /identity ") {
-                        reply(&mut stream, 200, &identity(version));
+                        reply(&mut stream, 200, "", &identity(version));
                     } else {
-                        let (status, value) = answer(&line, &body);
-                        reply(&mut stream, status, &value);
+                        let (status, headers, value) = answer(&line, &body);
+                        reply(&mut stream, status, headers, &value);
                     }
                 }
             });
@@ -251,6 +266,54 @@ fn a_refused_open_reads_the_catalog_once_to_tell_a_vanished_session() {
             .filter(|(_, line)| line.contains("/sessions?"))
             .count();
         assert_eq!(reads, usize::from(status != 409));
+    }
+}
+
+/// A daemon answers a session that shares windows as an empty one, for apps up
+/// to 2.9.32, and says why in a header. The session is there, so the catalog is
+/// not read. A word this app does not know changes nothing: the answer is then
+/// an empty session, as it is without the header.
+#[test]
+fn a_refusal_in_a_header_is_told_from_an_empty_session() {
+    for (headers, shares) in [
+        ("X-Tmux-Ide-Refusal: shares-windows\r\n", true),
+        ("x-tmux-ide-refusal: something-new\r\n", false),
+        ("", false),
+    ] {
+        let (port, descriptor, requests) =
+            daemon_with_headers("2.9.27", Duration::from_secs(5), move |line, body| {
+                let mut empty = attach_inventory();
+                empty["semanticPaneIds"] = json!([]);
+                empty["windows"] = json!([]);
+                if line.contains("/attach ") {
+                    let body: Value = serde_json::from_slice(body).unwrap();
+                    let mut answer = answer(&body, Value::Null, Value::Null);
+                    answer["inventory"] = empty;
+                    (200, headers, answer)
+                } else if line.contains("/inventory/") {
+                    let mut answer = inventory();
+                    answer["version"] = 2.into();
+                    answer["resource"] = empty;
+                    (200, headers, answer)
+                } else {
+                    let (status, value) = route_answer(line);
+                    (status, "", value)
+                }
+            });
+        let route = Arc::new(crate::tmux_ssh::RemoteTransport::fixture(port, descriptor).unwrap());
+        let client = Remote::new(route);
+        drained(&requests);
+        let attached = client.attach_session(LIVE, None, 24);
+        let listed = client.workspace_inventory(LIVE, "fixture");
+        if shares {
+            assert!(matches!(attached, Err(Error::SharesWindows)));
+            assert!(matches!(listed, Err(Error::SharesWindows)), "{listed:?}");
+        } else {
+            assert!(attached.unwrap().inventory.panes.is_empty());
+            assert!(listed.unwrap().panes.is_empty());
+        }
+        let seen = drained(&requests);
+        assert!(!seen.iter().any(|(_, line)| line.contains("/sessions?")));
     }
 }
 

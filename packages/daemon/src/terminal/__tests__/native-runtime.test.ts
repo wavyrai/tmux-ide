@@ -1457,14 +1457,19 @@ describe("async terminal inventory reads", () => {
     await f.runtime.whenReady();
     try {
       for (let i = 0; i < 2; i++) {
-        await expect(
-          f.runtime.discoverTerminalRuntimeSession("runtime:session"),
-        ).resolves.toMatchObject({
-          catalogIssue:
-            _name === "masked runtime alias"
-              ? "duplicate-runtime-pane-binding"
-              : "missing-semantic-stamp",
-        });
+        const found = await f.runtime.discoverTerminalRuntimeSession("runtime:session");
+        const shared = _name === "masked runtime alias";
+        expect(found?.catalogIssue).toBe(
+          shared ? "duplicate-runtime-pane-binding" : "missing-semantic-stamp",
+        );
+        // Its own missing stamp speaks for itself; the last one is only not proved.
+        expect(found?.refusal).toBe(
+          shared
+            ? "shares-windows"
+            : _name === "cross-window stamp collision"
+              ? "not-verified"
+              : undefined,
+        );
       }
       expect(f.prewarm).not.toHaveBeenCalled();
       expect(f.candidate).not.toHaveBeenCalled();
@@ -1516,6 +1521,111 @@ describe("async terminal inventory reads", () => {
       expect(f.candidate).not.toHaveBeenCalled();
     } finally {
       f.runtime.dispose();
+    }
+  });
+
+  it.each([
+    ["one window linked twice", [2], null],
+    ["no link at all", [0], "missing-semantic-stamp"],
+    ["fewer links than windows", [1, 1], "missing-semantic-stamp"],
+    ["windows that disagree on the links", [2, 3], "missing-semantic-stamp"],
+  ])("reads the channel's own list with %s", async (_name, counts, catalogIssue) => {
+    const inventory = trustedInventory(
+      counts.map((_count, index) => ({
+        paneId: `%${index + 3}`,
+        windowId: `@${index + 2}`,
+        semanticPaneId: index === 0 ? "pane.agent" : `pane.more${index}`,
+        semanticWindowId: index === 0 ? "window.promoted.abc123" : `window.more${index}`,
+        active: index === 0,
+      })),
+    );
+    const panes = inventory.panes.map((pane, index) => ({
+      ...pane,
+      sessionWindowCount: counts[index]!,
+    }));
+    const f = coldHandoffFixture({
+      candidate: async () => ({ inventory: { ...inventory, panes }, token: {} }),
+    });
+    await f.runtime.whenReady();
+    try {
+      const found = await f.runtime.discoverTerminalRuntimeSession("runtime:session");
+      expect(found?.catalogIssue).toBe(catalogIssue);
+      expect(found?.refusal).toBe(catalogIssue === null ? undefined : "not-verified");
+    } finally {
+      f.runtime.dispose();
+    }
+  });
+
+  it("never opens a channel's own list that has a pane twice", async () => {
+    const pane = {
+      paneId: "%3",
+      windowId: "@2",
+      semanticPaneId: "pane.agent",
+      semanticWindowId: "window.promoted.abc123",
+    };
+    const inventory = trustedInventory([
+      { ...pane, active: true },
+      { ...pane, active: false },
+    ]);
+    // Everything else agrees with the list, so only the double entry is wrong.
+    const panes = inventory.panes.map((entry) => ({
+      ...entry,
+      windowPaneCount: 2,
+      sessionWindowCount: 1,
+    }));
+    const f = coldHandoffFixture({
+      candidate: async () => ({ inventory: { ...inventory, panes }, token: {} }),
+    });
+    await f.runtime.whenReady();
+    try {
+      const found = await f.runtime.discoverTerminalRuntimeSession("runtime:session");
+      expect(found?.catalogIssue).toBe("missing-semantic-stamp");
+      expect(found?.panes).toHaveLength(1);
+      expect(f.adopted).not.toHaveBeenCalled();
+    } finally {
+      f.runtime.dispose();
+    }
+  });
+
+  it("lists a pane of a window linked twice once, and refuses one listed twice for one link", async () => {
+    const wire = (index: string, active: string, links: string) => {
+      const row = applicationShellPaneWire("runtime:session", {
+        windowStamp: "window.promoted.abc123",
+      }).split(INVENTORY_SEPARATOR);
+      row[5] = links;
+      row[10] = active;
+      row[18] = index;
+      return row.join(INVENTORY_SEPARATOR);
+    };
+    for (const [rows, listed] of [
+      [[wire("0", "0", "2"), wire("7", "1", "2")], 1],
+      [[wire("0", "1", "1"), wire("0", "1", "1")], null],
+    ] as const) {
+      const { registry, root } = createRegistry("workspace.alpha", "runtime:session");
+      const runtime = new WorkspaceTerminalInventoryRuntime({
+        registry,
+        tmuxAuthority: authority(root),
+        commandExecutor: syncStartup,
+        readCommandExecutor: async (_exe: string, raw: readonly string[]) => {
+          const args = raw.slice(2);
+          if (args[0] === "list-sessions")
+            return `${["runtime:session", "$7", "tmux-ide-session-v2"].join(INVENTORY_SEPARATOR)}\n`;
+          return args[0] === "list-panes" ? paneReadOf(args, () => rows.join("\n")) : "";
+        },
+      });
+      await runtime.whenReady();
+      try {
+        const found = runtime.discoverTerminalRuntimeSession("runtime:session");
+        if (listed === null)
+          await expect(found).rejects.toMatchObject({ code: "invalid-tmux-output" });
+        else {
+          const { panes, refusal } = (await found)!;
+          expect(panes.map((pane) => [pane.runtimePaneId, pane.active])).toEqual([["%3", true]]);
+          expect(refusal).not.toBe("shares-windows");
+        }
+      } finally {
+        runtime.dispose();
+      }
     }
   });
 

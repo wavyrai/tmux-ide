@@ -49,8 +49,12 @@ import {
   withAttachVisiblePanes,
 } from "./tmux-server-attach.ts";
 import {
+  assertOpenable,
+  PanesUnavailableError,
+  refusalHeaders,
   projectTerminalRuntimeInventory,
   projectTerminalRuntimeInventoryV2,
+  TooManyPanesError,
 } from "./resources/terminal-runtime-inventory.ts";
 
 export interface TmuxServerRoutesOptions {
@@ -108,6 +112,11 @@ function failure(c: Context, error: unknown): Response {
     return c.json({ error: { code: error.code } }, 409);
   if (error instanceof z.ZodError || error instanceof SyntaxError || error instanceof TypeError)
     return c.json({ error: { code: "invalid-request" } }, 400);
+  if (error instanceof TooManyPanesError)
+    return c.json(
+      { error: { code: "too-many-panes", count: error.count, limit: error.limit } },
+      413,
+    );
   // Everything above tells the client its cause. This answer does not, and a
   // client can only retry it: the cause goes to the daemon's own log.
   const code = (error as { code?: unknown } | null)?.code;
@@ -118,6 +127,8 @@ function failure(c: Context, error: unknown): Response {
     ...(typeof code === "string" ? { errorCode: code.slice(0, 80) } : {}),
     error: (error instanceof Error ? error.message : String(error)).slice(0, 300),
   });
+  if (error instanceof PanesUnavailableError)
+    return c.json({ error: { code: "panes-unavailable", reason: error.reason } }, 503);
   return c.json({ error: { code: "server-unavailable" } }, 503);
 }
 type SessionRowsOwner = Pick<NativeTmuxServerOwner, "catalog" | "workspaceRegistry">;
@@ -419,10 +430,11 @@ export function mountTmuxServerRoutes(app: Hono, options: TmuxServerRoutesOption
           c.req.raw.signal,
         );
         if (!snapshot) return null;
+        const refusal = assertOpenable(snapshot);
         const inventory = projectTerminalRuntimeInventoryV2(snapshot, 0);
         const selection = chooseAttachSelection(inventory, request.preferredPane, request.maxPanes);
         if (!selection)
-          return { kind: "attached" as const, opened, inventory, selection, issue: null };
+          return { kind: "attached" as const, opened, inventory, selection, issue: null, refusal };
         // The window is the daemon's to choose, never the client's.
         const stream = { ...request.issue.stream };
         delete stream.semanticWindowId;
@@ -461,19 +473,24 @@ export function mountTmuxServerRoutes(app: Hono, options: TmuxServerRoutesOption
           inventory,
           selection,
           issue: (await issued.json()) as unknown,
+          refusal,
         };
       });
       if (!result) return c.json({ error: { code: "workspace-not-found" } }, 404);
       if (result.kind === "refused") return result.refused;
-      return c.json({
-        version: 1,
-        server,
-        workspaceName: result.opened.workspaceName,
-        liveSessionId,
-        inventory: result.inventory,
-        selection: result.selection,
-        issue: result.issue,
-      });
+      return c.json(
+        {
+          version: 1,
+          server,
+          workspaceName: result.opened.workspaceName,
+          liveSessionId,
+          inventory: result.inventory,
+          selection: result.selection,
+          issue: result.issue,
+        },
+        200,
+        refusalHeaders(result.refusal),
+      );
     }),
   );
   app.get(
@@ -529,7 +546,7 @@ export function mountTmuxServerRoutes(app: Hono, options: TmuxServerRoutesOption
       const workspaceName = workspaceSchema.parse(c.req.param("workspaceName"));
       // #806: version 2 also names each window and its panes.
       const v2 = c.req.query("version") === "2";
-      const resource = await options.owners.withOwner(server, async (owner) => {
+      const answer = await options.owners.withOwner(server, async (owner) => {
         const sessions = await owner.catalog();
         const workspace = owner.workspaceRegistry.get(workspaceName);
         if (!workspace) return null;
@@ -546,12 +563,16 @@ export function mountTmuxServerRoutes(app: Hono, options: TmuxServerRoutesOption
           c.req.raw.signal,
         );
         if (!snapshot) return null;
-        return v2
-          ? projectTerminalRuntimeInventoryV2(snapshot, 0)
-          : projectTerminalRuntimeInventory(snapshot, 0);
+        const refusal = assertOpenable(snapshot);
+        const project = v2 ? projectTerminalRuntimeInventoryV2 : projectTerminalRuntimeInventory;
+        return { resource: project(snapshot, 0), refusal };
       });
-      return resource
-        ? c.json({ version: v2 ? 2 : 1, server, resource })
+      return answer
+        ? c.json(
+            { version: v2 ? 2 : 1, server, resource: answer.resource },
+            200,
+            refusalHeaders(answer.refusal),
+          )
         : c.json({ error: { code: "workspace-not-found" } }, 404);
     }),
   );

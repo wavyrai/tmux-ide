@@ -206,6 +206,8 @@ pub enum Error {
     ResourceFormat,
     #[error("Daemon owner request failed with HTTP {0}")]
     RequestStatus(u16),
+    #[error("The session shares windows with another tmux session")]
+    SharesWindows,
     #[error("Selected tmux server generation is no longer current")]
     ServerChanged,
     #[error("Invalid native terminal selection")]
@@ -402,6 +404,7 @@ impl LocalDaemon {
         if response.status().as_u16() != 200 {
             return Err(self.failed(Error::RequestStatus(response.status().as_u16())));
         }
+        let shares_windows = says_shares_windows(response.headers());
         let bytes = response
             .body_mut()
             .with_config()
@@ -409,6 +412,9 @@ impl LocalDaemon {
             .read_to_vec()
             .map_err(|error| self.failed(Error::Network(error)))?;
         self.check_record()?;
+        if shares_windows {
+            return Err(Error::SharesWindows);
+        }
         Ok(bytes)
     }
 
@@ -456,6 +462,7 @@ impl LocalDaemon {
         if response.status().as_u16() != 200 {
             return Err(self.failed(Error::RequestStatus(response.status().as_u16())));
         }
+        let shares_windows = says_shares_windows(response.headers());
         let bytes = response
             .body_mut()
             .with_config()
@@ -463,6 +470,9 @@ impl LocalDaemon {
             .read_to_vec()
             .map_err(|error| self.failed(Error::Network(error)))?;
         self.check_record()?;
+        if shares_windows {
+            return Err(Error::SharesWindows);
+        }
         Ok(bytes)
     }
 
@@ -560,6 +570,14 @@ pub(crate) fn has_content_type(headers: &[(&str, &str)]) -> bool {
     headers
         .iter()
         .any(|(name, _)| name.eq_ignore_ascii_case("content-type"))
+}
+/// Whether an answer says that it lists no panes because the session shares
+/// windows with another (`REFUSAL_HEADER` in the daemon). A daemon up to 2.9.32
+/// does not say so, and a word this app does not know is no refusal.
+pub(crate) fn says_shares_windows(headers: &ureq::http::HeaderMap) -> bool {
+    headers
+        .get("x-tmux-ide-refusal")
+        .is_some_and(|reason| reason == "shares-windows")
 }
 /// `kill(pid, 0)`: only "no such process" counts as gone; a pid owned by
 /// another user still exists.

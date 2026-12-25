@@ -100,6 +100,9 @@ pub(super) fn remote_error(error: crate::tmux_ssh::TransportError) -> Error {
         crate::tmux_ssh::TransportError::Connection(crate::tmux_ssh::ConnectionError::Status(
             status,
         )) => Error::RequestStatus(*status),
+        crate::tmux_ssh::TransportError::Connection(
+            crate::tmux_ssh::ConnectionError::SharesWindows,
+        ) => Error::SharesWindows,
         crate::tmux_ssh::TransportError::Cancelled => Error::Retired,
         _ => Error::Remote(Box::new(error)),
     }
