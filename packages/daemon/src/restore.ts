@@ -27,7 +27,9 @@ import { runTmux } from "@tmux-ide/tmux-bridge";
 import { appConfigPath, loadAppConfig, parseAppConfig } from "./lib/app-config.ts";
 import { IdeError } from "./lib/errors.ts";
 import { listProjects } from "./lib/project-registry.ts";
+import { adoptMarkArgv } from "./lib/chrome-front-door.ts";
 import { adoptSession } from "./tui/chrome/statusline.ts";
+import { startUpdaterIfNeeded } from "./tui/chrome/updater.ts";
 import {
   readSnapshot,
   type FleetSnapshot,
@@ -460,7 +462,7 @@ export async function restoreFleet({
       outcome.failed.push(session.name);
       return;
     }
-    if (session.adopted) safeAdopt(session.name);
+    if (session.adopted) safeAdopt(session);
     outcome.restored.push(session.name);
   };
   for (const action of plan.actions) {
@@ -481,10 +483,16 @@ export async function restoreFleet({
   return outcome;
 }
 
-/** Adopt a restored session into the chrome; never let a chrome failure abort restore. */
-function safeAdopt(session: string): void {
+/**
+ * Watch a restored session again, with the status bar only if it had one.
+ * Never let a chrome failure abort restore.
+ */
+function safeAdopt(session: SessionSnapshot): void {
   try {
-    adoptSession(session);
+    if (session.chrome === false) {
+      runTmux(adoptMarkArgv(session.name));
+      startUpdaterIfNeeded();
+    } else adoptSession(session.name);
   } catch {
     // chrome is optional — the session is already rebuilt
   }

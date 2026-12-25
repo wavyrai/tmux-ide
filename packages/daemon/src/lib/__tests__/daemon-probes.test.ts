@@ -22,7 +22,7 @@ describe("daemon discovery probes", () => {
     const app = createApp({
       authService: auth,
       authConfig: { method: "ssh", token_expiry: 60 },
-      remoteAccess: { bindHostname: "0.0.0.0", token: "remote-secret" },
+      remoteAccess: { bindHostname: "0.0.0.0", localBypassToken: "local-secret" },
       daemonIdentity: identity,
     });
 

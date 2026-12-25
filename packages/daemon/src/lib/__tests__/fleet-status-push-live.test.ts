@@ -79,7 +79,6 @@ describe.skipIf(!hasTmux).sequential("fleet status push live integration", () =>
 
   it("invalidates an explicitly observed fleet when an unopened session flips", async () => {
     handle = await startEmbeddedDaemon({
-      authToken: "remote-token-is-not-owner",
       localBypassToken: ownerToken,
       silent: true,
     });

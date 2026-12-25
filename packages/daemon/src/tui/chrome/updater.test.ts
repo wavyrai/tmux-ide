@@ -91,14 +91,18 @@ describe("paneChromeWindowTargetsFrom", () => {
   it("selects only adopted windows that are not already using top chrome", () => {
     expect(
       paneChromeWindowTargetsFrom(
-        ["web\t@1\toff", "web\t@2\ttop", "api\t@3\tbottom", "other\t@4\toff"],
+        ["web\t@1\toff\t1", "web\t@2\ttop\t1", "api\t@3\tbottom\t1", "other\t@4\toff\t1"],
         ["web", "api"],
       ),
     ).toEqual(["@1", "@3"]);
   });
 
+  it("leaves out a watched session that does not show the status bar (#548)", () => {
+    expect(paneChromeWindowTargetsFrom(["web\t@1\toff\t0"], ["web"])).toEqual([]);
+  });
+
   it("drops malformed window identities", () => {
-    expect(paneChromeWindowTargetsFrom(["web\t%1\toff", "web\t\toff"], ["web"])).toEqual([]);
+    expect(paneChromeWindowTargetsFrom(["web\t%1\toff\t1", "web\t\toff\t1"], ["web"])).toEqual([]);
   });
 });
 

@@ -34,6 +34,7 @@ import {
   type ResourceChangedBroadcast,
 } from "../ws-events.ts";
 import {
+  AppSetRemoteAccessResultZ,
   AppWindowMutationResultSchemaZ,
   FleetAgentMutateResultSchemaZ,
   FleetAgentProvisionResultSchemaZ,
@@ -99,6 +100,16 @@ export function shouldBroadcastGenericActionComplete(
     isSemanticMultiplexerActionName(actionName) &&
     WorkspaceMultiplexerMutationResultSchemaZ.safeParse(result).success
   );
+}
+
+/**
+ * What `/ws/events` says about a finished action. Every events client gets it,
+ * so the result that has a token field is reduced to the fact.
+ */
+function broadcastResult(actionName: ActionName, result: unknown): unknown {
+  return actionName === "app.setRemoteAccess"
+    ? AppSetRemoteAccessResultZ.pick({ enabled: true }).parse(result)
+    : result;
 }
 
 function resourceChangesForAction(
@@ -382,7 +393,7 @@ export function createActionDispatcher(deps: DispatcherDeps = {}) {
     ) {
       // Fire-and-forget: subscribers learn about durable state changes via WS.
       try {
-        broadcast(actionName, outputParsed.data);
+        broadcast(actionName, broadcastResult(actionName, outputParsed.data));
       } catch (err) {
         // Broadcast failure must not turn a successful action into a failure.
         console.error("[actions] broadcast failed:", err);

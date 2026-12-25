@@ -24,7 +24,7 @@ const IDENTITY = {
   startedAt: "2026-07-21T00:00:00.000Z",
 } as const;
 const OWNER_TOKEN = "owner-only-token";
-const REMOTE_TOKEN = "remotely-shared-token";
+const OTHER_TOKEN = "not-the-owner-token";
 // The app's renderer origin. A web page's origin (http, https, file, null)
 // is refused before the route by the daemon's browser-origin check (#913).
 const ORIGIN = "tmux-ide://app";
@@ -79,7 +79,6 @@ function appWith(backend: { issue: ReturnType<typeof vi.fn> } | null) {
     paneStreamIssueBackend: backend,
     remoteAccess: {
       bindHostname: "0.0.0.0",
-      token: REMOTE_TOKEN,
       localBypassToken: OWNER_TOKEN,
       ownerToken: OWNER_TOKEN,
     },
@@ -134,10 +133,10 @@ describe("owner pane-stream issue route", () => {
     );
   });
 
-  it("rejects the remote access token and missing owner bearer", async () => {
+  it("rejects another token and a missing owner bearer", async () => {
     const issue = vi.fn(async () => descriptor());
     const app = appWith({ issue });
-    for (const authorization of [`Bearer ${REMOTE_TOKEN}`, ""]) {
+    for (const authorization of [`Bearer ${OTHER_TOKEN}`, ""]) {
       const result = await parsed(await post(app, mutation(), { Authorization: authorization }));
       expect(result.status).toBe("error");
       if (result.status === "error") expect(result.error.code).toBe("invalid-request");

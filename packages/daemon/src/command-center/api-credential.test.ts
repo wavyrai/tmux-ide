@@ -12,7 +12,6 @@ import { createApp, type CreateAppOptions } from "./server.ts";
 
 const BYPASS = "local-bypass-credential-0123456789";
 const OWNER = "owner-credential-0123456789abcdef";
-const REMOTE = "remote-credential-0123456789abcd";
 const servers: Server[] = [];
 
 afterEach(async () => {
@@ -83,24 +82,6 @@ describe("/api credential on a loopback daemon", () => {
     const port = await serve(loopback);
     expect((await mintToken(port, {}, `?token=${BYPASS}`)).status).toBe(401);
     expect((await mintToken(port, {}, `?token=${OWNER}`)).status).toBe(401);
-    const remotePort = await serve({ bindHostname: "0.0.0.0", token: REMOTE });
-    expect((await mintToken(remotePort, {}, `?token=${REMOTE}`)).status).toBe(401);
-    expect((await mintToken(remotePort, bearer(REMOTE))).status).toBe(200);
-  });
-
-  it.each(["127.0.0.1", "localhost", "::1"])(
-    "does not take a remote-access token on a loopback bind (%s)",
-    async (bindHostname) => {
-      const port = await serve({ ...loopback, bindHostname, token: REMOTE });
-      expect((await mintToken(port, bearer(REMOTE))).status).toBe(401);
-      expect((await mintToken(port, bearer(BYPASS))).status).toBe(200);
-    },
-  );
-
-  it("treats an app with no bind as loopback", async () => {
-    const port = await serve({ token: REMOTE, localBypassToken: BYPASS });
-    expect((await mintToken(port, bearer(REMOTE))).status).toBe(401);
-    expect((await mintToken(port, bearer(BYPASS))).status).toBe(200);
   });
 
   it("stays closed when the only configured credential is empty", async () => {
@@ -111,24 +92,54 @@ describe("/api credential on a loopback daemon", () => {
   });
 });
 
-describe("/api credential on a remote-bound daemon", () => {
-  const remote = { bindHostname: "0.0.0.0", token: REMOTE, localBypassToken: BYPASS };
+// Up to 2.9.32 a shared token opened `/api/*` on a network bind. An embedder
+// written for that version may still pass one.
+describe("the removed shared token", () => {
+  const REMOTE = "remote-credential-0123456789abcd";
+  const old = (bindHostname: string) =>
+    ({ bindHostname, token: REMOTE, localBypassToken: BYPASS, ownerToken: OWNER }) as NonNullable<
+      CreateAppOptions["remoteAccess"]
+    >;
 
-  it("serves the remote token and the local bypass, nothing else", async () => {
-    const port = await serve(remote);
-    expect((await mintToken(port)).status).toBe(401);
-    expect((await mintToken(port, bearer("wrong"))).status).toBe(401);
-    expect((await mintToken(port, { Authorization: "Bearer " })).status).toBe(401);
-    for (const token of [REMOTE, BYPASS]) {
-      expect((await mintToken(port, bearer(token.slice(0, -1)))).status).toBe(401);
-      expect((await mintToken(port, bearer(`${token}x`))).status).toBe(401);
-      // Case and leading whitespace count; HTTP strips trailing whitespace.
-      expect((await mintToken(port, bearer(token.toUpperCase()))).status).toBe(401);
-      expect((await mintToken(port, bearer(` ${token}`))).status).toBe(401);
-      expect((await mintToken(port, bearer(`\t${token}`))).status).toBe(401);
+  it.each(["127.0.0.1", "0.0.0.0", "::", "192.0.2.10"])(
+    "opens nothing on a %s bind, where the local credentials still count",
+    async (bindHostname) => {
+      const port = await serve(old(bindHostname));
+      expect((await mintToken(port, bearer(REMOTE))).status).toBe(401);
+      expect((await mintToken(port, bearer(BYPASS))).status).toBe(200);
+      expect((await mintToken(port, bearer(OWNER))).status).toBe(200);
+    },
+  );
+
+  it("is refused by every /api route the app has", async () => {
+    const app = createApp({
+      remoteAccess: old("0.0.0.0"),
+      // Mounts the routes that sit in front of the bearer gate too.
+      tmuxServerOwners: {} as NonNullable<CreateAppOptions["tmuxServerOwners"]>,
+    });
+    const routes = new Set(
+      app.routes
+        .filter(({ path, method }) => path.startsWith("/api/") && method !== "ALL")
+        .map(({ path, method }) => `${method} ${path.replace(/:\w+(\{[^}]*\})?/gu, "x")}`),
+    );
+    expect(routes.size).toBeGreaterThan(40);
+    for (const typing of ["POST /api/project/x/send", "POST /api/project/x/inject"])
+      expect(routes).toContain(typing);
+    const opened: string[] = [];
+    for (const route of routes) {
+      const [method, path] = route.split(" ") as [string, string];
+      const response = await app.request(`http://localhost${path}`, {
+        method,
+        headers: { "Content-Type": "application/json", ...bearer(REMOTE) },
+        ...(method === "GET" ? {} : { body: "{}" }),
+      });
+      // The two issue routes answer any refusal with a typed error; their own
+      // tests cover the credential.
+      if (response.status !== 401 && !path.endsWith("/issue"))
+        opened.push(`${route}: ${response.status}`);
+      await response.body?.cancel();
     }
-    expect((await mintToken(port, bearer(REMOTE))).status).toBe(200);
-    expect((await mintToken(port, bearer(BYPASS))).status).toBe(200);
+    expect(opened).toEqual([]);
   });
 });
 

@@ -36,11 +36,11 @@ test(
     const cycles = Number(process.env.TMUX_IDE_TUI_RECOVERY_CYCLES ?? "1");
     assert.ok(Number.isInteger(cycles) && cycles >= 1 && cycles <= 5);
     assert.ok(
-      cycles === 1 || ["socket", "tmux-auto", "settings"].includes(termination),
+      cycles === 1 || ["socket", "tmux-auto", "restart"].includes(termination),
       "repeated cycles require automatic tmux recovery",
     );
     assert.ok(
-      ["graceful", "kill", "tmux", "tmux-auto", "socket", "settings", "control"].includes(
+      ["graceful", "kill", "tmux", "tmux-auto", "socket", "restart", "control"].includes(
         termination,
       ),
       "unknown recovery termination mode",
@@ -393,22 +393,21 @@ process.stdout.write('\\x1b[?1049h');process.on('SIGWINCH',()=>{previous='';draw
       assert.equal(geometry(), initialGeometry);
       let expectedInput = "";
       for (let cycle = 0; cycle < cycles; cycle++) {
-        const cycleTermination =
-          termination === "settings" && cycle > 0 ? "tmux-auto" : termination;
+        const cycleTermination = termination === "restart" && cycle > 0 ? "tmux-auto" : termination;
         const afterMarker = cycles === 1 ? "AFTER" : `AFTER-${cycle}`;
         const old = daemon;
         const expectedAcknowledgements =
           cycleTermination === "tmux-auto" || cycleTermination === "tmux" ? 8 : 8 * (cycle + 1);
-        if (cycleTermination === "settings") {
-          const settingsPort = daemon.record.port;
+        if (cycleTermination === "restart") {
+          const restartPort = daemon.record.port;
           const previousGeneration = daemon.record.instanceId;
-          const response = await fetch(`${daemon.baseUrl}/api/v2/action/app.setRemoteAccess`, {
+          const response = await fetch(`${daemon.baseUrl}/api/v2/action/daemon.restart`, {
             method: "POST",
             headers: {
               Authorization: `Bearer ${daemon.record.authToken}`,
               "Content-Type": "application/json",
             },
-            body: JSON.stringify({ enabled: false }),
+            body: JSON.stringify({ expectedInstanceId: previousGeneration }),
             signal: AbortSignal.timeout(2000),
           });
           assert.equal(response.status, 200);
@@ -418,7 +417,7 @@ process.stdout.write('\\x1b[?1049h');process.on('SIGWINCH',()=>{previous='';draw
           await daemon.refreshGeneration();
           assert.notEqual(daemon.record.instanceId, previousGeneration);
           assert.equal(daemon.record.pid, report.generations[0].pid);
-          assert.equal(daemon.record.port, settingsPort);
+          assert.equal(daemon.record.port, restartPort);
           report.generations.push({ pid: daemon.record.pid, generation: daemon.record.instanceId });
         } else if (cycleTermination === "socket") {
           const previousGeneration = daemon.record.instanceId;

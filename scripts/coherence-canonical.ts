@@ -351,7 +351,7 @@ try {
       assert.equal(Number(geometry[1]), windowRows, "Owning PTY final geometry was not applied");
       assert.equal(geometry[3], "off", "Fixture unexpectedly gained a status line");
       assert(["off", "top", "bottom"].includes(geometry[2]!));
-      // Workspace promotion installs a pane header; that row belongs to tmux chrome.
+      // A pane header row, when the window has one, belongs to tmux chrome.
       const rows = windowRows - (geometry[2] === "off" ? 0 : 1);
       assert.equal(oracle.cols, cols);
       assert.equal(oracle.rows, rows);

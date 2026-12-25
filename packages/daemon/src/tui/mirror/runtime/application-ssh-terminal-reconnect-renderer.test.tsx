@@ -475,6 +475,8 @@ it.skipIf(!enabled)(
         "terminal baseline",
       );
       if (styledNative) {
+        // Opening a session draws no pane borders (#548); the user turns them on.
+        native("set-option", "-gw", "pane-border-status", "top");
         await wait(
           () =>
             native(

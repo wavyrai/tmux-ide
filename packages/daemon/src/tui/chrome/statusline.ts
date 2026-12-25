@@ -14,7 +14,6 @@
  */
 import { runTmux } from "@tmux-ide/tmux-bridge";
 import { DEFAULT_THEME, getAppConfig, type AppKeys, type AppTheme } from "../../lib/app-config.ts";
-import { PANE_CHROME_BORDER_FORMAT } from "../../lib/pane-chrome.ts";
 import type { AgentStatus } from "../detect/classify.ts";
 import type { TeamProject } from "../team/projects.ts";
 import { cheatsheetBindCommand, cheatsheetPopupCommand } from "./cheatsheet.ts";
@@ -26,12 +25,19 @@ import {
   menuStatusUnbindCommand,
 } from "./menu.ts";
 import { PANEL_POPUPS, panelKey, panelPopupBindCommand } from "./panels.ts";
+import {
+  overrideWindowOptions,
+  restoreSessionOptions,
+  saveSessionOptions,
+  SESSION_OVERRIDES,
+} from "./saved-options.ts";
 import { sidebarToggleBindCommand } from "./sidebar.ts";
 import { maybeShowWelcomePopup } from "./welcome.ts";
 import { maybeOfferIntegrationPopup } from "../integrations/offer.ts";
 import { kittyEscapeFor, kittyUserKeyIndex, kittyUserKeyName } from "./kitty-keys.ts";
 import {
   ADOPTED_OPTION,
+  clearPaneChips,
   clearPaneChromeWindows,
   enforcePaneChromeWindows,
   listAdoptedSessions,
@@ -380,41 +386,20 @@ export function statusClickUnbindCommand(): string[] {
  * updater enumerates by. All `-t <session>` so only adopted sessions change.
  */
 export function adoptOptionCommands(session: string): string[][] {
-  const format = `#[align=left]#{${STATUS_OPTION}}`;
-  // Per-pane agent chip on the top panel-chrome row: render `@tmux_ide_chip` (kept
-  // fresh by the updater) when set, else fall back to the pane title. NOTE:
-  // tmux hides pane borders when a window has only ONE pane, so a chip only
-  // shows once a window has been split — acceptable (there's no border to paint
-  // in a single-pane window).
   return [
-    ["set-option", "-t", session, "status", "2"],
-    ["set-option", "-t", session, "status-interval", "2"],
-    ["set-option", "-t", session, "status-format[1]", format],
-    // Status-line clicks need mouse mode ON. NOTE: this also changes scroll
-    // behavior (the wheel enters copy-mode / scrolls pane history instead of the
-    // terminal's native scrollback). Per-session (`-t`) so only adopted change.
-    ["set-option", "-t", session, "mouse", "on"],
-    // The current window gets the shared top chrome immediately. The updater
-    // repairs every other/currently-future window on its next tick.
-    ["set-option", "-t", session, "pane-border-status", "top"],
-    ["set-option", "-t", session, "pane-border-format", PANE_CHROME_BORDER_FORMAT],
+    ...SESSION_OVERRIDES.map(({ option, value }) => ["set-option", "-t", session, option, value]),
     // Marker the updater enumerates by (readable in list-sessions -F formats).
     ["set-option", "-t", session, ADOPTED_OPTION, "1"],
   ];
 }
 
 /**
- * PURE — the per-session `set-option -u` argv unadopt applies: revert the status
- * row/mouse to inherited, and drop the adopted marker + status var.
+ * PURE — the per-session `set-option -u` argv unadopt applies to tmux-ide's own
+ * options: the adopted marker + status var. The options tmux itself acts on go
+ * back to what the session had, see {@link ./saved-options.ts}.
  */
 export function unadoptOptionCommands(session: string): string[][] {
   return [
-    ["set-option", "-u", "-t", session, "status"],
-    ["set-option", "-u", "-t", session, "status-interval"],
-    ["set-option", "-u", "-t", session, "status-format[1]"],
-    ["set-option", "-u", "-t", session, "mouse"],
-    ["set-option", "-u", "-t", session, "pane-border-status"],
-    ["set-option", "-u", "-t", session, "pane-border-format"],
     ["set-option", "-u", "-t", session, ADOPTED_OPTION],
     ["set-option", "-u", "-t", session, STATUS_OPTION],
   ];
@@ -494,7 +479,14 @@ const LEGACY_BINDS: string[][] = [
 ];
 
 export function adoptSession(session: string, switcherCmd = "tmux-ide switcher"): void {
+  saveSessionOptions(runTmux, session);
   for (const argv of adoptOptionCommands(session)) runTmux(argv);
+  // The current window always gets the pane title row, with the agent chip in
+  // it. tmux draws it only once a window has been split.
+  const current = runTmux(["display-message", "-p", "-t", session, "#{window_id}"])
+    .toString()
+    .trim();
+  if (/^@\d+$/u.test(current)) overrideWindowOptions(runTmux, current);
   // Window options are window-local in tmux. Repair the whole session now;
   // the updater repeats this cheaply so externally-created windows converge.
   enforcePaneChromeWindows([session]);
@@ -545,16 +537,16 @@ export function adoptSession(session: string, switcherCmd = "tmux-ide switcher")
 }
 
 /**
- * Remove the chrome row from a session (revert to inherited options), drop the
+ * Remove the chrome row from a session (put its own options back), drop the
  * adopted marker + status var, and stop the background updater when this was the
  * LAST adopted session.
  */
 export function unadoptSession(session: string): void {
-  // These are window options, so clear every tab before the session marker is
-  // removed. The current-window `-u` commands below remain as an idempotent
-  // fallback if the fleet probe races a tab closing.
-  clearPaneChromeWindows([session]);
+  // The session first: from then on the updater leaves its windows alone.
+  restoreSessionOptions(runTmux, session);
   for (const argv of unadoptOptionCommands(session)) runTmux(argv);
+  clearPaneChromeWindows([session]);
+  clearPaneChips(session);
   // The popup key, the status-click router, the right-click menus and every
   // Alt/prefix key are SERVER-wide binds. Another session on this server that
   // is still adopted keeps using them, so they go only with the last adopted

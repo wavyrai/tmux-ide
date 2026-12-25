@@ -31,6 +31,7 @@ import {
   type CrashSnapshotSource,
 } from "../../lib/daemon-crash-snapshot.ts";
 import { isListableSession } from "../team/sessions.ts";
+import { SHOWS_CHROME_FORMAT } from "./saved-options.ts";
 
 // ---------------------------------------------------------------------------
 // Model
@@ -77,8 +78,10 @@ export interface SessionSnapshot {
   name: string;
   /** Session cwd — the first window's first pane's cwd. */
   cwd: string;
-  /** Whether the session was adopted into the chrome. */
+  /** Whether tmux-ide watched the session. */
   adopted: boolean;
+  /** Whether it showed the status bar; absent in snapshots before #548. */
+  chrome?: boolean;
   windows: WindowSnapshot[];
 }
 
@@ -115,6 +118,7 @@ const SessionSnapshotSchemaZ = z.object({
   name: z.string(),
   cwd: z.string(),
   adopted: z.boolean(),
+  chrome: z.boolean().optional(),
   windows: z.array(WindowSnapshotSchemaZ),
 });
 
@@ -146,7 +150,11 @@ export const SNAPSHOT_PANE_FORMAT = [
 ].join("\t");
 
 /** The `list-sessions` fields the adopted-flag pass parses. */
-export const SNAPSHOT_SESSION_FORMAT = ["#{session_name}", "#{@tmux_ide_adopted}"].join("\t");
+export const SNAPSHOT_SESSION_FORMAT = [
+  "#{session_name}",
+  "#{@tmux_ide_adopted}",
+  SHOWS_CHROME_FORMAT,
+].join("\t");
 
 /** A bare interactive shell — restores as a plain pane, records no command. */
 function isBareShell(cmd: string): boolean {
@@ -194,9 +202,11 @@ export function buildSnapshot(
 ): FleetSnapshot {
   // Adopted flag per session (marker field exactly "1").
   const adopted = new Set<string>();
+  const chrome = new Set<string>();
   for (const line of rawSessions) {
-    const [name = "", flag = ""] = line.split("\t");
+    const [name = "", flag = "", showsChrome = ""] = line.split("\t");
     if (name && flag === "1") adopted.add(name);
+    if (name && showsChrome === "1") chrome.add(name);
   }
 
   // Group panes → session → window, preserving insertion but sorting at the end.
@@ -270,7 +280,13 @@ export function buildSnapshot(
         panes: w.panes.slice().sort((a, b) => a.index - b.index),
       }));
     const cwd = windowList[0]?.panes[0]?.cwd ?? "";
-    out.push({ name, cwd, adopted: adopted.has(name), windows: windowList });
+    out.push({
+      name,
+      cwd,
+      adopted: adopted.has(name),
+      chrome: chrome.has(name),
+      windows: windowList,
+    });
   }
   // Stable session order so the fingerprint doesn't churn on Map iteration.
   out.sort((a, b) => a.name.localeCompare(b.name));
@@ -292,6 +308,7 @@ export function snapshotFingerprint(snapshot: FleetSnapshot): string {
       name: s.name,
       cwd: s.cwd,
       adopted: s.adopted,
+      chrome: s.chrome,
       windows: s.windows.map((w) => ({
         index: w.index,
         name: w.name,

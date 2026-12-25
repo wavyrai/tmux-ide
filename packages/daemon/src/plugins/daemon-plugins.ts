@@ -90,7 +90,7 @@ export { resolveCliCommand } from "../lib/cli-command.ts";
 
 /**
  * Files programs from plugins may not read: the daemon record (its port and
- * owner token), the app settings (the remote-access token), the consent
+ * owner token), the app settings, the consent
  * records and every plugin's store.
  */
 export function daemonPrivateFiles(

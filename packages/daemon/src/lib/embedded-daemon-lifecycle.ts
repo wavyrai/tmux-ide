@@ -1,7 +1,7 @@
 import type { EmbeddedDaemonHandle, EmbeddedDaemonOptions } from "./daemon-embed.ts";
 import type { DaemonRestartRequest } from "./daemon-restart-request.ts";
 
-/** Stable caller-owned handle across standalone settings restarts. */
+/** Stable caller-owned handle across restarts in place. */
 export async function startOwnedEmbeddedDaemon(
   options: EmbeddedDaemonOptions,
   start: (options: EmbeddedDaemonOptions) => Promise<EmbeddedDaemonHandle>,
@@ -35,17 +35,15 @@ export async function startOwnedEmbeddedDaemon(
         const retiring = current;
         await retiring.stop({ gracefulMs: 500 });
         if (closed) return;
-        // Settings changes during retirement supersede the earlier intent.
-        // Changes during startup remain queued for the new generation.
+        // A request during retirement supersedes the earlier one.
+        // A request during startup stays queued for the new generation.
         const desired = pendingRequest;
         pendingRequest = null;
         const next = await launch({
           ...options,
           takeoverIfRunning: false,
           restoreTmuxWorkspaces: true,
-          port: desired.port ?? retiring.port,
-          bindHostname: desired.bindHostname,
-          authToken: desired.token,
+          port: desired.port,
           localBypassToken: retiring.localBypassToken,
         });
         current = next;

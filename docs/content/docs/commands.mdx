@@ -457,8 +457,8 @@ Adds tmux-ide's live status bar and agent tracking to a session.
 </CommandEntry>
 
 <CommandEntry signature="tmux-ide unadopt <session>">
-  Removes tmux chrome without killing the session. The server-wide chrome keys go when the last
-  adopted session is unadopted.
+  Removes tmux chrome without killing the session, and puts back the options `adopt` overrode. The
+  server-wide chrome keys go when the last adopted session is unadopted.
 </CommandEntry>
 
 <CommandEntry signature="tmux-ide cheatsheet">
@@ -899,10 +899,22 @@ request needs `Authorization: Bearer <token>`, loopback included: the value of
 writes to `~/.tmux-ide/command-center-token` (mode 0600). It prints the file's
 path, never the token. `/health`, `/healthz` and `/identity` answer without it.
 
-| Flag       | Description                             |
-| ---------- | --------------------------------------- |
-| `--port N` | The port to listen on                   |
-| `--host H` | The address to bind; loopback otherwise |
+It listens on this machine only. `--host` takes `127.0.0.1`, `::1`, another
+`127.x.x.x` address, or a name that resolves only to those, such as `localhost`.
+Any other value, `0.0.0.0` and an empty one included, is refused: the traffic is
+not encrypted. To use the API from another computer, start the command without
+`--host` and open an SSH tunnel on that computer:
+
+```bash
+ssh -N -L 4000:127.0.0.1:4000 user@host
+```
+
+The API is then at `http://127.0.0.1:4000` on that computer, with the same token.
+
+| Flag       | Description                       |
+| ---------- | --------------------------------- |
+| `--port N` | The port to listen on             |
+| `--host H` | The loopback address to listen on |
 
 </CommandEntry>
 

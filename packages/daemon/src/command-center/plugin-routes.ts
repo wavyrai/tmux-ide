@@ -5,7 +5,7 @@
  *   POST /api/v2/lua/run          { code, chunkName?, budgetMs? }: run once
  *
  * `lua/run` executes code with the owner's authority, so every route needs
- * the owner capability, never the shared remote-access token. The check is
+ * the owner capability. The check is
  * `ownerAuthorityGate`, the same one behind `/api/v2/capabilities` and the
  * owner-only actions such as `project.launch`, which also run user code.
  *

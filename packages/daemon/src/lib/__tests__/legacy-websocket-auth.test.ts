@@ -31,15 +31,13 @@ afterEach(async () => {
   await Promise.all(open.splice(0).map((harness) => harness.close()));
 });
 
-async function startDaemonSockets(opts: {
-  bindHostname: string;
-  authToken: string | null;
-}): Promise<Harness> {
+async function startDaemonSockets(
+  opts: { bindHostname: string; localBypassToken?: string } & Record<string, unknown>,
+): Promise<Harness> {
   const server: Server = createServer((_req, res) => res.writeHead(404).end());
   const sockets = attachWebSockets(server, {
-    authToken: opts.authToken,
     localBypassToken: BYPASS,
-    bindHostname: opts.bindHostname,
+    ...opts,
     ownerToken: BYPASS,
     daemonIdentity: {
       protocolVersion: DAEMON_WIRE_PROTOCOL_VERSION,
@@ -131,7 +129,7 @@ const flipCase = (value: string) =>
 
 describe.each(ROUTES)("legacy upgrade %s on a loopback daemon", (route) => {
   it("refuses a cross-origin page even with the right credential", async () => {
-    const { port } = await startDaemonSockets({ bindHostname: "127.0.0.1", authToken: null });
+    const { port } = await startDaemonSockets({ bindHostname: "127.0.0.1" });
     expect(await connect(port, route, { Origin: "http://evil.example", ...bearer(BYPASS) })).toBe(
       "http-403",
     );
@@ -142,7 +140,7 @@ describe.each(ROUTES)("legacy upgrade %s on a loopback daemon", (route) => {
   });
 
   it("refuses a page whose own name resolves to loopback", async () => {
-    const { port } = await startDaemonSockets({ bindHostname: "127.0.0.1", authToken: null });
+    const { port } = await startDaemonSockets({ bindHostname: "127.0.0.1" });
     expect(
       await connect(port, route, {
         Host: `evil.example:${port}`,
@@ -153,7 +151,7 @@ describe.each(ROUTES)("legacy upgrade %s on a loopback daemon", (route) => {
   });
 
   it("refuses the loopback host on another port", async () => {
-    const { port } = await startDaemonSockets({ bindHostname: "127.0.0.1", authToken: null });
+    const { port } = await startDaemonSockets({ bindHostname: "127.0.0.1" });
     expect(
       await connect(port, route, { Origin: `http://127.0.0.1:${port + 1}`, ...bearer(BYPASS) }),
     ).toBe("http-403");
@@ -171,14 +169,14 @@ describe.each(ROUTES)("legacy upgrade %s on a loopback daemon", (route) => {
   });
 
   it("refuses a cross-site fetch marker without an Origin", async () => {
-    const { port } = await startDaemonSockets({ bindHostname: "127.0.0.1", authToken: null });
+    const { port } = await startDaemonSockets({ bindHostname: "127.0.0.1" });
     expect(await connect(port, route, { "Sec-Fetch-Site": "cross-site", ...bearer(BYPASS) })).toBe(
       "http-403",
     );
   });
 
   it("accepts the daemon's own served origin with the credential", async () => {
-    const { port } = await startDaemonSockets({ bindHostname: "127.0.0.1", authToken: null });
+    const { port } = await startDaemonSockets({ bindHostname: "127.0.0.1" });
     expect(
       await connect(port, route, { Origin: `http://127.0.0.1:${port}`, ...bearer(BYPASS) }),
     ).toBe("open");
@@ -192,33 +190,27 @@ describe.each(ROUTES)("legacy upgrade %s on a loopback daemon", (route) => {
   });
 
   it("refuses the daemon's own origin without a credential", async () => {
-    const { port } = await startDaemonSockets({ bindHostname: "127.0.0.1", authToken: null });
+    const { port } = await startDaemonSockets({ bindHostname: "127.0.0.1" });
     expect(await connect(port, route, { Origin: `http://127.0.0.1:${port}` })).toBe(
       "refused-by-policy",
     );
   });
 
   it("refuses a loopback caller with no Origin and no credential", async () => {
-    const { port } = await startDaemonSockets({ bindHostname: "127.0.0.1", authToken: null });
+    const { port } = await startDaemonSockets({ bindHostname: "127.0.0.1" });
     expect(await connect(port, route)).toBe("refused-by-policy");
   });
 
   it("refuses a loopback caller with a wrong credential", async () => {
-    const { port } = await startDaemonSockets({ bindHostname: "127.0.0.1", authToken: null });
+    const { port } = await startDaemonSockets({ bindHostname: "127.0.0.1" });
     expect(await connect(port, route, bearer(`${BYPASS}x`))).toBe("refused-by-policy");
     expect(await connect(port, route, bearer(""))).toBe("refused-by-policy");
     expect(await connect(port, route, bearer(flipCase(BYPASS)))).toBe("refused-by-policy");
     expect(await connect(port, route, bearer(` ${BYPASS}`))).toBe("refused-by-policy");
   });
 
-  it("refuses the loopback bypass even when a remote token is configured", async () => {
-    const { port } = await startDaemonSockets({ bindHostname: "127.0.0.1", authToken: REMOTE });
-    expect(await connect(port, route)).toBe("refused-by-policy");
-    expect(await connect(port, route, bearer(REMOTE))).toBe("open");
-  });
-
   it("refuses duplicated Host, Origin or Authorization headers", async () => {
-    const { port } = await startDaemonSockets({ bindHostname: "127.0.0.1", authToken: null });
+    const { port } = await startDaemonSockets({ bindHostname: "127.0.0.1" });
     const own = `http://127.0.0.1:${port}`;
     const host = `Host: 127.0.0.1:${port}`;
     const auth = `Authorization: Bearer ${BYPASS}`;
@@ -242,35 +234,36 @@ describe.each(ROUTES)("legacy upgrade %s on a loopback daemon", (route) => {
   });
 
   it("never matches an empty configured token", async () => {
-    const { port } = await startDaemonSockets({ bindHostname: "127.0.0.1", authToken: "" });
+    const { port } = await startDaemonSockets({ bindHostname: "127.0.0.1", localBypassToken: "" });
     expect(await connect(port, route, {}, "?token=")).toBe("refused-by-policy");
   });
 
   it("accepts a client with no Origin and the bypass credential (TUI, CLI, app)", async () => {
-    const { port } = await startDaemonSockets({ bindHostname: "127.0.0.1", authToken: null });
+    const { port } = await startDaemonSockets({ bindHostname: "127.0.0.1" });
     expect(await connect(port, route, bearer(BYPASS))).toBe("open");
   });
 
   it("never reads a credential from the URL, even the right one", async () => {
-    const { port } = await startDaemonSockets({ bindHostname: "127.0.0.1", authToken: null });
+    const { port } = await startDaemonSockets({ bindHostname: "127.0.0.1" });
     expect(await connect(port, route, {}, `?token=${BYPASS}`)).toBe("refused-by-policy");
   });
 });
 
-describe.each(ROUTES)("legacy upgrade %s on a remote-bound daemon", (route) => {
-  it("keeps enforcing the remote-access token", async () => {
-    const { port } = await startDaemonSockets({ bindHostname: "0.0.0.0", authToken: REMOTE });
+describe.each(ROUTES)("legacy upgrade %s on a network bind", (route) => {
+  it("takes the bypass token and refuses a cross-origin page", async () => {
+    const { port } = await startDaemonSockets({ bindHostname: "0.0.0.0" });
     expect(await connect(port, route)).toBe("refused-by-policy");
     expect(await connect(port, route, bearer("wrong"))).toBe("refused-by-policy");
-    expect(await connect(port, route, bearer(REMOTE))).toBe("open");
-    expect(await connect(port, route, {}, `?token=${REMOTE}`)).toBe("refused-by-policy");
     expect(await connect(port, route, bearer(BYPASS))).toBe("open");
-  });
-
-  it("refuses a cross-origin page with the remote token", async () => {
-    const { port } = await startDaemonSockets({ bindHostname: "0.0.0.0", authToken: REMOTE });
-    expect(await connect(port, route, { Origin: "http://evil.example", ...bearer(REMOTE) })).toBe(
+    expect(await connect(port, route, { Origin: "http://evil.example", ...bearer(BYPASS) })).toBe(
       "http-403",
     );
+  });
+
+  // Up to 2.9.32 `authToken` held a shared token that opened these on any bind.
+  it.each(["127.0.0.1", "0.0.0.0"])("refuses the removed shared token on %s", async (bind) => {
+    const { port } = await startDaemonSockets({ bindHostname: bind, authToken: REMOTE });
+    expect(await connect(port, route, bearer(REMOTE))).toBe("refused-by-policy");
+    expect(await connect(port, route, bearer(BYPASS))).toBe("open");
   });
 });

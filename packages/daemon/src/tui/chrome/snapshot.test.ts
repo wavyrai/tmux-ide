@@ -65,7 +65,7 @@ describe("buildSnapshot", () => {
       }),
       paneLine({ session: "api", wIndex: "0", pIndex: "0", cwd: "/d" }),
     ];
-    const sessions = ["web\t1", "api\t"];
+    const sessions = ["web\t1\t1", "api\t1\t0"];
     const snap = buildSnapshot(panes, sessions, NO_PROCS, "2026-07-02T00:00:00.000Z");
 
     expect(snap.version).toBe(1);
@@ -75,6 +75,7 @@ describe("buildSnapshot", () => {
 
     const web = snap.sessions.find((s) => s.name === "web")!;
     expect(web.adopted).toBe(true);
+    expect(web.chrome).toBe(true);
     expect(web.cwd).toBe("/a"); // first window's first pane
     expect(web.windows).toHaveLength(2);
     expect(web.windows[0]!.index).toBe(0);
@@ -83,7 +84,9 @@ describe("buildSnapshot", () => {
     expect(web.windows[1]!.active).toBe(false);
 
     const api = snap.sessions.find((s) => s.name === "api")!;
-    expect(api.adopted).toBe(false);
+    // Opened in the app: watched, without a status bar for restore to add.
+    expect(api.adopted).toBe(true);
+    expect(api.chrome).toBe(false);
   });
 
   it("records a bare shell as a plain pane (no command, no agent)", () => {

@@ -577,18 +577,17 @@ async function runHeadlessDaemonGeneration(
             : {}),
           ...(restoreTmuxWorkspaces ? { restoreTmuxWorkspaces: true } : {}),
           port,
-          bindHostname: lifecycle.restart?.bindHostname ?? "127.0.0.1",
-          // Persisted only in the owner-only daemon record. This capability is
-          // independent from the remotely shared access token.
-          authToken: lifecycle.restart?.token ?? null,
+          // Always: other machines reach this daemon through SSH.
+          bindHostname: "127.0.0.1",
           requestRestart: async (request) => {
             if (!handle || stopStarted || signalRequested) return;
             lifecycle.restart = request;
             restartRequested = true;
-            retireTrigger ??= `restart-request:${"kind" in request ? request.kind : "settings"}`;
+            retireTrigger ??= `restart-request:${request.kind}`;
             watchThisStop("restart");
             await handle.stop();
           },
+          // Persisted only in the owner-only daemon record.
           localBypassToken: generateAuthToken(),
           silent: true,
           ...(options.sessionName ? { sessionName: options.sessionName } : {}),

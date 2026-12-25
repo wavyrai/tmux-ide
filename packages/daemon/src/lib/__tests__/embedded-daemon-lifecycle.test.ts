@@ -33,24 +33,21 @@ function fixture() {
   });
   return { options, generations, start };
 }
-const request = { enabled: false, bindHostname: "127.0.0.1", token: null } as const;
+const request = { kind: "runtime", port: 4001 } as const;
 
 describe("standalone embedded lifecycle", () => {
-  it("resets the runtime under the same process and preserves effective remote access", async () => {
+  it("resets the runtime under the same process and keeps the caller's address", async () => {
     const f = fixture();
-    const handle = await startOwnedEmbeddedDaemon({ productVersion: "same-version" }, f.start);
-    await f.options[0]!.requestRestart!({
-      kind: "runtime",
-      bindHostname: "::",
-      token: "remote-token",
-      port: 4001,
-    });
+    const handle = await startOwnedEmbeddedDaemon(
+      { productVersion: "same-version", bindHostname: "::1" },
+      f.start,
+    );
+    await f.options[0]!.requestRestart!(request);
     expect(handle.pid).toBe(42);
     expect(handle.instanceId).toBe("generation-2");
     expect(f.options[1]).toMatchObject({
       productVersion: "same-version",
-      bindHostname: "::",
-      authToken: "remote-token",
+      bindHostname: "::1",
       port: 4001,
       restoreTmuxWorkspaces: true,
       takeoverIfRunning: false,
@@ -58,12 +55,7 @@ describe("standalone embedded lifecycle", () => {
     await handle.stop();
     // A deferred restart action cannot revive an owner explicitly stopped while
     // its HTTP response was being flushed.
-    await f.options[1]!.requestRestart!({
-      kind: "runtime",
-      bindHostname: "::",
-      token: "remote-token",
-      port: 4001,
-    });
+    await f.options[1]!.requestRestart!(request);
     expect(f.start).toHaveBeenCalledTimes(2);
   });
   it("delegates identity, authority and actions to each replacement and preserves launch options", async () => {
@@ -73,7 +65,7 @@ describe("standalone embedded lifecycle", () => {
       f.start,
     );
     expect(handle.instanceId).toBe("generation-1");
-    await f.options[0]!.requestRestart!(request);
+    await f.options[0]!.requestRestart!({ ...request, bindHostname: "0.0.0.0" } as typeof request);
     expect(f.options[1]).toMatchObject({
       silent: true,
       productVersion: "test",
@@ -81,9 +73,9 @@ describe("standalone embedded lifecycle", () => {
       restoreTmuxWorkspaces: true,
       localBypassToken: "local-1",
       port: 4001,
-      bindHostname: request.bindHostname,
-      authToken: null,
     });
+    // A field of an old settings restart can't open the network.
+    expect(f.options[1]!.bindHostname).toBeUndefined();
     expect(handle.instanceId).toBe("generation-2");
     expect(handle.port).toBe(4002);
     expect(handle.apiBaseUrl).toBe("http://127.0.0.1:4002");
@@ -156,7 +148,7 @@ describe("standalone embedded lifecycle", () => {
     expect(f.start).toHaveBeenCalledTimes(2);
   });
 
-  it("uses the latest settings received during retirement", async () => {
+  it("uses the latest request received during retirement", async () => {
     const f = fixture();
     const handle = await startOwnedEmbeddedDaemon({}, f.start);
     const gate = deferred();
@@ -170,7 +162,7 @@ describe("standalone embedded lifecycle", () => {
     await handle.stop();
   });
 
-  it("serializes a newer settings intent received while replacement startup is pending", async () => {
+  it("serializes a newer request received while replacement startup is pending", async () => {
     const f = fixture();
     const gate = deferred();
     const underlying = f.start.getMockImplementation()!;

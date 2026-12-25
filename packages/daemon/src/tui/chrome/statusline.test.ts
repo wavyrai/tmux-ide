@@ -266,11 +266,8 @@ describe("unadoptOptionCommands", () => {
     expect(cmds).toContainEqual(["set-option", "-u", "-t", "web", STATUS_OPTION]);
   });
 
-  it("reverts the status row + mouse to inherited", () => {
-    expect(cmds).toContainEqual(["set-option", "-u", "-t", "web", "status"]);
-    expect(cmds).toContainEqual(["set-option", "-u", "-t", "web", "status-format[1]"]);
-    expect(cmds).toContainEqual(["set-option", "-u", "-t", "web", "mouse"]);
-    // all unsets (`-u`), all per-session
+  it("touches only tmux-ide's own options; the rest is put back, not unset", () => {
+    expect(cmds.every((c) => c[4]!.startsWith("@tmux_ide_"))).toBe(true);
     expect(cmds.every((c) => c.includes("-u") && c[3] === "web")).toBe(true);
   });
 });

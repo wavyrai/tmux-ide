@@ -55,7 +55,6 @@ function makeWorkspace(): { app: ReturnType<typeof createApp>; projectDir: strin
   const app = createApp({
     remoteAccess: {
       bindHostname: "127.0.0.1",
-      token: null,
       localBypassToken: null,
       ownerToken: OWNER,
     },
