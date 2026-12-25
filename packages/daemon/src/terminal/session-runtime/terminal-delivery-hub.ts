@@ -602,7 +602,7 @@ export class SessionRuntimeTerminalDeliveryHub {
   #sourceCloseFailures = 0;
   #pendingSourceCloses = 0;
   /** Synchronous reservations held while an async pane source is starting. */
-  readonly #pendingClients = new Map<string, string>();
+  readonly #pendingClients = new Map<string, { clientId: string; paneId: string }>();
   readonly #cache = new Map<string, CachedRepresentation>();
   readonly #pendingEncodings = new Map<string, PendingSeedEncoding>();
   #cacheBytes = 0;
@@ -683,7 +683,7 @@ export class SessionRuntimeTerminalDeliveryHub {
       throw new TypeError("Terminal delivery already open for client/pane");
     const uniqueClients = new Set([
       ...[...this.#clients.values()].map((client) => client.clientId),
-      ...this.#pendingClients.values(),
+      ...[...this.#pendingClients.values()].map((pending) => pending.clientId),
     ]);
     if (!uniqueClients.has(clientId) && uniqueClients.size >= MAX_CLIENTS)
       throw new Error("Terminal delivery client limit reached");
@@ -693,13 +693,17 @@ export class SessionRuntimeTerminalDeliveryHub {
     // Reserve before the first await. Without this reservation, a burst of
     // concurrent opens can all pass the capacity precheck while ensurePane is
     // awaiting the source and oversubscribe the hub together afterwards.
-    this.#pendingClients.set(key, clientId);
+    this.#pendingClients.set(key, { clientId, paneId: semanticPaneId });
     try {
       // A status pane is neither subscribed nor seeded until it is shown.
-      const pane =
-        initialVisibility === "hidden"
-          ? this.#paneFor(semanticPaneId)
-          : await this.#ensurePane(semanticPaneId);
+      let pane: PaneState;
+      do {
+        pane =
+          initialVisibility === "hidden"
+            ? this.#paneFor(semanticPaneId)
+            : await this.#ensurePane(semanticPaneId);
+        // The pane may have ended just as its source started: open the next one.
+      } while (this.#panes.get(semanticPaneId) !== pane && !this.#closed);
       if (this.#closed) throw new Error("Terminal delivery hub is closed");
       let resolveClosed!: (reason: "closed" | "sink-failed") => void;
       const closed = new Promise<"closed" | "sink-failed">((resolve) => {
@@ -761,6 +765,7 @@ export class SessionRuntimeTerminalDeliveryHub {
           : null;
       const resumed = resumption?.resumed ?? null;
       this.#clients.set(key, client);
+      this.#pendingClients.delete(key);
       // #978: the cursor's delivery was still open: the client left it.
       if (resumption?.retire) void this.#closeClient(resumption.retire).catch(() => undefined);
       if (initialVisibility === "background") this.#admitWarm(client);
@@ -837,7 +842,8 @@ export class SessionRuntimeTerminalDeliveryHub {
         close: async () => {},
       };
     } finally {
-      this.#pendingClients.delete(key);
+      // Still opening: it failed, and may have been all that wanted the source.
+      if (this.#pendingClients.delete(key)) await this.#leavePane(semanticPaneId);
     }
   }
 
@@ -1092,23 +1098,29 @@ export class SessionRuntimeTerminalDeliveryHub {
     }
   }
 
-  /** Subscribe or release a pane's source as its clients come and go on screen. */
+  /** A client that is still opening waits for the pane's source. */
+  #opening(semanticPaneId: string): boolean {
+    return [...this.#pendingClients.values()].some(({ paneId }) => paneId === semanticPaneId);
+  }
+
+  /**
+   * Subscribe or release a pane's source as its clients come and go on screen.
+   *
+   * A client is opening (in #pendingClients, waiting for the source), open and
+   * live, open and hidden, or retired (closed). A pane's source is unwanted,
+   * starting (`wanted`, no `source`), or running. The rule: it is wanted while
+   * a client is opening or live, and only then. Whatever changes a client's
+   * state calls this, or #leavePane, which does.
+   */
   #syncSource(semanticPaneId: string): void {
     const pane = this.#panes.get(semanticPaneId);
     if (!pane || this.#closed) return;
-    const live = [...this.#clients.values()].some(
-      (client) => client.paneId === semanticPaneId && this.#live(client),
-    );
-    if (live && !pane.wanted)
-      this.#retain(semanticPaneId, pane).catch((error: unknown) => {
-        for (const client of [...this.#clients.values()])
-          if (client.paneId === semanticPaneId && !client.closed)
-            this.#fault(
-              client,
-              "source-closed",
-              error instanceof Error ? error.message : "Terminal source did not open",
-            );
-      });
+    const live =
+      this.#opening(semanticPaneId) ||
+      [...this.#clients.values()].some(
+        (client) => client.paneId === semanticPaneId && this.#live(client),
+      );
+    if (live && !pane.wanted) this.#retain(semanticPaneId, pane).catch(() => undefined);
     else if (!live && pane.wanted) this.#release(pane);
   }
 
@@ -1432,6 +1444,14 @@ export class SessionRuntimeTerminalDeliveryHub {
           this.#panes.delete(semanticPaneId);
           this.#clearPendingNativeBacking(pane);
           this.#clearRetainedNativeBacking(pane);
+          // The opening clients get the error; these waited for the same start.
+          for (const client of [...this.#clients.values()])
+            if (client.paneId === semanticPaneId && !client.closed)
+              this.#fault(
+                client,
+                "source-closed",
+                error instanceof Error ? error.message : "Terminal source did not open",
+              );
         }
         throw error;
       });
@@ -1509,10 +1529,7 @@ export class SessionRuntimeTerminalDeliveryHub {
   }
 
   #faultPendingBudget(semanticPaneId: string, pane: PaneState): void {
-    pane.canonicalAbort.abort();
-    this.#clearPendingNativeBacking(pane);
-    pane.pendingCanonical.length = 0;
-    pane.pendingCanonicalCells = 0;
+    this.#endPane(semanticPaneId, pane);
     for (const client of this.#clients.values())
       if (client.paneId === semanticPaneId && !client.closed)
         this.#fault(
@@ -1520,6 +1537,15 @@ export class SessionRuntimeTerminalDeliveryHub {
           "state-too-large",
           "Terminal source exceeded the pending update budget; reopen for a fresh snapshot",
         );
+  }
+
+  /** A pane whose state is lost. Its clients are faulted; one that opens now gets a new pane. */
+  #endPane(semanticPaneId: string, pane: PaneState): void {
+    pane.canonicalAbort.abort();
+    this.#release(pane);
+    this.#clearRetainedNativeBacking(pane);
+    this.#panes.delete(semanticPaneId);
+    this.#clearCache();
   }
 
   /** The state the first queued patch applies to: a seed in reduction, else the published one. */
@@ -1560,10 +1586,7 @@ export class SessionRuntimeTerminalDeliveryHub {
       }
     } catch {
       if (!pane.canonicalAbort.signal.aborted && this.#panes.get(semanticPaneId) === pane) {
-        pane.canonicalAbort.abort();
-        this.#clearPendingNativeBacking(pane);
-        pane.pendingCanonical.length = 0;
-        pane.pendingCanonicalCells = 0;
+        this.#endPane(semanticPaneId, pane);
         for (const client of this.#clients.values())
           if (client.paneId === semanticPaneId && !client.closed)
             this.#faultPane(client, "Terminal source update could not be validated");
@@ -1663,13 +1686,9 @@ export class SessionRuntimeTerminalDeliveryHub {
     // terminal model). A 126 client reopens the pane alone, once it is gone here.
     const ownerRestarted =
       update.type === "terminal.tombstone" && update.tombstone.reason === "session-restarted";
-    const reopening: ClientState[] = [];
     for (const client of this.#clients.values()) {
       if (client.paneId !== semanticPaneId || client.closed || client.captureUnavailable) continue;
-      if (ownerRestarted && client.manyPane) {
-        reopening.push(client);
-        continue;
-      }
+      if (ownerRestarted && client.manyPane) continue;
       if (!client.lifecycleOpenRecorded)
         client.lifecycleOpenRecorded = this.#recordDeliveryLifecycle(client, pane, "open");
       if (
@@ -1696,10 +1715,13 @@ export class SessionRuntimeTerminalDeliveryHub {
       pane.pendingCanonicalCells = 0;
       this.#scheduler.timer(() => {
         const current = this.#panes.get(semanticPaneId) === pane;
-        if (current) this.#panes.delete(semanticPaneId);
-        for (const client of reopening)
-          if (!client.closed) this.#faultPane(client, "Terminal source restarted");
         if (!current) return;
+        this.#panes.delete(semanticPaneId);
+        // Read now: a client may have finished opening since.
+        if (ownerRestarted)
+          for (const client of this.#clients.values())
+            if (client.paneId === semanticPaneId && client.manyPane && !client.closed)
+              this.#faultPane(client, "Terminal source restarted");
         this.#clearRetainedNativeBacking(pane);
         this.#clearPendingNativeBacking(pane);
         pane.pendingCanonical.length = 0;
@@ -3429,13 +3451,21 @@ export class SessionRuntimeTerminalDeliveryHub {
       this.#pressure.delete(client.clientId);
     } else this.#releaseBudget(client.clientId);
     this.#pruneCanonicalRevisions(client.paneId);
-    if ([...this.#clients.values()].some((candidate) => candidate.paneId === client.paneId)) {
+    await this.#leavePane(client.paneId);
+  }
+
+  /** After a client left: release the source nobody watches, drop a pane nobody has. */
+  async #leavePane(semanticPaneId: string): Promise<void> {
+    if (
+      this.#opening(semanticPaneId) ||
+      [...this.#clients.values()].some((candidate) => candidate.paneId === semanticPaneId)
+    ) {
       // The live client that left may have been the source's last (capability 126).
-      if (client.manyPane) this.#syncSource(client.paneId);
+      this.#syncSource(semanticPaneId);
       return;
     }
-    const pane = this.#panes.get(client.paneId);
-    this.#panes.delete(client.paneId);
+    const pane = this.#panes.get(semanticPaneId);
+    this.#panes.delete(semanticPaneId);
     if (pane) {
       this.#clearRetainedNativeBacking(pane);
       pane.canonicalAbort.abort();

@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { pathToFileURL } from "node:url";
 
-const { Terminal } = await import(pathToFileURL(process.argv[2]).href);
+const { Terminal, setUnexpectedErrorHandler } = await import(pathToFileURL(process.argv[2]).href);
 const write = (term, bytes) => new Promise((resolve) => term.write(bytes, resolve));
 const create = (options = {}) =>
   new Terminal({
@@ -227,6 +227,43 @@ await check("no edit leaves half of a wide character", async () => {
     } finally {
       term.dispose();
     }
+  }
+});
+await check("links stay with their cells and add no listener to the buffer", async () => {
+  const term = create({ tmuxScrollRegionHistory: true });
+  try {
+    const { lines: rows } = term._core.buffer;
+    const listeners = () =>
+      [rows.onInsertEmitter, rows.onDeleteEmitter, rows.onTrimEmitter].map((e) => e._size);
+    const before = listeners();
+    await write(term, "\x1b[3;1H\x1b]8;;http://x/1\x07link\x1b]8;;\x07\x1b[3;4r\x1b[4;1H\r\n");
+    assert.deepEqual(listeners(), before);
+    const { urlId } = rows.get(0).loadCell(0, term.buffer.active.getNullCell()).extended;
+    assert.equal(term._core._oscLinkService.getLinkData(urlId).uri, "http://x/1");
+  } finally {
+    term.dispose();
+  }
+});
+await check("a throwing listener or idle task reaches the unexpected error handler", async () => {
+  const errors = [];
+  setUnexpectedErrorHandler((error) => errors.push(error.message));
+  const term = create();
+  try {
+    term.onScroll(() => {
+      throw new Error("listener");
+    });
+    await write(term, "\r\n\r\n\r\n\r\n");
+    const queue = term._core.buffer._memoryCleanupQueue;
+    let ran = false;
+    queue.enqueue(() => {
+      throw new Error("task");
+    });
+    queue.enqueue(() => void (ran = true));
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    assert.deepEqual(errors, ["listener", "task"]);
+    assert.equal(ran, true);
+  } finally {
+    term.dispose();
   }
 });
 console.log(JSON.stringify({ passed: cases.length, cases }));

@@ -1271,7 +1271,9 @@ describe("SessionRuntimeTerminalReplicaOwner", () => {
 });
 
 describe("each reseed the owner asks for names its reason (#990)", () => {
-  async function seededOwner(options: { readonly requiresNativeRecapture?: boolean } = {}) {
+  async function seededOwner(
+    options: { readonly requiresNativeRecapture?: boolean; readonly alternate?: boolean } = {},
+  ) {
     let request!: MirrorSubscribeRequest;
     const reseed = vi.fn();
     const readHistorySize = vi.fn(async () => 999);
@@ -1290,7 +1292,7 @@ describe("each reseed the owner asks for names its reason (#990)", () => {
         type: "cursor",
         x: 6,
         y: 0,
-        observedModes: { alternateScreen: false },
+        observedModes: { alternateScreen: options.alternate === true },
       });
     };
     const mirror = {
@@ -1345,10 +1347,10 @@ describe("each reseed the owner asks for names its reason (#990)", () => {
     }
   });
 
-  it("native-recapture: a main-screen clear needs tmux's own history policy", async () => {
-    const r = await seededOwner();
+  it("native-recapture: the main screen behind a captured alternate one is unknown", async () => {
+    const r = await seededOwner({ alternate: true });
     try {
-      r.write("\x1b[2J\x1b[HAFTER");
+      r.write("\x1b[?1049lAFTER");
       await vi.waitFor(() => expect(r.reseed).toHaveBeenCalled());
       expect(r.reseed.mock.calls[0]).toEqual(["native-recapture"]);
     } finally {

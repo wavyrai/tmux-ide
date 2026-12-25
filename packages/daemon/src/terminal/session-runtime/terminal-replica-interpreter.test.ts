@@ -121,44 +121,6 @@ describe("TerminalReplicaInterpreter", () => {
     }
   });
 
-  it("holds a native main-screen clear until its unknown history policy is recaptured", async () => {
-    const updates: CanonicalTerminalReplicaUpdate[] = [];
-    let reseeds = 0;
-    const interpreter = new TerminalReplicaInterpreter({
-      generation,
-      workspaceName: "workspace",
-      semanticPaneId: "pane-a",
-      incarnation: `${generation}:0`,
-      cols: 8,
-      rows: 3,
-      onUpdate: (update) => updates.push(update),
-      onNativeReseedRequired: () => {
-        reseeds++;
-      },
-    });
-    try {
-      await interpreter.enqueue({
-        type: "reseed",
-        cols: 8,
-        rows: 3,
-        chunks: [new TextEncoder().encode("BEFORE")],
-        cursor: { x: 6, y: 0 },
-        observedModes: { alternateScreen: false },
-        bootstrap: "painted-capture",
-      });
-      const before = interpreter.currentSnapshot();
-      await interpreter.enqueue({
-        type: "write",
-        data: new TextEncoder().encode("\x1b[2J\x1b[HAFTER"),
-      });
-      expect(reseeds).toBe(1);
-      expect(interpreter.currentSnapshot()).toBe(before);
-      expect(updates).toHaveLength(1);
-    } finally {
-      await interpreter.enqueue({ type: "close", reason: "runtime-disposed" });
-    }
-  });
-
   it("retains captured overflow history while applying the actual tmux clear-history limit", async () => {
     const updates: CanonicalTerminalReplicaUpdate[] = [];
     const interpreter = create(updates, 8, 3);
