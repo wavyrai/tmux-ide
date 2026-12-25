@@ -24,6 +24,12 @@ import {
 
 vi.setConfig({ testTimeout: 120_000, hookTimeout: 60_000 });
 
+/** A process's environment as text. Only macOS's `ps` prints it. */
+const environmentOf = (pid: number) =>
+  process.platform === "linux"
+    ? readFileSync(`/proc/${pid}/environ`, "utf8")
+    : execFileSync("ps", ["-Eww", "-o", "command=", "-p", String(pid)], { encoding: "utf8" });
+
 describe.skipIf(!tmuxAvailable).sequential("the chrome updater's two jobs (live)", () => {
   let fleet: PrivateFleet;
   let viewer: (...args: string[]) => string;
@@ -42,11 +48,7 @@ describe.skipIf(!tmuxAvailable).sequential("the chrome updater's two jobs (live)
       .filter((line) => line.includes("chrome-updater") && line.includes(cli))
       .map((line) => Number.parseInt(line, 10))
       // Other checkouts' tests may run the same CLI: count this server's only.
-      .filter((pid) =>
-        execFileSync("ps", ["-Eww", "-o", "command=", "-p", String(pid)], {
-          encoding: "utf8",
-        }).includes(fleet.root),
-      );
+      .filter((pid) => environmentOf(pid).includes(fleet.root));
   const startOld = async () => {
     const old = process.env.TMUX_IDE_OLD_CLI;
     const command = old ? `exec '${process.execPath}' '${old}' chrome-updater` : "exec sleep 600";
