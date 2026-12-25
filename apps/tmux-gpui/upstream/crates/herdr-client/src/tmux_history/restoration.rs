@@ -1,5 +1,9 @@
-use super::{AnchorResult, Proof, Scope, Viewport, viewport::Shown, wire::uuid};
+use super::{AnchorResult, MAX_ROWS, Proof, Scope, Viewport, viewport::Shown, wire::uuid};
 use std::collections::VecDeque;
+/// How long the owner has to answer a resolve and publish its frame.
+const RESOLVE_MS: u64 = 3000;
+/// The least time between two resolves of one place.
+const RESOLVE_AGAIN_MS: u64 = 100;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HistoryState {
     Live,
@@ -39,6 +43,8 @@ struct Frame {
     alternate: bool,
     start: usize,
     history: Shown,
+    /// Rows before `start` can still be loaded (capability 122) and shown.
+    older: bool,
 }
 struct Pending {
     ticket: Ticket,
@@ -119,23 +125,35 @@ impl Restoration {
         if self.frames.back().is_some_and(|f| &f.scope != scope) {
             self.retire();
         }
-        if !self.frames.iter().any(|f| f.proof == proof) {
-            let history = Shown::of(snapshot);
-            self.frames.push_back(Frame {
-                proof,
-                scope: scope.clone(),
-                cols: snapshot.cols,
-                rows: snapshot.rows,
-                alternate: snapshot.modes.alternate_screen,
-                // Indexes count the whole history, unloaded rows first.
-                start: snapshot.history.unloaded_rows()
-                    + snapshot
-                        .history
-                        .materialized()
-                        .map_or(0, |rows| rows.len())
-                        .saturating_sub(history.len()),
-                history,
-            });
+        let history = Shown::of(snapshot);
+        let loaded = snapshot.history.materialized().map_or(0, |rows| rows.len());
+        let unloaded = snapshot.history.unloaded_rows();
+        let frame = Frame {
+            proof,
+            scope: scope.clone(),
+            cols: snapshot.cols,
+            rows: snapshot.rows,
+            alternate: snapshot.modes.alternate_screen,
+            // Indexes count the whole history, unloaded rows first.
+            start: unloaded + loaded.saturating_sub(history.len()),
+            older: unloaded > 0 && history.len() == loaded && loaded < MAX_ROWS,
+            history,
+        };
+        if let Some(known) = self.frames.iter_mut().find(|f| f.proof == frame.proof) {
+            // Older rows load at the same revision. While they come, the
+            // resolve that waits for them has not stalled.
+            if frame.start < known.start
+                && self
+                    .resolved
+                    .as_ref()
+                    .is_some_and(|(p, _)| p == &frame.proof)
+                && let Some(pending) = &mut self.pending
+            {
+                pending.deadline_ms = Some(now_ms.saturating_add(RESOLVE_MS));
+            }
+            *known = frame;
+        } else {
+            self.frames.push_back(frame);
             // Frames share their snapshots' row lists, so four of them hold
             // little more than the newest one.
             while self.frames.len() > 4 {
@@ -179,7 +197,7 @@ impl Restoration {
             proof,
             viewport,
             AnchorOperation::Resolve { token },
-            Some(now_ms.saturating_add(3000)),
+            Some(now_ms.saturating_add(RESOLVE_MS)),
         )
     }
     fn action(
@@ -211,6 +229,41 @@ impl Restoration {
             proof,
             operation,
         })
+    }
+    /// A reader waits on this answer, so it may not take forever: a capture
+    /// has no deadline of its own.
+    pub fn bound(&mut self, now_ms: u64) {
+        if let Some(pending) = &mut self.pending {
+            pending
+                .deadline_ms
+                .get_or_insert(now_ms.saturating_add(RESOLVE_MS));
+        }
+    }
+    /// The resolved row is one the client has not loaded yet.
+    pub fn wants_older(&self) -> bool {
+        self.resolved.as_ref().is_some_and(|(proof, index)| {
+            self.frames
+                .iter()
+                .any(|f| &f.proof == proof && f.older && *index < f.start)
+        })
+    }
+    /// The owner resolved the row at a revision this client was never sent, or
+    /// holds no longer: under output it has to be asked again.
+    pub fn missed(&self, now_ms: u64) -> bool {
+        let Some((proof, _)) = &self.resolved else {
+            return false;
+        };
+        let asked = self
+            .pending
+            .as_ref()
+            .and_then(|p| p.deadline_ms)
+            .map_or(0, |deadline| deadline.saturating_sub(RESOLVE_MS));
+        now_ms.saturating_sub(asked) >= RESOLVE_AGAIN_MS
+            && self
+                .frames
+                .back()
+                .is_some_and(|f| f.proof.revision > proof.revision)
+            && !self.frames.iter().any(|f| &f.proof == proof)
     }
     pub fn tick(&mut self, now_ms: u64) {
         if self
@@ -265,6 +318,9 @@ impl Restoration {
         }
     }
     fn apply(&mut self, viewport: &mut Viewport) {
+        if self.wants_older() {
+            return;
+        }
         let Some((proof, index)) = &self.resolved else {
             return;
         };
@@ -283,8 +339,16 @@ impl Restoration {
             .checked_sub(frame.start)
             .and_then(|i| frame.history.get(i))
             .cloned();
+        // Rows replaced once more since that frame: the place is asked again.
+        let again = valid
+            && row.is_some()
+            && viewport.held()
+            && self
+                .frames
+                .back()
+                .is_some_and(|newest| &newest.proof != proof);
         self.finish(
-            if valid && row.is_some_and(|row| viewport.restore_row(&row)) {
+            if valid && row.is_some_and(|row| viewport.restore_row(&row)) || again {
                 HistoryState::Historical
             } else {
                 HistoryState::Lost

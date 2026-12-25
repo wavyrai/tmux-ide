@@ -43,6 +43,8 @@ pub(super) struct NativePresentation {
     viewport: Viewport,
     restoration: Restoration,
     proof: Option<Proof>,
+    /// The proof of the rows on screen while the viewport holds replaced ones.
+    held_proof: Option<Proof>,
     history_action: Option<AnchorAction>,
     pending_restore: Option<(String, u64)>,
     pending_materialized_scroll: Option<Scroll>,
@@ -63,6 +65,7 @@ impl NativePresentation {
             viewport: Viewport::default(),
             restoration: Restoration::default(),
             proof: None,
+            held_proof: None,
             history_action: None,
             pending_restore: None,
             pending_materialized_scroll: None,
@@ -87,8 +90,12 @@ impl NativePresentation {
         self.selected = None;
         self.viewport.scroll(command);
         self.pending_restore = None;
-        self.history_action = self
-            .proof
+        let read = if self.viewport.held() {
+            &self.held_proof
+        } else {
+            &self.proof
+        };
+        self.history_action = read
             .clone()
             .and_then(|proof| self.restoration.capture(proof, &self.viewport));
     }
@@ -121,12 +128,45 @@ impl NativePresentation {
             .complete(ticket, result, &mut self.viewport, now_ms);
         if changed {
             self.invalidate_overlay();
+            self.settle_held(now_ms);
         }
         changed
     }
-    pub fn fail_history(&mut self, ticket: &Ticket) {
+    pub fn fail_history(&mut self, ticket: &Ticket, now_ms: u64) {
         self.restoration.failed(ticket);
         self.invalidate_overlay();
+        self.settle_held(now_ms);
+    }
+    /// A seed replaced every row under a reader (a full history read after a
+    /// flood, a reseed). The owner alone knows where the reader's row is now,
+    /// so the old rows stay on screen until it answers: first with a token, if
+    /// the scroll's capture was still on its way, then with the row. Returns
+    /// whether the place was given up.
+    fn settle_held(&mut self, now_ms: u64) -> bool {
+        if !self.viewport.held() {
+            return false;
+        }
+        self.restoration.bound(now_ms);
+        if self.restoration.pending() && !self.restoration.missed(now_ms) {
+            return false;
+        }
+        let token = match self.restoration.state() {
+            HistoryState::Historical | HistoryState::Restoring => self.restoration.token(),
+            _ => None,
+        };
+        if let (Some(token), Some(proof)) = (token.map(str::to_owned), self.proof.clone()) {
+            self.history_action = self
+                .restoration
+                .restore(proof, &self.viewport, token, now_ms);
+            if self.history_action.is_some() {
+                return false;
+            }
+        }
+        self.viewport.release();
+        self.restoration.lost();
+        self.history_action = None;
+        self.invalidate_overlay();
+        true
     }
     pub fn needs_materialization(&self) -> bool {
         (self.pending_restore.is_some() || self.pending_materialized_scroll.is_some())
@@ -150,7 +190,9 @@ impl NativePresentation {
             && !s.history.is_deferred()
             && self.viewport.history_len() == loaded
             && loaded < herdr_client::tmux_history::MAX_ROWS
-            && (self.pending_restore.is_some() || self.viewport.offset() + 2 * s.rows >= loaded)
+            && (self.pending_restore.is_some()
+                || self.restoration.wants_older()
+                || self.viewport.offset() + 2 * s.rows >= loaded)
     }
     pub fn restore_history(&mut self, token: String, now_ms: u64) {
         self.applied = None;
@@ -187,10 +229,12 @@ impl NativePresentation {
             self.invalidate_overlay();
             self.history_action = None;
         }
-        changed
+        self.settle_held(now_ms) || changed
     }
+    /// A reader who still sees the held rows is not waiting for anything.
     fn restoring(&self) -> bool {
-        self.pending_restore.is_some() || self.restoration.state() == HistoryState::Restoring
+        self.pending_restore.is_some()
+            || (self.restoration.state() == HistoryState::Restoring && !self.viewport.held())
     }
     /// These are routing fences, never leases. Controller must recheck selected pane and authority.
     pub fn action_revision(&self) -> u64 {
@@ -296,7 +340,15 @@ impl NativePresentation {
             self.pending_restore = None;
         }
         let was_historical = self.viewport.offset() > 0;
-        self.viewport.update(scope, canonical.clone());
+        let held = self.viewport.held();
+        if self.restoration.pending() || self.restoration.token().is_some() {
+            self.viewport.update_holding(scope, canonical.clone());
+        } else {
+            self.viewport.update(scope, canonical.clone());
+        }
+        if !held {
+            self.held_proof = self.proof.take().filter(|_| self.viewport.held());
+        }
         if !canonical.history.is_deferred()
             && let Some(command) = self.pending_materialized_scroll.take()
         {
@@ -327,6 +379,7 @@ impl NativePresentation {
                     .restore(proof, &self.viewport, token, requested_at);
             self.tick_history(now_ms);
         }
+        self.settle_held(now_ms);
         let selected_view = self
             .viewport
             .view()

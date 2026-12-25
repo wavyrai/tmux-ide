@@ -570,13 +570,16 @@ fn same_paint_history_restore_completion_failure_and_timeout_invalidate_cache() 
     adapter.restore_history(HISTORY_TOKEN.into(), 20);
     let failed = adapter.take_history_action().unwrap();
     adapter.apply(&mut s, &shown, true, true, 4, 21).unwrap();
-    adapter.fail_history(&failed.ticket);
+    adapter.fail_history(&failed.ticket, 22);
     assert!(adapter.apply(&mut s, &shown, true, true, 4, 22).unwrap());
     adapter.restore_history(HISTORY_TOKEN.into(), 30);
     adapter.apply(&mut s, &shown, true, true, 4, 31).unwrap();
     assert!(adapter.apply(&mut s, &shown, true, true, 4, 3030).unwrap());
     assert!(s.input_ready);
 }
+
+#[path = "browser_direct_reader_tests.rs"]
+mod reader;
 
 #[path = "browser_direct_focus_tests.rs"]
 mod focus;
