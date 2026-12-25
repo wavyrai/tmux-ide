@@ -14,6 +14,7 @@ import type {
   CausalCellFailureReasonV1,
   CausalCellProbeV1,
   SessionRuntimeGeneration,
+  TerminalReplicaSnapshot,
 } from "@tmux-ide/contracts";
 import type { MirrorStreamCut } from "../mirror/stream-cut.ts";
 import type { MirrorLayoutEvent, MirrorPaneEvent, MirrorPaneHold } from "../mirror/events.ts";
@@ -166,6 +167,10 @@ export class SessionRuntimeTerminalReplicaOwner {
   readonly #cutsAsked: CutPurpose[] = [];
   /** When the last skip left history in tmux that is still to be read, or null. */
   #historyOwedSince: number | null = null;
+  /** Someone reads that history now. */
+  #historyWanted = false;
+  /** What the pane showed before a capture that only reads more history. */
+  #heldBeforeHistory: TerminalReplicaSnapshot | null = null;
   #lastOutputAt = 0;
   readonly #backlogBudget: OutputBacklogBudget;
   #historyTimer: SessionRuntimeTimer | null = null;
@@ -241,7 +246,10 @@ export class SessionRuntimeTerminalReplicaOwner {
         this.#supervise(this.#start.then(() => this.#recaptureNative()));
       },
       onUpdate: (update, trace) => {
-        this.#historyAnchors.observe(update);
+        this.#historyAnchors.observe(
+          update,
+          update.type === "terminal.seed" ? this.#heldBeforeHistory : null,
+        );
         this.#publishedIncarnation = update.incarnation;
         if (update.type === "terminal.seed") {
           this.#bootstrapped = true;
@@ -330,6 +338,7 @@ export class SessionRuntimeTerminalReplicaOwner {
   captureHistoryAnchor(proof: HistoryAnchorProof, historyIndex: number) {
     if (this.#disposed || this.#stale || this.#reseed || this.#waitingForGeometryCapture)
       return { status: "unavailable" as const };
+    this.wantHistory();
     return this.#historyAnchors.capture(proof, historyIndex);
   }
 
@@ -374,6 +383,7 @@ export class SessionRuntimeTerminalReplicaOwner {
     const initial = this.#interpreter.currentSeed();
     if (!initial || this.#stale || this.#reseed || this.#waitingForGeometryCapture)
       return { status: "changed" };
+    this.wantHistory();
     // #873: tmux holds older rows than the replica; its rows cannot line up.
     if (this.#interpreter.omittedHistory() > 0) return { status: "mismatch" };
     const epoch = this.#subscriptionEpoch;
@@ -451,6 +461,7 @@ export class SessionRuntimeTerminalReplicaOwner {
       } catch {
         // Bootstrap delivery has the same client-isolation rule as live frames.
       }
+      this.wantHistory();
       // The last frame is out; now ask for the reseed that makes it current.
       this.#unpark();
     } catch (error) {
@@ -630,26 +641,46 @@ export class SessionRuntimeTerminalReplicaOwner {
 
   #requestCut(purpose: CutPurpose): boolean {
     const cap = this.#interpreter.historyRowCap();
-    const rows = purpose === "skip" ? Math.min(BACKLOG_SKIP_HISTORY_ROWS, cap) : cap;
+    const few = purpose === "skip" && !this.#historyWanted;
+    const rows = few ? Math.min(BACKLOG_SKIP_HISTORY_ROWS, cap) : cap;
     const asked = this.#upstream?.requestStreamCut?.(rows) ?? false;
     if (asked) this.#cutsAsked.push(purpose);
     return asked;
+  }
+
+  /**
+   * Someone opens the pane or reads back in it. Rows that a skip left in tmux
+   * are fetched now, not when the pane is quiet: until then the history would
+   * end early, and nothing would say so.
+   */
+  wantHistory(): void {
+    if (this.#historyOwedSince === null || this.#historyWanted || this.#disposed) return;
+    this.#historyWanted = true;
+    // No timer yet: the skip is still being read, and asks when it is done.
+    if (!this.#backfillTimer) return;
+    this.#backfillTimer.cancel();
+    this.#backfillTimer = null;
+    void this.#askForHistory(this.#backfillToken);
   }
 
   /** After a flood: the whole history once, which the skips left in tmux. */
   #askForSkippedHistory(token: number, skippedAt: number): void {
     const now = this.#scheduler.nowMs();
     const over =
-      this.#interpreter.queuedBytes() === 0 &&
-      (now - this.#lastOutputAt >= BACKLOG_QUIET_MS || now - skippedAt >= BACKLOG_KEPT_UP_MS);
+      this.#historyWanted ||
+      (this.#interpreter.queuedBytes() === 0 &&
+        (now - this.#lastOutputAt >= BACKLOG_QUIET_MS || now - skippedAt >= BACKLOG_KEPT_UP_MS));
     if (over && this.#cutsAsked.length === 0 && this.#backlogBudget.takeHistoryTurn(now))
       this.#requestCut("history");
     // The cut's own reset cancels this; a refused one is asked again.
     this.#backfillTimer?.cancel();
-    this.#backfillTimer = this.#scheduler.timer(() => {
-      this.#backfillTimer = null;
-      void this.#askForHistory(token);
-    }, BACKLOG_QUIET_MS);
+    this.#backfillTimer = this.#scheduler.timer(
+      () => {
+        this.#backfillTimer = null;
+        void this.#askForHistory(token);
+      },
+      this.#historyWanted ? BACKLOG_RETRY_MS : BACKLOG_QUIET_MS,
+    );
   }
 
   /**
@@ -691,16 +722,19 @@ export class SessionRuntimeTerminalReplicaOwner {
       pieces.push(data.subarray(start, end));
       start = end;
     }
-    this.#observePane(cut.reset);
+    const history = purpose === "history";
+    this.#observePane(cut.reset, cut, history);
     if (cut.seed.native) this.#observePane(cut.seed);
     else for (const piece of pieces) this.#observePane({ type: "seed", data: piece });
-    this.#observePane(cut.cursor, cut);
+    this.#observePane(cut.cursor, cut, history);
     // A native seed's missing rows come in pieces (#873).
     if (purpose === "skip" && !cut.seed.native && (cut.cursor.historySize ?? 0) > cut.historyRows)
       this.#historyOwedSince = this.#scheduler.nowMs();
+    else this.#historyWanted = false;
   }
 
-  #observePane(event: MirrorPaneEvent, cut?: MirrorStreamCut): void {
+  /** `history`: a cut that only reads more of what the pane already shows. */
+  #observePane(event: MirrorPaneEvent, cut?: MirrorStreamCut, history = false): void {
     if (event.type === "cut") {
       this.#observeCut(event.cut);
       return;
@@ -718,7 +752,8 @@ export class SessionRuntimeTerminalReplicaOwner {
       // Deterministic capture point: reset opens the atomic capture. A probe
       // armed after reset belongs to the next post-capture delta, never to this
       // already-started reseed.
-      this.#historyAnchors.invalidate();
+      if (!history) this.#historyAnchors.invalidate();
+      this.#heldBeforeHistory = null;
       this.#cancelBackfill();
       this.#historyOwedSince = null;
       // A history check under way compares tmux with the replica before this.
@@ -795,11 +830,15 @@ export class SessionRuntimeTerminalReplicaOwner {
                         tabs: cut.tabs,
                         synchronizedOutput: cut.synchronizedOutput,
                         historyRows: cut.historyRows,
+                        drawsQueue: history,
                       },
                     }
                   : {}),
                 bootstrap: "painted-capture",
-                validateBeforeCommit: () => this.#leaseIsCurrent(lease, reseed.subscriptionEpoch),
+                validateBeforeCommit: () => {
+                  if (history) this.#heldBeforeHistory = this.#interpreter.currentSnapshot();
+                  return this.#leaseIsCurrent(lease, reseed.subscriptionEpoch);
+                },
                 onInvalidated: () =>
                   this.#retryReseedOrFault(
                     "terminal reseed layout lease crossed",

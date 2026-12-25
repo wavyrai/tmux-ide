@@ -92,6 +92,19 @@ describe("OutputBacklog", () => {
     expect(budget.bytes).toBe(6 * MB);
   });
 
+  it("pauses only the largest queue past the hard limit of all of them", () => {
+    const clock = { now: 0 };
+    const budget = new OutputBacklogBudget(10 * MB, 12 * MB);
+    const large = pane(clock, budget, false);
+    const small = pane(clock, budget, false);
+    large.backlog.arrived(7 * MB);
+    small.backlog.arrived(4 * MB);
+    expect(large.acts).toEqual(["skip"]);
+    small.backlog.arrived(MB + 1);
+    expect(large.acts).toEqual(["skip", "pause"]);
+    expect(small.acts).toEqual([]);
+  });
+
   it("keeps age and size right when queued bytes leave in other pieces", () => {
     const clock = { now: 0 };
     const { backlog } = pane(clock);

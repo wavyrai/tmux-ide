@@ -59,6 +59,7 @@ import {
   type KittyImageBudget,
 } from "../graphics/kitty-graphics.ts";
 import {
+  BACKLOG_AGE_MIN_BYTES,
   BACKLOG_PANE_BYTES,
   OutputBacklog,
   type BacklogAction,
@@ -193,6 +194,8 @@ export type TerminalReplicaInterpreterOperation =
       readonly cut?: Omit<InheritedParserState, "savedCursorMoved"> & {
         /** The most history rows the capture could hold. */
         readonly historyRows: number;
+        /** Read for its history: writes before it are drawn, unless they are many. */
+        readonly drawsQueue: boolean;
       };
     }
   | { readonly type: "close"; readonly reason: CloseReason };
@@ -417,7 +420,11 @@ export class TerminalReplicaInterpreter {
     this.#flushWrites();
     // A capture replaces what these writes would draw. A small queue in front
     // of an ordinary recapture is still drawn: its bytes may not be in it.
-    if (operation.type === "reseed" && (operation.cut || this.#backlog.bytes > BACKLOG_PANE_BYTES))
+    if (
+      operation.type === "reseed" &&
+      ((operation.cut && !operation.cut.drawsQueue) ||
+        this.#backlog.bytes > (operation.cut ? BACKLOG_AGE_MIN_BYTES : BACKLOG_PANE_BYTES))
+    )
       for (const group of this.#unfinishedGroups) group.skipped = true;
     const admitted =
       operation.type === "reseed"
@@ -650,6 +657,8 @@ export class TerminalReplicaInterpreter {
         // have the old parser: the commit after the swap must be one turn.
         replacement.startHistoryCollection?.();
         await this.#prepareHistory(replacement);
+        // Readers compare the capture with everything drawn before it.
+        if (operation.cut?.drawsQueue && this.#coalescedCommitOwed) this.#commit(false);
         if (operation.validateBeforeCommit && !operation.validateBeforeCommit()) {
           replacement.dispose();
           operation.onInvalidated?.();

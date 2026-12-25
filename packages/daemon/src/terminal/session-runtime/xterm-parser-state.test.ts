@@ -58,3 +58,34 @@ it("does not trust the state of a parser that threw", async () => {
   from!.dispose();
   to!.dispose();
 });
+
+it("does not underline text after a cursor restore that left a link open", async () => {
+  const [from, to] = [0, 1].map(() => new Terminal({ allowProposedApi: true, cols: 20, rows: 4 }));
+  const write = (terminal: Terminal, data: string) =>
+    new Promise<void>((resolve) => terminal.write(data, resolve));
+  // tmux and xterm both draw the text after the restore without the link.
+  await write(from!, "\x1b7\x1b]8;;http://x.test\x1b\\ab\x1b8");
+  inheritParserState(parserCore(from), parserCore(to), STATE);
+  await write(from!, "cd");
+  await write(to!, "cd");
+  const underlined = [from, to].map((terminal) =>
+    terminal!.buffer.active.getLine(0)!.getCell(0)!.isUnderline(),
+  );
+  expect(underlined).toEqual([0, 0]);
+  from!.dispose();
+  to!.dispose();
+});
+
+it("still draws a link whose address the parser has forgotten", async () => {
+  const [from, to] = [0, 1].map(() => new Terminal({ allowProposedApi: true, cols: 20, rows: 4 }));
+  const write = (terminal: Terminal, data: string) =>
+    new Promise<void>((resolve) => terminal.write(data, resolve));
+  await write(from!, "\x1b]8;;http://x.test\x1b\\ab");
+  // xterm drops it with the last line that shows it.
+  vi.spyOn(parserCore(from)._oscLinkService, "getLinkData").mockReturnValue(undefined);
+  inheritParserState(parserCore(from), parserCore(to), STATE);
+  await write(to!, "cd");
+  expect(to!.buffer.active.getLine(0)!.getCell(0)!.isUnderline()).not.toBe(0);
+  from!.dispose();
+  to!.dispose();
+});

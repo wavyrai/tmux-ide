@@ -9,6 +9,7 @@ import type { TerminalReplicaSnapshot } from "@tmux-ide/contracts";
 import { terminalReplicaRowsEqual } from "@tmux-ide/core";
 import { MirrorService } from "../mirror/mirror-service.ts";
 import { daemonRemoteClipboardHub } from "../remote-bridge/clipboard-hub.ts";
+import type { HistoryAnchorIdentity } from "./history-anchor-owner.ts";
 import { OutputBacklogBudget } from "./output-backlog.ts";
 import { SessionRuntimeTerminalReplicaOwner } from "./terminal-replica-owner.ts";
 
@@ -135,11 +136,13 @@ function server() {
           await owner.dispose();
           await mirror.dispose();
         },
-        /** The state now, as a client that opens the pane gets it. */
+        /** The state now. Unlike a person's look, it does not fetch the history. */
         async state(): Promise<TerminalReplicaSnapshot> {
+          const want = vi.spyOn(owner, "wantHistory").mockImplementation(() => undefined);
           const late = await owner.subscribe((update) => {
             if (update.type === "terminal.seed") snapshot = update.snapshot;
           });
+          want.mockRestore();
           await late.close();
           return snapshot!;
         },
@@ -396,6 +399,51 @@ describe.skipIf(!hasTmux)("a pane that skips to tmux's state", () => {
     },
     120_000,
   );
+
+  it("keeps the line a reader is at when tmux's whole history arrives", async () => {
+    const rig = server();
+    try {
+      rig.tmux("start-server", ";", "set-option", "-g", "history-limit", "10000");
+      rig.tmux("new-session", "-d", "-s", "a", "-x", "80", "-y", "24", rig.program(200_000, "x"));
+      const pane = await rig.owner("a", 0, skipOften());
+      // The history comes once the pane is quiet, so every skip leaves few lines.
+      Object.assign(pane.owner, { wantHistory: () => undefined });
+      let place: { token: string; line: string } | null = null;
+      let proof!: HistoryAnchorIdentity;
+      await pane.owner.subscribe((update) => {
+        proof = update;
+        if (update.type !== "terminal.seed") return;
+        // Scrolls up a hundred lines whenever a skip has left few of them.
+        const { history } = update.snapshot;
+        if (history.length < 200 || history.length > 1_000) return;
+        const index = history.length - 100;
+        const anchor = pane.owner.captureHistoryAnchor(update, index);
+        if (anchor.status !== "captured") throw new Error(anchor.status);
+        place = { token: anchor.token, line: lineText(history[index]!) };
+      });
+      rig.tmux("send-keys", "-t", "a", "Enter");
+      await shows(pane, "x-END");
+      const { history } = await vi.waitFor(
+        async () => {
+          const state = await pane.state();
+          const size = rig.tmux("display-message", "-p", "-t", "a", "#{history_size}");
+          expect(state.history).toHaveLength(Number(size));
+          return state;
+        },
+        { timeout: 30_000 },
+      );
+      if (!place) throw new Error("no skip");
+      const { token, line } = place as { token: string; line: string };
+      const now = pane.owner.resolveHistoryAnchor(proof, token);
+      // Every line is another one. Only one that tmux has dropped may be lost.
+      const index = history.findIndex((row) => lineText(row) === line);
+      expect(now).toMatchObject(
+        index < 0 ? { status: "lost" } : { status: "resolved", historyIndex: index },
+      );
+    } finally {
+      await rig.dispose();
+    }
+  }, 120_000);
 
   it("ends with the pane when it closes in the middle of a flood", async () => {
     const rig = server();

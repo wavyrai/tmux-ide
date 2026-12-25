@@ -3129,3 +3129,42 @@ describe("terminal delivery fault log", () => {
     await hub.close();
   });
 });
+
+it("tells the pane's owner when a person can see it or asks for older rows", async () => {
+  for (const manyPane of [false, true]) {
+    const owner = Object.assign(new FakeOwner(), { wantHistory: vi.fn() });
+    const hub = new SessionRuntimeTerminalDeliveryHub(generation, "workspace", () => owner);
+    const connection = await hub.open(
+      "client",
+      "pane-a",
+      {
+        protocolVersions: manyPane ? [1, 122, 126] : [1, 122],
+        encodings: ["semantic-compact-v1"],
+        richPlacements: false,
+      },
+      () => undefined,
+      undefined,
+      undefined,
+      { manyPane },
+    );
+    expect(owner.wantHistory).toHaveBeenCalledTimes(1);
+    connection.setVisibility("background");
+    expect(owner.wantHistory).toHaveBeenCalledTimes(1);
+    connection.setVisibility("visible");
+    expect(owner.wantHistory).toHaveBeenCalledTimes(2);
+    if (!connection.negotiation.accepted) throw new Error("refused");
+    connection.historyRequest!({
+      type: "terminal.delivery.history-request",
+      workspaceName: "workspace",
+      semanticPaneId: "pane-a",
+      generation,
+      deliveryNonce: connection.negotiation.negotiated.deliveryNonce,
+      incarnation: `${generation}:0`,
+      canonicalRevision: 0,
+      unloadedRows: 0,
+      maxRows: 10,
+    });
+    expect(owner.wantHistory).toHaveBeenCalledTimes(3);
+    await hub.close();
+  }
+});

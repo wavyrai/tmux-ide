@@ -21,7 +21,6 @@ interface Attributes {
   bg: number;
   extended: { urlId: number; clone(): Attributes["extended"] };
   clone(): Attributes;
-  updateExtended(): void;
 }
 interface ParserBuffer {
   x: number;
@@ -69,12 +68,14 @@ export function inheritParserState(
   const attributes = (source: Attributes): Attributes => {
     const copy = source.clone();
     copy.extended = source.extended.clone();
+    // The parser forgets an address once the text linked to it is gone, and
+    // still draws the link. Whether it draws one is in the colours, not here:
+    // restoring a cursor can leave a link open and undrawn.
     const link = copy.extended.urlId;
-    if (link) {
-      const data = from._oscLinkService.getLinkData(link);
-      copy.extended.urlId = data ? to._oscLinkService.registerLink(data) : 0;
-      copy.updateExtended();
-    }
+    if (link)
+      copy.extended.urlId = to._oscLinkService.registerLink(
+        from._oscLinkService.getLinkData(link) ?? { uri: "" },
+      );
     return copy;
   };
   to._charsetService._charsets = [...from._charsetService._charsets];

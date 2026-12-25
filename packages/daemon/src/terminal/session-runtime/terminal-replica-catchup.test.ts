@@ -119,9 +119,13 @@ async function open(upstream: Partial<MirrorSubscription> = {}) {
   let snapshot!: TerminalReplicaSnapshot;
   let proof!: HistoryAnchorProof;
   const read = async () => {
-    const late = await owner.subscribe((update) => {
-      if (update.type === "terminal.seed") snapshot = update.snapshot;
-    });
+    // Looking at the pane must not fetch its history, as a person opening it does.
+    const quiet = Object.assign(owner, { wantHistory: () => undefined });
+    const late = await owner
+      .subscribe((update) => {
+        if (update.type === "terminal.seed") snapshot = update.snapshot;
+      })
+      .finally(() => void delete (quiet as Partial<typeof quiet>).wantHistory);
     await late.close();
     return snapshot;
   };
@@ -653,5 +657,229 @@ it("reads the history behind a full-screen program over many turns too", async (
   expect(state.modes.alternateScreen).toBe(true);
   expect(state.history).toHaveLength(9_001 - ROWS);
   expect(seen.inCommit).toBeLessThan(300);
+  await pane.owner.dispose();
+}, 60_000);
+
+const copyOf = (text: string) => `\x1b]52;c;${Buffer.from(text).toString("base64")}\x07`;
+const copies = () => {
+  const published = vi.spyOn(daemonRemoteClipboardHub, "publish");
+  return () =>
+    published.mock.calls.map(([event]) => (event.type === "clipboard.write" ? event.text : event));
+};
+const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+it.each([
+  ["ends after the cut", "", 0],
+  ["ends in dropped output", "", 9 * MB],
+  ["starts in dropped output and ends after the cut", "dropped", 9 * MB],
+])("does a copy once that the parser had begun and that %s", async (_where, begins, dropped) => {
+  const copied = copies();
+  const pane = await open();
+  const [head, tail] = [copyOf("a long copy").slice(0, 12), copyOf("a long copy").slice(12)];
+  if (begins) pane.output(flood(dropped));
+  pane.output(`before${head}`);
+  if (!begins) await pane.shows("before");
+  if (!begins && dropped) {
+    pane.output(tail);
+    pane.output(flood(dropped));
+  }
+  pane.answer(cutOf("cut"));
+  if (begins || !dropped) pane.output(tail);
+  pane.output(`${copyOf("next")} done`);
+  await pane.shows("cut done");
+  expect(copied()).toEqual(["a long copy", "next"]);
+  await pane.owner.dispose();
+});
+
+it("keeps the other character set and a blinking cursor of dropped output", async () => {
+  const pane = await open();
+  pane.output(flood(9 * MB));
+  pane.output("\x1b)0\x1b[3 q");
+  pane.answer(cutOf("P"));
+  pane.output("\x0eq\x0fq");
+  const state = await pane.shows("P─q");
+  expect(state.cursor).toMatchObject({ style: "underline", blink: true });
+  await pane.owner.dispose();
+});
+
+it("shows nothing of a synchronized update that was open at the cut until it ends", async () => {
+  const pane = await open();
+  pane.output("\x1b[?2026h");
+  pane.output(flood(9 * MB));
+  pane.answer(cutOf("cut", { synchronizedOutput: true }));
+  await pane.shows("cut");
+  pane.output(" half");
+  await pause(60);
+  expect(lineText((await pane.read()).grid[0]!)).toBe("cut");
+  pane.output(" whole\x1b[?2026l");
+  await pane.shows("cut half whole");
+  await pane.owner.dispose();
+});
+
+it("drops the images on the screen, which dropped output scrolled by an unknown distance", async () => {
+  const pane = await open();
+  pane.output("\x1b_Ga=T,q=2,f=24,s=1,v=1,i=1,c=2,r=1;AAEC\x1b\\");
+  let placed = 0;
+  pane.owner.subscribeGraphics((state) => void (placed = state.placements.length));
+  await vi.waitFor(() => expect(placed).toBe(1));
+  pane.output(flood(9 * MB));
+  pane.answer(cutOf("cut"));
+  await pane.shows("cut");
+  expect(placed).toBe(0);
+  await pane.owner.dispose();
+});
+
+it("neither asks for a cut nor takes one while a pausing capture is on its way", async () => {
+  const pane = await open();
+  pane.output(flood(9 * MB));
+  expect(pane.requestStreamCut).toHaveBeenCalledTimes(1);
+  pane.resize(COLS - 10);
+  pane.resize(COLS);
+  await vi.waitFor(() => expect(pane.reseed).toHaveBeenCalledWith("geometry"));
+  const seen = async () => (await pane.read()).grid.map(lineText).join("");
+  pane.answer(cutOf("late"));
+  await pause(300);
+  expect(await seen()).not.toContain("late");
+  pane.requestStreamCut.mockClear();
+  pane.output(flood(9 * MB));
+  await pause(BACKLOG_SKIP_INTERVAL_MS + 100);
+  expect(pane.requestStreamCut).not.toHaveBeenCalled();
+  pane.seed(cutOf("recaptured"));
+  await pane.shows("recaptured");
+  await pane.owner.dispose();
+}, 60_000);
+
+/** A pane after a flood, whose history the skip cut to `held` rows of `whole`. */
+async function shortened(upstream: Partial<MirrorSubscription> = {}) {
+  const pane = await open(upstream);
+  pane.output(flood(9 * MB));
+  pane.answer(skipCut("cut"));
+  await pane.shows("cut");
+  return pane;
+}
+
+it("keeps a reader's place when the rest of the history arrives", async () => {
+  const pane = await shortened();
+  const index = 100;
+  const line = lineText((await pane.read()).history[index]!);
+  const before = pane.proof();
+  const anchor = pane.owner.captureHistoryAnchor(before, index);
+  if (anchor.status !== "captured") throw new Error(anchor.status);
+  await vi.waitFor(() => expect(pane.requestStreamCut).toHaveBeenLastCalledWith(10_000));
+  // Two lines arrive before tmux answers, and the capture holds them too. The
+  // second is parsed with the first just published and more output behind the
+  // cut, so its own publication is put off.
+  const published = new Promise<void>((resolve) => {
+    void pane.owner.subscribe((update) => {
+      if (update.type === "terminal.patch") resolve();
+    });
+  });
+  pane.output("\r\nnew one");
+  await published;
+  pane.output("\r\nnew two");
+  pane.answer({ ...deepCut("cut\r\nnew one\r\nnew two"), cursor: deepCut("new two").cursor });
+  pane.output(" and on");
+  const state = await vi.waitFor(async () => {
+    const now = await pane.read();
+    expect(now.history.length).toBeGreaterThan(9_000 - ROWS);
+    return now;
+  });
+  const place = pane.owner.resolveHistoryAnchor(pane.proof(), anchor.token);
+  if (place.status !== "resolved") throw new Error(place.status);
+  expect(place.historyIndex).toBeGreaterThan(8_000);
+  expect(lineText(state.history[place.historyIndex]!)).toBe(line);
+  // A client that has not seen the new rows yet still names a row by the old ones.
+  const late = pane.owner.captureHistoryAnchor(before, index);
+  if (late.status !== "captured") throw new Error(late.status);
+  expect(pane.owner.resolveHistoryAnchor(pane.proof(), late.token)).toEqual(place);
+  await pane.owner.dispose();
+}, 60_000);
+
+it.each<[string, (line: string, fromEnd: number) => string, string]>([
+  [
+    "the history is another one",
+    (line, fromEnd) => (fromEnd < ROWS ? line : `other ${fromEnd}`),
+    "stale",
+  ],
+  // The reader's row alone: row 100 of 256, so 155 rows and the screen are below it.
+  ["the row is", (line, fromEnd) => (fromEnd === 155 + ROWS ? "other" : line), "captured"],
+])(
+  "does not keep a place when %s",
+  async (_what, change, late) => {
+    const pane = await shortened();
+    const before = pane.proof();
+    const anchor = pane.owner.captureHistoryAnchor(before, 100);
+    if (anchor.status !== "captured") throw new Error(anchor.status);
+    await vi.waitFor(() => expect(pane.requestStreamCut).toHaveBeenLastCalledWith(10_000));
+    const lines = deepScreen("cut").split("\r\n");
+    const other = lines.map((line, index) => change(line, lines.length - 1 - index));
+    pane.answer({ ...deepCut("cut"), seed: { type: "seed", data: bytes(other.join("\r\n")) } });
+    await vi.waitFor(async () => expect((await pane.read()).history).toHaveLength(9_001 - ROWS));
+    expect(pane.owner.resolveHistoryAnchor(pane.proof(), anchor.token)).toEqual({ status: "lost" });
+    // Nor may the old history name a row, unless the new one continues it.
+    expect(pane.owner.captureHistoryAnchor(before, 101).status).toBe(late);
+    await pane.owner.dispose();
+  },
+  60_000,
+);
+
+it.each<[string, (pane: Awaited<ReturnType<typeof open>>) => unknown]>([
+  ["opens the pane", (pane) => pane.owner.subscribe(() => undefined)],
+  ["scrolls up", (pane) => pane.owner.captureHistoryAnchor(pane.proof(), 100)],
+  ["copies", (pane) => pane.owner.captureNativeBacking()],
+  ["shows the pane or loads older rows", (pane) => pane.owner.wantHistory()],
+])(
+  "reads the rest of the history at once for a person who %s",
+  async (_does, act) => {
+    const pane = await open({ captureNativeBacking: async () => ({ status: "changed" }) });
+    pane.output(flood(9 * MB));
+    let landed!: () => void;
+    const shown = new Promise<void>((resolve) => (landed = resolve));
+    await pane.owner.subscribe((update) => {
+      if (update.type === "terminal.seed" && update.snapshot.history.length > 0) landed();
+    });
+    pane.answer(skipCut("cut"));
+    await shown;
+    // The pane still prints, so without a person nothing is asked for seconds.
+    const printing = setInterval(() => pane.output("."), 20);
+    await pause(100);
+    expect(pane.requestStreamCut).toHaveBeenCalledTimes(1);
+    await act(pane);
+    await vi.waitFor(() => expect(pane.requestStreamCut).toHaveBeenLastCalledWith(10_000), {
+      timeout: 10_000,
+      interval: 5,
+    });
+    // A refused read is asked again soon, not when the pane is next quiet.
+    const waits: number[] = [];
+    for (let refused = 1; refused <= 4; refused += 1) {
+      const at = performance.now();
+      pane.answer(null);
+      await vi.waitFor(() => expect(pane.requestStreamCut).toHaveBeenCalledTimes(2 + refused), {
+        timeout: 10_000,
+        interval: 5,
+      });
+      waits.push(performance.now() - at);
+    }
+    expect(Math.min(...waits)).toBeLessThan(200);
+    clearInterval(printing);
+    await pane.owner.dispose();
+  },
+  60_000,
+);
+
+it("captures the whole history at the next skip for a person who reads back in a flood", async () => {
+  const pane = await shortened();
+  // tmux does not answer yet, and the flood goes on.
+  vi.spyOn(daemonOutputBacklog, "takeHistoryTurn").mockReturnValue(false);
+  pane.owner.wantHistory();
+  await pause(BACKLOG_SKIP_INTERVAL_MS);
+  pane.output(flood(9 * MB));
+  expect(pane.requestStreamCut.mock.calls).toEqual([[BACKLOG_SKIP_HISTORY_ROWS], [10_000]]);
+  pane.answer(deepCut("whole"));
+  await pane.shows("whole");
+  // Once: the next flood's skips are short again.
+  await pause(BACKLOG_SKIP_INTERVAL_MS);
+  pane.output(flood(9 * MB));
+  expect(pane.requestStreamCut).toHaveBeenLastCalledWith(BACKLOG_SKIP_HISTORY_ROWS);
   await pane.owner.dispose();
 }, 60_000);
