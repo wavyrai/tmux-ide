@@ -298,6 +298,8 @@ export class TerminalReplicaInterpreter {
   readonly #unfinishedGroups = new Set<WriteGroup>();
   readonly #backlog: OutputBacklog;
   readonly #skippedOutput = new SkippedOutput();
+  /** Output since the last capture was not drawn. */
+  #undrawnOutput = false;
   #widgetGate = false;
   // kitty graphics: images outlive reseeds; the scanner owns split APCs.
   readonly #kittyScanner = new KittyApcScanner();
@@ -692,11 +694,12 @@ export class TerminalReplicaInterpreter {
         top !== undefined &&
         nextTop !== undefined &&
         alternate === replacement.modes().alternateScreen;
-      // A cut that drew the whole queue shows the same screen, below more
+      // A cut whose whole queue was drawn shows the same screen, below more
       // history. After any other, output was skipped: it scrolled by an unknown
       // number of rows. The alternate screen says nothing about the normal one.
-      if (comparable && operation.cut?.drawsQueue && !alternate)
-        this.#kitty.moveCursorPlacements(nextTop - top);
+      const drawn = operation.cut?.drawsQueue && !this.#undrawnOutput;
+      this.#undrawnOutput = false;
+      if (comparable && drawn && !alternate) this.#kitty.moveCursorPlacements(nextTop - top);
       else if (!comparable || operation.cut || top !== nextTop) this.#kitty.dropCursorPlacements();
       this.#nativeReseedRequested = false;
       this.#seedOrdinal += 1;
@@ -921,6 +924,7 @@ export class TerminalReplicaInterpreter {
     this.#pendingRaw = [];
     this.#pendingRawBytes = 0;
     this.#rawContinuityLost = true;
+    this.#undrawnOutput = true;
     this.#observeMarkerBytes(data);
     const scanned = this.#kittyScanner.scan(data);
     for (const command of scanned.commands) this.#kittyPending.set(command.marker, command);

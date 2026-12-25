@@ -67178,6 +67178,8 @@ var init_terminal_replica_interpreter = __esm({
       #unfinishedGroups = /* @__PURE__ */ new Set();
       #backlog;
       #skippedOutput = new SkippedOutput();
+      /** Output since the last capture was not drawn. */
+      #undrawnOutput = false;
       #widgetGate = false;
       // kitty graphics: images outlive reseeds; the scanner owns split APCs.
       #kittyScanner = new KittyApcScanner();
@@ -67489,8 +67491,9 @@ var init_terminal_replica_interpreter = __esm({
           const top = previous.graphicsViewportTop?.();
           const nextTop = replacement.graphicsViewportTop?.();
           const comparable = operation.bootstrap === "painted-capture" && previous.cols === replacement.cols && previous.rows === replacement.rows && top !== void 0 && nextTop !== void 0 && alternate === replacement.modes().alternateScreen;
-          if (comparable && operation.cut?.drawsQueue && !alternate)
-            this.#kitty.moveCursorPlacements(nextTop - top);
+          const drawn = operation.cut?.drawsQueue && !this.#undrawnOutput;
+          this.#undrawnOutput = false;
+          if (comparable && drawn && !alternate) this.#kitty.moveCursorPlacements(nextTop - top);
           else if (!comparable || operation.cut || top !== nextTop) this.#kitty.dropCursorPlacements();
           this.#nativeReseedRequested = false;
           this.#seedOrdinal += 1;
@@ -67657,6 +67660,7 @@ var init_terminal_replica_interpreter = __esm({
         this.#pendingRaw = [];
         this.#pendingRawBytes = 0;
         this.#rawContinuityLost = true;
+        this.#undrawnOutput = true;
         this.#observeMarkerBytes(data);
         const scanned = this.#kittyScanner.scan(data);
         for (const command3 of scanned.commands) this.#kittyPending.set(command3.marker, command3);
