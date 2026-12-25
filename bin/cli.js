@@ -36239,7 +36239,7 @@ var init_session_channel = __esm({
               if (cut && size && (size.cols !== cut.reset.cols || size.rows !== cut.reset.rows))
                 cut = null;
             }
-            sub.onEvent({ type: "cut", cut });
+            sub.onEvent({ type: "cut", cut, ...reply.ok ? {} : { failed: true } });
           },
           1
         );
@@ -68260,6 +68260,8 @@ var init_terminal_replica_owner = __esm({
       #nativeCutTries = null;
       /** Cuts asked for and not answered; tmux answers them in order. */
       #cutsAsked = [];
+      /** History rows that may fit in one capture; fewer after one was too large. */
+      #historyRowsLimit = Number.POSITIVE_INFINITY;
       /** When the last skip left history in tmux that is still to be read, or null. */
       #historyOwedSince = null;
       /** Someone reads that history now. */
@@ -68533,11 +68535,11 @@ var init_terminal_replica_owner = __esm({
         }
       }
       #requestCut(purpose) {
-        const cap = this.#interpreter.historyRowCap();
+        const cap = Math.min(this.#interpreter.historyRowCap(), this.#historyRowsLimit);
         const few = purpose === "skip" && !this.#historyWanted;
         const rows = few ? Math.min(BACKLOG_SKIP_HISTORY_ROWS, cap) : cap;
         const asked = this.#upstream?.requestStreamCut?.(rows) ?? false;
-        if (asked) this.#cutsAsked.push(purpose);
+        if (asked) this.#cutsAsked.push({ purpose, rows });
         return asked;
       }
       /**
@@ -68587,10 +68589,21 @@ var init_terminal_replica_owner = __esm({
       #recapturing() {
         return this.#stale || this.#reseed !== null || this.#waitingForGeometryCapture;
       }
+      /** Wide rows can make a capture too large (#872): the newest that fit will do. */
+      #askForLessHistory(rows) {
+        if (rows > BACKLOG_SKIP_HISTORY_ROWS)
+          this.#historyRowsLimit = Math.max(BACKLOG_SKIP_HISTORY_ROWS, Math.floor(rows / 2));
+        else {
+          this.#historyOwedSince = null;
+          this.#historyWanted = false;
+        }
+      }
       /** Every write queued so far is in the cut; the next delta continues it. */
-      #observeCut(cut) {
-        const purpose = this.#cutsAsked.shift();
+      #observeCut(cut, failed) {
+        const asked = this.#cutsAsked.shift();
+        const purpose = asked?.purpose;
         if (this.#disposed) return;
+        if (failed && asked) this.#askForLessHistory(asked.rows);
         const forParser = this.#nativeCutTries !== null && !this.#stale && this.#reseed === null;
         if (!cut || this.#recapturing() && !forParser) {
           if (purpose === "skip") this.#interpreter.skipRefused();
@@ -68616,7 +68629,7 @@ var init_terminal_replica_owner = __esm({
       /** `history`: a cut that only reads more of what the pane already shows. */
       #observePane(event, cut, history = false) {
         if (event.type === "cut") {
-          this.#observeCut(event.cut);
+          this.#observeCut(event.cut, event.failed === true);
           return;
         }
         if (event.type === "history") {
@@ -68629,7 +68642,10 @@ var init_terminal_replica_owner = __esm({
           this.#scheduleHistoryCheck();
         }
         if (event.type === "reset") {
-          if (!history) this.#historyAnchors.invalidate();
+          if (!history) {
+            this.#historyAnchors.invalidate();
+            this.#historyRowsLimit = Number.POSITIVE_INFINITY;
+          }
           this.#heldBeforeHistory = null;
           this.#cancelBackfill();
           this.#historyOwedSince = null;
