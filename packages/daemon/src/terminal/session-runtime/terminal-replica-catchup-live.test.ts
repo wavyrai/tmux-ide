@@ -463,4 +463,27 @@ describe.skipIf(!hasTmux)("a pane that skips to tmux's state", () => {
       await rig.dispose();
     }
   }, 120_000);
+
+  it("reads as much of the history as one capture can hold, and then stops asking", async () => {
+    const rig = server();
+    try {
+      rig.tmux("start-server", ";", "set-option", "-g", "history-limit", "10000");
+      // 10,000 rows of 2,000 columns: 20 MB, and a capture may have 16.
+      const flood = "read x; yes $(printf %02000d 7) | head -n 12000; printf WIDE-END; exec cat";
+      rig.tmux("new-session", "-d", "-s", "a", "-x", "2000", "-y", "20", "sh", "-c", flood);
+      const pane = await rig.owner("a", 0, skipOften());
+      rig.tmux("send-keys", "-t", "a", "Enter");
+      await shows(pane, "WIDE-END");
+      expect(pane.cuts.taken).toBeGreaterThan(0);
+      await vi.waitFor(async () => expect((await pane.state()).history).toHaveLength(5_000), {
+        timeout: 15_000,
+        interval: 250,
+      });
+      const { taken, refused } = pane.cuts;
+      await new Promise((resolve) => setTimeout(resolve, 2_000));
+      expect(pane.cuts).toMatchObject({ taken, refused, reseeds: [] });
+    } finally {
+      await rig.dispose();
+    }
+  }, 120_000);
 });

@@ -1968,7 +1968,7 @@ export class SessionChannel {
           if (cut && size && (size.cols !== cut.reset.cols || size.rows !== cut.reset.rows))
             cut = null;
         }
-        sub.onEvent({ type: "cut", cut });
+        sub.onEvent({ type: "cut", cut, ...(reply.ok ? {} : { failed: true }) });
       },
       1,
     );

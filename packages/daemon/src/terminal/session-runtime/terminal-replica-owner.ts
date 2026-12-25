@@ -164,7 +164,9 @@ export class SessionRuntimeTerminalReplicaOwner {
   /** The parser asked for that capture: tries left without a pause, or null. */
   #nativeCutTries: number | null = null;
   /** Cuts asked for and not answered; tmux answers them in order. */
-  readonly #cutsAsked: CutPurpose[] = [];
+  readonly #cutsAsked: { readonly purpose: CutPurpose; readonly rows: number }[] = [];
+  /** History rows that may fit in one capture; fewer after one was too large. */
+  #historyRowsLimit = Number.POSITIVE_INFINITY;
   /** When the last skip left history in tmux that is still to be read, or null. */
   #historyOwedSince: number | null = null;
   /** Someone reads that history now. */
@@ -640,11 +642,11 @@ export class SessionRuntimeTerminalReplicaOwner {
   }
 
   #requestCut(purpose: CutPurpose): boolean {
-    const cap = this.#interpreter.historyRowCap();
+    const cap = Math.min(this.#interpreter.historyRowCap(), this.#historyRowsLimit);
     const few = purpose === "skip" && !this.#historyWanted;
     const rows = few ? Math.min(BACKLOG_SKIP_HISTORY_ROWS, cap) : cap;
     const asked = this.#upstream?.requestStreamCut?.(rows) ?? false;
-    if (asked) this.#cutsAsked.push(purpose);
+    if (asked) this.#cutsAsked.push({ purpose, rows });
     return asked;
   }
 
@@ -704,10 +706,22 @@ export class SessionRuntimeTerminalReplicaOwner {
     return this.#stale || this.#reseed !== null || this.#waitingForGeometryCapture;
   }
 
+  /** Wide rows can make a capture too large (#872): the newest that fit will do. */
+  #askForLessHistory(rows: number): void {
+    if (rows > BACKLOG_SKIP_HISTORY_ROWS)
+      this.#historyRowsLimit = Math.max(BACKLOG_SKIP_HISTORY_ROWS, Math.floor(rows / 2));
+    else {
+      this.#historyOwedSince = null;
+      this.#historyWanted = false;
+    }
+  }
+
   /** Every write queued so far is in the cut; the next delta continues it. */
-  #observeCut(cut: MirrorStreamCut | null): void {
-    const purpose = this.#cutsAsked.shift();
+  #observeCut(cut: MirrorStreamCut | null, failed: boolean): void {
+    const asked = this.#cutsAsked.shift();
+    const purpose = asked?.purpose;
     if (this.#disposed) return;
+    if (failed && asked) this.#askForLessHistory(asked.rows);
     const forParser = this.#nativeCutTries !== null && !this.#stale && this.#reseed === null;
     if (!cut || (this.#recapturing() && !forParser)) {
       if (purpose === "skip") this.#interpreter.skipRefused();
@@ -736,7 +750,7 @@ export class SessionRuntimeTerminalReplicaOwner {
   /** `history`: a cut that only reads more of what the pane already shows. */
   #observePane(event: MirrorPaneEvent, cut?: MirrorStreamCut, history = false): void {
     if (event.type === "cut") {
-      this.#observeCut(event.cut);
+      this.#observeCut(event.cut, event.failed === true);
       return;
     }
     if (event.type === "history") {
@@ -752,7 +766,10 @@ export class SessionRuntimeTerminalReplicaOwner {
       // Deterministic capture point: reset opens the atomic capture. A probe
       // armed after reset belongs to the next post-capture delta, never to this
       // already-started reseed.
-      if (!history) this.#historyAnchors.invalidate();
+      if (!history) {
+        this.#historyAnchors.invalidate();
+        this.#historyRowsLimit = Number.POSITIVE_INFINITY;
+      }
       this.#heldBeforeHistory = null;
       this.#cancelBackfill();
       this.#historyOwedSince = null;

@@ -147,6 +147,7 @@ async function open(upstream: Partial<MirrorSubscription> = {}) {
     output,
     read,
     answer: (cut: MirrorStreamCut | null) => emit({ type: "cut", cut }),
+    tooLarge: () => emit({ type: "cut", cut: null, failed: true }),
     close: () => emit({ type: "closed" }),
     fault: () => emit({ type: "fault" }),
     resize: (cols: number) =>
@@ -883,3 +884,26 @@ it("captures the whole history at the next skip for a person who reads back in a
   expect(pane.requestStreamCut).toHaveBeenLastCalledWith(BACKLOG_SKIP_HISTORY_ROWS);
   await pane.owner.dispose();
 }, 60_000);
+
+it("asks for half the history when a capture is too large, and gives up at the fewest", async () => {
+  const pane = await open();
+  pane.output(flood(9 * MB));
+  pane.answer(
+    cutOf("skipped", {
+      cursor: { type: "cursor", x: 7, y: 0, historySize: 9_000 },
+      historyRows: 256,
+    }),
+  );
+  await pane.shows("skipped");
+  const rows = () => pane.requestStreamCut.mock.calls.map(([asked]) => asked);
+  for (const most of [10_000, 5_000, 2_500, 1_250, 625, 312, 256]) {
+    await vi.waitFor(() => expect(rows().at(-1)).toBe(most), { timeout: 3_000 });
+    pane.tooLarge();
+  }
+  const asked = rows().length;
+  await new Promise((resolve) => setTimeout(resolve, 900));
+  expect(rows()).toHaveLength(asked);
+  expect(pane.reseed).not.toHaveBeenCalled();
+  expect(pane.faults).toEqual([]);
+  await pane.owner.dispose();
+}, 20_000);
