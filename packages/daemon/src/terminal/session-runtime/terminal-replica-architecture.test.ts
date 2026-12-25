@@ -11,7 +11,10 @@ describe("terminal replica architecture", () => {
       .filter((file) => !file.endsWith(".test.ts") && !file.endsWith(".test.tsx"))
       .filter((file) => readFileSync(file, "utf8").includes('from "@tmux-ide/xterm-headless"'))
       .map((file) => file.slice(daemonSrc.length + 1));
-    expect(imports).toEqual(["terminal/session-runtime/xterm-terminal-interpreter-backend.ts"]);
+    expect(imports.sort()).toEqual([
+      "terminal/session-runtime/xterm-terminal-interpreter-backend.ts",
+      "terminal/session-runtime/xterm-unexpected-error.ts",
+    ]);
     const stockImports = sourceFiles(daemonSrc)
       .filter((file) => !file.endsWith(".test.ts") && !file.endsWith(".test.tsx"))
       .filter((file) => readFileSync(file, "utf8").includes("@xterm/headless-stock"));
@@ -43,11 +46,11 @@ describe("terminal replica architecture", () => {
     expect(packageJson.devDependencies["@xterm/headless-stock"]).toBe("npm:@xterm/headless@6.0.0");
     expect(provenance).toMatchObject({
       schemaVersion: 2,
-      version: "6.0.0-tmuxide.3-local.6",
-      assetSha256: "1f12cb7929583d7436669727ab6fc7cf0a18eea3a5186c80260ce4d52133d2fb",
+      version: "6.0.0-tmuxide.3-local.7",
+      assetSha256: "3bc58da6d572db1c00cc74754780469cb6d387b52fb051f22fe4772bfacaa4be",
       source: {
         commit: "8f6d707f7c09410ae4f89ace7b6d1bfed5542428",
-        patchSha256: "a7b7fb787d8fadb1c46d85f996dbc5c57212d4d4aebb033a85c77a0146bb8f79",
+        patchSha256: "c5a0863c54950dd6cd1b37d8f718cc6540aaaeacaf882848f664a82462a6d92c",
       },
     });
     expect(provenance.baseRelease).toMatchObject({

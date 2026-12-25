@@ -18,6 +18,7 @@ import {
   createTerminalDeliveryClientState,
   decodeBinarySemanticTerminalUpdate,
   hashTerminalReplicaSnapshot,
+  hashTerminalReplicaTombstone,
   TerminalDeliveryAssembler,
 } from "@tmux-ide/core";
 import {
@@ -167,6 +168,95 @@ function rig() {
   const owner = (pane: string) => owners.get(pane);
   return { hub, open, envelopes, owner, made, pendingDelays, fire };
 }
+
+describe("capability 126: a pane whose source ends", () => {
+  function tombstone(
+    pane: string,
+    revision: number,
+    reason: "pane-closed" | "session-restarted",
+  ): CanonicalTerminalReplicaUpdate {
+    return {
+      type: "terminal.tombstone",
+      workspaceName: "workspace",
+      semanticPaneId: pane,
+      generation,
+      incarnation: `${generation}:0`,
+      baseRevision: revision - 1,
+      revision,
+      cols: 2,
+      rows: 1,
+      hashAlgorithm: "fnv1a64-v1",
+      stateHash: hashTerminalReplicaTombstone(reason),
+      tombstone: { reason },
+    };
+  }
+
+  it.each([
+    ["session-restarted", ["state-too-large"]],
+    ["pane-closed", ["source-closed"]],
+  ] as const)("%s sends %j", async (reason, faults) => {
+    const { hub, owner, fire } = rig();
+    const messages: TerminalDeliveryServerMessage[] = [];
+    await hub.open(
+      "stream",
+      "pane-a",
+      MANY_PANE,
+      (message) => {
+        messages.push(message);
+      },
+      undefined,
+      undefined,
+      { manyPane: true },
+    );
+    owner("pane-a")!.emit(seed("pane-a", 0));
+    await settle();
+    // The seed is not acknowledged: a final state cannot be delivered.
+    owner("pane-a")!.emit(tombstone("pane-a", 1, reason));
+    await settle();
+    fire(0);
+    await settle();
+    expect(
+      messages.flatMap((message) =>
+        message.type === "terminal.delivery.fault" ? [message.reason] : [],
+      ),
+    ).toEqual(faults);
+  });
+
+  it.each([
+    ["alone", false],
+    ["with another client on the pane", true],
+  ])("reopens on the new source, %s", async (_name, shared) => {
+    const { hub, open, envelopes, owner, fire } = rig();
+    let reopened: Promise<TerminalDeliveryConnection> | undefined;
+    let subscribed = 0;
+    await hub.open(
+      "stream",
+      "pane-a",
+      MANY_PANE,
+      (message) => {
+        if (message.type !== "terminal.delivery.fault") return;
+        subscribed = owner("pane-a")!.subscriptions;
+        reopened = open("pane-a", MANY_PANE, undefined, "stream-again");
+      },
+      undefined,
+      undefined,
+      { manyPane: true },
+    );
+    if (shared) await open("pane-a", MANY_PANE, undefined, "stream-other");
+    owner("pane-a")!.emit(seed("pane-a", 0));
+    await settle();
+    owner("pane-a")!.emit(tombstone("pane-a", 1, "session-restarted"));
+    await settle();
+    expect(reopened).toBeUndefined();
+    fire(0);
+    await settle();
+    await reopened;
+    expect(owner("pane-a")!.subscriptions).toBe(subscribed + 1);
+    owner("pane-a")!.emit(seed("pane-a", 2));
+    await settle();
+    expect(envelopes("pane-a").at(-1)!.canonicalRevision).toBe(2);
+  });
+});
 
 describe("capability 126: visible, warm and status panes (#975)", () => {
   it("a status pane makes no owner, subscribes no source and gets no seed", async () => {

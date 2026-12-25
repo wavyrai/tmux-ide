@@ -1,5 +1,5 @@
 diff --git a/src/common/InputHandler.ts b/src/common/InputHandler.ts
-index ba53941a7..969880f0e 100644
+index ba53941a7..38d2da002 100644
 --- a/src/common/InputHandler.ts
 +++ b/src/common/InputHandler.ts
 @@ -524,6 +524,9 @@ export class InputHandler extends Disposable implements IInputHandler {
@@ -12,9 +12,13 @@ index ba53941a7..969880f0e 100644
        bufferRow.setCellFromCodepoint(this._activeBuffer.x - 1, 0, 1, curAttr);
      }
  
-@@ -554,10 +557,14 @@ export class InputHandler extends Disposable implements IInputHandler {
-         this._oscLinkService.addLineToLink(this._getCurrentLinkId(), this._activeBuffer.ybase + this._activeBuffer.y);
+@@ -550,14 +553,15 @@ export class InputHandler extends Disposable implements IInputHandler {
+       if (screenReaderMode) {
+         this._onA11yChar.fire(stringFromCodePoint(code));
        }
+-      if (this._getCurrentLinkId()) {
+-        this._oscLinkService.addLineToLink(this._getCurrentLinkId(), this._activeBuffer.ybase + this._activeBuffer.y);
+-      }
  
 +      // tmux stores oversized glyph backing even in a one-column pane.
 +      // Retain the owner and continuation together; viewport projection clips it.
@@ -30,7 +34,7 @@ index ba53941a7..969880f0e 100644
          // autowrap - DECAWM
          // automatically wraps to the beginning of the next line
          if (wraparoundMode) {
-@@ -588,22 +595,36 @@ export class InputHandler extends Disposable implements IInputHandler {
+@@ -588,22 +592,36 @@ export class InputHandler extends Disposable implements IInputHandler {
            while (oldCol < cols) {
              oldRow.setCellFromCodepoint(oldCol++, 0, 1, curAttr);
            }
@@ -69,7 +73,7 @@ index ba53941a7..969880f0e 100644
          // if empty cell after fullwidth, need to go 2 cells back
          // it is save to step 2 cells back here
          // since an empty cell is only set by fullwidth chars
-@@ -615,6 +636,12 @@ export class InputHandler extends Disposable implements IInputHandler {
+@@ -615,6 +633,12 @@ export class InputHandler extends Disposable implements IInputHandler {
          continue;
        }
  
@@ -82,7 +86,7 @@ index ba53941a7..969880f0e 100644
        // insert mode: move characters to right
        if (insertMode) {
          // right shift cells according to the width
-@@ -624,6 +651,7 @@ export class InputHandler extends Disposable implements IInputHandler {
+@@ -624,6 +648,7 @@ export class InputHandler extends Disposable implements IInputHandler {
          // and will be set to empty cell
          if (bufferRow.getWidth(cols - 1) === 2) {
            bufferRow.setCellFromCodepoint(cols - 1, NULL_CELL_CODE, NULL_CELL_WIDTH, curAttr);
@@ -90,7 +94,7 @@ index ba53941a7..969880f0e 100644
          }
        }
  
-@@ -644,13 +672,35 @@ export class InputHandler extends Disposable implements IInputHandler {
+@@ -644,13 +669,35 @@ export class InputHandler extends Disposable implements IInputHandler {
      this._parser.precedingJoinState = precedingJoinState;
  
      // handle wide chars: reset cell to the right if it is second cell of a wide char
@@ -128,7 +132,7 @@ index ba53941a7..969880f0e 100644
    /**
     * Forward registerCsiHandler from parser.
     */
-@@ -1152,6 +1202,7 @@ export class InputHandler extends Disposable implements IInputHandler {
+@@ -1152,6 +1199,7 @@ export class InputHandler extends Disposable implements IInputHandler {
        this._activeBuffer.getNullCell(this._eraseAttrData()),
        respectProtect
      );
@@ -136,7 +140,7 @@ index ba53941a7..969880f0e 100644
      if (clearWrap) {
        line.isWrapped = false;
      }
-@@ -1198,7 +1249,11 @@ export class InputHandler extends Disposable implements IInputHandler {
+@@ -1198,7 +1246,11 @@ export class InputHandler extends Disposable implements IInputHandler {
    public eraseInDisplay(params: IParams, respectProtect: boolean = false): boolean {
      this._restrictCursor(this._bufferService.cols);
      let j;
@@ -149,7 +153,7 @@ index ba53941a7..969880f0e 100644
        case 0:
          j = this._activeBuffer.y;
          this._dirtyRowTracker.markDirty(j);
-@@ -1215,7 +1270,14 @@ export class InputHandler extends Disposable implements IInputHandler {
+@@ -1215,7 +1267,14 @@ export class InputHandler extends Disposable implements IInputHandler {
          this._eraseInBufferLine(j, 0, this._activeBuffer.x + 1, true, respectProtect);
          if (this._activeBuffer.x + 1 >= this._bufferService.cols) {
            // Deleted entire previous line. This next line can no longer be wrapped.
@@ -165,7 +169,7 @@ index ba53941a7..969880f0e 100644
          }
          while (j--) {
            this._resetBufferLine(j, respectProtect);
-@@ -1223,7 +1285,46 @@ export class InputHandler extends Disposable implements IInputHandler {
+@@ -1223,7 +1282,46 @@ export class InputHandler extends Disposable implements IInputHandler {
          this._dirtyRowTracker.markDirty(0);
          break;
        case 2:
@@ -213,7 +217,7 @@ index ba53941a7..969880f0e 100644
            j = this._bufferService.rows;
            this._dirtyRowTracker.markRangeDirty(0, j - 1);
            while (j--) {
-@@ -1429,6 +1530,15 @@ export class InputHandler extends Disposable implements IInputHandler {
+@@ -1429,6 +1527,15 @@ export class InputHandler extends Disposable implements IInputHandler {
    public scrollUp(params: IParams): boolean {
      let param = params.params[0] || 1;
  
@@ -229,14 +233,44 @@ index ba53941a7..969880f0e 100644
      while (param--) {
        this._activeBuffer.lines.splice(this._activeBuffer.ybase + this._activeBuffer.scrollTop, 1);
        this._activeBuffer.lines.splice(this._activeBuffer.ybase + this._activeBuffer.scrollBottom, 0, this._activeBuffer.getBlankLine(this._eraseAttrData()));
+diff --git a/src/common/TaskQueue.ts b/src/common/TaskQueue.ts
+index 40cddffdd..a610c17eb 100644
+--- a/src/common/TaskQueue.ts
++++ b/src/common/TaskQueue.ts
+@@ -4,6 +4,7 @@
+  */
+ 
+ import { isNode } from 'common/Platform';
++import { onUnexpectedError } from 'vs/base/common/errors';
+ 
+ interface ITaskQueue {
+   /**
+@@ -75,7 +76,14 @@ abstract class TaskQueue implements ITaskQueue {
+     let deadlineRemaining = 0;
+     while (this._i < this._tasks.length) {
+       taskDuration = performance.now();
+-      if (!this._tasks[this._i]()) {
++      let more: boolean | void = false;
++      try {
++        more = this._tasks[this._i]();
++      } catch (e) {
++        // This runs from a timer: nothing else can catch it.
++        onUnexpectedError(e);
++      }
++      if (!more) {
+         this._i++;
+       }
+       // other than performance.now, performance.now might not be stable (changes on wall clock
 diff --git a/src/common/Types.ts b/src/common/Types.ts
-index 3c147b8ed..eaf2d5b38 100644
+index 3c147b8ed..83a8f6242 100644
 --- a/src/common/Types.ts
 +++ b/src/common/Types.ts
-@@ -223,6 +223,8 @@ export interface ICellData extends IAttributeData {
+@@ -223,6 +223,10 @@ export interface ICellData extends IAttributeData {
   * Interface for a line in the terminal buffer.
   */
  export interface IBufferLine {
++  /** Adds the id of each link its cells have. */
++  addLinkIds(ids: Set<number>): void;
 +  /** tmux cellused: partial erasure retains the written high-water mark. */
 +  tmuxCellUsed: number;
    length: number;
@@ -280,7 +314,7 @@ index 81ab156b5..8c1a16f5d 100644
              this.ydisp++;
            }
 diff --git a/src/common/buffer/BufferLine.ts b/src/common/buffer/BufferLine.ts
-index ee3481a24..6a94751b9 100644
+index ee3481a24..447ac0141 100644
 --- a/src/common/buffer/BufferLine.ts
 +++ b/src/common/buffer/BufferLine.ts
 @@ -63,6 +63,7 @@ export class BufferLine implements IBufferLine {
@@ -315,8 +349,18 @@ index ee3481a24..6a94751b9 100644
      if (attrs.bg & BgFlags.HAS_EXTENDED) {
        this._extendedAttrs[index] = attrs.extended;
      }
-@@ -255,10 +259,14 @@ export class BufferLine implements IBufferLine {
+@@ -253,12 +257,24 @@ export class BufferLine implements IBufferLine {
+     this._data[index * CELL_SIZE + Cell.CONTENT] = content;
+   }
  
++  public addLinkIds(ids: Set<number>): void {
++    for (const key in this._extendedAttrs) {
++      const index = Number(key);
++      const urlId = this._extendedAttrs[index]?.urlId;
++      if (urlId && this._data[index * CELL_SIZE + Cell.BG] & BgFlags.HAS_EXTENDED) ids.add(urlId);
++    }
++  }
++
    public insertCells(pos: number, n: number, fillCellData: ICellData): void {
      pos %= this.length;
 +    if (n > 0 && n < this.length - pos) this.tmuxCellUsed = Math.max(this.tmuxCellUsed, this.length);
@@ -332,7 +376,7 @@ index ee3481a24..6a94751b9 100644
      }
  
      if (n < this.length - pos) {
-@@ -283,6 +291,8 @@ export class BufferLine implements IBufferLine {
+@@ -283,6 +299,8 @@ export class BufferLine implements IBufferLine {
  
    public deleteCells(pos: number, n: number, fillCellData: ICellData): void {
      pos %= this.length;
@@ -341,7 +385,7 @@ index ee3481a24..6a94751b9 100644
      if (n < this.length - pos) {
        const cell = new CellData();
        for (let i = 0; i < this.length - pos - n; ++i) {
-@@ -384,6 +394,10 @@ export class BufferLine implements IBufferLine {
+@@ -384,6 +402,10 @@ export class BufferLine implements IBufferLine {
            delete this._extendedAttrs[key];
          }
        }
@@ -352,7 +396,7 @@ index ee3481a24..6a94751b9 100644
      }
      this.length = cols;
      return uint32Cells * 4 * CLEANUP_THRESHOLD < this._data.buffer.byteLength;
-@@ -416,6 +430,7 @@ export class BufferLine implements IBufferLine {
+@@ -416,6 +438,7 @@ export class BufferLine implements IBufferLine {
        }
        return;
      }
@@ -360,7 +404,7 @@ index ee3481a24..6a94751b9 100644
      this._combined = {};
      this._extendedAttrs = {};
      for (let i = 0; i < this.length; ++i) {
-@@ -441,6 +456,7 @@ export class BufferLine implements IBufferLine {
+@@ -441,6 +464,7 @@ export class BufferLine implements IBufferLine {
        this._extendedAttrs[el] = line._extendedAttrs[el];
      }
      this.isWrapped = line.isWrapped;
@@ -368,7 +412,7 @@ index ee3481a24..6a94751b9 100644
    }
  
    /** create a new clone */
-@@ -455,6 +471,7 @@ export class BufferLine implements IBufferLine {
+@@ -455,6 +479,7 @@ export class BufferLine implements IBufferLine {
        newLine._extendedAttrs[el] = this._extendedAttrs[el];
      }
      newLine.isWrapped = this.isWrapped;
@@ -376,7 +420,7 @@ index ee3481a24..6a94751b9 100644
      return newLine;
    }
  
-@@ -477,6 +494,8 @@ export class BufferLine implements IBufferLine {
+@@ -477,6 +502,8 @@ export class BufferLine implements IBufferLine {
    }
  
    public copyCellsFrom(src: BufferLine, srcCol: number, destCol: number, length: number, applyInReverse: boolean): void {
@@ -484,8 +528,169 @@ index 6ad48b931..2b501531b 100644
    scrollOnUserInput: true,
    scrollSensitivity: 1,
    screenReaderMode: false,
+diff --git a/src/common/services/OscLinkService.ts b/src/common/services/OscLinkService.ts
+index 13bd8aa4b..a3a01acd7 100644
+--- a/src/common/services/OscLinkService.ts
++++ b/src/common/services/OscLinkService.ts
+@@ -3,24 +3,32 @@
+  * @license MIT
+  */
+ import { IBufferService, IOscLinkService } from 'common/services/Services';
+-import { IMarker, IOscLinkData } from 'common/Types';
++import { IOscLinkData } from 'common/Types';
+ 
++/** Below this many links nothing is freed. */
++const SWEEP_MIN_LINKS = 1024;
++
++/**
++ * Cells name their link by id, so a link moves with its cells. Its data is
++ * freed by a sweep over the cells that are left, each time the number of links
++ * has doubled: a line marker per link instead costs every scroll time for every
++ * link, and loses a link whose line moves within the buffer.
++ */
+ export class OscLinkService implements IOscLinkService {
+   public serviceBrand: any;
+ 
+   private _nextId = 1;
++  private _sweepAt = SWEEP_MIN_LINKS;
+ 
+-  /**
+-   * A map of the link key to link entry. This is used to add additional lines to links with ids.
+-   */
+-  private _entriesWithId: Map<string, IOscLinkEntryWithId> = new Map();
++  /** A map of the link key to link id, for links with an `id=`. */
++  private _idByKey: Map<string, number> = new Map();
+ 
+   /**
+-   * A map of the link id to the link entry. The "link id" (number) which is the numberic
++   * A map of the link id to the link data. The "link id" (number) which is the numberic
+    * representation of a unique link should not be confused with "id" (string) which comes in with
+    * `id=` in the OSC link's properties.
+    */
+-  private _dataByLinkId: Map<number, IOscLinkEntryNoId | IOscLinkEntryWithId> = new Map();
++  private _dataByLinkId: Map<number, IOscLinkData> = new Map();
+ 
+   constructor(
+     @IBufferService private readonly _bufferService: IBufferService
+@@ -28,88 +36,44 @@ export class OscLinkService implements IOscLinkService {
+   }
+ 
+   public registerLink(data: IOscLinkData): number {
+-    const buffer = this._bufferService.buffer;
+-
+-    // Links with no id will only ever be registered a single time
+-    if (data.id === undefined) {
+-      const marker = buffer.addMarker(buffer.ybase + buffer.y);
+-      const entry: IOscLinkEntryNoId = {
+-        data,
+-        id: this._nextId++,
+-        lines: [marker]
+-      };
+-      marker.onDispose(() => this._removeMarkerFromLink(entry, marker));
+-      this._dataByLinkId.set(entry.id, entry);
+-      return entry.id;
++    const key = data.id === undefined ? undefined : `${data.id};;${data.uri}`;
++    const match = key === undefined ? undefined : this._idByKey.get(key);
++    if (match !== undefined) {
++      return match;
+     }
+-
+-    // Add the line to the link if it already exists
+-    const castData = data as Required<IOscLinkData>;
+-    const key = this._getEntryIdKey(castData);
+-    const match = this._entriesWithId.get(key);
+-    if (match) {
+-      this.addLineToLink(match.id, buffer.ybase + buffer.y);
+-      return match.id;
+-    }
+-
+-    // Create the link
+-    const marker = buffer.addMarker(buffer.ybase + buffer.y);
+-    const entry: IOscLinkEntryWithId = {
+-      id: this._nextId++,
+-      key: this._getEntryIdKey(castData),
+-      data: castData,
+-      lines: [marker]
+-    };
+-    marker.onDispose(() => this._removeMarkerFromLink(entry, marker));
+-    this._entriesWithId.set(entry.key, entry);
+-    this._dataByLinkId.set(entry.id, entry);
+-    return entry.id;
+-  }
+-
+-  public addLineToLink(linkId: number, y: number): void {
+-    const entry = this._dataByLinkId.get(linkId);
+-    if (!entry) {
+-      return;
++    if (this._dataByLinkId.size >= this._sweepAt) {
++      this._sweep();
+     }
+-    if (entry.lines.every(e => e.line !== y)) {
+-      const marker = this._bufferService.buffer.addMarker(y);
+-      entry.lines.push(marker);
+-      marker.onDispose(() => this._removeMarkerFromLink(entry, marker));
++    const id = this._nextId++;
++    this._dataByLinkId.set(id, data);
++    if (key !== undefined) {
++      this._idByKey.set(key, id);
+     }
++    return id;
+   }
+ 
+   public getLinkData(linkId: number): IOscLinkData | undefined {
+-    return this._dataByLinkId.get(linkId)?.data;
++    return this._dataByLinkId.get(linkId);
+   }
+ 
+-  private _getEntryIdKey(linkData: Required<IOscLinkData>): string {
+-    return `${linkData.id};;${linkData.uri}`;
+-  }
+-
+-  private _removeMarkerFromLink(entry: IOscLinkEntryNoId | IOscLinkEntryWithId, marker: IMarker): void {
+-    const index = entry.lines.indexOf(marker);
+-    if (index === -1) {
+-      return;
++  private _sweep(): void {
++    const used = new Set<number>();
++    for (const buffer of [this._bufferService.buffers.normal, this._bufferService.buffers.alt]) {
++      used.add(buffer.savedCurAttrData.extended.urlId);
++      for (let i = 0; i < buffer.lines.length; i++) {
++        buffer.lines.get(i)?.addLinkIds(used);
++      }
+     }
+-    entry.lines.splice(index, 1);
+-    if (entry.lines.length === 0) {
+-      if (entry.data.id !== undefined) {
+-        this._entriesWithId.delete((entry as IOscLinkEntryWithId).key);
++    for (const id of this._dataByLinkId.keys()) {
++      if (!used.has(id)) {
++        this._dataByLinkId.delete(id);
+       }
+-      this._dataByLinkId.delete(entry.id);
+     }
++    for (const [key, id] of this._idByKey) {
++      if (!used.has(id)) {
++        this._idByKey.delete(key);
++      }
++    }
++    this._sweepAt = Math.max(SWEEP_MIN_LINKS, this._dataByLinkId.size * 2);
+   }
+ }
+-
+-interface IOscLinkEntry<T extends IOscLinkData> {
+-  data: T;
+-  id: number;
+-  lines: IMarker[];
+-}
+-
+-interface IOscLinkEntryNoId extends IOscLinkEntry<IOscLinkData> {
+-}
+-
+-interface IOscLinkEntryWithId extends IOscLinkEntry<Required<IOscLinkData>> {
+-  key: string;
+-}
 diff --git a/src/common/services/Services.ts b/src/common/services/Services.ts
-index a2847f1b8..fa028fe01 100644
+index a2847f1b8..0579a13f0 100644
 --- a/src/common/services/Services.ts
 +++ b/src/common/services/Services.ts
 @@ -18,6 +18,7 @@ export interface IBufferService {
@@ -509,11 +714,54 @@ index a2847f1b8..fa028fe01 100644
  
    [key: string]: any;
    cancelEvents: boolean;
+@@ -309,13 +316,9 @@ export interface IOscLinkService {
+   serviceBrand: undefined;
+   /**
+    * Registers a link to the service, returning the link ID. The link data is managed by this
+-   * service and will be freed when this current cursor position is trimmed off the buffer.
++   * service and will be freed some time after no cell has the link.
+    */
+   registerLink(linkData: IOscLinkData): number;
+-  /**
+-   * Adds a line to a link if needed.
+-   */
+-  addLineToLink(linkId: number, y: number): void;
+   /** Get the link data associated with a link ID. */
+   getLinkData(linkId: number): IOscLinkData | undefined;
+ }
+diff --git a/src/headless/public/Terminal.ts b/src/headless/public/Terminal.ts
+index e43e9b3ce..ec8b74684 100644
+--- a/src/headless/public/Terminal.ts
++++ b/src/headless/public/Terminal.ts
+@@ -12,6 +12,9 @@ import { AddonManager } from 'common/public/AddonManager';
+ import { ITerminalOptions } from 'common/Types';
+ import { Disposable } from 'vs/base/common/lifecycle';
+ import type { Event } from 'vs/base/common/event';
++
++export { setUnexpectedErrorHandler } from 'vs/base/common/errors';
++
+ /**
+  * The set of options that only have an effect when set in the Terminal constructor.
+  */
 diff --git a/typings/xterm-headless.d.ts b/typings/xterm-headless.d.ts
-index f4f76935d..e1fa8dfb9 100644
+index f4f76935d..b5ed7c06f 100644
 --- a/typings/xterm-headless.d.ts
 +++ b/typings/xterm-headless.d.ts
-@@ -192,6 +192,12 @@ declare module '@xterm/headless' {
+@@ -8,6 +8,13 @@
+  */
+ 
+ declare module '@xterm/headless' {
++  /**
++   * Replaces the handler of errors that no caller can catch: those of event
++   * listeners and idle tasks, of every terminal. It runs inside the call that
++   * fired the event. The default throws from a timer.
++   */
++  export function setUnexpectedErrorHandler(handler: (error: unknown) => void): void;
++
+   /**
+    * A string representing log level.
+    */
+@@ -192,6 +199,12 @@ declare module '@xterm/headless' {
       * This emulates PuTTY's default clear screen behavior.
       */
      scrollOnEraseInDisplay?: boolean;

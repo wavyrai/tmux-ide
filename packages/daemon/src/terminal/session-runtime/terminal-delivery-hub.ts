@@ -602,7 +602,7 @@ export class SessionRuntimeTerminalDeliveryHub {
   #sourceCloseFailures = 0;
   #pendingSourceCloses = 0;
   /** Synchronous reservations held while an async pane source is starting. */
-  readonly #pendingClients = new Map<string, string>();
+  readonly #pendingClients = new Map<string, { clientId: string; paneId: string }>();
   readonly #cache = new Map<string, CachedRepresentation>();
   readonly #pendingEncodings = new Map<string, PendingSeedEncoding>();
   #cacheBytes = 0;
@@ -683,7 +683,7 @@ export class SessionRuntimeTerminalDeliveryHub {
       throw new TypeError("Terminal delivery already open for client/pane");
     const uniqueClients = new Set([
       ...[...this.#clients.values()].map((client) => client.clientId),
-      ...this.#pendingClients.values(),
+      ...[...this.#pendingClients.values()].map((pending) => pending.clientId),
     ]);
     if (!uniqueClients.has(clientId) && uniqueClients.size >= MAX_CLIENTS)
       throw new Error("Terminal delivery client limit reached");
@@ -693,7 +693,7 @@ export class SessionRuntimeTerminalDeliveryHub {
     // Reserve before the first await. Without this reservation, a burst of
     // concurrent opens can all pass the capacity precheck while ensurePane is
     // awaiting the source and oversubscribe the hub together afterwards.
-    this.#pendingClients.set(key, clientId);
+    this.#pendingClients.set(key, { clientId, paneId: semanticPaneId });
     try {
       // A status pane is neither subscribed nor seeded until it is shown.
       const pane =
@@ -3429,6 +3429,9 @@ export class SessionRuntimeTerminalDeliveryHub {
       this.#pressure.delete(client.clientId);
     } else this.#releaseBudget(client.clientId);
     this.#pruneCanonicalRevisions(client.paneId);
+    // A client that is still opening waits for this pane's source.
+    if ([...this.#pendingClients.values()].some((pending) => pending.paneId === client.paneId))
+      return;
     if ([...this.#clients.values()].some((candidate) => candidate.paneId === client.paneId)) {
       // The live client that left may have been the source's last (capability 126).
       if (client.manyPane) this.#syncSource(client.paneId);

@@ -1496,8 +1496,8 @@ function resolveOrdinaryTmuxClient(environment, cwd, options = {}) {
         starter = bundled();
       } catch {
       }
-      const running = options.serverRunning ?? ((at) => serverAnswers(at, starter));
-      if (starter && !running(socket))
+      const running2 = options.serverRunning ?? ((at) => serverAnswers(at, starter));
+      if (starter && !running2(socket))
         return { executable: starter, environment: withBundledTmuxResources(starter, environment) };
     }
   }
@@ -20286,8 +20286,8 @@ var init_notify_state = __esm({
 // packages/daemon/src/lib/daemon-crash-snapshot.ts
 function snapshotIsRestorePoint(existing, live) {
   if (!existing || !(live.serverStartMs > Date.parse(existing.savedAt))) return false;
-  const running = new Set(live.sessions);
-  return existing.sessions.some((session) => !running.has(session.name));
+  const running2 = new Set(live.sessions);
+  return existing.sessions.some((session) => !running2.has(session.name));
 }
 function createDaemonCrashSnapshot(deps2) {
   const { source } = deps2;
@@ -20314,8 +20314,8 @@ ${panes}` === seen) return "unchanged";
       } catch {
         return "tmux-unavailable";
       }
-      const running = sessions.split("\n").map((line) => line.split("	")[0]);
-      if (snapshotIsRestorePoint(existing, { serverStartMs, sessions: running })) {
+      const running2 = sessions.split("\n").map((line) => line.split("	")[0]);
+      if (snapshotIsRestorePoint(existing, { serverStartMs, sessions: running2 })) {
         seen = null;
         return "restore-point-kept";
       }
@@ -52087,7 +52087,7 @@ var init_terminal_interpreter_backend = __esm({
   }
 });
 
-// node_modules/.pnpm/@tmux-ide+xterm-headless@file+packages+daemon+native+xterm+tmux-ide-xterm-headless-6.0.0-tmuxide.3-local.6.tgz/node_modules/@tmux-ide/xterm-headless/lib-headless/xterm-headless.mjs
+// node_modules/.pnpm/@tmux-ide+xterm-headless@file+packages+daemon+native+xterm+tmux-ide-xterm-headless-6.0.0-tmuxide.3-local.7.tgz/node_modules/@tmux-ide/xterm-headless/lib-headless/xterm-headless.mjs
 function stringFromCodePoint(codePoint) {
   if (codePoint > 65535) {
     codePoint -= 65536;
@@ -52107,6 +52107,9 @@ function utf32ToString(data, start3 = 0, end = data.length) {
     }
   }
   return result2;
+}
+function setUnexpectedErrorHandler(newUnexpectedErrorHandler) {
+  errorHandler.setUnexpectedErrorHandler(newUnexpectedErrorHandler);
 }
 function onUnexpectedError(e) {
   if (!isCancellationError(e)) {
@@ -52530,9 +52533,9 @@ function paramToWindowOption(n, opts) {
 function isValidColorIndex(value) {
   return 0 <= value && value < 256;
 }
-var __defProp2, __getOwnPropDesc2, __decorateClass, __decorateParam, StringToUtf32, Utf8ToUtf32, DEFAULT_COLOR, DEFAULT_ATTR, CHAR_DATA_ATTR_INDEX, CHAR_DATA_CHAR_INDEX, CHAR_DATA_WIDTH_INDEX, CHAR_DATA_CODE_INDEX, NULL_CELL_CHAR, NULL_CELL_WIDTH, NULL_CELL_CODE, WHITESPACE_CELL_CHAR, WHITESPACE_CELL_WIDTH, WHITESPACE_CELL_CODE, AttributeData, ExtendedAttrs, CellData, BufferLineApiView, BufferApiView, ErrorHandler, errorHandler, canceledName, CancellationError, ErrorNoTelemetry, _MonotonousArray, CompareResult, numberComparator, _CallbackIterable, _a, _b, SetWithKey, SetMap, Iterable, TRACK_DISPOSABLES, disposableTracker, _DisposableTracker, _DisposableStore, DisposableStore, Disposable, MutableDisposable, _Node, hasPerformanceNow, StopWatch, _enableListenerGCedWarning, _enableDisposeWithListenerWarning, _enableSnapshotPotentialLeakWarning, Event, _EventProfiling, EventProfiling, _globalLeakWarningThreshold, _LeakageMonitor, LeakageMonitor, Stacktrace, ListenerLeakError, ListenerRefusalError, id, UniqueContainer, compactionThreshold, forEachListener, _listenerFinalizers, Emitter, EventDeliveryQueuePrivate, BufferNamespaceApi, ParserApi, UnicodeApi, CELL_SIZE, DEFAULT_ATTR_DATA, $startIndex, CLEANUP_THRESHOLD, BufferLine, DI_TARGET, DI_DEPENDENCIES, serviceRegistry, IBufferService, ICoreMouseService, ICoreService, ICharsetService, IInstantiationService, ILogService, IOptionsService, IOscLinkService, IUnicodeService, IDecorationService, ServiceCollection, InstantiationService, optionsKeyToLogLevel, LOG_PREFIX, LogService, traceLogger, CircularList, isNode, userAgent, platform, isFirefox, isLegacyEdge, isSafari, isMac, isWindows, isLinux, isChromeOS, TaskQueue, PriorityTaskQueue, IdleTaskQueueInternal, IdleTaskQueue, _Marker, Marker, CHARSETS, DEFAULT_CHARSET, MAX_BUFFER_SIZE, Buffer2, BufferSet, MINIMUM_COLS, MINIMUM_ROWS, BufferService, DEFAULT_OPTIONS, FONT_WEIGHT_OPTIONS, OptionsService, DEFAULT_MODES, DEFAULT_DEC_PRIVATE_MODES, CoreService, DEFAULT_PROTOCOLS, S, DEFAULT_ENCODINGS, CoreMouseService, BMP_COMBINING, HIGH_COMBINING, table, UnicodeV6, UnicodeService, CharsetService, C0, C1, C1_ESCAPED, PAYLOAD_LIMIT, MAX_VALUE, MAX_SUBPARAMS, Params, EMPTY_HANDLERS, OscParser, OscHandler, EMPTY_HANDLERS2, DcsParser, EMPTY_PARAMS, DcsHandler, TransitionTable, NON_ASCII_PRINTABLE, VT500_TRANSITION_TABLE, EscapeSequenceParser, RGB_REX, HASH_REX, GLEVEL, MAX_PARSEBUFFER_LENGTH, STACK_LIMIT, SLOW_ASYNC_LIMIT, $temp, InputHandler, DirtyRowTracker, DISCARD_WATERMARK, WRITE_TIMEOUT_MS, WRITE_BUFFER_LENGTH_THRESHOLD, WriteBuffer, OscLinkService, hasWriteSyncWarnHappened, CoreTerminal, Terminal, AddonManager, CONSTRUCTOR_ONLY_OPTIONS, Terminal2;
+var __defProp2, __getOwnPropDesc2, __decorateClass, __decorateParam, StringToUtf32, Utf8ToUtf32, DEFAULT_COLOR, DEFAULT_ATTR, CHAR_DATA_ATTR_INDEX, CHAR_DATA_CHAR_INDEX, CHAR_DATA_WIDTH_INDEX, CHAR_DATA_CODE_INDEX, NULL_CELL_CHAR, NULL_CELL_WIDTH, NULL_CELL_CODE, WHITESPACE_CELL_CHAR, WHITESPACE_CELL_WIDTH, WHITESPACE_CELL_CODE, AttributeData, ExtendedAttrs, CellData, BufferLineApiView, BufferApiView, ErrorHandler, errorHandler, canceledName, CancellationError, ErrorNoTelemetry, _MonotonousArray, CompareResult, numberComparator, _CallbackIterable, _a, _b, SetWithKey, SetMap, Iterable, TRACK_DISPOSABLES, disposableTracker, _DisposableTracker, _DisposableStore, DisposableStore, Disposable, MutableDisposable, _Node, hasPerformanceNow, StopWatch, _enableListenerGCedWarning, _enableDisposeWithListenerWarning, _enableSnapshotPotentialLeakWarning, Event, _EventProfiling, EventProfiling, _globalLeakWarningThreshold, _LeakageMonitor, LeakageMonitor, Stacktrace, ListenerLeakError, ListenerRefusalError, id, UniqueContainer, compactionThreshold, forEachListener, _listenerFinalizers, Emitter, EventDeliveryQueuePrivate, BufferNamespaceApi, ParserApi, UnicodeApi, CELL_SIZE, DEFAULT_ATTR_DATA, $startIndex, CLEANUP_THRESHOLD, BufferLine, DI_TARGET, DI_DEPENDENCIES, serviceRegistry, IBufferService, ICoreMouseService, ICoreService, ICharsetService, IInstantiationService, ILogService, IOptionsService, IOscLinkService, IUnicodeService, IDecorationService, ServiceCollection, InstantiationService, optionsKeyToLogLevel, LOG_PREFIX, LogService, traceLogger, CircularList, isNode, userAgent, platform, isFirefox, isLegacyEdge, isSafari, isMac, isWindows, isLinux, isChromeOS, TaskQueue, PriorityTaskQueue, IdleTaskQueueInternal, IdleTaskQueue, _Marker, Marker, CHARSETS, DEFAULT_CHARSET, MAX_BUFFER_SIZE, Buffer2, BufferSet, MINIMUM_COLS, MINIMUM_ROWS, BufferService, DEFAULT_OPTIONS, FONT_WEIGHT_OPTIONS, OptionsService, DEFAULT_MODES, DEFAULT_DEC_PRIVATE_MODES, CoreService, DEFAULT_PROTOCOLS, S, DEFAULT_ENCODINGS, CoreMouseService, BMP_COMBINING, HIGH_COMBINING, table, UnicodeV6, UnicodeService, CharsetService, C0, C1, C1_ESCAPED, PAYLOAD_LIMIT, MAX_VALUE, MAX_SUBPARAMS, Params, EMPTY_HANDLERS, OscParser, OscHandler, EMPTY_HANDLERS2, DcsParser, EMPTY_PARAMS, DcsHandler, TransitionTable, NON_ASCII_PRINTABLE, VT500_TRANSITION_TABLE, EscapeSequenceParser, RGB_REX, HASH_REX, GLEVEL, MAX_PARSEBUFFER_LENGTH, STACK_LIMIT, SLOW_ASYNC_LIMIT, $temp, InputHandler, DirtyRowTracker, DISCARD_WATERMARK, WRITE_TIMEOUT_MS, WRITE_BUFFER_LENGTH_THRESHOLD, WriteBuffer, SWEEP_MIN_LINKS, OscLinkService, hasWriteSyncWarnHappened, CoreTerminal, Terminal, AddonManager, CONSTRUCTOR_ONLY_OPTIONS, Terminal2;
 var init_xterm_headless = __esm({
-  "node_modules/.pnpm/@tmux-ide+xterm-headless@file+packages+daemon+native+xterm+tmux-ide-xterm-headless-6.0.0-tmuxide.3-local.6.tgz/node_modules/@tmux-ide/xterm-headless/lib-headless/xterm-headless.mjs"() {
+  "node_modules/.pnpm/@tmux-ide+xterm-headless@file+packages+daemon+native+xterm+tmux-ide-xterm-headless-6.0.0-tmuxide.3-local.7.tgz/node_modules/@tmux-ide/xterm-headless/lib-headless/xterm-headless.mjs"() {
     __defProp2 = Object.defineProperty;
     __getOwnPropDesc2 = Object.getOwnPropertyDescriptor;
     __decorateClass = (decorators, target, key2, kind) => {
@@ -54963,6 +54966,16 @@ ${stackTraceFormattedLines.join("\n")}
           /* CONTENT */
         ] = content;
       }
+      addLinkIds(ids) {
+        for (const key2 in this._extendedAttrs) {
+          const index = Number(key2);
+          const urlId = this._extendedAttrs[index]?.urlId;
+          if (urlId && this._data[
+            index * CELL_SIZE + 2
+            /* BG */
+          ] & 268435456) ids.add(urlId);
+        }
+      }
       insertCells(pos, n, fillCellData) {
         pos %= this.length;
         if (n > 0 && n < this.length - pos) this.tmuxCellUsed = Math.max(this.tmuxCellUsed, this.length);
@@ -55628,7 +55641,13 @@ ${stackTraceFormattedLines.join("\n")}
         let deadlineRemaining = 0;
         while (this._i < this._tasks.length) {
           taskDuration = performance.now();
-          if (!this._tasks[this._i]()) {
+          let more = false;
+          try {
+            more = this._tasks[this._i]();
+          } catch (e) {
+            onUnexpectedError(e);
+          }
+          if (!more) {
             this._i++;
           }
           taskDuration = Math.max(1, performance.now() - taskDuration);
@@ -59514,9 +59533,6 @@ ${stackTraceFormattedLines.join("\n")}
           if (screenReaderMode) {
             this._onA11yChar.fire(stringFromCodePoint(code2));
           }
-          if (this._getCurrentLinkId()) {
-            this._oscLinkService.addLineToLink(this._getCurrentLinkId(), this._activeBuffer.ybase + this._activeBuffer.y);
-          }
           if (chWidth > cols) {
             if (!wraparoundMode) continue;
             bufferRow.resize(this._activeBuffer.x + chWidth, this._activeBuffer.getNullCell(curAttr));
@@ -62423,74 +62439,53 @@ ${stackTraceFormattedLines.join("\n")}
         this._onWriteParsed.fire();
       }
     };
+    SWEEP_MIN_LINKS = 1024;
     OscLinkService = class {
       constructor(_bufferService) {
         this._bufferService = _bufferService;
         this._nextId = 1;
-        this._entriesWithId = /* @__PURE__ */ new Map();
+        this._sweepAt = SWEEP_MIN_LINKS;
+        this._idByKey = /* @__PURE__ */ new Map();
         this._dataByLinkId = /* @__PURE__ */ new Map();
       }
       registerLink(data) {
-        const buffer = this._bufferService.buffer;
-        if (data.id === void 0) {
-          const marker2 = buffer.addMarker(buffer.ybase + buffer.y);
-          const entry2 = {
-            data,
-            id: this._nextId++,
-            lines: [marker2]
-          };
-          marker2.onDispose(() => this._removeMarkerFromLink(entry2, marker2));
-          this._dataByLinkId.set(entry2.id, entry2);
-          return entry2.id;
+        const key2 = data.id === void 0 ? void 0 : `${data.id};;${data.uri}`;
+        const match = key2 === void 0 ? void 0 : this._idByKey.get(key2);
+        if (match !== void 0) {
+          return match;
         }
-        const castData = data;
-        const key2 = this._getEntryIdKey(castData);
-        const match = this._entriesWithId.get(key2);
-        if (match) {
-          this.addLineToLink(match.id, buffer.ybase + buffer.y);
-          return match.id;
+        if (this._dataByLinkId.size >= this._sweepAt) {
+          this._sweep();
         }
-        const marker = buffer.addMarker(buffer.ybase + buffer.y);
-        const entry = {
-          id: this._nextId++,
-          key: this._getEntryIdKey(castData),
-          data: castData,
-          lines: [marker]
-        };
-        marker.onDispose(() => this._removeMarkerFromLink(entry, marker));
-        this._entriesWithId.set(entry.key, entry);
-        this._dataByLinkId.set(entry.id, entry);
-        return entry.id;
-      }
-      addLineToLink(linkId, y) {
-        const entry = this._dataByLinkId.get(linkId);
-        if (!entry) {
-          return;
+        const id2 = this._nextId++;
+        this._dataByLinkId.set(id2, data);
+        if (key2 !== void 0) {
+          this._idByKey.set(key2, id2);
         }
-        if (entry.lines.every((e) => e.line !== y)) {
-          const marker = this._bufferService.buffer.addMarker(y);
-          entry.lines.push(marker);
-          marker.onDispose(() => this._removeMarkerFromLink(entry, marker));
-        }
+        return id2;
       }
       getLinkData(linkId) {
-        return this._dataByLinkId.get(linkId)?.data;
+        return this._dataByLinkId.get(linkId);
       }
-      _getEntryIdKey(linkData) {
-        return `${linkData.id};;${linkData.uri}`;
-      }
-      _removeMarkerFromLink(entry, marker) {
-        const index = entry.lines.indexOf(marker);
-        if (index === -1) {
-          return;
-        }
-        entry.lines.splice(index, 1);
-        if (entry.lines.length === 0) {
-          if (entry.data.id !== void 0) {
-            this._entriesWithId.delete(entry.key);
+      _sweep() {
+        const used = /* @__PURE__ */ new Set();
+        for (const buffer of [this._bufferService.buffers.normal, this._bufferService.buffers.alt]) {
+          used.add(buffer.savedCurAttrData.extended.urlId);
+          for (let i = 0; i < buffer.lines.length; i++) {
+            buffer.lines.get(i)?.addLinkIds(used);
           }
-          this._dataByLinkId.delete(entry.id);
         }
+        for (const id2 of this._dataByLinkId.keys()) {
+          if (!used.has(id2)) {
+            this._dataByLinkId.delete(id2);
+          }
+        }
+        for (const [key2, id2] of this._idByKey) {
+          if (!used.has(id2)) {
+            this._idByKey.delete(key2);
+          }
+        }
+        this._sweepAt = Math.max(SWEEP_MIN_LINKS, this._dataByLinkId.size * 2);
       }
     };
     OscLinkService = __decorateClass([
@@ -63019,6 +63014,33 @@ ${stackTraceFormattedLines.join("\n")}
         }
       }
     };
+  }
+});
+
+// packages/daemon/src/terminal/session-runtime/xterm-unexpected-error.ts
+function withXtermErrors(onError, call2) {
+  const outer = running;
+  running = onError;
+  try {
+    return call2();
+  } finally {
+    running = outer;
+  }
+}
+var running;
+var init_xterm_unexpected_error = __esm({
+  "packages/daemon/src/terminal/session-runtime/xterm-unexpected-error.ts"() {
+    "use strict";
+    init_xterm_headless();
+    init_log();
+    init_pane_output_fault();
+    running = null;
+    setUnexpectedErrorHandler((error) => {
+      if (running) return running(error);
+      logger.warn("terminal-replica", "the terminal parser failed outside any pane's output", {
+        ...paneOutputFaultOrigin(error)
+      });
+    });
   }
 });
 
@@ -65042,6 +65064,7 @@ var init_xterm_terminal_interpreter_backend = __esm({
     init_native_grid_capture();
     init_native_grid_projection();
     init_xterm_headless();
+    init_xterm_unexpected_error();
     import_addon_unicode11 = __toESM(require_addon_unicode11(), 1);
     init_src3();
     init_xterm_row_projection();
@@ -65065,7 +65088,6 @@ var init_xterm_terminal_interpreter_backend = __esm({
       #mouseUtf8 = false;
       #capturedAlternate = false;
       #nativeReseedRequired = false;
-      #nativeModesObserved = false;
       #historyProjectionInvalidated = false;
       #scrollOnClear;
       /** #873: tmux history rows older than the oldest row held (see omittedHistory). */
@@ -65095,12 +65117,10 @@ var init_xterm_terminal_interpreter_backend = __esm({
         });
         this.#terminal.loadAddon(new import_addon_unicode11.Unicode11Addon());
         this.#terminal.unicode.activeVersion = "11";
-        this.#terminal.buffer.onBufferChange(
-          (buffer) => this.#guard(() => {
-            this.#bufferChangedSinceProjection = true;
-            if (this.#capturedAlternate && buffer.type === "normal") this.#nativeReseedRequired = true;
-          })
-        );
+        this.#terminal.buffer.onBufferChange((buffer) => {
+          this.#bufferChangedSinceProjection = true;
+          if (this.#capturedAlternate && buffer.type === "normal") this.#nativeReseedRequired = true;
+        });
         for (const [final, enabled] of [
           ["h", true],
           ["l", false]
@@ -65117,23 +65137,14 @@ var init_xterm_terminal_interpreter_backend = __esm({
         });
         this.#terminal.parser.registerCsiHandler({ final: "J" }, (params) => {
           if (params[0] === 3) this.#historyProjectionInvalidated = true;
-          const { active: active3 } = this.#terminal.buffer;
-          const atHome = active3.cursorX === 0 && active3.cursorY === 0;
-          if (
-            // tmux may scroll the screen into history for both.
-            (params[0] === 2 || !params[0] && atHome) && this.#nativeModesObserved && this.#scrollOnClear === void 0 && active3.type === "normal"
-          )
-            this.#nativeReseedRequired = true;
           return false;
         });
         const buffers = this.#terminal.buffer;
-        this.#terminal.onScroll(
-          () => this.#guard(() => {
-            if (buffers.active.type !== "normal") return;
-            this.#scrollEpoch += 1;
-            this.#collectHistory();
-          })
-        );
+        this.#terminal.onScroll(() => {
+          if (buffers.active.type !== "normal") return;
+          this.#scrollEpoch += 1;
+          this.#collectHistory();
+        });
         const core = this.#terminal._core;
         if (!core?.coreService) {
           this.#terminal.dispose();
@@ -65226,15 +65237,23 @@ var init_xterm_terminal_interpreter_backend = __esm({
         return this.#terminal.buffer.active.baseY;
       }
       /**
-       * xterm rethrows an exception from an event listener on a timer of its own,
-       * where nothing can catch it and the daemon ends. Keep it for the write.
+       * Calls into xterm; throws what the call or an event listener in it threw.
+       * After that this parser's state is unknown, and every later call throws it.
        */
-      #guard(listener) {
-        try {
-          listener();
-        } catch (error) {
+      #call(call2) {
+        if (this.#failure) throw this.#failure.error;
+        const fail5 = (error) => {
           this.#failure ??= { error };
+        };
+        let result2;
+        try {
+          result2 = withXtermErrors(fail5, call2);
+        } catch (error) {
+          fail5(error);
         }
+        const failure4 = this.#failure;
+        if (failure4) throw failure4.error;
+        return result2;
       }
       /**
        * Rejects when the parser throws. xterm parses a write on a timer of its own,
@@ -65246,16 +65265,18 @@ var init_xterm_terminal_interpreter_backend = __esm({
         this.#prioritizeNextWrite = false;
         this.#writesWaiting += 1;
         return new Promise((resolve47, reject4) => {
-          const settle = () => this.#failure ? reject4(this.#failure.error) : resolve47();
           const parse3 = () => {
             this.#writesWaiting -= 1;
-            if (this.#failure) return settle();
+            let parsed = false;
             try {
-              this.#terminal.prioritizeNextWrite();
-              this.#terminal.write(data, settle);
+              this.#call(() => {
+                this.#terminal.prioritizeNextWrite();
+                this.#terminal.write(data, () => parsed = true);
+              });
+              if (!parsed) throw new Error("The terminal parser did not finish a write");
+              resolve47();
             } catch (error) {
-              this.#failure ??= { error };
-              settle();
+              reject4(error);
             }
           };
           if (now) parse3();
@@ -65268,6 +65289,9 @@ var init_xterm_terminal_interpreter_backend = __esm({
         return !!buffer && typeof buffer.getBlankLine === "function" && typeof buffer.getNullCell === "function" && typeof buffer.lines?.push === "function" && Number.isSafeInteger(buffer.lines.maxLength) && !!handler?._curAttrData && typeof this.#terminal.buffer.active.getNullCell().setFromCharData === "function" && typeof buffer.getBlankLine(void 0, false).setCell === "function";
       }
       importNativeGrid(snapshot2) {
+        return this.#call(() => this.#importNativeGrid(snapshot2));
+      }
+      #importNativeGrid(snapshot2) {
         if (!this.canImportNativeGrid() || !isNativeBootstrapCapture(snapshot2) || !snapshot2.currentAttributes || snapshot2.cols !== this.cols || snapshot2.rows !== this.rows)
           return false;
         const buffer = this.#terminal.buffer.active._buffer;
@@ -65331,6 +65355,9 @@ var init_xterm_terminal_interpreter_backend = __esm({
         return true;
       }
       prependNativeHistory(piece) {
+        return this.#call(() => this.#prependNativeHistory(piece));
+      }
+      #prependNativeHistory(piece) {
         const omitted = this.#omittedHistory;
         const buffer = this.#normalBuffer();
         if (!buffer || omitted <= 0 || this.#terminal.buffer.active.type !== "normal" || piece.cols !== this.cols || piece.historySize !== omitted + buffer.ybase || !Number.isSafeInteger(piece.firstRow) || piece.firstRow < 0 || piece.firstRow >= omitted || piece.firstRow + piece.rows.length < omitted || !this.canImportNativeGrid())
@@ -65376,8 +65403,7 @@ var init_xterm_terminal_interpreter_backend = __esm({
       resize(cols, rows) {
         if (cols !== this.cols && (cols === 1 || this.cols === 1)) this.#nativeReseedRequired = true;
         if (cols !== this.cols || rows !== this.rows) this.#historyProjectionInvalidated = true;
-        this.#terminal.resize(cols, rows);
-        if (this.#failure) throw this.#failure.error;
+        this.#call(() => this.#terminal.resize(cols, rows));
       }
       setAuthoritativeCursor(x, y) {
         const active3 = this.#terminal.buffer.active;
@@ -65410,11 +65436,11 @@ var init_xterm_terminal_interpreter_backend = __esm({
         this.#capturedAlternate = true;
       }
       setAuthoritativeModes(modes) {
-        this.#nativeModesObserved = true;
-        if (modes.scrollOnClear !== void 0) {
-          this.#scrollOnClear = modes.scrollOnClear;
-          this.#terminal.options.tmuxScrollOnClear = modes.scrollOnClear;
-        }
+        this.#call(() => this.#setAuthoritativeModes(modes));
+      }
+      #setAuthoritativeModes(modes) {
+        this.#scrollOnClear = modes.scrollOnClear ?? this.#scrollOnClear ?? true;
+        this.#terminal.options.tmuxScrollOnClear = this.#scrollOnClear;
         if (modes.alternateScreen === true) this.#restoreCapturedAlternate();
         const core = this.#terminal._core;
         const service = core.coreService;
@@ -68831,13 +68857,13 @@ var init_terminal_delivery_hub = __esm({
           throw new TypeError("Terminal delivery already open for client/pane");
         const uniqueClients = /* @__PURE__ */ new Set([
           ...[...this.#clients.values()].map((client) => client.clientId),
-          ...this.#pendingClients.values()
+          ...[...this.#pendingClients.values()].map((pending) => pending.clientId)
         ]);
         if (!uniqueClients.has(clientId) && uniqueClients.size >= MAX_CLIENTS)
           throw new Error("Terminal delivery client limit reached");
         if (this.#clients.size + this.#pendingClients.size >= MAX_CONNECTIONS)
           throw new Error("Terminal delivery connection limit reached");
-        this.#pendingClients.set(key2, clientId);
+        this.#pendingClients.set(key2, { clientId, paneId: semanticPaneId3 });
         try {
           const pane = initialVisibility === "hidden" ? this.#paneFor(semanticPaneId3) : await this.#ensurePane(semanticPaneId3);
           if (this.#closed) throw new Error("Terminal delivery hub is closed");
@@ -70931,6 +70957,8 @@ var init_terminal_delivery_hub = __esm({
           this.#pressure.delete(client.clientId);
         } else this.#releaseBudget(client.clientId);
         this.#pruneCanonicalRevisions(client.paneId);
+        if ([...this.#pendingClients.values()].some((pending) => pending.paneId === client.paneId))
+          return;
         if ([...this.#clients.values()].some((candidate) => candidate.paneId === client.paneId)) {
           if (client.manyPane) this.#syncSource(client.paneId);
           return;
@@ -84413,9 +84441,9 @@ function createOrphanedControlClientWatch(options) {
   const fields = options.serverId ? { serverId: options.serverId } : {};
   let lastPassAt = Number.NEGATIVE_INFINITY;
   let lastLogAt = Number.NEGATIVE_INFINITY;
-  let running = null;
+  let running2 = null;
   const pass = () => {
-    if (running) return running;
+    if (running2) return running2;
     lastPassAt = now();
     const current = evictOrphanedControlClients(io, process.pid, options.selector).catch(() => []).then((pids) => {
       if (pids.length > 0)
@@ -84425,9 +84453,9 @@ function createOrphanedControlClientWatch(options) {
         });
       return pids;
     }).finally(() => {
-      if (running === current) running = null;
+      if (running2 === current) running2 = null;
     });
-    running = current;
+    running2 = current;
     return current;
   };
   return {
@@ -91008,9 +91036,9 @@ function pushAgentsChanged(server, sessions) {
   if (!source || clientsGranted("agents").length === 0) return;
   for (const sessionName of sessions) {
     const key2 = JSON.stringify([server.serverId, server.generation, sessionName]);
-    const running = agentPushes.get(key2);
-    if (running) {
-      running.again = true;
+    const running2 = agentPushes.get(key2);
+    if (running2) {
+      running2.again = true;
       continue;
     }
     const state = { again: false };
@@ -100323,12 +100351,12 @@ var init_plugin_exec = __esm({
        * timer or load when there is none); returns the call that forgets it.
        */
       track(plugin, child, origin) {
-        let running = this.#byPlugin.get(plugin);
-        if (!running) this.#byPlugin.set(plugin, running = /* @__PURE__ */ new Map());
-        running.set(child, origin);
+        let running2 = this.#byPlugin.get(plugin);
+        if (!running2) this.#byPlugin.set(plugin, running2 = /* @__PURE__ */ new Map());
+        running2.set(child, origin);
         return () => {
-          running.delete(child);
-          if (running.size === 0 && this.#byPlugin.get(plugin) === running)
+          running2.delete(child);
+          if (running2.size === 0 && this.#byPlugin.get(plugin) === running2)
             this.#byPlugin.delete(plugin);
         };
       }
@@ -100339,8 +100367,8 @@ var init_plugin_exec = __esm({
       kill(plugin, origin) {
         const groups = plugin === void 0 ? [...this.#byPlugin.values()] : [this.#byPlugin.get(plugin)];
         let killed = 0;
-        for (const running of groups) {
-          for (const [child, started] of running ?? []) {
+        for (const running2 of groups) {
+          for (const [child, started] of running2 ?? []) {
             if (origin !== void 0 && started !== origin) continue;
             killGroup(child);
             killed += 1;
@@ -116233,9 +116261,9 @@ function check(label4, fn, { optional = false } = {}) {
 }
 function tmuxFeaturesRow(probeServer, probeBinary) {
   let answer = nativeCommands(probeServer);
-  const running = answer !== "no-server";
-  if (!running) answer = nativeCommands(probeBinary);
-  const upgrade = running ? "; run `tmux-ide servers upgrade` to move it to tmux-ide's own tmux" : "";
+  const running2 = answer !== "no-server";
+  if (!running2) answer = nativeCommands(probeBinary);
+  const upgrade = running2 ? "; run `tmux-ide servers upgrade` to move it to tmux-ide's own tmux" : "";
   const details = {
     full: "bundled tmux: full features",
     stock: `stock tmux: reduced features (tab positions in saved output are reconstructed)${upgrade}`,
@@ -119178,14 +119206,14 @@ async function status(targetDir, { json: json3 } = {}) {
   const context = await resolveProjectConfigContext(dir);
   const session = context.sessionName;
   const state = getSessionState(session);
-  const running = state.running;
+  const running2 = state.running;
   let panes = [];
-  if (running) panes = listPanes(session);
+  if (running2) panes = listPanes(session);
   const daemonInfo = readCanonicalDaemonInfo();
   const healthy = daemonInfo ? await probeCanonicalDaemonHealth(daemonInfo) !== null : false;
   const data = {
     session,
-    running,
+    running: running2,
     configExists: context.configExists,
     hasWorkspaceConfig: context.hasWorkspaceConfig,
     hasIdeYml: context.hasIdeYml,
@@ -119204,11 +119232,11 @@ async function status(targetDir, { json: json3 } = {}) {
     return;
   }
   console.log(`Session: ${session}`);
-  console.log(`Running: ${running ? "yes" : "no"}`);
+  console.log(`Running: ${running2 ? "yes" : "no"}`);
   console.log(
     `Config:  ${context.configExists ? `${context.configKind} config found` : "no config"}`
   );
-  if (running) {
+  if (running2) {
     console.log(
       `Daemon:  ${data.daemon.alive ? "running" : "not running"}${data.daemon.port ? ` (port ${data.daemon.port})` : ""}`
     );
@@ -119241,7 +119269,7 @@ import { resolve as resolve43 } from "node:path";
 function buildInspection(dir, {
   config: config2,
   configPath,
-  running,
+  running: running2,
   panes,
   configKind,
   ideConfigPath,
@@ -119289,7 +119317,7 @@ function buildInspection(dir, {
     rows: resolvedRows,
     rawConfig: config2,
     tmux: {
-      running,
+      running: running2,
       panes
     }
   };
@@ -121910,13 +121938,13 @@ var update_daemon_outcome_exports = {};
 __export(update_daemon_outcome_exports, {
   daemonUpdateOutcome: () => daemonUpdateOutcome
 });
-function daemonUpdateOutcome(running, cliVersion) {
-  if (compareProductVersions(running.productVersion, cliVersion) !== 1)
-    return { status: "ready", message: `Daemon ready: ${running.productVersion}` };
-  const how = running.supervised ? `restart its service with tmux-ide daemon service restart; the service starts the installation it was set up with, so if that is not v${cliVersion}, set the service up from this installation first` : running.embedded ? `quit what it runs in: it runs inside another tmux-ide process (pid ${running.pid}), such as an open app, then run tmux-ide update --daemon again` : `stop it (pid ${running.pid}), then run tmux-ide update --daemon again`;
+function daemonUpdateOutcome(running2, cliVersion) {
+  if (compareProductVersions(running2.productVersion, cliVersion) !== 1)
+    return { status: "ready", message: `Daemon ready: ${running2.productVersion}` };
+  const how = running2.supervised ? `restart its service with tmux-ide daemon service restart; the service starts the installation it was set up with, so if that is not v${cliVersion}, set the service up from this installation first` : running2.embedded ? `quit what it runs in: it runs inside another tmux-ide process (pid ${running2.pid}), such as an open app, then run tmux-ide update --daemon again` : `stop it (pid ${running2.pid}), then run tmux-ide update --daemon again`;
   return {
     status: "kept-newer",
-    message: `The running daemon is v${running.productVersion}, newer than this CLI (v${cliVersion}). It was left running: a CLI never replaces a newer daemon. To run v${cliVersion}'s daemon instead, ${how}.`
+    message: `The running daemon is v${running2.productVersion}, newer than this CLI (v${cliVersion}). It was left running: a CLI never replaces a newer daemon. To run v${cliVersion}'s daemon instead, ${how}.`
   };
 }
 var init_update_daemon_outcome = __esm({
@@ -122921,10 +122949,10 @@ async function startDeprecatedServer(options) {
   const token2 = generateAccessToken();
   const tokenFile = options.tokenFile ?? accessTokenPath(SERVER_TOKEN_FILE);
   writeAccessTokenFile(tokenFile, token2);
-  const running = await start2(options.port, { token: token2 });
+  const running2 = await start2(options.port, { token: token2 });
   log(`Access token written to ${tokenFile} (readable only by you).`);
   log('Send it as "Authorization: Bearer <token>" on every /ws/pty upgrade.');
-  return { ...running, tokenFile };
+  return { ...running2, tokenFile };
 }
 function bearerToken3(req) {
   const authorizations = rawHeaderValues2(req, "authorization");

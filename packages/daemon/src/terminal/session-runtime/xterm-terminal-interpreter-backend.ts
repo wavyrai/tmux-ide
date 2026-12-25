@@ -7,6 +7,7 @@ import {
 import { projectNativeGridRow } from "../mirror/native-grid-projection.ts";
 import type { MirrorObservedTerminalModes } from "../mirror/events.ts";
 import { Terminal } from "@tmux-ide/xterm-headless";
+import { withXtermErrors } from "./xterm-unexpected-error.ts";
 import { Unicode11Addon } from "@xterm/addon-unicode11";
 import type {
   TerminalReplicaCell,
@@ -49,7 +50,6 @@ export class XtermTerminalInterpreterBackend implements TerminalInterpreterBacke
   #mouseUtf8 = false;
   #capturedAlternate = false;
   #nativeReseedRequired = false;
-  #nativeModesObserved = false;
   #historyProjectionInvalidated = false;
   #scrollOnClear: boolean | undefined;
   /** #873: tmux history rows older than the oldest row held (see omittedHistory). */
@@ -81,14 +81,12 @@ export class XtermTerminalInterpreterBackend implements TerminalInterpreterBacke
     });
     this.#terminal.loadAddon(new Unicode11Addon());
     this.#terminal.unicode.activeVersion = "11";
-    this.#terminal.buffer.onBufferChange((buffer) =>
-      this.#guard(() => {
-        // A normal→alternate→normal round trip can occur within one write.
-        // Its scroll notifications are not normal-history append operations.
-        this.#bufferChangedSinceProjection = true;
-        if (this.#capturedAlternate && buffer.type === "normal") this.#nativeReseedRequired = true;
-      }),
-    );
+    this.#terminal.buffer.onBufferChange((buffer) => {
+      // A normal→alternate→normal round trip can occur within one write.
+      // Its scroll notifications are not normal-history append operations.
+      this.#bufferChangedSinceProjection = true;
+      if (this.#capturedAlternate && buffer.type === "normal") this.#nativeReseedRequired = true;
+    });
     // Stock tmux retains DECSET 1005 independently of SGR. xterm no longer
     // interprets it; retain the flag for renderer-neutral mouse encoding truth.
     for (const [final, enabled] of [
@@ -107,30 +105,18 @@ export class XtermTerminalInterpreterBackend implements TerminalInterpreterBacke
     });
     this.#terminal.parser.registerCsiHandler({ final: "J" }, (params) => {
       if (params[0] === 3) this.#historyProjectionInvalidated = true;
-      const { active } = this.#terminal.buffer;
-      const atHome = active.cursorX === 0 && active.cursorY === 0;
-      if (
-        // tmux may scroll the screen into history for both.
-        (params[0] === 2 || (!params[0] && atHome)) &&
-        this.#nativeModesObserved &&
-        this.#scrollOnClear === undefined &&
-        active.type === "normal"
-      )
-        this.#nativeReseedRequired = true;
       return false;
     });
     // Read once: this runs for every line a flood prints, and the getter walks
     // xterm's options each time.
     const buffers = this.#terminal.buffer;
-    this.#terminal.onScroll(() =>
-      this.#guard(() => {
-        // tmux retains normal history while alternate rows scroll independently.
-        // Neither captured nor live alternate scrolling may trim that history.
-        if (buffers.active.type !== "normal") return;
-        this.#scrollEpoch += 1;
-        this.#collectHistory();
-      }),
-    );
+    this.#terminal.onScroll(() => {
+      // tmux retains normal history while alternate rows scroll independently.
+      // Neither captured nor live alternate scrolling may trim that history.
+      if (buffers.active.type !== "normal") return;
+      this.#scrollEpoch += 1;
+      this.#collectHistory();
+    });
     const core = (
       this.#terminal as unknown as {
         _core?: { coreService?: unknown };
@@ -275,15 +261,24 @@ export class XtermTerminalInterpreterBackend implements TerminalInterpreterBacke
   }
 
   /**
-   * xterm rethrows an exception from an event listener on a timer of its own,
-   * where nothing can catch it and the daemon ends. Keep it for the write.
+   * Calls into xterm; throws what the call or an event listener in it threw.
+   * After that this parser's state is unknown, and every later call throws it.
    */
-  #guard(listener: () => void): void {
-    try {
-      listener();
-    } catch (error) {
+  #call<T>(call: () => T): T {
+    if (this.#failure) throw this.#failure.error;
+    const fail = (error: unknown) => {
       this.#failure ??= { error };
+    };
+    let result: T | undefined;
+    try {
+      result = withXtermErrors(fail, call);
+    } catch (error) {
+      fail(error);
     }
+    // #failure is set by `fail`, which control flow analysis does not see.
+    const failure = this.#failure as { readonly error: unknown } | null;
+    if (failure) throw failure.error;
+    return result as T;
   }
 
   /**
@@ -296,16 +291,18 @@ export class XtermTerminalInterpreterBackend implements TerminalInterpreterBacke
     this.#prioritizeNextWrite = false;
     this.#writesWaiting += 1;
     return new Promise((resolve, reject) => {
-      const settle = () => (this.#failure ? reject(this.#failure.error) : resolve());
       const parse = () => {
         this.#writesWaiting -= 1;
-        if (this.#failure) return settle();
+        let parsed = false;
         try {
-          this.#terminal.prioritizeNextWrite();
-          this.#terminal.write(data, settle);
+          this.#call(() => {
+            this.#terminal.prioritizeNextWrite();
+            this.#terminal.write(data, () => (parsed = true));
+          });
+          if (!parsed) throw new Error("The terminal parser did not finish a write");
+          resolve();
         } catch (error) {
-          this.#failure ??= { error };
-          settle();
+          reject(error);
         }
       };
       if (now) parse();
@@ -333,6 +330,10 @@ export class XtermTerminalInterpreterBackend implements TerminalInterpreterBacke
   }
 
   importNativeGrid(snapshot: NativeGridCapture): boolean {
+    return this.#call(() => this.#importNativeGrid(snapshot));
+  }
+
+  #importNativeGrid(snapshot: NativeGridCapture): boolean {
     if (
       !this.canImportNativeGrid() ||
       !isNativeBootstrapCapture(snapshot) ||
@@ -418,6 +419,10 @@ export class XtermTerminalInterpreterBackend implements TerminalInterpreterBacke
   }
 
   prependNativeHistory(piece: NativeHistoryPiece): boolean {
+    return this.#call(() => this.#prependNativeHistory(piece));
+  }
+
+  #prependNativeHistory(piece: NativeHistoryPiece): boolean {
     const omitted = this.#omittedHistory;
     const buffer = this.#normalBuffer();
     if (
@@ -486,8 +491,7 @@ export class XtermTerminalInterpreterBackend implements TerminalInterpreterBacke
     // parser deliberately skips its incompatible wide-cell reflow in this case.
     if (cols !== this.cols && (cols === 1 || this.cols === 1)) this.#nativeReseedRequired = true;
     if (cols !== this.cols || rows !== this.rows) this.#historyProjectionInvalidated = true;
-    this.#terminal.resize(cols, rows);
-    if (this.#failure) throw this.#failure.error;
+    this.#call(() => this.#terminal.resize(cols, rows));
   }
 
   setAuthoritativeCursor(x: number, y: number): void {
@@ -552,11 +556,14 @@ export class XtermTerminalInterpreterBackend implements TerminalInterpreterBacke
   }
 
   setAuthoritativeModes(modes: MirrorObservedTerminalModes): void {
-    this.#nativeModesObserved = true;
-    if (modes.scrollOnClear !== undefined) {
-      this.#scrollOnClear = modes.scrollOnClear;
-      this.#terminal.options.tmuxScrollOnClear = modes.scrollOnClear;
-    }
+    this.#call(() => this.#setAuthoritativeModes(modes));
+  }
+
+  #setAuthoritativeModes(modes: MirrorObservedTerminalModes): void {
+    // A tmux that does not report the option is older than it (before 3.3), and
+    // always moves a cleared screen into history.
+    this.#scrollOnClear = modes.scrollOnClear ?? this.#scrollOnClear ?? true;
+    this.#terminal.options.tmuxScrollOnClear = this.#scrollOnClear;
     if (modes.alternateScreen === true) this.#restoreCapturedAlternate();
     const core = (
       this.#terminal as unknown as {

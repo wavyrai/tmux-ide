@@ -9,6 +9,7 @@ import type {
 import { applyTerminalReplicaUpdate, blankTerminalReplicaSnapshot } from "@tmux-ide/core";
 import { getLogBuffer } from "../../lib/log.ts";
 import { ControlModeOwnershipRegistry } from "../mirror/control-mode-ownership.ts";
+import { MirrorService } from "../mirror/mirror-service.ts";
 import { OwnedSnapshotChannel } from "../mirror/__tests__/owned-snapshot-channel.ts";
 import { FIXTURE, fixtureAutoReply, fixtureState } from "../mirror/__tests__/simulated-channel.ts";
 import { PaneOutputFaults, paneOutputFaultOrigin } from "./pane-output-fault.ts";
@@ -168,6 +169,123 @@ describe("a parser exception", () => {
   });
 });
 
+describe("an exception in an xterm listener, which no caller of xterm can catch", () => {
+  type Internals = {
+    _core: {
+      _bufferService: {
+        onScroll(listener: () => void): void;
+        onResize(listener: () => void): void;
+        buffers: { onBufferActivate(listener: () => void): void };
+      };
+    };
+  };
+  /** A backend and its terminal, whose own parts then get a broken listener. */
+  function internals() {
+    const getBuffer = vi.spyOn(Terminal.prototype, "buffer", "get");
+    const parser = new XtermTerminalInterpreterBackend({ cols: 4, rows: 2, scrollback: 10 });
+    const terminal = getBuffer.mock.contexts[0] as unknown as Internals;
+    getBuffer.mockRestore();
+    return { parser, service: terminal._core._bufferService };
+  }
+  const broken = () => {
+    throw new RangeError(`listener ${POISON}`);
+  };
+
+  it.each([
+    ["scroll", "1\r\n2\r\n3"],
+    ["buffer change", "\x1b[?1049h"],
+  ])("rejects that pane's write: %s", async (event, output) => {
+    const { parser, service } = internals();
+    const other = new XtermTerminalInterpreterBackend({ cols: 4, rows: 2, scrollback: 10 });
+    if (event === "scroll") service.onScroll(broken);
+    else service.buffers.onBufferActivate(broken);
+    const [first, second] = await Promise.allSettled([
+      parser.write(encode(output)),
+      other.write(encode(output)),
+    ]);
+    expect(first).toMatchObject({ status: "rejected", reason: expect.any(RangeError) });
+    expect(second.status).toBe("fulfilled");
+    parser.dispose();
+    other.dispose();
+  });
+
+  it("throws from that pane's resize", () => {
+    const { parser, service } = internals();
+    service.onResize(broken);
+    expect(() => parser.resize(5, 3)).toThrow(RangeError);
+    parser.dispose();
+  });
+
+  it("is only logged, without its text, when no pane's call is running", async () => {
+    const uncaught = vi.fn();
+    process.on("uncaughtException", uncaught);
+    const stderr = vi.spyOn(console, "error");
+    try {
+      const terminal = new Terminal({ cols: 4, rows: 2, allowProposedApi: true });
+      terminal.onScroll(broken);
+      const logged = getLogBuffer().length;
+      await new Promise<void>((resolve) => terminal.write("1\r\n2\r\n3", resolve));
+      const { _memoryCleanupQueue } = (
+        terminal as unknown as {
+          _core: { buffer: { _memoryCleanupQueue: { enqueue(task: () => void): void } } };
+        }
+      )._core.buffer;
+      _memoryCleanupQueue.enqueue(() => {
+        throw new SyntaxError(POISON);
+      });
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      const entries = getLogBuffer().slice(logged);
+      expect(entries).toContainEqual(
+        expect.objectContaining({
+          level: "warn",
+          data: expect.objectContaining({ error: "RangeError" }),
+        }),
+      );
+      expect(JSON.stringify(entries)).toContain("SyntaxError");
+      expect(JSON.stringify(entries)).not.toContain(POISON);
+      expect(uncaught).not.toHaveBeenCalled();
+      expect(stderr).not.toHaveBeenCalled();
+      terminal.dispose();
+    } finally {
+      process.off("uncaughtException", uncaught);
+    }
+  });
+});
+
+describe("a parser that failed", () => {
+  it("is never used again: no parse, resize or import on its unknown state", async () => {
+    poisonParser();
+    const parser = new XtermTerminalInterpreterBackend({ cols: 4, rows: 2, scrollback: 10 });
+    await expect(parser.write(encode(POISON))).rejects.toThrow(TypeError);
+    const write = vi.mocked(Terminal.prototype.write);
+    const resize = vi.spyOn(Terminal.prototype, "resize");
+    write.mockClear();
+    await expect(parser.write(encode("more"))).rejects.toThrow(TypeError);
+    expect(() => parser.resize(5, 3)).toThrow(TypeError);
+    expect(() => parser.setAuthoritativeModes({})).toThrow(TypeError);
+    expect(write).not.toHaveBeenCalled();
+    expect(resize).not.toHaveBeenCalled();
+    parser.dispose();
+  });
+});
+
+describe("a tmux without the scroll-on-clear option (before 3.3)", () => {
+  it.each(["\x1b[H\x1b[J", "\x1b[2J\x1b[H"])(
+    "a program that prints %j every frame needs no reseed, and history is tmux 3.2a's",
+    async (clear) => {
+      const parser = new XtermTerminalInterpreterBackend({ cols: 4, rows: 4, scrollback: 100 });
+      parser.setAuthoritativeModes({ alternateScreen: false });
+      for (let frame = 0; frame < 5; frame++) {
+        await parser.write(encode(`${clear}a\r\n${frame}`));
+        expect(parser.requiresNativeReseed()).toBe(false);
+      }
+      const { history } = parser.project(blankTerminalReplicaSnapshot(5, 4));
+      expect(history.map(rowText)).toEqual(["a", "0", "a", "1", "a", "2", "a", "3"]);
+      parser.dispose();
+    },
+  );
+});
+
 describe("the limit on reseeds", () => {
   it("allows one reseed at once, then holds the pane 2 s to 30 s", () => {
     let now = 0;
@@ -243,6 +361,65 @@ describe("a pane whose output throws, in a running session", () => {
         state;
     return (state?.snapshot?.grid ?? []).map(rowText).join("\n");
   };
+
+  it("faults the pane when its open synchronized update cannot be published", async () => {
+    const { registry, sims } = session();
+    try {
+      const updates: CanonicalTerminalReplicaUpdate[] = [];
+      await registry
+        .connect(FIXTURE.session, "web", "client")
+        .subscribeReplica("pane.alpha", (update) => updates.push(update));
+      await vi.waitFor(() => expect(text(updates)).toContain("seed"));
+      const logged = getLogBuffer().length;
+      sims[0]!.output("%1", "\\033[?2026hOPEN");
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      vi.spyOn(XtermTerminalInterpreterBackend.prototype, "project").mockImplementation(() => {
+        throw new RangeError("projection");
+      });
+      await vi.waitFor(() => expect(updates.at(-1)!.type).toBe("terminal.tombstone"));
+      expect(getLogBuffer().slice(logged)).toContainEqual(
+        expect.objectContaining({
+          level: "warn",
+          data: expect.objectContaining({ pane: "pane.alpha", error: "RangeError" }),
+        }),
+      );
+    } finally {
+      await registry.dispose();
+    }
+  });
+
+  it("forgets the faults of a pane that closed", async () => {
+    poisonParser();
+    const subscribe = vi.spyOn(MirrorService.prototype, "subscribe");
+    const { registry, sims } = session();
+    try {
+      const client = registry.connect(FIXTURE.session, "web", "client");
+      const open = async () => {
+        const updates: CanonicalTerminalReplicaUpdate[] = [];
+        await client.subscribeReplica("pane.alpha", (update) => updates.push(update));
+        await vi.waitFor(() => expect(text(updates)).toContain("seed"));
+        return updates;
+      };
+      const ended = (updates: CanonicalTerminalReplicaUpdate[]) =>
+        vi.waitFor(() => expect(updates.at(-1)!.type).toBe("terminal.tombstone"));
+      const fault = async () => {
+        const updates = await open();
+        sims[0]!.output("%1", POISON);
+        await ended(updates);
+      };
+      await fault();
+      const closing = await open();
+      // As the channel reports a pane that left tmux.
+      subscribe.mock.calls.at(-1)![0].onEvent({ type: "closed" });
+      await ended(closing);
+      expect(closing.at(-1)).toMatchObject({ tombstone: { reason: "pane-closed" } });
+      // A second fault in a row would be held.
+      await fault();
+      await open();
+    } finally {
+      await registry.dispose();
+    }
+  });
 
   it("faults and reseeds that pane only, logs no terminal text, and is held if it repeats", async () => {
     poisonParser();
