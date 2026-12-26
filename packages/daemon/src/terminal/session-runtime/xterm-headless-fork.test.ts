@@ -250,4 +250,83 @@ describe("pinned xterm headless fork", () => {
     fork.dispose();
     stock.dispose();
   });
+
+  describe("OSC 8 links", () => {
+    type Counted = { _size: number };
+    type Core = {
+      buffer: {
+        markers: unknown[];
+        lines: Record<"onInsertEmitter" | "onDeleteEmitter" | "onTrimEmitter", Counted> & {
+          length: number;
+        };
+      };
+      _oscLinkService: {
+        _dataByLinkId: Map<number, { uri: string }>;
+        getLinkData(id: number): { uri: string } | undefined;
+      };
+    };
+    const open = (scrollback: number) => {
+      const terminal = new ForkTerminal({
+        cols: 20,
+        rows: 4,
+        scrollback,
+        allowProposedApi: true,
+        tmuxScrollRegionHistory: true,
+      });
+      return { terminal, core: (terminal as unknown as { _core: Core })._core };
+    };
+    const links = (count: number, from = 0, id = "") =>
+      Array.from(
+        { length: count },
+        (_, n) => `\x1b]8;${id};http://x/${from + n}\x07${from + n}\x1b]8;;\x07`,
+      ).join("\r\n");
+    const uriAt = (core: Core, terminal: ForkTerminal, row: number) => {
+      const cell = terminal.buffer.active.getLine(row)!.getCell(0) as unknown as {
+        extended: { urlId: number };
+      };
+      return core._oscLinkService.getLinkData(cell.extended.urlId)?.uri;
+    };
+
+    it("held links add no work to a scroll, in a region or not", async () => {
+      // A scroll's cost beyond the rows it moves is one call per listener.
+      const listeners = async (count: number) => {
+        const { terminal, core } = open(6_000);
+        if (count > 0) await write(terminal, links(count));
+        const { lines, markers } = core.buffer;
+        expect(core._oscLinkService._dataByLinkId.size).toBe(count);
+        const result = [
+          markers.length,
+          lines.onInsertEmitter._size,
+          lines.onDeleteEmitter._size,
+          lines.onTrimEmitter._size,
+        ];
+        terminal.dispose();
+        return result;
+      };
+      expect(await listeners(5_000)).toEqual(await listeners(0));
+    });
+
+    it.each(["\x1b[2;4r\x1b[4;1H", "\x1b[1;3r\x1b[3;1H"])(
+      "keep their URL when a region (%j) scrolls them into history",
+      async (region) => {
+        const { terminal, core } = open(100);
+        await write(terminal, `${links(4)}${region}\r\n\r\n`);
+        const found = Array.from({ length: terminal.buffer.active.length }, (_, row) =>
+          uriAt(core, terminal, row),
+        ).filter((uri) => uri !== undefined);
+        expect(found.sort()).toEqual([0, 1, 2, 3].map((n) => `http://x/${n}`));
+        terminal.dispose();
+      },
+    );
+
+    it.each(["", "id=a"])("are freed once no cell has them (params %j)", async (id) => {
+      const { terminal, core } = open(50);
+      await write(terminal, links(20_000, 0, id));
+      expect(core._oscLinkService._dataByLinkId.size).toBeLessThanOrEqual(1_024);
+      const last = terminal.buffer.active.length - 1;
+      expect(uriAt(core, terminal, last)).toBe("http://x/19999");
+      expect(uriAt(core, terminal, 0)).toBe(`http://x/${19_999 - last}`);
+      terminal.dispose();
+    });
+  });
 });

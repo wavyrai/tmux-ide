@@ -3,7 +3,7 @@
 //! machines are label lines over their rows, with no card, each under a
 //! hairline (#746 v3). The rows themselves are in `fleet_rows`.
 use super::*;
-use crate::tmux_snapshot::motion;
+use crate::tmux_snapshot::{motion, other_machine};
 use bezel_ui::widgets::{Content, status_dot};
 use fleet_nav::View;
 
@@ -341,6 +341,32 @@ impl SnapshotView {
                             move |view, _, window, cx| {
                                 cx.stop_propagation();
                                 view.retry_fleet_machine(request, &token, window, cx);
+                            },
+                        )),
+                    )
+                    .into_any_element(),
+            );
+        }
+        if let Some(token) = group.accept.clone().filter(|_| away.is_none()) {
+            actions.push(
+                div()
+                    .id(("fleet-use", index))
+                    .child(
+                        native_controls::action_button_on(
+                            "fleet-use-action",
+                            Some(other_machine::USE),
+                            other_machine::USE,
+                            native_controls::Icon::Check,
+                            native_controls::ButtonStyle::Secondary,
+                            &bezel,
+                        )
+                        .accessibility_id(format!("fleet-use-{index}"))
+                        .debug_selector(move || format!("fleet-use-{index}"))
+                        .on_click(cx.listener(
+                            move |view, _, window, cx| {
+                                cx.stop_propagation();
+                                let chosen = other_machine::Use::Row(token.clone());
+                                view.use_machine(request, &chosen, window, cx);
                             },
                         )),
                     )
@@ -751,7 +777,16 @@ impl SnapshotView {
                 .children(self.fleet_machine_header(index, group, several, view == View::All, cx));
             // A lone server is its machine; two or more get a line each.
             let server_rows = group.servers.len() > 1;
-            if let Some(message) = group.connection_hint() {
+            // While the machine is retried its row keeps quiet about why, until
+            // it counts as unreachable.
+            let retried = matches!(
+                self.machine_away(group),
+                Some(
+                    super::super::connection::Away::Quiet
+                        | super::super::connection::Away::Reconnecting
+                )
+            );
+            if let Some(message) = group.connection_hint().filter(|_| !retried) {
                 block = block.child(
                     self.fleet_note(message)
                         .debug_selector(move || format!("fleet-machine-guidance-{index}"))

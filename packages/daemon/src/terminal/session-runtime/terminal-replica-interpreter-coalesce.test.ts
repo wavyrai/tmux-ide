@@ -200,7 +200,7 @@ describe("TerminalReplicaInterpreter commit coalescing (daemon perf F1)", () => 
     const cycleMs = 40 + 40 * COALESCED_COMMIT_REST_FACTOR;
     expect(commits).toBeLessThanOrEqual(Math.ceil((600 + 31 * 40) / cycleMs) + 1);
     expect(commits).toBeLessThanOrEqual(20);
-    expect(commits).toBeGreaterThanOrEqual(5);
+    expect(commits).toBeGreaterThanOrEqual(4);
     expect(f.text().at(-1)).toBe("line 30");
     await f.interpreter.enqueue({ type: "close", reason: "runtime-disposed" });
   });
@@ -214,7 +214,7 @@ describe("TerminalReplicaInterpreter commit coalescing (daemon perf F1)", () => 
     await pour(f, clock, 60, 20);
     const commits = f.updates.length - before;
     expect(COALESCED_COMMIT_MAX_REST_MS).toBe(100);
-    expect(COALESCED_COMMIT_REST_FACTOR).toBe(1);
+    expect(COALESCED_COMMIT_REST_FACTOR).toBe(3);
     expect(commits).toBeGreaterThanOrEqual(8);
     expect(f.text().at(-1)).toBe("line 60");
     await f.interpreter.enqueue({ type: "close", reason: "runtime-disposed" });

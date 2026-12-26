@@ -96,7 +96,7 @@ const { positionals, values } = parseArgs({
     help: { type: "boolean", short: "h" },
     version: { type: "boolean", short: "v" },
     port: { type: "string" },
-    // command-center: the bind host (loopback unless given)
+    // command-center: the bind host (loopback only)
     host: { type: "string" },
     // server: the deprecated PTY server starts only with this flag
     "allow-deprecated": { type: "boolean" },
@@ -384,7 +384,7 @@ ${bold("Pane Messaging:")}
 
 ${bold("Server:")}
   ${cyan("tmux-ide serve")} [socket-path]         ${dim("Foreground owner-only local NDJSON control socket")}
-  ${cyan("tmux-ide command-center")} [--port N] [--host H]  ${dim("Command-center HTTP API; loopback unless --host; token required")}
+  ${cyan("tmux-ide command-center")} [--port N] [--host H]  ${dim("Command-center HTTP API; this machine only; token required")}
   ${cyan("tmux-ide server")} --allow-deprecated [--port N]  ${dim("Deprecated loopback PTY server; token required")}
 
 ${bold("Discover (in the TUI):")}
@@ -743,6 +743,7 @@ async function runApp(appArgs: string[]): Promise<void> {
       "[tmux-ide] Local sessions are unavailable; continuing with SSH machines. Run tmux-ide doctor locally to investigate.\n",
     );
   }
+  await showRemoteAccessNotice();
   const hosted =
     values.server === undefined &&
     ssh === undefined &&
@@ -763,6 +764,21 @@ async function runApp(appArgs: string[]): Promise<void> {
 // — including the hosted flip when `app.detachable` is set (M23.2).
 function launchApp(): Promise<void> {
   return runApp([]);
+}
+
+// Commands a person types at a prompt. The rest run in tmux popups, status
+// lines and scripts, where the notice would be lost or in the way.
+const NOTICE_COMMANDS = new Set(
+  "start app attach daemon doctor ls machines restart status stop team update".split(" "),
+);
+
+// Told once: the daemon found the removed remote-access switch on (#1014).
+async function showRemoteAccessNotice(): Promise<void> {
+  if (json || !process.stderr.isTTY) return;
+  const { takeRemoteAccessNotice } =
+    await import("../packages/daemon/src/lib/remote-access-removal.ts");
+  const notice = takeRemoteAccessNotice();
+  if (notice) process.stderr.write(notice);
 }
 
 try {
@@ -856,6 +872,7 @@ try {
     await new Promise<void>((resolveFlush) => process.stdout.write("", resolveFlush));
     process.exit(0);
   }
+  if (NOTICE_COMMANDS.has(command)) await showRemoteAccessNotice();
   switch (command) {
     case "start": {
       // npm-style staleness nudge: one dim stderr line when a newer version is
@@ -2741,12 +2758,16 @@ try {
     }
 
     case "command-center": {
-      const { CommandCenterTokenError, commandCenterOptionsFromArgs, startCommandCenter } =
-        await import("../packages/daemon/src/command-center/index.ts");
+      const {
+        CommandCenterHostError,
+        CommandCenterTokenError,
+        commandCenterOptionsFromArgs,
+        startCommandCenter,
+      } = await import("../packages/daemon/src/command-center/index.ts");
       try {
         await startCommandCenter(commandCenterOptionsFromArgs(values));
       } catch (error) {
-        if (error instanceof CommandCenterTokenError) {
+        if (error instanceof CommandCenterTokenError || error instanceof CommandCenterHostError) {
           throw new IdeError(error.message, { code: "USAGE", exitCode: 1 });
         }
         throw error;

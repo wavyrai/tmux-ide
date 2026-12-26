@@ -12,6 +12,9 @@ import { SemanticProductIdSchemaZ } from "./pane-appearance.ts";
 /** Dedicated terminal topology authority; application-shell remains presentation/agent data. */
 export const TERMINAL_RUNTIME_INVENTORY_RESOURCE_VERSION = 1 as const;
 
+/** The most panes a session may have to be listed and opened. */
+export const TERMINAL_RUNTIME_INVENTORY_MAX_PANES = 256;
+
 export const TerminalRuntimeInventoryProjectionV1SchemaZ = z
   .object({
     workspaceName: DesktopWorkspaceNameSchemaZ,
@@ -21,7 +24,7 @@ export const TerminalRuntimeInventoryProjectionV1SchemaZ = z
     resourceRevision: z.number().int().nonnegative(),
     semanticPaneIds: z
       .array(TerminalAttachmentSemanticPaneIdSchemaZ)
-      .max(256)
+      .max(TERMINAL_RUNTIME_INVENTORY_MAX_PANES)
       .refine((values) => new Set(values).size === values.length, "pane ids must be unique")
       .refine(
         (values) => values.every((value, index) => index === 0 || values[index - 1]! < value),

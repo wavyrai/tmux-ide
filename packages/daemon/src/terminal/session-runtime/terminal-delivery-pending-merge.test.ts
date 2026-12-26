@@ -42,6 +42,8 @@ const offer = {
 };
 /** What the app offers for many panes: it takes a state of any history as a screen and a tail. */
 const manyPaneOffer = { ...offer, protocolVersions: [1, 109, 122, 124, 126] };
+/** The app's offer before many panes: older history rows stay with the daemon until asked for. */
+const partialOffer = { ...offer, protocolVersions: [1, 109, 122] };
 /** Rows a patch appends to history; two such patches pass the 1,000,000-cell budget. */
 const OVERSIZED_ROWS = 6_500;
 const COLS = 80;
@@ -167,7 +169,7 @@ function seedInReduction() {
   return seedOf(0, blankTerminalReplicaSnapshot(COLS, 104));
 }
 
-async function openHub(manyPane = false) {
+async function openHub(manyPane = false, offered = manyPane ? manyPaneOffer : offer) {
   const clock = cooperativeScheduler();
   const owner = new FakeOwner();
   const hub = new SessionRuntimeTerminalDeliveryHub(generation, "workspace", () => owner, clock);
@@ -175,7 +177,7 @@ async function openHub(manyPane = false) {
   const connection = await hub.open(
     "a",
     "pane-a",
-    manyPane ? manyPaneOffer : offer,
+    offered,
     (message) => {
       messages.push(message);
     },
@@ -531,4 +533,59 @@ describe("a pane's pending updates past the budget (#993)", { timeout: 60_000 },
       await hub.close();
     });
   });
+});
+
+// #1017: a pane that starts to flood. The client holds its short history whole,
+// so the rows printed since are all "newer than what it holds": sent as they
+// are, they pass the 16 MiB representation limit and end the pane's stream.
+describe("a flood after a short history (#1017)", { timeout: 60_000 }, () => {
+  const busy = (revision: number): TerminalReplicaRow => {
+    const blank = blankTerminalReplicaSnapshot(FLOOD_COLS, 1).grid[0]!;
+    return {
+      ...blank,
+      cells: blank.cells.map((cell, index) => ({
+        ...cell,
+        grapheme: String((index + revision) % 10),
+        foreground: { kind: "indexed" as const, index: index % 2 },
+      })),
+    };
+  };
+  const cases = [
+    { client: "122", manyPane: false, updates: 1 },
+    { client: "122", manyPane: false, updates: 2 },
+    { client: "126", manyPane: true, updates: 1 },
+    { client: "126", manyPane: true, updates: 2 },
+  ];
+  it.each(cases)(
+    "sends a $client client a screen and a tail after $updates full-history update(s)",
+    async ({ manyPane, updates }) => {
+      const { owner, hub, client, receive, faults } = await openHub(
+        manyPane,
+        manyPane ? manyPaneOffer : partialOffer,
+      );
+      const initial = seedOf(0, blankTerminalReplicaSnapshot(FLOOD_COLS, 24));
+      owner.emit(initial);
+      await receive(0);
+      let state = initial.snapshot;
+      for (let revision = 1; revision <= updates; revision += 1) {
+        const flood = patchOf(state, revision - 1, {
+          rows: [],
+          historyDelta: {
+            trim: state.history.length,
+            append: Array<TerminalReplicaRow>(DAEMON_HISTORY_ROW_CAP).fill(busy(revision)),
+          },
+          cursor: { ...state.cursor, x: revision },
+        });
+        owner.emit(flood.update);
+        state = flood.next;
+      }
+      await receive(updates);
+      expect(faults()).toEqual([]);
+      const last = client.deliveries.at(-1)!;
+      expect(last.canonicalStateHash).toBe(hashTerminalReplicaSnapshot(state));
+      expect(last.frame).toBe("seed");
+      expect(client.state.canonicalSnapshot!.history).toHaveLength(200);
+      await hub.close();
+    },
+  );
 });

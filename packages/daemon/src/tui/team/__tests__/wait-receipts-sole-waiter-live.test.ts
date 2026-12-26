@@ -104,7 +104,6 @@ describe.skipIf(!hasTmux).sequential("wait agent-status receipts: sole waiter li
     process.env.TMUX = `${socketPath},${process.pid},0`;
 
     handle = await startEmbeddedDaemon({
-      authToken: "remote-token-is-not-owner",
       localBypassToken: ownerToken,
       silent: true,
     });

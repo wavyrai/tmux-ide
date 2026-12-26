@@ -211,6 +211,7 @@ impl Local {
                 | Command::FleetServer { .. }
                 | Command::FleetDisconnect { .. }
                 | Command::FleetRetry { .. }
+                | Command::FleetUseMachine { .. }
                 | Command::CreateSession { .. }
                 | Command::CreateLocalSession { .. }
                 | Command::NativeOwnerAction { .. }

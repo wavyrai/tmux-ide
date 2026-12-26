@@ -217,6 +217,20 @@ pub(in crate::tmux_snapshot) enum Command {
         request: u64,
         retry: String,
     },
+    /// The person read that the machine `environment` answered for the
+    /// selected `machine`, and uses that one.
+    #[serde(rename = "use-machine")]
+    UseMachine {
+        request: u64,
+        machine: String,
+        environment: String,
+    },
+    /// The same for a background machine, by its row's token.
+    #[serde(rename = "fleet-use-machine")]
+    FleetUseMachine {
+        request: u64,
+        accept: String,
+    },
     #[serde(rename = "fleet-server")]
     FleetServer {
         request: u64,

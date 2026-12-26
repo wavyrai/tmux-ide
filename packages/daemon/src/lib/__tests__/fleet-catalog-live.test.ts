@@ -74,7 +74,6 @@ describe.skipIf(!hasTmux).sequential("fleet catalog live integration", () => {
 
   it("shows an unopened adopted session's live agent status and reflects a stamp flip", async () => {
     handle = await startEmbeddedDaemon({
-      authToken: "remote-token-is-not-owner",
       localBypassToken: ownerToken,
       silent: true,
     });

@@ -84,6 +84,20 @@ const scenarios: Scenario[] = [
       lines("q", 0, 20),
   },
   {
+    name: "scroll region below the first row, under the limit",
+    limit: 100,
+    cols: 30,
+    rows: 8,
+    input: lines("x", 0, 20) + "\x1b[3;6r\x1b[6;1H" + lines("y", 0, 15) + "\x1b[2S\x1b[r",
+  },
+  {
+    name: "home + ED0 (what `clear` prints)",
+    limit: 100,
+    cols: 30,
+    rows: 8,
+    input: lines("z", 0, 20) + "\x1b[H\x1b[J" + lines("w", 0, 4) + "\x1b[H\x1b[J",
+  },
+  {
     name: "home + ED2 with rows > tenth of limit",
     limit: 30,
     cols: 30,

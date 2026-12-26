@@ -89,7 +89,6 @@ describe.skipIf(!hasTmux).sequential("config-free workspace open isolated tmux i
 
   it("opens, reopens through an alias, writes no project config, and attaches to the semantic shell", async () => {
     handle = await startEmbeddedDaemon({
-      authToken: "remote-token-is-not-owner",
       localBypassToken: ownerToken,
       silent: true,
     });

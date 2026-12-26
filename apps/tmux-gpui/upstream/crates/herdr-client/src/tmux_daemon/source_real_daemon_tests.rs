@@ -65,11 +65,11 @@ fn a_reset_keeps_a_route_to_the_real_daemon_until_it_is_replaced() {
     };
     let route = daemon.route();
     let generation = route.generation();
-    *shared.route.lock().unwrap() = Some(route);
-    let probe = || shared.route.lock().unwrap().as_ref().unwrap().probe();
+    *shared.route().lock().unwrap() = Some(route);
+    let probe = || shared.route().lock().unwrap().as_ref().unwrap().probe();
     let kept = || {
         shared
-            .route
+            .route()
             .lock()
             .unwrap()
             .as_ref()

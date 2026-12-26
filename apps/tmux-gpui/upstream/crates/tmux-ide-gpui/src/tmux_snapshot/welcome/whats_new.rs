@@ -9,6 +9,15 @@ use bezel_ui::widgets::{ButtonStyle, Buttons as _};
 /// "Earlier" collects what came before versions were listed.
 pub(in crate::tmux_snapshot) const RELEASES: &[(&str, &[&str])] = &[
     (
+        "0.1.27",
+        &[
+            "Typing stays quick while a pane prints a lot, and sessions open faster. Needs tmux-ide 2.9.33.",
+            "SSH: a failed connection says why, and a refused sign-in is no longer tried again and again.",
+            "A different machine that answers under a saved name is refused until you accept it.",
+            "A session that can't open says why on Home, and the app stops trying.",
+        ],
+    ),
+    (
         "0.1.26",
         &[
             "Sessions with many panes open faster: the window on screen loads first. Needs tmux-ide 2.9.32.",

@@ -19,7 +19,7 @@ const IDENTITY = {
   startedAt: "2026-07-21T00:00:00.000Z",
 } as const;
 const OWNER_TOKEN = "owner-only-token";
-const REMOTE_TOKEN = "remotely-shared-token";
+const OTHER_TOKEN = "not-the-owner-token";
 // The app's renderer origin. A web page's origin (http, https, file, null)
 // is refused before the route by the daemon's browser-origin check (#913).
 const ORIGIN = "tmux-ide://app";
@@ -75,7 +75,6 @@ function appWith(backend: { issue: ReturnType<typeof vi.fn> }) {
     terminalAttachmentIssueBackend: backend,
     remoteAccess: {
       bindHostname: "0.0.0.0",
-      token: REMOTE_TOKEN,
       localBypassToken: OWNER_TOKEN,
       ownerToken: OWNER_TOKEN,
     },
@@ -133,16 +132,16 @@ describe("owner terminal attachment issue route", () => {
 
   it.each([
     ["missing owner bearer", { Authorization: "" }, TERMINAL_ATTACHMENT_ISSUE_PATH],
-    ["remote bearer", { Authorization: `Bearer ${REMOTE_TOKEN}` }, TERMINAL_ATTACHMENT_ISSUE_PATH],
+    ["other bearer", { Authorization: `Bearer ${OTHER_TOKEN}` }, TERMINAL_ATTACHMENT_ISSUE_PATH],
     [
       "query owner token",
       { Authorization: "" },
       `${TERMINAL_ATTACHMENT_ISSUE_PATH}?token=${OWNER_TOKEN}`,
     ],
     [
-      "query remote token",
+      "query other token",
       { Authorization: "" },
-      `${TERMINAL_ATTACHMENT_ISSUE_PATH}?token=${REMOTE_TOKEN}`,
+      `${TERMINAL_ATTACHMENT_ISSUE_PATH}?token=${OTHER_TOKEN}`,
     ],
     ["missing Origin", { Origin: "" }, TERMINAL_ATTACHMENT_ISSUE_PATH],
     [

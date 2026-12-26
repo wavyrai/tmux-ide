@@ -30,6 +30,7 @@ pub(super) enum Selection {
         revision: u64,
     },
     Refresh,
+    UseMachine(super::other_machine::OtherMachine),
     Session(String),
     FleetServer(String),
     FleetSession {

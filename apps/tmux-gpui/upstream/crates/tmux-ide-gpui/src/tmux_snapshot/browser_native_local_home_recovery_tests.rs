@@ -92,14 +92,18 @@ fn backoff_doubles_to_a_cap_and_never_gives_up() {
     for _ in 0..12 {
         recovery.failed(HomeFailure::Retry, now).unwrap();
         let wait = recovery.wait(now).unwrap();
-        delays.push(wait.as_millis());
+        // Spread over the upper half of the step (#935).
+        delays.push(wait);
         assert!(!recovery.due(now + wait - Duration::from_millis(1)));
         now += wait;
         assert!(recovery.due(now), "due after its wait");
         assert!(!recovery.due(now), "taken once");
     }
-    assert_eq!(&delays[..6], &[250, 500, 1000, 2000, 4000, 5000]);
-    assert!(delays[6..].iter().all(|d| *d == 5000));
+    let ceilings = [250, 500, 1000, 2000, 4000].into_iter();
+    for (delay, ceiling) in delays.into_iter().zip(ceilings.chain([5000; 7])) {
+        let ceiling = Duration::from_millis(ceiling);
+        assert!((ceiling / 2..=ceiling).contains(&delay), "{delay:?}");
+    }
     assert_eq!(recovery.attempt(), Some(12));
 }
 

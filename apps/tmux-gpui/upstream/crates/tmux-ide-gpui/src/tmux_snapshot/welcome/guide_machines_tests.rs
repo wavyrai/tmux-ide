@@ -110,7 +110,9 @@ fn a_machine_that_could_not_connect_says_why_in_ssh_s_words() {
     ]));
     state.ssh_failure = Some(browser::SshFailure {
         machine: SPARK.into(),
-        said: "Permission denied (publickey).".into(),
+        words: "SSH failed.",
+        said: Some("Permission denied (publickey).".into()),
+        details: None,
     });
     let rows = rows_of(&state);
     assert_eq!(rows[1].status, "Couldn't connect");
@@ -119,6 +121,15 @@ fn a_machine_that_could_not_connect_says_why_in_ssh_s_words() {
         Some("spark: ssh said: Permission denied (publickey). The machine stays saved.")
     );
     assert_eq!(rows[1].retry.as_deref(), Some("spark"));
+    // Without ssh's own words, the app's (#936).
+    if let Some(failure) = &mut state.ssh_failure {
+        failure.said = None;
+        failure.words = "Tmux IDE isn't running on this machine.";
+    }
+    assert_eq!(
+        rows_of(&state)[1].problem.as_deref(),
+        Some("spark: Tmux IDE isn't running on this machine. The machine stays saved.")
+    );
     assert_eq!(
         rows[2].problem.as_deref(),
         Some(
@@ -387,7 +398,9 @@ fn try_again_and_copy_details(cx: &mut TestAppContext) {
         view.update(cx, |v, cx| {
             v.browser_state.ssh_failure = Some(browser::SshFailure {
                 machine: SPARK.into(),
-                said: "ssh: connect to host spark port 22: No route to host".into(),
+                words: "SSH failed.",
+                said: Some("ssh: connect to host spark port 22: No route to host".into()),
+                details: None,
             });
             cx.notify();
         })

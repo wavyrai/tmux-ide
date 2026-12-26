@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { spawn as spawnPty } from "node-pty";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { spawn, spawnSync, type ChildProcessWithoutNullStreams } from "node:child_process";
 import {
@@ -123,6 +124,16 @@ function spawnCli(args: string[]): ChildProcessWithoutNullStreams {
   void completion.catch(() => undefined);
   childCompletion.set(child, completion);
   return child;
+}
+
+/** The command's whole output when a person runs it: stdout and stderr are a terminal. */
+function runInTerminal(args: string[]): Promise<string> {
+  return new Promise((resolveOutput) => {
+    const terminal = spawnPty(process.execPath, [cliPath, ...args], { cwd: tempDir, env });
+    let output = "";
+    terminal.onData((data) => (output += data));
+    terminal.onExit(() => resolveOutput(output));
+  });
 }
 
 async function waitForExit(
@@ -273,6 +284,24 @@ describe.sequential("shipped tmux-ide --headless entrypoint", () => {
     expect(mixed.code).toBe(2);
     expect(mixed.stderr).toContain("--headless cannot be combined");
   }, 15_000);
+
+  it("turns off a persisted remote-access switch and says so once, at a terminal only", async () => {
+    const owner = spawnCli(["--headless", "--json"]);
+    const info = await waitForDaemonInfo((candidate) => candidate.pid === owner.pid);
+    expect(info.bindHostname).toBe("127.0.0.1");
+    const settings = readFileSync(join(env.TMUX_IDE_SETTINGS_DIR!, "app-settings.json"), "utf-8");
+    expect(JSON.parse(settings)).toEqual({ remoteAccess: { enabled: false, token: null } });
+
+    const piped = await waitForExit(spawnCli(["machines", "ls"]));
+    expect(piped.stdout + piped.stderr).not.toContain("remote access");
+    const json = await runInTerminal(["machines", "ls", "--json"]);
+    expect(json).not.toContain("remote access");
+
+    const first = await runInTerminal(["machines", "ls"]);
+    expect(first).toContain("remote access was on for this machine");
+    expect(first).toContain("tmux-ide app --ssh");
+    expect(await runInTerminal(["machines", "ls"])).not.toContain("remote access");
+  }, 30_000);
 
   it("replaces stale state, reuses a live owner, and exits after API shutdown", async () => {
     writeFileSync(

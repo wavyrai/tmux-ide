@@ -37,6 +37,7 @@ import {
 } from "./owner-interaction-observation.ts";
 import { createNativeTmuxSessionCreator } from "./tmux-server-session-create.ts";
 import { createTmuxSessionMutationFence } from "./tmux-session-mutation-fence.ts";
+import { oncePerTurn } from "./once-per-turn.ts";
 import { createNativeTmuxSessionOpener } from "./tmux-server-session-open.ts";
 import { observedAgentSchema } from "./tmux-server-agent-admission.ts";
 import { createPaneEditorContextResolver } from "./tmux-pane-editor-context.ts";
@@ -125,14 +126,14 @@ import {
 import { negotiatePush } from "../command-center/fleet-push.ts";
 import { createSessionFaviconResolver } from "./session-favicon.ts";
 import { FLEET_FACTS_TMUX_ARGS } from "../command-center/daemon-fleet-facts-observer.ts";
-import { setRemoteAccessRestartBackend } from "../command-center/actions/handlers/app-set-remote-access.ts";
 import type { DaemonRestartRequest } from "./daemon-restart-request.ts";
 import {
   setDaemonShutdownBackend,
   setDaemonRestartBackend,
 } from "../command-center/actions/handlers/daemon-shutdown.ts";
 import type { WorkspaceMultiplexerBackend } from "../command-center/actions/handlers/workspace-multiplexer.ts";
-import { readAppSettings } from "./app-settings.ts";
+import { isLoopbackAddress, resolveLoopbackBind } from "./loopback-address.ts";
+import { retireRemoteAccessSetting } from "./remote-access-removal.ts";
 import {
   getDefaultWorkspaceRegistry,
   readWorkspaceRegistrySessionInventory,
@@ -157,6 +158,8 @@ import { WorkspaceOpenHandoffCoordinator } from "./workspace-open-handoff.ts";
 import { FleetLifecycleAuthority } from "./fleet-lifecycle-authority.ts";
 import { AppWindowMutationAuthority } from "./app-window-mutation.ts";
 import { WorkspaceMultiplexerAuthority } from "./workspace-multiplexer-verbs.ts";
+import { replaceOtherUpdater } from "./chrome-updater-owner.ts";
+import { getCurrentVersion } from "./update-check.ts";
 import { TmuxExternalInteractionObserver } from "./tmux-external-interaction-observer.ts";
 import { createOrphanedControlClientWatch } from "./orphaned-control-clients.ts";
 import {
@@ -287,8 +290,8 @@ export interface EmbeddedDaemonOptions {
   restoreTmuxWorkspaces?: boolean;
   sessionName?: string;
   port?: number;
+  /** A loopback address, or a name that resolves to nothing else; the rest is refused. */
   bindHostname?: string;
-  authToken?: string | null;
   localBypassToken?: string | null;
   takeoverIfRunning?: boolean;
   silent?: boolean;
@@ -491,11 +494,11 @@ function canonicalDaemonPort(): number | null {
  *
  * A browser may connect only from the daemon's own served origin; any other
  * page is refused before the upgrade. Every caller, browser or not, must
- * present a credential: the remote-access token when one is configured, or
- * the per-generation local bypass token. The bypass token lives in the
- * canonical daemon record (mode 0600 in a 0700 directory), so holding it
- * proves the caller runs as this user. Being on loopback proves nothing: any
- * local account, and any page in the user's browser, can reach loopback.
+ * present the per-generation local bypass token, the only credential these
+ * upgrades take. It lives in the canonical daemon record (mode 0600 in a 0700
+ * directory), so holding it proves the caller runs as this user. Being on
+ * loopback proves nothing: any local account, and any page in the user's
+ * browser, can reach loopback.
  */
 /**
  * `forbidden` (a foreign browser origin, or a duplicated credential header)
@@ -507,7 +510,6 @@ export type LegacyUpgradeDecision = "authorized" | "forbidden" | "credential-req
 export function decideLegacyUpgrade(
   req: import("node:http").IncomingMessage,
   opts: {
-    readonly authToken?: string | null;
     readonly localBypassToken?: string | null;
     readonly bindHostname?: string | null;
   },
@@ -516,8 +518,7 @@ export function decideLegacyUpgrade(
     return "forbidden";
   }
   if (rawHeaderValues(req, "authorization").length > 1) return "forbidden";
-  const supplied = requestToken(req);
-  return secretMatches(supplied, opts.authToken) || secretMatches(supplied, opts.localBypassToken)
+  return secretMatches(requestToken(req), opts.localBypassToken)
     ? "authorized"
     : "credential-required";
 }
@@ -537,14 +538,13 @@ function rejectUpgradeWithPolicy(
   head: Buffer,
 ): void {
   wss.handleUpgrade(req, socket, head, (ws) => {
-    ws.close(1008, "Remote access token required");
+    ws.close(1008, "Daemon credential required");
   });
 }
 
 export function attachWebSockets(
   server: Server,
   opts: {
-    authToken?: string | null;
     localBypassToken?: string | null;
     bindHostname?: string | null;
     daemonIdentity: DaemonInstanceIdentity;
@@ -938,7 +938,6 @@ async function startHttpServer({
   requestedPort,
   bindHostname,
   dir,
-  authToken,
   localBypassToken,
   silent,
   readProjectAuth,
@@ -971,7 +970,6 @@ async function startHttpServer({
   requestedPort: number;
   bindHostname: string;
   dir: string;
-  authToken?: string | null;
   localBypassToken?: string | null;
   silent?: boolean;
   readProjectAuth?: boolean;
@@ -1048,7 +1046,6 @@ async function startHttpServer({
     authConfig,
     remoteAccess: {
       bindHostname,
-      token: authToken ?? null,
       localBypassToken: localBypassToken ?? null,
       ownerToken: localBypassToken ?? null,
     },
@@ -1122,7 +1119,6 @@ async function startHttpServer({
   });
 
   const { closeClients, closeServers: closeWsServers } = attachWebSockets(server, {
-    authToken,
     localBypassToken,
     bindHostname,
     daemonIdentity: DaemonInstanceIdentitySchemaZ.parse({
@@ -1257,19 +1253,17 @@ async function startEmbeddedDaemonGeneration(
   const tmuxServerIntent = resolveTmuxServerIntent();
   const sessionName = opts.sessionName ?? EMBEDDED_SESSION_NAME;
   const sessionless = opts.sessionName == null;
-  const appSettings = readAppSettings();
-  const persistedRemoteAccess =
-    appSettings.remoteAccess.enabled && appSettings.remoteAccess.token
-      ? appSettings.remoteAccess
-      : null;
-  const bindHostname =
-    opts.bindHostname ?? opts.hostname ?? (persistedRemoteAccess ? "0.0.0.0" : DEFAULT_HOSTNAME);
-  // Explicit null means "no auth". This is important for the native app's
-  // loopback-only `tmux-ide --headless` child: persisted remote-access settings
-  // must not silently change the process contract it requested.
-  const authToken = Object.prototype.hasOwnProperty.call(opts, "authToken")
-    ? (opts.authToken ?? null)
-    : (persistedRemoteAccess?.token ?? null);
+  const requestedBind = opts.bindHostname ?? opts.hostname ?? DEFAULT_HOSTNAME;
+  // Awaited for a name only: for an address, the claim below stays synchronous.
+  const bindHostname = isLoopbackAddress(requestedBind)
+    ? requestedBind
+    : await resolveLoopbackBind(requestedBind);
+  if (bindHostname === null)
+    throw new DaemonStartupError(
+      `The daemon listens on this machine only and can't bind to ${JSON.stringify(requestedBind)}. ` +
+        "Use 127.0.0.1, ::1 or localhost, and SSH to reach it from another machine.",
+      "bind_failed",
+    );
   const localBypassToken = opts.localBypassToken ?? generateLocalBypassToken();
   const claimIntent: CanonicalDaemonClaimIntent = opts.supervisionId
     ? { kind: "supervised", supervisionId: opts.supervisionId, predecessor: opts.predecessor }
@@ -1306,6 +1300,8 @@ async function startEmbeddedDaemonGeneration(
     claim = acquireCanonicalDaemonClaim(claimIntent);
   }
   try {
+    // After the claim, so only the one owner rewrites the settings.
+    retireRemoteAccessSetting();
     const existingCanonical = inspectCanonicalDaemonInfo();
     if (existingCanonical.status === "invalid") {
       if (await isCanonicalDaemonRecordOwnerProvenDead(existingCanonical)) {
@@ -1409,7 +1405,7 @@ async function startEmbeddedDaemonGeneration(
     await workspaceRegistry.load(() => readWorkspaceRegistrySessionInventory(registryTmuxRunner));
     const paneSourceCredentials = new PaneSourceCredentialAuthority({
       run: (args) => nativeGenerationTmuxRunner(args),
-      runAsync: (args, signal) => fleetFactsTmuxRunner(args, signal),
+      runAsync: (args, signal, options) => fleetFactsTmuxRunner(args, signal, options),
     });
     const sourceDiscovery = new PaneSourceDiscovery(paneSourceCredentials, () =>
       workspaceRegistry.list(),
@@ -1488,7 +1484,7 @@ async function startEmbeddedDaemonGeneration(
       daemonInstanceId: instanceId,
       registry: workspaceRegistry,
       tmuxAuthority,
-      io: { runTmux: fleetFactsTmuxRunner },
+      io: { runTmux: (args, options) => fleetFactsTmuxRunner(args, undefined, options) },
     });
     if (opts.restoreTmuxWorkspaces) {
       for (const workspace of workspaceRegistry.list()) {
@@ -1660,18 +1656,14 @@ async function startEmbeddedDaemonGeneration(
       await runtimeTraceWriter?.close(incomplete);
     };
     // Plugins reach the daemon's own routes over loopback with the owner token.
-    const pluginEndpoint = canonicalDaemonUrl(
-      "http",
-      bindHostname === "0.0.0.0" || bindHostname === "::" ? "127.0.0.1" : bindHostname,
-      port,
-    );
+    const pluginEndpoint = canonicalDaemonUrl("http", bindHostname, port);
     // Created now so its routes mount with the server; it spawns nothing until
     // start(), which runs once this generation is published.
     const pluginSupervisor =
       opts.plugins && pluginsEnabled()
         ? createDaemonPluginSupervisor({
             productVersion,
-            secrets: [localBypassToken, authToken ?? null],
+            secrets: [localBypassToken],
             endpoint: () =>
               pluginEndpoint ? { baseUrl: pluginEndpoint, ownerToken: localBypassToken } : null,
             tmux: (args) => fleetFactsTmuxRunner(args, AbortSignal.timeout(5000)),
@@ -1851,8 +1843,9 @@ async function startEmbeddedDaemonGeneration(
           createOwnedViewerAdapter: () => ownedViewerFactory?.(),
           nativeServerIdentity: initialNativeServerIdentity,
           executable: tmuxAuthority.executablePath,
-          resolveSocketPath: () =>
+          resolveSocketPath: oncePerTurn(() =>
             nativeGenerationTmuxRunner(["display-message", "-p", "#{socket_path}"]),
+          ),
           internalReadHookEmission: (runtimePaneId, marker) =>
             externalInteractionObserver.internalReadHookEmission(runtimePaneId, marker),
           ...(selector.kind === "path" ? { socketPath: selector.path } : {}),
@@ -2011,6 +2004,14 @@ async function startEmbeddedDaemonGeneration(
           () => ["disposed", "failed"].includes(snapshotInventory.lifecycleState()),
         ),
       );
+      // An updater that outlived an update of tmux-ide still behaves as before it.
+      if (initialTmuxProof) {
+        try {
+          replaceOtherUpdater(nativeGenerationTmuxRunner, getCurrentVersion());
+        } catch {
+          // The server went away: nothing to replace.
+        }
+      }
       const getTerminalAttachmentRuntime = (): NativeTerminalAttachmentRuntime => {
         if (terminalAttachmentRuntime) return terminalAttachmentRuntime;
         terminalAttachmentRuntime = createNativeTerminalAttachmentRuntime({
@@ -2424,7 +2425,6 @@ async function startEmbeddedDaemonGeneration(
         requestedPort: port,
         bindHostname,
         dir,
-        authToken,
         localBypassToken,
         silent: opts.silent,
         readProjectAuth: !sessionless,
@@ -2624,10 +2624,9 @@ async function startEmbeddedDaemonGeneration(
       }
     }
     // Every structured record now carries this generation's identity, and the
-    // local bypass / shared tokens are redacted wherever they might appear.
+    // local bypass token is redacted wherever it might appear.
     setLogIdentity({ instanceId, version: productVersion });
     registerLogSecret(localBypassToken);
-    registerLogSecret(opts.authToken);
     try {
       writeCanonicalDaemonInfo(
         {
@@ -2912,7 +2911,6 @@ async function startEmbeddedDaemonGeneration(
             await capture("fleet-facts-runner", () => setFleetFactsTmuxRunner(null));
             await capture("fleet-push-source", () => setFleetPushSource(null));
             await capture("runtime-trace", () => closeRuntimeTraceStream());
-            await capture("remote-access-backend", () => setRemoteAccessRestartBackend(null));
             await capture("shutdown-backend", () => setDaemonShutdownBackend(null));
             await capture("restart-backend", () => setDaemonRestartBackend(null));
 
@@ -2952,21 +2950,11 @@ async function startEmbeddedDaemonGeneration(
         ? async () => {
             // Let the accepted action response leave the listener before retiring it.
             await delay(50);
-            await opts.requestRestart!({ kind: "runtime", bindHostname, token: authToken, port });
+            await opts.requestRestart!({ kind: "runtime", port });
           }
         : null,
       instanceId,
     );
-    setRemoteAccessRestartBackend((request) => {
-      setTimeout(() => {
-        void (async () => {
-          await opts.requestRestart!(request);
-        })().catch((err) => {
-          console.error("[daemon] Remote access restart failed:", err);
-        });
-      }, 50).unref?.();
-      return { port };
-    }, port);
     stopSelf = () => void handle.stop();
     void sessionMonitor?.runOnce();
 

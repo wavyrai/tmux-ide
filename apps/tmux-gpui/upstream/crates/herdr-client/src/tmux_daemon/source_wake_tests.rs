@@ -241,7 +241,7 @@ fn the_apps_wake_probe_runs_with_the_fifteen_second_miss_and_every_route() {
     assert!(
         routes()
             .iter()
-            .any(|route| Arc::ptr_eq(route, &remote.route)),
+            .any(|route| Arc::ptr_eq(route, &remote.route())),
         "the app's wake probe does not reach a shared route"
     );
 }
@@ -272,4 +272,12 @@ fn a_burst_of_wakes_runs_one_round_and_one_more() {
         "a round per wake"
     );
     end(slot);
+}
+
+/// How often a wake round would probe `route`.
+pub(in super::super) fn every(route: &SharedRoute) -> usize {
+    every_route()
+        .iter()
+        .filter(|known| Arc::ptr_eq(known, route))
+        .count()
 }

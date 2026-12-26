@@ -20,7 +20,7 @@ import { FilesAuthority } from "./workspace-files-authority.ts";
 
 export interface WorkspaceResourceRouteOptions {
   readonly daemon: DaemonInstanceIdentity;
-  /** Owner-only capability. Never the remote-access or local-bypass token. */
+  /** Owner-only capability. */
   readonly ownerToken: string | null;
   readonly registry: Pick<WorkspaceRegistry, "get">;
 }

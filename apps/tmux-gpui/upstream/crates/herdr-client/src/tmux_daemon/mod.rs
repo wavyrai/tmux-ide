@@ -127,6 +127,14 @@ pub use machine_add::PreparedMachine;
 pub use machine_watch::{MachineWatchCancellation, MachineWatchUpdate};
 mod open_session;
 mod owner;
+#[cfg(unix)]
+mod parked;
+#[cfg(all(test, unix))]
+mod ssh_recovery_live_tests;
+#[cfg(unix)]
+pub use parked::{
+    SshRefusal, machine_parked, park_machine_fixture, retry_parked_machines, retry_sign_ins_once,
+};
 mod source;
 pub use machines::{MachineChange, MachinePatch, SavedMachine, SavedMachineRegistry};
 pub use source::{CatalogSource, probe_routes, route_probe_rounds};
@@ -198,6 +206,8 @@ pub enum Error {
     ResourceFormat,
     #[error("Daemon owner request failed with HTTP {0}")]
     RequestStatus(u16),
+    #[error("The session shares windows with another tmux session")]
+    SharesWindows,
     #[error("Selected tmux server generation is no longer current")]
     ServerChanged,
     #[error("Invalid native terminal selection")]
@@ -227,10 +237,40 @@ impl Error {
     pub fn ssh_said(&self) -> Option<&str> {
         match self {
             #[cfg(unix)]
-            Error::Remote(error) => match error.as_ref() {
+            Error::Remote(error) => match error.cause() {
                 crate::tmux_ssh::TransportError::Discovery(discovery) => discovery.said(),
+                crate::tmux_ssh::TransportError::Tunnel(tunnel) => tunnel.said(),
                 _ => None,
             },
+            _ => None,
+        }
+    }
+    /// The `environmentId` of the machine that answered instead of the one
+    /// before (#937): what a person who reads of it may accept, and nothing
+    /// else (`CatalogSource::accept_machine`).
+    pub fn other_machine(&self) -> Option<&str> {
+        match self {
+            #[cfg(unix)]
+            Error::Remote(error) => match error.cause() {
+                crate::tmux_ssh::TransportError::Discovery(
+                    crate::tmux_ssh::DiscoveryError::OtherMachine(other),
+                ) => other.as_deref(),
+                _ => None,
+            },
+            Error::CatalogWatch(watch) => match watch.as_ref() {
+                CatalogWatchError::Owner(owner) => owner.other_machine(),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+    /// The last lines ssh wrote before the connection failed, and the end of
+    /// the remote daemon's log when it was asked for (#936): bounded and
+    /// redacted, for the user to read and copy.
+    pub fn ssh_notice(&self) -> Option<String> {
+        match self {
+            #[cfg(unix)]
+            Error::Remote(error) => error.notice().map(crate::tmux_ssh::Notice::text),
             _ => None,
         }
     }
@@ -364,6 +404,7 @@ impl LocalDaemon {
         if response.status().as_u16() != 200 {
             return Err(self.failed(Error::RequestStatus(response.status().as_u16())));
         }
+        let shares_windows = says_shares_windows(response.headers());
         let bytes = response
             .body_mut()
             .with_config()
@@ -371,6 +412,9 @@ impl LocalDaemon {
             .read_to_vec()
             .map_err(|error| self.failed(Error::Network(error)))?;
         self.check_record()?;
+        if shares_windows {
+            return Err(Error::SharesWindows);
+        }
         Ok(bytes)
     }
 
@@ -418,6 +462,7 @@ impl LocalDaemon {
         if response.status().as_u16() != 200 {
             return Err(self.failed(Error::RequestStatus(response.status().as_u16())));
         }
+        let shares_windows = says_shares_windows(response.headers());
         let bytes = response
             .body_mut()
             .with_config()
@@ -425,6 +470,9 @@ impl LocalDaemon {
             .read_to_vec()
             .map_err(|error| self.failed(Error::Network(error)))?;
         self.check_record()?;
+        if shares_windows {
+            return Err(Error::SharesWindows);
+        }
         Ok(bytes)
     }
 
@@ -522,6 +570,14 @@ pub(crate) fn has_content_type(headers: &[(&str, &str)]) -> bool {
     headers
         .iter()
         .any(|(name, _)| name.eq_ignore_ascii_case("content-type"))
+}
+/// Whether an answer says that it lists no panes because the session shares
+/// windows with another (`REFUSAL_HEADER` in the daemon). A daemon up to 2.9.32
+/// does not say so, and a word this app does not know is no refusal.
+pub(crate) fn says_shares_windows(headers: &ureq::http::HeaderMap) -> bool {
+    headers
+        .get("x-tmux-ide-refusal")
+        .is_some_and(|reason| reason == "shares-windows")
 }
 /// `kill(pid, 0)`: only "no such process" counts as gone; a pid owned by
 /// another user still exists.

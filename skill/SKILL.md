@@ -11,7 +11,7 @@ tmux-ide is **the open-source tmux workspace for coding agents**. The
 app (`tmux-ide app`) shows every agent across local and SSH machines with
 ground-truth working/blocked/done status, and drives the live tmux session.
 `tmux-ide adopt` adds the same status to plain tmux clients as tmux chrome: a
-status bar, keys and menus, all additive tmux options with no wrapper process.
+status bar, keys and menus, all plain tmux options with no wrapper process.
 Around both: notifications when an agent needs a human, and crash-proof restore.
 tmux owns every process and pane, so sessions survive tmux-ide. `.tmux-ide/workspace.yml`
 is optional.
@@ -116,9 +116,9 @@ tmux-ide wait output <pane|session> --match "<regex>" --timeout 60000   # block 
 tmux-ide send <target> "<message>"        # send text to a pane (by name/title/role/ID); --to <name>, --no-enter
 tmux-ide agent explain <pane> --json       # debug how a pane's agent state was detected
 
-tmux-ide adopt <session>                   # add the dock to an existing session (additive tmux config)
+tmux-ide adopt <session>                   # add the dock to an existing session (tmux options and keys)
 tmux-ide adopt --all                       # adopt every live session
-tmux-ide unadopt <session>                 # remove the dock — sessions keep running as plain tmux
+tmux-ide unadopt <session>                 # remove the dock and put the overridden tmux options back; the session keeps running
 
 tmux-ide restore --dry-run --json          # preview rebuilding the fleet from the last snapshot
 tmux-ide restore --resume-agents           # rebuild after a tmux crash; revive agent convos (claude/codex/cursor/opencode)

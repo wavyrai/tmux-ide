@@ -377,6 +377,7 @@ fn fleet_hash(fleet: &browser::fleet::Fleet, hash: &mut DefaultHasher) {
             diagnostic,
             conflict,
             retry,
+            accept,
             disconnect,
             // Read through `machine_away`, with the clock.
             away: _,
@@ -389,6 +390,7 @@ fn fleet_hash(fleet: &browser::fleet::Fleet, hash: &mut DefaultHasher) {
         (
             conflict,
             retry,
+            accept,
             disconnect,
             omitted_sessions,
             omitted_servers,

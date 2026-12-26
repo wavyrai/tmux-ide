@@ -894,7 +894,7 @@ describe("GET /api/project/:name/application-shell", () => {
       layouts: {},
     });
     const app = createApp({
-      remoteAccess: { bindHostname: "0.0.0.0", token: "secret" },
+      remoteAccess: { bindHostname: "0.0.0.0", localBypassToken: "secret" },
       daemonIdentity: {
         productVersion: "2.8.0",
         instanceId: "9bcf33b0-c837-4a94-b5e8-c0977f54464f",

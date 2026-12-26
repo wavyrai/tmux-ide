@@ -166,8 +166,8 @@ function mapBackendError(error: unknown): PaneStreamIssueResult {
 /**
  * Mounts the owner-only pane-stream issue mutation before project auth — the
  * same broker conventions as the terminal-attachment issue route: main-process
- * owner bearer, exact daemon-identity headers, bounded strict JSON. Remote
- * access tokens and renderer-authored identities never substitute.
+ * owner bearer, exact daemon-identity headers, bounded strict JSON.
+ * Renderer-authored identities never substitute.
  */
 export function mountPaneStreamIssueRoute(app: Hono, options: PaneStreamIssueRouteOptions): void {
   app.post(PANE_STREAM_ISSUE_PATH, async (c) => {

@@ -174,8 +174,7 @@ function mapBackendError(error: unknown): TerminalAttachmentIssueResult {
 
 /**
  * Mounts the one owner-only semantic terminal mutation before project auth.
- * Remote access tokens, local query tokens, and renderer-authored identities
- * never substitute for the main-process owner bearer or daemon headers.
+ * Local query tokens and renderer-authored identities never substitute for the main-process owner bearer or daemon headers.
  */
 export function mountTerminalAttachmentIssueRoute(
   app: Hono,

@@ -158,7 +158,6 @@ describe
       _setDefaultWorkspaceRegistryForTests(registry);
       handle = await startEmbeddedDaemon({
         bindHostname: "127.0.0.1",
-        authToken: null,
         localBypassToken: ownerToken,
         silent: true,
       });

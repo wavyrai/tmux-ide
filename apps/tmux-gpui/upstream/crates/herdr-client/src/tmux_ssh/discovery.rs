@@ -31,6 +31,13 @@ pub enum DiscoveryError {
     /// machine is likely off or away; retried like a timeout (r4).
     #[error("SSH could not reach the machine")]
     Unreachable(Said),
+    /// Another daemon answers for this machine than the one before; its
+    /// `environmentId`, when it proves one.
+    #[error("A different machine answered")]
+    OtherMachine(Option<String>),
+    /// ssh's config leads somewhere else each time it is asked.
+    #[error("ssh gives different answers for this name")]
+    Unsettled,
     #[error("SSH discovery I/O failed")]
     Io(#[from] io::Error),
     #[error(transparent)]
@@ -67,7 +74,23 @@ pub fn discover(
     cancelled: &AtomicBool,
     deadline: Instant,
 ) -> Result<RemoteDescriptor, DiscoveryError> {
-    let bytes = execute(discovery_command(target), cancelled, deadline)?;
+    discover_observed(
+        target,
+        expected_environment,
+        cancelled,
+        deadline,
+        &mut Diagnostics::default(),
+    )
+}
+/// [`discover`], keeping what ssh wrote to stderr.
+pub(super) fn discover_observed(
+    target: &SshTarget,
+    expected_environment: Option<&str>,
+    cancelled: &AtomicBool,
+    deadline: Instant,
+    diagnostics: &mut Diagnostics,
+) -> Result<RemoteDescriptor, DiscoveryError> {
+    let bytes = execute(discovery_command(target), cancelled, deadline, diagnostics)?;
     Ok(RemoteDescriptor::parse(&bytes, expected_environment)?)
 }
 
@@ -89,10 +112,11 @@ fn check(cancelled: &AtomicBool, deadline: Instant) -> Result<(), DiscoveryError
     Ok(())
 }
 
-fn execute(
+pub(super) fn execute(
     mut command: Command,
     cancelled: &AtomicBool,
     deadline: Instant,
+    diagnostics: &mut Diagnostics,
 ) -> Result<Vec<u8>, DiscoveryError> {
     check(cancelled, deadline)?;
     let mut child = OwnedChild(
@@ -118,7 +142,6 @@ fn execute(
     let mut output_done = false;
     let mut error_done = false;
     let mut status = None;
-    let mut diagnostics = Diagnostics::default();
     loop {
         check(cancelled, deadline)?;
         if !output_done {
@@ -141,6 +164,11 @@ fn execute(
         }
         if let Some(status) = status {
             if !status.success() {
+                // What it wrote between the read above and its exit.
+                drain(&mut stderr, |chunk| {
+                    diagnostics.observe(chunk);
+                    Ok(())
+                })?;
                 return Err(if status.code() == Some(127) {
                     DiscoveryError::MissingCli
                 } else {
@@ -207,10 +235,14 @@ fn ssh_unreachable(line: &str) -> bool {
 }
 
 impl Diagnostics {
+    /// The end of what ssh wrote.
+    pub(super) fn tail(&self) -> &[u8] {
+        &self.tail
+    }
     pub(super) fn observe(&mut self, bytes: &[u8]) {
         self.tail.extend_from_slice(bytes);
-        if self.tail.len() > 4096 {
-            self.tail.drain(..self.tail.len() - 4096);
+        if self.tail.len() > super::notice::TAIL {
+            self.tail.drain(..self.tail.len() - super::notice::TAIL);
         }
         let text = String::from_utf8_lossy(&self.tail).to_ascii_lowercase();
         self.host_key |= text.contains("host key verification failed")
@@ -218,6 +250,13 @@ impl Diagnostics {
         self.authentication |= ["publickey", "password", "keyboard-interactive"]
             .iter()
             .any(|method| text.contains(&format!("permission denied ({method}")));
+        // ssh lists the methods in the server's order, so "gssapi-with-mic" may
+        // come first; a client that offers too many keys is cut off instead.
+        self.authentication |= text.lines().any(|line| {
+            super::said::permission_denied(line).is_some()
+                || (line.starts_with("received disconnect from ")
+                    && line.contains(": too many authentication failures"))
+        });
         self.unreachable |= text.lines().any(ssh_unreachable);
     }
     pub(super) fn failure(&self) -> DiscoveryError {

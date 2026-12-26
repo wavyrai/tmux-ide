@@ -131,7 +131,8 @@ describe("bounded in-flight terminal ingest", () => {
     r.gate.resolve();
     await write;
     await r.replica.whenIdle();
-    expect(r.writes.map((x) => x.length)).toEqual([cap, cap, 19]);
+    // #1000: each batch reaches the parser in turns of at most 16 KiB.
+    expect(r.writes.map((x) => x.length)).toEqual([...Array(32).fill(16 * 1024), 19]);
     expect(Buffer.concat(r.writes).equals(Buffer.alloc(cap * 2 + 19, 120))).toBe(true);
     await close(r.replica);
   });

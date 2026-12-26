@@ -41,6 +41,8 @@ usvg.workspace                 = true
 base64.workspace               = true
 
 [dev-dependencies]
+# Reads the app's own source for the spacing check (src/lattice/source.rs).
+proc-macro2.workspace = true
 tungstenite.workspace = true
 gpui = { features = ["test-support"], workspace = true }
 
@@ -69,7 +71,7 @@ objc2-core-video.workspace = true
 block2.workspace                = true
 objc2-core-foundation.workspace = true
 objc2.workspace              = true
-objc2-app-kit                = { workspace = true, features = ["NSColor", "NSAppearance", "NSWorkspace", "NSAccessibility", "NSGraphics", "objc2-core-foundation"] }
+objc2-app-kit                = { workspace = true, features = ["NSColor", "NSAppearance", "NSApplication", "NSResponder", "NSWorkspace", "NSAccessibility", "NSGraphics", "objc2-core-foundation"] }
 objc2-foundation             = { workspace = true, features = ["NSNotification", "NSOperation", "block2"] }
 raw-window-handle.workspace  = true
 

@@ -1,4 +1,5 @@
 import {
+  TERMINAL_RUNTIME_INVENTORY_MAX_PANES,
   TERMINAL_RUNTIME_INVENTORY_RESOURCE_VERSION,
   TerminalRuntimeInventoryProjectionV1SchemaZ,
   TerminalRuntimeInventoryProjectionV2SchemaZ,
@@ -22,6 +23,65 @@ function floatingPaneIds(session: NativeTerminalRuntimeSessionSnapshot): Readonl
       pane.floating === true && pane.semanticPaneId !== null ? [pane.semanticPaneId] : [],
     ),
   );
+}
+
+/** A session with more panes than an inventory lists. */
+export class TooManyPanesError extends Error {
+  readonly limit = TERMINAL_RUNTIME_INVENTORY_MAX_PANES;
+  constructor(readonly count: number) {
+    super(`the session has ${count} panes, the limit is ${TERMINAL_RUNTIME_INVENTORY_MAX_PANES}`);
+    this.name = "TooManyPanesError";
+  }
+}
+
+/**
+ * Why a session is answered with an empty list of panes, on that 200 answer.
+ * Apps up to 2.9.32 stop on an empty list, but ask again after any error
+ * status, and refuse a field they do not know. A header is the one place that
+ * tells a newer app the reason and changes nothing for them.
+ */
+export const REFUSAL_HEADER = "x-tmux-ide-refusal";
+/**
+ * The session shares a window with another session. Two viewers of one window
+ * would size it against each other, so neither can be attached until a person
+ * ends the sharing.
+ */
+export type OpenRefusal = "shares-windows";
+export const refusalHeaders = (refusal: OpenRefusal | null): Record<string, string> =>
+  refusal ? { [REFUSAL_HEADER]: refusal } : {};
+
+/** A session that has panes, none of which can be attached now. */
+export class PanesUnavailableError extends Error {
+  constructor(
+    readonly count: number,
+    readonly reason: string,
+  ) {
+    super(`none of the session's ${count} panes can be attached: ${reason}`);
+    this.name = "PanesUnavailableError";
+  }
+}
+
+/**
+ * Refuses a session whose inventory would mislead a client that wants to open
+ * it: too many panes to list, or panes of which none is available, which an
+ * empty list would show as a session without panes. Floating panes are not
+ * listed (#882), so they do not count.
+ *
+ * Returns the reason for a session that is to be answered with its empty list
+ * after all, and null for one that opens.
+ */
+export function assertOpenable(session: NativeTerminalRuntimeSessionSnapshot): OpenRefusal | null {
+  const tiled = session.panes.filter((pane) => pane.floating !== true).length;
+  if (tiled > TERMINAL_RUNTIME_INVENTORY_MAX_PANES) throw new TooManyPanesError(tiled);
+  if (tiled === 0) return null;
+  const reasons = paneIdentities(session).flatMap(({ attachability }, index) =>
+    session.panes[index]!.floating === true
+      ? []
+      : [attachability.status === "available" ? null : attachability.reason],
+  );
+  if (reasons.includes(null)) return null;
+  if (session.refusal === "shares-windows") return session.refusal;
+  throw new PanesUnavailableError(tiled, session.refusal ?? reasons[0]!);
 }
 
 /** Pure, wire-safe agent-free topology projection. */

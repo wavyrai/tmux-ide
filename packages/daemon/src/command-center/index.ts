@@ -3,6 +3,7 @@ import { getRequestListener } from "@hono/node-server";
 import { createApp, type CreateAppOptions } from "./server.ts";
 import { AuthService } from "../lib/auth/auth-service.ts";
 import type { AuthConfig } from "../lib/auth/types.ts";
+import { resolveLoopbackBind } from "../lib/loopback-address.ts";
 import {
   accessTokenPath,
   generateAccessToken,
@@ -15,7 +16,7 @@ const COMMAND_CENTER_TOKEN_FILE = "command-center-token";
 
 export interface CommandCenterOptions {
   port?: number;
-  /** Defaults to loopback. */
+  /** A loopback address, or a name that resolves to nothing else; 127.0.0.1 by default. */
   hostname?: string;
   /** The access token; else `TMUX_IDE_COMMAND_CENTER_TOKEN`; else generated. */
   token?: string;
@@ -48,14 +49,32 @@ export class CommandCenterTokenError extends Error {
   }
 }
 
+const DEFAULT_CLI_PORT = 4000;
+
+export class CommandCenterHostError extends Error {
+  constructor(host: string, requestedPort: number) {
+    const port = requestedPort > 0 ? requestedPort : DEFAULT_CLI_PORT;
+    super(
+      [
+        `command-center can't listen on ${JSON.stringify(host)}. Network access was removed because ` +
+          "the traffic wasn't encrypted. It listens on this machine only.",
+        "To use it from another computer, start it here without --host and open an SSH tunnel there:",
+        `  ssh -N -L ${port}:127.0.0.1:${port} user@host`,
+        `The API is then at http://127.0.0.1:${port} on that computer.`,
+      ].join("\n"),
+    );
+    this.name = "CommandCenterHostError";
+  }
+}
+
 /** `tmux-ide command-center`'s arguments as start options. */
 export function commandCenterOptionsFromArgs(values: {
   readonly port?: string | undefined;
   readonly host?: string | undefined;
 }): CommandCenterOptions {
   return {
-    port: Number.parseInt(values.port ?? "4000", 10),
-    ...(values.host ? { hostname: values.host } : {}),
+    port: Number.parseInt(values.port ?? String(DEFAULT_CLI_PORT), 10),
+    ...(values.host !== undefined ? { hostname: values.host } : {}),
   };
 }
 
@@ -104,9 +123,6 @@ export function createCommandCenterApp(
   const appOpts: CreateAppOptions = {
     remoteAccess: {
       bindHostname: access.hostname,
-      // The remote token counts only beyond loopback; the bypass slot makes
-      // the same token required on every bind.
-      token: access.token,
       localBypassToken: access.token,
       ownerToken: null,
     },
@@ -119,7 +135,11 @@ export function createCommandCenterApp(
 export async function startCommandCenter(options: CommandCenterOptions = {}): Promise<Server> {
   const port = options.port ?? 6060;
   const log = options.log ?? ((line: string) => console.log(line));
-  const access = resolveCommandCenterAccess(options);
+  const requestedHost = options.hostname ?? "127.0.0.1";
+  // Before the access decision, which can write a new token to disk.
+  const hostname = await resolveLoopbackBind(requestedHost);
+  if (hostname === null) throw new CommandCenterHostError(requestedHost, port);
+  const access = resolveCommandCenterAccess({ ...options, hostname });
   const app = createCommandCenterApp(access, options);
 
   const listener = getRequestListener(app.fetch);

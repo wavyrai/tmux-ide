@@ -69,6 +69,7 @@ import {
   type PaneStreamMirror,
   type SessionRuntimePaneStreamTransportBinding,
 } from "./pane-stream-websocket.ts";
+import { LAYOUT_SNAPSHOT_MAX_BYTES } from "./layout-snapshot-frame.ts";
 
 vi.mock("node:zlib", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:zlib")>();
@@ -3455,6 +3456,112 @@ describe("PaneStreamAdmissionCoordinator", () => {
         });
         expect(socket.framesOfType("ready")[0]).toMatchObject({ panes: ["pane.one", "pane.two"] });
         expect(socket.closed).toBeNull();
+      });
+
+      const oneEach = (count: number) =>
+        Object.fromEntries(
+          Array.from({ length: count }, (_, i) => [`window.mirror.w${i + 1}`, [`pane.p${i + 1}`]]),
+        );
+
+      it.each([24, 25, 60, 256])("opens a session of %i windows (#1041)", async (count) => {
+        const { socket } = await openWindow(oneEach(count));
+        expect(socket.framesOfType("layout-snapshot")[0]!.layouts).toHaveLength(count);
+        expect(socket.closed).toBeNull();
+      });
+
+      it("closes a stream of the whole session at a 25th window, then issues only one window (#1041)", async () => {
+        const all = Object.values(oneEach(24)).flat();
+        const { h } = topologyHarness(all);
+        h.mirror.initialLayouts = windows(h, oneEach(24));
+        const whole = { panes: all, semanticDelivery: true, protocolVersions: IN_PLACE };
+        const { socket } = await connect(h, whole);
+        await vi.waitFor(() =>
+          expect(socket.framesOfType("terminal-delivery-ready")).toHaveLength(24),
+        );
+        publish(h, oneEach(25));
+        await vi.waitFor(() => expect(socket.closed).toMatchObject({ reason: "topology-changed" }));
+        // What an app does next: the same panes again, then the window it lists.
+        h.mirror.initialLayouts = windows(h, oneEach(25));
+        await expect(connect(h, whole)).rejects.toMatchObject({ code: "pane-not-found" });
+        const one = { ...whole, panes: ["pane.p1"], semanticWindowId: W1 };
+        const again = await connect(h, one);
+        await vi.waitFor(() =>
+          expect(again.socket.framesOfType("layout-snapshot")[0]!.layouts).toHaveLength(25),
+        );
+      });
+
+      it("leaves the browser icons out of a first layout that would be too large (#1041)", async () => {
+        const session = oneEach(256);
+        const { h } = topologyHarness(Object.values(session).flat());
+        const icon = "ab".repeat(1024);
+        // The widest name there is: a control character is six bytes in JSON.
+        const widest = "\u001b".repeat(256);
+        h.mirror.initialLayouts = windows(h, session).map((layout) => ({
+          ...layout,
+          windowName: widest,
+          panes: layout.panes.map((pane) => ({
+            ...pane,
+            displayName: widest,
+            browserIcon: icon,
+          })),
+        }));
+        const { socket } = await connect(h, {
+          panes: ["pane.p1"],
+          semanticDelivery: true,
+          protocolVersions: [...IN_PLACE, 117],
+          semanticWindowId: W1,
+        });
+        await vi.waitFor(() => expect(socket.framesOfType("layout-snapshot")).toHaveLength(1));
+        const frame = socket.framesOfType("layout-snapshot")[0]!;
+        expect(Buffer.byteLength(JSON.stringify(frame))).toBeLessThanOrEqual(
+          LAYOUT_SNAPSHOT_MAX_BYTES,
+        );
+        expect(frame.layouts).toHaveLength(256);
+        expect(frame.layouts[255]).toMatchObject({
+          windowName: widest,
+          panes: [{ displayName: widest, browserIcon: null }],
+        });
+      });
+
+      // A stream without a window that leases one pane of a larger session: its
+      // panes stay within the limit, so only the count of windows can refuse.
+      it("never shows a 25th window on a stream without one (#1041)", async () => {
+        const one = { panes: ["pane.p1"], semanticDelivery: true, protocolVersions: IN_PLACE };
+        for (const when of ["before it opens", "while it is live"]) {
+          const { h } = topologyHarness(Object.values(oneEach(24)).flat());
+          h.mirror.initialLayouts = windows(h, oneEach(24));
+          if (when === "before it opens") {
+            // It grows after the issue, and the stream learns of it as it opens.
+            const describe = h.mirror.describeSession.bind(h.mirror);
+            let described = 0;
+            h.mirror.describeSession = async (session) => {
+              if ((described += 1) > 1) h.mirror.initialLayouts = windows(h, oneEach(25));
+              return describe(session);
+            };
+          }
+          const { socket } = await connect(h, { ...one, allowStartupClose: true });
+          if (when === "while it is live") {
+            await vi.waitFor(() => expect(socket.framesOfType("layout-snapshot")).toHaveLength(1));
+            publish(h, oneEach(25));
+          }
+          await vi.waitFor(() =>
+            expect(socket.closed, when).toMatchObject({ reason: "topology-changed" }),
+          );
+          for (const frame of socket.framesOfType("layout-snapshot"))
+            expect(frame.layouts, when).toHaveLength(24);
+        }
+      });
+
+      it("follows a session past 24 windows, up to 256 (#1041)", async () => {
+        const { h, socket } = await openWindow(oneEach(24));
+        publish(h, oneEach(25));
+        await vi.waitFor(() =>
+          expect(socket.framesOfType("layout-snapshot").at(-1)!.layouts).toHaveLength(25),
+        );
+        expect(socket.closed).toBeNull();
+        publish(h, oneEach(257));
+        await vi.waitFor(() => expect(socket.closed).not.toBeNull());
+        expect(socket.framesOfType("error").at(-1)).toMatchObject({ code: "topology-changed" });
       });
 
       it("still lists every window and pane of the session in its layout snapshot", async () => {

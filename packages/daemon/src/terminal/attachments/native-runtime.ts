@@ -74,6 +74,8 @@ import {
 import type { AgentStatusPaneFacts, AgentStatusProbe } from "./agent-status-probe.ts";
 
 const MAX_TMUX_OUTPUT_BYTES = 128 * 1024;
+/** A pane row is some 600 bytes and more with a deep directory: 128 KiB held about 215 panes. */
+const MAX_INVENTORY_OUTPUT_BYTES = 1024 * 1024;
 const TERMINAL_ATTACHMENT_TMUX_COMMAND_TIMEOUT_MS = 5_000;
 const STARTUP_ORPHAN_ENUMERATION_ATTEMPTS = 2;
 const MAX_DISCOVERED_WORKSPACES = 128;
@@ -174,8 +176,14 @@ export interface NativeTerminalInventoryReadRunner {
   readonly run: (
     command: TmuxArgvPlan,
     signal?: AbortSignal,
-  ) => Promise<TmuxAttachmentCommandResult>;
+    maxOutputBytes?: number,
+  ) => Promise<NativeTerminalInventoryReadResult>;
 }
+
+/** `output-limit`: tmux had more to say than the read allows, and nothing of it is returned. */
+type NativeTerminalInventoryReadResult =
+  | TmuxAttachmentCommandResult
+  | { readonly status: "output-limit" };
 
 interface CanonicalTmuxAuthority {
   readonly nativeServerIdentity?: NativeTmuxServerIdentity;
@@ -385,7 +393,11 @@ function pinnedReadRunner(
   execute: NativeTerminalInventoryReadCommandExecutor,
 ): NativeTerminalInventoryReadRunner {
   return Object.freeze({
-    async run(command: TmuxArgvPlan, signal?: AbortSignal): Promise<TmuxAttachmentCommandResult> {
+    async run(
+      command: TmuxArgvPlan,
+      signal?: AbortSignal,
+      maxOutputBytes = MAX_TMUX_OUTPUT_BYTES,
+    ): Promise<NativeTerminalInventoryReadResult> {
       if (command.executable !== "tmux" || signal?.aborted) return { status: "failed" };
       try {
         const guarded = authority.nativeServerIdentity
@@ -402,7 +414,7 @@ function pinnedReadRunner(
           {
             cwd: authority.trustedCwd,
             env: authority.environment,
-            maxBuffer: MAX_TMUX_OUTPUT_BYTES,
+            maxBuffer: maxOutputBytes,
             timeoutMs: TERMINAL_ATTACHMENT_TMUX_COMMAND_TIMEOUT_MS,
             ...(signal ? { signal } : {}),
           },
@@ -410,10 +422,12 @@ function pinnedReadRunner(
         const value = guarded ? guarded.verify(String(stdout)) : String(stdout);
         if (authority.namedSocketFence && !authority.namedSocketFence.isPinned())
           await authority.namedSocketFence.resolveAsync(signal);
-        if (value.includes("\0") || Buffer.byteLength(value, "utf8") > MAX_TMUX_OUTPUT_BYTES)
-          return { status: "failed" };
+        if (value.includes("\0")) return { status: "failed" };
+        if (Buffer.byteLength(value, "utf8") > maxOutputBytes) return { status: "output-limit" };
         return { status: "ok", stdout: value };
       } catch (error) {
+        if ((error as { code?: unknown } | null)?.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER")
+          return { status: "output-limit" };
         const code = readErrorCode(error);
         if (code === "SESSION_NOT_FOUND") return { status: "not-found" };
         if (code === "ENVIRONMENT_VARIABLE_NOT_FOUND") return { status: "variable-not-found" };
@@ -423,11 +437,15 @@ function pinnedReadRunner(
   });
 }
 
-function strictLines(stdout: string, maximum: number): readonly string[] {
+function strictLines(
+  stdout: string,
+  maximum: number,
+  maximumBytes = MAX_TMUX_OUTPUT_BYTES,
+): readonly string[] {
   if (
     typeof stdout !== "string" ||
     stdout.includes("\0") ||
-    Buffer.byteLength(stdout, "utf8") > MAX_TMUX_OUTPUT_BYTES
+    Buffer.byteLength(stdout, "utf8") > maximumBytes
   ) {
     throw new NativeTerminalAttachmentRuntimeError("invalid-tmux-output");
   }
@@ -522,6 +540,13 @@ export interface NativeApplicationShellSessionSnapshot {
 /** Agent-free topology facts used by the terminal-runtime inventory resource. */
 export interface NativeTerminalRuntimeSessionSnapshot extends NativeApplicationShellSessionSnapshot {
   readonly workspaceName: string;
+  /**
+   * What `catalogIssue` means for this session, where the issue itself does not
+   * say: it shares a window with another session, which stays so until a person
+   * changes it, or nothing is wrong with its own panes and the proof of them
+   * did not finish.
+   */
+  readonly refusal?: "shares-windows" | "not-verified";
 }
 
 function projectTrustedMirrorInventory(
@@ -539,7 +564,7 @@ function projectTrustedMirrorInventory(
     !RUNTIME_SESSION_ID.test(trusted.runtimeSessionId) ||
     trusted.panes.length === 0 ||
     trusted.panes.length > MAX_DISCOVERED_PANES ||
-    Buffer.byteLength(JSON.stringify(trusted), "utf8") > MAX_TMUX_OUTPUT_BYTES
+    Buffer.byteLength(JSON.stringify(trusted), "utf8") > MAX_INVENTORY_OUTPUT_BYTES
   ) {
     throw new NativeTerminalAttachmentRuntimeError("invalid-tmux-output");
   }
@@ -605,12 +630,15 @@ function projectTrustedMirrorInventory(
       ...(pane.floating === true ? { floating: true } : {}),
     });
   });
+  // `sessionWindowCount` counts a window once for each time it is linked, and
+  // this list has each window once: links the channel has already proved.
   if (
     activeCount !== 1 ||
     panes.some(
       (pane) =>
         pane.windowPaneCount !== windowCounts.get(pane.windowId) ||
-        pane.sessionWindowCount !== windowCounts.size,
+        pane.sessionWindowCount !== panes[0]!.sessionWindowCount ||
+        pane.sessionWindowCount < windowCounts.size,
     )
   ) {
     throw new NativeTerminalAttachmentRuntimeError("invalid-tmux-output");
@@ -652,6 +680,16 @@ function hasWindowStampCollision(rows: readonly TrustedSemanticPaneSnapshot[]): 
     windows.set(row.windowStamp, row.windowId);
   }
   return false;
+}
+
+/** Whether a pane of `panes` is also listed for a session outside them. */
+function sharesPanes(
+  panes: readonly NativeTerminalInventoryPaneSnapshot[],
+  all: readonly NativeTerminalInventoryPaneSnapshot[],
+): boolean {
+  const own = new Set(panes);
+  const ids = new Set(panes.map((pane) => pane.runtimePaneId));
+  return all.some((pane) => !own.has(pane) && ids.has(pane.runtimePaneId));
 }
 
 function hasCompleteWindowIdentity(rows: readonly TrustedSemanticPaneSnapshot[]): boolean {
@@ -738,8 +776,9 @@ async function requiredTmuxResult(
   runner: NativeTerminalInventoryReadRunner,
   argv: readonly string[],
   signal?: AbortSignal,
+  maxOutputBytes?: number,
 ): Promise<string | null> {
-  const result = await runner.run({ executable: "tmux", argv }, signal);
+  const result = await runner.run({ executable: "tmux", argv }, signal, maxOutputBytes);
   if (result.status === "not-found") return null;
   if (result.status !== "ok") {
     throw new NativeTerminalAttachmentRuntimeError(
@@ -790,7 +829,7 @@ function parsePaneSnapshot(
   const panes: LivePaneFacts[] = [];
   const runtimeIds = new Map<string, { facts: LivePaneFacts; proof: string }>();
   const links = new Map<number, { windowId: string; active: boolean; panes: Set<string> }>();
-  for (const line of strictLines(stdout, MAX_DISCOVERED_PANES)) {
+  for (const line of strictLines(stdout, MAX_DISCOVERED_PANES, MAX_INVENTORY_OUTPUT_BYTES)) {
     const fields = line.split(WIRE_SEPARATOR);
     if (fields.length !== 22 || fields[21] !== PANE_WIRE_SENTINEL) {
       throw new NativeTerminalAttachmentRuntimeError("invalid-tmux-output");
@@ -935,6 +974,7 @@ function parsePaneSnapshot(
  * One bounded, old-tmux-safe discovery path for both live attachment and the
  * application-shell inventory. Names are resolved exactly to `$session_id`
  * before any pane query, and a second identity/topology snapshot closes races.
+ * A read covers all sessions in one tmux process, whatever their number.
  */
 const INVENTORY_FENCE_ATTEMPTS = 4;
 /**
@@ -953,6 +993,158 @@ export const INVENTORY_STALE_RETRIES = 4;
 const settleDelay = (attempt: number) =>
   new Promise<void>((resolve) => setTimeout(resolve, 25 * 2 ** (attempt - 1)));
 
+type PaneSnapshot = ReturnType<typeof parsePaneSnapshot>;
+
+/** One read of some sessions: each one's pane rows by `$session_id`; a session that is gone has none. */
+type SessionPaneRead = (
+  sessions: readonly LiveSessionIdentity[],
+) => Promise<ReadonlyMap<string, string>>;
+
+class SharedReadOutputLimit extends Error {}
+
+/** One tmux process per session. */
+function eachSessionRead(
+  runner: NativeTerminalInventoryReadRunner,
+  signal?: AbortSignal,
+): SessionPaneRead {
+  return async (sessions) => {
+    const read = new Map<string, string>();
+    for (const { id } of sessions) {
+      const argv = ["list-panes", "-s", "-t", id, "-F", PANE_FORMAT];
+      const rows = await requiredTmuxResult(runner, argv, signal, MAX_INVENTORY_OUTPUT_BYTES);
+      if (rows !== null) read.set(id, rows);
+    }
+    return read;
+  };
+}
+
+/**
+ * One tmux process for all sessions. tmux itself leaves out every other
+ * session on the server, so nothing in one can fail this read or fill it up.
+ */
+function sharedSessionRead(
+  runner: NativeTerminalInventoryReadRunner,
+  signal?: AbortSignal,
+): SessionPaneRead {
+  return async (sessions) => {
+    const wanted = new Set(sessions.map(({ id }) => id));
+    const numbers = sessions.map(({ id }) => id.slice(1)).join("|");
+    const filter = `#{m/r:^[$](${numbers})$,#{session_id}}`;
+    const argv = ["list-panes", "-a", "-f", filter, "-F", PANE_FORMAT];
+    const result = await runner.run(
+      { executable: "tmux", argv },
+      signal,
+      MAX_INVENTORY_OUTPUT_BYTES,
+    );
+    if (result.status === "output-limit") throw new SharedReadOutputLimit();
+    if (result.status !== "ok")
+      throw new NativeTerminalAttachmentRuntimeError(
+        "discovery-failed",
+        `tmux-command-${result.status}`,
+      );
+    const rows = new Map<string, string[]>();
+    for (const line of result.stdout.split("\n")) {
+      if (line === "") continue;
+      const id = line.split(WIRE_SEPARATOR, 2)[1];
+      if (id === undefined || !RUNTIME_SESSION_ID.test(id))
+        throw new NativeTerminalAttachmentRuntimeError("invalid-tmux-output");
+      if (!wanted.has(id)) continue;
+      const own = rows.get(id);
+      if (own) own.push(line);
+      else rows.set(id, [line]);
+    }
+    return new Map([...rows].map(([id, lines]) => [id, lines.join("\n")]));
+  };
+}
+
+// Foreground commands, titles, focus and paths can change while the same
+// pane remains valid. Fence binding/topology only, then publish one complete
+// latest snapshot rather than mixing presentation values across reads.
+const TOPOLOGY_PROOF_KEYS = [
+  "sessionName",
+  "sessionId",
+  "windowId",
+  "runtimePaneId",
+  "windowPaneCount",
+  "sessionWindowCount",
+  "semanticPaneId",
+  "windowStamp",
+  "index",
+] as const;
+
+function sameTopology(first: PaneSnapshot, second: PaneSnapshot): boolean {
+  return (
+    first.linksProof === second.linksProof &&
+    first.panes.length === second.panes.length &&
+    first.panes.every((pane, index) =>
+      TOPOLOGY_PROOF_KEYS.every((key) => pane[key] === second.panes[index]![key]),
+    )
+  );
+}
+
+/**
+ * A just-created window or split is still being stamped, so topology can move
+ * between two reads. Let it settle for a bounded number of re-reads; only two
+ * consecutive matching reads of a session are ever published. Every session is
+ * compared with itself alone: one that matched is done, and only the others
+ * are read again.
+ */
+async function settledSessionPanes(
+  sessions: readonly LiveSessionIdentity[],
+  read: SessionPaneRead,
+): Promise<ReadonlyMap<string, readonly LivePaneFacts[]>> {
+  const settled = new Map<string, readonly LivePaneFacts[]>();
+  if (sessions.length === 0) return settled;
+  const first = await read(sessions);
+  let moving = sessions.flatMap((identity) => {
+    const rows = first.get(identity.id);
+    return rows === undefined ? [] : [{ identity, previous: parsePaneSnapshot(rows, identity) }];
+  });
+  for (let attempt = 0; attempt < INVENTORY_FENCE_ATTEMPTS && moving.length > 0; attempt += 1) {
+    if (attempt > 0) await settleDelay(attempt);
+    const again = await read(moving.map(({ identity }) => identity));
+    moving = moving.flatMap(({ identity, previous }) => {
+      const rows = again.get(identity.id);
+      if (rows === undefined)
+        throw new NativeTerminalAttachmentRuntimeError(
+          "discovery-failed",
+          "session-vanished-mid-read",
+        );
+      const next = parsePaneSnapshot(rows, identity);
+      if (!sameTopology(previous, next)) return [{ identity, previous: next }];
+      settled.set(identity.name, next.panes);
+      return [];
+    });
+  }
+  if (moving.length > 0)
+    throw new NativeTerminalAttachmentRuntimeError("discovery-failed", "topology-not-settled");
+  return settled;
+}
+
+/**
+ * Every session's settled panes from shared reads. Session by session, each
+ * with its own reads, when those are too long, or when there is only one.
+ */
+async function settledPanesBySession(
+  sessions: readonly LiveSessionIdentity[],
+  runner: NativeTerminalInventoryReadRunner,
+  signal?: AbortSignal,
+): Promise<ReadonlyMap<string, readonly LivePaneFacts[]>> {
+  if (sessions.length > 1) {
+    try {
+      return await settledSessionPanes(sessions, sharedSessionRead(runner, signal));
+    } catch (error) {
+      if (!(error instanceof SharedReadOutputLimit)) throw error;
+    }
+  }
+  const panes = new Map<string, readonly LivePaneFacts[]>();
+  for (const session of sessions) {
+    const own = await settledSessionPanes([session], eachSessionRead(runner, signal));
+    for (const [name, facts] of own) panes.set(name, facts);
+  }
+  return panes;
+}
+
 export async function discoverWorkspaceRegistryTerminalInventory(
   registry: WorkspaceRegistry,
   runner: NativeTerminalInventoryReadRunner,
@@ -969,57 +1161,11 @@ export async function discoverWorkspaceRegistryTerminalInventory(
   const liveSessions = await liveSessionIdentities(runner, signal);
   const byName = new Map(liveSessions.map((session) => [session.name, session]));
   const uniqueSessionNames = new Set(workspaces.map((workspace) => workspace.sessionName));
-  const bySessionName = new Map<string, readonly LivePaneFacts[]>();
-  for (const sessionName of uniqueSessionNames) {
-    const identity = byName.get(sessionName);
-    if (!identity) continue;
-    const argv = ["list-panes", "-s", "-t", identity.id, "-F", PANE_FORMAT] as const;
-    const before = await requiredTmuxResult(runner, argv, signal);
-    if (before === null) continue;
-    // Foreground commands, titles, focus and paths can change while the same
-    // pane remains valid. Fence binding/topology only, then publish one complete
-    // latest snapshot rather than mixing presentation values across reads.
-    const proofKeys = [
-      "sessionName",
-      "sessionId",
-      "windowId",
-      "runtimePaneId",
-      "windowPaneCount",
-      "sessionWindowCount",
-      "semanticPaneId",
-      "windowStamp",
-      "index",
-    ] as const;
-    const matches = (
-      first: ReturnType<typeof parsePaneSnapshot>,
-      second: ReturnType<typeof parsePaneSnapshot>,
-    ) =>
-      first.linksProof === second.linksProof &&
-      first.panes.length === second.panes.length &&
-      first.panes.every((pane, index) =>
-        proofKeys.every((key) => pane[key] === second.panes[index]![key]),
-      );
-    // A just-created window or split is still being stamped, so topology can
-    // move between two reads. Let it settle for a bounded number of re-reads;
-    // only two consecutive matching reads are ever published.
-    let previous = parsePaneSnapshot(before, identity);
-    let stable: ReturnType<typeof parsePaneSnapshot> | null = null;
-    for (let attempt = 0; attempt < INVENTORY_FENCE_ATTEMPTS && !stable; attempt += 1) {
-      if (attempt > 0) await settleDelay(attempt);
-      const after = await requiredTmuxResult(runner, argv, signal);
-      if (after === null)
-        throw new NativeTerminalAttachmentRuntimeError(
-          "discovery-failed",
-          "session-vanished-mid-read",
-        );
-      const next = parsePaneSnapshot(after, identity);
-      if (matches(previous, next)) stable = next;
-      else previous = next;
-    }
-    if (!stable)
-      throw new NativeTerminalAttachmentRuntimeError("discovery-failed", "topology-not-settled");
-    bySessionName.set(sessionName, stable.panes);
-  }
+  const bySessionName = await settledPanesBySession(
+    [...uniqueSessionNames].flatMap((name) => byName.get(name) ?? []),
+    runner,
+    signal,
+  );
 
   const panes: NativeTerminalInventoryPaneSnapshot[] = [];
   for (const workspace of workspaces) {
@@ -1846,17 +1992,21 @@ export class WorkspaceTerminalInventoryRuntime {
     // Missing-stamp error precedence must not hide another global ambiguity.
     // The cross-window guard applies only to this new cold exception; it is not
     // a claim that a retained session carries a permanent global certificate.
+    // A pane in two sessions is a fault of those two only: any others grouped
+    // on the server say nothing about this one. A session's own list has each
+    // pane once: both readers merge a window linked twice and refuse the rest.
+    const sharesWindows = sharesPanes(panes, inventory.panes);
     const coldAmbiguous =
       inventory.catalog.invalidRuntimeProof ||
       inventory.catalog.duplicateSemanticStamp ||
-      inventory.catalog.duplicateRuntimePaneBinding;
+      sharesWindows;
     const missingElsewhere = !trustedInventory && inventory.catalog.missingSemanticStamp;
     const allowColdQualification =
       !coldAmbiguous && (!missingElsewhere || !hasWindowStampCollision(inventory.catalog.rows));
     let catalogIssue: NativeTerminalInventoryCatalogIssue | null = inventory.catalog
       .invalidRuntimeProof
       ? "invalid-runtime-proof"
-      : inventory.catalog.duplicateRuntimePaneBinding
+      : sharesWindows
         ? "duplicate-runtime-pane-binding"
         : inventory.catalog.missingSemanticStamp
           ? "missing-semantic-stamp"
@@ -1966,8 +2116,17 @@ export class WorkspaceTerminalInventoryRuntime {
     const adoptionRetry = retryIfReplaced();
     if (adoptionRetry) return adoptionRetry;
     this.#observeWorkspaceSession?.(workspace.name, workspace.sessionName);
+    const refusal =
+      catalogIssue === null
+        ? null
+        : sharesWindows
+          ? ("shares-windows" as const)
+          : shouldPrewarm
+            ? ("not-verified" as const)
+            : null;
     return Object.freeze({
       workspaceName: workspace.name,
+      ...(refusal ? { refusal } : {}),
       name: workspace.sessionName,
       runtimeSessionId: active.sessionId,
       dir: workspace.projectDir,

@@ -161,13 +161,12 @@ describe("plugin routes", () => {
 });
 
 describe("plugin routes in the daemon app", () => {
-  it("refuse the shared remote-access token on a network listener and accept only the owner", async () => {
+  it("accept only the owner on a network listener", async () => {
     const { createApp } = await import("./server.ts");
     const b = backend();
     const app = createApp({
       remoteAccess: {
         bindHostname: "0.0.0.0",
-        token: "remote-access-token-1234",
         localBypassToken: "owner-token-123456789",
         ownerToken: "owner-token-123456789",
       },
@@ -183,7 +182,6 @@ describe("plugin routes in the daemon app", () => {
         body: JSON.stringify({ code: "return 1" }),
       });
     expect((await run(null)).status).toBe(401);
-    expect((await run("remote-access-token-1234")).status).toBe(401);
     expect((await run("wrong")).status).toBe(401);
     expect(b.run).not.toHaveBeenCalled();
     expect((await run("owner-token-123456789")).status).toBe(200);

@@ -23,7 +23,6 @@ import { mountUploadRoute } from "./upload-route.ts";
 import { createApp } from "./server.ts";
 
 const OWNER = "upload-owner-token";
-const REMOTE = "upload-remote-token";
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4]);
 const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 9, 9]);
 const GIF = Buffer.from("GIF89a-rest", "latin1");
@@ -253,18 +252,17 @@ describe("POST /api/v2/uploads", () => {
     expect(existsSync(dir)).toBe(false);
   });
 
-  it("refuses the remote-access and local credentials of the shared gate", async () => {
+  it("refuses the local credential of the shared gate and any other token", async () => {
     const app = createApp({
       remoteAccess: {
         bindHostname: "0.0.0.0",
-        token: REMOTE,
         localBypassToken: "local-bypass",
         ownerToken: OWNER,
       },
       uploads: { dir },
     });
     const port = await listen(app);
-    for (const token of [REMOTE, "local-bypass"]) {
+    for (const token of ["other-token", "local-bypass"]) {
       const reply = await send(port, { headers: { Authorization: `Bearer ${token}` }, body: PNG });
       expect(reply.status, token).toBe(401);
     }

@@ -68,6 +68,7 @@ import {
   type TerminalReplicaQualificationSnapshot,
   type TerminalReplicaSubscription,
 } from "./terminal-replica-owner.ts";
+import { PaneOutputFaults } from "./pane-output-fault.ts";
 import {
   SessionRuntimeTerminalDeliveryHub,
   type TerminalDeliveryConnection,
@@ -1284,6 +1285,7 @@ class SessionRuntime {
   readonly #consumersByClientId = new Map<string, SessionRuntimeConsumerImpl>();
   readonly #terminalReplicas = new Map<string, SessionRuntimeTerminalReplicaOwner>();
   readonly #terminalReplicaClocks = new Map<string, { epoch: number; revision: number }>();
+  readonly #paneOutputFaults = new PaneOutputFaults(() => this.#scheduler.nowMs());
   /** The renderer's last reported cell size; every pane's image placements use it. */
   #cellPixels: {
     width: number;
@@ -2047,12 +2049,15 @@ class SessionRuntime {
           },
           onClosed: () => {
             if (this.#terminalReplicas.get(semanticPaneId) !== candidate) return;
+            this.#paneOutputFaults.forget(semanticPaneId);
             this.#outputTraces?.clearPane(semanticPaneId);
             this.#terminalReplicas.delete(semanticPaneId);
             const current = this.#terminalReplicaClocks.get(semanticPaneId) ?? clock;
             current.epoch += 1;
             this.#terminalReplicaClocks.set(semanticPaneId, current);
           },
+          hold: this.#paneOutputFaults.hold(semanticPaneId),
+          onOutputFault: () => this.#paneOutputFaults.note(semanticPaneId),
           onFault: (error) => {
             if (this.#terminalReplicas.get(semanticPaneId) !== candidate) return;
             if (error instanceof StockCaptureTabUnavailableError)

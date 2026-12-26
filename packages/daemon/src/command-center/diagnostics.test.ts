@@ -44,7 +44,7 @@ describe("passive daemon diagnostics", () => {
     expect(timeout).not.toHaveBeenCalled();
   });
 
-  it.each([undefined, "Bearer wrong", "Bearer remote-secret", "Bearer bypass-secret"])(
+  it.each([undefined, "Bearer wrong", "Bearer bypass-secret"])(
     "rejects %s without sampling",
     async (authorization) => {
       const app = createApp({
@@ -52,7 +52,6 @@ describe("passive daemon diagnostics", () => {
         remoteAccess: {
           bindHostname: "0.0.0.0",
           ownerToken,
-          token: "remote-secret",
           localBypassToken: "bypass-secret",
         },
       });
@@ -72,13 +71,12 @@ describe("passive daemon diagnostics", () => {
     for (const sample of samples) expect(sample).not.toHaveBeenCalled();
   });
 
-  it("admits only the owner ahead of remote and project auth", async () => {
+  it("admits only the owner ahead of project auth", async () => {
     const app = createApp({
       daemonIdentity: daemon,
       authConfig: { method: "ssh", token_expiry: 86_400 },
       remoteAccess: {
         bindHostname: "0.0.0.0",
-        token: "remote-secret",
         localBypassToken: "bypass-secret",
         ownerToken,
       },

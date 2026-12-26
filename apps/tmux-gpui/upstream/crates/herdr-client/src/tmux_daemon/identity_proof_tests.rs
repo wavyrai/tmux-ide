@@ -55,6 +55,41 @@ fn one_identity_proof_serves_a_daemon_until_a_request_fails() {
     });
 }
 
+/// Why a session is empty comes in a header, on a read and on a write. It is
+/// an answer, not a failure: the daemon stays proven.
+#[test]
+fn a_refusal_in_a_header_keeps_the_proof() {
+    cached(false, || {
+        let (port, worker) = peer_many(4, |index| match index {
+            0 => response(&identity()),
+            3 => response(&registrations()),
+            _ => response(&serde_json::json!({})).replacen(
+                "\r\n",
+                "\r\nX-Tmux-Ide-Refusal: shares-windows\r\n",
+                1,
+            ),
+        });
+        let sandbox = Sandbox::new();
+        let daemon = LocalDaemon::discover(&sandbox.record(&value(port))).unwrap();
+        daemon.verify_current().unwrap();
+        for result in [
+            daemon.get_resource("api/v1/tmux-servers"),
+            daemon.post_resource_with_options(
+                "api/v1/tmux-servers",
+                b"{}",
+                &[],
+                Duration::from_secs(3),
+            ),
+        ] {
+            assert!(matches!(result, Err(Error::SharesWindows)));
+        }
+        daemon.verify_current().unwrap();
+        daemon.get_resource("api/v1/tmux-servers").unwrap();
+        let requests = worker.join().unwrap();
+        assert_eq!(requests.matches("GET /identity").count(), 1, "{requests}");
+    });
+}
+
 /// The proof belongs to one daemon generation: another record is proven itself.
 #[test]
 fn an_identity_proof_never_covers_another_daemon() {

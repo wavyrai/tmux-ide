@@ -17,6 +17,7 @@ import { getRequestListener } from "@hono/node-server";
 import { deprecatedServerArgv, deprecatedServerOptions } from "../server/deprecated-server-args.ts";
 import {
   COMMAND_CENTER_TOKEN_ENV,
+  CommandCenterHostError,
   CommandCenterTokenError,
   commandCenterOptionsFromArgs,
   commandCenterStartupLines,
@@ -26,13 +27,14 @@ import {
 } from "./index.ts";
 
 /**
- * `tmux-ide command-center` binds loopback unless a host is given, and every
+ * `tmux-ide command-center` binds loopback only, and every
  * bind needs an access token, generated into a 0600 file when none is
  * supplied. The token itself is never printed.
  */
 
 const servers: Server[] = [];
 const dirs: string[] = [];
+const GIVEN = "given-token-0123456789";
 
 afterEach(async () => {
   await Promise.all(
@@ -62,8 +64,7 @@ async function start(options: Parameters<typeof startCommandCenter>[0]) {
 }
 
 /**
- * Serves the app a non-loopback command center would serve, on loopback, so
- * the test opens no port beyond this machine.
+ * Serves the app for an access decision on 127.0.0.1, whatever its hostname.
  */
 async function serveOnLoopback(access: ReturnType<typeof resolveCommandCenterAccess>) {
   const server = createServer(getRequestListener(createCommandCenterApp(access).fetch));
@@ -101,9 +102,9 @@ describe("tmux-ide command-center access", () => {
     expect(ipv6.token).toBe("given-token-0123456789");
   });
 
-  it("requires the generated token on a non-loopback host and writes it to a 0600 file", async () => {
+  it("requires the generated token and writes it to a 0600 file", async () => {
     const tokenFile = join(tempDir(), "state", "command-center-token");
-    const access = resolveCommandCenterAccess({ hostname: "0.0.0.0", tokenFile }, {});
+    const access = resolveCommandCenterAccess({ hostname: "127.0.0.1", tokenFile }, {});
     expect(access.tokenFile).toBe(tokenFile);
     const token = readFileSync(tokenFile, "utf8").trim();
     expect(token).toBe(access.token);
@@ -122,19 +123,6 @@ describe("tmux-ide command-center access", () => {
     expect((await mintToken(port, { Authorization: `Bearer ${token}` })).status).toBe(200);
   });
 
-  it.each(["::", "[::]", "192.168.1.5", "127.0.0.2", "LOCALHOST", "::ffff:127.0.0.1", ""])(
-    "requires a token on host %j",
-    async (hostname) => {
-      const tokenFile = join(tempDir(), "command-center-token");
-      const access = resolveCommandCenterAccess({ hostname, tokenFile }, {});
-      expect(access.token).toBe(readFileSync(tokenFile, "utf8").trim());
-      expect(access.tokenFile).toBe(tokenFile);
-      const port = await serveOnLoopback(access);
-      expect((await mintToken(port)).status).toBe(401);
-      expect((await mintToken(port, { Authorization: `Bearer ${access.token}` })).status).toBe(200);
-    },
-  );
-
   it("treats an empty given token as unset and generates one", async () => {
     for (const [options, env] of [
       [{ token: "" }, {}],
@@ -142,7 +130,7 @@ describe("tmux-ide command-center access", () => {
     ] as const) {
       const tokenFile = join(tempDir(), "command-center-token");
       const access = resolveCommandCenterAccess(
-        { hostname: "0.0.0.0", tokenFile, ...options },
+        { hostname: "127.0.0.1", tokenFile, ...options },
         env,
       );
       expect(access.tokenFile).toBe(tokenFile);
@@ -163,11 +151,11 @@ describe("tmux-ide command-center access", () => {
       ` ${"a".repeat(15)} `,
     ]) {
       expect(() =>
-        resolveCommandCenterAccess({ hostname: "0.0.0.0", token, tokenFile }, {}),
+        resolveCommandCenterAccess({ hostname: "127.0.0.1", token, tokenFile }, {}),
       ).toThrow(CommandCenterTokenError);
       expect(() =>
         resolveCommandCenterAccess(
-          { hostname: "0.0.0.0", tokenFile },
+          { hostname: "127.0.0.1", tokenFile },
           { [COMMAND_CENTER_TOKEN_ENV]: token },
         ),
       ).toThrow(CommandCenterTokenError);
@@ -176,67 +164,63 @@ describe("tmux-ide command-center access", () => {
     // Exactly the minimum is accepted, from the option and from the env.
     const sixteen = "a".repeat(16);
     expect(
-      resolveCommandCenterAccess({ hostname: "0.0.0.0", token: sixteen, tokenFile }, {}),
-    ).toEqual({ hostname: "0.0.0.0", token: sixteen, tokenFile: null });
+      resolveCommandCenterAccess({ hostname: "127.0.0.1", token: sixteen, tokenFile }, {}),
+    ).toEqual({ hostname: "127.0.0.1", token: sixteen, tokenFile: null });
     expect(
       resolveCommandCenterAccess(
-        { hostname: "0.0.0.0", tokenFile },
+        { hostname: "127.0.0.1", tokenFile },
         { [COMMAND_CENTER_TOKEN_ENV]: sixteen },
       ),
-    ).toEqual({ hostname: "0.0.0.0", token: sixteen, tokenFile: null });
+    ).toEqual({ hostname: "127.0.0.1", token: sixteen, tokenFile: null });
   });
 
-  it("starts off loopback with the token required, and prints no token", async (ctx) => {
+  it("prints no token", async () => {
     const tokenFile = join(tempDir(), "command-center-token");
     const consoleLines: unknown[] = [];
     for (const method of ["log", "warn", "error", "info", "debug"] as const) {
       vi.spyOn(console, method).mockImplementation((...args) => void consoleLines.push(...args));
     }
-    let started: Awaited<ReturnType<typeof start>>;
-    try {
-      // Not loopback by the rule, yet reachable only from this machine.
-      started = await start({ hostname: "::ffff:127.0.0.1", tokenFile });
-    } catch (error) {
-      vi.restoreAllMocks();
-      const code = (error as NodeJS.ErrnoException).code;
-      if (code === "EADDRNOTAVAIL" || code === "EAFNOSUPPORT") return ctx.skip();
-      throw error;
-    }
-    vi.restoreAllMocks();
-    const token = readFileSync(tokenFile, "utf8").trim();
-    const url = `http://[::ffff:127.0.0.1]:${started.address.port}/api/auth/token`;
-    const mint = (headers: Record<string, string>) =>
-      fetch(url, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", ...headers },
-        body: JSON.stringify({ userId: "command-center-test" }),
-      });
-    expect((await mint({})).status).toBe(401);
-    expect((await mint({ Authorization: `Bearer ${token}` })).status).toBe(200);
+    const started = await start({ tokenFile }).finally(() => vi.restoreAllMocks());
     const printed = [...started.lines, ...consoleLines.map(String)].join("\n");
     expect(printed).toContain(tokenFile);
-    expect(printed).not.toContain(token);
-    expect(started.lines[0]).toBe(
-      `Command Center API on http://[::ffff:127.0.0.1]:${started.address.port}`,
-    );
+    expect(printed).not.toContain(readFileSync(tokenFile, "utf8").trim());
   });
+
+  it("listens on loopback only, by address or by name", async () => {
+    for (const hostname of [undefined, "127.0.0.1", "::1", "localhost"]) {
+      const { address } = await start({ ...(hostname ? { hostname } : {}), token: GIVEN });
+      expect(["127.0.0.1", "::1"], hostname).toContain(address.address);
+    }
+  });
+
+  it.each(["0.0.0.0", "::", "", "192.0.2.10", "::ffff:127.0.0.1", "nope.invalid"])(
+    "refuses host %j before it listens or writes a token",
+    async (hostname) => {
+      const tokenFile = join(tempDir(), "command-center-token");
+      const refused = start({ hostname, tokenFile, port: 4123 });
+      await expect(refused).rejects.toThrow(CommandCenterHostError);
+      await expect(refused).rejects.toThrow("ssh -N -L 4123:127.0.0.1:4123 user@host");
+      expect(() => statSync(tokenFile)).toThrow();
+      expect(servers).toEqual([]);
+    },
+  );
 
   it("tightens a token file that already exists with a wider mode", () => {
     const tokenFile = join(tempDir(), "command-center-token");
     writeFileSync(tokenFile, "old\n");
     chmodSync(tokenFile, 0o644);
-    resolveCommandCenterAccess({ hostname: "0.0.0.0", tokenFile }, {});
+    resolveCommandCenterAccess({ hostname: "127.0.0.1", tokenFile }, {});
     expect(statSync(tokenFile).mode & 0o777).toBe(0o600);
   });
 
   it("uses a given token and writes no file", async () => {
     const tokenFile = join(tempDir(), "command-center-token");
     const access = resolveCommandCenterAccess(
-      { hostname: "192.0.2.10", token: "given-token-0123456789", tokenFile },
+      { hostname: "127.0.0.1", token: "given-token-0123456789", tokenFile },
       {},
     );
     expect(access).toEqual({
-      hostname: "192.0.2.10",
+      hostname: "127.0.0.1",
       token: "given-token-0123456789",
       tokenFile: null,
     });
@@ -250,14 +234,14 @@ describe("tmux-ide command-center access", () => {
 
   it("prints where the token is, never the token", () => {
     const generated = commandCenterStartupLines(
-      { hostname: "0.0.0.0", token: "secret-value-0123456789", tokenFile: "/state/cc-token" },
+      { hostname: "127.0.0.1", token: "secret-value-0123456789", tokenFile: "/state/cc-token" },
       4000,
     ).join("\n");
     expect(generated).toContain("/state/cc-token");
     expect(generated).toContain("Authorization: Bearer <token>");
     expect(generated).not.toContain("secret-value-0123456789");
     const given = commandCenterStartupLines(
-      { hostname: "0.0.0.0", token: "secret-value-0123456789", tokenFile: null },
+      { hostname: "127.0.0.1", token: "secret-value-0123456789", tokenFile: null },
       4000,
     ).join("\n");
     expect(given).toContain(COMMAND_CENTER_TOKEN_ENV);
@@ -266,10 +250,14 @@ describe("tmux-ide command-center access", () => {
 
   it("takes the token from the environment", () => {
     const access = resolveCommandCenterAccess(
-      { hostname: "0.0.0.0", tokenFile: join(tempDir(), "unused") },
+      { hostname: "127.0.0.1", tokenFile: join(tempDir(), "unused") },
       { [COMMAND_CENTER_TOKEN_ENV]: "env-token-0123456789" },
     );
-    expect(access).toEqual({ hostname: "0.0.0.0", token: "env-token-0123456789", tokenFile: null });
+    expect(access).toEqual({
+      hostname: "127.0.0.1",
+      token: "env-token-0123456789",
+      tokenFile: null,
+    });
   });
 
   it("never writes the token through a symlink", () => {
@@ -278,16 +266,20 @@ describe("tmux-ide command-center access", () => {
     writeFileSync(target, "untouched\n");
     const tokenFile = join(dir, "command-center-token");
     symlinkSync(target, tokenFile);
-    expect(() => resolveCommandCenterAccess({ hostname: "0.0.0.0", tokenFile }, {})).toThrow();
+    expect(() => resolveCommandCenterAccess({ hostname: "127.0.0.1", tokenFile }, {})).toThrow();
     expect(readFileSync(target, "utf8")).toBe("untouched\n");
   });
 
   it("maps the CLI's arguments to start options", () => {
     expect(commandCenterOptionsFromArgs({})).toEqual({ port: 4000 });
-    expect(commandCenterOptionsFromArgs({ port: "4100", host: "" })).toEqual({ port: 4100 });
-    expect(commandCenterOptionsFromArgs({ host: "0.0.0.0" })).toEqual({
+    // An empty host reaches the check, which refuses it; it is no "not given".
+    expect(commandCenterOptionsFromArgs({ port: "4100", host: "" })).toEqual({
+      port: 4100,
+      hostname: "",
+    });
+    expect(commandCenterOptionsFromArgs({ host: "::1" })).toEqual({
       port: 4000,
-      hostname: "0.0.0.0",
+      hostname: "::1",
     });
   });
 

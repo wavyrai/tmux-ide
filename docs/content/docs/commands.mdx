@@ -457,8 +457,9 @@ Adds tmux-ide's live status bar and agent tracking to a session.
 </CommandEntry>
 
 <CommandEntry signature="tmux-ide unadopt <session>">
-  Removes tmux chrome without killing the session. The server-wide chrome keys go when the last
-  adopted session is unadopted.
+  Removes tmux chrome without killing the session, and puts back the options `adopt` overrode. The
+  server-wide chrome keys go when the last adopted session is unadopted. Notifications and the event
+  log go on for a session you also opened or created in the app.
 </CommandEntry>
 
 <CommandEntry signature="tmux-ide cheatsheet">
@@ -899,10 +900,22 @@ request needs `Authorization: Bearer <token>`, loopback included: the value of
 writes to `~/.tmux-ide/command-center-token` (mode 0600). It prints the file's
 path, never the token. `/health`, `/healthz` and `/identity` answer without it.
 
-| Flag       | Description                             |
-| ---------- | --------------------------------------- |
-| `--port N` | The port to listen on                   |
-| `--host H` | The address to bind; loopback otherwise |
+It listens on this machine only. `--host` takes `127.0.0.1`, `::1`, another
+`127.x.x.x` address, or a name that resolves only to those, such as `localhost`.
+Any other value, `0.0.0.0` and an empty one included, is refused: the traffic is
+not encrypted. To use the API from another computer, start the command without
+`--host` and open an SSH tunnel on that computer:
+
+```bash
+ssh -N -L 4000:127.0.0.1:4000 user@host
+```
+
+The API is then at `http://127.0.0.1:4000` on that computer, with the same token.
+
+| Flag       | Description                       |
+| ---------- | --------------------------------- |
+| `--port N` | The port to listen on             |
+| `--host H` | The loopback address to listen on |
 
 </CommandEntry>
 
@@ -929,13 +942,14 @@ writes a new token to `~/.tmux-ide/server-token` (mode 0600), and every
 
 ## Version history
 
-This page describes `2.9.32`. Version `2.9.21` added the `plugin`, `action`
+This page describes `2.9.33`. Version `2.9.21` added the `plugin`, `action`
 and `lua` commands and `worktree create --plain`. Version `2.9.22` added
 `servers upgrade`, `restore --from` and Markdown files in `tmux-ide open`.
 Versions `2.9.23` to `2.9.29` add no commands you run yourself; `2.9.30` adds
 `--allow-deprecated` to `tmux-ide server` and `--host` to
 `tmux-ide command-center`. Version `2.9.31` adds `tmux-ide doctor --agents [--fix]`.
-Version `2.9.32` adds no commands.
+Version `2.9.32` adds no commands, and `2.9.33` limits
+`tmux-ide command-center --host` to addresses of this machine.
 See the [release notes](/changelog).
 
 ## See also

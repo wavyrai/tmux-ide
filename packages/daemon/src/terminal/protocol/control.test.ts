@@ -7,6 +7,11 @@ import { decodeControlBytes, parseControlLine, textToHexKeys } from "./control.t
 const dec = new TextDecoder();
 
 describe("decodeControlBytes", () => {
+  it("decodes every byte value from its octal escape", () => {
+    const bytes = Array.from({ length: 256 }, (_, byte) => byte);
+    const escaped = bytes.map((byte) => `\\${byte.toString(8).padStart(3, "0")}`).join("");
+    expect([...decodeControlBytes(escaped)]).toEqual(bytes);
+  });
   it("passes plain text through", () => {
     expect(dec.decode(decodeControlBytes("hello"))).toBe("hello");
   });

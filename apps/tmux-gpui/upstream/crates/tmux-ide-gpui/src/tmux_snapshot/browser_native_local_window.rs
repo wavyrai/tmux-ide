@@ -78,6 +78,9 @@ impl Local {
         stream: Option<Box<PreparedStream>>,
     ) -> Result<(), Error> {
         self.unplace_moved_panes(windows.as_deref().unwrap_or_default());
+        if let Some(done) = self.window_limit_exceeded(&target, windows.as_deref()) {
+            return done;
+        }
         let scoped = scope(&panes, windows.as_deref(), preferred.as_deref());
         let (panes, window, notice) = match scoped {
             Some(scoped) => (scoped.panes, Some(scoped.window), scoped.notice),

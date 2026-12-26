@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { pathToFileURL } from "node:url";
 
-const { Terminal } = await import(pathToFileURL(process.argv[2]).href);
+const { Terminal, setUnexpectedErrorHandler } = await import(pathToFileURL(process.argv[2]).href);
 const write = (term, bytes) => new Promise((resolve) => term.write(bytes, resolve));
 const create = (options = {}) =>
   new Terminal({
@@ -159,7 +159,7 @@ await check("native history limit is independent of captured-history capacity", 
     // Populate capture backing without triggering the clear policy itself.
     await write(term, Array.from({ length: 29 }, (_, i) => String(i)).join("\r\n"));
     assert.equal(term.buffer.active.baseY, 25);
-    await write(term, "\x1b[H\x1b[Jfirst\r\nsecond\x1b[2J");
+    await write(term, "\x1b[2;1H\x1b[J\x1b[H\x1b[2Kfirst\r\nsecond\x1b[2J");
     assert.equal(term.buffer.active.baseY, 23);
     assert.equal(lines(term)[0], "4");
     assert.deepEqual(lines(term).slice(21, 23), ["first", "second"]);
@@ -172,6 +172,98 @@ await check("native history limit is independent of captured-history capacity", 
     assert.equal(disabled.buffer.active.baseY, 0);
   } finally {
     disabled.dispose();
+  }
+});
+await check("ED0 at home moves the screen into history as ED2 does", async () => {
+  const term = create();
+  try {
+    await write(term, "one\r\ntwo\x1b[H\x1b[J");
+    assert.equal(term.buffer.active.baseY, 2);
+    assert.deepEqual(lines(term).slice(0, 2), ["one", "two"]);
+    await write(term, "x\x1b[1;2H\x1b[J");
+    assert.equal(term.buffer.active.baseY, 2);
+  } finally {
+    term.dispose();
+  }
+});
+await check("ED1 on a full bottom row without history does not throw", async () => {
+  const term = create({ cols: 2, rows: 1 });
+  try {
+    await write(term, "ab");
+    term.prioritizeNextWrite();
+    term.write("\x1b[1J");
+    assert.deepEqual(lines(term), [""]);
+  } finally {
+    term.dispose();
+  }
+});
+await check("a region below the first row scrolls its top line into history", async () => {
+  const text = "1\r\n2\r\n3\r\n4\r\n5\r\n6\r\n7\r\n8\x1b[2;3r\x1b[3;1HA\r\nB\r\nC";
+  const term = create({ tmuxScrollRegionHistory: true });
+  try {
+    await write(term, text);
+    assert.deepEqual(lines(term), ["1", "2", "3", "4", "6", "A", "5", "B", "C", "8"]);
+  } finally {
+    term.dispose();
+  }
+  const upstream = create();
+  try {
+    await write(upstream, text);
+    assert.equal(upstream.buffer.active.baseY, 4);
+  } finally {
+    upstream.dispose();
+  }
+});
+await check("no edit leaves half of a wide character", async () => {
+  for (const text of ["界\b\x1b[@", "\u200b", "\u0301x", "界\b\u0301", "ab界\b\x1b[2@"]) {
+    const term = create({ cols: 5, rows: 1 });
+    try {
+      await write(term, text);
+      const line = term.buffer.active.getLine(0);
+      for (let x = 0; x < 5; x++) {
+        const continuation = line.getCell(x).getWidth() === 0;
+        assert.equal(continuation, x > 0 && line.getCell(x - 1).getWidth() === 2);
+      }
+    } finally {
+      term.dispose();
+    }
+  }
+});
+await check("links stay with their cells and add no listener to the buffer", async () => {
+  const term = create({ tmuxScrollRegionHistory: true });
+  try {
+    const { lines: rows } = term._core.buffer;
+    const listeners = () =>
+      [rows.onInsertEmitter, rows.onDeleteEmitter, rows.onTrimEmitter].map((e) => e._size);
+    const before = listeners();
+    await write(term, "\x1b[3;1H\x1b]8;;http://x/1\x07link\x1b]8;;\x07\x1b[3;4r\x1b[4;1H\r\n");
+    assert.deepEqual(listeners(), before);
+    const { urlId } = rows.get(0).loadCell(0, term.buffer.active.getNullCell()).extended;
+    assert.equal(term._core._oscLinkService.getLinkData(urlId).uri, "http://x/1");
+  } finally {
+    term.dispose();
+  }
+});
+await check("a throwing listener or idle task reaches the unexpected error handler", async () => {
+  const errors = [];
+  setUnexpectedErrorHandler((error) => errors.push(error.message));
+  const term = create();
+  try {
+    term.onScroll(() => {
+      throw new Error("listener");
+    });
+    await write(term, "\r\n\r\n\r\n\r\n");
+    const queue = term._core.buffer._memoryCleanupQueue;
+    let ran = false;
+    queue.enqueue(() => {
+      throw new Error("task");
+    });
+    queue.enqueue(() => void (ran = true));
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    assert.deepEqual(errors, ["listener", "task"]);
+    assert.equal(ran, true);
+  } finally {
+    term.dispose();
   }
 });
 console.log(JSON.stringify({ passed: cases.length, cases }));

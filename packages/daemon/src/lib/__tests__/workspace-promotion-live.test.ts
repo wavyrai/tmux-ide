@@ -82,7 +82,6 @@ describe.skipIf(!hasTmux).sequential("workspace promotion isolated tmux integrat
 
   it("promotes an ordinary multi-window session and exposes honest per-pane attachability", async () => {
     handle = await startEmbeddedDaemon({
-      authToken: "remote-token-is-not-owner",
       localBypassToken: ownerToken,
       silent: true,
     });
@@ -309,7 +308,6 @@ describe.skipIf(!hasTmux).sequential("workspace promotion isolated tmux integrat
 
   it("re-stamps a registered session whose panes lost their stamps and restores attachability", async () => {
     handle ??= await startEmbeddedDaemon({
-      authToken: "remote-token-is-not-owner",
       localBypassToken: ownerToken,
       silent: true,
     });
@@ -460,7 +458,6 @@ describe.skipIf(!hasTmux).sequential("workspace promotion isolated tmux integrat
 
   it("promotes across dead pane cwds and fails typed only when nothing resolves", async () => {
     handle ??= await startEmbeddedDaemon({
-      authToken: "remote-token-is-not-owner",
       localBypassToken: ownerToken,
       silent: true,
     });

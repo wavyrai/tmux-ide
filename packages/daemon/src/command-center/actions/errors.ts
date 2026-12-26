@@ -85,6 +85,7 @@ export type ActionErrorCode =
   | "single_pane_window"
   | "zoomed_window_refused"
   | "different_window_refused"
+  | "remote_access_removed"
   | "internal";
 
 export class ActionError extends Error {

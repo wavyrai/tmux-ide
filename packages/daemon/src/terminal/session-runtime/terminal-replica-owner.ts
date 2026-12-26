@@ -1,4 +1,7 @@
 import { MirrorPaneHeldError } from "../mirror/pane-hold.ts";
+import { logger } from "../../lib/log.ts";
+import { paneOutputFaultOrigin } from "./pane-output-fault.ts";
+import { StockCaptureTabUnavailableError } from "./stock-capture-fidelity.ts";
 import {
   HistoryAnchorOwner,
   type HistoryAnchorIdentity,
@@ -12,7 +15,7 @@ import type {
   CausalCellProbeV1,
   SessionRuntimeGeneration,
 } from "@tmux-ide/contracts";
-import type { MirrorLayoutEvent, MirrorPaneEvent } from "../mirror/events.ts";
+import type { MirrorLayoutEvent, MirrorPaneEvent, MirrorPaneHold } from "../mirror/events.ts";
 import type { MirrorService, MirrorSubscription } from "../mirror/mirror-service.ts";
 import { terminalReplicaRowsEqual } from "@tmux-ide/core";
 import type { NativeGridReadResult } from "../mirror/native-grid-reader.ts";
@@ -124,6 +127,8 @@ export class SessionRuntimeTerminalReplicaOwner {
   readonly #start: Promise<void>;
   #upstream: MirrorSubscription | null = null;
   #disposed = false;
+  readonly #onOutputFault: (() => void) | undefined;
+  #outputFaulted = false;
   #parkTimer: SessionRuntimeTimer | null = null;
   #parked = false;
   // From the park until the next reseed lands, the replica is older than tmux.
@@ -164,6 +169,10 @@ export class SessionRuntimeTerminalReplicaOwner {
       readonly onRevision?: (revision: number) => void;
       readonly onClosed?: () => void;
       readonly onFault?: (error: unknown) => void;
+      /** Called once, before onFault, when the pane's own output broke its terminal model. */
+      readonly onOutputFault?: () => void;
+      /** Refuse this owner's start: the pane's output broke too many before it. */
+      readonly hold?: MirrorPaneHold | null;
       readonly scheduler?: SessionRuntimeScheduler;
       readonly observability?: SessionRuntimeObservability;
       readonly takeOutputTrace?: () => SessionRuntimeTraceContext | null;
@@ -173,6 +182,7 @@ export class SessionRuntimeTerminalReplicaOwner {
   ) {
     this.#onClosed = options.onClosed;
     this.#onFault = options.onFault;
+    this.#onOutputFault = options.onOutputFault;
     this.#scheduler = options.scheduler ?? SYSTEM_SESSION_RUNTIME_SCHEDULER;
     this.#observability = options.observability ?? DISABLED_SESSION_RUNTIME_OBSERVABILITY;
     this.#takeOutputTrace = options.takeOutputTrace;
@@ -187,6 +197,7 @@ export class SessionRuntimeTerminalReplicaOwner {
       scheduler: options.scheduler,
       observability: options.observability,
       ...(options.historyRowCap !== undefined ? { historyRowCap: options.historyRowCap } : {}),
+      onFault: (error) => this.#supervise(Promise.reject(error), "output"),
       onNativeReseedRequired: () => {
         if (this.#disposed || this.#reseed || this.#waitingForGeometryCapture) return;
         this.#waitingForGeometryCapture = true;
@@ -241,20 +252,22 @@ export class SessionRuntimeTerminalReplicaOwner {
         });
       },
     });
-    this.#start = mirror
-      .subscribe({
-        session,
-        semanticPaneId,
-        nativeBootstrap: this.#interpreter.supportsNativeBootstrap(),
-        onEvent: (event) => this.#observePane(event),
-        onLayout: (event) => this.#observeLayout(event),
-      })
-      .then((subscription) => {
-        if (this.#disposed) return subscription.close();
-        this.#upstream = subscription;
-        // An owner made for input alone has no listener to leave (#849).
-        if (this.#listeners.size === 0) this.#schedulePark();
-      });
+    this.#start = (
+      options.hold
+        ? Promise.reject(new MirrorPaneHeldError(options.hold))
+        : mirror.subscribe({
+            session,
+            semanticPaneId,
+            nativeBootstrap: this.#interpreter.supportsNativeBootstrap(),
+            onEvent: (event) => this.#observePane(event),
+            onLayout: (event) => this.#observeLayout(event),
+          })
+    ).then((subscription) => {
+      if (this.#disposed) return subscription.close();
+      this.#upstream = subscription;
+      // An owner made for input alone has no listener to leave (#849).
+      if (this.#listeners.size === 0) this.#schedulePark();
+    });
     // Semantic delivery subscribes directly to this cached owner. A failed
     // bootstrap must retire its rejected start promise through the same
     // registry fault barrier as a parser failure, so the next open can retry.
@@ -627,6 +640,7 @@ export class SessionRuntimeTerminalReplicaOwner {
             data: event.data,
             trace: this.#consumeOutputTrace(),
           }),
+          "output",
         );
     } else if (event.type === "cursor") {
       this.#waitingForGeometryCapture = false;
@@ -683,6 +697,7 @@ export class SessionRuntimeTerminalReplicaOwner {
                 wraparound: event.wraparound,
                 observedModes: event.observedModes,
               }),
+        "output",
       );
     } else if (event.type === "fault") {
       this.#noteLifecycle("upstream-fault");
@@ -767,6 +782,7 @@ export class SessionRuntimeTerminalReplicaOwner {
           void this.#askForHistory(token);
         } else this.#retryBackfill(token, true);
       }),
+      "output",
     );
   }
 
@@ -951,8 +967,24 @@ export class SessionRuntimeTerminalReplicaOwner {
     });
   }
 
-  #supervise(operation: Promise<void>): void {
+  /** `source` "output": the operation parses or projects this pane's own output. */
+  #supervise(operation: Promise<void>, source: "output" | "tmux" = "tmux"): void {
     void operation.catch((error) => {
+      if (
+        source === "output" &&
+        !this.#outputFaulted &&
+        !this.#disposed &&
+        // A refused capture is not broken: it has its own message to clients.
+        !(error instanceof StockCaptureTabUnavailableError)
+      ) {
+        this.#outputFaulted = true;
+        logger.warn("terminal-replica", "pane output broke its terminal model; reseeding it", {
+          pane: this.semanticPaneId,
+          workspace: this.session,
+          ...paneOutputFaultOrigin(error),
+        });
+        this.#onOutputFault?.();
+      }
       this.#historyAnchors.invalidate();
       this.#noteLifecycle("interpreter-fault");
       this.#interpreter.abort(error);

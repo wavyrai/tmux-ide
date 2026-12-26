@@ -4,13 +4,10 @@ Singleton background daemon for [tmux-ide](https://github.com/wavyrai/tmux-ide).
 
 Provides an embeddable workspace registry, command-center HTTP/WebSocket API, and chat/codex orchestration. Used by the `tmux-ide` CLI and bundled by the native Mac app.
 
-## Install
+This package is internal: it is not published to npm and has no stable API.
+Install the `tmux-ide` CLI instead, which contains the daemon.
 
-```bash
-npm install @tmux-ide/daemon
-```
-
-## Embedded use
+## Embedded use inside this repository
 
 ```ts
 import { startEmbeddedDaemon } from "@tmux-ide/daemon";
@@ -19,6 +16,9 @@ const handle = await startEmbeddedDaemon({ port: 6060 });
 // ...
 await handle.stop();
 ```
+
+The daemon listens on this machine only. `bindHostname` takes a loopback address
+or a name that resolves to one; any other value is refused.
 
 `takeoverIfRunning: true` performs a cooperative, bounded handoff. It pins the
 shutdown request to the discovered `instanceId`, validates identity and wire

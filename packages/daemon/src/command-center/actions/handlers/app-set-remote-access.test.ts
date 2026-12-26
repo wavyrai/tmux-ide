@@ -1,154 +1,49 @@
-import { describe, expect, it } from "bun:test";
-import {
-  appSetRemoteAccessHandler,
-  setRemoteAccessRestartBackend,
-  type RemoteAccessRestartRequest,
-} from "./app-set-remote-access.ts";
-import type { AppSettings } from "../../../lib/app-settings.ts";
+import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { appSetRemoteAccessHandler } from "./app-set-remote-access.ts";
 
-describe("appSetRemoteAccessHandler", () => {
-  it("uses the registered listener port for restart requests and advertised URLs", async () => {
-    const previous = process.env.TMUX_IDE_DAEMON_PORT;
-    process.env.TMUX_IDE_DAEMON_PORT = "6061";
-    const requests: RemoteAccessRestartRequest[] = [];
-    const deps = {
-      readSettings: () => ({ remoteAccess: { enabled: false, token: null } }),
-      writeSettings: () => {},
-      generateToken: () => "test-token",
-      deferRestart: (restart: () => void) => restart(),
-      host: "host.local",
-    };
-    try {
-      for (const port of [48291, 48292]) {
-        setRemoteAccessRestartBackend((request) => {
-          requests.push(request);
-          return {};
-        }, port);
-        const result = await appSetRemoteAccessHandler({ enabled: true }, deps);
-        expect(result.url).toBe(`http://host.local:${port}`);
-        expect(result.qrPayload).toBe(`http://host.local:${port}`);
-        expect(requests.at(-1)?.port).toBe(port);
-      }
-      setRemoteAccessRestartBackend(null);
-      const result = await appSetRemoteAccessHandler({ enabled: true }, deps);
-      expect(result.url).toBe("http://host.local:6061");
-      expect(requests).toHaveLength(2);
-    } finally {
-      setRemoteAccessRestartBackend(null);
-      if (previous === undefined) delete process.env.TMUX_IDE_DAEMON_PORT;
-      else process.env.TMUX_IDE_DAEMON_PORT = previous;
-    }
+const OFF = { enabled: false, url: null, token: null, qrPayload: null };
+
+describe("app.setRemoteAccess", () => {
+  let dir: string;
+  let path: string;
+  const previous = { home: process.env.TMUX_IDE_HOME, settings: process.env.TMUX_IDE_SETTINGS_DIR };
+
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), "tmux-ide-remote-switch-"));
+    path = join(dir, "app-settings.json");
+    process.env.TMUX_IDE_HOME = dir;
+    process.env.TMUX_IDE_SETTINGS_DIR = dir;
   });
 
-  it("enables remote access, persists a token, and requests a 0.0.0.0 restart", async () => {
-    let settings: AppSettings = { remoteAccess: { enabled: false, token: null } };
-    const restarts: RemoteAccessRestartRequest[] = [];
+  afterEach(() => {
+    if (previous.home === undefined) delete process.env.TMUX_IDE_HOME;
+    else process.env.TMUX_IDE_HOME = previous.home;
+    if (previous.settings === undefined) delete process.env.TMUX_IDE_SETTINGS_DIR;
+    else process.env.TMUX_IDE_SETTINGS_DIR = previous.settings;
+    rmSync(dir, { recursive: true, force: true });
+  });
 
-    const result = await appSetRemoteAccessHandler(
-      { enabled: true },
-      {
-        readSettings: () => settings,
-        writeSettings: (next) => {
-          settings = next;
-        },
-        generateToken: () => "token_abc",
-        restartDaemon: (request) => {
-          restarts.push(request);
-          return { host: "192.168.1.20", port: 6060 };
-        },
-        deferRestart: (restart) => restart(),
-        port: 6060,
-        host: "192.168.1.20",
-      },
-    );
-
-    expect(settings).toEqual({ remoteAccess: { enabled: true, token: "token_abc" } });
-    expect(restarts).toEqual([
-      { enabled: true, bindHostname: "0.0.0.0", token: "token_abc", port: 6060 },
-    ]);
-    expect(result).toEqual({
-      enabled: true,
-      url: "http://192.168.1.20:6060",
-      token: "token_abc",
-      qrPayload: "http://192.168.1.20:6060",
+  it("refuses on, names SSH and writes no settings", async () => {
+    await expect(appSetRemoteAccessHandler({ enabled: true })).rejects.toMatchObject({
+      code: "remote_access_removed",
+      message: expect.stringContaining("SSH"),
     });
-    // The token is never in the QR's URL, in the query or the fragment.
-    expect(result.qrPayload).not.toContain("token_abc");
-    expect(result.qrPayload).not.toContain("token=");
+    expect(existsSync(path)).toBe(false);
   });
 
-  it("reuses the existing token when enabling again", async () => {
-    let generated = 0;
-    const result = await appSetRemoteAccessHandler(
-      { enabled: true },
-      {
-        readSettings: () => ({ remoteAccess: { enabled: false, token: "existing" } }),
-        writeSettings: () => {},
-        generateToken: () => {
-          generated += 1;
-          return "new";
-        },
-        restartDaemon: () => ({ host: "host.local", port: 7000 }),
-        deferRestart: (restart) => restart(),
-        port: 7000,
-      },
+  it("turns off, deletes the token and keeps the other settings", async () => {
+    writeFileSync(
+      path,
+      JSON.stringify({ theme: "dusk", remoteAccess: { enabled: true, token: "old" } }),
     );
-
-    expect(generated).toBe(0);
-    expect(result.token).toBe("existing");
-  });
-
-  it("disables remote access, clears the token, and requests a loopback restart", async () => {
-    let settings: AppSettings = { remoteAccess: { enabled: true, token: "token_abc" } };
-    const restarts: RemoteAccessRestartRequest[] = [];
-
-    const result = await appSetRemoteAccessHandler(
-      { enabled: false },
-      {
-        readSettings: () => settings,
-        writeSettings: (next) => {
-          settings = next;
-        },
-        restartDaemon: (request) => {
-          restarts.push(request);
-          return {};
-        },
-        deferRestart: (restart) => restart(),
-        port: 6060,
-      },
-    );
-
-    expect(settings).toEqual({ remoteAccess: { enabled: false, token: null } });
-    expect(restarts).toEqual([
-      { enabled: false, bindHostname: "127.0.0.1", token: null, port: 6060 },
-    ]);
-    expect(result).toEqual({ enabled: false, url: null, token: null, qrPayload: null });
-  });
-
-  it("returns before a deferred restart runs", async () => {
-    const restarts: RemoteAccessRestartRequest[] = [];
-    const deferred: Array<() => void> = [];
-
-    const result = await appSetRemoteAccessHandler(
-      { enabled: true },
-      {
-        readSettings: () => ({ remoteAccess: { enabled: false, token: null } }),
-        writeSettings: () => {},
-        generateToken: () => "token_abc",
-        restartDaemon: (request) => {
-          restarts.push(request);
-          throw new Error("bind failed");
-        },
-        deferRestart: (restart) => {
-          deferred.push(restart);
-        },
-        port: 6060,
-        host: "192.168.1.20",
-      },
-    );
-
-    expect(result.enabled).toBe(true);
-    expect(restarts).toEqual([]);
-    expect(deferred).toHaveLength(1);
+    expect(await appSetRemoteAccessHandler({ enabled: false })).toEqual(OFF);
+    expect(JSON.parse(readFileSync(path, "utf-8"))).toEqual({
+      theme: "dusk",
+      remoteAccess: { enabled: false, token: null },
+    });
+    expect(await appSetRemoteAccessHandler({ enabled: false })).toEqual(OFF);
   });
 });

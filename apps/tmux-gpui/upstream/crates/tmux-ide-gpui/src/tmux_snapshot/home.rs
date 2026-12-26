@@ -231,7 +231,7 @@ impl SnapshotView {
             self.select(Selection::Session(id.into()), window, cx);
         }
     }
-    fn home_action_current(&self, request: u64) -> bool {
+    pub(super) fn home_action_current(&self, request: u64) -> bool {
         self.browser_state.surface == browser::Surface::Home
             && self.browser_commands.is_some()
             && self.browser_request == request

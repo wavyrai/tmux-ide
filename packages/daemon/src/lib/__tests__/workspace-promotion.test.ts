@@ -14,6 +14,7 @@ import {
 } from "../workspace-promotion.ts";
 import { WorkspaceAlreadyExistsError, type AddWorkspaceInput } from "../workspace-registry.ts";
 import { fleetSessionIdForName } from "../../command-center/resources/fleet-catalog.ts";
+import { tmuxCommandsOf } from "../../../test-support/tmux-batched-commands.ts";
 import { TmuxError } from "@tmux-ide/tmux-bridge";
 
 const DAEMON = "20000000-0000-4000-8000-000000000002";
@@ -250,12 +251,17 @@ class FakeRegistry {
   }
 }
 
+/** Each command of a batch reaches `runTmux` alone, in order, until one throws. */
 function io(
   mock: MockTmux,
-  overrides: Partial<WorkspacePromotionIo> = {},
+  { runTmux = mock.run, ...overrides }: Partial<WorkspacePromotionIo> = {},
 ): Partial<WorkspacePromotionIo> {
   return {
-    runTmux: mock.run,
+    runTmux: async (args) => {
+      const output: string[] = [];
+      for (const command of tmuxCommandsOf(args)) output.push(await runTmux(command));
+      return output.filter(Boolean).join("\n");
+    },
     canonicalProjectDir: (path) => path,
     now: () => NOW_MS,
     ...overrides,
@@ -312,6 +318,37 @@ describe("WorkspacePromotionAuthority", () => {
       expect(mock.paneOption("%2")!.options.get("@tmux_ide_pane_id")).toMatch(/^pane\.promoted\./u);
     },
   );
+  it.each([
+    { session: "adopted", updater: "starts" },
+    { session: "adopted", updater: "fails" },
+    { session: "ordinary", updater: "starts" },
+    { session: "ordinary", updater: "fails" },
+  ])("wakes an idle updater for an $session session; it $updater", async ({ session, updater }) => {
+    const mock = new MockTmux();
+    const { name, sessionId } = adoptedAgentSession(mock);
+    const { options } = mock.sessionOf(sessionId)!;
+    if (session === "ordinary") options.delete("@tmux_ide_adopted");
+    const registry = new FakeRegistry();
+    let wakes = 0;
+    const authority = new WorkspacePromotionAuthority({
+      daemonInstanceId: DAEMON,
+      registry,
+      io: io(mock, {
+        runTmux: (args) => {
+          if (args[0] !== "if-shell") return mock.run(args);
+          if (args.some((arg) => arg.includes("@tmux_ide_updater_idle"))) {
+            wakes += 1;
+            if (updater === "fails") throw new TmuxError("no updater", "TMUX_UNAVAILABLE");
+          }
+          return "";
+        },
+      }),
+    });
+    await authority.promote(request(fleetSessionIdForName(name)));
+    expect(wakes).toBe(1);
+    expect(options.get("@tmux_ide_adopted")).toBe("1");
+    expect(registry.list()).toHaveLength(1);
+  });
   it("promotes an adopted session: stamps panes, classifies the agent, admits to the registry", async () => {
     const mock = new MockTmux();
     const { name } = adoptedAgentSession(mock);
@@ -340,8 +377,8 @@ describe("WorkspacePromotionAuthority", () => {
 
     const window = mock.windowOf("@1")!.window;
     expect(window.options.get("@tmux_ide_window_id")).toMatch(/^window\.promoted\.[0-9a-f]{20}$/u);
-    expect(window.options.get("pane-border-status")).toBe("top");
-    expect(window.options.get("pane-border-format")).toContain("@tmux_ide_chip");
+    // #548: promotion sets labels only, never an option tmux itself acts on.
+    expect([...window.options.keys()].filter((key) => !key.startsWith("@"))).toEqual([]);
 
     const session = mock.sessionOf("$1")!;
     expect(session.options.get("@tmux_ide_workspace_name")).toBe(result.resource.workspaceName);
@@ -616,8 +653,7 @@ describe("WorkspacePromotionAuthority", () => {
       expect(new Set(windowStamps).size).toBe(2);
       for (const windowId of ["@1", "@2"]) {
         const options = mock.windowOf(windowId)!.window.options;
-        expect(options.get("pane-border-status")).toBe("top");
-        expect(options.get("pane-border-format")).toContain("@tmux_ide_chip");
+        expect([...options.keys()].filter((key) => !key.startsWith("@"))).toEqual([]);
       }
     });
 
@@ -1107,6 +1143,44 @@ describe("WorkspacePromotionAuthority", () => {
       ).rejects.toMatchObject({ code: "promotion_verification_failed" });
       expect(proofReads).toBe(2);
     });
+  });
+
+  it("refuses a window that kept no stamp, though tmux took the command", async () => {
+    const mock = new MockTmux();
+    const window = mock.window(mock.session("fleet-unstamped", "$1"), "@1", "main");
+    mock.pane(window, "%1", { active: true });
+    const registry = new FakeRegistry();
+    const authority = new WorkspacePromotionAuthority({
+      daemonInstanceId: DAEMON,
+      registry,
+      io: io(mock, {
+        runTmux: (args) => (args.includes("@tmux_ide_window_id") ? "" : mock.run(args)),
+      }),
+    });
+    await expect(
+      authority.promote(request(fleetSessionIdForName("fleet-unstamped"))),
+    ).rejects.toMatchObject({ context: { reason: "missing_window_stamp" } });
+    expect(registry.list()).toHaveLength(0);
+  });
+
+  it("refuses two windows that carry one stamp", async () => {
+    const mock = new MockTmux();
+    const session = mock.session("fleet-copied", "$1");
+    for (const [index, id] of ["@1", "@2"].entries()) {
+      const window = mock.window(session, id, "main");
+      window.options.set("@tmux_ide_window_id", "window.promoted.copied");
+      mock.pane(window, `%${index + 1}`, { active: true });
+    }
+    const registry = new FakeRegistry();
+    const authority = new WorkspacePromotionAuthority({
+      daemonInstanceId: DAEMON,
+      registry,
+      io: io(mock),
+    });
+    await expect(
+      authority.promote(request(fleetSessionIdForName("fleet-copied"))),
+    ).rejects.toMatchObject({ context: { reason: "inconsistent_tmux_topology" } });
+    expect(registry.list()).toHaveLength(0);
   });
 
   it("does not publish fleet enrollment when terminal verification fails", async () => {

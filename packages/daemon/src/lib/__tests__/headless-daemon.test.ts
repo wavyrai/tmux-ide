@@ -5,6 +5,7 @@ import {
   type DaemonIdentity,
 } from "@tmux-ide/contracts";
 import type { CanonicalDaemonInfo, CanonicalDaemonInfoState } from "../canonical-daemon.ts";
+import type { DaemonRestartRequest } from "../daemon-restart-request.ts";
 import {
   resolveDaemonProductVersion,
   type EmbeddedDaemonHandle,
@@ -193,65 +194,61 @@ describe("runHeadlessDaemon", () => {
     expect(harness.signals.size).toBe(0);
   });
 
-  it.each(["settings", "runtime"] as const)(
-    "keeps %s restarts and later tmux recovery under the same lifecycle owner",
-    async (kind) => {
-      const harness = createHarness();
-      const start = harness.deps.startEmbeddedDaemon;
-      const retired = deferred();
-      const events: string[] = [];
-      let starts = 0;
-      const running = runHeadlessDaemon(
-        {},
-        {
-          ...harness.deps,
-          startEmbeddedDaemon: async (options) => {
-            const generation = ++starts;
-            events.push(`start-${generation}`);
-            const handle = await start(options);
-            return {
-              ...handle,
-              tmuxAuthorityReplaced: async () => generation === 2,
-              stop: async () => {
-                events.push(`stop-${generation}`);
-                if (generation === 1) await retired.promise;
-              },
-            };
-          },
+  it("keeps a restart and later tmux recovery on loopback under the same lifecycle owner", async () => {
+    const harness = createHarness();
+    const start = harness.deps.startEmbeddedDaemon;
+    const retired = deferred();
+    const events: string[] = [];
+    let starts = 0;
+    const running = runHeadlessDaemon(
+      {},
+      {
+        ...harness.deps,
+        startEmbeddedDaemon: async (options) => {
+          const generation = ++starts;
+          events.push(`start-${generation}`);
+          const handle = await start(options);
+          return {
+            ...handle,
+            tmuxAuthorityReplaced: async () => generation === 2,
+            stop: async () => {
+              events.push(`stop-${generation}`);
+              if (generation === 1) await retired.promise;
+            },
+          };
         },
-      );
-      try {
-        await vi.waitFor(() => expect(harness.lines).toHaveLength(1));
-        expect(harness.startOptions[0]?.requestRestart).toBeTypeOf("function");
-        const restarting = harness.startOptions[0]!.requestRestart!({
-          ...(kind === "runtime" ? { kind: "runtime" as const } : { enabled: true }),
-          bindHostname: "0.0.0.0",
-          token: "test-remote-token",
+      },
+    );
+    try {
+      await vi.waitFor(() => expect(harness.lines).toHaveLength(1));
+      expect(harness.startOptions[0]?.requestRestart).toBeTypeOf("function");
+      const restarting = harness.startOptions[0]!.requestRestart!({
+        kind: "runtime",
+        port: 4321,
+        // What the removed remote-access switch asked for.
+        bindHostname: "0.0.0.0",
+      } as DaemonRestartRequest);
+      await vi.waitFor(() => expect(events).toContain("stop-1"));
+      expect(starts).toBe(1);
+      retired.resolve();
+      await restarting;
+      await vi.waitFor(() => expect(starts).toBe(3), { timeout: 2500 });
+      expect(events.slice(0, 5)).toEqual(["start-1", "stop-1", "start-2", "stop-2", "start-3"]);
+      for (const options of harness.startOptions.slice(1)) {
+        expect(options).toMatchObject({
           port: 4321,
+          bindHostname: "127.0.0.1",
+          restoreTmuxWorkspaces: true,
         });
-        await vi.waitFor(() => expect(events).toContain("stop-1"));
-        expect(starts).toBe(1);
-        retired.resolve();
-        await restarting;
-        await vi.waitFor(() => expect(starts).toBe(3), { timeout: 2500 });
-        expect(events.slice(0, 5)).toEqual(["start-1", "stop-1", "start-2", "stop-2", "start-3"]);
-        for (const options of harness.startOptions.slice(1)) {
-          expect(options).toMatchObject({
-            port: 4321,
-            bindHostname: "0.0.0.0",
-            authToken: "test-remote-token",
-            restoreTmuxWorkspaces: true,
-          });
-        }
-      } finally {
-        retired.resolve();
-        harness.signals.get("SIGTERM")?.();
-        await running;
       }
-      expect(events.at(-1)).toBe("stop-3");
-      expect(harness.signals.size).toBe(0);
-    },
-  );
+    } finally {
+      retired.resolve();
+      harness.signals.get("SIGTERM")?.();
+      await running;
+    }
+    expect(events.at(-1)).toBe("stop-3");
+    expect(harness.signals.size).toBe(0);
+  });
 
   it("ignores a deferred runtime restart after the foreground owner was stopped", async () => {
     const harness = createHarness();
@@ -262,8 +259,6 @@ describe("runHeadlessDaemon", () => {
     await expect(running).resolves.toBe("stopped");
     await deferredRestart({
       kind: "runtime",
-      bindHostname: "0.0.0.0",
-      token: "retained-token",
       port: 4321,
     });
     expect(harness.startOptions).toHaveLength(1);
@@ -442,7 +437,6 @@ describe("runHeadlessDaemon", () => {
         plugins: true,
         port: 4321,
         bindHostname: "127.0.0.1",
-        authToken: null,
         localBypassToken: expect.any(String),
         requestRestart: expect.any(Function),
         silent: true,

@@ -196,6 +196,23 @@ impl RemoteDescriptor {
     pub(super) fn authorization(&self) -> String {
         format!("Bearer {}", self.daemon.auth_token)
     }
+    /// The daemon's token, to keep it out of what is shown. Never send it.
+    #[cfg(unix)]
+    pub(super) fn credential(&self) -> &str {
+        &self.daemon.auth_token
+    }
+    /// The files the daemon writes its log to, its errors first: empty when it
+    /// writes to none, `None` when it does not say.
+    #[cfg(unix)]
+    pub(super) fn log_files(&self) -> Option<Vec<String>> {
+        let provenance = self.daemon.provenance.as_ref()?;
+        let files = [&provenance.stderr, &provenance.stdout]
+            .into_iter()
+            .filter(|log| log.kind == "file")
+            .filter_map(|log| log.path.clone())
+            .filter(|path| path.starts_with('/') && !path.contains(char::is_control));
+        Some(files.collect())
+    }
     pub fn instance_id(&self) -> &str {
         &self.daemon.instance_id
     }

@@ -24,7 +24,20 @@ export {
   TERMINAL_REPLICA_DEFAULT_COLOR,
   TERMINAL_REPLICA_EMPTY_CELL,
   TERMINAL_REPLICA_SPACE_CELL,
+  projectedTerminalReplicaCell,
 } from "./terminal-replica-owned-row.ts";
+export {
+  PackedRowArena,
+  TerminalReplicaPackedReader,
+  type PackedLine,
+  type PackedLineFormat,
+} from "./terminal-replica-packed-reader.ts";
+import {
+  isPackedTerminalReplicaRow,
+  packedRowInit,
+  packedRowsEqual,
+  terminalReplicaRowWidth,
+} from "./terminal-replica-packed-row.ts";
 import {
   hashCanonicalTerminalValue,
   hashCanonicalTerminalValueCooperatively,
@@ -536,7 +549,16 @@ export async function applyTerminalReplicaUpdateCooperatively(
       [gridSources, grid],
     ] as const) {
       for (const row of sources) {
-        if (row.cells.length !== cols) return complete(conflict());
+        if (terminalReplicaRowWidth(row) !== cols) return complete(conflict());
+        // A packed row's cells are valid by construction; don't build them here.
+        if (isPackedTerminalReplicaRow(row)) {
+          target.push(row);
+          if (++work >= 256) {
+            work = 0;
+            await yieldControl();
+          }
+          continue;
+        }
         const owned = isOwnedTerminalReplicaRow(row);
         const builder = owned ? null : createOwnedTerminalReplicaRowBuilder();
         let priorWidth = -1;
@@ -635,7 +657,11 @@ function applyTerminalReplicaPatchProfiled(
   const preparedRows: Array<{ readonly index: number; readonly row: TerminalReplicaRow }> = [];
   const prepareStarted = readProfileClock(instrumentation);
   for (const change of patch.rows) {
-    if (change.index >= rows || change.row.cells.length !== cols || seen.has(change.index)) {
+    if (
+      change.index >= rows ||
+      terminalReplicaRowWidth(change.row) !== cols ||
+      seen.has(change.index)
+    ) {
       throw new TypeError("Malformed terminal replica row patch");
     }
     seen.add(change.index);
@@ -645,13 +671,17 @@ function applyTerminalReplicaPatchProfiled(
   if (profile) profile.counts.patchedRows += preparedRows.length;
   const cursor = patch.cursor ?? current.cursor;
   if (cursor.x >= cols || cursor.y >= rows) throw new TypeError("Terminal cursor is out of bounds");
-  if (patch.history?.some((row) => row.cells.length !== cols || !terminalReplicaRowIsValid(row)))
+  if (
+    patch.history?.some(
+      (row) => terminalReplicaRowWidth(row) !== cols || !terminalReplicaRowIsValid(row),
+    )
+  )
     throw new TypeError("Malformed terminal replica history");
   if (
     (patch.history !== undefined && patch.historyDelta !== undefined) ||
     (patch.historyDelta?.trim ?? 0) > current.history.length ||
     patch.historyDelta?.append.some(
-      (row) => row.cells.length !== cols || !terminalReplicaRowIsValid(row),
+      (row) => terminalReplicaRowWidth(row) !== cols || !terminalReplicaRowIsValid(row),
     )
   )
     throw new TypeError("Malformed terminal replica history delta");
@@ -668,7 +698,7 @@ function applyTerminalReplicaPatchProfiled(
       (patch.historyDelta
         ? [...current.history.slice(patch.historyDelta.trim), ...patch.historyDelta.append]
         : current.history);
-    if (retainedHistory.some((row) => row.cells.length !== cols))
+    if (retainedHistory.some((row) => terminalReplicaRowWidth(row) !== cols))
       throw new TypeError("A dimension patch retained old-width terminal history");
   }
   if (
@@ -685,7 +715,7 @@ function applyTerminalReplicaPatchProfiled(
     const empty = blankRow(cols);
     grid = Array.from({ length: rows }, (_, index) => {
       const prior = current.grid[index];
-      return prior && prior.cells.length === cols ? prior : empty;
+      return prior && terminalReplicaRowWidth(prior) === cols ? prior : empty;
     });
   } else {
     grid = current.grid;
@@ -759,13 +789,14 @@ function terminalReplicaRowsEqualProfiled(
   right: TerminalReplicaRow,
   profile?: MutableTerminalReplicaApplyProfile,
 ): boolean {
-  if (
-    !left ||
-    left === right ||
-    left.wrapped !== right.wrapped ||
-    left.cells.length !== right.cells.length
-  )
-    return left === right;
+  if (!left || left === right || left.wrapped !== right.wrapped) return left === right;
+  const leftPacked = packedRowInit(left);
+  const rightPacked = packedRowInit(right);
+  if (leftPacked && rightPacked) {
+    const equal = packedRowsEqual(leftPacked, rightPacked);
+    if (equal !== null) return equal;
+  }
+  if (left.cells.length !== right.cells.length) return false;
   for (let index = 0; index < left.cells.length; index += 1) {
     if (profile) profile.counts.comparedCells += 1;
     const a = left.cells[index]!;
@@ -936,7 +967,7 @@ function validateAndFreezeRow(
   row: TerminalReplicaRow,
   profile?: MutableTerminalReplicaApplyProfile,
 ): TerminalReplicaRow {
-  if (VALIDATED_PATCH_ROWS.has(row)) return row;
+  if (isPackedTerminalReplicaRow(row) || VALIDATED_PATCH_ROWS.has(row)) return row;
   for (let index = 0; index < row.cells.length; index += 1) {
     const cell = row.cells[index]!;
     if (profile) profile.counts.validatedCells += 1;
@@ -987,7 +1018,7 @@ export function assembleTerminalReplicaSnapshot(
     snapshot.grid.length !== snapshot.rows ||
     snapshot.cursor.x >= snapshot.cols ||
     snapshot.cursor.y >= snapshot.rows ||
-    snapshot.grid.some((row) => row.cells.length !== snapshot.cols)
+    snapshot.grid.some((row) => terminalReplicaRowWidth(row) !== snapshot.cols)
   ) {
     throw new TypeError("Malformed trusted terminal replica snapshot");
   }
@@ -1161,13 +1192,9 @@ export function hashTerminalReplicaRows(
   const cached = ROW_ARRAY_HASH_CACHE.get(rows);
   if (cached) return cached.hash.toString(16).padStart(16, "0");
   const encodingCache = rows.length >= 64 ? new TerminalReplicaRunEncodingCache() : undefined;
-  let hash = 0n;
-  for (const row of rows)
-    hash = BigInt.asUintN(
-      64,
-      hash * ROW_SEQUENCE_BASE +
-        BigInt(`0x${hashTerminalReplicaRow(row, profile, instrumentation, encodingCache)}`),
-    );
+  const hash = foldRowHashes(rows, 0, rows.length, (row) =>
+    hashTerminalReplicaRow(row, profile, instrumentation, encodingCache),
+  );
   if (Object.isFrozen(rows) && rows.every(isTerminalReplicaRowDeeplyFrozen))
     ROW_ARRAY_HASH_CACHE.set(rows, { hash, length: rows.length });
   return hash.toString(16).padStart(16, "0");
@@ -1292,23 +1319,62 @@ function rowsDeltaHash(
   trim: number,
   append: readonly TerminalReplicaRow[],
 ): bigint {
-  let hash = prior.hash;
-  for (let index = 0; index < trim; index += 1) {
-    const exponent = prior.length - 1 - index;
-    const contribution = BigInt.asUintN(
-      64,
-      BigInt(`0x${hashTerminalReplicaRow(previous[index]!)}`) * pow64(ROW_SEQUENCE_BASE, exponent),
-    );
-    hash = BigInt.asUintN(64, hash - contribution);
+  let hash = 0n;
+  if (trim < prior.length) {
+    // The trimmed rows are a prefix: H(A ++ B) = H(A)·P^|B| + H(B). When every
+    // row is trimmed, as in a flood, nothing of the old digest is left.
+    hash = prior.hash;
+    if (trim > 0)
+      hash -=
+        foldRowHashes(previous, 0, trim, (row) => hashTerminalReplicaRow(row)) *
+        pow64(ROW_SEQUENCE_BASE, prior.length - trim);
   }
+  if (append.length === 0) return BigInt.asUintN(64, hash);
   const encodingCache = append.length >= 64 ? new TerminalReplicaRunEncodingCache() : undefined;
-  for (const row of append)
-    hash = BigInt.asUintN(
-      64,
-      hash * ROW_SEQUENCE_BASE +
-        BigInt(`0x${hashTerminalReplicaRow(row, undefined, undefined, encodingCache)}`),
-    );
-  return hash;
+  const appended = foldRowHashes(append, 0, append.length, (row) =>
+    hashTerminalReplicaRow(row, undefined, undefined, encodingCache),
+  );
+  return BigInt.asUintN(64, hash * pow64(ROW_SEQUENCE_BASE, append.length) + appended);
+}
+
+/**
+ * The polynomial fold of row digests start..end: each step is h·P + digest mod
+ * 2^64 on two 32-bit words. BigInt steps cost about 0.3 µs a row, 3 ms for a
+ * full history (#1000). P is 2^40 + 0x1b3 (ROW_SEQUENCE_BASE).
+ */
+function foldRowHashes(
+  rows: readonly TerminalReplicaRow[],
+  start: number,
+  end: number,
+  hashRow: (row: TerminalReplicaRow) => string,
+): bigint {
+  let low = 0;
+  let high = 0;
+  for (let index = start; index < end; index += 1) {
+    const row = rows[index]!;
+    const packed = packedRowInit(row);
+    let rowLow: number;
+    let rowHigh: number;
+    if (packed) {
+      rowLow = packed.low;
+      rowHigh = packed.high;
+    } else {
+      const digest = hashRow(row);
+      rowHigh = Number.parseInt(digest.slice(0, 8), 16);
+      rowLow = Number.parseInt(digest.slice(8), 16);
+    }
+    const product = low * 0x1b3;
+    const sum = (product >>> 0) + rowLow;
+    high =
+      (Math.imul(high, 0x1b3) +
+        Math.floor(product / 0x1_0000_0000) +
+        (low << 8) +
+        rowHigh +
+        (sum > 0xffffffff ? 1 : 0)) >>>
+      0;
+    low = sum >>> 0;
+  }
+  return (BigInt(high) << 32n) | BigInt(low);
 }
 
 /**
@@ -1375,7 +1441,8 @@ function terminalReplicaSnapshotIsValid(snapshot: TerminalReplicaSnapshot): bool
   )
     return false;
   for (const row of [...snapshot.history, ...snapshot.grid]) {
-    if (row.cells.length !== snapshot.cols || !terminalReplicaRowIsValid(row)) return false;
+    if (terminalReplicaRowWidth(row) !== snapshot.cols || !terminalReplicaRowIsValid(row))
+      return false;
   }
   return snapshot.placements.every(
     (placement) =>
@@ -1387,6 +1454,7 @@ function terminalReplicaSnapshotIsValid(snapshot: TerminalReplicaSnapshot): bool
 }
 
 function terminalReplicaRowIsValid(row: TerminalReplicaRow): boolean {
+  if (isPackedTerminalReplicaRow(row)) return true;
   for (let index = 0; index < row.cells.length; index += 1) {
     const width = row.cells[index]!.width;
     if (width === 2 && row.cells[index + 1]?.width !== 0) return false;

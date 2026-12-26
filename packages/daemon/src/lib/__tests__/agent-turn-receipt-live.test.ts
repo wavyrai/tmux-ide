@@ -85,7 +85,6 @@ describe.skipIf(!hasTmux).sequential("agent turn-completed receipt live integrat
 
   it("pushes a typed agent.turn-completed receipt when a stamped pane flips working -> done", async () => {
     handle = await startEmbeddedDaemon({
-      authToken: "remote-token-is-not-owner",
       localBypassToken: ownerToken,
       silent: true,
     });

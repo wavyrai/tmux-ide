@@ -30,6 +30,7 @@ import {
 import { createNativeTmuxSessionCreator } from "./tmux-server-session-create.ts";
 import type { WorkspacePaneCreateMutationRequest } from "@tmux-ide/contracts";
 import { createTmuxSessionMutationFence } from "./tmux-session-mutation-fence.ts";
+import { oncePerTurn } from "./once-per-turn.ts";
 import { createNativeTmuxSessionOpener } from "./tmux-server-session-open.ts";
 import { observedAgentSchema } from "./tmux-server-agent-admission.ts";
 import { createPaneEditorContextResolver } from "./tmux-pane-editor-context.ts";
@@ -120,7 +121,11 @@ export interface NativeLiveSessionSummary extends LiveSessionSummary {
 /** Refresh discovered live membership without changing durable workspace intent or aliases. */
 export function createNativeTmuxServerCatalog(
   workspaceRegistry: WorkspaceRegistry,
-  run: (args: readonly string[], signal?: AbortSignal) => Promise<string>,
+  run: (
+    args: readonly string[],
+    signal?: AbortSignal,
+    options?: { readonly inventory?: boolean },
+  ) => Promise<string>,
   assertOpen: () => void = () => undefined,
   /** Told when the server has no sessions or does not answer; never awaited. */
   onTrouble?: (kind: "no-sessions" | "unanswered") => unknown,
@@ -152,6 +157,7 @@ export function createNativeTmuxServerCatalog(
           .join(" "),
       ],
       AbortSignal.timeout(2_000),
+      { inventory: true },
     ).catch((error: unknown) => {
       tell("unanswered");
       throw error;
@@ -327,11 +333,12 @@ export async function createNativeTmuxServerOwner(options: NativeTmuxServerOwner
       assertOpen();
       return generationRun(args);
     },
-    runAsync: async (args, signal) => {
+    runAsync: async (args, signal, runOptions) => {
       assertOpen();
       const output = await generationRunAsync(
         args,
         AbortSignal.any([credentialLifetime.signal, ...(signal ? [signal] : [])]),
+        runOptions,
       );
       assertOpen();
       return output;
@@ -432,7 +439,9 @@ export async function createNativeTmuxServerOwner(options: NativeTmuxServerOwner
       }),
       executable: authority.executablePath,
       socketPath,
-      resolveSocketPath: () => generationRun(["display-message", "-p", "#{socket_path}"]),
+      resolveSocketPath: oncePerTurn(() =>
+        generationRun(["display-message", "-p", "#{socket_path}"]),
+      ),
       nativeServerIdentity,
       internalReadHookEmission: (pane, marker) => observer.internalReadHookEmission(pane, marker),
     },

@@ -89,7 +89,6 @@ describe.skipIf(!executable).sequential("embedded multi-server HTTP integration"
       _setDefaultWorkspaceRegistryForTests(registry);
       handle = await startEmbeddedDaemon({
         bindHostname: "127.0.0.1",
-        authToken: null,
         localBypassToken: ownerToken,
         silent: true,
       });
@@ -293,7 +292,6 @@ describe.skipIf(!executable).sequential("embedded multi-server HTTP integration"
       process.env.TMUX_IDE_TMUX_SOCKET_PATH = alias;
       handle = await startEmbeddedDaemon({
         bindHostname: "127.0.0.1",
-        authToken: null,
         localBypassToken: ownerToken,
         silent: true,
       });

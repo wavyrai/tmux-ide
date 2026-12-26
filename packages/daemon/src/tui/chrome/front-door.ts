@@ -5,9 +5,9 @@
  * {@link ./updater.ts} pulls in; see the FleetSession note there).
  *
  * "Watched" means: stamped with {@link ADOPTED_OPTION} so the background
- * updater enumerates it (VERIFIED inert for a session that never ran `adopt` —
- * none of adopt's status-row/border options are set, so the updater's status/
- * chip var writes land on options nothing reads), and the updater itself
+ * updater enumerates it (inert for a session that never ran `adopt`: the
+ * updater draws borders only where adopt's status row is, and its status/chip
+ * var writes land on options nothing reads), and the updater itself
  * ensured up. The sync twin of that flow lives in `updater.ts`
  * (`startUpdaterIfNeeded`); the app uses these argvs with async execFile (the
  * render-loop law).
