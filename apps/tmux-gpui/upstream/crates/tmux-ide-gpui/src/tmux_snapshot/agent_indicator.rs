@@ -66,6 +66,33 @@ fn chip_words(row: &Row, unavailable: bool) -> String {
         _ => words.to_owned(),
     }
 }
+/// All a Home chip has to say after the agent's name, for a tooltip and a
+/// screen reader: a waiting chat's permission and "last known" included.
+pub(super) fn said_state(row: &Row, unavailable: bool, last_known: bool) -> String {
+    let mut words = chip_words(row, unavailable);
+    if let Some(text) = waits_on(row, unavailable) {
+        words = format!("{words}: {text}");
+    }
+    if last_known {
+        words = format!("{words} · {LAST_KNOWN}");
+    }
+    words
+}
+/// The permission a waiting chat names (#896).
+pub(super) fn waits_on(row: &Row, unavailable: bool) -> Option<&str> {
+    let text = row.chat.as_ref()?.status_text.as_deref()?;
+    (label(row, unavailable) == "Needs input").then_some(text)
+}
+/// The order agents take a session row's few chips in (#1028): the ones that
+/// need you, then working, then done, then the rest.
+pub(super) fn urgency(row: &Row, unavailable: bool) -> u8 {
+    match label(row, unavailable) {
+        "Needs input" => 0,
+        "Working" => 1,
+        "Done" => 2,
+        _ => 3,
+    }
+}
 /// The one colour "needs input" wears everywhere, in every theme: the agent's
 /// badge and Home's pill (#705).
 pub(super) fn attention_ink(theme: &crate::config::Theme) -> u32 {
