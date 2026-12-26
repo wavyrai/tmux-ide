@@ -241,6 +241,13 @@ impl Shown {
             .last()
             .is_some_and(|last| self.iter().any(|row| Arc::ptr_eq(row, last)))
     }
+    /// Whether older rows were loaded in front of the first row of `old`.
+    pub fn grew_before(&self, old: &Self) -> bool {
+        old.get(0).is_some_and(|first| {
+            self.get(0).is_some_and(|row| !Arc::ptr_eq(row, first))
+                && self.iter().any(|row| Arc::ptr_eq(row, first))
+        })
+    }
     pub fn get(&self, index: usize) -> Option<&Arc<Row>> {
         self.rows.get(self.from.checked_add(index)?)
     }
