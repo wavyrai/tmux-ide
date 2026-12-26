@@ -7,6 +7,9 @@ pub struct CatalogIdentity {
     pub instance_id: String,
     pub environment_id: Option<String>,
 }
+/// Servers, and whether they are the remembered list rather than a read made
+/// just now.
+type Listed = (Vec<ServerRegistration>, bool);
 pub struct CatalogSnapshot {
     pub identity: CatalogIdentity,
     /// The service's own version, for display only (#831).
@@ -60,7 +63,7 @@ impl Owner {
     }
     fn catalog_with(
         &self,
-        list: fn(&Self) -> Result<(Vec<ServerRegistration>, bool), Error>,
+        list: fn(&Self) -> Result<Listed, Error>,
     ) -> Result<(CatalogSnapshot, bool), Error> {
         match self {
             Self::Local(daemon) => {
