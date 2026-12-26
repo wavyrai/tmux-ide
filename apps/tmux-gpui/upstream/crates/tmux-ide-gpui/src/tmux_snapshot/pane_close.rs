@@ -9,13 +9,15 @@ use gpui::{prelude::*, *};
 use std::rc::Rc;
 
 /// The card's width.
-pub(super) const WIDTH: f32 = 300.;
+pub(super) const WIDTH: f32 = 304.;
+/// Its icon. The text under the title starts where the title does.
+const ICON: f32 = 14.;
 /// How far the card sits from the close button.
-pub(super) const GAP: f32 = 6.;
+pub(super) const GAP: f32 = crate::lattice::SNUG;
 /// How far the card stays inside the window.
-pub(super) const MARGIN: f32 = 8.;
+pub(super) const MARGIN: f32 = crate::lattice::GAP;
 /// The room below the button the card needs before it flips above.
-pub(super) const FLIP_BELOW: f32 = 140.;
+pub(super) const FLIP_BELOW: f32 = 156.;
 
 /// The open card: the pane it would close and what it says.
 pub(super) struct Card {
@@ -267,11 +269,11 @@ impl SnapshotView {
                 .debug_selector(move || id.into())
                 .role(Role::Button)
                 .aria_label(label)
-                .h(px(bezel_theme::Theme::BUTTON_HEIGHT))
-                .px(px(10.))
+                .h(px(crate::lattice::size::BUTTON))
+                .px(px(crate::lattice::INSET))
                 .flex()
                 .items_center()
-                .gap(px(8.))
+                .gap(px(crate::lattice::GAP))
                 .rounded(px(crate::lattice::size::PILL))
                 .border_1()
                 .border_color(if focused { ring } else { transparent_black() })
@@ -317,9 +319,7 @@ impl SnapshotView {
             .role(Role::AlertDialog)
             .aria_label(card.title.clone())
             .w(px(WIDTH))
-            .pt(px(14.))
-            .px(px(14.))
-            .pb(px(12.))
+            .p(px(crate::lattice::BLOCK))
             .occlude()
             .on_mouse_down_out(
                 cx.listener(|view, _, window, cx| view.cancel_pane_close(window, cx)),
@@ -330,12 +330,12 @@ impl SnapshotView {
             .child(
                 div()
                     .flex()
-                    .gap(px(8.))
+                    .gap(px(crate::lattice::GAP))
                     .items_start()
                     .child(
                         bezel_ui::icons::icon(bezel_ui::icons::Icon::asset(card.icon))
-                            .size(px(14.))
-                            .mt(px(1.))
+                            .size(px(ICON))
+                            .mt(px(crate::lattice::NUDGE))
                             .flex_none()
                             .text_color(theme.text),
                     )
@@ -349,8 +349,8 @@ impl SnapshotView {
             .child(
                 div()
                     .debug_selector(|| "pane-close-body".into())
-                    .mt(px(6.))
-                    .ml(px(22.))
+                    .mt(px(crate::lattice::SNUG))
+                    .ml(px(ICON + crate::lattice::GAP))
                     .line_height(px(18.))
                     .children(super::design::text_probe(
                         || "pane-close-body".into(),
@@ -366,17 +366,17 @@ impl SnapshotView {
             )
             .children(card.error.map(|error| {
                 div()
-                    .mt(px(6.))
-                    .ml(px(22.))
+                    .mt(px(crate::lattice::SNUG))
+                    .ml(px(ICON + crate::lattice::GAP))
                     .text_color(theme.text)
                     .child(error)
             }))
             .child(
                 div()
-                    .mt(px(14.))
+                    .mt(px(crate::lattice::BLOCK))
                     .flex()
                     .justify_end()
-                    .gap(px(8.))
+                    .gap(px(crate::lattice::GAP))
                     .child(
                         button("pane-close-cancel", "Cancel", "esc", card.focused == 0)
                             .bg(theme.element_hover)

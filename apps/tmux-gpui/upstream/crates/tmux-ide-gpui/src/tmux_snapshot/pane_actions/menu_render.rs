@@ -11,7 +11,7 @@ use gpui::{prelude::*, *};
 use std::{cell::Cell, rc::Rc};
 
 // Match the pinned Bezel card's private MENU_PAD and SNAP geometry.
-const MENU_PAD: f32 = 4.;
+const MENU_PAD: f32 = crate::lattice::TIGHT;
 const SNAP: f32 = 8.;
 type Shown = (Option<usize>, Size<Pixels>);
 #[derive(Clone, Default)]

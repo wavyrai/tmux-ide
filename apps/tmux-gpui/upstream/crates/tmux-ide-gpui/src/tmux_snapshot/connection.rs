@@ -585,13 +585,17 @@ impl SnapshotView {
             .flex()
             .items_center()
             .justify_center()
-            .gap(px(4.))
+            .gap(px(crate::lattice::TIGHT))
             .text_size(px(bezel_theme::TextStyle::Caption.size()))
             .text_color(muted)
             .children(super::design::ink_probe(|| "connection-slot".into()));
         // What fills the slot fades in over Bezel's quick fade (#761); the
         // slot's own box never changes.
-        let fill = div().flex().items_center().gap(px(4.)).min_w_0();
+        let fill = div()
+            .flex()
+            .items_center()
+            .gap(px(crate::lattice::TIGHT))
+            .min_w_0();
         if let Some(act) = act {
             // What only the user can fix shows at once, whatever the clock says.
             return slot
@@ -619,7 +623,7 @@ impl SnapshotView {
                     div()
                         .id("connection-retry")
                         .debug_selector(|| "tmux-connection-retry".into())
-                        .px_2()
+                        .px(px(crate::lattice::GAP))
                         .rounded_full()
                         .cursor_pointer()
                         .hover(move |s| s.bg(hover))
@@ -705,10 +709,10 @@ impl SnapshotView {
         div()
             .debug_selector(|| "home-act-card".into())
             .w_full()
-            .p(px(bezel_theme::Theme::SPACE * 2.))
+            .p(px(crate::lattice::BLOCK))
             .flex()
             .flex_col()
-            .gap(px(bezel_theme::Theme::SPACE))
+            .gap(px(crate::lattice::GAP))
             .rounded(px(crate::lattice::size::CARD_RADIUS))
             // The warning strip's wash, so its inked text reads 4.5:1 on it.
             .bg(rgb(super::home::strip_plate(bezel.warning, self.canvas())))
@@ -716,7 +720,7 @@ impl SnapshotView {
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(6.))
+                    .gap(px(crate::lattice::SNUG))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(bezel.warning_muted)
                     .child(div().size(px(6.)).rounded_full().bg(bezel.warning))
@@ -733,7 +737,7 @@ impl SnapshotView {
             .child(
                 div()
                     .flex()
-                    .gap(px(bezel_theme::Theme::SPACE))
+                    .gap(px(crate::lattice::GAP))
                     .children(action)
                     .children(use_other)
                     .child(copy),
@@ -792,7 +796,7 @@ impl SnapshotView {
                 .left(px(bezel_theme::Theme::SPACE * 2.))
                 .bottom(px(bezel_theme::Theme::SPACE * 2.))
                 .w(px(180.))
-                .px_1()
+                .px(px(crate::lattice::TIGHT))
                 .rounded_full()
                 .child(self.connection_slot(cx))
                 .surface(
@@ -878,7 +882,7 @@ impl SnapshotView {
                 .flex()
                 .items_end()
                 .justify_center()
-                .pb(px(bezel_theme::Theme::SPACE * 3.))
+                .pb(px(crate::lattice::MARGIN))
                 .child(
                     div()
                         .debug_selector(move || {
@@ -888,13 +892,13 @@ impl SnapshotView {
                                 "tmux-reconnect-card".into()
                             }
                         })
-                        .mx(px(16.))
-                        .px_3()
-                        .py_2()
+                        .mx(px(crate::lattice::BLOCK))
+                        .px(px(crate::lattice::INSET))
+                        .py(px(crate::lattice::GAP))
                         .rounded_full()
                         .flex()
                         .items_center()
-                        .gap(px(8.))
+                        .gap(px(crate::lattice::GAP))
                         .text_color(ink)
                         .text_size(px(bezel_theme::TextStyle::Callout.size()))
                         .children(super::design::ink_probe(|| "not-sent".into()))
@@ -923,7 +927,7 @@ impl SnapshotView {
         div()
             .id("reconnect-retry-now")
             .debug_selector(|| "tmux-reconnect-retry".into())
-            .px_2()
+            .px(px(crate::lattice::GAP))
             .rounded_full()
             .cursor_pointer()
             .font_weight(FontWeight::SEMIBOLD)

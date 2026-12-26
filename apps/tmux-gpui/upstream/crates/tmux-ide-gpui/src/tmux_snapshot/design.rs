@@ -1,7 +1,9 @@
 //! Bezel-derived native component tokens. See BEZEL-NOTICE.md for provenance.
 //! These colors belong to chrome; never use them to recolor canonical terminal cells.
 mod corners;
+mod dialog;
 use crate::{config::Theme, contrast::Contrast};
+pub(super) use dialog::{dialog_card, dialog_overlay, dialog_strip};
 use gpui::*;
 
 /// The tmux theme as the one Bezel palette. The terminal's background, surface,
@@ -330,26 +332,6 @@ pub(crate) fn ink_probe(key: impl Fn() -> String + 'static) -> Option<AnyElement
         let _ = key;
         None
     }
-}
-
-/// The overlay every modal dialog sits in: Bezel's scrim over the whole
-/// shell body, the card centred, occluding and swallowing presses and wheel
-/// events so nothing under it reacts. One recipe instead of four
-/// hand-written ones (audit 04 finding 4).
-pub(super) fn dialog_overlay(id: &'static str, theme: &Theme) -> Stateful<Div> {
-    div()
-        .id(id)
-        .debug_selector(move || id.into())
-        .absolute()
-        .inset_0()
-        .size_full()
-        .flex()
-        .items_center()
-        .justify_center()
-        .bg(palette(theme).scrim())
-        .occlude()
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .on_scroll_wheel(|_, _, cx| cx.stop_propagation())
 }
 
 /// The palette's text, inked on its opaque plate (`surface_overlay`) and on

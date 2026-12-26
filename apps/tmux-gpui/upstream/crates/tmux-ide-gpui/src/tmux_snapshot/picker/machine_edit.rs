@@ -201,10 +201,11 @@ impl SnapshotView {
                     form.label.read(cx).focus.clone(),
                     form.target.read(cx).focus.clone(),
                 ];
+                // As they stand in the footer.
+                order.push(form.cancel_focus.clone());
                 if form.submitted.is_none() {
                     order.push(form.save_focus.clone());
                 }
-                order.push(form.cancel_focus.clone());
                 let current = order.iter().position(|focus| focus.is_focused(window));
                 let next = match (current, event.keystroke.modifiers.shift) {
                     (Some(index), true) => (index + order.len() - 1) % order.len(),
@@ -257,7 +258,7 @@ impl SnapshotView {
         super::super::design::dialog_overlay("machine-edit-overlay", &theme)
             .child(bezel_motion::dialog_in(
                 "machine-edit-dialog-in",
-                bezel_ui::popover::dialog_card(&super::super::design::palette(&theme))
+                super::super::design::dialog_card(&super::super::design::palette(&theme))
                     .id("machine-edit-dialog")
                     .w(px(520.))
                     .max_w_full()
@@ -266,7 +267,7 @@ impl SnapshotView {
                     .debug_selector(|| "machine-edit-dialog".into())
                     .flex()
                     .flex_col()
-                    .gap_3()
+                    .gap(px(crate::lattice::INSET))
                     .child(bezel_ui::popover::dialog_title(
                         &super::super::design::palette(&theme),
                         "Edit saved machine",
@@ -287,13 +288,9 @@ impl SnapshotView {
                             .child(status),
                     )
                     .children(picker.error.map(|error| {
-                        super::super::design::palette(&theme)
-                            .error_strip(error)
-                            .mt_0()
-                            .px_2()
-                            .py_1()
-                            .min_w_0()
-                            .w_full()
+                        super::super::design::dialog_strip(
+                            super::super::design::palette(&theme).error_strip(error),
+                        )
                     }))
                     .children(registry.and_then(|r| {
                         // Preserve message precedence; informational registry messages
@@ -303,72 +300,79 @@ impl SnapshotView {
                             .map(|message| div().child(message.clone()))
                             .or_else(|| {
                                 r.error.as_ref().map(|error| {
-                                    super::super::design::palette(&theme)
-                                        .error_strip(error.clone())
-                                        .mt_0()
-                                        .px_2()
-                                        .py_1()
-                                        .min_w_0()
-                                        .w_full()
+                                    super::super::design::dialog_strip(
+                                        super::super::design::palette(&theme)
+                                            .error_strip(error.clone()),
+                                    )
                                 })
                             })
                     }))
-                    .when(form.submitted.is_none(), |d| {
-                        d.child(
-                            controls::action_button(
-                                "machine-edit-save",
-                                Some("Save changes"),
-                                "Save changes",
-                                Icon::Check,
-                                ButtonStyle::Primary,
-                                &theme,
-                            )
-                            .track_focus(&form.save_focus)
-                            .tab_index(0)
-                            .focus_visible({
-                                let theme = theme.clone();
-                                move |style| {
-                                    style.border_color(super::super::design::palette(&theme).ring)
-                                }
-                            })
-                            .on_click(cx.listener(
-                                move |view, _, window, cx| {
-                                    view.save_machine_edit_identity(&save_identity, cx);
-                                    if let Some(form) =
-                                        view.picker.as_ref().and_then(|p| p.edit.as_ref())
-                                        && form.submitted.is_some()
-                                        && form.save_focus.is_focused(window)
-                                    {
-                                        form.cancel_focus.focus(window, cx);
-                                    }
-                                },
-                            )),
-                        )
-                    })
                     .child(
-                        controls::action_button(
-                            "machine-edit-cancel",
-                            Some(if saved { "Done" } else { "Cancel" }),
-                            "Close dialog",
-                            Icon::Close,
-                            ButtonStyle::Quiet,
-                            &theme,
-                        )
-                        .track_focus(&form.cancel_focus)
-                        .tab_index(0)
-                        .focus_visible({
-                            let theme = theme.clone();
-                            move |style| {
-                                style.border_color(super::super::design::palette(&theme).ring)
-                            }
-                        })
-                        .on_click(cx.listener(
-                            move |view, _, window, cx| {
-                                if view.machine_edit_identity_current(&cancel_identity) {
-                                    view.close_picker(window, cx);
-                                }
-                            },
-                        )),
+                        div()
+                            .flex()
+                            .justify_end()
+                            .gap(px(crate::lattice::GAP))
+                            .child(
+                                controls::action_button(
+                                    "machine-edit-cancel",
+                                    Some(if saved { "Done" } else { "Cancel" }),
+                                    "Close dialog",
+                                    Icon::Close,
+                                    ButtonStyle::Quiet,
+                                    &theme,
+                                )
+                                .track_focus(&form.cancel_focus)
+                                .tab_index(0)
+                                .focus_visible({
+                                    let theme = theme.clone();
+                                    move |style| {
+                                        style.border_color(
+                                            super::super::design::palette(&theme).ring,
+                                        )
+                                    }
+                                })
+                                .on_click(cx.listener(
+                                    move |view, _, window, cx| {
+                                        if view.machine_edit_identity_current(&cancel_identity) {
+                                            view.close_picker(window, cx);
+                                        }
+                                    },
+                                )),
+                            )
+                            .when(form.submitted.is_none(), |d| {
+                                d.child(
+                                    controls::action_button(
+                                        "machine-edit-save",
+                                        Some("Save changes"),
+                                        "Save changes",
+                                        Icon::Check,
+                                        ButtonStyle::Primary,
+                                        &theme,
+                                    )
+                                    .track_focus(&form.save_focus)
+                                    .tab_index(0)
+                                    .focus_visible({
+                                        let theme = theme.clone();
+                                        move |style| {
+                                            style.border_color(
+                                                super::super::design::palette(&theme).ring,
+                                            )
+                                        }
+                                    })
+                                    .on_click(cx.listener(
+                                        move |view, _, window, cx| {
+                                            view.save_machine_edit_identity(&save_identity, cx);
+                                            if let Some(form) =
+                                                view.picker.as_ref().and_then(|p| p.edit.as_ref())
+                                                && form.submitted.is_some()
+                                                && form.save_focus.is_focused(window)
+                                            {
+                                                form.cancel_focus.focus(window, cx);
+                                            }
+                                        },
+                                    )),
+                                )
+                            }),
                     ),
             ))
             .into_any_element()

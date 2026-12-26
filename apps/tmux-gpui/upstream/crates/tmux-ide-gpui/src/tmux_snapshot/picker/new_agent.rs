@@ -163,7 +163,7 @@ impl SnapshotView {
         let theme = self.theme();
         let submit = f.identity.clone();
         let cancel = f.identity.clone();
-        let mut choices = div().flex().gap_2();
+        let mut choices = div().flex().gap(px(crate::lattice::GAP));
         for (h, label, selected) in [
             (
                 Harness::Claude,
@@ -202,10 +202,11 @@ impl SnapshotView {
             .id("new-agent-form")
             .debug_selector(|| "new-agent-form".into())
             .size_full()
+            .p(px(crate::lattice::INSET))
             .overflow_hidden()
             .flex()
             .flex_col()
-            .gap_2()
+            .gap(px(crate::lattice::GAP))
             .child(div().child("New agent"))
             .child(div().child("Create a named agent in a new window of this session."))
             .child(f.name.clone())
@@ -214,7 +215,7 @@ impl SnapshotView {
             .child(
                 div()
                     .flex()
-                    .gap_2()
+                    .gap(px(crate::lattice::GAP))
                     .child(
                         crate::tmux_snapshot::controls::button(
                             "new-agent-submit",

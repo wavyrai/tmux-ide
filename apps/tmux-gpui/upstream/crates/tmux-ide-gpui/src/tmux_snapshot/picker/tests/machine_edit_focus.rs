@@ -37,7 +37,7 @@ fn footer_reverse_traversal_cancel_and_escape_preserve_terminal(cx: &mut TestApp
                     .edit
                     .as_ref()
                     .unwrap()
-                    .cancel_focus
+                    .save_focus
                     .is_focused(w)
             )
         })
@@ -52,12 +52,12 @@ fn footer_reverse_traversal_cancel_and_escape_preserve_terminal(cx: &mut TestApp
                     .edit
                     .as_ref()
                     .unwrap()
-                    .save_focus
+                    .cancel_focus
                     .is_focused(w)
             )
         })
     });
-    cx.simulate_keystrokes("tab enter");
+    cx.simulate_keystrokes("enter");
     cx.simulate_event(KeyUpEvent {
         layout: None,
         keystroke: Keystroke::parse("enter").unwrap(),
@@ -87,7 +87,7 @@ fn save_footer_activates_once_and_pending_skips_save_but_keeps_cancel(cx: &mut T
     });
     receiver.try_iter().for_each(drop);
     cx.simulate_input("Renamed");
-    cx.simulate_keystrokes("tab tab enter");
+    cx.simulate_keystrokes("tab tab tab enter");
     cx.simulate_event(KeyDownEvent {
         keystroke: Keystroke::parse("enter").unwrap(),
         is_held: true,

@@ -29,9 +29,10 @@ fn removal_footer_cycles_both_directions_and_cancel_restores_focus(cx: &mut Test
     });
     receiver.try_iter().for_each(drop);
     for (keys, confirm) in [
-        ("tab", true),
         ("tab", false),
         ("tab", true),
+        ("tab", false),
+        ("shift-tab", true),
         ("shift-tab", false),
     ] {
         cx.simulate_keystrokes(keys);
@@ -62,7 +63,7 @@ fn removal_footer_cycles_both_directions_and_cancel_restores_focus(cx: &mut Test
         w.draw(cx).clear(cx);
     });
     receiver.try_iter().for_each(drop);
-    cx.simulate_keystrokes("shift-tab");
+    cx.simulate_keystrokes("tab");
     cx.update(|w, cx| {
         view.read_with(cx, |v, _| {
             assert!(
@@ -91,7 +92,7 @@ fn removal_footer_waits_for_keyup_submits_once_and_pending_keeps_cancel(cx: &mut
         w.draw(cx).clear(cx);
     });
     receiver.try_iter().for_each(drop);
-    cx.simulate_keystrokes("tab enter");
+    cx.simulate_keystrokes("tab tab enter");
     cx.simulate_event(KeyDownEvent {
         keystroke: Keystroke::parse("enter").unwrap(),
         is_held: true,

@@ -19,9 +19,9 @@ use std::collections::BTreeMap;
 const EXCEPTIONS: [(&str, &str, usize, &str); 11] = [
     (
         "tmux_snapshot/pane_close.rs",
-        ".ml(px(22.))",
+        ".ml(px(ICON + crate::lattice::GAP))",
         2,
-        "text under the icon: the icon (14) plus GAP; written as that sum in #1028",
+        "text under the icon: the icon (14) plus GAP",
     ),
     (
         "tmux_snapshot/workspace_chrome.rs",

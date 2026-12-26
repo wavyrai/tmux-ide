@@ -33,7 +33,7 @@ fn direct_expand_uses_current_target_and_close_requires_confirmation(cx: &mut Te
     let card = cx.debug_bounds("pane-close-card").unwrap();
     assert_eq!(card.right(), close.right());
     assert_eq!(card.top(), close.top() + px(6. + 24. + 6.));
-    assert_eq!(card.size.width, px(300.));
+    assert_eq!(card.size.width, px(304.));
     // No scrim and no palette.
     view.read_with(cx, |view, _| assert!(view.picker.is_none()));
     assert!(cx.debug_bounds("commands-popover").is_none());

@@ -1,5 +1,7 @@
 //! Bounded catalog switcher. Labels are searchable display text, never command targets.
 pub(super) mod attention;
+#[cfg(feature = "visual-capture")]
+mod capture;
 pub(super) mod commands;
 mod fleet_servers;
 mod fonts;

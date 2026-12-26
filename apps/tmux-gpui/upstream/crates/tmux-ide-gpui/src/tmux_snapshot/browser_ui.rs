@@ -564,8 +564,8 @@ impl SnapshotView {
                             .debug_selector(|| "tmux-selected-title".into())
                             .flex_none()
                             .max_w(px(160.))
-                            .px_2()
-                            .py_1()
+                            .px(px(crate::lattice::GAP))
+                            .py(px(crate::lattice::TIGHT))
                             .truncate()
                             .children(super::design::ink_probe(|| "status-title".into()))
                             .child(title)
@@ -580,8 +580,8 @@ impl SnapshotView {
                         .flex_1()
                         .min_w_0()
                         .max_h(px(72.))
-                        .px_2()
-                        .py_1()
+                        .px(px(crate::lattice::GAP))
+                        .py(px(crate::lattice::TIGHT))
                         .children(super::design::ink_probe(|| "status-text".into()))
                         .child(div().w_full().child(status)),
                     Axis::Vertical,

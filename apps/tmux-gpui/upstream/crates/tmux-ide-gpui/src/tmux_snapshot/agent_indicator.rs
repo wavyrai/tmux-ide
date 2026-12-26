@@ -164,7 +164,7 @@ pub(super) fn last_known_words() -> String {
 fn pill(wash: Hsla, ink: u32, words: impl Into<SharedString>) -> Div {
     marked(ink, words)
         .debug_selector(|| "attention-pill".into())
-        .px(px(7.))
+        .px(px(crate::lattice::GAP))
         .rounded_full()
         .bg(wash)
 }
@@ -175,7 +175,7 @@ fn marked(ink: u32, words: impl Into<SharedString>) -> Div {
         .h(px(18.))
         .flex()
         .items_center()
-        .gap(px(4.))
+        .gap(px(crate::lattice::TIGHT))
         .text_color(rgb(ink))
         .text_size(px(bezel_theme::TextStyle::Caption.size()))
         .font_weight(FontWeight::SEMIBOLD)

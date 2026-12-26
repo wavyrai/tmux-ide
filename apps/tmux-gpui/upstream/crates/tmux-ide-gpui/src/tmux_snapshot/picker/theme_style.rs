@@ -17,14 +17,16 @@ pub(super) fn heading(view: &SnapshotView) -> AnyElement {
         .flex()
         .items_center()
         .justify_between()
-        .gap_3()
-        .pb_2()
+        .gap(px(crate::lattice::INSET))
+        .px(px(crate::lattice::GAP))
+        .pt(px(crate::lattice::SNUG))
+        .pb(px(crate::lattice::GAP))
         .child(
             div()
                 .min_w_0()
                 .flex()
                 .flex_col()
-                .gap_1()
+                .gap(px(crate::lattice::TIGHT))
                 .child(div().font_weight(FontWeight::SEMIBOLD).child("Appearance"))
                 .child(
                     div()
@@ -35,24 +37,28 @@ pub(super) fn heading(view: &SnapshotView) -> AnyElement {
                 ),
         )
         .child(
-            div().flex().gap_1().flex_shrink_0().children(
-                [
-                    theme.background,
-                    theme.foreground,
-                    theme.palette[1],
-                    theme.palette[2],
-                    theme.palette[4],
-                ]
-                .into_iter()
-                .map(|color| {
-                    div()
-                        .size(px(12.))
-                        .rounded(px(3.))
-                        .border_1()
-                        .border_color(rgb(theme.muted))
-                        .bg(rgb(color))
-                }),
-            ),
+            div()
+                .flex()
+                .gap(px(crate::lattice::TIGHT))
+                .flex_shrink_0()
+                .children(
+                    [
+                        theme.background,
+                        theme.foreground,
+                        theme.palette[1],
+                        theme.palette[2],
+                        theme.palette[4],
+                    ]
+                    .into_iter()
+                    .map(|color| {
+                        div()
+                            .size(px(12.))
+                            .rounded(px(3.))
+                            .border_1()
+                            .border_color(rgb(theme.muted))
+                            .bg(rgb(color))
+                    }),
+                ),
         )
         .into_any_element()
 }
@@ -78,10 +84,10 @@ pub(super) fn row(
         .aria_label(row.label.clone())
         .debug_selector(move || format!("picker-row-{index}"))
         .h(px(32.))
-        .px_2()
+        .px(px(crate::lattice::GAP))
         .flex()
         .items_center()
-        .gap_2()
+        .gap(px(crate::lattice::GAP))
         .text_color(if enabled { ink.text } else { ink.muted })
         .when(enabled, |item| {
             item.cursor_pointer()

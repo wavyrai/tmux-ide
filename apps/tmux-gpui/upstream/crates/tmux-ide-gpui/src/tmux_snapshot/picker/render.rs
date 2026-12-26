@@ -112,39 +112,56 @@ impl SnapshotView {
             .size_full()
             .flex()
             .flex_col()
-            .gap_1()
+            .gap(px(crate::lattice::TIGHT))
             .when(picker.mode == Mode::Commands, |panel| {
                 panel
-                    .children(
-                        self.developer_mode
-                            .note
-                            .map(|note| div().id("developer-mode-note").px_2().py_1().child(note)),
-                    )
-                    .children(
-                        self.cursor_motion
-                            .note
-                            .map(|note| div().id("cursor-motion-note").px_2().py_1().child(note)),
-                    )
+                    .children(self.developer_mode.note.map(|note| {
+                        div()
+                            .id("developer-mode-note")
+                            .px(px(crate::lattice::GAP))
+                            .py(px(crate::lattice::TIGHT))
+                            .child(note)
+                    }))
+                    .children(self.cursor_motion.note.map(|note| {
+                        div()
+                            .id("cursor-motion-note")
+                            .px(px(crate::lattice::GAP))
+                            .py(px(crate::lattice::TIGHT))
+                            .child(note)
+                    }))
             })
             .when(picker.mode == Mode::Theme, |panel| {
                 panel.child(theme_style::heading(self))
             })
             .when(picker.mode == Mode::Font, |panel| {
                 panel
-                    .child(div().px_2().py_1().child(format!(
-                        "Terminal font · {} · size {}",
-                        self.terminal_font.config.family, self.terminal_font.config.size
-                    )))
                     .child(
-                        div().text_color(ink.muted).child(
-                            self.terminal_font
-                                .note
-                                .unwrap_or("Automatic installed symbol fallbacks"),
-                        ),
+                        div()
+                            .px(px(crate::lattice::GAP))
+                            .py(px(crate::lattice::TIGHT))
+                            .child(format!(
+                                "Terminal font · {} · size {}",
+                                self.terminal_font.config.family, self.terminal_font.config.size
+                            )),
+                    )
+                    .child(
+                        div()
+                            .px(px(crate::lattice::GAP))
+                            .text_color(ink.muted)
+                            .child(
+                                self.terminal_font
+                                    .note
+                                    .unwrap_or("Automatic installed symbol fallbacks"),
+                            ),
                     )
             })
             .when(picker.mode.is_reference(), |panel| {
-                panel.child(div().px_2().py_1().child(reference::heading(picker.mode)))
+                panel.child(
+                    div()
+                        .px(px(crate::lattice::GAP))
+                        .py(px(crate::lattice::TIGHT))
+                        .child(reference::heading(picker.mode)),
+                )
             })
             .when(picker.mode == Mode::Commands, |panel| {
                 panel.child(section_heading(
@@ -162,7 +179,14 @@ impl SnapshotView {
                 picker.mode == Mode::Commands
                     && picker.pane_scope.is_none()
                     && self.browser_state.fleet.is_some(),
-                |panel| panel.child(div().px_2().py_1().child(self.palette_status())),
+                |panel| {
+                    panel.child(
+                        div()
+                            .px(px(crate::lattice::GAP))
+                            .py(px(crate::lattice::TIGHT))
+                            .child(self.palette_status()),
+                    )
+                },
             )
             .when(picker.mode == Mode::Navigation, |panel| {
                 panel.child(section_heading(
@@ -180,13 +204,28 @@ impl SnapshotView {
             && let Some(a) = &self.browser_state.appearance
             && let Some(error) = &a.error
         {
-            panel = panel.child(div().id("theme-picker-error").child(error.clone()));
+            panel = panel.child(
+                div()
+                    .id("theme-picker-error")
+                    .px(px(crate::lattice::GAP))
+                    .child(error.clone()),
+            );
         }
         if let Some(note) = picker.note {
-            panel = panel.child(div().id("command-picker-note").child(note));
+            panel = panel.child(
+                div()
+                    .id("command-picker-note")
+                    .px(px(crate::lattice::GAP))
+                    .child(note),
+            );
         }
         if let Some(error) = picker.error {
-            panel = panel.child(div().id("theme-command-error").child(error));
+            panel = panel.child(
+                div()
+                    .id("theme-command-error")
+                    .px(px(crate::lattice::GAP))
+                    .child(error),
+            );
         }
         let mut list = div()
             .id("picker-results")
@@ -282,7 +321,7 @@ impl SnapshotView {
                     })
                     .when(picker.mode == Mode::Font, |row| {
                         row.min_h(px(super::super::controls::CONTROL_HEIGHT))
-                            .flex().items_center().gap_2()
+                            .flex().items_center().gap(px(crate::lattice::GAP))
                             .child(div().size(px(16.)).flex_shrink_0().when(
                                 matches!(&target, Target::Font(super::super::terminal_font::Choice::Family(name)) if *name == self.terminal_font.config.family),
                                 |slot| slot.child(svg().path("icons/check.svg").size_full().text_color(rgb(theme.foreground))),
@@ -303,9 +342,11 @@ impl SnapshotView {
             panel.child(
                 div()
                     .debug_selector(|| "picker-key-hints".into())
-                    .pt_2()
+                    .px(px(crate::lattice::GAP))
+                    .pt(px(crate::lattice::GAP))
+                    .pb(px(crate::lattice::TIGHT))
                     .flex()
-                    .gap(px(14.))
+                    .gap(px(crate::lattice::INSET))
                     .children(
                         [("↑↓", "Browse"), ("↩", "Apply"), ("esc", "Close")]
                             .map(|(cap, label)| key_hint(&bezel, ink, cap, label)),
@@ -360,7 +401,7 @@ fn key_hint(
         .flex()
         .flex_row()
         .items_center()
-        .gap(px(5.))
+        .gap(px(crate::lattice::SNUG))
         .child(
             bezel_ui::popover::key_cap(bezel)
                 .font_family(bezel.font_mono.clone())

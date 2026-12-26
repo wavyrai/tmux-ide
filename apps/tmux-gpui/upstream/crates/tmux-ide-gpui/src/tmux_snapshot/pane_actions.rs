@@ -516,20 +516,15 @@ impl SnapshotView {
                         .max_w(px(320.))
                         .max_h(px(180.))
                         .overflow_y_scroll()
-                        .p_2()
-                        .gap_2()
+                        .p(px(crate::lattice::BLOCK))
+                        .gap(px(crate::lattice::GAP))
                         .text_size(px(12.))
                         .child(bezel_ui::popover::dialog_title(&bezel, "Rename pane"))
                         .child(input.clone())
                         .children(menu.error.map(|error| {
                             use bezel_ui::widgets::Status as _;
-                            bezel
-                                .error_strip(error)
+                            super::design::dialog_strip(bezel.error_strip(error))
                                 .debug_selector(|| "pane-name-error".into())
-                                .mt_0()
-                                .px_2()
-                                .py_1()
-                                .w_full()
                         }))
                         // Mac order: Cancel, then the default action, right-aligned.
                         .child(
@@ -537,7 +532,7 @@ impl SnapshotView {
                                 .flex()
                                 .flex_wrap()
                                 .justify_end()
-                                .gap_2()
+                                .gap(px(crate::lattice::GAP))
                                 .child(
                                     super::controls::button(
                                         "pane-actions-cancel",
