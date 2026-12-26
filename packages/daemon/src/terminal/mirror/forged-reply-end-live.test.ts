@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -278,10 +278,15 @@ describe("a program that prints the end of an ordinary reply", () => {
       nativeBootstrap: false,
       onEvent: (event) => events.push(event),
     });
-    await vi.waitFor(() => expect(events.some(({ type }) => type === "seed")).toBe(true));
+    await vi.waitFor(
+      () => expect(events.some(({ type }) => type === "seed" || type === "fault")).toBe(true),
+      { timeout: 10_000, interval: 10 },
+    );
+    expect(events.filter(({ type }) => type === "fault")).toEqual([]);
     events.length = 0;
     return { events, subscription };
   };
+  const leftMarker = () => tmux("show-options", "-pqv", "-t", "work", "@tmux_ide_read_operation");
 
   it("does not hold up the other panes for a user's slow hook", async () => {
     const silence = await neighbour();
@@ -355,6 +360,8 @@ describe("a program that prints the end of an ordinary reply", () => {
     await vi.waitFor(() => expect(exits).toHaveLength(1), { timeout: 10_000, interval: 10 });
     expect(performance.now() - from).toBeGreaterThan(4_500);
     expect(performance.now() - from).toBeLessThan(8_000);
+    // The read could not clean up; the pane must get its picture all the same.
+    expect(leftMarker()).not.toBe("");
     await retention.close();
     retention = await service.retainSession("work");
     const second = await open();
@@ -370,4 +377,44 @@ describe("a program that prints the end of an ordinary reply", () => {
     expect(BlindChannel.texts).toBe(1);
     expect(exits).toHaveLength(1);
   }, 60_000);
+
+  it("shows the pane again after a detach during a slow read", async () => {
+    BlindChannel.blind = true;
+    const first = await open();
+    tmux("set-hook", "-g", "after-capture-pane", "run-shell 'sleep 2'");
+    expect(first.subscription.requestStreamCut!(1_000)).toBe(true);
+    await vi.waitFor(() => expect(leftMarker()).not.toBe(""));
+    tmux("detach-client", "-s", "work");
+    await vi.waitFor(() => expect(exits).toHaveLength(1), { timeout: 5_000, interval: 10 });
+    await new Promise((resolve) => setTimeout(resolve, 2_500));
+    expect(leftMarker()).not.toBe("");
+    await retention.close();
+    retention = await service.retainSession("work");
+    await open();
+    expect(leftMarker()).toBe("");
+  }, 30_000);
+
+  it("shows the pane while another reader waits for a hook, and leaves its text alone", async () => {
+    tmux("send-keys", "-t", "work", "%end", "Enter");
+    await vi.waitFor(() => expect(tmux("capture-pane", "-p", "-t", "work")).toContain("LASTend"));
+    tmux("set-hook", "-g", "after-capture-pane", "run-shell 'sleep 2'");
+    const reader = spawn(
+      binary,
+      args(
+        ...["set-option", "-p", "-t", "work", "@tmux_ide_read_operation", "of-another-reader", ";"],
+        ...["capture-pane", "-p", "-t", "work"],
+      ),
+      { env: { ...process.env, HOME: root, TMUX: "" }, stdio: ["ignore", "pipe", "inherit"] },
+    );
+    let text = "";
+    reader.stdout.on("data", (data) => (text += String(data)));
+    const ended = new Promise<number | null>((resolve) => reader.once("close", resolve));
+    await vi.waitFor(() => expect(leftMarker()).toBe("of-another-reader"));
+    const from = performance.now();
+    await open();
+    expect(performance.now() - from).toBeLessThan(1_500);
+    expect(reader.exitCode).toBeNull();
+    expect(await ended).toBe(0);
+    expect(text).toMatch(/%exit\n%output %8 no\nLASTend\s*$/u);
+  }, 30_000);
 });
