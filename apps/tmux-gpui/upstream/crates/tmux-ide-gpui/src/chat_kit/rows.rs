@@ -297,7 +297,7 @@ impl Render for Row {
             .flex_none()
             .flex()
             .flex_col()
-            .pb(px(12.))
+            .pb(px(crate::lattice::INSET))
             .child(body)
             .child(
                 canvas(
@@ -323,8 +323,8 @@ pub(crate) fn bubble(theme: &Theme) -> Div {
     div()
         .self_end()
         .max_w(px(BUBBLE_MAX))
-        .px(px(11.))
-        .py(px(8.))
+        .px(px(crate::lattice::INSET))
+        .py(px(crate::lattice::GAP))
         .rounded(px(Theme::bubble_radius()))
         .bg(theme.surface_raised)
         .text_size(px(13.))
@@ -337,8 +337,8 @@ pub(crate) fn bubble(theme: &Theme) -> Div {
 pub(crate) fn thumbs(images: &[ImageRef], theme: &Theme) -> Div {
     div()
         .flex()
-        .gap(px(6.))
-        .mb(px(7.))
+        .gap(px(crate::lattice::SNUG))
+        .mb(px(crate::lattice::GAP))
         .children(images.iter().map(|image| thumb(image, theme)))
 }
 
@@ -379,7 +379,7 @@ pub(crate) fn notice_line(text: &str, theme: &Theme) -> Div {
         .w_full()
         .flex()
         .items_center()
-        .gap(px(10.))
+        .gap(px(crate::lattice::GAP))
         .text_size(px(11.5))
         .text_color(theme.text_muted)
         .child(rule())
@@ -387,7 +387,7 @@ pub(crate) fn notice_line(text: &str, theme: &Theme) -> Div {
             div()
                 .flex()
                 .items_center()
-                .gap(px(6.))
+                .gap(px(crate::lattice::SNUG))
                 .child(style::icon(
                     bezel_ui::icons::glyph::RefreshCw,
                     12.,

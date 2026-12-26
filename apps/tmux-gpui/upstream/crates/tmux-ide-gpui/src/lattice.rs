@@ -3,10 +3,6 @@
 //! `lattice/check.rs` rejects any other. The approved sizes are in
 //! [`size`]; other sizes, borders and the terminal's cell stay with their
 //! owners.
-#![cfg_attr(
-    not(test),
-    allow(dead_code, reason = "the screens move onto these names in #1028")
-)]
 
 /// An optical fix, and nothing else.
 pub(crate) const NUDGE: f32 = 2.;

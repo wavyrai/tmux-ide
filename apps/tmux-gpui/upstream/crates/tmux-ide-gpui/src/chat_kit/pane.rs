@@ -355,7 +355,7 @@ impl ChatPane {
             }),
         };
         div()
-            .pb(px(12.))
+            .pb(px(crate::lattice::INSET))
             .child(permission::card(
                 permission::Card {
                     permission: &request,
@@ -396,8 +396,8 @@ impl ChatPane {
             .id("chat-transcript")
             .flex_1()
             .min_h_0()
-            .px(px(16.))
-            .pt(px(14.))
+            .px(px(crate::lattice::BLOCK))
+            .pt(px(crate::lattice::BLOCK))
             .when(self.vm.away(), |t| t.opacity(0.55))
             // Upward input releases following; reaching the end takes it up again.
             .on_scroll_wheel(move |event, _, _| {
@@ -427,14 +427,14 @@ impl ChatPane {
             div()
                 .debug_selector(|| "chat-away-banner".into())
                 .flex_none()
-                .mx(px(12.))
-                .mt(px(10.))
-                .px(px(10.))
-                .py(px(8.))
+                .mx(px(crate::lattice::INSET))
+                .mt(px(crate::lattice::GAP))
+                .px(px(crate::lattice::INSET))
+                .py(px(crate::lattice::GAP))
                 .flex()
                 .items_center()
-                .gap(px(9.))
-                .rounded(px(8.))
+                .gap(px(crate::lattice::GAP))
+                .rounded(px(crate::lattice::size::ROW_RADIUS))
                 .bg(theme.surface_raised)
                 .border_1()
                 .border_color(theme.border)

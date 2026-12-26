@@ -1,7 +1,6 @@
 //! The spacing check (#1027): every padding, margin and gap in the app's
-//! source is a lattice name, an exception with a reason, or on `unmoved.txt`,
-//! the list of what #1028 still has to move. Both lists must match the source
-//! exactly, so new spacing fails and so does an entry that is fixed.
+//! source is a lattice name or an exception with a reason. The list must match
+//! the source exactly, so new spacing fails and so does an entry that is gone.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
 use super::source::{NAMES, app_files, violations};
@@ -12,11 +11,16 @@ use std::collections::BTreeMap;
 ///
 /// The other exceptions on #1026 aren't in the source yet, or ever; a value of
 /// 2 passes as `lattice::NUDGE`:
-/// - The warning icon in the close card, 2: 1 today, so on the list too.
 /// - The empty room at the bottom of Home's page, 64: Bezel's own.
 /// - Inside Bezel's text fields, warning strips, key caps and menu rows, 5, 6,
 ///   7 and 10: Bezel's own, fixed there.
-const EXCEPTIONS: [(&str, &str, usize, &str); 11] = [
+const EXCEPTIONS: [(&str, &str, usize, &str); 12] = [
+    (
+        "chat_kit/permission.rs",
+        ".mt(px(crate::lattice::size::BUTTON + crate::lattice::NUDGE))",
+        1,
+        "placement, not spacing: the menu starts under the button it opens from",
+    ),
     (
         "tmux_snapshot/pane_close.rs",
         ".ml(px(ICON + crate::lattice::GAP))",
@@ -88,29 +92,9 @@ const EXCEPTIONS: [(&str, &str, usize, &str); 11] = [
 
 type Counts = BTreeMap<(String, String), usize>;
 
-/// `unmoved.txt`: a file's path, then its spacing, one per line, with a count.
-fn unmoved() -> Counts {
-    let mut file = "";
-    let mut counts = Counts::new();
-    for line in include_str!("unmoved.txt").lines() {
-        if line.is_empty() || line.starts_with('#') {
-            continue;
-        }
-        let Some(entry) = line.strip_prefix("  ") else {
-            file = line;
-            continue;
-        };
-        let (count, spacing) = entry.split_once(' ').expect("a count, then the spacing");
-        let count = count.parse().expect("a count");
-        let twice = counts.insert((file.to_owned(), spacing.to_owned()), count);
-        assert_eq!(twice, None, "unmoved.txt lists {file} {spacing} twice");
-    }
-    counts
-}
-
 #[test]
 fn every_padding_margin_and_gap_is_a_lattice_name() {
-    let mut allowed = unmoved();
+    let mut allowed = Counts::new();
     for (file, spacing, count, _) in EXCEPTIONS {
         *allowed
             .entry((file.to_owned(), spacing.to_owned()))
@@ -141,9 +125,9 @@ fn every_padding_margin_and_gap_is_a_lattice_name() {
     }
     assert!(
         wrong.is_empty(),
-        "the app's spacing and its lists differ:\n{}\n\n\
+        "the app's spacing and its list differ:\n{}\n\n\
          new: write a name from src/lattice.rs, such as `px(lattice::GAP)`, in place of the value.\n\
-         fixed: lower or remove the entry in src/lattice/unmoved.txt or check.rs's EXCEPTIONS.",
+         fixed: lower or remove the entry in check.rs's EXCEPTIONS.",
         wrong.join("\n"),
     );
 }

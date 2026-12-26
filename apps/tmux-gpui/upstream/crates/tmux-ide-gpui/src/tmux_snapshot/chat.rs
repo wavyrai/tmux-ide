@@ -181,7 +181,7 @@ impl Panel for ChatPanel {
                 .debug_selector(|| "chat-header".into())
                 .flex()
                 .items_center()
-                .gap(px(bezel_theme::Theme::SPACE))
+                .gap(px(crate::lattice::GAP))
                 .flex_1()
                 .min_w_0()
                 .overflow_hidden()
