@@ -345,6 +345,7 @@ impl Local {
         self.agents.publish_filter(&mut state);
         self.published_preferences(&mut state);
         state.machines = Some(self.registry.publication());
+        state.service = self.service_seen(&state)?;
         self.publish_tabs(&mut state);
         state.session_history = self.navigation.publication(state.request, self.foreground);
         state.reconnect_attempt = (self.recovery.as_ref().map(reconnect::Recovery::attempt))
@@ -761,6 +762,7 @@ impl Local {
                 .chain(self.empty_open_wait())
                 .chain(self.sign_in_wait())
                 .chain(self.sources.catalog_recheck_wait())
+                .chain(self.catalog_lane_wait())
                 .chain(self.agents.wait())
                 .min()
             {

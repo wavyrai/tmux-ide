@@ -1,6 +1,6 @@
 //! Owned setup work has no UI-thread IO and no automatic daemon startup.
 use super::*;
-use crate::tmux_snapshot::browser::local_setup::{Phase, Setup};
+use crate::tmux_snapshot::browser::local_setup::{Phase, ServiceSeen, Setup};
 use std::sync::atomic::{AtomicBool, Ordering};
 struct Job {
     request: u64,
@@ -15,6 +15,9 @@ impl Drop for Job {
 #[derive(Default)]
 pub(super) struct Gate {
     job: Option<Job>,
+    /// Tests: the home to inspect, whatever the record's path.
+    #[cfg(test)]
+    home: Option<PathBuf>,
 }
 fn home_for(record: &std::path::Path) -> Option<PathBuf> {
     // Managed production setup must not start a personal daemon for an isolated
@@ -41,7 +44,10 @@ impl Gate {
         if self.job.is_some() {
             return Ok(false);
         }
-        let Some(home) = home_for(record) else {
+        let home = home_for(record);
+        #[cfg(test)]
+        let home = home.or_else(|| self.home.clone());
+        let Some(home) = home else {
             return Ok(false);
         };
         self.start_home(request, home, run)
@@ -115,6 +121,13 @@ impl Owner {
         }
         owner.setup.start(request, record, run)
     }
+    fn setup_running(&self) -> Result<bool, Error> {
+        let owner = self
+            .0
+            .lock()
+            .map_err(|_| Error::Invalid("native owner closed"))?;
+        Ok(owner.setup.job.is_some())
+    }
     fn setup_poll(&self) -> Result<Option<(u64, Option<Phase>)>, Error> {
         let mut owner = self
             .0
@@ -139,10 +152,36 @@ impl Local {
             && self.foreground
             && let Some(record) = &self.local_record
         {
-            self.sources
+            let started = self
+                .sources
                 .setup_start(self.state.request, record, false)?;
+            if started {
+                // The setup guide shows that this check runs.
+                self.publish()?;
+            }
         }
         Ok(())
+    }
+    /// What is known of this Mac's background service while Home is stopped,
+    /// for the setup guide (#1081).
+    pub(in crate::tmux_snapshot) fn service_seen(
+        &self,
+        state: &State,
+    ) -> Result<ServiceSeen, Error> {
+        let answered = if self.machine_id == "local" {
+            // A stopped Home keeps the identity of the last list it read;
+            // each new search for the daemon forgets it.
+            self.catalog_identity.is_some() || self.home.refused()
+        } else {
+            state.machines.as_ref().is_some_and(|m| m.available)
+        };
+        Ok(if answered {
+            ServiceSeen::Answered
+        } else if self.sources.setup_running()? {
+            ServiceSeen::Checking
+        } else {
+            ServiceSeen::Silent
+        })
     }
     pub(in crate::tmux_snapshot) fn start_local_setup(
         &mut self,

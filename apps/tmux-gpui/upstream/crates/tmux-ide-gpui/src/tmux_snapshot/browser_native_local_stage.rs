@@ -112,8 +112,9 @@ impl Stage {
                 operation_id: *operation_id,
                 display_name: name.clone(),
             },
-            Self::LocalCatalog { proof, .. } => CatalogAction::LocalSessionCatalog {
+            Self::LocalCatalog { proof, receipt } => CatalogAction::LocalSessionCatalog {
                 proof: proof.clone(),
+                live_session_id: receipt.live_session_id.clone(),
             },
             Self::Preferences { change } => CatalogAction::FleetPreferences {
                 change: change.clone(),

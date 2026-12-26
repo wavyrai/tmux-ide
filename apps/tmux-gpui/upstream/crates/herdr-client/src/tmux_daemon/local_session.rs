@@ -1,10 +1,17 @@
 //! Single-use local default-server creation. A remote owner cannot mint this proof.
-use super::{CreatedSession, Error, LocalDaemon, LocalOwnerStamp, ServerRegistration};
+use super::{
+    CreatedSession, Error, FleetCatalog, LocalDaemon, LocalOwnerStamp, ServerRegistration,
+    owner::Owner,
+};
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
 };
+use std::time::{Duration, Instant};
 use uuid::Uuid;
+/// How long a created session may take to be listed, and how often to look.
+const LISTED_WITHIN: Duration = Duration::from_secs(5);
+const LOOK_EVERY: Duration = Duration::from_millis(250);
 #[derive(Clone)]
 pub struct LocalSessionProof {
     owner: LocalOwnerStamp,
@@ -83,7 +90,7 @@ impl LocalDaemon {
                     ("X-Tmux-Ide-Operation-Id", &operation),
                     ("X-Tmux-Ide-Host-Client-Id", &principal),
                 ],
-                std::time::Duration::from_secs(10),
+                Duration::from_secs(10),
             )
             .and_then(|bytes| {
                 current(cancelled)?;
@@ -105,6 +112,43 @@ impl LocalDaemon {
         }
         self.verify_current()
     }
+}
+impl Owner {
+    /// The catalog after a create, once it lists the created session. The
+    /// daemon can list the new tmux server as offline for a moment: with a
+    /// socket file left behind it looks for an offline server at most once a
+    /// second (#1084). Only reads; the caller judges what the last one says.
+    pub(super) fn created_session_catalog(
+        &self,
+        proof: &LocalSessionProof,
+        live_session_id: Option<&str>,
+        cancelled: &Arc<AtomicBool>,
+    ) -> Result<FleetCatalog, Error> {
+        let local = self.local()?;
+        let deadline = Instant::now() + LISTED_WITHIN;
+        loop {
+            local.verify_local_session_owner(proof)?;
+            let result = self.fleet_catalog(cancelled);
+            let early = match (&result, live_session_id) {
+                (Ok(catalog), Some(live)) => !lists(catalog, live),
+                (Err(Error::ServerChanged), _) => true,
+                _ => false,
+            };
+            if !early || Instant::now() >= deadline {
+                local.verify_local_session_owner(proof)?;
+                return result;
+            }
+            // The next read finds out first whether it was cancelled.
+            std::thread::sleep(LOOK_EVERY);
+        }
+    }
+}
+fn lists(catalog: &FleetCatalog, live: &str) -> bool {
+    catalog
+        .sessions
+        .iter()
+        .flat_map(|group| &group.sessions)
+        .any(|session| session.live_session_id == live)
 }
 fn parse(bytes: &[u8], operation_id: Uuid, generation: &str) -> Result<CreatedSession, Error> {
     if bytes.len() > 256 * 1024 {

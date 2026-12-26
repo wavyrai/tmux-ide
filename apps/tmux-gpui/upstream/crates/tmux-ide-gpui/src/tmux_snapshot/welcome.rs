@@ -10,7 +10,7 @@
 //! preferences (gpui-developer.json, the terminal font). The guide shows by
 //! itself only to someone who never had that file.
 use super::{SnapshotView, browser, browser_ui::Selection};
-use browser::local_setup::Phase;
+use browser::local_setup::{Phase, ServiceSeen};
 use gpui::{prelude::*, *};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -149,12 +149,19 @@ pub(super) fn decide(
 }
 
 /// Where the welcome is: setting up (with the setup's phase), set up (with
-/// the sessions already there), or waiting for Home.
+/// the sessions already there), waiting for Home while a check runs, or
+/// stopped with no check running (#1081).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Stage {
     Setup(Phase),
-    Ready { sessions: usize },
+    Ready {
+        sessions: usize,
+    },
     Waiting,
+    /// Home stopped, and this Mac's service had answered.
+    Answered,
+    /// Home stopped, and this Mac's service did not answer.
+    Silent,
 }
 pub(super) fn stage(state: &browser::State, connected: bool) -> Stage {
     match state.local_setup.as_ref().filter(|_| connected) {
@@ -162,7 +169,13 @@ pub(super) fn stage(state: &browser::State, connected: bool) -> Stage {
         None if connected && state.home_phase == browser::HomePhase::Live => Stage::Ready {
             sessions: known_sessions(state).len(),
         },
-        None => Stage::Waiting,
+        None if state.home_phase == browser::HomePhase::Loading => Stage::Waiting,
+        None if !connected => Stage::Silent,
+        None => match state.service {
+            ServiceSeen::Checking => Stage::Waiting,
+            ServiceSeen::Answered => Stage::Answered,
+            ServiceSeen::Silent => Stage::Silent,
+        },
     }
 }
 
@@ -293,6 +306,7 @@ pub(super) fn lines(
             "Not recognized",
         ),
         Stage::Waiting => line(Mark::Pending, CLI_TITLE, None, "Checking…"),
+        Stage::Silent => line(Mark::Pending, CLI_TITLE, None, "Not checked"),
         _ => line(Mark::Done, CLI_TITLE, None, "Installed"),
     };
     let service = match stage {
@@ -329,7 +343,15 @@ pub(super) fn lines(
             Some(SERVICE_DETAIL),
             "Not running",
         ),
-        Stage::Ready { .. } => line(Mark::Done, SERVICE_TITLE, Some(SERVICE_DETAIL), "Running"),
+        Stage::Ready { .. } | Stage::Answered => {
+            line(Mark::Done, SERVICE_TITLE, Some(SERVICE_DETAIL), "Running")
+        }
+        Stage::Silent => line(
+            Mark::Pending,
+            SERVICE_TITLE,
+            Some(SERVICE_DETAIL),
+            "Not answering",
+        ),
         Stage::Waiting => line(
             Mark::Pending,
             SERVICE_TITLE,
@@ -407,7 +429,7 @@ pub(super) fn buttons(stage: Stage) -> Option<(Option<Button>, Button)> {
             Some(button("Check again", Act::CheckAgain)),
             button("Copy update command", Act::CopyUpdate),
         ),
-        Stage::Ready { .. } | Stage::Waiting => return None,
+        Stage::Ready { .. } | Stage::Waiting | Stage::Answered | Stage::Silent => return None,
     })
 }
 /// Setup can't finish here without the user (it failed, or the tool is
