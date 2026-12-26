@@ -529,7 +529,7 @@ fn a_narrow_home_cuts_no_state_and_keeps_its_header_on_one_line(cx: &mut TestApp
     // The least window, one with the sidebar, and one whose sidebar leaves
     // Home the least it may.
     for (width, sidebar) in [(640., 275.), (900., 275.), (1200., 275.), (900., 520.)] {
-        view.update(cx, |view, _| view.sidebar_resize.set_for_test(sidebar));
+        view.update(cx, |view, _| view.sidebar_resize.set_width(sidebar));
         cx.simulate_resize(size(px(width), px(900.)));
         cx.update(|window, cx| window.draw(cx).clear(cx));
         let at = format!("{width} with {sidebar}");

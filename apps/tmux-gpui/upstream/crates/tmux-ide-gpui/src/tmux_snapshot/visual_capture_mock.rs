@@ -107,6 +107,38 @@ pub(super) fn with_mock_fleet(mut state: browser::State) -> Result<browser::Stat
     Ok(state)
 }
 
+/// `+words`: the open project's agents under names that don't say which agent
+/// each is: a long title that needs input, an idle title and a chat.
+pub(super) fn with_mock_words(mut state: browser::State) -> Result<browser::State> {
+    let agent = |pane: &str, name: &str, harness: &str, status: &str, chat: bool| {
+        let mut row = serde_json::json!({"key": pane, "sessionId": "session-a", "paneId": pane,
+            "name": name, "sessionLabel": "x", "harness": harness, "status": status,
+            "attention": status == "BLOCKED", "available": true});
+        if chat {
+            row["chat"] = serde_json::json!({ "statusText": null });
+        }
+        row
+    };
+    state.workspace_agents = Some(serde_json::from_value(serde_json::json!({
+        "sessionId": "session-a", "revision": 1, "phase": "live",
+        "rows": [
+            agent("pane-claude", "Claude", "claude-code", "BLOCKED", false),
+            agent("pane-shell", "Codex", "codex", "IDLE", false),
+            agent("pane-release", "Release notes", "claude-code", "WORKING", true),
+        ],
+        "observedSessions": 1, "totalSessions": 1, "truncatedSessions": 0,
+        "truncatedRows": 0, "note": null
+    }))?);
+    for pane in &mut state.panes {
+        match pane.id.as_str() {
+            "pane-claude" => pane.label = "Rate limiting for the upload route".into(),
+            "pane-shell" => pane.label = "Session cookies".into(),
+            _ => {}
+        }
+    }
+    Ok(state)
+}
+
 /// One run of text in an ANSI colour (None: the default foreground).
 type Run<'a> = (&'a str, Option<u8>, bool);
 

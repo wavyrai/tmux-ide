@@ -55,8 +55,8 @@ impl Resize {
             ..Self::default()
         }
     }
-    #[cfg(test)]
-    pub(in crate::tmux_snapshot) fn set_for_test(&mut self, width: f32) {
+    #[cfg(any(test, feature = "visual-capture"))]
+    pub(in crate::tmux_snapshot) fn set_width(&mut self, width: f32) {
         self.width = width;
     }
     /// Whether the edge is being dragged: tmux is resized once, on release.

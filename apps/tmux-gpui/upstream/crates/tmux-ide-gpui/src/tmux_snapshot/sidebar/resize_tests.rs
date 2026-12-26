@@ -129,7 +129,7 @@ fn dragging_the_edge_resizes_tmux_once_and_is_remembered(cx: &mut TestAppContext
 fn a_narrow_window_clamps_the_width_shown_not_the_one_saved(cx: &mut TestAppContext) {
     let (sender, _receiver) = mpsc::sync_channel(256);
     let (view, cx) = cx.add_window_view(|window, cx| make_view(window, cx, sender));
-    view.update(cx, |view, _| view.sidebar_resize.set_for_test(500.));
+    view.update(cx, |view, _| view.sidebar_resize.set_width(500.));
     for (window, width) in [(1200., 500.), (700., 380.), (1200., 500.)] {
         cx.simulate_resize(size(px(window), px(700.)));
         assert_eq!(sidebar(cx), width, "{window}");

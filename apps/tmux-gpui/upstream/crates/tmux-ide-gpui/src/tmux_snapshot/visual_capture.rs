@@ -577,6 +577,17 @@ fn capture_theme(cx: &mut VisualTestAppContext, dir: &Path, id: &str) -> Result<
     } else {
         state
     };
+    // `+words`: the mock's agents where the sidebar says which each is
+    // (#1028): a long title that waits, an idle one and a chat.
+    let state = if extras.contains(&"words") {
+        mock::with_mock_words(state)?
+    } else {
+        state
+    };
+    // `+sb<N>`: the sidebar N pt wide.
+    let sidebar_width = (extras.iter())
+        .find_map(|extra| extra.strip_prefix("sb")?.parse::<f32>().ok())
+        .unwrap_or(crate::lattice::size::SIDEBAR);
     let state = if owner {
         with_owner_split(state, COLS, ROWS)?
     } else {
@@ -761,6 +772,7 @@ fn capture_theme(cx: &mut VisualTestAppContext, dir: &Path, id: &str) -> Result<
                     if chat_pane {
                         view.chat.test_source = Some(super::chat::capture::source());
                     }
+                    view.sidebar_resize.set_width(sidebar_width);
                     // `+sidebar` keeps Home's sidebar (#746).
                     view.sidebar_hidden = (home_b && !with_sidebar) || nosidebar;
                     if welcome || welcome_existing || whats_new {
