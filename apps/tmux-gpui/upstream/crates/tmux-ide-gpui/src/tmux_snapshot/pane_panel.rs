@@ -69,6 +69,11 @@ pub(in crate::tmux_snapshot) trait Panel {
     /// change that starts in the body (a click, a scroll, a key) notifies
     /// the body's entity instead.
     fn sync(&mut self, state: &browser::State, theme: &Theme, cx: &mut App) -> bool;
+    /// Whether surfaces have outlines (Increase Contrast). True when the body
+    /// must draw afresh for it.
+    fn outline(&mut self, _: bool, _: &mut App) -> bool {
+        false
+    }
     /// The body: its own entity, drawn inside the host's opaque shell.
     fn body(&self) -> AnyView;
     /// The pane header's contents, in place of the default title.
@@ -345,10 +350,10 @@ impl SnapshotView {
         for pane in gone {
             self.panels.open.remove(&pane);
         }
-        let theme = self.theme();
+        let (theme, outlines) = (self.theme(), self.outlines());
         let mut fresh = Vec::new();
         for (pane, panel) in &mut self.panels.open {
-            if panel.sync(&self.browser_state, &theme, cx) {
+            if panel.outline(outlines, cx) | panel.sync(&self.browser_state, &theme, cx) {
                 fresh.push(pane.clone());
             }
         }

@@ -8,7 +8,6 @@ use super::{
     permission::OnClick,
     style::{self, Button},
 };
-use bezel_theme::Theme;
 use bezel_ui::icons::{Icon, glyph};
 use gpui::{prelude::*, *};
 
@@ -19,7 +18,7 @@ pub(crate) struct Handlers {
     pub copy: OnClick,
 }
 
-pub(crate) fn body(vm: &ViewModel, missing: &Missing, on: Handlers, theme: &Theme) -> Div {
+pub(crate) fn body(vm: &ViewModel, missing: &Missing, on: Handlers, theme: &style::Look) -> Div {
     let agent = &vm.agent.name;
     let machine = &vm.machine.name;
     let found = missing
@@ -71,8 +70,6 @@ pub(crate) fn body(vm: &ViewModel, missing: &Missing, on: Handlers, theme: &Them
             div()
                 .size(px(44.))
                 .rounded(px(11.))
-                .border_1()
-                .border_color(theme.border_strong)
                 .bg(theme.surface)
                 .flex()
                 .items_center()
@@ -106,8 +103,7 @@ pub(crate) fn body(vm: &ViewModel, missing: &Missing, on: Handlers, theme: &Them
                 .flex()
                 .flex_col()
                 .rounded(px(crate::lattice::size::ROW_RADIUS))
-                .border_1()
-                .border_color(theme.border)
+                .bg(theme.surface)
                 .text_size(px(12.))
                 .children(found),
         )
@@ -121,8 +117,6 @@ pub(crate) fn body(vm: &ViewModel, missing: &Missing, on: Handlers, theme: &Them
                 .px(px(crate::lattice::INSET))
                 .py(px(crate::lattice::GAP))
                 .rounded(px(crate::lattice::size::ROW_RADIUS))
-                .border_1()
-                .border_color(theme.border)
                 .bg(theme.surface)
                 .font_family(style::MONO)
                 .text_size(px(12.))

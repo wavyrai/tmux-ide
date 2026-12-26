@@ -62,6 +62,8 @@ pub(crate) struct ChatPane {
     /// pane's (#925). Every surface that shows the pane's own background
     /// draws with it. `None` in the gallery: the theme's terminal background.
     fill: Option<Hsla>,
+    /// Whether its surfaces have outlines: with Increase Contrast.
+    outlined: bool,
     /// The background the pane's last render painted, for the tests.
     #[cfg(test)]
     pub(crate) painted: Option<Hsla>,
@@ -117,6 +119,7 @@ impl ChatPane {
             _field: subscription,
             unsent: None,
             fill: None,
+            outlined: false,
             #[cfg(test)]
             painted: None,
             renders: 0,
@@ -214,15 +217,21 @@ impl ChatPane {
         changed
     }
 
+    /// Whether surfaces have outlines. Returns whether that changed.
+    pub(crate) fn set_outlined(&mut self, outlined: bool) -> bool {
+        std::mem::replace(&mut self.outlined, outlined) != outlined
+    }
+
     pub(crate) fn fill(&self) -> Option<Hsla> {
         self.fill
     }
 
     /// The window's palette, with the pane's background as its card fill.
-    fn theme(&self, cx: &App) -> bezel_theme::Theme {
+    fn theme(&self, cx: &App) -> style::Look {
         let mut theme = style::theme(cx);
+        theme.high = self.outlined;
         if let Some(fill) = self.fill {
-            theme.terminal_bg = fill;
+            theme.theme.terminal_bg = fill;
         }
         theme
     }
@@ -355,6 +364,7 @@ impl ChatPane {
             }),
         };
         div()
+            .px(px(crate::lattice::BLOCK))
             .pb(px(crate::lattice::INSET))
             .child(permission::card(
                 permission::Card {
@@ -396,7 +406,8 @@ impl ChatPane {
             .id("chat-transcript")
             .flex_1()
             .min_h_0()
-            .px(px(crate::lattice::BLOCK))
+            // Each row keeps its own sides, so a step's hover fill can stand
+            // out past the text.
             .pt(px(crate::lattice::BLOCK))
             .when(self.vm.away(), |t| t.opacity(0.55))
             // Upward input releases following; reaching the end takes it up again.
@@ -418,16 +429,17 @@ impl ChatPane {
             .into_any_element()
     }
 
-    fn banner(&self, theme: &bezel_theme::Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn banner(&self, theme: &style::Look, cx: &mut Context<Self>) -> Option<AnyElement> {
         let model::Link::Away { attempt, next_in } = self.vm.link else {
             return None;
         };
         let machine = self.vm.machine.name.clone();
         Some(
-            div()
+            theme
+                .outlined(div())
                 .debug_selector(|| "chat-away-banner".into())
                 .flex_none()
-                .mx(px(crate::lattice::INSET))
+                .mx(px(crate::lattice::BLOCK))
                 .mt(px(crate::lattice::GAP))
                 .px(px(crate::lattice::INSET))
                 .py(px(crate::lattice::GAP))
@@ -436,8 +448,6 @@ impl ChatPane {
                 .gap(px(crate::lattice::GAP))
                 .rounded(px(crate::lattice::size::ROW_RADIUS))
                 .bg(theme.surface_raised)
-                .border_1()
-                .border_color(theme.border)
                 .text_size(px(12.))
                 .text_color(theme.text_muted)
                 .child(style::spinner(theme))
@@ -460,7 +470,7 @@ impl ChatPane {
         )
     }
 
-    fn composer(&self, theme: &bezel_theme::Theme, cx: &mut Context<Self>) -> AnyElement {
+    fn composer(&self, theme: &style::Look, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let this = cx.entity();
         let handlers = composer::Handlers {
             primary: Rc::new({
@@ -493,6 +503,7 @@ impl ChatPane {
                 },
                 notice: self.shows_unsent(cx),
                 off: self.vm.away(),
+                focused: self.field.focus_handle(cx).is_focused(window),
                 narrow: self.narrow.get(),
             },
             handlers,
@@ -555,9 +566,9 @@ impl Render for ChatPane {
             Install::Missing(missing) => self.not_installed(&missing.clone(), cx),
             Install::Found => self.transcript(cx),
         };
-        let composer = matches!(self.vm.install, Install::Found).then(|| self.composer(&theme, cx));
+        let composer =
+            matches!(self.vm.install, Install::Found).then(|| self.composer(&theme, window, cx));
         let banner = self.banner(&theme, cx);
-        let _ = window;
         div()
             .key_context(keys::CONTEXT)
             .relative()

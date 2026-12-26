@@ -56,34 +56,33 @@ pub(in crate::tmux_snapshot) fn dialog_note(theme: &Theme, words: impl Into<Shar
 }
 
 /// Bezel's menu row, whose highlight is a fill alone, as in the sidebar; its
-/// outline stays with Increase Contrast (#1028).
+/// outline stays with Increase Contrast (#1028), `SnapshotView::outlines`.
 pub(in crate::tmux_snapshot) fn menu_row(
     bezel: &bezel_theme::Theme,
     lit: bool,
-    contrast: crate::contrast::Contrast,
+    outlined: bool,
 ) -> Div {
     let row = bezel_ui::popover::menu_row(bezel, lit, None);
-    match contrast {
-        crate::contrast::Contrast::High => row,
-        _ => row.shadow(Vec::new()),
+    match outlined {
+        true => row,
+        false => row.shadow(Vec::new()),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::contrast::Contrast;
     use core::prelude::v1::test;
 
     #[test]
     fn a_lit_menu_row_is_outlined_only_under_increase_contrast() {
         let bezel = palette(&Theme::default());
-        let outline = |contrast| {
-            let mut row = menu_row(&bezel, true, contrast);
+        let outline = |outlined| {
+            let mut row = menu_row(&bezel, true, outlined);
             assert!(row.style().background.is_some());
             row.style().box_shadow.clone().unwrap_or_default().len()
         };
-        assert_eq!(outline(Contrast::Standard), 0);
-        assert!(outline(Contrast::High) > 0);
+        assert_eq!(outline(false), 0);
+        assert!(outline(true) > 0);
     }
 }

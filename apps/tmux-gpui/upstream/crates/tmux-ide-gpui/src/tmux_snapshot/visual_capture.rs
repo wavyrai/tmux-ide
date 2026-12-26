@@ -609,8 +609,8 @@ fn capture_theme(cx: &mut VisualTestAppContext, dir: &Path, id: &str) -> Result<
     // and `+interrupted` pick the chat's state, else it streams (#929).
     let chat_pane = extras.contains(&"chat");
     if chat_pane {
-        state = super::chat::capture::with_chat(state, !extras.contains(&"rest"));
         let scene = super::chat::capture::scene(&extras);
+        state = super::chat::capture::with_chat(state, !extras.contains(&"rest"), scene);
         cx.update(|cx| super::chat::capture::install(scene, cx));
     }
     // `+picker`: pane-b shows the new-pane picker, selected (#922, #929).
@@ -917,7 +917,11 @@ fn capture_theme(cx: &mut VisualTestAppContext, dir: &Path, id: &str) -> Result<
                 };
                 // The split selects pane-b again; `+rest` keeps the chat resting.
                 let state = match chat_pane {
-                    true => super::chat::capture::with_chat(state, !extras.contains(&"rest")),
+                    true => super::chat::capture::with_chat(
+                        state,
+                        !extras.contains(&"rest"),
+                        super::chat::capture::scene(&extras),
+                    ),
                     false => state,
                 };
                 view.frame = state.frame.clone();
@@ -944,6 +948,19 @@ fn capture_theme(cx: &mut VisualTestAppContext, dir: &Path, id: &str) -> Result<
                 );
             }
         });
+    }
+    // `+typing`: the message box holds the keyboard (#1028).
+    if extras.contains(&"typing")
+        && let Some(view) = root.borrow().clone()
+    {
+        cx.update_window(handle.into(), |_, window, cx| {
+            if let Some(field) = view.read(cx).panel_focus("pane-b", cx) {
+                window.focus(&field, cx);
+            }
+            window.refresh();
+        })?;
+        cx.run_until_parked();
+        cx.update_window(handle.into(), |_, window, _| window.refresh())?;
     }
     if dialogs::any(&extras)
         && let Some(view) = root.borrow().clone()

@@ -265,3 +265,64 @@ fn a_little_context_shows_as_a_dot_in_the_meter(cx: &mut TestAppContext) {
         );
     }
 }
+
+/// #1028: the message box, the cards and the text share one left and one
+/// right edge; a step's words start there too, inside its hover fill.
+#[gpui::test]
+fn the_box_the_cards_and_the_text_share_their_edges(cx: &mut TestAppContext) {
+    for width in WIDTHS {
+        let (_, mut window) = pane_at(cx, permission(), width);
+        let mut sides = |part: &'static str| {
+            let bounds = window
+                .debug_bounds(part)
+                .unwrap_or_else(|| panic!("at {width}: no {part}"));
+            (f32::from(bounds.left()), width - f32::from(bounds.right()))
+        };
+        let edge = crate::lattice::BLOCK;
+        assert_eq!(sides("chat-composer"), (edge, edge), "at {width}");
+        assert_eq!(sides("chat-permission"), (edge, edge), "at {width}");
+        let inside = crate::lattice::GAP;
+        assert_eq!(
+            sides("chat-step"),
+            (edge - inside, edge - inside),
+            "at {width}"
+        );
+    }
+}
+
+/// #1028: the card, its command and Deny are fills or words alone, and get
+/// outlines with Increase Contrast.
+#[gpui::test]
+fn surfaces_are_outlined_only_under_increase_contrast(cx: &mut TestAppContext) {
+    use crate::chat_kit::{permission, style};
+    use std::rc::Rc;
+    cx.update(|cx| {
+        style::install_theme(cx);
+        let mut look = style::theme(cx);
+        for high in [false, true] {
+            look.high = high;
+            let outlined = |style: &StyleRefinement| style.border_widths.top.is_some();
+            let request = fixtures::state(2).permission.unwrap();
+            let mut card = permission::card(
+                permission::Card {
+                    permission: &request,
+                    away: None,
+                    held: None,
+                    always: false,
+                    more_open: false,
+                },
+                permission::Handlers {
+                    toggle_always: Rc::new(|_, _| {}),
+                    toggle_more: Rc::new(|_, _| {}),
+                    answer: Rc::new(|_, _, _| {}),
+                },
+                &look,
+            );
+            assert!(card.style().background.is_some());
+            assert_eq!(outlined(card.style()), high, "the card");
+            let mut deny = style::button("deny", style::Button::Plain, "Deny", &look);
+            assert_eq!(outlined(deny.style()), high, "Deny");
+            assert_eq!(outlined(look.outlined(div()).style()), high);
+        }
+    });
+}

@@ -1,6 +1,7 @@
 // Contains code adapted from crates/gui/src/view/component/composer.rs (MIT, Copyright (c) 2026 clearloop). See apps/tmux-gpui/THIRD_PARTY_NOTICES.md.
 //! The composer: the field, the pictures waiting to go with the message, and
 //! the main button, which is Send, Stop or Resume (#895 decisions 7 and 9).
+use super::style::Look;
 use super::{
     model::Primary,
     permission::OnClick,
@@ -77,12 +78,14 @@ pub(crate) struct Composer<'a> {
     pub notice: bool,
     /// The machine is away: the field is dimmed and nothing sends.
     pub off: bool,
+    /// The field holds the keyboard: the box wears the focus ring.
+    pub focused: bool,
     /// The pane is under 440 px: the buttons keep only their icon and the
     /// hint goes (#929 C2).
     pub narrow: bool,
 }
 
-pub(crate) fn view(composer: Composer, on: Handlers, theme: &Theme) -> Div {
+pub(crate) fn view(composer: Composer, on: Handlers, theme: &Look) -> Div {
     let Composer {
         field,
         attachments,
@@ -90,6 +93,7 @@ pub(crate) fn view(composer: Composer, on: Handlers, theme: &Theme) -> Div {
         hint,
         notice,
         off,
+        focused,
         narrow,
     } = composer;
     let Handlers {
@@ -145,8 +149,8 @@ pub(crate) fn view(composer: Composer, on: Handlers, theme: &Theme) -> Div {
         .child(primary_button(primary, press, narrow, theme));
     div()
         .flex_none()
-        .px(px(crate::lattice::INSET))
-        .pb(px(crate::lattice::INSET))
+        .px(px(crate::lattice::BLOCK))
+        .pb(px(crate::lattice::BLOCK))
         .child(
             div()
                 .debug_selector(|| "chat-composer".into())
@@ -158,8 +162,13 @@ pub(crate) fn view(composer: Composer, on: Handlers, theme: &Theme) -> Div {
                 .py(px(crate::lattice::GAP))
                 .rounded(px(crate::lattice::size::CARD_RADIUS))
                 .bg(theme.surface)
+                // Always there, so focus never moves the text.
                 .border_1()
-                .border_color(theme.border_strong)
+                .border_color(match (focused, theme.high) {
+                    (true, _) => theme.ring,
+                    (false, true) => theme.border_strong,
+                    (false, false) => transparent_black(),
+                })
                 .when(off, |c| c.opacity(0.55))
                 .children(tray(attachments, remove, theme))
                 .child(div().text_size(px(13.)).child(field.clone()))
@@ -168,7 +177,7 @@ pub(crate) fn view(composer: Composer, on: Handlers, theme: &Theme) -> Div {
 }
 
 /// The main button, as #895 decisions 7 and 9 pick it.
-fn primary_button(primary: Primary, press: OnClick, narrow: bool, theme: &Theme) -> AnyElement {
+fn primary_button(primary: Primary, press: OnClick, narrow: bool, theme: &Look) -> AnyElement {
     match primary {
         Primary::Stop if narrow => style::icon_only(
             "chat-stop",
@@ -185,6 +194,7 @@ fn primary_button(primary: Primary, press: OnClick, narrow: bool, theme: &Theme)
         )
         .debug_selector(|| "chat-primary-stop".into())
         .size(px(crate::lattice::size::ICON_BUTTON))
+        .bg(theme.surface_raised)
         .on_click(move |_, window, cx| press(window, cx))
         .into_any_element(),
         Primary::Resume if narrow => style::icon_only(
@@ -198,7 +208,8 @@ fn primary_button(primary: Primary, press: OnClick, narrow: bool, theme: &Theme)
         .size(px(crate::lattice::size::ICON_BUTTON))
         .on_click(move |_, window, cx| press(window, cx))
         .into_any_element(),
-        Primary::Stop => div()
+        Primary::Stop => theme
+            .outlined(div())
             .id("chat-stop")
             .debug_selector(|| "chat-primary-stop".into())
             .flex_none()
@@ -209,8 +220,6 @@ fn primary_button(primary: Primary, press: OnClick, narrow: bool, theme: &Theme)
             .gap(px(crate::lattice::SNUG))
             .rounded(px(crate::lattice::size::PILL))
             .bg(theme.surface_raised)
-            .border_1()
-            .border_color(theme.border_strong)
             .text_size(px(12.))
             .text_color(theme.text)
             .cursor_pointer()

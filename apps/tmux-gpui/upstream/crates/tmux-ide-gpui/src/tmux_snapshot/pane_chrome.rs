@@ -625,16 +625,19 @@ impl SnapshotView {
                         ),
                 ))
             });
-        let indicator = agent
-            .filter(|_| header.width >= 20)
-            .and_then(|(row, unavailable)| {
-                self.agent_state(
-                    row,
-                    unavailable,
-                    super::agent_indicator::Plate::Header,
-                    self.agent_last_known(row),
-                )
-            });
+        // A chat's header says its state itself, after its title (#1028).
+        let chat = self.browser_state.chat_panes.contains_key(&header.id);
+        let indicator =
+            agent
+                .filter(|_| header.width >= 20 && !chat)
+                .and_then(|(row, unavailable)| {
+                    self.agent_state(
+                        row,
+                        unavailable,
+                        super::agent_indicator::Plate::Header,
+                        self.agent_last_known(row),
+                    )
+                });
         // The same kind icon as the pane's sidebar row (#746).
         let icon = pane_kind(
             agent

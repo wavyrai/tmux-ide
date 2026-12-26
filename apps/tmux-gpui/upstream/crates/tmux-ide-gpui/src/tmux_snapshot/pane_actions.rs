@@ -465,7 +465,7 @@ impl SnapshotView {
             // The menu floats on Glass::Regular: its inks read over any
             // desktop (#746 glass plan, G6).
             let bezel = super::glass_ink::on_regular_glass(bezel_theme::Theme::of(cx));
-            let card = menu_render::card(&bezel, theme.contrast, &items, &menu.cursor, window, cx);
+            let card = menu_render::card(&bezel, self.outlines(), &items, &menu.cursor, window, cx);
             return Some(
                 div()
                     .id("pane-actions-panel")

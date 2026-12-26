@@ -77,7 +77,7 @@ pub(super) fn row(
         if view.browser_state.appearance.as_ref().is_some_and(|a| &a.selected == id));
     let focused = view.picker.as_ref().is_some_and(|p| p.selected == index);
     let bezel = super::super::design::palette(&theme);
-    super::super::design::menu_row(&bezel, focused, theme.contrast)
+    super::super::design::menu_row(&bezel, focused, view.outlines())
         .id(("picker-row", index))
         .role(if enabled { Role::Button } else { Role::Label })
         .when(!enabled, |row| row.aria_description("Unavailable"))

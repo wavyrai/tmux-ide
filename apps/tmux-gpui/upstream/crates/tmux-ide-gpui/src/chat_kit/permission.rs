@@ -4,7 +4,7 @@
 //! (decision 8).
 use super::{
     model::{Answer, Permission},
-    style::{self, Button},
+    style::{self, Button, Look},
 };
 use bezel_theme::Theme;
 use bezel_ui::icons::glyph;
@@ -37,7 +37,7 @@ thread_local! {
     pub(crate) static BODY_FILL: std::cell::Cell<Option<Hsla>> = const { std::cell::Cell::new(None) };
 }
 
-pub(crate) fn card(card: Card, handlers: Handlers, theme: &Theme) -> Div {
+pub(crate) fn card(card: Card, handlers: Handlers, theme: &Look) -> Div {
     #[cfg(test)]
     BODY_FILL.with(|fill| fill.set(Some(theme.terminal_bg)));
     let Card {
@@ -78,12 +78,11 @@ pub(crate) fn card(card: Card, handlers: Handlers, theme: &Theme) -> Div {
                 .text_color(theme.text_muted)
                 .child(status)
         }));
-    let body = div()
+    let body = theme
+        .outlined(div())
         .px(px(crate::lattice::GAP))
         .py(px(crate::lattice::SNUG))
         .rounded(px(crate::lattice::size::ROW_RADIUS))
-        .border_1()
-        .border_color(theme.border)
         .bg(theme.terminal_bg)
         .font_family(style::MONO)
         .text_size(px(11.5))
@@ -111,7 +110,9 @@ pub(crate) fn card(card: Card, handlers: Handlers, theme: &Theme) -> Div {
             None => answers(permission, always, more_open, handlers, theme),
         },
     };
+    // A soft fill alone; its outline comes back with Increase Contrast.
     div()
+        .when(theme.high, |card| card.border_1().border_color(attention))
         .debug_selector(|| "chat-permission".into())
         .w_full()
         .flex()
@@ -120,8 +121,6 @@ pub(crate) fn card(card: Card, handlers: Handlers, theme: &Theme) -> Div {
         .px(px(crate::lattice::INSET))
         .py(px(crate::lattice::INSET))
         .rounded(px(crate::lattice::size::CARD_RADIUS))
-        .border_1()
-        .border_color(attention.opacity(0.35))
         .bg(attention.opacity(0.06))
         .child(top)
         .child(body)
@@ -133,7 +132,7 @@ fn answers(
     always: bool,
     more_open: bool,
     handlers: Handlers,
-    theme: &Theme,
+    theme: &Look,
 ) -> Div {
     let Handlers {
         toggle_always,
@@ -146,17 +145,16 @@ fn answers(
             .id("chat-permission-always")
             .debug_selector(|| "chat-permission-always".into())
             .min_w_0()
-            .overflow_hidden()
             .flex()
-            .items_center()
-            .gap(px(crate::lattice::SNUG))
+            .gap(px(crate::lattice::GAP))
             .text_size(px(12.))
+            .line_height(px(16.))
             .text_color(theme.text_muted)
             .cursor_pointer()
             .on_click(move |_, window, cx| toggle(window, cx))
             .child(
                 div()
-                    .size(px(14.))
+                    .size(px(crate::lattice::size::ICON))
                     .rounded(px(4.))
                     .border_1()
                     .border_color(theme.border_strong)
@@ -173,29 +171,10 @@ fn answers(
                         b.child(style::icon(glyph::Check, 11., theme.on_solid))
                     }),
             )
-            .child(div().flex_none().child("Always allow"))
-            // What it covers shortens; "in this chat" is secondary and
-            // shortens away first (#929).
-            .child(
-                div()
-                    .min_w_0()
-                    .truncate()
-                    .px(px(crate::lattice::TIGHT))
-                    .rounded(px(4.))
-                    .border_1()
-                    .border_color(theme.border)
-                    .bg(theme.surface_raised)
-                    .font_family(style::MONO)
-                    .text_size(px(11.5))
-                    .child(what),
-            )
-            .child(
-                div()
-                    .min_w_0()
-                    .flex_shrink(10.)
-                    .truncate()
-                    .child("in this chat"),
-            )
+            // The agent's own words, whole: they say what it covers and for
+            // how long ("Yes, and don't ask again for npm commands"), so the
+            // card adds none and a long one takes a second line.
+            .child(div().flex_1().min_w_0().child(what))
     });
     let more = (!permission.more.is_empty()).then(|| {
         let toggle = toggle_more.clone();
@@ -214,7 +193,7 @@ fn answers(
         true => Answer::AllowAlways,
         false => Answer::Allow,
     };
-    // Always allow on its own line, then the answers at the end of theirs,
+    // The lasting answer on its own line, then the answers at the end of theirs,
     // wrapping onto another line before any is cut (#929).
     let buttons = div()
         .debug_selector(|| "chat-permission-answers".into())

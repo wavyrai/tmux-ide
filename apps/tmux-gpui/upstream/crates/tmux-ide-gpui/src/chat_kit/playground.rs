@@ -380,10 +380,7 @@ impl Playground {
         let allowed = !matches!(answer, Answer::Deny);
         let note = match &answer {
             Answer::Allow => "Allowed once".to_owned(),
-            Answer::AllowAlways => format!(
-                "Always allowed {} in this chat",
-                permission.always.as_deref().unwrap_or("this command")
-            ),
+            Answer::AllowAlways => permission.always.clone().unwrap_or("Allowed always".into()),
             Answer::Deny => "Denied".to_owned(),
             Answer::Option(id) => format!("Answered: {id}"),
         };
@@ -494,7 +491,7 @@ fn turn_script(turn: usize) -> Vec<Act> {
         title: "Claude Code wants to run a command".into(),
         body: "npm test -- reconnect --repeat 20".into(),
         context: Some("in ~/Developer/tmux-ide".into()),
-        always: Some("npm test".into()),
+        always: Some("Yes, and don't ask again for npm test commands".into()),
         more: vec![PermissionOption {
             id: "allow_session".into(),
             label: "Allow for this session".into(),

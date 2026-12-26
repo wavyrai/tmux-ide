@@ -11,7 +11,7 @@
 //!   window's UI task, never through a render of the window.
 //! - Keys typed in the composer stay in it: the host gives a panel's own
 //!   field its keys, and nothing reaches the placeholder program below.
-use super::{SnapshotView, browser, pane_panel};
+use super::{SnapshotView, agent_indicator, browser, pane_panel};
 use crate::{
     chat_kit::{
         keys::PermissionKey,
@@ -164,6 +164,10 @@ impl Panel for ChatPanel {
         true
     }
 
+    fn outline(&mut self, on: bool, cx: &mut App) -> bool {
+        self.body.update(cx, |pane, _| pane.set_outlined(on))
+    }
+
     fn body(&self) -> AnyView {
         self.body.clone().into()
     }
@@ -176,6 +180,11 @@ impl Panel for ChatPanel {
         let ink = super::pane_chrome::header_ink(host.theme);
         let title = vm.title();
         let state = vm.state_label();
+        let (waits, away) = (state == Some("Needs input"), vm.away());
+        let mark = |words: String| {
+            let plate = agent_indicator::Plate::Header;
+            agent_indicator::attention_words(host.theme, plate, words).into_any_element()
+        };
         Some(
             div()
                 .debug_selector(|| "chat-header".into())
@@ -199,7 +208,12 @@ impl Panel for ChatPanel {
                         .debug_selector(move || format!("chat-header-state:{state}"))
                         .flex_none()
                         .text_color(ink.muted)
-                        .child(format!("· {state}"))
+                        // Waiting looks as it does on a terminal's header.
+                        .child(match (waits, away) {
+                            (true, true) => mark(agent_indicator::last_known_words()),
+                            (true, false) => mark(state.to_owned()),
+                            (false, _) => format!("· {state}").into_any_element(),
+                        })
                 }))
                 .into_any_element(),
         )

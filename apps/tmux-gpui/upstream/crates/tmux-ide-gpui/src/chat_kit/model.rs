@@ -247,7 +247,8 @@ pub(crate) struct Permission {
     pub body: String,
     /// A dimmed line under the body: where it runs.
     pub context: Option<String>,
-    /// What "Always allow" covers ("npm test"), when the agent offers it.
+    /// The lasting answer in the agent's own words ("Yes, and don't ask again
+    /// for npm commands"), when it offers one.
     pub always: Option<String>,
     /// The agent's other options, for More.
     pub more: Vec<PermissionOption>,

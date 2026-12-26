@@ -89,10 +89,9 @@ pub(crate) fn meta_row(
         .flex()
         .items_center()
         .gap(px(crate::lattice::SNUG))
-        .px(px(crate::lattice::INSET))
-        .border_t_1()
-        .border_b_1()
-        .border_color(theme.border)
+        // Space keeps it apart, not lines; its chips stand on the edge the
+        // text and the message box share (#1028).
+        .px(px(crate::lattice::BLOCK))
         .overflow_hidden()
         .text_size(px(11.5))
         .text_color(theme.text_muted);

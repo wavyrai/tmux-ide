@@ -310,7 +310,7 @@ impl SnapshotView {
                 _ => label,
             };
             list = list.child(
-                super::super::design::menu_row(&bezel, index == picker.selected, theme.contrast)
+                super::super::design::menu_row(&bezel, index == picker.selected, self.outlines())
                     .id(("picker-row", index))
         .role(if enabled && !picker.mode.is_reference() { Role::Button } else { Role::Label })
                     .when(!enabled && !picker.mode.is_reference() && picker.mode != Mode::Plugins, |row| row.aria_description("Unavailable"))

@@ -137,7 +137,11 @@ pub(super) fn attention_pill(
 /// "Needs input" on a sidebar row and in a pane's header (#1028): a dot and
 /// the words in the attention colour, with no fill, moved only as far as they
 /// must to read on every plate they are drawn on.
-fn attention_words(theme: &crate::config::Theme, on: Plate, words: impl Into<SharedString>) -> Div {
+pub(super) fn attention_words(
+    theme: &crate::config::Theme,
+    on: Plate,
+    words: impl Into<SharedString>,
+) -> Div {
     let ink = attention_words_ink(theme, on);
     marked(ink, words).children(super::design::ink_probe(move || {
         format!("agent-state-{on:?}")
