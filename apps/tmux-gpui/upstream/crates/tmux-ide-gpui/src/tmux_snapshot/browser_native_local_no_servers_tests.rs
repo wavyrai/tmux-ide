@@ -540,6 +540,12 @@ fn the_guide_of_a_stopped_home_says_what_this_macs_service_did() {
         .quiet_failed(&DaemonError::RequestStatus(500))
         .unwrap();
     assert_eq!(guide(&events), ["Installed", "Running"]);
+    // It answers with something else than a list.
+    let (mut local, events) = fixture();
+    local
+        .stage_failed(Stage::Servers, &DaemonError::ResourceFormat)
+        .unwrap();
+    assert_eq!(guide(&events), ["Installed", "Running"]);
     // Home shows another machine, which has no server; this Mac's service
     // gave the list of machines.
     let (mut local, events) = fixture();
@@ -687,6 +693,70 @@ fn scratch_tmux(args: &[&str]) -> String {
         .unwrap();
     assert!(output.status.success(), "{args:?}");
     String::from_utf8(output.stdout).unwrap()
+}
+
+/// The daemon stops answering for a while on a Mac without a tmux server.
+/// Afterwards sessions started elsewhere show up again, the second one by the
+/// events lane: with every server online nothing reads the list by itself.
+/// `SMOKE_NO_TMUX=1 SMOKE_TEST=live_events_are_back_after_the_daemon_paused node --import tsx apps/tmux-gpui/bridge/manual/native-home-requests-smoke.mjs`
+#[test]
+#[ignore = "requires an owned scratch daemon and tmux server"]
+fn live_events_are_back_after_the_daemon_paused() {
+    let record = PathBuf::from(std::env::var_os("TMUX_IDE_TEST_DAEMON_RECORD").unwrap());
+    let text = std::fs::read(&record).unwrap();
+    let pid = serde_json::from_slice::<serde_json::Value>(&text).unwrap()["pid"].to_string();
+    let signal = |name: &str| {
+        let sent = std::process::Command::new("/bin/kill")
+            .args([name, &pid])
+            .status();
+        assert!(sent.unwrap().success());
+    };
+    let (bridge, owner) = start(record, Default::default()).unwrap();
+    let mut window = Window {
+        bridge,
+        revision: 0,
+    };
+    window.focus(true);
+    window.until("offered in front", 20, offered);
+    // Publications while it reconnects are expected here.
+    let settles = |what: &str, seconds: u64, wanted: &dyn Fn(&State) -> bool| {
+        let deadline = Instant::now() + Duration::from_secs(seconds);
+        loop {
+            let state = window.bridge.mailbox.lock().unwrap().take();
+            if state.is_some_and(|state| wanted(&state.unwrap())) {
+                return;
+            }
+            assert!(Instant::now() < deadline, "never {what}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    signal("-STOP");
+    let end = Instant::now() + Duration::from_secs(14);
+    let mut lost = false;
+    while Instant::now() < end {
+        if let Some(state) = window.bridge.mailbox.lock().unwrap().take() {
+            let state = state.unwrap();
+            lost |= state.reconnect_attempt.is_some() || state.home_phase != HomePhase::Live;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    signal("-CONT");
+    assert!(lost, "the pause was never noticed");
+    settles("offered after the pause", 30, &|state| {
+        offered(state) && state.reconnect_attempt.is_none()
+    });
+    let started = |name: &str, count: usize| {
+        scratch_tmux(&["-f", "/dev/null", "new-session", "-d", "-s", name]);
+        let at = Instant::now();
+        settles(name, 20, &|state| {
+            state.home_phase == HomePhase::Live && state.sessions.len() == count
+        });
+        eprintln!("{name} shown after {} ms", at.elapsed().as_millis());
+    };
+    started("one", 1);
+    std::thread::sleep(Duration::from_secs(8));
+    started("two", 2);
+    owner.shutdown().unwrap();
 }
 
 /// #1084: a click on "Create" opens the first session by itself.

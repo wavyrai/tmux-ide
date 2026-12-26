@@ -132,12 +132,13 @@ impl Gate {
         self.held = true;
     }
     /// Home's retry is due. True when the kept catalog can be resumed rather
-    /// than read again from scratch: one that has a lane.
+    /// than read again from scratch: one that has a lane. The hold ends either
+    /// way: a lane that opens later, for a server that came online, has no
+    /// other retry to wait for.
     fn release(&mut self) -> bool {
-        if !self.held || self.last.is_none() || self.by_clock {
+        if !std::mem::take(&mut self.held) || self.last.is_none() || self.by_clock {
             return false;
         }
-        self.held = false;
         self.recovering = true;
         true
     }

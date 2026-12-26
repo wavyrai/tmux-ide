@@ -227,8 +227,13 @@ fn a_mac_without_a_tmux_server_is_read_by_the_clock_without_a_lane() {
     // After a failed read there is no lane to resume: a full read.
     gate.drop_link();
     assert!(!gate.release());
+    // Servers that changed during a fresh read are a failure here too.
+    let changed = herdr_client::tmux_daemon::Error::ServerChanged;
+    assert!(matches!(
+        gate.on_read(Err(changed)).unwrap(),
+        Some(Notice::Failed(_))
+    ));
     // A server is online: the lane is back.
-    gate.held = false;
     let mut back = away(vec![registered(true), registered(false)]);
     back.identity = gate.last.as_ref().unwrap().identity.clone();
     gate.seed(&back);
