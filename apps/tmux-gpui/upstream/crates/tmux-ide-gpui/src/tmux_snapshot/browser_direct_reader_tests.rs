@@ -299,3 +299,111 @@ fn a_trimmed_row_is_gone_at_once() {
     assert_eq!(r.top(), "118");
     assert!(r.p.take_history_action().is_none());
 }
+/// A pane that prints while each answer names a revision this client never got.
+#[test]
+fn asking_again_and_again_ends_three_seconds_after_the_first_ask() {
+    let mut r = Reader::scrolled(8);
+    let capture = r.capture();
+    r.captured(&capture, 1);
+    let first = 1000;
+    let (mut asks, mut last) = (0, 0);
+    for step in 0..80_usize {
+        let now = first + 50 * step as u64;
+        let revision = 2 * step as u64 + 3;
+        // Fewer rows left to load is no progress: the reader waits for none.
+        r.shows(output(0, 122, 90 - step), revision, now);
+        if !r.p.viewport.held() {
+            break;
+        }
+        last = now;
+        assert_eq!(r.top(), "110");
+        if let Some(ask) = r.p.take_history_action() {
+            asks += 1;
+            r.resolved(&ask, revision - 1, 110, now);
+        }
+    }
+    assert_eq!(last, first + 2950);
+    assert!((10..=30).contains(&asks), "{asks}");
+    assert!(r.p.history_token().is_none());
+    assert_eq!(r.p.history_offset(), 0);
+}
+/// Over a slow link a pane that prints publishes many frames before the answer.
+#[test]
+fn an_answer_many_frames_late_still_finds_the_row() {
+    let mut r = Reader::scrolled(8);
+    let capture = r.capture();
+    r.captured(&capture, 1);
+    r.shows(output(0, 122, 0), 2, 1000);
+    let ask = r.resolve();
+    // Patches: each adds a line and keeps the rows before it.
+    let mut now = Snapshot::clone(r.p.viewport.live().unwrap());
+    for step in 1..=100_u64 {
+        let mut rows = now.history.materialized().unwrap().to_vec();
+        rows.push(now.grid.remove(0));
+        now.grid
+            .push(output(0, 122 + step as usize, 0).grid[1].clone());
+        now.history = History::from(rows);
+        r.shows(Arc::new(now.clone()), 2 + step, 1000 + 10 * step);
+    }
+    assert!(r.p.take_history_action().is_none(), "asked once");
+    r.resolved(&ask, 3, 110, 2001);
+    assert_eq!((r.top().as_str(), r.p.history_offset()), ("110", 110));
+    assert!(!r.p.viewport.held());
+}
+/// A new scroll is a new place with its own time.
+#[test]
+fn a_scroll_while_the_place_is_asked_starts_the_time_again() {
+    let mut r = Reader::scrolled(8);
+    let capture = r.capture();
+    r.captured(&capture, 1);
+    r.shows(output(0, 122, 0), 2, 1000);
+    r.resolve();
+    r.p.scroll(Scroll::Wheel(2));
+    let capture = r.capture();
+    r.captured(&capture, 3500);
+    let ask = r.resolve();
+    assert!(!r.p.tick_history(4500));
+    r.resolved(&ask, 2, 108, 4600);
+    assert_eq!((r.top().as_str(), r.p.history_offset()), ("108", 12));
+}
+#[test]
+fn rows_replaced_before_every_answer_end_in_time_too() {
+    let mut r = Reader::scrolled(8);
+    let capture = r.capture();
+    r.captured(&capture, 1);
+    r.shows(output(0, 122, 0), 2, 1000);
+    for step in 1..=40_u64 {
+        let Some(ask) = r.p.take_history_action() else {
+            break;
+        };
+        let now = 1000 + 100 * step;
+        r.shows(output(0, 122, 0), 2 + step, now);
+        if r.p.viewport.held() {
+            assert!(now < 4000, "{now}");
+            r.resolved(&ask, 1 + step, 110, now);
+        }
+    }
+    assert!(!r.p.viewport.held());
+    assert_eq!(r.p.history_offset(), 0);
+}
+/// Output goes on while the row is loaded, so the frame it was resolved in
+/// never gets it.
+#[test]
+fn a_row_loaded_at_a_later_revision_is_found_by_asking_again() {
+    let mut r = Reader::scrolled(8);
+    let capture = r.capture();
+    r.captured(&capture, 1);
+    r.shows(output(0, 142, 115), 2, 0);
+    let ask = r.resolve();
+    r.resolved(&ask, 2, 110, 10);
+    assert!(r.p.history_wanted());
+    // Rows come late in the first three seconds, for a newer revision.
+    r.shows(output(0, 143, 114), 3, 2900);
+    let ask = r.resolve();
+    assert!(r.p.history_wanted(), "also while it is asked again");
+    r.resolved(&ask, 3, 110, 2910);
+    r.shows(output(0, 144, 60), 4, 5800);
+    let ask = r.resolve();
+    r.resolved(&ask, 4, 110, 5810);
+    assert_eq!((r.top().as_str(), r.p.history_offset()), ("110", 32));
+}

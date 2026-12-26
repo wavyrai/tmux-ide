@@ -155,9 +155,9 @@ impl NativePresentation {
             _ => None,
         };
         if let (Some(token), Some(proof)) = (token.map(str::to_owned), self.proof.clone()) {
-            self.history_action = self
-                .restoration
-                .restore(proof, &self.viewport, token, now_ms);
+            self.history_action =
+                self.restoration
+                    .restore_held(proof, &self.viewport, token, now_ms);
             if self.history_action.is_some() {
                 return false;
             }

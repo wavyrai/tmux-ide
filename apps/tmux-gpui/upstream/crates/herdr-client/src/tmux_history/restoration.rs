@@ -4,6 +4,11 @@ use std::collections::VecDeque;
 const RESOLVE_MS: u64 = 3000;
 /// The least time between two resolves of one place.
 const RESOLVE_AGAIN_MS: u64 = 100;
+/// Published frames kept, for an answer that names one of them.
+const FRAMES: usize = 4;
+/// While a resolve is out: a pane that prints publishes many before the answer
+/// is back over a slow link. They share their rows.
+const FRAMES_ASKED: usize = 128;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HistoryState {
     Live,
@@ -42,6 +47,7 @@ struct Frame {
     rows: usize,
     alternate: bool,
     start: usize,
+    unloaded: usize,
     history: Shown,
     /// Rows before `start` can still be loaded (capability 122) and shown.
     older: bool,
@@ -49,6 +55,7 @@ struct Frame {
 struct Pending {
     ticket: Ticket,
     resolve: bool,
+    asked_ms: u64,
     deadline_ms: Option<u64>,
 }
 /// Opaque token persistence; all viewport identity is proved by canonical row Arcs.
@@ -58,6 +65,10 @@ pub struct Restoration {
     serial: u64,
     pending: Option<Pending>,
     resolved: Option<(Proof, usize)>,
+    /// When a held place is given up, however often it is asked.
+    limit_ms: Option<u64>,
+    /// The held row was resolved, but the client has yet to load it.
+    loading: bool,
     frames: VecDeque<Frame>,
 }
 impl Default for Restoration {
@@ -68,6 +79,8 @@ impl Default for Restoration {
             serial: 0,
             pending: None,
             resolved: None,
+            limit_ms: None,
+            loading: false,
             frames: VecDeque::new(),
         }
     }
@@ -89,6 +102,8 @@ impl Restoration {
     }
     fn finish(&mut self, state: HistoryState) {
         self.cancel();
+        self.limit_ms = None;
+        self.loading = false;
         self.state = state;
     }
     pub fn live(&mut self) {
@@ -136,27 +151,35 @@ impl Restoration {
             alternate: snapshot.modes.alternate_screen,
             // Indexes count the whole history, unloaded rows first.
             start: unloaded + loaded.saturating_sub(history.len()),
+            unloaded,
             older: unloaded > 0 && history.len() == loaded && loaded < MAX_ROWS,
             history,
         };
+        // While older rows come, the wait for them has not stalled.
+        if self.loading
+            && self
+                .frames
+                .back()
+                .is_some_and(|f| frame.unloaded < f.unloaded)
+            && let Some(pending) = &mut self.pending
+        {
+            let deadline = now_ms.saturating_add(RESOLVE_MS);
+            pending.deadline_ms = Some(deadline);
+            self.limit_ms = self.limit_ms.map(|_| deadline);
+        }
         if let Some(known) = self.frames.iter_mut().find(|f| f.proof == frame.proof) {
-            // Older rows load at the same revision. While they come, the
-            // resolve that waits for them has not stalled.
-            if frame.start < known.start
-                && self
-                    .resolved
-                    .as_ref()
-                    .is_some_and(|(p, _)| p == &frame.proof)
-                && let Some(pending) = &mut self.pending
-            {
-                pending.deadline_ms = Some(now_ms.saturating_add(RESOLVE_MS));
-            }
+            // Older rows load at the same revision.
             *known = frame;
         } else {
             self.frames.push_back(frame);
-            // Frames share their snapshots' row lists, so four of them hold
+            // Frames share their snapshots' row lists, so together they hold
             // little more than the newest one.
-            while self.frames.len() > 4 {
+            let kept = if self.pending.as_ref().is_some_and(|p| p.resolve) {
+                FRAMES_ASKED
+            } else {
+                FRAMES
+            };
+            while self.frames.len() > kept {
                 self.frames.pop_front();
             }
         }
@@ -176,10 +199,35 @@ impl Restoration {
             AnchorOperation::Capture {
                 history_index: index,
             },
+            0,
             None,
         )
     }
     pub fn restore(
+        &mut self,
+        proof: Proof,
+        viewport: &Viewport,
+        token: String,
+        now_ms: u64,
+    ) -> Option<AnchorAction> {
+        self.limit_ms = None;
+        self.loading = false;
+        self.resolve(proof, viewport, token, now_ms)
+    }
+    /// `restore` for a place the viewport holds. It may be asked many times,
+    /// and all of them together have the time of one.
+    pub fn restore_held(
+        &mut self,
+        proof: Proof,
+        viewport: &Viewport,
+        token: String,
+        now_ms: u64,
+    ) -> Option<AnchorAction> {
+        self.limit_ms
+            .get_or_insert(now_ms.saturating_add(RESOLVE_MS));
+        self.resolve(proof, viewport, token, now_ms)
+    }
+    fn resolve(
         &mut self,
         proof: Proof,
         viewport: &Viewport,
@@ -197,7 +245,8 @@ impl Restoration {
             proof,
             viewport,
             AnchorOperation::Resolve { token },
-            Some(now_ms.saturating_add(RESOLVE_MS)),
+            now_ms,
+            self.limit_ms.or(Some(now_ms.saturating_add(RESOLVE_MS))),
         )
     }
     fn action(
@@ -205,6 +254,7 @@ impl Restoration {
         proof: Proof,
         viewport: &Viewport,
         operation: AnchorOperation,
+        asked_ms: u64,
         deadline_ms: Option<u64>,
     ) -> Option<AnchorAction> {
         let Some(scope) = viewport.scope() else {
@@ -222,6 +272,7 @@ impl Restoration {
         self.pending = Some(Pending {
             ticket: ticket.clone(),
             resolve: matches!(operation, AnchorOperation::Resolve { .. }),
+            asked_ms,
             deadline_ms,
         });
         Some(AnchorAction {
@@ -241,29 +292,28 @@ impl Restoration {
     }
     /// The resolved row is one the client has not loaded yet.
     pub fn wants_older(&self) -> bool {
-        self.resolved.as_ref().is_some_and(|(proof, index)| {
-            self.frames
-                .iter()
-                .any(|f| &f.proof == proof && f.older && *index < f.start)
-        })
+        self.loading
+    }
+    /// The frame the row was resolved in, if it can show the row or never will.
+    fn answered(&self) -> Option<&Frame> {
+        let (proof, index) = self.resolved.as_ref()?;
+        self.frames
+            .iter()
+            .find(|f| &f.proof == proof && !(f.older && *index < f.start))
     }
     /// The owner resolved the row at a revision this client was never sent, or
-    /// holds no longer: under output it has to be asked again.
+    /// holds no longer, or without the row: under output it is asked again.
     pub fn missed(&self, now_ms: u64) -> bool {
         let Some((proof, _)) = &self.resolved else {
             return false;
         };
-        let asked = self
-            .pending
-            .as_ref()
-            .and_then(|p| p.deadline_ms)
-            .map_or(0, |deadline| deadline.saturating_sub(RESOLVE_MS));
+        let asked = self.pending.as_ref().map_or(0, |p| p.asked_ms);
         now_ms.saturating_sub(asked) >= RESOLVE_AGAIN_MS
             && self
                 .frames
                 .back()
                 .is_some_and(|f| f.proof.revision > proof.revision)
-            && !self.frames.iter().any(|f| &f.proof == proof)
+            && self.answered().is_none()
     }
     pub fn tick(&mut self, now_ms: u64) {
         if self
@@ -318,13 +368,11 @@ impl Restoration {
         }
     }
     fn apply(&mut self, viewport: &mut Viewport) {
-        if self.wants_older() {
-            return;
-        }
         let Some((proof, index)) = &self.resolved else {
             return;
         };
-        let Some(frame) = self.frames.iter().find(|f| &f.proof == proof) else {
+        let Some(frame) = self.answered() else {
+            self.loading |= self.frames.iter().any(|f| &f.proof == proof);
             return;
         };
         let Some(current) = viewport.live() else {
@@ -347,6 +395,7 @@ impl Restoration {
                 .frames
                 .back()
                 .is_some_and(|newest| &newest.proof != proof);
+        let limit = self.limit_ms.filter(|_| again);
         self.finish(
             if valid && row.is_some_and(|row| viewport.restore_row(&row)) || again {
                 HistoryState::Historical
@@ -354,6 +403,9 @@ impl Restoration {
                 HistoryState::Lost
             },
         );
+        if viewport.held() {
+            self.limit_ms = limit;
+        }
     }
 }
 fn matches_scope(proof: &Proof, scope: &Scope) -> bool {
