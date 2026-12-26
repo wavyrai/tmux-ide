@@ -332,6 +332,9 @@ export function ownServerProofRetry(
   return { delayMs: 250 * (state.restarts + 1) };
 }
 
+/** How often a restart in place is tried again before its failure ends the process. */
+const RESTART_TRIES = 3;
+
 const DAEMON_ATTACHABILITY_TIMEOUT_MS = 15_000;
 const DAEMON_ATTACHABILITY_POLL_MS = 25;
 
@@ -564,6 +567,7 @@ async function runHeadlessDaemonGeneration(
       return "already-running";
     }
 
+    let restartTries = 0;
     for (let startAttempt = 0; startAttempt < 2 && !handle; startAttempt += 1) {
       try {
         handle = await deps.startEmbeddedDaemon({
@@ -594,6 +598,26 @@ async function runHeadlessDaemonGeneration(
           ...(options.expectedVersion ? { productVersion: options.expectedVersion } : {}),
         });
       } catch (error) {
+        // A restart follows a new tmux server, which can end again while the
+        // daemon starts on it. The next try finds the one that is there then.
+        if (
+          generation > 1 &&
+          restartTries < RESTART_TRIES &&
+          !(error instanceof DaemonStartupError) &&
+          (error as { code?: unknown } | null)?.code !== "EADDRINUSE"
+        ) {
+          restartTries += 1;
+          logger.warn("daemon-lifecycle", "restart failed; trying again", {
+            generation,
+            startReason,
+            tries: restartTries,
+            error: error instanceof Error ? error.message.slice(0, 200) : String(error),
+          });
+          await (deps.delay ?? delay)(250 * restartTries);
+          if (signalRequested) return "stopped";
+          startAttempt -= 1;
+          continue;
+        }
         // The remembered port is a preference, not a requirement: if the new
         // generation cannot start on it, it starts on a free one as before.
         if (requestedPort === undefined && port !== undefined) {

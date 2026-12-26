@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   DEFAULT_SERVER_STARTUP_PROBE_ATTEMPTS,
   OWNER_SWEEP_INTERVAL_MS,
@@ -87,6 +87,97 @@ describe("embedded owner initialization cleanup", () => {
       }),
     ).rejects.toBe(failure);
     expect(dispose).toHaveBeenCalledTimes(1);
+  });
+
+  // #1089: closing the last session ends the only server.
+  describe("the default server ends and the embedder restarts for a new one", () => {
+    const deadPid = 2 ** 22 - 3;
+    const server = (pid: number, fingerprint = "verified", valid = true) => ({
+      fingerprint,
+      valid: () => valid,
+      nativeServerIdentity: { pid: String(pid), startTime: "100" },
+    });
+    const embed = async (adopted: object, watched = true) => {
+      vi.useFakeTimers();
+      mocks.probe.mockResolvedValue(adopted);
+      const dispose = vi.fn(async () => {});
+      const onServersChanged = vi.fn();
+      const embedded = await createEmbeddedTmuxServerOwners({
+        environmentId: "00000000-0000-4000-8000-000000000001",
+        defaultAuthority: {
+          executablePath: "/fixture/tmux",
+          socketSelector: { kind: "path", path: "/fixture/socket" },
+        },
+        defaultGeneration: "00000000-0000-4000-8000-000000000002",
+        expectedDefaultProofDigest: "verified",
+        defaultOwner: { dispose } as Parameters<
+          typeof createEmbeddedTmuxServerOwners
+        >[0]["defaultOwner"],
+        stateDirectory: "/fixture",
+        webSocketBaseUrl: "ws://localhost:1234",
+        replacementWatched: () => watched,
+        onServersChanged,
+      });
+      mocks.probe.mockClear();
+      return { embedded, dispose, onServersChanged };
+    };
+    const sweep = () => vi.advanceTimersByTimeAsync(OWNER_SWEEP_INTERVAL_MS);
+    afterEach(() => void vi.useRealTimers());
+
+    it("says offline at the next sweep, tells the clients, and builds nothing for a new server", async () => {
+      const { embedded, dispose, onServersChanged } = await embed(server(deadPid));
+      mocks.probe.mockResolvedValue(server(process.pid, "another"));
+      await sweep();
+      expect(embedded.owners.list()[0]).toMatchObject({ state: "offline", generation: null });
+      expect(dispose).toHaveBeenCalledExactlyOnceWith("server-gone");
+      expect(onServersChanged).toHaveBeenCalledTimes(1);
+      await sweep();
+      await embedded.owners.observe();
+      await embedded.owners.refresh();
+      expect(mocks.createNative).not.toHaveBeenCalled();
+      expect(embedded.newServerRestarts()).toBe(true);
+      await embedded.dispose();
+    });
+
+    it("keeps a server that does not answer, or whose socket file is gone, while its process lives", async () => {
+      const { embedded, dispose } = await embed(server(process.pid, "verified", false));
+      mocks.probe.mockResolvedValue({ failure: "no-server" });
+      for (let round = 0; round < 5; round++) await sweep();
+      await embedded.owners.refresh();
+      expect(embedded.owners.list()[0]).toMatchObject({ state: "online" });
+      expect(dispose).not.toHaveBeenCalled();
+      await embedded.dispose();
+    });
+
+    it("leaves the default alone when nobody would restart", async () => {
+      const { embedded, dispose } = await embed(server(deadPid), false);
+      await sweep();
+      expect(embedded.owners.list()[0]).toMatchObject({ state: "online" });
+      expect(dispose).not.toHaveBeenCalled();
+      expect(embedded.newServerRestarts()).toBe(false);
+      await embedded.dispose();
+    });
+
+    it("builds an owner instead of restarting once another server is registered", async () => {
+      const { embedded } = await embed(server(deadPid));
+      await sweep();
+      mocks.probe.mockImplementation(async (selector: { path: string }) =>
+        selector.path === "/other" ? { failure: "no-server" } : server(process.pid, "another"),
+      );
+      mocks.createNative.mockResolvedValue({
+        paneStreamRuntime: { coordinator: { shutdown: async () => {} } },
+        dispose: async () => {},
+      });
+      await embedded.owners.register({
+        label: "Other",
+        selector: { kind: "path", path: "/other" },
+      });
+      expect(embedded.newServerRestarts()).toBe(false);
+      await embedded.owners.refresh();
+      expect(mocks.createNative).toHaveBeenCalledTimes(1);
+      expect(embedded.owners.list()[0]).toMatchObject({ state: "online" });
+      await embedded.dispose();
+    });
   });
 
   // #840: listing servers while one tmux probe misses must not drop the default owner's streams.

@@ -1143,6 +1143,58 @@ describe("a restart in place", () => {
     }
   });
 
+  describe("a restart whose new tmux server ends again while the daemon starts (#1089)", () => {
+    const restart = (failures: number) => {
+      const harness = createHarness();
+      const start = harness.deps.startEmbeddedDaemon;
+      const failure = new Error("no server running");
+      let starts = 0;
+      const running = runHeadlessDaemon(
+        {},
+        {
+          ...harness.deps,
+          delay: async () => {},
+          startEmbeddedDaemon: async (options) => {
+            const attempt = ++starts;
+            if (attempt > 1 && attempt <= failures + 1) {
+              harness.startOptions.push(options);
+              throw failure;
+            }
+            return { ...(await start(options)), tmuxAuthorityReplaced: async () => attempt === 1 };
+          },
+        },
+      );
+      return { harness, running, failure };
+    };
+
+    it("tries again on the same port", async () => {
+      const { harness, running } = restart(3);
+      await vi.waitFor(() => expect(harness.lines).toHaveLength(2), { timeout: 3_000 });
+      expect(harness.startOptions.map(({ port }) => port)).toEqual([
+        undefined,
+        4321,
+        4321,
+        4321,
+        4321,
+      ]);
+      harness.signals.get("SIGTERM")?.();
+      await expect(running).resolves.toBe("stopped");
+    });
+
+    it("ends the process when that does not help", async () => {
+      const { harness, running, failure } = restart(Number.POSITIVE_INFINITY);
+      await expect(running).rejects.toBe(failure);
+      expect(harness.startOptions.map(({ port }) => port)).toEqual([
+        undefined,
+        4321,
+        4321,
+        4321,
+        4321,
+        undefined,
+      ]);
+    });
+  });
+
   it("does not retry a port the caller asked for", async () => {
     const harness = createHarness();
     const failure = Object.assign(new Error("listen EADDRINUSE"), { code: "EADDRINUSE" });

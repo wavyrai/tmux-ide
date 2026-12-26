@@ -1,0 +1,189 @@
+/**
+ * Closing the last session ends the tmux server (#1089). The daemon then says
+ * that the server is offline and keeps everything that does not need tmux; a
+ * new session can be created at once, and only a new server asks for a restart.
+ */
+import { execFileSync, spawnSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { mkdtempSync, rmSync } from "node:fs";
+import { once } from "node:events";
+import { dirname, join } from "node:path";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { WebSocket } from "ws";
+import {
+  REMOTE_BRIDGE_PATH,
+  REMOTE_BRIDGE_SUBPROTOCOL,
+  TmuxServersResourceSchemaZ,
+} from "@tmux-ide/contracts";
+import { startEmbeddedDaemon, type EmbeddedDaemonHandle } from "../daemon-embed.ts";
+import { WorkspaceRegistry, _setDefaultWorkspaceRegistryForTests } from "../workspace-registry.ts";
+
+const executable = spawnSync("which", ["tmux"], { encoding: "utf8" }).stdout.trim();
+// The run's tmux guard keeps named sockets in its own directory, so that is
+// where the daemon has to look for this one (it looks in /tmp/tmux-<uid>).
+const socketPathOf = vi.hoisted(() => ({ value: (_name: string): string => "" }));
+socketPathOf.value = (name) => join(dirname(executable), `tmux-${process.getuid!()}`, name);
+vi.mock("../tmux-server-registration.ts", async (original) => {
+  const real = await original<typeof import("../tmux-server-registration.ts")>();
+  const path = (selector: Parameters<typeof real.tmuxSelectorSocketPath>[0]) =>
+    selector.kind === "path" ? selector.path : socketPathOf.value(selector.name);
+  return {
+    ...real,
+    tmuxSelectorSocketPath: path,
+    tmuxServerSocketPresent: (selector: Parameters<typeof path>[0]) =>
+      real.tmuxServerSocketPresent({ kind: "path", path: path(selector) }),
+  };
+});
+
+describe
+  .skipIf(!executable)
+  .sequential("a daemon whose last session closes", { timeout: 60_000 }, () => {
+    const root = mkdtempSync("/tmp/tmux-last-session-");
+    const socketName = `last-${randomUUID().slice(0, 8)}`;
+    const ownerToken = `fixture-${randomUUID()}`;
+    const saved = new Map<string, string | undefined>();
+    let handle: EmbeddedDaemonHandle | null = null;
+    let registry: WorkspaceRegistry;
+    let bridge: WebSocket;
+    let firstPid = 0;
+
+    const tmux = (...args: string[]) =>
+      execFileSync(executable, ["-L", socketName, "-f", "/dev/null", ...args], {
+        cwd: root,
+        env: { ...process.env, TMUX: "" },
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "pipe"],
+      }).trimEnd();
+    const serverPid = () => Number(tmux("display-message", "-p", "#{pid}"));
+    const alive = (pid: number) => {
+      try {
+        return process.kill(pid, 0);
+      } catch {
+        return false;
+      }
+    };
+    const request = (path: string, body?: unknown) =>
+      fetch(`${handle!.apiBaseUrl}${path}`, {
+        method: body === undefined ? "GET" : "POST",
+        headers: {
+          Authorization: `Bearer ${ownerToken}`,
+          "Content-Type": "application/json",
+          "X-Tmux-Ide-Operation-Id": randomUUID(),
+          "X-Tmux-Ide-Expected-Daemon-Instance-Id": handle!.instanceId,
+          "X-Tmux-Ide-Host-Client-Id": "embedded:last-session",
+        },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      });
+    const state = async () =>
+      TmuxServersResourceSchemaZ.parse(await (await request("/api/v1/tmux-servers")).json())
+        .servers[0]?.state;
+    const offered = async () => {
+      const response = await request(
+        "/api/v2/capabilities?chatLane=1&remoteBridge=1&portForward=1",
+        {},
+      );
+      const { capabilities } = (await response.json()) as { capabilities: object };
+      return ["chatLane", "remoteBridge", "portForward"].filter((name) => name in capabilities);
+    };
+    const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+    beforeAll(async () => {
+      const env: Record<string, string | undefined> = {
+        TMUX: undefined,
+        TMUX_IDE_HOME: join(root, "home"),
+        TMUX_IDE_REGISTRY_DIR: join(root, "registry"),
+        TMUX_IDE_DAEMON_INFO_DIR: join(root, "daemon"),
+        TMUX_IDE_SETTINGS_DIR: join(root, "settings"),
+        TMUX_IDE_CONFIG: join(root, "config.json"),
+        TMUX_IDE_TMUX_SOCKET_PATH: undefined,
+        TMUX_IDE_TMUX_SOCKET_NAME: socketName,
+        TMUX_IDE_SESSION: undefined,
+        TMUX_IDE_PORT_FORWARD: undefined,
+      };
+      for (const [key, value] of Object.entries(env)) {
+        saved.set(key, process.env[key]);
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+      registry = new WorkspaceRegistry({ dir: join(root, "registry"), listSessions: () => [] });
+      _setDefaultWorkspaceRegistryForTests(registry);
+      tmux("new-session", "-d", "-x", "120", "-y", "40", "-s", "work", "-c", root, "exec sh -i");
+      firstPid = serverPid();
+      handle = await startEmbeddedDaemon({ localBypassToken: ownerToken, silent: true });
+      bridge = new WebSocket(
+        `${handle.apiBaseUrl.replace(/^http/u, "ws")}${REMOTE_BRIDGE_PATH}`,
+        REMOTE_BRIDGE_SUBPROTOCOL,
+        { headers: { Authorization: `Bearer ${ownerToken}` } },
+      );
+      await once(bridge, "open");
+      bridge.send(JSON.stringify({ type: "hello", version: 1 }));
+    });
+
+    afterAll(async () => {
+      if (firstPid && alive(firstPid)) process.kill(firstPid, "SIGCONT");
+      bridge?.terminate();
+      await handle?.stop({ gracefulMs: 100 }).catch(() => undefined);
+      spawnSync(executable, ["-L", socketName, "kill-server"], { stdio: "ignore" });
+      _setDefaultWorkspaceRegistryForTests(null);
+      for (const [key, value] of saved) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+      rmSync(root, { recursive: true, force: true });
+    });
+
+    it("stays online while tmux is frozen", async () => {
+      expect(await handle!.tmuxAuthorityReplaced!()).toBe(false);
+      process.kill(firstPid, "SIGSTOP");
+      try {
+        for (let look = 0; look < 12; look++) {
+          await pause(500);
+          expect(await state()).toBe("online");
+        }
+        expect(await handle!.tmuxAuthorityReplaced!()).toBe(false);
+      } finally {
+        process.kill(firstPid, "SIGCONT");
+      }
+      expect(serverPid()).toBe(firstPid);
+    });
+
+    it("says offline soon after the last session closed, and keeps the rest", async () => {
+      tmux("send-keys", "-t", "work", "exit", "Enter");
+      await vi.waitFor(() => expect(alive(firstPid)).toBe(false), { timeout: 5_000 });
+      await vi.waitFor(async () => expect(await state()).toBe("offline"), { timeout: 4_000 });
+      expect(await handle!.tmuxAuthorityReplaced!()).toBe(false);
+      expect(await offered()).toEqual(["chatLane", "remoteBridge", "portForward"]);
+      expect(bridge.readyState).toBe(WebSocket.OPEN);
+    });
+
+    it("creates a session at once, on one new server, which asks for the restart", async () => {
+      const created = (await (
+        await request("/api/v2/action/workspace.session.create", { displayName: "Next", cwd: root })
+      ).json()) as { ok: boolean; error?: unknown };
+      expect(created.error).toBeUndefined();
+      expect(created.ok).toBe(true);
+      expect(tmux("list-sessions", "-F", "#{session_name}")).toMatch(/^next-/mu);
+      expect(serverPid()).not.toBe(firstPid);
+      expect(await handle!.tmuxAuthorityReplaced!()).toBe(true);
+    });
+
+    it("restarts also when a session it wants to restore has closed meanwhile", async () => {
+      registry.add({
+        name: "closed-meanwhile",
+        sessionName: "closed-meanwhile",
+        projectDir: root,
+        ideConfigPath: null,
+        configKind: "none",
+        configPath: null,
+        hasWorkspaceConfig: false,
+      });
+      await handle!.stop({ gracefulMs: 100, restarting: true });
+      handle = await startEmbeddedDaemon({
+        localBypassToken: ownerToken,
+        silent: true,
+        restoreTmuxWorkspaces: true,
+      });
+      expect(await state()).toBe("online");
+      expect(await offered()).toEqual(["chatLane", "remoteBridge", "portForward"]);
+    });
+  });
