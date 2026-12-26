@@ -286,6 +286,7 @@ impl Local {
             .into_iter()
             .chain(session.flatten())
             .chain(quiet)
+            .chain(self.local_question_wait())
             .min()
     }
     /// One new load of a live Home that had stopped on a fault.
@@ -302,6 +303,7 @@ impl Local {
     }
     pub(super) fn home_recovery_tick(&mut self) -> Result<(), Error> {
         self.session_lane_tick()?;
+        self.local_question_tick();
         if self.stage.is_some() || !self.home_visible() || !self.home.due(Instant::now()) {
             return Ok(());
         }

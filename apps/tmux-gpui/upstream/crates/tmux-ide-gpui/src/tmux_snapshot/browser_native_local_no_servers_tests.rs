@@ -1,0 +1,515 @@
+//! #1081: a Home whose Mac runs no tmux server, with the window in front, in
+//! the background, and going from one to the other.
+use super::*;
+use herdr_client::tmux_daemon::{CatalogAction, Error as DaemonError, LocalSessionProof};
+use std::{
+    io::{Read, Write},
+    net::{TcpListener, TcpStream},
+    os::unix::fs::{OpenOptionsExt, PermissionsExt},
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
+};
+
+/// A daemon that lists no tmux server: a private record and a loopback
+/// listener. Anything it does not know gets a 500.
+struct Daemon {
+    dir: tempfile::TempDir,
+    /// What was asked of it that is not a read.
+    writes: Arc<AtomicU64>,
+    /// How often its servers were listed.
+    lists: Arc<AtomicU64>,
+}
+impl Daemon {
+    fn start() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        listener.set_nonblocking(true).unwrap();
+        let identity = serde_json::json!({
+            "protocolVersion": 4,
+            "productVersion": "2.9.12",
+            "instanceId": "d9c81ebd-5785-45a3-9206-a2aa497d68fc",
+            "startedAt": "2026-11-25T12:00:00Z",
+        });
+        let mut record = identity.clone();
+        record["pid"] = std::process::id().into();
+        record["port"] = port.into();
+        record["bindHostname"] = "127.0.0.1".into();
+        record["authToken"] = "fixture-token".into();
+        let mut proof = identity.clone();
+        proof["ok"] = true.into();
+        proof["pid"] = std::process::id().into();
+        let machines = serde_json::json!({
+            "daemon": identity,
+            "registry": {"version": 1, "machines": []},
+        });
+        let (writes, lists) = (Arc::new(AtomicU64::new(0)), Arc::new(AtomicU64::new(0)));
+        let (wrote, listed) = (writes.clone(), lists.clone());
+        std::thread::spawn(move || {
+            let deadline = Instant::now() + Duration::from_secs(60);
+            while Instant::now() < deadline {
+                let Ok((socket, _)) = listener.accept() else {
+                    std::thread::sleep(Duration::from_millis(5));
+                    continue;
+                };
+                let (identity, proof, machines) =
+                    (identity.clone(), proof.to_string(), machines.to_string());
+                let (wrote, listed) = (wrote.clone(), listed.clone());
+                std::thread::spawn(move || {
+                    connection(socket, &identity, |method, path| {
+                        if method != "GET" {
+                            wrote.fetch_add(1, Ordering::SeqCst);
+                        }
+                        Some(match path {
+                            "/identity" => proof.clone(),
+                            "/api/v1/tmux-servers" => {
+                                listed.fetch_add(1, Ordering::SeqCst);
+                                serde_json::json!({"version": 1, "servers": []}).to_string()
+                            }
+                            "/api/resources/saved-machines" => machines.clone(),
+                            _ => return None,
+                        })
+                    });
+                });
+            }
+        });
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(dir.path().join("daemon.json"))
+            .unwrap();
+        file.write_all(record.to_string().as_bytes()).unwrap();
+        Self { dir, writes, lists }
+    }
+    fn record(&self) -> PathBuf {
+        self.dir.path().join("daemon.json")
+    }
+}
+/// One connection: requests answered by `answer`, or the events socket, which
+/// opens and then reports no change.
+fn connection(
+    mut socket: TcpStream,
+    identity: &serde_json::Value,
+    answer: impl Fn(&str, &str) -> Option<String>,
+) {
+    socket.set_nonblocking(false).unwrap();
+    let wait = Some(Duration::from_secs(60));
+    socket.set_read_timeout(wait).unwrap();
+    loop {
+        let mut start = [0; 8];
+        if !matches!(socket.peek(&mut start), Ok(read) if read > 0) {
+            return;
+        }
+        if start.starts_with(b"GET /ws/") {
+            let Ok(mut events) = tungstenite::accept(socket) else {
+                return;
+            };
+            let frames = [
+                serde_json::json!({"type": "hello", "daemon": identity, "sessions": [], "eventSequence": 0}),
+                serde_json::json!({"type": "resource.interests-ack", "interestRevision": 1, "sequence": 0, "unavailableInterests": []}),
+            ];
+            for frame in frames {
+                let _ = events.send(tungstenite::Message::Text(frame.to_string().into()));
+                let _ = events.read();
+            }
+            std::thread::sleep(Duration::from_secs(60));
+            return;
+        }
+        let mut head = Vec::new();
+        let mut byte = [0];
+        while !head.ends_with(b"\r\n\r\n") && socket.read_exact(&mut byte).is_ok() {
+            head.push(byte[0]);
+        }
+        let head = String::from_utf8_lossy(&head);
+        let mut words = head.split_whitespace();
+        let method = words.next().unwrap_or_default();
+        let path = words.next().unwrap_or_default();
+        let (status, body) = match answer(method, path) {
+            Some(body) => ("200 OK", body),
+            None => ("500 Internal Server Error", String::new()),
+        };
+        // The events socket proves its daemon on the connection it upgrades.
+        let keep = path == "/identity";
+        let _ = write!(
+            socket,
+            "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: {}\r\n\r\n{body}",
+            body.len(),
+            if keep { "keep-alive" } else { "close" }
+        );
+        if !keep {
+            return;
+        }
+    }
+}
+/// The daemon's answer to the question.
+fn proof() -> LocalSessionProof {
+    let daemon = Daemon::start();
+    let mut worker = CatalogWorker::spawn(daemon.record()).unwrap();
+    worker.submit(CatalogAction::ProveLocalSession).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(15);
+    loop {
+        match worker.poll().unwrap() {
+            Some(Ok(CatalogResult::LocalSessionProof(proof))) => return proof,
+            Some(_) => panic!("the daemon refused the question"),
+            None => assert!(Instant::now() < deadline, "the question was never answered"),
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+/// This Mac's daemon answers and lists no tmux server.
+fn no_servers(local: &mut Local) {
+    let (_, mut catalog) = created();
+    catalog.servers.clear();
+    catalog.sessions.clear();
+    local.home_recovered();
+    local.receive_catalog(catalog, true).unwrap();
+}
+fn presence(local: &mut Local, active: bool) {
+    let revision = local.presence_revision + 1;
+    local
+        .command(Command::Presence { active, revision })
+        .unwrap();
+}
+/// What the actor does each turn while Home waits.
+fn ticks(local: &mut Local) {
+    local.home_recovery_tick().unwrap();
+    local.quiet_tick().unwrap();
+}
+/// Completes the registry read that follows a Home that went live.
+fn registry_read(local: &mut Local) {
+    if matches!(local.stage, Some(Stage::Machines { change: None })) {
+        local.stage = None;
+        local
+            .registry_received(herdr_client::tmux_daemon::SavedMachineRegistry {
+                version: 1,
+                machines: Vec::new(),
+            })
+            .unwrap();
+    }
+}
+/// Runs the turns until Home does something by itself.
+#[track_caller]
+fn next_stage(local: &mut Local, events: &mpsc::Receiver<Incoming>) -> Stage {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        registry_read(local);
+        events.try_iter().for_each(drop);
+        ticks(local);
+        if let Some(stage) = local.stage.take() {
+            return stage;
+        }
+        assert!(
+            local.home_recovery_wait().is_some() && Instant::now() < deadline,
+            "nothing tries again: {}",
+            local.state.status
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+#[track_caller]
+fn asks(local: &mut Local, events: &mpsc::Receiver<Incoming>) {
+    assert!(matches!(next_stage(local, events), Stage::LocalProve));
+}
+/// The statuses the setup guide shows for the last publication.
+fn guide(events: &mpsc::Receiver<Incoming>) -> Vec<String> {
+    let mut last = None;
+    for event in events.try_iter() {
+        if let Incoming::Catalog(state) = event {
+            last = Some(*state);
+        }
+    }
+    let stage = crate::tmux_snapshot::welcome::stage(&last.unwrap(), true);
+    crate::tmux_snapshot::welcome::lines(stage, None, None)
+        .into_iter()
+        .map(|line| line.status)
+        .collect()
+}
+
+/// #1081: a window opened in the background stopped on "No online tmux
+/// servers", and the setup guide on "Checking…", until it was in front.
+#[test]
+fn a_window_opened_in_the_background_is_live_and_asks_when_it_is_in_front() {
+    let (mut local, events) = fixture();
+    local.state.home_phase = HomePhase::Loading;
+    local.foreground = false;
+    no_servers(&mut local);
+    assert_eq!(local.state.home_phase, HomePhase::Live);
+    assert_eq!(guide(&events), ["Installed", "Running"]);
+    registry_read(&mut local);
+    // In the background it neither asks nor offers, however long it waits.
+    std::thread::sleep(Duration::from_millis(1300));
+    ticks(&mut local);
+    assert!(local.stage.is_none());
+    assert!(local.home_recovery_wait().is_none());
+    assert!(local.state.local_session_create.is_none());
+    presence(&mut local, true);
+    asks(&mut local, &events);
+    assert_eq!(local.state.home_phase, HomePhase::Live);
+}
+
+/// #1081: a window that lost focus after Home offered a first session became
+/// unavailable, and nothing tried again, not even back in front.
+#[test]
+fn focus_lost_after_the_offer_keeps_home_live_and_the_offer_comes_back() {
+    let (mut local, events) = fixture();
+    let proof = proof();
+    local.state.home_phase = HomePhase::Loading;
+    no_servers(&mut local);
+    local.stage = None;
+    local.local_creation_proved(proof.clone()).unwrap();
+    registry_read(&mut local);
+    let action = local.state.local_session_create.clone().unwrap().action;
+    presence(&mut local, false);
+    assert_eq!(local.state.home_phase, HomePhase::Live);
+    assert!(local.state.local_session_create.is_none());
+    // The old offer is gone, in the background and back in front.
+    for active in [false, true] {
+        presence(&mut local, active);
+        local
+            .create_local_session(0, action.clone(), "Fixture".into())
+            .unwrap();
+        assert!(local.stage.is_none(), "an old offer created a session");
+    }
+    asks(&mut local, &events);
+    local.local_creation_proved(proof).unwrap();
+    assert!(local.state.local_session_create.is_some());
+}
+
+/// Even with an offer it still holds, a window in the background creates
+/// nothing.
+#[test]
+fn only_the_window_in_front_creates_a_session() {
+    for foreground in [false, true] {
+        let (mut local, _events) = fixture();
+        local.local_creation_proved(proof()).unwrap();
+        let action = local.state.local_session_create.clone().unwrap().action;
+        local.foreground = foreground;
+        local
+            .create_local_session(0, action, "Fixture".into())
+            .unwrap();
+        let creates = matches!(local.stage, Some(Stage::LocalCreate { .. }));
+        assert_eq!(creates, foreground);
+    }
+}
+
+/// A window that comes back does not wait out a failed question.
+#[test]
+fn coming_back_asks_a_failed_question_at_once() {
+    let (mut local, events) = fixture();
+    local.state.home_phase = HomePhase::Loading;
+    no_servers(&mut local);
+    for _ in 0..3 {
+        local.stage = None;
+        local
+            .local_creation_failed(Stage::LocalProve, DaemonError::OwnerExited)
+            .unwrap();
+        registry_read(&mut local);
+        no_servers(&mut local);
+        events.try_iter().for_each(drop);
+    }
+    assert!(local.home_recovery_wait().unwrap() > Duration::from_secs(1));
+    presence(&mut local, false);
+    presence(&mut local, true);
+    assert_eq!(local.home_recovery_wait(), Some(Duration::ZERO));
+    asks(&mut local, &events);
+}
+
+/// The saved machines could not be read: the offer ends, Home stays live.
+#[test]
+fn an_offer_that_ends_with_a_failed_registry_read_comes_back() {
+    let (mut local, events) = fixture();
+    local.state.home_phase = HomePhase::Loading;
+    no_servers(&mut local);
+    local.stage = None;
+    local.local_creation_proved(proof()).unwrap();
+    let stage = local.stage.take().unwrap();
+    assert!(matches!(stage, Stage::Machines { change: None }));
+    local
+        .registry_stage_failed(&stage, DaemonError::OwnerExited)
+        .unwrap();
+    assert_eq!(local.state.home_phase, HomePhase::Live);
+    assert!(local.state.local_session_create.is_none());
+    asks(&mut local, &events);
+}
+
+/// A Home that stopped on a fault keeps its reason when focus is lost.
+#[test]
+fn focus_lost_keeps_the_reason_of_a_stopped_home() {
+    let (mut local, _events) = fixture();
+    local.state.home_phase = HomePhase::Loading;
+    no_servers(&mut local);
+    local.stage = None;
+    local.local_creation_proved(proof()).unwrap();
+    registry_read(&mut local);
+    local
+        .home_catalog_failed(DaemonError::Incompatible(3))
+        .unwrap();
+    let reason = local.state.status.clone();
+    presence(&mut local, false);
+    presence(&mut local, true);
+    assert_eq!(local.state.status, reason);
+    ticks(&mut local);
+    assert!(local.stage.is_none(), "a stopped Home asked a question");
+}
+
+#[test]
+fn a_failed_question_is_asked_again_with_a_growing_wait() {
+    let (mut local, events) = fixture();
+    local.state.home_phase = HomePhase::Loading;
+    no_servers(&mut local);
+    let mut waits = Vec::new();
+    for _ in 0..3 {
+        assert!(matches!(local.stage.take(), Some(Stage::LocalProve)));
+        local
+            .local_creation_failed(Stage::LocalProve, DaemonError::OwnerExited)
+            .unwrap();
+        // The list is read again, and answers as before.
+        assert!(matches!(next_stage(&mut local, &events), Stage::Servers));
+        no_servers(&mut local);
+        let asked = Instant::now();
+        if local.stage.is_none() {
+            local.stage = Some(next_stage(&mut local, &events));
+        }
+        waits.push(asked.elapsed());
+    }
+    // The third wait is two seconds at least; one that never grows, one
+    // second at most.
+    assert!(waits[2] > Duration::from_millis(1500), "{waits:?}");
+}
+
+/// A server came online between the list and the question: the list is read
+/// again at once.
+#[test]
+fn a_question_that_finds_a_server_reads_the_list_again() {
+    let (mut local, events) = fixture();
+    local.state.home_phase = HomePhase::Loading;
+    no_servers(&mut local);
+    let stage = local.stage.take().unwrap();
+    local
+        .local_creation_failed(stage, DaemonError::ServerChanged)
+        .unwrap();
+    assert!(matches!(next_stage(&mut local, &events), Stage::Servers));
+}
+
+#[test]
+fn focus_loss_cancels_pending_proof_without_claiming_creation() {
+    let (mut local, events) = fixture();
+    local.state.home_phase = HomePhase::Loading;
+    local.stage = Some(Stage::LocalProve);
+    local.submitted = true;
+    presence(&mut local, false);
+    assert!(!matches!(local.stage, Some(Stage::LocalProve)));
+    assert!(!local.submitted);
+    assert!(local.uncertain_create.is_none());
+    assert_eq!(local.state.home_phase, HomePhase::Live);
+    registry_read(&mut local);
+    presence(&mut local, true);
+    asks(&mut local, &events);
+}
+
+/// Focus lost while a session is being created: it may exist, so the list is
+/// read again by itself, and nothing is created a second time.
+#[test]
+fn focus_lost_during_a_creation_reads_the_list_again() {
+    let (mut local, events) = fixture();
+    let (receipt, _) = created();
+    let proof = proof();
+    let operation = uuid::Uuid::parse_str(&receipt.operation_id).unwrap();
+    local.state.home_phase = HomePhase::Loading;
+    local.stage = Some(Stage::LocalCatalog { proof, receipt });
+    presence(&mut local, false);
+    assert_eq!(local.uncertain_create, Some(operation));
+    assert!(matches!(next_stage(&mut local, &events), Stage::Servers));
+}
+
+/// #1081: the guide said "Checking…" for every Home that was not live.
+#[test]
+fn the_guide_of_a_stopped_home_says_what_this_macs_service_did() {
+    // It never answered.
+    let (mut local, events) = fixture();
+    local
+        .stage_failed(Stage::Servers, &DaemonError::OwnerExited)
+        .unwrap();
+    assert_eq!(guide(&events), ["Not checked", "Not answering"]);
+    // It answers, but its tmux server does not.
+    local.stage = Some(Stage::Servers);
+    local
+        .stage_failed(Stage::Servers, &DaemonError::RequestStatus(503))
+        .unwrap();
+    assert_eq!(guide(&events), ["Installed", "Running"]);
+    // Home shows another machine, which has no server; this Mac's service
+    // gave the list of machines.
+    let (mut local, events) = fixture();
+    local
+        .registry_received(herdr_client::tmux_daemon::SavedMachineRegistry {
+            version: 1,
+            machines: Vec::new(),
+        })
+        .unwrap();
+    local.machine_id = "remote".into();
+    no_servers(&mut local);
+    assert_eq!(local.state.home_phase, HomePhase::Unavailable);
+    assert_eq!(guide(&events), ["Installed", "Running"]);
+}
+
+/// The whole actor on a daemon without a tmux server: opened in the
+/// background, brought to the front, left and brought back.
+#[test]
+fn a_window_that_comes_and_goes_offers_a_first_session_and_never_creates_one() {
+    let daemon = Daemon::start();
+    let (bridge, owner) = start(daemon.record(), Default::default()).unwrap();
+    let mut revision = 0;
+    let mut focus = |active| {
+        revision += 1;
+        let focus = Command::Presence { active, revision };
+        bridge.commands.send(focus).unwrap();
+        revision
+    };
+    let until = |what: &str, wanted: &dyn Fn(&State) -> bool| {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        let mut last = String::new();
+        loop {
+            if let Some(state) = bridge.mailbox.lock().unwrap().take() {
+                let state = state.unwrap();
+                if wanted(&state) {
+                    return state;
+                }
+                last = format!("{:?} {}", state.home_phase, state.status);
+            }
+            assert!(Instant::now() < deadline, "never {what}: {last}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    let away = |seen: u64| {
+        move |s: &State| {
+            s.presence_revision == seen
+                && s.home_phase == HomePhase::Live
+                && s.local_session_create.is_none()
+        }
+    };
+    let front = |s: &State| s.home_phase == HomePhase::Live && s.local_session_create.is_some();
+    let left = focus(false);
+    until("live in the background", &away(left));
+    focus(true);
+    let offered = until("offered in front", &front);
+    let left = focus(false);
+    until("live after focus was lost", &away(left));
+    // The offer the window had is not good any more.
+    bridge
+        .commands
+        .send(Command::CreateLocalSession {
+            request: offered.request,
+            action: offered.local_session_create.unwrap().action,
+            name: "Fixture".into(),
+        })
+        .unwrap();
+    focus(true);
+    until("offered again", &front);
+    assert!(daemon.lists.load(Ordering::SeqCst) > 0);
+    assert_eq!(daemon.writes.load(Ordering::SeqCst), 0);
+    owner.shutdown().unwrap();
+}

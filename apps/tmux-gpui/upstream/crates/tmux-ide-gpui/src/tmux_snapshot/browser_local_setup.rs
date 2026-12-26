@@ -1,5 +1,15 @@
 //! Explicit local setup availability, published by the bridge; never inferred from text.
 use serde::Deserialize;
+/// What is known of this Mac's background service while Home is stopped.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(in crate::tmux_snapshot) enum ServiceSeen {
+    /// It did not answer, and no check runs now.
+    #[default]
+    Silent,
+    /// Its installation is being checked.
+    Checking,
+    Answered,
+}
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(in crate::tmux_snapshot) struct Setup {

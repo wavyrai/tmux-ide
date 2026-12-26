@@ -100,18 +100,6 @@ fn empty_catalog_proves_only_foreground_local_creation() {
 }
 
 #[test]
-fn focus_loss_cancels_pending_proof_without_claiming_creation() {
-    let (mut local, _events) = fixture();
-    local.stage = Some(Stage::LocalProve);
-    local.submitted = true;
-    local.local_creation_presence(false).unwrap();
-    assert!(local.stage.is_none());
-    assert!(!local.submitted);
-    assert!(local.uncertain_create.is_none());
-    assert_eq!(local.state.home_phase, HomePhase::Unavailable);
-}
-
-#[test]
 fn local_creation_preempts_background_preferences() {
     let (mut local, _events) = fixture();
     local.stage = Some(Stage::Preferences { change: None });
@@ -183,3 +171,7 @@ fn workspace_server_selection_retires_terminal_view_and_admits_creation() {
         }
     }
 }
+
+#[cfg(unix)]
+#[path = "browser_native_local_no_servers_tests.rs"]
+mod no_servers;
