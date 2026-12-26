@@ -37,7 +37,8 @@ fn the_filter_row_sits_over_the_table_at_every_width(cx: &mut TestAppContext) {
         // The title and the one primary action sit in the header line.
         let title = cx.debug_bounds("home-title").unwrap();
         let new = cx.debug_bounds("home-new-local-session").unwrap();
-        assert!(title.left() <= nav.left() + px(1.));
+        // The title stands over the filters' own text, 8 pt in (#1028).
+        assert_eq!(title.left(), nav.left() + px(8.));
         assert!(new.top() >= header.top() && new.bottom() <= header.bottom());
     }
     assert!(receiver.try_recv().is_err());
@@ -128,7 +129,7 @@ fn agents_have_their_own_column(cx: &mut TestAppContext) {
         assert!(label.right() <= cell.left(), "{width}");
         assert!(cell.right() <= windows.left(), "{width}");
         assert!(
-            label.size.width >= px(super::super::fleet::NAME_MIN) - px(1.),
+            label.size.width >= px(super::super::tracks::NAME_MIN) - px(1.),
             "{width}"
         );
     }
@@ -220,7 +221,8 @@ fn the_status_slot_sits_between_the_toolbar_and_the_filters(cx: &mut TestAppCont
     let strip = cx.debug_bounds("home-act-card").unwrap();
     assert!(header.bottom() <= strip.top());
     assert!(strip.bottom() <= nav.top());
-    assert!((strip.left() - title.left()).abs() <= px(1.));
+    assert_eq!(strip.left(), nav.left());
+    assert_eq!(title.left(), nav.left() + px(8.));
     assert!(receiver.try_recv().is_err());
 }
 
@@ -405,10 +407,8 @@ fn only_a_fault_uses_the_status_slot_a_reconnect_does_not(cx: &mut TestAppContex
             .unwrap_or_else(|| panic!("the status line (fault: {fault})"));
         assert!(header.bottom() <= line.top(), "fault: {fault}");
         assert!(line.bottom() <= nav.top(), "fault: {fault}");
-        assert!(
-            (line.left() - title.left()).abs() <= px(1.),
-            "fault: {fault}"
-        );
+        assert_eq!(line.left(), nav.left(), "fault: {fault}");
+        assert_eq!(title.left(), nav.left() + px(8.), "fault: {fault}");
         assert!(cx.debug_bounds("tmux-reconnect-retry").is_none());
     }
 }
@@ -512,4 +512,49 @@ fn the_filters_are_a_tab_list_with_the_chosen_tab_selected(cx: &mut TestAppConte
             assert_eq!(node.label(), Some("All sessions"));
         }
     });
+}
+
+/// The narrow-window faults of #1028: the header is one line at every width,
+/// no agent's state is cut, and a session without agents has their column.
+#[gpui::test]
+fn a_narrow_home_cuts_no_state_and_keeps_its_header_on_one_line(cx: &mut TestAppContext) {
+    let (sender, receiver) = mpsc::sync_channel(64);
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        let mut view = make_view(window, cx, sender);
+        fleet_with_agents(&mut view);
+        view.browser_state.home_agents.as_mut().unwrap().rows.pop();
+        view
+    });
+    receiver.try_iter().for_each(drop);
+    // The least window, one with the sidebar, and one whose sidebar leaves
+    // Home the least it may.
+    for (width, sidebar) in [(640., 275.), (900., 275.), (1200., 275.), (900., 520.)] {
+        view.update(cx, |view, _| view.sidebar_resize.set_for_test(sidebar));
+        cx.simulate_resize(size(px(width), px(900.)));
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let at = format!("{width} with {sidebar}");
+        let header = cx.debug_bounds("home-header").unwrap();
+        assert_eq!(header.size.height, px(46.), "{at}");
+        let mut end = cx.debug_bounds("home-title").unwrap().right();
+        for control in ["home-browse", "tmux-home-refresh", "home-new-local-session"] {
+            let control = cx.debug_bounds(control).unwrap();
+            assert!(control.left() >= end, "{at}: {control:?} from {end:?}");
+            assert_eq!(control.center().y, header.top() + px(22.5), "{at}");
+            end = control.right();
+        }
+        assert!(end <= header.right() - px(8.), "{at}");
+        let column = cx.debug_bounds("fleet-session-agents-0-0").unwrap();
+        let state = cx.debug_bounds("fleet-session-asks-0-0").unwrap();
+        assert!(
+            state.right() <= column.right(),
+            "{at}: {state:?} {column:?}"
+        );
+        let chip = cx.debug_bounds("fleet-session-agent-0-0").unwrap();
+        assert!(state.right() <= chip.right(), "{at}: {state:?} {chip:?}");
+        // The next session has no agents: its name reaches past where the
+        // column would start.
+        assert!(cx.debug_bounds("fleet-session-agents-0-1").is_none());
+        let name = cx.debug_bounds("fleet-session-name-0-1").unwrap();
+        assert!(name.right() >= column.right(), "{at}: {name:?}");
+    }
 }

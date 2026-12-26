@@ -294,7 +294,11 @@ impl SnapshotView {
             );
         }
     }
-    pub(super) fn local_session_action(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+    pub(super) fn local_session_action(
+        &self,
+        words: bool,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
         let request = self.browser_request;
         let available = (self.local_session_target().is_some()
             || (self.can_create_session() && self.browser_state.local_session_create.is_some()))
@@ -310,7 +314,7 @@ impl SnapshotView {
         }
         controls::action_button_on(
             "home-new-local-session",
-            Some("New session…"),
+            words.then_some("New session…"),
             "Create a session on this Mac",
             controls::Icon::Plus,
             if available {
@@ -337,7 +341,16 @@ impl SnapshotView {
             || (self.can_create_session() && self.browser_state.local_session_create.is_some()))
             && self.new_session.is_none()
     }
-    pub(super) fn new_session_controls(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn new_session_controls(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let target = (self.browser_state.selected_server.as_ref())
+            .filter(|_| self.browser_state.fleet.is_none());
+        if target.is_none()
+            && self.new_session.is_none()
+            && !self.can_create_session()
+            && self.browser_state.create_session.is_none()
+        {
+            return None;
+        }
         let request = self.browser_request;
         let mut body = (if self.new_session.is_some() {
             bezel_ui::popover::dialog_card(&super::design::palette(&self.theme())).w_full()
@@ -345,15 +358,12 @@ impl SnapshotView {
             div()
         })
         .id("new-session-controls")
-        .mt_4()
         .flex()
         .flex_col()
         .items_start()
-        .gap_2();
+        .gap(px(crate::lattice::GAP));
         // With a fleet, Home's table marks the default server itself.
-        if let Some(server) = &self.browser_state.selected_server
-            && self.browser_state.fleet.is_none()
-        {
+        if let Some(server) = target {
             body = body.child(
                 div()
                     .debug_selector(|| "new-session-target".into())
@@ -368,7 +378,7 @@ impl SnapshotView {
         }
         if let Some(dialog) = &self.new_session {
             body = body
-                .p_3()
+                .p(px(crate::lattice::INSET))
                 .w_full()
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .child(if !matches!(dialog.local_target, Target::CurrentScoped) {
@@ -401,8 +411,8 @@ impl SnapshotView {
                     super::design::palette(&self.theme())
                         .error_strip(error)
                         .mt_0()
-                        .px_2()
-                        .py_1()
+                        .px(px(crate::lattice::GAP))
+                        .py(px(crate::lattice::TIGHT))
                         .min_w_0()
                         .w_full()
                 }))
@@ -464,28 +474,28 @@ impl SnapshotView {
                 browser::CreatePhase::Failed => super::design::palette(&self.theme())
                     .error_strip(message)
                     .mt_0()
-                    .px_2()
-                    .py_1()
+                    .px(px(crate::lattice::GAP))
+                    .py(px(crate::lattice::TIGHT))
                     .min_w_0()
                     .w_full(),
                 browser::CreatePhase::Idle if self.new_session_queued.is_some() => {
                     super::design::palette(&self.theme())
                         .warning_strip(message)
                         .mt_0()
-                        .px_2()
-                        .py_1()
+                        .px(px(crate::lattice::GAP))
+                        .py(px(crate::lattice::TIGHT))
                         .min_w_0()
                         .w_full()
                 }
                 _ => div().child(message),
             });
         }
-        if self.new_session.is_some() {
+        Some(if self.new_session.is_some() {
             // The form enters as a dialog does (#761).
             bezel_motion::dialog_in("new-session-in", body).into_any_element()
         } else {
             body.into_any_element()
-        }
+        })
     }
 }
 #[cfg(test)]

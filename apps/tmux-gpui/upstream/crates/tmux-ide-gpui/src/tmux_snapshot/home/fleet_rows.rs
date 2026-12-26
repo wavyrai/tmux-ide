@@ -2,16 +2,18 @@
 //! labels: the favicon, the name, the session's agent, windows and panes,
 //! and when it was last active.
 use super::fleet::{
-    ACTIVE_WIDTH, AGENT_CHIPS, AGENTS_WIDTH, CHIP_NAME_MAX, FAVICON, HINT_WIDTH, LAYOUT_WIDTH,
-    NAME_MIN, ROW_GAP, ROW_HEIGHT, glyph, panes,
+    ACTIVE_WIDTH, AGENTS_WIDTH, CHIP_NAME_MAX, FAVICON, HINT_WIDTH, ROW_GAP, ROW_HEIGHT, glyph,
+    panes,
 };
+use super::tracks::{Layout, NAME_MIN, Tracks};
 use super::*;
 
 impl SnapshotView {
-    /// One 34px session row with no rule (#705, Option A): the star (shown
+    /// One session row with no rule (#705, Option A): the star (shown
     /// on a favourite, or under the pointer), the project's favicon or the
     /// terminal glyph, the name with "attached" and its agent, then windows
     /// and panes, when it was last active, and the keyboard row's ↵ hint.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn fleet_session_row(
         &self,
         index: usize,
@@ -19,6 +21,7 @@ impl SnapshotView {
         session: &browser::fleet::Session,
         cursor: bool,
         now: i64,
+        tracks: Tracks,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let bezel = self.home_palette();
@@ -72,11 +75,16 @@ impl SnapshotView {
         };
         // r4: a machine away for 8 s keeps its last known rows, muted and tagged.
         let away = self.session_away(session).is_some();
+        let agents = self.fleet_session_agents(index, row, session, tracks, cx);
+        // Where the columns are tight a name with agents beside it has no
+        // room to share with "attached".
+        let attached =
+            session.active && (agents.is_empty() || tracks.layout == Some(Layout::Whole));
         let name = name_column()
             .debug_selector(move || format!("fleet-session-name-{index}-{row}"))
             .flex()
             .items_center()
-            .gap(px(SPACE * 1.5))
+            .gap(px(lattice::GAP))
             .child(
                 div()
                     .debug_selector(move || format!("fleet-session-label-{index}-{row}"))
@@ -99,7 +107,7 @@ impl SnapshotView {
                         .child("away"),
                 )
             })
-            .when(session.active, |line| {
+            .when(attached, |line| {
                 // Plain words, not a pill: one box fewer on the row.
                 line.child(
                     div()
@@ -113,11 +121,16 @@ impl SnapshotView {
                         .child("attached"),
                 )
             });
-        // The session's agents, in their own column (#746).
-        let agents = agents_column()
-            .debug_selector(move || format!("fleet-session-agents-{index}-{row}"))
-            .children(self.fleet_session_agents(index, row, session, cx));
-        let layout = layout(session);
+        // The session's agents, in their own column (#746). Without any, the
+        // name takes the column's room.
+        let agents = (!agents.is_empty()).then(|| {
+            agents_column(tracks)
+                .debug_selector(move || format!("fleet-session-agents-{index}-{row}"))
+                .children(agents)
+        });
+        let layout = tracks
+            .layout
+            .map(|shown| (shown.width(), layout(session, shown)));
         div()
             .id(("fleet-session", index * 128 + row))
             .group(group)
@@ -129,18 +142,18 @@ impl SnapshotView {
             .items_center()
             .gap(px(ROW_GAP))
             .min_w_0()
-            .rounded(px(bezel_theme::Theme::control_radius()))
+            .rounded(px(lattice::size::BUTTON_RADIUS))
             .when(cursor, |d| d.bg(bezel.card_selected_bg()))
             .when(enabled && !cursor, |d| d.hover(move |d| d.bg(hover)))
             .when(enabled, |d| d.cursor_pointer())
             .child(star)
             .child(icon)
-            .child(name_and_agents().child(name).child(agents))
-            .child(
+            .child(name_and_agents().child(name).children(agents))
+            .children(layout.map(|(width, layout)| {
                 div()
                     .debug_selector(move || format!("fleet-session-status-{index}-{row}"))
                     .flex_none()
-                    .w(px(LAYOUT_WIDTH))
+                    .w(px(width))
                     .text_style(TextStyle::Callout)
                     .text_color(bezel.text_muted)
                     .children(design::ink_probe(move || {
@@ -150,9 +163,9 @@ impl SnapshotView {
                         layout
                     } else {
                         "Unavailable".into()
-                    }),
-            )
-            .child(
+                    })
+            }))
+            .children(tracks.last_active.then(|| {
                 div()
                     .debug_selector(move || format!("fleet-session-active-{index}-{row}"))
                     .flex_none()
@@ -164,10 +177,10 @@ impl SnapshotView {
                     .children(design::ink_probe(move || {
                         format!("fleet-session-active-{index}-{row}")
                     }))
-                    .children(session.last_activity.map(|then| last_active(now, then))),
-            )
+                    .children(session.last_activity.map(|then| last_active(now, then)))
+            }))
             // The ↵ hint holds its width on every row so the columns line up.
-            .child(
+            .children(tracks.last_active.then(|| {
                 div()
                     .flex_none()
                     .w(px(HINT_WIDTH))
@@ -184,8 +197,8 @@ impl SnapshotView {
                                     format!("fleet-session-enter-{index}-{row}")
                                 })),
                         )
-                    }),
-            )
+                    })
+            }))
             .on_click(cx.listener(move |view, _, window, cx| {
                 cx.stop_propagation();
                 if let Some(token) = &token {
@@ -197,12 +210,13 @@ impl SnapshotView {
 
     /// The session's agents, inline after its name (#746): one chip per agent
     /// with its mark, its name and its state on one line, up to
-    /// [`AGENT_CHIPS`] of them, then "+N" for more. A click opens that agent.
+    /// [`Tracks::agents`] of them, then "+N" for more. A click opens that agent.
     fn fleet_session_agents(
         &self,
         index: usize,
         row: usize,
         session: &browser::fleet::Session,
+        tracks: Tracks,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let Some(roster) = self.browser_state.home_agents.as_ref() else {
@@ -220,17 +234,17 @@ impl SnapshotView {
             .iter()
             .filter(|r| r.session_id == live && machine.is_none_or(|m| r.observed_on(m)))
             .collect();
-        let more = agents.len().saturating_sub(AGENT_CHIPS);
+        let more = agents.len().saturating_sub(tracks.agents);
         let bezel = self.home_palette();
         // An away machine's agents are last known too (#360's away, r4),
         // judged by the machine each agent was observed on (#366).
         let mut chips: Vec<AnyElement> = agents
             .iter()
-            .take(AGENT_CHIPS)
+            .take(tracks.agents)
             .enumerate()
             .map(|(n, agent)| {
                 let last_known = self.agent_last_known(agent);
-                self.fleet_agent_chip(index, row, n, agent, last_known, cx)
+                self.fleet_agent_chip((index, row, n), agent, last_known, tracks.agent_names, cx)
             })
             .collect();
         if more > 0 {
@@ -248,14 +262,15 @@ impl SnapshotView {
 
     /// One agent's chip: a 22 pt outlined capsule with the harness mark, the
     /// agent's name and "· Done", "· Idle" or the spinner and "Working"; on
-    /// the accent wash, its words in the accent, when it needs input.
+    /// the accent wash, its words in the accent, when it needs input. The
+    /// name gives way before the state does; without room for it (`named`)
+    /// the tooltip has it.
     fn fleet_agent_chip(
         &self,
-        index: usize,
-        row: usize,
-        n: usize,
+        (index, row, n): (usize, usize, usize),
         agent: &browser::home_agents::Row,
         last_known: bool,
+        named: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let Some(roster) = self.browser_state.home_agents.as_ref() else {
@@ -274,6 +289,8 @@ impl SnapshotView {
         let asks =
             crate::tmux_snapshot::agent_indicator::state_label(agent, unavailable) == "Needs input";
         let (wash, ink) = needs_input_chip(&self.theme(), self.canvas());
+        let state = crate::tmux_snapshot::agent_indicator::state_label(agent, unavailable);
+        let spoken = format!("{}, {state}", agent.name);
         // The first chip keeps the selectors tests and the keyboard know.
         let suffix = if n == 0 {
             format!("{index}-{row}")
@@ -312,14 +329,15 @@ impl SnapshotView {
         div()
             .id(SharedString::from(chip_id.clone()))
             .debug_selector(move || chip_id.clone())
-            .flex_none()
+            .min_w_0()
+            .overflow_hidden()
             .flex()
             .items_center()
-            .gap(px(5.))
+            .gap(px(lattice::TIGHT))
             .text_style(TextStyle::Callout)
             .h(px(22.))
-            .pl(px(6.))
-            .pr(px(8.))
+            .pl(px(lattice::SNUG))
+            .pr(px(lattice::GAP))
             .rounded_full()
             .border_1()
             .map(|chip| match asks {
@@ -330,18 +348,33 @@ impl SnapshotView {
                 false => chip.border_color(bezel.border),
             })
             .child(mark)
-            .child(
+            .when(!named, |chip| {
+                let chip = chip.role(Role::Button).aria_label(spoken);
+                let name: SharedString = agent.name.clone().into();
+                chip.tooltip(move |_, cx| {
+                    crate::tmux_snapshot::glass_ink::tooltip(name.clone(), None, cx)
+                })
+            })
+            .children(named.then(|| {
                 div()
+                    .min_w_0()
                     .max_w(px(CHIP_NAME_MAX))
                     .truncate()
                     .when(!asks, |name| name.text_color(bezel.text))
                     .children(design::ink_probe(move || probe_id.clone()))
-                    .child(crate::sidebar::label_text(&agent.name)),
-            )
+                    .child(crate::sidebar::label_text(&agent.name))
+            }))
             .map(|chip| match asks {
                 true => chip.child(
                     div()
                         .debug_selector(move || asks_id.clone())
+                        // Only a permission's own title is ever shortened.
+                        .map(|asks| {
+                            match agent.chat.as_ref().and_then(|c| c.status_text.as_ref()) {
+                                Some(_) => asks.flex_1().min_w_0().truncate(),
+                                None => asks.flex_none(),
+                            }
+                        })
                         .font_weight(FontWeight::MEDIUM)
                         .children(design::ink_probe({
                             let asks_id = format!("fleet-session-asks-{suffix}");
@@ -387,12 +420,12 @@ impl SnapshotView {
     }
 
     /// The table's column labels, once at its top, on the rows' tracks.
-    pub(super) fn fleet_column_header(&self) -> Div {
+    pub(super) fn fleet_column_header(&self, tracks: Tracks) -> Div {
         let bezel = self.home_palette();
         div()
             .debug_selector(|| "fleet-columns".into())
             .px(px(ROW_GAP))
-            .pb(px(4.))
+            .pb(px(lattice::TIGHT))
             .flex()
             .items_center()
             .gap(px(ROW_GAP))
@@ -415,21 +448,29 @@ impl SnapshotView {
                             .child("Session"),
                     )
                     .child(
-                        agents_column()
+                        agents_column(tracks)
                             .debug_selector(|| "fleet-columns-agents".into())
                             .child("Agents"),
                     ),
             )
-            .child(div().flex_none().w(px(LAYOUT_WIDTH)).child("Windows"))
-            .child(
-                div()
-                    .flex_none()
-                    .w(px(ACTIVE_WIDTH))
-                    .flex()
-                    .justify_end()
-                    .child("Last active"),
-            )
-            .child(div().flex_none().w(px(HINT_WIDTH)))
+            .children(tracks.layout.map(|layout| {
+                div().flex_none().w(px(layout.width())).child(match layout {
+                    Layout::Whole => "Windows",
+                    Layout::Panes => "Panes",
+                })
+            }))
+            .when(tracks.last_active, |header| {
+                header
+                    .child(
+                        div()
+                            .flex_none()
+                            .w(px(ACTIVE_WIDTH))
+                            .flex()
+                            .justify_end()
+                            .child("Last active"),
+                    )
+                    .child(div().flex_none().w(px(HINT_WIDTH)))
+            })
     }
 }
 
@@ -467,24 +508,25 @@ fn name_column() -> Div {
 /// The agents column: half the shared box, between the names' minimum and
 /// its own width, so it sits
 /// at the same place in the header and in every row, whatever they hold.
-fn agents_column() -> Div {
+fn agents_column(tracks: Tracks) -> Div {
     div()
         .flex_none()
         .w(relative(0.5))
         .max_w(px(AGENTS_WIDTH))
-        // Room for one agent's mark and state in the narrowest window.
-        .min_w(px(NAME_MIN))
+        .min_w(px(tracks.agents_min))
         .overflow_hidden()
         .flex()
         .items_center()
-        // Chips sit 6 pt apart, as in the mockup.
-        .gap(px(6.))
+        .gap(px(lattice::SNUG))
 }
 
 /// A session's windows and panes; a version 1 daemon reports panes only. A
 /// session over the native pane limit shows its pane count and that it can't
 /// be opened here; selecting it says what to do instead.
-pub(super) fn layout(session: &browser::fleet::Session) -> String {
+pub(super) fn layout(session: &browser::fleet::Session, shown: Layout) -> String {
+    if shown == Layout::Panes {
+        return panes(session.pane_count);
+    }
     if browser::too_many_panes(session.pane_count, session.largest_window) {
         return format!(
             "{} · {}",

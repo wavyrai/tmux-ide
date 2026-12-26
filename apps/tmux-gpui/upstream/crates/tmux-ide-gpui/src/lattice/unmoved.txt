@@ -150,62 +150,10 @@ tmux_snapshot/connection.rs
   1 .px_3()
   1 .py_2()
 
-tmux_snapshot/controls.rs
-  1 .gap(px(CONTENT_GAP))
-  1 .px(px(10.))
-  1 const CONTENT_GAP = 6.
-
 tmux_snapshot/glass_ink.rs
   1 .gap(px(Theme::SPACE))
   1 .px(px(8.0))
   1 .py(px(5.0))
-
-tmux_snapshot/home.rs
-  1 .gap(px(6.))
-  1 .gap(px(SPACE * 1.5))
-  2 .gap(px(SPACE * 2.))
-  1 .gap(px(SPACE))
-  1 .mt(px(SPACE))
-  1 .px(px(8.))
-  1 .py(px(6.))
-  1 const SPACE = bezel_theme::Theme::SPACE
-
-tmux_snapshot/home/agents.rs
-  1 .gap(px(6.))
-  2 .gap(px(SPACE))
-  1 .px(px(SPACE))
-
-tmux_snapshot/home/aside_link.rs
-  1 .px(px(6.))
-  1 const GAP = 20.
-
-tmux_snapshot/home/fleet.rs
-  1 .gap(px(4.))
-  2 .gap(px(6.))
-  2 .gap(px(SPACE))
-  1 .gap(px(aside_link::GAP))
-  2 .pb(px(SPACE))
-  2 .pl(px(ROW_INDENT))
-  1 .pr(px(ROW_GAP))
-  1 .pt(px(SPACE))
-  2 .px(px(10.))
-  1 .px(px(ROW_GAP))
-  1 .px(px(SPACE))
-  1 const ROW_GAP = SPACE * 1.5
-  1 const ROW_INDENT = 36.
-
-tmux_snapshot/home/fleet_rows.rs
-  1 .gap(px(5.))
-  1 .gap(px(6.))
-  3 .gap(px(ROW_GAP))
-  1 .gap(px(SPACE * 1.5))
-  1 .pb(px(4.))
-  1 .pl(px(6.))
-  1 .pr(px(8.))
-  2 .px(px(ROW_GAP))
-
-tmux_snapshot/home/recovery.rs
-  1 .gap(px(SPACE))
 
 tmux_snapshot/new_pane/picker.rs
   3 .gap_2()
@@ -217,13 +165,6 @@ tmux_snapshot/new_pane/picker.rs
   1 .px(px(EDGE))
   3 .px_2()
   1 .py(px(EDGE))
-  3 .py_1()
-
-tmux_snapshot/new_session.rs
-  1 .gap_2()
-  1 .mt_4()
-  1 .p_3()
-  3 .px_2()
   3 .py_1()
 
 tmux_snapshot/pane_actions.rs

@@ -78,15 +78,24 @@ fn fleet_rows_over_the_limit_say_they_are_too_many_to_open() {
         }))
         .unwrap()
     };
-    assert_eq!(fleet_rows::layout(&row(24, 3)), "3 windows · 24 panes");
-    assert_eq!(fleet_rows::layout(&row(25, 3)), "25 panes · too many");
-    assert_eq!(fleet_rows::layout(&row(38, 38)), "38 panes · too many");
+    assert_eq!(
+        fleet_rows::layout(&row(24, 3), tracks::Layout::Whole),
+        "3 windows · 24 panes"
+    );
+    assert_eq!(
+        fleet_rows::layout(&row(25, 3), tracks::Layout::Whole),
+        "25 panes · too many"
+    );
+    assert_eq!(
+        fleet_rows::layout(&row(38, 38), tracks::Layout::Whole),
+        "38 panes · too many"
+    );
     // #806: a daemon that streams one window reports the largest one; the
     // session opens when that fits, whatever its total.
     let windowed = |panes: u64, largest: u64| {
         let mut session = row(panes, 3);
         session.largest_window = Some(largest);
-        fleet_rows::layout(&session)
+        fleet_rows::layout(&session, tracks::Layout::Whole)
     };
     assert_eq!(windowed(60, 24), "3 windows · 60 panes");
     // A window too large: the session may still open on another one.

@@ -101,13 +101,15 @@ fn home_toolbar_filters_and_machine_headers_take_v3_sizes(cx: &mut TestAppContex
     receiver.try_iter().for_each(drop);
     cx.simulate_resize(size(px(1200.), px(1800.)));
     cx.update(|window, cx| window.draw(cx).clear(cx));
+    // #1028: the header is 46 pt and its field a button's height.
+    assert_eq!(cx.debug_bounds("home-header").unwrap().size.height, px(46.));
     let browse = cx.debug_bounds("home-browse").unwrap();
-    assert_eq!(browse.size, size(px(260.), px(28.)));
+    assert_eq!(browse.size, size(px(260.), px(32.)));
     for key in ["home-nav-all", "home-nav-machine-0"] {
         assert_eq!(cx.debug_bounds(key).unwrap().size.height, px(26.), "{key}");
     }
     let header = cx.debug_bounds("fleet-machine-header-0").unwrap();
-    assert_eq!(header.size.height, px(34.));
+    assert_eq!(header.size.height, px(32.));
     let disconnect = cx.debug_bounds("fleet-disconnect-0").unwrap();
     assert!(header.contains(&disconnect.center()));
     // Small text in a 24 pt hit box, not a 32 pt button (#359 review).

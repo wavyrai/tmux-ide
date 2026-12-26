@@ -211,7 +211,7 @@ fn the_empty_pane_shows_bezels_empty_state_on_the_opaque_fill(cx: &mut TestAppCo
 }
 
 #[test]
-fn the_home_panel_takes_the_approved_panel_corner_and_inset() {
+fn the_home_panel_takes_the_approved_corner_and_no_inset() {
     let border: Hsla = rgb(0xe1dbcf).into();
     let mut panel = super::super::shell::content_panel(0x123456, border, true);
     let style = panel.style();
@@ -219,9 +219,8 @@ fn the_home_panel_takes_the_approved_panel_corner_and_inset() {
     let radius = Some(AbsoluteLength::Pixels(px(12.)));
     assert_eq!(style.corner_radii.top_left, radius);
     assert_eq!(style.corner_radii.bottom_right, radius);
-    let inset = Some(DefiniteLength::Absolute(AbsoluteLength::Pixels(px(4.))));
-    assert_eq!(style.padding.top, inset);
-    assert_eq!(style.padding.left, inset);
+    // The header's line runs from edge to edge.
+    assert_eq!((style.padding.top, style.padding.left), (None, None));
     // The same 1 px border as the pane cards (#746).
     assert_eq!(style.border_color, Some(border));
     assert_eq!(

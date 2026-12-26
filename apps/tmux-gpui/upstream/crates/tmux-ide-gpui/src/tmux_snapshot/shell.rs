@@ -113,7 +113,6 @@ pub(super) fn content_panel(canvas: u32, border: Hsla, is_home: bool) -> Statefu
                 // The same 1 px border as the pane cards (#746).
                 .border_1()
                 .border_color(border)
-                .p(px(crate::lattice::TIGHT))
                 .bg(rgb(canvas))
         })
         .overflow_hidden()

@@ -3,7 +3,10 @@
 //! say something; agents' state as one quiet line, not a list.
 use super::*;
 use crate::tmux_snapshot::browser::fleet::{FAVICON_MAX, favicon};
-use crate::tmux_snapshot::home::fleet_rows::{last_active, layout};
+use crate::tmux_snapshot::home::{
+    fleet_rows::{last_active, layout},
+    tracks::Layout,
+};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 
 /// A 16×16 PNG header: the smallest bytes #719's header check accepts as a PNG.
@@ -109,8 +112,14 @@ fn fleet(machines: &[&str]) -> browser::fleet::Fleet {
 #[test]
 fn a_row_says_windows_and_panes_or_panes_alone() {
     let fleet = fleet(&["local"]);
-    assert_eq!(layout(&fleet.groups[0].sessions[0]), "2 windows · 3 panes");
-    assert_eq!(layout(&fleet.groups[0].sessions[1]), "1 pane");
+    assert_eq!(
+        layout(&fleet.groups[0].sessions[0], Layout::Whole),
+        "2 windows · 3 panes"
+    );
+    assert_eq!(
+        layout(&fleet.groups[0].sessions[1], Layout::Whole),
+        "1 pane"
+    );
 }
 
 fn home(

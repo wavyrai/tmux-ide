@@ -16,8 +16,8 @@ pub(super) fn separator(theme: &Theme) -> Hsla {
     }
 }
 
-pub(super) const CONTROL_HEIGHT: f32 = 32.;
-const CONTENT_GAP: f32 = 6.;
+pub(super) const CONTROL_HEIGHT: f32 = crate::lattice::size::BUTTON;
+const CONTENT_GAP: f32 = crate::lattice::SNUG;
 
 #[cfg(test)]
 #[path = "controls_tests.rs"]
@@ -153,6 +153,7 @@ pub(super) fn action_button_on(
         .debug_selector(move || id.to_owned())
         .h(px(height))
         .min_w(px(height))
+        .rounded(px(crate::lattice::size::BUTTON_RADIUS))
         .flex_shrink_0()
         .flex()
         .items_center()
@@ -160,7 +161,7 @@ pub(super) fn action_button_on(
         .gap(px(CONTENT_GAP))
         .map(|control| {
             if label.is_some() {
-                control.w_auto().px(px(10.))
+                control.w_auto().px(px(crate::lattice::INSET))
             } else {
                 control.w(px(height)).px_0()
             }
