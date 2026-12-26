@@ -125,7 +125,9 @@ describe("what a pane's capture holds", () => {
 
   const fillWide = () => shell(`yes ${"x".repeat(COLUMNS)} | head -n ${WIDE_ROWS}`);
 
-  it("is all of the history again on a person's retry, once the wide rows are gone", async ({ skip }) => {
+  it("is all of the history again on a person's retry, once the wide rows are gone", async ({
+    skip,
+  }) => {
     if (native()) skip("no capture is too large on tmux-ide's own tmux (#873)");
     await fillWide();
     expect((await open()).history).toBeLessThan(1_000);
@@ -136,7 +138,9 @@ describe("what a pane's capture holds", () => {
     expect(exits).toEqual([]);
   }, 120_000);
 
-  it("is all of the history again after clear-history with output right after it", async ({ skip }) => {
+  it("is all of the history again after clear-history with output right after it", async ({
+    skip,
+  }) => {
     if (native()) skip("no capture is too large on tmux-ide's own tmux (#873)");
     await fillWide();
     expect((await open()).history).toBeLessThan(1_000);
