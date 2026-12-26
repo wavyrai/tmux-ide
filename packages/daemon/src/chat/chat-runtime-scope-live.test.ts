@@ -165,8 +165,8 @@ describe
     it("a stamp that cannot be set closes the chat and its pane (#922 review)", async () => {
       const b = bench();
       const runtime = await b.start();
-      const run = runtime["options"].run;
-      (runtime["options"] as { run: TmuxRun }).run = (args) => {
+      const run = runtime["server"].current!.run;
+      (runtime["server"].current as { run: TmuxRun }).run = (args) => {
         if (args[0] === "set-option" && args.includes("@tmux_ide_pane_id"))
           throw new Error("no stamp");
         return run(args);
@@ -740,9 +740,9 @@ describe
           }),
       });
       // Count the blocking reads of the pane's facts while `here` decides.
-      const run = runtime["options"].run;
+      const run = runtime["server"].current!.run;
       let syncFactsReads = 0;
-      (runtime["options"] as { run: TmuxRun }).run = (args) => {
+      (runtime["server"].current as { run: TmuxRun }).run = (args) => {
         if (args[0] === "display-message" && String(args[4]).includes("#{pane_current_command}"))
           syncFactsReads += 1;
         return run(args);
@@ -851,10 +851,10 @@ describe
     it("the idle check's edges (#922 review 3)", async () => {
       const b = bench();
       const runtime = await b.start();
-      const run = runtime["options"].run;
+      const run = runtime["server"].current!.run;
       let blankShellOption = false;
       let blankForeground = false;
-      (runtime["options"] as { run: TmuxRun }).run = (args) => {
+      (runtime["server"].current as { run: TmuxRun }).run = (args) => {
         if (blankShellOption && args[0] === "show-options" && args.includes("default-shell"))
           throw new Error("injected");
         const out = run(args);
@@ -943,9 +943,9 @@ describe
           .split("\n")
           .includes(pane);
       const runtime = await b.start();
-      const run = runtime["options"].run;
+      const run = runtime["server"].current!.run;
       let fail: ((args: readonly string[]) => "throw" | "empty" | null) | null = null;
-      (runtime["options"] as { run: TmuxRun }).run = (args) => {
+      (runtime["server"].current as { run: TmuxRun }).run = (args) => {
         const how = fail?.(args) ?? null;
         if (how === "throw") throw new Error("injected");
         const out = run(args);
@@ -1030,9 +1030,9 @@ describe
         .trim();
       await waitForIdleShell(b, pane);
       const runtime = await b.start();
-      const run = runtime["options"].run;
+      const run = runtime["server"].current!.run;
       // The placeholder exits at once and its pid is never read: the pane is dead.
-      (runtime["options"] as { run: TmuxRun }).run = (args) => {
+      (runtime["server"].current as { run: TmuxRun }).run = (args) => {
         if (args[0] === "respawn-pane" && args.includes(";")) {
           run(["respawn-pane", "-k", "-t", pane, "true"]);
           return "";
@@ -1045,7 +1045,7 @@ describe
           intent: { target: { pane }, harness: "custom", placement: "here" },
         }),
       ).rejects.toMatchObject({ code: "pane_creation_failed" });
-      (runtime["options"] as { run: TmuxRun }).run = run;
+      (runtime["server"].current as { run: TmuxRun }).run = run;
       const facts = (): string =>
         b.run(["display-message", "-p", "-t", pane, "#{pane_dead} #{pane_current_path}"]).trim();
       await waitFor(() => facts().startsWith("0 "), "the shell given back");
