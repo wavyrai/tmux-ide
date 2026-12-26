@@ -8,18 +8,22 @@ use std::{
     os::unix::fs::{OpenOptionsExt, PermissionsExt},
     sync::{
         Arc,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
 };
 
-/// A daemon that lists no tmux server: a private record and a loopback
-/// listener. Anything it does not know gets a 500.
+const SERVER: &str = "tmux-server.0123456789abcdef0123456789abcdef";
+const GENERATION: &str = "a0b1c2d3-e4f5-4a6b-8c7d-9e0f1a2b3c4d";
+/// A daemon that lists no tmux server, until `online`: a private record and
+/// a loopback listener. Anything it does not know gets a 500.
 struct Daemon {
     dir: tempfile::TempDir,
     /// What was asked of it that is not a read.
     writes: Arc<AtomicU64>,
     /// How often its servers were listed.
     lists: Arc<AtomicU64>,
+    /// A tmux server with one session is there.
+    online: Arc<AtomicBool>,
 }
 impl Daemon {
     fn start() -> Self {
@@ -47,7 +51,8 @@ impl Daemon {
             "registry": {"version": 1, "machines": []},
         });
         let (writes, lists) = (Arc::new(AtomicU64::new(0)), Arc::new(AtomicU64::new(0)));
-        let (wrote, listed) = (writes.clone(), lists.clone());
+        let online = Arc::new(AtomicBool::new(false));
+        let (wrote, listed, there) = (writes.clone(), lists.clone(), online.clone());
         std::thread::spawn(move || {
             let deadline = Instant::now() + Duration::from_secs(60);
             while Instant::now() < deadline {
@@ -57,7 +62,7 @@ impl Daemon {
                 };
                 let (identity, proof, machines) =
                     (identity.clone(), proof.to_string(), machines.to_string());
-                let (wrote, listed) = (wrote.clone(), listed.clone());
+                let (wrote, listed, there) = (wrote.clone(), listed.clone(), there.clone());
                 std::thread::spawn(move || {
                     connection(socket, &identity, |method, path| {
                         if method != "GET" {
@@ -67,9 +72,26 @@ impl Daemon {
                             "/identity" => proof.clone(),
                             "/api/v1/tmux-servers" => {
                                 listed.fetch_add(1, Ordering::SeqCst);
-                                serde_json::json!({"version": 1, "servers": []}).to_string()
+                                let mut servers = Vec::new();
+                                if there.load(Ordering::SeqCst) {
+                                    servers.push(serde_json::json!({
+                                        "state": "online", "label": "default",
+                                        "serverId": SERVER, "generation": GENERATION,
+                                    }));
+                                }
+                                serde_json::json!({"version": 1, "servers": servers}).to_string()
                             }
                             "/api/resources/saved-machines" => machines.clone(),
+                            path if path.contains("/sessions?") => serde_json::json!({
+                                "version": 1,
+                                "server": {"serverId": SERVER, "generation": GENERATION},
+                                "sessions": [{
+                                    "liveSessionId": "live-session.01234567890123456789",
+                                    "sessionName": "elsewhere", "workspaceName": null,
+                                    "paneCount": 1,
+                                }],
+                            })
+                            .to_string(),
                             _ => return None,
                         })
                     });
@@ -83,14 +105,20 @@ impl Daemon {
             .open(dir.path().join("daemon.json"))
             .unwrap();
         file.write_all(record.to_string().as_bytes()).unwrap();
-        Self { dir, writes, lists }
+        Self {
+            dir,
+            writes,
+            lists,
+            online,
+        }
     }
     fn record(&self) -> PathBuf {
         self.dir.path().join("daemon.json")
     }
 }
-/// One connection: requests answered by `answer`, or the events socket, which
-/// opens and then reports no change.
+/// One connection: requests answered by `answer`, or the events socket. A
+/// real daemon without a tmux server says hello there and never acknowledges
+/// what the app asked for (2.9.33).
 fn connection(
     mut socket: TcpStream,
     identity: &serde_json::Value,
@@ -108,14 +136,8 @@ fn connection(
             let Ok(mut events) = tungstenite::accept(socket) else {
                 return;
             };
-            let frames = [
-                serde_json::json!({"type": "hello", "daemon": identity, "sessions": [], "eventSequence": 0}),
-                serde_json::json!({"type": "resource.interests-ack", "interestRevision": 1, "sequence": 0, "unavailableInterests": []}),
-            ];
-            for frame in frames {
-                let _ = events.send(tungstenite::Message::Text(frame.to_string().into()));
-                let _ = events.read();
-            }
+            let hello = serde_json::json!({"type": "hello", "daemon": identity, "sessions": [], "eventSequence": 0});
+            let _ = events.send(tungstenite::Message::Text(hello.to_string().into()));
             std::thread::sleep(Duration::from_secs(60));
             return;
         }
@@ -381,6 +403,32 @@ fn a_failed_question_is_asked_again_with_a_growing_wait() {
     assert!(waits[2] > Duration::from_millis(1500), "{waits:?}");
 }
 
+/// A Home that reconnects for another reason still asks: only the question's
+/// own answer says whether the daemon is there. A failure adds no second
+/// retry to the one under way.
+#[test]
+fn a_home_that_reconnects_still_asks_when_the_window_is_back() {
+    let (mut local, _events) = fixture();
+    local.state.home_phase = HomePhase::Loading;
+    local.foreground = false;
+    no_servers(&mut local);
+    registry_read(&mut local);
+    local
+        .home_catalog_failed(DaemonError::RequestStatus(500))
+        .unwrap();
+    let wait = local.home.wait(Instant::now() + Duration::from_secs(9));
+    assert_eq!(wait, Some(Duration::ZERO));
+    presence(&mut local, true);
+    local.local_question_tick();
+    assert!(matches!(local.stage.take(), Some(Stage::LocalProve)));
+    let before = local.home.wait(Instant::now()).unwrap();
+    local
+        .local_creation_failed(Stage::LocalProve, DaemonError::OwnerExited)
+        .unwrap();
+    assert!(local.home.wait(Instant::now()).unwrap() <= before);
+    assert!(local.local_question_wait().is_some());
+}
+
 /// A server came online between the list and the question: the list is read
 /// again at once.
 #[test]
@@ -441,6 +489,18 @@ fn the_guide_of_a_stopped_home_says_what_this_macs_service_did() {
         .stage_failed(Stage::Servers, &DaemonError::RequestStatus(503))
         .unwrap();
     assert_eq!(guide(&events), ["Installed", "Running"]);
+    // It refuses the list, at first and on a later quiet try.
+    let (mut local, events) = fixture();
+    local
+        .stage_failed(Stage::Servers, &DaemonError::RequestStatus(500))
+        .unwrap();
+    assert_eq!(guide(&events), ["Installed", "Running"]);
+    local.quiet_failed(&DaemonError::OwnerExited).unwrap();
+    assert_eq!(guide(&events), ["Not checked", "Not answering"]);
+    local
+        .quiet_failed(&DaemonError::RequestStatus(500))
+        .unwrap();
+    assert_eq!(guide(&events), ["Installed", "Running"]);
     // Home shows another machine, which has no server; this Mac's service
     // gave the list of machines.
     let (mut local, events) = fixture();
@@ -456,60 +516,129 @@ fn the_guide_of_a_stopped_home_says_what_this_macs_service_did() {
     assert_eq!(guide(&events), ["Installed", "Running"]);
 }
 
-/// The whole actor on a daemon without a tmux server: opened in the
-/// background, brought to the front, left and brought back.
-#[test]
-fn a_window_that_comes_and_goes_offers_a_first_session_and_never_creates_one() {
-    let daemon = Daemon::start();
-    let (bridge, owner) = start(daemon.record(), Default::default()).unwrap();
-    let mut revision = 0;
-    let mut focus = |active| {
-        revision += 1;
+/// The window's actor on a daemon, as the app runs it.
+struct Window {
+    bridge: Bridge,
+    revision: u64,
+}
+impl Window {
+    fn focus(&mut self, active: bool) {
+        self.revision += 1;
+        let revision = self.revision;
         let focus = Command::Presence { active, revision };
-        bridge.commands.send(focus).unwrap();
-        revision
-    };
-    let until = |what: &str, wanted: &dyn Fn(&State) -> bool| {
-        let deadline = Instant::now() + Duration::from_secs(20);
+        self.bridge.commands.send(focus).unwrap();
+    }
+    /// The next publication `wanted` accepts since the last change of focus.
+    /// None on the way may say that Home reconnects.
+    #[track_caller]
+    fn until(&self, what: &str, seconds: u64, wanted: impl Fn(&State) -> bool) -> State {
+        let deadline = Instant::now() + Duration::from_secs(seconds);
         let mut last = String::new();
         loop {
-            if let Some(state) = bridge.mailbox.lock().unwrap().take() {
+            if let Some(state) = self.bridge.mailbox.lock().unwrap().take() {
                 let state = state.unwrap();
-                if wanted(&state) {
+                last = format!("{:?} {}", state.home_phase, state.status);
+                assert!(state.reconnect_attempt.is_none(), "{what}: {last}");
+                if state.presence_revision == self.revision && wanted(&state) {
                     return state;
                 }
-                last = format!("{:?} {}", state.home_phase, state.status);
             }
             assert!(Instant::now() < deadline, "never {what}: {last}");
             std::thread::sleep(Duration::from_millis(5));
         }
-    };
-    let away = |seen: u64| {
-        move |s: &State| {
-            s.presence_revision == seen
-                && s.home_phase == HomePhase::Live
-                && s.local_session_create.is_none()
+    }
+    /// Nothing changes for the worse in `seconds`.
+    #[track_caller]
+    fn stays(&self, seconds: u64) {
+        let end = Instant::now() + Duration::from_secs(seconds);
+        while Instant::now() < end {
+            if let Some(state) = self.bridge.mailbox.lock().unwrap().take() {
+                let state = state.unwrap();
+                assert!(
+                    state.home_phase == HomePhase::Live && state.reconnect_attempt.is_none(),
+                    "{:?} {}",
+                    state.home_phase,
+                    state.status
+                );
+            }
+            std::thread::sleep(Duration::from_millis(5));
         }
+    }
+}
+fn empty(state: &State) -> bool {
+    state.home_phase == HomePhase::Live
+        && state.sessions.is_empty()
+        && state.local_session_create.is_none()
+}
+fn offered(state: &State) -> bool {
+    state.home_phase == HomePhase::Live && state.local_session_create.is_some()
+}
+/// Opened in the background, brought to the front, left for longer than the
+/// events socket waits for its daemon, and brought back; then a session is
+/// started elsewhere while the window is in the background.
+fn journey(record: PathBuf, start_elsewhere: impl FnOnce()) {
+    let (bridge, owner) = start(record, Default::default()).unwrap();
+    let mut window = Window {
+        bridge,
+        revision: 0,
     };
-    let front = |s: &State| s.home_phase == HomePhase::Live && s.local_session_create.is_some();
-    let left = focus(false);
-    until("live in the background", &away(left));
-    focus(true);
-    let offered = until("offered in front", &front);
-    let left = focus(false);
-    until("live after focus was lost", &away(left));
+    window.focus(false);
+    window.until("live in the background", 20, empty);
+    window.focus(true);
+    let offer = window.until("offered in front", 20, offered);
+    window.stays(2);
+    window.focus(false);
+    window.until("live after focus was lost", 20, empty);
     // The offer the window had is not good any more.
-    bridge
+    window
+        .bridge
         .commands
         .send(Command::CreateLocalSession {
-            request: offered.request,
-            action: offered.local_session_create.unwrap().action,
+            request: offer.request,
+            action: offer.local_session_create.unwrap().action,
             name: "Fixture".into(),
         })
         .unwrap();
-    focus(true);
-    until("offered again", &front);
-    assert!(daemon.lists.load(Ordering::SeqCst) > 0);
-    assert_eq!(daemon.writes.load(Ordering::SeqCst), 0);
+    window.stays(8);
+    window.focus(true);
+    window.until("offered again", 12, offered);
+    window.focus(false);
+    window.until("live after focus was lost again", 20, empty);
+    start_elsewhere();
+    window.until("a session started elsewhere", 12, |state| {
+        state.home_phase == HomePhase::Live && state.sessions.len() == 1
+    });
     owner.shutdown().unwrap();
+}
+#[test]
+fn a_window_that_comes_and_goes_offers_a_first_session_and_never_creates_one() {
+    let daemon = Daemon::start();
+    let (lists, online) = (daemon.lists.clone(), daemon.online.clone());
+    journey(daemon.record(), move || {
+        // About one read every five seconds, and one for each question.
+        let read = lists.load(Ordering::SeqCst);
+        assert!((3..=16).contains(&read), "{read} reads");
+        online.store(true, Ordering::SeqCst);
+    });
+    assert_eq!(daemon.writes.load(Ordering::SeqCst), 0);
+}
+/// The same on a real daemon. Runs only on the private tmux server of its
+/// harness (`native-home-requests-smoke.mjs`, SMOKE_TEST, SMOKE_NO_TMUX=1).
+#[test]
+#[ignore = "requires an owned scratch daemon and tmux server"]
+fn live_window_without_a_tmux_server_comes_and_goes() {
+    let record = std::env::var_os("TMUX_IDE_TEST_DAEMON_RECORD").unwrap();
+    let tmux = |args: &[&str]| {
+        let socket = std::env::var("TMUX_IDE_TMUX_SOCKET_NAME").unwrap();
+        assert!(!socket.is_empty() && socket != "default");
+        let status = std::process::Command::new(std::env::var_os("TMUX_IDE_TMUX_BIN").unwrap())
+            .args(["-L", &socket])
+            .args(args)
+            .status()
+            .unwrap();
+        assert!(status.success(), "{args:?}");
+    };
+    journey(record.into(), || {
+        tmux(&["-f", "/dev/null", "new-session", "-d", "-s", "elsewhere"]);
+    });
 }

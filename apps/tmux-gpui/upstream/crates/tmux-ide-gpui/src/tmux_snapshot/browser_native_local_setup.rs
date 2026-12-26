@@ -15,6 +15,9 @@ impl Drop for Job {
 #[derive(Default)]
 pub(super) struct Gate {
     job: Option<Job>,
+    /// Tests: the home to inspect, whatever the record's path.
+    #[cfg(test)]
+    home: Option<PathBuf>,
 }
 fn home_for(record: &std::path::Path) -> Option<PathBuf> {
     // Managed production setup must not start a personal daemon for an isolated
@@ -41,7 +44,10 @@ impl Gate {
         if self.job.is_some() {
             return Ok(false);
         }
-        let Some(home) = home_for(record) else {
+        let home = home_for(record);
+        #[cfg(test)]
+        let home = home.or_else(|| self.home.clone());
+        let Some(home) = home else {
             return Ok(false);
         };
         self.start_home(request, home, run)
@@ -165,7 +171,7 @@ impl Local {
         let answered = if self.machine_id == "local" {
             // A stopped Home keeps the identity of the last list it read;
             // each new search for the daemon forgets it.
-            self.catalog_identity.is_some() || state.status == open_retry::TMUX_NOT_ANSWERING
+            self.catalog_identity.is_some() || self.home.refused()
         } else {
             state.machines.as_ref().is_some_and(|m| m.available)
         };

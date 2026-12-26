@@ -23,6 +23,8 @@ pub(super) struct Gate {
     /// When the kept catalog is read again because a server in it is away,
     /// and how often it was ([`Gate::recheck_due`]).
     recheck: Option<(Instant, u32)>,
+    /// This Mac runs no tmux server ([`Gate::read_by_clock`]).
+    by_clock: bool,
     /// Tests: a change the detached lane takes right after the next read is
     /// submitted, so a test sees which side of the submit the cursor was
     /// sampled on.
@@ -37,8 +39,11 @@ pub(super) struct Gate {
 /// (soak, 12 Nov 2026).
 const RECHECK_FIRST: Duration = Duration::from_secs(5);
 const RECHECK_CAP: Duration = Duration::from_secs(60);
+const SERVER_CAME: Duration = Duration::from_millis(250);
+fn online(server: &ServerRegistration) -> bool {
+    matches!(server, ServerRegistration::Online { .. })
+}
 fn server_away(catalog: &FleetCatalog) -> bool {
-    let online = |server: &ServerRegistration| matches!(server, ServerRegistration::Online { .. });
     !catalog.servers.iter().all(online) || !catalog.servers.iter().any(online)
 }
 enum Notice {
@@ -63,9 +68,14 @@ impl Gate {
         if now < due {
             return false;
         }
+        let cap = if self.by_clock {
+            RECHECK_FIRST
+        } else {
+            RECHECK_CAP
+        };
         let wait = RECHECK_FIRST
             .saturating_mul(1u32.checked_shl(reads + 1).unwrap_or(u32::MAX))
-            .min(RECHECK_CAP);
+            .min(cap);
         self.recheck = Some((now + wait, reads.saturating_add(1)));
         true
     }
@@ -76,6 +86,20 @@ impl Gate {
             due.saturating_duration_since(now)
                 .max(Duration::from_millis(50)),
         )
+    }
+    /// This Mac runs no tmux server. Its daemon then never acknowledges the
+    /// events socket (2.9.33), so the lane would end after five seconds, again
+    /// and again, and Home would say that it reconnects. The kept catalog is
+    /// read every five seconds instead (one loopback request), until it has a
+    /// server online. The first read is due from now on: the actor may park
+    /// before it polls this lane again.
+    fn read_by_clock(&mut self) {
+        self.by_clock = true;
+        self.watch = None;
+        self.failure = None;
+        self.recovering = false;
+        self.recheck
+            .get_or_insert((Instant::now() + RECHECK_FIRST, 0));
     }
     fn cancel_read(&mut self) {
         if self.reader.take().is_some() {
@@ -105,9 +129,9 @@ impl Gate {
         self.held = true;
     }
     /// Home's retry is due. True when the kept catalog can be resumed rather
-    /// than read again from scratch.
+    /// than read again from scratch: one that has a lane.
     fn release(&mut self) -> bool {
-        if !self.held || self.last.is_none() {
+        if !self.held || self.last.is_none() || self.by_clock {
             return false;
         }
         self.held = false;
@@ -121,6 +145,9 @@ impl Gate {
             .is_some_and(|last| last.identity != snapshot.identity)
         {
             self.reset();
+        }
+        if snapshot.servers.iter().any(online) {
+            self.by_clock = false;
         }
         self.last = Some(snapshot.clone());
     }
@@ -151,6 +178,12 @@ impl Gate {
                 Ok(None)
             }
             Ok(_) => Err(Error::Invalid("unexpected selected catalog response")),
+            // The first tmux server came online during this read: read again
+            // soon. The daemon is not lost.
+            Err(herdr_client::tmux_daemon::Error::ServerChanged) if self.by_clock => {
+                self.recheck = Some((Instant::now() + SERVER_CAME, 0));
+                Ok(None)
+            }
             Err(error) => Ok(Some(Notice::Failed(error))),
         }
     }
@@ -200,6 +233,7 @@ impl Gate {
             && self.watch.is_none()
             && self.failure.is_none()
             && !self.held
+            && !self.by_clock
             && let Some(last) = &self.last
         {
             let actor = std::thread::current();
@@ -293,6 +327,15 @@ impl Owner {
             return Err(Error::Invalid("native owner closed"));
         }
         owned.catalog.seed(snapshot);
+        Ok(())
+    }
+    /// See [`Gate::read_by_clock`].
+    pub(in crate::tmux_snapshot) fn read_catalog_by_clock(&self) -> Result<(), Error> {
+        self.0
+            .lock()
+            .map_err(|_| Error::Invalid("native owner closed"))?
+            .catalog
+            .read_by_clock();
         Ok(())
     }
     pub(in crate::tmux_snapshot) fn reset_catalog(&self) -> Result<(), Error> {

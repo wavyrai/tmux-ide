@@ -1,10 +1,11 @@
 // Card #703: daemon requests before Home and while Home sits idle, under the
-// ignored Rust Home test (SMOKE_TEST names another, such as Session → Home). Owned scratch tmux server (-L) and daemon only;
+// ignored Rust Home test (SMOKE_TEST names another, such as Session → Home;
+// SMOKE_NO_TMUX=1 stops the scratch tmux server before the daemon starts). Owned scratch tmux server (-L) and daemon only;
 // never the developer's.
 import assert from "node:assert/strict";
 import process from "node:process";
 import console from "node:console";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
 import { appendFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
@@ -26,6 +27,9 @@ const fleet = await createScratchFleet({
 });
 let daemon, child;
 try {
+  // #1081: a daemon that starts on a Mac without a tmux server.
+  if (process.env.SMOKE_NO_TMUX)
+    execFileSync(fleet.environment.TMUX_IDE_TMUX_BIN, ["-S", fleet.socketPath, "kill-server"]);
   daemon = await startDaemon(fleet);
   child = spawn(
     guiTestBinary,

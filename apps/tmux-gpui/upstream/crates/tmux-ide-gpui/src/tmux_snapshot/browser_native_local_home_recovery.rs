@@ -151,6 +151,8 @@ pub(super) struct Recovery {
     fault: Option<&'static str>,
     /// A Home that failed to load keeps looking for its daemon.
     pub(super) quiet: quiet::Quiet,
+    /// The last failure was the daemon's own answer: it runs.
+    refused: bool,
 }
 struct Attempt {
     attempts: u32,
@@ -184,6 +186,18 @@ impl Recovery {
     }
     pub(super) fn fault(&self) -> Option<&'static str> {
         self.fault
+    }
+    /// Notes how a load failed; true when that changed whether the daemon
+    /// had answered.
+    pub(super) fn note_answer(&mut self, error: &DaemonError) -> bool {
+        let refused = matches!(
+            error,
+            DaemonError::RequestStatus(_) | DaemonError::ResourceFormat
+        );
+        std::mem::replace(&mut self.refused, refused) != refused
+    }
+    pub(super) fn refused(&self) -> bool {
+        self.refused
     }
     pub(super) fn retry_now(&mut self, now: Instant) {
         if let Some(attempt) = self.active.as_mut()

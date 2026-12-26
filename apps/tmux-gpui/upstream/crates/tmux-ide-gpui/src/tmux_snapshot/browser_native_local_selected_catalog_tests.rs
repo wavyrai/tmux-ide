@@ -201,6 +201,47 @@ fn a_catalog_with_every_server_online_is_never_read_again_by_the_clock() {
     assert!(gate.recheck_wait(now).is_none());
 }
 
+/// #1081: a Mac without a tmux server has no lane to wait for. Its list is
+/// read every five seconds, from the moment it is known, until a server is
+/// online.
+#[test]
+fn a_mac_without_a_tmux_server_is_read_by_the_clock_without_a_lane() {
+    let source = CatalogSource::Local(PathBuf::from("/nonexistent-selected-watch-fixture"));
+    let mut gate = Gate::default();
+    gate.seed(&away(vec![]));
+    gate.read_by_clock();
+    let mut now = Instant::now();
+    // Due without another poll: the actor may park first.
+    assert!(gate.recheck_wait(now).is_some());
+    for _ in 0..4 {
+        let wait = gate.recheck_wait(now).unwrap();
+        assert!(wait <= RECHECK_FIRST, "{wait:?}");
+        now += wait;
+        assert!(gate.recheck_due(now));
+    }
+    assert!(gate.poll(&source, true, true).unwrap().is_none());
+    assert!(gate.watch.is_none(), "a lane opened without a server");
+    // The first server came online during a read: read again, no failure.
+    let changed = herdr_client::tmux_daemon::Error::ServerChanged;
+    assert!(gate.on_read(Err(changed)).unwrap().is_none());
+    assert!(gate.recheck_wait(Instant::now()).unwrap() <= SERVER_CAME);
+    let gone = herdr_client::tmux_daemon::Error::OwnerExited;
+    assert!(matches!(
+        gate.on_read(Err(gone)).unwrap(),
+        Some(Notice::Failed(_))
+    ));
+    // After a failed read there is no lane to resume: a full read.
+    gate.drop_link();
+    assert!(!gate.release());
+    // A server is online: the lane is back.
+    gate.held = false;
+    let mut back = away(vec![registered(true), registered(false)]);
+    back.identity = gate.last.as_ref().unwrap().identity.clone();
+    gate.seed(&back);
+    assert!(gate.poll(&source, true, true).unwrap().is_none());
+    assert!(gate.watch.is_some(), "no lane for an online server");
+}
+
 /// The count belongs to what is away now, and to a window that shows it.
 #[test]
 fn a_changed_catalog_or_a_hidden_window_starts_the_wait_over() {

@@ -99,6 +99,7 @@ impl Local {
     }
     /// This Mac's daemon answered, and no tmux server is online.
     pub(super) fn no_local_servers(&mut self) -> Result<(), Error> {
+        self.sources.read_catalog_by_clock()?;
         self.local_creation.offer = None;
         self.state.local_session_create = None;
         if !self.foreground || self.local_creation.failures > 0 {
@@ -145,7 +146,8 @@ impl Local {
         }
         Ok(())
     }
-    /// The question may be asked now: Home is live, in front, and its daemon
+    /// The question may be asked now: Home is live and in front. Also while
+    /// it reconnects, since the question finds out itself whether the daemon
     /// answers.
     fn may_ask(&self) -> bool {
         self.foreground
@@ -153,7 +155,6 @@ impl Local {
             && self.home_live()
             && self.uncertain_create.is_none()
             && self.recovery.is_none()
-            && !self.home.active()
             && self.home.fault().is_none()
     }
     pub(super) fn local_question_wait(&self) -> Option<Duration> {
@@ -192,6 +193,10 @@ impl Local {
                 due: Instant::now(),
                 list_first: true,
             });
+            return Ok(());
+        }
+        if self.home.active() {
+            // Home reconnects already.
             return Ok(());
         }
         self.home_catalog_failed(error)
