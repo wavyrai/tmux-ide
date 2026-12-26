@@ -13,7 +13,7 @@ pub(super) struct Response {
     version: u8,
     pub id: String,
     pub request: u64,
-    operation_id: u64,
+    pub operation_id: u64,
     status: Status,
     body: Option<String>,
     #[serde(skip)]
@@ -52,6 +52,10 @@ impl Response {
         }
     }
 
+    #[cfg(test)]
+    pub fn failed(&self) -> bool {
+        matches!(self.status, Status::Failed)
+    }
     pub fn parse(bytes: &[u8]) -> Result<Self, Error> {
         if bytes.len() > 20 * 1024 {
             return Err(Error::Invalid("native history response too large"));
@@ -75,6 +79,8 @@ pub(super) struct History {
     cache: Cache,
     operation: u64,
     pending: Option<(u64, Ticket, u64)>,
+    /// `pending` was asked while another request ran, so it had to wait.
+    waited: bool,
     restore: Option<String>,
 }
 impl History {
@@ -94,6 +100,7 @@ impl History {
             cache,
             operation: 0,
             pending: None,
+            waited: false,
             restore,
         }
     }
@@ -134,18 +141,25 @@ impl History {
             false
         }
     }
-    /// Navigation drains the latest capture for at most three seconds, without replay.
-    pub fn drain(&mut self, presentation: &mut NativePresentation, now: u64) -> bool {
-        if self
-            .pending
-            .as_ref()
-            .is_some_and(|(_, _, deadline)| now >= *deadline)
-            && let Some((_, ticket, _)) = self.pending.take()
-        {
-            presentation.fail_history(&ticket, now);
+    /// Navigation drains the latest capture for at most three seconds, without
+    /// replay, and does not wait for one that had to wait itself. Whether it
+    /// must stay back this turn: giving a capture up takes the input targets
+    /// away until the next frame, and a switch without them is refused.
+    pub fn drain(
+        &mut self,
+        presentation: &mut NativePresentation,
+        now: u64,
+        navigating: bool,
+    ) -> bool {
+        let Some((_, ticket, deadline)) = &self.pending else {
+            return false;
+        };
+        if now >= *deadline || (navigating && self.waited) {
+            presentation.fail_history(ticket, now);
+            self.pending = None;
             self.save(presentation);
         }
-        self.pending.is_some()
+        true
     }
     pub fn request(
         &mut self,
@@ -172,6 +186,7 @@ impl History {
             .map_err(|_| Error::Invalid("native history request identity"))?;
         let body = String::from_utf8(body)
             .map_err(|_| Error::Invalid("native history request encoding"))?;
+        self.waited = self.pending.is_some();
         self.pending = Some((self.operation, action.ticket, now.saturating_add(3000)));
         Ok(Some(Command::NativeHistory {
             version: 1,

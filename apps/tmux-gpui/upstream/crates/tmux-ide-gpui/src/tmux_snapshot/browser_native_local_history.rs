@@ -29,8 +29,9 @@ impl Local {
             Ok((route.target.scope.clone(), body))
         })();
         match validated {
-            Ok((scope, body)) => {
-                // Only the newest place counts: it replaces one that still waits.
+            // A scroll faster than the answers: only the newest place counts, and
+            // it replaces one that still waits.
+            Ok((scope, body)) if matches!(self.stage, None | Some(Stage::History { .. })) => {
                 self.waiting_history = Some(Stage::History {
                     scope,
                     id,
@@ -41,6 +42,7 @@ impl Local {
                 self.start_waiting_history();
                 Ok(())
             }
+            Ok(_) => self.history_failed(id, request, operation_id),
             Err(error) => self.emit(Incoming::History(Response::from_native(
                 id,
                 request,
@@ -49,7 +51,35 @@ impl Local {
             ))),
         }
     }
-    /// Sends the place that waited for the link's other work, unless its pane or
+    fn history_failed(&mut self, id: String, request: u64, operation: u64) -> Result<(), Error> {
+        self.emit(Incoming::History(Response::from_native(
+            id,
+            request,
+            operation,
+            Err(herdr_client::tmux_daemon::Error::Retired),
+        )))
+    }
+    /// A person's action goes first: a place that runs or waits is dropped. The
+    /// loop hears of the newest, the only one it still expects.
+    pub(super) fn drop_places(&mut self) -> Result<(), Error> {
+        let mut newest = self.waiting_history.take();
+        if matches!(self.stage, Some(Stage::History { .. })) {
+            self.worker.cancel();
+            self.submitted = false;
+            newest = newest.or(self.stage.take());
+            self.stage = None;
+        }
+        match newest {
+            Some(Stage::History {
+                id,
+                request,
+                operation_id,
+                ..
+            }) => self.history_failed(id, request, operation_id),
+            _ => Ok(()),
+        }
+    }
+    /// Sends the place that waited for another, unless its pane or
     /// its session is no longer the open one.
     pub(super) fn start_waiting_history(&mut self) {
         if self.stage.is_none()

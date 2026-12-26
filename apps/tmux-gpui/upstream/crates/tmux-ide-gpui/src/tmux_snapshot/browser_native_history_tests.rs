@@ -168,13 +168,13 @@ fn completed_capture_releases_navigation_before_deadline_and_saves_token() {
     let mut presentation = historical_presentation();
     let mut history = history();
     let operation = issue(&mut history, &mut presentation, 100);
-    assert!(history.drain(&mut presentation, 101));
+    assert!(history.drain(&mut presentation, 101, true));
     assert!(
         history
             .response(&mut presentation, captured(operation, TOKEN), 102)
             .unwrap()
     );
-    assert!(!history.drain(&mut presentation, 103));
+    assert!(!history.drain(&mut presentation, 103, true));
     assert_eq!(presentation.history_token(), Some(TOKEN));
     assert_eq!(
         history
@@ -196,9 +196,10 @@ fn capture_timeout_releases_navigation_at_three_seconds_without_replay() {
     let mut presentation = historical_presentation();
     let mut history = history();
     let operation = issue(&mut history, &mut presentation, 100);
-    assert!(history.drain(&mut presentation, 3099));
-    assert!(!history.drain(&mut presentation, 3100));
-    assert!(!history.drain(&mut presentation, 3101));
+    assert!(history.drain(&mut presentation, 3099, true));
+    // Given up now; the switch goes next turn, with its input targets back.
+    assert!(history.drain(&mut presentation, 3100, true));
+    assert!(!history.drain(&mut presentation, 3101, true));
     assert!(
         history
             .request(&mut presentation, CONNECTION, 3, SESSION, 3102)
@@ -227,14 +228,14 @@ fn superseded_capture_response_cannot_release_new_navigation_wait_or_replace_tok
             .response(&mut presentation, captured(old, OTHER_TOKEN), 201)
             .unwrap()
     );
-    assert!(history.drain(&mut presentation, 3100));
+    assert!(history.drain(&mut presentation, 3100, false));
     assert!(presentation.history_token().is_none());
     assert!(
         history
             .response(&mut presentation, captured(new, TOKEN), 3101)
             .unwrap()
     );
-    assert!(!history.drain(&mut presentation, 3102));
+    assert!(!history.drain(&mut presentation, 3102, false));
     assert_eq!(presentation.history_token(), Some(TOKEN));
     assert!(
         !history
@@ -242,4 +243,62 @@ fn superseded_capture_response_cannot_release_new_navigation_wait_or_replace_tok
             .unwrap()
     );
     assert_eq!(presentation.history_token(), Some(TOKEN));
+}
+fn answer(operation: u64) -> Response {
+    let error = herdr_client::tmux_daemon::Error::Retired;
+    Response::from_native(CONNECTION.into(), 3, operation, Err(error))
+}
+#[test]
+fn a_switch_does_not_wait_for_a_place_that_waits_itself() {
+    let mut presentation = historical_presentation();
+    let mut history = history();
+    let running = issue(&mut history, &mut presentation, 100);
+    assert!(history.drain(&mut presentation, 101, true), "a running one");
+    presentation.scroll(Scroll::Home);
+    let waiting = issue(&mut history, &mut presentation, 140);
+    // Without a switch nothing is given up.
+    assert!(history.drain(&mut presentation, 141, false));
+    assert!(history.drain(&mut presentation, 142, true), "given up now");
+    assert!(!history.drain(&mut presentation, 143, true));
+    assert!(presentation.history_token().is_none());
+    for operation in [running, waiting] {
+        assert!(
+            !history
+                .response(&mut presentation, captured(operation, TOKEN), 143)
+                .unwrap()
+        );
+    }
+    assert!(history.cache.borrow().is_empty());
+}
+#[test]
+fn a_switch_does_not_wait_for_a_place_that_had_waited() {
+    let mut presentation = historical_presentation();
+    let mut history = history();
+    let first = issue(&mut history, &mut presentation, 100);
+    presentation.scroll(Scroll::Home);
+    issue(&mut history, &mut presentation, 140);
+    history
+        .response(&mut presentation, answer(first), 200)
+        .unwrap();
+    // It runs now, but it was refused before it could wait, and held no switch.
+    history.drain(&mut presentation, 201, true);
+    assert!(!history.drain(&mut presentation, 202, true));
+}
+#[test]
+fn a_place_dropped_for_an_action_holds_no_switch() {
+    let mut presentation = historical_presentation();
+    let mut history = history();
+    issue(&mut history, &mut presentation, 100);
+    presentation.scroll(Scroll::Home);
+    let newest = issue(&mut history, &mut presentation, 140);
+    history
+        .response(&mut presentation, answer(newest), 150)
+        .unwrap();
+    assert!(!history.drain(&mut presentation, 151, true));
+    presentation.scroll(Scroll::Home);
+    issue(&mut history, &mut presentation, 160);
+    // The next one waits for nothing, so a switch waits for it.
+    for now in [161, 162] {
+        assert!(history.drain(&mut presentation, now, true));
+    }
 }

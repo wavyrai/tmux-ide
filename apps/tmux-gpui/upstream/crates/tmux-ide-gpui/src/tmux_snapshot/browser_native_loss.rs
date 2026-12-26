@@ -278,6 +278,9 @@ mod fit_tests;
 #[cfg(test)]
 #[path = "browser_native_loop_harness.rs"]
 mod harness;
+#[cfg(test)]
+#[path = "browser_native_place_switch_tests.rs"]
+mod place_switch_tests;
 /// The stream under `current` failed with `error`. Keys in flight or queued
 /// die with it, so the held frame says they were not sent; so does a key that
 /// went unanswered until the scheduler gave it up (an input error). Returns
