@@ -202,8 +202,8 @@ fn a_catalog_with_every_server_online_is_never_read_again_by_the_clock() {
 }
 
 /// #1081: a Mac without a tmux server has no lane to wait for. Its list is
-/// read every five seconds, from the moment it is known, until a server is
-/// online.
+/// read after one second, from the moment it is known, then with a wait that
+/// grows to five seconds, until a server is online.
 #[test]
 fn a_mac_without_a_tmux_server_is_read_by_the_clock_without_a_lane() {
     let source = CatalogSource::Local(PathBuf::from("/nonexistent-selected-watch-fixture"));
@@ -213,23 +213,17 @@ fn a_mac_without_a_tmux_server_is_read_by_the_clock_without_a_lane() {
     let mut now = Instant::now();
     // Due without another poll: the actor may park first.
     assert!(gate.recheck_wait(now).is_some());
-    for _ in 0..4 {
+    let mut waits = Vec::new();
+    for _ in 0..5 {
         let wait = gate.recheck_wait(now).unwrap();
-        assert!(wait <= RECHECK_FIRST, "{wait:?}");
+        waits.push(wait.as_millis().div_ceil(1000));
+        assert!(!gate.recheck_due(now + wait - Duration::from_millis(1)));
         now += wait;
         assert!(gate.recheck_due(now));
     }
+    assert_eq!(waits, [1, 2, 4, 5, 5]);
     assert!(gate.poll(&source, true, true).unwrap().is_none());
     assert!(gate.watch.is_none(), "a lane opened without a server");
-    // The first server came online during a read: read again, no failure.
-    let changed = herdr_client::tmux_daemon::Error::ServerChanged;
-    assert!(gate.on_read(Err(changed)).unwrap().is_none());
-    assert!(gate.recheck_wait(Instant::now()).unwrap() <= SERVER_CAME);
-    let gone = herdr_client::tmux_daemon::Error::OwnerExited;
-    assert!(matches!(
-        gate.on_read(Err(gone)).unwrap(),
-        Some(Notice::Failed(_))
-    ));
     // After a failed read there is no lane to resume: a full read.
     gate.drop_link();
     assert!(!gate.release());

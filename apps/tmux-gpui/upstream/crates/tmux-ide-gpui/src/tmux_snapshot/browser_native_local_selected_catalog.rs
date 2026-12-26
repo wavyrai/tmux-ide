@@ -39,7 +39,10 @@ pub(super) struct Gate {
 /// (soak, 12 Nov 2026).
 const RECHECK_FIRST: Duration = Duration::from_secs(5);
 const RECHECK_CAP: Duration = Duration::from_secs(60);
-const SERVER_CAME: Duration = Duration::from_millis(250);
+/// The same without a tmux server on this Mac: nothing else tells Home of a
+/// session started elsewhere, and a read is one loopback request.
+const CLOCK_FIRST: Duration = Duration::from_secs(1);
+const CLOCK_CAP: Duration = Duration::from_secs(5);
 fn online(server: &ServerRegistration) -> bool {
     matches!(server, ServerRegistration::Online { .. })
 }
@@ -64,16 +67,16 @@ impl Gate {
             self.recheck = None;
             return false;
         }
-        let (due, reads) = *self.recheck.get_or_insert((now + RECHECK_FIRST, 0));
+        let (first, cap) = if self.by_clock {
+            (CLOCK_FIRST, CLOCK_CAP)
+        } else {
+            (RECHECK_FIRST, RECHECK_CAP)
+        };
+        let (due, reads) = *self.recheck.get_or_insert((now + first, 0));
         if now < due {
             return false;
         }
-        let cap = if self.by_clock {
-            RECHECK_FIRST
-        } else {
-            RECHECK_CAP
-        };
-        let wait = RECHECK_FIRST
+        let wait = first
             .saturating_mul(1u32.checked_shl(reads + 1).unwrap_or(u32::MAX))
             .min(cap);
         self.recheck = Some((now + wait, reads.saturating_add(1)));
@@ -90,8 +93,8 @@ impl Gate {
     /// This Mac runs no tmux server. Its daemon then never acknowledges the
     /// events socket (2.9.33), so the lane would end after five seconds, again
     /// and again, and Home would say that it reconnects. The kept catalog is
-    /// read every five seconds instead (one loopback request), until it has a
-    /// server online. The first read is due from now on: the actor may park
+    /// read again by itself instead ([`CLOCK_FIRST`]), until it has a server
+    /// online. The first read is due from now on: the actor may park
     /// before it polls this lane again.
     fn read_by_clock(&mut self) {
         self.by_clock = true;
@@ -99,7 +102,7 @@ impl Gate {
         self.failure = None;
         self.recovering = false;
         self.recheck
-            .get_or_insert((Instant::now() + RECHECK_FIRST, 0));
+            .get_or_insert((Instant::now() + CLOCK_FIRST, 0));
     }
     fn cancel_read(&mut self) {
         if self.reader.take().is_some() {
@@ -178,12 +181,6 @@ impl Gate {
                 Ok(None)
             }
             Ok(_) => Err(Error::Invalid("unexpected selected catalog response")),
-            // The first tmux server came online during this read: read again
-            // soon. The daemon is not lost.
-            Err(herdr_client::tmux_daemon::Error::ServerChanged) if self.by_clock => {
-                self.recheck = Some((Instant::now() + SERVER_CAME, 0));
-                Ok(None)
-            }
             Err(error) => Ok(Some(Notice::Failed(error))),
         }
     }

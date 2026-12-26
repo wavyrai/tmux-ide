@@ -72,14 +72,16 @@ impl Daemon {
                             "/identity" => proof.clone(),
                             "/api/v1/tmux-servers" => {
                                 listed.fetch_add(1, Ordering::SeqCst);
-                                let mut servers = Vec::new();
-                                if there.load(Ordering::SeqCst) {
-                                    servers.push(serde_json::json!({
-                                        "state": "online", "label": "default",
-                                        "serverId": SERVER, "generation": GENERATION,
-                                    }));
-                                }
-                                serde_json::json!({"version": 1, "servers": servers}).to_string()
+                                let (state, generation) = if there.load(Ordering::SeqCst) {
+                                    ("online", Some(GENERATION))
+                                } else {
+                                    ("offline", None)
+                                };
+                                serde_json::json!({"version": 1, "servers": [{
+                                    "state": state, "label": "default",
+                                    "serverId": SERVER, "generation": generation,
+                                }]})
+                                .to_string()
                             }
                             "/api/resources/saved-machines" => machines.clone(),
                             path if path.contains("/sessions?") => serde_json::json!({
@@ -299,6 +301,40 @@ fn focus_lost_after_the_offer_keeps_home_live_and_the_offer_comes_back() {
     asks(&mut local, &events);
     local.local_creation_proved(proof).unwrap();
     assert!(local.state.local_session_create.is_some());
+}
+
+/// The answer to a question that arrives after the window left the front
+/// offers nothing, and is asked again.
+#[test]
+fn an_answer_that_comes_in_the_background_offers_nothing() {
+    let (mut local, events) = fixture();
+    local.state.home_phase = HomePhase::Loading;
+    no_servers(&mut local);
+    local.stage = None;
+    local.foreground = false;
+    local.local_creation_proved(proof()).unwrap();
+    assert_eq!(local.state.home_phase, HomePhase::Live);
+    assert!(local.state.local_session_create.is_none());
+    registry_read(&mut local);
+    presence(&mut local, true);
+    asks(&mut local, &events);
+}
+
+/// A creation whose outcome is not known must not be offered a second time:
+/// the question is not asked, not even one that waited.
+#[test]
+fn an_unconfirmed_creation_is_not_followed_by_another_question() {
+    let (mut local, _events) = fixture();
+    local.state.home_phase = HomePhase::Loading;
+    local.foreground = false;
+    no_servers(&mut local);
+    registry_read(&mut local);
+    local.foreground = true;
+    assert_eq!(local.local_question_wait(), Some(Duration::ZERO));
+    local.uncertain_create = Some(uuid::Uuid::new_v4());
+    assert!(local.local_question_wait().is_none());
+    local.local_question_tick();
+    assert!(local.stage.is_none());
 }
 
 /// Even with an offer it still holds, a window in the background creates
@@ -573,8 +609,8 @@ fn empty(state: &State) -> bool {
 fn offered(state: &State) -> bool {
     state.home_phase == HomePhase::Live && state.local_session_create.is_some()
 }
-/// Opened in the background, brought to the front, left for longer than the
-/// events socket waits for its daemon, and brought back; then a session is
+/// Opened in the background, then twice brought to the front and left for
+/// longer than the events socket waits for its daemon; then a session is
 /// started elsewhere while the window is in the background.
 fn journey(record: PathBuf, start_elsewhere: impl FnOnce()) {
     let (bridge, owner) = start(record, Default::default()).unwrap();
@@ -584,30 +620,34 @@ fn journey(record: PathBuf, start_elsewhere: impl FnOnce()) {
     };
     window.focus(false);
     window.until("live in the background", 20, empty);
-    window.focus(true);
-    let offer = window.until("offered in front", 20, offered);
-    window.stays(2);
-    window.focus(false);
-    window.until("live after focus was lost", 20, empty);
-    // The offer the window had is not good any more.
-    window
-        .bridge
-        .commands
-        .send(Command::CreateLocalSession {
-            request: offer.request,
-            action: offer.local_session_create.unwrap().action,
-            name: "Fixture".into(),
-        })
-        .unwrap();
-    window.stays(8);
+    for _ in 0..2 {
+        window.focus(true);
+        let offer = window.until("offered in front", 12, offered);
+        window.stays(7);
+        window.focus(false);
+        window.until("live after focus was lost", 20, empty);
+        // The offer the window had is not good any more.
+        window
+            .bridge
+            .commands
+            .send(Command::CreateLocalSession {
+                request: offer.request,
+                action: offer.local_session_create.unwrap().action,
+                name: "Fixture".into(),
+            })
+            .unwrap();
+        window.stays(8);
+    }
     window.focus(true);
     window.until("offered again", 12, offered);
     window.focus(false);
     window.until("live after focus was lost again", 20, empty);
     start_elsewhere();
-    window.until("a session started elsewhere", 12, |state| {
+    let started = Instant::now();
+    window.until("a session started elsewhere", 7, |state| {
         state.home_phase == HomePhase::Live && state.sessions.len() == 1
     });
+    eprintln!("shown after {} ms", started.elapsed().as_millis());
     owner.shutdown().unwrap();
 }
 #[test]
@@ -615,9 +655,10 @@ fn a_window_that_comes_and_goes_offers_a_first_session_and_never_creates_one() {
     let daemon = Daemon::start();
     let (lists, online) = (daemon.lists.clone(), daemon.online.clone());
     journey(daemon.record(), move || {
-        // About one read every five seconds, and one for each question.
+        // At most one read every five seconds once the wait has grown, a few
+        // before that, and one for each question.
         let read = lists.load(Ordering::SeqCst);
-        assert!((3..=16).contains(&read), "{read} reads");
+        assert!((5..=25).contains(&read), "{read} reads");
         online.store(true, Ordering::SeqCst);
     });
     assert_eq!(daemon.writes.load(Ordering::SeqCst), 0);

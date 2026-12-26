@@ -73,15 +73,16 @@ fn a_catalog_read_always_asks_and_refreshes_what_selections_use() {
 
 /// Home's catalog (the server list, each server's sessions, the server list
 /// again) asked three times per server. A first read now asks twice; one that
-/// follows within the list's life asks once, at its end, and a list that
-/// changed meanwhile still publishes nothing.
+/// follows within the list's life asks once, at its end. When that differs
+/// from the remembered list (#1081: the first tmux server came online), what
+/// was gathered is dropped and the servers are read afresh, once.
 #[test]
 fn a_fleet_catalog_asks_twice_when_cold_and_once_when_the_list_is_known() {
     cached(false, || {
-        let (port, worker) = peer_many(8, |index| match index {
+        let (port, worker) = peer_many(13, |index| match index {
             0 => response(&identity()),
-            1 | 3 | 5 => response(&registrations()),
-            7 => response(&serde_json::json!({"version":1,"servers":[]})),
+            1 | 3 | 5 | 10 => response(&registrations()),
+            7..=9 | 12 => response(&serde_json::json!({"version":1,"servers":[]})),
             _ => sessions(),
         });
         let (_sandbox, daemon) = discovered(port);
@@ -91,14 +92,18 @@ fn a_fleet_catalog_asks_twice_when_cold_and_once_when_the_list_is_known() {
         assert_eq!(owner.fleet_catalog(&cancelled).unwrap().sessions.len(), 1);
         // Warm: sessions, list.
         assert_eq!(owner.fleet_catalog(&cancelled).unwrap().sessions.len(), 1);
-        // Warm, and the servers changed since: the closing read says so.
+        // Warm, and the servers changed since: the closing read says so, and
+        // a fresh list, sessions (none), list follow.
+        assert!(owner.fleet_catalog(&cancelled).unwrap().servers.is_empty());
+        // Servers that change during a fresh read too are an error.
+        forget_known_servers();
         assert!(matches!(
             owner.fleet_catalog(&cancelled),
             Err(Error::ServerChanged)
         ));
         let requests = worker.join().unwrap();
-        assert_eq!(lists(&requests), 4, "{requests}");
-        assert_eq!(requests.matches("/sessions?version=2").count(), 3);
+        assert_eq!(lists(&requests), 8, "{requests}");
+        assert_eq!(requests.matches("/sessions?version=2").count(), 4);
     });
 }
 
