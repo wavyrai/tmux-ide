@@ -77,7 +77,71 @@ fn receipt_never_guesses_after_owner_or_catalog_changes() {
         assert_eq!(local.state.home_phase, HomePhase::Unavailable);
         assert_eq!(local.uncertain_create, Some(operation));
         assert!(local.stage.is_none());
+        // It looks again by itself.
+        assert!(local.home_recovery_wait().is_some(), "case {case}");
     }
+}
+
+/// #1084: the created session was not listed in time. Home looks again by
+/// itself, and once it lists the session the warning ends, so that another
+/// session can be created. Until then it stays.
+#[test]
+fn a_created_session_that_is_listed_later_ends_the_warning() {
+    for failed in [false, true] {
+        let (mut local, _events) = fixture();
+        let (receipt, catalog) = created();
+        let operation = uuid::Uuid::parse_str(&receipt.operation_id).unwrap();
+        let mut early = catalog.clone();
+        early.sessions[0].sessions[0].live_session_id = format!("live-session.{}", "b".repeat(20));
+        if failed {
+            let proof = no_servers::proof();
+            let stage = Stage::LocalCatalog { proof, receipt };
+            local
+                .local_creation_failed(stage, herdr_client::tmux_daemon::Error::ServerChanged)
+                .unwrap();
+        } else {
+            local
+                .local_creation_catalog(receipt, early.clone())
+                .unwrap();
+        }
+        assert_eq!(local.state.home_phase, HomePhase::Unavailable);
+        assert!(local.home_recovery_wait().is_some());
+        assert_eq!(
+            local.state.status,
+            "Your new session is not in the list yet. Tmux IDE keeps looking for it."
+        );
+        // Someone else's session, on a server that came and went, says nothing.
+        local.receive_catalog(early.clone(), false).unwrap();
+        assert_eq!(local.uncertain_create, Some(operation));
+        early.servers.clear();
+        early.sessions.clear();
+        local.receive_catalog(early, false).unwrap();
+        assert_eq!(local.uncertain_create, Some(operation));
+        assert!(!matches!(local.stage, Some(Stage::LocalProve)));
+        // Listed twice is no answer either.
+        let mut twice = catalog.clone();
+        twice.sessions.push(catalog.sessions[0].clone());
+        local.receive_catalog(twice, false).unwrap();
+        assert_eq!(local.uncertain_create, Some(operation));
+        local.receive_catalog(catalog, false).unwrap();
+        assert!(local.uncertain_create.is_none());
+        assert_eq!(local.state.home_phase, HomePhase::Live);
+        assert_eq!(local.state.status, "Sessions ready");
+    }
+}
+
+/// A later creation whose outcome is not known keeps its own warning.
+#[test]
+fn a_listed_session_does_not_end_the_warning_of_another_creation() {
+    let (mut local, _events) = fixture();
+    let (receipt, catalog) = created();
+    let mut early = catalog.clone();
+    early.sessions.clear();
+    local.local_creation_catalog(receipt, early).unwrap();
+    let another = uuid::Uuid::new_v4();
+    local.uncertain_create = Some(another);
+    local.receive_catalog(catalog, false).unwrap();
+    assert_eq!(local.uncertain_create, Some(another));
 }
 
 #[test]

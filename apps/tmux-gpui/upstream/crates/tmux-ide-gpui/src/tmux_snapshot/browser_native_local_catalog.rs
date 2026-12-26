@@ -38,6 +38,7 @@ impl Local {
             return self.unavailable_retrying("No online tmux servers");
         }
         self.local_creation.server_online();
+        self.created_listed(&snapshot.sessions);
         self.state.local_session_create = None;
         for group in snapshot.sessions {
             for session in group.sessions {

@@ -170,7 +170,7 @@ fn connection(
     }
 }
 /// The daemon's answer to the question.
-fn proof() -> LocalSessionProof {
+pub(super) fn proof() -> LocalSessionProof {
     let daemon = Daemon::start();
     let mut worker = CatalogWorker::spawn(daemon.record()).unwrap();
     worker.submit(CatalogAction::ProveLocalSession).unwrap();
@@ -500,7 +500,7 @@ fn focus_loss_cancels_pending_proof_without_claiming_creation() {
 #[test]
 fn focus_lost_during_a_creation_reads_the_list_again() {
     let (mut local, events) = fixture();
-    let (receipt, _) = created();
+    let (receipt, catalog) = created();
     let proof = proof();
     let operation = uuid::Uuid::parse_str(&receipt.operation_id).unwrap();
     local.state.home_phase = HomePhase::Loading;
@@ -508,6 +508,9 @@ fn focus_lost_during_a_creation_reads_the_list_again() {
     presence(&mut local, false);
     assert_eq!(local.uncertain_create, Some(operation));
     assert!(matches!(next_stage(&mut local, &events), Stage::Servers));
+    // The list has the session: nothing is uncertain any more (#1084).
+    local.receive_catalog(catalog, true).unwrap();
+    assert!(local.uncertain_create.is_none());
 }
 
 /// #1081: the guide said "Checking…" for every Home that was not live.
@@ -669,17 +672,56 @@ fn a_window_that_comes_and_goes_offers_a_first_session_and_never_creates_one() {
 #[ignore = "requires an owned scratch daemon and tmux server"]
 fn live_window_without_a_tmux_server_comes_and_goes() {
     let record = std::env::var_os("TMUX_IDE_TEST_DAEMON_RECORD").unwrap();
-    let tmux = |args: &[&str]| {
-        let socket = std::env::var("TMUX_IDE_TMUX_SOCKET_NAME").unwrap();
-        assert!(!socket.is_empty() && socket != "default");
-        let status = std::process::Command::new(std::env::var_os("TMUX_IDE_TMUX_BIN").unwrap())
-            .args(["-L", &socket])
-            .args(args)
-            .status()
-            .unwrap();
-        assert!(status.success(), "{args:?}");
-    };
     journey(record.into(), || {
-        tmux(&["-f", "/dev/null", "new-session", "-d", "-s", "elsewhere"]);
+        scratch_tmux(&["-f", "/dev/null", "new-session", "-d", "-s", "elsewhere"]);
     });
+}
+/// The scratch server's own tmux, never the default one.
+fn scratch_tmux(args: &[&str]) -> String {
+    let socket = std::env::var("TMUX_IDE_TMUX_SOCKET_NAME").unwrap();
+    assert!(!socket.is_empty() && socket != "default");
+    let output = std::process::Command::new(std::env::var_os("TMUX_IDE_TMUX_BIN").unwrap())
+        .args(["-L", &socket])
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{args:?}");
+    String::from_utf8(output.stdout).unwrap()
+}
+
+/// #1084: a click on "Create" opens the first session by itself.
+/// `SMOKE_NO_TMUX=1` or `=leftover node --import tsx apps/tmux-gpui/bridge/manual/native-home-requests-smoke.mjs`
+/// with `SMOKE_TEST=live_first_session_opens_after_it_is_created`.
+#[test]
+#[ignore = "requires an owned scratch daemon and tmux server"]
+fn live_first_session_opens_after_it_is_created() {
+    let record = std::env::var_os("TMUX_IDE_TEST_DAEMON_RECORD").unwrap();
+    let (bridge, owner) = start(record.into(), Default::default()).unwrap();
+    let mut window = Window {
+        bridge,
+        revision: 0,
+    };
+    window.focus(true);
+    let offer = window.until("offered in front", 20, offered);
+    let create = Command::CreateLocalSession {
+        request: offer.request,
+        action: offer.local_session_create.unwrap().action,
+        name: "Fixture".into(),
+    };
+    window.bridge.commands.send(create).unwrap();
+    let clicked = Instant::now();
+    window.until("opened", 15, |state| {
+        assert!(
+            state.home_phase != HomePhase::Unavailable,
+            "{}",
+            state.status
+        );
+        state.surface == Surface::Workspace && state.selected_session.is_some()
+    });
+    eprintln!("opened after {} ms", clicked.elapsed().as_millis());
+    // The daemon keeps a hidden session of its own beside it.
+    let sessions = scratch_tmux(&["list-sessions", "-F", "#{session_name}"]);
+    let created = sessions.lines().filter(|name| !name.starts_with('_'));
+    assert_eq!(created.count(), 1, "{sessions}");
+    owner.shutdown().unwrap();
 }

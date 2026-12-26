@@ -8,10 +8,13 @@
 use super::*;
 use herdr_client::{
     backoff,
-    tmux_daemon::{CreatedSession, Error as DaemonError, FleetCatalog, LocalSessionProof},
+    tmux_daemon::{
+        CreatedSession, Error as DaemonError, FleetCatalog, FleetCatalogSessions, LocalSessionProof,
+    },
 };
 
 const NO_SESSIONS: &str = "No tmux sessions yet";
+const NOT_LISTED: &str = "Your new session is not in the list yet. Tmux IDE keeps looking for it.";
 /// The wait after a failed question doubles from the first to the cap.
 const RETRY_FIRST: Duration = Duration::from_secs(1);
 const RETRY_CAP: Duration = Duration::from_secs(5);
@@ -21,6 +24,9 @@ pub(super) struct Gate {
     question: Option<Question>,
     /// Questions that failed in a row.
     failures: u32,
+    /// A session that was created and is not listed yet: its operation, and
+    /// its live session id. Ends the operation's warning once it is listed.
+    awaited: Option<(uuid::Uuid, String)>,
 }
 /// The question waits for its time and for the window to be in front.
 struct Question {
@@ -42,7 +48,10 @@ impl Gate {
     }
     /// A server is online: there is nothing to ask.
     pub(super) fn server_online(&mut self) {
-        *self = Self::default();
+        *self = Self {
+            awaited: self.awaited.take(),
+            ..Self::default()
+        };
     }
 }
 impl Local {
@@ -55,7 +64,31 @@ impl Local {
             self.uncertain_create = Some(*operation_id);
         }
         if let Some(Stage::LocalCatalog { receipt, .. }) = &self.stage {
-            self.uncertain_create = uuid::Uuid::parse_str(&receipt.operation_id).ok();
+            let receipt = receipt.clone();
+            self.created_unlisted(&receipt);
+        }
+    }
+    /// The daemon created a session, and no list showed it: nothing else is
+    /// created until one does.
+    fn created_unlisted(&mut self, receipt: &CreatedSession) {
+        self.uncertain_create = uuid::Uuid::parse_str(&receipt.operation_id).ok();
+        self.local_creation.awaited = self.uncertain_create.zip(receipt.live_session_id.clone());
+    }
+    /// A list of this Mac's sessions: the one waited for may be there now.
+    pub(super) fn created_listed(&mut self, sessions: &[FleetCatalogSessions]) {
+        let Some((operation, live)) = &self.local_creation.awaited else {
+            return;
+        };
+        let listed = sessions
+            .iter()
+            .flat_map(|group| &group.sessions)
+            .filter(|session| &session.live_session_id == live)
+            .count();
+        if self.machine_id == "local" && listed == 1 {
+            if self.uncertain_create == Some(*operation) {
+                self.uncertain_create = None;
+            }
+            self.local_creation.awaited = None;
         }
     }
     /// Back in front, a waiting question is asked at once. The window left
@@ -305,7 +338,8 @@ impl Local {
                 self.uncertain_create = Some(operation_id)
             }
             Stage::LocalCatalog { receipt, .. } => {
-                self.uncertain_create = uuid::Uuid::parse_str(&receipt.operation_id).ok()
+                self.created_unlisted(&receipt);
+                return self.unavailable_retrying(NOT_LISTED);
             }
             _ => {}
         }
@@ -335,15 +369,15 @@ impl Local {
             })
             .collect();
         if snapshot.identity.instance_id != receipt.daemon_instance_id || matches.len() != 1 {
-            self.uncertain_create = uuid::Uuid::parse_str(&receipt.operation_id).ok();
-            return self.unavailable("Created session could not be verified — inspect sessions");
+            self.created_unlisted(&receipt);
+            return self.unavailable_retrying(NOT_LISTED);
         }
         let target = &matches[0];
         if !snapshot.servers.iter().any(
             |server| matches!(server,ServerRegistration::Online {scope,..} if scope==&target.scope),
         ) {
-            self.uncertain_create = uuid::Uuid::parse_str(&receipt.operation_id).ok();
-            return self.unavailable("Created session server is unavailable — inspect sessions");
+            self.created_unlisted(&receipt);
+            return self.unavailable_retrying(NOT_LISTED);
         }
         self.receive_catalog(snapshot, false)?;
         let token = self
@@ -354,8 +388,8 @@ impl Local {
         if let Some(token) = token {
             self.open(self.state.request, token, None)?;
         } else {
-            self.uncertain_create = uuid::Uuid::parse_str(&receipt.operation_id).ok();
-            self.unavailable("Created session was not found — inspect sessions")?;
+            self.created_unlisted(&receipt);
+            self.unavailable_retrying(NOT_LISTED)?;
         }
         Ok(())
     }

@@ -370,5 +370,7 @@ fn a_proofs_age_counts_from_the_probe_start() {
     });
 }
 
+#[path = "created_session_catalog_tests.rs"]
+mod created_session_catalog;
 #[path = "server_list_tests.rs"]
 mod server_list;
