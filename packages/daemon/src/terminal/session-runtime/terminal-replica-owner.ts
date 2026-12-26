@@ -173,6 +173,8 @@ export class SessionRuntimeTerminalReplicaOwner {
   #historyWanted = false;
   /** What the pane showed before a capture that only reads more history. */
   #heldBeforeHistory: TerminalReplicaSnapshot | null = null;
+  /** The same for the next patch, when it only adds a backfill piece's rows. */
+  #heldBeforePiece: TerminalReplicaSnapshot | null = null;
   #lastOutputAt = 0;
   readonly #backlogBudget: OutputBacklogBudget;
   #historyTimer: SessionRuntimeTimer | null = null;
@@ -250,8 +252,9 @@ export class SessionRuntimeTerminalReplicaOwner {
       onUpdate: (update, trace) => {
         this.#historyAnchors.observe(
           update,
-          update.type === "terminal.seed" ? this.#heldBeforeHistory : null,
+          update.type === "terminal.seed" ? this.#heldBeforeHistory : this.#heldBeforePiece,
         );
+        this.#heldBeforePiece = null;
         this.#publishedIncarnation = update.incarnation;
         if (update.type === "terminal.seed") {
           this.#bootstrapped = true;
@@ -967,13 +970,17 @@ export class SessionRuntimeTerminalReplicaOwner {
     }
     // Queued now, behind every delta tmux sent before it read the piece.
     this.#supervise(
-      this.#interpreter.prependNativeHistory(piece).then((applied) => {
-        if (token !== this.#backfillToken) return;
-        if (applied) {
-          this.#backfillFailures = 0;
-          void this.#askForHistory(token);
-        } else this.#retryBackfill(token, true);
-      }),
+      this.#interpreter
+        .prependNativeHistory(piece, (held) => {
+          this.#heldBeforePiece = held;
+        })
+        .then((applied) => {
+          if (token !== this.#backfillToken) return;
+          if (applied) {
+            this.#backfillFailures = 0;
+            void this.#askForHistory(token);
+          } else this.#retryBackfill(token, true);
+        }),
       "output",
     );
   }
