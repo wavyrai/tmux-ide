@@ -186,6 +186,56 @@ describe("embedded owner initialization cleanup", () => {
       }
     });
 
+    it("tells the daemon which server its own socket has when it started without one, and nothing about others", async () => {
+      const built: Array<{ serverId: string; tmux: object; workspaceRegistry: object }> = [];
+      mocks.createNative.mockImplementation(
+        async (options: { serverId: string; generation: string }) => {
+          const owner = {
+            serverId: options.serverId,
+            generation: options.generation,
+            tmux: {},
+            workspaceRegistry: {},
+            paneStreamRuntime: { coordinator: { shutdown: async () => {} } },
+            dispose: async () => {},
+          };
+          built.push(owner);
+          return owner;
+        },
+      );
+      mocks.probe.mockResolvedValue({ failure: "no-server", detail: "", durationMs: 1 });
+      const told: unknown[] = [];
+      const embedded = await createEmbeddedTmuxServerOwners({
+        environmentId: "00000000-0000-4000-8000-000000000001",
+        defaultAuthority: {
+          executablePath: "/fixture/tmux",
+          socketSelector: { kind: "name", name: "a" },
+        },
+        defaultGeneration: "00000000-0000-4000-8000-000000000002",
+        expectedDefaultProofDigest: null,
+        defaultOwner: { dispose: async () => {} } as Parameters<
+          typeof createEmbeddedTmuxServerOwners
+        >[0]["defaultOwner"],
+        stateDirectory: "/fixture",
+        webSocketBaseUrl: "ws://localhost:1234",
+        onDefaultServerOwner: (owner) => told.push(owner),
+      });
+      expect(told).toEqual([]);
+      mocks.probe.mockImplementation(async (selector: { name: string }) =>
+        selector.name === "b" ? { ...verified(process.pid), fingerprint: "other" } : null,
+      );
+      await embedded.owners.register({ label: "B", selector: { kind: "name", name: "b" } });
+      expect(built).toHaveLength(1);
+      expect(told).toEqual([]);
+      mocks.probe.mockImplementation(async (selector: { name: string }) => ({
+        ...verified(process.pid),
+        fingerprint: selector.name,
+      }));
+      await embedded.owners.refresh();
+      const [defaultServer] = embedded.owners.registrations();
+      expect(told).toEqual([built.find((owner) => owner.serverId === defaultServer!.serverId)]);
+      await embedded.dispose();
+    });
+
     // Review B2 (R30, R32): the wiring that tells streams WHY, through the real `create` callback.
     it("replaces an unadopted default as server-replaced and retires its native owner as tmux-server-retired", async () => {
       const defaultDispose = vi.fn(async () => {});

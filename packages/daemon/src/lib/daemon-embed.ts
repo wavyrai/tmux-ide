@@ -467,6 +467,11 @@ export function portForwardEnabled(env: NodeJS.ProcessEnv): boolean {
   return !(raw === "off" || raw === "0" || raw === "false" || raw === "no");
 }
 
+/** One tmux server process, by the pid and start time its runners are fenced to. */
+function chatServerIdentity(server: { readonly pid: string; readonly startTime: string }): string {
+  return `${server.pid}:${server.startTime}`;
+}
+
 /**
  * Ports a forward must never dial: this daemon's own and the canonical
  * daemon's. A loopback-bound daemon trusts loopback peers on some routes, so
@@ -1072,15 +1077,11 @@ async function startHttpServer({
       serverOwners.isDefaultCurrent() && paneStreamRuntime.nativeSurfaces !== undefined,
     nativeSurfaceProviderAvailable: () =>
       serverOwners.isDefaultCurrent() && paneStreamRuntime.nativeSurfaces?.available === true,
-    remoteBridgeAvailable: () =>
-      remoteBridge !== null && !!localBypassToken && serverOwners.isDefaultCurrent(),
-    portForwardAvailable: () =>
-      portForward !== null &&
-      portForwardSwitchedOn &&
-      !!localBypassToken &&
-      serverOwners.isDefaultCurrent(),
-    chatLaneAvailable: () =>
-      chatLane !== null && !!localBypassToken && serverOwners.isDefaultCurrent(),
+    // These three belong to the machine, not to one tmux server, so they stay
+    // when the default server is replaced or comes after the daemon.
+    remoteBridgeAvailable: () => remoteBridge !== null && !!localBypassToken,
+    portForwardAvailable: () => portForward !== null && portForwardSwitchedOn && !!localBypassToken,
+    chatLaneAvailable: () => chatLane !== null && !!localBypassToken,
     // `POST /api/v2/uploads` (#900) into `<stateHome>/uploads`, owner bearer only.
     uploads: {},
     applicationShellInventoryBackend: terminalInventoryRuntime,
@@ -1150,18 +1151,15 @@ async function startHttpServer({
   remoteBridge = attachRemoteBridge(server, {
     ownerToken: localBypassToken ?? null,
     hub: daemonRemoteClipboardHub,
-    isCurrent: () => serverOwners.isDefaultCurrent(),
   });
   portForward = attachPortForward(server, {
     ownerToken: localBypassToken ?? null,
-    isCurrent: () => serverOwners.isDefaultCurrent(),
     enabled: () => portForwardSwitchedOn,
     reservedPorts: () => daemonPorts(server),
   });
   chatLane = attachChatLane(server, {
     ownerToken: localBypassToken ?? null,
     chats: chatService,
-    isCurrent: () => serverOwners.isDefaultCurrent(),
   });
   const paneStreamBoundary: PaneStreamWebSocketBoundary = {
     async close() {
@@ -1467,7 +1465,13 @@ async function startEmbeddedDaemonGeneration(
     });
     const chatRuntime = await startChatRuntime({
       service: chatService,
-      run: nativeGenerationTmuxRunner,
+      // Without a server yet, onDefaultServerOwner below gives the chats theirs.
+      ...(initialNativeServerIdentity
+        ? {
+            run: nativeGenerationTmuxRunner,
+            serverIdentity: chatServerIdentity(initialNativeServerIdentity),
+          }
+        : { run: null }),
       // Reads only, on the same server: `here`'s busy check never blocks.
       runAsync: (args) => fleetFactsTmuxRunner(args),
       workspaces: workspaceRegistry,
@@ -2090,6 +2094,13 @@ async function startEmbeddedDaemonGeneration(
             instanceId,
           );
         },
+        onDefaultServerOwner: ({ tmux, workspaceRegistry: discovered }) =>
+          chatRuntime?.useServer({
+            identity: chatServerIdentity(tmux.identity),
+            run: tmux.run,
+            runAsync: (args) => tmux.runAsync(args),
+            workspaces: { get: (name) => discovered.get(name) ?? workspaceRegistry.get(name) },
+          }),
         localImages,
         environmentId,
         onDefaultScope: async (scope) => {
@@ -2374,7 +2385,6 @@ async function startEmbeddedDaemonGeneration(
             const authorityResults = await Promise.allSettled([
               step("terminal-inventory", () => terminalInventoryRuntime!.dispose()),
               step("pane-creation", () => workspacePaneCreation.dispose()),
-              step("chats", () => chatRuntime?.dispose()),
               step("workspace-open", () => workspaceOpen.dispose()),
               step("workspace-open-handoff", () => workspaceOpenHandoff?.dispose()),
               step("session-backends", () =>
@@ -2559,6 +2569,7 @@ async function startEmbeddedDaemonGeneration(
     const abortStartedServer = async (): Promise<void> => {
       await pluginSupervisor?.stop().catch(() => {});
       await serverOwners?.dispose();
+      await chatRuntime?.dispose().catch(() => {});
       setFleetFactsTmuxRunner(null);
       setFleetPushSource(null);
       const terminalFailures = [
@@ -2850,6 +2861,9 @@ async function startEmbeddedDaemonGeneration(
             await capture("tmux-server-owners", () =>
               serverOwners?.dispose(restarting ? "generation-restart" : "shutdown"),
             );
+            // The daemon's, not the default owner's: chats outlive that owner
+            // when the daemon started before tmux.
+            await capture("chats", () => chatRuntime?.dispose());
 
             // Retire direct-ticket admission, live PTYs, and the direct upgrade
             // listener before touching the legacy WS or HTTP surfaces.

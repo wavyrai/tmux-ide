@@ -26,7 +26,6 @@ interface Fixture {
   port: number;
   hub: RemoteClipboardHub;
   boundary: ReturnType<typeof attachRemoteBridge>;
-  current: { value: boolean };
 }
 
 const fixtures: Fixture[] = [];
@@ -46,18 +45,16 @@ async function start(
 ): Promise<Fixture> {
   const server = createServer();
   const hub = new RemoteClipboardHub();
-  const current = { value: true };
   const boundary = attachRemoteBridge(server, {
     ownerToken: options.ownerToken === undefined ? OWNER : options.ownerToken,
     hub,
-    isCurrent: () => current.value,
     ...(options.helloTimeoutMs ? { helloTimeoutMs: options.helloTimeoutMs } : {}),
   });
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
   const address = server.address();
   if (!address || typeof address === "string") throw new Error("no listener");
-  const fixture = { server, port: address.port, hub, boundary, current };
+  const fixture = { server, port: address.port, hub, boundary };
   fixtures.push(fixture);
   return fixture;
 }
@@ -148,7 +145,7 @@ describe("remote bridge upgrade", () => {
     expect(await upgradeStatus(port, { ...good, Authorization: "Bearer null" })).toBe(403);
   });
 
-  it("refuses a missing or wrong subprotocol, a query string and a retired generation", async () => {
+  it("refuses a missing or wrong subprotocol and a query string", async () => {
     const fixture = await start();
     const auth = { Authorization: `Bearer ${OWNER}` };
     expect(await upgradeStatus(fixture.port, auth)).toBe(400);
@@ -156,8 +153,6 @@ describe("remote bridge upgrade", () => {
       400,
     );
     expect(await upgradeStatus(fixture.port, good, `${REMOTE_BRIDGE_PATH}?x=1`)).toBe(400);
-    fixture.current.value = false;
-    expect(await upgradeStatus(fixture.port, good)).toBe(410);
   });
 
   it("leaves other paths to their own routes", async () => {
@@ -223,16 +218,6 @@ describe("remote bridge upgrade", () => {
     const closed = closeCode(ws);
     ws.send(Buffer.from(JSON.stringify({ type: "hello", version: 1 })), { binary: true });
     expect(await closed).toBe(1008);
-  });
-
-  it("refuses a hello once the daemon generation is retired", async () => {
-    const fixture = await start();
-    const { ws, frames } = await connect(fixture);
-    fixture.current.value = false;
-    const closed = closeCode(ws);
-    ws.send(JSON.stringify({ type: "hello", version: 1 }));
-    expect(await closed).toBe(1008);
-    expect(frames).toEqual([]);
   });
 
   it("keeps a bridge open past the hello deadline once hello arrived", async () => {
