@@ -84,6 +84,7 @@ fn dragging_the_edge_resizes_tmux_once_and_is_remembered(cx: &mut TestAppContext
     });
     cx.simulate_resize(size(px(1200.), px(700.)));
     assert_eq!(sidebar(cx), 275.);
+    receiver.try_iter().for_each(drop);
     settle(&view, cx, &receiver);
     let handle = cx.debug_bounds("sidebar-width").unwrap();
     let start = handle.center();

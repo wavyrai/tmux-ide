@@ -290,10 +290,11 @@ fn homes_sidebar_draws_a_chat_with_its_title_and_words(cx: &mut TestAppContext) 
     assert_eq!(rows[chat].label, "Retry policy for uploads");
     let (_, cx, _) = open(cx, state);
     let probes = draw(cx);
-    assert_eq!(
-        says(&probes, &format!("sidebar-words-{chat}")),
-        "Claude chat"
-    );
+    // Beside "Needs input" the title takes the words' room (#1028); a
+    // working chat's row has some for the short one.
+    assert!(bounds(cx, format!("tmux-sidebar-words-{chat}")).is_none());
+    let working = row_of(&rows, "chat-working");
+    assert_eq!(says(&probes, &format!("sidebar-words-{working}")), "chat");
     assert!(bounds(cx, format!("tmux-sidebar-words-{terminal}")).is_none());
     assert_eq!(
         says(&probes, "spoken-Retry policy for uploads"),

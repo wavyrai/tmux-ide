@@ -128,10 +128,7 @@ fn agents_have_their_own_column(cx: &mut TestAppContext) {
         assert!(name.right() <= cell.left(), "{width}");
         assert!(label.right() <= cell.left(), "{width}");
         assert!(cell.right() <= windows.left(), "{width}");
-        assert!(
-            label.size.width >= px(super::super::tracks::NAME_MIN) - px(1.),
-            "{width}"
-        );
+        assert!(label.size.width >= px(tracks::NAME_MIN) - px(1.), "{width}");
     }
     assert!(receiver.try_recv().is_err());
 }
@@ -483,7 +480,7 @@ fn the_top_row_and_the_sidebar_agree_on_homes_width_rule(cx: &mut TestAppContext
         cx.update(|window, cx| window.draw(cx).clear(cx));
         let sidebar = cx.debug_bounds("tmux-sidebar-viewport");
         let cluster = cx.debug_bounds("sidebar-top-row").unwrap();
-        let spans = (cluster.right() - px(crate::lattice::size::SIDEBAR)).abs() <= px(1.);
+        let spans = (cluster.right() - px(lattice::size::SIDEBAR)).abs() <= px(1.);
         assert_eq!(sidebar.is_some(), shown, "sidebar at {width}");
         assert_eq!(spans, shown, "top row at {width}: {cluster:?}");
     }

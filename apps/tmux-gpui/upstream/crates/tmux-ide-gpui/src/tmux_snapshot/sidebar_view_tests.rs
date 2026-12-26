@@ -272,7 +272,8 @@ fn home() -> browser::State {
 /// The tree main builds for [`home`], where the sidebar's elements are part
 /// of `SnapshotView`'s own render (850b150d; the same outline function, run
 /// there). The sidebar's nodes come after the title controls and before
-/// Home's, each row a heading with its favourite button.
+/// Home's, each row a heading with its favourite button. Last is the handle
+/// on the sidebar's edge (#1028).
 const MAIN_OUTLINE: &str = r#"Window
   Button label="Show / hide sidebar · F10"
   Button label="Browse sessions…"
@@ -299,7 +300,8 @@ const MAIN_OUTLINE: &str = r#"Window
   Grid label="Sessions"
     Button label="Add favorite"
     Button label="Add favorite"
-    Button label="Add favorite""#;
+    Button label="Add favorite"
+  Splitter label="Sidebar width""#;
 
 /// GPUI builds the accessibility tree from the elements a frame prepaints, and
 /// a replayed view prepaints none. So while an assistive client is connected

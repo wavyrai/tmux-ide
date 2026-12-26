@@ -10,37 +10,13 @@ use std::collections::BTreeMap;
 
 /// File, spacing, how often, and why it stays (#1026, #1028).
 ///
-/// A value of 2 passes as `lattice::NUDGE` once #1028 writes it so; its entry
-/// goes then. The other exceptions on #1026 aren't in the source yet, or ever:
+/// The other exceptions on #1026 aren't in the source yet, or ever; a value of
+/// 2 passes as `lattice::NUDGE`:
 /// - The warning icon in the close card, 2: 1 today, so on the list too.
 /// - The empty room at the bottom of Home's page, 64: Bezel's own.
 /// - Inside Bezel's text fields, warning strips, key caps and menu rows, 5, 6,
 ///   7 and 10: Bezel's own, fixed there.
-const EXCEPTIONS: [(&str, &str, usize, &str); 13] = [
-    (
-        "tmux_snapshot/sidebar/footer.rs",
-        "const CAPSULE_PAD = 2.",
-        1,
-        "optical: the round button follows the capsule's edge",
-    ),
-    (
-        "tmux_snapshot/sidebar/footer.rs",
-        ".p(px(CAPSULE_PAD))",
-        1,
-        "optical: the round button follows the capsule's edge",
-    ),
-    (
-        "tmux_snapshot/sidebar/footer.rs",
-        ".gap(px(CAPSULE_PAD))",
-        1,
-        "optical: the round button follows the capsule's edge",
-    ),
-    (
-        "tmux_snapshot/sidebar.rs",
-        ".mt(px(2.))",
-        1,
-        "optical: the count under a name lines up with it",
-    ),
+const EXCEPTIONS: [(&str, &str, usize, &str); 9] = [
     (
         "tmux_snapshot/pane_close.rs",
         ".ml(px(22.))",

@@ -74,8 +74,8 @@ fn chrome_focus_wraps_and_hiding_sidebar_retires_it(cx: &mut TestAppContext) {
         });
     });
     let width_before = view.read_with(cx, |view, _| view.input_geometry.unwrap().0.size.width);
-    // Search, Home, then the show/hide toggle.
-    cx.simulate_keystrokes("shift-tab shift-tab shift-tab space");
+    // The width handle, search, Home, then the show/hide toggle.
+    cx.simulate_keystrokes("shift-tab shift-tab shift-tab shift-tab space");
     cx.simulate_event(KeyUpEvent {
         layout: None,
         keystroke: Keystroke::parse("space").unwrap(),
@@ -86,7 +86,7 @@ fn chrome_focus_wraps_and_hiding_sidebar_retires_it(cx: &mut TestAppContext) {
             assert!(view.sidebar_hidden);
             assert_eq!(
                 view.input_geometry.unwrap().0.size.width,
-                width_before + px(crate::lattice::size::SIDEBAR)
+                width_before + px(lattice::size::SIDEBAR)
                     - px(crate::tmux_snapshot::shell::CONTENT_INSET)
             );
             assert!(!view.sidebar_keyboard.active);

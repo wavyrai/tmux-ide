@@ -14,9 +14,8 @@ fn direct_expand_uses_current_target_and_close_requires_confirmation(cx: &mut Te
     let expand = cx.debug_bounds("pane-expand:pane-a").unwrap();
     let close = cx.debug_bounds("pane-close:pane-a").unwrap();
     assert!(expand.right() <= close.left());
-    // The two hit areas sit edge to edge at the header's right end: a gap
-    // between them would be a dead strip in the header.
-    assert_eq!(expand.right(), close.left());
+    // The two sit 2 pt apart at the header's right end (#1028).
+    assert_eq!(expand.right() + px(2.), close.left());
     assert_eq!(expand.size, close.size);
     // The pane title sits flat inside the header row, not in a chip.
     let title = cx.debug_bounds("pane-title:pane-a").unwrap();

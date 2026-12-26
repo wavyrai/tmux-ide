@@ -8,14 +8,12 @@ pub(super) const PAGE_SIDE: f32 = lattice::BLOCK;
 /// 1120 pt column less its 48 pt sides (#746).
 pub(super) const TABLE_MAX: f32 = 1024.;
 
-/// The narrowest a session's name gets beside its agents, and beside a
-/// chip without a name: there "Needs input" and "+N" stay whole first.
+/// The narrowest a session's name gets beside its agents.
 pub(super) const NAME_MIN: f32 = 96.;
-const NAME_LEAST: f32 = 56.;
 /// The least an agents column needs for one agent's name and state and a
 /// "+N", and for its mark, its state and a "+N".
 const AGENT: f32 = 184.;
-const AGENT_STATE: f32 = 136.;
+const AGENT_STATE: f32 = 152.;
 
 /// The table's columns. From the narrowest up, each width is what its
 /// columns take with a name at [`NAME_MIN`] and one whole agent.
@@ -29,7 +27,6 @@ pub(super) struct Tracks {
     pub agents: usize,
     pub agent_names: bool,
     pub agents_min: f32,
-    pub name_min: f32,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Layout {
@@ -47,7 +44,7 @@ impl Layout {
 
 pub(super) fn tracks(table: f32) -> Tracks {
     let (layout, last_active, agents, agent_names) = match table {
-        986.. => (Some(Layout::Whole), true, 2, true),
+        986.0.. => (Some(Layout::Whole), true, 2, true),
         680.0..986. => (Some(Layout::Whole), true, 1, true),
         580.0..680. => (Some(Layout::Panes), true, 1, true),
         370.0..580. => (None, false, 1, true),
@@ -59,7 +56,6 @@ pub(super) fn tracks(table: f32) -> Tracks {
         agents,
         agent_names,
         agents_min: if agent_names { AGENT } else { AGENT_STATE },
-        name_min: if agent_names { NAME_MIN } else { NAME_LEAST },
     }
 }
 

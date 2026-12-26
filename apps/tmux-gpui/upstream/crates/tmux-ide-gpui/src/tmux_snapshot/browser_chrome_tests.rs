@@ -112,8 +112,9 @@ fn the_focused_row_alone_shows_the_ring(cx: &mut TestAppContext) {
         assert_eq!(style.border_widths.bottom, width);
         assert_eq!(style.border_widths.left, width);
         assert_eq!(style.border_widths.right, width);
+        // A row's own corners (#1028).
         let radius = Some(AbsoluteLength::Pixels(px(
-            bezel_theme::Theme::control_radius(),
+            crate::lattice::size::BUTTON_RADIUS,
         )));
         assert_eq!(style.corner_radii.top_left, radius);
         // The row itself draws no border, focused or not.

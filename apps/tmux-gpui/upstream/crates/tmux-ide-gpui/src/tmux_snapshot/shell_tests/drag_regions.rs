@@ -56,8 +56,9 @@ fn the_band_and_the_gutter_over_the_cards_move_and_zoom_the_window(cx: &mut Test
         );
     }
     // The band's controls act, and never move the window.
-    assert!(presses_at(cx, toggle.center(), 1).is_empty());
+    // The toggle last: it hides the sidebar, and search moves.
     assert!(presses_at(cx, search.center(), 1).is_empty());
+    assert!(presses_at(cx, toggle.center(), 1).is_empty());
 }
 
 /// Owner, 11 Nov: with the sidebar hidden the strip is only the traffic
@@ -111,6 +112,11 @@ fn with_the_sidebar_hidden_the_strip_moves_the_window_and_its_controls_keep_thei
             ("application-search", true),
             ("application-new-session", true),
         ] {
+            // The control before it may have shown the sidebar.
+            cx.update(|w, cx| {
+                view.update(cx, |v, _| v.sidebar_hidden = true);
+                w.draw(cx).clear(cx);
+            });
             let Some(b) = cx.debug_bounds(control) else {
                 assert!(!required, "{width}: {control} not drawn");
                 continue;

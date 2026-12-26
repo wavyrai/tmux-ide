@@ -43,8 +43,8 @@ fn inset_content_keeps_headers_cells_and_resize_in_one_measured_rectangle(cx: &m
         );
         if !hidden {
             let sidebar = cx.debug_bounds("tmux-sidebar-viewport").unwrap();
-            // The #746 mockup's sidebar: 252 pt.
-            assert_eq!(sidebar.size.width, px(252.));
+            // The approved spacing's sidebar (#1028).
+            assert_eq!(sidebar.size.width, px(275.));
             assert_eq!(sidebar.right(), inset.left());
             // #746 v3 (card 5): no full-width strip. The top row heads the
             // sidebar's column, and the cards start 8 pt from the top.
@@ -52,11 +52,12 @@ fn inset_content_keeps_headers_cells_and_resize_in_one_measured_rectangle(cx: &m
             assert_eq!(top_row.top(), body.top());
             assert!(top_row.right() <= inset.left());
             // A status notice floats over the list, so nothing sits between.
-            assert_eq!(sidebar.top(), top_row.bottom());
+            // The row leaves 2 pt under it, so its icons centre on the lights.
+            assert_eq!(sidebar.top(), top_row.bottom() + px(2.));
             assert_eq!(inset.top(), body.top());
             // The row's band and the 8 pt over the cards move the window.
             let band = cx.debug_bounds("sidebar-titlebar").unwrap();
-            assert_eq!(band.size.width, px(252.));
+            assert_eq!(band.size.width, px(275.));
             assert!(band.contains(&top_row.center()));
             let grip = cx.debug_bounds("content-titlebar-grip").unwrap();
             assert_eq!(grip.top(), body.top());

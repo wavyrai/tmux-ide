@@ -4,11 +4,11 @@ use super::*;
 use crate::tmux_snapshot::design::TextProbes;
 
 /// One session with these agents, `(name, status)`, and as many panes.
-fn home(
-    cx: &mut TestAppContext,
+fn home<'a>(
+    cx: &'a mut TestAppContext,
     agents: &[(&str, &str)],
     panes: (u64, Option<u64>),
-) -> (Entity<SnapshotView>, &mut gpui::VisualTestContext) {
+) -> (Entity<SnapshotView>, &'a mut VisualTestContext) {
     let rows: Vec<_> = agents
         .iter()
         .map(|(name, status)| {
@@ -44,7 +44,7 @@ fn home(
 /// the accessibility tree and the words drawn.
 fn draw(
     view: &Entity<SnapshotView>,
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut VisualTestContext,
     (width, sidebar): (f32, f32),
 ) -> (String, std::collections::BTreeMap<String, String>) {
     view.update(cx, |view, _| view.sidebar_resize.set_width(sidebar));
@@ -60,9 +60,10 @@ fn draw(
     })
 }
 
-/// A wide window, three narrower ones, and the least Home there is.
+/// A wide window; then the least window, where Home hides the sidebar, and
+/// three with a sidebar, the last leaving Home the least it may.
 const WIDE: (f32, f32) = (1400., 275.);
-const NARROW: [(f32, f32); 4] = [(900., 275.), (780., 275.), (640., 275.), (640., 320.)];
+const NARROW: [(f32, f32); 4] = [(640., 275.), (900., 275.), (900., 420.), (900., 520.)];
 
 /// The one chip there is room for is the most urgent agent's, wherever the
 /// roster lists it, and "+N" names the others.
@@ -123,6 +124,32 @@ fn a_permission_shortens_before_needs_input(cx: &mut TestAppContext) {
     }
 }
 
+/// Beside a chat with a long permission, the next agent's chip loses nothing.
+#[gpui::test]
+fn a_permission_shortens_before_the_next_agents_chip(cx: &mut TestAppContext) {
+    let agents = [("Upload retries", "BLOCKED"), ("Port rows", "WORKING")];
+    let (view, cx) = home(cx, &agents, (2, None));
+    draw(&view, cx, WIDE);
+    let alone = cx.debug_bounds("fleet-session-agent-0-0-1").unwrap();
+    view.update(cx, |view, cx| {
+        cx.notify();
+        let roster = view.browser_state.home_agents.as_mut().unwrap();
+        roster.rows[0].chat = Some(
+            serde_json::from_value(serde_json::json!({
+                "statusText": "Run pnpm build and then every test"}))
+            .unwrap(),
+        );
+    });
+    draw(&view, cx, WIDE);
+    let column = cx.debug_bounds("fleet-session-agents-0-0").unwrap();
+    let chip = cx.debug_bounds("fleet-session-agent-0-0").unwrap();
+    let state = cx.debug_bounds("fleet-session-asks-0-0").unwrap();
+    let next = cx.debug_bounds("fleet-session-agent-0-0-1").unwrap();
+    assert!(state.right() <= chip.right(), "{state:?} {chip:?}");
+    assert!(next.size.width >= alone.size.width, "{next:?} {alone:?}");
+    assert!(next.right() <= column.right(), "{next:?} {column:?}");
+}
+
 /// Where the windows column has no room to say a session is too large, its
 /// row wears the mark, and the mark says why.
 #[gpui::test]
@@ -139,7 +166,8 @@ fn a_too_large_session_is_marked_where_its_words_dont_fit(cx: &mut TestAppContex
             "The largest window has 25 panes. This app opens windows with up to 24.",
         ),
     ] {
-        view.update(cx, |view, _| {
+        view.update(cx, |view, cx| {
+            cx.notify();
             let fleet = view.browser_state.fleet.as_mut().unwrap();
             let session = &mut fleet.groups[0].sessions[0];
             (session.pane_count, session.largest_window) = panes;

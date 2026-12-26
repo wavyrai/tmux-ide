@@ -200,7 +200,7 @@ impl SnapshotView {
             .debug_selector(|| "sidebar-width".into())
             .role(Role::Splitter)
             .aria_label("Sidebar width")
-            .aria_orientation(accesskit::Orientation::Vertical)
+            .aria_orientation(Orientation::Vertical)
             .aria_numeric_value(f64::from(width))
             .aria_numeric_value_step(f64::from(STEP))
             .aria_min_numeric_value(f64::from(SIDEBAR_MIN))

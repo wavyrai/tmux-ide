@@ -125,16 +125,18 @@ fn steps() -> [(
 /// A chip's id, size and place.
 type Chip = (String, Option<Size<Pixels>>, Option<Point<Pixels>>);
 /// The chips, but bravo's chat's: where each is drawn, and its size. The
-/// agent beside the chat on bravo's row moves with the chat's words, so
-/// only its size is kept.
+/// agent beside the chat on bravo's row moves with the chat's words, and
+/// gets wider when a permission gives it room (#1028): only that it is
+/// drawn is kept.
 fn other_chips(cx: &mut VisualTestContext) -> Vec<Chip> {
     ["0-0", "0-1-1", "0-2", "0-2-1", "0-3"]
         .into_iter()
         .map(|chip| {
             let id = format!("fleet-session-agent-{chip}");
             let at = bounds(cx, id.clone());
-            let origin = at.map(|b| b.origin).filter(|_| chip != "0-1-1");
-            (id, at.map(|b| b.size), origin)
+            let kept = at.filter(|_| chip != "0-1-1");
+            assert!(at.is_some(), "{id} is not drawn");
+            (id, kept.map(|b| b.size), kept.map(|b| b.origin))
         })
         .collect()
 }

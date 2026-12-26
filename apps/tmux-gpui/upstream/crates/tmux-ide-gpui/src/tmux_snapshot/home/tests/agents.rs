@@ -210,7 +210,7 @@ fn agent_dispatch_rejects_changed_revision_unavailable_and_disconnected(cx: &mut
 }
 /// Three agents on one session: two chips side by side, then "+1" (#746).
 #[gpui::test]
-fn a_session_shows_two_agent_chips_on_a_forty_point_row(cx: &mut TestAppContext) {
+fn a_session_shows_two_agent_chips_on_one_row(cx: &mut TestAppContext) {
     let agent = |n: u32, status: &str| {
         serde_json::json!({"key": format!("session-two\u{0}agent-{n}"), "sessionId": "session-two",
             "paneId": format!("pane-{n}"), "name": format!("Agent {n}"), "sessionLabel": "Same name",
@@ -233,7 +233,7 @@ fn a_session_shows_two_agent_chips_on_a_forty_point_row(cx: &mut TestAppContext)
     cx.simulate_resize(size(px(1440.), px(900.)));
     cx.update(|window, cx| window.draw(cx).clear(cx));
     let row = cx.debug_bounds("fleet-session-0-1").unwrap();
-    assert_eq!(row.size.height, px(40.));
+    assert_eq!(row.size.height, px(36.));
     let first = cx.debug_bounds("fleet-session-agent-0-1").unwrap();
     let second = cx.debug_bounds("fleet-session-agent-0-1-1").unwrap();
     assert!(cx.debug_bounds("fleet-session-agent-0-1-2").is_none());

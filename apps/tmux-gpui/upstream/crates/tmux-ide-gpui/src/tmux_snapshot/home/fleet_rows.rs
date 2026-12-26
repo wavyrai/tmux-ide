@@ -5,7 +5,7 @@ use super::fleet::{
     ACTIVE_WIDTH, AGENTS_WIDTH, CHIP_NAME_MAX, FAVICON, HINT_WIDTH, ROW_GAP, ROW_HEIGHT, glyph,
     panes,
 };
-use super::tracks::{Layout, Tracks};
+use super::tracks::{Layout, NAME_MIN, Tracks};
 use super::*;
 use crate::tmux_snapshot::agent_indicator;
 
@@ -81,7 +81,7 @@ impl SnapshotView {
         // room to share with "attached".
         let attached =
             session.active && (agents.is_empty() || tracks.layout == Some(Layout::Whole));
-        let name = name_column(tracks)
+        let name = name_column()
             .debug_selector(move || format!("fleet-session-name-{index}-{row}"))
             .flex()
             .items_center()
@@ -364,6 +364,12 @@ impl SnapshotView {
             .debug_selector(move || chip_id.clone())
             .min_w_0()
             .overflow_hidden()
+            // A permission gives way before the next agent's chip does, down
+            // to the mark and "Needs input".
+            .when(waits_on.is_some(), |mut chip| {
+                chip.style().flex_shrink = Some(1000.);
+                chip.min_w(px(ASKS_MIN))
+            })
             .flex()
             .items_center()
             .gap(px(lattice::TIGHT))
@@ -426,6 +432,9 @@ impl SnapshotView {
                         let id = format!("fleet-session-waits-on-{suffix}");
                         div()
                             .debug_selector(move || id.clone())
+                            // No room of its own: it takes what the rest,
+                            // the next agent's chip included, leaves.
+                            .flex_1()
                             .min_w_0()
                             .truncate()
                             .font_weight(FontWeight::MEDIUM)
@@ -478,7 +487,7 @@ impl SnapshotView {
             .child(
                 name_and_agents()
                     .child(
-                        name_column(tracks)
+                        name_column()
                             // Inside a cell: a probe beside the cells would
                             // take a gap and move the columns in tests.
                             .children(design::ink_probe(|| "fleet-columns".into()))
@@ -513,12 +522,14 @@ impl SnapshotView {
 
 /// A chip's mark, a chat's badged one included: 12 pt.
 const CHIP_MARK: f32 = 12.;
+/// A chip's least width with its mark and "· Needs input:" whole.
+const ASKS_MIN: f32 = 144.;
 
 /// A needs-input chip's wash and the ink of its words: the attention
 /// colour at 14% over the canvas, and that colour moved only as far as it
 /// must to read at 4.6:1 on the wash.
 pub(super) fn needs_input_chip(theme: &crate::config::Theme, canvas: u32) -> (u32, u32) {
-    let accent = crate::tmux_snapshot::agent_indicator::attention_ink(theme);
+    let accent = agent_indicator::attention_ink(theme);
     let wash = pack(bezel_theme::flatten(
         Hsla::from(rgb(accent)).opacity(0.14),
         rgb(canvas).into(),
@@ -538,8 +549,8 @@ fn name_and_agents() -> Div {
 }
 
 /// The name column: what the agents column leaves.
-fn name_column(tracks: Tracks) -> Div {
-    div().flex_1().min_w(px(tracks.name_min)).overflow_hidden()
+fn name_column() -> Div {
+    div().flex_1().min_w(px(NAME_MIN)).overflow_hidden()
 }
 
 /// The agents column: half the shared box, between the names' minimum and

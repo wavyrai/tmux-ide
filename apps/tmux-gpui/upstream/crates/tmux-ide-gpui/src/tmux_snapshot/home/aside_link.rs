@@ -4,8 +4,9 @@
 
 /// The hit box's height: easy to hit on purpose, hard to hit by accident.
 pub(super) const HEIGHT: f32 = 24.;
-/// The room between two aside actions.
-pub(super) const GAP: f32 = crate::lattice::BLOCK;
+/// The room between two aside actions: no less than 20, so Disconnect is hard
+/// to hit by accident.
+pub(super) const GAP: f32 = crate::lattice::MARGIN;
 use bezel_theme::{TextStyle, Typeset as _};
 use gpui::{prelude::*, *};
 use std::rc::Rc;
