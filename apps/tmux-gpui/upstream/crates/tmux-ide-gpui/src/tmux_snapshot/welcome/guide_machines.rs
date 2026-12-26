@@ -333,11 +333,11 @@ impl SnapshotView {
                 .aria_label(format!("{}: {}", row.label, row.status))
                 .aria_description(row.detail.clone())
                 .w_full()
-                .px(px(16.))
-                .py(px(10.))
+                .px(px(crate::lattice::BLOCK))
+                .py(px(crate::lattice::GAP))
                 .flex()
                 .items_center()
-                .gap(px(12.))
+                .gap(px(crate::lattice::INSET))
                 .when(index > 0, |r| {
                     r.border_t_1().border_color(bezel.border_faint)
                 })
@@ -403,7 +403,7 @@ impl SnapshotView {
             .w_full()
             .flex()
             .items_center()
-            .gap(px(8.))
+            .gap(px(crate::lattice::GAP))
             .child(
                 div()
                     .id("welcome-machine-field")
@@ -440,7 +440,7 @@ impl SnapshotView {
                 .flex()
                 .flex_wrap()
                 .items_center()
-                .gap(px(6.))
+                .gap(px(crate::lattice::SNUG))
                 .child(
                     div()
                         .text_style(TextStyle::Callout)
@@ -508,7 +508,7 @@ impl SnapshotView {
                     .w_full()
                     .flex()
                     .flex_col()
-                    .gap(px(6.))
+                    .gap(px(crate::lattice::SNUG))
                     .child(
                         bezel
                             .warning_strip(crate::notifications::safe_text(&problem, 480))
@@ -519,7 +519,7 @@ impl SnapshotView {
                         div()
                             .flex()
                             .justify_end()
-                            .gap(px(8.))
+                            .gap(px(crate::lattice::GAP))
                             .child(copy)
                             .children(retry),
                     )
@@ -540,7 +540,7 @@ impl SnapshotView {
             .w_full()
             .flex()
             .flex_col()
-            .gap(px(12.))
+            .gap(px(crate::lattice::INSET))
             .child(list)
             .child(form)
             .children(message.map(|m| {

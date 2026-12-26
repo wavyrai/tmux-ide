@@ -111,7 +111,11 @@ impl SnapshotView {
         // The size buttons need the installed families listed.
         self.list_terminal_fonts(cx);
         let mut stops: Vec<Stop> = Vec::new();
-        let mut body = div().w_full().flex().flex_col().gap(px(14.));
+        let mut body = div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap(px(crate::lattice::BLOCK));
         let mut start = None;
         if let (Some(appearance), Some(filter)) =
             (self.browser_state.appearance.clone(), self.look_filter())
@@ -173,7 +177,7 @@ impl SnapshotView {
             .aria_label(format!("Terminal text size, {size} points"))
             .flex()
             .items_center()
-            .gap(px(6.))
+            .gap(px(crate::lattice::SNUG))
             .child(
                 self.guide_button(
                     slot::FONT_DOWN,
@@ -265,6 +269,7 @@ impl SnapshotView {
         let ring = bezel.ring;
         bezel
             .toggle_group()
+            .rounded(px(crate::lattice::size::PILL))
             .id("welcome-filter")
             .debug_selector(|| "welcome-filter".into())
             .role(Role::RadioGroup)
@@ -274,6 +279,7 @@ impl SnapshotView {
                 let selected = f == filter;
                 bezel
                     .toggle_group_item(f.label(), selected)
+                    .rounded(px(crate::lattice::size::PILL))
                     .id(("welcome-filter", index))
                     .debug_selector(move || format!("welcome-filter-{index}"))
                     .role(Role::RadioButton)
@@ -336,7 +342,7 @@ impl SnapshotView {
                     .w(px(TILE))
                     .flex()
                     .flex_col()
-                    .rounded(px(8.))
+                    .rounded(px(crate::lattice::size::ROW_RADIUS))
                     .overflow_hidden()
                     .border_2()
                     .border_color(if selected {
@@ -349,8 +355,8 @@ impl SnapshotView {
                     .child(mini(colors))
                     .child(
                         div()
-                            .px(px(6.))
-                            .py(px(3.))
+                            .px(px(crate::lattice::SNUG))
+                            .py(px(crate::lattice::TIGHT))
                             .text_style(TextStyle::Caption)
                             .text_color(bezel.text)
                             .truncate()
@@ -370,7 +376,7 @@ impl SnapshotView {
             .w_full()
             .flex()
             .flex_wrap()
-            .gap(px(8.))
+            .gap(px(crate::lattice::GAP))
             .children(tiles)
             .into_any_element()
     }
@@ -453,7 +459,7 @@ impl SnapshotView {
             .w_full()
             .flex()
             .flex_col()
-            .gap(px(6.))
+            .gap(px(crate::lattice::SNUG))
             .child(
                 div()
                     .flex()
@@ -469,7 +475,7 @@ impl SnapshotView {
                     .aria_label(label)
                     .flex()
                     .flex_wrap()
-                    .gap(px(5.))
+                    .gap(px(crate::lattice::SNUG))
                     .children(swatches),
             )
             .into_any_element()
@@ -517,17 +523,17 @@ fn mini(colors: &Colors) -> Div {
         .h(px(40.))
         .w_full()
         .bg(rgb(colors.background))
-        .px(px(7.))
-        .py(px(7.))
+        .px(px(crate::lattice::GAP))
+        .py(px(crate::lattice::GAP))
         .flex()
         .flex_col()
-        .gap(px(4.))
+        .gap(px(crate::lattice::TIGHT))
         .child(bar(46., colors.foreground))
         .child(bar(30., colors.accent))
         .child(
             div()
                 .flex()
-                .gap(px(3.))
+                .gap(px(crate::lattice::TIGHT))
                 .child(bar(14., colors.palette[1]))
                 .child(bar(14., colors.palette[2]))
                 .child(bar(14., colors.palette[4])),
@@ -559,7 +565,7 @@ fn preview(
         .role(Role::Image)
         .aria_label(spoken)
         .w_full()
-        .rounded(px(8.))
+        .rounded(px(crate::lattice::size::ROW_RADIUS))
         .overflow_hidden()
         .border_1()
         .border_color(bezel.border_faint)
@@ -568,19 +574,19 @@ fn preview(
         .text_style(TextStyle::Caption)
         .child(
             div()
-                .px(px(10.))
-                .py(px(4.))
+                .px(px(crate::lattice::INSET))
+                .py(px(crate::lattice::TIGHT))
                 .bg(rgb(c.surface))
                 .text_color(rgb(c.muted))
                 .child("api · claude"),
         )
         .child(
             div()
-                .px(px(10.))
-                .py(px(6.))
+                .px(px(crate::lattice::INSET))
+                .py(px(crate::lattice::SNUG))
                 .flex()
                 .flex_col()
-                .gap(px(2.))
+                .gap(px(crate::lattice::NUDGE))
                 .child(line(c.foreground, "~/api $ npm test"))
                 .child(line(c.palette[2], "✓ 41 passed"))
                 .child(line(c.palette[1], "✗ 1 failed: parses an empty body"))
@@ -618,12 +624,12 @@ fn setting_row(
 ) -> AnyElement {
     div()
         .w_full()
-        .pt(px(10.))
+        .pt(px(crate::lattice::INSET))
         .border_t_1()
         .border_color(bezel.border_faint)
         .flex()
         .items_center()
-        .gap(px(16.))
+        .gap(px(crate::lattice::BLOCK))
         .child(
             div()
                 .flex_1()
