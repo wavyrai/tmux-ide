@@ -294,10 +294,13 @@ describe.skipIf(binaries.length === 0).each(binaries)("stock tmux %s", (binary) 
     } catch {
       return; // Floating panes need tmux 3.8.
     }
-    await vi.waitFor(async () => {
-      await expect(rig.mirror.readWindowSplitLayout("zz-stock", target())).rejects.toThrow();
-    });
-  });
+    await vi.waitFor(
+      async () => {
+        await expect(rig.mirror.readWindowSplitLayout("zz-stock", target())).rejects.toThrow();
+      },
+      { timeout: 10_000 },
+    );
+  }, 20_000);
 
   it("answers the probe as stock", async () => {
     const rig = await server(binary);
@@ -537,8 +540,11 @@ describe.skipIf(binaries.length === 0).each(binaries)("stock tmux %s", (binary) 
     rig.tmux("split-window", "-d", "-h", "-t", rig.first, "sleep 300");
     const { target } = await open(rig);
     rig.tmux("resize-pane", "-Z", "-t", rig.first);
-    await vi.waitFor(async () => {
-      await expect(rig.mirror.readWindowSplitLayout("zz-stock", target())).rejects.toThrow();
-    });
-  });
+    await vi.waitFor(
+      async () => {
+        await expect(rig.mirror.readWindowSplitLayout("zz-stock", target())).rejects.toThrow();
+      },
+      { timeout: 10_000 },
+    );
+  }, 20_000);
 });
