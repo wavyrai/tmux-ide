@@ -58,6 +58,7 @@ fn composition_commits_once_and_rejects_retired_input(cx: &mut TestAppContext) {
             home_fleet: Default::default(),
             sidebar_hidden: false,
             sidebar_keyboard: Default::default(),
+            sidebar_resize: Default::default(),
             developer_mode: Default::default(),
             cursor_motion: Default::default(),
             new_pane: Default::default(),

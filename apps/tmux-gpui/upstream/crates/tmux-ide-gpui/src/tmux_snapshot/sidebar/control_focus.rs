@@ -2,9 +2,9 @@
 use super::*;
 use crate::tmux_snapshot::SnapshotView;
 /// The sidebar's Tab stops after its rows: the footer's four buttons
-/// (sessions, machines, theme, settings), the show/hide toggle, Home, search
-/// and New session (#746).
-pub(in crate::tmux_snapshot) const CONTROLS: usize = 8;
+/// (sessions, machines, theme, settings), the show/hide toggle, Home, search,
+/// New session (#746) and the width handle (#1028).
+pub(in crate::tmux_snapshot) const CONTROLS: usize = 9;
 
 impl SnapshotView {
     pub(in crate::tmux_snapshot) fn sidebar_footer_current(&self, request: u64) -> bool {
@@ -140,6 +140,8 @@ impl SnapshotView {
             } else if let Some(focus) = &self.sidebar_keyboard.focus {
                 focus.focus(window, cx);
             }
+        } else if focused == Some(resize::STOP) && matches!(key.key.as_str(), "left" | "right") {
+            self.nudge_sidebar_edge(key.key == "right", window, cx);
         } else if focused.is_some() && key.key == "escape" {
             self.sidebar_keyboard.active = false;
             self.terminal_focus.focus(window, cx);

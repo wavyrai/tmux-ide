@@ -290,7 +290,10 @@ fn homes_sidebar_draws_a_chat_with_its_title_and_words(cx: &mut TestAppContext) 
     assert_eq!(rows[chat].label, "Retry policy for uploads");
     let (_, cx, _) = open(cx, state);
     let probes = draw(cx);
-    assert_eq!(says(&probes, &format!("sidebar-words-{chat}")), "Claude chat");
+    assert_eq!(
+        says(&probes, &format!("sidebar-words-{chat}")),
+        "Claude chat"
+    );
     assert!(bounds(cx, format!("tmux-sidebar-words-{terminal}")).is_none());
     assert_eq!(
         says(&probes, "spoken-Retry policy for uploads"),
@@ -458,7 +461,10 @@ fn the_open_sessions_chat_panes_show_their_titles_and_words(cx: &mut TestAppCont
     assert_eq!(rows[terminal].label, "Fix the build");
     let (_, cx, _) = open(cx, state);
     let probes = draw(cx);
-    assert_eq!(says(&probes, &format!("sidebar-words-{terminal}")), "Claude");
+    assert_eq!(
+        says(&probes, &format!("sidebar-words-{terminal}")),
+        "Claude"
+    );
     // Its state is an agent pane's: the pill while it waits.
     assert_eq!(says(&probes, "agent-state-Sidebar"), "Needs input");
     assert_eq!(

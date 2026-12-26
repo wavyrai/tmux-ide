@@ -189,6 +189,7 @@ impl SnapshotView {
                             && !view.browser_state.retained_preview
                             && view.selection.is_none()
                             && view.divider.is_none()
+                            && !view.sidebar_resize.dragging()
                             && view.picker.is_none()
                             && view.pane_actions.is_none()
                             && view.new_session.is_none()

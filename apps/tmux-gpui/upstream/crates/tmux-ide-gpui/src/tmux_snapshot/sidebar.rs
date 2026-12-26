@@ -15,16 +15,18 @@ mod kind_words;
 pub(in crate::tmux_snapshot) mod pane_row;
 #[path = "sidebar/panes.rs"]
 pub(in crate::tmux_snapshot) mod panes;
+#[path = "sidebar/resize.rs"]
+pub(in crate::tmux_snapshot) mod resize;
 #[path = "sidebar/reveal.rs"]
 mod reveal;
 #[path = "sidebar/window.rs"]
 pub(in crate::tmux_snapshot) mod window;
 use crate::{config::Theme, lattice, tmux_snapshot::browser};
 pub(in crate::tmux_snapshot) use footer::height as footer_height;
-pub(in crate::tmux_snapshot) use kind_words::{KindWords, kind_words};
 use gpui::{prelude::*, *};
 pub(in crate::tmux_snapshot) use keyboard::Keyboard;
 pub(super) use keyboard::focus_shortcut;
+pub(in crate::tmux_snapshot) use kind_words::{KindWords, kind_words};
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(in crate::tmux_snapshot) enum Target {
@@ -263,9 +265,11 @@ pub(super) fn render_row(
         } else {
             FontWeight::NORMAL
         })
-        .children(mark(index, row, bezel, if row.selected { label } else { muted }).or_else(|| {
-            (pane || window).then(|| div().flex_none().size(px(lattice::size::ICON)))
-        }))
+        .children(
+            mark(index, row, bezel, if row.selected { label } else { muted }).or_else(|| {
+                (pane || window).then(|| div().flex_none().size(px(lattice::size::ICON)))
+            }),
+        )
         .child(
             div()
                 .debug_selector(move || format!("tmux-sidebar-label-{index}"))
@@ -279,20 +283,20 @@ pub(super) fn render_row(
                         .h_full()
                         .child(kind_words::line(index, &row.label, words, rgb(muted)).size_full()),
                     None => l.child(
-                    div()
-                        .min_w_0()
-                        .truncate()
-                        .child(crate::sidebar::label_text(&row.label))
-                        .children(row.aside.as_ref().map(|aside| {
-                            div()
-                                .flex_none()
-                                .font_weight(FontWeight::NORMAL)
-                                .child(format!(" · {aside}"))
-                        }))
-                        .when(row.aside.is_some(), |l| l.flex().flex_row())
-                        .children(crate::tmux_snapshot::design::ink_probe(move || {
-                            format!("sidebar-label-{index}")
-                        })),
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .child(crate::sidebar::label_text(&row.label))
+                            .children(row.aside.as_ref().map(|aside| {
+                                div()
+                                    .flex_none()
+                                    .font_weight(FontWeight::NORMAL)
+                                    .child(format!(" · {aside}"))
+                            }))
+                            .when(row.aside.is_some(), |l| l.flex().flex_row())
+                            .children(crate::tmux_snapshot::design::ink_probe(move || {
+                                format!("sidebar-label-{index}")
+                            })),
                     ),
                 })
                 .children(row.summary.as_ref().filter(|_| !heading).map(|summary| {

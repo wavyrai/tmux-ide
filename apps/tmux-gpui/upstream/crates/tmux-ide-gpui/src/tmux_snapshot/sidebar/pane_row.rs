@@ -126,15 +126,16 @@ impl SnapshotView {
             });
         // The rows' own ring, laid over the row: a border would push its
         // icon off the headings' edge.
-        crate::tmux_snapshot::browser_ui::focus_ring(home, focused, &bezel)
-        .on_click(cx.listener(move |view, _, window, cx| {
-            view.dispatch_application_tab(
-                request,
-                crate::tmux_snapshot::workspace_chrome::ApplicationTab::Home,
-                window,
-                cx,
-            );
-        }))
+        crate::tmux_snapshot::browser_ui::focus_ring(home, focused, &bezel).on_click(cx.listener(
+            move |view, _, window, cx| {
+                view.dispatch_application_tab(
+                    request,
+                    crate::tmux_snapshot::workspace_chrome::ApplicationTab::Home,
+                    window,
+                    cx,
+                );
+            },
+        ))
     }
 }
 

@@ -53,14 +53,15 @@ fn chrome_focus_wraps_and_hiding_sidebar_retires_it(cx: &mut TestAppContext) {
         window.draw(cx).clear(cx);
     });
     receiver.try_iter().for_each(drop);
-    // No local session can start: reverse traversal reaches search, not +.
-    cx.simulate_keystrokes("ctrl-g shift-tab");
+    // The width handle is the last stop (#1028). No local session can start:
+    // before it comes search, not +.
+    cx.simulate_keystrokes("ctrl-g shift-tab shift-tab");
     cx.update(|window, cx| {
         view.read_with(cx, |view, _| {
             assert!(view.sidebar_keyboard.controls.as_ref().unwrap()[6].is_focused(window));
         });
     });
-    cx.simulate_keystrokes("tab");
+    cx.simulate_keystrokes("tab tab");
     cx.update(|window, cx| {
         view.read_with(cx, |view, _| {
             assert!(
@@ -85,7 +86,7 @@ fn chrome_focus_wraps_and_hiding_sidebar_retires_it(cx: &mut TestAppContext) {
             assert!(view.sidebar_hidden);
             assert_eq!(
                 view.input_geometry.unwrap().0.size.width,
-                width_before + px(crate::tmux_snapshot::browser_ui::SIDEBAR_WIDTH)
+                width_before + px(crate::lattice::size::SIDEBAR)
                     - px(crate::tmux_snapshot::shell::CONTENT_INSET)
             );
             assert!(!view.sidebar_keyboard.active);
@@ -175,8 +176,8 @@ fn home_and_search_are_tab_stops_after_the_toggle(cx: &mut TestAppContext) {
         window.draw(cx).clear(cx);
     });
     receiver.try_iter().for_each(drop);
-    // Rows, then search: Enter opens the session browser.
-    cx.simulate_keystrokes("ctrl-g shift-tab enter");
+    // Rows, the width handle, then search: Enter opens the session browser.
+    cx.simulate_keystrokes("ctrl-g shift-tab shift-tab enter");
     cx.simulate_event(KeyUpEvent {
         layout: None,
         keystroke: Keystroke::parse("enter").unwrap(),
@@ -187,7 +188,7 @@ fn home_and_search_are_tab_stops_after_the_toggle(cx: &mut TestAppContext) {
     cx.update(|window, cx| window.draw(cx).clear(cx));
     assert!(view.read_with(cx, |view, _| view.picker.is_none()));
     // Home is the stop before search: Enter goes home.
-    cx.simulate_keystrokes("ctrl-g shift-tab shift-tab");
+    cx.simulate_keystrokes("ctrl-g shift-tab shift-tab shift-tab");
     cx.update(|window, cx| {
         view.read_with(cx, |view, _| {
             assert!(view.sidebar_keyboard.controls.as_ref().unwrap()[5].is_focused(window));

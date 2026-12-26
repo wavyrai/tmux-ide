@@ -21,7 +21,7 @@ fn sidebar_toggle_changes_only_layout_and_retains_preference(cx: &mut TestAppCon
         assert!(v.sidebar_hidden);
         assert_eq!(
             v.input_geometry.unwrap().0.size.width,
-            before + px(crate::tmux_snapshot::browser_ui::SIDEBAR_WIDTH)
+            before + px(crate::lattice::size::SIDEBAR)
                 - px(crate::tmux_snapshot::shell::CONTENT_INSET)
         );
         assert_eq!(v.browser_state.selected_pane.as_deref(), Some("pane-a"));

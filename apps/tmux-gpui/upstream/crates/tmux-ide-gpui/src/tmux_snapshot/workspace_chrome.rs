@@ -157,7 +157,7 @@ impl SnapshotView {
             .gap(px(lattice::SNUG))
             // Over the sidebar, its controls end where the sidebar does.
             .when(sidebar, |row| {
-                row.w(px(super::browser_ui::SIDEBAR_WIDTH - leading))
+                row.w(px(self.sidebar_width(window) - leading))
                     .pr(px(lattice::GAP))
             })
             .child(toggle)
@@ -256,7 +256,7 @@ impl SnapshotView {
         let tabs = self.application_tabs(None, window, cx);
         let band = crate::titlebar::render(Some(tabs), window)
             .debug_selector(|| "sidebar-titlebar".into())
-            .w(px(super::browser_ui::SIDEBAR_WIDTH));
+            .w(px(self.sidebar_width(window)));
         let bezel = bezel_theme::Theme::of(cx).clone();
         let column = div()
             .id("sidebar-column")
@@ -284,7 +284,7 @@ impl SnapshotView {
                     .bottom(px(super::browser_ui::sidebar::footer_height()))
                     .left(px(super::shell::CONTENT_INSET))
                     .w(px(
-                        super::browser_ui::SIDEBAR_WIDTH - 2. * super::shell::CONTENT_INSET
+                        self.sidebar_width(window) - 2. * super::shell::CONTENT_INSET
                     ))
                     .child(card)
                     .child(self.sidebar_notice_probe(cx))

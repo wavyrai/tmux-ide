@@ -154,9 +154,8 @@ impl Layout {
         if axis == super::divider::Axis::Cols {
             let x = f32::from(edge) * self.width + self.shift(edge, true) + 2. * PAD;
             let y = f32::from(start) * self.height + self.shift(start, false);
-            let end = f32::from(start + span) * self.height
-                + self.shift(start + span, false)
-                + CHROME;
+            let end =
+                f32::from(start + span) * self.height + self.shift(start + span, false) + CHROME;
             Bounds::new(point(px(x), px(y)), size(px(GAP), px(end - y)))
         } else {
             let x = f32::from(start) * self.width + self.shift(start, true);
@@ -190,10 +189,8 @@ impl Layout {
     pub fn overhead(&self) -> Size<Pixels> {
         size(
             px(2. * PAD + self.x.len() as f32 * self.extra(true)),
-            px(
-                CHROME + self.y.len() as f32 * self.extra(false)
-                    - self.removed_rows.len() as f32 * self.height,
-            ),
+            px(CHROME + self.y.len() as f32 * self.extra(false)
+                - self.removed_rows.len() as f32 * self.height),
         )
     }
     pub fn logical(&self, point: Point<Pixels>) -> Option<Point<Pixels>> {

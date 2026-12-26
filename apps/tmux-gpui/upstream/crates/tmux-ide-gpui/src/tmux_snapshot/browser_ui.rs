@@ -643,6 +643,7 @@ impl SnapshotView {
             .flex_1()
             .min_h_0()
             .w_full()
+            .relative()
             .flex()
             // The width snaps, so the terminal grid resizes once; the
             // contents fade in over FADE_QUICK (#761).
@@ -658,7 +659,10 @@ impl SnapshotView {
                     .h_full()
                     .map(|inset| self.inset_edges(inset, show_sidebar, window))
                     .child(content),
-            );
+            )
+            .when(show_sidebar, |main| {
+                main.child(self.sidebar_handle(window, cx))
+            });
         let body = div()
             .relative()
             .size_full()
@@ -687,8 +691,6 @@ impl SnapshotView {
     }
 }
 
-/// The sidebar's width; the top row's sidebar controls end at its edge.
-pub(super) const SIDEBAR_WIDTH: f32 = crate::lattice::size::SIDEBAR;
 /// The narrowest window that shows Home's sidebar beside its table.
 pub(super) const HOME_SIDEBAR_MIN: f32 = 900.;
 

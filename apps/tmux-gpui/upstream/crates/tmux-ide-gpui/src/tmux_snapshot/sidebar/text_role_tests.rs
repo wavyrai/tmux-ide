@@ -161,10 +161,7 @@ fn row_geometry_holds_at_the_default_text_size(cx: &mut TestAppContext) {
     // A row's label starts after its padding, its icon and the gap.
     let row = cx.debug_bounds("tmux-sidebar-row-2").unwrap();
     let label = cx.debug_bounds("tmux-sidebar-label-2").unwrap();
-    assert_eq!(
-        label.left() - row.left(),
-        px(8. + 16. + 8.)
-    );
+    assert_eq!(label.left() - row.left(), px(8. + 16. + 8.));
 }
 
 /// Each text role a row paints (label, count, activity summary) is the row

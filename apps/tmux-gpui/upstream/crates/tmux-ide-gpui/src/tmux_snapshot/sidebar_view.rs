@@ -13,7 +13,7 @@
 //! isolated view renders on every frame, so the client reads the whole tree. `SnapshotView` still builds the sidebar's
 //! elements, inside this view's render, so every handler and helper is
 //! unchanged.
-use super::{SIDEBAR_WIDTH, focus_ring, sidebar};
+use super::{focus_ring, sidebar};
 use crate::tmux_snapshot::{SnapshotView, browser};
 use bezel_theme::{TextStyle, Typeset};
 use gpui::{prelude::*, *};
@@ -61,8 +61,12 @@ impl Render for SidebarView {
         // Hover washes ask their painter for the frames of their fade: that
         // must be this view, or those frames would replay it.
         let painter = bezel_motion::Painter::of(cx);
+        let width = self
+            .parent
+            .read_with(cx, |view, _| view.sidebar_width(window));
         let frame = sidebar::window::Frame {
             rem: window.rem_size(),
+            width: px(width.unwrap_or(crate::lattice::size::SIDEBAR)),
             viewport: window.viewport_size().height,
             every: window.is_a11y_active(),
             reveal: None,
@@ -111,7 +115,7 @@ impl SnapshotView {
         };
         div()
             .id("sidebar-host")
-            .w(px(SIDEBAR_WIDTH))
+            .w(px(self.sidebar_width(window)))
             .h_full()
             .min_h_0()
             .flex_shrink_0()
@@ -182,6 +186,7 @@ impl SnapshotView {
         let offset = keyboard.scroll.offset();
         let slots = &self.agent_animation;
         Inputs {
+            width: self.sidebar_width(window).to_bits(),
             rows: digest(|hash| rows.iter().for_each(|row| row_hash(row, hash))),
             favorites_enabled: rows
                 .iter()
@@ -415,7 +420,7 @@ impl SnapshotView {
             .id("sidebar-viewport")
             .debug_selector(|| "tmux-sidebar-viewport".into())
             .relative()
-            .w(px(SIDEBAR_WIDTH))
+            .w(frame.width)
             .h_full()
             .min_h_0()
             .flex_shrink_0()
@@ -445,6 +450,8 @@ pub(in crate::tmux_snapshot) fn row_shape(row: &sidebar::Row, agent: bool, pane:
 /// What the sidebar shows, one field per thing its render reads.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(in crate::tmux_snapshot) struct Inputs {
+    /// The sidebar's width.
+    pub width: u32,
     /// The rows as the render resolves them (labels, selection, badges).
     pub rows: u64,
     /// Whether each row's favourite button takes a press.
@@ -515,10 +522,7 @@ fn row_hash(row: &sidebar::Row, hash: &mut DefaultHasher) {
         last_known,
         words,
     } = row;
-    (
-        label, pane_count, selected, target, machine, agent, icon,
-    )
-        .hash(hash);
+    (label, pane_count, selected, target, machine, agent, icon).hash(hash);
     (
         favorite, summary, attention, kind, aside, pane, away, last_known,
     )

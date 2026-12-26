@@ -483,8 +483,7 @@ fn the_top_row_and_the_sidebar_agree_on_homes_width_rule(cx: &mut TestAppContext
         cx.update(|window, cx| window.draw(cx).clear(cx));
         let sidebar = cx.debug_bounds("tmux-sidebar-viewport");
         let cluster = cx.debug_bounds("sidebar-top-row").unwrap();
-        let spans =
-            (cluster.right() - px(crate::tmux_snapshot::browser_ui::SIDEBAR_WIDTH)).abs() <= px(1.);
+        let spans = (cluster.right() - px(crate::lattice::size::SIDEBAR)).abs() <= px(1.);
         assert_eq!(sidebar.is_some(), shown, "sidebar at {width}");
         assert_eq!(spans, shown, "top row at {width}: {cluster:?}");
     }

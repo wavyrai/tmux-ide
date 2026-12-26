@@ -13,11 +13,10 @@
 //! A row whose content changes (a summary added, a new kind, a new label)
 //! has a new shape, so it is built and measured again. A row never measured
 //! is built, and so is every row after it on that frame, since where they
-//! sit is not known. Every size is forgotten when the rem size changes:
-//! the rows' horizontal padding is in rems, so an activity summary can wrap
-//! onto another line. Nothing else that sets a row's height can change
-//! without its shape changing: the list's width is the fixed `SIDEBAR_WIDTH`
-//! (its scrollbar overlays the rows), the rows' text sizes and leading are
+//! sit is not known. Every size is forgotten when the rem size or the
+//! sidebar's width changes, since an activity summary can wrap onto another
+//! line. Nothing else that sets a row's height can change without its shape
+//! changing: the list's scrollbar overlays the rows, the rows' text sizes and leading are
 //! points from the type ladder, the theme sets only colors, and layout is in
 //! points at any scale factor.
 //!
@@ -52,8 +51,8 @@ pub(in crate::tmux_snapshot) struct RowWindow(Rc<RefCell<Inner>>);
 #[derive(Default)]
 struct Inner {
     sizes: HashMap<u64, Space>,
-    /// The rem size the sizes were measured at.
-    rem: Option<Pixels>,
+    /// The rem size and the sidebar's width the sizes were measured at.
+    measured: Option<(Pixels, Pixels)>,
     /// The window's viewport height when the list was last laid out.
     viewport: Option<Pixels>,
     /// What the last render planned against.
@@ -72,6 +71,8 @@ struct Planned {
 pub(in crate::tmux_snapshot) struct Frame {
     /// The window's rem size.
     pub rem: Pixels,
+    /// The sidebar's width.
+    pub width: Pixels,
     /// The window's viewport height.
     pub viewport: Pixels,
     /// Assistive technology reads the window: every row is built.
@@ -125,7 +126,8 @@ impl RowWindow {
         keep: impl Fn(usize) -> bool,
     ) -> Vec<Option<Space>> {
         let mut inner = self.0.borrow_mut();
-        if inner.rem.replace(frame.rem) != Some(frame.rem) {
+        let measured = Some((frame.rem, frame.width));
+        if std::mem::replace(&mut inner.measured, measured) != measured {
             inner.sizes.clear();
         }
         inner.planned = None;

@@ -76,7 +76,7 @@ fn painted(cx: &mut VisualTestContext) -> String {
         let height = window.viewport_size().height;
         let slot = Bounds::new(
             point(px(0.), px(0.)),
-            size(px(crate::tmux_snapshot::browser_ui::SIDEBAR_WIDTH), height),
+            size(px(crate::lattice::size::SIDEBAR), height),
         )
         .scale(scale);
         let inside = |b: &Bounds<ScaledPixels>| slot.contains(&b.origin);
@@ -149,6 +149,13 @@ fn the_cached_sidebar_paints_what_a_fresh_one_would(cx: &mut TestAppContext) {
     same_as_fresh(&snapshot, cx, "back to the workspace", |view, _| {
         view.browser_state.surface = browser::Surface::Workspace;
     });
+    same_as_fresh(&snapshot, cx, "the sidebar's width", |view, _| {
+        view.sidebar_resize.set_for_test(320.);
+    });
+    same_as_fresh(&snapshot, cx, "the width it starts at", |view, _| {
+        view.sidebar_resize
+            .set_for_test(crate::lattice::size::SIDEBAR);
+    });
     same_as_fresh(&snapshot, cx, "the sidebar hidden", |view, _| {
         view.sidebar_hidden = true;
     });
@@ -197,7 +204,8 @@ fn a_terminal_frame_does_not_render_the_sidebar(cx: &mut TestAppContext) {
 #[gpui::test]
 fn each_sidebar_input_changes_the_key(cx: &mut TestAppContext) {
     type Change = fn(&mut SnapshotView);
-    let changes: [(&str, Change); 6] = [
+    let changes: [(&str, Change); 7] = [
+        ("width", |view| view.sidebar_resize.set_for_test(300.)),
         ("keyboard", |view| {
             view.sidebar_keyboard.active = !view.sidebar_keyboard.active
         }),

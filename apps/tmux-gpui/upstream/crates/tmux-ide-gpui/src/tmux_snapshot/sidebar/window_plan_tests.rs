@@ -115,6 +115,7 @@ fn a_row_changed_in_any_way_has_a_new_shape() {
 fn frame(rem: f32) -> Frame {
     Frame {
         rem: px(rem),
+        width: px(275.),
         viewport: px(700.),
         every: false,
         reveal: None,

@@ -61,7 +61,14 @@ fn one_window_lists_its_panes_and_says_which_agents_they_run() {
     let rows = rows(&s);
     let seen: Vec<_> = rows
         .iter()
-        .map(|r| (r.label.as_str(), r.words.as_ref().map(|w| w.full.as_str()), r.kind, r.selected))
+        .map(|r| {
+            (
+                r.label.as_str(),
+                r.words.as_ref().map(|w| w.full.as_str()),
+                r.kind,
+                r.selected,
+            )
+        })
         .collect();
     assert_eq!(
         seen,

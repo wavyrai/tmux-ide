@@ -76,11 +76,7 @@ fn keyboard_focus_moves_no_row(cx: &mut TestAppContext) {
     let resting = row_bounds(cx);
     // Every row is 30 pt, a project's heading as a pane's (#1028).
     let heights: Vec<_> = resting.iter().map(|row| row.size.height).collect();
-    assert_eq!(
-        heights,
-        [px(30.); 5],
-        "{resting:?}"
-    );
+    assert_eq!(heights, [px(30.); 5], "{resting:?}");
     assert!(cx.debug_bounds("tmux-sidebar-focus-ring").is_none());
     cx.simulate_keystrokes("ctrl-g");
     draw(cx);

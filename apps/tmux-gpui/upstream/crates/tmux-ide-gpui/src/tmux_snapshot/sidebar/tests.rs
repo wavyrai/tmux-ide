@@ -19,7 +19,7 @@ fn choice(id: &str, label: &str) -> browser::Choice {
         largest_window: None,
     }
 }
-fn make_view(
+pub(super) fn make_view(
     window: &mut Window,
     cx: &mut Context<SnapshotView>,
     sender: mpsc::SyncSender<browser::Command>,
@@ -135,10 +135,7 @@ fn actual_session_click_routes_exact_id_and_long_labels_fit(cx: &mut TestAppCont
     ] {
         let row = cx.debug_bounds(row).unwrap();
         let label = cx.debug_bounds(label).unwrap();
-        assert!(
-            row.left() >= px(0.)
-                && row.right() <= px(crate::tmux_snapshot::browser_ui::SIDEBAR_WIDTH)
-        );
+        assert!(row.left() >= px(0.) && row.right() <= px(crate::lattice::size::SIDEBAR));
         assert!(row.size.height > px(0.));
         assert!(row.left() <= label.left());
         assert!(label.right() <= row.right());
@@ -152,9 +149,9 @@ fn actual_session_click_routes_exact_id_and_long_labels_fit(cx: &mut TestAppCont
         let probe = probes.get(&"界😀 session ".repeat(20)).unwrap();
         assert!(
             probe.bounds.left() >= px(0.)
-                && probe.bounds.right() <= px(crate::tmux_snapshot::browser_ui::SIDEBAR_WIDTH)
+                && probe.bounds.right() <= px(crate::lattice::size::SIDEBAR)
         );
-        assert!(probe.mask.right() <= px(crate::tmux_snapshot::browser_ui::SIDEBAR_WIDTH));
+        assert!(probe.mask.right() <= px(crate::lattice::size::SIDEBAR));
         assert!(probe.width > px(0.));
     });
     receiver.try_iter().for_each(drop);

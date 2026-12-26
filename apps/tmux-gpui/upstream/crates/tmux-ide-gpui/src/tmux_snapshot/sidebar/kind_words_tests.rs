@@ -93,6 +93,10 @@ fn a_narrow_row_drops_the_words_and_never_cuts_the_state(cx: &mut TestAppContext
     }
     assert_eq!(
         seen,
-        [Some("Claude chat".to_owned()), Some("chat".to_owned()), None]
+        [
+            Some("Claude chat".to_owned()),
+            Some("chat".to_owned()),
+            None
+        ]
     );
 }

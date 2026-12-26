@@ -400,6 +400,7 @@ fn show_owned(
                         home_fleet: Default::default(),
                         sidebar_hidden: false,
                         sidebar_keyboard: Default::default(),
+                        sidebar_resize: Default::default(),
                         developer_mode: Default::default(),
                         cursor_motion: Default::default(),
                         new_pane: Default::default(),
@@ -429,6 +430,7 @@ fn show_owned(
                         browser_commands: browser.map(|b| b.commands),
                     };
                     view.launch_terminal_fonts(window, cx);
+                    view.load_sidebar_width();
                     view.load_developer_mode(cx);
                     view.load_welcome(cx);
                     view.follow_system(cx);
@@ -508,6 +510,7 @@ struct SnapshotView {
     home_fleet: home::fleet_view::Cache,
     sidebar_hidden: bool,
     sidebar_keyboard: browser_ui::SidebarKeyboard,
+    sidebar_resize: browser_ui::sidebar::resize::Resize,
     developer_mode: developer_mode::Settings,
     cursor_motion: cursor_motion::Setting,
     new_pane: new_pane::NewPanes,

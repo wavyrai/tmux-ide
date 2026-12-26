@@ -1,8 +1,8 @@
 //! Native window chrome on Bezel: the title bar band, its window controls off
 //! macOS, and the window frame. The band paints nothing of its own; it sits on
 //! the chrome material the window root paints.
-use bezel_ui::titlebar::{self, CaptionSide};
 use crate::lattice;
+use bezel_ui::titlebar::{self, CaptionSide};
 use gpui::{prelude::*, *};
 
 /// Native chrome the window draws above its body; popups must clear it.
@@ -146,6 +146,7 @@ pub(super) fn options(title: &str) -> TitlebarOptions {
     TitlebarOptions {
         title: Some(title.to_owned().into()),
         appears_transparent: cfg!(target_os = "macos"),
-        traffic_light_position: cfg!(target_os = "macos").then(|| point(px(lattice::BLOCK), px(CENTRE - LIGHTS / 2.))),
+        traffic_light_position: cfg!(target_os = "macos")
+            .then(|| point(px(lattice::BLOCK), px(CENTRE - LIGHTS / 2.))),
     }
 }
