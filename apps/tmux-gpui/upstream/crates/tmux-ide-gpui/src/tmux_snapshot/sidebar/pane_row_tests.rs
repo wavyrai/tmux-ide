@@ -450,3 +450,34 @@ fn the_more_button_takes_the_states_place_and_moves_nothing(cx: &mut TestAppCont
     });
     assert!(tree.contains("Needs input"), "{tree}");
 }
+
+/// The … button has no plate of its own: an opaque one shows as a disc on the
+/// see-through selected row. A long title ends before the button instead,
+/// also in a row with no state (#1028).
+#[gpui::test]
+fn the_more_button_has_no_plate_and_no_title_under_it(cx: &mut TestAppContext) {
+    let (sender, _receiver) = mpsc::sync_channel(64);
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        let mut view = menu_view(window, cx, sender);
+        view.browser_state.panes = vec![choice(
+            "pane-a",
+            "a-shell-with-a-title-that-is-far-too-long-for-its-row",
+        )];
+        view
+    });
+    cx.simulate_resize(size(px(900.), px(400.)));
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(cx.debug_bounds("tmux-sidebar-pane-state-1").is_none());
+    let title = cx.debug_bounds("tmux-sidebar-label-1").unwrap();
+    let more = cx.debug_bounds("tmux-sidebar-pane-menu-1").unwrap();
+    assert!(title.right() <= more.left(), "{title:?} {more:?}");
+    view.update(cx, |view, cx| {
+        for selected in [true, false] {
+            for focused in [true, false] {
+                let look = pane_row::Look { selected, focused };
+                let mut more = view.pane_row_more(1, "pane-a", look, cx);
+                assert!(more.style().background.is_none(), "{selected} {focused}");
+            }
+        }
+    });
+}

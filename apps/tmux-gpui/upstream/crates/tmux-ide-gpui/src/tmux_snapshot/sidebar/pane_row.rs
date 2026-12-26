@@ -4,6 +4,9 @@
 use super::*;
 use crate::tmux_snapshot::SnapshotView;
 
+/// The … button's size.
+const MORE: f32 = 20.;
+
 /// How a pane row stands: what its … button is drawn over, and whether the
 /// keyboard is on it.
 #[derive(Clone, Copy, Default)]
@@ -46,9 +49,17 @@ impl SnapshotView {
         let id = pane.to_owned();
         element
             .debug_selector(move || format!("tmux-sidebar-pane:{id}"))
-            .children(state)
-            // Over the row, at the state's right edge: it takes no room from
-            // the title, and nothing moves when it shows.
+            // Room for the … button on every pane row, with or without a
+            // state: a long title ends before it, so the button needs no
+            // plate over the title, and nothing moves when it shows.
+            .child(
+                div()
+                    .flex_none()
+                    .min_w(px(MORE))
+                    .flex()
+                    .justify_end()
+                    .children(state),
+            )
             .child(
                 div()
                     .absolute()
@@ -72,21 +83,11 @@ impl SnapshotView {
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let theme = self.theme();
-        // The row's own colour, so the end of a long title stops at the
-        // button instead of running under it.
-        let row = crate::tmux_snapshot::design::palette(&theme);
-        let (wash, (_, muted)) = match look.selected {
-            true => (
-                crate::tmux_snapshot::design::selected_fill(&theme),
-                crate::tmux_snapshot::ink::selected(&theme),
-            ),
-            false => (
-                row.element_hover,
-                crate::tmux_snapshot::design::row_ink(&theme),
-            ),
+        let (_, muted) = match look.selected {
+            true => crate::tmux_snapshot::ink::selected(&theme),
+            false => crate::tmux_snapshot::design::row_ink(&theme),
         };
-        let plate = bezel_theme::flatten(wash, row.surface);
-        let bezel = crate::tmux_snapshot::design::palette(&self.theme());
+        let bezel = crate::tmux_snapshot::design::palette(&theme);
         let hover = bezel.element_hover;
         use bezel_ui::widgets::Buttons as _;
         div()
@@ -96,7 +97,6 @@ impl SnapshotView {
             .aria_label("Pane actions")
             .flex_none()
             .rounded(px(lattice::size::PILL))
-            .bg(plate)
             .when(!look.focused, |d| {
                 d.opacity(0.)
                     .group_hover("session-sidebar-row", |s| s.opacity(1.))
@@ -111,7 +111,7 @@ impl SnapshotView {
                     // Bezel's square is a 24 pt control; this one leaves a
                     // 30 pt row some air.
                     .min_h_0()
-                    .size(px(20.))
+                    .size(px(MORE))
                     .hover(move |s| s.bg(hover)),
             )
             .on_mouse_down(MouseButton::Left, menu(pane.to_owned(), cx))
