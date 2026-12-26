@@ -142,7 +142,7 @@ impl History {
             .is_some_and(|(_, _, deadline)| now >= *deadline)
             && let Some((_, ticket, _)) = self.pending.take()
         {
-            presentation.fail_history(&ticket);
+            presentation.fail_history(&ticket, now);
             self.save(presentation);
         }
         self.pending.is_some()
@@ -159,7 +159,7 @@ impl History {
             return Ok(None);
         };
         if self.key.is_none() {
-            presentation.fail_history(&action.ticket);
+            presentation.fail_history(&action.ticket, now);
             return Ok(None);
         }
         self.operation = self
@@ -198,7 +198,7 @@ impl History {
             return Ok(false);
         };
         if matches!(response.status, Status::Failed) {
-            presentation.fail_history(&ticket);
+            presentation.fail_history(&ticket, now);
             return Ok(true);
         }
         let result = if let Some(result) = response.native_result {

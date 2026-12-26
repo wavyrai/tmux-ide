@@ -3859,6 +3859,28 @@ describe("native capture semantic ownership", () => {
     }
   });
 
+  it("refuses a cut whose capture has another size than the layout", async () => {
+    const rig = await startedRig();
+    const { events, onEvent } = collect();
+    const pane = rig.channel.subscribePane("pane.alpha", onEvent);
+    completeSeed(rig, ["seed"], "0 0 100 50");
+    const cutAt = (size: string) => {
+      expect(pane.requestStreamCut(10)).toBe(true);
+      rig.sim.reply([`0 0 ${size}|0|8,16`]);
+      rig.sim.reply(["captured"]);
+      const last = events.at(-1);
+      return last?.type === "cut" ? last.cut : undefined;
+    };
+    try {
+      expect(cutAt("100 50")).toMatchObject({ reset: { cols: 100, rows: 50 }, tabs: [8, 16] });
+      expect(cutAt("99 50")).toBeNull();
+      expect(cutAt("100 49")).toBeNull();
+    } finally {
+      pane.close();
+      await rig.channel.dispose();
+    }
+  });
+
   it("rejects capture after its subscription closes while a peer remains live", async () => {
     const rig = await startedRig();
     const first = rig.channel.subscribePane("pane.alpha", () => {});

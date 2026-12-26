@@ -372,6 +372,8 @@ export interface TerminalDeliverySourceOwner {
   ): Promise<TerminalReplicaSourceSubscription>;
   subscribeGraphics?(listener: (state: TerminalGraphicsState) => void): () => void;
   graphicsImage?(digest: string): KittyImage | null;
+  /** Someone opens the pane or reads back in it: fetch rows still left in tmux. */
+  wantHistory?(): void;
   /** True from a park until its reseed lands: the retained frame is old. */
   readonly stale?: boolean;
 }
@@ -772,6 +774,7 @@ export class SessionRuntimeTerminalDeliveryHub {
       client.lifecycleOpenRecorded = this.#recordDeliveryLifecycle(client, pane, "open");
       this.#schedule(client);
       this.#recordDeliveryStatus(client, pane);
+      this.#wantHistory(client);
       return {
         negotiation,
         closed,
@@ -800,6 +803,7 @@ export class SessionRuntimeTerminalDeliveryHub {
             this.#cancelEncoding(client);
           if (client.visibility === "visible" || client.visibility === "background")
             this.#schedule(client);
+          this.#wantHistory(client);
           this.#recordDeliveryStatus(client, this.#panes.get(client.paneId));
         },
         close: async () => this.#closeClient(client),
@@ -1060,6 +1064,7 @@ export class SessionRuntimeTerminalDeliveryHub {
     if (visibility === "hidden" || visibility === "frozen") this.#cancelEncoding(client);
     this.#syncSource(client.paneId);
     if (visibility === "visible" || visibility === "background") this.#schedule(client);
+    this.#wantHistory(client);
     this.#recordDeliveryStatus(client, this.#panes.get(client.paneId));
   }
 
@@ -3172,7 +3177,12 @@ export class SessionRuntimeTerminalDeliveryHub {
     // request replaces an unserved one and is served from that baseline.
     client.pendingHistoryRows = parsed.data.maxRows;
     client.revisionSinceHistoryRequest = false;
+    this.#wantHistory(client);
     this.#schedule(client);
+  }
+
+  #wantHistory(client: ClientState): void {
+    if (client.visibility === "visible") this.#panes.get(client.paneId)?.owner?.wantHistory?.();
   }
 
   #projectionReceipt(client: ClientState, input: TerminalProjectionReceipt): void {

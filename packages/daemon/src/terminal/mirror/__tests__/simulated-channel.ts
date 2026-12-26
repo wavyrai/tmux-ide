@@ -85,8 +85,9 @@ export class SimulatedChannel implements MirrorChannelIo {
     index: number,
     limits: ControlReplyLimits,
     onReply: (reply: ControlReply) => void,
+    firstIndex = index,
   ): void {
-    if (!this.core.pushBoundedCommandList(count, index, limits, onReply)) {
+    if (!this.core.pushBoundedCommandList(count, index, limits, onReply, firstIndex)) {
       onReply({ ok: false, lines: [] });
       return;
     }
