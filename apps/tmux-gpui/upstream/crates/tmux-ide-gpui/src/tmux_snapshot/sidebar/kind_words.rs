@@ -1,10 +1,11 @@
 //! The muted words after a row's name that say which agent it is ("Claude",
-//! "Claude chat"), where its name doesn't (#1028). They shorten before the
-//! name does when the sidebar is narrow, then go; the tooltip and VoiceOver always have them.
+//! "Claude chat"), where its name doesn't (#1028). The name comes first: the
+//! words shorten, then go, before any of it is cut. The tooltip and VoiceOver
+//! always have them.
 use super::*;
 use crate::tmux_snapshot::{cut, faded::faded};
 
-/// The name keeps room for this many of its characters before any word shows.
+/// The name keeps room for this many of its characters beside words that stay.
 const NAME_KEEPS: usize = 10;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -65,17 +66,14 @@ enum Shown {
     Nothing,
 }
 
-/// What fits in `room`. The words shorten before the name does, and go once
-/// the name would keep less than `least`, its first [`NAME_KEEPS`]
-/// characters.
-fn fit(room: Pixels, name: Pixels, least: Pixels, full: Pixels, short: Option<Pixels>) -> Shown {
+/// What fits in `room` beside the whole name.
+fn fit(room: Pixels, name: Pixels, full: Pixels, short: Option<Pixels>) -> Shown {
     if name + full <= room {
-        return Shown::Full;
-    }
-    match short {
-        Some(short) if least + short <= room => Shown::Short,
-        None if least + full <= room => Shown::Full,
-        _ => Shown::Nothing,
+        Shown::Full
+    } else if short.is_some_and(|short| name + short <= room) {
+        Shown::Short
+    } else {
+        Shown::Nothing
     }
 }
 
@@ -130,7 +128,6 @@ impl Line {
             fit(
                 room.width,
                 whole,
-                least,
                 after(&words.full),
                 words.short.map(after),
             )

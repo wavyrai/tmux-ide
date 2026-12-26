@@ -22,17 +22,16 @@ fn words_say_only_what_the_name_does_not() {
 }
 
 #[test]
-fn the_words_shorten_first_then_the_name_is_cut_then_the_words_go() {
-    // A name of 100, of which 60 has to stay.
-    let fit = |room, short| fit(px(room), px(100.), px(60.), px(80.), short);
+fn the_words_shorten_then_go_before_the_name_is_cut() {
+    // A name of 100.
+    let fit = |room, short| fit(px(room), px(100.), px(80.), short);
     let at = |room| fit(room, Some(px(35.)));
     assert_eq!(at(180.), Shown::Full);
     assert_eq!(at(179.), Shown::Short);
-    assert_eq!(at(95.), Shown::Short);
-    assert_eq!(at(94.), Shown::Nothing);
-    // Words with no short form stay whole beside a cut name.
-    assert_eq!(fit(140., None), Shown::Full);
-    assert_eq!(fit(139., None), Shown::Nothing);
+    assert_eq!(at(135.), Shown::Short);
+    assert_eq!(at(134.), Shown::Nothing);
+    assert_eq!(fit(180., None), Shown::Full);
+    assert_eq!(fit(179., None), Shown::Nothing);
 }
 
 struct Sidebar {
@@ -91,12 +90,22 @@ fn a_narrow_row_drops_the_words_and_never_cuts_the_state(cx: &mut TestAppContext
         let row = cx.debug_bounds("tmux-sidebar-row-0").unwrap();
         assert_eq!(state.size.width, px(85.), "{width}");
         assert!(state.right() <= row.right(), "{width}");
-        // The words follow a cut title as closely as a whole one.
+        // Words stand only beside a whole title, right after it.
         if words.is_some() {
+            assert_eq!(
+                crate::tmux_snapshot::faded::last(name),
+                Some(false),
+                "{width}"
+            );
             let title = cx.debug_bounds("tmux-sidebar-title-0").unwrap();
             let words = cx.debug_bounds("tmux-sidebar-words-0").unwrap();
             assert_eq!(title.right(), words.left(), "{width}");
             assert!(words.right() <= state.left(), "{width}");
+        }
+        // Without them the title has all the room up to the state.
+        else if width <= 275 {
+            let title = cx.debug_bounds("tmux-sidebar-title-0").unwrap();
+            assert_eq!(state.left() - title.right(), px(lattice::GAP), "{width}");
         }
         if seen.last() != Some(&words) {
             seen.push(words);

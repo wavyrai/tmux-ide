@@ -136,6 +136,14 @@ fn bounds(cx: &mut VisualTestContext, selector: String) -> Option<Bounds<Pixels>
     cx.debug_bounds(Box::leak(selector.into_boxed_str()))
 }
 
+/// A sidebar with room for a title and the words after it.
+fn widen(view: &Entity<SnapshotView>, cx: &mut VisualTestContext) {
+    view.update(cx, |view, cx| {
+        view.sidebar_resize.set_width(400.);
+        cx.notify();
+    });
+}
+
 /// The badge sits over the mark's lower right corner.
 fn at_the_corner(mark: Bounds<Pixels>, badge: Bounds<Pixels>) {
     assert!(badge.size.width > px(0.) && badge.size.width < mark.size.width);
@@ -288,13 +296,17 @@ fn homes_sidebar_draws_a_chat_with_its_title_and_words(cx: &mut TestAppContext) 
         (Some("Claude chat"), None)
     );
     assert_eq!(rows[chat].label, "Retry policy for uploads");
-    let (_, cx, _) = open(cx, state);
+    let (view, cx, _) = open(cx, state);
     let probes = draw(cx);
-    // Beside "Needs input" the title takes the words' room (#1028); a
-    // working chat's row has some for the short one.
+    // A title that needs the room takes it from the words (#1028).
     assert!(bounds(cx, format!("tmux-sidebar-words-{chat}")).is_none());
     let working = row_of(&rows, "chat-working");
-    assert_eq!(says(&probes, &format!("sidebar-words-{working}")), "chat");
+    assert!(bounds(cx, format!("tmux-sidebar-words-{working}")).is_none());
+    widen(&view, cx);
+    assert_eq!(
+        says(&draw(cx), &format!("sidebar-words-{working}")),
+        "Claude chat"
+    );
     assert!(bounds(cx, format!("tmux-sidebar-words-{terminal}")).is_none());
     assert_eq!(
         says(&probes, "spoken-Retry policy for uploads"),
@@ -365,7 +377,8 @@ fn a_fleet_agent_row_says_it_is_a_chat(cx: &mut TestAppContext) {
         rows[chat].target,
         Some(sidebar::Target::FleetAgent { .. })
     ));
-    let (_, cx, _) = open(cx, state);
+    let (view, cx, _) = open(cx, state);
+    widen(&view, cx);
     draw(cx);
     assert!(bounds(cx, format!("tmux-sidebar-words-{chat}")).is_some());
     assert!(bounds(cx, format!("tmux-sidebar-words-{terminal}")).is_none());
