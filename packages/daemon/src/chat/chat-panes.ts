@@ -328,6 +328,10 @@ export class ChatPaneWatcher {
     this.respawns.delete(chatId);
   }
 
+  trackedChats(): ChatId[] {
+    return [...this.tracked.keys()];
+  }
+
   trackedPane(chatId: ChatId): string | undefined {
     return this.tracked.get(chatId)?.pane;
   }

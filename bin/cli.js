@@ -87602,6 +87602,8 @@ async function createNativeTmuxServerOwner(options) {
       return sessionRuntimeRegistry.submitAutomationIntent(operationId, intent, authority3);
     },
     workspaceRegistry,
+    /** This server process and the runners fenced to it, for the daemon's chat panes. */
+    tmux: { identity: nativeServerIdentity, run: generationRun, runAsync: generationRunAsync },
     interactionReceipts,
     get interactionObservation() {
       return disposed ? null : interactionObservation;
@@ -88700,6 +88702,7 @@ async function createEmbeddedTmuxServerOwners(options) {
         )
       );
   };
+  let builtForDefault = null;
   let defaultRetired = false;
   let defaultAdopted = false;
   const retireDefault = async (retirement) => {
@@ -88724,6 +88727,17 @@ async function createEmbeddedTmuxServerOwners(options) {
     serverProcessReplaced: tmuxServerProcessReplaced,
     onEvent: (event) => {
       logTmuxServerOwnersEvent(event);
+      if (event.type === "owner-created" && builtForDefault !== null && builtForDefault.generation === event.generation) {
+        try {
+          options.onDefaultServerOwner?.(builtForDefault);
+        } catch (error) {
+          logger.warn("tmux-server-owners", "the daemon's chats could not follow its server", {
+            serverId: event.serverId,
+            generation: event.generation,
+            error: error instanceof Error ? error.message : String(error)
+          });
+        }
+      }
       if (event.type === "owner-created" || event.type === "owner-retired" && event.trigger !== "owners-disposed") {
         try {
           options.onServersChanged?.();
@@ -88747,6 +88761,7 @@ async function createEmbeddedTmuxServerOwners(options) {
         webSocketUrl: new URL(route, options.webSocketBaseUrl).href
       });
       attachOwner(route, owner);
+      if (registration.serverId === defaultRegistration.serverId) builtForDefault = owner;
       return {
         ...owner,
         dispose: async (retirement) => {
@@ -97078,7 +97093,7 @@ function attachRemoteBridge(server, options) {
           hello = false;
         }
       }
-      if (!hello || !options.isCurrent()) {
+      if (!hello) {
         end();
         ws.close(POLICY, "unexpected frame");
         return;
@@ -97099,7 +97114,7 @@ function attachRemoteBridge(server, options) {
     if (url.split("?", 1)[0] !== REMOTE_BRIDGE_PATH) return;
     const authorized = headerCount(request3, "authorization") === 1 && ownerBearerMatches(request3.headers.authorization, options.ownerToken);
     if (!authorized) return reject(socket, 403);
-    if (closed || !options.isCurrent()) return reject(socket, 410);
+    if (closed) return reject(socket, 410);
     if (url !== REMOTE_BRIDGE_PATH || headerCount(request3, "sec-websocket-protocol") !== 1 || request3.headers["sec-websocket-protocol"] !== REMOTE_BRIDGE_SUBPROTOCOL)
       return reject(socket, 400);
     try {
@@ -97259,7 +97274,7 @@ function attachPortForward(server, options) {
     if (path2 !== PORT_FORWARD_PATH) return;
     const authorized = headerCount2(request3, "authorization") === 1 && ownerBearerMatches(request3.headers.authorization, options.ownerToken);
     if (!authorized) return reject2(socket, 403);
-    if (closed || !options.enabled() || !options.isCurrent()) return reject2(socket, 410);
+    if (closed || !options.enabled()) return reject2(socket, 410);
     const port = requestedPort(url);
     if (port === null || headerCount2(request3, "sec-websocket-protocol") !== 1 || request3.headers["sec-websocket-protocol"] !== PORT_FORWARD_SUBPROTOCOL)
       return reject2(socket, 400);
@@ -97302,7 +97317,7 @@ function attachPortForward(server, options) {
       socket.once("close", () => {
         if (!entry.ws) target.destroy();
       });
-      if (gone || closed || !options.enabled() || !options.isCurrent()) {
+      if (gone || closed || !options.enabled()) {
         target.destroy();
         return reject2(socket, 410);
       }
@@ -97794,7 +97809,7 @@ function attachChatLane(server, options) {
     };
     const handleFrame = (data, binary) => {
       const frame = parseFrame(data, binary);
-      if (frame === null || !options.isCurrent() || greeted !== (frame.type !== "hello")) {
+      if (frame === null || greeted !== (frame.type !== "hello")) {
         shut(POLICY2, "unexpected frame");
         return;
       }
@@ -97839,7 +97854,7 @@ function attachChatLane(server, options) {
     if (url.split("?", 1)[0] !== CHAT_LANE_PATH) return;
     const authorized = headerCount3(request3, "authorization") === 1 && ownerBearerMatches(request3.headers.authorization, options.ownerToken);
     if (!authorized) return reject3(socket, 403);
-    if (closed || !options.isCurrent()) return reject3(socket, 410);
+    if (closed) return reject3(socket, 410);
     if (url !== CHAT_LANE_PATH || headerCount3(request3, "sec-websocket-protocol") !== 1 || request3.headers["sec-websocket-protocol"] !== CHAT_LANE_SUBPROTOCOL)
       return reject3(socket, 400);
     try {
@@ -100824,6 +100839,9 @@ var init_chat_panes = __esm({
         this.tracked.delete(chatId);
         this.respawns.delete(chatId);
       }
+      trackedChats() {
+        return [...this.tracked.keys()];
+      }
       trackedPane(chatId) {
         return this.tracked.get(chatId)?.pane;
       }
@@ -101191,6 +101209,48 @@ import { execFile as execFile16, execFileSync as execFileSync23 } from "node:chi
 import { homedir as homedir6 } from "node:os";
 import { basename as basename19, isAbsolute as isAbsolute30 } from "node:path";
 import { promisify as promisify4 } from "node:util";
+function runOn(slot2) {
+  return (args) => {
+    if (slot2.current === null) throw new Error("no tmux server is running yet");
+    return slot2.current.run(args);
+  };
+}
+function takeUpPanes(options, panes, bindings) {
+  const { service } = options;
+  const log = options.log ?? (() => {
+  });
+  let discovered = [];
+  try {
+    discovered = panes.discover();
+  } catch (error) {
+    log(`chat panes: tmux could not be listed, so no chat was restored: ${String(error)}`);
+  }
+  const taken = [];
+  const commandLine = options.commandLine ?? psCommandLine;
+  for (const found of discovered) {
+    if (service.recordedPane(found.chatId) !== found.pane) {
+      log(`chat pane ${found.pane}: not the pane recorded for ${found.chatId}; left alone`);
+      continue;
+    }
+    if (found.pid !== null && !isPlaceholderFor(commandLine(found.pid), options.cli, found.chatId)) {
+      log(`chat pane ${found.pane}: its process is not the placeholder of ${found.chatId}`);
+      continue;
+    }
+    const session = service.restore({ chatId: found.chatId });
+    if (session === null) {
+      log(`chat pane ${found.pane}: no record of ${found.chatId} on this machine`);
+      continue;
+    }
+    panes.track(found.chatId, found.harness, found.pane);
+    if (found.pid !== null) bindings.bind(found.chatId, found.pid);
+    taken.push({ session, pane: found.pane });
+  }
+  return taken;
+}
+function tmuxAsync(server, args) {
+  if (server.runAsync) return server.runAsync(args);
+  return new Promise((resolve47) => resolve47(server.run(args)));
+}
 async function psAsync(args) {
   try {
     const { stdout } = await execFileAsync2("ps", [...args], { encoding: "utf8", timeout: 2e3 });
@@ -101285,6 +101345,7 @@ async function startChatRuntime(options) {
       service: options.service,
       socketPath: defaultChatSocketPath(),
       run: options.run,
+      ...options.serverIdentity !== void 0 && { serverIdentity: options.serverIdentity },
       ...options.runAsync && { runAsync: options.runAsync },
       cli: options.cli ?? resolveCliCommand(),
       paneEnv,
@@ -101296,7 +101357,7 @@ async function startChatRuntime(options) {
     return null;
   }
 }
-var SEMANTIC_PANE_OPTION5, COMMON_SHELLS, SEMANTIC_PANE_ID, PaneBindings, PaneStamps, REMEMBERED_OPERATIONS, ChatRuntime, execFileAsync2, SHELL_START_MS, PANE_ENV_KEYS;
+var SEMANTIC_PANE_OPTION5, COMMON_SHELLS, SEMANTIC_PANE_ID, PaneBindings, PaneStamps, NO_SERVER, REMEMBERED_OPERATIONS, ChatRuntime, execFileAsync2, SHELL_START_MS, PANE_ENV_KEYS;
 var init_chat_runtime = __esm({
   "packages/daemon/src/chat/chat-runtime.ts"() {
     "use strict";
@@ -101342,10 +101403,12 @@ var init_chat_runtime = __esm({
       }
     };
     PaneStamps = class {
-      constructor(options) {
+      constructor(options, run) {
         this.options = options;
+        this.run = run;
       }
       options;
+      run;
       stampers = /* @__PURE__ */ new Map();
       start(session, pane) {
         this.stop(session.chatId);
@@ -101353,7 +101416,7 @@ var init_chat_runtime = __esm({
         this.stampers.set(
           session.chatId,
           new ChatAgentStamper({
-            run: this.options.run,
+            run: this.run,
             pane,
             facts: () => {
               const status2 = session.status();
@@ -101384,9 +101447,10 @@ var init_chat_runtime = __esm({
         this.stampers.clear();
       }
     };
+    NO_SERVER = "No tmux server is running yet.";
     REMEMBERED_OPERATIONS = 64;
     ChatRuntime = class _ChatRuntime {
-      constructor(service, panes, socket, options, restored, bindings, stamps) {
+      constructor(service, panes, socket, options, restored, bindings, stamps, server) {
         this.service = service;
         this.panes = panes;
         this.socket = socket;
@@ -101394,6 +101458,7 @@ var init_chat_runtime = __esm({
         this.restored = restored;
         this.bindings = bindings;
         this.stamps = stamps;
+        this.server = server;
       }
       service;
       panes;
@@ -101402,6 +101467,7 @@ var init_chat_runtime = __esm({
       restored;
       bindings;
       stamps;
+      server;
       disposed = false;
       operations = /* @__PURE__ */ new Map();
       /**
@@ -101419,9 +101485,18 @@ var init_chat_runtime = __esm({
         });
         const service = options.service;
         const bindings = new PaneBindings();
-        const stamps = new PaneStamps(options);
+        const server = {
+          current: options.run === null ? null : {
+            identity: options.serverIdentity ?? null,
+            run: options.run,
+            ...options.runAsync && { runAsync: options.runAsync },
+            ...options.workspaces && { workspaces: options.workspaces }
+          }
+        };
+        const run = runOn(server);
+        const stamps = new PaneStamps(options, run);
         const panes = new ChatPaneWatcher({
-          run: options.run,
+          run,
           command: (chatId) => placeholderCommand(options.cli, chatId),
           env: () => options.paneEnv,
           cwd: (chatId) => service.get(chatId)?.cwd ?? homedir6(),
@@ -101438,41 +101513,48 @@ var init_chat_runtime = __esm({
           },
           ...options.watchIntervalMs !== void 0 && { intervalMs: options.watchIntervalMs }
         });
-        let discovered = [];
-        try {
-          discovered = panes.discover();
-        } catch (error) {
-          log(`chat panes: tmux could not be listed, so no chat was restored: ${String(error)}`);
-        }
-        const restored = [];
-        const taken = [];
-        const commandLine = options.commandLine ?? psCommandLine;
-        for (const found of discovered) {
-          if (service.recordedPane(found.chatId) !== found.pane) {
-            log(`chat pane ${found.pane}: not the pane recorded for ${found.chatId}; left alone`);
-            continue;
-          }
-          if (found.pid !== null && !isPlaceholderFor(commandLine(found.pid), options.cli, found.chatId)) {
-            log(`chat pane ${found.pane}: its process is not the placeholder of ${found.chatId}`);
-            continue;
-          }
-          const session = service.restore({ chatId: found.chatId });
-          if (session === null) {
-            log(`chat pane ${found.pane}: no record of ${found.chatId} on this machine`);
-            continue;
-          }
-          panes.track(found.chatId, found.harness, found.pane);
-          if (found.pid !== null) bindings.bind(found.chatId, found.pid);
-          taken.push({ session, pane: found.pane });
-          if (!restored.includes(session)) restored.push(session);
-        }
+        const taken = server.current === null ? [] : takeUpPanes(options, panes, bindings);
+        const restored = [...new Set(taken.map(({ session }) => session))];
         const socket = await startChatViewerSocket({ path: options.socketPath, chats: service });
         for (const { session, pane } of taken) stamps.start(session, pane);
         panes.start();
-        return new _ChatRuntime(service, panes, socket, options, restored, bindings, stamps);
+        return new _ChatRuntime(service, panes, socket, options, restored, bindings, stamps, server);
+      }
+      /**
+       * The daemon's tmux server is now `next`: its first one, or another one in
+       * the old one's place. The chats of another server ended with their panes.
+       * They are let go before anything runs on `next`, where a pane can have the
+       * same id. Then the chats whose panes are on `next` are taken up, as at start.
+       */
+      useServer(next) {
+        if (this.disposed) return;
+        const previous = this.server.current;
+        if (previous !== null && previous.identity !== null && previous.identity === next.identity) {
+          this.server.current = next;
+          return;
+        }
+        const log = this.options.log ?? (() => {
+        });
+        for (const chatId of this.panes.trackedChats()) {
+          this.panes.untrack(chatId);
+          this.bindings.unbind(chatId);
+          this.stamps.stop(chatId);
+          void this.service.close(chatId).catch((error) => {
+            log(`chat ${chatId}: close after its tmux server went away failed: ${String(error)}`);
+          });
+        }
+        this.server.current = next;
+        for (const { session, pane } of takeUpPanes(this.options, this.panes, this.bindings)) {
+          this.stamps.start(session, pane);
+        }
       }
       /** Starts a chat and splits its placeholder pane. A pane that can't be made closes the chat. */
       async createChat(request3) {
+        const server = this.server.current;
+        if (server === null) return { ok: false, stage: "pane", reason: NO_SERVER };
+        return this.createChatOn(server, request3);
+      }
+      async createChatOn(server, request3) {
         const created = await this.service.create({ harness: request3.harness, cwd: request3.cwd });
         if (!created.ok) {
           if (created.session !== null) await this.service.close(created.session.chatId);
@@ -101480,8 +101562,11 @@ var init_chat_runtime = __esm({
         }
         const chatId = created.session.chatId;
         try {
+          if (this.server.current?.identity !== server.identity) {
+            throw new Error("The tmux server was replaced while the chat started.");
+          }
           const pane = createChatPane({
-            run: this.options.run,
+            run: server.run,
             chatId,
             harness: request3.harness,
             target: request3.target,
@@ -101493,7 +101578,7 @@ var init_chat_runtime = __esm({
           });
           if (request3.semanticPaneId !== void 0) {
             try {
-              this.options.run([
+              server.run([
                 "set-option",
                 "-p",
                 "-t",
@@ -101504,7 +101589,7 @@ var init_chat_runtime = __esm({
             } catch (error) {
               if (!("inPlace" in request3.target)) {
                 try {
-                  this.options.run(["kill-pane", "-t", pane.pane]);
+                  server.run(["kill-pane", "-t", pane.pane]);
                 } catch {
                 }
               }
@@ -101554,21 +101639,21 @@ var init_chat_runtime = __esm({
       }
       async createForIntent(intent, operationId) {
         const { target } = intent;
+        const server = this.server.current;
+        if (server === null) throw new ChatPaneCreateError("bad_request", NO_SERVER);
         let workspace = null;
         let targetPane;
         if ("pane" in target) {
           targetPane = target.pane;
         } else {
-          workspace = (this.options.workspaces ?? getDefaultWorkspaceRegistry()).get(
-            target.workspaceName
-          );
+          workspace = (server.workspaces ?? getDefaultWorkspaceRegistry()).get(target.workspaceName);
           if (workspace === null) {
             throw new ChatPaneCreateError(
               "bad_request",
               `There is no workspace ${target.workspaceName}.`
             );
           }
-          targetPane = this.semanticPane(workspace.sessionName, target.semanticPaneId);
+          targetPane = this.semanticPane(server, workspace.sessionName, target.semanticPaneId);
         }
         const factsFormat = [
           "display-message",
@@ -101590,7 +101675,7 @@ var init_chat_runtime = __esm({
         ];
         let facts;
         try {
-          facts = this.options.run(factsFormat).replace(/\n$/u, "").split("	");
+          facts = server.run(factsFormat).replace(/\n$/u, "").split("	");
         } catch {
           throw new ChatPaneCreateError("bad_request", `There is no pane ${targetPane}.`);
         }
@@ -101618,7 +101703,13 @@ var init_chat_runtime = __esm({
           throw new ChatPaneCreateError("bad_request", `Pane ${pane} is a chat already.`);
         }
         if (here) {
-          const busy = await this.settledBusyProgram(foreground, panePid, startCommand, factsFormat);
+          const busy = await this.settledBusyProgram(
+            server,
+            foreground,
+            panePid,
+            startCommand,
+            factsFormat
+          );
           if (busy !== null) {
             throw new ChatPaneCreateError(
               "bad_request",
@@ -101628,7 +101719,7 @@ var init_chat_runtime = __esm({
         }
         const kept = here && paneStamp !== "" ? paneStamp : null;
         const semanticPaneId3 = kept ?? semanticPaneIdForOperation(operationId);
-        const created = await this.createChat({
+        const created = await this.createChatOn(server, {
           harness: intent.harness,
           target: here ? { session, window: window2, pane, inPlace: true } : intent.placement === "window" ? { session, newWindow: true } : { session, window: window2, sourcePane: pane },
           split: intent.placement === "down" ? "down" : "right",
@@ -101657,8 +101748,8 @@ var init_chat_runtime = __esm({
        * itself is never skipped. Every read here is asynchronous (`runAsync`,
        * `execFile`), so the wait never blocks the daemon's other panes.
        */
-      async settledBusyProgram(foreground, panePid, startCommand, format) {
-        let busy = await this.busyProgram(foreground, panePid, startCommand);
+      async settledBusyProgram(server, foreground, panePid, startCommand, format) {
+        let busy = await this.busyProgram(server, foreground, panePid, startCommand);
         if (busy === null) return null;
         const age = this.options.processAgeMs ? this.options.processAgeMs(panePid) : await psAgeMs(panePid);
         if (age === null || age >= SHELL_START_MS) return busy;
@@ -101667,20 +101758,15 @@ var init_chat_runtime = __esm({
           await new Promise((resolve47) => setTimeout(resolve47, 100));
           let facts;
           try {
-            facts = (await this.tmuxAsync(format)).replace(/\n$/u, "").split("	");
+            facts = (await tmuxAsync(server, format)).replace(/\n$/u, "").split("	");
           } catch {
             return busy;
           }
           const [, , , , , now = "", , , pid = "", ...start3] = facts;
           if (pid !== panePid) return busy;
-          busy = await this.busyProgram(now, panePid, start3.join("	"));
+          busy = await this.busyProgram(server, now, panePid, start3.join("	"));
         }
         return busy;
-      }
-      /** A tmux read that never blocks: `runAsync` when the daemon gives one. */
-      tmuxAsync(args) {
-        if (this.options.runAsync) return this.options.runAsync(args);
-        return new Promise((resolve47) => resolve47(this.options.run(args)));
       }
       /**
        * The program that keeps a pane from being idle at its shell, or null.
@@ -101702,12 +101788,12 @@ var init_chat_runtime = __esm({
        * Prompt helpers (a zsh async worker, a helper an rc starts with `&`) are
        * running children too, and must not make a fresh pane busy.
        */
-      async busyProgram(foreground, panePid, startCommand) {
+      async busyProgram(server, foreground, panePid, startCommand) {
         const busy = foreground || "a program";
         let configured = "";
         try {
           configured = basename19(
-            (await this.tmuxAsync(["show-options", "-gqv", "default-shell"])).trim()
+            (await tmuxAsync(server, ["show-options", "-gqv", "default-shell"])).trim()
           );
         } catch {
           configured = "";
@@ -101742,13 +101828,13 @@ var init_chat_runtime = __esm({
        * tmux compares the stamps itself, so a stamp's text never reaches the
        * output: only pane ids do (#922 review).
        */
-      semanticPane(sessionName, semanticPaneId3) {
+      semanticPane(server, sessionName, semanticPaneId3) {
         if (!SEMANTIC_PANE_ID.test(semanticPaneId3)) {
           throw new ChatPaneCreateError("bad_request", `There is no pane ${semanticPaneId3}.`);
         }
         let listing;
         try {
-          listing = this.options.run([
+          listing = server.run([
             "list-panes",
             "-s",
             "-t",
@@ -113573,6 +113659,9 @@ function portForwardEnabled(env) {
   const raw = env.TMUX_IDE_PORT_FORWARD?.trim().toLowerCase();
   return !(raw === "off" || raw === "0" || raw === "false" || raw === "no");
 }
+function chatServerIdentity(server) {
+  return `${server.pid}:${server.startTime}`;
+}
 function daemonPorts(server, canonicalPort = canonicalDaemonPort) {
   const ports = [];
   const address = server.address();
@@ -113987,9 +114076,11 @@ async function startHttpServer({
     paneStreamIssueBackend: paneStreamRuntime.coordinator,
     nativeSurfaceProviderSupported: () => serverOwners.isDefaultCurrent() && paneStreamRuntime.nativeSurfaces !== void 0,
     nativeSurfaceProviderAvailable: () => serverOwners.isDefaultCurrent() && paneStreamRuntime.nativeSurfaces?.available === true,
-    remoteBridgeAvailable: () => remoteBridge !== null && !!localBypassToken && serverOwners.isDefaultCurrent(),
-    portForwardAvailable: () => portForward !== null && portForwardSwitchedOn && !!localBypassToken && serverOwners.isDefaultCurrent(),
-    chatLaneAvailable: () => chatLane !== null && !!localBypassToken && serverOwners.isDefaultCurrent(),
+    // These three belong to the machine, not to one tmux server, so they stay
+    // when the default server is replaced or comes after the daemon.
+    remoteBridgeAvailable: () => remoteBridge !== null && !!localBypassToken,
+    portForwardAvailable: () => portForward !== null && portForwardSwitchedOn && !!localBypassToken,
+    chatLaneAvailable: () => chatLane !== null && !!localBypassToken,
     // `POST /api/v2/uploads` (#900) into `<stateHome>/uploads`, owner bearer only.
     uploads: {},
     applicationShellInventoryBackend: terminalInventoryRuntime,
@@ -114046,19 +114137,16 @@ async function startHttpServer({
   ) : null;
   remoteBridge = attachRemoteBridge(server, {
     ownerToken: localBypassToken ?? null,
-    hub: daemonRemoteClipboardHub,
-    isCurrent: () => serverOwners.isDefaultCurrent()
+    hub: daemonRemoteClipboardHub
   });
   portForward = attachPortForward(server, {
     ownerToken: localBypassToken ?? null,
-    isCurrent: () => serverOwners.isDefaultCurrent(),
     enabled: () => portForwardSwitchedOn,
     reservedPorts: () => daemonPorts(server)
   });
   chatLane = attachChatLane(server, {
     ownerToken: localBypassToken ?? null,
-    chats: chatService,
-    isCurrent: () => serverOwners.isDefaultCurrent()
+    chats: chatService
   });
   const paneStreamBoundary = {
     async close() {
@@ -114291,7 +114379,11 @@ async function startEmbeddedDaemonGeneration(opts) {
     });
     const chatRuntime = await startChatRuntime({
       service: chatService,
-      run: nativeGenerationTmuxRunner,
+      // Without a server yet, onDefaultServerOwner below gives the chats theirs.
+      ...initialNativeServerIdentity ? {
+        run: nativeGenerationTmuxRunner,
+        serverIdentity: chatServerIdentity(initialNativeServerIdentity)
+      } : { run: null },
       // Reads only, on the same server: `here`'s busy check never blocks.
       runAsync: (args) => fleetFactsTmuxRunner(args),
       workspaces: workspaceRegistry,
@@ -114824,6 +114916,12 @@ async function startEmbeddedDaemonGeneration(opts) {
             instanceId
           );
         },
+        onDefaultServerOwner: ({ tmux: tmux8, workspaceRegistry: discovered }) => chatRuntime?.useServer({
+          identity: chatServerIdentity(tmux8.identity),
+          run: tmux8.run,
+          runAsync: (args) => tmux8.runAsync(args),
+          workspaces: { get: (name) => discovered.get(name) ?? workspaceRegistry.get(name) }
+        }),
         localImages,
         environmentId,
         onDefaultScope: async (scope2) => {
@@ -115076,7 +115174,6 @@ async function startEmbeddedDaemonGeneration(opts) {
             const authorityResults = await Promise.allSettled([
               step("terminal-inventory", () => terminalInventoryRuntime.dispose()),
               step("pane-creation", () => workspacePaneCreation.dispose()),
-              step("chats", () => chatRuntime?.dispose()),
               step("workspace-open", () => workspaceOpen.dispose()),
               step("workspace-open-handoff", () => workspaceOpenHandoff?.dispose()),
               step(
@@ -115240,6 +115337,8 @@ async function startEmbeddedDaemonGeneration(opts) {
       await pluginSupervisor?.stop().catch(() => {
       });
       await serverOwners?.dispose();
+      await chatRuntime?.dispose().catch(() => {
+      });
       setFleetFactsTmuxRunner(null);
       setFleetPushSource(null);
       const terminalFailures = [
@@ -115488,6 +115587,7 @@ async function startEmbeddedDaemonGeneration(opts) {
               "tmux-server-owners",
               () => serverOwners?.dispose(restarting ? "generation-restart" : "shutdown")
             );
+            await capture("chats", () => chatRuntime?.dispose());
             await capture("terminal-attachments", async () => {
               failures.push(
                 ...await retireTerminalAttachmentTransport(
@@ -119792,7 +119892,7 @@ function killGuardArgs(server) {
 }
 function killOutcome(result2) {
   if ("stdout" in result2) return result2.stdout.includes("identity-mismatch") ? "mismatch" : "ended";
-  if (NO_SERVER.test(result2.stderr) || /server exited|lost server/u.test(result2.stderr))
+  if (NO_SERVER2.test(result2.stderr) || /server exited|lost server/u.test(result2.stderr))
     return "ended";
   return { error: result2.stderr.trim() || "tmux refused" };
 }
@@ -119924,7 +120024,7 @@ function createUpgradeIo(options) {
           "#{socket_path}	#{pid}	#{start_time}	#{version}"
         ]).split("\n")[0] ?? "";
       } catch (error) {
-        if (NO_SERVER.test(stderrOf(error))) return null;
+        if (NO_SERVER2.test(stderrOf(error))) return null;
         throw new IdeError(`Could not read the server at ${socket}: ${stderrOf(error).trim()}`, {
           code: "SERVER_UNREADABLE",
           exitCode: 1
@@ -120100,7 +120200,7 @@ The restart continues in the background. Log: ${handle.log}`);
         try {
           tmux7(client, at, ["list-sessions", "-F", "#{pid}"]);
         } catch (error) {
-          if (NO_SERVER.test(stderrOf(error))) return true;
+          if (NO_SERVER2.test(stderrOf(error))) return true;
         }
         if (Date.now() > deadline) return false;
         execFileSync26("/bin/sleep", ["0.1"]);
@@ -120134,7 +120234,7 @@ The restart continues in the background. Log: ${handle.log}`);
     nowSec: () => Math.floor(Date.now() / 1e3)
   };
 }
-var UPGRADE_HOLD_SESSION, NO_SERVER, ServerIdentitySchemaZ, WorkerStateSchemaZ, WorkerResultSchemaZ;
+var UPGRADE_HOLD_SESSION, NO_SERVER2, ServerIdentitySchemaZ, WorkerStateSchemaZ, WorkerResultSchemaZ;
 var init_io = __esm({
   "packages/daemon/src/tmux-upgrade/io.ts"() {
     "use strict";
@@ -120149,7 +120249,7 @@ var init_io = __esm({
     init_tmux_server_features();
     init_plan();
     UPGRADE_HOLD_SESSION = "_tmux-ide-upgrade";
-    NO_SERVER = /no server running|error connecting|failed to connect|connection refused/u;
+    NO_SERVER2 = /no server running|error connecting|failed to connect|connection refused/u;
     ServerIdentitySchemaZ = z157.object({
       host: z157.string(),
       socketPath: z157.string().min(1),

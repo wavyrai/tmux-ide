@@ -22,7 +22,6 @@ interface Fixture {
   port: number;
   boundary: ReturnType<typeof attachPortForward>;
   enabled: { value: boolean };
-  current: { value: boolean };
 }
 
 const fixtures: Fixture[] = [];
@@ -48,11 +47,9 @@ afterEach(async () => {
 async function start(options: Partial<PortForwardOptions> = {}): Promise<Fixture> {
   const server = createHttpServer();
   const enabled = { value: true };
-  const current = { value: true };
   let own = 0;
   const boundary = attachPortForward(server, {
     ownerToken: OWNER,
-    isCurrent: () => current.value,
     enabled: () => enabled.value,
     reservedPorts: () => [own],
     ...options,
@@ -62,7 +59,7 @@ async function start(options: Partial<PortForwardOptions> = {}): Promise<Fixture
   const address = server.address();
   if (!address || typeof address === "string") throw new Error("no listener");
   own = address.port;
-  const fixture = { server, port: address.port, boundary, enabled, current };
+  const fixture = { server, port: address.port, boundary, enabled };
   fixtures.push(fixture);
   return fixture;
 }
@@ -239,11 +236,8 @@ describe("port forward route", () => {
     const path = `${PORT_FORWARD_PATH}?port=${target.port}`;
     fixture.enabled.value = false;
     expect(await upgradeStatus(fixture.port, path)).toBe(410);
-    fixture.enabled.value = true;
-    fixture.current.value = false;
-    expect(await upgradeStatus(fixture.port, path)).toBe(410);
     expect(target.accepted).toHaveLength(0);
-    fixture.current.value = true;
+    fixture.enabled.value = true;
     expect(await upgradeStatus(fixture.port, path)).toBe(101);
   });
 
