@@ -8,12 +8,9 @@ use crate::tmux_snapshot::{agent_indicator, cut};
 /// A chip's mark, a chat's badged one included: 12 pt.
 pub(super) const MARK: f32 = 12.;
 /// The room between two chips.
-pub(super) const BETWEEN: f32 = lattice::SNUG;
-/// The room between a chip's parts, and at its two ends.
+pub(super) const BETWEEN: f32 = lattice::INSET;
+/// The room between a chip's parts.
 pub(super) const PARTS: f32 = lattice::TIGHT;
-pub(super) const START: f32 = lattice::SNUG;
-pub(super) const END: f32 = lattice::GAP;
-const BORDERS: f32 = 2.;
 pub(super) const NEEDS_INPUT: &str = "· Needs input";
 
 /// An agent as its chip shows it.
@@ -75,7 +72,7 @@ pub(super) fn fit(agents: &[Shown], named: bool, room: Pixels, window: &Window) 
             cut::width(&words, &normal, window) + px(if spins { spinner } else { 0. })
         };
         let gaps = PARTS * if named { 2. } else { 1. };
-        left -= px(BORDERS + START + MARK + gaps + END) + state;
+        left -= px(MARK + gaps) + state;
     }
     let whole: Vec<_> = agents
         .iter()

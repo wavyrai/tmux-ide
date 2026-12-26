@@ -1,5 +1,6 @@
 //! Bezel-derived native component tokens. See BEZEL-NOTICE.md for provenance.
 //! These colors belong to chrome; never use them to recolor canonical terminal cells.
+mod corners;
 use crate::{config::Theme, contrast::Contrast};
 use gpui::*;
 
@@ -186,52 +187,50 @@ pub(crate) fn frost(theme: &Theme) -> Option<f32> {
     found
 }
 
-/// The chrome plates, bare and under a hovered row, and the selected capsule.
+/// The chrome plates, bare and under a hovered or selected row.
 fn row_plates(theme: &Theme) -> Vec<u32> {
-    row_plates_at(theme, frost(theme))
+    let mut plates = row_plates_at(theme, frost(theme));
+    plates.extend(selected_plates(theme));
+    plates
 }
 
-/// [`row_plates`] at a given frost (`None`: opaque).
+/// The chrome plates at a given frost (`None`: opaque), bare and under a
+/// hovered row. A selected row has inks of its own (`ink::selected`).
 pub(crate) fn row_plates_at(theme: &Theme, alpha: Option<f32>) -> Vec<u32> {
-    let appearance = if crate::contrast::luminance(theme.background) < 0.5 {
-        bezel_theme::Appearance::Dark
-    } else {
-        bezel_theme::Appearance::Light
-    };
-    let stock = bezel_theme::Theme::for_appearance(appearance);
-    let pack = |c: Hsla| u32::from(Rgba::from(c)) >> 8;
+    let hover = stock(theme).element_hover;
     plates_at(theme, alpha)
         .into_iter()
-        .flat_map(|plate| {
-            let under: Hsla = rgb(plate).into();
-            [
-                plate,
-                pack(bezel_theme::flatten(stock.element_hover, under)),
-            ]
-        })
-        // The selected capsule is opaque, whatever the frost under it.
-        .chain([pack(selected_capsule(theme).0)])
+        .flat_map(|plate| [plate, washed(hover, plate)])
         .collect()
 }
 
-/// The selected row's capsule (#746 v3), opaque so it reads the same over
-/// the glass whatever the desktop: in a light theme the lightest surface, the
-/// terminal's own background (the focused card's colour); in a dark one
-/// Bezel's selected wash laid over the plate. Bezel's inset selection ring
-/// edges it; there is no drop shadow (Bezel has no shadow token for it).
-///
-/// Not `surface_raised` in dark (glass plan G5): in most catalog themes it
-/// sits within 2.5 L* of the plate, or below it (Nord, Solarized), so the
-/// selection would vanish; the flattened wash stands 9 to 13 L* above it.
-pub(crate) fn selected_capsule(theme: &Theme) -> (Hsla, Vec<BoxShadow>) {
-    let dark = crate::contrast::luminance(theme.background) < 0.5;
-    let fill = if dark {
-        let stock = bezel_theme::Theme::for_appearance(bezel_theme::Appearance::Dark);
-        bezel_theme::flatten(stock.card_selected_bg(), rgb(theme.surface).into())
+/// The selected row's fill on every chrome plate.
+pub(crate) fn selected_plates(theme: &Theme) -> Vec<u32> {
+    let fill = selected_fill(theme);
+    plates_at(theme, frost(theme))
+        .into_iter()
+        .map(|plate| washed(fill, plate))
+        .collect()
+}
+
+fn washed(wash: Hsla, plate: u32) -> u32 {
+    u32::from(Rgba::from(bezel_theme::flatten(wash, rgb(plate).into()))) >> 8
+}
+
+/// Bezel's stock palette in the theme's appearance.
+fn stock(theme: &Theme) -> bezel_theme::Theme {
+    bezel_theme::Theme::for_appearance(if crate::contrast::luminance(theme.background) < 0.5 {
+        bezel_theme::Appearance::Dark
     } else {
-        rgb(theme.background).into()
-    };
-    (fill, bezel_theme::glass_selected_shadows())
+        bezel_theme::Appearance::Light
+    })
+}
+
+/// The selected row's fill (#1028): Bezel's selected wash, with no ring and
+/// no shadow. A wash, not an opaque colour: the frosted plate moves with the
+/// desktop, and an opaque fill can land on the very shade it has there.
+pub(crate) fn selected_fill(theme: &Theme) -> Hsla {
+    stock(theme).card_selected_bg()
 }
 
 /// A sidebar row's label and caption colours, as `render_row` paints them:
@@ -431,6 +430,7 @@ impl Global for Bridged {}
 /// two windows on different tmux themes would then reinstall each other's
 /// palette forever; each window installs its own as it renders instead.
 pub(super) fn prepare(theme: &Theme, native_glass: bool, cx: &mut App) {
+    corners::prepare(cx);
     let build = {
         let source = theme.clone();
         move |_| {
@@ -806,27 +806,29 @@ mod tests {
                     }
                 }
             }
-            // Row text over the selected and hover washes, on every plate.
-            let mut row_plates = Vec::new();
-            // The selected row is the opaque capsule (#746 v3).
-            row_plates.push((
-                super::selected_capsule(&theme).0,
-                "the selected capsule".to_string(),
-            ));
-            for (plate, plate_name) in &plates {
-                row_plates.push((*plate, plate_name.to_string()));
-                row_plates.push((
-                    bezel_theme::flatten(bezel.element_hover, *plate),
-                    format!("hovered row on {plate_name}"),
-                ));
-            }
-            let (label, caption) = row_ink(&theme);
-            for (role, value) in [("row label", label), ("row caption", caption)] {
-                let text = color(value);
-                for (plate, plate_name) in &row_plates {
-                    let ratio = bezel_theme::contrast_ratio(text, *plate);
-                    if ratio < 4.5 {
-                        failures.push(format!("{name}: {role} on {plate_name} is {ratio:.2}:1"));
+            // Row text on every plate, bare and hovered, and a selected
+            // row's own inks on its fill.
+            let on = |wash| {
+                let wash = move |(plate, _): &(Hsla, String)| bezel_theme::flatten(wash, *plate);
+                plates.iter().map(wash).collect::<Vec<_>>()
+            };
+            let mut resting: Vec<Hsla> = plates.iter().map(|(plate, _)| *plate).collect();
+            resting.extend(on(bezel.element_hover));
+            let selected = on(super::selected_fill(&theme));
+            for (row, inks, under) in [
+                ("resting", row_ink(&theme), resting),
+                (
+                    "selected",
+                    crate::tmux_snapshot::ink::selected(&theme),
+                    selected,
+                ),
+            ] {
+                for plate in under {
+                    for ink in [inks.0, inks.1] {
+                        let ratio = bezel_theme::contrast_ratio(color(ink), plate);
+                        if ratio < 4.5 {
+                            failures.push(format!("{name}: {row} row #{ink:06x} is {ratio:.2}:1"));
+                        }
                     }
                 }
             }

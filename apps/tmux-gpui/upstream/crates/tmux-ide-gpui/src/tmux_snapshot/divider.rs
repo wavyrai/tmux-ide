@@ -34,6 +34,35 @@ fn handle(palette: &bezel_theme::Theme, axis: Axis, dragging: bool) -> Div {
     )
 }
 
+/// The divider over the line two panes meet at (#1028): that line in a
+/// stronger ink under the pointer and while `held`.
+fn card_handle(palette: &bezel_theme::Theme, line: Hsla, axis: Axis, held: bool) -> Div {
+    const GROUP: &str = "pane-card-divider";
+    let stroke = canvas(
+        |_, _, _| (),
+        move |bounds, (), window, _| {
+            let line_at = super::pane_cards::render::snapped(bounds, window.scale_factor());
+            window.paint_quad(fill(line_at, line));
+        },
+    );
+    let thick = px(crate::lattice::size::PANE_LINE);
+    handle(palette, axis, false).group(GROUP).child(
+        div()
+            .debug_selector(move || {
+                format!("pane-card-line-{}", if held { "held" } else { "rest" })
+            })
+            .flex_none()
+            .map(|line| match axis {
+                Axis::Cols => line.w(thick).h_full(),
+                Axis::Rows => line.h(thick).w_full(),
+            })
+            .when(!held, |line| {
+                line.invisible().group_hover(GROUP, |line| line.visible())
+            })
+            .child(stroke.size_full()),
+    )
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Split {
     canonical: Option<canonical::Target>,
@@ -388,17 +417,20 @@ impl SnapshotView {
             if let Some(p) = &preview {
                 layout = layout.reflow(&p.regions);
             }
+            let palette = super::design::palette(&self.theme());
+            let line = super::pane_cards::render::Lines::of(&self.theme(), &palette).strong;
             return splits(&self.browser_state)
                 .iter()
                 .enumerate()
                 .map(|(i, s)| {
-                    let edge = if self.divider.as_ref().is_some_and(|d| d.split == *s) {
+                    let held = self.divider.as_ref().is_some_and(|d| d.split == *s);
+                    let edge = if held {
                         preview.as_ref().map_or(s.edge, |p| p.edge)
                     } else {
                         s.edge
                     };
                     let rect = layout.grab(s.axis, edge, s.start, s.span);
-                    handle(&super::design::palette(&self.theme()), s.axis, false)
+                    card_handle(&palette, line, s.axis, held)
                         .id(("pane-card-divider", i))
                         .debug_selector(|| "pane-card-divider".into())
                         .absolute()

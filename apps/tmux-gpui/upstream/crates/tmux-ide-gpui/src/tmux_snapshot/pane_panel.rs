@@ -140,19 +140,10 @@ impl Panels {
     }
 }
 
-/// The fill of `pane`'s card, as the terminal's card layer paints it: the
-/// focused fill for the selected pane, the resting fill for the others
-/// (#746 v3, focus by fill). A panel paints over its card with it (#925).
-pub(in crate::tmux_snapshot) fn card_fill(
-    pane: &str,
-    state: &browser::State,
-    theme: &Theme,
-) -> Hsla {
-    let fills = super::pane_cards::render::CardFills::of(theme);
-    match state.selected_pane.as_deref() == Some(pane) {
-        true => fills.focused,
-        false => fills.rest,
-    }
+/// What a panel paints over its pane's cells with (#925): the page's shade,
+/// which every pane has (#1028).
+pub(in crate::tmux_snapshot) fn card_fill(theme: &Theme) -> Hsla {
+    rgb(theme.background).into()
 }
 
 #[cfg(test)]
@@ -445,7 +436,7 @@ impl SnapshotView {
             .overflow_hidden()
             .occlude()
             .bg({
-                let fill = card_fill(pane, &self.browser_state, &self.theme());
+                let fill = card_fill(&self.theme());
                 #[cfg(test)]
                 SHELL_FILLS.with(|fills| fills.borrow_mut().insert(pane.to_owned(), fill));
                 fill

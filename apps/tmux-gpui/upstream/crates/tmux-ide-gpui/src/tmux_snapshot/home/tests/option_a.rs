@@ -247,7 +247,7 @@ fn connected_machines_without_sessions_get_one_invitation(cx: &mut TestAppContex
     empty.groups[0].sessions.clear();
     let (view, cx) = home(cx, empty);
     assert!(painted(cx, "home-fleet-no-sessions"));
-    assert!(!painted(cx, "fleet-columns"));
+    assert!(!painted(cx, "fleet-session-0-0"));
     // A machine still connecting is not "no sessions": it keeps its line.
     cx.update(|_, cx| {
         view.update(cx, |v, cx| {
@@ -266,5 +266,5 @@ fn connected_machines_without_sessions_get_one_invitation(cx: &mut TestAppContex
         })
     });
     assert!(!painted(cx, "home-fleet-no-sessions"));
-    assert!(painted(cx, "fleet-columns"));
+    assert!(painted(cx, "fleet-session-0-0"));
 }

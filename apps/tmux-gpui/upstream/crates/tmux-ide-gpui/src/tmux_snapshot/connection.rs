@@ -709,7 +709,7 @@ impl SnapshotView {
             .flex()
             .flex_col()
             .gap(px(bezel_theme::Theme::SPACE))
-            .rounded(px(bezel_theme::Theme::control_radius() * 2.))
+            .rounded(px(crate::lattice::size::CARD_RADIUS))
             // The warning strip's wash, so its inked text reads 4.5:1 on it.
             .bg(rgb(super::home::strip_plate(bezel.warning, self.canvas())))
             .child(

@@ -8,13 +8,13 @@ use gpui::{prelude::*, *};
 /// Native chrome the window draws above its body; popups must clear it.
 pub(super) const HEIGHT: f32 = lattice::size::TOP_ROW;
 /// The strip's height with the sidebar hidden on macOS: the traffic lights'
-/// row and no more, so the cards start just under them.
-pub(crate) const COMPACT_HEIGHT: f32 = 28.;
+/// row and no more. The content starts at its lower edge (#1028).
+pub(crate) const COMPACT_HEIGHT: f32 = 36.;
 /// The traffic lights' centre line, and the controls' beside them, whether
 /// the sidebar shows or not. It is as low as the compact strip allows: its
-/// buttons then end where the cards start. That is 1 pt above the full
+/// buttons then end where the content starts. That is 1 pt above the full
 /// strip's middle.
-pub(crate) const CENTRE: f32 = COMPACT_HEIGHT + lattice::GAP - lattice::size::ICON_BUTTON / 2.;
+pub(crate) const CENTRE: f32 = COMPACT_HEIGHT - lattice::size::ICON_BUTTON / 2.;
 /// The traffic lights' own height, as AppKit places them.
 const LIGHTS: f32 = 16.;
 
@@ -31,8 +31,7 @@ pub(crate) fn strip_height(macos: bool, client_decorations: bool) -> f32 {
 }
 
 /// The top padding that keeps a compact row of `height` centred on
-/// [`CENTRE`]; the full strip's row is padded below instead. The controls
-/// overhang a compact row into the gutter, never into the cards.
+/// [`CENTRE`]; the full strip's row is padded below instead.
 pub(crate) fn row_inset(height: f32) -> f32 {
     (2. * CENTRE - height).max(0.)
 }

@@ -1,7 +1,7 @@
 //! Home's fleet: the left list (All sessions, Favourites, machines, Add
 //! machine) and the session table for the list's entry (#684, #705 Option A):
-//! machines are label lines over their rows, with no card, each under a
-//! hairline (#746 v3). The rows themselves are in `fleet_rows`.
+//! machines are label lines over their rows, with no card and no line
+//! (#1028). The rows themselves are in `fleet_rows`.
 use super::*;
 use crate::tmux_snapshot::{motion, other_machine};
 use bezel_ui::widgets::{Content, status_dot};
@@ -9,12 +9,14 @@ use fleet_nav::View;
 
 /// The left list's width.
 pub(super) const NAV_WIDTH: f32 = 232.;
+/// A filter over the table, and Add machine….
+const FILTER_HEIGHT: f32 = 28.;
 /// How far a server's row sits in: under its machine's name, past the dot.
 pub(super) const ROW_INDENT: f32 = lattice::MARGIN;
 /// A session's row.
 pub(super) const ROW_HEIGHT: f32 = lattice::size::HOME_ROW;
 /// A machine's header line over its rows.
-pub(super) const HEADER_HEIGHT: f32 = 32.;
+pub(super) const HEADER_HEIGHT: f32 = 30.;
 pub(super) const ROW_GAP: f32 = lattice::GAP;
 pub(super) const FAVICON: f32 = lattice::size::ICON;
 pub(super) const ACTIVE_WIDTH: f32 = 96.;
@@ -150,7 +152,6 @@ impl SnapshotView {
         };
         let selector = entry.selector(index);
         let hover = bezel.element_hover;
-        let theme = self.theme();
         let entry = entry.clone();
         div()
             .id(("home-nav", index))
@@ -163,21 +164,14 @@ impl SnapshotView {
             .flex()
             .items_center()
             .gap(px(lattice::SNUG))
-            .px(px(lattice::GAP))
-            .h(px(26.))
-            // A filter has a sidebar row's corners.
-            .rounded(px(lattice::size::BUTTON_RADIUS))
+            .px(px(lattice::INSET))
+            .h(px(FILTER_HEIGHT))
+            .rounded(px(lattice::size::PILL))
             .cursor_pointer()
-            .map(|row| {
-                // The chosen filter is raised like a selected sidebar row.
-                let selection = bezel_theme::Selection::new(selected, false);
-                match selection
-                    .is_selected()
-                    .then(|| design::selected_capsule(&theme))
-                {
-                    Some((fill, ring)) => row.bg(fill).shadow(ring),
-                    None => row.hover(move |s| s.bg(hover)),
-                }
+            // The chosen filter has the keyboard row's fill.
+            .map(|row| match selected {
+                true => row.bg(bezel.card_selected_bg()),
+                false => row.hover(move |s| s.bg(hover)),
             })
             .children(icon.map(|icon| {
                 glyph(
@@ -250,7 +244,12 @@ impl SnapshotView {
         let mut list = self.fleet_nav_list();
         for (index, entry) in entries.iter().enumerate() {
             let row = self.fleet_nav_row(index, entry, *entry == current, cx);
-            list = list.child(row.w_auto().max_w(px(NAV_WIDTH)));
+            // The first starts 4 pt out, so its words stand under the title.
+            list = list.child(
+                row.w_auto()
+                    .max_w(px(NAV_WIDTH))
+                    .when(index == 0, |row| row.ml(px(-lattice::TIGHT))),
+            );
         }
         if fleet.omitted_groups > 0 {
             list = list.child(
@@ -268,9 +267,9 @@ impl SnapshotView {
                 .debug_selector(|| "home-add-machine".into())
                 .role(Role::Button)
                 .aria_label("Add machine…")
-                .px(px(lattice::GAP))
-                .h(px(26.))
-                .rounded(px(lattice::size::BUTTON_RADIUS))
+                .px(px(lattice::INSET))
+                .h(px(FILTER_HEIGHT))
+                .rounded(px(lattice::size::PILL))
                 .flex()
                 .items_center()
                 .gap(px(lattice::SNUG))
@@ -395,14 +394,12 @@ impl SnapshotView {
             return None;
         }
         Some(
-            // #746 v3: 32 pt under a hairline; the name after its status
-            // dot, its state and actions to the right as small muted text.
+            // The name after its status dot, its state and actions to the
+            // right as small muted text. No line over it (#1028).
             div()
                 .debug_selector(move || format!("fleet-machine-header-{index}"))
                 .min_w_0()
                 .min_h(px(HEADER_HEIGHT))
-                .border_t_1()
-                .border_color(bezel.border)
                 .px(px(ROW_GAP))
                 .flex()
                 .items_center()
@@ -439,7 +436,7 @@ impl SnapshotView {
                         .debug_selector(move || format!("fleet-machine-label-{index}"))
                         .min_w_0()
                         .truncate()
-                        .text_style(TextStyle::Subheadline)
+                        .text_style(TextStyle::Body)
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(bezel.text_muted)
                         .children(design::ink_probe(move || {
@@ -503,7 +500,7 @@ impl SnapshotView {
             .items_center()
             .gap(px(lattice::GAP))
             .min_w_0()
-            .rounded(px(bezel_theme::Theme::control_radius()))
+            .rounded(px(lattice::size::ROW_RADIUS))
             .when(enabled, |d| d.cursor_pointer().hover(move |d| d.bg(hover)))
             .child(
                 div()
@@ -747,9 +744,6 @@ impl SnapshotView {
                 )
                 .into_any_element(),
             );
-        }
-        if !no_rows {
-            body = body.child(self.fleet_column_header(tracks));
         }
         let several = fleet.groups.iter().filter(|g| shows_group(g)).count() > 1;
         let (clock, reduced) = (cx.background_executor().now(), cx.reduce_motion());

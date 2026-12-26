@@ -40,6 +40,7 @@ fn paint(state: &mut State) {
             width: 80,
             height: 24,
             cursor: None,
+            resting: Vec::new(),
         },
     )));
     state.input_ready = true;

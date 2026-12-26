@@ -7,7 +7,8 @@ pub(super) const PAD: f32 = lattice::GAP;
 pub(super) const TOP_PAD: f32 = lattice::TIGHT;
 pub(super) const BOTTOM_PAD: f32 = lattice::GAP;
 pub(super) const HEADER: f32 = lattice::size::PANE_HEADER;
-pub(super) const GAP: f32 = lattice::GAP;
+/// Panes meet at one line, with no gap round it (#1028).
+pub(super) const GAP: f32 = lattice::size::PANE_LINE;
 /// What a card adds to its rows' height.
 const CHROME: f32 = HEADER + TOP_PAD + BOTTOM_PAD;
 #[derive(Clone)]

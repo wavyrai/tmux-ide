@@ -274,6 +274,7 @@ impl SnapshotView {
                         None,
                     )
                     .id(name)
+                    .rounded(px(crate::lattice::size::PILL))
                     .role(Role::Button)
                     .aria_label(label)
                     .debug_selector(move || name.into())
@@ -301,6 +302,7 @@ impl SnapshotView {
                 use bezel_ui::widgets::Buttons as _;
                 palette
                     .ghost("browser-address")
+                    .rounded(px(crate::lattice::size::PILL))
                     .role(Role::Button)
                     .aria_label("Edit browser address")
                     .tooltip(|_, cx| {

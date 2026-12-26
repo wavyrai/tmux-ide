@@ -11,8 +11,11 @@ pub(super) fn motion_reduced() -> bool {
 
 pub(super) fn translucency_allowed() -> bool {
     let workspace = NSWorkspace::sharedWorkspace();
-    !workspace.accessibilityDisplayShouldReduceTransparency()
-        && !workspace.accessibilityDisplayShouldIncreaseContrast()
+    !workspace.accessibilityDisplayShouldReduceTransparency() && !contrast_increased()
+}
+
+pub(super) fn contrast_increased() -> bool {
+    NSWorkspace::sharedWorkspace().accessibilityDisplayShouldIncreaseContrast()
 }
 
 // Notification delivery may be off-thread: the callback touches only an atomic

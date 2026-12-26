@@ -46,7 +46,7 @@ impl Render for Sidebar {
         let bezel = bezel_theme::Theme::of(cx).clone();
         let painter = bezel_motion::Painter::of(cx);
         div().w(px(self.width)).flex().flex_col().child(
-            render_row(0, &self.row, &theme, &bezel, painter, false).child(
+            render_row(0, &self.row, &theme, &bezel, painter).child(
                 div()
                     .debug_selector(|| "state".into())
                     .flex_none()
@@ -110,4 +110,28 @@ fn a_narrow_row_drops_the_words_and_never_cuts_the_state(cx: &mut TestAppContext
             None
         ]
     );
+}
+
+/// A name too long for its row fades out at its end, with no "…" (#1028); one
+/// that fits doesn't fade.
+#[gpui::test]
+fn a_long_name_fades_and_a_whole_one_does_not(cx: &mut TestAppContext) {
+    use crate::tmux_snapshot::faded;
+    let agent = "Rate limiting for the upload route";
+    let project = "a-project-with-a-name-that-is-far-too-long-for-its-row";
+    for (name, words) in [
+        (agent, kind_words(agent, Some("claude-code"), false)),
+        (project, None),
+    ] {
+        let row = Row {
+            label: name.into(),
+            words,
+            ..Row::default()
+        };
+        let (view, cx) = cx.add_window_view(|_, _| Sidebar { row, width: 700. });
+        draw(&view, cx, 700.);
+        assert_eq!(faded::last(name), Some(false), "{name}");
+        draw(&view, cx, 275.);
+        assert_eq!(faded::last(name), Some(true), "{name}");
+    }
 }

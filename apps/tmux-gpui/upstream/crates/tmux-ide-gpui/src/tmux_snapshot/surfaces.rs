@@ -1,9 +1,7 @@
 //! The fills chrome and pane cards are drawn on (#746 v3), from the active
-//! theme: the plate, the focused and unfocused cards, the selected row and
+//! theme: the plate, the panes, the selected row and
 //! the hover wash. Every fill here is opaque, so it reads the same whatever
 //! shows through the window's glass.
-use crate::config::Theme;
-use gpui::{Hsla, rgb};
 
 fn to_linear(c: f32) -> f32 {
     if c <= 0.040_45 {
@@ -48,6 +46,7 @@ fn from_oklab([l, a, b]: [f32; 3]) -> u32 {
         (packed << 8) | (from_linear(*c) * 255.).round() as u32
     })
 }
+#[cfg(test)]
 /// `from` moved `k` of the way to `to` in OKLab: Bezel's own `toward` mix.
 pub(crate) fn mix_oklab(from: u32, to: u32, k: f32) -> u32 {
     let (a, b) = (oklab(from), oklab(to));
@@ -65,6 +64,7 @@ pub(crate) fn darken_for(fill: u32, label: u32, target: f32) -> u32 {
 }
 
 /// CIE L*, the lightness a step between two fills is judged by.
+#[cfg(test)]
 pub(crate) fn lstar(value: u32) -> f32 {
     let [r, g, b] = linear(value);
     let y = 0.2126 * r + 0.7152 * g + 0.0722 * b;
@@ -73,43 +73,6 @@ pub(crate) fn lstar(value: u32) -> f32 {
     } else {
         7.787 * y + 16. / 116.
     } - 16.
-}
-/// The smallest step between the focused and unfocused cards, in L*.
-pub(crate) const FOCUS_STEP: f32 = 3.;
-/// The furthest the unfocused card moves toward the ink looking for it.
-const MAX_K: f32 = 0.3;
-
-/// The unfocused card (#746 v3, focus by fill): the terminal background moved
-/// toward the theme's ink by the smallest `k` that changes L* by
-/// [`FOCUS_STEP`]. `None` when no `k` up to [`MAX_K`] gets there, or when the
-/// step costs the theme's own colours their contrast: the default foreground
-/// under 4.5:1, or an ANSI colour that read at 3:1 on the theme's background
-/// falling under it. Such a theme keeps its background on every card, and
-/// focus shows in the title's ink alone.
-pub(crate) fn unfocused_fill(theme: &Theme) -> Option<u32> {
-    let bg = theme.background;
-    let base = lstar(bg);
-    let k = (0..=(MAX_K * 200.) as u32)
-        .map(|n| n as f32 / 200.)
-        .find(|&k| (lstar(mix_oklab(bg, theme.foreground, k)) - base).abs() >= FOCUS_STEP)?;
-    let fill = mix_oklab(bg, theme.foreground, k);
-    let ratio = crate::contrast::ratio;
-    if ratio(theme.foreground, fill) < 4.5 {
-        return None;
-    }
-    let breaks = theme.palette[..16]
-        .iter()
-        .any(|&c| ratio(c, bg) >= 3. && ratio(c, fill) < 3.);
-    (!breaks).then_some(fill)
-}
-
-/// The two card fills: the focused pane on the terminal's own background,
-/// every other pane a step toward the ink (or the same background when the
-/// theme can't take the step).
-pub(crate) fn card_fills(theme: &Theme) -> (Hsla, Hsla) {
-    let focused = theme.background;
-    let rest = unfocused_fill(theme).unwrap_or(focused);
-    (rgb(focused).into(), rgb(rest).into())
 }
 
 #[cfg(test)]

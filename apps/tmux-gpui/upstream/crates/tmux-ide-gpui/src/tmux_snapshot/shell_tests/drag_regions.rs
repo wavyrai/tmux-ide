@@ -1,5 +1,5 @@
 //! #359 review (card 5): where the strip used to be, the sidebar's band and
-//! the 8 pt over the cards are the window's drag regions; the band's
+//! the page's top 6 pt are the window's drag regions; the band's
 //! controls are not. And the strip stays where the window draws its own
 //! caption buttons.
 use super::*;
@@ -33,7 +33,7 @@ fn presses_at(cx: &mut VisualTestContext, at: Point<Pixels>, clicks: usize) -> V
 }
 
 #[gpui::test]
-fn the_band_and_the_gutter_over_the_cards_move_and_zoom_the_window(cx: &mut TestAppContext) {
+fn the_band_and_the_top_of_the_page_move_and_zoom_the_window(cx: &mut TestAppContext) {
     let (sender, _receiver) = std::sync::mpsc::sync_channel(64);
     let (_view, cx) = cx.add_window_view(|_, cx| browser_fixture(cx, sender));
     cx.simulate_resize(size(px(1000.), px(700.)));
@@ -102,8 +102,7 @@ fn with_the_sidebar_hidden_the_strip_moves_the_window_and_its_controls_keep_thei
             [Press::DoubleClick],
             "{width}: a double-click is the system's"
         );
-        // No grip under the strip's controls: their lower part, which hangs
-        // into the gutter, still takes their presses (#369 review).
+        // No grip here: the strip itself moves the window.
         assert!(cx.debug_bounds("content-titlebar-grip").is_none());
         // Home's button joins the row only in a workspace; the others always.
         for (control, required) in [
@@ -121,10 +120,8 @@ fn with_the_sidebar_hidden_the_strip_moves_the_window_and_its_controls_keep_thei
                 assert!(!required, "{width}: {control} not drawn");
                 continue;
             };
-            assert!(
-                b.bottom() > strip.bottom(),
-                "{control} hangs into the gutter"
-            );
+            // Never over the page, whose top is the strip's end (#1028).
+            assert!(b.bottom() <= strip.bottom(), "{control} hangs over it");
             for y in [b.top() + px(1.), b.center().y, b.bottom() - px(1.)] {
                 // Each press is a click: start from the hidden sidebar again.
                 cx.update(|w, cx| {
@@ -138,9 +135,13 @@ fn with_the_sidebar_hidden_the_strip_moves_the_window_and_its_controls_keep_thei
                 );
             }
         }
-        // And the toggle acts from its bottom edge.
+        // And the toggle acts from its bottom edge, once the palette that the
+        // presses above opened is closed.
         cx.update(|w, cx| {
-            view.update(cx, |v, _| v.sidebar_hidden = true);
+            view.update(cx, |v, _| {
+                v.picker = None;
+                v.sidebar_hidden = true;
+            });
             w.draw(cx).clear(cx);
         });
         let toggle = cx.debug_bounds("sidebar-toggle").unwrap();

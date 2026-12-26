@@ -16,7 +16,7 @@ use std::collections::BTreeMap;
 /// - The empty room at the bottom of Home's page, 64: Bezel's own.
 /// - Inside Bezel's text fields, warning strips, key caps and menu rows, 5, 6,
 ///   7 and 10: Bezel's own, fixed there.
-const EXCEPTIONS: [(&str, &str, usize, &str); 9] = [
+const EXCEPTIONS: [(&str, &str, usize, &str); 11] = [
     (
         "tmux_snapshot/pane_close.rs",
         ".ml(px(22.))",
@@ -35,6 +35,18 @@ const EXCEPTIONS: [(&str, &str, usize, &str); 9] = [
          { MODE_WIDTH + lattice::NUDGE } else { lattice::NUDGE }))",
         1,
         "computed: the width of the buttons the title must not run under",
+    ),
+    (
+        "tmux_snapshot/pane_cards.rs",
+        "const GAP = lattice::size::PANE_LINE",
+        1,
+        "the line two panes meet at, 1: approved on #1028 (option A)",
+    ),
+    (
+        "tmux_snapshot/home/fleet.rs",
+        ".ml(px(-lattice::TIGHT))",
+        1,
+        "the first filter's words stand under Home's title: INSET less TIGHT",
     ),
     (
         "tmux_snapshot/sidebar/window.rs",

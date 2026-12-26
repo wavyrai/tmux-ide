@@ -9,6 +9,8 @@ pub(crate) struct NativeFrame {
     pub width: u16,
     pub height: u16,
     pub cursor: Option<CursorState>,
+    /// The other panes' cursors, in this frame's cells: drawn hollow (#1028).
+    pub resting: Vec<CursorState>,
 }
 impl NativeFrame {
     #[cfg(test)]
@@ -49,6 +51,12 @@ impl<'a> FrameView<'a> {
         match self {
             Self::Flat(f) => f.cursor.as_ref(),
             Self::Rows(f) => f.cursor.as_ref(),
+        }
+    }
+    pub fn resting(self) -> &'a [CursorState] {
+        match self {
+            Self::Flat(_) => &[],
+            Self::Rows(f) => &f.resting,
         }
     }
     pub fn has_inline_graphics(self) -> bool {

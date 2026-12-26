@@ -55,6 +55,8 @@ pub(super) struct Owner {
     held: Option<(u64, u8, Lease)>,
     /// A pane header drag (pane_move).
     pub(super) moving: super::pane_move::Owner,
+    /// The pane under the pointer (`pane_chrome::hover`).
+    pub(super) over: Option<String>,
 }
 fn button(b: MouseButton) -> Option<u8> {
     match b {

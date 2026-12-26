@@ -194,7 +194,6 @@ fn home_text_reads_where_bezels_muted_does_not(cx: &mut TestAppContext) {
             "home-title",
             "home-browse-key",
             "home-nav-count-0",
-            "fleet-columns",
             "fleet-session-attached-0-0",
             "fleet-session-enter-0-0",
             "fleet-server-default-0-0",

@@ -153,7 +153,7 @@ pub(super) fn action_button_on(
         .debug_selector(move || id.to_owned())
         .h(px(height))
         .min_w(px(height))
-        .rounded(px(crate::lattice::size::BUTTON_RADIUS))
+        .rounded(px(crate::lattice::size::PILL))
         .flex_shrink_0()
         .flex()
         .items_center()

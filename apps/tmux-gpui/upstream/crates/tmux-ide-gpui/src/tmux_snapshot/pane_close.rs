@@ -272,7 +272,7 @@ impl SnapshotView {
                 .flex()
                 .items_center()
                 .gap(px(8.))
-                .rounded(px(bezel_theme::Theme::button_radius()))
+                .rounded(px(crate::lattice::size::PILL))
                 .border_1()
                 .border_color(if focused { ring } else { transparent_black() })
                 .cursor_pointer()

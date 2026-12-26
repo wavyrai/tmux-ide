@@ -154,9 +154,8 @@ impl Panel for ChatPanel {
             }));
             self.chat = Some(chat);
         }
-        // The pane's background follows its card's: the focused fill while
-        // its pane is selected, the resting one otherwise (#925).
-        let fill = pane_panel::card_fill(&self.pane, state, theme);
+        // The pane's background is the page's (#925).
+        let fill = pane_panel::card_fill(theme);
         let refilled = self.body.update(cx, |pane, _| pane.set_fill(fill));
         if self.theme.as_ref() == Some(theme) {
             return refilled;

@@ -589,7 +589,6 @@ impl SnapshotView {
                 self.status_notice_text(status, self.title_strip(window), cx)
                     .into_any_element()
             });
-        // Cards own their terminal background; the surrounding canvas exposes gutters.
         let content_background = self.canvas();
         let mut context = Some(context);
         let notice = if show_notice {
@@ -601,9 +600,13 @@ impl SnapshotView {
             None
         };
         let (application_tabs, sidebar) = self.top_chrome(sidebar, notice, window, cx);
-        let card_border =
-            super::pane_cards::render::card_border(&theme, &super::design::palette(&theme));
-        let content = super::shell::content_panel(content_background, card_border, is_home)
+        let lines = super::pane_cards::render::Lines::of(&theme, &super::design::palette(&theme));
+        let line = if self.outlines() {
+            lines.strong
+        } else {
+            lines.rest
+        };
+        let content = super::shell::content_panel(content_background, show_sidebar)
             .relative()
             .children(home)
             .when(!is_home, |panel| {
@@ -657,8 +660,14 @@ impl SnapshotView {
                     .flex_1()
                     .min_w_0()
                     .h_full()
-                    .map(|inset| self.inset_edges(inset, show_sidebar, window))
-                    .child(content),
+                    .relative()
+                    .child(content)
+                    .child(super::shell::content_line(
+                        line,
+                        show_sidebar,
+                        self.outlines(),
+                    ))
+                    .children(self.content_grip(window)),
             )
             .when(show_sidebar, |main| {
                 main.child(self.sidebar_handle(window, cx))
@@ -720,7 +729,7 @@ fn ring(bezel: &bezel_theme::Theme) -> Div {
         .debug_selector(|| "tmux-sidebar-focus-ring".into())
         .absolute()
         .inset_0()
-        .rounded(px(crate::lattice::size::BUTTON_RADIUS))
+        .rounded(px(crate::lattice::size::ROW_RADIUS))
         .border_1()
         .border_color(bezel.ring)
 }

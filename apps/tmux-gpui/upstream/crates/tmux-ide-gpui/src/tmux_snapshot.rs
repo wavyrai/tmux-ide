@@ -37,6 +37,7 @@ mod diagnostics;
 mod direct_projection;
 mod display_frame;
 mod divider;
+mod faded;
 mod geometry;
 mod glass_ink;
 mod hit_regions;

@@ -344,15 +344,8 @@ impl SnapshotView {
                     .target
                     .as_ref()
                     .is_some_and(|target| Some(target) == self.sidebar_keyboard.selected.as_ref());
-            let mut element = sidebar::render_row(
-                index,
-                &row,
-                &theme,
-                &bezel,
-                painter,
-                self.sidebar_keyboard.active,
-            )
-            .map(|element| focus_ring(element, keyboard_here, &bezel));
+            let mut element = sidebar::render_row(index, &row, &theme, &bezel, painter)
+                .map(|element| focus_ring(element, keyboard_here, &bezel));
             element = sidebar::pane_row::spoken(element, &row, state);
             if let Some((agent, unavailable)) = row
                 .agent
@@ -516,7 +509,7 @@ fn row_hash(row: &sidebar::Row, hash: &mut DefaultHasher) {
         pane_count,
         selected,
         target,
-        machine,
+        on,
         agent,
         icon,
         favorite,
@@ -531,14 +524,15 @@ fn row_hash(row: &sidebar::Row, hash: &mut DefaultHasher) {
         words,
         // Made of the label, the words and the agent's state.
         tip: _,
+        spaced,
     } = row;
-    (label, pane_count, selected, target, machine, agent, icon).hash(hash);
+    (label, pane_count, selected, target, on, agent, icon).hash(hash);
     (
         favorite, summary, attention, kind, aside, pane, away, last_known,
     )
         .hash(hash);
     favicon.as_ref().map(std::sync::Arc::as_ptr).hash(hash);
-    words.hash(hash);
+    (words, spaced).hash(hash);
 }
 
 pub(in crate::tmux_snapshot) fn agent_hash(

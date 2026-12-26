@@ -2,8 +2,11 @@
 //! The open project lists its panes (a Claude pane at work, Neovim and two
 //! shells in two windows); another project's Codex waits for input; three
 //! panes are on screen. Dev-only, behind the `visual-capture` feature.
-use super::{DisplayFrame, browser, decode};
+use super::{DisplayFrame, SnapshotView, browser, decode};
+use crate::terminal_painter::NativeFrame;
 use anyhow::{Result, anyhow};
+use gpui::{Context, Window, point, px};
+use herdr_client::protocol::CursorState;
 use std::sync::Arc;
 
 const SCOPE: &str = "22222222-2222-4222-8222-222222222222";
@@ -105,6 +108,68 @@ pub(super) fn with_mock_fleet(mut state: browser::State) -> Result<browser::Stat
     state.selected_pane = Some("pane-claude".into());
     state.session_tabs = None;
     Ok(state)
+}
+
+/// `+two`: a second machine with two sessions, and a third that is away, so
+/// the sidebar has machine headings (#1028).
+pub(super) fn with_mock_machines(mut state: browser::State) -> Result<browser::State> {
+    let session = |id: &str, name: &str, n: u8| {
+        serde_json::json!({"id": id, "name": name, "sessionId": id, "serverId": "default",
+            "paneCount": 2, "active": false,
+            "selection": format!("{0}-{1}-4{2}-8{2}-{0}{1}", format!("{n:x}").repeat(8),
+                format!("{n:x}").repeat(4), format!("{n:x}").repeat(3))})
+    };
+    let group = |id: &str, state: &str, n: u8, sessions: Vec<serde_json::Value>| {
+        serde_json::json!({
+            "id": id, "label": id, "state": state, "conflict": false,
+            "collapsed": false, "omittedSessions": 0, "omittedServers": 0,
+            "servers": [{"id": "default", "label": "default", "state": "online",
+                "generation": SCOPE, "selection": format!("{n}{n}{n}{n}{n}{n}{n}{n}-3333-4333-8333-333333333333")}],
+            "sessions": sessions
+        })
+    };
+    if let Some(fleet) = &mut state.fleet {
+        for machine in [
+            group(
+                "devbox",
+                "ready",
+                8,
+                vec![
+                    session("fleet-e", "api-gateway", 10),
+                    session("fleet-f", "a-project-with-a-name-that-is-too-long", 11),
+                ],
+            ),
+            group(
+                "gpu-1",
+                "disconnected",
+                9,
+                vec![session("fleet-g", "training", 12)],
+            ),
+        ] {
+            fleet.groups.push(serde_json::from_value(machine)?);
+        }
+    }
+    Ok(state)
+}
+
+/// What a capture's name sets on the view itself: `+outline` is macOS
+/// "Increase contrast", `+scrolled` a Home scrolled 60 pt down.
+pub(super) fn adjust(
+    view: &mut SnapshotView,
+    extras: &[&str],
+    window: &mut Window,
+    cx: &mut Context<SnapshotView>,
+) {
+    if extras.contains(&"outline") {
+        view.chrome.force_contrast(true);
+    }
+    if extras.contains(&"scrolled") {
+        view.prepare_home_filter(cx);
+        if let Some(controls) = &view.home_filter {
+            controls.page_scroll.set_offset(point(px(0.), px(-60.)));
+        }
+        window.refresh();
+    }
 }
 
 /// `+words`: the open project's agents under names that don't say which agent
@@ -358,12 +423,25 @@ pub(super) fn with_mock_panes(
     snapshot["cols"] = cols.into();
     snapshot["rows"] = rows.into();
     snapshot["cursor"] = serde_json::json!({"x": left + 3, "y": 21, "hidden": false,
-        "style": "bar", "blink": false});
+        "style": "block", "blink": false});
     let frame = Arc::new(
         decode::frame(&serde_json::to_vec(&snapshot)?)
             .map_err(|error| anyhow!("mock frame: {error}"))?,
     );
-    state.frame = Some(DisplayFrame::Legacy(frame));
+    // As the app's own frames are, so the other panes' cursors show (#1028).
+    let cursor = |x: usize, y: usize| CursorState {
+        x: x as u16,
+        y: y as u16,
+        visible: true,
+        shape: 0,
+    };
+    state.frame = Some(DisplayFrame::Native(Arc::new(NativeFrame {
+        rows: frame.cells.chunks(cols).map(Into::into).collect(),
+        width: frame.width,
+        height: frame.height,
+        cursor: frame.cursor.clone(),
+        resting: vec![cursor(4, 3), cursor(2, top + 6)],
+    })));
     state.regions = serde_json::from_value(serde_json::json!([
         {"id": "pane-nvim", "left": 0, "top": 0, "width": left, "height": top},
         {"id": "pane-shell", "left": 0, "top": top + 1, "width": left, "height": rows - top - 1},

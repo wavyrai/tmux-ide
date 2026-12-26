@@ -186,6 +186,7 @@ impl SnapshotView {
         // muted on the focused one; the text ink under the hover wash.
         let focused = self.browser_state.selected_pane.as_deref() == Some(&header.id);
         let rest = if focused { ink.muted } else { ink.icon };
+        let shown = self.header_buttons_shown(&id);
         let pressed = matches!(intent, HeaderIntent::Close) && self.pane_close_open_for(&id);
         Some(
             div()
@@ -207,6 +208,7 @@ impl SnapshotView {
                 .justify_center()
                 .cursor_pointer()
                 .occlude()
+                .when(!shown, |button| button.opacity(0.))
                 .tooltip(move |_, cx| {
                     super::super::glass_ink::tooltip(hint, keys.map(Into::into), cx)
                 })
@@ -226,7 +228,7 @@ impl SnapshotView {
                         .flex()
                         .items_center()
                         .justify_center()
-                        .rounded(px(lattice::size::SMALL_RADIUS))
+                        .rounded(px(lattice::size::PILL))
                         .text_color(rest)
                         // Pressed while its close card is open (c1).
                         .when(pressed, |b| b.bg(bezel.element_active))

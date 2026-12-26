@@ -112,7 +112,7 @@ impl RenderOnce for AsideLink {
             .px(px(crate::lattice::SNUG))
             .flex()
             .items_center()
-            .rounded(px(6.))
+            .rounded(px(crate::lattice::size::PILL))
             // The ring's slot: transparent until keyboard focus shows it.
             .border_1()
             .border_color(transparent_black())

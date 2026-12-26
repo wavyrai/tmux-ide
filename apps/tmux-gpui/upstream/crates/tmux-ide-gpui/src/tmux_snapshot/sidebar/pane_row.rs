@@ -74,15 +74,20 @@ impl SnapshotView {
         let theme = self.theme();
         // The row's own colour, so the end of a long title stops at the
         // button instead of running under it.
-        let plate = if look.selected {
-            crate::tmux_snapshot::design::selected_capsule(&theme).0
-        } else {
-            let row = crate::tmux_snapshot::design::palette(&theme);
-            bezel_theme::flatten(row.element_hover, row.surface)
+        let row = crate::tmux_snapshot::design::palette(&theme);
+        let (wash, (_, muted)) = match look.selected {
+            true => (
+                crate::tmux_snapshot::design::selected_fill(&theme),
+                crate::tmux_snapshot::ink::selected(&theme),
+            ),
+            false => (
+                row.element_hover,
+                crate::tmux_snapshot::design::row_ink(&theme),
+            ),
         };
+        let plate = bezel_theme::flatten(wash, row.surface);
         let bezel = crate::tmux_snapshot::design::palette(&self.theme());
         let hover = bezel.element_hover;
-        let (_, muted) = crate::tmux_snapshot::design::row_ink(&self.theme());
         use bezel_ui::widgets::Buttons as _;
         div()
             .id(("sidebar-pane-menu", index))
@@ -90,7 +95,7 @@ impl SnapshotView {
             .role(Role::Button)
             .aria_label("Pane actions")
             .flex_none()
-            .rounded(px(lattice::size::SMALL_RADIUS))
+            .rounded(px(lattice::size::PILL))
             .bg(plate)
             .when(!look.focused, |d| {
                 d.opacity(0.)
@@ -102,7 +107,7 @@ impl SnapshotView {
                         bezel_ui::icons::Icon::asset("icons/more.svg"),
                         rgb(muted).into(),
                     )
-                    .rounded(px(lattice::size::SMALL_RADIUS))
+                    .rounded(px(lattice::size::PILL))
                     // Bezel's square is a 24 pt control; this one leaves a
                     // 30 pt row some air.
                     .min_h_0()
@@ -163,7 +168,7 @@ impl SnapshotView {
             ..Row::default()
         };
         let request = self.browser_request;
-        let home = render_row(usize::MAX, &row, &theme, &bezel, painter, false)
+        let home = render_row(usize::MAX, &row, &theme, &bezel, painter)
             .debug_selector(|| "tmux-sidebar-home".into())
             .map(|home| spoken(home, &row, None))
             .when_some(self.sidebar_focus_handle(HOME_STOP), |home, handle| {
@@ -203,7 +208,7 @@ pub(in crate::tmux_snapshot) fn waiting_rows(
 }
 
 /// What a screen reader says for a row: its label, then what the row holds.
-/// A heading is a project; a pane row adds the agent's state when there is
+/// A heading is a project, and on which machine; a pane row adds the agent's state when there is
 /// one; Home adds how many agents need input.
 pub(in crate::tmux_snapshot) fn label(row: &Row, state: Option<&'static str>) -> String {
     let mut out = row.label.clone();
@@ -214,7 +219,13 @@ pub(in crate::tmux_snapshot) fn label(row: &Row, state: Option<&'static str>) ->
         out.push_str(&format!(", {}", words.full));
     }
     match row.kind {
-        Kind::Heading => out.push_str(", project"),
+        Kind::Machine => out.push_str(", machine"),
+        Kind::Heading => {
+            out.push_str(", project");
+            if let Some(machine) = &row.on {
+                out.push_str(&format!(" on {machine}"));
+            }
+        }
         Kind::Window => out.push_str(", window"),
         Kind::Item => {}
     }
@@ -248,7 +259,7 @@ pub(in crate::tmux_snapshot) fn spoken(
     element
         .role(match row.kind {
             _ if row.target.is_some() => Role::Button,
-            Kind::Heading => Role::Heading,
+            Kind::Machine | Kind::Heading => Role::Heading,
             Kind::Window | Kind::Item => Role::Label,
         })
         .aria_label(label(row, state))

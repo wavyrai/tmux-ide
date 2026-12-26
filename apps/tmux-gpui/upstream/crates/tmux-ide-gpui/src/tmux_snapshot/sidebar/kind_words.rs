@@ -2,7 +2,7 @@
 //! "Claude chat"), where its name doesn't (#1028). They shorten before the
 //! name does when the sidebar is narrow, then go; the tooltip and VoiceOver always have them.
 use super::*;
-use crate::tmux_snapshot::cut;
+use crate::tmux_snapshot::{cut, faded::faded};
 
 /// The name keeps room for this many of its characters before any word shows.
 const NAME_KEEPS: usize = 10;
@@ -90,7 +90,7 @@ pub(super) struct Line {
     pub words: KindWords,
     /// The words' own ink, when it isn't the name's.
     pub ink: Option<Rgba>,
-    /// The words stay however narrow the row: a project's machine.
+    /// The words stay however narrow the row: that a project is away.
     pub keep: bool,
     /// Whether what is cut shows in this line's own tooltip.
     pub tip: bool,
@@ -141,7 +141,6 @@ impl Line {
             Shown::Nothing => None,
         };
         let left = (room.width - shown.map_or(px(0.), after)).max(least.min(room.width));
-        let title = cut::cut(&name, &style, left, window);
         let is_cut = whole > left || shown != Some(words.full.as_str());
         let told = format!("{name}{}", drawn(&words.full));
         div()
@@ -152,15 +151,18 @@ impl Line {
             .items_center()
             .overflow_hidden()
             .whitespace_nowrap()
-            .child(
+            .child(faded(
+                name.clone().into(),
                 div()
                     .debug_selector(move || format!("tmux-sidebar-title-{index}"))
                     .flex_none()
-                    .child(crate::sidebar::label_text(&title))
+                    .w(whole.min(left))
+                    .overflow_hidden()
+                    .child(crate::sidebar::label_text(&name))
                     .children(crate::tmux_snapshot::design::ink_probe(move || {
                         format!("sidebar-label-{index}")
                     })),
-            )
+            ))
             .children(shown.map(|shown| {
                 div()
                     .debug_selector(move || format!("tmux-sidebar-words-{index}"))

@@ -254,6 +254,7 @@ pub(super) fn native_frame() -> crate::tmux_snapshot::display_frame::DisplayFram
             height: 1,
             cursor: None,
             rows: vec![Arc::from([cell])],
+            resting: Vec::new(),
         },
     ))
 }

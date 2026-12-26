@@ -248,6 +248,7 @@ impl SnapshotView {
         let link = |id: &'static str, label: &'static str, control: Control| {
             bezel
                 .ghost(id)
+                .rounded(px(crate::lattice::size::PILL))
                 .border_1()
                 .border_color(ring(control))
                 .debug_selector(move || id.into())

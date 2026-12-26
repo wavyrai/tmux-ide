@@ -50,6 +50,7 @@ enum HeaderIntent {
     Close,
 }
 mod buttons;
+mod hover;
 use buttons::BUTTONS;
 use buttons::TITLE_HINT;
 #[cfg(test)]
@@ -251,27 +252,19 @@ fn publication_current(
 #[derive(Clone, Copy)]
 pub(super) struct HeaderInk {
     pub text: Hsla,
-    /// An unfocused pane's title (#746 v3: the middle tier).
-    pub label: Hsla,
+    /// Every other pane's title and icon (#1028), and the quiet words.
     pub muted: Hsla,
     /// An unfocused pane's buttons at rest: the icon tier, at the contrast
     /// setting's mark ratio.
     pub icon: Hsla,
     pub warning: Hsla,
 }
-/// With the chip gone, a focused pane's title differs from the others only
-/// in its ink and this weight (#746 v3: 500 focused, 400 otherwise).
-pub(super) fn title_weight(focused: bool) -> FontWeight {
-    if focused {
-        FontWeight::MEDIUM
-    } else {
-        FontWeight::NORMAL
-    }
-}
-/// A pane header's plates: the focused card, the card under its hover and
-/// selected washes, and an unfocused card's fill (#746 v3), which a header
-/// sits on too.
-pub(super) fn header_plates(theme: &crate::config::Theme) -> [u32; 4] {
+/// Every pane's title has this weight (#1028): the selected one's stands out
+/// by its ink alone, so no title changes width when the selection moves.
+pub(super) const TITLE_WEIGHT: FontWeight = FontWeight::MEDIUM;
+/// A pane header's plates: the page, bare and under the hover and selected
+/// washes.
+pub(super) fn header_plates(theme: &crate::config::Theme) -> [u32; 3] {
     let bezel = super::design::palette(theme);
     let plate = bezel.terminal_bg;
     let pack = |c: Hsla| u32::from(Rgba::from(c)) >> 8;
@@ -279,12 +272,11 @@ pub(super) fn header_plates(theme: &crate::config::Theme) -> [u32; 4] {
         pack(plate),
         pack(bezel_theme::flatten(bezel.element_hover, plate)),
         pack(bezel_theme::flatten(bezel.card_selected_bg(), plate)),
-        pack(super::surfaces::card_fills(theme).1),
     ]
 }
 /// `color` as a mark in a pane header, such as an agent's state glyph: the
 /// contrast setting's mark ratio, a little over, on each of the header's
-/// plates, an unfocused card's fill among them (#746).
+/// plates (#746).
 pub(super) fn header_mark(theme: &crate::config::Theme, color: u32) -> u32 {
     // A little over the ratio, as the chrome's icon tier is (ink::icon_target):
     // an ink that meets it exactly can land just under after 8-bit rounding.
@@ -309,7 +301,6 @@ pub(super) fn header_ink(theme: &crate::config::Theme) -> HeaderInk {
     };
     HeaderInk {
         text: ink(bezel.text),
-        label: ink(rgb(super::design::row_label(theme)).into()),
         muted: ink(bezel.text_muted),
         icon: rgb(header_mark(
             theme,
@@ -476,6 +467,7 @@ impl SnapshotView {
                     palette
                         .button(label, bezel_ui::widgets::ButtonStyle::Ghost, None)
                         .control_size(bezel_theme::ControlSize::Small)
+                        .rounded(px(lattice::size::PILL))
                         .text_style(bezel_theme::TextStyle::Caption)
                         .w_full()
                         .min_h_0()
@@ -666,19 +658,13 @@ impl SnapshotView {
         let selected = self.browser_state.selected_pane.as_deref() == Some(&header.id);
         let theme = self.theme();
         let ink = header_ink(&theme);
-        // #746 v3: the focused title in the text ink, the others in the
-        // label tier; the kind icon a step quieter on an unfocused card.
+        // The selected pane's title and icon in the text ink, the others'
+        // in the muted ink (#1028): with one shade for every pane, this and
+        // the cursor say where typing goes.
         // While the connection's words show, every title and icon steps
         // down to the muted ink (#357).
         let muted = self.connection_mutes_titles();
-        let tint = if muted {
-            ink.muted
-        } else if selected {
-            ink.text
-        } else {
-            ink.label
-        };
-        let icon_tint = if selected && !muted {
+        let tint = if selected && !muted {
             ink.text
         } else {
             ink.muted
@@ -710,7 +696,7 @@ impl SnapshotView {
             })
             .text_color(tint)
             .text_size(px(size))
-            .font_weight(title_weight(selected))
+            .font_weight(TITLE_WEIGHT)
             .flex()
             .items_center()
             .gap(px(lattice::GAP))
@@ -718,11 +704,11 @@ impl SnapshotView {
                 browser_icon,
                 icon,
                 (self.terminal_height() - 2.).clamp(8., 14.),
-                icon_tint,
+                tint,
             ))
             .child(browser.unwrap_or_else(|| {
                 // The title sits flat in the header row for every pane. Focus
-                // shows in its ink and weight, never in a raised chip.
+                // shows in its ink, never in a raised chip.
                 div()
                     .debug_selector({
                         let id = header.id.clone();

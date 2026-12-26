@@ -12,7 +12,7 @@ pub(in crate::tmux_snapshot) struct Controls {
     pub(super) recovery_error: bool,
     pub(super) preference_queued: Option<(u64, u64, u64)>,
     pub(super) preference_error: bool,
-    pub(super) page_scroll: ScrollHandle,
+    pub(in crate::tmux_snapshot) page_scroll: ScrollHandle,
     /// What the session table shows: the left list's entry.
     pub(in crate::tmux_snapshot) fleet_view: fleet_nav::View,
     /// The left list's focus, for its arrow keys.

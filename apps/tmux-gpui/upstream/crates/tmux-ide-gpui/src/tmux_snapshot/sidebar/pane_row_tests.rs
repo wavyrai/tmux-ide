@@ -114,11 +114,7 @@ fn rows_tell_a_screen_reader_their_role_label_and_selection(cx: &mut TestAppCont
     let theme = Theme::default();
     let bezel = crate::tmux_snapshot::design::palette(&theme);
     let read = |row: &Row, state| {
-        let element = pane_row::spoken(
-            render_row(0, row, &theme, &bezel, painter, false),
-            row,
-            state,
-        );
+        let element = pane_row::spoken(render_row(0, row, &theme, &bezel, painter), row, state);
         let role = element.a11y_role();
         let mut node = Node::new(A11y::GenericContainer);
         element.write_a11y_info(&mut node);

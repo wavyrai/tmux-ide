@@ -442,6 +442,7 @@ impl SnapshotView {
                 .child(
                     palette
                         .ghost(SharedString::from(format!("port-forward-stop-{remote}")))
+                        .rounded(px(crate::lattice::size::PILL))
                         .role(Role::Button)
                         .aria_label(format!("Stop forward {text}"))
                         .debug_selector(move || format!("port-forward-stop:{remote}"))

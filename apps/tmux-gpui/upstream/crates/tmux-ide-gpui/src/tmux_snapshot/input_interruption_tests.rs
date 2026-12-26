@@ -137,6 +137,7 @@ fn native_window_navigation_keeps_cards_but_cannot_send_text(cx: &mut TestAppCon
                     skip: false,
                     hyperlink: None,
                 }])],
+                resting: Vec::new(),
             };
             view.frame = Some(crate::tmux_snapshot::display_frame::DisplayFrame::Native(
                 Arc::new(native),

@@ -10,6 +10,10 @@ pub(crate) const SIDEBAR_MAX: f32 = 520.;
 pub(crate) const CONTENT_MIN: f32 = 320.;
 /// A sidebar row.
 pub(crate) const SIDEBAR_ROW: f32 = 30.;
+/// A machine's heading over its projects: a row under 16 of room.
+pub(crate) const SIDEBAR_HEADING: f32 = SIDEBAR_ROW + super::BLOCK;
+/// How much of a long name's end fades out.
+pub(crate) const NAME_FADE: f32 = 16.;
 
 /// The row over the sidebar, and Home's header.
 pub(crate) const TOP_ROW: f32 = 46.;
@@ -19,7 +23,10 @@ pub(crate) const ICON_BUTTON: f32 = 28.;
 pub(crate) const PANE_HEADER: f32 = 36.;
 /// An icon button in a pane's header.
 pub(crate) const PANE_BUTTON: f32 = 24.;
-/// How wide the divider between two panes takes a press.
+/// The line two panes meet at.
+pub(crate) const PANE_LINE: f32 = 1.;
+/// How wide the divider between two panes takes a press. At least 9; what
+/// reaches past the line stays in the panes' own padding.
 pub(crate) const DIVIDER_GRAB: f32 = 12.;
 
 /// A session's row on Home.
@@ -29,7 +36,12 @@ pub(crate) const BUTTON: f32 = 32.;
 /// An icon in a row or a button.
 pub(crate) const ICON: f32 = 16.;
 
-/// Corners: panels, then buttons and rows, then small icon buttons.
-pub(crate) const PANEL_RADIUS: f32 = 12.;
-pub(crate) const BUTTON_RADIUS: f32 = 8.;
-pub(crate) const SMALL_RADIUS: f32 = 6.;
+/// Corners. A text button and a filter are pills and an icon button is a
+/// circle: GPUI clamps this to half the element's shorter side.
+pub(crate) const PILL: f32 = 9999.;
+/// A row that takes a fill.
+pub(crate) const ROW_RADIUS: f32 = 10.;
+/// A menu, a dialog or another card.
+pub(crate) const CARD_RADIUS: f32 = 16.;
+/// The content's corner beside the sidebar.
+pub(crate) const CONTENT_RADIUS: f32 = 12.;

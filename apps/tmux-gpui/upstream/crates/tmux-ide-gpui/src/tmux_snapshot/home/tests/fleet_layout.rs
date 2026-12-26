@@ -80,11 +80,11 @@ fn fleet_hierarchy_keeps_long_labels_and_statuses_separate(cx: &mut TestAppConte
     assert!(receiver.try_recv().is_err());
 }
 
-/// #746 v3 (card 10): the toolbar's search is a 260 × 28 pt field, a filter
-/// is a 26 pt capsule, a machine's header is 34 pt, and its actions are
+/// #1028: the toolbar's search is a 260 × 32 pt field, a filter is a 28 pt
+/// pill, a machine's header is 30 pt, and its actions are
 /// small text, not 32 pt buttons. Retry, a recovery, stays a button.
 #[gpui::test]
-fn home_toolbar_filters_and_machine_headers_take_v3_sizes(cx: &mut TestAppContext) {
+fn home_toolbar_filters_and_machine_headers_take_the_approved_sizes(cx: &mut TestAppContext) {
     let (sender, receiver) = mpsc::sync_channel(64);
     let (_view, cx) = cx.add_window_view(|window, cx| {
         let mut view = make_view(window, cx, sender);
@@ -106,10 +106,10 @@ fn home_toolbar_filters_and_machine_headers_take_v3_sizes(cx: &mut TestAppContex
     let browse = cx.debug_bounds("home-browse").unwrap();
     assert_eq!(browse.size, size(px(260.), px(32.)));
     for key in ["home-nav-all", "home-nav-machine-0"] {
-        assert_eq!(cx.debug_bounds(key).unwrap().size.height, px(26.), "{key}");
+        assert_eq!(cx.debug_bounds(key).unwrap().size.height, px(28.), "{key}");
     }
     let header = cx.debug_bounds("fleet-machine-header-0").unwrap();
-    assert_eq!(header.size.height, px(32.));
+    assert_eq!(header.size.height, px(30.));
     let disconnect = cx.debug_bounds("fleet-disconnect-0").unwrap();
     assert!(header.contains(&disconnect.center()));
     // Small text in a 24 pt hit box, not a 32 pt button (#359 review).

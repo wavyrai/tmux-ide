@@ -87,7 +87,6 @@ fn chrome_focus_wraps_and_hiding_sidebar_retires_it(cx: &mut TestAppContext) {
             assert_eq!(
                 view.input_geometry.unwrap().0.size.width,
                 width_before + px(lattice::size::SIDEBAR)
-                    - px(crate::tmux_snapshot::shell::CONTENT_INSET)
             );
             assert!(!view.sidebar_keyboard.active);
             assert!(view.terminal_focus.is_focused(window));

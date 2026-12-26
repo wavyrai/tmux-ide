@@ -50,6 +50,8 @@ const SCROLLBAR_INSET: f32 = crate::lattice::NUDGE;
 pub(crate) struct Overlay {
     pub thumb: Hsla,
     pub cursor: Hsla,
+    /// The outline of a cursor in a pane that isn't selected.
+    pub resting: Hsla,
     pub composition_text: Hsla,
     pub composition_bg: Hsla,
 }
@@ -60,6 +62,7 @@ impl Overlay {
         Self {
             thumb: palette.ink(0.2),
             cursor: palette.cursor.opacity(0.5),
+            resting: palette.text_faint,
             composition_text: palette.text,
             composition_bg: palette.terminal_bg,
         }
@@ -690,6 +693,23 @@ impl TerminalPainter {
                         {
                             counts.decorations += 1;
                         }
+                    }
+                }
+                for cursor in frame.resting().iter().filter(|c| {
+                    c.x < frame.width() && c.y < frame.height() && covers(area, c.x, c.y)
+                }) {
+                    let at = point(
+                        px(f32::from(cursor.x) * cell_width),
+                        px(f32::from(cursor.y) * self.cell_height),
+                    );
+                    window.paint_quad(outline(
+                        Bounds::new(origin + at, size(px(cell_width), px(self.cell_height))),
+                        self.overlay.resting,
+                        BorderStyle::Solid,
+                    ));
+                    #[cfg(feature = "integration-test")]
+                    {
+                        counts.decorations += 1;
                     }
                 }
                 if let Some(cursor) = frame.cursor().filter(|c| {

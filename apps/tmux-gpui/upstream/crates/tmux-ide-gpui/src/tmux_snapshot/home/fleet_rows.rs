@@ -163,7 +163,7 @@ impl SnapshotView {
             .items_center()
             .gap(px(ROW_GAP))
             .min_w_0()
-            .rounded(px(lattice::size::BUTTON_RADIUS))
+            .rounded(px(lattice::size::ROW_RADIUS))
             .when(cursor, |d| d.bg(bezel.card_selected_bg()))
             .when(enabled && !cursor, |d| d.hover(move |d| d.bg(hover)))
             .when(enabled, |d| d.cursor_pointer())
@@ -336,9 +336,9 @@ impl SnapshotView {
             .into_any_element()
     }
 
-    /// One agent's chip: a 22 pt outlined capsule with the harness mark, the
-    /// agent's name and "· Done", "· Idle" or the spinner and "Working"; on
-    /// the accent wash, its words in the accent, when it needs input. The
+    /// One agent's chip: its harness mark, its name and "· Done", "· Idle"
+    /// or the spinner and "Working", with no outline or fill (#1028); its
+    /// words in the attention ink when it needs input. The
     /// name and a permission's title give way before the state does; what
     /// may be cut, or has no room at all (`named`), the tooltip has.
     fn fleet_agent_chip(
@@ -363,7 +363,7 @@ impl SnapshotView {
         let key = agent.key.clone();
         let enabled = self.browser_commands.is_some() && roster.available(&key);
         let asks = shown.asks();
-        let (wash, ink) = needs_input_chip(&self.theme(), self.canvas());
+        let ink = needs_input_ink(&self.theme(), self.canvas());
         let said = agent_indicator::said_state(agent, unavailable, last_known);
         let spoken: SharedString = format!("{}, {said}", agent.name).into();
         // The first chip keeps the selectors tests and the keyboard know.
@@ -411,17 +411,7 @@ impl SnapshotView {
             .gap(px(chip_fit::PARTS))
             .text_style(TextStyle::Callout)
             .h(px(CHIP_HEIGHT))
-            .pl(px(chip_fit::START))
-            .pr(px(chip_fit::END))
-            .rounded_full()
-            .border_1()
-            .map(|chip| match asks {
-                true => chip
-                    .border_color(transparent_black())
-                    .bg(rgb(wash))
-                    .text_color(rgb(ink)),
-                false => chip.border_color(bezel.border),
-            })
+            .when(asks, |chip| chip.text_color(rgb(ink)))
             .child(mark)
             .when(!named || fit.is_cut, |chip| {
                 chip.role(Role::Button)
@@ -495,78 +485,25 @@ impl SnapshotView {
             })
             .into_any_element()
     }
-
-    /// The table's column labels, once at its top, on the rows' tracks.
-    pub(super) fn fleet_column_header(&self, tracks: Tracks) -> Div {
-        let bezel = self.home_palette();
-        div()
-            .debug_selector(|| "fleet-columns".into())
-            .px(px(ROW_GAP))
-            .pb(px(lattice::TIGHT))
-            .flex()
-            .items_center()
-            .gap(px(ROW_GAP))
-            .min_w_0()
-            .text_style(TextStyle::Caption)
-            .text_color(bezel.text_muted)
-            // In line with the session names, past the star and the icon.
-            .child(
-                div()
-                    .flex_none()
-                    .w(px(bezel_theme::Theme::BUTTON_HEIGHT + ROW_GAP + FAVICON)),
-            )
-            .child(
-                name_and_agents()
-                    .child(
-                        name_column()
-                            // Inside a cell: a probe beside the cells would
-                            // take a gap and move the columns in tests.
-                            .children(design::ink_probe(|| "fleet-columns".into()))
-                            .child("Session"),
-                    )
-                    .child(
-                        agents_column(tracks)
-                            .debug_selector(|| "fleet-columns-agents".into())
-                            .child("Agents"),
-                    ),
-            )
-            .children(tracks.layout.map(|layout| {
-                div().flex_none().w(px(layout.width())).child(match layout {
-                    Layout::Whole => "Windows",
-                    Layout::Panes => "Panes",
-                })
-            }))
-            .when(tracks.last_active, |header| {
-                header
-                    .child(
-                        div()
-                            .flex_none()
-                            .w(px(ACTIVE_WIDTH))
-                            .flex()
-                            .justify_end()
-                            .child("Last active"),
-                    )
-                    .child(div().flex_none().w(px(HINT_WIDTH)))
-            })
-    }
 }
 
 const CHIP_HEIGHT: f32 = 22.;
 
-/// A needs-input chip's wash and the ink of its words: the attention
-/// colour at 14% over the canvas, and that colour moved only as far as it
-/// must to read at 4.6:1 on the wash.
-pub(super) fn needs_input_chip(theme: &crate::config::Theme, canvas: u32) -> (u32, u32) {
-    let accent = agent_indicator::attention_ink(theme);
-    let wash = pack(bezel_theme::flatten(
-        Hsla::from(rgb(accent)).opacity(0.14),
-        rgb(canvas).into(),
-    ));
-    (wash, crate::contrast::ink(accent, &[wash], 4.6))
+/// The ink of a needs-input chip's words: the attention colour, moved only
+/// as far as it must to read at 4.6:1 on the page and on a row's fills.
+pub(super) fn needs_input_ink(theme: &crate::config::Theme, canvas: u32) -> u32 {
+    let bezel = design::palette(theme);
+    let on = |fill| pack(bezel_theme::flatten(fill, rgb(canvas).into()));
+    let plates = [
+        canvas,
+        on(bezel.element_hover),
+        on(bezel.card_selected_bg()),
+    ];
+    crate::contrast::ink(agent_indicator::attention_ink(theme), &plates, 4.6)
 }
 
 /// The name and agents columns' shared box (#746): the width the fixed
-/// columns leave, the same in the header and every row.
+/// columns leave, the same in every row.
 fn name_and_agents() -> Div {
     div()
         .flex_1()
@@ -583,7 +520,7 @@ fn name_column() -> Div {
 
 /// The agents column: half the shared box, between the names' minimum and
 /// its own width, so it sits
-/// at the same place in the header and in every row, whatever they hold.
+/// at the same place in every row, whatever they hold.
 fn agents_column(tracks: Tracks) -> Div {
     div()
         .flex_none()
@@ -620,7 +557,7 @@ pub(super) fn too_large(session: &browser::fleet::Session) -> Option<String> {
     })
 }
 
-/// The small mark a too-large session's row wears (#1028): "!" in a ring,
+/// The small mark a too-large session's row wears (#1028): an amber "!",
 /// `why` in its tooltip.
 fn too_large_mark(
     (index, row): (usize, usize),
@@ -641,11 +578,9 @@ fn too_large_mark(
         .flex()
         .items_center()
         .justify_center()
-        .rounded_full()
-        .border_1()
-        .border_color(bezel.text_muted)
-        .text_style(TextStyle::Caption)
-        .text_color(bezel.text_muted)
+        .text_style(TextStyle::Callout)
+        .font_weight(FontWeight::BOLD)
+        .text_color(bezel.warning_muted)
         .child("!")
         .into_any_element()
 }

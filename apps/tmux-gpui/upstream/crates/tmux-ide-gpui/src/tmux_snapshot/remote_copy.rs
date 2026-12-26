@@ -425,6 +425,7 @@ impl SnapshotView {
                     .child(
                         palette
                             .ghost("remote-copy-accept")
+                            .rounded(px(crate::lattice::size::PILL))
                             .role(Role::Button)
                             .aria_label(label.clone())
                             .debug_selector({
@@ -448,6 +449,7 @@ impl SnapshotView {
                     .child(
                         palette
                             .ghost("remote-copy-dismiss")
+                            .rounded(px(crate::lattice::size::PILL))
                             .role(Role::Button)
                             .aria_label("Dismiss copy")
                             .debug_selector({

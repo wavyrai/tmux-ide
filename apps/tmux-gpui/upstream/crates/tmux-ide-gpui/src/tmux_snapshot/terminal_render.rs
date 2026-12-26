@@ -58,6 +58,7 @@ impl SnapshotView {
             .children(self.pane_close_card(window, cx))
             .children(self.divider_handles(width))
             .children(self.lower_pane_header_controls(width, cx))
+            .children(self.pane_hover(width, cx))
             .children(self.not_sent_toast(width, cx))
             .children(self.upload_toast(width, cx))
             .children(self.pane_move_layers(window, cx))

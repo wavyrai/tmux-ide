@@ -361,7 +361,7 @@ impl SnapshotView {
                                     .w(px(BROWSE_WIDTH))
                                     .min_w_0()
                                     .h(px(lattice::size::BUTTON))
-                                    .px(px(lattice::GAP))
+                                    .px(px(lattice::INSET))
                             } else {
                                 field
                                     .size(px(lattice::size::ICON_BUTTON))
@@ -373,7 +373,7 @@ impl SnapshotView {
                         .items_center()
                         .gap(px(lattice::SNUG))
                         .overflow_hidden()
-                        .rounded(px(lattice::size::BUTTON_RADIUS))
+                        .rounded(px(lattice::size::PILL))
                         .bg(fill)
                         .cursor_pointer()
                         .hover(move |s| s.bg(hover))
@@ -464,15 +464,31 @@ impl SnapshotView {
                     })
                 }),
         );
+        // The header's line shows only over a scrolled page (#1028), laid over
+        // it so nothing moves when it comes.
+        let scrolled = self
+            .home_filter
+            .as_ref()
+            .is_some_and(|controls| controls.page_scroll.offset().y < px(0.));
+        let line = scrolled.then(|| {
+            div()
+                .debug_selector(|| "home-header-line".into())
+                .absolute()
+                .bottom_0()
+                .left_0()
+                .right_0()
+                .h(px(1.))
+                .bg(bezel.border)
+        });
         let bar = div()
             .debug_selector(|| "home-header".into())
+            .relative()
+            .children(line)
             .flex_none()
             .w_full()
             .h(px(lattice::size::TOP_ROW))
             .flex()
             .justify_center()
-            .border_b_1()
-            .border_color(bezel.border)
             .text_color(bezel.text)
             .child(
                 // The page's column, so the title stands over the rows' text.
@@ -743,8 +759,6 @@ impl SnapshotView {
             .h_full()
             .flex()
             .flex_col()
-            // Its fill reaches the panel's corners.
-            .rounded(px(lattice::size::PANEL_RADIUS))
             .bg(rgb(canvas))
             .relative()
             .child(bar)

@@ -216,6 +216,7 @@ impl SnapshotView {
                         .child(
                             bezel
                                 .button("See everything", ButtonStyle::Ghost, None)
+                                .rounded(px(crate::lattice::size::PILL))
                                 .id("whats-new-all")
                                 .debug_selector(|| "whats-new-all".into())
                                 .role(Role::Button)
@@ -234,6 +235,7 @@ impl SnapshotView {
                         .child(
                             bezel
                                 .button("Close", ButtonStyle::Ghost, None)
+                                .rounded(px(crate::lattice::size::PILL))
                                 .id("whats-new-close")
                                 .debug_selector(|| "whats-new-close".into())
                                 .role(Role::Button)

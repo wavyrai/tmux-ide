@@ -166,8 +166,8 @@ fn a_cut_name_leaves_no_wider_gap(cx: &mut TestAppContext) {
         let state = cx.debug_bounds("fleet-session-asks-0-0").unwrap();
         let name = cx.debug_bounds("fleet-session-chip-name-0-0").unwrap();
         assert_eq!(state.left() - name.right(), px(4.), "{width}");
-        // The chip ends with its state: 8 and the border.
-        assert_eq!(chip.right() - state.right(), px(9.), "{width}");
+        // The chip ends with its state: it has no outline (#1028).
+        assert_eq!(chip.right(), state.right(), "{width}");
         names.insert(f32::from(name.size.width) as u32);
     }
     assert!(names.len() > 2, "the name is cut at some widths: {names:?}");

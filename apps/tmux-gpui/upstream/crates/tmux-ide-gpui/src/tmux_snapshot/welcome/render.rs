@@ -225,6 +225,7 @@ impl SnapshotView {
         let label = label.to_string();
         palette
             .button(label.clone(), style, None)
+            .rounded(px(crate::lattice::size::PILL))
             .id(selector)
             .debug_selector(move || selector.into())
             .role(Role::Button)

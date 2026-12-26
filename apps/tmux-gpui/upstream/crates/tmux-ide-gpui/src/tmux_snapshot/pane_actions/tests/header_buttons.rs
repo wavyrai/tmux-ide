@@ -141,10 +141,41 @@ fn pane_titles_sit_flat_in_the_header_with_or_without_focus(cx: &mut TestAppCont
         .map(|(_, h, t)| (f32::from(*h).to_bits(), f32::from(*t).to_bits()))
         .collect();
     assert_eq!(heights.len(), 1, "{seen:?}");
-    // Ink and weight are what is left to mark focus.
-    use crate::tmux_snapshot::pane_chrome::title_weight;
-    assert_eq!(title_weight(true), FontWeight::MEDIUM);
-    assert_eq!(title_weight(false), FontWeight::NORMAL);
+}
+
+/// The selected pane shows its header's buttons, another only while the
+/// pointer is over it (#1028). A pane is drawn again only when the pointer
+/// crosses into or out of it.
+#[gpui::test]
+fn another_panes_buttons_show_while_the_pointer_is_over_it(cx: &mut TestAppContext) {
+    let (sender, receiver) = mpsc::sync_channel(64);
+    let (view, cx) = cx.add_window_view(|window, cx| header_view(window, cx, sender));
+    cx.simulate_resize(size(px(900.), px(700.)));
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    receiver.try_iter().for_each(drop);
+    crate::tmux_snapshot::fit_test_support::settle(&view, cx, &receiver);
+    let shown = |cx: &mut VisualTestContext| {
+        view.read_with(cx, |v, _| {
+            ["pane-a", "pane-b"].map(|pane| v.header_buttons_shown(pane))
+        })
+    };
+    assert_eq!(shown(cx), [true, false]);
+    // Hidden buttons keep their place, so the title doesn't move.
+    let hidden = cx.debug_bounds("pane-close:pane-b").unwrap();
+    // Over the title and over the hidden buttons, which take the pointer.
+    for over in [
+        cx.debug_bounds("pane-title:pane-b").unwrap().center(),
+        hidden.center(),
+    ] {
+        cx.simulate_mouse_move(over, None, Modifiers::default());
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert_eq!(shown(cx), [true, true]);
+        assert_eq!(cx.debug_bounds("pane-close:pane-b").unwrap(), hidden);
+    }
+    let away = cx.debug_bounds("pane-title:pane-a").unwrap().center();
+    cx.simulate_mouse_move(away, None, Modifiers::default());
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    assert_eq!(shown(cx), [true, false]);
 }
 
 #[gpui::test]

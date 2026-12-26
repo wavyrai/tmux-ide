@@ -37,7 +37,9 @@ fn the_filter_row_sits_over_the_table_at_every_width(cx: &mut TestAppContext) {
         // The title and the one primary action sit in the header line.
         let title = cx.debug_bounds("home-title").unwrap();
         let new = cx.debug_bounds("home-new-local-session").unwrap();
-        // The title stands over the filters' own text, 8 pt in (#1028).
+        // The title stands over the first filter's own words, and the pill
+        // round them starts 4 pt further out (#1028).
+        assert_eq!(all.left(), nav.left() - px(4.));
         assert_eq!(title.left(), nav.left() + px(8.));
         assert!(new.top() >= header.top() && new.bottom() <= header.bottom());
     }
@@ -98,8 +100,8 @@ fn fleet_with_agents(view: &mut SnapshotView) {
     );
 }
 
-/// Agents sit in their own column under an "Agents" heading (#746), and the
-/// column gives way before a session's name does in a narrow window.
+/// Agents sit in their own column (#746), with no titles over the table
+/// (#1028), and the column gives way before a session's name does in a narrow window.
 #[gpui::test]
 fn agents_have_their_own_column(cx: &mut TestAppContext) {
     let (sender, receiver) = mpsc::sync_channel(64);
@@ -112,17 +114,17 @@ fn agents_have_their_own_column(cx: &mut TestAppContext) {
     for width in [1400., 800.] {
         cx.simulate_resize(size(px(width), px(900.)));
         cx.update(|window, cx| window.draw(cx).clear(cx));
-        let heading = cx.debug_bounds("fleet-columns-agents").unwrap();
+        assert!(cx.debug_bounds("fleet-columns").is_none(), "{width}");
         let cell = cx.debug_bounds("fleet-session-agents-0-0").unwrap();
         let label = cx.debug_bounds("fleet-session-label-0-0").unwrap();
         let windows = cx.debug_bounds("fleet-session-status-0-0").unwrap();
-        let session = cx.debug_bounds("fleet-session-0-0").unwrap();
-        let columns = cx.debug_bounds("fleet-columns").unwrap();
-        eprintln!(
-            "{width}: heading {heading:?} cell {cell:?} label {label:?} row {session:?} cols {columns:?}"
+        // It stands at one place, whatever the rows hold.
+        let next = cx.debug_bounds("fleet-session-agents-0-1").unwrap();
+        assert_eq!(
+            (next.left(), next.size.width),
+            (cell.left(), cell.size.width),
+            "{width}"
         );
-        assert_eq!(heading.left(), cell.left(), "{width}");
-        assert_eq!(heading.size.width, cell.size.width, "{width}");
         // The column is its own, not a tail of the name's cell.
         let name = cx.debug_bounds("fleet-session-name-0-0").unwrap();
         assert!(name.right() <= cell.left(), "{width}");
@@ -133,10 +135,10 @@ fn agents_have_their_own_column(cx: &mut TestAppContext) {
     assert!(receiver.try_recv().is_err());
 }
 
-/// A needs-input agent's chip is the accent wash with its words in the
-/// accent; a working agent keeps its outlined chip and badge (#746).
+/// A needs-input agent's chip says so in the attention ink; a working one's
+/// has its state in the muted ink (#1028).
 #[gpui::test]
-fn a_needs_input_chip_wears_the_accent_wash(cx: &mut TestAppContext) {
+fn a_needs_input_chip_says_so(cx: &mut TestAppContext) {
     let (sender, receiver) = mpsc::sync_channel(64);
     let (_, cx) = cx.add_window_view(|window, cx| {
         let mut view = make_view(window, cx, sender);
@@ -159,10 +161,11 @@ fn a_needs_input_chip_wears_the_accent_wash(cx: &mut TestAppContext) {
     assert!(asks.size.width > px(0.) && works.size.width > px(0.));
 }
 
-/// The wash's words read at 4.6:1 in every catalog variant.
+/// Its words read at 4.6:1 in every catalog variant, on the page and on a
+/// row under the pointer or the keyboard.
 #[test]
-fn needs_input_words_read_on_their_wash_in_every_variant() {
-    use super::super::fleet_rows::needs_input_chip;
+fn needs_input_words_read_on_every_row_in_every_variant() {
+    use super::super::fleet_rows::needs_input_ink;
     let presets: Vec<serde_json::Value> =
         serde_json::from_str(include_str!("../../appearance/catalog.json")).unwrap();
     let mut variants = 0;
@@ -177,14 +180,21 @@ fn needs_input_words_read_on_their_wash_in_every_variant() {
                 .unwrap();
             let theme = appearance.native();
             let canvas = preset[system]["canvas"].as_u64().unwrap() as u32;
-            let (wash, ink) = needs_input_chip(&theme, canvas);
+            let ink = needs_input_ink(&theme, canvas);
             variants += 1;
-            assert_ne!(wash, canvas, "{} ({system}): the wash shows", preset["id"]);
-            assert!(
-                crate::contrast::ratio(ink, wash) >= 4.6 - 0.01,
-                "{} ({system})",
-                preset["id"]
-            );
+            let bezel = design::palette(&theme);
+            for fill in [
+                transparent_black(),
+                bezel.element_hover,
+                bezel.card_selected_bg(),
+            ] {
+                let plate = pack(bezel_theme::flatten(fill, rgb(canvas).into()));
+                assert!(
+                    crate::contrast::ratio(ink, plate) >= 4.6 - 0.01,
+                    "{} ({system})",
+                    preset["id"]
+                );
+            }
         }
     }
     assert_eq!(variants, 54);
@@ -536,7 +546,7 @@ fn a_narrow_home_cuts_no_state_and_keeps_its_header_on_one_line(cx: &mut TestApp
         for control in ["home-browse", "tmux-home-refresh", "home-new-local-session"] {
             let control = cx.debug_bounds(control).unwrap();
             assert!(control.left() >= end, "{at}: {control:?} from {end:?}");
-            assert_eq!(control.center().y, header.top() + px(22.5), "{at}");
+            assert_eq!(control.center().y, header.top() + px(23.), "{at}");
             end = control.right();
         }
         assert!(end <= header.right() - px(8.), "{at}");
