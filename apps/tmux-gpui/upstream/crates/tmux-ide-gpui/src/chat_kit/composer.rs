@@ -78,7 +78,7 @@ pub(crate) struct Composer<'a> {
     pub notice: bool,
     /// The machine is away: the field is dimmed and nothing sends.
     pub off: bool,
-    /// The field holds the keyboard: the box wears the focus ring.
+    /// The field holds the keyboard: a ring under Increase Contrast.
     pub focused: bool,
     /// The pane is under 440 px: the buttons keep only their icon and the
     /// hint goes (#929 C2).
@@ -162,18 +162,25 @@ pub(crate) fn view(composer: Composer, on: Handlers, theme: &Look) -> Div {
                 .py(px(crate::lattice::GAP))
                 .rounded(px(crate::lattice::size::CARD_RADIUS))
                 .bg(theme.surface)
-                // Always there, so focus never moves the text.
+                // As in the dialogs, the caret alone shows focus; Increase
+                // Contrast adds an outline, and the ring on focus. The width
+                // is always there, so neither moves the text.
                 .border_1()
-                .border_color(match (focused, theme.high) {
-                    (true, _) => theme.ring,
-                    (false, true) => theme.border_strong,
-                    (false, false) => transparent_black(),
-                })
+                .border_color(edge(focused, theme))
                 .when(off, |c| c.opacity(0.55))
                 .children(tray(attachments, remove, theme))
                 .child(div().text_size(px(13.)).child(field.clone()))
                 .child(row),
         )
+}
+
+/// The message box's edge.
+pub(crate) fn edge(focused: bool, theme: &Look) -> Hsla {
+    match (theme.high, focused) {
+        (false, _) => transparent_black(),
+        (true, false) => theme.border_strong,
+        (true, true) => theme.ring,
+    }
 }
 
 /// The main button, as #895 decisions 7 and 9 pick it.
