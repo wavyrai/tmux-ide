@@ -2945,6 +2945,10 @@ export class SessionChannel {
       ? ` ; ${boundedTmuxInteractionAppendCommand(observer!.bufferName, observer!.record)}` +
         ` ; wait-for -S ${observer!.signalChannel}`
       : "";
+    // Keep a text capture (`-e -J`) to flags that cannot fail once "start" is
+    // printed. Its real %error reads like one the program printed: every pane
+    // of the session would freeze until the drain watch closes the channel,
+    // 15 to 60 s later.
     const body =
       `set-option -po -t ${pane.runtimeId} ${INTERNAL_READ_OPERATION_OPTION} ${internalReadMarker}` +
       ` ; ${sentinel("start")}` +
