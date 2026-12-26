@@ -180,9 +180,9 @@ fn a_too_large_session_is_marked_where_its_words_dont_fit(cx: &mut TestAppContex
             assert_eq!(mark.size, size(px(16.), px(16.)), "{at:?}");
             assert!(tree.contains(why), "{at:?}: {tree}");
         }
-        // The windows column says it in words.
+        // The windows column has room for "too many", not for a window's.
         draw(&view, cx, WIDE);
-        assert!(cx.debug_bounds(MARK).is_none());
+        assert_eq!(cx.debug_bounds(MARK).is_some(), panes.1.is_some());
     }
 }
 

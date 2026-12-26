@@ -494,6 +494,39 @@ pub(super) fn with_mock_chats(mut state: browser::State) -> Result<browser::Stat
     Ok(state)
 }
 
+/// `+crowded` (#1028): the mockup's Home where a narrow row has most to say.
+/// A session with more agents than fit, the one that waits listed last, and
+/// two sessions too large to open here.
+pub(super) fn with_mock_crowd(mut state: browser::State) -> Result<browser::State> {
+    let agent = |key: &str, session: &str, name: &str, harness: &str, status: &str| {
+        serde_json::json!({"key": key, "sessionId": session, "paneId": format!("p-{key}"),
+            "name": name, "sessionLabel": "x", "harness": harness, "status": status,
+            "attention": status == "BLOCKED", "available": true})
+    };
+    let mut waits = agent("a5", "$12", "Upload retries", "claude-code", "BLOCKED");
+    waits["chat"] = serde_json::json!({"statusText": "Run pnpm build"});
+    state.home_agents = Some(serde_json::from_value(serde_json::json!({
+    "revision": 1, "phase": "live", "observedSessions": 9, "totalSessions": 9,
+    "truncatedSessions": 0, "truncatedRows": 0, "note": null, "rows": [
+        agent("a1", "$1", "Claude", "claude-code", "WORKING"),
+        agent("a2", "$10", "Codex", "codex", "IDLE"),
+        agent("a3", "$10", "Claude", "claude-code", "DONE"),
+        agent("a4", "$10", "Rate limits", "codex", "BLOCKED"),
+        waits,
+        agent("a6", "$13", "Codex", "codex", "DONE"),
+    ]}))?);
+    for group in state.fleet.iter_mut().flat_map(|fleet| &mut fleet.groups) {
+        for session in &mut group.sessions {
+            match session.name.as_str() {
+                "growth" => session.pane_count = 38,
+                "infra" => (session.pane_count, session.largest_window) = (60, Some(30)),
+                _ => {}
+            }
+        }
+    }
+    Ok(state)
+}
+
 /// `+glyphs`: box drawing, block elements and a powerline prompt under the
 /// shell's output, to see that cells still join at the line height.
 fn write_glyphs(grid: &mut [serde_json::Value], left: usize, top: usize, width: usize) {

@@ -162,7 +162,7 @@ impl SnapshotView {
             })
             .child(toggle)
             .children(home)
-            .child(div().flex_1())
+            .children(sidebar.then(|| div().flex_1()))
             .child(search)
             .child(new_session);
         div()

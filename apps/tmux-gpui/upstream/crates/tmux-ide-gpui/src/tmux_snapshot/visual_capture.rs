@@ -654,6 +654,9 @@ fn capture_theme(cx: &mut VisualTestAppContext, dir: &Path, id: &str) -> Result<
     if mockhome && extras.contains(&"chats") {
         state = mock::with_mock_chats(state)?;
     }
+    if mockhome && extras.contains(&"crowded") {
+        state = mock::with_mock_crowd(state)?;
+    }
     let home_b = extras.contains(&"home-b");
     if home_b {
         let fixture = if extras.contains(&"one") {
@@ -683,6 +686,9 @@ fn capture_theme(cx: &mut VisualTestAppContext, dir: &Path, id: &str) -> Result<
     } else {
         (width, height)
     };
+    // `+h<N>`: the window N pt high (#1028).
+    let high = (extras.iter()).find_map(|extra| extra.strip_prefix('h')?.parse::<f32>().ok());
+    let (height, owner_height) = (high.unwrap_or(height), high.unwrap_or(OWNER_HEIGHT));
     // `+home-empty` is Home with a live catalog and no sessions, `+home-error`
     // with local setup failed, and `+home-warning` with the catalog unavailable.
     for extra in &extras {
@@ -751,8 +757,8 @@ fn capture_theme(cx: &mut VisualTestAppContext, dir: &Path, id: &str) -> Result<
         origin: point(px(-10000.), px(-10000.)),
         // `+w<N>`: the window N px wide, to size a split's panes (#929).
         size: match (owner, super::chat::capture::window_width(&extras)) {
-            (true, Some(wide)) => size(px(wide), px(OWNER_HEIGHT)),
-            (true, None) => size(px(OWNER_WIDTH), px(OWNER_HEIGHT)),
+            (true, Some(wide)) => size(px(wide), px(owner_height)),
+            (true, None) => size(px(OWNER_WIDTH), px(owner_height)),
             (false, Some(wide)) => size(px(wide), px(height)),
             (false, None) => size(px(width), px(height)),
         },
@@ -885,6 +891,7 @@ fn capture_theme(cx: &mut VisualTestAppContext, dir: &Path, id: &str) -> Result<
                     view.terminal_height(),
                 )
                 .ok_or_else(|| anyhow!("owner capture: no fit"))?;
+                eprintln!("{id}: {cols} columns, {rows} rows");
                 let state = std::mem::take(&mut view.browser_state);
                 let state = if mock {
                     mock::with_mock_panes(state, cols.into(), rows.into(), glyphs)?

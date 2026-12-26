@@ -98,11 +98,9 @@ fn fleet_rows_over_the_limit_say_they_are_too_many_to_open() {
         fleet_rows::layout(&session, tracks::Layout::Whole)
     };
     assert_eq!(windowed(60, 24), "3 windows · 60 panes");
-    // A window too large: the session may still open on another one.
-    assert_eq!(
-        windowed(60, 25),
-        "3 windows · 60 panes · a window has more than 24 panes"
-    );
+    // A window too large: the session may still open on another one. The
+    // row's mark says so: the words took three lines of the column (#1028).
+    assert_eq!(windowed(60, 25), "3 windows · 60 panes");
     // The largest window holds every pane: nothing fits.
     assert_eq!(windowed(30, 30), "30 panes · too many");
 }

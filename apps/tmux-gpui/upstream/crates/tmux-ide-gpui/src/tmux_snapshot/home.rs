@@ -356,13 +356,18 @@ impl SnapshotView {
                         .aria_keyshortcuts("Meta+K")
                         .map(|field| {
                             if whole {
-                                field.w(px(BROWSE_WIDTH)).min_w_0()
+                                field
+                                    .w(px(BROWSE_WIDTH))
+                                    .min_w_0()
+                                    .h(px(lattice::size::BUTTON))
+                                    .px(px(lattice::GAP))
                             } else {
-                                field.w(px(lattice::size::BUTTON)).flex_none()
+                                field
+                                    .size(px(lattice::size::ICON_BUTTON))
+                                    .flex_none()
+                                    .justify_center()
                             }
                         })
-                        .h(px(lattice::size::BUTTON))
-                        .px(px(lattice::GAP))
                         .flex()
                         .items_center()
                         .gap(px(lattice::SNUG))

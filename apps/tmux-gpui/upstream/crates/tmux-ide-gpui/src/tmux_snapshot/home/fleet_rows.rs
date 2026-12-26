@@ -99,9 +99,17 @@ impl SnapshotView {
                     .child(crate::sidebar::label_text(&session.name)),
             )
             .children(
-                // Where the windows column doesn't say it (#1028).
+                // Where the windows column doesn't say it (#1028): it has
+                // room only for "too many".
                 too_large(session)
-                    .filter(|_| enabled && tracks.layout != Some(Layout::Whole))
+                    .filter(|_| {
+                        enabled
+                            && (tracks.layout != Some(Layout::Whole)
+                                || browser::window_too_large(
+                                    session.pane_count,
+                                    session.largest_window,
+                                ))
+                    })
                     .map(|why| too_large_mark((index, row), why, &bezel)),
             )
             .when(away, |line| {
@@ -422,23 +430,22 @@ impl SnapshotView {
                                 },
                                 format!("· {said}"),
                             ))
-                            .child(match waits_on {
-                                Some(_) => "· Needs input:",
-                                None => "· Needs input",
-                            }),
+                            .child("· Needs input"),
                     )
                     // A chat names the permission it waits on (#896).
                     .children(waits_on.map(|text| {
                         let id = format!("fleet-session-waits-on-{suffix}");
                         div()
                             .debug_selector(move || id.clone())
+                            // Its colon goes with it, against the words before.
+                            .ml(px(-lattice::TIGHT))
                             // No room of its own: it takes what the rest,
                             // the next agent's chip included, leaves.
                             .flex_1()
                             .min_w_0()
                             .truncate()
                             .font_weight(FontWeight::MEDIUM)
-                            .child(text.to_owned())
+                            .child(format!(": {text}"))
                     }))
                     // Full strength, but tagged when it may be old (#362).
                     .children(may_be_old.then(|| {
@@ -522,8 +529,8 @@ impl SnapshotView {
 
 /// A chip's mark, a chat's badged one included: 12 pt.
 const CHIP_MARK: f32 = 12.;
-/// A chip's least width with its mark and "· Needs input:" whole.
-const ASKS_MIN: f32 = 144.;
+/// A chip's least width with its mark and "· Needs input" whole.
+const ASKS_MIN: f32 = 140.;
 
 /// A needs-input chip's wash and the ink of its words: the attention
 /// colour at 14% over the canvas, and that colour moved only as far as it
@@ -624,7 +631,8 @@ fn too_large_mark(
 
 /// A session's windows and panes; a version 1 daemon reports panes only. A
 /// session over the native pane limit shows its pane count and that it can't
-/// be opened here; selecting it says what to do instead.
+/// be opened here; selecting it says what to do instead. One with a window
+/// too large wears [`too_large_mark`].
 pub(super) fn layout(session: &browser::fleet::Session, shown: Layout) -> String {
     if shown == Layout::Panes {
         return panes(session.pane_count);
@@ -636,18 +644,14 @@ pub(super) fn layout(session: &browser::fleet::Session, shown: Layout) -> String
             browser::TOO_MANY_PANES
         );
     }
-    let layout = match session.window_count {
+    match session.window_count {
         Some(windows) => format!(
             "{} · {}",
             crate::plural::count(windows, "window", "windows"),
             panes(session.pane_count)
         ),
         None => panes(session.pane_count),
-    };
-    if browser::window_too_large(session.pane_count, session.largest_window) {
-        return format!("{layout} · {}", browser::WINDOW_TOO_LARGE);
     }
-    layout
 }
 
 /// When a session was last active, said the way a person would.
