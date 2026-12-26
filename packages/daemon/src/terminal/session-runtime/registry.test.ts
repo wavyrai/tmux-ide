@@ -1526,7 +1526,8 @@ describe("parking through the real owner and channel (perf F2)", () => {
     return { registry, sims, fire };
   }
   const pauses = (sim: SimulatedChannel) =>
-    sim.written.filter((line) => line.includes("refresh-client -A '%1:pause'")).length;
+    // A parked pane alone: the channel's start pauses all its panes in one command.
+    sim.written.filter((line) => line === "refresh-client -A '%1:pause'").length;
   const text = (updates: CanonicalTerminalReplicaUpdate[]) => {
     type State = Parameters<typeof applyTerminalReplicaUpdate>[0];
     let state: State = null;

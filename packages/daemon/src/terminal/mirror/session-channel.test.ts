@@ -144,7 +144,10 @@ async function startedRig(
           atomicInvocationAuthorizations.push(authorized);
           return authorized ? [] : [`tmux-ide-atomic-invoke-rejected-v1:${nonce ?? "invalid"}`];
         }
-        return options.continueReply === "manual" && command.startsWith("refresh-client -A")
+        // The start's pause of every unviewed pane (#1062) is never the test's.
+        return options.continueReply === "manual" &&
+          command.startsWith("refresh-client -A") &&
+          command.split(" -A ").length === 2
           ? null
           : autoReply(command);
       });
@@ -1692,14 +1695,15 @@ describe("flow control", () => {
     }
   });
 
-  it("returns the requested pause when the last frozen subscriber departs", async () => {
+  it("keeps a frozen pane paused when its last subscriber departs (#1062)", async () => {
     const rig = await startedRig();
     const h = rig.channel.subscribePane("pane.alpha", () => {});
     completeSeed(rig, ["a"], "0 0 100 50");
     h.freeze();
+    const from = rig.sim.written.length;
     h.close();
-    expect(rig.sim.written).toContain("refresh-client -A '%1:continue'");
-    expect(rig.channel.flowSnapshot()).toEqual({ backpressured: [], requested: [] });
+    expect(rig.sim.written.slice(from)).not.toContain("refresh-client -A '%1:continue'");
+    expect(rig.channel.flowSnapshot().requested).toContain("pane.alpha");
     await rig.channel.dispose();
   });
 
@@ -3026,6 +3030,11 @@ describe("layout push", () => {
     it("backpressure: a subscriber opens a pane tmux paused", async () => {
       const { rig, started } = await observedRig();
       try {
+        // Within the wait after its last viewer the pane still sends.
+        const left = rig.channel.subscribePane("pane.beta", () => {});
+        completeSeed(rig, ["seed"], "0 0 100 50 0 1 0 0 0 0 0 0 0 1 12");
+        left.close();
+        started.length = 0;
         rig.sim.feedLines("%pause %2");
         rig.channel.subscribePane("pane.beta", () => {});
         expect(started).toEqual([{ pane: "pane.beta", reason: "backpressure" }]);
