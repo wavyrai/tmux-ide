@@ -23,6 +23,10 @@ pub(super) struct Gate {
     /// When the kept catalog is read again because a server in it is away,
     /// and how often it was ([`Gate::recheck_due`]).
     recheck: Option<(Instant, u32)>,
+    /// A list was kept without a lane, and no poll could open one since. The
+    /// actor must not park before one does: nothing else may wake it, as in a
+    /// window in the background (#1081).
+    lane_due: bool,
     /// This Mac runs no tmux server ([`Gate::read_by_clock`]).
     by_clock: bool,
     /// Tests: a change the detached lane takes right after the next read is
@@ -40,7 +44,8 @@ pub(super) struct Gate {
 const RECHECK_FIRST: Duration = Duration::from_secs(5);
 const RECHECK_CAP: Duration = Duration::from_secs(60);
 /// The same without a tmux server on this Mac: nothing else tells Home of a
-/// session started elsewhere, and a read is one loopback request.
+/// session started elsewhere, and a read is at most two loopback requests
+/// (the server list before and after).
 const CLOCK_FIRST: Duration = Duration::from_secs(1);
 const CLOCK_CAP: Duration = Duration::from_secs(5);
 fn online(server: &ServerRegistration) -> bool {
@@ -98,6 +103,7 @@ impl Gate {
     /// before it polls this lane again.
     fn read_by_clock(&mut self) {
         self.by_clock = true;
+        self.lane_due = false;
         self.watch = None;
         self.failure = None;
         self.recovering = false;
@@ -154,6 +160,7 @@ impl Gate {
             self.by_clock = false;
         }
         self.last = Some(snapshot.clone());
+        self.lane_due = self.watch.is_none() && !self.by_clock;
     }
     /// A read completed. The same daemon's catalog becomes the cursor's
     /// base; a different daemon fails the lane.
@@ -218,6 +225,9 @@ impl Gate {
         visible: bool,
         eligible: bool,
     ) -> Result<Option<Notice>, Error> {
+        if eligible || !visible {
+            self.lane_due = false;
+        }
         if !visible {
             self.cancel_read();
             self.watch.take();
@@ -431,6 +441,11 @@ impl Owner {
         let owned = self.0.lock().ok()?;
         owned.catalog.recheck_wait(Instant::now())
     }
+    fn lane_due(&self) -> bool {
+        self.0
+            .lock()
+            .is_ok_and(|owned| !owned.stopped && owned.catalog.lane_due)
+    }
     fn poll_catalog(&self, visible: bool, eligible: bool) -> Result<Option<Notice>, Error> {
         let mut owned = self
             .0
@@ -469,6 +484,11 @@ impl Owner {
     }
 }
 impl Local {
+    /// No wait at all while the next turn's tick can open the lane. During a
+    /// step it cannot; the turn that ends the step asks again.
+    pub(in crate::tmux_snapshot) fn catalog_lane_wait(&self) -> Option<Duration> {
+        (self.stage.is_none() && self.sources.lane_due()).then_some(Duration::ZERO)
+    }
     pub(in crate::tmux_snapshot) fn selected_catalog_tick(&mut self) -> Result<(), Error> {
         let home = self.state.surface == Surface::Home && self.state.home_phase == HomePhase::Live;
         // Card #876: the lane follows what the window shows, not whether it

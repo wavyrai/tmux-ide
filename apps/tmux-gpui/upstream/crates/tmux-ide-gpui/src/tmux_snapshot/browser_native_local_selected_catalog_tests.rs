@@ -241,6 +241,41 @@ fn a_mac_without_a_tmux_server_is_read_by_the_clock_without_a_lane() {
     assert!(gate.watch.is_some(), "no lane for an online server");
 }
 
+/// The actor does not park until a poll could open the lane: a step in flight
+/// keeps that due, and every other poll ends it, so the actor never spins.
+#[test]
+fn a_kept_list_without_a_lane_is_due_until_a_poll_could_open_it() {
+    let source = CatalogSource::Local(PathBuf::from("/nonexistent-selected-watch-fixture"));
+    let mut gate = Gate::default();
+    let list = away(vec![registered(true)]);
+    gate.seed(&list);
+    assert!(gate.lane_due);
+    gate.poll(&source, true, false).unwrap();
+    assert!(gate.lane_due && gate.watch.is_none(), "lost during a step");
+    gate.poll(&source, true, true).unwrap();
+    assert!(!gate.lane_due && gate.watch.is_some());
+    gate.seed(&list);
+    assert!(!gate.lane_due, "it has its lane");
+    // Nothing shows the list, or the lane waits for Home's retry.
+    gate.poll(&source, false, false).unwrap();
+    gate.seed(&list);
+    gate.poll(&source, false, false).unwrap();
+    assert!(!gate.lane_due && gate.watch.is_none());
+    gate.drop_link();
+    gate.seed(&list);
+    gate.poll(&source, true, true).unwrap();
+    assert!(!gate.lane_due && gate.watch.is_none());
+    // Without a tmux server there is no lane to open.
+    let mut empty = away(vec![]);
+    empty.identity = list.identity.clone();
+    gate.seed(&empty);
+    assert!(gate.lane_due);
+    gate.read_by_clock();
+    assert!(!gate.lane_due);
+    gate.seed(&empty);
+    assert!(!gate.lane_due);
+}
+
 /// The count belongs to what is away now, and to a window that shows it.
 #[test]
 fn a_changed_catalog_or_a_hidden_window_starts_the_wait_over() {

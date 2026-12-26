@@ -8,7 +8,7 @@ use std::{
     os::unix::fs::{OpenOptionsExt, PermissionsExt},
     sync::{
         Arc,
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        atomic::{AtomicU64, Ordering},
     },
 };
 
@@ -22,8 +22,8 @@ struct Daemon {
     writes: Arc<AtomicU64>,
     /// How often its servers were listed.
     lists: Arc<AtomicU64>,
-    /// A tmux server with one session is there.
-    online: Arc<AtomicBool>,
+    /// The sessions on its tmux server; without one there is no server.
+    online: Arc<AtomicU64>,
 }
 impl Daemon {
     fn start() -> Self {
@@ -51,7 +51,7 @@ impl Daemon {
             "registry": {"version": 1, "machines": []},
         });
         let (writes, lists) = (Arc::new(AtomicU64::new(0)), Arc::new(AtomicU64::new(0)));
-        let online = Arc::new(AtomicBool::new(false));
+        let online = Arc::new(AtomicU64::new(0));
         let (wrote, listed, there) = (writes.clone(), lists.clone(), online.clone());
         std::thread::spawn(move || {
             let deadline = Instant::now() + Duration::from_secs(60);
@@ -64,7 +64,7 @@ impl Daemon {
                     (identity.clone(), proof.to_string(), machines.to_string());
                 let (wrote, listed, there) = (wrote.clone(), listed.clone(), there.clone());
                 std::thread::spawn(move || {
-                    connection(socket, &identity, |method, path| {
+                    connection(socket, &identity, &there, |method, path| {
                         if method != "GET" {
                             wrote.fetch_add(1, Ordering::SeqCst);
                         }
@@ -72,7 +72,7 @@ impl Daemon {
                             "/identity" => proof.clone(),
                             "/api/v1/tmux-servers" => {
                                 listed.fetch_add(1, Ordering::SeqCst);
-                                let (state, generation) = if there.load(Ordering::SeqCst) {
+                                let (state, generation) = if there.load(Ordering::SeqCst) > 0 {
                                     ("online", Some(GENERATION))
                                 } else {
                                     ("offline", None)
@@ -87,11 +87,13 @@ impl Daemon {
                             path if path.contains("/sessions?") => serde_json::json!({
                                 "version": 1,
                                 "server": {"serverId": SERVER, "generation": GENERATION},
-                                "sessions": [{
-                                    "liveSessionId": "live-session.01234567890123456789",
-                                    "sessionName": "elsewhere", "workspaceName": null,
-                                    "paneCount": 1,
-                                }],
+                                "sessions": (0..there.load(Ordering::SeqCst))
+                                    .map(|n| serde_json::json!({
+                                        "liveSessionId": format!("live-session.{n:020}"),
+                                        "sessionName": format!("elsewhere-{n}"),
+                                        "workspaceName": null, "paneCount": 1,
+                                    }))
+                                    .collect::<Vec<_>>(),
                             })
                             .to_string(),
                             _ => return None,
@@ -120,10 +122,12 @@ impl Daemon {
 }
 /// One connection: requests answered by `answer`, or the events socket. A
 /// real daemon without a tmux server says hello there and never acknowledges
-/// what the app asked for (2.9.33).
+/// what the app asked for (2.9.33). With one it does, and says when its
+/// sessions change.
 fn connection(
     mut socket: TcpStream,
     identity: &serde_json::Value,
+    online: &AtomicU64,
     answer: impl Fn(&str, &str) -> Option<String>,
 ) {
     socket.set_nonblocking(false).unwrap();
@@ -140,7 +144,25 @@ fn connection(
             };
             let hello = serde_json::json!({"type": "hello", "daemon": identity, "sessions": [], "eventSequence": 0});
             let _ = events.send(tungstenite::Message::Text(hello.to_string().into()));
-            std::thread::sleep(Duration::from_secs(60));
+            let mut known = online.load(Ordering::SeqCst);
+            if known == 0 {
+                std::thread::sleep(Duration::from_secs(60));
+                return;
+            }
+            let _ = events.read();
+            let ack = serde_json::json!({"type": "resource.interests-ack", "interestRevision": 1, "sequence": 0, "unavailableInterests": []});
+            let _ = events.send(tungstenite::Message::Text(ack.to_string().into()));
+            let mut sequence = 0;
+            let end = Instant::now() + Duration::from_secs(60);
+            while Instant::now() < end {
+                let now = online.load(Ordering::SeqCst);
+                if std::mem::replace(&mut known, now) != now {
+                    sequence += 1;
+                    let change = serde_json::json!({"type": "resource.changed", "sequence": sequence, "resource": "fleet-catalog", "workspaceName": null, "revision": sequence, "causeOperationId": null});
+                    let _ = events.send(tungstenite::Message::Text(change.to_string().into()));
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
             return;
         }
         let mut head = Vec::new();
@@ -619,9 +641,10 @@ fn offered(state: &State) -> bool {
     state.home_phase == HomePhase::Live && state.local_session_create.is_some()
 }
 /// Opened in the background, then twice brought to the front and left for
-/// longer than the events socket waits for its daemon; then a session is
-/// started elsewhere while the window is in the background.
-fn journey(record: PathBuf, start_elsewhere: impl FnOnce()) {
+/// longer than the events socket waits for its daemon; then two sessions are
+/// started elsewhere while the window is in the background. The timed read
+/// finds the first; the second comes by the events lane.
+fn journey(record: PathBuf, start_elsewhere: impl Fn(usize)) {
     let (bridge, owner) = start(record, Default::default()).unwrap();
     let mut window = Window {
         bridge,
@@ -651,35 +674,63 @@ fn journey(record: PathBuf, start_elsewhere: impl FnOnce()) {
     window.until("offered again", 12, offered);
     window.focus(false);
     window.until("live after focus was lost again", 20, empty);
-    start_elsewhere();
-    let started = Instant::now();
-    window.until("a session started elsewhere", 7, |state| {
-        state.home_phase == HomePhase::Live && state.sessions.len() == 1
-    });
-    eprintln!("shown after {} ms", started.elapsed().as_millis());
+    for count in 1..=2 {
+        start_elsewhere(count);
+        let started = Instant::now();
+        window.until(&format!("session {count} started elsewhere"), 7, |state| {
+            state.home_phase == HomePhase::Live && state.sessions.len() == count
+        });
+        eprintln!("{count} shown after {} ms", started.elapsed().as_millis());
+        window.stays(8);
+    }
     owner.shutdown().unwrap();
 }
 #[test]
 fn a_window_that_comes_and_goes_offers_a_first_session_and_never_creates_one() {
     let daemon = Daemon::start();
     let (lists, online) = (daemon.lists.clone(), daemon.online.clone());
-    journey(daemon.record(), move || {
+    journey(daemon.record(), move |count| {
         // At most one read every five seconds once the wait has grown, a few
         // before that, and one for each question.
         let read = lists.load(Ordering::SeqCst);
         assert!((5..=25).contains(&read), "{read} reads");
-        online.store(true, Ordering::SeqCst);
+        online.store(count as u64, Ordering::SeqCst);
     });
     assert_eq!(daemon.writes.load(Ordering::SeqCst), 0);
 }
-/// The same on a real daemon. Runs only on the private tmux server of its
+/// A window that opens in the background and stays there hears of each new
+/// session, whether or not a tmux server ran when it opened.
+#[test]
+fn a_window_that_stays_in_the_background_hears_of_every_session() {
+    for before in [0, 1] {
+        let daemon = Daemon::start();
+        daemon.online.store(before, Ordering::SeqCst);
+        let (bridge, owner) = start(daemon.record(), Default::default()).unwrap();
+        let mut window = Window {
+            bridge,
+            revision: 0,
+        };
+        window.focus(false);
+        for count in before..=before + 2 {
+            daemon.online.store(count, Ordering::SeqCst);
+            window.until(&format!("{count} sessions, {before} before"), 10, |state| {
+                state.home_phase == HomePhase::Live && state.sessions.len() as u64 == count
+            });
+            // Long enough for whatever still runs to end.
+            window.stays(2);
+        }
+        owner.shutdown().unwrap();
+    }
+}
+/// The same journey on a real daemon. Runs only on the private tmux server of its
 /// harness (`native-home-requests-smoke.mjs`, SMOKE_TEST, SMOKE_NO_TMUX=1).
 #[test]
 #[ignore = "requires an owned scratch daemon and tmux server"]
 fn live_window_without_a_tmux_server_comes_and_goes() {
     let record = std::env::var_os("TMUX_IDE_TEST_DAEMON_RECORD").unwrap();
-    journey(record.into(), || {
-        scratch_tmux(&["-f", "/dev/null", "new-session", "-d", "-s", "elsewhere"]);
+    journey(record.into(), |count| {
+        let name = format!("elsewhere-{count}");
+        scratch_tmux(&["-f", "/dev/null", "new-session", "-d", "-s", &name]);
     });
 }
 /// The scratch server's own tmux, never the default one.

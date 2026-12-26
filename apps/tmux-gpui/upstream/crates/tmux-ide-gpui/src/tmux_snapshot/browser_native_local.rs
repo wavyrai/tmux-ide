@@ -762,6 +762,7 @@ impl Local {
                 .chain(self.empty_open_wait())
                 .chain(self.sign_in_wait())
                 .chain(self.sources.catalog_recheck_wait())
+                .chain(self.catalog_lane_wait())
                 .chain(self.agents.wait())
                 .min()
             {
