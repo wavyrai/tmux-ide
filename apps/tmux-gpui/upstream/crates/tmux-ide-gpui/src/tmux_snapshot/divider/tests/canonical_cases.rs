@@ -244,9 +244,18 @@ fn a_published_layout_draws_a_resize_handle_on_the_gutter(cx: &mut TestAppContex
     let start = view.read_with(cx, |view, _| {
         let origin = view.input_geometry.unwrap().0.origin;
         let layout = view.card_layout(view.input_cell_width.unwrap()).unwrap();
-        let gutter = layout.gutter(Axis::Cols, 5, 0, 9);
-        assert_eq!(handle, Bounds::new(origin + gutter.origin, gutter.size));
-        origin + gutter.center()
+        let grab = layout.grab(Axis::Cols, 5, 0, 9);
+        assert_eq!(handle, Bounds::new(origin + grab.origin, grab.size));
+        // 12 pt to grab (#1028), none of it over a pane's cells.
+        assert_eq!(grab.size.width, px(12.));
+        assert!(
+            layout
+                .regions
+                .iter()
+                .all(|r| !layout.content(r).intersects(&grab))
+        );
+        // Off the gutter itself, near the grab area's edge.
+        origin + grab.center() - point(px(5.), px(0.))
     });
     let palette = cx.update(|_, cx| crate::tmux_snapshot::design::palette(&view.read(cx).theme()));
     for (axis, cursor) in [

@@ -439,7 +439,7 @@ impl SnapshotView {
                 false => shell.w(rect.size.width),
             })
             .map(|shell| match place.bottom {
-                true => shell.bottom(px(super::pane_cards::V_PAD)),
+                true => shell.bottom(px(super::pane_cards::BOTTOM_PAD)),
                 false => shell.h(rect.size.height),
             })
             .overflow_hidden()

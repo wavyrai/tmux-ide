@@ -397,7 +397,7 @@ impl SnapshotView {
                     } else {
                         s.edge
                     };
-                    let rect = layout.gutter(s.axis, edge, s.start, s.span);
+                    let rect = layout.grab(s.axis, edge, s.start, s.span);
                     handle(&super::design::palette(&self.theme()), s.axis, false)
                         .id(("pane-card-divider", i))
                         .debug_selector(|| "pane-card-divider".into())
@@ -550,9 +550,10 @@ impl SnapshotView {
             return false;
         }
         let logical = if let Some(layout) = self.card_layout(width) {
-            let Some(split) = splits(&self.browser_state).into_iter().find(|s| {
+            // Where two dividers meet the last is on top, as they are drawn.
+            let Some(split) = splits(&self.browser_state).into_iter().rfind(|s| {
                 layout
-                    .gutter(s.axis, s.edge, s.start, s.span)
+                    .grab(s.axis, s.edge, s.start, s.span)
                     .contains(&(position - bounds.origin))
             }) else {
                 return false;

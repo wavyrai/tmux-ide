@@ -239,17 +239,6 @@ tmux_snapshot/pane_actions/menu_render.rs
   1 .p(px(MENU_PAD))
   1 const MENU_PAD = 4.
 
-tmux_snapshot/pane_cards.rs
-  1 const GAP = 10.
-  1 const PAD = 10.
-  1 const V_PAD = 4.
-
-tmux_snapshot/pane_chrome.rs
-  1 .gap(px(7.))
-  1 .pr(px(action_width(header, width) + if self.header_mode_visible(header, width) { MODE_WIDTH + 2. } else { 2. }))
-  1 .px(px(if self.card_layout(width).is_some() { super::pane_cards::PAD } else { width.min(4.) }))
-  1 const ACTS_PAD = 6.
-
 tmux_snapshot/pane_close.rs
   3 .gap(px(8.))
   1 .mt(px(1.))

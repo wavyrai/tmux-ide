@@ -30,10 +30,10 @@ fn direct_expand_uses_current_target_and_close_requires_confirmation(cx: &mut Te
         window.draw(cx).clear(cx);
     });
     // The card hangs 6 pt under the close button, trailing edges aligned:
-    // the 22 pt button sits centred in its 24 pt slot (c1, #746 v3).
+    // the button is 24 pt, centred in the 36 pt header (c1, #1028).
     let card = cx.debug_bounds("pane-close-card").unwrap();
-    assert_eq!(card.right(), close.right() - px(1.));
-    assert_eq!(card.top(), close.top() + px(6. + 22. + 6.));
+    assert_eq!(card.right(), close.right());
+    assert_eq!(card.top(), close.top() + px(6. + 24. + 6.));
     assert_eq!(card.size.width, px(300.));
     // No scrim and no palette.
     view.read_with(cx, |view, _| assert!(view.picker.is_none()));
@@ -149,7 +149,7 @@ fn pane_titles_sit_flat_in_the_header_with_or_without_focus(cx: &mut TestAppCont
 }
 
 #[gpui::test]
-fn header_buttons_split_right_split_down_zoom_close_edge_to_edge(cx: &mut TestAppContext) {
+fn header_buttons_split_right_split_down_zoom_close_2_apart(cx: &mut TestAppContext) {
     let (sender, receiver) = mpsc::sync_channel(64);
     let (view, cx) = cx.add_window_view(|window, cx| header_view(window, cx, sender));
     cx.simulate_resize(size(px(900.), px(700.)));
@@ -174,13 +174,13 @@ fn header_buttons_split_right_split_down_zoom_close_edge_to_edge(cx: &mut TestAp
         buttons.push(cx.debug_bounds(selector).unwrap());
     }
     for pair in buttons.windows(2) {
-        assert_eq!(pair[0].right(), pair[1].left());
+        assert_eq!(pair[1].left() - pair[0].right(), px(2.));
         assert_eq!(pair[0].size, pair[1].size);
     }
     let header = cx.debug_bounds("pane-card-header:pane-a").unwrap();
-    // #746 v3: 24 pt slots, the last 6 pt in from the card's edge.
+    // #1028: 24 pt buttons, the last 6 pt in from the card's edge.
     assert_eq!(buttons[0].size.width, px(24.));
-    // Each slot holds a 22 pt button, centred.
+    // The square a press fills is the button's own.
     for selector in [
         "pane-split-right-glyph:pane-a",
         "pane-split-down-glyph:pane-a",
@@ -188,7 +188,7 @@ fn header_buttons_split_right_split_down_zoom_close_edge_to_edge(cx: &mut TestAp
         "pane-close-glyph:pane-a",
     ] {
         let glyph = cx.debug_bounds(selector).unwrap();
-        assert_eq!(glyph.size, size(px(22.), px(22.)), "{selector}");
+        assert_eq!(glyph.size, size(px(24.), px(24.)), "{selector}");
     }
     let glyph = cx.debug_bounds("pane-close-glyph:pane-a").unwrap();
     assert_eq!(glyph.center(), buttons[3].center());

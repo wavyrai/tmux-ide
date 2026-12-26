@@ -138,8 +138,8 @@ pub(in crate::tmux_snapshot) fn card_border(
         .map_or(palette.border, |value| rgb(value).into())
 }
 impl Layout {
-    /// Each pane's opaque card under its cells, on Bezel's panel radius and
-    /// hairline border, sized to the canvas `bounds` it paints in.
+    /// Each pane's opaque card under its cells, on the approved panel corner
+    /// and Bezel's hairline border, sized to the canvas `bounds` it paints in.
     pub fn paint_cards(
         &self,
         bounds: Bounds<Pixels>,
@@ -162,7 +162,7 @@ impl Layout {
             painted::record(&r.id, card, fill);
             window.paint_quad(quad(
                 card,
-                px(bezel_theme::Theme::panel_radius()),
+                px(lattice::size::PANEL_RADIUS),
                 fill,
                 px(1.),
                 border,

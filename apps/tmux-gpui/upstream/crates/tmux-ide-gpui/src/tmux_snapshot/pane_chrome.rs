@@ -28,6 +28,7 @@ pub(super) fn selected_title(state: &State) -> Option<String> {
 mod tests;
 
 use super::{SnapshotView, browser_ui::Selection, hit_regions};
+use crate::lattice;
 use gpui::{prelude::*, *};
 #[cfg(test)]
 use std::sync::Arc;
@@ -53,12 +54,13 @@ use buttons::BUTTONS;
 use buttons::TITLE_HINT;
 #[cfg(test)]
 use buttons::{button_a11y, face};
-/// One header button's hit area. The buttons sit edge to edge at the
-/// header's right end: split right, split down, zoom, close (#746 v3: 24 pt
-/// slots holding a 22 pt button).
-const SLOT: f32 = 24.;
+/// One header button's hit area. The buttons sit at the header's right end:
+/// split right, split down, zoom, close (#1028).
+const SLOT: f32 = lattice::size::PANE_BUTTON;
+/// Between two buttons.
+const SLOT_GAP: f32 = lattice::NUDGE;
 /// The room after the last button, before the card's right edge.
-const ACTS_PAD: f32 = 6.;
+const ACTS_PAD: f32 = lattice::SNUG;
 /// Where each button sits, counted in slots from the header's right edge.
 fn slot(intent: HeaderIntent) -> f32 {
     match intent {
@@ -69,6 +71,10 @@ fn slot(intent: HeaderIntent) -> f32 {
         HeaderIntent::Menu => 0.,
     }
 }
+/// The width of the last `count` buttons and the room after them.
+fn slots_width(count: f32) -> f32 {
+    count * SLOT + (count - 1.) * SLOT_GAP + ACTS_PAD
+}
 /// The width the header's buttons take. A narrow pane keeps zoom and close
 /// and drops the splits first, so its title keeps the room it needs.
 fn action_width(header: &Header, width: f32) -> f32 {
@@ -76,9 +82,9 @@ fn action_width(header: &Header, width: f32) -> f32 {
     if !header.is_finite() {
         0.
     } else if header >= 240. {
-        4. * SLOT + ACTS_PAD
+        slots_width(4.)
     } else if header >= 160. {
-        2. * SLOT + ACTS_PAD
+        slots_width(2.)
     } else {
         0.
     }
@@ -691,13 +697,13 @@ impl SnapshotView {
             .px(px(if self.card_layout(width).is_some() {
                 super::pane_cards::PAD
             } else {
-                width.min(4.)
+                lattice::TIGHT
             }))
             .pr(px(action_width(header, width)
                 + if self.header_mode_visible(header, width) {
-                    MODE_WIDTH + 2.
+                    MODE_WIDTH + lattice::NUDGE
                 } else {
-                    2.
+                    lattice::NUDGE
                 }))
             .when(self.card_layout(width).is_none(), |label| {
                 label.bg(super::design::palette(&theme).terminal_bg)
@@ -707,7 +713,7 @@ impl SnapshotView {
             .font_weight(title_weight(selected))
             .flex()
             .items_center()
-            .gap(px(7.))
+            .gap(px(lattice::GAP))
             .child(browser_icon::element(
                 browser_icon,
                 icon,

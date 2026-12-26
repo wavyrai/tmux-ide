@@ -67,7 +67,7 @@ fn a_reader_follows_the_window_on_every_frame_of_a_resize(cx: &mut TestAppContex
         let canvas = card(cx);
         assert_eq!(
             reader.bottom(),
-            canvas.bottom() - px(crate::tmux_snapshot::pane_cards::V_PAD),
+            canvas.bottom() - px(crate::tmux_snapshot::pane_cards::BOTTOM_PAD),
             "{height}: the reader lags the window ({reader:?} in {canvas:?})"
         );
     }

@@ -16,7 +16,7 @@ use std::collections::BTreeMap;
 /// - The empty room at the bottom of Home's page, 64: Bezel's own.
 /// - Inside Bezel's text fields, warning strips, key caps and menu rows, 5, 6,
 ///   7 and 10: Bezel's own, fixed there.
-const EXCEPTIONS: [(&str, &str, usize, &str); 9] = [
+const EXCEPTIONS: [(&str, &str, usize, &str); 10] = [
     (
         "tmux_snapshot/sidebar/footer.rs",
         "const CAPSULE_PAD = 2.",
@@ -52,6 +52,13 @@ const EXCEPTIONS: [(&str, &str, usize, &str); 9] = [
         ".pt(px(crate::titlebar::row_inset(height)))",
         1,
         "centring, not spacing: the row on the traffic lights' line",
+    ),
+    (
+        "tmux_snapshot/pane_chrome.rs",
+        ".pr(px(action_width(header, width) + if self.header_mode_visible(header, width) \
+         { MODE_WIDTH + lattice::NUDGE } else { lattice::NUDGE }))",
+        1,
+        "computed: the width of the buttons the title must not run under",
     ),
     (
         "chat_kit/composer.rs",

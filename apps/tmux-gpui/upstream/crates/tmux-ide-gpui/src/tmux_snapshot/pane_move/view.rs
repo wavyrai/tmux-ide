@@ -498,7 +498,7 @@ fn placed(bounds: Bounds<Pixels>) -> Div {
         .top(bounds.origin.y)
         .w(bounds.size.width)
         .h(bounds.size.height)
-        .rounded(px(bezel_theme::Theme::panel_radius()))
+        .rounded(px(crate::lattice::size::PANEL_RADIUS))
 }
 
 fn chip(text: String, palette: &bezel_theme::Theme) -> AnyElement {

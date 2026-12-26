@@ -1,10 +1,15 @@
 //! Pixel-only chrome around unchanged terminal cells. All consumers share this map.
 use super::{SnapshotView, hit_regions::Region};
+use crate::lattice;
 use gpui::{Bounds, Pixels, Point, Size, point, px, size};
-pub(super) const PAD: f32 = 10.;
-pub(super) const V_PAD: f32 = 4.;
-pub(super) const HEADER: f32 = 34.;
-pub(super) const GAP: f32 = 10.;
+pub(super) const PAD: f32 = lattice::GAP;
+/// Between the header and the first row; the header holds the rest.
+pub(super) const TOP_PAD: f32 = lattice::TIGHT;
+pub(super) const BOTTOM_PAD: f32 = lattice::GAP;
+pub(super) const HEADER: f32 = lattice::size::PANE_HEADER;
+pub(super) const GAP: f32 = lattice::GAP;
+/// What a card adds to its rows' height.
+const CHROME: f32 = HEADER + TOP_PAD + BOTTOM_PAD;
 #[derive(Clone)]
 pub(super) struct Layout {
     pub regions: Vec<Region>,
@@ -78,7 +83,7 @@ impl Layout {
         if axis {
             2. * PAD + GAP - self.width
         } else {
-            HEADER + 2. * V_PAD + GAP - self.height
+            CHROME + GAP - self.height
         }
     }
     fn shift(&self, value: u16, axis: bool) -> f32 {
@@ -93,18 +98,17 @@ impl Layout {
     pub fn origin(&self, r: &Region) -> Point<Pixels> {
         point(
             px(f32::from(r.left) * self.width + self.shift(r.left, true) + PAD),
-            px(f32::from(r.top) * self.height + self.shift(r.top, false) + HEADER + V_PAD),
+            px(f32::from(r.top) * self.height + self.shift(r.top, false) + HEADER + TOP_PAD),
         )
     }
     pub fn card(&self, r: &Region) -> Bounds<Pixels> {
-        let origin = self.origin(r) - point(px(PAD), px(HEADER + V_PAD));
+        let origin = self.origin(r) - point(px(PAD), px(HEADER + TOP_PAD));
         let right = f32::from(r.left + r.width) * self.width
             + self.shift(r.left + r.width, true)
             + 2. * PAD;
         let bottom = f32::from(r.top + r.height) * self.height
             + self.shift(r.top + r.height, false)
-            + HEADER
-            + 2. * V_PAD;
+            + CHROME;
         Bounds::new(origin, size(px(right) - origin.x, px(bottom) - origin.y))
     }
     /// The card as painted in a canvas of `canvas` size. The part of a row or
@@ -152,22 +156,42 @@ impl Layout {
             let y = f32::from(start) * self.height + self.shift(start, false);
             let end = f32::from(start + span) * self.height
                 + self.shift(start + span, false)
-                + HEADER
-                + 2. * V_PAD;
+                + CHROME;
             Bounds::new(point(px(x), px(y)), size(px(GAP), px(end - y)))
         } else {
             let x = f32::from(start) * self.width + self.shift(start, true);
-            let y = f32::from(edge) * self.height + self.shift(edge, false) + HEADER + 2. * V_PAD;
+            let y = f32::from(edge) * self.height + self.shift(edge, false) + CHROME;
             let end =
                 f32::from(start + span) * self.width + self.shift(start + span, true) + 2. * PAD;
             Bounds::new(point(px(x), px(y)), size(px(end - x), px(GAP)))
         }
     }
+    /// Where a press takes the divider: the gutter and a little of the
+    /// card on each side. That stays inside the cards' padding, so it never
+    /// covers a terminal cell.
+    pub fn grab(
+        &self,
+        axis: super::divider::Axis,
+        edge: u16,
+        start: u16,
+        span: u16,
+    ) -> Bounds<Pixels> {
+        let mut rect = self.gutter(axis, edge, start, span);
+        let reach = px((lattice::size::DIVIDER_GRAB - GAP) / 2.);
+        if axis == super::divider::Axis::Cols {
+            rect.origin.x -= reach;
+            rect.size.width += 2. * reach;
+        } else {
+            rect.origin.y -= reach;
+            rect.size.height += 2. * reach;
+        }
+        rect
+    }
     pub fn overhead(&self) -> Size<Pixels> {
         size(
             px(2. * PAD + self.x.len() as f32 * self.extra(true)),
             px(
-                HEADER + 2. * V_PAD + self.y.len() as f32 * self.extra(false)
+                CHROME + self.y.len() as f32 * self.extra(false)
                     - self.removed_rows.len() as f32 * self.height,
             ),
         )
