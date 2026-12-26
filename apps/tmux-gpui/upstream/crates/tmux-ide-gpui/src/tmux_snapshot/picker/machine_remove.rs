@@ -1,4 +1,4 @@
-use super::super::controls::{self, ButtonStyle, Icon};
+use super::super::controls::{self, ButtonStyle};
 use super::*;
 use bezel_ui::widgets::Status;
 pub(super) struct Confirmation {
@@ -206,7 +206,7 @@ impl SnapshotView {
                     .max_w_full()
                     .flex()
                     .flex_col()
-                    .gap(px(crate::lattice::INSET))
+                    .gap(px(crate::lattice::BLOCK))
                     .child(bezel_ui::popover::dialog_title(
                         &super::super::design::palette(&theme),
                         "Remove saved machine",
@@ -214,14 +214,17 @@ impl SnapshotView {
                     .child(
                         div()
                             .min_w_0()
-                            .truncate()
-                            .child(captured.profile.label.clone()),
-                    )
-                    .child(
-                        div()
-                            .min_w_0()
-                            .truncate()
-                            .child(captured.profile.ssh_target.clone()),
+                            .flex()
+                            .flex_col()
+                            .gap(px(crate::lattice::TIGHT))
+                            .child(div().truncate().child(captured.profile.label.clone()))
+                            .child(
+                                super::super::design::dialog_note(
+                                    &theme,
+                                    captured.profile.ssh_target.clone(),
+                                )
+                                .truncate(),
+                            ),
                     )
                     .child(
                         if captured.submitted && !removed && registry.is_none_or(|r| !r.pending) {
@@ -258,11 +261,10 @@ impl SnapshotView {
                             .justify_end()
                             .gap(px(crate::lattice::GAP))
                             .child(
-                                controls::action_button(
+                                controls::text_button(
                                     "machine-remove-cancel",
-                                    Some(if removed { "Done" } else { "Cancel" }),
+                                    if removed { "Done" } else { "Cancel" },
                                     "Close dialog",
-                                    Icon::Close,
                                     ButtonStyle::Quiet,
                                     &theme,
                                 )
@@ -286,11 +288,10 @@ impl SnapshotView {
                             )
                             .when(!captured.submitted, |d| {
                                 d.child(
-                                    controls::action_button(
+                                    controls::text_button(
                                         "machine-remove-confirm",
-                                        Some("Remove saved connection"),
                                         "Remove saved connection",
-                                        Icon::Trash,
+                                        "Remove saved connection",
                                         ButtonStyle::Destructive,
                                         &theme,
                                     )

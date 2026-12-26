@@ -4,15 +4,18 @@ use super::{SnapshotView, browser};
 use crate::tmux_snapshot::pane_actions::Target;
 use gpui::*;
 
-/// The close-pane card on the selected pane, its rename panel, the address
-/// panel of `+browser`'s pane, the theme list, and a saved machine's list,
-/// form and removal.
-const DIALOGS: [&str; 7] = [
+/// The close-pane card on the selected pane, its rename panel and menu, the
+/// New agent form, the address panel of `+browser`'s pane, the theme list, and the machine
+/// dialogs: add, list, edit and remove.
+const DIALOGS: [&str; 10] = [
     "closing",
     "rename",
+    "pane-menu",
+    "new-agent",
     "address",
     "themes",
     "machines",
+    "machine-add",
     "machine-edit",
     "machine-remove",
 ];
@@ -47,6 +50,7 @@ pub(super) fn open(
                 view.open_pane_actions(window, cx);
                 view.edit_pane_name(window, cx);
             }
+            "pane-menu" => view.open_pane_actions(window, cx),
             "address" => {
                 let pane = view.browser_state.browser_controls.keys().next().cloned();
                 if let Some(pane) = pane {

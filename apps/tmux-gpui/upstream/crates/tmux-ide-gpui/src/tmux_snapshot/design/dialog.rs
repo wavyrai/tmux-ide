@@ -38,3 +38,52 @@ pub(in crate::tmux_snapshot) fn dialog_strip(strip: Div) -> Div {
         .min_w_0()
         .w_full()
 }
+
+/// A form's field under its label: closer to it than to what comes next.
+pub(in crate::tmux_snapshot) fn form_field(label: &'static str, field: impl IntoElement) -> Div {
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap(px(crate::lattice::GAP))
+        .child(label)
+        .child(field)
+}
+
+/// A dialog's explanation, in the muted ink that still reads at 4.5:1.
+pub(in crate::tmux_snapshot) fn dialog_note(theme: &Theme, words: impl Into<SharedString>) -> Div {
+    bezel_ui::popover::dialog_body(&palette(theme), words).text_color(super::dialog_muted(theme))
+}
+
+/// Bezel's menu row, whose highlight is a fill alone, as in the sidebar; its
+/// outline stays with Increase Contrast (#1028).
+pub(in crate::tmux_snapshot) fn menu_row(
+    bezel: &bezel_theme::Theme,
+    lit: bool,
+    contrast: crate::contrast::Contrast,
+) -> Div {
+    let row = bezel_ui::popover::menu_row(bezel, lit, None);
+    match contrast {
+        crate::contrast::Contrast::High => row,
+        _ => row.shadow(Vec::new()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::contrast::Contrast;
+    use core::prelude::v1::test;
+
+    #[test]
+    fn a_lit_menu_row_is_outlined_only_under_increase_contrast() {
+        let bezel = palette(&Theme::default());
+        let outline = |contrast| {
+            let mut row = menu_row(&bezel, true, contrast);
+            assert!(row.style().background.is_some());
+            row.style().box_shadow.clone().unwrap_or_default().len()
+        };
+        assert_eq!(outline(Contrast::Standard), 0);
+        assert!(outline(Contrast::High) > 0);
+    }
+}

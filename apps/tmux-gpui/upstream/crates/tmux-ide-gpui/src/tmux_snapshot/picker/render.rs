@@ -81,11 +81,18 @@ impl SnapshotView {
                             .w((viewport.width - px(24.))
                                 .max(px(0.))
                                 .min(px(if pane_scope { 360. } else { 560. })))
-                            .h(
-                                (viewport.height - (viewport.height / 6.).min(px(80.)) - px(48.))
-                                    .max(px(0.))
-                                    .min(px(content_height)),
-                            )
+                            .map(|card| {
+                                let room = (viewport.height
+                                    - (viewport.height / 6.).min(px(80.))
+                                    - px(48.))
+                                .max(px(0.));
+                                // A form is as tall as it is; a list keeps its height.
+                                if self.picker.as_ref().is_some_and(|p| p.agent.is_some()) {
+                                    card.self_start().max_h(room)
+                                } else {
+                                    card.h(room.min(px(content_height)))
+                                }
+                            })
                             .occlude()
                             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                             .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
@@ -303,7 +310,7 @@ impl SnapshotView {
                 _ => label,
             };
             list = list.child(
-                bezel_ui::popover::menu_row(&bezel, index == picker.selected, None)
+                super::super::design::menu_row(&bezel, index == picker.selected, theme.contrast)
                     .id(("picker-row", index))
         .role(if enabled && !picker.mode.is_reference() { Role::Button } else { Role::Label })
                     .when(!enabled && !picker.mode.is_reference() && picker.mode != Mode::Plugins, |row| row.aria_description("Unavailable"))

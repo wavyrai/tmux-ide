@@ -1,5 +1,5 @@
 //! Local-registry form. Identity and environment pin are never editable fields.
-use super::super::controls::{self, ButtonStyle, Icon};
+use super::super::controls::{self, ButtonStyle};
 use super::*;
 use bezel_ui::widgets::Status;
 pub(super) struct Form {
@@ -267,25 +267,31 @@ impl SnapshotView {
                     .debug_selector(|| "machine-edit-dialog".into())
                     .flex()
                     .flex_col()
-                    .gap(px(crate::lattice::INSET))
+                    .gap(px(crate::lattice::BLOCK))
                     .child(bezel_ui::popover::dialog_title(
                         &super::super::design::palette(&theme),
                         "Edit saved machine",
                     ))
-                    .child("Label")
-                    .child(form.label.clone())
-                    .child("SSH target")
-                    .child(form.target.clone())
+                    .child(super::super::design::form_field(
+                        "Label",
+                        form.label.clone(),
+                    ))
+                    .child(super::super::design::form_field(
+                        "SSH target",
+                        form.target.clone(),
+                    ))
                     .child(
-                        div()
+                        super::super::design::dialog_note(&theme, status)
+                            .children(super::super::design::ink_probe(|| {
+                                "dialog-body-machine-edit".into()
+                            }))
                             .debug_selector(move || {
                                 if saved {
                                     "machine-edit-saved".into()
                                 } else {
                                     "machine-edit-unconfirmed".into()
                                 }
-                            })
-                            .child(status),
+                            }),
                     )
                     .children(picker.error.map(|error| {
                         super::super::design::dialog_strip(
@@ -313,11 +319,10 @@ impl SnapshotView {
                             .justify_end()
                             .gap(px(crate::lattice::GAP))
                             .child(
-                                controls::action_button(
+                                controls::text_button(
                                     "machine-edit-cancel",
-                                    Some(if saved { "Done" } else { "Cancel" }),
+                                    if saved { "Done" } else { "Cancel" },
                                     "Close dialog",
-                                    Icon::Close,
                                     ButtonStyle::Quiet,
                                     &theme,
                                 )
@@ -341,11 +346,10 @@ impl SnapshotView {
                             )
                             .when(form.submitted.is_none(), |d| {
                                 d.child(
-                                    controls::action_button(
+                                    controls::text_button(
                                         "machine-edit-save",
-                                        Some("Save changes"),
                                         "Save changes",
-                                        Icon::Check,
+                                        "Save changes",
                                         ButtonStyle::Primary,
                                         &theme,
                                     )

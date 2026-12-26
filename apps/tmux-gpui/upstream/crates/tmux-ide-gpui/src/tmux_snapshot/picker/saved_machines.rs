@@ -1,4 +1,4 @@
-use super::super::controls::{self, ButtonStyle, Icon};
+use super::super::controls::{self, ButtonStyle};
 use super::{Action, Mode, Row, SnapshotView, Target, browser};
 use gpui::{prelude::*, *};
 
@@ -177,11 +177,10 @@ impl SnapshotView {
                     .child(self.picker_render(cx))
                     .child(
                         div().flex().justify_end().child(
-                            controls::action_button(
+                            controls::text_button(
                                 "saved-machines-cancel",
-                                Some("Cancel"),
+                                "Cancel",
                                 "Close dialog",
-                                Icon::Close,
                                 ButtonStyle::Quiet,
                                 &theme,
                             )

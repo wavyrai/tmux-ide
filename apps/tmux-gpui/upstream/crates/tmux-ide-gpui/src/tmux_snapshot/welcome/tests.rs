@@ -596,14 +596,12 @@ fn the_keyboard_moves_between_and_presses_the_buttons(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("tab");
     assert!(focused(cx, guide::slot::SKIP), "then Continue without it");
     cx.simulate_keystrokes("tab");
-    assert!(focused(cx, guide::slot::RAIL), "then round to the rail");
-    cx.simulate_keystrokes("tab");
     assert!(
         focused(cx, guide::slot::SECONDARY),
-        "then Copy install command"
+        "then round to Copy install command: no step can be clicked yet"
     );
     cx.simulate_keystrokes("shift-tab");
-    assert!(focused(cx, guide::slot::RAIL));
+    assert!(focused(cx, guide::slot::SKIP));
     cx.simulate_keystrokes("tab tab enter");
     assert!(focused(cx, guide::slot::PRIMARY));
     assert!(

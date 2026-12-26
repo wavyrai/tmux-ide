@@ -2,7 +2,7 @@
 //! channel, the background service it is connected to, three links and Copy
 //! diagnostics. A placeholder for the designed About, kept to Bezel parts.
 use super::SnapshotView;
-use super::controls::{self, ButtonStyle, Icon};
+use super::controls::{self, ButtonStyle};
 use super::menu_bar::APP_NAME;
 use gpui::{prelude::*, *};
 use std::sync::{Arc, LazyLock};
@@ -337,11 +337,10 @@ impl SnapshotView {
                 ),
             )
             .child(
-                controls::action_button(
+                controls::text_button(
                     "about-copy-diagnostics",
-                    Some("Copy diagnostics"),
+                    "Copy diagnostics",
                     "Copy safe error details",
-                    Icon::Copy,
                     ButtonStyle::Quiet,
                     &theme,
                 )

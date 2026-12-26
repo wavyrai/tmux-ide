@@ -132,6 +132,7 @@ pub(super) fn fixture_view(
         pane_actions: None,
         pane_close: None,
         welcome: Default::default(),
+        guide_page: Default::default(),
         browser_address: None,
         about: None,
         new_session: None,

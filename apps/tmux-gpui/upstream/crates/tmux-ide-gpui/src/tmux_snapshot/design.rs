@@ -3,7 +3,9 @@
 mod corners;
 mod dialog;
 use crate::{config::Theme, contrast::Contrast};
-pub(super) use dialog::{dialog_card, dialog_overlay, dialog_strip};
+pub(super) use dialog::{
+    dialog_card, dialog_note, dialog_overlay, dialog_strip, form_field, menu_row,
+};
 use gpui::*;
 
 /// The tmux theme as the one Bezel palette. The terminal's background, surface,

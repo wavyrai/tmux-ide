@@ -315,7 +315,6 @@ impl SnapshotView {
     pub(super) fn machines_body(
         &mut self,
         bezel: &bezel_theme::Theme,
-        window: &Window,
         cx: &mut Context<Self>,
     ) -> (AnyElement, Vec<Stop>, Option<usize>) {
         self.machines_prepare(cx);
@@ -383,7 +382,6 @@ impl SnapshotView {
             .gap_0()
             .children(list);
         let field = self.machines_field(cx);
-        let field_ring = bezel.ring;
         if ready {
             stops.push((slot::FIELD, Act::Guide(GuideAct::Add), Kind::Field));
             stops.push((slot::ADD, Act::Guide(GuideAct::Add), Kind::Press));
@@ -412,13 +410,8 @@ impl SnapshotView {
                     .aria_label("Machine to add")
                     .flex_1()
                     .min_w_0()
-                    .rounded(px(8.))
-                    .border_1()
-                    .border_color(transparent_black())
-                    .when(field.read(cx).focus.is_focused(window), |d| {
-                        d.border_color(field_ring)
-                    })
                     .when(!ready, |d| d.opacity(0.6))
+                    .children(self.revealed(slot::FIELD, cx))
                     .child(field),
             )
             .child(add);

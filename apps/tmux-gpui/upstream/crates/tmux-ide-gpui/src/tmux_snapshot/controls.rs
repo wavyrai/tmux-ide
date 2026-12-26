@@ -28,10 +28,7 @@ pub(super) enum Icon {
     Copy,
     Sidebar,
     Plus,
-    Trash,
-    Close,
     Home,
-    Terminal,
     Sessions,
     Machines,
     Theme,
@@ -44,12 +41,9 @@ impl Icon {
     fn path(self) -> &'static str {
         match self {
             Self::Copy => "icons/copy.svg",
-            Self::Trash => "icons/trash.svg",
-            Self::Close => "icons/close.svg",
             Self::Sidebar => "icons/panel-left.svg",
             Self::Plus => "icons/plus.svg",
             Self::Home => "icons/tmux-home.svg",
-            Self::Terminal => "icons/terminal.svg",
             Self::Sessions => "icons/sessions.svg",
             Self::Machines => "icons/devices.svg",
             Self::Theme => "icons/theme.svg",
@@ -139,6 +133,44 @@ pub(super) fn action_button_on(
                 })),
         ),
     };
+    framed(base, id, label, hint, style)
+}
+
+/// A dialog's button: its words and no icon (#1028).
+pub(super) fn text_button(
+    id: &'static str,
+    label: &'static str,
+    hint: &'static str,
+    style: ButtonStyle,
+    theme: &Theme,
+) -> Stateful<Div> {
+    let bezel = super::design::palette(theme);
+    // Bezel's own fills; its button would add the label a second time.
+    let solid = |fill: Hsla, ink: Hsla| {
+        div()
+            .id(id)
+            .bg(fill)
+            .text_color(ink)
+            .font_weight(FontWeight::MEDIUM)
+            .cursor_pointer()
+            .hover(|s| s.opacity(0.9))
+    };
+    let base = match style {
+        ButtonStyle::Primary => solid(bezel.text, bezel.on_solid),
+        ButtonStyle::Destructive => solid(bezel.danger_strong, white()),
+        _ => bezel.ghost(id),
+    };
+    framed(base, id, Some(label), hint, style)
+}
+
+/// The size, corners, label and tooltip every button shares.
+fn framed(
+    base: Stateful<Div>,
+    id: &'static str,
+    label: Option<&'static str>,
+    hint: &'static str,
+    style: ButtonStyle,
+) -> Stateful<Div> {
     let height = if label.is_some() {
         CONTROL_HEIGHT
     } else {

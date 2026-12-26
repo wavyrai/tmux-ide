@@ -19,6 +19,7 @@ struct Scrolled(ScrollHandle, Rc<Cell<Option<Shown>>>);
 
 pub(super) fn card(
     theme: &bezel_theme::Theme,
+    contrast: crate::contrast::Contrast,
     items: &[Item],
     cursor: &Cursor,
     window: &mut Window,
@@ -48,7 +49,7 @@ pub(super) fn card(
                     } => {
                         let label = label.clone();
                         let enabled = item.selectable();
-                        popover::menu_row(theme, lit == Some(index), None)
+                        super::super::design::menu_row(theme, lit == Some(index), contrast)
                             .id(SharedString::from(format!("pane-actions-{index}")))
                             .role(Role::MenuItem)
                             .aria_label(label.clone())

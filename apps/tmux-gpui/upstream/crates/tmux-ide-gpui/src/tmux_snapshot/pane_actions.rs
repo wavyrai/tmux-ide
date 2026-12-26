@@ -465,7 +465,7 @@ impl SnapshotView {
             // The menu floats on Glass::Regular: its inks read over any
             // desktop (#746 glass plan, G6).
             let bezel = super::glass_ink::on_regular_glass(bezel_theme::Theme::of(cx));
-            let card = menu_render::card(&bezel, &items, &menu.cursor, window, cx);
+            let card = menu_render::card(&bezel, theme.contrast, &items, &menu.cursor, window, cx);
             return Some(
                 div()
                     .id("pane-actions-panel")
@@ -534,11 +534,11 @@ impl SnapshotView {
                                 .justify_end()
                                 .gap(px(crate::lattice::GAP))
                                 .child(
-                                    super::controls::button(
+                                    super::controls::text_button(
                                         "pane-actions-cancel",
-                                        Some("Cancel"),
+                                        "Cancel",
                                         "Cancel rename",
-                                        super::controls::Icon::Close,
+                                        super::controls::ButtonStyle::Quiet,
                                         &theme,
                                     )
                                     .aria_label("Cancel rename")
@@ -547,11 +547,10 @@ impl SnapshotView {
                                     )),
                                 )
                                 .child(
-                                    super::controls::action_button(
+                                    super::controls::text_button(
                                         "pane-name-submit",
-                                        Some("Rename"),
+                                        "Rename",
                                         "Rename pane",
-                                        super::controls::Icon::Check,
                                         super::controls::ButtonStyle::Primary,
                                         &theme,
                                     )

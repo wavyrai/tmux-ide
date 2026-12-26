@@ -1,3 +1,4 @@
+use super::super::controls::{self, ButtonStyle};
 use super::*;
 use crate::tmux_snapshot::pane_actions::{Action as PaneAction, Harness, Target as PaneTarget};
 use std::rc::Rc;
@@ -174,15 +175,15 @@ impl SnapshotView {
         ] {
             let identity = f.identity.clone();
             choices = choices.child(
-                crate::tmux_snapshot::controls::button(
+                controls::text_button(
                     if selected {
                         "agent-harness-selected"
                     } else {
                         "agent-harness-other"
                     },
-                    Some(label),
+                    label,
                     "Choose agent harness",
-                    crate::tmux_snapshot::controls::Icon::Terminal,
+                    ButtonStyle::Quiet,
                     &theme,
                 )
                 // Bezel's selected wash marks the chosen harness.
@@ -201,43 +202,51 @@ impl SnapshotView {
         div()
             .id("new-agent-form")
             .debug_selector(|| "new-agent-form".into())
-            .size_full()
+            .w_full()
             .p(px(crate::lattice::INSET))
             .overflow_hidden()
             .flex()
             .flex_col()
-            .gap(px(crate::lattice::GAP))
-            .child(div().child("New agent"))
-            .child(div().child("Create a named agent in a new window of this session."))
+            .gap(px(crate::lattice::BLOCK))
+            .child(bezel_ui::popover::dialog_title(
+                &crate::tmux_snapshot::design::palette(&theme),
+                "New agent",
+            ))
+            .child(
+                div()
+                    .text_color(crate::tmux_snapshot::design::popover_ink(&theme).muted)
+                    .child("Create a named agent in a new window of this session."),
+            )
             .child(f.name.clone())
             .child(choices)
             .children(p.error.map(|e| div().child(e)))
             .child(
                 div()
                     .flex()
+                    .justify_end()
                     .gap(px(crate::lattice::GAP))
                     .child(
-                        crate::tmux_snapshot::controls::button(
-                            "new-agent-submit",
-                            Some("Create agent"),
-                            "Create agent",
-                            crate::tmux_snapshot::controls::Icon::Plus,
-                            &theme,
-                        )
-                        .on_click(cx.listener(
-                            move |view, _, window, cx| view.submit_new_agent(&submit, window, cx),
-                        )),
-                    )
-                    .child(
-                        crate::tmux_snapshot::controls::button(
+                        controls::text_button(
                             "new-agent-cancel",
-                            Some("Cancel"),
                             "Cancel",
-                            crate::tmux_snapshot::controls::Icon::Close,
+                            "Cancel",
+                            ButtonStyle::Quiet,
                             &theme,
                         )
                         .on_click(cx.listener(
                             move |view, _, window, cx| view.cancel_new_agent(&cancel, window, cx),
+                        )),
+                    )
+                    .child(
+                        controls::text_button(
+                            "new-agent-submit",
+                            "Create agent",
+                            "Create agent",
+                            ButtonStyle::Primary,
+                            &theme,
+                        )
+                        .on_click(cx.listener(
+                            move |view, _, window, cx| view.submit_new_agent(&submit, window, cx),
                         )),
                     ),
             )

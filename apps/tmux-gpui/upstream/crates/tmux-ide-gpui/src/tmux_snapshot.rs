@@ -392,6 +392,7 @@ fn show_owned(
                         pane_actions: None,
                         pane_close: None,
                         welcome: Default::default(),
+                        guide_page: Default::default(),
                         browser_address: None,
                         about: None,
                         new_session: None,
@@ -501,6 +502,7 @@ struct SnapshotView {
     pane_close: Option<pane_close::Card>,
     /// First run and What's new (onboarding A1, A5).
     welcome: welcome::State,
+    guide_page: welcome::GuidePage,
     browser_address: Option<browser_toolbar::Address>,
     about: Option<about::About>,
     new_session: Option<new_session::Dialog>,

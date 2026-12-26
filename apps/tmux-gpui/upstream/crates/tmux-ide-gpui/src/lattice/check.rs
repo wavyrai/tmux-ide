@@ -14,7 +14,7 @@ use std::collections::BTreeMap;
 /// - The empty room at the bottom of Home's page, 64: Bezel's own.
 /// - Inside Bezel's text fields, warning strips, key caps and menu rows, 5, 6,
 ///   7 and 10: Bezel's own, fixed there.
-const EXCEPTIONS: [(&str, &str, usize, &str); 12] = [
+const EXCEPTIONS: [(&str, &str, usize, &str); 13] = [
     (
         "chat_kit/permission.rs",
         ".mt(px(crate::lattice::size::BUTTON + crate::lattice::NUDGE))",
@@ -51,6 +51,12 @@ const EXCEPTIONS: [(&str, &str, usize, &str); 12] = [
         ".ml(px(-lattice::TIGHT))",
         1,
         "the first filter's words stand under Home's title: INSET less TIGHT",
+    ),
+    (
+        "tmux_snapshot/welcome/render.rs",
+        ".ml(px(-crate::lattice::INSET))",
+        1,
+        "Skip setup's words stand under the page's, so its fill stands out by its own INSET",
     ),
     (
         "tmux_snapshot/sidebar/window.rs",

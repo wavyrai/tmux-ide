@@ -377,71 +377,76 @@ impl SnapshotView {
             );
         }
         if let Some(dialog) = &self.new_session {
-            body = body
-                .p(px(crate::lattice::INSET))
-                .w_full()
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .child(if !matches!(dialog.local_target, Target::CurrentScoped) {
-                    "New local session"
-                } else {
-                    "New session"
-                })
-                .children(match &dialog.local_target {
-                    Target::CurrentScoped => None,
-                    Target::LocalDaemon(_) => Some(
+            body =
+                body.p(px(crate::lattice::INSET))
+                    .w_full()
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .child(if !matches!(dialog.local_target, Target::CurrentScoped) {
+                        "New local session"
+                    } else {
+                        "New session"
+                    })
+                    .children(match &dialog.local_target {
+                        Target::CurrentScoped => None,
+                        Target::LocalDaemon(_) => Some(
+                            div()
+                                .text_color(rgb(self.theme().muted))
+                                .child("This Mac — first local session"),
+                        ),
+                        Target::LocalServer(target) => {
+                            Some(div().text_color(rgb(self.theme().muted)).child(format!(
+                                "{} · {}{}",
+                                target.machine_label,
+                                target.label,
+                                if self.can_create_session() && self.local_dialog_ready(dialog) {
+                                    ""
+                                } else {
+                                    " — waiting for server"
+                                }
+                            )))
+                        }
+                    })
+                    .child(dialog.input.clone())
+                    .children(dialog.error.map(|error| {
+                        super::design::palette(&self.theme())
+                            .error_strip(error)
+                            .mt_0()
+                            .px(px(crate::lattice::GAP))
+                            .py(px(crate::lattice::TIGHT))
+                            .min_w_0()
+                            .w_full()
+                    }))
+                    .child(
                         div()
-                            .text_color(rgb(self.theme().muted))
-                            .child("This Mac — first local session"),
-                    ),
-                    Target::LocalServer(target) => {
-                        Some(div().text_color(rgb(self.theme().muted)).child(format!(
-                            "{} · {}{}",
-                            target.machine_label,
-                            target.label,
-                            if self.can_create_session() && self.local_dialog_ready(dialog) {
-                                ""
-                            } else {
-                                " — waiting for server"
-                            }
-                        )))
-                    }
-                })
-                .child(dialog.input.clone())
-                .children(dialog.error.map(|error| {
-                    super::design::palette(&self.theme())
-                        .error_strip(error)
-                        .mt_0()
-                        .px(px(crate::lattice::GAP))
-                        .py(px(crate::lattice::TIGHT))
-                        .min_w_0()
-                        .w_full()
-                }))
-                .child(
-                    controls::action_button(
-                        "new-session-submit",
-                        Some("Create"),
-                        "Create session",
-                        controls::Icon::Plus,
-                        controls::ButtonStyle::Primary,
-                        &self.theme(),
-                    )
-                    .on_click(
-                        cx.listener(|view, _, window, cx| view.submit_new_session(window, cx)),
-                    ),
-                )
-                .child(
-                    controls::action_button(
-                        "new-session-cancel",
-                        Some("Cancel"),
-                        "Cancel session creation",
-                        controls::Icon::Close,
-                        controls::ButtonStyle::Quiet,
-                        &self.theme(),
-                    )
-                    .on_click(
-                        cx.listener(|view, _, window, cx| view.close_new_session(window, cx)),
-                    ),
-                );
+                            .w_full()
+                            .flex()
+                            .justify_end()
+                            .gap(px(crate::lattice::GAP))
+                            .child(
+                                controls::text_button(
+                                    "new-session-cancel",
+                                    "Cancel",
+                                    "Cancel session creation",
+                                    controls::ButtonStyle::Quiet,
+                                    &self.theme(),
+                                )
+                                .on_click(cx.listener(
+                                    |view, _, window, cx| view.close_new_session(window, cx),
+                                )),
+                            )
+                            .child(
+                                controls::text_button(
+                                    "new-session-submit",
+                                    "Create",
+                                    "Create session",
+                                    controls::ButtonStyle::Primary,
+                                    &self.theme(),
+                                )
+                                .on_click(cx.listener(
+                                    |view, _, window, cx| view.submit_new_session(window, cx),
+                                )),
+                            ),
+                    );
         } else if self.can_create_session() {
             body = body.child(
                 controls::action_button(

@@ -29,9 +29,18 @@ pub(super) struct Card {
     icon: &'static str,
     /// The focused button: 0 Cancel (the default), 1 Close pane.
     focused: usize,
+    /// Tab was pressed, so the focused button shows its ring.
+    keyboard: bool,
     /// The card holds keyboard focus while it is open (focus trapped).
     focus: FocusHandle,
     pub(super) error: Option<&'static str>,
+}
+
+impl Card {
+    /// The button with the focus ring, once the keyboard has moved it.
+    pub(super) fn ring(&self) -> Option<usize> {
+        self.keyboard.then_some(self.focused)
+    }
 }
 
 /// Where the card goes for a close button at `button` in a window of
@@ -106,6 +115,7 @@ impl SnapshotView {
             body,
             icon,
             focused: 0,
+            keyboard: false,
             focus,
             error: None,
         });
@@ -221,6 +231,7 @@ impl SnapshotView {
             "tab" => {
                 if let Some(card) = &mut self.pane_close {
                     card.focused = 1 - card.focused;
+                    card.keyboard = true;
                 }
                 cx.notify();
             }
@@ -262,7 +273,7 @@ impl SnapshotView {
         let mono: SharedString = crate::config::Config::default().terminal.family.into();
         let cancel = card.identity.clone();
         let confirm = card.identity.clone();
-        let ring = theme.ring;
+        let (ring, hover) = (theme.ring, theme.element_hover);
         let button = |id: &'static str, label: &'static str, hint: &'static str, focused: bool| {
             div()
                 .id(id)
@@ -378,8 +389,8 @@ impl SnapshotView {
                     .justify_end()
                     .gap(px(crate::lattice::GAP))
                     .child(
-                        button("pane-close-cancel", "Cancel", "esc", card.focused == 0)
-                            .bg(theme.element_hover)
+                        button("pane-close-cancel", "Cancel", "esc", card.ring() == Some(0))
+                            .hover(move |s| s.bg(hover))
                             .text_color(theme.text)
                             .on_click(cx.listener(move |view, _, window, cx| {
                                 if view
@@ -396,7 +407,7 @@ impl SnapshotView {
                             "pane-close-confirm",
                             "Close pane",
                             "\u{2318}W",
-                            card.focused == 1,
+                            card.ring() == Some(1),
                         )
                         .bg(theme.danger_strong)
                         .text_color(white())

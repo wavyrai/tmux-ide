@@ -45,6 +45,29 @@ fn hero(step: Step) -> AnyElement {
         .into_any_element()
 }
 
+/// Whether the step's content runs on below what the page shows of it.
+pub(super) fn more_below(scroll: &ScrollHandle) -> bool {
+    -scroll.offset().y + px(0.5) < scroll.max_offset().y
+}
+
+/// The line over the footer, there only while content runs on under it. The
+/// page is laid out before this paints, so it needs no second frame.
+fn edge(scroll: ScrollHandle, color: Hsla) -> impl IntoElement {
+    canvas(
+        |_, _, _| {},
+        move |bounds, (), window, _| {
+            if more_below(&scroll) {
+                window.paint_quad(fill(bounds, color));
+            }
+        },
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .w_full()
+    .h(px(1.))
+}
+
 /// The primary palette with the theme's one accent, as Home's New session…
 /// is (#746).
 pub(super) fn accented(
@@ -78,7 +101,7 @@ impl SnapshotView {
         let accent = accented(&bezel, &self.theme());
         let (body, body_stops, start) = match step {
             Step::SetUp => self.setup_body(stage, &bezel, &accent, cx),
-            Step::Machines => self.machines_body(&bezel, window, cx),
+            Step::Machines => self.machines_body(&bezel, cx),
             Step::Look => self.look_body(&bezel, window, cx),
             Step::Keys => self.keys_body(&bezel, cx),
         };
@@ -114,7 +137,10 @@ impl SnapshotView {
         {
             focus[start].focus(window, cx);
         }
-        self.welcome.guide.moved = false;
+        let scroll = self.guide_page.scroll.clone();
+        if std::mem::take(&mut self.welcome.guide.moved) {
+            scroll.set_offset(Point::default());
+        }
         // What the user must act on stays in front of the guide: an act
         // card other than setup's own (which step one is), and the
         // pane-limit notice.
@@ -141,17 +167,10 @@ impl SnapshotView {
             Step::Keys => (KEYS_TITLE, KEYS_LEDE),
         };
         let column = div()
-            .id("welcome")
-            .debug_selector(|| "welcome".into())
-            .key_context("Welcome")
-            .role(Role::Region)
-            .aria_label(title)
-            .on_key_down(cx.listener(move |view, event: &KeyDownEvent, window, cx| {
-                view.guide_key(event, &order, window, cx)
-            }))
             .w(px(COLUMN))
             .max_w_full()
-            .my(px(crate::lattice::MARGIN))
+            // As tall as the step: the page scrolls, and nothing in it is squeezed.
+            .flex_none()
             .flex()
             .flex_col()
             .items_center()
@@ -179,8 +198,7 @@ impl SnapshotView {
             )
             .children(act_card)
             .children(notice)
-            .child(body)
-            .child(footer);
+            .child(body);
         let page = div()
             .id("welcome-page")
             .flex_1()
@@ -189,7 +207,8 @@ impl SnapshotView {
             .flex()
             .flex_col()
             .items_center()
-            .px(px(crate::lattice::MARGIN))
+            // Padding, not the column's margin, which the scroll view leaves out.
+            .p(px(crate::lattice::MARGIN))
             .child(column);
         div()
             .id("tmux-home")
@@ -202,8 +221,73 @@ impl SnapshotView {
             .flex_col()
             .bg(rgb(canvas))
             .text_style(TextStyle::Body)
-            .child(bezel_ui::scroll::Viewport::new("welcome-scroll", page, Axis::Vertical).fill())
+            .child(
+                div()
+                    .id("welcome")
+                    .debug_selector(|| "welcome".into())
+                    .key_context("Welcome")
+                    .role(Role::Region)
+                    .aria_label(title)
+                    .on_key_down(cx.listener(move |view, event: &KeyDownEvent, window, cx| {
+                        view.guide_key(event, &order, window, cx)
+                    }))
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .child(
+                        bezel_ui::scroll::Viewport::new("welcome-scroll", page, Axis::Vertical)
+                            .track_scroll(&scroll)
+                            .fill(),
+                    )
+                    .child(
+                        div()
+                            .flex_none()
+                            .w_full()
+                            .flex()
+                            .justify_center()
+                            .px(px(crate::lattice::MARGIN))
+                            .child(footer),
+                    ),
+            )
             .into_any_element()
+    }
+
+    /// Goes in the control on `slot`: once the keyboard has moved to it, the
+    /// page scrolls until it stands clear of the footer. The footer's own
+    /// buttons are always in view.
+    pub(super) fn revealed(&self, slot: usize, cx: &Context<Self>) -> Option<impl IntoElement> {
+        if [slot::SKIP, slot::BACK, slot::NEXT].contains(&slot) {
+            return None;
+        }
+        let (scroll, reveal) = (
+            self.guide_page.scroll.clone(),
+            self.guide_page.reveal.clone(),
+        );
+        let (focus, owner) = (self.welcome.focus[slot].clone(), cx.entity_id());
+        Some(
+            canvas(
+                move |bounds, window, cx| {
+                    if !focus.contains_focused(window, cx) || !reveal.take() {
+                        return;
+                    }
+                    let (page, room) = (scroll.bounds(), px(crate::lattice::MARGIN));
+                    let below = (bounds.bottom() + room - page.bottom()).max(px(0.));
+                    let above = (page.top() + room - bounds.top()).max(px(0.));
+                    let mut offset = scroll.offset();
+                    let y = (offset.y - below + above).clamp(-scroll.max_offset().y, px(0.));
+                    if y != offset.y {
+                        offset.y = y;
+                        scroll.set_offset(offset);
+                        window.on_next_frame(move |_, cx| cx.notify(owner));
+                    }
+                },
+                |_, (), _, _| {},
+            )
+            .absolute()
+            .inset_0(),
+        )
     }
 
     /// A guide button on `slot`: Bezel's button, a ring when the keyboard
@@ -220,7 +304,7 @@ impl SnapshotView {
         palette: &bezel_theme::Theme,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let ring = palette.ring;
+        let (ring, hover) = (palette.ring, palette.element_hover);
         let label = label.to_string();
         palette
             .button(label.clone(), style, None)
@@ -236,6 +320,10 @@ impl SnapshotView {
             .border_1()
             .border_color(transparent_black())
             .focus_visible(move |s| s.border_color(ring))
+            .children(self.revealed(slot, cx))
+            .when(enabled && style == ButtonStyle::Ghost, |b| {
+                b.hover(move |s| s.bg(hover))
+            })
             .when(enabled, |b| {
                 b.cursor_pointer()
                     .on_click(cx.listener(move |view, _, window, cx| {
@@ -259,7 +347,8 @@ impl SnapshotView {
         let items = Step::ALL.iter().enumerate().map(|(index, step)| {
             let step = *step;
             let current = step == guide.step;
-            let enabled = guide.enabled(step);
+            // Where you are, and a step not reached yet, are words, not buttons.
+            let enabled = !current && guide.enabled(step);
             let visited = !current && step.place() <= guide.reached;
             let slot = slot::RAIL + index;
             if enabled {
@@ -269,13 +358,13 @@ impl SnapshotView {
                 ", current"
             } else if visited {
                 ", visited"
-            } else if !enabled {
+            } else if !guide.enabled(step) {
                 ", not reached yet"
             } else {
                 ""
             };
             let spoken = format!("Step {} of {total}, {}{state}", index + 1, step.name());
-            let ring = bezel.ring;
+            let (ring, hover) = (bezel.ring, bezel.element_hover);
             let number = div()
                 .flex_none()
                 .size(px(18.))
@@ -308,9 +397,15 @@ impl SnapshotView {
             div()
                 .id(("welcome-rail", index))
                 .debug_selector(move || format!("welcome-rail-{index}"))
-                .role(Role::Button)
+                .role(if enabled {
+                    Role::Button
+                } else {
+                    Role::ListItem
+                })
                 .aria_label(spoken)
-                .track_focus(&self.welcome.focus[slot].clone().tab_stop(enabled))
+                .when(enabled, |d| {
+                    d.track_focus(&self.welcome.focus[slot].clone().tab_stop(true))
+                })
                 .flex()
                 .items_center()
                 .gap(px(crate::lattice::SNUG))
@@ -327,11 +422,13 @@ impl SnapshotView {
                     bezel.text_muted
                 })
                 .when(current, |d| d.font_weight(FontWeight::SEMIBOLD))
-                .when(!enabled, |d| d.opacity(0.6))
+                .when(!guide.enabled(step), |d| d.opacity(0.6))
+                .children(enabled.then(|| self.revealed(slot, cx)).flatten())
                 .child(number)
                 .child(step.name())
                 .when(enabled, |d| {
                     d.cursor_pointer()
+                        .hover(move |s| s.bg(hover))
                         .on_click(cx.listener(move |view, _, window, cx| {
                             cx.stop_propagation();
                             view.guide_act(GuideAct::Go(step), window, cx);
@@ -413,15 +510,17 @@ impl SnapshotView {
         let footer = div()
             .id("welcome-footer")
             .debug_selector(|| "welcome-footer".into())
-            .w_full()
-            .pt(px(crate::lattice::INSET))
-            .border_t_1()
-            .border_color(bezel.border_faint)
+            .relative()
+            .w(px(COLUMN))
+            .max_w_full()
+            .py(px(crate::lattice::BLOCK))
             .flex()
             .flex_wrap()
             .items_center()
             .gap(px(crate::lattice::GAP))
-            .child(skip)
+            .child(edge(self.guide_page.scroll.clone(), bezel.border_faint))
+            // Its words start where the page's do; its hover fill stands out.
+            .child(skip.ml(px(-crate::lattice::INSET)))
             .child(
                 div()
                     .debug_selector(|| "welcome-hint".into())

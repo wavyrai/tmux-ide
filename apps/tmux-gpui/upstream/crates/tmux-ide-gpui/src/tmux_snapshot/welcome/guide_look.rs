@@ -14,8 +14,7 @@ use bezel_theme::{TextStyle, Typeset as _};
 use bezel_ui::widgets::{ButtonStyle, Controls as _, Status as _};
 
 /// Tiles per row under Light or Dark.
-const COLUMNS: usize = 6;
-const TILE: f32 = 84.;
+const COLUMNS: u16 = 5;
 pub(super) const UNAVAILABLE: &str = "Appearance loads with the background service.";
 pub(super) const MATCH_NOTE: &str =
     "Match macOS switches between these two themes when macOS changes between light and dark.";
@@ -71,7 +70,7 @@ impl SnapshotView {
                     current: at(&ids, &appearance.selected),
                     ids,
                     act: GuideAct::Theme,
-                    columns: COLUMNS,
+                    columns: usize::from(COLUMNS),
                 }
             }
             _ => return None,
@@ -291,6 +290,7 @@ impl SnapshotView {
                     })
                     .when(selected, |s| {
                         s.track_focus(&self.welcome.focus[slot::SEGMENT].clone().tab_stop(true))
+                            .children(self.revealed(slot::SEGMENT, cx))
                     })
                     .border_1()
                     .border_color(transparent_black())
@@ -304,7 +304,7 @@ impl SnapshotView {
             .into_any_element()
     }
 
-    /// Light or Dark: the themes as tiles, six to a row.
+    /// Light or Dark: the themes as tiles, five to a row over the full width.
     fn look_grid(
         &self,
         filter: Filter,
@@ -315,6 +315,8 @@ impl SnapshotView {
             return div().into_any_element();
         };
         let ring = bezel.ring;
+        let owner = cx.entity_id();
+        let cut_names = self.guide_page.cut_names.clone();
         let tiles = group.ids.iter().enumerate().filter_map(|(index, id)| {
             let p = preset(id)?;
             let colors = if filter == Filter::Light {
@@ -325,9 +327,28 @@ impl SnapshotView {
             let selected = group.current == Some(index);
             let focus_here = selected || (group.current.is_none() && index == 0);
             let act = (group.act)(id.clone());
+            let name = SharedString::from(p.name.clone());
+            let text = StyledText::new(name.clone());
+            let (layout, full, cut) = (text.layout().clone(), name.clone(), cut_names.clone());
+            let measure = move |_: Vec<Bounds<Pixels>>, window: &mut Window, _: &mut App| {
+                let is_cut = layout.text() != full.as_ref();
+                let changed = if is_cut {
+                    cut.borrow_mut().insert(index)
+                } else {
+                    cut.borrow_mut().remove(&index)
+                };
+                if changed {
+                    window.on_next_frame(move |_, cx| cx.notify(owner));
+                }
+            };
             Some(
                 div()
                     .id(("welcome-theme", index))
+                    .when(cut_names.borrow().contains(&index), |tile| {
+                        tile.tooltip(move |_, cx| {
+                            crate::tmux_snapshot::glass_ink::tooltip(name.clone(), None, cx)
+                        })
+                    })
                     .debug_selector(move || format!("welcome-theme-{index}"))
                     .role(Role::RadioButton)
                     .aria_label(format!("{}, {}", p.name, filter.label().to_lowercase()))
@@ -338,8 +359,9 @@ impl SnapshotView {
                     })
                     .when(focus_here, |t| {
                         t.track_focus(&self.welcome.focus[slot::GRID].clone().tab_stop(true))
+                            .children(self.revealed(slot::GRID, cx))
                     })
-                    .w(px(TILE))
+                    .min_w_0()
                     .flex()
                     .flex_col()
                     .rounded(px(crate::lattice::size::ROW_RADIUS))
@@ -360,7 +382,8 @@ impl SnapshotView {
                             .text_style(TextStyle::Caption)
                             .text_color(bezel.text)
                             .truncate()
-                            .child(p.name.clone()),
+                            .on_children_prepainted(measure)
+                            .child(text),
                     )
                     .on_click(cx.listener(move |view, _, window, cx| {
                         cx.stop_propagation();
@@ -374,8 +397,8 @@ impl SnapshotView {
             .role(Role::RadioGroup)
             .aria_label("Theme")
             .w_full()
-            .flex()
-            .flex_wrap()
+            .grid()
+            .grid_cols(COLUMNS)
             .gap(px(crate::lattice::GAP))
             .children(tiles)
             .into_any_element()
@@ -433,6 +456,7 @@ impl SnapshotView {
                     })
                     .when(focus_here, |t| {
                         t.track_focus(&self.welcome.focus[slot].clone().tab_stop(true))
+                            .children(self.revealed(slot, cx))
                     })
                     .size(px(26.))
                     .rounded(px(6.))
@@ -504,6 +528,7 @@ impl SnapshotView {
             .aria_toggled(if on { Toggled::True } else { Toggled::False })
             .track_focus(&self.welcome.focus[slot].clone().tab_stop(enabled))
             .focus_visible(move |s| s.border_color(ring))
+            .children(self.revealed(slot, cx))
             .when(!enabled, |s| s.opacity(0.6))
             .when(enabled, |s| {
                 s.cursor_pointer()

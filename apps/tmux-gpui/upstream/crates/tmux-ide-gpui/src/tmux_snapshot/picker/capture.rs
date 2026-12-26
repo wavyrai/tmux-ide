@@ -14,6 +14,19 @@ impl SnapshotView {
             self.open_picker_mode(Mode::Theme, window, cx);
             return;
         }
+        if name == "machine-add" {
+            self.open_picker_mode(Mode::Machine, window, cx);
+            return;
+        }
+        if name == "new-agent" {
+            self.open_picker_mode(Mode::Commands, window, cx);
+            if let Some(target) =
+                crate::tmux_snapshot::pane_actions::Target::capture(&self.browser_state)
+            {
+                self.begin_new_agent(target, window, cx);
+            }
+            return;
+        }
         if !name.starts_with("machine") || name == "machine" {
             return;
         }
