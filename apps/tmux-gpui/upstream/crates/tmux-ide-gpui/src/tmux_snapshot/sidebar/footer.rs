@@ -1,19 +1,18 @@
-//! The sidebar's footer: two clear-glass capsules (#746 v3, owner: option B).
+//! The sidebar's footer: two pairs of round icon buttons (#1028).
 use super::*;
 use crate::tmux_snapshot::{SnapshotView, controls};
 
-/// A capsule's inset around its buttons: Bezel's control group pad.
-const CAPSULE_PAD: f32 = lattice::NUDGE;
+/// Between a pair's buttons, and beside them.
+const PAIR_PAD: f32 = lattice::NUDGE;
 
-/// The footer's height: its two capsules and its 8 pt margins.
+/// The footer's height: its buttons and its 8 pt margins.
 pub(in crate::tmux_snapshot) fn height() -> f32 {
-    bezel_theme::ControlSize::Regular.height() + 2. * CAPSULE_PAD + 2. * lattice::GAP
+    lattice::size::ICON_BUTTON + 2. * lattice::GAP
 }
 
 impl SnapshotView {
     pub(in crate::tmux_snapshot) fn sidebar_footer(&self, cx: &mut Context<Self>) -> AnyElement {
         let theme = self.theme();
-        let bezel = bezel_theme::Theme::of(cx).clone();
         let request = self.browser_request;
         let sessions = self
             .sidebar_focus_control(
@@ -101,54 +100,32 @@ impl SnapshotView {
             .flex()
             .items_center()
             .justify_between()
-            .child(capsule(
-                "tmux-sidebar-footer-left",
-                &bezel,
-                [sessions, machines],
-            ))
+            .child(pair("tmux-sidebar-footer-left", [sessions, machines]))
             .child(self.connection_slot(cx))
-            .child(capsule(
-                "tmux-sidebar-footer-right",
-                &bezel,
-                [theme_button, settings],
-            ))
+            .child(pair("tmux-sidebar-footer-right", [theme_button, settings]))
             .into_any_element()
     }
 }
 
-/// One clear-glass capsule around a pair of icon buttons: Bezel's Clear
-/// material (its own rim and lens; no dimming slab), the buttons at Bezel's
-/// regular control height, inset by the control group's pad.
-fn capsule(
-    selector: &'static str,
-    bezel: &bezel_theme::Theme,
-    buttons: [Stateful<Div>; 2],
-) -> impl IntoElement {
-    use bezel_ui::surface::Surfaced as _;
+/// A pair of round icon buttons with nothing round them (#1028), their icons
+/// under the rows' own.
+fn pair(selector: &'static str, buttons: [Stateful<Div>; 2]) -> Div {
+    let side = px(lattice::size::ICON_BUTTON);
     div()
         .debug_selector(move || selector.into())
         .flex_none()
         .flex()
         .items_center()
-        .gap(px(CAPSULE_PAD))
-        .p(px(CAPSULE_PAD))
-        .h(px(
-            bezel_theme::ControlSize::Regular.height() + 2. * CAPSULE_PAD
-        ))
-        .rounded_full()
-        // 24 pt icon buttons: Bezel's regular control height, square.
+        .gap(px(PAIR_PAD))
+        .px(px(PAIR_PAD))
         .children(buttons.map(|button| {
             button
                 .flex_none()
-                .size(px(bezel_theme::ControlSize::Regular.height()))
-                .min_w(px(bezel_theme::ControlSize::Regular.height()))
-                .max_w(px(bezel_theme::ControlSize::Regular.height()))
+                .size(side)
+                .min_w(side)
+                .max_w(side)
                 .justify_center()
                 .px_0()
                 .rounded_full()
         }))
-        .surface(
-            bezel,
-            bezel_theme::SurfaceStyle::Glass(bezel_theme::Glass::Clear),
-        )
 }

@@ -118,6 +118,11 @@ pub(crate) fn row_mark(theme: &Theme, color: u32) -> u32 {
     row_inked(theme, color, theme.contrast.mark_ratio() + 0.15)
 }
 
+/// `color` as small text on a sidebar row, on every plate and wash.
+pub(crate) fn row_text(theme: &Theme, color: u32) -> u32 {
+    row_inked(theme, color, super::ink::TARGET)
+}
+
 fn row_inked(theme: &Theme, color: u32, target: f32) -> u32 {
     thread_local! {
         static CACHE: std::cell::RefCell<

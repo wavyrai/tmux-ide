@@ -422,7 +422,8 @@ pub(super) fn with_mock_panes(
     snapshot["grid"] = grid.into();
     snapshot["cols"] = cols.into();
     snapshot["rows"] = rows.into();
-    snapshot["cursor"] = serde_json::json!({"x": left + 3, "y": 21, "hidden": false,
+    // On a character, so a capture shows whether it still reads.
+    snapshot["cursor"] = serde_json::json!({"x": left + 3, "y": 18, "hidden": false,
         "style": "block", "blink": false});
     let frame = Arc::new(
         decode::frame(&serde_json::to_vec(&snapshot)?)

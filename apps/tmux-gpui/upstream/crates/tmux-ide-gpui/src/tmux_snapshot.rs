@@ -43,7 +43,7 @@ mod glass_ink;
 mod hit_regions;
 mod home;
 mod images_lost_notice;
-mod ink;
+pub(crate) mod ink;
 mod input_gate;
 mod kbd;
 mod keymap;

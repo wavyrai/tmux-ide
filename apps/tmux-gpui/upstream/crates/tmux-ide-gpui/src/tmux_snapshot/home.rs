@@ -411,6 +411,7 @@ impl SnapshotView {
                                 canvas,
                             )
                         })
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .on_click(cx.listener(move |view, _, window, cx| {
                             if view.home_action_current(request) {
                                 view.open_picker(window, cx);
@@ -441,6 +442,7 @@ impl SnapshotView {
                             canvas,
                         )
                     })
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(cx.listener(move |this, _, window, cx| {
                         cx.stop_propagation();
                         this.home_refresh(request, window, cx);
@@ -452,6 +454,7 @@ impl SnapshotView {
         }
         actions = actions.child(
             self.local_session_action(header != tracks::Header::Icons, cx)
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .when(self.local_session_available(), |control| {
                     control.when_some(self.home_filter.as_ref(), |control, filters| {
                         action_focus::focus_control(
@@ -513,6 +516,9 @@ impl SnapshotView {
                     )
                     .child(actions),
             );
+        // Its empty parts move the window (#1028); its controls keep their
+        // own presses.
+        let bar = crate::titlebar::movable(bar, window);
         let mut body = div()
             .id("tmux-home-content")
             .min_w_0()

@@ -256,3 +256,59 @@ fn the_table_is_the_mockups_width(cx: &mut TestAppContext) {
     let column = cx.debug_bounds("home-fleet-column").unwrap();
     assert_eq!(column.size.width, px(1024.));
 }
+
+/// #1028: the header's empty parts move the window; its controls only act.
+#[gpui::test]
+fn homes_header_moves_the_window_but_its_controls_do_not(cx: &mut TestAppContext) {
+    use crate::titlebar::{PRESSES, Press};
+    let (sender, _receiver) = mpsc::sync_channel(64);
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        let mut view = catalog_view(window, cx, sender);
+        view.browser_state.request = 7;
+        view.browser_state.home_agents = Some(roster());
+        view.browser_state.fleet = Some(fleet());
+        view
+    });
+    let press = |cx: &mut VisualTestContext, at: Point<Pixels>, clicks: usize| {
+        PRESSES.with(|p| p.borrow_mut().clear());
+        cx.simulate_event(MouseDownEvent {
+            button: MouseButton::Left,
+            position: at,
+            modifiers: Modifiers::default(),
+            click_count: clicks,
+            first_mouse: false,
+        });
+        PRESSES.with(|p| p.borrow_mut().drain(..).collect::<Vec<_>>())
+    };
+    for hidden in [false, true] {
+        cx.simulate_resize(size(px(1200.), px(700.)));
+        cx.update(|window, cx| {
+            view.update(cx, |view, _| view.sidebar_hidden = hidden);
+            window.draw(cx).clear(cx);
+        });
+        let header = cx.debug_bounds("home-header").unwrap();
+        let title = cx.debug_bounds("home-title").unwrap();
+        let pill = cx.debug_bounds("home-agents-attention-off").unwrap();
+        let refresh = cx.debug_bounds("tmux-home-refresh").unwrap();
+        let y = header.center().y;
+        for (name, at) in [
+            // Past the sidebar's resize handle.
+            ("left", point(header.left() + px(12.), y)),
+            ("title", title.center()),
+            ("middle", point((pill.right() + refresh.left()) / 2., y)),
+            ("bottom", point(title.right(), header.bottom() - px(2.))),
+        ] {
+            assert_eq!(press(cx, at, 1), [Press::Move], "{name}, hidden {hidden}");
+            assert_eq!(press(cx, at, 2), [Press::DoubleClick], "{name}");
+        }
+        for control in [
+            "home-browse",
+            "home-agents-attention-off",
+            "tmux-home-refresh",
+            "home-new-local-session",
+        ] {
+            let at = cx.debug_bounds(control).unwrap().center();
+            assert!(press(cx, at, 1).is_empty(), "{control} moved the window");
+        }
+    }
+}

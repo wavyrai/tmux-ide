@@ -3,6 +3,7 @@ mod access;
 mod frame;
 pub(crate) use frame::{FrameView, NativeFrame};
 mod area;
+mod cursor;
 mod cursor_glide;
 pub(crate) use cursor_glide::{Cell as CursorCell, Target as CursorTarget};
 mod glyphs;
@@ -61,7 +62,7 @@ impl Overlay {
         let palette = crate::tmux_snapshot::design::palette(theme);
         Self {
             thumb: palette.ink(0.2),
-            cursor: palette.cursor.opacity(0.5),
+            cursor: palette.cursor,
             resting: palette.text_faint,
             composition_text: palette.text,
             composition_bg: palette.terminal_bg,
@@ -722,23 +723,8 @@ impl TerminalPainter {
                         x: cursor.x,
                         y: cursor.y,
                     });
-                    let position =
-                        origin + point(px(drawn.x * cell_width), px(drawn.y * self.cell_height));
-                    let (offset, dimensions) = match cursor.shape {
-                        3 | 4 => (
-                            point(px(0.), px(self.cell_height - 2.)),
-                            size(px(cell_width), px(2.)),
-                        ),
-                        5 | 6 => (point(px(0.), px(0.)), size(px(2.), px(self.cell_height))),
-                        _ => (
-                            point(px(0.), px(0.)),
-                            size(px(cell_width), px(self.cell_height)),
-                        ),
-                    };
-                    window.paint_quad(fill(
-                        Bounds::new(position + offset, dimensions),
-                        self.overlay.cursor,
-                    ));
+                    paint_errors +=
+                        self.paint_cursor(frame, cursor, drawn, origin, cell_width, font, window);
                     #[cfg(feature = "integration-test")]
                     {
                         counts.decorations += 1;

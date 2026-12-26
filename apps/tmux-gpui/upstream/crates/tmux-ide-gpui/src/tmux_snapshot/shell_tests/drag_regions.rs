@@ -43,7 +43,15 @@ fn the_band_and_the_top_of_the_page_move_and_zoom_the_window(cx: &mut TestAppCon
     let search = cx.debug_bounds("application-search").unwrap();
     // Between the toggle and search: the band itself.
     let band = point((toggle.right() + search.left()) / 2., toggle.center().y);
-    for (name, at) in [("grip", grip.center()), ("band", band)] {
+    // And round them: beside the lights, over the controls, at both ends.
+    let new = cx.debug_bounds("application-new-session").unwrap();
+    for (name, at) in [
+        ("grip", grip.center()),
+        ("band", band),
+        ("over the toggle", point(toggle.center().x, px(2.))),
+        ("left of the toggle", point(toggle.left() - px(3.), band.y)),
+        ("right of the controls", point(new.right() + px(2.), band.y)),
+    ] {
         assert_eq!(
             presses_at(cx, at, 1),
             [Press::Move],

@@ -134,6 +134,27 @@ pub(super) fn attention_pill(
     let (wash, ink) = attention_pill_colors(theme, on);
     pill(wash, ink, words)
 }
+/// "Needs input" on a sidebar row and in a pane's header (#1028): a dot and
+/// the words in the attention colour, with no fill, moved only as far as they
+/// must to read on every plate they are drawn on.
+fn attention_words(theme: &crate::config::Theme, on: Plate, words: impl Into<SharedString>) -> Div {
+    let ink = attention_words_ink(theme, on);
+    marked(ink, words).children(super::design::ink_probe(move || {
+        format!("agent-state-{on:?}")
+    }))
+}
+pub(super) fn attention_words_ink(theme: &crate::config::Theme, on: Plate) -> u32 {
+    let accent = attention_ink(theme);
+    match on {
+        Plate::Chrome => accent,
+        Plate::Sidebar => super::design::row_text(theme, accent),
+        Plate::Header => crate::contrast::ink_on_chrome(
+            accent,
+            super::pane_chrome::header_plates(theme),
+            super::ink::TARGET,
+        ),
+    }
+}
 /// What a last-known pill and chip add after their words (#362).
 pub(super) const LAST_KNOWN: &str = "last known";
 /// A last-known "needs input" mark's words.
@@ -141,16 +162,20 @@ pub(super) fn last_known_words() -> String {
     format!("Needs input · {LAST_KNOWN}")
 }
 fn pill(wash: Hsla, ink: u32, words: impl Into<SharedString>) -> Div {
-    div()
+    marked(ink, words)
         .debug_selector(|| "attention-pill".into())
+        .px(px(7.))
+        .rounded_full()
+        .bg(wash)
+}
+/// A 5 pt dot and words, both in `ink`.
+fn marked(ink: u32, words: impl Into<SharedString>) -> Div {
+    div()
         .flex_none()
         .h(px(18.))
-        .px(px(7.))
         .flex()
         .items_center()
         .gap(px(4.))
-        .rounded_full()
-        .bg(wash)
         .text_color(rgb(ink))
         .text_size(px(bezel_theme::TextStyle::Caption.size()))
         .font_weight(FontWeight::SEMIBOLD)
@@ -337,7 +362,7 @@ impl SnapshotView {
             state.child(words).into_any_element()
         }
     }
-    /// A sidebar pane row's state (#746): the full pill only when the agent
+    /// A sidebar pane row's state (#746): a dot and its words when the agent
     /// needs input; otherwise its bare glyph (the spinner, a check, a cross),
     /// and nothing for an idle agent.
     /// `last_known`: this agent's state may be old (`agents_shown_last_known`,
@@ -356,7 +381,7 @@ impl SnapshotView {
                 "Needs input".into()
             };
             return Some(
-                attention_pill(&self.theme(), on, words.clone())
+                attention_words(&self.theme(), on, words.clone())
                     .debug_selector(|| "agent-badge".into())
                     .children(super::design::text_probe(
                         move || format!("agent-state-{on:?}"),

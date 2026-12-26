@@ -120,6 +120,7 @@ impl SnapshotView {
                             .text_color(bezel.text),
                     )
                 })
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(cx.listener(move |view, _, _, cx| {
                     cx.stop_propagation();
                     if view.home_action_current(request)

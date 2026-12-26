@@ -1,7 +1,7 @@
 //! Quiet reconnect (r1, r2, r5): the app reconnects by itself and says nothing
 //! until a drop has lasted long enough to matter, or until only the user can
 //! fix it. Connection state shows in one slot in the middle of the sidebar
-//! footer, between its two glass capsules:
+//! footer, between its two pairs of buttons:
 //!
 //! - under 2 s (1 s at startup): nothing changes on screen;
 //! - to 8 s: a spinner in the slot, no words;
@@ -569,7 +569,7 @@ impl SnapshotView {
         self.connection_stage() >= Stage::Words
     }
 
-    /// The slot between the footer's capsules. It always takes the same room,
+    /// The slot between the footer's buttons. It always takes the same room,
     /// so nothing beside it moves when it fills.
     pub(super) fn connection_slot(&self, cx: &mut Context<Self>) -> AnyElement {
         let stage = self.connection_stage();

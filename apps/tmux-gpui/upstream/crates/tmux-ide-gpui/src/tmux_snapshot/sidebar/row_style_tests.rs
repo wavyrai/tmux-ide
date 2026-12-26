@@ -236,3 +236,25 @@ fn an_away_row_is_muted_and_keeps_its_needs_input_badge(cx: &mut TestAppContext)
         assert_eq!(fill, Some(wash));
     });
 }
+
+/// "Needs input" on a pane's row and in its header is plain amber text
+/// (#1028): it reads on every plate either is drawn on, in every theme.
+#[test]
+fn needs_input_words_read_without_a_fill() {
+    use crate::tmux_snapshot::agent_indicator::{Plate, attention_words_ink};
+    use crate::tmux_snapshot::{ink, pane_chrome::header_plates};
+    for (name, theme) in ink::tests::catalog_themes() {
+        let mut row = ink::surfaces(&theme);
+        row.extend(crate::tmux_snapshot::design::selected_plates(&theme));
+        for (on, plates) in [
+            (Plate::Sidebar, row),
+            (Plate::Header, header_plates(&theme).to_vec()),
+        ] {
+            let ink = attention_words_ink(&theme, on);
+            for plate in plates {
+                let ratio = crate::contrast::ratio(ink, plate);
+                assert!(ratio >= 4.5, "{name} {on:?} on #{plate:06x}: {ratio:.2}");
+            }
+        }
+    }
+}

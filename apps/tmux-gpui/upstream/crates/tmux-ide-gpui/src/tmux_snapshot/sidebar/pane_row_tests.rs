@@ -99,6 +99,8 @@ fn only_needs_input_wears_the_pill(cx: &mut TestAppContext) {
         cx.update(|window, cx| window.draw(cx).clear(cx));
         assert_eq!(cx.debug_bounds("agent-glyph").is_some(), glyph, "{status}");
         assert_eq!(cx.debug_bounds("agent-badge").is_some(), pill, "{status}");
+        // Words and a dot, with no pill round them (#1028).
+        assert!(cx.debug_bounds("attention-pill").is_none(), "{status}");
     }
 }
 
