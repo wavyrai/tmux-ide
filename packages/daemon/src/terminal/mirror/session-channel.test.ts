@@ -3879,6 +3879,7 @@ describe("native capture semantic ownership", () => {
     const { events, onEvent } = collect();
     const pane = rig.channel.subscribePane("pane.alpha", onEvent);
     completeSeed(rig, ["seed"], "0 0 100 50");
+    const asText = vi.spyOn(rig.sim, "commandListTextInline");
     const cutAt = (size: string) => {
       expect(pane.requestStreamCut(10)).toBe(true);
       rig.sim.reply([`0 0 ${size}|0|8,16`]);
@@ -3890,6 +3891,8 @@ describe("native capture semantic ownership", () => {
       expect(cutAt("100 50")).toMatchObject({ reset: { cols: 100, rows: 50 }, tabs: [8, 16] });
       expect(cutAt("99 50")).toBeNull();
       expect(cutAt("100 49")).toBeNull();
+      // The pane's text could end an ordinary reply.
+      expect(asText).toHaveBeenCalledTimes(3);
     } finally {
       pane.close();
       await rig.channel.dispose();

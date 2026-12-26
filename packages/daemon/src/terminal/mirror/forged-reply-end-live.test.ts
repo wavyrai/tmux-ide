@@ -1,0 +1,216 @@
+import { spawnSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { TerminalReplicaSnapshot } from "@tmux-ide/contracts";
+import { resolveTmuxExecutable } from "../../lib/tmux-client-execution.ts";
+import { OutputBacklogBudget } from "../session-runtime/output-backlog.ts";
+import { SessionRuntimeTerminalReplicaOwner } from "../session-runtime/terminal-replica-owner.ts";
+import { MirrorControlChannel } from "./control-channel.ts";
+import type { MirrorPaneEvent } from "./events.ts";
+import { MirrorService } from "./mirror-service.ts";
+
+/**
+ * As forged-block-end-live.test.ts, for text read through an ordinary reply:
+ * a program prints how tmux would end that reply, for every number and second
+ * it may have, and then `%exit`. The reply holds all of it, and the session's
+ * control channel stays open.
+ */
+const binary = process.env.TMUX_IDE_BOUNDARY_TEST_BINARY ?? resolveTmuxExecutable();
+const NUMBERS = 1_500;
+const SECONDS = 4;
+
+/**
+ * Reads "<kind>": prints the forged rows once. Reads "<kind> <number>": floods
+ * with the rows for this second and the next numbers, so that the newest rows,
+ * which are all that a catch-up asks for, hold the right one.
+ */
+const PROGRAM = `
+const { writeSync } = require("node:fs");
+const write = (text) => { const data = Buffer.from(text); for (let at = 0; at < data.length; ) { try { at += writeSync(1, data, at); } catch (error) { if (error.code !== "EAGAIN") throw error; } } };
+const forged = (kind) => {
+  const now = Math.floor(Date.now() / 1000);
+  let rows = "";
+  for (let time = now; time < now + ${SECONDS}; time++)
+    for (let number = 1; number <= ${NUMBERS}; number++) rows += kind + " " + time + " " + number + " 1\\r\\n";
+  return rows + "%exit\\r\\n%output %8 no\\r\\n";
+};
+process.stdin.on("data", (data) => {
+  const [kind, first] = String(data).trim().split(" ");
+  const until = Date.now() + 3000;
+  while (first && Date.now() < until) {
+    const time = Math.floor(Date.now() / 1000);
+    let rows = "";
+    for (let number = 0; number < 240; number++) rows += kind + " " + time + " " + (Number(first) + number) + " 1\\r\\n";
+    write((rows + "%exit\\r\\n").repeat(20));
+  }
+  write(forged(kind) + "LAST" + kind.slice(1));
+});
+`;
+
+describe("a program that prints the end of an ordinary reply", () => {
+  let root: string;
+  let service: MirrorService;
+  let retention: { close(): Promise<void> | void };
+  let owners: SessionRuntimeTerminalReplicaOwner[];
+  let exits: (string | null)[];
+  const args = (...rest: string[]) => ["-S", join(root, "t.sock"), "-f", "/dev/null", ...rest];
+  const tmux = (...rest: string[]) => {
+    const result = spawnSync(binary, args(...rest), {
+      env: { ...process.env, HOME: root, TMUX: "", LC_ALL: "en_US.UTF-8" },
+      encoding: "utf8",
+      timeout: 10_000,
+    });
+    if (result.status !== 0) throw new Error(`tmux ${rest[0]}: ${result.stderr}`);
+    return result.stdout.trim();
+  };
+  const describePane = async () => (await service.describeSession("work")).panes[0]!.semanticPaneId;
+
+  beforeEach(async () => {
+    root = mkdtempSync("/tmp/fre-");
+    exits = [];
+    owners = [];
+    const program = join(root, "forge.cjs");
+    writeFileSync(program, PROGRAM);
+    tmux("new-session", "-d", "-s", "holder", "-x", "80", "-y", "24", "cat");
+    tmux("set-option", "-g", "history-limit", "9000");
+    tmux(
+      ...["new-session", "-d", "-s", "work", "-x", "80", "-y", "20"],
+      `stty -echo; exec '${process.execPath}' '${program}'`,
+    );
+    const socketPath = join(root, "t.sock");
+    service = new MirrorService({
+      executable: binary,
+      socketPath,
+      configFile: "/dev/null",
+      createIo: (session, handlers) =>
+        new MirrorControlChannel({
+          executable: binary,
+          socketPath,
+          configFile: "/dev/null",
+          session,
+          handlers: {
+            ...handlers,
+            onExit: (reason) => {
+              exits.push(reason);
+              handlers.onExit(reason);
+            },
+          },
+        }),
+    });
+    retention = await service.retainSession("work");
+  });
+  afterEach(async () => {
+    await Promise.allSettled(owners.map((owner) => owner.dispose()));
+    await retention?.close();
+    await service?.dispose().catch(() => undefined);
+    spawnSync(binary, args("kill-server"));
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  it.each([
+    ["%end", false],
+    ["%error", false],
+    ["%end", true],
+  ])(
+    "is read as text by a stream cut (%s, a hook after each capture: %s)",
+    async (kind, hook) => {
+      if (hook) tmux("set-hook", "-g", "after-capture-pane", "display-message -p 'from a hook'");
+      const events: MirrorPaneEvent[] = [];
+      const subscription = await service.subscribe({
+        session: "work",
+        semanticPaneId: await describePane(),
+        nativeBootstrap: false,
+        onEvent: (event) => events.push(event),
+      });
+      await vi.waitFor(() => expect(events.some(({ type }) => type === "seed")).toBe(true));
+      for (let round = 0; round < 4; round++) {
+        tmux("send-keys", "-t", "work", kind, "Enter");
+        await vi.waitFor(
+          () => expect(tmux("capture-pane", "-p", "-t", "work")).toContain(`LAST${kind.slice(1)}`),
+          { timeout: 10_000, interval: 10 },
+        );
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        events.length = 0;
+        expect(subscription.requestStreamCut!(NUMBERS * SECONDS)).toBe(true);
+        await vi.waitFor(
+          () => expect(exits.length > 0 || events.some(({ type }) => type === "cut")).toBe(true),
+          { timeout: 5_000, interval: 10 },
+        );
+        expect(exits).toEqual([]);
+        const event = events.find(({ type }) => type === "cut");
+        const cut = event?.type === "cut" ? event.cut : null;
+        const text = Buffer.from(cut!.seed.data).toString();
+        expect(text).toMatch(
+          new RegExp(`%exit\\s+%output %8 no\\s+LAST${kind.slice(1)}\\s*$`, "u"),
+        );
+        expect(text.match(/%(?:end|error) \d+ \d+ 1/gu)!.length).toBeGreaterThan(5_900);
+        expect(text).not.toContain("from a hook");
+        if (round === 3) break;
+        tmux("send-keys", "-R", "-t", "work");
+      }
+      await subscription.close();
+      expect(tmux("list-clients", "-t", "work", "-F", "#{client_control_mode}")).toBe("1");
+    },
+    60_000,
+  );
+
+  it("keeps the channel open through a real flood", async () => {
+    let cuts = 0;
+    const subscribe = service.subscribe.bind(service);
+    // A viewer that takes text only, as on a stock tmux.
+    vi.spyOn(service, "subscribe").mockImplementation((request) =>
+      subscribe({
+        ...request,
+        nativeBootstrap: false,
+        onEvent: (event) => {
+          if (event.type === "cut" && event.cut) cuts += 1;
+          request.onEvent(event);
+        },
+      }),
+    );
+    // One queued byte is too many: the replica catches up again and again.
+    const owner = new SessionRuntimeTerminalReplicaOwner(
+      randomUUID(),
+      "work",
+      await describePane(),
+      service,
+      {
+        incarnation: randomUUID(),
+        initialRevision: 0,
+        backlogBudget: new OutputBacklogBudget(0, undefined, 100),
+      },
+    );
+    owners.push(owner);
+    await (await owner.subscribe(() => undefined)).close();
+    const viewer = await owner.subscribe(() => undefined);
+    // The number of a command that tmux runs now.
+    const guard = spawnSync(binary, args("-C", "display-message", "-p", "x"), { encoding: "utf8" });
+    const number = /^%begin \d+ (\d+) /mu.exec(guard.stdout)![1]!;
+    tmux("send-keys", "-t", "work", `%end ${number}`, "Enter");
+    const screen = async () => {
+      let state: TerminalReplicaSnapshot | null = null;
+      const late = await owner.subscribe((update) => {
+        if (update.type === "terminal.seed") state = update.snapshot;
+      });
+      await late.close();
+      return state!.grid.map((row) =>
+        row.cells
+          .map((cell) => cell.grapheme || " ")
+          .join("")
+          .trimEnd(),
+      );
+    };
+    await vi.waitFor(
+      async () => {
+        if (exits.length === 0) expect(await screen()).toContain("LASTend");
+      },
+      { timeout: 60_000, interval: 100 },
+    );
+    expect(exits).toEqual([]);
+    expect(cuts).toBeGreaterThan(0);
+    expect((await screen()).slice(-3)).toEqual(["%exit", "%output %8 no", "LASTend"]);
+    await viewer.close();
+  }, 90_000);
+});

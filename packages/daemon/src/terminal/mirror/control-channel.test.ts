@@ -1759,3 +1759,109 @@ describe("command-list group abort", () => {
     );
   });
 });
+
+describe("ordinary replies that hold a pane's text", () => {
+  const MARKER = "marker-the-pane-cannot-know";
+  const GUARD = "1784764800 42 1";
+  const rows = [
+    `%end ${GUARD}`,
+    "%exit",
+    `%begin 1784764800 43 1`,
+    "not-the-marker",
+    `%error ${GUARD}`,
+    `%error ${GUARD}`,
+    "%output %8 no",
+    `%tmux-ide-atomic-v1 ${"0".repeat(32)} start`,
+    `%end ${GUARD}`,
+  ];
+  const marker = ["%begin 1784764800 50 1", MARKER, "%end 1784764800 50 1"];
+  const probe = ["%begin 1784764800 41 1", "probe", "%end 1784764800 41 1"];
+
+  function asked(limits = { maxBytes: 4_096, maxLines: 64 }) {
+    const reply = vi.fn();
+    const next = vi.fn();
+    const output = vi.fn();
+    const exit = vi.fn();
+    const order: string[] = [];
+    const core = new ControlChannelCore({
+      onOutput: (pane, data, age, timing) => {
+        order.push(pane);
+        output(pane, data, age, timing);
+      },
+      onNotify: (name) => order.push(name),
+      onExit: exit,
+    });
+    core.push({ kind: "discard" });
+    core.feed("%begin 1 1 0\n%end 1 1 0\n");
+    core.pushBoundedCommandList(
+      2,
+      1,
+      limits,
+      (got) => {
+        order.push("reply");
+        reply(got);
+      },
+      0,
+      MARKER,
+    );
+    core.push({ kind: "inline", onReply: next, lines: [] });
+    return { core, reply, next, output, exit, order };
+  }
+  const later = ["%begin 1784764800 51 1", "next", "%end 1784764800 51 1"];
+
+  it.each([1, 7, 64 * 1024])("keep a forged end as a row, in pieces of %i", (size) => {
+    const run = asked();
+    const wire =
+      [
+        ...probe,
+        ...[`%begin ${GUARD}`, ...rows, `%end ${GUARD}`],
+        // A hook after the capture, and output between the two commands.
+        ...["%begin 1784764800 44 0", "from a hook", "%end 1784764800 44 0"],
+        ...["%output %7 between", "%layout-change x", ...marker, "%output %7 after", ...later],
+      ].join("\n") + "\n";
+    for (let at = 0; at < wire.length; at += size) run.core.feed(wire.slice(at, at + size));
+    expect(run.reply).toHaveBeenCalledExactlyOnceWith({ ok: true, lines: ["probe", ...rows] });
+    expect(run.order).toEqual(["reply", "%7", "layout-change", "%7"]);
+    expect(run.next).toHaveBeenCalledExactlyOnceWith({ ok: true, lines: ["next"] });
+    expect(run.exit).not.toHaveBeenCalled();
+    expect(run.core.pendingCount).toBe(0);
+  });
+
+  it.each([
+    ["the capture itself", [...probe, `%begin ${GUARD}`, "can't find pane", `%error ${GUARD}`]],
+    ["a command before it", ["%begin 1 41 1", "can't find pane", "%error 1 41 1"]],
+  ])("fail when tmux refuses %s, and the next reply is read", (_name, wire) => {
+    const run = asked();
+    run.core.feed([...wire, ...marker, ...later, ""].join("\n"));
+    expect(run.reply).toHaveBeenCalledOnce();
+    expect(run.reply.mock.calls[0]![0].ok).toBe(false);
+    expect(run.next).toHaveBeenCalledExactlyOnceWith({ ok: true, lines: ["next"] });
+    expect(run.core.pendingCount).toBe(0);
+  });
+
+  it("fail over their size, also behind a forged end, and the next reply is read", () => {
+    const run = asked({ maxBytes: 200, maxLines: 64 });
+    const many = Array.from({ length: 100 }, (_, index) => `row ${index}`);
+    run.core.feed(
+      [
+        ...[...probe, `%begin ${GUARD}`, `%end ${GUARD}`, ...many, `%end ${GUARD}`],
+        ...[...marker, ...later, ""],
+      ].join("\n"),
+    );
+    expect(run.reply).toHaveBeenCalledOnce();
+    expect(run.reply.mock.calls[0]![0].ok).toBe(false);
+    expect(run.next).toHaveBeenCalledExactlyOnceWith({ ok: true, lines: ["next"] });
+    expect(run.exit).not.toHaveBeenCalled();
+  });
+
+  it("close the channel when what follows the end was too much to keep", () => {
+    const run = asked({ maxBytes: 200, maxLines: 64 });
+    const many = Array.from({ length: 100 }, () => "%output %7 more");
+    run.core.feed(
+      [...probe, `%begin ${GUARD}`, "row", `%end ${GUARD}`, ...many, ...marker, ""].join("\n"),
+    );
+    expect(run.exit).toHaveBeenCalledOnce();
+    expect(run.reply).toHaveBeenCalledOnce();
+    expect(run.reply.mock.calls[0]![0].ok).toBe(false);
+  });
+});

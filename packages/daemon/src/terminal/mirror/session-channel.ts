@@ -1989,8 +1989,9 @@ export class SessionChannel {
       !this.outputHeld(pane) &&
       sub.feed.currentState() === "live" &&
       sub.feed.reseedEpoch() === feedEpoch;
-    if (!this.io.commandListBoundedInline || !current()) return false;
     const native = sub.nativeBootstrap && !this.nativeBootstrapUnavailable;
+    const ask = native ? "commandListBoundedInline" : "commandListTextInline";
+    if (!this.io[ask] || !current()) return false;
     const limit = this.opts.historyLines;
     const rows = Math.max(
       0,
@@ -2002,7 +2003,7 @@ export class SessionChannel {
     this.input.flush();
     const sent = this.outputOrder.count(runtimeId);
     const marker = registerInternalReadOperation(runtimeId);
-    this.io.commandListBoundedInline(
+    this.io[ask](
       `set-option -p -t ${runtimeId} ${INTERNAL_READ_OPERATION_OPTION} ${marker}` +
         ` ; display-message -p -t ${runtimeId} "${RECOVERY_CURSOR_PROBE_FORMAT}${STREAM_CUT_PROBE_SUFFIX}"` +
         ` ; capture-pane -p ${native ? "-R" : "-e -J"} -S -${rows} -t ${runtimeId}`,

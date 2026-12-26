@@ -1,3 +1,4 @@
+import { TextReplyEnd } from "./text-reply-end.ts";
 import { withBundledTmuxResources } from "../../lib/bundled-tmux.ts";
 /**
  * The MirrorService's tmux control-mode channel (m43 card 1).
@@ -175,6 +176,8 @@ const ATOMIC_CAPTURE_BYTE_HARD_CAP = 16 * 1024 * 1024;
 const ATOMIC_CAPTURE_LINE_HARD_CAP = ATOMIC_CAPTURE_BYTE_HARD_CAP / 64;
 const ATOMIC_CURSOR_BYTE_HARD_CAP = 1_024;
 const ATOMIC_PREFIX = "%tmux-ide-atomic-v1 ";
+/** In the hook body the marker follows the end at once: more than this is rows. */
+const COLLECTOR_HELD_BYTES = 64 * 1024;
 /** Longer than any framing line: more of an abandoned row is never needed. */
 const RETIRED_ROW_BYTES = 64 * 1024;
 
@@ -242,6 +245,19 @@ export interface MirrorChannelIo {
     /** Collect every block from this one to the result, in order. */
     firstIndex?: number,
   ): void;
+  /**
+   * As commandListBoundedInline, for a result block that holds a pane's text
+   * (`capture-pane -p` without `-R`). Never read such text any other way: the
+   * program in the pane could end the reply itself ({@link TextReplyEnd}).
+   */
+  commandListTextInline?(
+    cmd: string,
+    replyCount: number,
+    resultIndex: number,
+    limits: ControlReplyLimits,
+    onReply: (reply: ControlReply) => void,
+    firstIndex?: number,
+  ): void;
   /** Bytes received from tmux so far, of every kind. */
   receivedBytes?(): number;
   /** Arm the single raw hook-body collector before invoking its hook. Raw
@@ -282,6 +298,8 @@ type ReplySink =
         leadingErrorBytes: number;
         settled: boolean;
         budget?: ReplyBudget;
+        /** The result block holds a pane's text; this marker is printed after the list. */
+        text?: { readonly marker: string; readonly end: TextReplyEnd };
       };
       readonly index: number;
     }
@@ -319,8 +337,7 @@ export class ControlChannelCore {
     started: boolean;
     blockOrdinal: number;
     blockContentCount: number;
-    /** An end that may be a row of the capture, and what followed it so far. */
-    heldEnd: string[];
+    textEnd: TextReplyEnd;
     captureLines: string[];
     ansiCaptureLines: string[];
     captureBytes: number;
@@ -372,6 +389,7 @@ export class ControlChannelCore {
     onReply: (reply: ControlReply) => void,
     budget?: ReplyBudget,
     firstIndex = resultIndex,
+    text?: { readonly marker: string; readonly end: TextReplyEnd },
   ): void {
     const state = {
       firstIndex,
@@ -382,6 +400,7 @@ export class ControlChannelCore {
       leadingErrorBytes: 0,
       settled: false,
       budget,
+      text,
     };
     for (let index = 0; index < replyCount; index += 1)
       this.pending.push({ kind: "command-list", state, index });
@@ -393,6 +412,7 @@ export class ControlChannelCore {
     limits: ControlReplyLimits,
     onReply: (reply: ControlReply) => void,
     firstIndex = index,
+    marker?: string,
   ): boolean {
     if (
       !Number.isSafeInteger(count) ||
@@ -408,7 +428,10 @@ export class ControlChannelCore {
       return false;
     if (!this.pushBounded(limits, onReply)) return false;
     const budget = this.pending.pop() as Extract<ReplySink, { kind: "bounded" }>;
-    this.pushCommandList(count, index, onReply, budget, firstIndex);
+    const text = marker ? { marker, end: new TextReplyEnd(limits.maxBytes) } : undefined;
+    this.pushCommandList(count, index, onReply, budget, firstIndex, text);
+    // The marker's own block, whatever became of the list.
+    if (marker) this.pending.push({ kind: "discard" });
     return true;
   }
 
@@ -502,7 +525,7 @@ export class ControlChannelCore {
       started: false,
       blockOrdinal: -1,
       blockContentCount: 0,
-      heldEnd: [],
+      textEnd: new TextReplyEnd(COLLECTOR_HELD_BYTES),
       captureLines: [],
       ansiCaptureLines: [],
       captureBytes: 0,
@@ -763,6 +786,50 @@ export class ControlChannelCore {
   }
 
   private handleLine(line: string, receivedAtMicros: number | null): void {
+    const head = this.inReply && this.currentReplyConsumesPending ? this.pending[0] : undefined;
+    if (head?.kind !== "command-list" || !head.state.text || head.index !== head.state.resultIndex)
+      return this.handleProtocolLine(line, receivedAtMicros);
+    const { end, marker } = head.state.text;
+    const text = end.take(line, receivedAtMicros, this.currentReplyGuard, marker);
+    for (const row of text.rows) this.addReplyLine(row);
+    for (const next of text.ended ?? []) {
+      this.handleProtocolLine(next.line, next.at);
+      if (this.failed) return;
+    }
+    if (text.lost) this.failRetiredDrain("a text reply's end was not kept");
+  }
+
+  private addReplyLine(line: string): void {
+    const head = this.currentReplyConsumesPending ? this.pending[0] : undefined;
+    const budget = this.currentBudget();
+    if (budget) {
+      if (!budget.overflowed) {
+        budget.bytes += line.length + 1;
+        if (
+          budget.bytes > budget.limits.maxBytes ||
+          budget.lines.length >= budget.limits.maxLines
+        ) {
+          budget.overflowed = true;
+          budget.lines.length = 0;
+        } else budget.lines.push(line);
+      }
+    } else if (head?.kind === "promise" || head?.kind === "inline") head.lines.push(line);
+    else if (head?.kind === "command-list") {
+      if (head.index === head.state.resultIndex) head.state.lines.push(line);
+      else if (head.index === 0 && head.state.leadingErrorBytes <= 4096) {
+        // A whole command-list parse error occupies only the first slot,
+        // even when the selected result is later. Keep bounded diagnostics
+        // until its terminator proves whether it was an error.
+        head.state.leadingErrorBytes += line.length + 1;
+        if (head.state.leadingErrorBytes > 4096 || head.state.leadingErrorLines.length >= 8) {
+          head.state.leadingErrorBytes = 4097;
+          head.state.leadingErrorLines.length = 0;
+        } else head.state.leadingErrorLines.push(line);
+      }
+    }
+  }
+
+  private handleProtocolLine(line: string, receivedAtMicros: number | null): void {
     if (this.consumeAtomicPaneSnapshotLine(line)) return;
     const event = this.parse(line);
     const timing =
@@ -779,36 +846,9 @@ export class ControlChannelCore {
         this.currentReplyFlags = event.flags;
         this.currentReplyConsumesPending = this.awaitingGreeting || event.flags !== 0;
         break;
-      case "reply-line": {
-        const head = this.currentReplyConsumesPending ? this.pending[0] : undefined;
-        const budget = this.currentBudget();
-        if (budget) {
-          if (!budget.overflowed) {
-            budget.bytes += event.line.length + 1;
-            if (
-              budget.bytes > budget.limits.maxBytes ||
-              budget.lines.length >= budget.limits.maxLines
-            ) {
-              budget.overflowed = true;
-              budget.lines.length = 0;
-            } else budget.lines.push(event.line);
-          }
-        } else if (head?.kind === "promise" || head?.kind === "inline") head.lines.push(event.line);
-        else if (head?.kind === "command-list") {
-          if (head.index === head.state.resultIndex) head.state.lines.push(event.line);
-          else if (head.index === 0 && head.state.leadingErrorBytes <= 4096) {
-            // A whole command-list parse error occupies only the first slot,
-            // even when the selected result is later. Keep bounded diagnostics
-            // until its terminator proves whether it was an error.
-            head.state.leadingErrorBytes += event.line.length + 1;
-            if (head.state.leadingErrorBytes > 4096 || head.state.leadingErrorLines.length >= 8) {
-              head.state.leadingErrorBytes = 4097;
-              head.state.leadingErrorLines.length = 0;
-            } else head.state.leadingErrorLines.push(event.line);
-          }
-        }
+      case "reply-line":
+        this.addReplyLine(event.line);
         break;
-      }
       case "end":
       case "error": {
         this.inReply = false;
@@ -926,33 +966,20 @@ export class ControlChannelCore {
   }
 
   /**
-   * What the pane shows comes unescaped in a text capture, and a running
-   * program can guess the block's time and number. It cannot know the nonce:
-   * the block has ended only if the very next one holds the marker that the
-   * hook body prints after each capture. tmux runs that body in one go and
-   * without other hooks, so nothing comes between the two. A real error would
-   * leave the marker out; it cannot be told from a forged one, so the capture
-   * stays open until its drain watch closes the channel.
+   * A text capture ends where {@link TextReplyEnd} says; the hook body prints
+   * the marker. tmux runs that body in one go and without other hooks. A real
+   * error would leave the marker out: the capture then stays open until its
+   * drain watch closes the channel.
    */
   private consumeAtomicPaneSnapshotLine(line: string): boolean {
     const collector = this.atomicCollector;
     if (!collector) return false;
     const marker = this.captureEndMarker(collector);
     if (marker === null) return this.consumeCollectorLine(line, false);
-    const held = collector.heldEnd;
-    if (held.length === 0 && !this.endsReply(line)) return this.consumeCollectorLine(line, true);
-    held.push(line);
-    if (held.length === 1) return true;
-    if (/^%begin [0-9]+ [0-9]+ 0$/u.test(held[1]!)) {
-      if (held.length === 2) return true;
-      if (held[2] === marker) {
-        for (const ended of held.splice(0)) this.consumeCollectorLine(ended, false);
-        return true;
-      }
-    }
-    const [end, ...after] = held.splice(0);
-    this.consumeCollectorLine(end!, true);
-    for (const next of after) this.consumeAtomicPaneSnapshotLine(next);
+    const text = collector.textEnd.take(line, null, this.currentReplyGuard, marker);
+    for (const row of text.rows) this.consumeCollectorLine(row, true);
+    for (const next of text.ended ?? []) this.consumeCollectorLine(next.line, false);
+    if (text.lost) collector.failureReason ??= "sentinel-order";
     return true;
   }
 
@@ -969,10 +996,6 @@ export class ControlChannelCore {
     return collector.blockOrdinal === 1 && !encodedCapture
       ? `${ATOMIC_PREFIX}${nonce} capture-end`
       : null;
-  }
-
-  private endsReply(line: string): boolean {
-    return line.startsWith("%end ") && this.parse(line).kind === "end";
   }
 
   /** `row`: the line is one of the capture's rows, whatever it reads like. */
@@ -1727,6 +1750,27 @@ export class MirrorControlChannel implements MirrorChannelIo {
       return;
     }
     proc.stdin.write(`${cmd}\n`);
+  }
+
+  commandListTextInline(
+    cmd: string,
+    count: number,
+    index: number,
+    limits: ControlReplyLimits,
+    onReply: (reply: ControlReply) => void,
+    firstIndex = index,
+  ): void {
+    const proc = this.proc;
+    const marker = `tmux-ide-text-reply-end-v1:${randomBytes(24).toString("hex")}`;
+    if (
+      !proc?.stdin?.writable ||
+      !this.core.pushBoundedCommandList(count, index, limits, onReply, firstIndex, marker)
+    ) {
+      onReply({ ok: false, lines: [] });
+      return;
+    }
+    // A command of its own: tmux drops the rest of a list that fails.
+    proc.stdin.write(`${cmd}\ndisplay-message -p -l ${marker}\n`);
   }
 
   armAtomicPaneSnapshotCollector(spec: AtomicPaneSnapshotCollector, timeoutMs: number): boolean {

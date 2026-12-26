@@ -97,6 +97,13 @@ export class SimulatedChannel implements MirrorChannelIo {
     if (auto) for (let i = 1; i < count; i++) this.reply(i === index ? auto : []);
   }
 
+  /** Rows here never read like framing: the marker is control-channel.test.ts's concern. */
+  commandListTextInline(
+    ...args: Parameters<NonNullable<MirrorChannelIo["commandListTextInline"]>>
+  ): void {
+    this.commandListBoundedInline(...args);
+  }
+
   dispose(): Promise<void> {
     this.disposed = true;
     return Promise.resolve();

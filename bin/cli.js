@@ -36934,8 +36934,9 @@ var init_session_channel = __esm({
         const { incarnation, windowRuntimeId } = pane;
         const feedEpoch = sub.feed.reseedEpoch();
         const current = () => !this.disposed && !sub.closed && !sub.frozen && sub.pane === pane && this.panesByRuntime.get(runtimeId) === pane && pane.incarnation === incarnation && pane.windowRuntimeId === windowRuntimeId && !this.recoveries.has(runtimeId) && !this.outputHeld(pane) && sub.feed.currentState() === "live" && sub.feed.reseedEpoch() === feedEpoch;
-        if (!this.io.commandListBoundedInline || !current()) return false;
         const native2 = sub.nativeBootstrap && !this.nativeBootstrapUnavailable;
+        const ask = native2 ? "commandListBoundedInline" : "commandListTextInline";
+        if (!this.io[ask] || !current()) return false;
         const limit = this.opts.historyLines;
         const rows = Math.max(
           0,
@@ -36947,7 +36948,7 @@ var init_session_channel = __esm({
         this.input.flush();
         const sent = this.outputOrder.count(runtimeId);
         const marker = registerInternalReadOperation(runtimeId);
-        this.io.commandListBoundedInline(
+        this.io[ask](
           `set-option -p -t ${runtimeId} ${INTERNAL_READ_OPERATION_OPTION} ${marker} ; display-message -p -t ${runtimeId} "${RECOVERY_CURSOR_PROBE_FORMAT}${STREAM_CUT_PROBE_SUFFIX}" ; capture-pane -p ${native2 ? "-R" : "-e -J"} -S -${rows} -t ${runtimeId}`,
           3,
           2,
@@ -45421,6 +45422,47 @@ var init_registered_window_guard = __esm({
   }
 });
 
+// packages/daemon/src/terminal/mirror/text-reply-end.ts
+var HELD, TextReplyEnd;
+var init_text_reply_end = __esm({
+  "packages/daemon/src/terminal/mirror/text-reply-end.ts"() {
+    "use strict";
+    HELD = { rows: [] };
+    TextReplyEnd = class {
+      /** `maxHeldBytes`: after an end with more than this behind it, all of that is rows. */
+      constructor(maxHeldBytes) {
+        this.maxHeldBytes = maxHeldBytes;
+      }
+      maxHeldBytes;
+      #held = [];
+      #heldBytes = 0;
+      /** `guard`: the time, number and flags the block began with. */
+      take(line, at, guard, marker) {
+        if (line === marker) {
+          const ended = this.#release();
+          if (ended.length === 0) return { rows: [], lost: true };
+          ended.push({ line, at });
+          return { rows: [], ended };
+        }
+        if (line === `%end ${guard}` || line === `%error ${guard}`) {
+          const rows = this.#release().map((held) => held.line);
+          this.#held.push({ line, at });
+          return rows.length === 0 ? HELD : { rows };
+        }
+        if (this.#held.length === 0) return { rows: [line] };
+        this.#held.push({ line, at });
+        this.#heldBytes += line.length + 1;
+        if (this.#heldBytes <= this.maxHeldBytes) return HELD;
+        return { rows: this.#release().map((held) => held.line) };
+      }
+      #release() {
+        this.#heldBytes = 0;
+        return this.#held.splice(0);
+      }
+    };
+  }
+});
+
 // packages/daemon/src/terminal/mirror/control-channel.ts
 import { spawn as spawn7 } from "node:child_process";
 import { randomBytes as randomBytes4 } from "node:crypto";
@@ -45475,10 +45517,11 @@ function waitForExit(proc, timeoutMs) {
     proc.once("exit", onExit);
   });
 }
-var NATIVE_VIEWER_PRIMITIVES, ATOMIC_CAPTURE_BYTE_HARD_CAP, ATOMIC_CAPTURE_LINE_HARD_CAP, ATOMIC_CURSOR_BYTE_HARD_CAP, ATOMIC_PREFIX, RETIRED_ROW_BYTES, ControlChannelCore, KITTY_GRAPHICS_SETUP, MINIMUM_HISTORY_LIMIT, DEFAULT_PAUSE_AFTER_SECONDS, MirrorControlChannel;
+var NATIVE_VIEWER_PRIMITIVES, ATOMIC_CAPTURE_BYTE_HARD_CAP, ATOMIC_CAPTURE_LINE_HARD_CAP, ATOMIC_CURSOR_BYTE_HARD_CAP, ATOMIC_PREFIX, COLLECTOR_HELD_BYTES, RETIRED_ROW_BYTES, ControlChannelCore, KITTY_GRAPHICS_SETUP, MINIMUM_HISTORY_LIMIT, DEFAULT_PAUSE_AFTER_SECONDS, MirrorControlChannel;
 var init_control_channel = __esm({
   "packages/daemon/src/terminal/mirror/control-channel.ts"() {
     "use strict";
+    init_text_reply_end();
     init_bundled_tmux();
     init_shell();
     init_src2();
@@ -45498,6 +45541,7 @@ var init_control_channel = __esm({
     ATOMIC_CAPTURE_LINE_HARD_CAP = ATOMIC_CAPTURE_BYTE_HARD_CAP / 64;
     ATOMIC_CURSOR_BYTE_HARD_CAP = 1024;
     ATOMIC_PREFIX = "%tmux-ide-atomic-v1 ";
+    COLLECTOR_HELD_BYTES = 64 * 1024;
     RETIRED_ROW_BYTES = 64 * 1024;
     ControlChannelCore = class {
       constructor(handlers, nowMicros) {
@@ -45540,7 +45584,7 @@ var init_control_channel = __esm({
         });
         return true;
       }
-      pushCommandList(replyCount, resultIndex, onReply, budget2, firstIndex = resultIndex) {
+      pushCommandList(replyCount, resultIndex, onReply, budget2, firstIndex = resultIndex, text2) {
         const state = {
           firstIndex,
           resultIndex,
@@ -45549,17 +45593,20 @@ var init_control_channel = __esm({
           leadingErrorLines: [],
           leadingErrorBytes: 0,
           settled: false,
-          budget: budget2
+          budget: budget2,
+          text: text2
         };
         for (let index = 0; index < replyCount; index += 1)
           this.pending.push({ kind: "command-list", state, index });
       }
-      pushBoundedCommandList(count, index, limits, onReply, firstIndex = index) {
+      pushBoundedCommandList(count, index, limits, onReply, firstIndex = index, marker) {
         if (!Number.isSafeInteger(count) || count < 1 || count > 64 || !Number.isSafeInteger(index) || index < 0 || index >= count || !Number.isSafeInteger(firstIndex) || firstIndex < 0 || firstIndex > index)
           return false;
         if (!this.pushBounded(limits, onReply)) return false;
         const budget2 = this.pending.pop();
-        this.pushCommandList(count, index, onReply, budget2, firstIndex);
+        const text2 = marker ? { marker, end: new TextReplyEnd(limits.maxBytes) } : void 0;
+        this.pushCommandList(count, index, onReply, budget2, firstIndex, text2);
+        if (marker) this.pending.push({ kind: "discard" });
         return true;
       }
       /** Reserve wrapper acknowledgement plus fixed synchronous child replies as one group. */
@@ -45616,7 +45663,7 @@ var init_control_channel = __esm({
           started: false,
           blockOrdinal: -1,
           blockContentCount: 0,
-          heldEnd: [],
+          textEnd: new TextReplyEnd(COLLECTOR_HELD_BYTES),
           captureLines: [],
           ansiCaptureLines: [],
           captureBytes: 0,
@@ -45834,6 +45881,42 @@ var init_control_channel = __esm({
         }
       }
       handleLine(line, receivedAtMicros) {
+        const head4 = this.inReply && this.currentReplyConsumesPending ? this.pending[0] : void 0;
+        if (head4?.kind !== "command-list" || !head4.state.text || head4.index !== head4.state.resultIndex)
+          return this.handleProtocolLine(line, receivedAtMicros);
+        const { end, marker } = head4.state.text;
+        const text2 = end.take(line, receivedAtMicros, this.currentReplyGuard, marker);
+        for (const row of text2.rows) this.addReplyLine(row);
+        for (const next of text2.ended ?? []) {
+          this.handleProtocolLine(next.line, next.at);
+          if (this.failed) return;
+        }
+        if (text2.lost) this.failRetiredDrain("a text reply's end was not kept");
+      }
+      addReplyLine(line) {
+        const head4 = this.currentReplyConsumesPending ? this.pending[0] : void 0;
+        const budget2 = this.currentBudget();
+        if (budget2) {
+          if (!budget2.overflowed) {
+            budget2.bytes += line.length + 1;
+            if (budget2.bytes > budget2.limits.maxBytes || budget2.lines.length >= budget2.limits.maxLines) {
+              budget2.overflowed = true;
+              budget2.lines.length = 0;
+            } else budget2.lines.push(line);
+          }
+        } else if (head4?.kind === "promise" || head4?.kind === "inline") head4.lines.push(line);
+        else if (head4?.kind === "command-list") {
+          if (head4.index === head4.state.resultIndex) head4.state.lines.push(line);
+          else if (head4.index === 0 && head4.state.leadingErrorBytes <= 4096) {
+            head4.state.leadingErrorBytes += line.length + 1;
+            if (head4.state.leadingErrorBytes > 4096 || head4.state.leadingErrorLines.length >= 8) {
+              head4.state.leadingErrorBytes = 4097;
+              head4.state.leadingErrorLines.length = 0;
+            } else head4.state.leadingErrorLines.push(line);
+          }
+        }
+      }
+      handleProtocolLine(line, receivedAtMicros) {
         if (this.consumeAtomicPaneSnapshotLine(line)) return;
         const event = this.parse(line);
         const timing = receivedAtMicros !== null && this.nowMicros ? Object.freeze({
@@ -45847,30 +45930,9 @@ var init_control_channel = __esm({
             this.currentReplyFlags = event.flags;
             this.currentReplyConsumesPending = this.awaitingGreeting || event.flags !== 0;
             break;
-          case "reply-line": {
-            const head4 = this.currentReplyConsumesPending ? this.pending[0] : void 0;
-            const budget2 = this.currentBudget();
-            if (budget2) {
-              if (!budget2.overflowed) {
-                budget2.bytes += event.line.length + 1;
-                if (budget2.bytes > budget2.limits.maxBytes || budget2.lines.length >= budget2.limits.maxLines) {
-                  budget2.overflowed = true;
-                  budget2.lines.length = 0;
-                } else budget2.lines.push(event.line);
-              }
-            } else if (head4?.kind === "promise" || head4?.kind === "inline") head4.lines.push(event.line);
-            else if (head4?.kind === "command-list") {
-              if (head4.index === head4.state.resultIndex) head4.state.lines.push(event.line);
-              else if (head4.index === 0 && head4.state.leadingErrorBytes <= 4096) {
-                head4.state.leadingErrorBytes += event.line.length + 1;
-                if (head4.state.leadingErrorBytes > 4096 || head4.state.leadingErrorLines.length >= 8) {
-                  head4.state.leadingErrorBytes = 4097;
-                  head4.state.leadingErrorLines.length = 0;
-                } else head4.state.leadingErrorLines.push(event.line);
-              }
-            }
+          case "reply-line":
+            this.addReplyLine(event.line);
             break;
-          }
           case "end":
           case "error": {
             this.inReply = false;
@@ -45981,33 +46043,20 @@ var init_control_channel = __esm({
         }
       }
       /**
-       * What the pane shows comes unescaped in a text capture, and a running
-       * program can guess the block's time and number. It cannot know the nonce:
-       * the block has ended only if the very next one holds the marker that the
-       * hook body prints after each capture. tmux runs that body in one go and
-       * without other hooks, so nothing comes between the two. A real error would
-       * leave the marker out; it cannot be told from a forged one, so the capture
-       * stays open until its drain watch closes the channel.
+       * A text capture ends where {@link TextReplyEnd} says; the hook body prints
+       * the marker. tmux runs that body in one go and without other hooks. A real
+       * error would leave the marker out: the capture then stays open until its
+       * drain watch closes the channel.
        */
       consumeAtomicPaneSnapshotLine(line) {
         const collector = this.atomicCollector;
         if (!collector) return false;
         const marker = this.captureEndMarker(collector);
         if (marker === null) return this.consumeCollectorLine(line, false);
-        const held = collector.heldEnd;
-        if (held.length === 0 && !this.endsReply(line)) return this.consumeCollectorLine(line, true);
-        held.push(line);
-        if (held.length === 1) return true;
-        if (/^%begin [0-9]+ [0-9]+ 0$/u.test(held[1])) {
-          if (held.length === 2) return true;
-          if (held[2] === marker) {
-            for (const ended of held.splice(0)) this.consumeCollectorLine(ended, false);
-            return true;
-          }
-        }
-        const [end, ...after] = held.splice(0);
-        this.consumeCollectorLine(end, true);
-        for (const next of after) this.consumeAtomicPaneSnapshotLine(next);
+        const text2 = collector.textEnd.take(line, null, this.currentReplyGuard, marker);
+        for (const row of text2.rows) this.consumeCollectorLine(row, true);
+        for (const next of text2.ended ?? []) this.consumeCollectorLine(next.line, false);
+        if (text2.lost) collector.failureReason ??= "sentinel-order";
         return true;
       }
       /** The line that follows a text capture's end, or null outside such a block. */
@@ -46018,9 +46067,6 @@ var init_control_channel = __esm({
         if (dualCapture)
           return collector.blockOrdinal === 3 ? `${ATOMIC_PREFIX}${nonce} ansi-capture-end` : null;
         return collector.blockOrdinal === 1 && !encodedCapture ? `${ATOMIC_PREFIX}${nonce} capture-end` : null;
-      }
-      endsReply(line) {
-        return line.startsWith("%end ") && this.parse(line).kind === "end";
       }
       /** `row`: the line is one of the capture's rows, whatever it reads like. */
       consumeCollectorLine(line, row) {
@@ -46534,6 +46580,17 @@ var init_control_channel = __esm({
           return;
         }
         proc.stdin.write(`${cmd}
+`);
+      }
+      commandListTextInline(cmd, count, index, limits, onReply, firstIndex = index) {
+        const proc = this.proc;
+        const marker = `tmux-ide-text-reply-end-v1:${randomBytes4(24).toString("hex")}`;
+        if (!proc?.stdin?.writable || !this.core.pushBoundedCommandList(count, index, limits, onReply, firstIndex, marker)) {
+          onReply({ ok: false, lines: [] });
+          return;
+        }
+        proc.stdin.write(`${cmd}
+display-message -p -l ${marker}
 `);
       }
       armAtomicPaneSnapshotCollector(spec, timeoutMs) {
