@@ -2900,6 +2900,7 @@ export class SessionChannel {
           maxCursorBytes: RECOVERY_CURSOR_MAX_BYTES,
           observerCommandCount: safeObserver ? 2 : 0,
           dualCapture,
+          encodedCapture: nativeCapture,
           onDrained: (reason, replyBytes) => {
             if (lease.wireNonce === nonce) lease.wireNonce = null;
             if (reason === "channel-exit") {

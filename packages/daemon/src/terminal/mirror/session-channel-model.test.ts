@@ -347,14 +347,28 @@ async function replay(rounds: readonly Round[], mutation?: Mutation) {
           view.id,
           "aborted raw capture did not fault within progress deadline",
         );
+        // A program can print this %error too, so it does not end the capture:
+        // nothing else is admitted until the drain watch closes the channel.
+        const arms = transport.arms.length;
         invariant(
-          transport.drains.some((drain) => drain.nonce === failedNonce && drain.reason === "fence"),
+          transport.drains.every((drain) => drain.nonce !== failedNonce),
           "recovery",
           round.pane,
-          "capture error lacked drain fence",
+          "an unproven end released the collector",
+        );
+        transport.disconnect();
+        invariant(
+          transport.drains.some(
+            (drain) => drain.nonce === failedNonce && drain.reason === "channel-exit",
+          ),
+          "recovery",
+          round.pane,
+          "the closed channel kept the collector",
         );
         invariant(
-          transport.core.pendingCount === 0 && transport.collectorIdle,
+          transport.core.pendingCount === 0 &&
+            transport.collectorIdle &&
+            transport.arms.length === arms,
           "recovery",
           round.pane,
           "aborted collector retains drain debt",
@@ -705,7 +719,7 @@ describe("SessionChannel transcript model", () => {
       process.stdout.write(`Verified SessionChannel negative control: ${path}\n`);
     },
   );
-  it("fails closed on an aborted raw capture and drains its failed hook group", async () => {
+  it("holds an aborted raw capture until its channel closes", async () => {
     await replay([
       { id: 1, pane: "%1", before: "a", after: "B", partition: 37, operation: "capture-error" },
     ]);
