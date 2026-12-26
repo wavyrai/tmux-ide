@@ -63,27 +63,32 @@ impl SnapshotView {
         }
     }
 
+    /// Tab stop `index`'s handle, while the keyboard may reach it.
+    pub(super) fn sidebar_focus_handle(&self, index: usize) -> Option<&FocusHandle> {
+        if !self.sidebar_keyboard.active
+            || !self.sidebar_keyboard_allowed()
+            || self.sidebar_keyboard.request != self.browser_request
+            || !self.sidebar_control_available(index)
+        {
+            return None;
+        }
+        self.sidebar_keyboard.controls.as_ref()?.get(index)
+    }
+
     pub(in crate::tmux_snapshot) fn sidebar_focus_control(
         &self,
         control: Stateful<Div>,
         index: usize,
         theme: &Theme,
     ) -> Stateful<Div> {
-        if !self.sidebar_keyboard.active
-            || !self.sidebar_keyboard_allowed()
-            || self.sidebar_keyboard.request != self.browser_request
-            || !self.sidebar_control_available(index)
-        {
-            return control;
-        }
-        let Some(handles) = &self.sidebar_keyboard.controls else {
+        let Some(handle) = self.sidebar_focus_handle(index) else {
             return control;
         };
         let ring = crate::tmux_snapshot::design::palette(theme).ring;
         control
             .border_1()
             .border_color(transparent_black())
-            .track_focus(&handles[index])
+            .track_focus(handle)
             .tab_index(index as isize)
             .focus_visible(move |style| style.border_color(ring))
     }

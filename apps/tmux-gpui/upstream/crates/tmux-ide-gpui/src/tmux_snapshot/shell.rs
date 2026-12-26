@@ -99,7 +99,7 @@ pub(super) fn empty_pane(
 mod tests;
 
 /// Insets keep native material visible while every terminal cell stays opaque.
-pub(super) const CONTENT_INSET: f32 = bezel_theme::Theme::CONTENT_INSET;
+pub(super) const CONTENT_INSET: f32 = crate::lattice::GAP;
 pub(super) fn content_panel(canvas: u32, border: Hsla, is_home: bool) -> Stateful<Div> {
     div()
         .id("workspace-content")
@@ -109,11 +109,11 @@ pub(super) fn content_panel(canvas: u32, border: Hsla, is_home: bool) -> Statefu
         .min_h_0()
         .when(is_home, |panel| {
             panel
-                .rounded(px(bezel_theme::Theme::panel_radius()))
+                .rounded(px(crate::lattice::size::PANEL_RADIUS))
                 // The same 1 px border as the pane cards (#746).
                 .border_1()
                 .border_color(border)
-                .p(px(CONTENT_INSET / 2.))
+                .p(px(crate::lattice::TIGHT))
                 .bg(rgb(canvas))
         })
         .overflow_hidden()

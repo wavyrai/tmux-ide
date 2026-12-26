@@ -53,7 +53,6 @@ fn integrate_home(state: &browser::State, rows: Vec<Row>) -> Vec<Row> {
         // Activity changes must not move a project's rows under the pointer.
         agents.sort_by(|a, b| a.key.cmp(&b.key));
         row.attention = agents.iter().filter(|a| a.attention).count();
-        let depth = row.depth;
         out.push(row);
         out.extend(agents.into_iter().map(|agent| Row {
             label: agent.name.clone(),
@@ -61,12 +60,8 @@ fn integrate_home(state: &browser::State, rows: Vec<Row>) -> Vec<Row> {
                 revision: roster.revision,
                 key: agent.key.clone(),
             }),
-            depth,
             agent: Some(agent.key.clone()),
-            icon: Some(crate::tmux_snapshot::pane_chrome::agent_icon_path(
-                agent.harness.as_deref(),
-            )),
-            chat: agent.chat.is_some(),
+            words: kind_words(&agent.name, agent.harness.as_deref(), agent.chat.is_some()),
             ..Row::default()
         }));
     }
@@ -146,7 +141,6 @@ pub(super) fn integrate(state: &browser::State, rows: Vec<Row>) -> Vec<Row> {
         if !projects.is_empty() {
             row.summary = Some(projects.into_iter().collect::<Vec<_>>().join(" · "));
         }
-        let depth = row.depth;
         out.push(row);
         for agent in agents {
             out.push(Row {
@@ -158,12 +152,8 @@ pub(super) fn integrate(state: &browser::State, rows: Vec<Row>) -> Vec<Row> {
                         revision: publication.roster.revision,
                         key: agent.key.clone(),
                     }),
-                depth,
                 agent: Some(agent.key.clone()),
-                icon: Some(crate::tmux_snapshot::pane_chrome::agent_icon_path(
-                    agent.harness.as_deref(),
-                )),
-                chat: agent.chat.is_some(),
+                words: kind_words(&agent.name, agent.harness.as_deref(), agent.chat.is_some()),
                 ..Row::default()
             });
         }

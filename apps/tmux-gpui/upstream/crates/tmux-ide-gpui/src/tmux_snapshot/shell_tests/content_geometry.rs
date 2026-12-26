@@ -87,7 +87,7 @@ fn inset_content_keeps_headers_cells_and_resize_in_one_measured_rectangle(cx: &m
         let toggle = cx.debug_bounds("sidebar-toggle").unwrap();
         assert_eq!(
             toggle.center().y,
-            px(crate::titlebar::HEIGHT / 2.),
+            px(crate::titlebar::CENTRE),
             "hidden: {hidden}"
         );
         assert!(

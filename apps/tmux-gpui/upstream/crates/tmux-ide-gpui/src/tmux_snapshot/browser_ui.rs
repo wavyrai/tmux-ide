@@ -688,8 +688,7 @@ impl SnapshotView {
 }
 
 /// The sidebar's width; the top row's sidebar controls end at its edge.
-/// The sidebar's width: the #746 mockup's 252 pt.
-pub(super) const SIDEBAR_WIDTH: f32 = 252.;
+pub(super) const SIDEBAR_WIDTH: f32 = crate::lattice::size::SIDEBAR;
 /// The narrowest window that shows Home's sidebar beside its table.
 pub(super) const HOME_SIDEBAR_MIN: f32 = 900.;
 
@@ -719,7 +718,7 @@ fn ring(bezel: &bezel_theme::Theme) -> Div {
         .debug_selector(|| "tmux-sidebar-focus-ring".into())
         .absolute()
         .inset_0()
-        .rounded(px(bezel_theme::Theme::control_radius()))
+        .rounded(px(crate::lattice::size::BUTTON_RADIUS))
         .border_1()
         .border_color(bezel.ring)
 }

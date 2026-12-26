@@ -248,11 +248,11 @@ fn a_chats_facts_move_the_tables_key_and_the_sidebars(cx: &mut TestAppContext) {
 }
 
 /// A pane the window learns is a chat, with nothing else about its row
-/// changed, moves the sidebar's key: its row now wears the badge.
+/// changed, moves the sidebar's key: its row now says so.
 #[gpui::test]
 fn a_pane_becoming_a_chat_moves_the_sidebars_key(cx: &mut TestAppContext) {
     let mut state = open_session();
-    // The terminal agent's pane, named by its agent: only the badge changes.
+    // The terminal agent's pane, named by its agent: only its words change.
     state.panes[1].display_name_source = Some(browser::NameSource::Process);
     let (view, cx, _) = open(cx, state);
     let key =
@@ -261,7 +261,7 @@ fn a_pane_becoming_a_chat_moves_the_sidebars_key(cx: &mut TestAppContext) {
         cx.update(|_, cx| {
             let rows = sidebar::rows(&view.read(cx).browser_state);
             let row = &rows[pane_row_of(&rows, "pane-term")];
-            (row.label.clone(), row.icon, row.chat)
+            (row.label.clone(), row.words.clone())
         })
     };
     let (before, shown) = (key(cx), label(cx));
@@ -277,7 +277,7 @@ fn a_pane_becoming_a_chat_moves_the_sidebars_key(cx: &mut TestAppContext) {
         })
     });
     let now = label(cx);
-    assert_eq!((&now.0, now.1), (&shown.0, shown.1), "only the badge");
-    assert!(now.2 && !shown.2);
+    assert_eq!(now.0, shown.0, "only the words");
+    assert_ne!(now.1, shown.1);
     assert_ne!(key(cx), before);
 }

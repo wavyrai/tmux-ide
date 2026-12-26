@@ -74,11 +74,11 @@ fn keyboard_focus_moves_no_row(cx: &mut TestAppContext) {
     receiver.try_iter().for_each(drop);
     crate::tmux_snapshot::fit_test_support::settle(&view, cx, &receiver);
     let resting = row_bounds(cx);
-    // Project headings, and the open project's pane row on its 20pt tile.
+    // Every row is 30 pt, a project's heading as a pane's (#1028).
     let heights: Vec<_> = resting.iter().map(|row| row.size.height).collect();
     assert_eq!(
         heights,
-        [px(26.), px(26.), px(30.), px(26.), px(26.)],
+        [px(30.); 5],
         "{resting:?}"
     );
     assert!(cx.debug_bounds("tmux-sidebar-focus-ring").is_none());
@@ -215,18 +215,15 @@ fn the_empty_pane_shows_bezels_empty_state_on_the_opaque_fill(cx: &mut TestAppCo
 }
 
 #[test]
-fn the_home_panel_takes_bezels_panel_corner_and_inset() {
+fn the_home_panel_takes_the_approved_panel_corner_and_inset() {
     let border: Hsla = rgb(0xe1dbcf).into();
     let mut panel = super::super::shell::content_panel(0x123456, border, true);
     let style = panel.style();
-    let radius = Some(AbsoluteLength::Pixels(px(
-        bezel_theme::Theme::panel_radius(),
-    )));
+    // #1028: panels have 12 pt corners.
+    let radius = Some(AbsoluteLength::Pixels(px(12.)));
     assert_eq!(style.corner_radii.top_left, radius);
     assert_eq!(style.corner_radii.bottom_right, radius);
-    let inset = Some(DefiniteLength::Absolute(AbsoluteLength::Pixels(px(
-        bezel_theme::Theme::CONTENT_INSET / 2.,
-    ))));
+    let inset = Some(DefiniteLength::Absolute(AbsoluteLength::Pixels(px(4.))));
     assert_eq!(style.padding.top, inset);
     assert_eq!(style.padding.left, inset);
     // The same 1 px border as the pane cards (#746).

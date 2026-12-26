@@ -69,7 +69,9 @@ impl Render for SidebarView {
         };
         self.parent
             .update(cx, |view, cx| {
-                view.sidebar_viewport(owner, painter, frame, cx)
+                let home_focused = window.last_input_was_keyboard()
+                    && view.sidebar_control_index(window) == Some(sidebar::pane_row::HOME_STOP);
+                view.sidebar_viewport(owner, painter, frame, home_focused, cx)
                     .into_any_element()
             })
             .unwrap_or_else(|_| div().into_any_element())
@@ -253,6 +255,7 @@ impl SnapshotView {
         owner: EntityId,
         painter: bezel_motion::Painter,
         frame: sidebar::window::Frame,
+        home_focused: bool,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         self.agent_animation.begin_render(owner);
@@ -267,12 +270,11 @@ impl SnapshotView {
             .w_full()
             .flex_1()
             .min_h_0()
-            .p(px(bezel_theme::Theme::SPACE))
+            .px(px(crate::lattice::GAP))
             .flex()
             .flex_col()
-            // Rows sit 2 pt apart, as in the mockup (#746 v3).
-            .gap(px(2.));
-        sidebar = sidebar.child(self.sidebar_home_row(painter, cx));
+            .gap(sidebar::window::GAP);
+        sidebar = sidebar.child(self.sidebar_home_row(painter, home_focused, cx));
         let request = self.browser_request;
         let now = (self.connection.clock)().0;
         let local_last_known = self.agents_shown_last_known();
@@ -499,7 +501,6 @@ fn row_hash(row: &sidebar::Row, hash: &mut DefaultHasher) {
         pane_count,
         selected,
         target,
-        depth,
         machine,
         agent,
         icon,
@@ -512,10 +513,10 @@ fn row_hash(row: &sidebar::Row, hash: &mut DefaultHasher) {
         pane,
         away,
         last_known,
-        chat,
+        words,
     } = row;
     (
-        label, pane_count, selected, target, depth, machine, agent, icon,
+        label, pane_count, selected, target, machine, agent, icon,
     )
         .hash(hash);
     (
@@ -523,7 +524,7 @@ fn row_hash(row: &sidebar::Row, hash: &mut DefaultHasher) {
     )
         .hash(hash);
     favicon.as_ref().map(std::sync::Arc::as_ptr).hash(hash);
-    chat.hash(hash);
+    words.hash(hash);
 }
 
 pub(in crate::tmux_snapshot) fn agent_hash(

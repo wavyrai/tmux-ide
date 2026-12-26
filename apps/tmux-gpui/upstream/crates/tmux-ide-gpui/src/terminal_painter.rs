@@ -42,7 +42,7 @@ const SELECTION_ALPHA: u32 = 0x59;
 /// find at a glance among the others.
 const REPORT_INTERVAL: Duration = Duration::from_secs(5);
 const SLOW_PAINT: Duration = Duration::from_millis(16);
-const SCROLLBAR_INSET: f32 = 1.;
+const SCROLLBAR_INSET: f32 = crate::lattice::NUDGE;
 
 /// The colours the painter draws over the grid, from the theme's Bezel
 /// palette: the scrollbar thumb, the cursor and the IME composition.

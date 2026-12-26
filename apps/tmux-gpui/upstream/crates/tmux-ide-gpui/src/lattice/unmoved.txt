@@ -111,9 +111,6 @@ search_input.rs
   1 .px_2()
   1 .py_1()
 
-terminal_painter.rs
-  1 const SCROLLBAR_INSET = 1.
-
 tmux_snapshot/about.rs
   1 .gap_0p5()
   1 .gap_1()
@@ -327,29 +324,6 @@ tmux_snapshot/remote_copy.rs
   1 .gap_1()
   2 .px(px(bezel_theme::Theme::SPACE / 2.))
 
-tmux_snapshot/shell.rs
-  1 .p(px(CONTENT_INSET / 2.))
-  1 const CONTENT_INSET = bezel_theme::Theme::CONTENT_INSET
-
-tmux_snapshot/sidebar.rs
-  1 .gap(px(if tiled { 8. } else { 6. }))
-  1 .mt(px(10.))
-  1 .mt(px(3.))
-  1 .pl(px(if window { indent + 28. } else { indent }))
-  1 .pr_2()
-  1 .py(px(if session || tiled { 5. } else { 3. }))
-
-tmux_snapshot/sidebar/footer.rs
-  1 .m(px(bezel_theme::Theme::SPACE))
-
-tmux_snapshot/sidebar/window.rs
-  1 .mt(space.lead - GAP)
-  1 const GAP = px(2.)
-
-tmux_snapshot/sidebar_view.rs
-  1 .gap(px(2.))
-  1 .p(px(bezel_theme::Theme::SPACE))
-
 tmux_snapshot/status_notice.rs
   1 .px_2()
   1 .py_1()
@@ -407,10 +381,3 @@ tmux_snapshot/welcome/whats_new.rs
   2 .gap(px(8.))
   1 .p(px(14.))
 
-tmux_snapshot/workspace_chrome.rs
-  2 .gap_1()
-  1 .p(px(super::shell::CONTENT_INSET))
-  1 .pl(px(super::shell::CONTENT_INSET))
-  1 .pr(px(bezel_theme::Theme::SPACE))
-  1 .pr_2()
-  1 .px(px(super::shell::CONTENT_INSET))

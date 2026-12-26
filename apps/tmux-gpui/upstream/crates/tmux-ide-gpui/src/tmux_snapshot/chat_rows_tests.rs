@@ -264,6 +264,11 @@ fn a_blocked_chat_counts_as_needing_input(cx: &mut TestAppContext) {
     assert_eq!(badges, ["1"], "the sidebar's Home row");
 }
 
+/// The words that say which agent a row is.
+fn words(row: &sidebar::Row) -> Option<&str> {
+    row.words.as_ref().map(|words| words.full.as_str())
+}
+
 /// The index of the sidebar row for `agent`'s key, as it is drawn.
 fn row_of(rows: &[sidebar::Row], agent: &str) -> usize {
     rows.iter()
@@ -271,28 +276,25 @@ fn row_of(rows: &[sidebar::Row], agent: &str) -> usize {
         .unwrap_or_else(|| panic!("no row for {agent}"))
 }
 
-/// Home's sidebar: each project's agents under it, a chat with the badged
-/// mark and its title, a terminal agent with the bare mark.
+/// Home's sidebar: each project's agents under it, a chat with its title
+/// and the words for it, a terminal agent named by itself bare (#1028).
 #[gpui::test]
-fn homes_sidebar_draws_a_chat_with_the_badge_and_its_title(cx: &mut TestAppContext) {
+fn homes_sidebar_draws_a_chat_with_its_title_and_words(cx: &mut TestAppContext) {
     let state = home(home_rows());
     let rows = sidebar::rows(&state);
     let (chat, terminal) = (row_of(&rows, "chat-blocked"), row_of(&rows, "term-done"));
-    assert!(rows[chat].chat && !rows[terminal].chat);
+    assert_eq!(
+        (words(&rows[chat]), words(&rows[terminal])),
+        (Some("Claude chat"), None)
+    );
     assert_eq!(rows[chat].label, "Retry policy for uploads");
-    assert_eq!(rows[chat].icon, rows[terminal].icon, "the agent's own mark");
     let (_, cx, _) = open(cx, state);
     let probes = draw(cx);
-    assert!(bounds(cx, format!("tmux-sidebar-chat-{chat}")).is_some());
-    assert!(bounds(cx, format!("tmux-sidebar-chat-{terminal}")).is_none());
-    let tile = bounds(cx, format!("tmux-sidebar-tile-{chat}")).unwrap();
-    let mark = bounds(cx, format!("tmux-sidebar-chat-{chat}")).unwrap();
-    let badge = bounds(cx, format!("tmux-sidebar-chat-badge-{chat}")).unwrap();
-    assert!(tile.contains(&badge.center()), "the badge is on the tile");
-    at_the_corner(mark, badge);
+    assert_eq!(says(&probes, &format!("sidebar-words-{chat}")), "Claude chat");
+    assert!(bounds(cx, format!("tmux-sidebar-words-{terminal}")).is_none());
     assert_eq!(
         says(&probes, "spoken-Retry policy for uploads"),
-        "Retry policy for uploads, Needs input"
+        "Retry policy for uploads, Claude chat, Needs input"
     );
 }
 
@@ -343,14 +345,17 @@ fn workspace_fleet() -> browser::State {
     }
 }
 
-/// A workspace's fleet agent rows: a chat with the badged mark and its
-/// title, a terminal agent with the bare mark.
+/// A workspace's fleet agent rows: a chat with its title and the
+/// words for it, a terminal agent named by itself bare (#1028).
 #[gpui::test]
-fn a_fleet_agent_row_draws_a_chat_with_the_badge(cx: &mut TestAppContext) {
+fn a_fleet_agent_row_says_it_is_a_chat(cx: &mut TestAppContext) {
     let state = workspace_fleet();
     let rows = sidebar::rows(&state);
     let (chat, terminal) = (row_of(&rows, "chat-working"), row_of(&rows, "term-done"));
-    assert!(rows[chat].chat && !rows[terminal].chat);
+    assert_eq!(
+        (words(&rows[chat]), words(&rows[terminal])),
+        (Some("Claude chat"), None)
+    );
     assert_eq!(rows[chat].label, "Fix flaky reconnect test");
     assert!(matches!(
         rows[chat].target,
@@ -358,8 +363,8 @@ fn a_fleet_agent_row_draws_a_chat_with_the_badge(cx: &mut TestAppContext) {
     ));
     let (_, cx, _) = open(cx, state);
     draw(cx);
-    assert!(bounds(cx, format!("tmux-sidebar-chat-badge-{chat}")).is_some());
-    assert!(bounds(cx, format!("tmux-sidebar-chat-{terminal}")).is_none());
+    assert!(bounds(cx, format!("tmux-sidebar-words-{chat}")).is_some());
+    assert!(bounds(cx, format!("tmux-sidebar-words-{terminal}")).is_none());
 }
 
 fn choice(id: &str, label: &str, source: Option<browser::NameSource>) -> browser::Choice {
@@ -437,43 +442,28 @@ fn pane_row_of(rows: &[sidebar::Row], pane: &str) -> usize {
 /// panes, or by its agent's chat) with the badged mark and the chat's title;
 /// a terminal agent and a shell with their bare marks.
 #[gpui::test]
-fn the_open_sessions_chat_panes_wear_the_badge_and_their_titles(cx: &mut TestAppContext) {
+fn the_open_sessions_chat_panes_show_their_titles_and_words(cx: &mut TestAppContext) {
     let state = open_session();
     let rows = sidebar::rows(&state);
     let at = |pane| pane_row_of(&rows, pane);
     let (listed, unlisted) = (at("pane-chat-blocked"), at("pane-chat-new"));
     let (terminal, shell) = (at("pane-term"), at("pane-shell"));
-    assert!(rows[listed].chat, "the daemon lists it as a chat");
-    assert!(rows[unlisted].chat, "the window knows it as a chat");
-    assert!(!rows[terminal].chat && !rows[shell].chat);
+    assert_eq!(words(&rows[listed]), Some("Claude chat"));
+    assert_eq!(words(&rows[unlisted]), None, "its name says both");
+    assert_eq!(words(&rows[terminal]), Some("Claude"));
+    assert_eq!(words(&rows[shell]), None);
     // The chat's title, though the placeholder pane has a title of its own.
     assert_eq!(rows[listed].label, "Retry policy for uploads");
     assert_eq!(rows[unlisted].label, "Chat · Claude Code");
     assert_eq!(rows[terminal].label, "Fix the build");
-    let claude = Some(crate::tmux_snapshot::pane_chrome::agent_icon_path(Some(
-        "claude-code",
-    )));
-    assert_eq!(rows[listed].icon, claude);
-    assert_eq!(rows[unlisted].icon, claude, "the badge's agent's mark");
     let (_, cx, _) = open(cx, state);
     let probes = draw(cx);
-    for (row, chat) in [
-        (listed, true),
-        (unlisted, true),
-        (terminal, false),
-        (shell, false),
-    ] {
-        assert_eq!(
-            bounds(cx, format!("tmux-sidebar-chat-badge-{row}")).is_some(),
-            chat,
-            "row {row}"
-        );
-    }
+    assert_eq!(says(&probes, &format!("sidebar-words-{terminal}")), "Claude");
     // Its state is an agent pane's: the pill while it waits.
     assert_eq!(says(&probes, "agent-state-Sidebar"), "Needs input");
     assert_eq!(
         says(&probes, "spoken-Retry policy for uploads"),
-        "Retry policy for uploads, Needs input"
+        "Retry policy for uploads, Claude chat, Needs input"
     );
 }
 

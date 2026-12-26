@@ -66,15 +66,16 @@ fn the_band_and_the_gutter_over_the_cards_move_and_zoom_the_window(cx: &mut Test
 /// the full strip's centre line.
 #[test]
 fn the_hidden_sidebar_strip_is_the_lights_row_on_macos() {
-    use crate::titlebar::{COMPACT_HEIGHT, HEIGHT, row_inset, strip_height};
+    use crate::titlebar::{CENTRE, COMPACT_HEIGHT, HEIGHT, row_inset, strip_height};
     assert_eq!(strip_height(true, false), COMPACT_HEIGHT);
     assert_eq!(strip_height(true, true), HEIGHT);
     assert_eq!(strip_height(false, false), HEIGHT);
     assert_eq!(strip_height(false, true), HEIGHT);
-    for height in [COMPACT_HEIGHT, HEIGHT] {
-        let inset = row_inset(height);
-        assert_eq!((inset + height) / 2., HEIGHT / 2., "{height}");
-    }
+    let inset = row_inset(COMPACT_HEIGHT);
+    assert_eq!((inset + COMPACT_HEIGHT) / 2., CENTRE);
+    // The full strip's row is 2 pt shorter at the bottom instead.
+    assert_eq!(row_inset(HEIGHT), 0.);
+    assert_eq!((HEIGHT - 2.) / 2., CENTRE);
 }
 
 #[gpui::test]

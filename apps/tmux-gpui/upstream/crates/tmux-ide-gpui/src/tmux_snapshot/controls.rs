@@ -139,6 +139,11 @@ pub(super) fn action_button_on(
                 })),
         ),
     };
+    let height = if label.is_some() {
+        CONTROL_HEIGHT
+    } else {
+        crate::lattice::size::ICON_BUTTON
+    };
     base.control_size(ControlSize::Regular)
         .role(Role::Button)
         .border_1()
@@ -146,8 +151,8 @@ pub(super) fn action_button_on(
         .accessibility_id(id)
         .aria_label(label.unwrap_or(hint))
         .debug_selector(move || id.to_owned())
-        .h(px(CONTROL_HEIGHT))
-        .min_w(px(CONTROL_HEIGHT))
+        .h(px(height))
+        .min_w(px(height))
         .flex_shrink_0()
         .flex()
         .items_center()
@@ -157,7 +162,7 @@ pub(super) fn action_button_on(
             if label.is_some() {
                 control.w_auto().px(px(10.))
             } else {
-                control.w(px(CONTROL_HEIGHT)).px_0()
+                control.w(px(height)).px_0()
             }
         })
         .when(matches!(style, ButtonStyle::Unavailable), |control| {

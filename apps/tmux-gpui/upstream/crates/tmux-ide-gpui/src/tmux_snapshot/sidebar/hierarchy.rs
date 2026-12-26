@@ -1,11 +1,10 @@
 use super::*;
 use browser::fleet::{Fleet, Group, Phase, ServerPhase, Session};
-fn row(label: String, detail: Option<String>, depth: u8, target: Option<Target>) -> Row {
+fn row(label: String, detail: Option<String>, target: Option<Target>) -> Row {
     Row {
         label,
         pane_count: detail,
         target,
-        depth,
         ..Row::default()
     }
 }
@@ -52,11 +51,10 @@ fn session_row(fleet: &Fleet, g: &Group, s: &Session, now: std::time::Instant) -
             Some(true) => Some("away".to_owned()),
             None => Some("Unavailable".to_owned()),
         });
-    let mut r = row(s.name.clone(), None, 0, target);
+    let mut r = row(s.name.clone(), None, target);
     r.kind = Kind::Heading;
     r.favicon = s.favicon.clone();
-    // A project without a favicon still gets its tile: the terminal glyph.
-    r.icon = Some("icons/terminal.svg");
+    r.icon = Some(PROJECT_ICON);
     // This Mac's projects carry no machine name; a remote one says where.
     let remote = fleet.groups.len() > 1 && g.id != LOCAL;
     r.aside = match (remote, unavailable) {
@@ -91,11 +89,11 @@ pub(super) fn rows(state: &browser::State, fleet: &Fleet, now: std::time::Instan
         .find_map(|g| g.sessions.iter().find(|s| open(state, s)).map(|s| (g, s)));
     if let Some((g, s)) = lead {
         out.push(session_row(fleet, g, s, now));
-        out.extend(panes::rows(state, 0));
+        out.extend(panes::rows(state));
     }
     for g in &fleet.groups {
         if g.conflict || (g.state != Phase::Ready && away_shown(g, now) != Some(false)) {
-            let mut machine = row(g.label.clone(), None, 0, None);
+            let mut machine = row(g.label.clone(), None, None);
             machine.kind = Kind::Heading;
             machine.aside = Some(if g.conflict {
                 "Identity conflict".into()
@@ -121,7 +119,7 @@ pub(super) fn rows(state: &browser::State, fleet: &Fleet, now: std::time::Instan
             }
             out.push(session_row(fleet, g, s, now));
             if open(state, s) {
-                out.extend(panes::rows(state, 0));
+                out.extend(panes::rows(state));
             }
         }
         let offline = g
@@ -136,7 +134,6 @@ pub(super) fn rows(state: &browser::State, fleet: &Fleet, now: std::time::Instan
                     crate::plural::count(offline as u64, "server", "servers")
                 ),
                 None,
-                0,
                 None,
             ));
         }
@@ -148,7 +145,6 @@ pub(super) fn rows(state: &browser::State, fleet: &Fleet, now: std::time::Instan
                     crate::plural::count(g.omitted_servers, "server", "servers")
                 ),
                 None,
-                0,
                 None,
             ));
         }
@@ -201,10 +197,11 @@ pub(super) fn rows(state: &browser::State, fleet: &Fleet, now: std::time::Instan
                 selected: open,
                 target: Some(Target::Session(s.id.clone())),
                 kind: Kind::Heading,
+                icon: Some(PROJECT_ICON),
                 ..Row::default()
             });
             if open && state.surface == browser::Surface::Workspace {
-                out.extend(panes::rows(state, 0));
+                out.extend(panes::rows(state));
             }
         }
     }
@@ -215,7 +212,6 @@ pub(super) fn rows(state: &browser::State, fleet: &Fleet, now: std::time::Instan
                 crate::plural::count(fleet.omitted_groups, "machine", "machines")
             ),
             None,
-            0,
             None,
         ));
     }

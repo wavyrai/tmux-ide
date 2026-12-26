@@ -3,11 +3,11 @@ use super::*;
 use crate::tmux_snapshot::{SnapshotView, controls};
 
 /// A capsule's inset around its buttons: Bezel's control group pad.
-const CAPSULE_PAD: f32 = 2.;
+const CAPSULE_PAD: f32 = lattice::NUDGE;
 
 /// The footer's height: its two capsules and its 8 pt margins.
 pub(in crate::tmux_snapshot) fn height() -> f32 {
-    bezel_theme::ControlSize::Regular.height() + 2. * CAPSULE_PAD + 2. * bezel_theme::Theme::SPACE
+    bezel_theme::ControlSize::Regular.height() + 2. * CAPSULE_PAD + 2. * lattice::GAP
 }
 
 impl SnapshotView {
@@ -97,7 +97,7 @@ impl SnapshotView {
         div()
             .debug_selector(|| "tmux-sidebar-footer".into())
             .flex_none()
-            .m(px(bezel_theme::Theme::SPACE))
+            .m(px(lattice::GAP))
             .flex()
             .items_center()
             .justify_between()

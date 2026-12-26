@@ -39,8 +39,8 @@ fn headings_and_pane_rows_read_on_the_frosted_sidebar(cx: &mut TestAppContext) {
     assert!(failures.is_empty(), "{failures:#?}");
 }
 
-/// A heading is a Subheadline line and a pane row a Callout line on a 20pt
-/// kind tile, so the open project reads as a group of panes.
+/// A heading is a Subheadline line and a pane row a Body line, its
+/// text on the heading's edge (#1028).
 #[gpui::test]
 fn headings_and_pane_rows_sit_on_the_ladder(cx: &mut TestAppContext) {
     let (sender, _receiver) = mpsc::sync_channel(64);
@@ -50,10 +50,10 @@ fn headings_and_pane_rows_sit_on_the_ladder(cx: &mut TestAppContext) {
     let pane = cx.debug_bounds("tmux-sidebar-label-1").unwrap();
     let row = cx.debug_bounds("tmux-sidebar-pane:pane-a").unwrap();
     use bezel_theme::TextStyle;
-    assert!(heading.size.height < pane.size.height);
-    assert!(TextStyle::Subheadline.size() < TextStyle::Callout.size());
-    // The tile and the row's padding: 20pt plus 5pt above and below.
-    assert!(row.size.height >= px(30.), "{row:?}");
+    assert_eq!(heading.left(), pane.left());
+    assert_eq!(heading.left(), px(40.));
+    assert!(TextStyle::Subheadline.size() < TextStyle::Body.size());
+    assert_eq!(row.size.height, px(30.), "{row:?}");
     assert!(heading.bottom() <= row.top());
 }
 

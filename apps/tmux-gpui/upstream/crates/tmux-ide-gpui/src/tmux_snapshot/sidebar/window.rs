@@ -43,7 +43,7 @@ pub(in crate::tmux_snapshot) struct Space {
 
 /// The list's gap between rows. A placeholder takes the rest of its row's
 /// lead as its own margin.
-const GAP: Pixels = px(2.);
+pub(in crate::tmux_snapshot) const GAP: Pixels = px(1.);
 
 /// The remembered sizes, shared with the measuring element.
 #[derive(Clone, Default)]

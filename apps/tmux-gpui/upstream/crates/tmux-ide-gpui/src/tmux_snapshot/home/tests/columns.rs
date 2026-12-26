@@ -336,10 +336,10 @@ fn homes_sidebar_keeps_catalog_projects_no_single_ready_machine_lists() {
     assert_eq!(catalog(waiting), ["$0", "$1"]);
 }
 
-/// An agent under its project on Home sits on the pane rows' kind tile, its
-/// name past the project's own (#746).
+/// An agent under its project on Home starts where the project's name does
+/// (#1028: two text edges; no kind tile).
 #[gpui::test]
-fn homes_agent_rows_sit_on_the_pane_rows_tile(cx: &mut TestAppContext) {
+fn homes_agent_rows_start_on_their_projects_name(cx: &mut TestAppContext) {
     use crate::tmux_snapshot::browser_ui::sidebar::{Kind, rows};
     let (sender, receiver) = mpsc::sync_channel(64);
     let (view, cx) = cx.add_window_view(|window, cx| {
@@ -358,21 +358,13 @@ fn homes_agent_rows_sit_on_the_pane_rows_tile(cx: &mut TestAppContext) {
         .unwrap();
     let agent = heading + 1;
     assert_eq!(listed[agent].label, "Codex");
-    let tile = cx
-        .debug_bounds(format!("tmux-sidebar-tile-{agent}").leak())
-        .unwrap();
-    // #746 v3: an 18 pt tile.
-    assert_eq!(tile.size.width, px(18.));
     let heading_label = cx
         .debug_bounds(format!("tmux-sidebar-label-{heading}").leak())
         .unwrap();
     let agent_label = cx
         .debug_bounds(format!("tmux-sidebar-label-{agent}").leak())
         .unwrap();
-    assert!(
-        agent_label.left() > heading_label.left(),
-        "{agent_label:?} {heading_label:?}"
-    );
+    assert_eq!(agent_label.left(), heading_label.left());
 }
 
 /// A live Home's reconnect line and its Retry, and its fault strip, take the

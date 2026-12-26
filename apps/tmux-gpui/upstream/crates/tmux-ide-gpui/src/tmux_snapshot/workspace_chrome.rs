@@ -1,5 +1,6 @@
 //! Primary application navigation is distinct from daemon-owned tmux windows.
 use super::{SnapshotView, browser, browser_ui::Selection, controls};
+use crate::lattice;
 use gpui::{prelude::*, *};
 
 pub(super) const APPLICATION_TABS_HEIGHT: f32 = crate::titlebar::HEIGHT;
@@ -153,11 +154,11 @@ impl SnapshotView {
             .h_full()
             .flex()
             .items_center()
-            .gap_1()
+            .gap(px(lattice::SNUG))
             // Over the sidebar, its controls end where the sidebar does.
             .when(sidebar, |row| {
                 row.w(px(super::browser_ui::SIDEBAR_WIDTH - leading))
-                    .pr(px(bezel_theme::Theme::SPACE))
+                    .pr(px(lattice::GAP))
             })
             .child(toggle)
             .children(home)
@@ -172,11 +173,16 @@ impl SnapshotView {
             .min_w_0()
             .h(px(height))
             .pt(px(crate::titlebar::row_inset(height)))
+            .pb(px(if height < crate::titlebar::HEIGHT {
+                0.
+            } else {
+                lattice::NUDGE
+            }))
             .flex_shrink_0()
             .flex()
             .items_center()
-            .gap_1()
-            .pr_2()
+            .gap(px(lattice::SNUG))
+            .pr(px(lattice::GAP))
             .child(cluster)
             .child(
                 div()

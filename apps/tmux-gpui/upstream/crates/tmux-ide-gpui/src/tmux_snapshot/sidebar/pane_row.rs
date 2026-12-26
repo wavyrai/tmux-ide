@@ -57,9 +57,9 @@ impl SnapshotView {
                         bezel_ui::icons::Icon::asset("icons/more.svg"),
                         rgb(muted).into(),
                     )
-                    .rounded(px(bezel_theme::Theme::control_radius()))
-                    // Bezel's square is a 24pt control; this one sits in
-                    // a 30pt row beside the 20pt kind tile.
+                    .rounded(px(lattice::size::SMALL_RADIUS))
+                    // Bezel's square is a 24 pt control; this one leaves a
+                    // 30 pt row some air.
                     .min_h_0()
                     .size(px(20.))
                     .hover(move |s| s.bg(hover)),
@@ -91,12 +91,16 @@ fn menu(
     })
 }
 
+/// Home's place among the sidebar's Tab stops.
+pub(in crate::tmux_snapshot) const HOME_STOP: usize = 5;
+
 impl SnapshotView {
     /// The sidebar's first row (#746): Home, with how many agents need input.
     /// A Tab stop after the rows, like the other sidebar controls.
     pub(in crate::tmux_snapshot) fn sidebar_home_row(
         &self,
         painter: bezel_motion::Painter,
+        focused: bool,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let theme = self.theme();
@@ -114,17 +118,15 @@ impl SnapshotView {
             ..Row::default()
         };
         let request = self.browser_request;
-        self.sidebar_focus_control(
-            render_row(usize::MAX, &row, &theme, &bezel, painter, false)
-                .debug_selector(|| "tmux-sidebar-home".into())
-                // The focus ring's border is always there, so focus never moves
-                // the rows under Home.
-                .border_1()
-                .border_color(transparent_black())
-                .map(|home| spoken(home, &row, None)),
-            5,
-            &theme,
-        )
+        let home = render_row(usize::MAX, &row, &theme, &bezel, painter, false)
+            .debug_selector(|| "tmux-sidebar-home".into())
+            .map(|home| spoken(home, &row, None))
+            .when_some(self.sidebar_focus_handle(HOME_STOP), |home, handle| {
+                home.track_focus(handle).tab_index(HOME_STOP as isize)
+            });
+        // The rows' own ring, laid over the row: a border would push its
+        // icon off the headings' edge.
+        crate::tmux_snapshot::browser_ui::focus_ring(home, focused, &bezel)
         .on_click(cx.listener(move |view, _, window, cx| {
             view.dispatch_application_tab(
                 request,
@@ -161,6 +163,9 @@ pub(in crate::tmux_snapshot) fn label(row: &Row, state: Option<&'static str>) ->
     let mut out = row.label.clone();
     if let Some(aside) = &row.aside {
         out.push_str(&format!(", {aside}"));
+    }
+    if let Some(words) = &row.words {
+        out.push_str(&format!(", {}", words.full));
     }
     match row.kind {
         Kind::Heading => out.push_str(", project"),
