@@ -8,18 +8,15 @@ use super::source::{NAMES, app_files, violations};
 use proc_macro2::TokenStream;
 use std::collections::BTreeMap;
 
-/// File, spacing, how often, and why it stays (#1026).
+/// File, spacing, how often, and why it stays (#1026, #1028).
 ///
 /// A value of 2 passes as `lattice::NUDGE` once #1028 writes it so; its entry
 /// goes then. The other exceptions on #1026 aren't in the source yet, or ever:
-/// - The last header button to the pane's edge, 2: 6 today (`ACTS_PAD`), so
-///   it is on the list until #1028.
 /// - The warning icon in the close card, 2: 1 today, so on the list too.
-/// - A key hint, 2: no key hint has a 2 today, so #1028 adds it where needed.
 /// - The empty room at the bottom of Home's page, 64: Bezel's own.
 /// - Inside Bezel's text fields, warning strips, key caps and menu rows, 5, 6,
 ///   7 and 10: Bezel's own, fixed there.
-const EXCEPTIONS: [(&str, &str, usize, &str); 5] = [
+const EXCEPTIONS: [(&str, &str, usize, &str); 9] = [
     (
         "tmux_snapshot/sidebar/footer.rs",
         "const CAPSULE_PAD = 2.",
@@ -49,6 +46,30 @@ const EXCEPTIONS: [(&str, &str, usize, &str); 5] = [
         ".ml(px(22.))",
         2,
         "text under the icon: the icon (14) plus GAP; written as that sum in #1028",
+    ),
+    (
+        "tmux_snapshot/workspace_chrome.rs",
+        ".pt(px(crate::titlebar::row_inset(height)))",
+        1,
+        "centring, not spacing: the row on the traffic lights' line",
+    ),
+    (
+        "chat_kit/composer.rs",
+        ".pt(px(REMOVE / 2.))",
+        1,
+        "centring, not spacing: room for half the remove button",
+    ),
+    (
+        "chat_kit/composer.rs",
+        ".pr(px(REMOVE / 2.))",
+        1,
+        "centring, not spacing: room for half the remove button",
+    ),
+    (
+        "tmux_snapshot/picker/render.rs",
+        ".pt((viewport.height / 6.).min(px(80.)))",
+        1,
+        "placement, not spacing: the palette's top, from the window's height",
     ),
 ];
 
@@ -118,12 +139,12 @@ fn every_padding_margin_and_gap_is_a_lattice_name() {
 fn the_names_are_the_approved_scale() {
     use super::*;
     assert_eq!(
-        [NUDGE, TIGHT, GAP, INSET, BLOCK, MARGIN, PAGE],
-        [2., 4., 8., 12., 16., 24., 32.]
+        [NUDGE, TIGHT, SNUG, GAP, INSET, BLOCK, MARGIN],
+        [2., 4., 6., 8., 12., 16., 24.]
     );
     assert_eq!(
         NAMES,
-        ["NUDGE", "TIGHT", "GAP", "INSET", "BLOCK", "MARGIN", "PAGE"]
+        ["NUDGE", "TIGHT", "SNUG", "GAP", "INSET", "BLOCK", "MARGIN"]
     );
 }
 
@@ -231,4 +252,14 @@ fn a_constant_is_the_nearest_of_its_name() {
     assert_eq!(reported_in(&files(by_path)), Vec::<String>::new());
     // It can't tell which one is imported, so it takes the worst.
     assert_eq!(reported_in(&files(bare)), ["view.rs .p(px(SIDE)) 1"]);
+}
+
+#[test]
+fn a_size_is_not_spacing() {
+    let size = "pub(crate) const BUTTON: f32 = 32.;";
+    let view = "fn view() { div().h(px(lattice::size::BUTTON)).p(px(lattice::size::BUTTON)); }";
+    assert_eq!(
+        reported_in(&[("lattice/size.rs", size), ("view.rs", view)]),
+        ["view.rs .p(px(lattice::size::BUTTON)) 1"]
+    );
 }

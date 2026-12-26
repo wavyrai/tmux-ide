@@ -12,8 +12,6 @@ chat_kit/composer.rs
   1 .pl(px(7.))
   1 .pr(px(8.))
   1 .pr(px(9.))
-  1 .pr(px(REMOVE / 2.))
-  1 .pt(px(REMOVE / 2.))
   1 .px(px(12.))
   1 .py(px(8.))
 
@@ -303,7 +301,6 @@ tmux_snapshot/picker/render.rs
   1 .gap(px(5.))
   1 .gap_1()
   1 .gap_2()
-  1 .pt((viewport.height / 6.).min(px(80.)))
   1 .pt_2()
   5 .px_2()
   5 .py_1()
@@ -427,5 +424,4 @@ tmux_snapshot/workspace_chrome.rs
   1 .pl(px(super::shell::CONTENT_INSET))
   1 .pr(px(bezel_theme::Theme::SPACE))
   1 .pr_2()
-  1 .pt(px(crate::titlebar::row_inset(height)))
   1 .px(px(super::shell::CONTENT_INSET))
