@@ -175,3 +175,46 @@ it("retains a long-paused anchor while historical capture proofs expire", () => 
   owner.observe(q);
   expect(owner.resolve(q, saved)).toEqual({ status: "lost" });
 });
+
+it.each([
+  { name: "only adds rows in front", newest: "d", anchored: "c", grid: false, found: true },
+  { name: "ends in another row", newest: "x", anchored: "c", grid: false, found: false },
+  { name: "holds another row at the place", newest: "d", anchored: "x", grid: false, found: false },
+  { name: "also draws on the screen", newest: "d", anchored: "c", grid: true, found: false },
+])("a whole history that $name keeps the place: $found", ({ newest, anchored, grid, found }) => {
+  const line = (grapheme: string) => ({
+    ...blank.grid[0]!,
+    cells: blank.grid[0]!.cells.map((cell, x) => (x === 0 ? { ...cell, grapheme } : cell)),
+  });
+  const s = seed();
+  s.snapshot = { ...s.snapshot, history: ["a", "b", "c", "d"].map(line) };
+  const owner = new HistoryAnchorOwner();
+  owner.observe(s);
+  const t = token(owner, s);
+  const p = patch(s, {
+    rows: grid ? [{ index: 0, row: line("s") }] : [],
+    history: ["y", "z", "a", "b", anchored, newest].map(line),
+  });
+  owner.observe(p, s.snapshot);
+  expect(owner.resolve(p, t)).toMatchObject(
+    found ? { status: "resolved", historyIndex: 4 } : { status: "lost" },
+  );
+});
+
+it("a long history is compared by samples, and the row at the place always", () => {
+  const line = (grapheme: string) => ({
+    ...blank.grid[0]!,
+    cells: blank.grid[0]!.cells.map((cell, x) => (x === 0 ? { ...cell, grapheme } : cell)),
+  });
+  const rows = Array.from({ length: 200 }, () => line("a"));
+  const s = seed();
+  s.snapshot = { ...s.snapshot, history: rows };
+  const owner = new HistoryAnchorOwner();
+  owner.observe(s);
+  // The second newest row: no sample reads it.
+  const [changed, same] = [token(owner, s, 198), token(owner, s, 197)];
+  const p = patch(s, { rows: [], history: [line("z"), ...rows.with(198, line("x"))] });
+  owner.observe(p, s.snapshot);
+  expect(owner.resolve(p, changed)).toEqual({ status: "lost" });
+  expect(owner.resolve(p, same)).toMatchObject({ status: "resolved", historyIndex: 198 });
+});

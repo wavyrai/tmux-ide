@@ -48469,8 +48469,9 @@ var init_history_anchor_owner = __esm({
         this.#proofs.clear();
       }
       /**
-       * `held` is what the pane showed before a seed that only reads more of its
-       * history: rows keep their anchors, by their distance from the newest one.
+       * `held` is what the pane showed before a seed or a backfill piece (#873) that
+       * only reads more of its history: rows keep their anchors, by their distance
+       * from the newest one.
        */
       observe(update, held = null) {
         if (update.type === "terminal.tombstone") {
@@ -48480,14 +48481,7 @@ var init_history_anchor_owner = __esm({
         if (update.type === "terminal.seed") {
           const above = held && this.#continues(update) ? historyRowsAbove(held, update.snapshot) : null;
           if (above === null) this.invalidate();
-          else {
-            for (const [token2, { ordinal }] of this.#tokens) {
-              const index = ordinal - this.#first;
-              if (!sameText(held.history[index], update.snapshot.history[index + above]))
-                this.#tokens.delete(token2);
-            }
-            this.#first -= above;
-          }
+          else this.#addAbove(held.history, update.snapshot.history, above);
           this.#length = update.snapshot.history.length;
           this.#current = {
             workspaceName: update.workspaceName,
@@ -48517,7 +48511,10 @@ var init_history_anchor_owner = __esm({
         }
         const length = update.patch.history?.length ?? this.#length - (delta?.trim ?? 0) + (delta?.append.length ?? 0);
         const reset = update.patch.history !== void 0 || update.cols !== old.cols || update.rows !== old.rows || alternate !== old.alternate;
-        if (reset) {
+        const { history } = update.patch;
+        const grown = history && held && update.patch.rows.length === 0 && update.cols === old.cols && update.rows === old.rows && alternate === old.alternate ? historyRowsAbove(held, { ...held, history }) : null;
+        if (grown !== null) this.#addAbove(held.history, history, grown);
+        else if (reset) {
           this.#tokens.clear();
           this.#proofs.clear();
           this.#first = 0;
@@ -48540,6 +48537,14 @@ var init_history_anchor_owner = __esm({
         };
         this.#prune();
         this.#remember();
+      }
+      /** The same history with `above` more rows in front. */
+      #addAbove(held, next, above) {
+        for (const [token2, { ordinal }] of this.#tokens) {
+          const index = ordinal - this.#first;
+          if (!sameText(held[index], next[index + above])) this.#tokens.delete(token2);
+        }
+        this.#first -= above;
       }
       capture(proof, historyIndex) {
         const failure4 = this.#admitIdentity(proof);
@@ -68445,10 +68450,12 @@ var init_terminal_replica_interpreter = __esm({
        * with the writes queued before it. True when the rows were prepended and a
        * new revision published; false when the piece does not fit the replica as
        * it is at that point of the stream (see the backend's prependNativeHistory).
+       * `onPrepended` gets what was published before it, just before the update that
+       * only adds the piece's rows.
        */
-      prependNativeHistory(piece) {
+      prependNativeHistory(piece, onPrepended) {
         this.#flushWrites();
-        const run = this.#tail.then(() => this.#applyHistoryPiece(piece));
+        const run = this.#tail.then(() => this.#applyHistoryPiece(piece, onPrepended));
         this.#tail = run.then(
           () => void 0,
           () => void 0
@@ -68707,10 +68714,14 @@ var init_terminal_replica_interpreter = __esm({
         this.#backend.dispose();
         this.#emit(update);
       }
-      #applyHistoryPiece(piece) {
+      #applyHistoryPiece(piece, onPrepended) {
         if (this.#closed || this.#needsSeed || this.#nativeReseedRequested || this.#pendingResize !== null || this.#backend.requiresNativeReseed() || // A synchronized update publishes nothing until it ends.
-        this.#backend.modes().synchronizedOutput || !this.#backend.prependNativeHistory?.(piece))
+        this.#backend.modes().synchronizedOutput)
           return false;
+        if (this.#coalescedCommitOwed) this.#commit(false);
+        const held = this.#snapshot;
+        if (!this.#backend.prependNativeHistory?.(piece)) return false;
+        onPrepended?.(held);
         this.#kitty.dropCursorPlacements();
         this.#commit(false);
         this.#publishGraphics();
@@ -69330,8 +69341,9 @@ var init_terminal_replica_owner = __esm({
           onUpdate: (update, trace) => {
             this.#historyAnchors.observe(
               update,
-              update.type === "terminal.seed" ? this.#heldBeforeHistory : null
+              update.type === "terminal.seed" ? this.#heldBeforeHistory : this.#heldBeforePiece
             );
+            this.#heldBeforePiece = null;
             this.#publishedIncarnation = update.incarnation;
             if (update.type === "terminal.seed") {
               this.#bootstrapped = true;
@@ -69425,6 +69437,8 @@ var init_terminal_replica_owner = __esm({
       #historyWanted = false;
       /** What the pane showed before a capture that only reads more history. */
       #heldBeforeHistory = null;
+      /** The same for the next patch, when it only adds a backfill piece's rows. */
+      #heldBeforePiece = null;
       #lastOutputAt = 0;
       #backlogBudget;
       #historyTimer = null;
@@ -69970,7 +69984,9 @@ var init_terminal_replica_owner = __esm({
           return;
         }
         this.#supervise(
-          this.#interpreter.prependNativeHistory(piece).then((applied) => {
+          this.#interpreter.prependNativeHistory(piece, (held) => {
+            this.#heldBeforePiece = held;
+          }).then((applied) => {
             if (token2 !== this.#backfillToken) return;
             if (applied) {
               this.#backfillFailures = 0;

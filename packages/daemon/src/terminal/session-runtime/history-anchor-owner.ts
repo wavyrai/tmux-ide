@@ -75,8 +75,9 @@ export class HistoryAnchorOwner {
   }
 
   /**
-   * `held` is what the pane showed before a seed that only reads more of its
-   * history: rows keep their anchors, by their distance from the newest one.
+   * `held` is what the pane showed before a seed or a backfill piece (#873) that
+   * only reads more of its history: rows keep their anchors, by their distance
+   * from the newest one.
    */
   observe(
     update: CanonicalTerminalReplicaUpdate,
@@ -90,14 +91,7 @@ export class HistoryAnchorOwner {
       const above =
         held && this.#continues(update) ? historyRowsAbove(held, update.snapshot) : null;
       if (above === null) this.invalidate();
-      else {
-        for (const [token, { ordinal }] of this.#tokens) {
-          const index = ordinal - this.#first;
-          if (!sameText(held!.history[index], update.snapshot.history[index + above]))
-            this.#tokens.delete(token);
-        }
-        this.#first -= above;
-      }
+      else this.#addAbove(held!.history, update.snapshot.history, above);
       this.#length = update.snapshot.history.length;
       this.#current = {
         workspaceName: update.workspaceName,
@@ -143,7 +137,18 @@ export class HistoryAnchorOwner {
       update.cols !== old.cols ||
       update.rows !== old.rows ||
       alternate !== old.alternate;
-    if (reset) {
+    const { history } = update.patch;
+    const grown =
+      history &&
+      held &&
+      update.patch.rows.length === 0 &&
+      update.cols === old.cols &&
+      update.rows === old.rows &&
+      alternate === old.alternate
+        ? historyRowsAbove(held, { ...held, history })
+        : null;
+    if (grown !== null) this.#addAbove(held!.history, history!, grown);
+    else if (reset) {
       this.#tokens.clear();
       this.#proofs.clear();
       this.#first = 0;
@@ -166,6 +171,15 @@ export class HistoryAnchorOwner {
     };
     this.#prune();
     this.#remember();
+  }
+
+  /** The same history with `above` more rows in front. */
+  #addAbove(held: readonly Row[], next: readonly Row[], above: number): void {
+    for (const [token, { ordinal }] of this.#tokens) {
+      const index = ordinal - this.#first;
+      if (!sameText(held[index], next[index + above])) this.#tokens.delete(token);
+    }
+    this.#first -= above;
   }
 
   capture(

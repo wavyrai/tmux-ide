@@ -453,10 +453,15 @@ export class TerminalReplicaInterpreter {
    * with the writes queued before it. True when the rows were prepended and a
    * new revision published; false when the piece does not fit the replica as
    * it is at that point of the stream (see the backend's prependNativeHistory).
+   * `onPrepended` gets what was published before it, just before the update that
+   * only adds the piece's rows.
    */
-  prependNativeHistory(piece: NativeHistoryPiece): Promise<boolean> {
+  prependNativeHistory(
+    piece: NativeHistoryPiece,
+    onPrepended?: (held: TerminalReplicaSnapshot) => void,
+  ): Promise<boolean> {
     this.#flushWrites();
-    const run = this.#tail.then(() => this.#applyHistoryPiece(piece));
+    const run = this.#tail.then(() => this.#applyHistoryPiece(piece, onPrepended));
     this.#tail = run.then(
       () => undefined,
       () => undefined,
@@ -783,7 +788,10 @@ export class TerminalReplicaInterpreter {
     this.#emit(update);
   }
 
-  #applyHistoryPiece(piece: NativeHistoryPiece): boolean {
+  #applyHistoryPiece(
+    piece: NativeHistoryPiece,
+    onPrepended?: (held: TerminalReplicaSnapshot) => void,
+  ): boolean {
     if (
       this.#closed ||
       this.#needsSeed ||
@@ -791,10 +799,15 @@ export class TerminalReplicaInterpreter {
       this.#pendingResize !== null ||
       this.#backend.requiresNativeReseed() ||
       // A synchronized update publishes nothing until it ends.
-      this.#backend.modes().synchronizedOutput ||
-      !this.#backend.prependNativeHistory?.(piece)
+      this.#backend.modes().synchronizedOutput
     )
       return false;
+    // Output parsed but not published yet goes out first: the piece's own
+    // update then only adds rows, and a reader's place moves with them.
+    if (this.#coalescedCommitOwed) this.#commit(false);
+    const held = this.#snapshot;
+    if (!this.#backend.prependNativeHistory?.(piece)) return false;
+    onPrepended?.(held);
     // Image anchors are absolute buffer lines; prepended rows moved them all.
     this.#kitty.dropCursorPlacements();
     this.#commit(false);
