@@ -102,7 +102,9 @@ it.skipIf(!binary)(
         ),
       ).toBe(false);
       reader!.resume();
-      await vi.waitFor(() => expect(drained).toHaveBeenCalledExactlyOnceWith("fence"));
+      await vi.waitFor(() =>
+        expect(drained).toHaveBeenCalledExactlyOnceWith("fence", expect.any(Number)),
+      );
       expect(first).toHaveBeenCalledOnce();
       await channel.request(`refresh-client -A '${pane}:pause'`);
       expect(

@@ -114,6 +114,8 @@ export const MAX_CLIENTS = 64;
  */
 export const HISTORY_FRAME_MAX_BYTES = 128 * 1024;
 const MAX_PANES = 32;
+/** Panes one open goes through when each ends just as its source has started. */
+const MAX_OPEN_PANES = 3;
 const MAX_PENDING_CANONICAL_CELLS = 1_000_000;
 const MAX_CONNECTIONS = MAX_CLIENTS * MAX_PANES;
 const BACKGROUND_CADENCE_MS = 100;
@@ -699,7 +701,10 @@ export class SessionRuntimeTerminalDeliveryHub {
     try {
       // A status pane is neither subscribed nor seeded until it is shown.
       let pane: PaneState;
+      let tried = 0;
       do {
+        if (tried++ === MAX_OPEN_PANES)
+          throw new Error("Terminal pane kept ending while it was opened");
         pane =
           initialVisibility === "hidden"
             ? this.#paneFor(semanticPaneId)

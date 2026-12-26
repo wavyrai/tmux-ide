@@ -60,6 +60,11 @@ export type MirrorPaneEvent =
       historyLimit?: number;
       /** Actual retained rows; resize reflow may exceed the configured limit. */
       historySize?: number;
+      /**
+       * The capture asked for only this many of the newest history rows, as
+       * all of them were too large; tmux may hold more.
+       */
+      historyRows?: number;
       /** Observed DECAWM state at the cursor probe seam, when supplied. */
       wraparound?: boolean;
       observedModes?: MirrorObservedTerminalModes;

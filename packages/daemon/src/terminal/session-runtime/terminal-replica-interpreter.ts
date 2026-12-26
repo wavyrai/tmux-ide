@@ -169,6 +169,8 @@ export type TerminalReplicaInterpreterOperation =
       readonly historyLimit?: number;
       /** Actual captured retention can exceed the native limit after reflow. */
       readonly historySize?: number;
+      /** The most history rows the capture asked for, when not all of them. */
+      readonly historyRows?: number;
       /** Raw tmux pane dimensions at which capture bytes were painted. */
       readonly nativeCols?: number;
       readonly nativeRows?: number;
@@ -655,6 +657,9 @@ export class TerminalReplicaInterpreter {
         }
         if (nativeCols !== operation.cols || nativeRows !== operation.rows)
           replacement.resize(operation.cols, operation.rows);
+        // The capture held the newest rows only. Collecting starts from this size.
+        if (!operation.native && (operation.historySize ?? 0) > (operation.historyRows ?? Infinity))
+          replacement.setHistorySize?.(operation.historySize!);
         // Read the captured history here, while readers and the queue still
         // have the old parser: the commit after the swap must be one turn.
         replacement.startHistoryCollection?.();

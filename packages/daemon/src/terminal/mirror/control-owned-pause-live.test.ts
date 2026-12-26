@@ -73,7 +73,9 @@ it.skipIf(!binary).each([false, true])(
       // Resolving this pane target and running its nonwaiting NOHOOKS body is
       // essential: refresh-client alone silently succeeds for nonexistent IDs.
       channel.commandInline(`set-hook -Rp -t ${pane} ${hook}`, () => {});
-      await vi.waitFor(() => expect(onDrained).toHaveBeenCalledExactlyOnceWith("complete"));
+      await vi.waitFor(() =>
+        expect(onDrained).toHaveBeenCalledExactlyOnceWith("complete", expect.any(Number)),
+      );
       expect(onSettled).toHaveBeenCalledOnce();
       expect(onSettled.mock.calls[0]?.[0]).toMatchObject({
         ok: true,

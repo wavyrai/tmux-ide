@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { getLogBuffer } from "../../lib/log.ts";
 import {
   ControlChannelCore,
   MirrorControlChannel,
@@ -263,7 +264,7 @@ describe("ControlChannelCore atomic pane snapshot collector", () => {
       captureLineCount: 4,
     });
     expect(onNotify).not.toHaveBeenCalled();
-    expect(drained).toHaveBeenCalledWith("complete");
+    expect(drained).toHaveBeenCalledWith("complete", expect.any(Number));
   });
 
   it.each(["byte", "line", "sentinel"])(
@@ -570,7 +571,7 @@ describe("ControlChannelCore atomic pane snapshot collector", () => {
     expect(core.releaseRetiredCollector(nonce)).toBe(true);
     expect(core.releaseRetiredCollector(nonce)).toBe(false);
     expect(settled).toHaveBeenCalledOnce();
-    expect(drained).toHaveBeenCalledExactlyOnceWith("fence");
+    expect(drained).toHaveBeenCalledExactlyOnceWith("fence", expect.any(Number));
   });
 
   it("retains an in-flight raw block when cancellation occurs mid-capture", () => {
@@ -601,7 +602,144 @@ describe("ControlChannelCore atomic pane snapshot collector", () => {
     core.fail("connection closed");
     core.fail("duplicate");
     expect(settled).toHaveBeenCalledOnce();
-    expect(drained).toHaveBeenCalledExactlyOnceWith("channel-exit");
+    expect(drained).toHaveBeenCalledExactlyOnceWith("channel-exit", expect.any(Number));
+  });
+
+  describe("a capture that is late or too large", () => {
+    const CAP = 4_096;
+    function armed(maxCaptureLines = 1_000) {
+      const settled = vi.fn(),
+        exit = vi.fn(),
+        output = vi.fn(),
+        fence = vi.fn();
+      const core = new ControlChannelCore({ onOutput: output, onNotify: vi.fn(), onExit: exit });
+      core.armAtomicPaneSnapshotCollector({
+        nonce,
+        runtimePaneId: "%7",
+        maxCaptureBytes: CAP,
+        maxCaptureLines,
+        maxCursorBytes: 256,
+        observerCommandCount: 2,
+        onSettled: settled,
+      });
+      core.push({ kind: "inline", onReply: fence, lines: [] });
+      const collector = Reflect.get(core, "atomicCollector") as {
+        captureLines: string[];
+        ansiCaptureLines: string[];
+      };
+      /** Characters the core still holds. */
+      const held = () =>
+        (Reflect.get(core, "buffer") as string).length +
+        [...collector.captureLines, ...collector.ansiCaptureLines].join("").length;
+      return { core, settled, exit, output, fence, held };
+    }
+    const start = [...block(0, `%tmux-ide-atomic-v1 ${nonce} start`), "%begin 1 101 0", ""].join(
+      "\n",
+    );
+    const FENCE = "%end 1 101 0\n%output %8 next\n%begin 1 200 1\nfence\n%end 1 200 1\n";
+    const passed = ({ fence, exit, output, core }: ReturnType<typeof armed>) => {
+      expect(exit).not.toHaveBeenCalled();
+      expect(output).toHaveBeenCalledOnce();
+      expect(fence).toHaveBeenCalledExactlyOnceWith({ ok: true, lines: ["fence"] });
+      expect(core.releaseRetiredCollector(nonce)).toBe(true);
+    };
+
+    it("is dropped as it arrives, whatever its size, once nobody wants it", () => {
+      const run = armed();
+      run.core.feed(start);
+      run.core.retireAtomicPaneSnapshotCollector(nonce);
+      const row = `${"x".repeat(1_000)}\n`.repeat(64);
+      let most = 0;
+      for (let sent = 0; sent < 300; sent++) {
+        run.core.feed(row);
+        most = Math.max(most, run.held());
+      }
+      expect(run.core.retiredReplyBytes).toBeGreaterThan(CAP * 4_000);
+      expect(most).toBe(0);
+      run.core.feed(FENCE);
+      passed(run);
+    });
+
+    it("is dropped as it arrives when it is one endless row", () => {
+      const run = armed();
+      run.core.feed(start);
+      run.core.retireAtomicPaneSnapshotCollector(nonce);
+      let most = 0;
+      for (let sent = 0; sent < 300; sent++) {
+        run.core.feed("x".repeat(60_000));
+        most = Math.max(most, run.held());
+      }
+      expect(most).toBeLessThanOrEqual(64 * 1024);
+      expect(run.core.retiredReplyBytes).toBeGreaterThanOrEqual(300 * 60_000);
+      run.core.feed(`\n${FENCE}`);
+      passed(run);
+    });
+
+    it.each([
+      ["bytes", 1_000, `${"x".repeat(100)}\n`.repeat(50), "capture-byte-cap"],
+      ["rows", 10, "x\n".repeat(11), "capture-line-cap"],
+      ["bytes in one row", 1_000, "x".repeat(CAP + 64 * 1024 + 1), "capture-byte-cap"],
+    ] as const)("fails at its cap on %s, and frees what it held", (_name, rows, data, reason) => {
+      const run = armed(rows);
+      run.core.feed(start);
+      run.core.feed(data);
+      expect(run.settled).toHaveBeenCalledOnce();
+      expect(run.settled.mock.calls[0]![0]).toMatchObject({ ok: false, failureReason: reason });
+      expect(run.held()).toBe(0);
+      run.core.feed(`tail\n${FENCE}`);
+      passed(run);
+    });
+
+    it("counts what it had kept before it was dropped", () => {
+      const run = armed();
+      run.core.feed(start);
+      run.core.feed(`${"x".repeat(999)}\n`.repeat(3));
+      run.core.retireAtomicPaneSnapshotCollector(nonce);
+      run.core.feed(`${"x".repeat(999)}\n`.repeat(2));
+      expect(run.core.retiredReplyBytes).toBeGreaterThanOrEqual(5_000);
+      expect(run.core.retiredReplyBytes).toBeLessThan(5_200);
+    });
+
+    it.each([false, true])(
+      "keeps rows that read like the end of its own block, dropped: %s",
+      (dropped) => {
+        const run = armed();
+        run.core.feed(start);
+        if (dropped) run.core.retireAtomicPaneSnapshotCollector(nonce);
+        // The number and flags are right, the time is not.
+        const rows = ["%end 2 101 0", "%error 2 101 0", "%end 1 101 0 ", "%exit", "%output %8 no"];
+        run.core.feed(rows.map((row) => `${row}\n`).join(""));
+        expect(run.output).not.toHaveBeenCalled();
+        expect(run.exit).not.toHaveBeenCalled();
+        if (!dropped) run.core.retireAtomicPaneSnapshotCollector(nonce);
+        run.core.feed(FENCE);
+        passed(run);
+      },
+    );
+
+    it("ends the same wherever the stream is cut", () => {
+      const rows = Array.from({ length: 120 }, (_, row) =>
+        row % 7 === 0 ? "%end 1 999 0" : row % 5 === 0 ? "%begin 1 5 1" : "y".repeat(row),
+      ).join("\n");
+      const stream = `${start}${rows}\n${FENCE}`;
+      let state = 7;
+      const random = (below: number) => {
+        state = (Math.imul(state, 1_103_515_245) + 12_345) >>> 0;
+        return (state >>> 8) % below;
+      };
+      for (let round = 0; round < 300; round++) {
+        const run = armed(random(2) ? 1_000 : 20);
+        const retireAt = random(3) ? random(stream.length) : -1;
+        for (let at = 0; at < stream.length; ) {
+          const end = Math.min(stream.length, at + 1 + random(200));
+          run.core.feed(stream.slice(at, end));
+          if (retireAt >= at && retireAt < end) run.core.retireAtomicPaneSnapshotCollector(nonce);
+          at = end;
+        }
+        if (run.settled.mock.calls.length === 0) continue;
+        passed(run);
+      }
+    });
   });
 
   it("fails the connection on malformed retired raw framing", () => {
@@ -621,9 +759,9 @@ describe("ControlChannelCore atomic pane snapshot collector", () => {
     });
     core.retireAtomicPaneSnapshotCollector(nonce);
     core.push({ kind: "inline", onReply: pending, lines: [] });
-    core.feed("%begin 1 100 0\nraw\n%end 1 999 0\n");
+    core.feed("%begin 1 100 0\nraw\n%end 1 100 0\n%end 1 999 0\n");
     expect(exit).toHaveBeenCalledOnce();
-    expect(drained).toHaveBeenCalledExactlyOnceWith("channel-exit");
+    expect(drained).toHaveBeenCalledExactlyOnceWith("channel-exit", expect.any(Number));
     expect(pending).toHaveBeenCalledWith(expect.objectContaining({ ok: false }));
     expect(
       core.armAtomicPaneSnapshotCollector({
@@ -659,7 +797,7 @@ describe("ControlChannelCore atomic pane snapshot collector", () => {
     expect(() => core.retireAtomicPaneSnapshotCollector(nonce)).toThrow("consumer failed");
     expect(core.releaseRetiredCollector(nonce)).toBe(true);
     expect(spec.onSettled).toHaveBeenCalledOnce();
-    expect(drained).toHaveBeenCalledExactlyOnceWith("fence");
+    expect(drained).toHaveBeenCalledExactlyOnceWith("fence", expect.any(Number));
   });
 
   it("does not arm a collector without a live control process", async () => {
@@ -716,7 +854,7 @@ describe("ControlChannelCore atomic pane snapshot collector", () => {
     expect(drained).not.toHaveBeenCalled();
     expect(core.armAtomicPaneSnapshotCollector({ ...spec, nonce: "a".repeat(32) })).toBe(false);
     expect(core.releaseRetiredCollector(nonce)).toBe(true);
-    expect(drained).toHaveBeenCalledExactlyOnceWith("fence");
+    expect(drained).toHaveBeenCalledExactlyOnceWith("fence", expect.any(Number));
   });
 
   it("closes instead of releasing healthy admission when successful settlement throws", () => {
@@ -738,7 +876,7 @@ describe("ControlChannelCore atomic pane snapshot collector", () => {
     core.armAtomicPaneSnapshotCollector(spec);
     core.feed([...guardedSnapshot(["row"], "0 0 80 24"), ""].join("\n"));
     expect(spec.onSettled).toHaveBeenCalledOnce();
-    expect(drained).toHaveBeenCalledExactlyOnceWith("channel-exit");
+    expect(drained).toHaveBeenCalledExactlyOnceWith("channel-exit", expect.any(Number));
     expect(exit).toHaveBeenCalledOnce();
     expect(core.armAtomicPaneSnapshotCollector({ ...spec, nonce: "a".repeat(32) })).toBe(false);
   });
@@ -779,9 +917,9 @@ describe("ControlChannelCore atomic pane snapshot collector", () => {
         expect(channel.armAtomicPaneSnapshotCollector(spec, 100)).toBe(true);
         channel.retireAtomicPaneSnapshotCollector(nonce);
         expect(settled).toHaveBeenCalledOnce();
-        if (scenario === "timeout") await vi.advanceTimersByTimeAsync(5000);
+        if (scenario === "timeout") await vi.advanceTimersByTimeAsync(15_000);
         if (scenario === "invalid-fence") core.feed("%begin 1 2 1\nwrong-fence\n%end 1 2 1\n");
-        expect(drained).toHaveBeenCalledExactlyOnceWith("channel-exit");
+        expect(drained).toHaveBeenCalledExactlyOnceWith("channel-exit", expect.any(Number));
         expect(onExit).toHaveBeenCalledOnce();
         expect(dispose).toHaveBeenCalled();
         expect(
@@ -795,6 +933,47 @@ describe("ControlChannelCore atomic pane snapshot collector", () => {
       }
     },
   );
+
+  it.each(["drained", "disposed"])("stops waiting for the rest once %s", async (how) => {
+    vi.useFakeTimers();
+    const logged = getLogBuffer().length;
+    const write = vi.fn(),
+      onExit = vi.fn();
+    const channel = new MirrorControlChannel({
+      session: "unused",
+      handlers: { onOutput: vi.fn(), onNotify: vi.fn(), onExit },
+    });
+    const core = Reflect.get(channel, "core") as ControlChannelCore;
+    const proc = { stdin: { writable: true, write }, exitCode: 0 };
+    Reflect.set(channel, "proc", proc);
+    core.feed("%begin 1 1 0\n%end 1 1 0\n");
+    try {
+      channel.armAtomicPaneSnapshotCollector(
+        {
+          nonce,
+          runtimePaneId: "%7",
+          maxCaptureBytes: 4096,
+          maxCaptureLines: 16,
+          maxCursorBytes: 256,
+          observerCommandCount: 2,
+          onSettled: vi.fn(),
+        },
+        1000,
+      );
+      channel.retireAtomicPaneSnapshotCollector(nonce);
+      expect(vi.getTimerCount()).toBe(1);
+      if (how === "drained") {
+        const fence = String(write.mock.calls[0]?.[0]).trim().split(" ").at(-1)!;
+        core.feed(`%begin 1 2 1\n${fence}\n%end 1 2 1\n`);
+      } else await channel.dispose();
+      expect(vi.getTimerCount()).toBe(0);
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(getLogBuffer().slice(logged)).toEqual([]);
+      expect(onExit).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 
   it("does not clear a new collector timer from an old drain callback", async () => {
     vi.useFakeTimers();
@@ -925,7 +1104,7 @@ describe("ControlChannelCore atomic pane snapshot collector", () => {
     core.push({ kind: "inline", lines: [], onReply: pending });
     expect(() => core.fail("connection exited")).not.toThrow();
     expect(settled).toHaveBeenCalledOnce();
-    expect(drained).toHaveBeenCalledExactlyOnceWith("channel-exit");
+    expect(drained).toHaveBeenCalledExactlyOnceWith("channel-exit", expect.any(Number));
     expect(pending).toHaveBeenCalledWith({ ok: false, lines: ["connection exited"] });
     expect(core.pendingCount).toBe(0);
   });
@@ -1008,7 +1187,7 @@ describe("ControlChannelCore atomic pane snapshot collector", () => {
     expect(new TextDecoder().decode(onOutput.mock.calls[0]?.[1])).toBe("after-complete");
   });
 
-  it("rejects a body error at every guarded command ordinal and mismatched guard ownership", () => {
+  it("rejects a body error at every guarded command ordinal and keeps a foreign end as a row", () => {
     for (let ordinal = 0; ordinal <= 12; ordinal += 1) {
       const settled = vi.fn();
       const core = new ControlChannelCore({
@@ -1053,13 +1232,10 @@ describe("ControlChannelCore atomic pane snapshot collector", () => {
       observerCommandCount: 2,
       onSettled: settled,
     });
-    const lines = guardedSnapshot(["snapshot"], "0 0 80 24");
-    lines[lines.indexOf("%end 1 101 0")] = "%end 1 999 0";
-    core.feed([...lines, ""].join("\n"));
-    expect(settled.mock.calls[0]?.[0]).toMatchObject({
-      ok: false,
-      failureReason: "sentinel-order",
-    });
+    // The end of another block is text that the pane shows.
+    const rows = ["snapshot", "%end 1 999 0", "%error 1 101 1"];
+    core.feed([...guardedSnapshot(rows, "0 0 80 24"), ""].join("\n"));
+    expect(settled.mock.calls[0]?.[0]).toMatchObject({ ok: true, captureLines: rows });
   });
 
   it("accepts at most one matching continue line in the refresh block only", () => {
@@ -1434,7 +1610,7 @@ describe("owned pause hook on the shared collector", () => {
       captureLines: [],
       cursorLine: null,
     });
-    expect(f.onDrained).toHaveBeenCalledExactlyOnceWith("complete");
+    expect(f.onDrained).toHaveBeenCalledExactlyOnceWith("complete", expect.any(Number));
     expect(f.onNotify).not.toHaveBeenCalled();
     expect(f.core.armAtomicPaneSnapshotCollector({ ...f.spec, kind: "snapshot" })).toBe(true);
   });
@@ -1477,7 +1653,7 @@ describe("owned pause hook on the shared collector", () => {
     });
     f.core.feed("%begin 1 999 1\nfence\n%end 1 999 1\n");
     expect(fence).toHaveBeenCalledWith({ ok: true, lines: ["fence"] });
-    expect(f.onDrained).toHaveBeenCalledExactlyOnceWith("fence");
+    expect(f.onDrained).toHaveBeenCalledExactlyOnceWith("fence", expect.any(Number));
     expect(f.onNotify).not.toHaveBeenCalled();
   });
 });

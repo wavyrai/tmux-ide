@@ -4748,6 +4748,237 @@ describe("hold after repeated failed recoveries (#869)", () => {
     }
   });
 
+  it("asks for less after a capture that was too large, then holds the pane (#1067)", async () => {
+    const rig = await startedRig();
+    const viewer = collect();
+    const captureRows = () =>
+      [...rig.sim.written]
+        .reverse()
+        .find((command) => command.includes("capture-pane -p -e -J"))!
+        .match(/capture-pane -p -e -J -S -(\d*)/u)![1];
+    const tooLarge = (cap: "capture-byte-cap" | "capture-line-cap") => {
+      const { nonce } = rig.armedAtomicCollectors.at(-1)!;
+      rig.sim.core.retireAtomicPaneSnapshotCollector(nonce, cap);
+      // The rest of it is over the cap as well: still one capture, one step.
+      const rest = Array<string>(17).fill("x".repeat(1_024 * 1_024 - 1));
+      rig.sim.feedLines("%begin 1 1900 0", ...rest, "%end 1 1900 0");
+      // Far past the recovery's own 5 s: the large reply is still arriving.
+      advanceRecoveryClock(rig, 9_000);
+      return nonce;
+    };
+    const faults = () => viewer.events.filter((event) => event.type === "fault");
+    try {
+      rig.channel.subscribePane("pane.alpha", viewer.onEvent);
+      completeStockPause(rig, "%1");
+      expect(captureRows()).toBe("");
+      drainRetiredAtomicCollector(rig, tooLarge("capture-byte-cap"));
+      completeStockPause(rig, "%1");
+      expect(captureRows()).toBe("256");
+      expect(faults()).toEqual([]);
+      completeAtomicRecoveryPhase(rig, ["recent"], "0 0 100 50", { continueNotify: true });
+      expect(bytesOf(viewer.events)).toEqual(["recent"]);
+      expect(viewer.events.find((event) => event.type === "cursor")).toMatchObject({
+        historyRows: 256,
+      });
+
+      // The pane remembers: the next recovery starts there, then drops history.
+      rig.sim.feedLines("%pause %1");
+      completeStockPause(rig, "%1");
+      expect(captureRows()).toBe("256");
+      drainRetiredAtomicCollector(rig, tooLarge("capture-line-cap"));
+      completeStockPause(rig, "%1");
+      expect(captureRows()).toBe("0");
+      const last = tooLarge("capture-line-cap");
+      expect(faults()).toEqual([{ type: "fault", reason: "native-recovery-failed" }]);
+      drainRetiredAtomicCollector(rig, last);
+
+      // A cleared history is asked for whole again.
+      const history = (size: number) =>
+        rig.sim.feedLines(`%subscription-changed tmux-ide-pane-history $1 @1 0 %1 : ${size}`);
+      history(9);
+      history(0);
+      completeStockPause(rig, "%1");
+      expect(captureRows()).toBe("");
+    } finally {
+      await rig.channel.dispose();
+    }
+  });
+
+  describe("asks for the whole history again (#1067)", () => {
+    const rowsAsked = (rig: Rig) =>
+      rig.sim.written
+        .filter((line) => /@tmux_ide_atomic_expected_.*capture-pane -p -e -J/u.test(line))
+        .map((line) => line.match(/-J -S -(\d*)/u)![1]);
+    const history = (rig: Rig, size: number) =>
+      rig.sim.feedLines(`%subscription-changed tmux-ide-pane-history $1 @1 0 %1 : ${size}`);
+    /** One open of a pane whose history is too large and whose recent rows are not. */
+    const openReduced = (rig: Rig): (string | undefined)[] => {
+      const before = rowsAsked(rig).length;
+      const viewer = collect();
+      const handle = rig.channel.subscribePane("pane.alpha", viewer.onEvent);
+      completeStockPause(rig, "%1");
+      if (rowsAsked(rig).at(-1) === "") {
+        const { nonce } = rig.armedAtomicCollectors.at(-1)!;
+        rig.sim.core.retireAtomicPaneSnapshotCollector(nonce, "capture-byte-cap");
+        drainRetiredAtomicCollector(rig, nonce);
+        completeStockPause(rig, "%1");
+      }
+      completeAtomicRecoveryPhase(rig, ["recent"], "0 0 100 50", { continueNotify: true });
+      expect(bytesOf(viewer.events)).toEqual(["recent"]);
+      handle.close();
+      return rowsAsked(rig).slice(before);
+    };
+
+    it("on a new open after a minute, then after twice as long each time, 16 minutes at most", async () => {
+      const rig = await startedRig();
+      try {
+        expect(openReduced(rig)).toEqual(["", "256"]);
+        for (const minutes of [1, 2, 4, 8, 16, 16]) {
+          advanceRecoveryClock(rig, minutes * 60_000 - 1);
+          expect(openReduced(rig)).toEqual(["256"]);
+          advanceRecoveryClock(rig, 1);
+          expect(openReduced(rig)).toEqual(["", "256"]);
+        }
+      } finally {
+        await rig.channel.dispose();
+      }
+    });
+
+    it("and starts over at a minute once the whole history has fitted", async () => {
+      const rig = await startedRig();
+      try {
+        openReduced(rig);
+        advanceRecoveryClock(rig, 60_000);
+        openReduced(rig);
+        advanceRecoveryClock(rig, 120_000);
+        const viewer = collect();
+        const handle = rig.channel.subscribePane("pane.alpha", viewer.onEvent);
+        completeSeed(rig, ["all of it"], "0 0 100 50");
+        expect(rowsAsked(rig).at(-1)).toBe("");
+        expect(viewer.events.find((event) => event.type === "cursor")).not.toHaveProperty(
+          "historyRows",
+        );
+        handle.close();
+        expect(openReduced(rig)).toEqual(["", "256"]);
+        advanceRecoveryClock(rig, 60_000);
+        expect(openReduced(rig)).toEqual(["", "256"]);
+      } finally {
+        await rig.channel.dispose();
+      }
+    });
+
+    it("on a person's retry", async () => {
+      const rig = await startedRig();
+      try {
+        openReduced(rig);
+        expect(openReduced(rig)).toEqual(["256"]);
+        rig.channel.liftRecoveryHold("pane.alpha");
+        expect(openReduced(rig)).toEqual(["", "256"]);
+      } finally {
+        await rig.channel.dispose();
+      }
+    });
+
+    it("on a person's retry after the screen alone had too many rows", async () => {
+      const rig = await startedRig();
+      const viewer = collect();
+      try {
+        const handle = rig.channel.subscribePane("pane.alpha", viewer.onEvent);
+        for (const rows of ["", "256", "0"]) {
+          completeStockPause(rig, "%1");
+          expect(rowsAsked(rig).at(-1)).toBe(rows);
+          const { nonce } = rig.armedAtomicCollectors.at(-1)!;
+          rig.sim.core.retireAtomicPaneSnapshotCollector(nonce, "capture-line-cap");
+          drainRetiredAtomicCollector(rig, nonce);
+        }
+        expect(viewer.events.filter((event) => event.type === "fault")).toHaveLength(1);
+        handle.close();
+        rig.channel.liftRecoveryHold("pane.alpha");
+        expect(openReduced(rig)).toEqual(["", "256"]);
+      } finally {
+        await rig.channel.dispose();
+      }
+    });
+
+    it("when far fewer rows are left, not when tmux trims a tenth", async () => {
+      const rig = await startedRig();
+      try {
+        history(rig, 20_000);
+        openReduced(rig);
+        history(rig, 18_000);
+        expect(openReduced(rig)).toEqual(["256"]);
+        // clear-history, with output before tmux reports the size.
+        history(rig, 5_000);
+        expect(openReduced(rig)).toEqual(["", "256"]);
+      } finally {
+        await rig.channel.dispose();
+      }
+    });
+  });
+
+  it("holds a pane whose captures are all late only once its screen is too large (#1067)", async () => {
+    const rig = await startedRig();
+    const row = "x".repeat(1_024 * 1_024 - 1);
+    /** The recovery fails first; the drain then tells how large the capture was. */
+    const failLate = (): string | null => {
+      const viewer = collect();
+      const handle = rig.channel.subscribePane("pane.alpha", viewer.onEvent);
+      const recovery = internalsOf(rig).recoveries.get("%1");
+      if (!recovery) return null;
+      completeStockPause(rig, "%1");
+      const { nonce } = rig.armedAtomicCollectors.at(-1)!;
+      const asked = rig.sim.written.filter((line) => line.includes("capture-pane -p -e -J")).at(-1);
+      internalsOf(rig).failRecovery(recovery, "no-progress");
+      rig.sim.feedLines("%begin 1 1900 0", ...Array<string>(17).fill(row), "%end 1 1900 0");
+      drainRetiredAtomicCollector(rig, nonce);
+      handle.close();
+      return asked!.match(/-J -S -(\d*)/u)![1]!;
+    };
+    try {
+      // A retry goes on with the smaller captures: starting over, none would open.
+      const failRetried = () => {
+        rig.channel.liftRecoveryHold("pane.alpha");
+        return failLate();
+      };
+      expect([failLate(), failRetried(), failRetried(), failLate(), failLate()]).toEqual([
+        "",
+        "256",
+        "0",
+        "0",
+        null,
+      ]);
+      expect(faultsOfOpen(rig)[0]?.hold).toEqual({ retryInMs: 2_000, why: "too-large" });
+      // After the last, a retry does start over, and the count goes on: 4 s now.
+      expect([failRetried(), failLate(), failLate(), failLate()]).toEqual(["", "256", "0", null]);
+      expect(faultsOfOpen(rig)[0]?.hold).toEqual({ retryInMs: 4_000, why: "too-large" });
+    } finally {
+      await rig.channel.dispose();
+    }
+  });
+
+  it.each([
+    ["over the cap", 17, "256"],
+    ["under it", 1, ""],
+  ])("asks for less after a late capture that was %s: %i MB (#1067)", async (_name, mb, rows) => {
+    const rig = await startedRig();
+    const viewer = collect();
+    try {
+      rig.channel.subscribePane("pane.alpha", viewer.onEvent);
+      completeStockPause(rig, "%1");
+      const { nonce } = rig.armedAtomicCollectors.at(-1)!;
+      rig.sim.core.retireAtomicPaneSnapshotCollector(nonce, "timeout");
+      const row = "x".repeat(1_024 * 1_024 - 1);
+      rig.sim.feedLines("%begin 1 1900 0", ...Array<string>(mb).fill(row), "%end 1 1900 0");
+      drainRetiredAtomicCollector(rig, nonce);
+      completeStockPause(rig, "%1");
+      const asked = rig.sim.written.filter((line) => line.includes("capture-pane -p -e -J"));
+      expect(asked.at(-1)).toContain(`capture-pane -p -e -J -S -${rows} -t %1`);
+      expect(viewer.events.some((event) => event.type === "fault")).toBe(false);
+    } finally {
+      await rig.channel.dispose();
+    }
+  });
+
   it("ends the hold when the pane's history is cleared, and not when tmux trims it (#872)", async () => {
     const rig = await startedRig();
     const history = (size: number) =>

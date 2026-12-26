@@ -833,6 +833,7 @@ export class SessionRuntimeTerminalReplicaOwner {
                 native: reseed.native,
                 historyLimit: event.historyLimit,
                 historySize: event.historySize,
+                historyRows: event.historyRows,
                 trace: reseed.trace,
                 // tmux can retain an offscreen x after a non-reflow width shrink
                 // (screen_resize_cursor), as well as x === cols for wrap pending.
