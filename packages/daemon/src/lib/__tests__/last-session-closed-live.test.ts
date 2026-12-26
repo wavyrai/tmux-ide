@@ -5,7 +5,7 @@
  */
 import { execFileSync, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { once } from "node:events";
 import { dirname, join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
@@ -85,6 +85,10 @@ describe
       const { capabilities } = (await response.json()) as { capabilities: object };
       return ["chatLane", "remoteBridge", "portForward"].filter((name) => name in capabilities);
     };
+    const create = async (displayName: string) =>
+      (await (
+        await request("/api/v2/action/workspace.session.create", { displayName, cwd: root })
+      ).json()) as { ok: boolean; error?: unknown };
     const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
     beforeAll(async () => {
@@ -147,6 +151,20 @@ describe
       expect(serverPid()).toBe(firstPid);
     });
 
+    it("starts no second server while its own lives without a socket file", async () => {
+      const path = socketPathOf.value(socketName);
+      rmSync(path);
+      try {
+        expect((await create("Second")).ok).toBe(false);
+        expect(existsSync(path)).toBe(false);
+        await pause(2_500);
+        expect(await state()).toBe("online");
+      } finally {
+        process.kill(firstPid, "SIGUSR1"); // tmux makes its socket again
+      }
+      await vi.waitFor(() => expect(serverPid()).toBe(firstPid));
+    });
+
     it("says offline soon after the last session closed, and keeps the rest", async () => {
       tmux("send-keys", "-t", "work", "exit", "Enter");
       await vi.waitFor(() => expect(alive(firstPid)).toBe(false), { timeout: 5_000 });
@@ -157,9 +175,7 @@ describe
     });
 
     it("creates a session at once, on one new server, which asks for the restart", async () => {
-      const created = (await (
-        await request("/api/v2/action/workspace.session.create", { displayName: "Next", cwd: root })
-      ).json()) as { ok: boolean; error?: unknown };
+      const created = await create("Next");
       expect(created.error).toBeUndefined();
       expect(created.ok).toBe(true);
       expect(tmux("list-sessions", "-F", "#{session_name}")).toMatch(/^next-/mu);
@@ -167,7 +183,7 @@ describe
       expect(await handle!.tmuxAuthorityReplaced!()).toBe(true);
     });
 
-    it("restarts also when a session it wants to restore has closed meanwhile", async () => {
+    it("restarts also when the new server has ended again meanwhile", async () => {
       registry.add({
         name: "closed-meanwhile",
         sessionName: "closed-meanwhile",
@@ -178,12 +194,13 @@ describe
         hasWorkspaceConfig: false,
       });
       await handle!.stop({ gracefulMs: 100, restarting: true });
+      tmux("kill-server");
       handle = await startEmbeddedDaemon({
         localBypassToken: ownerToken,
         silent: true,
         restoreTmuxWorkspaces: true,
       });
-      expect(await state()).toBe("online");
+      expect(await state()).toBe("offline");
       expect(await offered()).toEqual(["chatLane", "remoteBridge", "portForward"]);
     });
   });

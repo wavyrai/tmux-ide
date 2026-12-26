@@ -1181,6 +1181,17 @@ describe("a restart in place", () => {
       await expect(running).resolves.toBe("stopped");
     });
 
+    it("does not try a first start again", async () => {
+      const harness = createHarness();
+      const start = vi.fn(async () => {
+        throw new Error("no server running");
+      });
+      await expect(
+        runHeadlessDaemon({}, { ...harness.deps, startEmbeddedDaemon: start }),
+      ).rejects.toThrow("no server running");
+      expect(start).toHaveBeenCalledTimes(1);
+    });
+
     it("ends the process when that does not help", async () => {
       const { harness, running, failure } = restart(Number.POSITIVE_INFINITY);
       await expect(running).rejects.toBe(failure);

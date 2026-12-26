@@ -60,6 +60,13 @@ describe("where a new session goes (#1089)", () => {
     expect(r.fresh).not.toHaveBeenCalled();
   });
 
+  it("does not take a process it may not signal for a gone one", async () => {
+    const own = vi.fn((_args: readonly string[]) => "");
+    const server = createSessionCreationServer(named as Authority, { fresh: () => () => "" });
+    server.use({ identity: { pid: "1", startTime: "1" }, run: own });
+    expect(await server.runner()).toBe(own);
+  });
+
   it("starts no server at a path that someone else chose", async () => {
     const r = rig(atPath);
     r.use();
