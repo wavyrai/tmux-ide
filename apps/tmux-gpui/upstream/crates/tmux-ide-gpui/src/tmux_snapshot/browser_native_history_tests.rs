@@ -302,3 +302,82 @@ fn a_place_dropped_for_an_action_holds_no_switch() {
         assert!(history.drain(&mut presentation, now, true));
     }
 }
+/// The answer as the app's own requests get it.
+fn answered(operation: u64, token: &str) -> Response {
+    let token = AnchorResult::Captured {
+        token: token.into(),
+    };
+    Response::from_native(CONNECTION.into(), 3, operation, Ok(Some(token)))
+}
+fn stored(history: &History) -> Vec<String> {
+    history.cache.borrow().values().cloned().collect()
+}
+#[test]
+fn a_switch_that_gives_up_the_newest_place_keeps_the_one_before_it() {
+    // One of the same burst, answered after a newer one was asked.
+    let mut presentation = historical_presentation();
+    let mut burst = history();
+    let first = issue(&mut burst, &mut presentation, 100);
+    presentation.scroll(Scroll::Home);
+    issue(&mut burst, &mut presentation, 140);
+    let first = answered(first, OTHER_TOKEN);
+    assert!(!burst.response(&mut presentation, first, 150).unwrap());
+    assert!(presentation.history_token().is_none(), "not the newest");
+    burst.drain(&mut presentation, 151, true);
+    assert_eq!(stored(&burst), [OTHER_TOKEN]);
+    // One settled before the burst, with no answer since.
+    let mut presentation = historical_presentation();
+    let mut settled = history();
+    let first = issue(&mut settled, &mut presentation, 100);
+    let first = answered(first, TOKEN);
+    assert!(settled.response(&mut presentation, first, 150).unwrap());
+    for now in [200, 240] {
+        let _ = settled.request(&mut presentation, CONNECTION, 3, SESSION, now);
+        presentation.scroll(Scroll::Home);
+        issue(&mut settled, &mut presentation, now);
+    }
+    settled.drain(&mut presentation, 241, true);
+    assert_eq!(stored(&settled), [TOKEN]);
+    // The route ends with the save still out, as when the link drops.
+    settled.pending = None;
+    settled.save(&presentation);
+    assert_eq!(stored(&settled), [TOKEN]);
+}
+#[test]
+fn a_reader_back_at_the_newest_row_keeps_no_older_place() {
+    let mut presentation = historical_presentation();
+    let mut history = history();
+    let first = issue(&mut history, &mut presentation, 100);
+    let first = answered(first, TOKEN);
+    history.response(&mut presentation, first, 150).unwrap();
+    presentation.scroll(Scroll::Home);
+    let late = issue(&mut history, &mut presentation, 200);
+    presentation.scroll(Scroll::End);
+    history.save(&presentation);
+    assert!(stored(&history).is_empty(), "left at the newest row");
+    let none = history.request(&mut presentation, CONNECTION, 3, SESSION, 210);
+    assert!(none.unwrap().is_none());
+    // A new read: neither the old place nor its late answer is this reader's.
+    presentation.scroll(Scroll::Home);
+    issue(&mut history, &mut presentation, 220);
+    let late = answered(late, OTHER_TOKEN);
+    history.response(&mut presentation, late, 230).unwrap();
+    history.waited = true;
+    history.drain(&mut presentation, 231, true);
+    assert!(stored(&history).is_empty());
+}
+#[test]
+fn another_pane_gets_no_place_of_the_one_before() {
+    let mut presentation = historical_presentation();
+    let mut history = history();
+    let first = issue(&mut history, &mut presentation, 100);
+    let first = answered(first, TOKEN);
+    history.response(&mut presentation, first, 150).unwrap();
+    presentation.scroll(Scroll::Home);
+    let late = issue(&mut history, &mut presentation, 200);
+    history.before_pane("other", &presentation);
+    assert_eq!(stored(&history), [TOKEN]);
+    let late = answered(late, OTHER_TOKEN);
+    assert!(!history.response(&mut presentation, late, 230).unwrap());
+    assert!(history.older.is_none());
+}
