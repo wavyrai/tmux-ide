@@ -292,6 +292,8 @@ pub(crate) fn text_probe(
                     }
                 },
             )
+            // Not in the flow: a gap beside it would move what is tested.
+            .absolute()
             .size_0()
             .into_any_element(),
         )

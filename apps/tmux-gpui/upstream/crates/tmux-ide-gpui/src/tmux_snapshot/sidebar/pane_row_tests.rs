@@ -452,25 +452,46 @@ fn the_more_button_takes_the_states_place_and_moves_nothing(cx: &mut TestAppCont
 }
 
 /// The … button has no plate of its own: an opaque one shows as a disc on the
-/// see-through selected row. A long title ends before the button instead,
-/// also in a row with no state (#1028).
+/// see-through selected row. A long title in a row with no state has the whole
+/// row at rest, and fades out before the button only while that shows, under
+/// the pointer or the keyboard. Nothing moves (#1028).
 #[gpui::test]
-fn the_more_button_has_no_plate_and_no_title_under_it(cx: &mut TestAppContext) {
+fn a_title_gives_way_to_the_more_button_only_while_it_shows(cx: &mut TestAppContext) {
+    use crate::tmux_snapshot::faded::last_end;
+    let name = "a-shell-with-a-title-that-is-far-too-long-for-its-row";
     let (sender, _receiver) = mpsc::sync_channel(64);
     let (view, cx) = cx.add_window_view(|window, cx| {
         let mut view = menu_view(window, cx, sender);
-        view.browser_state.panes = vec![choice(
-            "pane-a",
-            "a-shell-with-a-title-that-is-far-too-long-for-its-row",
-        )];
+        view.browser_state.panes = vec![choice("pane-a", name)];
         view
     });
     cx.simulate_resize(size(px(900.), px(400.)));
-    cx.update(|window, cx| window.draw(cx).clear(cx));
+    let draw = |cx: &mut VisualTestContext| {
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let places = ["tmux-sidebar-pane:pane-a", "tmux-sidebar-label-1"]
+            .map(|id| cx.debug_bounds(id).unwrap());
+        (places, last_end(name).unwrap())
+    };
+    let more = |cx: &mut VisualTestContext| cx.debug_bounds("tmux-sidebar-pane-menu-1").unwrap();
+    let (places, end) = draw(cx);
+    let [row, title] = places;
     assert!(cx.debug_bounds("tmux-sidebar-pane-state-1").is_none());
-    let title = cx.debug_bounds("tmux-sidebar-label-1").unwrap();
-    let more = cx.debug_bounds("tmux-sidebar-pane-menu-1").unwrap();
-    assert!(title.right() <= more.left(), "{title:?} {more:?}");
+    assert_eq!(row.right() - title.right(), px(lattice::GAP));
+    assert_eq!(end, Some(title.right()), "the whole row at rest");
+    let covered = Some(more(cx).left());
+    assert!(covered < end);
+
+    cx.simulate_mouse_move(row.center(), None, Modifiers::default());
+    assert_eq!(draw(cx), (places, covered), "under the pointer");
+    // Also with the pointer on the button itself.
+    let button = more(cx).center();
+    cx.simulate_mouse_move(button, None, Modifiers::default());
+    assert_eq!(draw(cx), (places, covered), "on the button");
+    cx.simulate_mouse_move(point(px(800.), px(300.)), None, Modifiers::default());
+    assert_eq!(draw(cx), (places, end), "the pointer has left");
+    cx.simulate_keystrokes("ctrl-g home down");
+    assert_eq!(draw(cx), (places, covered), "on the keyboard");
+
     view.update(cx, |view, cx| {
         for selected in [true, false] {
             for focused in [true, false] {
@@ -480,4 +501,44 @@ fn the_more_button_has_no_plate_and_no_title_under_it(cx: &mut TestAppContext) {
             }
         }
     });
+}
+
+/// The words after a title go under the … button the same way.
+#[gpui::test]
+fn the_words_after_a_title_give_way_to_the_more_button(cx: &mut TestAppContext) {
+    use crate::tmux_snapshot::faded::last_end;
+    let (sender, _receiver) = mpsc::sync_channel(64);
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        let mut view = menu_view(window, cx, sender);
+        view.browser_state.workspace_agents = Some(
+            serde_json::from_value(serde_json::json!({"sessionId":"session-a","revision":1,
+                "phase":"live","rows":[{"key":"agent","sessionId":"session-a","paneId":"pane-a",
+                "name":"Session cookies","sessionLabel":"x",
+                "harness":"claude-code","status":"IDLE","attention":false,"available":true}],
+                "observedSessions":1,"totalSessions":1,"truncatedSessions":0,
+                "truncatedRows":0,"note":null}))
+            .unwrap(),
+        );
+        view
+    });
+    cx.simulate_resize(size(px(900.), px(400.)));
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    let words = cx.debug_bounds("tmux-sidebar-words-1").unwrap();
+    let label = cx.debug_bounds("tmux-sidebar-label-1").unwrap();
+    // A sidebar in which they just fit.
+    let width = lattice::size::SIDEBAR - f32::from(label.right() - words.right()).floor();
+    view.update(cx, |view, cx| {
+        view.sidebar_resize
+            .set_width(width.max(lattice::size::SIDEBAR_MIN));
+        cx.notify();
+    });
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    let row = cx.debug_bounds("tmux-sidebar-pane:pane-a").unwrap();
+    let words = cx.debug_bounds("tmux-sidebar-words-1").unwrap();
+    let more = cx.debug_bounds("tmux-sidebar-pane-menu-1").unwrap();
+    assert!(words.right() > more.left(), "{words:?} {more:?}");
+    assert_eq!(last_end(" · Claude"), Some(None), "whole at rest");
+    cx.simulate_mouse_move(row.center(), None, Modifiers::default());
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    assert_eq!(last_end(" · Claude"), Some(Some(more.left())));
 }

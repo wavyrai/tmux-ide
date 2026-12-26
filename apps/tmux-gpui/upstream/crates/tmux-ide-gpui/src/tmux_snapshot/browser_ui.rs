@@ -508,6 +508,8 @@ impl SnapshotView {
         let sidebar = self.sidebar_element(window, cx);
         if !show_sidebar {
             self.sidebar_unmounted();
+            // Home in a small window hides it too.
+            self.drop_sidebar_edge();
         }
         let terminal = (self.browser_state.surface != browser::Surface::Home).then(|| {
             div()

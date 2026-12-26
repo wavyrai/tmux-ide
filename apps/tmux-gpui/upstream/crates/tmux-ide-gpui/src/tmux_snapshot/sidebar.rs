@@ -100,6 +100,8 @@ pub(in crate::tmux_snapshot) struct Row {
     pub tip: Option<String>,
     /// More room above it: a project after another one (#1028).
     pub spaced: bool,
+    /// The keyboard is on it, so a pane row's … button shows.
+    pub keyboard: bool,
 }
 pub(in crate::tmux_snapshot) fn rows(state: &browser::State) -> Vec<Row> {
     rows_at(state, std::time::Instant::now())
@@ -206,7 +208,7 @@ pub(super) fn render_row(
     bezel: &bezel_theme::Theme,
     painter: bezel_motion::Painter,
 ) -> Stateful<Div> {
-    use crate::tmux_snapshot::faded::faded;
+    use crate::tmux_snapshot::faded::{Cover, faded};
     use bezel_theme::{TextStyle, Typeset as _};
     // Text on the frosted chrome keeps 4.5:1 whatever the desktop behind it.
     // Ink that reads on the row's own fill (selected or hovered) as well as
@@ -242,6 +244,11 @@ pub(super) fn render_row(
     } else {
         TextStyle::Subheadline
     };
+    // A pane row's … button shows over its end.
+    let cover = row
+        .pane
+        .is_some()
+        .then(|| Cover::new(px(pane_row::MORE_ROOM), row.keyboard));
     let line = |words: KindWords, ink, keep| kind_words::Line {
         index,
         name: row.label.clone(),
@@ -249,6 +256,7 @@ pub(super) fn render_row(
         ink,
         keep,
         tip: row.tip.is_none(),
+        cover: cover.clone(),
     };
     let line = match (&row.words, &row.aside) {
         (Some(words), _) => Some(line(words.clone(), Some(rgb(muted)), false)),
@@ -307,6 +315,7 @@ pub(super) fn render_row(
         } else {
             FontWeight::NORMAL
         })
+        .children(cover.as_ref().map(Cover::track))
         .children(
             mark(index, row, bezel, if row.selected { label } else { muted }).or_else(|| {
                 (pane || window).then(|| div().flex_none().size(px(lattice::size::ICON)))
@@ -324,6 +333,7 @@ pub(super) fn render_row(
                     Some(line) => l.h_full().child(line.render().size_full()),
                     None => l.child(faded(
                         row.label.clone().into(),
+                        cover.clone(),
                         div()
                             .min_w_0()
                             .overflow_hidden()

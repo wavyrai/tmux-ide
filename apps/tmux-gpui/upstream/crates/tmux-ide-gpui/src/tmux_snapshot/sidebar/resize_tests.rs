@@ -159,3 +159,87 @@ fn arrow_keys_on_the_handle_move_the_edge_and_save_it(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(Resize::load(Some(folder.file())).width, 283.);
 }
+
+/// How a drag can lose its mouse-up.
+#[derive(Clone, Copy, Debug)]
+enum Lost {
+    Hidden,
+    Focus,
+    NarrowHome,
+    Session,
+}
+
+/// Whatever takes the edge from under a held button ends the drag. If it
+/// didn't, tmux would get no new size for as long as the window is open.
+#[gpui::test]
+fn a_drag_that_loses_its_mouse_up_ends_and_tmux_is_resized_again(cx: &mut TestAppContext) {
+    for lost in [Lost::Hidden, Lost::Focus, Lost::NarrowHome, Lost::Session] {
+        let folder = Folder::new(&format!("lost-{lost:?}"));
+        let (sender, receiver) = mpsc::sync_channel(256);
+        let (view, cx) = cx.add_window_view(|window, cx| {
+            let mut view = make_view(window, cx, sender);
+            view.sidebar_resize = Resize::load(Some(folder.file()));
+            view
+        });
+        cx.simulate_resize(size(px(1200.), px(700.)));
+        draw(cx);
+        let start = cx.debug_bounds("sidebar-width").unwrap().center();
+        cx.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
+        draw(cx);
+        let held = start + point(px(45.), px(0.));
+        cx.simulate_mouse_move(held, Some(MouseButton::Left), Modifiers::default());
+        assert_eq!(sidebar(cx), 320., "{lost:?}");
+        let dragging = |cx: &mut VisualTestContext| {
+            view.read_with(cx, |view, _| view.sidebar_resize.dragging())
+        };
+        assert!(dragging(cx), "{lost:?}");
+        match lost {
+            Lost::Hidden => cx.simulate_keystrokes("f10"),
+            // What the window's activation observer calls.
+            Lost::Focus => view.update(cx, |view, cx| view.activation_changed(false, cx)),
+            Lost::NarrowHome => {
+                view.update(cx, |view, cx| {
+                    view.browser_state.surface = browser::Surface::Home;
+                    cx.notify();
+                });
+                cx.simulate_resize(size(px(700.), px(700.)));
+            }
+            // The sidebar stays, and so does the drag: its mouse-up arrives.
+            Lost::Session => cx.update(|window, cx| {
+                view.update(cx, |view, cx| {
+                    let to =
+                        crate::tmux_snapshot::browser_ui::Selection::Session("session-b".into());
+                    view.select(to, window, cx);
+                });
+            }),
+        }
+        draw(cx);
+        assert_eq!(dragging(cx), matches!(lost, Lost::Session), "{lost:?}");
+        cx.simulate_mouse_up(held, MouseButton::Left, Modifiers::default());
+        cx.run_until_parked();
+        assert!(!dragging(cx), "{lost:?}");
+        // The width asked for is kept, and a release that was seen or that
+        // happened elsewhere writes it.
+        let saved = matches!(lost, Lost::Focus | Lost::Session);
+        assert_eq!(folder.file().exists(), saved, "{lost:?}");
+        match lost {
+            Lost::Hidden => cx.simulate_keystrokes("f10"),
+            Lost::NarrowHome => view.update(cx, |view, cx| {
+                view.browser_state.surface = browser::Surface::Workspace;
+                cx.notify();
+            }),
+            Lost::Focus => view.update(cx, |view, cx| view.activation_changed(true, cx)),
+            Lost::Session => continue,
+        }
+        view.update(cx, |view, _| {
+            if let Some(revision) = view.presence.queued_active_revision() {
+                view.presence.acknowledge(revision);
+            }
+        });
+        cx.simulate_resize(size(px(1100.), px(700.)));
+        receiver.try_iter().for_each(drop);
+        assert_eq!(sidebar(cx), 320., "{lost:?}");
+        let expected = view.read_with(cx, |view, _| view.test_fitted_grid());
+        assert_eq!(settle(&view, cx, &receiver), expected, "{lost:?}");
+    }
+}

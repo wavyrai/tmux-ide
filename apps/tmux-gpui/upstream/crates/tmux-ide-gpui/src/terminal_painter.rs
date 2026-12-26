@@ -699,15 +699,7 @@ impl TerminalPainter {
                 for cursor in frame.resting().iter().filter(|c| {
                     c.x < frame.width() && c.y < frame.height() && covers(area, c.x, c.y)
                 }) {
-                    let at = point(
-                        px(f32::from(cursor.x) * cell_width),
-                        px(f32::from(cursor.y) * self.cell_height),
-                    );
-                    window.paint_quad(outline(
-                        Bounds::new(origin + at, size(px(cell_width), px(self.cell_height))),
-                        self.overlay.resting,
-                        BorderStyle::Solid,
-                    ));
+                    self.paint_resting(frame, cursor, origin, cell_width, window);
                     #[cfg(feature = "integration-test")]
                     {
                         counts.decorations += 1;

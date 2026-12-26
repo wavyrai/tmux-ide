@@ -6,6 +6,8 @@ use crate::tmux_snapshot::SnapshotView;
 
 /// The … button's size.
 const MORE: f32 = 20.;
+/// Its room at the row's end: a title fades out before it while it shows.
+pub(super) const MORE_ROOM: f32 = MORE + lattice::GAP;
 
 /// How a pane row stands: what its … button is drawn over, and whether the
 /// keyboard is on it.
@@ -49,17 +51,10 @@ impl SnapshotView {
         let id = pane.to_owned();
         element
             .debug_selector(move || format!("tmux-sidebar-pane:{id}"))
-            // Room for the … button on every pane row, with or without a
-            // state: a long title ends before it, so the button needs no
-            // plate over the title, and nothing moves when it shows.
-            .child(
-                div()
-                    .flex_none()
-                    .min_w(px(MORE))
-                    .flex()
-                    .justify_end()
-                    .children(state),
-            )
+            .children(state)
+            // Over the row, at the state's right edge: it takes no room from
+            // the title, and nothing moves when it shows. It has no plate: a
+            // title that reaches it fades out before it (`faded::Cover`).
             .child(
                 div()
                     .absolute()

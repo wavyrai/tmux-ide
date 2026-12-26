@@ -563,6 +563,10 @@ impl SnapshotView {
             if self.attention_picker_open() {
                 self.picker = None;
             }
+            // The mouse-up may go to another window.
+            if self.sidebar_resize.dragging() {
+                self.release_sidebar_edge(cx);
+            }
         }
         self.divider = None;
         self.pane_actions = None;

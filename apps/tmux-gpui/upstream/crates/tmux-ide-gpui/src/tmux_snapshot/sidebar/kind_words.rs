@@ -3,7 +3,10 @@
 //! words shorten, then go, before any of it is cut. The tooltip and VoiceOver
 //! always have them.
 use super::*;
-use crate::tmux_snapshot::{cut, faded::faded};
+use crate::tmux_snapshot::{
+    cut,
+    faded::{Cover, faded},
+};
 
 /// The name keeps room for this many of its characters beside words that stay.
 const NAME_KEEPS: usize = 10;
@@ -92,6 +95,8 @@ pub(super) struct Line {
     pub keep: bool,
     /// Whether what is cut shows in this line's own tooltip.
     pub tip: bool,
+    /// What shows over the row's end at times.
+    pub cover: Option<Cover>,
 }
 
 impl Line {
@@ -150,6 +155,7 @@ impl Line {
             .whitespace_nowrap()
             .child(faded(
                 name.clone().into(),
+                self.cover.clone(),
                 div()
                     .debug_selector(move || format!("tmux-sidebar-title-{index}"))
                     .flex_none()
@@ -166,7 +172,11 @@ impl Line {
                     .flex_none()
                     .font_weight(FontWeight::NORMAL)
                     .when_some(self.ink, |words, ink| words.text_color(ink))
-                    .child(drawn(shown))
+                    .child(faded(
+                        drawn(shown).into(),
+                        self.cover.clone(),
+                        div().child(drawn(shown)),
+                    ))
                     .children(crate::tmux_snapshot::design::text_probe(
                         move || format!("sidebar-words-{index}"),
                         shown,

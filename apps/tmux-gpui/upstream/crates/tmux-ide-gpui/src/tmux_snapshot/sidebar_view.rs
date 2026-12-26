@@ -344,6 +344,7 @@ impl SnapshotView {
                     .target
                     .as_ref()
                     .is_some_and(|target| Some(target) == self.sidebar_keyboard.selected.as_ref());
+            row.keyboard = keyboard_here;
             let mut element = sidebar::render_row(index, &row, &theme, &bezel, painter)
                 .map(|element| focus_ring(element, keyboard_here, &bezel));
             element = sidebar::pane_row::spoken(element, &row, state);
@@ -525,6 +526,8 @@ fn row_hash(row: &sidebar::Row, hash: &mut DefaultHasher) {
         // Made of the label, the words and the agent's state.
         tip: _,
         spaced,
+        // Set after this, from the keyboard's row, which the key holds.
+        keyboard: _,
     } = row;
     (label, pane_count, selected, target, on, agent, icon).hash(hash);
     (

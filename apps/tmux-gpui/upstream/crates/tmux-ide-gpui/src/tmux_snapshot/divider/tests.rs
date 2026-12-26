@@ -887,3 +887,78 @@ fn reader_panes_follow_a_divider_preview(cx: &mut TestAppContext) {
         );
     }
 }
+
+/// A held divider ends however its mouse-up is lost, so tmux still hears of
+/// the window's size (#1028).
+#[gpui::test]
+fn a_divider_drag_never_outlives_its_button(cx: &mut TestAppContext) {
+    #[derive(Clone, Copy, Debug)]
+    enum Lost {
+        Focus,
+        Home,
+        Session,
+        SidebarHidden,
+        WindowResized,
+        OverSidebar,
+        OutsideWindow,
+    }
+    for gesture in [false, true] {
+        for lost in [
+            Lost::Focus,
+            Lost::Home,
+            Lost::Session,
+            Lost::SidebarHidden,
+            Lost::WindowResized,
+            Lost::OverSidebar,
+            Lost::OutsideWindow,
+        ] {
+            let (sender, _receiver) = mpsc::sync_channel(64);
+            let (view, cx) = cx.add_window_view(|window, cx| {
+                let mut view = make_view(window, cx, sender);
+                view.browser_state = state(Axis::Cols);
+                view.browser_state.resize_gesture_supported = gesture;
+                view.frame = view.browser_state.frame.clone();
+                view.painted_frame = view.frame.clone();
+                view
+            });
+            cx.simulate_resize(size(px(900.), px(600.)));
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            let start = view.read_with(cx, |v, _| v.test_cell_point(5.5, 2.));
+            cx.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
+            cx.simulate_mouse_move(
+                start + point(px(20.), px(0.)),
+                Some(MouseButton::Left),
+                Modifiers::default(),
+            );
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            let held = |cx: &mut VisualTestContext| view.read_with(cx, |v, _| v.divider.is_some());
+            assert!(held(cx), "{lost:?}");
+            let mut release = start;
+            // Whether it ends at once, with the button still down.
+            let at_once = matches!(lost, Lost::Focus | Lost::Home | Lost::Session);
+            match lost {
+                // What the window's activation observer calls.
+                Lost::Focus => view.update(cx, |view, cx| view.activation_changed(false, cx)),
+                Lost::Home | Lost::Session => cx.update(|window, cx| {
+                    use crate::tmux_snapshot::browser_ui::Selection;
+                    let to = match lost {
+                        Lost::Home => Selection::Home,
+                        _ => Selection::Session("session-b".into()),
+                    };
+                    view.update(cx, |view, cx| view.select(to, window, cx));
+                }),
+                Lost::SidebarHidden => cx.simulate_keystrokes("f10"),
+                Lost::WindowResized => cx.simulate_resize(size(px(700.), px(500.))),
+                Lost::OverSidebar => release = point(px(40.), px(300.)),
+                Lost::OutsideWindow => release = point(px(-50.), px(900.)),
+            }
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            if at_once {
+                assert!(!held(cx), "{lost:?}, still held");
+            }
+            cx.simulate_mouse_up(release, MouseButton::Left, Modifiers::default());
+            assert!(!held(cx), "{lost:?}, gesture {gesture}");
+        }
+    }
+}

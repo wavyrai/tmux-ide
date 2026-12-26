@@ -22,7 +22,37 @@ pub(super) fn colors(cursor: Hsla, cell: u32) -> (u32, u32) {
     )
 }
 
+/// How many cells the character at (`x`, `y`) takes: a cursor covers the whole
+/// of a wide one.
+fn cells_across(frame: FrameView<'_>, x: usize, y: usize) -> f32 {
+    let wide = frame.cell(x, y).is_some_and(|cell| !cell.skip)
+        && frame.cell(x + 1, y).is_some_and(|next| next.skip);
+    if wide { 2. } else { 1. }
+}
+
 impl TerminalPainter {
+    /// The outline of a cursor in a pane that isn't selected.
+    pub(super) fn paint_resting(
+        &self,
+        frame: FrameView<'_>,
+        cursor: &CursorState,
+        origin: Point<Pixels>,
+        cell_width: f32,
+        window: &mut Window,
+    ) {
+        let (x, y) = (usize::from(cursor.x), usize::from(cursor.y));
+        let at = point(px(x as f32 * cell_width), px(y as f32 * self.cell_height));
+        let full = size(
+            px(cells_across(frame, x, y) * cell_width),
+            px(self.cell_height),
+        );
+        window.paint_quad(outline(
+            Bounds::new(origin + at, full),
+            self.overlay.resting,
+            BorderStyle::Solid,
+        ));
+    }
+
     /// Paints the cursor at `drawn`, on its way to its cell, and returns how
     /// many glyphs failed.
     #[allow(clippy::too_many_arguments)]
@@ -43,11 +73,8 @@ impl TerminalPainter {
         });
         let (block, ink) = colors(self.overlay.cursor, under);
         let at = |x: f32, y: f32| origin + point(px(x * cell_width), px(y * self.cell_height));
-        // A block covers the whole of a wide character.
-        let wide = frame.cell(x + 1, y).is_some_and(|next| next.skip)
-            && cell.is_some_and(|cell| !cell.skip);
         let full = size(
-            px(if wide { 2. } else { 1. } * cell_width),
+            px(cells_across(frame, x, y) * cell_width),
             px(self.cell_height),
         );
         let (offset, dimensions) = match cursor.shape {
