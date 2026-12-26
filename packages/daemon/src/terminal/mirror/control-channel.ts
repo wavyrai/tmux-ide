@@ -149,6 +149,8 @@ export interface AtomicPaneSnapshotProgress {
 export interface AtomicPaneSnapshotCollector {
   /** Pause uses start / refresh-client :pause / complete, sharing this sole wire owner. */
   readonly kind?: "snapshot" | "pause";
+  /** The capture is `-R`: encoded cells, which a program cannot make read like framing. */
+  readonly encodedCapture?: boolean;
   /** Adds ANSI capture / ansi-capture-end after capture-end, before cursor. */
   readonly dualCapture?: boolean;
   readonly nonce: string;
@@ -172,6 +174,7 @@ const ATOMIC_CAPTURE_BYTE_HARD_CAP = 16 * 1024 * 1024;
 // Both the wire-byte cap and this finite allocation bound remain enforced.
 const ATOMIC_CAPTURE_LINE_HARD_CAP = ATOMIC_CAPTURE_BYTE_HARD_CAP / 64;
 const ATOMIC_CURSOR_BYTE_HARD_CAP = 1_024;
+const ATOMIC_PREFIX = "%tmux-ide-atomic-v1 ";
 /** Longer than any framing line: more of an abandoned row is never needed. */
 const RETIRED_ROW_BYTES = 64 * 1024;
 
@@ -316,6 +319,8 @@ export class ControlChannelCore {
     started: boolean;
     blockOrdinal: number;
     blockContentCount: number;
+    /** An end that may be a row of the capture, and what followed it so far. */
+    heldEnd: string[];
     captureLines: string[];
     ansiCaptureLines: string[];
     captureBytes: number;
@@ -497,6 +502,7 @@ export class ControlChannelCore {
       started: false,
       blockOrdinal: -1,
       blockContentCount: 0,
+      heldEnd: [],
       captureLines: [],
       ansiCaptureLines: [],
       captureBytes: 0,
@@ -606,11 +612,15 @@ export class ControlChannelCore {
     }
   }
 
-  private consumeRetiredSnapshotLine(line: string): boolean {
+  private consumeRetiredSnapshotLine(line: string, row: boolean): boolean {
     const collector = this.atomicCollector;
     if (!collector?.retired) return false;
-    const event = this.parse(line);
+    const event: ControlEvent = row ? { kind: "reply-line", line } : this.parse(line);
     if (this.inReply && this.currentReplyFlags === 0) {
+      if (!collector.started && line === `${ATOMIC_PREFIX}${collector.spec.nonce} start`) {
+        collector.started = true;
+        collector.blockOrdinal = 0;
+      }
       collector.totalBytes += Buffer.byteLength(line, "latin1") + 1;
       // Raw rows may look like %begin, a sentinel, or the fence payload. Only
       // the matching raw terminator changes framing; none can redeem a FIFO slot.
@@ -634,6 +644,7 @@ export class ControlChannelCore {
       this.currentReplyNum = event.num;
       this.currentReplyFlags = 0;
       this.currentReplyConsumesPending = false;
+      if (collector.started) collector.blockOrdinal += 1;
       return true;
     }
     if (event.kind === "end" || event.kind === "error") {
@@ -914,13 +925,63 @@ export class ControlChannelCore {
     }
   }
 
+  /**
+   * What the pane shows comes unescaped in a text capture, and a running
+   * program can guess the block's time and number. It cannot know the nonce:
+   * the block has ended only if the very next one holds the marker that the
+   * hook body prints after each capture. tmux runs that body in one go and
+   * without other hooks, so nothing comes between the two. A real error would
+   * leave the marker out; it cannot be told from a forged one, so the capture
+   * stays open until its drain watch closes the channel.
+   */
   private consumeAtomicPaneSnapshotLine(line: string): boolean {
     const collector = this.atomicCollector;
     if (!collector) return false;
-    if (collector.retired) return this.consumeRetiredSnapshotLine(line);
-    const prefix = "%tmux-ide-atomic-v1 ";
-    const ownPrefix = `${prefix}${collector.spec.nonce} `;
-    if (line.startsWith(prefix) && !line.startsWith(ownPrefix)) {
+    const marker = this.captureEndMarker(collector);
+    if (marker === null) return this.consumeCollectorLine(line, false);
+    const held = collector.heldEnd;
+    if (held.length === 0 && !this.endsReply(line)) return this.consumeCollectorLine(line, true);
+    held.push(line);
+    if (held.length === 1) return true;
+    if (/^%begin [0-9]+ [0-9]+ 0$/u.test(held[1]!)) {
+      if (held.length === 2) return true;
+      if (held[2] === marker) {
+        for (const ended of held.splice(0)) this.consumeCollectorLine(ended, false);
+        return true;
+      }
+    }
+    const [end, ...after] = held.splice(0);
+    this.consumeCollectorLine(end!, true);
+    for (const next of after) this.consumeAtomicPaneSnapshotLine(next);
+    return true;
+  }
+
+  /** The line that follows a text capture's end, or null outside such a block. */
+  private captureEndMarker(
+    collector: NonNullable<ControlChannelCore["atomicCollector"]>,
+  ): string | null {
+    if (!collector.started || collector.spec.kind === "pause") return null;
+    if (!this.inReply || this.currentReplyFlags !== 0) return null;
+    const { nonce, dualCapture, encodedCapture } = collector.spec;
+    // Of a dual capture only the second is text.
+    if (dualCapture)
+      return collector.blockOrdinal === 3 ? `${ATOMIC_PREFIX}${nonce} ansi-capture-end` : null;
+    return collector.blockOrdinal === 1 && !encodedCapture
+      ? `${ATOMIC_PREFIX}${nonce} capture-end`
+      : null;
+  }
+
+  private endsReply(line: string): boolean {
+    return line.startsWith("%end ") && this.parse(line).kind === "end";
+  }
+
+  /** `row`: the line is one of the capture's rows, whatever it reads like. */
+  private consumeCollectorLine(line: string, row: boolean): boolean {
+    const collector = this.atomicCollector;
+    if (!collector) return false;
+    if (collector.retired) return this.consumeRetiredSnapshotLine(line, row);
+    const ownPrefix = `${ATOMIC_PREFIX}${collector.spec.nonce} `;
+    if (!row && line.startsWith(ATOMIC_PREFIX) && !line.startsWith(ownPrefix)) {
       collector.failureReason ??= "foreign-sentinel";
       return true;
     }
@@ -954,7 +1015,7 @@ export class ControlChannelCore {
     if (collector.spec.kind === "pause") return this.consumeOwnedPauseLine(line, token);
 
     const shift = collector.spec.dualCapture ? 2 : 0;
-    const guard = this.parse(line);
+    const guard: ControlEvent = row ? { kind: "reply-line", line } : this.parse(line);
     if (guard.kind === "begin") {
       if (guard.flags !== 0 || this.inReply) collector.failureReason ??= "sentinel-order";
       this.inReply = true;

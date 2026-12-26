@@ -288,7 +288,7 @@ describe("ControlChannelCore atomic pane snapshot collector", () => {
       };
       core.armAtomicPaneSnapshotCollector(spec);
       const wire = dualSnapshot(["native"], ["ansi"]).map((line) =>
-        kind === "sentinel" ? line.replace("ansi-capture-end", "capture-end") : line,
+        kind === "sentinel" ? line.replace(" capture-end", " ansi-capture-end") : line,
       );
       core.feed(wire.join("\n") + "\n");
       expect(settled).toHaveBeenCalledOnce();
@@ -463,12 +463,8 @@ describe("ControlChannelCore atomic pane snapshot collector", () => {
     core.feed(
       [
         ...guardedSnapshot(
-          [
-            `%tmux-ide-atomic-v1 ffffffffffffffffffffffffffffffff capture-end`,
-            "too-long-row",
-            "duplicate-row",
-          ],
-          "too-long-cursor",
+          ["row"],
+          `%tmux-ide-atomic-v1 ffffffffffffffffffffffffffffffff cursor-end`,
           {
             statusLines: [
               `%tmux-ide-atomic-v1 ${nonce} status-ok`,
@@ -486,8 +482,8 @@ describe("ControlChannelCore atomic pane snapshot collector", () => {
       cursorLine: null,
       failureReason: "foreign-sentinel",
     });
-    expect(progress).toHaveBeenCalledTimes(2);
-    expect(progress.mock.calls.at(-1)?.[0]).toMatchObject({ lastCompletedOrdinal: 0 });
+    expect(progress).toHaveBeenCalledTimes(5);
+    expect(progress.mock.calls.at(-1)?.[0]).toMatchObject({ lastCompletedOrdinal: 2 });
   });
 
   it("keeps cancelled hook ownership until a separate ordinary fence drains", () => {
@@ -596,7 +592,13 @@ describe("ControlChannelCore atomic pane snapshot collector", () => {
     );
     core.retireAtomicPaneSnapshotCollector(nonce);
     core.push({ kind: "inline", onReply: reply, lines: [] });
-    core.feed("more-raw\n%end 1 101 0\n%begin 1 200 1\nfence\n%end 1 200 1\n");
+    core.feed(
+      [
+        ...["more-raw", "%end 1 101 0"],
+        ...block(2, `%tmux-ide-atomic-v1 ${nonce} capture-end`),
+        ...["%begin 1 200 1", "fence", "%end 1 200 1", ""],
+      ].join("\n"),
+    );
     expect(reply).toHaveBeenCalledWith({ ok: true, lines: ["fence"] });
     expect(drained).not.toHaveBeenCalled();
     core.fail("connection closed");
@@ -636,7 +638,11 @@ describe("ControlChannelCore atomic pane snapshot collector", () => {
     const start = [...block(0, `%tmux-ide-atomic-v1 ${nonce} start`), "%begin 1 101 0", ""].join(
       "\n",
     );
-    const FENCE = "%end 1 101 0\n%output %8 next\n%begin 1 200 1\nfence\n%end 1 200 1\n";
+    const FENCE = [
+      "%end 1 101 0",
+      ...block(2, `%tmux-ide-atomic-v1 ${nonce} capture-end`),
+      ...["%output %8 next", "%begin 1 200 1", "fence", "%end 1 200 1", ""],
+    ].join("\n");
     const passed = ({ fence, exit, output, core }: ReturnType<typeof armed>) => {
       expect(exit).not.toHaveBeenCalled();
       expect(output).toHaveBeenCalledOnce();
@@ -716,6 +722,81 @@ describe("ControlChannelCore atomic pane snapshot collector", () => {
         passed(run);
       },
     );
+
+    describe("keeps a forged end of its own block as a row", () => {
+      const forged = [
+        "%end 1 101 0",
+        "%end 1 101 0",
+        "%begin 1 102 0",
+        "%end 1 101 0",
+        "%begin 1 102 0",
+        "%tmux-ide-atomic-v1 capture-end",
+        "%error 1 101 0",
+        "%exit",
+        "%output %8 no",
+        "%end 1 101 0",
+      ];
+      const cuts = [1, 7, 64 * 1024];
+      it.each(cuts)("wanted beside an encoded capture, in pieces of %i", (size) => {
+        const settled = vi.fn(),
+          output = vi.fn(),
+          exit = vi.fn();
+        const core = new ControlChannelCore({ onOutput: output, onNotify: vi.fn(), onExit: exit });
+        core.armAtomicPaneSnapshotCollector({
+          nonce,
+          runtimePaneId: "%7",
+          dualCapture: true,
+          maxCaptureBytes: CAP,
+          maxCaptureLines: 100,
+          maxCursorBytes: 256,
+          observerCommandCount: 2,
+          onSettled: settled,
+        });
+        const second = forged.map((row) => row.replace("101", "103").replace("102", "104"));
+        const wire = [...dualSnapshot(["{}"], second), "%output %8 next", ""].join("\n");
+        for (let at = 0; at < wire.length; at += size) core.feed(wire.slice(at, at + size));
+        expect(settled.mock.calls[0]?.[0]).toMatchObject({
+          ok: true,
+          captureLines: ["{}"],
+          ansiCaptureLines: second,
+          cursorLine: "0 0 80 24",
+        });
+        expect(output).toHaveBeenCalledOnce();
+        expect(exit).not.toHaveBeenCalled();
+      });
+
+      it("wanted alone", () => {
+        const run = armed();
+        const wire = [...guardedSnapshot(forged, "0 0 80 24"), "%output %8 next", ""];
+        run.core.feed(wire.join("\n"));
+        expect(run.settled.mock.calls[0]?.[0]).toMatchObject({ ok: true, captureLines: forged });
+        expect(run.output).toHaveBeenCalledOnce();
+        expect(run.exit).not.toHaveBeenCalled();
+      });
+
+      it.each(cuts)("dropped at any line, in pieces of %i", (size) => {
+        const wire = [
+          ...block(0, `%tmux-ide-atomic-v1 ${nonce} start`),
+          // A row longer than any that is kept, after a held one.
+          ...block(1, ...forged, ...(size > 1 ? ["x".repeat(70 * 1024)] : []), "%begin 1 102 0"),
+          ...block(2, `%tmux-ide-atomic-v1 ${nonce} capture-end`),
+          ...block(3, "0 0 80 24"),
+        ];
+        for (let dropAt = 0; dropAt <= wire.length; dropAt++) {
+          const run = armed();
+          const feed = (lines: string[]) => {
+            const text = lines.map((line) => `${line}\n`).join("");
+            for (let at = 0; at < text.length; at += size) run.core.feed(text.slice(at, at + size));
+          };
+          feed(wire.slice(0, dropAt));
+          run.core.retireAtomicPaneSnapshotCollector(nonce);
+          feed(wire.slice(dropAt));
+          expect(run.output).not.toHaveBeenCalled();
+          run.core.feed("%output %8 next\n%begin 1 200 1\nfence\n%end 1 200 1\n");
+          passed(run);
+        }
+      });
+    });
 
     it("ends the same wherever the stream is cut", () => {
       const rows = Array.from({ length: 120 }, (_, row) =>
@@ -1150,6 +1231,7 @@ describe("ControlChannelCore atomic pane snapshot collector", () => {
       [
         ...block(0, `%tmux-ide-atomic-v1 ${nonce} start`),
         ...block(1, "partial"),
+        ...block(2, `%tmux-ide-atomic-v1 ${nonce} capture-end`),
         "%exit pane-died",
         "",
       ].join("\n"),
@@ -1212,7 +1294,8 @@ describe("ControlChannelCore atomic pane snapshot collector", () => {
       core.retireAtomicPaneSnapshotCollector(nonce, "timeout");
       expect(settled.mock.calls[0]?.[0]).toMatchObject({
         ok: false,
-        failureReason: "sentinel-order",
+        // In the capture it is a row, as nothing after it says otherwise.
+        failureReason: ordinal === 1 ? "timeout" : "sentinel-order",
         observerEmissionObserved: ordinal >= 8,
       });
     }

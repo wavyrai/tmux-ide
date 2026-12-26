@@ -37744,6 +37744,7 @@ var init_session_channel = __esm({
               maxCursorBytes: RECOVERY_CURSOR_MAX_BYTES,
               observerCommandCount: safeObserver ? 2 : 0,
               dualCapture,
+              encodedCapture: nativeCapture,
               onDrained: (reason, replyBytes) => {
                 if (lease.wireNonce === nonce) lease.wireNonce = null;
                 if (reason === "channel-exit") {
@@ -45474,7 +45475,7 @@ function waitForExit(proc, timeoutMs) {
     proc.once("exit", onExit);
   });
 }
-var NATIVE_VIEWER_PRIMITIVES, ATOMIC_CAPTURE_BYTE_HARD_CAP, ATOMIC_CAPTURE_LINE_HARD_CAP, ATOMIC_CURSOR_BYTE_HARD_CAP, RETIRED_ROW_BYTES, ControlChannelCore, KITTY_GRAPHICS_SETUP, MINIMUM_HISTORY_LIMIT, DEFAULT_PAUSE_AFTER_SECONDS, MirrorControlChannel;
+var NATIVE_VIEWER_PRIMITIVES, ATOMIC_CAPTURE_BYTE_HARD_CAP, ATOMIC_CAPTURE_LINE_HARD_CAP, ATOMIC_CURSOR_BYTE_HARD_CAP, ATOMIC_PREFIX, RETIRED_ROW_BYTES, ControlChannelCore, KITTY_GRAPHICS_SETUP, MINIMUM_HISTORY_LIMIT, DEFAULT_PAUSE_AFTER_SECONDS, MirrorControlChannel;
 var init_control_channel = __esm({
   "packages/daemon/src/terminal/mirror/control-channel.ts"() {
     "use strict";
@@ -45496,6 +45497,7 @@ var init_control_channel = __esm({
     ATOMIC_CAPTURE_BYTE_HARD_CAP = 16 * 1024 * 1024;
     ATOMIC_CAPTURE_LINE_HARD_CAP = ATOMIC_CAPTURE_BYTE_HARD_CAP / 64;
     ATOMIC_CURSOR_BYTE_HARD_CAP = 1024;
+    ATOMIC_PREFIX = "%tmux-ide-atomic-v1 ";
     RETIRED_ROW_BYTES = 64 * 1024;
     ControlChannelCore = class {
       constructor(handlers, nowMicros) {
@@ -45614,6 +45616,7 @@ var init_control_channel = __esm({
           started: false,
           blockOrdinal: -1,
           blockContentCount: 0,
+          heldEnd: [],
           captureLines: [],
           ansiCaptureLines: [],
           captureBytes: 0,
@@ -45700,11 +45703,15 @@ var init_control_channel = __esm({
           this.handlers.onExit(reason);
         }
       }
-      consumeRetiredSnapshotLine(line) {
+      consumeRetiredSnapshotLine(line, row) {
         const collector = this.atomicCollector;
         if (!collector?.retired) return false;
-        const event = this.parse(line);
+        const event = row ? { kind: "reply-line", line } : this.parse(line);
         if (this.inReply && this.currentReplyFlags === 0) {
+          if (!collector.started && line === `${ATOMIC_PREFIX}${collector.spec.nonce} start`) {
+            collector.started = true;
+            collector.blockOrdinal = 0;
+          }
           collector.totalBytes += Buffer.byteLength(line, "latin1") + 1;
           if (event.kind === "end" || event.kind === "error") {
             this.inReply = false;
@@ -45723,6 +45730,7 @@ var init_control_channel = __esm({
           this.currentReplyNum = event.num;
           this.currentReplyFlags = 0;
           this.currentReplyConsumesPending = false;
+          if (collector.started) collector.blockOrdinal += 1;
           return true;
         }
         if (event.kind === "end" || event.kind === "error") {
@@ -45972,13 +45980,55 @@ var init_control_channel = __esm({
             break;
         }
       }
+      /**
+       * What the pane shows comes unescaped in a text capture, and a running
+       * program can guess the block's time and number. It cannot know the nonce:
+       * the block has ended only if the very next one holds the marker that the
+       * hook body prints after each capture. tmux runs that body in one go and
+       * without other hooks, so nothing comes between the two. A real error would
+       * leave the marker out; it cannot be told from a forged one, so the capture
+       * stays open until its drain watch closes the channel.
+       */
       consumeAtomicPaneSnapshotLine(line) {
         const collector = this.atomicCollector;
         if (!collector) return false;
-        if (collector.retired) return this.consumeRetiredSnapshotLine(line);
-        const prefix = "%tmux-ide-atomic-v1 ";
-        const ownPrefix = `${prefix}${collector.spec.nonce} `;
-        if (line.startsWith(prefix) && !line.startsWith(ownPrefix)) {
+        const marker = this.captureEndMarker(collector);
+        if (marker === null) return this.consumeCollectorLine(line, false);
+        const held = collector.heldEnd;
+        if (held.length === 0 && !this.endsReply(line)) return this.consumeCollectorLine(line, true);
+        held.push(line);
+        if (held.length === 1) return true;
+        if (/^%begin [0-9]+ [0-9]+ 0$/u.test(held[1])) {
+          if (held.length === 2) return true;
+          if (held[2] === marker) {
+            for (const ended of held.splice(0)) this.consumeCollectorLine(ended, false);
+            return true;
+          }
+        }
+        const [end, ...after] = held.splice(0);
+        this.consumeCollectorLine(end, true);
+        for (const next of after) this.consumeAtomicPaneSnapshotLine(next);
+        return true;
+      }
+      /** The line that follows a text capture's end, or null outside such a block. */
+      captureEndMarker(collector) {
+        if (!collector.started || collector.spec.kind === "pause") return null;
+        if (!this.inReply || this.currentReplyFlags !== 0) return null;
+        const { nonce, dualCapture, encodedCapture } = collector.spec;
+        if (dualCapture)
+          return collector.blockOrdinal === 3 ? `${ATOMIC_PREFIX}${nonce} ansi-capture-end` : null;
+        return collector.blockOrdinal === 1 && !encodedCapture ? `${ATOMIC_PREFIX}${nonce} capture-end` : null;
+      }
+      endsReply(line) {
+        return line.startsWith("%end ") && this.parse(line).kind === "end";
+      }
+      /** `row`: the line is one of the capture's rows, whatever it reads like. */
+      consumeCollectorLine(line, row) {
+        const collector = this.atomicCollector;
+        if (!collector) return false;
+        if (collector.retired) return this.consumeRetiredSnapshotLine(line, row);
+        const ownPrefix = `${ATOMIC_PREFIX}${collector.spec.nonce} `;
+        if (!row && line.startsWith(ATOMIC_PREFIX) && !line.startsWith(ownPrefix)) {
           collector.failureReason ??= "foreign-sentinel";
           return true;
         }
@@ -46003,7 +46053,7 @@ var init_control_channel = __esm({
           collector.failureReason ??= "capture-byte-cap";
         if (collector.spec.kind === "pause") return this.consumeOwnedPauseLine(line, token2);
         const shift = collector.spec.dualCapture ? 2 : 0;
-        const guard = this.parse(line);
+        const guard = row ? { kind: "reply-line", line } : this.parse(line);
         if (guard.kind === "begin") {
           if (guard.flags !== 0 || this.inReply) collector.failureReason ??= "sentinel-order";
           this.inReply = true;

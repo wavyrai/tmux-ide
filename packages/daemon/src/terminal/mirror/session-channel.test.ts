@@ -1777,8 +1777,14 @@ describe("flow control", () => {
         `%tmux-ide-atomic-v1 ${old.nonce} start`,
         "%end 1 901 0",
         "%begin 1 902 0",
-        `%tmux-ide-atomic-v1 ${"f".repeat(32)} capture-end`,
+        "row",
         "%end 1 902 0",
+        "%begin 1 903 0",
+        `%tmux-ide-atomic-v1 ${old.nonce} capture-end`,
+        "%end 1 903 0",
+        "%begin 1 904 0",
+        `%tmux-ide-atomic-v1 ${"f".repeat(32)} cursor-end`,
+        "%end 1 904 0",
       );
       // Timer callbacks cannot receive native stdout synchronously. Preserve
       // queued cleanup replies until retirement has installed its tombstone.
