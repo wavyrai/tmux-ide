@@ -104,6 +104,8 @@ export type MirrorPaneEvent =
       cut: MirrorStreamCut | null;
       /** tmux did not give it, or it is larger than a capture may be. */
       failed?: true;
+      /** This pane cannot be read without a pause now: do not ask again, reseed. */
+      unavailable?: true;
     }
   | {
       /** Native recovery exhausted its bounds; this is not evidence of pane deletion. */

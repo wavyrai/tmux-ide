@@ -717,7 +717,7 @@ export class SessionRuntimeTerminalReplicaOwner {
   }
 
   /** Every write queued so far is in the cut; the next delta continues it. */
-  #observeCut(cut: MirrorStreamCut | null, failed: boolean): void {
+  #observeCut(cut: MirrorStreamCut | null, failed: boolean, unavailable = false): void {
     const asked = this.#cutsAsked.shift();
     const purpose = asked?.purpose;
     if (this.#disposed) return;
@@ -725,6 +725,9 @@ export class SessionRuntimeTerminalReplicaOwner {
     const forParser = this.#nativeCutTries !== null && !this.#stale && this.#reseed === null;
     if (!cut || (this.#recapturing() && !forParser)) {
       if (purpose === "skip") this.#interpreter.skipRefused();
+      // Only a pausing capture can bring the rows that a skip left in tmux.
+      if (purpose === "history" && unavailable && !this.#recapturing())
+        this.#upstream?.reseed("history-gap");
       if (forParser) this.#scheduler.timer(() => this.#recaptureNative(), BACKLOG_RETRY_MS);
       return;
     }
@@ -750,7 +753,7 @@ export class SessionRuntimeTerminalReplicaOwner {
   /** `history`: a cut that only reads more of what the pane already shows. */
   #observePane(event: MirrorPaneEvent, cut?: MirrorStreamCut, history = false): void {
     if (event.type === "cut") {
-      this.#observeCut(event.cut, event.failed === true);
+      this.#observeCut(event.cut, event.failed === true, event.unavailable === true);
       return;
     }
     if (event.type === "history") {

@@ -55,6 +55,14 @@ it.each([
   60_000,
 );
 
+it("fetches the history with a pause when it cannot be read without one", async () => {
+  const { pane } = await askedWithImage();
+  expect(pane.reseed).not.toHaveBeenCalled();
+  pane.unavailable();
+  expect(pane.reseed).toHaveBeenCalledExactlyOnceWith("history-gap");
+  await pane.owner.dispose();
+}, 60_000);
+
 it("does not draw a large queue in front of a capture that holds it", async () => {
   const { pane } = await askedWithImage();
   const written = vi.spyOn(XtermTerminalInterpreterBackend.prototype, "write");

@@ -7,6 +7,7 @@ import type { TerminalReplicaSnapshot } from "@tmux-ide/contracts";
 import { resolveTmuxExecutable } from "../../lib/tmux-client-execution.ts";
 import { OutputBacklogBudget } from "../session-runtime/output-backlog.ts";
 import { SessionRuntimeTerminalReplicaOwner } from "../session-runtime/terminal-replica-owner.ts";
+import { CAPTURE_HOOK_FORMAT } from "./capture-hook.ts";
 import { MirrorControlChannel } from "./control-channel.ts";
 import type { MirrorPaneEvent } from "./events.ts";
 import { MirrorService } from "./mirror-service.ts";
@@ -49,6 +50,26 @@ process.stdin.on("data", (data) => {
 });
 `;
 
+/** Can be made to miss that a hook will hold up the marker. */
+class BlindChannel extends MirrorControlChannel {
+  static blind = false;
+  static texts = 0;
+  override commandInline(
+    ...[command, onReply]: Parameters<MirrorControlChannel["commandInline"]>
+  ): void {
+    super.commandInline(
+      BlindChannel.blind ? command.replace(CAPTURE_HOOK_FORMAT, "") : command,
+      onReply,
+    );
+  }
+  override commandListTextInline(
+    ...args: Parameters<MirrorControlChannel["commandListTextInline"]>
+  ): void {
+    BlindChannel.texts += 1;
+    super.commandListTextInline(...args);
+  }
+}
+
 describe("a program that prints the end of an ordinary reply", () => {
   let root: string;
   let service: MirrorService;
@@ -71,6 +92,8 @@ describe("a program that prints the end of an ordinary reply", () => {
     root = mkdtempSync("/tmp/fre-");
     exits = [];
     owners = [];
+    BlindChannel.blind = false;
+    BlindChannel.texts = 0;
     const program = join(root, "forge.cjs");
     writeFileSync(program, PROGRAM);
     tmux("new-session", "-d", "-s", "holder", "-x", "80", "-y", "24", "cat");
@@ -85,7 +108,7 @@ describe("a program that prints the end of an ordinary reply", () => {
       socketPath,
       configFile: "/dev/null",
       createIo: (session, handlers) =>
-        new MirrorControlChannel({
+        new BlindChannel({
           executable: binary,
           socketPath,
           configFile: "/dev/null",
@@ -213,4 +236,90 @@ describe("a program that prints the end of an ordinary reply", () => {
     expect((await screen()).slice(-3)).toEqual(["%exit", "%output %8 no", "LASTend"]);
     await viewer.close();
   }, 90_000);
+
+  /** A pane beside the first that prints ten times a second, and its longest silence. */
+  const neighbour = async () => {
+    tmux("split-window", "-t", "work", "while :; do echo tick; sleep 0.1; done");
+    await vi.waitFor(async () =>
+      expect((await service.describeSession("work")).panes).toHaveLength(2),
+    );
+    const { panes } = await service.describeSession("work");
+    let last = performance.now();
+    let longest = 0;
+    const heard = () => {
+      longest = Math.max(longest, performance.now() - last);
+      last = performance.now();
+    };
+    await service.subscribe({
+      session: "work",
+      semanticPaneId: panes[1]!.semanticPaneId,
+      nativeBootstrap: false,
+      onEvent: ({ type }) => void (type === "delta" && heard()),
+    });
+    await new Promise((resolve) => setTimeout(resolve, 1_000));
+    longest = 0;
+    return () => {
+      heard();
+      return longest;
+    };
+  };
+  const cutOf = async (events: MirrorPaneEvent[], timeout: number) => {
+    await vi.waitFor(
+      () => expect(events.some(({ type }) => type === "cut" || type === "closed")).toBe(true),
+      { timeout, interval: 10 },
+    );
+    return events.find(({ type }) => type === "cut" || type === "closed");
+  };
+  const open = async () => {
+    const events: MirrorPaneEvent[] = [];
+    const subscription = await service.subscribe({
+      session: "work",
+      semanticPaneId: await describePane(),
+      nativeBootstrap: false,
+      onEvent: (event) => events.push(event),
+    });
+    await vi.waitFor(() => expect(events.some(({ type }) => type === "seed")).toBe(true));
+    events.length = 0;
+    return { events, subscription };
+  };
+
+  it("does not hold up the other panes for a user's slow hook", async () => {
+    const silence = await neighbour();
+    const { events, subscription } = await open();
+    tmux("set-hook", "-g", "after-capture-pane", "run-shell 'sleep 3'");
+    for (let round = 0; round < 3; round++) {
+      events.length = 0;
+      expect(subscription.requestStreamCut!(1_000)).toBe(true);
+      expect(await cutOf(events, 1_000)).toEqual({ type: "cut", cut: null, unavailable: true });
+    }
+    await new Promise((resolve) => setTimeout(resolve, 3_500));
+    expect(silence()).toBeLessThan(1_000);
+    expect(BlindChannel.texts).toBe(0);
+    expect(exits).toEqual([]);
+  }, 30_000);
+
+  it("closes the channel once for a hook that never returns, and does not try again", async () => {
+    BlindChannel.blind = true;
+    const first = await open();
+    tmux("set-hook", "-g", "after-capture-pane", "run-shell 'sleep 1000'");
+    const from = performance.now();
+    expect(first.subscription.requestStreamCut!(1_000)).toBe(true);
+    await vi.waitFor(() => expect(exits).toHaveLength(1), { timeout: 10_000, interval: 10 });
+    expect(performance.now() - from).toBeGreaterThan(4_500);
+    expect(performance.now() - from).toBeLessThan(8_000);
+    await retention.close();
+    retention = await service.retainSession("work");
+    const second = await open();
+    for (let round = 0; round < 3; round++) {
+      second.events.length = 0;
+      expect(second.subscription.requestStreamCut!(1_000)).toBe(true);
+      expect(await cutOf(second.events, 1_000)).toEqual({
+        type: "cut",
+        cut: null,
+        unavailable: true,
+      });
+    }
+    expect(BlindChannel.texts).toBe(1);
+    expect(exits).toHaveLength(1);
+  }, 60_000);
 });

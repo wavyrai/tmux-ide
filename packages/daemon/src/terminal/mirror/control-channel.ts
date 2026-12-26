@@ -1,4 +1,4 @@
-import { TextReplyEnd } from "./text-reply-end.ts";
+import { TEXT_REPLY_STUCK, TextReplyEnd, watchTextReplyEnd } from "./text-reply-end.ts";
 import { withBundledTmuxResources } from "../../lib/bundled-tmux.ts";
 /**
  * The MirrorService's tmux control-mode channel (m43 card 1).
@@ -249,6 +249,9 @@ export interface MirrorChannelIo {
    * As commandListBoundedInline, for a result block that holds a pane's text
    * (`capture-pane -p` without `-R`). Never read such text any other way: the
    * program in the pane could end the reply itself ({@link TextReplyEnd}).
+   * The other panes' output waits until the end is proven, so first ask whether
+   * a hook would hold that up ({@link hookMayWait}). A read that gets stuck
+   * closes the channel and answers with TEXT_REPLY_STUCK.
    */
   commandListTextInline?(
     cmd: string,
@@ -412,7 +415,7 @@ export class ControlChannelCore {
     limits: ControlReplyLimits,
     onReply: (reply: ControlReply) => void,
     firstIndex = index,
-    marker?: string,
+    text?: { readonly marker: string; readonly end: TextReplyEnd },
   ): boolean {
     if (
       !Number.isSafeInteger(count) ||
@@ -428,10 +431,9 @@ export class ControlChannelCore {
       return false;
     if (!this.pushBounded(limits, onReply)) return false;
     const budget = this.pending.pop() as Extract<ReplySink, { kind: "bounded" }>;
-    const text = marker ? { marker, end: new TextReplyEnd(limits.maxBytes) } : undefined;
     this.pushCommandList(count, index, onReply, budget, firstIndex, text);
     // The marker's own block, whatever became of the list.
-    if (marker) this.pending.push({ kind: "discard" });
+    if (text) this.pending.push({ kind: "discard" });
     return true;
   }
 
@@ -796,7 +798,7 @@ export class ControlChannelCore {
       this.handleProtocolLine(next.line, next.at);
       if (this.failed) return;
     }
-    if (text.lost) this.failRetiredDrain("a text reply's end was not kept");
+    if (text.lost) this.failRetiredDrain(TEXT_REPLY_STUCK);
   }
 
   private addReplyLine(line: string): void {
@@ -1761,16 +1763,41 @@ export class MirrorControlChannel implements MirrorChannelIo {
     firstIndex = index,
   ): void {
     const proc = this.proc;
-    const marker = `tmux-ide-text-reply-end-v1:${randomBytes(24).toString("hex")}`;
+    const text = {
+      marker: `tmux-ide-text-reply-end-v1:${randomBytes(24).toString("hex")}`,
+      end: new TextReplyEnd(limits.maxBytes),
+    };
+    let endWatch = () => {};
+    const settle = (reply: ControlReply) => {
+      endWatch();
+      onReply(reply);
+    };
     if (
       !proc?.stdin?.writable ||
-      !this.core.pushBoundedCommandList(count, index, limits, onReply, firstIndex, marker)
+      !this.core.pushBoundedCommandList(count, index, limits, settle, firstIndex, text)
     ) {
       onReply({ ok: false, lines: [] });
       return;
     }
+    endWatch = watchTextReplyEnd({
+      session: this.opts.session,
+      end: text.end,
+      schedule: (callback, delayMs) => {
+        const timer = setTimeout(callback, delayMs);
+        timer.unref?.();
+        return () => clearTimeout(timer);
+      },
+      onStuck: () => {
+        try {
+          this.core.fail(TEXT_REPLY_STUCK);
+          this.noteExit(TEXT_REPLY_STUCK);
+        } finally {
+          void this.dispose();
+        }
+      },
+    });
     // A command of its own: tmux drops the rest of a list that fails.
-    proc.stdin.write(`${cmd}\ndisplay-message -p -l ${marker}\n`);
+    proc.stdin.write(`${cmd}\ndisplay-message -p -l ${text.marker}\n`);
   }
 
   armAtomicPaneSnapshotCollector(spec: AtomicPaneSnapshotCollector, timeoutMs: number): boolean {

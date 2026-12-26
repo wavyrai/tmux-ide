@@ -35269,6 +35269,20 @@ var init_unviewed_panes = __esm({
   }
 });
 
+// packages/daemon/src/terminal/mirror/capture-hook.ts
+function hookMayWait(hook) {
+  return /\b(?:run-shell|command-prompt|confirm-before|display-panes)\b(?! -[a-zA-Z]*b)/u.test(hook) || /\bif-shell\b(?! -[a-zA-Z]*[bF])/u.test(hook) || /\bwait-for\b(?! -[SU])/u.test(hook) || /\b(?:source-file|load-buffer|save-buffer)\b/u.test(hook);
+}
+var CAPTURE_HOOK_FORMAT, HOOK_WAITS_MS, READ_STUCK_MS;
+var init_capture_hook = __esm({
+  "packages/daemon/src/terminal/mirror/capture-hook.ts"() {
+    "use strict";
+    CAPTURE_HOOK_FORMAT = "#{after-capture-pane}";
+    HOOK_WAITS_MS = 5e3;
+    READ_STUCK_MS = 10 * 6e4;
+  }
+});
+
 // packages/daemon/src/terminal/mirror/drain-watch.ts
 function watchDrain(options) {
   const first = options.channelBytes();
@@ -35311,6 +35325,77 @@ var init_drain_watch = __esm({
     TICK_MS2 = 5e3;
     SILENT_TICKS = 3;
     TOTAL_TICKS = 12;
+  }
+});
+
+// packages/daemon/src/terminal/mirror/text-reply-end.ts
+function watchTextReplyEnd(options) {
+  let seen = 0;
+  let ticks = 0;
+  let cancel = options.schedule(tick, TICK_MS3);
+  function tick() {
+    const { ends } = options.end;
+    ticks = ends > 0 && ends === seen ? ticks + 1 : 0;
+    seen = ends;
+    if (ticks < STUCK_TICKS) {
+      cancel = options.schedule(tick, TICK_MS3);
+      return;
+    }
+    logger.warn("terminal-mirror", "a text reply's end was not proven; closing its channel", {
+      session: options.session,
+      waitedMs: ticks * TICK_MS3
+    });
+    options.onStuck();
+  }
+  return () => cancel();
+}
+var HELD, TextReplyEnd, TEXT_REPLY_STUCK, TICK_MS3, STUCK_TICKS;
+var init_text_reply_end = __esm({
+  "packages/daemon/src/terminal/mirror/text-reply-end.ts"() {
+    "use strict";
+    init_log();
+    HELD = { rows: [] };
+    TextReplyEnd = class {
+      /** `maxHeldBytes`: after an end with more than this behind it, all of that is rows. */
+      constructor(maxHeldBytes) {
+        this.maxHeldBytes = maxHeldBytes;
+      }
+      maxHeldBytes;
+      #held = [];
+      #heldBytes = 0;
+      #ends = 0;
+      /** How many lines so far may have been the end. */
+      get ends() {
+        return this.#ends;
+      }
+      /** `guard`: the time, number and flags the block began with. */
+      take(line, at, guard, marker) {
+        if (line === marker) {
+          const ended = this.#release();
+          if (ended.length === 0) return { rows: [], lost: true };
+          ended.push({ line, at });
+          return { rows: [], ended };
+        }
+        if (line === `%end ${guard}` || line === `%error ${guard}`) {
+          this.#ends += 1;
+          const rows = this.#release().map((held) => held.line);
+          this.#held.push({ line, at });
+          return rows.length === 0 ? HELD : { rows };
+        }
+        if (this.#held.length === 0) return { rows: [line] };
+        this.#held.push({ line, at });
+        this.#heldBytes += line.length + 1;
+        if (this.#heldBytes <= this.maxHeldBytes) return HELD;
+        return { rows: this.#release().map((held) => held.line) };
+      }
+      #release() {
+        this.#heldBytes = 0;
+        return this.#held.splice(0);
+      }
+    };
+    TEXT_REPLY_STUCK = "a text reply's end was not proven";
+    TICK_MS3 = 1e3;
+    STUCK_TICKS = 5;
   }
 });
 
@@ -35810,7 +35895,9 @@ var init_session_channel = __esm({
     init_window_link_authority();
     init_tmux_window_link_guard();
     init_unviewed_panes();
+    init_capture_hook();
     init_drain_watch();
+    init_text_reply_end();
     init_flow_ledger();
     init_fleet_facts_trigger();
     init_stream_cut();
@@ -35946,6 +36033,7 @@ var init_session_channel = __esm({
       snapshotActive = null;
       observedPaused = /* @__PURE__ */ new Set();
       leftPanes;
+      textReads;
       outputOrdinals = /* @__PURE__ */ new Map();
       outputOrder = new OutputOrder();
       /**
@@ -36062,6 +36150,7 @@ var init_session_channel = __esm({
       }
       constructor(opts) {
         this.opts = opts;
+        this.textReads = opts.textReads ?? { blockedUntilMs: 0 };
         this.io = opts.createIo({
           onOutput: (pane, data, ageMs, timing) => {
             this.outputOrder.output(pane);
@@ -36945,16 +37034,44 @@ var init_session_channel = __esm({
             native2 ? this.nativeSeedHistoryRowsFor(pane) : limit ?? Number.MAX_SAFE_INTEGER
           )
         );
+        if (native2) {
+          this.sendStreamCut(sub, rows, true, current);
+          return true;
+        }
+        const refuse = (unavailable) => {
+          if (!sub.closed && !this.disposed)
+            sub.onEvent({ type: "cut", cut: null, ...unavailable ? { unavailable: true } : {} });
+        };
+        if (this.recoveryNowMs() < this.textReads.blockedUntilMs) {
+          queueMicrotask(() => refuse(true));
+          return true;
+        }
+        this.io.commandInline(
+          `display-message -p -t ${runtimeId} "${CAPTURE_HOOK_FORMAT}"`,
+          (reply) => {
+            if (!reply.ok || !current()) return refuse(false);
+            if (!hookMayWait(reply.lines.join("\n")))
+              return this.sendStreamCut(sub, rows, false, current);
+            this.textReads.blockedUntilMs = this.recoveryNowMs() + HOOK_WAITS_MS;
+            refuse(true);
+          }
+        );
+        return true;
+      }
+      sendStreamCut(sub, rows, native2, current) {
+        const { runtimeId } = sub.pane;
         this.input.flush();
         const sent = this.outputOrder.count(runtimeId);
         const marker = registerInternalReadOperation(runtimeId);
-        this.io[ask](
+        this.io[native2 ? "commandListBoundedInline" : "commandListTextInline"](
           `set-option -p -t ${runtimeId} ${INTERNAL_READ_OPERATION_OPTION} ${marker} ; display-message -p -t ${runtimeId} "${RECOVERY_CURSOR_PROBE_FORMAT}${STREAM_CUT_PROBE_SUFFIX}" ; capture-pane -p ${native2 ? "-R" : "-e -J"} -S -${rows} -t ${runtimeId}`,
           3,
           2,
           { maxBytes: RECOVERY_CAPTURE_MAX_BYTES, maxLines: RECOVERY_CAPTURE_MAX_LINES },
           (reply) => {
             const exact = this.outputOrder.exact(runtimeId, sent);
+            if (!reply.ok && reply.lines[0] === TEXT_REPLY_STUCK)
+              this.textReads.blockedUntilMs = this.recoveryNowMs() + READ_STUCK_MS;
             if (reply.ok) this.clearInternalReadMarkerOption(runtimeId, marker);
             else this.retireInternalReadMarker(runtimeId, marker);
             if (sub.closed || this.disposed) return;
@@ -36973,7 +37090,6 @@ var init_session_channel = __esm({
           },
           1
         );
-        return true;
       }
       layoutSizeFor(runtime) {
         for (const layout of this.layoutByWindow.values()) {
@@ -45422,47 +45538,6 @@ var init_registered_window_guard = __esm({
   }
 });
 
-// packages/daemon/src/terminal/mirror/text-reply-end.ts
-var HELD, TextReplyEnd;
-var init_text_reply_end = __esm({
-  "packages/daemon/src/terminal/mirror/text-reply-end.ts"() {
-    "use strict";
-    HELD = { rows: [] };
-    TextReplyEnd = class {
-      /** `maxHeldBytes`: after an end with more than this behind it, all of that is rows. */
-      constructor(maxHeldBytes) {
-        this.maxHeldBytes = maxHeldBytes;
-      }
-      maxHeldBytes;
-      #held = [];
-      #heldBytes = 0;
-      /** `guard`: the time, number and flags the block began with. */
-      take(line, at, guard, marker) {
-        if (line === marker) {
-          const ended = this.#release();
-          if (ended.length === 0) return { rows: [], lost: true };
-          ended.push({ line, at });
-          return { rows: [], ended };
-        }
-        if (line === `%end ${guard}` || line === `%error ${guard}`) {
-          const rows = this.#release().map((held) => held.line);
-          this.#held.push({ line, at });
-          return rows.length === 0 ? HELD : { rows };
-        }
-        if (this.#held.length === 0) return { rows: [line] };
-        this.#held.push({ line, at });
-        this.#heldBytes += line.length + 1;
-        if (this.#heldBytes <= this.maxHeldBytes) return HELD;
-        return { rows: this.#release().map((held) => held.line) };
-      }
-      #release() {
-        this.#heldBytes = 0;
-        return this.#held.splice(0);
-      }
-    };
-  }
-});
-
 // packages/daemon/src/terminal/mirror/control-channel.ts
 import { spawn as spawn7 } from "node:child_process";
 import { randomBytes as randomBytes4 } from "node:crypto";
@@ -45599,14 +45674,13 @@ var init_control_channel = __esm({
         for (let index = 0; index < replyCount; index += 1)
           this.pending.push({ kind: "command-list", state, index });
       }
-      pushBoundedCommandList(count, index, limits, onReply, firstIndex = index, marker) {
+      pushBoundedCommandList(count, index, limits, onReply, firstIndex = index, text2) {
         if (!Number.isSafeInteger(count) || count < 1 || count > 64 || !Number.isSafeInteger(index) || index < 0 || index >= count || !Number.isSafeInteger(firstIndex) || firstIndex < 0 || firstIndex > index)
           return false;
         if (!this.pushBounded(limits, onReply)) return false;
         const budget2 = this.pending.pop();
-        const text2 = marker ? { marker, end: new TextReplyEnd(limits.maxBytes) } : void 0;
         this.pushCommandList(count, index, onReply, budget2, firstIndex, text2);
-        if (marker) this.pending.push({ kind: "discard" });
+        if (text2) this.pending.push({ kind: "discard" });
         return true;
       }
       /** Reserve wrapper acknowledgement plus fixed synchronous child replies as one group. */
@@ -45891,7 +45965,7 @@ var init_control_channel = __esm({
           this.handleProtocolLine(next.line, next.at);
           if (this.failed) return;
         }
-        if (text2.lost) this.failRetiredDrain("a text reply's end was not kept");
+        if (text2.lost) this.failRetiredDrain(TEXT_REPLY_STUCK);
       }
       addReplyLine(line) {
         const head4 = this.currentReplyConsumesPending ? this.pending[0] : void 0;
@@ -46584,13 +46658,39 @@ var init_control_channel = __esm({
       }
       commandListTextInline(cmd, count, index, limits, onReply, firstIndex = index) {
         const proc = this.proc;
-        const marker = `tmux-ide-text-reply-end-v1:${randomBytes4(24).toString("hex")}`;
-        if (!proc?.stdin?.writable || !this.core.pushBoundedCommandList(count, index, limits, onReply, firstIndex, marker)) {
+        const text2 = {
+          marker: `tmux-ide-text-reply-end-v1:${randomBytes4(24).toString("hex")}`,
+          end: new TextReplyEnd(limits.maxBytes)
+        };
+        let endWatch = () => {
+        };
+        const settle = (reply) => {
+          endWatch();
+          onReply(reply);
+        };
+        if (!proc?.stdin?.writable || !this.core.pushBoundedCommandList(count, index, limits, settle, firstIndex, text2)) {
           onReply({ ok: false, lines: [] });
           return;
         }
+        endWatch = watchTextReplyEnd({
+          session: this.opts.session,
+          end: text2.end,
+          schedule: (callback, delayMs) => {
+            const timer = setTimeout(callback, delayMs);
+            timer.unref?.();
+            return () => clearTimeout(timer);
+          },
+          onStuck: () => {
+            try {
+              this.core.fail(TEXT_REPLY_STUCK);
+              this.noteExit(TEXT_REPLY_STUCK);
+            } finally {
+              void this.dispose();
+            }
+          }
+        });
         proc.stdin.write(`${cmd}
-display-message -p -l ${marker}
+display-message -p -l ${text2.marker}
 `);
       }
       armAtomicPaneSnapshotCollector(spec, timeoutMs) {
@@ -46805,6 +46905,7 @@ var init_mirror_service = __esm({
     MirrorService = class {
       opts;
       channels = /* @__PURE__ */ new Map();
+      textReads = /* @__PURE__ */ new Map();
       sharedWindows = new SharedWindowIndex();
       channelSessions = /* @__PURE__ */ new Map();
       registeredWindows = null;
@@ -47418,6 +47519,7 @@ var init_mirror_service = __esm({
                 });
               },
               historyLines: this.opts.historyLines,
+              textReads: this.textReadsOf(session),
               internalReadHookEmission: this.opts.internalReadHookEmission,
               generatePaneId: this.opts.generatePaneId,
               generateWindowId: this.opts.generateWindowId,
@@ -47470,6 +47572,11 @@ var init_mirror_service = __esm({
           return await this.acquire(session);
         }
         return entry;
+      }
+      textReadsOf(session) {
+        let reads = this.textReads.get(session);
+        if (!reads) this.textReads.set(session, reads = { blockedUntilMs: 0 });
+        return reads;
       }
       release(session, entry) {
         entry.refs -= 1;
@@ -69642,7 +69749,7 @@ var init_terminal_replica_owner = __esm({
         }
       }
       /** Every write queued so far is in the cut; the next delta continues it. */
-      #observeCut(cut, failed) {
+      #observeCut(cut, failed, unavailable = false) {
         const asked = this.#cutsAsked.shift();
         const purpose = asked?.purpose;
         if (this.#disposed) return;
@@ -69650,6 +69757,8 @@ var init_terminal_replica_owner = __esm({
         const forParser = this.#nativeCutTries !== null && !this.#stale && this.#reseed === null;
         if (!cut || this.#recapturing() && !forParser) {
           if (purpose === "skip") this.#interpreter.skipRefused();
+          if (purpose === "history" && unavailable && !this.#recapturing())
+            this.#upstream?.reseed("history-gap");
           if (forParser) this.#scheduler.timer(() => this.#recaptureNative(), BACKLOG_RETRY_MS);
           return;
         }
@@ -69672,7 +69781,7 @@ var init_terminal_replica_owner = __esm({
       /** `history`: a cut that only reads more of what the pane already shows. */
       #observePane(event, cut, history = false) {
         if (event.type === "cut") {
-          this.#observeCut(event.cut, event.failed === true);
+          this.#observeCut(event.cut, event.failed === true, event.unavailable === true);
           return;
         }
         if (event.type === "history") {

@@ -2,6 +2,7 @@
  * SessionChannel unit tests over a simulated control channel (the real
  * ControlChannelCore fed raw protocol lines — see __tests__/simulated-channel).
  */
+import { TEXT_REPLY_STUCK } from "./text-reply-end.ts";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import type { ChatId } from "@tmux-ide/contracts";
 import { bindChatPane, unbindChatPane } from "../protocol/chat-option.ts";
@@ -80,6 +81,7 @@ async function startedRig(
     windowBorder?: string;
     descriptorReply?: { manual: boolean };
     historyLines?: number;
+    textReads?: { blockedUntilMs: number };
     atomicHook?: boolean;
     replaceAtomicHookBeforeInvoke?: boolean;
     manualAfterPauseSetup?: boolean;
@@ -253,6 +255,7 @@ async function startedRig(
     generatePaneId: () => "pane.mirror.gen1",
     generateWindowId: () => "window.mirror.gen1",
     historyLines: options.historyLines,
+    textReads: options.textReads,
     scheduleSync: (callback) => {
       pendingSyncs.push(callback);
       return () => {};
@@ -3882,6 +3885,7 @@ describe("native capture semantic ownership", () => {
     const asText = vi.spyOn(rig.sim, "commandListTextInline");
     const cutAt = (size: string) => {
       expect(pane.requestStreamCut(10)).toBe(true);
+      rig.sim.reply([""]); // no hook runs after a capture
       rig.sim.reply([`0 0 ${size}|0|8,16`]);
       rig.sim.reply(["captured"]);
       const last = events.at(-1);
@@ -3895,6 +3899,40 @@ describe("native capture semantic ownership", () => {
       expect(asText).toHaveBeenCalledTimes(3);
     } finally {
       pane.close();
+      await rig.channel.dispose();
+    }
+  });
+
+  it.each([
+    ["a hook that may wait", 'run-shell "sleep 3"', "hook", 5_000],
+    ["a read that got stuck", "run-shell -b true", "stuck", 600_000],
+  ])("reads no text without a pause for a while after %s", async (_name, hook, why, blockedMs) => {
+    const textReads = { blockedUntilMs: 0 };
+    const rig = await startedRig({ textReads });
+    const { events, onEvent } = collect();
+    const pane = rig.channel.subscribePane("pane.alpha", onEvent);
+    completeSeed(rig, ["seed"], "0 0 100 50");
+    const asText = vi.spyOn(rig.sim, "commandListTextInline");
+    try {
+      const from = rig.recoveryClock.nowMs;
+      expect(pane.requestStreamCut(10)).toBe(true);
+      rig.sim.reply([hook]);
+      if (why === "hook") {
+        expect(events.at(-1)).toEqual({ type: "cut", cut: null, unavailable: true });
+        expect(asText).not.toHaveBeenCalled();
+      } else rig.sim.core.fail(TEXT_REPLY_STUCK);
+      expect(textReads.blockedUntilMs).toBe(from + blockedMs);
+      if (why === "stuck") return;
+      // Until then it does not even ask tmux.
+      const written = rig.sim.written.length;
+      expect(pane.requestStreamCut(10)).toBe(true);
+      await Promise.resolve();
+      expect(events.filter(({ type }) => type === "cut")).toHaveLength(2);
+      expect(rig.sim.written).toHaveLength(written);
+      rig.recoveryClock.nowMs += blockedMs;
+      expect(pane.requestStreamCut(10)).toBe(true);
+      expect(rig.sim.written).toHaveLength(written + 1);
+    } finally {
       await rig.channel.dispose();
     }
   });

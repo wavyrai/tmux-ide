@@ -1,3 +1,4 @@
+import { TextReplyEnd } from "./text-reply-end.ts";
 import { describe, expect, it, vi } from "vitest";
 import { getLogBuffer } from "../../lib/log.ts";
 import {
@@ -1802,7 +1803,7 @@ describe("ordinary replies that hold a pane's text", () => {
         reply(got);
       },
       0,
-      MARKER,
+      { marker: MARKER, end: new TextReplyEnd(limits.maxBytes) },
     );
     core.push({ kind: "inline", onReply: next, lines: [] });
     return { core, reply, next, output, exit, order };
@@ -1814,6 +1815,8 @@ describe("ordinary replies that hold a pane's text", () => {
     const wire =
       [
         ...probe,
+        // A hook after the probe is no part of the capture behind it.
+        ...["%begin 1784764800 45 0", "from another hook", "%end 1784764800 45 0"],
         ...[`%begin ${GUARD}`, ...rows, `%end ${GUARD}`],
         // A hook after the capture, and output between the two commands.
         ...["%begin 1784764800 44 0", "from a hook", "%end 1784764800 44 0"],
@@ -1863,5 +1866,24 @@ describe("ordinary replies that hold a pane's text", () => {
     expect(run.exit).toHaveBeenCalledOnce();
     expect(run.reply).toHaveBeenCalledOnce();
     expect(run.reply.mock.calls[0]![0].ok).toBe(false);
+  });
+
+  it("print the marker with a command of its own", () => {
+    const channel = new MirrorControlChannel({
+      session: "work",
+      handlers: { onOutput: vi.fn(), onNotify: vi.fn(), onExit: vi.fn() },
+    });
+    const write = vi.fn();
+    Reflect.set(channel, "proc", { stdin: { writable: true, write } });
+    channel.commandListTextInline("one ; two", 2, 1, { maxBytes: 9, maxLines: 9 }, vi.fn());
+    channel.commandListTextInline("one ; two", 2, 1, { maxBytes: 9, maxLines: 9 }, vi.fn());
+    const written = write.mock.calls.map(([text]) => String(text));
+    // tmux drops the rest of a list that fails, the marker with it.
+    for (const text of written)
+      expect(text).toMatch(
+        /^one ; two\ndisplay-message -p -l tmux-ide-text-reply-end-v1:[0-9a-f]{48}\n$/u,
+      );
+    expect(new Set(written).size).toBe(2);
+    Reflect.set(channel, "proc", null);
   });
 });
