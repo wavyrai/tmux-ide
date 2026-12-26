@@ -138,11 +138,8 @@ impl Owner {
                 local.verify_local_session_owner(proof)?;
                 return result;
             }
-            let next = Instant::now() + LOOK_EVERY;
-            while Instant::now() < next {
-                current(cancelled)?;
-                std::thread::sleep(Duration::from_millis(25));
-            }
+            // The next read finds out first whether it was cancelled.
+            std::thread::sleep(LOOK_EVERY);
         }
     }
 }

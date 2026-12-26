@@ -1,6 +1,6 @@
 use super::*;
 use herdr_client::tmux_daemon::{
-    CatalogIdentity, CreateOutcome, FleetCatalog, FleetCatalogSessions,
+    CatalogAction, CatalogIdentity, CreateOutcome, FleetCatalog, FleetCatalogSessions,
 };
 
 fn created() -> (CreatedSession, FleetCatalog) {
@@ -128,6 +128,36 @@ fn a_created_session_that_is_listed_later_ends_the_warning() {
         assert_eq!(local.state.home_phase, HomePhase::Live);
         assert_eq!(local.state.status, "Sessions ready");
     }
+}
+
+/// The wait looks for the session the receipt names.
+#[test]
+fn the_catalog_after_a_creation_waits_for_the_created_session() {
+    let (receipt, _) = created();
+    let live = receipt.live_session_id.clone();
+    let proof = no_servers::proof();
+    let action = Stage::LocalCatalog { proof, receipt }.action();
+    assert!(matches!(
+        action,
+        CatalogAction::LocalSessionCatalog { live_session_id, .. } if live_session_id == live
+    ));
+}
+
+/// Another machine's list says nothing about a session made on this Mac.
+#[test]
+fn another_machines_list_does_not_end_the_warning() {
+    let (mut local, _events) = fixture();
+    let (receipt, catalog) = created();
+    let operation = uuid::Uuid::parse_str(&receipt.operation_id).unwrap();
+    let mut early = catalog.clone();
+    early.sessions.clear();
+    local.local_creation_catalog(receipt, early).unwrap();
+    local.machine_id = "remote".into();
+    local.receive_catalog(catalog.clone(), false).unwrap();
+    assert_eq!(local.uncertain_create, Some(operation));
+    local.machine_id = "local".into();
+    local.receive_catalog(catalog, false).unwrap();
+    assert!(local.uncertain_create.is_none());
 }
 
 /// A later creation whose outcome is not known keeps its own warning.

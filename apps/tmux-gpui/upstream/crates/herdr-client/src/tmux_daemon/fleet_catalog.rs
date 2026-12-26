@@ -28,6 +28,9 @@ impl Owner {
     /// a server came or went since the list was remembered: that is no fault
     /// of this read, so everything is read again from a fresh list, once.
     pub(super) fn fleet_catalog(&self, cancelled: &Arc<AtomicBool>) -> Result<FleetCatalog, Error> {
+        if cancelled.load(Ordering::Acquire) {
+            return Err(Error::Retired);
+        }
         let (start, remembered) = self.known_catalog()?;
         match self.traverse(start, cancelled) {
             Err(Error::ServerChanged) if remembered => self.traverse(self.catalog()?, cancelled),
