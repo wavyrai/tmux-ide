@@ -261,13 +261,14 @@ fn the_rows_menu_is_reachable_by_keyboard_and_screen_reader_with_every_item(
     // Screen reader: the … button is a button VoiceOver can press; the
     // row claims no menu action VoiceOver cannot send.
     view.update(cx, |view, cx| {
-        let more = view.pane_row_more(1, "pane-a", cx);
+        let more = view.pane_row_more(1, "pane-a", pane_row::Look::default(), cx);
         assert_eq!(more.a11y_role(), Some(A11y::Button));
         let mut node = Node::new(A11y::Button);
         more.write_a11y_info(&mut node);
         assert_eq!(node.label(), Some("Pane actions"));
         assert!(node.supports_action(Action::Click));
-        let row = view.sidebar_pane_row(div().id("row"), 1, "pane-a", cx);
+        let row =
+            view.sidebar_pane_row(div().id("row"), 1, "pane-a", pane_row::Look::default(), cx);
         let mut node = Node::new(A11y::Button);
         row.write_a11y_info(&mut node);
         assert!(!node.supports_action(Action::ShowContextMenu));
@@ -401,4 +402,53 @@ fn home_counts_waiting_agents_from_homes_roster_without_a_fleet_publication() {
         .unwrap(),
     );
     assert_eq!(pane_row::waiting_agents(&state), 1);
+}
+
+/// The … button lies on the state, at the edge other rows' states have. The
+/// state goes under the pointer or the keyboard and nothing moves (#1028).
+#[gpui::test]
+fn the_more_button_takes_the_states_place_and_moves_nothing(cx: &mut TestAppContext) {
+    let (sender, _receiver) = mpsc::sync_channel(64);
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        let mut view = menu_view(window, cx, sender);
+        view.browser_state.workspace_agents = Some(
+            serde_json::from_value(serde_json::json!({"sessionId":"session-a","revision":1,
+                "phase":"live","rows":[{"key":"agent","sessionId":"session-a","paneId":"pane-a",
+                "name":"Rate limiting for the upload route","sessionLabel":"x",
+                "harness":"claude-code","status":"IDLE","attention":true,"available":true}],
+                "observedSessions":1,"totalSessions":1,"truncatedSessions":0,
+                "truncatedRows":0,"note":null}))
+            .unwrap(),
+        );
+        view
+    });
+    cx.simulate_resize(size(px(900.), px(400.)));
+    let places = |cx: &mut VisualTestContext| {
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        [
+            "tmux-sidebar-pane:pane-a",
+            "tmux-sidebar-title-1",
+            "tmux-sidebar-pane-state-1",
+            "tmux-sidebar-pane-menu-1",
+        ]
+        .map(|id| cx.debug_bounds(id).unwrap())
+    };
+    let rest = places(cx);
+    let [row, title, state, more] = rest;
+    assert_eq!(row.right() - state.right(), px(8.));
+    assert_eq!(more.right(), state.right());
+    assert!(title.right() <= state.left(), "{title:?} {state:?}");
+    cx.simulate_mouse_move(row.center(), None, Modifiers::default());
+    assert_eq!(places(cx), rest, "under the pointer");
+    cx.simulate_mouse_move(point(px(800.), px(300.)), None, Modifiers::default());
+    cx.simulate_keystrokes("ctrl-g home down");
+    assert!(view.read_with(cx, |view, _| view.sidebar_keyboard.active));
+    assert_eq!(places(cx), rest, "on the keyboard");
+    // What is out of sight is still said.
+    let tree = cx.update(|window, cx| {
+        window.set_a11y_active_for_test(true);
+        window.draw(cx).clear(cx);
+        window.debug_a11y_tree_json().unwrap()
+    });
+    assert!(tree.contains("Needs input"), "{tree}");
 }

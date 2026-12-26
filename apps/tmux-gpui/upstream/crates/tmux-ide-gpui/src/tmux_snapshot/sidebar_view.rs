@@ -322,29 +322,11 @@ impl SnapshotView {
             rows[index].selected
                 || (rows[index].target.is_some() && rows[index].target == keyboard_row)
         });
-        for (index, (row, placeholder)) in rows.into_iter().zip(plan).enumerate() {
+        for (index, (mut row, placeholder)) in rows.into_iter().zip(plan).enumerate() {
             if let Some(space) = placeholder {
                 sidebar = sidebar.child(sidebar::window::placeholder(space));
                 continue;
             }
-            let mut element = sidebar::render_row(
-                index,
-                &row,
-                &theme,
-                &bezel,
-                painter,
-                self.sidebar_keyboard.active,
-            )
-            .map(|element| {
-                focus_ring(
-                    element,
-                    self.sidebar_keyboard.active
-                        && row.target.as_ref().is_some_and(|target| {
-                            Some(target) == self.sidebar_keyboard.selected.as_ref()
-                        }),
-                    &bezel,
-                )
-            });
             // What a screen reader says: the row and its agent's state.
             let state = row
                 .pane
@@ -354,6 +336,23 @@ impl SnapshotView {
                 .map(|(agent, unavailable)| {
                     crate::tmux_snapshot::agent_indicator::state_label(agent, unavailable)
                 });
+            if row.pane.is_some() && state.is_some() {
+                row.tip = Some(sidebar::pane_row::label(&row, state));
+            }
+            let keyboard_here = self.sidebar_keyboard.active
+                && row
+                    .target
+                    .as_ref()
+                    .is_some_and(|target| Some(target) == self.sidebar_keyboard.selected.as_ref());
+            let mut element = sidebar::render_row(
+                index,
+                &row,
+                &theme,
+                &bezel,
+                painter,
+                self.sidebar_keyboard.active,
+            )
+            .map(|element| focus_ring(element, keyboard_here, &bezel));
             element = sidebar::pane_row::spoken(element, &row, state);
             if let Some((agent, unavailable)) = row
                 .agent
@@ -368,7 +367,16 @@ impl SnapshotView {
                 ));
             }
             if let Some(pane) = &row.pane {
-                element = self.sidebar_pane_row(element, index, pane, cx);
+                let look = sidebar::pane_row::Look {
+                    selected: row.selected,
+                    focused: keyboard_here,
+                };
+                element = self.sidebar_pane_row(element, index, pane, look, cx);
+            }
+            if let Some(tip) = row.tip.clone() {
+                element = element.tooltip(move |_, cx| {
+                    crate::tmux_snapshot::glass_ink::wrapped_tooltip(tip.clone().into(), cx)
+                });
             }
             if let Some((action, favorite)) = &row.favorite {
                 element = element.child(
@@ -521,6 +529,8 @@ fn row_hash(row: &sidebar::Row, hash: &mut DefaultHasher) {
         away,
         last_known,
         words,
+        // Made of the label, the words and the agent's state.
+        tip: _,
     } = row;
     (label, pane_count, selected, target, machine, agent, icon).hash(hash);
     (

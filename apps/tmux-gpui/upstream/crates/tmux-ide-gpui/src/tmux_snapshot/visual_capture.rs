@@ -816,6 +816,16 @@ fn capture_theme(cx: &mut VisualTestAppContext, dir: &Path, id: &str) -> Result<
                 if keyboard {
                     view.update(cx, |view, cx| {
                         view.focus_sidebar_scope(window, cx);
+                        // `+down`: on the row below, the selected pane's (#1028).
+                        if extras.contains(&"down") {
+                            let down = KeyDownEvent {
+                                keystroke: Keystroke::parse("down").unwrap_or_default(),
+                                is_held: false,
+                                prefer_character_input: false,
+                                layout: Default::default(),
+                            };
+                            view.sidebar_keyboard_key(&down, window, cx);
+                        }
                     });
                 }
                 if palette {

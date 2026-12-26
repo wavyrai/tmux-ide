@@ -5,6 +5,7 @@ use bezel_ui::widgets::{Content as _, Scaffolding, Status as _};
 use gpui::{prelude::*, *};
 mod action_focus;
 mod aside_link;
+mod chip_fit;
 pub(super) mod filters;
 pub(super) mod fleet;
 pub(super) mod fleet_nav;

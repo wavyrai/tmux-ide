@@ -119,7 +119,6 @@ tmux_snapshot/about.rs
   1 .px(px(10.))
 
 tmux_snapshot/agent_indicator.rs
-  1 .gap(px(2.))
   1 .gap(px(4.))
   1 .px(px(7.))
 

@@ -91,6 +91,9 @@ pub(in crate::tmux_snapshot) struct Row {
     pub last_known: bool,
     /// Which agent an agent's row is, where its name doesn't say.
     pub words: Option<KindWords>,
+    /// The whole row's tooltip, where a part of it can be out of sight: a
+    /// pane row's state goes while its … button shows.
+    pub tip: Option<String>,
 }
 pub(in crate::tmux_snapshot) fn rows(state: &browser::State) -> Vec<Row> {
     rows_at(state, std::time::Instant::now())
@@ -218,6 +221,26 @@ pub(super) fn render_row(
     } else {
         TextStyle::Subheadline
     };
+    let line = |words: KindWords, ink, keep| kind_words::Line {
+        index,
+        name: row.label.clone(),
+        words,
+        ink,
+        keep,
+        tip: row.tip.is_none(),
+    };
+    let line = match (&row.words, &row.aside) {
+        (Some(words), _) => Some(line(words.clone(), Some(rgb(muted)), false)),
+        (None, Some(aside)) => Some(line(
+            KindWords {
+                full: aside.clone(),
+                short: None,
+            },
+            None,
+            true,
+        )),
+        (None, None) => None,
+    };
     let selection = bezel_theme::Selection::new(row.selected && !heading, emphasized);
     let fade = bezel_motion::Fade::new(painter, format!("sidebar-row-{index}"));
     let mut element = div()
@@ -278,10 +301,8 @@ pub(super) fn render_row(
                 .flex()
                 .flex_col()
                 .overflow_hidden()
-                .map(|l| match row.words.as_ref().filter(|_| one_line) {
-                    Some(words) => l
-                        .h_full()
-                        .child(kind_words::line(index, &row.label, words, rgb(muted)).size_full()),
+                .map(|l| match line.filter(|_| one_line) {
+                    Some(line) => l.h_full().child(line.render().size_full()),
                     None => l.child(
                         div()
                             .min_w_0()

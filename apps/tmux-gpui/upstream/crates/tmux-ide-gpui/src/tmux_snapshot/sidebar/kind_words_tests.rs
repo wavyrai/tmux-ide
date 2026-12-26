@@ -22,13 +22,17 @@ fn words_say_only_what_the_name_does_not() {
 }
 
 #[test]
-fn the_name_shrinks_first_then_the_words_shorten_then_go() {
-    let at = |room| fit(px(room), px(60.), px(80.), Some(px(35.)));
-    assert_eq!(at(140.), Shown::Full);
-    assert_eq!(at(139.), Shown::Short);
+fn the_words_shorten_first_then_the_name_is_cut_then_the_words_go() {
+    // A name of 100, of which 60 has to stay.
+    let fit = |room, short| fit(px(room), px(100.), px(60.), px(80.), short);
+    let at = |room| fit(room, Some(px(35.)));
+    assert_eq!(at(180.), Shown::Full);
+    assert_eq!(at(179.), Shown::Short);
     assert_eq!(at(95.), Shown::Short);
     assert_eq!(at(94.), Shown::Nothing);
-    assert_eq!(fit(px(139.), px(60.), px(80.), None), Shown::Nothing);
+    // Words with no short form stay whole beside a cut name.
+    assert_eq!(fit(140., None), Shown::Full);
+    assert_eq!(fit(139., None), Shown::Nothing);
 }
 
 struct Sidebar {
@@ -87,6 +91,13 @@ fn a_narrow_row_drops_the_words_and_never_cuts_the_state(cx: &mut TestAppContext
         let row = cx.debug_bounds("tmux-sidebar-row-0").unwrap();
         assert_eq!(state.size.width, px(85.), "{width}");
         assert!(state.right() <= row.right(), "{width}");
+        // The words follow a cut title as closely as a whole one.
+        if words.is_some() {
+            let title = cx.debug_bounds("tmux-sidebar-title-0").unwrap();
+            let words = cx.debug_bounds("tmux-sidebar-words-0").unwrap();
+            assert_eq!(title.right(), words.left(), "{width}");
+            assert!(words.right() <= state.left(), "{width}");
+        }
         if seen.last() != Some(&words) {
             seen.push(words);
         }

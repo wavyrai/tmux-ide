@@ -1,7 +1,16 @@
-//! A pane row's trailing parts (#746): the agent's state, a … button on hover,
-//! and the pane menu on right-click.
+//! A pane row's trailing parts (#746): the agent's state, a … button in its
+//! place under the pointer or the keyboard (#1028), and the pane menu on
+//! right-click.
 use super::*;
 use crate::tmux_snapshot::SnapshotView;
+
+/// How a pane row stands: what its … button is drawn over, and whether the
+/// keyboard is on it.
+#[derive(Clone, Copy, Default)]
+pub(in crate::tmux_snapshot) struct Look {
+    pub selected: bool,
+    pub focused: bool,
+}
 
 impl SnapshotView {
     pub(in crate::tmux_snapshot) fn sidebar_pane_row(
@@ -9,6 +18,7 @@ impl SnapshotView {
         element: Stateful<Div>,
         index: usize,
         pane: &str,
+        look: Look,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let state =
@@ -20,12 +30,35 @@ impl SnapshotView {
                     self.agent_last_known(agent),
                 )
             });
-        let more = self.pane_row_more(index, pane, cx);
+        // Hidden, not faded: a hidden spinner reserves no slot, so none turns
+        // under the button.
+        let state = state.map(|state| {
+            div()
+                .debug_selector(move || format!("tmux-sidebar-pane-state-{index}"))
+                .flex_none()
+                .map(|slot| match look.focused {
+                    true => slot.invisible(),
+                    false => slot.group_hover("session-sidebar-row", |s| s.invisible()),
+                })
+                .child(state)
+        });
+        let more = self.pane_row_more(index, pane, look, cx);
         let id = pane.to_owned();
         element
             .debug_selector(move || format!("tmux-sidebar-pane:{id}"))
             .children(state)
-            .child(more)
+            // Over the row, at the state's right edge: it takes no room from
+            // the title, and nothing moves when it shows.
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .right(px(lattice::GAP))
+                    .flex()
+                    .items_center()
+                    .child(more),
+            )
             .on_mouse_down(MouseButton::Right, menu(pane.to_owned(), cx))
     }
 
@@ -35,8 +68,18 @@ impl SnapshotView {
         &self,
         index: usize,
         pane: &str,
+        look: Look,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
+        let theme = self.theme();
+        // The row's own colour, so the end of a long title stops at the
+        // button instead of running under it.
+        let plate = if look.selected {
+            crate::tmux_snapshot::design::selected_capsule(&theme).0
+        } else {
+            let row = crate::tmux_snapshot::design::palette(&theme);
+            bezel_theme::flatten(row.element_hover, row.surface)
+        };
         let bezel = crate::tmux_snapshot::design::palette(&self.theme());
         let hover = bezel.element_hover;
         let (_, muted) = crate::tmux_snapshot::design::row_ink(&self.theme());
@@ -47,7 +90,9 @@ impl SnapshotView {
             .role(Role::Button)
             .aria_label("Pane actions")
             .flex_none()
-            .when(!self.sidebar_keyboard.active, |d| {
+            .rounded(px(lattice::size::SMALL_RADIUS))
+            .bg(plate)
+            .when(!look.focused, |d| {
                 d.opacity(0.)
                     .group_hover("session-sidebar-row", |s| s.opacity(1.))
             })

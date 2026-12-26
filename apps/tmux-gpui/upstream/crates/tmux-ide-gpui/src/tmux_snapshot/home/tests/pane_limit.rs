@@ -84,11 +84,11 @@ fn fleet_rows_over_the_limit_say_they_are_too_many_to_open() {
     );
     assert_eq!(
         fleet_rows::layout(&row(25, 3), tracks::Layout::Whole),
-        "25 panes · too many"
+        "3 windows · 25 panes"
     );
     assert_eq!(
         fleet_rows::layout(&row(38, 38), tracks::Layout::Whole),
-        "38 panes · too many"
+        "38 windows · 38 panes"
     );
     // #806: a daemon that streams one window reports the largest one; the
     // session opens when that fits, whatever its total.
@@ -102,7 +102,7 @@ fn fleet_rows_over_the_limit_say_they_are_too_many_to_open() {
     // row's mark says so: the words took three lines of the column (#1028).
     assert_eq!(windowed(60, 25), "3 windows · 60 panes");
     // The largest window holds every pane: nothing fits.
-    assert_eq!(windowed(30, 30), "30 panes · too many");
+    assert_eq!(windowed(30, 30), "3 windows · 30 panes");
 }
 
 /// #357 review, item 1: a catalog drop with a pane-limit notice on Home keeps

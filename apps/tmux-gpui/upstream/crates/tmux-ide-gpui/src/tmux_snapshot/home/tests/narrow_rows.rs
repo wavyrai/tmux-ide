@@ -150,10 +150,33 @@ fn a_permission_shortens_before_the_next_agents_chip(cx: &mut TestAppContext) {
     assert!(next.right() <= column.right(), "{next:?} {column:?}");
 }
 
-/// Where the windows column has no room to say a session is too large, its
-/// row wears the mark, and the mark says why.
+/// A cut name is followed as closely as a whole one: by the gap between a
+/// chip's parts, at every width.
 #[gpui::test]
-fn a_too_large_session_is_marked_where_its_words_dont_fit(cx: &mut TestAppContext) {
+fn a_cut_name_leaves_no_wider_gap(cx: &mut TestAppContext) {
+    let agents = [
+        ("Rate limiting for the upload route", "BLOCKED"),
+        ("Port the session rows", "WORKING"),
+    ];
+    let (view, cx) = home(cx, &agents, (2, None));
+    let mut names = std::collections::BTreeSet::new();
+    for width in (900..=1400).step_by(20) {
+        draw(&view, cx, (width as f32, 275.));
+        let chip = cx.debug_bounds("fleet-session-agent-0-0").unwrap();
+        let state = cx.debug_bounds("fleet-session-asks-0-0").unwrap();
+        let name = cx.debug_bounds("fleet-session-chip-name-0-0").unwrap();
+        assert_eq!(state.left() - name.right(), px(4.), "{width}");
+        // The chip ends with its state: 8 and the border.
+        assert_eq!(chip.right() - state.right(), px(9.), "{width}");
+        names.insert(f32::from(name.size.width) as u32);
+    }
+    assert!(names.len() > 2, "the name is cut at some widths: {names:?}");
+}
+
+/// A session too large to open here wears one mark at every width, and the
+/// mark says why (#1028).
+#[gpui::test]
+fn a_too_large_session_wears_one_mark_at_every_width(cx: &mut TestAppContext) {
     let (view, cx) = home(cx, &[("Codex", "WORKING")], (38, None));
     const MARK: &str = "fleet-session-too-large-0-0";
     for (panes, why) in [
@@ -172,17 +195,15 @@ fn a_too_large_session_is_marked_where_its_words_dont_fit(cx: &mut TestAppContex
             let session = &mut fleet.groups[0].sessions[0];
             (session.pane_count, session.largest_window) = panes;
         });
-        for at in NARROW {
+        for at in NARROW.into_iter().chain([WIDE]) {
             let (tree, _) = draw(&view, cx, at);
             let mark = cx.debug_bounds(MARK).unwrap();
             let name = cx.debug_bounds("fleet-session-name-0-0").unwrap();
             assert!(mark.right() <= name.right(), "{at:?}: {mark:?} {name:?}");
             assert_eq!(mark.size, size(px(16.), px(16.)), "{at:?}");
             assert!(tree.contains(why), "{at:?}: {tree}");
+            assert!(!tree.contains("too many"), "{at:?}: {tree}");
         }
-        // The windows column has room for "too many", not for a window's.
-        draw(&view, cx, WIDE);
-        assert_eq!(cx.debug_bounds(MARK).is_some(), panes.1.is_some());
     }
 }
 
@@ -190,7 +211,7 @@ fn a_too_large_session_is_marked_where_its_words_dont_fit(cx: &mut TestAppContex
 #[gpui::test]
 fn a_session_that_opens_has_no_mark(cx: &mut TestAppContext) {
     let (view, cx) = home(cx, &[], (60, Some(24)));
-    for at in NARROW {
+    for at in NARROW.into_iter().chain([WIDE]) {
         draw(&view, cx, at);
         assert!(cx.debug_bounds("fleet-session-0-0").is_some());
         assert!(cx.debug_bounds("fleet-session-too-large-0-0").is_none());

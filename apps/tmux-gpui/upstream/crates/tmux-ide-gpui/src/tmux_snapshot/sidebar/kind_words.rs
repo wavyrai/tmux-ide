@@ -1,7 +1,8 @@
 //! The muted words after a row's name that say which agent it is ("Claude",
-//! "Claude chat"), where its name doesn't (#1028). They give way to the name
-//! when the sidebar is narrow; the tooltip and VoiceOver always have them.
+//! "Claude chat"), where its name doesn't (#1028). They shorten before the
+//! name does when the sidebar is narrow, then go; the tooltip and VoiceOver always have them.
 use super::*;
+use crate::tmux_snapshot::cut;
 
 /// The name keeps room for this many of its characters before any word shows.
 const NAME_KEEPS: usize = 10;
@@ -64,15 +65,17 @@ enum Shown {
     Nothing,
 }
 
-/// What fits in `room` once the name has `name`, its whole width or its first
-/// [`NAME_KEEPS`] characters, whichever is less.
-fn fit(room: Pixels, name: Pixels, full: Pixels, short: Option<Pixels>) -> Shown {
+/// What fits in `room`. The words shorten before the name does, and go once
+/// the name would keep less than `least`, its first [`NAME_KEEPS`]
+/// characters.
+fn fit(room: Pixels, name: Pixels, least: Pixels, full: Pixels, short: Option<Pixels>) -> Shown {
     if name + full <= room {
-        Shown::Full
-    } else if short.is_some_and(|short| name + short <= room) {
-        Shown::Short
-    } else {
-        Shown::Nothing
+        return Shown::Full;
+    }
+    match short {
+        Some(short) if least + short <= room => Shown::Short,
+        None if least + full <= room => Shown::Full,
+        _ => Shown::Nothing,
     }
 }
 
@@ -80,90 +83,103 @@ fn drawn(words: &str) -> String {
     format!(" · {words}")
 }
 
-/// `name` and its words on one line. The words are chosen when the line's
-/// width is known: what stands to its right (the agent's state) is laid out
-/// first and is never cut.
-pub(super) fn line(index: usize, name: &str, words: &KindWords, muted: Rgba) -> Canvas<AnyElement> {
-    let name = name.to_owned();
-    let words = words.clone();
-    canvas(
-        move |bounds, window, cx| {
-            let mut line = choose(index, &name, &words, muted, bounds.size, window);
-            line.prepaint_as_root(bounds.origin, bounds.size.into(), window, cx);
-            line
-        },
-        |_, mut line, window, cx| line.paint(window, cx),
-    )
+/// What a row's line says: its name, then words after a "·".
+pub(super) struct Line {
+    pub index: usize,
+    pub name: String,
+    pub words: KindWords,
+    /// The words' own ink, when it isn't the name's.
+    pub ink: Option<Rgba>,
+    /// The words stay however narrow the row: a project's machine.
+    pub keep: bool,
+    /// Whether what is cut shows in this line's own tooltip.
+    pub tip: bool,
 }
 
-fn choose(
-    index: usize,
-    name: &str,
-    words: &KindWords,
-    muted: Rgba,
-    room: Size<Pixels>,
-    window: &Window,
-) -> AnyElement {
-    let style = window.text_style();
-    let size = style.font_size.to_pixels(window.rem_size());
-    let width = |text: String| {
-        let run = style.to_run(text.len());
-        window
-            .text_system()
-            .shape_line(text.into(), size, &[run], None)
-            .width
-            .ceil()
-    };
-    let least: String = name
-        .chars()
-        .filter(|c| !c.is_control())
-        .take(NAME_KEEPS)
-        .collect();
-    let shown = match fit(
-        room.width,
-        width(least),
-        width(drawn(&words.full)),
-        words.short.map(|short| width(drawn(short))),
-    ) {
-        Shown::Full => Some(words.full.as_str()),
-        Shown::Short => words.short,
-        Shown::Nothing => None,
-    };
-    let told = format!("{name}{}", drawn(&words.full));
-    div()
-        .id(("sidebar-kind-words", index))
-        .w(room.width)
-        .h(room.height)
-        .flex()
-        .items_center()
-        .child(
-            div()
-                .min_w_0()
-                .truncate()
-                .child(crate::sidebar::label_text(name))
-                .children(crate::tmux_snapshot::design::ink_probe(move || {
-                    format!("sidebar-label-{index}")
-                })),
+impl Line {
+    /// The name and its words on one line. The words are chosen when the
+    /// line's width is known: what stands to its right (the agent's state)
+    /// is laid out first and is never cut.
+    pub(super) fn render(self) -> Canvas<AnyElement> {
+        canvas(
+            move |bounds, window, cx| {
+                let mut line = self.choose(bounds.size, window);
+                line.prepaint_as_root(bounds.origin, bounds.size.into(), window, cx);
+                line
+            },
+            |_, mut line, window, cx| line.paint(window, cx),
         )
-        .children(shown.map(|shown| {
-            div()
-                .debug_selector(move || format!("tmux-sidebar-words-{index}"))
-                .flex_none()
-                .whitespace_nowrap()
-                .font_weight(FontWeight::NORMAL)
-                .text_color(muted)
-                .child(drawn(shown))
-                .children(crate::tmux_snapshot::design::text_probe(
-                    move || format!("sidebar-words-{index}"),
-                    shown,
-                ))
-        }))
-        .when(shown != Some(words.full.as_str()), |line| {
-            line.tooltip(move |_, cx| {
-                crate::tmux_snapshot::glass_ink::wrapped_tooltip(told.clone().into(), cx)
+    }
+
+    fn choose(self, room: Size<Pixels>, window: &Window) -> AnyElement {
+        let Self {
+            index, name, words, ..
+        } = self;
+        let style = window.text_style();
+        let quiet = TextStyle {
+            font_weight: FontWeight::NORMAL,
+            ..style.clone()
+        };
+        let after = |words: &str| cut::width(&drawn(words), &quiet, window);
+        let whole = cut::width(&name, &style, window);
+        let least: String = name.chars().take(NAME_KEEPS).collect();
+        let least = cut::width(&least, &style, window);
+        let shown = if self.keep {
+            Shown::Full
+        } else {
+            fit(
+                room.width,
+                whole,
+                least,
+                after(&words.full),
+                words.short.map(after),
+            )
+        };
+        let shown = match shown {
+            Shown::Full => Some(words.full.as_str()),
+            Shown::Short => words.short,
+            Shown::Nothing => None,
+        };
+        let left = (room.width - shown.map_or(px(0.), after)).max(least.min(room.width));
+        let title = cut::cut(&name, &style, left, window);
+        let is_cut = whole > left || shown != Some(words.full.as_str());
+        let told = format!("{name}{}", drawn(&words.full));
+        div()
+            .id(("sidebar-kind-words", index))
+            .w(room.width)
+            .h(room.height)
+            .flex()
+            .items_center()
+            .overflow_hidden()
+            .whitespace_nowrap()
+            .child(
+                div()
+                    .debug_selector(move || format!("tmux-sidebar-title-{index}"))
+                    .flex_none()
+                    .child(crate::sidebar::label_text(&title))
+                    .children(crate::tmux_snapshot::design::ink_probe(move || {
+                        format!("sidebar-label-{index}")
+                    })),
+            )
+            .children(shown.map(|shown| {
+                div()
+                    .debug_selector(move || format!("tmux-sidebar-words-{index}"))
+                    .flex_none()
+                    .font_weight(FontWeight::NORMAL)
+                    .when_some(self.ink, |words, ink| words.text_color(ink))
+                    .child(drawn(shown))
+                    .children(crate::tmux_snapshot::design::text_probe(
+                        move || format!("sidebar-words-{index}"),
+                        shown,
+                    ))
+            }))
+            .when(is_cut && self.tip, |line| {
+                line.tooltip(move |_, cx| {
+                    crate::tmux_snapshot::glass_ink::wrapped_tooltip(told.clone().into(), cx)
+                })
             })
-        })
-        .into_any_element()
+            .into_any_element()
+    }
 }
 
 #[cfg(test)]

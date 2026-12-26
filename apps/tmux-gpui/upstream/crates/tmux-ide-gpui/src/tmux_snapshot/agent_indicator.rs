@@ -78,6 +78,18 @@ pub(super) fn said_state(row: &Row, unavailable: bool, last_known: bool) -> Stri
     }
     words
 }
+/// A Home chip's state as drawn, for an agent that isn't waiting: its words,
+/// after a dot or (`true`) after the spinner.
+pub(super) fn drawn_state(row: &Row, unavailable: bool, last_known: bool) -> (String, bool) {
+    let words = chip_words(row, unavailable);
+    match animated(row, unavailable) && !last_known {
+        true => (words, true),
+        false => (format!("· {words}"), false),
+    }
+}
+/// The spinner's own width, and the room between it and "Working".
+pub(super) const SPINNER: f32 = 16.;
+pub(super) const SPINNER_GAP: f32 = crate::lattice::NUDGE;
 /// The permission a waiting chat names (#896).
 pub(super) fn waits_on(row: &Row, unavailable: bool) -> Option<&str> {
     let text = row.chat.as_ref()?.status_text.as_deref()?;
@@ -298,18 +310,11 @@ impl SnapshotView {
         probe: String,
     ) -> AnyElement {
         let theme = self.theme();
-        let words = chip_words(row, unavailable);
+        let (words, spinning) = drawn_state(row, unavailable, last_known);
         let ink: Hsla = if !last_known && !unavailable && matches!(row.status, Status::Failed) {
             rgb(color(row, unavailable, &theme, Plate::Chrome)).into()
         } else {
             rgb(theme.ink(theme.muted)).into()
-        };
-        let spinning = animated(row, unavailable) && !last_known;
-        // The words as drawn: after the spinner, or after a dot.
-        let words = if spinning {
-            words
-        } else {
-            format!("· {words}")
         };
         let state = div()
             .debug_selector(|| "agent-badge".into())
@@ -324,9 +329,9 @@ impl SnapshotView {
             ));
         if spinning {
             state
-                .gap(px(2.))
                 .child(self.agent_glyph(row, unavailable, last_known))
-                .child(words)
+                // Not a flex gap: the tests' probes would each add one.
+                .child(div().ml(px(SPINNER_GAP)).child(words))
                 .into_any_element()
         } else {
             state.child(words).into_any_element()
@@ -385,7 +390,7 @@ impl SnapshotView {
             animated(row, unavailable) && slots.attached() && self.agent_motion() && !still;
         div()
             .relative()
-            .w(px(16.))
+            .w(px(SPINNER))
             .flex_shrink_0()
             .child(
                 div()

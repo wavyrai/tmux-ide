@@ -29,6 +29,7 @@ mod connection;
 mod controls;
 mod copy;
 mod cursor_motion;
+mod cut;
 mod decode;
 pub(crate) mod design;
 mod developer_mode;
