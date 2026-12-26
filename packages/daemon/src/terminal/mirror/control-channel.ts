@@ -296,6 +296,8 @@ export class ControlChannelCore {
   private inReply = false;
   private currentReplyNum: number | null = null;
   private currentReplyFlags: number | null = null;
+  /** What followed `%begin `: the same text ends the block. */
+  private currentReplyGuard = "";
   /** The greeting is the sole flags=0 block that belongs to pending work.
    *  Subsequent flags=0 blocks are tmux hook command results, emitted on the
    *  initiating control client but not caused by an input line. */
@@ -529,21 +531,21 @@ export class ControlChannelCore {
     collector.captureLines.length = 0;
     collector.ansiCaptureLines.length = 0;
     collector.cursorLine = null;
-    collector.totalBytes = 0;
-    collector.totalLines = 0;
     collector.spec.onSettled(result);
     return true;
   }
 
   /**
-   * tmux ends a block with the number and flags it began with. A captured row
-   * can read like the end of another block; it is a row, not an end.
+   * tmux ends a block with the time, number and flags it began with. A
+   * captured row can read like the end of another block; it is a row, not an
+   * end. The number alone is no proof: a program can print them all.
    */
   private parse(line: string): ControlEvent {
     const event = parseControlLine(line, this.inReply);
+    if (event.kind === "begin") this.currentReplyGuard = line.slice("%begin ".length);
     return this.inReply &&
       (event.kind === "end" || event.kind === "error") &&
-      (event.num !== this.currentReplyNum || event.flags !== this.currentReplyFlags)
+      line.slice(line.indexOf(" ") + 1) !== this.currentReplyGuard
       ? { kind: "reply-line", line }
       : event;
   }
@@ -562,7 +564,7 @@ export class ControlChannelCore {
     return this.received;
   }
 
-  /** Bytes of the retired collector's own reply, dropped so far. */
+  /** Bytes of the retired collector's own reply so far, those it had kept included. */
   get retiredReplyBytes(): number {
     return this.atomicCollector?.retired ? this.atomicCollector.totalBytes : 0;
   }

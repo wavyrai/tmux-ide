@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { getLogBuffer } from "../../lib/log.ts";
 import {
   ControlChannelCore,
   MirrorControlChannel,
@@ -674,6 +675,33 @@ describe("ControlChannelCore atomic pane snapshot collector", () => {
       passed(run);
     });
 
+    it("counts what it had kept before it was dropped", () => {
+      const run = armed();
+      run.core.feed(start);
+      run.core.feed(`${"x".repeat(999)}\n`.repeat(3));
+      run.core.retireAtomicPaneSnapshotCollector(nonce);
+      run.core.feed(`${"x".repeat(999)}\n`.repeat(2));
+      expect(run.core.retiredReplyBytes).toBeGreaterThanOrEqual(5_000);
+      expect(run.core.retiredReplyBytes).toBeLessThan(5_200);
+    });
+
+    it.each([false, true])(
+      "keeps rows that read like the end of its own block, dropped: %s",
+      (dropped) => {
+        const run = armed();
+        run.core.feed(start);
+        if (dropped) run.core.retireAtomicPaneSnapshotCollector(nonce);
+        // The number and flags are right, the time is not.
+        const rows = ["%end 2 101 0", "%error 2 101 0", "%end 1 101 0 ", "%exit", "%output %8 no"];
+        run.core.feed(rows.map((row) => `${row}\n`).join(""));
+        expect(run.output).not.toHaveBeenCalled();
+        expect(run.exit).not.toHaveBeenCalled();
+        if (!dropped) run.core.retireAtomicPaneSnapshotCollector(nonce);
+        run.core.feed(FENCE);
+        passed(run);
+      },
+    );
+
     it("ends the same wherever the stream is cut", () => {
       const rows = Array.from({ length: 120 }, (_, row) =>
         row % 7 === 0 ? "%end 1 999 0" : row % 5 === 0 ? "%begin 1 5 1" : "y".repeat(row),
@@ -890,6 +918,47 @@ describe("ControlChannelCore atomic pane snapshot collector", () => {
       }
     },
   );
+
+  it.each(["drained", "disposed"])("stops waiting for the rest once %s", async (how) => {
+    vi.useFakeTimers();
+    const logged = getLogBuffer().length;
+    const write = vi.fn(),
+      onExit = vi.fn();
+    const channel = new MirrorControlChannel({
+      session: "unused",
+      handlers: { onOutput: vi.fn(), onNotify: vi.fn(), onExit },
+    });
+    const core = Reflect.get(channel, "core") as ControlChannelCore;
+    const proc = { stdin: { writable: true, write }, exitCode: 0 };
+    Reflect.set(channel, "proc", proc);
+    core.feed("%begin 1 1 0\n%end 1 1 0\n");
+    try {
+      channel.armAtomicPaneSnapshotCollector(
+        {
+          nonce,
+          runtimePaneId: "%7",
+          maxCaptureBytes: 4096,
+          maxCaptureLines: 16,
+          maxCursorBytes: 256,
+          observerCommandCount: 2,
+          onSettled: vi.fn(),
+        },
+        1000,
+      );
+      channel.retireAtomicPaneSnapshotCollector(nonce);
+      expect(vi.getTimerCount()).toBe(1);
+      if (how === "drained") {
+        const fence = String(write.mock.calls[0]?.[0]).trim().split(" ").at(-1)!;
+        core.feed(`%begin 1 2 1\n${fence}\n%end 1 2 1\n`);
+      } else await channel.dispose();
+      expect(vi.getTimerCount()).toBe(0);
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(getLogBuffer().slice(logged)).toEqual([]);
+      expect(onExit).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 
   it("does not clear a new collector timer from an old drain callback", async () => {
     vi.useFakeTimers();

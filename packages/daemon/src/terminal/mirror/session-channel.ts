@@ -189,6 +189,13 @@ const RECOVERY_CAPTURE_MAX_LINES = RECOVERY_CAPTURE_MAX_BYTES / 64;
 const RECOVERY_CURSOR_MAX_BYTES = 1_024;
 /** After a capture that was too large: the screen and this much history, then the screen alone. */
 const RECOVERY_REDUCED_HISTORY_ROWS = 256;
+/**
+ * What made a capture too large may have scrolled out of the history: a new
+ * open asks for all of it again after this time, doubled each time it is
+ * still too large.
+ */
+const FULL_CAPTURE_RETRY_BASE_MS = 60_000;
+const FULL_CAPTURE_RETRY_MAX_MS = 16 * 60_000;
 /** #873: a seed's width when the layout does not know the pane yet. */
 const NATIVE_SEED_FALLBACK_COLS = 512;
 const NATIVE_HISTORY_PIECE_LIMITS = {
@@ -420,9 +427,15 @@ interface PaneRecord {
   recoveryHoldUntilMs: number;
   /**
    * The most history rows a recovery asks for, once a capture was too large;
-   * null while the pane's whole history fits. A cleared history ends it.
+   * null while the pane's whole history fits. A cleared history ends it, so
+   * does a person's retry, and now and then a new open.
    */
   captureHistoryRows: number | null;
+  /** The smaller captures are still being tried: none has succeeded or been the last. */
+  captureReducing: boolean;
+  /** From this monotonic time a new open asks for the whole history again. */
+  fullCaptureAtMs: number;
+  fullCaptureWaitMs: number;
   /** Why the last counted failure failed, for a refusal to say (#872). */
   heldWhy: MirrorPaneHoldWhy;
 }
@@ -442,6 +455,10 @@ interface SnapshotLease {
 interface RecoveryRecord {
   nativeProbeAttempts?: number;
   waitForSyncAfter?: number;
+  /** What its last capture asked for, as `PaneRecord.captureHistoryRows`. */
+  askedHistoryRows?: number | null;
+  /** It failed, and that failure counts towards the pane's hold. */
+  counted?: boolean;
   nativeOwner?: NativeAtomicSnapshotTarget;
   lease?: SnapshotLease;
   stock?: StockPaneSnapshot;
@@ -1233,11 +1250,15 @@ export class SessionChannel {
   /**
    * A person asked to retry (#872): the pane's next recovery asks tmux even
    * inside its hold. The failure count is kept, so a failure holds it for the
-   * next, longer time. Nothing for a pane that is not held or not known.
+   * next, longer time. It asks for the whole history again too (#1067),
+   * unless the smaller captures are still being tried: on a machine that is
+   * always late, each retry would otherwise start over and none would open.
    */
   liftRecoveryHold(semanticPaneId: string): void {
     const pane = this.panesBySemantic.get(semanticPaneId);
-    if (pane) pane.recoveryHoldUntilMs = 0;
+    if (!pane) return;
+    pane.recoveryHoldUntilMs = 0;
+    if (!pane.captureReducing) pane.captureHistoryRows = null;
   }
 
   subscribePane(
@@ -1261,6 +1282,8 @@ export class SessionChannel {
     };
     sub.feed.abortCurrent();
     pane.subs.add(sub);
+    if (pane.captureHistoryRows !== null && this.recoveryNowMs() >= pane.fullCaptureAtMs)
+      pane.captureHistoryRows = null;
     // A paused pane gains an unfrozen watcher: release the park before the
     // seed so the capture reflects a flowing pane.
     const recoveryReason = this.ledger.isRequested(pane.runtimeId)
@@ -2867,6 +2890,7 @@ export class SessionChannel {
       lease.wireNonce = nonce;
       this.observedPaused.delete(pane.runtimeId);
       const askedRows = pane.captureHistoryRows;
+      recovery.askedHistoryRows = askedRows;
       const armed = this.io.armAtomicPaneSnapshotCollector!(
         {
           nonce,
@@ -2888,7 +2912,7 @@ export class SessionChannel {
               replyBytes > RECOVERY_CAPTURE_MAX_BYTES &&
               pane.captureHistoryRows === askedRows
             )
-              this.captureLessOf(pane);
+              this.captureLessOf(pane, recovery);
             this.releaseSnapshotLease(lease);
           },
           onProgress: (progress) => this.noteAtomicCollectorProgress(recovery, nonce, progress),
@@ -3078,6 +3102,8 @@ export class SessionChannel {
     recovery.retired = true;
     // Its hold, if it had one, ended before this recovery could start.
     pane.failedRecoveries = 0;
+    pane.captureReducing = false;
+    if (recovery.askedHistoryRows === null) pane.fullCaptureWaitMs = FULL_CAPTURE_RETRY_BASE_MS;
     this.ledger.noteContinued(recovery.runtimeId);
     if (recovery.reason === "requested") this.ledger.clearRequest(recovery.runtimeId);
     for (const sub of pane.subs) {
@@ -3094,15 +3120,37 @@ export class SessionChannel {
     if (recovery.lease) this.retireSnapshotLease(recovery.lease);
   }
 
+  /**
+   * tmux told the pane's history size. Trimming drops a tenth; less than half
+   * is a clear, perhaps with output right after it: what is left may fit.
+   */
+  private noteHistorySize(pane: PaneRecord, size: number): void {
+    if (size < (pane.historySize ?? 0) / 2) {
+      pane.captureHistoryRows = null;
+      pane.captureReducing = false;
+      pane.fullCaptureWaitMs = FULL_CAPTURE_RETRY_BASE_MS;
+    }
+    pane.historySize = size;
+  }
+
   /** A capture was too large: ask for less, or say so when there is no less. */
-  private captureLessOf(pane: PaneRecord): void {
+  private captureLessOf(pane: PaneRecord, recovery: RecoveryRecord): void {
     if (pane.captureHistoryRows === 0) {
       pane.heldWhy = "too-large";
+      pane.captureReducing = false;
       return;
     }
-    // Failures to capture more say nothing about the next try.
-    pane.failedRecoveries = 0;
-    pane.recoveryHoldUntilMs = 0;
+    // That this capture failed says nothing about the next, smaller one.
+    if (recovery.counted) {
+      recovery.counted = false;
+      pane.failedRecoveries = Math.max(0, pane.failedRecoveries - 1);
+      pane.recoveryHoldUntilMs = 0;
+    }
+    if (pane.captureHistoryRows === null) {
+      pane.fullCaptureAtMs = this.recoveryNowMs() + pane.fullCaptureWaitMs;
+      pane.fullCaptureWaitMs = Math.min(FULL_CAPTURE_RETRY_MAX_MS, pane.fullCaptureWaitMs * 2);
+    }
+    pane.captureReducing = true;
     pane.captureHistoryRows =
       pane.captureHistoryRows === null
         ? Math.min(RECOVERY_REDUCED_HISTORY_ROWS, this.opts.historyLines ?? Infinity)
@@ -3113,10 +3161,11 @@ export class SessionChannel {
   private captureWasTooLarge(pane: PaneRecord, recovery: RecoveryRecord): void {
     if (this.recoveryPane(recovery) !== pane) return;
     if (pane.captureHistoryRows === 0) {
+      pane.captureReducing = false;
       this.failRecovery(recovery, "command-error");
       return;
     }
-    this.captureLessOf(pane);
+    this.captureLessOf(pane, recovery);
     // The rest of the large reply passes first, however long that takes: the
     // smaller capture gets its own time, from when it can start.
     recovery.cancelNoProgressDeadline?.();
@@ -3143,6 +3192,7 @@ export class SessionChannel {
     // A refusal is not another failure: it must not lengthen its own hold.
     if (failureReason !== "held-after-failures") {
       pane.failedRecoveries += 1;
+      recovery.counted = true;
       pane.heldWhy =
         recovery.collectorFailureReason === "capture-byte-cap" ||
         recovery.collectorFailureReason === "capture-line-cap"
@@ -3231,7 +3281,8 @@ export class SessionChannel {
   private observeSnapshotMetadata(pane: PaneRecord, cursorLine: string): void {
     const fields = cursorLine.trim().split(/\s+/);
     const historySize = Number(fields[14]);
-    if (Number.isSafeInteger(historySize) && historySize >= 0) pane.historySize = historySize;
+    if (Number.isSafeInteger(historySize) && historySize >= 0)
+      this.noteHistorySize(pane, historySize);
     const value = fields[22];
     pane.scrollOnClear = value === "0" || value === "1" ? value === "1" : undefined;
   }
@@ -3294,14 +3345,13 @@ export class SessionChannel {
         const size = Number(history[2]);
         if (pane && Number.isSafeInteger(size)) {
           const cleared = size === 0 && (pane.historySize ?? 0) > 0;
-          pane.historySize = size;
+          this.noteHistorySize(pane, size);
           // A cleared history is a new pane to capture: what made its
           // recoveries fail may be gone, so it is asked again at once (#872).
           // tmux trimming a full history drops only a tenth and keeps the hold.
           if (cleared) {
             pane.failedRecoveries = 0;
             pane.recoveryHoldUntilMs = 0;
-            pane.captureHistoryRows = null;
           }
           // A quiet native clear writes no PTY bytes. Reuse the ordered seed path.
           if (cleared && !this.recoveries.has(pane.runtimeId)) {
@@ -4566,6 +4616,9 @@ export class SessionChannel {
         failedRecoveries: 0,
         recoveryHoldUntilMs: 0,
         captureHistoryRows: null,
+        captureReducing: false,
+        fullCaptureAtMs: 0,
+        fullCaptureWaitMs: FULL_CAPTURE_RETRY_BASE_MS,
         heldWhy: "failed",
       };
       this.panesByRuntime.set(record.runtimeId, record);

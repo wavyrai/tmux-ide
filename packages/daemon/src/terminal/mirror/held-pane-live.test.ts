@@ -168,13 +168,18 @@ describe("a pane whose screen is over the size cap", () => {
         expect(hold!.retryInMs).toBeGreaterThan(0);
 
         // A person's retry asks tmux inside the hold; each failure doubles it.
-        for (let retry = 0; retry < 3; retry += 1) {
+        // Late captures say only one at a time that they are too large, so there
+        // it takes more retries until the smallest one fails again.
+        let longest = 0;
+        for (const from = performance.now(); longest <= 8_000; ) {
+          expect(performance.now() - from).toBeLessThan(60_000);
           service.liftRecoveryHolds("wide", [pane]);
           expect(await open()).toBe("Error: Native terminal recovery failed");
+          const longer = await open();
+          if (longer instanceof MirrorPaneHeldError)
+            longest = Math.max(longest, longer.hold.retryInMs);
+          else expect(longer).toBe("Error: Native terminal recovery failed");
         }
-        const longer = await open();
-        expect(longer).toBeInstanceOf(MirrorPaneHeldError);
-        expect((longer as MirrorPaneHeldError).hold.retryInMs).toBeGreaterThan(8_000);
 
         // clear-history: the pane opens long before that 16 s hold ends.
         ImpatientChannel.late = 0;

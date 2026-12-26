@@ -35086,7 +35086,7 @@ function defaultMirrorPaneId() {
 function defaultMirrorWindowId() {
   return `window.mirror.${randomBytes3(8).toString("hex")}`;
 }
-var TMUX_SERVER_HOSTNAME, STRUCTURAL_NOTIFICATIONS, NATIVE_CLIENT_NOTIFICATIONS, NATIVE_CLIENT_SUBSCRIPTION, AGENT_STATE_SUBSCRIPTION, SYNC_DEBOUNCE_MS, DISPLAY_NAME_SYNC_INTERVAL_MS, RECOVERY_COMMAND_DEADLINE_MS, RECOVERY_NO_PROGRESS_DEADLINE_MS, RECOVERY_ABSOLUTE_DEADLINE_MS, RECOVERY_MAX_ATTEMPTS, LAYOUT_HOLD_PANE_MAX_BYTES, LAYOUT_HOLD_PANE_MAX_RECORDS, RECOVERY_HOLD_AFTER_FAILURES, RECOVERY_HOLD_BASE_MS, RECOVERY_HOLD_MAX_MS, MAX_QUEUED_SNAPSHOTS, RECOVERY_CAPTURE_MAX_BYTES, RECOVERY_CAPTURE_MAX_LINES, RECOVERY_CURSOR_MAX_BYTES, RECOVERY_REDUCED_HISTORY_ROWS, NATIVE_SEED_FALLBACK_COLS, NATIVE_HISTORY_PIECE_LIMITS, RECOVERY_CURSOR_PROBE_FORMAT, FAILED_RESEED_RESULT, SplitLayoutPublicationPending, SessionChannel;
+var TMUX_SERVER_HOSTNAME, STRUCTURAL_NOTIFICATIONS, NATIVE_CLIENT_NOTIFICATIONS, NATIVE_CLIENT_SUBSCRIPTION, AGENT_STATE_SUBSCRIPTION, SYNC_DEBOUNCE_MS, DISPLAY_NAME_SYNC_INTERVAL_MS, RECOVERY_COMMAND_DEADLINE_MS, RECOVERY_NO_PROGRESS_DEADLINE_MS, RECOVERY_ABSOLUTE_DEADLINE_MS, RECOVERY_MAX_ATTEMPTS, LAYOUT_HOLD_PANE_MAX_BYTES, LAYOUT_HOLD_PANE_MAX_RECORDS, RECOVERY_HOLD_AFTER_FAILURES, RECOVERY_HOLD_BASE_MS, RECOVERY_HOLD_MAX_MS, MAX_QUEUED_SNAPSHOTS, RECOVERY_CAPTURE_MAX_BYTES, RECOVERY_CAPTURE_MAX_LINES, RECOVERY_CURSOR_MAX_BYTES, RECOVERY_REDUCED_HISTORY_ROWS, FULL_CAPTURE_RETRY_BASE_MS, FULL_CAPTURE_RETRY_MAX_MS, NATIVE_SEED_FALLBACK_COLS, NATIVE_HISTORY_PIECE_LIMITS, RECOVERY_CURSOR_PROBE_FORMAT, FAILED_RESEED_RESULT, SplitLayoutPublicationPending, SessionChannel;
 var init_session_channel = __esm({
   "packages/daemon/src/terminal/mirror/session-channel.ts"() {
     "use strict";
@@ -35147,6 +35147,8 @@ var init_session_channel = __esm({
     RECOVERY_CAPTURE_MAX_LINES = RECOVERY_CAPTURE_MAX_BYTES / 64;
     RECOVERY_CURSOR_MAX_BYTES = 1024;
     RECOVERY_REDUCED_HISTORY_ROWS = 256;
+    FULL_CAPTURE_RETRY_BASE_MS = 6e4;
+    FULL_CAPTURE_RETRY_MAX_MS = 16 * 6e4;
     NATIVE_SEED_FALLBACK_COLS = 512;
     NATIVE_HISTORY_PIECE_LIMITS = {
       maxBytes: RECOVERY_CAPTURE_MAX_BYTES,
@@ -35686,11 +35688,15 @@ var init_session_channel = __esm({
       /**
        * A person asked to retry (#872): the pane's next recovery asks tmux even
        * inside its hold. The failure count is kept, so a failure holds it for the
-       * next, longer time. Nothing for a pane that is not held or not known.
+       * next, longer time. It asks for the whole history again too (#1067),
+       * unless the smaller captures are still being tried: on a machine that is
+       * always late, each retry would otherwise start over and none would open.
        */
       liftRecoveryHold(semanticPaneId3) {
         const pane = this.panesBySemantic.get(semanticPaneId3);
-        if (pane) pane.recoveryHoldUntilMs = 0;
+        if (!pane) return;
+        pane.recoveryHoldUntilMs = 0;
+        if (!pane.captureReducing) pane.captureHistoryRows = null;
       }
       subscribePane(semanticPaneId3, onEvent, onLayout, nativeBootstrap = false) {
         const pane = this.panesBySemantic.get(semanticPaneId3);
@@ -35708,6 +35714,8 @@ var init_session_channel = __esm({
         };
         sub.feed.abortCurrent();
         pane.subs.add(sub);
+        if (pane.captureHistoryRows !== null && this.recoveryNowMs() >= pane.fullCaptureAtMs)
+          pane.captureHistoryRows = null;
         const recoveryReason = this.ledger.isRequested(pane.runtimeId) ? "requested" : this.ledger.isBackpressured(pane.runtimeId) ? "backpressure" : null;
         if (recoveryReason)
           this.beginRecovery(
@@ -36959,6 +36967,7 @@ var init_session_channel = __esm({
           lease.wireNonce = nonce;
           this.observedPaused.delete(pane.runtimeId);
           const askedRows = pane.captureHistoryRows;
+          recovery.askedHistoryRows = askedRows;
           const armed = this.io.armAtomicPaneSnapshotCollector(
             {
               nonce,
@@ -36975,7 +36984,7 @@ var init_session_channel = __esm({
                   return;
                 }
                 if (reason === "fence" && replyBytes > RECOVERY_CAPTURE_MAX_BYTES && pane.captureHistoryRows === askedRows)
-                  this.captureLessOf(pane);
+                  this.captureLessOf(pane, recovery);
                 this.releaseSnapshotLease(lease);
               },
               onProgress: (progress) => this.noteAtomicCollectorProgress(recovery, nonce, progress),
@@ -37140,6 +37149,8 @@ var init_session_channel = __esm({
         this.recoveries.delete(recovery.runtimeId);
         recovery.retired = true;
         pane.failedRecoveries = 0;
+        pane.captureReducing = false;
+        if (recovery.askedHistoryRows === null) pane.fullCaptureWaitMs = FULL_CAPTURE_RETRY_BASE_MS;
         this.ledger.noteContinued(recovery.runtimeId);
         if (recovery.reason === "requested") this.ledger.clearRequest(recovery.runtimeId);
         for (const sub of pane.subs) {
@@ -37154,24 +37165,46 @@ var init_session_channel = __esm({
         this.observeRecovery(pane, recovery, "converged", null);
         if (recovery.lease) this.retireSnapshotLease(recovery.lease);
       }
+      /**
+       * tmux told the pane's history size. Trimming drops a tenth; less than half
+       * is a clear, perhaps with output right after it: what is left may fit.
+       */
+      noteHistorySize(pane, size) {
+        if (size < (pane.historySize ?? 0) / 2) {
+          pane.captureHistoryRows = null;
+          pane.captureReducing = false;
+          pane.fullCaptureWaitMs = FULL_CAPTURE_RETRY_BASE_MS;
+        }
+        pane.historySize = size;
+      }
       /** A capture was too large: ask for less, or say so when there is no less. */
-      captureLessOf(pane) {
+      captureLessOf(pane, recovery) {
         if (pane.captureHistoryRows === 0) {
           pane.heldWhy = "too-large";
+          pane.captureReducing = false;
           return;
         }
-        pane.failedRecoveries = 0;
-        pane.recoveryHoldUntilMs = 0;
+        if (recovery.counted) {
+          recovery.counted = false;
+          pane.failedRecoveries = Math.max(0, pane.failedRecoveries - 1);
+          pane.recoveryHoldUntilMs = 0;
+        }
+        if (pane.captureHistoryRows === null) {
+          pane.fullCaptureAtMs = this.recoveryNowMs() + pane.fullCaptureWaitMs;
+          pane.fullCaptureWaitMs = Math.min(FULL_CAPTURE_RETRY_MAX_MS, pane.fullCaptureWaitMs * 2);
+        }
+        pane.captureReducing = true;
         pane.captureHistoryRows = pane.captureHistoryRows === null ? Math.min(RECOVERY_REDUCED_HISTORY_ROWS, this.opts.historyLines ?? Infinity) : 0;
       }
       /** The next try asks for less; a screen too large on its own fails the pane. */
       captureWasTooLarge(pane, recovery) {
         if (this.recoveryPane(recovery) !== pane) return;
         if (pane.captureHistoryRows === 0) {
+          pane.captureReducing = false;
           this.failRecovery(recovery, "command-error");
           return;
         }
-        this.captureLessOf(pane);
+        this.captureLessOf(pane, recovery);
         recovery.cancelNoProgressDeadline?.();
         recovery.cancelNoProgressDeadline = null;
         recovery.cancelAbsoluteDeadline?.();
@@ -37187,6 +37220,7 @@ var init_session_channel = __esm({
         if (!pane) return;
         if (failureReason !== "held-after-failures") {
           pane.failedRecoveries += 1;
+          recovery.counted = true;
           pane.heldWhy = recovery.collectorFailureReason === "capture-byte-cap" || recovery.collectorFailureReason === "capture-line-cap" ? "too-large" : "failed";
           const repeats = pane.failedRecoveries - RECOVERY_HOLD_AFTER_FAILURES;
           if (repeats >= 0)
@@ -37252,7 +37286,8 @@ var init_session_channel = __esm({
       observeSnapshotMetadata(pane, cursorLine) {
         const fields = cursorLine.trim().split(/\s+/);
         const historySize = Number(fields[14]);
-        if (Number.isSafeInteger(historySize) && historySize >= 0) pane.historySize = historySize;
+        if (Number.isSafeInteger(historySize) && historySize >= 0)
+          this.noteHistorySize(pane, historySize);
         const value = fields[22];
         pane.scrollOnClear = value === "0" || value === "1" ? value === "1" : void 0;
       }
@@ -37294,11 +37329,10 @@ var init_session_channel = __esm({
             const size = Number(history[2]);
             if (pane && Number.isSafeInteger(size)) {
               const cleared = size === 0 && (pane.historySize ?? 0) > 0;
-              pane.historySize = size;
+              this.noteHistorySize(pane, size);
               if (cleared) {
                 pane.failedRecoveries = 0;
                 pane.recoveryHoldUntilMs = 0;
-                pane.captureHistoryRows = null;
               }
               if (cleared && !this.recoveries.has(pane.runtimeId)) {
                 for (const sub of pane.subs)
@@ -38247,6 +38281,9 @@ var init_session_channel = __esm({
             failedRecoveries: 0,
             recoveryHoldUntilMs: 0,
             captureHistoryRows: null,
+            captureReducing: false,
+            fullCaptureAtMs: 0,
+            fullCaptureWaitMs: FULL_CAPTURE_RETRY_BASE_MS,
             heldWhy: "failed"
           };
           this.panesByRuntime.set(record2.runtimeId, record2);
@@ -44651,6 +44688,8 @@ var init_control_channel = __esm({
       inReply = false;
       currentReplyNum = null;
       currentReplyFlags = null;
+      /** What followed `%begin `: the same text ends the block. */
+      currentReplyGuard = "";
       /** The greeting is the sole flags=0 block that belongs to pending work.
        *  Subsequent flags=0 blocks are tmux hook command results, emitted on the
        *  initiating control client but not caused by an input line. */
@@ -44789,18 +44828,18 @@ var init_control_channel = __esm({
         collector.captureLines.length = 0;
         collector.ansiCaptureLines.length = 0;
         collector.cursorLine = null;
-        collector.totalBytes = 0;
-        collector.totalLines = 0;
         collector.spec.onSettled(result2);
         return true;
       }
       /**
-       * tmux ends a block with the number and flags it began with. A captured row
-       * can read like the end of another block; it is a row, not an end.
+       * tmux ends a block with the time, number and flags it began with. A
+       * captured row can read like the end of another block; it is a row, not an
+       * end. The number alone is no proof: a program can print them all.
        */
       parse(line) {
         const event = parseControlLine(line, this.inReply);
-        return this.inReply && (event.kind === "end" || event.kind === "error") && (event.num !== this.currentReplyNum || event.flags !== this.currentReplyFlags) ? { kind: "reply-line", line } : event;
+        if (event.kind === "begin") this.currentReplyGuard = line.slice("%begin ".length);
+        return this.inReply && (event.kind === "end" || event.kind === "error") && line.slice(line.indexOf(" ") + 1) !== this.currentReplyGuard ? { kind: "reply-line", line } : event;
       }
       /** Stop a capture at its cap: the rest is dropped as it arrives. */
       overflowAtomicCollector(collector, reason) {
@@ -44811,7 +44850,7 @@ var init_control_channel = __esm({
       get receivedBytes() {
         return this.received;
       }
-      /** Bytes of the retired collector's own reply, dropped so far. */
+      /** Bytes of the retired collector's own reply so far, those it had kept included. */
       get retiredReplyBytes() {
         return this.atomicCollector?.retired ? this.atomicCollector.totalBytes : 0;
       }
