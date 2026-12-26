@@ -542,3 +542,43 @@ fn the_words_after_a_title_give_way_to_the_more_button(cx: &mut TestAppContext) 
     cx.update(|window, cx| window.draw(cx).clear(cx));
     assert_eq!(last_end(" · Claude"), Some(Some(more.left())));
 }
+
+/// A title that is whole at rest but goes under the … button is in the row's
+/// tooltip, and one that never fades has none.
+#[gpui::test]
+fn a_title_that_fades_only_on_hover_is_in_the_tooltip(cx: &mut TestAppContext) {
+    use crate::tmux_snapshot::faded::last;
+    let (sender, _receiver) = mpsc::sync_channel(64);
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        let mut view = menu_view(window, cx, sender);
+        view.browser_state.panes = vec![choice("pane-a", "a shell with a title that just fits")];
+        view.sidebar_resize.set_width(lattice::size::SIDEBAR_MAX);
+        view
+    });
+    cx.simulate_resize(size(px(900.), px(400.)));
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    let title = cx.debug_bounds("tmux-sidebar-title-1").unwrap();
+    let label = cx.debug_bounds("tmux-sidebar-label-1").unwrap();
+    let spare = f32::from(label.right() - title.right());
+    let fits = lattice::size::SIDEBAR_MAX - spare.floor();
+    assert!(fits > lattice::size::SIDEBAR_MIN, "{fits}");
+    for (width, told) in [(fits, true), (fits + pane_row::MORE_ROOM, false)] {
+        view.update(cx, |view, cx| {
+            view.sidebar_resize.set_width(width);
+            cx.notify();
+        });
+        cx.simulate_mouse_move(point(px(800.), px(300.)), None, Modifiers::default());
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let row = cx.debug_bounds("tmux-sidebar-pane:pane-a").unwrap();
+        let title = cx.debug_bounds("tmux-sidebar-title-1").unwrap();
+        assert!(title.right() <= row.right() - px(lattice::GAP), "{width}");
+        assert_eq!(last("a shell with a title that just fits"), Some(false));
+        cx.simulate_mouse_move(title.center(), None, Modifiers::default());
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(1));
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let shows = cx.debug_bounds("tmux-full-text-tooltip").is_some();
+        assert_eq!(shows, told, "{width}");
+    }
+}

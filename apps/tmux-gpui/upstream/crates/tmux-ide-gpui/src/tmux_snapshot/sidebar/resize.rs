@@ -145,14 +145,15 @@ impl SnapshotView {
     }
 
     /// Ends a drag whose handle is gone, and its listeners with it: no
-    /// mouse-up will. The width asked for stays.
-    pub(in crate::tmux_snapshot) fn drop_sidebar_edge(&mut self) {
-        self.sidebar_resize.grab = None;
+    /// mouse-up will. The width asked for stays and is saved.
+    pub(in crate::tmux_snapshot) fn drop_sidebar_edge(&mut self, cx: &mut Context<Self>) {
+        if self.sidebar_resize.grab.take().is_some() {
+            self.save_sidebar_width(cx);
+        }
     }
 
     pub(in crate::tmux_snapshot) fn release_sidebar_edge(&mut self, cx: &mut Context<Self>) {
-        self.sidebar_resize.grab = None;
-        self.save_sidebar_width(cx);
+        self.drop_sidebar_edge(cx);
         cx.notify();
     }
 

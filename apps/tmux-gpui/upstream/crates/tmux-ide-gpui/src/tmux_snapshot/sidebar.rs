@@ -249,7 +249,7 @@ pub(super) fn render_row(
         .pane
         .is_some()
         .then(|| Cover::new(px(pane_row::MORE_ROOM), row.keyboard));
-    let line = |words: KindWords, ink, keep| kind_words::Line {
+    let line = |words: Option<KindWords>, ink, keep| kind_words::Line {
         index,
         name: row.label.clone(),
         words,
@@ -259,16 +259,16 @@ pub(super) fn render_row(
         cover: cover.clone(),
     };
     let line = match (&row.words, &row.aside) {
-        (Some(words), _) => Some(line(words.clone(), Some(rgb(muted)), false)),
-        (None, Some(aside)) => Some(line(
-            KindWords {
+        (Some(words), _) => line(Some(words.clone()), Some(rgb(muted)), false),
+        (None, Some(aside)) => line(
+            Some(KindWords {
                 full: aside.clone(),
                 short: None,
-            },
+            }),
             None,
             true,
-        )),
-        (None, None) => None,
+        ),
+        (None, None) => line(None, None, false),
     };
     let fade = bezel_motion::Fade::new(painter, format!("sidebar-row-{index}"));
     let mut element = div()
@@ -329,9 +329,9 @@ pub(super) fn render_row(
                 .flex()
                 .flex_col()
                 .overflow_hidden()
-                .map(|l| match line.filter(|_| one_line) {
-                    Some(line) => l.h_full().child(line.render().size_full()),
-                    None => l.child(faded(
+                .map(|l| match one_line {
+                    true => l.h_full().child(line.render().size_full()),
+                    false => l.child(faded(
                         row.label.clone().into(),
                         cover.clone(),
                         div()

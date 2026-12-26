@@ -218,10 +218,8 @@ fn a_drag_that_loses_its_mouse_up_ends_and_tmux_is_resized_again(cx: &mut TestAp
         cx.simulate_mouse_up(held, MouseButton::Left, Modifiers::default());
         cx.run_until_parked();
         assert!(!dragging(cx), "{lost:?}");
-        // The width asked for is kept, and a release that was seen or that
-        // happened elsewhere writes it.
-        let saved = matches!(lost, Lost::Focus | Lost::Session);
-        assert_eq!(folder.file().exists(), saved, "{lost:?}");
+        // The width asked for is kept and saved, however the drag ended.
+        assert_eq!(Resize::load(Some(folder.file())).width, 320., "{lost:?}");
         match lost {
             Lost::Hidden => cx.simulate_keystrokes("f10"),
             Lost::NarrowHome => view.update(cx, |view, cx| {

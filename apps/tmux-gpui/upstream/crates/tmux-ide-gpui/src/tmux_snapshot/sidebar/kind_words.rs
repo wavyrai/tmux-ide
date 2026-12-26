@@ -84,16 +84,17 @@ fn drawn(words: &str) -> String {
     format!(" · {words}")
 }
 
-/// What a row's line says: its name, then words after a "·".
+/// What a row's line says: its name, then any words after a "·".
 pub(super) struct Line {
     pub index: usize,
     pub name: String,
-    pub words: KindWords,
+    pub words: Option<KindWords>,
     /// The words' own ink, when it isn't the name's.
     pub ink: Option<Rgba>,
     /// The words stay however narrow the row: that a project is away.
     pub keep: bool,
-    /// Whether what is cut shows in this line's own tooltip.
+    /// Whether what is cut, or goes under `cover`, shows in this line's own
+    /// tooltip.
     pub tip: bool,
     /// What shows over the row's end at times.
     pub cover: Option<Cover>,
@@ -106,7 +107,7 @@ impl Line {
     pub(super) fn render(self) -> Canvas<AnyElement> {
         canvas(
             move |bounds, window, cx| {
-                let mut line = self.choose(bounds.size, window);
+                let mut line = self.choose(bounds, window);
                 line.prepaint_as_root(bounds.origin, bounds.size.into(), window, cx);
                 line
             },
@@ -114,7 +115,8 @@ impl Line {
         )
     }
 
-    fn choose(self, room: Size<Pixels>, window: &Window) -> AnyElement {
+    fn choose(self, bounds: Bounds<Pixels>, window: &Window) -> AnyElement {
+        let room = bounds.size;
         let Self {
             index, name, words, ..
         } = self;
@@ -127,24 +129,22 @@ impl Line {
         let whole = cut::width(&name, &style, window);
         let least: String = name.chars().take(NAME_KEEPS).collect();
         let least = cut::width(&least, &style, window);
-        let shown = if self.keep {
-            Shown::Full
-        } else {
-            fit(
-                room.width,
-                whole,
-                after(&words.full),
-                words.short.map(after),
-            )
-        };
-        let shown = match shown {
-            Shown::Full => Some(words.full.as_str()),
-            Shown::Short => words.short,
-            Shown::Nothing => None,
-        };
-        let left = (room.width - shown.map_or(px(0.), after)).max(least.min(room.width));
-        let is_cut = whole > left || shown != Some(words.full.as_str());
-        let told = format!("{name}{}", drawn(&words.full));
+        let full = words.as_ref().map(|words| words.full.as_str());
+        let shown = words.as_ref().and_then(|words| {
+            let short = words.short.map(after);
+            match fit(room.width, whole, after(&words.full), short) {
+                _ if self.keep => full,
+                Shown::Full => full,
+                Shown::Short => words.short,
+                Shown::Nothing => None,
+            }
+        });
+        let beside = shown.map_or(px(0.), after);
+        let left = (room.width - beside).max(least.min(room.width));
+        let end = bounds.left() + whole.min(left) + beside;
+        let covered = (self.cover.as_ref().and_then(Cover::start)).is_some_and(|start| end > start);
+        let is_cut = whole > left || shown != full || covered;
+        let told = format!("{name}{}", full.map(drawn).unwrap_or_default());
         div()
             .id(("sidebar-kind-words", index))
             .w(room.width)

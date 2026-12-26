@@ -40,11 +40,16 @@ impl Cover {
         .absolute()
         .inset_0()
     }
+    /// Where it starts when it shows, once the row is laid out.
+    pub(super) fn start(&self) -> Option<Pixels> {
+        let row = self.row.borrow();
+        row.as_ref().map(|row| row.bounds.right() - self.width)
+    }
     /// Where it starts, while it shows.
     fn left(&self, window: &Window) -> Option<Pixels> {
-        let row = self.row.borrow();
-        let row = row.as_ref()?;
-        (self.always || row.is_hovered(window)).then(|| row.bounds.right() - self.width)
+        let shows =
+            self.always || (self.row.borrow().as_ref()).is_some_and(|row| row.is_hovered(window));
+        self.start().filter(|_| shows)
     }
 }
 
