@@ -298,6 +298,54 @@ describe("a program that prints the end of an ordinary reply", () => {
     expect(exits).toEqual([]);
   }, 30_000);
 
+  it("keeps the channel open when six panes flood and a hook waits", async () => {
+    const go = join(root, "go");
+    const flood = `until [ -e '${go}' ]; do sleep 0.05; done; exec yes 'a line of a flood'`;
+    for (let pane = 0; pane < 6; pane++) {
+      tmux("split-window", "-t", "work", flood);
+      tmux("select-layout", "-t", "work", "tiled");
+    }
+    await vi.waitFor(async () =>
+      expect((await service.describeSession("work")).panes).toHaveLength(7),
+    );
+    const { panes } = await service.describeSession("work");
+    const viewers = await Promise.all(
+      panes.slice(1).map(async ({ semanticPaneId }) => {
+        const seen = { seeded: false, bytes: 0, refused: 0, cuts: 0 };
+        const subscription = await service.subscribe({
+          session: "work",
+          semanticPaneId,
+          nativeBootstrap: false,
+          onEvent: (event) => {
+            if (event.type === "seed") seen.seeded = true;
+            if (event.type === "delta") seen.bytes += event.data.byteLength;
+            if (event.type !== "cut") return;
+            if (event.cut) seen.cuts += 1;
+            else if (event.unavailable) seen.refused += 1;
+          },
+        });
+        return { seen, subscription };
+      }),
+    );
+    await vi.waitFor(() => expect(viewers.every(({ seen }) => seen.seeded)).toBe(true));
+    tmux("set-hook", "-g", "after-capture-pane", "run-shell 'sleep 1'");
+    for (const { seen } of viewers) seen.bytes = 0;
+    writeFileSync(go, "");
+    // Longer than the hook's answer is remembered, so tmux is asked again.
+    const until = performance.now() + 7_000;
+    while (performance.now() < until && exits.length === 0) {
+      for (const { subscription } of viewers) subscription.requestStreamCut!(1_000);
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    }
+    expect(exits).toEqual([]);
+    expect(BlindChannel.texts).toBe(0);
+    for (const { seen } of viewers) {
+      expect(seen.bytes).toBeGreaterThan(0);
+      expect(seen.refused).toBeGreaterThan(0);
+      expect(seen.cuts).toBe(0);
+    }
+  }, 60_000);
+
   it("closes the channel once for a hook that never returns, and does not try again", async () => {
     BlindChannel.blind = true;
     const first = await open();

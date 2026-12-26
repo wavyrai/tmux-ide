@@ -35271,13 +35271,13 @@ var init_unviewed_panes = __esm({
 
 // packages/daemon/src/terminal/mirror/capture-hook.ts
 function hookMayWait(hook) {
-  return /\b(?:run-shell|command-prompt|confirm-before|display-panes)\b(?! -[a-zA-Z]*b)/u.test(hook) || /\bif-shell\b(?! -[a-zA-Z]*[bF])/u.test(hook) || /\bwait-for\b(?! -[SU])/u.test(hook) || /\b(?:source-file|load-buffer|save-buffer)\b/u.test(hook);
+  return /\b(?:run-shell|command-prompt|confirm-before|display-panes)\b(?! -[a-zA-Z]*b)/u.test(hook) || /\bif-shell\b(?! -[a-zA-Z]*[bF])/u.test(hook) || /\bwait-for\b(?! -[SU])/u.test(hook) || /\b(?:source-file|load-buffer|save-buffer|display-popup|display-menu)\b/u.test(hook);
 }
 var CAPTURE_HOOK_FORMAT, HOOK_WAITS_MS, READ_STUCK_MS;
 var init_capture_hook = __esm({
   "packages/daemon/src/terminal/mirror/capture-hook.ts"() {
     "use strict";
-    CAPTURE_HOOK_FORMAT = "#{after-capture-pane}";
+    CAPTURE_HOOK_FORMAT = "#{after-capture-pane} #{command-error}";
     HOOK_WAITS_MS = 5e3;
     READ_STUCK_MS = 10 * 6e4;
   }
@@ -35894,6 +35894,7 @@ var init_session_channel = __esm({
     init_live_session_identity();
     init_window_link_authority();
     init_tmux_window_link_guard();
+    init_log();
     init_unviewed_panes();
     init_capture_hook();
     init_drain_watch();
@@ -37070,8 +37071,14 @@ var init_session_channel = __esm({
           { maxBytes: RECOVERY_CAPTURE_MAX_BYTES, maxLines: RECOVERY_CAPTURE_MAX_LINES },
           (reply) => {
             const exact = this.outputOrder.exact(runtimeId, sent);
-            if (!reply.ok && reply.lines[0] === TEXT_REPLY_STUCK)
+            if (!reply.ok && reply.lines[0] === TEXT_REPLY_STUCK) {
               this.textReads.blockedUntilMs = this.recoveryNowMs() + READ_STUCK_MS;
+              logger.warn("terminal-mirror", "a text read got stuck; no more for a while", {
+                session: this.opts.session,
+                pane: runtimeId,
+                blockedMs: READ_STUCK_MS
+              });
+            }
             if (reply.ok) this.clearInternalReadMarkerOption(runtimeId, marker);
             else this.retireInternalReadMarker(runtimeId, marker);
             if (sub.closed || this.disposed) return;

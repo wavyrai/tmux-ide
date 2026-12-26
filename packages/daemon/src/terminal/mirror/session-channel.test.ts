@@ -3916,6 +3916,8 @@ describe("native capture semantic ownership", () => {
     try {
       const from = rig.recoveryClock.nowMs;
       expect(pane.requestStreamCut(10)).toBe(true);
+      // A capture that fails runs the second one before the marker.
+      expect(rig.sim.written.at(-1)).toContain('"#{after-capture-pane} #{command-error}"');
       rig.sim.reply([hook]);
       if (why === "hook") {
         expect(events.at(-1)).toEqual({ type: "cut", cut: null, unavailable: true });
@@ -3926,6 +3928,8 @@ describe("native capture semantic ownership", () => {
       // Until then it does not even ask tmux.
       const written = rig.sim.written.length;
       expect(pane.requestStreamCut(10)).toBe(true);
+      // The caller first notes that it asked.
+      expect(events.filter(({ type }) => type === "cut")).toHaveLength(1);
       await Promise.resolve();
       expect(events.filter(({ type }) => type === "cut")).toHaveLength(2);
       expect(rig.sim.written).toHaveLength(written);
@@ -3936,6 +3940,27 @@ describe("native capture semantic ownership", () => {
       await rig.channel.dispose();
     }
   });
+
+  it.each(["tmux does not answer for the hook", "the pane is frozen meanwhile"])(
+    "answers a cut without reading when %s",
+    async (why) => {
+      const rig = await startedRig();
+      const { events, onEvent } = collect();
+      const pane = rig.channel.subscribePane("pane.alpha", onEvent);
+      completeSeed(rig, ["seed"], "0 0 100 50");
+      const asText = vi.spyOn(rig.sim, "commandListTextInline");
+      try {
+        const refused = why.startsWith("tmux");
+        expect(pane.requestStreamCut(10)).toBe(true);
+        if (!refused) pane.freeze();
+        rig.sim.reply([refused ? "can't find pane" : ""], !refused);
+        expect(events.filter(({ type }) => type === "cut")).toEqual([{ type: "cut", cut: null }]);
+        expect(asText).not.toHaveBeenCalled();
+      } finally {
+        await rig.channel.dispose();
+      }
+    },
+  );
 
   it("rejects capture after its subscription closes while a peer remains live", async () => {
     const rig = await startedRig();

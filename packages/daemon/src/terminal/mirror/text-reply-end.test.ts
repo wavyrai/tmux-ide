@@ -67,6 +67,9 @@ it.each([
   ['if-shell "test -f x" "display-message y"', true],
   ['if-shell -F "#{x}" "run-shell y"', true],
   ["wait-for done", true],
+  // Their -b is a border, not "in the background".
+  ["display-popup -b rounded top", true],
+  ["display-menu -b rounded One 1 kill-pane", true],
   ["source-file ~/x", true],
   ["confirm-before -p sure kill-pane", true],
 ])("hook %j may wait: %s", (hook, waits) => expect(hookMayWait(hook)).toBe(waits));

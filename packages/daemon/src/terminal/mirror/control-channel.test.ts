@@ -1,4 +1,4 @@
-import { TextReplyEnd } from "./text-reply-end.ts";
+import { TEXT_REPLY_STUCK, TextReplyEnd } from "./text-reply-end.ts";
 import { describe, expect, it, vi } from "vitest";
 import { getLogBuffer } from "../../lib/log.ts";
 import {
@@ -1885,5 +1885,40 @@ describe("ordinary replies that hold a pane's text", () => {
       );
     expect(new Set(written).size).toBe(2);
     Reflect.set(channel, "proc", null);
+  });
+
+  it.each([true, false])("are waited for until the marker comes (%s)", (comes) => {
+    vi.useFakeTimers();
+    const onExit = vi.fn();
+    const channel = new MirrorControlChannel({
+      session: "work",
+      handlers: { onOutput: vi.fn(), onNotify: vi.fn(), onExit },
+    });
+    // The process here is not a real one that could be waited for.
+    const dispose = vi.spyOn(channel, "dispose").mockResolvedValue();
+    try {
+      const write = vi.fn();
+      Reflect.set(channel, "proc", { stdin: { writable: true, write } });
+      const core = Reflect.get(channel, "core") as ControlChannelCore;
+      core.push({ kind: "discard" });
+      core.feed("%begin 1 1 0\n%end 1 1 0\n");
+      const reply = vi.fn();
+      const limits = { maxBytes: 4_096, maxLines: 64 };
+      channel.commandListTextInline("one ; two", 2, 1, limits, reply, 0);
+      const sent = /tmux-ide-text-reply-end-v1:[0-9a-f]+/u.exec(String(write.mock.calls[0]![0]))!;
+      core.feed([...probe, `%begin ${GUARD}`, "row", `%end ${GUARD}`, ""].join("\n"));
+      vi.advanceTimersByTime(3_000);
+      expect(reply).not.toHaveBeenCalled();
+      if (comes) core.feed(["%begin 1 50 1", sent[0], "%end 1 50 1", ""].join("\n"));
+      vi.advanceTimersByTime(60_000);
+      expect(reply).toHaveBeenCalledExactlyOnceWith(
+        comes ? { ok: true, lines: ["probe", "row"] } : { ok: false, lines: [TEXT_REPLY_STUCK] },
+      );
+      expect(onExit.mock.calls).toEqual(comes ? [] : [[TEXT_REPLY_STUCK]]);
+      expect(dispose).toHaveBeenCalledTimes(comes ? 0 : 1);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

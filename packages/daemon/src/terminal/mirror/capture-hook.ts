@@ -1,5 +1,5 @@
-/** The commands of the hook that tmux runs after a capture in a pane, as tmux prints them. */
-export const CAPTURE_HOOK_FORMAT = "#{after-capture-pane}";
+/** The hooks that tmux runs after a capture, and after one that fails, as tmux prints them. */
+export const CAPTURE_HOOK_FORMAT = "#{after-capture-pane} #{command-error}";
 
 /**
  * Whether a hook can hold up the commands behind it. tmux prints a hook's
@@ -10,7 +10,7 @@ export function hookMayWait(hook: string): boolean {
     /\b(?:run-shell|command-prompt|confirm-before|display-panes)\b(?! -[a-zA-Z]*b)/u.test(hook) ||
     /\bif-shell\b(?! -[a-zA-Z]*[bF])/u.test(hook) ||
     /\bwait-for\b(?! -[SU])/u.test(hook) ||
-    /\b(?:source-file|load-buffer|save-buffer)\b/u.test(hook)
+    /\b(?:source-file|load-buffer|save-buffer|display-popup|display-menu)\b/u.test(hook)
   );
 }
 

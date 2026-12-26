@@ -116,6 +116,7 @@ import {
   buildNativeWindowLinkPaneSelectGuard,
   classifyNativeWindowLinkGuardResult,
 } from "../../lib/tmux-window-link-guard.ts";
+import { logger } from "../../lib/log.ts";
 import { LeftPanes, pausePanesCommand } from "./unviewed-panes.ts";
 import {
   CAPTURE_HOOK_FORMAT,
@@ -2057,8 +2058,14 @@ export class SessionChannel {
       (reply) => {
         const exact = this.outputOrder.exact(runtimeId, sent);
         // The next channel must not run into the same thing at once.
-        if (!reply.ok && reply.lines[0] === TEXT_REPLY_STUCK)
+        if (!reply.ok && reply.lines[0] === TEXT_REPLY_STUCK) {
           this.textReads.blockedUntilMs = this.recoveryNowMs() + READ_STUCK_MS;
+          logger.warn("terminal-mirror", "a text read got stuck; no more for a while", {
+            session: this.opts.session,
+            pane: runtimeId,
+            blockedMs: READ_STUCK_MS,
+          });
+        }
         if (reply.ok) this.clearInternalReadMarkerOption(runtimeId, marker);
         else this.retireInternalReadMarker(runtimeId, marker);
         if (sub.closed || this.disposed) return;
