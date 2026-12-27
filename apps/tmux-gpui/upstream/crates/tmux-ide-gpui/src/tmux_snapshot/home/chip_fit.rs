@@ -68,7 +68,7 @@ pub(super) fn fit(agents: &[Shown], named: bool, room: Pixels, window: &Window) 
         } else {
             let (words, spins) =
                 agent_indicator::drawn_state(shown.agent, shown.unavailable, shown.last_known);
-            let spinner = agent_indicator::SPINNER + agent_indicator::SPINNER_GAP;
+            let spinner = agent_indicator::SPINNER + agent_indicator::MARK_GAP;
             cut::width(&words, &normal, window) + px(if spins { spinner } else { 0. })
         };
         let gaps = PARTS * if named { 2. } else { 1. };

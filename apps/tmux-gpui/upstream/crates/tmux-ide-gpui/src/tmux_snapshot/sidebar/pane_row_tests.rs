@@ -139,6 +139,10 @@ fn each_state_is_a_word_in_its_own_colour(cx: &mut TestAppContext) {
         });
         let inks = cx.update(|_, cx| cx.global::<design::InkProbes>().0.clone());
         assert_eq!(inks["agent-glyph-Sidebar"], want, "{status}");
+        // As far from a spinner as from a dot.
+        let mark = cx.debug_bounds("state-mark").unwrap();
+        let gap = cx.debug_bounds("state-word").unwrap().left() - mark.right();
+        assert_eq!(gap, px(lattice::TIGHT), "{status}");
     }
 }
 

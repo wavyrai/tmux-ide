@@ -88,9 +88,11 @@ pub(super) fn drawn_state(row: &Row, unavailable: bool, last_known: bool) -> (St
         false => (format!("· {words}"), false),
     }
 }
-/// The spinner's own width, and the room between it and "Working".
-pub(super) const SPINNER: f32 = 16.;
-pub(super) const SPINNER_GAP: f32 = crate::lattice::NUDGE;
+/// The spinner as wide as its dots are drawn: a wider slot would show as a
+/// gap before "Working".
+pub(super) const SPINNER: f32 = 7.;
+/// The room between a state's mark, dot or spinner, and its word.
+pub(super) const MARK_GAP: f32 = crate::lattice::TIGHT;
 /// The permission a waiting chat names (#896).
 pub(super) fn waits_on(row: &Row, unavailable: bool) -> Option<&str> {
     let text = row.chat.as_ref()?.status_text.as_deref()?;
@@ -177,13 +179,24 @@ fn marked(ink: u32, words: impl Into<SharedString>) -> Div {
         .h(px(18.))
         .flex()
         .items_center()
-        .gap(px(crate::lattice::TIGHT))
+        .gap(px(MARK_GAP))
         .text_color(rgb(ink))
         .text_size(px(bezel_theme::TextStyle::Caption.size()))
         .font_weight(FontWeight::SEMIBOLD)
         .whitespace_nowrap()
-        .child(div().flex_none().size(px(5.)).rounded_full().bg(rgb(ink)))
-        .child(words.into())
+        .child(
+            div()
+                .debug_selector(|| "state-mark".into())
+                .flex_none()
+                .size(px(5.))
+                .rounded_full()
+                .bg(rgb(ink)),
+        )
+        .child(
+            div()
+                .debug_selector(|| "state-word".into())
+                .child(words.into()),
+        )
 }
 /// The pill's opaque wash and the ink of its dot and words.
 pub(super) fn attention_pill_colors(theme: &crate::config::Theme, on: Plate) -> (Hsla, u32) {
@@ -348,7 +361,12 @@ impl SnapshotView {
             state
                 .child(self.agent_glyph(row, unavailable, last_known))
                 // Not a flex gap: the tests' probes would each add one.
-                .child(div().ml(px(SPINNER_GAP)).child(words))
+                .child(
+                    div()
+                        .debug_selector(|| "state-word".into())
+                        .ml(px(MARK_GAP))
+                        .child(words),
+                )
                 .into_any_element()
         } else {
             state.child(words).into_any_element()
@@ -417,7 +435,8 @@ impl SnapshotView {
                 .child(self.agent_glyph(row, unavailable, last_known))
                 .children(word.map(|word| {
                     div()
-                        .ml(px(SPINNER_GAP))
+                        .debug_selector(|| "state-word".into())
+                        .ml(px(MARK_GAP))
                         .text_size(px(bezel_theme::TextStyle::Caption.size()))
                         .font_weight(FontWeight::SEMIBOLD)
                         .whitespace_nowrap()
@@ -434,9 +453,11 @@ impl SnapshotView {
         let running =
             animated(row, unavailable) && slots.attached() && self.agent_motion() && !still;
         div()
+            .debug_selector(|| "state-mark".into())
             .relative()
             .w(px(SPINNER))
             .flex_shrink_0()
+            .whitespace_nowrap()
             .child(
                 div()
                     .when(running, |glyph| glyph.text_color(transparent_black()))
