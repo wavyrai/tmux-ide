@@ -15,6 +15,62 @@ import {
 import type { SessionRuntimeTerminalInput } from "@tmux-ide/contracts";
 
 const binary = process.env.TMUX_IDE_BOUNDARY_TEST_BINARY;
+
+/**
+ * What tmux answered and what each pane's recovery did, printed only when the
+ * test fails. In CI run 51929622963 the second registry got no first content
+ * within the wait, and the log did not show whether tmux never answered or the
+ * answer was not accepted.
+ */
+class RecoveryTrace {
+  readonly #startedAt = performance.now();
+  readonly #lines: string[] = [];
+
+  note(text: string): void {
+    this.#lines.push(`+${(performance.now() - this.#startedAt).toFixed(1)}ms ${text}`);
+  }
+
+  /** Every line tmux sends on this channel, and each snapshot request with its result. */
+  watch(label: string, io: MirrorControlChannel): void {
+    const { core } = io as unknown as { core: { feed(chunk: string, at?: number): void } };
+    const feed = core.feed.bind(core);
+    core.feed = (chunk, at) => {
+      for (const line of chunk.split("\n")) if (line) this.note(`${label} < ${line.slice(0, 200)}`);
+      feed(chunk, at);
+    };
+    const arm = io.armAtomicPaneSnapshotCollector.bind(io);
+    io.armAtomicPaneSnapshotCollector = (spec, timeoutMs) => {
+      const name = `${label} ${spec.kind ?? "snapshot"} ${spec.nonce.slice(0, 8)}`;
+      const armed = arm(
+        {
+          ...spec,
+          onSettled: (result) => {
+            const { captureLines, ansiCaptureLines, ...rest } = result;
+            const rows = captureLines.length + (ansiCaptureLines?.length ?? 0);
+            this.note(`${name} settled ${JSON.stringify({ ...rest, rows })}`);
+            spec.onSettled(result);
+          },
+          onDrained: (...args) => {
+            this.note(`${name} drained: ${args[0]}`);
+            spec.onDrained?.(...args);
+          },
+        },
+        timeoutMs,
+      );
+      this.note(`${name} requested, armed=${armed}`);
+      return armed;
+    };
+  }
+
+  print(): void {
+    const kept = this.#lines.slice(-3_000);
+    const left = this.#lines.length - kept.length;
+    console.error(
+      [`tmux lines and pane recovery (${left} earlier lines left out):`, ...kept].join("\n"),
+    );
+  }
+}
+
 it.skipIf(!binary).each(["session", "registry-generation"] as const)(
   "rejects stale input after %s replacement and preserves fresh receiver bytes",
   async (scenario) => {
@@ -46,6 +102,7 @@ it.skipIf(!binary).each(["session", "registry-generation"] as const)(
     const registries: SessionRuntimeRegistry[] = [];
     const authorityEvidence: unknown[] = [];
     const inputCommands: string[] = [];
+    const trace = new RecoveryTrace();
     let mirror: MirrorService | undefined;
     let failure: string | undefined;
     const stamp = "pane.input-replacement";
@@ -85,12 +142,15 @@ it.skipIf(!binary).each(["session", "registry-generation"] as const)(
       await create(0);
       if (scenario === "registry-generation") {
         const buildRegistry = () => {
+          const label = `registry ${registries.length + 1}`;
           const registry = new SessionRuntimeRegistry({
             generation: randomUUID(),
             mirror: {
               executable: binary!,
               socketName: socket,
               configFile: "/dev/null",
+              onFlowRecoveryObserved: (_session, observation) =>
+                trace.note(`${label} recovery ${JSON.stringify(observation)}`),
               createIo: (session, handlers) => {
                 const io = new MirrorControlChannel({
                   executable: binary!,
@@ -99,6 +159,7 @@ it.skipIf(!binary).each(["session", "registry-generation"] as const)(
                   session,
                   handlers,
                 });
+                trace.watch(label, io);
                 const send = io.send.bind(io);
                 io.send = (command, callback) => {
                   if (command.startsWith("send-keys")) inputCommands.push(command);
@@ -116,6 +177,7 @@ it.skipIf(!binary).each(["session", "registry-generation"] as const)(
         let oldSeed = false;
         subscriptions.push(
           await old.subscribe(stamp, (event) => {
+            trace.note(`registry 1 pane event ${event.type}`);
             if (event.type === "seed") oldSeed = true;
           }),
         );
@@ -132,6 +194,7 @@ it.skipIf(!binary).each(["session", "registry-generation"] as const)(
         let freshSeed = false;
         subscriptions.push(
           await fresh.subscribe(stamp, (event) => {
+            trace.note(`registry 2 pane event ${event.type}`);
             if (event.type === "seed") freshSeed = true;
           }),
         );
@@ -198,14 +261,19 @@ it.skipIf(!binary).each(["session", "registry-generation"] as const)(
           executable: binary!,
           socketName: socket,
           configFile: "/dev/null",
-          createIo: (session, handlers) =>
-            new MirrorControlChannel({
+          onFlowRecoveryObserved: (_session, observation) =>
+            trace.note(`mirror recovery ${JSON.stringify(observation)}`),
+          createIo: (session, handlers) => {
+            const io = new MirrorControlChannel({
               executable: binary!,
               socketName: socket,
               configFile: "/dev/null",
               session,
               handlers,
-            }),
+            });
+            trace.watch("mirror", io);
+            return io;
+          },
         });
         await mirror.describeSession("victim");
         let oldSeed = false,
@@ -273,6 +341,11 @@ it.skipIf(!binary).each(["session", "registry-generation"] as const)(
       }
     } catch (error) {
       failure = String(error);
+      trace.note(`FAILED ${failure}`);
+      // The test has failed. Watch on for longer than a recovery may stay
+      // without progress (3 s), to see whether the answer was only late.
+      await new Promise<void>((resolve) => setTimeout(resolve, 4_000));
+      trace.print();
       throw error;
     } finally {
       const cleanupErrors: string[] = [];
