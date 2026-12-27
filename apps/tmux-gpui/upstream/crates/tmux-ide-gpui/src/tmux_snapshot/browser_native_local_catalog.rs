@@ -79,6 +79,9 @@ impl Local {
         self.state.home_phase = HomePhase::Live;
         self.state.session_catalog_complete = true;
         self.cache_catalog();
+        if self.remote_session_catalog()? {
+            return Ok(());
+        }
         self.state.status = self.listed_status().into();
         self.creation_status();
         if !initial
