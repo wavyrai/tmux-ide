@@ -183,6 +183,26 @@ fn home_never_says_terminal_while_the_offer_is_on_its_way(cx: &mut TestAppContex
     }
     owner.shutdown().unwrap();
 }
+/// The first load, before anything is known of this Mac: no advice yet.
+/// A list without this Mac's service gets it.
+#[gpui::test]
+fn home_says_terminal_only_after_it_loaded(cx: &mut TestAppContext) {
+    let daemon = Daemon::start();
+    let (shown, owner) = shown(&daemon, cx);
+    for (home_phase, said) in [(HomePhase::Loading, false), (HomePhase::Live, true)] {
+        let state = State {
+            home_phase,
+            ..State::default()
+        };
+        shown.view.update(shown.cx, |view, cx| {
+            view.apply_browser_state(Some(state), cx)
+        });
+        shown.cx.update(|window, cx| window.draw(cx).clear(cx));
+        let guidance = shown.cx.debug_bounds("home-local-guidance");
+        assert_eq!(guidance.is_some(), said, "{home_phase:?}");
+    }
+    owner.shutdown().unwrap();
+}
 /// After the form was sent, New session is available again once the loop
 /// says how it went: the first session is open, or another offer came.
 #[gpui::test]
