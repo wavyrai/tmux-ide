@@ -67,8 +67,9 @@ fn a_resumed_session_lane_reads_the_rows_again_and_says_nothing() {
     );
     network_watch::simulate_wake();
     local.home_recovery_tick().unwrap();
-    assert!(
-        !local.sources.test_held(),
+    assert_eq!(
+        local.sources.test_releases(),
+        1,
         "the retry did not resume the lane"
     );
     assert_eq!(

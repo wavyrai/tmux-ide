@@ -449,13 +449,20 @@ describe.skipIf(binaries.length === 0).each(binaries)("stock tmux %s", (binary) 
     }
   });
 
-  it("never refuses or misplaces a move across random layouts", async () => {
-    let seed = 20261104;
-    const random = (limit: number) => {
-      seed = (seed * 1103515245 + 12345) & 0x7fffffff;
-      return seed % limit;
-    };
-    for (const status of ["off", "top", "bottom"]) {
+  // One test per border status: 48 real moves take a second or two each, and all
+  // three together came to the time limit with tmux 3.8.
+  it.each([
+    ["off", 20261104],
+    ["top", 20261105],
+    ["bottom", 20261106],
+  ])(
+    "never refuses or misplaces a move across random layouts (borders %s)",
+    async (status, start) => {
+      let seed = start;
+      const random = (limit: number) => {
+        seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+        return seed % limit;
+      };
       const rig = await server(binary);
       rig.tmux("set-option", "-g", "pane-border-status", status);
       for (let split = 0; split < 5; split++) {
@@ -504,9 +511,8 @@ describe.skipIf(binaries.length === 0).each(binaries)("stock tmux %s", (binary) 
           expect(result.boundary).toBeLessThanOrEqual(high);
         }
       }
-      for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
-    }
-  });
+    },
+  );
 
   it("keeps later replies aligned when the guarded resize itself fails", async () => {
     const rig = await server(binary);

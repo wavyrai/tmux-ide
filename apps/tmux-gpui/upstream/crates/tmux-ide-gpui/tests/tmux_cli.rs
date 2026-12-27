@@ -2,6 +2,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 use std::{
     process::{Command, Output, Stdio},
+    sync::Once,
     thread,
     time::{Duration, Instant},
 };
@@ -10,7 +11,22 @@ fn cli(args: &[&str]) -> Output {
     cli_env(args, &[])
 }
 
+/// The first start of a freshly built app waits for the system, not for the
+/// app: macOS checks the whole binary before it runs any of it, for ten seconds
+/// or more. That start is waited for once, outside the time each command gets.
+fn first_start() {
+    static STARTED: Once = Once::new();
+    STARTED.call_once(|| {
+        run(&["--version"], &[], Duration::from_secs(600));
+    });
+}
+
 fn cli_env(args: &[&str], env: &[(&str, &str)]) -> Output {
+    first_start();
+    run(args, env, Duration::from_secs(10))
+}
+
+fn run(args: &[&str], env: &[(&str, &str)], limit: Duration) -> Output {
     let home = tempfile::tempdir().unwrap();
     let mut child = Command::new(env!("CARGO_BIN_EXE_tmux-ide-gpui"))
         .args(args)
@@ -22,7 +38,7 @@ fn cli_env(args: &[&str], env: &[(&str, &str)]) -> Output {
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + limit;
     loop {
         if child.try_wait().unwrap().is_some() {
             let output = child.wait_with_output().unwrap();

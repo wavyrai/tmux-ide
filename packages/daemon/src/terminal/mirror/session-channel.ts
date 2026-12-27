@@ -3693,7 +3693,7 @@ export class SessionChannel {
           !floatingIds.has(pane.runtimeId),
       );
       if (
-        membership.leaves.some((leaf) => !this.panesByRuntime.has(leaf.id)) ||
+        [...leafIds, ...floatingIds].some((id) => !this.panesByRuntime.has(id)) ||
         knownPaneVanished
       ) {
         this.scheduleSync();
@@ -3748,6 +3748,11 @@ export class SessionChannel {
       }
       this.emitLayout(change.windowId);
       this.emitLayoutAuthority();
+      // A floating pane that opens takes the focus, and tmux 3.8 leaves it out
+      // of the layout: this is the only notice that names it. Without a read
+      // it stayed unknown until tmux's next sampled subscription, up to a
+      // second later.
+      if (!this.panesByRuntime.has(change.paneId)) this.scheduleSync();
       return;
     }
     if (name === "session-window-changed") {
