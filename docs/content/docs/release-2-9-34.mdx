@@ -55,9 +55,15 @@ status and notifications go on as before.
 - In a narrow chat pane, the small menu under the agent's name can lie over a new permission
   request, and Cmd+Return can still allow that request. Close the menu before you answer. A
   fix is planned for the next version.
+- Text with several lines that is sent to a pane through `tmux-ide send`, automation, MCP or a
+  plugin can arrive changed: indentation after the first line is lost, and lines that start
+  with `#` disappear. The answer still says that it worked. Earlier versions have this too.
+  Typing and pasting are not affected. Put such text in a file and send the file's path. A fix
+  is planned for the next version.
 - Don't run `tmux-ide servers upgrade` on a server that runs tmux 3.8 or newer. It ends that
   server and then brings back only the first window of each session. A complete snapshot stays
-  in `~/.tmux-ide/upgrades`. A fix is planned for the next version.
+  in `~/.tmux-ide/upgrades`. On any version, a tmux setting such as `destroy-unattached on`
+  can make it lose every session. A fix is planned for the next version.
 - `tmux-ide servers upgrade` and `tmux-ide restore` bring back at most four panes of a window
   that had more. A fix is planned for the next version.
 
