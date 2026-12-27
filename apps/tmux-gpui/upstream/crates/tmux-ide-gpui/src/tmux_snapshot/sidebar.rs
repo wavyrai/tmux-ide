@@ -195,6 +195,15 @@ fn attention_badge(theme: &Theme, count: usize, index: usize, last_known: bool) 
     ))
 }
 
+/// One size for every row (#1132): what stands above what shows by its ink, its
+/// weight and its place, and the selection by its fill.
+fn style(kind: Kind) -> typography::Style {
+    match kind {
+        Kind::Heading | Kind::Machine => typography::TEXT.medium(),
+        _ => typography::TEXT,
+    }
+}
+
 /// One sidebar row on Bezel's nav-row recipe (`widgets::Layout::nav_row`):
 /// the selected row takes a soft fill, an unselected row fades in
 /// `row_hover` under the pointer. Bezel's `nav_row`
@@ -234,12 +243,6 @@ pub(super) fn render_row(
         !heading && !machine && !window && !session && (row.pane.is_some() || row.agent.is_some());
     // Only a one-line row is held to the row's height.
     let one_line = row.pane_count.is_none() && (heading || machine || row.summary.is_none());
-    // One size for every row (#1132): what stands above what shows by its
-    // ink, its weight and its place, and the selection by its fill.
-    let style = match heading || machine {
-        true => typography::TEXT.medium(),
-        false => typography::TEXT,
-    };
     // A pane row's … button shows over its end.
     let cover = row
         .pane
@@ -301,7 +304,7 @@ pub(super) fn render_row(
         } else {
             crate::tmux_snapshot::design::row_label(theme)
         }))
-        .typeset(style)
+        .typeset(style(row.kind))
         .children(cover.as_ref().map(Cover::track))
         .children(
             mark(index, row, if row.selected { label } else { muted }).or_else(|| {

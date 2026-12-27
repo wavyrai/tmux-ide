@@ -1,5 +1,5 @@
 #![allow(clippy::unwrap_used)]
-//! The sidebar row's text on Bezel's type ladder: the geometry it lays out
+//! The sidebar row's text on the app's text styles: the geometry it lays out
 //! and the ink every role paints.
 use super::*;
 use crate::tmux_snapshot::{
@@ -165,6 +165,17 @@ fn row_geometry_holds_at_the_default_text_size(cx: &mut TestAppContext) {
     let row = cx.debug_bounds("tmux-sidebar-row-2").unwrap();
     let label = cx.debug_bounds("tmux-sidebar-label-2").unwrap();
     assert_eq!(label.left() - row.left(), px(8. + 16. + 8.));
+}
+
+/// Project and machine names are medium, everything under them regular, at
+/// one size (#1132).
+#[test]
+fn only_projects_and_machines_are_medium() {
+    use crate::typography::TEXT;
+    assert_eq!(style(Kind::Heading), TEXT.medium());
+    assert_eq!(style(Kind::Machine), TEXT.medium());
+    assert_eq!(style(Kind::Window), TEXT);
+    assert_eq!(style(Row::default().kind), TEXT);
 }
 
 /// Each text role a row paints (label, count, activity summary) is the row
