@@ -4,8 +4,7 @@
  * layout stays exact, and the inventory the app opens from attaches the tiled
  * panes only.
  *
- * Runs against `tmux` on PATH and, when set, TMUX_IDE_BOUNDARY_TEST_BINARY
- * (tmux-ide's bundled build). A case runs only on a tmux that accepts its
+ * Runs on the live run's tmux. A case runs only on a tmux that accepts its
  * `new-pane` flags. Each case owns a private `-S` socket.
  */
 import { execFile, execFileSync, spawnSync } from "node:child_process";
@@ -21,9 +20,7 @@ import type { MirrorLayoutEvent } from "../mirror/events.ts";
 import { SessionRuntimeRegistry } from "./registry.ts";
 
 const onPath = spawnSync("sh", ["-c", "command -v tmux"], { encoding: "utf8" }).stdout.trim();
-const binaries = [
-  ...new Set([onPath, process.env.TMUX_IDE_BOUNDARY_TEST_BINARY ?? ""].filter(Boolean)),
-];
+const binaries = [onPath].filter(Boolean);
 
 /** Whether this tmux accepts the flags; probed on a throwaway server. */
 function supports(executable: string, flags: readonly string[]): boolean {

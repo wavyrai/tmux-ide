@@ -263,10 +263,10 @@ it.skipIf(!binary).each(["cells", "tab-wrap"] as const)(
         () => expect(run("capture-pane", "-p", "-t", "physical")).toBe(nativeText("initial")),
         { timeout: 4500, interval: 20 },
       );
-      const probe = runResult("capture-pane", "-p", "-R", "-S", "-", "-t", "physical");
+      const probe = runResult("capture-pane", "-p", "-V", "-R", "-S", "-", "-t", "physical");
       native = probe.status === 0;
       expect(native).toBe(expectedCapability === "1");
-      if (!native) expect(probe.stderr).toMatch(/unknown flag.*R/u);
+      if (!native) expect(probe.stderr).toMatch(/unknown flag -V/u);
       trace.push({
         phase: "capability",
         native,
@@ -322,7 +322,9 @@ it.skipIf(!binary).each(["cells", "tab-wrap"] as const)(
           () => expect(run("capture-pane", "-p", "-t", "physical")).toBe(nativeText(stage)),
           { timeout: 4500, interval: 20 },
         );
-        const raw = native ? run("capture-pane", "-p", "-R", "-S", "-", "-t", "physical") : null;
+        const raw = native
+          ? run("capture-pane", "-p", "-V", "-R", "-S", "-", "-t", "physical")
+          : null;
         const expected = scenario === "cells" ? knownFrame(stage) : knownTabFrame(stage);
         // Canonical cursor is the visible cell; tmux exports an offscreen
         // end-column cursor for pending wrap. Continuation below verifies it.

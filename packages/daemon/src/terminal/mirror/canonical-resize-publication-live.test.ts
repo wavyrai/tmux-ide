@@ -83,7 +83,10 @@ it("detects incoherent cursor and obsolete same-size capture epochs", () => {
 });
 
 const binary = process.env.TMUX_IDE_BOUNDARY_TEST_BINARY;
-it.skipIf(!binary).each(["resize", "navigation-zoom"] as const)(
+// Compares with our own grid capture, which upstream tmux does not have.
+it
+  .skipIf(!binary || process.env.TMUX_IDE_ORACLE_EXPECT_NATIVE === "0")
+  .each(["resize", "navigation-zoom"] as const)(
   "publishes coherent canonical states while attached PTY %s crosses active captures",
   async (scenario) => {
     const root = mkdtempSync(join(tmpdir(), "tmux-canonical-resize-"));
@@ -274,7 +277,7 @@ it.skipIf(!binary).each(["resize", "navigation-zoom"] as const)(
       const policy = run("show-options", "-wv", "-t", "resize", "window-size");
       expect(policy).not.toBe("manual");
       await vi.waitFor(() => expect(run("capture-pane", "-p", "-t", pane)).toContain("SENTINEL"));
-      expect(run("capture-pane", "-p", "-R", "-S", "-", "-t", pane)).toContain('"version":2');
+      expect(run("capture-pane", "-p", "-V", "-R", "-S", "-", "-t", pane)).toContain('"version":2');
       service = new MirrorService({
         executable: binary!,
         socketName: socket,
