@@ -29,11 +29,21 @@ const limits = {
 };
 const callback = { budgetMs: 150, wallClockMs: 30_000 };
 
-let cleanups: (() => void)[] = [];
-afterEach(() => {
-  for (const cleanup of cleanups.reverse()) cleanup();
+let cleanups: (() => void | Promise<void>)[] = [];
+afterEach(async () => {
+  const pending = cleanups.reverse();
   cleanups = [];
+  for (const cleanup of pending) await cleanup();
 });
+
+function running(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 const LIST = {
   repo: "/r",
@@ -177,12 +187,25 @@ describe("worktree-tasks end to end", () => {
           encoding: "utf8",
         });
       cleanups.push(() => rmSync(root, { recursive: true, force: true }));
-      cleanups.push(() => {
+      cleanups.push(async () => {
+        let pids: number[];
         try {
+          pids = tmux("list-panes", "-a", "-F", "#{pid} #{pane_pid}")
+            .trim()
+            .split(/\s+/u)
+            .map(Number);
           tmux("kill-server");
         } catch {
-          // already gone
+          return; // already gone
         }
+        // kill-server does not wait for the panes. A login shell still writes
+        // in its home, inside `root`, while it exits; removing `root` at that
+        // moment fails with ENOTEMPTY.
+        expect(
+          pids.every((pid) => pid > 0),
+          `pids: ${pids.join(" ")}`,
+        ).toBe(true);
+        await expect.poll(() => pids.filter(running), { timeout: 10_000 }).toEqual([]);
       });
       const git = (...args: string[]) => execFileSync("git", args, { cwd: repo, env });
       git("init", "-q", "-b", "main");
@@ -232,7 +255,7 @@ describe("worktree-tasks end to end", () => {
             ),
         }),
       });
-      cleanups.push(() => void supervisor.stop());
+      cleanups.push(() => supervisor.stop());
       await supervisor.start();
       // The Mac app's context: a session, no pane.
       const ctx = { source: "palette" as const, session: "demo" };
