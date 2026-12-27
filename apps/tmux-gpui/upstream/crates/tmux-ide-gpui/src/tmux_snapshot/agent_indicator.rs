@@ -4,6 +4,7 @@ use super::{
     browser::home_agents::{Row, Status},
     status,
 };
+use crate::typography::{self, Typeset as _};
 use gpui::{prelude::*, *};
 pub(super) const FRAMES: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 fn animated(row: &Row, unavailable: bool) -> bool {
@@ -181,8 +182,7 @@ fn marked(ink: u32, words: impl Into<SharedString>) -> Div {
         .items_center()
         .gap(px(MARK_GAP))
         .text_color(rgb(ink))
-        .text_size(px(bezel_theme::TextStyle::Caption.size()))
-        .font_weight(FontWeight::SEMIBOLD)
+        .typeset(typography::SMALL)
         .whitespace_nowrap()
         .child(
             div()
@@ -437,8 +437,7 @@ impl SnapshotView {
                     div()
                         .debug_selector(|| "state-word".into())
                         .ml(px(MARK_GAP))
-                        .text_size(px(bezel_theme::TextStyle::Caption.size()))
-                        .font_weight(FontWeight::SEMIBOLD)
+                        .typeset(typography::SMALL)
                         .whitespace_nowrap()
                         .child(word)
                         .children(probes(word))

@@ -4,6 +4,7 @@
 use super::fleet::CHIP_NAME_MAX;
 use super::*;
 use crate::tmux_snapshot::{agent_indicator, cut};
+use crate::typography;
 
 /// A chip's mark, a chat's badged one included: 12 pt.
 pub(super) const MARK: f32 = 12.;
@@ -50,26 +51,16 @@ pub(super) struct Fit {
 
 /// Fits `agents` in `room` beside each other, in the text style around them.
 pub(super) fn fit(agents: &[Shown], named: bool, room: Pixels, window: &Window) -> Vec<Fit> {
-    let base = window.text_style();
-    let normal = gpui::TextStyle {
-        font_size: px(TextStyle::Callout.painted()).into(),
-        font_weight: TextStyle::Callout.weight(),
-        ..base
-    };
-    let medium = gpui::TextStyle {
-        font_weight: FontWeight::MEDIUM,
-        ..normal.clone()
-    };
-    let ink = |asks: bool| if asks { &medium } else { &normal };
+    let style = typography::SMALL.measured(window.text_style());
     let mut left = room - px(BETWEEN) * agents.len().saturating_sub(1) as f32;
     for shown in agents {
         let state = if shown.asks() {
-            cut::width(NEEDS_INPUT, &medium, window)
+            cut::width(NEEDS_INPUT, &style, window)
         } else {
             let (words, spins) =
                 agent_indicator::drawn_state(shown.agent, shown.unavailable, shown.last_known);
             let spinner = agent_indicator::SPINNER + agent_indicator::MARK_GAP;
-            cut::width(&words, &normal, window) + px(if spins { spinner } else { 0. })
+            cut::width(&words, &style, window) + px(if spins { spinner } else { 0. })
         };
         let gaps = PARTS * if named { 2. } else { 1. };
         left -= px(MARK + gaps) + state;
@@ -77,28 +68,27 @@ pub(super) fn fit(agents: &[Shown], named: bool, room: Pixels, window: &Window) 
     let whole: Vec<_> = agents
         .iter()
         .map(|shown| match named {
-            true => cut::width(&shown.agent.name, &normal, window).min(px(CHIP_NAME_MAX)),
+            true => cut::width(&shown.agent.name, &style, window).min(px(CHIP_NAME_MAX)),
             false => px(0.),
         })
         .collect();
     let names: Vec<_> = agents
         .iter()
         .zip(share(&whole, left))
-        .map(|(shown, room)| cut::cut(&shown.agent.name, &normal, room, window))
+        .map(|(shown, room)| cut::cut(&shown.agent.name, &style, room, window))
         .collect();
     for name in &names {
-        left -= cut::width(name, &normal, window);
+        left -= cut::width(name, &style, window);
     }
     agents
         .iter()
         .zip(names)
         .map(|(shown, name)| {
             let whole = shown.after();
-            let style = ink(shown.asks());
             // A colon stands against the words before it.
             let gap = px(if whole.starts_with(':') { 0. } else { PARTS });
             let after = match named && !whole.is_empty() {
-                true => cut::cut(&whole, style, left - gap, window),
+                true => cut::cut(&whole, &style, left - gap, window),
                 false => SharedString::default(),
             };
             // A colon with nothing said after it is only a loose mark.
@@ -107,7 +97,7 @@ pub(super) fn fit(agents: &[Shown], named: bool, room: Pixels, window: &Window) 
                 _ => after,
             };
             if !after.is_empty() {
-                left -= gap + cut::width(&after, style, window);
+                left -= gap + cut::width(&after, &style, window);
             }
             Fit {
                 is_cut: *name != *shown.agent.name || *after != *whole,

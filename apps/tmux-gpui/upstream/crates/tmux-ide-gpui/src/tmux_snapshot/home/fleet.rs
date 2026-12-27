@@ -4,7 +4,8 @@
 //! (#1028). The rows themselves are in `fleet_rows`.
 use super::*;
 use crate::tmux_snapshot::{motion, other_machine};
-use bezel_ui::widgets::{Content, status_dot};
+use crate::typography;
+use bezel_ui::widgets::status_dot;
 use fleet_nav::View;
 
 /// The left list's width.
@@ -201,28 +202,28 @@ impl SnapshotView {
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .text_style(TextStyle::Callout)
+                    .typeset(typography::LABEL)
                     // The chosen filter in the text ink, the others muted.
                     .text_color(if selected {
                         bezel.text
                     } else {
                         bezel.text_muted
                     })
-                    .when(selected, |label| label.font_weight(FontWeight::MEDIUM))
+                    .when(selected, |label| label.weight(typography::MEDIUM))
                     .child(crate::sidebar::label_text(&label)),
             )
             .children(word.map(|word| {
                 div()
                     .debug_selector(move || format!("home-nav-word-{index}"))
                     .flex_none()
-                    .text_style(TextStyle::Subheadline)
+                    .typeset(typography::SMALL)
                     .text_color(bezel.text_muted)
                     .child(word)
             }))
             .child(
                 div()
                     .flex_none()
-                    .text_style(TextStyle::Subheadline)
+                    .typeset(typography::SMALL)
                     .text_color(bezel.text_muted)
                     .children(design::ink_probe(move || format!("home-nav-count-{index}")))
                     .child(fleet_nav::count(&entry, fleet).to_string()),
@@ -275,7 +276,7 @@ impl SnapshotView {
             list = list.child(
                 div()
                     .px(px(lattice::GAP))
-                    .text_style(TextStyle::Callout)
+                    .typeset(typography::LABEL)
                     .text_color(bezel.text_muted)
                     .child(format!("{} more machines not shown", fleet.omitted_groups)),
             );
@@ -293,7 +294,7 @@ impl SnapshotView {
                 .flex()
                 .items_center()
                 .gap(px(lattice::SNUG))
-                .text_style(TextStyle::Callout)
+                .typeset(typography::LABEL)
                 .text_color(bezel.text_muted)
                 .cursor_pointer()
                 .hover(move |s| s.bg(hover))
@@ -456,8 +457,7 @@ impl SnapshotView {
                         .debug_selector(move || format!("fleet-machine-label-{index}"))
                         .min_w_0()
                         .truncate()
-                        .text_style(TextStyle::Body)
-                        .font_weight(FontWeight::MEDIUM)
+                        .typeset(typography::LABEL.medium())
                         .text_color(bezel.text_muted)
                         .children(design::ink_probe(move || {
                             format!("fleet-machine-label-{index}")
@@ -470,7 +470,7 @@ impl SnapshotView {
                         div()
                             .debug_selector(move || format!("fleet-machine-status-{index}"))
                             .flex_none()
-                            .text_style(TextStyle::Subheadline)
+                            .typeset(typography::SMALL)
                             .text_color(bezel.text_muted)
                             .children(design::ink_probe(move || {
                                 format!("fleet-machine-status-{index}")
@@ -528,7 +528,7 @@ impl SnapshotView {
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .text_style(TextStyle::Callout)
+                    .typeset(typography::LABEL)
                     .text_color(muted)
                     .children(design::ink_probe(move || {
                         format!("fleet-server-label-{index}-{server_index}")
@@ -590,7 +590,7 @@ impl SnapshotView {
                 div()
                     .debug_selector(move || format!("fleet-server-default-{index}-{server_index}"))
                     .flex_none()
-                    .text_style(TextStyle::Subheadline)
+                    .typeset(typography::SMALL)
                     .text_color(bezel.text_muted)
                     .children(design::ink_probe(move || {
                         format!("fleet-server-default-{index}-{server_index}")
@@ -644,7 +644,7 @@ impl SnapshotView {
             .pl(px(ROW_INDENT))
             .flex()
             .items_center()
-            .text_style(TextStyle::Callout)
+            .typeset(typography::SMALL)
             .text_color(bezel.text_muted)
             .child(text.into())
     }
@@ -714,12 +714,12 @@ impl SnapshotView {
                 preferences::Status::Progress(message) => div()
                     .debug_selector(|| "fleet-preference-status".into())
                     .pb(px(lattice::GAP))
-                    .text_style(TextStyle::Callout)
+                    .typeset(typography::SMALL)
                     .text_color(bezel.text_muted)
                     .children(design::ink_probe(|| "fleet-preference-status".into()))
                     .child(message.to_owned()),
                 preferences::Status::Error(message) => {
-                    bezel_ui::popover::error_row(&bezel, message.to_owned())
+                    design::error_row(&bezel, message.to_owned())
                         .p_0()
                         .pb(px(lattice::GAP))
                         .text_color(bezel.danger_muted)
@@ -753,14 +753,14 @@ impl SnapshotView {
             };
             return Some(
                 body.child(
-                    bezel
-                        .empty_state(
-                            bezel_ui::icons::Icon::asset("icons/terminal.svg"),
-                            title,
-                            "Start one with New session, or add a machine from the list.",
-                        )
-                        .debug_selector(|| "home-fleet-no-sessions".into())
-                        .text_color(bezel.text),
+                    design::empty_state(
+                        &bezel,
+                        "icons/terminal.svg",
+                        title,
+                        "Start one with New session, or add a machine from the list.",
+                    )
+                    .debug_selector(|| "home-fleet-no-sessions".into())
+                    .text_color(bezel.text),
                 )
                 .into_any_element(),
             );
@@ -884,12 +884,7 @@ impl SnapshotView {
                 _ => ("No machines", "Add a machine to see its sessions here."),
             };
             body = body.child(
-                bezel
-                    .empty_state(
-                        bezel_ui::icons::Icon::asset("icons/fleet-star.svg"),
-                        title,
-                        hint,
-                    )
+                design::empty_state(&bezel, "icons/fleet-star.svg", title, hint)
                     .debug_selector(|| "home-fleet-empty".into()),
             );
         }

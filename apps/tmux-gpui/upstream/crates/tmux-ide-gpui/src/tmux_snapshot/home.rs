@@ -1,7 +1,8 @@
 //! Catalog-backed Home. No daemon queries or invented activity in the render path.
 use super::{SnapshotView, browser, browser_ui::Selection, controls as native_controls, design};
-use bezel_theme::{TextStyle, Typeset};
-use bezel_ui::widgets::{Content as _, Scaffolding, Status as _};
+use crate::tmux_snapshot::design::Notes as _;
+use crate::typography::{self, Typeset as _};
+use bezel_ui::widgets::Scaffolding;
 use gpui::{prelude::*, *};
 mod action_focus;
 mod aside_link;
@@ -401,13 +402,13 @@ impl SnapshotView {
                                         .flex_1()
                                         .min_w_0()
                                         .truncate()
-                                        .text_style(TextStyle::Body)
+                                        .typeset(typography::LABEL)
                                         .text_color(bezel.text_muted)
                                         .children(design::ink_probe(|| "home-browse".into()))
                                         .child("Browse sessions…"),
                                 )
                                 .child(
-                                    bezel_ui::popover::kbd_hint(&bezel, "⌘K")
+                                    design::key(&bezel, "⌘K")
                                         .flex_none()
                                         .text_color(bezel.text_muted)
                                         .children(design::ink_probe(|| "home-browse-key".into())),
@@ -514,8 +515,7 @@ impl SnapshotView {
                         div()
                             .debug_selector(|| "home-title".into())
                             .flex_none()
-                            .text_style(TextStyle::Title3)
-                            .font_weight(FontWeight::SEMIBOLD)
+                            .typeset(typography::HEADING)
                             .children(design::ink_probe(|| "home-title".into()))
                             .child("Home"),
                     )
@@ -536,7 +536,7 @@ impl SnapshotView {
             .gap(px(lattice::BLOCK))
             .bg(rgb(canvas))
             .text_color(bezel.text)
-            .text_style(TextStyle::Body)
+            .typeset(typography::LABEL)
             .children(design::ink_probe(|| "home-text".into()));
         // The status slot (#746): under the toolbar, over the filter row,
         // left-aligned with Home's title and spanning the column. A quiet
@@ -579,13 +579,14 @@ impl SnapshotView {
             let line = match status_tone(&self.browser_state, connected) {
                 StatusTone::Normal => bezel
                     .page_subtitle(status)
+                    .typeset(typography::SMALL)
                     .debug_selector(|| "home-status-subtitle".into()),
                 StatusTone::Warning => bezel
-                    .warning_strip(status)
+                    .warning_note(status)
                     .text_color(bezel.warning_muted)
                     .debug_selector(|| "home-status-warning".into()),
                 StatusTone::Error => bezel
-                    .error_strip(status)
+                    .error_note(status)
                     .text_color(bezel.danger_muted)
                     .debug_selector(|| "home-status-error".into()),
             };
@@ -626,7 +627,7 @@ impl SnapshotView {
                 div()
                     .w_full()
                     .debug_selector(|| "home-local-guidance".into())
-                    .text_style(TextStyle::Callout)
+                    .typeset(typography::SMALL)
                     .text_color(bezel.text_muted)
                     .children(design::ink_probe(|| "home-local-guidance".into()))
                     .child(LOCAL_GUIDANCE),
@@ -684,7 +685,7 @@ impl SnapshotView {
                             div()
                                 .debug_selector(move || format!("tmux-home-count-{index}"))
                                 .flex_none()
-                                .text_style(TextStyle::Callout)
+                                .typeset(typography::SMALL)
                                 .text_color(muted)
                                 .children(design::ink_probe(move || {
                                     format!("tmux-home-count-{index}")
@@ -697,7 +698,7 @@ impl SnapshotView {
                         }))
                 });
             detail = detail
-                .child(div().text_style(TextStyle::Title3).child("Sessions"))
+                .child(div().typeset(typography::LABEL.medium()).child("Sessions"))
                 .child(bezel.group_box().min_w_0().children(rows));
         } else if (!connected || setup_phase.is_none())
             && !waiting
@@ -706,25 +707,20 @@ impl SnapshotView {
         {
             let guidance = if !connected {
                 bezel
-                    .error_strip(CONNECTION_LOST)
+                    .error_note(CONNECTION_LOST)
                     .text_color(bezel.danger_muted)
                     .debug_selector(|| "home-guidance-error".into())
                     .children(design::ink_probe(|| "home-guidance-error".into()))
             } else if self.browser_state.home_phase == browser::HomePhase::Unavailable {
                 bezel
-                    .warning_strip(LIST_FAILED)
+                    .warning_note(LIST_FAILED)
                     .text_color(bezel.warning_muted)
                     .debug_selector(|| "home-guidance-warning".into())
                     .children(design::ink_probe(|| "home-guidance-warning".into()))
             } else {
                 // Loading is the footer slot's (r5): this is only ever an empty list.
                 let (title, hint) = (EMPTY_TITLE, EMPTY_HINT);
-                bezel
-                    .empty_state(
-                        bezel_ui::icons::Icon::asset("icons/terminal.svg"),
-                        title,
-                        hint,
-                    )
+                design::empty_state(&bezel, "icons/terminal.svg", title, hint)
                     .debug_selector(|| "home-empty".into())
             };
             detail = detail.child(guidance.w_full());

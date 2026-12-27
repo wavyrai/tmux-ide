@@ -8,6 +8,7 @@ use super::fleet::{
 use super::tracks::{Layout, NAME_MIN, Tracks};
 use super::*;
 use crate::tmux_snapshot::agent_indicator;
+use crate::typography;
 
 impl SnapshotView {
     /// One session row with no rule (#705, Option A): the star (shown
@@ -90,7 +91,7 @@ impl SnapshotView {
                     .debug_selector(move || format!("fleet-session-label-{index}-{row}"))
                     .min_w_0()
                     .truncate()
-                    .text_style(TextStyle::Body)
+                    .typeset(typography::LABEL.medium())
                     .when(away, |label| label.text_color(bezel.text_muted))
                     .children(design::ink_probe(move || {
                         format!("fleet-session-label-{index}-{row}")
@@ -107,7 +108,7 @@ impl SnapshotView {
                     div()
                         .debug_selector(move || format!("fleet-session-away-{index}-{row}"))
                         .flex_none()
-                        .text_style(TextStyle::Callout)
+                        .typeset(typography::SMALL)
                         .text_color(bezel.text_muted)
                         .child("away"),
                 )
@@ -117,7 +118,7 @@ impl SnapshotView {
                 line.child(
                     div()
                         .flex_none()
-                        .text_style(TextStyle::Callout)
+                        .typeset(typography::SMALL)
                         .text_color(bezel.text_muted)
                         .debug_selector(move || format!("fleet-session-attached-{index}-{row}"))
                         .children(design::ink_probe(move || {
@@ -175,7 +176,7 @@ impl SnapshotView {
                     .debug_selector(move || format!("fleet-session-status-{index}-{row}"))
                     .flex_none()
                     .w(px(width))
-                    .text_style(TextStyle::Callout)
+                    .typeset(typography::LABEL)
                     .text_color(bezel.text_muted)
                     .children(design::ink_probe(move || {
                         format!("fleet-session-status-{index}-{row}")
@@ -193,7 +194,7 @@ impl SnapshotView {
                     .w(px(ACTIVE_WIDTH))
                     .flex()
                     .justify_end()
-                    .text_style(TextStyle::Callout)
+                    .typeset(typography::LABEL)
                     .text_color(bezel.text_muted)
                     .children(design::ink_probe(move || {
                         format!("fleet-session-active-{index}-{row}")
@@ -209,7 +210,7 @@ impl SnapshotView {
                     .justify_end()
                     .when(cursor, |cell| {
                         cell.child(
-                            bezel_ui::popover::kbd_hint(&bezel, "↵")
+                            design::key(&bezel, "↵")
                                 .debug_selector(move || {
                                     format!("fleet-session-enter-{index}-{row}")
                                 })
@@ -289,11 +290,7 @@ impl SnapshotView {
         let bezel = self.home_palette();
         let more = (!hidden.is_empty()).then(|| format!("+{}", hidden.len()));
         let room = more.as_ref().map_or(room, |more| {
-            let style = gpui::TextStyle {
-                font_size: px(TextStyle::Callout.painted()).into(),
-                font_weight: TextStyle::Callout.weight(),
-                ..window.text_style()
-            };
+            let style = typography::SMALL.measured(window.text_style());
             let more = crate::tmux_snapshot::cut::width(more, &style, window);
             room - more - px(chip_fit::BETWEEN)
         });
@@ -329,7 +326,7 @@ impl SnapshotView {
                         crate::tmux_snapshot::glass_ink::wrapped_tooltip(names.clone(), cx)
                     })
                     .flex_none()
-                    .text_style(TextStyle::Callout)
+                    .typeset(typography::SMALL)
                     .text_color(bezel.text_muted)
                     .child(more)
             }))
@@ -409,7 +406,7 @@ impl SnapshotView {
             .flex()
             .items_center()
             .gap(px(chip_fit::PARTS))
-            .text_style(TextStyle::Callout)
+            .typeset(typography::SMALL)
             .h(px(CHIP_HEIGHT))
             .when(asks, |chip| chip.text_color(rgb(ink)))
             .child(mark)
@@ -439,7 +436,6 @@ impl SnapshotView {
                             div()
                                 .debug_selector(move || asks_id.clone())
                                 .flex_none()
-                                .font_weight(FontWeight::MEDIUM)
                                 .children(design::ink_probe({
                                     let asks_id = format!("fleet-session-asks-{suffix}");
                                     move || asks_id.clone()
@@ -465,7 +461,6 @@ impl SnapshotView {
                                 .when(!fit.after.starts_with(':'), |after| {
                                     after.ml(px(chip_fit::PARTS))
                                 })
-                                .font_weight(FontWeight::MEDIUM)
                                 .child(fit.after)
                         })),
                 ),
@@ -574,8 +569,7 @@ fn too_large_mark(
         .flex()
         .items_center()
         .justify_center()
-        .text_style(TextStyle::Callout)
-        .font_weight(FontWeight::BOLD)
+        .typeset(typography::BADGE)
         .text_color(bezel.warning_muted)
         .child("!")
         .into_any_element()
