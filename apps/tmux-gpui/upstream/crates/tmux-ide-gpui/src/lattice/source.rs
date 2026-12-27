@@ -62,7 +62,7 @@ struct Scan {
 }
 
 /// The crate's source files outside its tests, found through its `mod` lines.
-pub(super) fn app_files() -> Vec<(String, TokenStream)> {
+pub(crate) fn app_files() -> Vec<(String, TokenStream)> {
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut files = BTreeMap::new();
     for root in ["lib.rs", "tmux_main.rs"] {
@@ -139,7 +139,7 @@ fn path_attribute(before: &[TokenTree]) -> Option<String> {
 }
 
 /// Where the item after a `#[cfg(test)]` at `at` ends.
-fn test_item_end(trees: &[TokenTree], at: usize) -> Option<usize> {
+pub(crate) fn test_item_end(trees: &[TokenTree], at: usize) -> Option<usize> {
     let attribute = |at: usize| match (trees.get(at), trees.get(at + 1)) {
         (Some(TokenTree::Punct(hash)), Some(TokenTree::Group(group)))
             if hash.as_char() == '#' && group.delimiter() == Delimiter::Bracket =>

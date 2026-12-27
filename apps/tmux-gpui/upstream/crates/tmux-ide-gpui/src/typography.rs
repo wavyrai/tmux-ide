@@ -113,3 +113,6 @@ pub(crate) fn install(cx: &mut App) {
         caption: SMALL.metrics(),
     });
 }
+
+#[cfg(test)]
+mod check;
