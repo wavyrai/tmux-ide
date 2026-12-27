@@ -101,6 +101,8 @@ pub(in crate::tmux_snapshot) struct Row {
     pub tip: Option<String>,
     /// More room above it: a project after another one (#1028).
     pub spaced: bool,
+    /// A pane under its window's own row: it starts a step further in.
+    pub nested: bool,
     /// The keyboard is on it, so a pane row's … button shows.
     pub keyboard: bool,
 }
@@ -308,7 +310,12 @@ pub(super) fn render_row(
         .children(cover.as_ref().map(Cover::track))
         .children(
             mark(index, row, if row.selected { label } else { muted }).or_else(|| {
-                (pane || window).then(|| div().flex_none().size(px(lattice::size::ICON)))
+                (pane || window).then(|| {
+                    div()
+                        .flex_none()
+                        .size(px(lattice::size::ICON))
+                        .when(row.nested, |slot| slot.mr(px(lattice::BLOCK)))
+                })
             }),
         )
         .child(

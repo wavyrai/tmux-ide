@@ -526,6 +526,7 @@ fn row_hash(row: &sidebar::Row, hash: &mut DefaultHasher) {
         // Made of the label, the words and the agent's state.
         tip: _,
         spaced,
+        nested,
         // Set after this, from the keyboard's row, which the key holds.
         keyboard: _,
     } = row;
@@ -535,7 +536,7 @@ fn row_hash(row: &sidebar::Row, hash: &mut DefaultHasher) {
     )
         .hash(hash);
     favicon.as_ref().map(std::sync::Arc::as_ptr).hash(hash);
-    (words, spaced).hash(hash);
+    (words, spaced, nested).hash(hash);
 }
 
 pub(in crate::tmux_snapshot) fn agent_hash(
