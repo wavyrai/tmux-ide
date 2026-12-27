@@ -120,8 +120,8 @@ fn dark_light_dark_returns_to_your_theme(cx: &mut TestAppContext) {
     click(cx, "welcome-filter-2");
     assert!(themes(&rx).is_empty(), "already under Dark");
     click(cx, "welcome-filter-1");
-    assert_eq!(themes(&rx), [theme("linen")], "Match macOS's light side");
-    select(&view, cx, "linen");
+    assert_eq!(themes(&rx), [theme("neutral")], "Match macOS's light side");
+    select(&view, cx, "neutral");
     click(cx, "welcome-filter-2");
     assert_eq!(themes(&rx), [theme("tokyo")]);
 }

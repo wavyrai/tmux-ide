@@ -84,7 +84,10 @@ impl SnapshotView {
         let Some(handle) = self.sidebar_focus_handle(index) else {
             return control;
         };
-        let ring = crate::tmux_snapshot::design::palette(theme).ring;
+        use crate::tmux_snapshot::design;
+        // On the frost, whatever the desktop behind it.
+        let ring = u32::from(Rgba::from(design::palette(theme).ring)) >> 8;
+        let ring = rgb(design::row_mark(theme, ring));
         control
             .border_1()
             .border_color(transparent_black())

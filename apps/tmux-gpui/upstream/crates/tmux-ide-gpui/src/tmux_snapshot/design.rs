@@ -2,11 +2,15 @@
 //! These colors belong to chrome; never use them to recolor canonical terminal cells.
 mod corners;
 mod dialog;
+mod greys;
 use crate::{config::Theme, contrast::Contrast};
 pub(super) use dialog::{
     dialog_card, dialog_note, dialog_overlay, dialog_strip, form_field, menu_row,
 };
 use gpui::*;
+pub(crate) use greys::{
+    bubble, inked_on, pane_rows, permission_card, row_hover, selected_fill, solid_plates,
+};
 
 /// The tmux theme as the one Bezel palette. The terminal's background, surface,
 /// text, cursor, selection and 16 ANSI colours are taken as they are; every
@@ -104,6 +108,7 @@ fn build_palette(theme: &Theme) -> bezel_theme::Theme {
     // theme's danger_strong, darkened in OKLab only as far as it must.
     let danger = u32::from(Rgba::from(result.danger_strong)) >> 8;
     result.danger_strong = rgb(super::surfaces::darken_for(danger, 0xffffff, 4.6)).into();
+    greys::paint(&mut result, theme);
     // A theme whose inks can't read over the frost at any density runs
     // opaque (#746 glass plan, G3).
     if high || frost.is_none() {
@@ -127,17 +132,25 @@ pub(crate) fn row_text(theme: &Theme, color: u32) -> u32 {
     row_inked(theme, color, super::ink::TARGET)
 }
 
+/// Colour, surface, background, the app's greys, and the target's bits.
+type RowInk = (u32, u32, u32, Option<crate::config::AppColors>, u32);
 fn row_inked(theme: &Theme, color: u32, target: f32) -> u32 {
     thread_local! {
         static CACHE: std::cell::RefCell<
-            std::collections::HashMap<(u32, u32, u32, u32), u32>,
+            std::collections::HashMap<RowInk, u32>,
         > = Default::default();
     }
-    let key = (color, theme.surface, theme.background, target.to_bits());
+    let key = (
+        color,
+        theme.surface,
+        theme.background,
+        theme.app,
+        target.to_bits(),
+    );
     if let Some(inked) = CACHE.with(|cache| cache.borrow().get(&key).copied()) {
         return inked;
     }
-    let inked = crate::contrast::ink(color, &row_plates(theme), target);
+    let inked = crate::contrast::tint(color, &row_plates(theme), target);
     CACHE.with(|cache| {
         let mut cache = cache.borrow_mut();
         // A theme inks a handful of colours; a long session of theme switching
@@ -170,7 +183,13 @@ const FROST_TO: u32 = 94;
 /// one of [`DESKTOPS`]. Where no alpha up to 0.94 gives three, the tiers
 /// collapse to two and the search runs again; where muted still can't read
 /// over the worst desktop, `None`: that theme runs opaque, glass off.
+///
+/// A preset that names its inks (#1076) has the densest frost: a lighter one
+/// moves its quiet text up into its second text.
 pub(crate) fn frost(theme: &Theme) -> Option<f32> {
+    if theme.app.is_some() {
+        return Some(FROST_TO as f32 / 100.);
+    }
     thread_local! {
         static CACHE: std::cell::RefCell<Vec<(super::ink::ChromeKey, Option<f32>)>> =
             Default::default();
@@ -204,12 +223,12 @@ fn row_plates(theme: &Theme) -> Vec<u32> {
 }
 
 /// The chrome plates at a given frost (`None`: opaque), bare and under a
-/// hovered row. A selected row has inks of its own (`ink::selected`).
+/// hovered row or control. A selected row has inks of its own (`ink::selected`).
 pub(crate) fn row_plates_at(theme: &Theme, alpha: Option<f32>) -> Vec<u32> {
-    let hover = stock(theme).element_hover;
+    let (row, control) = (row_hover(theme), greys::control_hover(theme));
     plates_at(theme, alpha)
         .into_iter()
-        .flat_map(|plate| [plate, washed(hover, plate)])
+        .flat_map(|plate| [plate, washed(row, plate), washed(control, plate)])
         .collect()
 }
 
@@ -223,7 +242,11 @@ pub(crate) fn selected_plates(theme: &Theme) -> Vec<u32> {
 }
 
 fn washed(wash: Hsla, plate: u32) -> u32 {
-    u32::from(Rgba::from(bezel_theme::flatten(wash, rgb(plate).into()))) >> 8
+    pack(bezel_theme::flatten(wash, rgb(plate).into()))
+}
+
+fn pack(color: Hsla) -> u32 {
+    u32::from(Rgba::from(color)) >> 8
 }
 
 /// Bezel's stock palette in the theme's appearance.
@@ -233,13 +256,6 @@ fn stock(theme: &Theme) -> bezel_theme::Theme {
     } else {
         bezel_theme::Appearance::Light
     })
-}
-
-/// The selected row's fill (#1028): Bezel's selected wash, with no ring and
-/// no shadow. A wash, not an opaque colour: the frosted plate moves with the
-/// desktop, and an opaque fill can land on the very shade it has there.
-pub(crate) fn selected_fill(theme: &Theme) -> Hsla {
-    stock(theme).card_selected_bg()
 }
 
 /// A sidebar row's label and caption colours, as `render_row` paints them:
@@ -259,8 +275,8 @@ pub(crate) fn row_label(theme: &Theme) -> u32 {
 /// dialog card's opaque `surface_dialog`.
 pub(crate) fn dialog_muted(theme: &Theme) -> Hsla {
     let card = palette(theme).surface_dialog;
-    let pack = u32::from(Rgba::from(Hsla { a: 1.0, ..card })) >> 8;
-    rgb(crate::contrast::ink_on_chrome(theme.muted, [pack; 3], 4.6)).into()
+    let card = pack(Hsla { a: 1.0, ..card });
+    rgb(crate::contrast::ink_on_chrome(theme.muted, [card; 3], 4.6)).into()
 }
 
 /// The text colours painted in the last draw, by probe key. Tests only.
@@ -356,7 +372,6 @@ pub(crate) fn popover_ink(theme: &Theme) -> PopoverInk {
         a: 1.0,
         ..bezel.surface_overlay
     };
-    let pack = |c: Hsla| u32::from(Rgba::from(c)) >> 8;
     let plates = [
         pack(plate),
         pack(bezel_theme::flatten(bezel.card_selected_bg(), plate)),
@@ -378,7 +393,6 @@ fn plates_at(theme: &Theme, alpha: Option<f32>) -> Vec<u32> {
             a: alpha,
             ..rgb(theme.surface).into()
         };
-        let pack = |c: Hsla| u32::from(Rgba::from(c)) >> 8;
         plates.extend(
             DESKTOPS
                 .iter()
@@ -634,6 +648,7 @@ mod tests {
                     surface: colors.surface,
                     active: colors.active,
                     muted: colors.muted,
+                    app: colors.app,
                     ..Theme::default()
                 };
                 for (slot, value) in theme.palette.iter_mut().zip(&colors.palette) {
@@ -716,7 +731,7 @@ mod tests {
     #[test]
     fn every_catalog_theme_drives_a_complete_readable_palette() {
         let themes = catalog();
-        assert_eq!(themes.len(), 54, "27 presets, two variants each");
+        assert_eq!(themes.len(), 58, "29 presets, two variants each");
         let mut failures = Vec::new();
         for (name, expected, theme) in themes {
             let mut bezel = palette(&theme);

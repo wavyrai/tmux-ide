@@ -46,7 +46,7 @@ pub(super) fn catalog() -> Vec<(String, Appearance)> {
             (name, appearance)
         })
         .collect();
-    assert_eq!(variants.len(), 54, "27 presets, two variants each");
+    assert_eq!(variants.len(), 58, "29 presets, two variants each");
     variants
 }
 

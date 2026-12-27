@@ -110,7 +110,12 @@ pub(super) fn action_button_on(
     use bezel_ui::widgets::ButtonStyle as BezelStyle;
     let asset = bezel_ui::icons::Icon::asset(icon.path());
     let base = match style {
-        ButtonStyle::Primary => bezel.icon_button(asset, BezelStyle::Prominent, None).id(id),
+        ButtonStyle::Primary => {
+            // Bezel fills its prominent button with the text's colour.
+            let mut main = bezel.clone();
+            main.text = bezel.solid;
+            main.icon_button(asset, BezelStyle::Prominent, None).id(id)
+        }
         ButtonStyle::Destructive => bezel
             .icon_button(asset, BezelStyle::Destructive, None)
             .id(id),
@@ -156,7 +161,7 @@ pub(super) fn text_button(
             .hover(|s| s.opacity(0.9))
     };
     let base = match style {
-        ButtonStyle::Primary => solid(bezel.text, bezel.on_solid),
+        ButtonStyle::Primary => solid(bezel.solid, bezel.on_solid),
         ButtonStyle::Destructive => solid(bezel.danger_strong, white()),
         _ => bezel.ghost(id),
     };

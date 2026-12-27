@@ -68,22 +68,6 @@ fn edge(scroll: ScrollHandle, color: Hsla) -> impl IntoElement {
     .h(px(1.))
 }
 
-/// The primary palette with the theme's one accent, as Home's New session…
-/// is (#746).
-pub(super) fn accented(
-    bezel: &bezel_theme::Theme,
-    theme: &crate::config::Theme,
-) -> bezel_theme::Theme {
-    let mut accent = bezel.clone();
-    accent.text = rgb(theme.primary()).into();
-    accent.on_solid = rgb(super::super::new_session::on_accent(
-        theme.primary(),
-        theme.background,
-    ))
-    .into();
-    accent
-}
-
 impl SnapshotView {
     pub(in crate::tmux_snapshot) fn welcome_render(
         &mut self,
@@ -98,15 +82,14 @@ impl SnapshotView {
             self.welcome.focus.push(cx.focus_handle());
         }
         let step = self.welcome.guide.step;
-        let accent = accented(&bezel, &self.theme());
         let (body, body_stops, start) = match step {
-            Step::SetUp => self.setup_body(stage, &bezel, &accent, cx),
+            Step::SetUp => self.setup_body(stage, &bezel, cx),
             Step::Machines => self.machines_body(&bezel, cx),
             Step::Look => self.look_body(&bezel, window, cx),
             Step::Keys => self.keys_body(&bezel, cx),
         };
         let (rail, rail_stops) = self.guide_rail(&bezel, cx);
-        let (footer, footer_stops) = self.guide_footer(stage, &bezel, &accent, cx);
+        let (footer, footer_stops) = self.guide_footer(stage, &bezel, cx);
         let order: Vec<Stop> = rail_stops
             .into_iter()
             .chain(body_stops)
@@ -343,7 +326,6 @@ impl SnapshotView {
         let guide = &self.welcome.guide;
         let mut stops = Vec::new();
         let total = Step::ALL.len();
-        let theme = self.theme();
         let items = Step::ALL.iter().enumerate().map(|(index, step)| {
             let step = *step;
             let current = step == guide.step;
@@ -375,11 +357,8 @@ impl SnapshotView {
                 .text_style(TextStyle::Caption)
                 .map(|n| {
                     if current {
-                        n.bg(rgb(theme.primary()))
-                            .text_color(rgb(super::super::new_session::on_accent(
-                                theme.primary(),
-                                theme.background,
-                            )))
+                        n.bg(bezel.solid)
+                            .text_color(bezel.on_solid)
                             .child(format!("{}", index + 1))
                     } else if visited {
                         n.child(
@@ -455,7 +434,6 @@ impl SnapshotView {
         &self,
         stage: Stage,
         bezel: &bezel_theme::Theme,
-        accent: &bezel_theme::Theme,
         cx: &mut Context<Self>,
     ) -> (AnyElement, Vec<Stop>) {
         let step = self.welcome.guide.step;
@@ -505,7 +483,7 @@ impl SnapshotView {
             Act::Guide(GuideAct::Next),
             ButtonStyle::Prominent,
             next_enabled,
-            if next_enabled { accent } else { bezel },
+            bezel,
             cx,
         );
         let footer = div()
@@ -543,7 +521,6 @@ impl SnapshotView {
         &self,
         stage: Stage,
         bezel: &bezel_theme::Theme,
-        accent: &bezel_theme::Theme,
         cx: &mut Context<Self>,
     ) -> (AnyElement, Vec<Stop>, Option<usize>) {
         let elapsed = self.welcome_elapsed(cx);
@@ -575,7 +552,7 @@ impl SnapshotView {
                 primary.act,
                 ButtonStyle::Prominent,
                 primary.enabled,
-                if primary.enabled { accent } else { bezel },
+                bezel,
                 cx,
             );
             div()
@@ -753,7 +730,7 @@ pub(super) fn mark(mark: Mark, bezel: &bezel_theme::Theme) -> AnyElement {
                     .justify_center()
                     .text_style(TextStyle::Caption)
                     .font_weight(FontWeight::BOLD)
-                    .text_color(white())
+                    .text_color(bezel.bg)
                     .child("!"),
             )
             .into_any_element(),
