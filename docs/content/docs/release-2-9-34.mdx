@@ -48,6 +48,18 @@ status and notifications go on as before.
 
 - While a pane is scrolled up, choosing another pane doesn't work until you press
   **Back to live**. A fix is planned for the next version.
+- Restarting a pane while it prints a lot can end the whole tmux server, and with it every
+  session on that server. This is a fault in tmux 3.7c, which tmux-ide ships, and earlier
+  versions of tmux-ide have it too. Stop a program that prints a lot before you relaunch its
+  pane. A fix is planned for the next version.
+- In a narrow chat pane, the small menu under the agent's name can lie over a new permission
+  request, and Cmd+Return can still allow that request. Close the menu before you answer. A
+  fix is planned for the next version.
+- Don't run `tmux-ide servers upgrade` on a server that runs tmux 3.8 or newer. It ends that
+  server and then brings back only the first window of each session. A complete snapshot stays
+  in `~/.tmux-ide/upgrades`. A fix is planned for the next version.
+- `tmux-ide servers upgrade` and `tmux-ide restore` bring back at most four panes of a window
+  that had more. A fix is planned for the next version.
 
 ## Updating
 
