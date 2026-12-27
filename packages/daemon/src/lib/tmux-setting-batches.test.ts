@@ -73,7 +73,7 @@ describe("tmuxSettingBatches", () => {
   });
 
   it("never writes a raw line break: tmux drops blanks and comments after one", () => {
-    expect(tmuxWord("a\n  # b\r")).toBe("'a'\\n'  # b'\\r");
+    expect(tmuxWord("a\n  # b\r")).toBe('"a\\n  # b\\r"');
     expect(tmuxWord("it's ''fine''")).toBe(`'it'\\''s '"''"'fine'"''"`);
     expect(tmuxWord("")).toBe("''");
     expect(tmuxWord("%if")).toBe("'%if'");

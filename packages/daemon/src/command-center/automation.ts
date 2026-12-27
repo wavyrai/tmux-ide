@@ -29,6 +29,7 @@ import { SessionRuntimeIntentError } from "../terminal/session-runtime/semantic-
 import type { NativeTmuxServerOwner } from "../lib/tmux-server-owner.ts";
 import { TmuxServerOwners } from "../lib/tmux-server-owners.ts";
 import { PANE_SOURCE_CREDENTIAL_HEADER } from "../lib/pane-source-credentials.ts";
+import { noInputRefusal } from "../lib/pane-no-input.ts";
 import { ownerBearerMatches } from "./owner-authority.ts";
 
 type Endpoint = AutomationOperationIntent["target"];
@@ -308,7 +309,11 @@ export function mountAutomationRoutes(app: Hono, options: AutomationRoutesOption
               if (outcome === "busy") throw new AutomationOperationBusyError();
               // Registry may retain a rejection; never retain tmux stderr or captured content.
               throw new AutomationRequestError(
-                sent || outcome === "unknown" ? "outcome-unknown" : "operation-unavailable",
+                sent || outcome === "unknown"
+                  ? "outcome-unknown"
+                  : noInputRefusal(error)
+                    ? "invalid-target"
+                    : "operation-unavailable",
               );
             }
           },

@@ -4,18 +4,22 @@ const PLAIN_WORD = /^(?:%[0-9]+|[A-Za-z0-9_@-][A-Za-z0-9_@.:/-]*)$/u;
 /**
  * One literal word in a tmux command string, always in quotes. Single quotes
  * keep everything but a line break: after one, tmux's parser drops leading
- * blanks and `#` comments even inside quotes, so breaks are written as escapes
- * between the quotes. Several quotes in a row take double quotes, for size: a
- * command has at most 16 KB.
+ * blanks and `#` comments even inside quotes. So a text with line breaks goes
+ * in double quotes, with the breaks as escapes. That adds one byte a line, also
+ * when this goes in quotes once more: a command has at most 16 KB. For the same
+ * reason several single quotes in a row take double quotes.
  */
 export function quotedTmuxWord(value: string): string {
+  if (/[\r\n]/u.test(value))
+    return `"${value
+      .replace(/["\\$~]/gu, "\\$&")
+      .replaceAll("\n", "\\n")
+      .replaceAll("\r", "\\r")}"`;
   return (
     value
-      .split(/([\r\n]|'+)/u)
+      .split(/('+)/u)
       .map((part) => {
         if (part === "" || part === "'") return part && "\\'";
-        if (part === "\n") return "\\n";
-        if (part === "\r") return "\\r";
         return part.startsWith("'") ? `"${part}"` : `'${part}'`;
       })
       .join("") || "''"

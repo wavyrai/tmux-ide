@@ -47,8 +47,14 @@ import {
   daemonToClientOneWayBounds,
   type PaneStreamClockCalibration,
 } from "@tmux-ide/daemon-client/pane-stream-clock-calibration";
-import { WorkspaceMultiplexerError } from "../../lib/workspace-multiplexer-verbs.ts";
-import { SessionRuntimeIntentError } from "../session-runtime/semantic-mutation-executor.ts";
+import {
+  WorkspaceMultiplexerError,
+  type WorkspaceMultiplexerErrorCode,
+} from "../../lib/workspace-multiplexer-verbs.ts";
+import {
+  SessionRuntimeIntentError,
+  type SessionRuntimeIntentOutcome,
+} from "../session-runtime/semantic-mutation-executor.ts";
 import { registerTerminalDeliveryObservationOrdinal } from "../session-runtime/terminal-delivery-observation-identity.ts";
 import {
   SessionRuntimeControllerLeaseError,
@@ -2374,35 +2380,68 @@ describe("PaneStreamAdmissionCoordinator", () => {
     for (const frame of socket.framesOfType("semantic-intent-ack"))
       expect(PaneStreamServerFrameSchemaZ.safeParse(frame).error).toBeUndefined();
 
-    // Released apps drop an answer with a code they don't know.
-    for (const [index, outcome, code] of [
-      [5, "busy", "intent-rejected"],
-      [6, "unknown", "intent-timed-out"],
-    ] as const) {
-      h.submitIntent.mockRejectedValueOnce(
-        new SessionRuntimeIntentError(outcome, `${outcome}: what to do`, {
-          cause: new WorkspaceMultiplexerError(outcome === "busy" ? "busy" : "outcome_unknown"),
-        }),
-      );
+    // Every outcome of an action, as an app gets it.
+    const failed = (code: WorkspaceMultiplexerErrorCode, reason?: string) =>
+      new WorkspaceMultiplexerError(code, reason ? { reason } : {});
+    const wrapped = (outcome: SessionRuntimeIntentOutcome, cause?: Error): Error =>
+      new SessionRuntimeIntentError(outcome, "what to do", { cause });
+    const own = (code: string): [string, unknown, string] => [
+      code,
+      Object.assign(new Error("no"), { code }),
+      code,
+    ];
+    const outcomes: [name: string, error: unknown, code: string][] = [
+      ["rejected", wrapped("rejected"), "intent-rejected"],
+      ["timed-out", wrapped("timed-out"), "intent-timed-out"],
+      ["busy", wrapped("busy"), "intent-rejected"],
+      ["unknown", wrapped("unknown", failed("outcome_unknown")), "intent-timed-out"],
+      ["unverified", wrapped("rejected", failed("mutation_unverified")), "intent-timed-out"],
+      ["bare unverified", failed("mutation_unverified"), "intent-timed-out"],
+      [
+        "in a mode",
+        wrapped("rejected", failed("mutation_failed", "pane_in_mode")),
+        "intent-rejected",
+      ],
+      ...["pane_inventory_not_ready", "pane_identity_changed_before_select", "pane_not_active"].map(
+        (reason): [string, unknown, string] => [
+          reason,
+          wrapped("rejected", failed("workspace_unavailable", reason)),
+          reason,
+        ],
+      ),
+      ...[
+        "controller-conflict",
+        "controller-target-unavailable",
+        "stale-controller-lease",
+        "invalid-client-capability",
+        "invalid-source-pane-binding",
+        "intent-session-mismatch",
+      ].map(own),
+      ["a code apps don't know", failed("pane_not_found"), "stream-unavailable"],
+      ["an outcome apps don't know", { outcome: "new" }, "stream-unavailable"],
+      ["no code at all", new Error("no"), "stream-unavailable"],
+    ];
+    for (const [index, [name, error, code]] of outcomes.entries()) {
+      const before = socket.framesOfType("semantic-intent-ack").length;
+      h.submitIntent.mockRejectedValueOnce(error);
       socket.message({
         type: "semantic-intent",
-        operationId: `00000000-0000-4000-8000-00000000007${index}`,
+        operationId: `00000000-0000-4000-8000-0000000002${String(index).padStart(2, "0")}`,
         intent: {
-          verb: "workspace.pane.send",
+          verb: "workspace.pane.select",
           workspaceName: "workspace.alpha",
           semanticPaneId: "pane.editor",
-          text: "x",
-          submit: true,
-          origin: "gui",
         },
       });
       await vi.waitFor(() =>
-        expect(socket.framesOfType("semantic-intent-ack")).toHaveLength(index + 1),
+        expect(socket.framesOfType("semantic-intent-ack")).toHaveLength(before + 1),
       );
-      const frame = socket.framesOfType("semantic-intent-ack")[index];
-      expect(PaneStreamSemanticIntentAckFrameSchemaZ.parse(frame)).toMatchObject({
-        outcome: { status: "rejected", code, message: `${outcome}: what to do` },
-      });
+      const frame = socket.framesOfType("semantic-intent-ack")[before];
+      expect(PaneStreamSemanticIntentAckFrameSchemaZ.safeParse(frame).error, name).toBeUndefined();
+      expect(frame, name).toMatchObject({ outcome: { status: "rejected", code } });
+      // The two outcomes that share a code with another one differ in their message.
+      if (name === "busy" || name === "unknown")
+        expect(frame, name).toMatchObject({ outcome: { message: "what to do" } });
     }
 
     // Terminal input stays FIFO and byte-exact across named keys and bracketed

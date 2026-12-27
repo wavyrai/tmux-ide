@@ -38,6 +38,7 @@ import {
 } from "@tmux-ide/contracts";
 
 import { paneSendKinds, paneSendParts } from "./pane-send-text.ts";
+import { noInputMessage } from "./pane-no-input.ts";
 import {
   createPaneTmux,
   PaneCommandRefused,
@@ -149,7 +150,10 @@ export class WorkspaceMultiplexerError extends Error {
     context: Readonly<Record<string, string>> = {},
     cause?: unknown,
   ) {
-    super(ERROR_MESSAGES[code], cause === undefined ? undefined : { cause });
+    super(
+      noInputMessage(context.reason) ?? ERROR_MESSAGES[code],
+      cause === undefined ? undefined : { cause },
+    );
     this.name = "WorkspaceMultiplexerError";
     this.code = code;
     this.context = Object.freeze({ ...context });

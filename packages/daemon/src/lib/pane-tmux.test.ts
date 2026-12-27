@@ -169,6 +169,8 @@ describe("createPaneTmux", () => {
   it.each([
     ["gone", "not-delivered"],
     ["dead", "pane-dead"],
+    ["pane_in_mode", "pane_in_mode"],
+    ["pane_input_off", "pane_input_off"],
   ])("refuses to type into a pane that is %s", async (state, reason) => {
     const { run, tmux } = rig((refusal) => `${refusal} 10 20 $1 30 ${state} `);
     expect(await reasonOf(tmux.run({ ...command, ordered: true, types: true }))).toBe(reason);

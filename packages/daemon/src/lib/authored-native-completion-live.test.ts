@@ -222,6 +222,26 @@ it.skipIf(!binary)(
       ).resolves.toMatchObject({ outcome: "applied" });
       expect(completed).toContain(slow);
       native("set-hook", "-gu", "after-send-keys");
+      // In copy mode nothing is sent, and the reader keeps their place.
+      const place = () =>
+        native("display-message", "-p", "-t", raw, "#{pane_mode} #{scroll_position}");
+      native("copy-mode", "-u", "-t", raw);
+      const scrolled = place();
+      const received = statSync(join(dir, "input")).size;
+      for (const submit of [true, false])
+        await expect(
+          executor.submit(
+            randomUUID(),
+            { ...send, semanticPaneId: "pane.raw", text: "q", submit },
+            { origin: "sdk" },
+          ),
+        ).rejects.toMatchObject({
+          outcome: "rejected",
+          message: expect.stringContaining("copy mode"),
+          cause: { code: "mutation_failed", context: { reason: "pane_in_mode" } },
+        });
+      expect(place()).toBe(scrolled);
+      expect(statSync(join(dir, "input")).size).toBe(received);
       // A paste can succeed before a user hook deletes the pane. Enter must fail,
       // the outcome is unknown, and replay never dispatches it again.
       native("set-hook", "-g", "after-paste-buffer", `kill-pane -t ${pane}`);

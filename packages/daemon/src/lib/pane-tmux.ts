@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import type { NativeTmuxServerIdentity } from "./tmux-server-generation-runner.ts";
 import type { NativeOperationSessionGuard } from "./native-operation-command.ts";
 import type { WorkspaceTmuxAsyncRunOptions } from "./workspace-pane-creation.ts";
+import { PANE_NO_INPUT_FORMAT } from "./pane-no-input.ts";
 import { tmuxWord } from "./tmux-word.ts";
 import { nextRisingNumber, risingNumberFormat } from "./tmux-rising-number.ts";
 
@@ -20,6 +21,9 @@ export type PaneCommandRefusal =
   | "session-missing"
   /** The pane is still there, but its program has ended. */
   | "pane-dead"
+  /** The pane is in a tmux mode or its input is off: tmux would drop what is typed. */
+  | "pane_in_mode"
+  | "pane_input_off"
   /** The pane has carried out a newer send or read. */
   | "out-of-order"
   /** One of the `require` conditions did not hold. */
@@ -55,7 +59,8 @@ export interface PaneCommand {
   readonly signal?: AbortSignal;
   readonly output?: Omit<WorkspaceTmuxAsyncRunOptions, "inventory" | "input">;
   /**
-   * The commands type into the pane. Then a dead pane is refused, and what tmux
+   * The commands type into the pane. Then a dead pane and one that takes no
+   * input are refused, and what tmux
    * says once they have begun is no refusal: a hook can say the same afterwards.
    */
   readonly types?: boolean;
@@ -89,6 +94,8 @@ export const tmuxArgumentText = (value: string): string =>
   value.replace(/#+(\[)?/gu, (run, style) => (style ? run : run + run));
 /** A command for a pane that is gone still runs, with nothing in its formats. */
 const PANE_STATE = "#{?pane_dead,dead,#{?pane_id,alive,gone}}";
+/** The same, and why a living pane takes no input. */
+const TYPING_STATE = `#{?pane_dead,dead,#{?pane_id,#{?${PANE_NO_INPUT_FORMAT},${PANE_NO_INPUT_FORMAT},alive},gone}}`;
 /** One condition: older tmux versions take only two at a time. */
 const all = (conditions: readonly string[]) =>
   conditions.reduceRight((rest, condition) => `#{&&:${condition},${rest}}`);
@@ -140,6 +147,7 @@ export function createPaneTmux(options: {
     runOptions: WorkspaceTmuxAsyncRunOptions | undefined,
     { types = false, buffer }: Pick<PaneCommand, "types" | "buffer"> = {},
   ): Promise<string> => {
+    const state = types ? TYPING_STATE : PANE_STATE;
     const checks = [
       ...serverChecks,
       ...(session
@@ -147,11 +155,11 @@ export function createPaneTmux(options: {
         : []),
       ...(number === null ? [] : [risingNumberFormat(PANE_ORDER_OPTION, number)]),
       ...require,
-      ...(types ? [`#{==:${PANE_STATE},alive}`] : []),
+      ...(types ? [`#{==:${state},alive}`] : []),
     ];
     // A read answers with whatever is on the pane, so a refusal must be unguessable.
     const refusal = randomBytes(8).toString("hex");
-    const seen = `#{pid} #{start_time} #{session_id} #{session_created} ${PANE_STATE} #{${PANE_ORDER_OPTION}}`;
+    const seen = `#{pid} #{start_time} #{session_id} #{session_created} ${state} #{${PANE_ORDER_OPTION}}`;
     const begun = `${randomBytes(8).toString("hex")}\n`;
     /** The output after the line that says that the commands began, or null without one. */
     const sinceBegun = (text: unknown): string | null => {
@@ -194,6 +202,7 @@ export function createPaneTmux(options: {
       throw new PaneCommandRefused("session-changed");
     if (types && pane === "gone") throw new PaneCommandRefused("not-delivered");
     if (types && pane === "dead") throw new PaneCommandRefused("pane-dead");
+    if (pane === "pane_in_mode" || pane === "pane_input_off") throw new PaneCommandRefused(pane);
     if (!sessionId) throw new PaneCommandRefused("session-missing");
     if (number === null) throw new PaneCommandRefused("state-changed");
     throw new PaneCommandRefused("out-of-order", { cause: { newest: Number(newest) || 0 } });

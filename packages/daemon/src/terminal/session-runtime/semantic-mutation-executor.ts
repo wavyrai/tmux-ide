@@ -1,3 +1,4 @@
+import { noInputRefusal } from "../../lib/pane-no-input.ts";
 import { paneSendKinds } from "../../lib/pane-send-text.ts";
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
@@ -688,7 +689,7 @@ export class SessionSemanticMutationExecutor {
           ? UNKNOWN_SEND
           : code === "mutation_unverified"
             ? "Mutation outcome is uncertain; do not retry with a new operation ID."
-            : "tmux rejected the semantic interaction",
+            : (noInputRefusal(cause) ?? "tmux rejected the semantic interaction"),
         { cause },
       );
       this.#publish(

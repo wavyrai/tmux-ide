@@ -21935,6 +21935,31 @@ var init_agent_explain = __esm({
   }
 });
 
+// packages/daemon/src/lib/pane-no-input.ts
+function noInputRefusal(error) {
+  for (let at = error; at instanceof Error; at = at.cause) {
+    const context = "context" in at ? at.context : void 0;
+    const message2 = typeof context?.reason === "string" ? noInputMessage(context.reason) : null;
+    if (message2) return message2;
+  }
+  return null;
+}
+var MESSAGES, PANE_NO_INPUT_FORMAT, noInputMessage;
+var init_pane_no_input = __esm({
+  "packages/daemon/src/lib/pane-no-input.ts"() {
+    "use strict";
+    MESSAGES = /* @__PURE__ */ new Map([
+      [
+        "pane_in_mode",
+        "Nothing was sent: the pane is in a tmux mode, such as copy mode while someone scrolls. Send it again after that mode ends."
+      ],
+      ["pane_input_off", "Nothing was sent: input to this pane is switched off in tmux."]
+    ]);
+    PANE_NO_INPUT_FORMAT = "#{?pane_in_mode,pane_in_mode,#{?pane_input_off,pane_input_off,}}";
+    noInputMessage = (state) => MESSAGES.get(state?.trim() ?? "") ?? null;
+  }
+});
+
 // packages/daemon/src/widgets/lib/pane-comms.ts
 import { execFileSync as execFileSync13 } from "node:child_process";
 function tmux3(...args) {
@@ -21990,6 +22015,9 @@ function getPaneBusyStatus(session, paneId) {
   if (SHELL_COMMANDS.has(cmd)) return "idle";
   return "busy";
 }
+function paneNoInputMessage(paneId) {
+  return noInputMessage(tmux3("display-message", "-p", "-t", paneId, PANE_NO_INPUT_FORMAT));
+}
 function sendText(session, paneId, text2) {
   tmux3("send-keys", "-t", paneId, "-l", "--", text2);
 }
@@ -22027,6 +22055,7 @@ var _executor2, SHELL_COMMANDS;
 var init_pane_comms = __esm({
   "packages/daemon/src/widgets/lib/pane-comms.ts"() {
     "use strict";
+    init_pane_no_input();
     init_runtime_namespace();
     _executor2 = (cmd, args, options) => execFileSync13(cmd, args, { encoding: "utf-8", ...options }).toString();
     SHELL_COMMANDS = /* @__PURE__ */ new Set(["zsh", "bash", "sh", "fish"]);
@@ -27638,10 +27667,10 @@ var init_canonical_daemon_bootstrap = __esm({
 
 // packages/daemon/src/lib/tmux-word.ts
 function quotedTmuxWord(value) {
-  return value.split(/([\r\n]|'+)/u).map((part) => {
+  if (/[\r\n]/u.test(value))
+    return `"${value.replace(/["\\$~]/gu, "\\$&").replaceAll("\n", "\\n").replaceAll("\r", "\\r")}"`;
+  return value.split(/('+)/u).map((part) => {
     if (part === "" || part === "'") return part && "\\'";
-    if (part === "\n") return "\\n";
-    if (part === "\r") return "\\r";
     return part.startsWith("'") ? `"${part}"` : `'${part}'`;
   }).join("") || "''";
 }
@@ -28161,6 +28190,7 @@ ${available}`, {
       code: "PANE_NOT_FOUND"
     });
   }
+  requirePaneInput(pane.id);
   const busyStatus = getPaneBusyStatus(session, pane.id);
   const message2 = prepareMessage(opts.message, busyStatus);
   let sentViaFile = false;
@@ -28236,6 +28266,10 @@ function cliPaneSourceCredential(runtimePaneId = process.env.TMUX_PANE, readCred
     return null;
   }
 }
+function requirePaneInput(paneId) {
+  const message2 = paneNoInputMessage(paneId);
+  if (message2) throw new IdeError(message2, { code: "PANE_INPUT_FAILED" });
+}
 async function deliverMessageThroughDaemon(opts) {
   const daemon = readCanonicalDaemonInfo();
   if (!daemon || !await isCanonicalDaemonAlive(daemon)) return null;
@@ -28251,6 +28285,7 @@ async function deliverMessageThroughDaemon(opts) {
   await registry.load();
   const workspace = registry.list().find((candidate) => candidate.sessionName === opts.session);
   if (!workspace) return null;
+  requirePaneInput(pane.id);
   const busyStatus = getPaneBusyStatus(opts.session, pane.id);
   const prepared = prepareMessage(opts.message, busyStatus);
   const dispatch = opts.noEnter ? null : writeDispatchFile(opts.dir, pane.id, prepared);
@@ -31913,15 +31948,16 @@ function createPaneTmux(options) {
   const numbers = /* @__PURE__ */ new Map();
   const serverChecks = server ? [`#{==:#{pid},${server.pid}}`, `#{==:#{start_time},${server.startTime}}`] : [];
   const send2 = async (target, paneId, command4, session, number, require2, signal, runOptions, { types = false, buffer } = {}) => {
+    const state = types ? TYPING_STATE : PANE_STATE;
     const checks = [
       ...serverChecks,
       ...session ? [`#{==:#{session_id},${session.id}}`, `#{==:#{session_created},${session.created}}`] : [],
       ...number === null ? [] : [risingNumberFormat(PANE_ORDER_OPTION, number)],
       ...require2,
-      ...types ? [`#{==:${PANE_STATE},alive}`] : []
+      ...types ? [`#{==:${state},alive}`] : []
     ];
     const refusal2 = randomBytes4(8).toString("hex");
-    const seen = `#{pid} #{start_time} #{session_id} #{session_created} ${PANE_STATE} #{${PANE_ORDER_OPTION}}`;
+    const seen = `#{pid} #{start_time} #{session_id} #{session_created} ${state} #{${PANE_ORDER_OPTION}}`;
     const begun = `${randomBytes4(8).toString("hex")}
 `;
     const sinceBegun = (text2) => {
@@ -31961,6 +31997,7 @@ function createPaneTmux(options) {
       throw new PaneCommandRefused("session-changed");
     if (types && pane === "gone") throw new PaneCommandRefused("not-delivered");
     if (types && pane === "dead") throw new PaneCommandRefused("pane-dead");
+    if (pane === "pane_in_mode" || pane === "pane_input_off") throw new PaneCommandRefused(pane);
     if (!sessionId) throw new PaneCommandRefused("session-missing");
     if (number === null) throw new PaneCommandRefused("state-changed");
     throw new PaneCommandRefused("out-of-order", { cause: { newest: Number(newest) || 0 } });
@@ -32044,10 +32081,11 @@ function createPaneTmux(options) {
     }
   };
 }
-var PANE_ORDER_OPTION, MAX_NUMBERED_PANES, PaneCommandRefused, tmuxCommandText, tmuxArgumentText, PANE_STATE, all;
+var PANE_ORDER_OPTION, MAX_NUMBERED_PANES, PaneCommandRefused, tmuxCommandText, tmuxArgumentText, PANE_STATE, TYPING_STATE, all;
 var init_pane_tmux = __esm({
   "packages/daemon/src/lib/pane-tmux.ts"() {
     "use strict";
+    init_pane_no_input();
     init_tmux_word();
     init_tmux_rising_number();
     PANE_ORDER_OPTION = "@tmux_ide_order";
@@ -32063,6 +32101,7 @@ var init_pane_tmux = __esm({
     tmuxCommandText = (commands3) => commands3.map((command4) => command4.map(tmuxWord).join(" ")).join(" ; ");
     tmuxArgumentText = (value) => value.replace(/#+(\[)?/gu, (run, style) => style ? run : run + run);
     PANE_STATE = "#{?pane_dead,dead,#{?pane_id,alive,gone}}";
+    TYPING_STATE = `#{?pane_dead,dead,#{?pane_id,#{?${PANE_NO_INPUT_FORMAT},${PANE_NO_INPUT_FORMAT},alive},gone}}`;
     all = (conditions) => conditions.reduceRight((rest, condition) => `#{&&:${condition},${rest}}`);
   }
 });
@@ -33208,6 +33247,7 @@ var init_workspace_multiplexer_verbs = __esm({
     init_discovery();
     init_src2();
     init_pane_send_text();
+    init_pane_no_input();
     init_pane_tmux();
     init_pane_split_command();
     init_workspace_pane_creation2();
@@ -33248,7 +33288,10 @@ var init_workspace_multiplexer_verbs = __esm({
       code;
       context;
       constructor(code2, context = {}, cause) {
-        super(ERROR_MESSAGES2[code2], cause === void 0 ? void 0 : { cause });
+        super(
+          noInputMessage(context.reason) ?? ERROR_MESSAGES2[code2],
+          cause === void 0 ? void 0 : { cause }
+        );
         this.name = "WorkspaceMultiplexerError";
         this.code = code2;
         this.context = Object.freeze({ ...context });
@@ -48586,6 +48629,7 @@ var SessionRuntimeIntentError, settledQuietly, UNKNOWN_SEND, SESSION_RUNTIME_OBS
 var init_semantic_mutation_executor = __esm({
   "packages/daemon/src/terminal/session-runtime/semantic-mutation-executor.ts"() {
     "use strict";
+    init_pane_no_input();
     init_pane_send_text();
     init_owned_native_interaction_bindings();
     init_src2();
@@ -48979,7 +49023,7 @@ var init_semantic_mutation_executor = __esm({
           const unknown2 = code2 === "outcome_unknown";
           const error = new SessionRuntimeIntentError(
             unknown2 ? "unknown" : "rejected",
-            unknown2 ? UNKNOWN_SEND : code2 === "mutation_unverified" ? "Mutation outcome is uncertain; do not retry with a new operation ID." : "tmux rejected the semantic interaction",
+            unknown2 ? UNKNOWN_SEND : code2 === "mutation_unverified" ? "Mutation outcome is uncertain; do not retry with a new operation ID." : noInputRefusal(cause) ?? "tmux rejected the semantic interaction",
             { cause }
           );
           this.#publish(
@@ -105565,7 +105609,7 @@ function mountAutomationRoutes(app, options) {
               const outcome = error instanceof SessionRuntimeIntentError ? error.outcome : null;
               if (outcome === "busy") throw new AutomationOperationBusyError();
               throw new AutomationRequestError(
-                sent || outcome === "unknown" ? "outcome-unknown" : "operation-unavailable"
+                sent || outcome === "unknown" ? "outcome-unknown" : noInputRefusal(error) ? "invalid-target" : "operation-unavailable"
               );
             }
           }
@@ -105607,6 +105651,7 @@ var init_automation = __esm({
     init_automation_operation_registry();
     init_semantic_mutation_executor();
     init_pane_source_credentials();
+    init_pane_no_input();
     init_owner_authority();
     AutomationRequestError = class extends Error {
       constructor(code2) {
@@ -114267,6 +114312,8 @@ function createApp(options = {}) {
     if (!pane) {
       return c.json({ error: "Pane not found" }, 404);
     }
+    const noInput = paneNoInputMessage(pane.id);
+    if (noInput) return c.json({ error: noInput }, 409);
     sendLiteralToPane(name, pane.id, text2);
     if (sendEnter) sendEnterToPane(name, pane.id);
     return c.json({ ok: true });
@@ -114287,6 +114334,8 @@ function createApp(options = {}) {
       }));
       return c.json({ error: "Pane not found", target, available }, 404);
     }
+    const noInput = paneNoInputMessage(pane.id);
+    if (noInput) return c.json({ error: noInput }, 409);
     const busyStatus = getPaneBusyStatus(name, pane.id);
     const prepared = busyStatus === "agent" ? message2.replace(/\n+/g, " ").trim() : message2;
     if (noEnter) {
