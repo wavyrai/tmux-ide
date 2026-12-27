@@ -621,6 +621,28 @@ describe("floating panes (#882)", () => {
     },
   );
 
+  it.each([
+    { build: "3.8", notice: "%window-pane-changed @1 %4", open: FIXTURE.layoutW1 },
+    {
+      build: "bundled 3.7c",
+      notice:
+        "%layout-change @1 aaaa,200x50,0,0{100x50,0,0,1,99x50,101,0,2,40x10,10,5,4}<40x10,10,5,4> aaaa,200x50,0,0{100x50,0,0,1,99x50,101,0,2,40x10,10,5,4}<40x10,10,5,4> *",
+      open: "aaaa,200x50,0,0{100x50,0,0,1,99x50,101,0,2,40x10,10,5,4}<40x10,10,5,4>",
+    },
+  ])("reads the panes at once when a float opens ($build)", async ({ notice, open }) => {
+    const rig = await startedRig();
+    withFloat(rig.state);
+    rig.state.windowRows = FIXTURE.windowRows(open, FIXTURE.layoutW2);
+    rig.sim.feedLines(notice);
+    expect(rig.pendingSyncs).toHaveLength(1);
+    rig.pendingSyncs.shift()!();
+    await vi.waitFor(() => expect(listed(rig)).toContain("pane.float floating"));
+    // Known now: the focus coming back to it reads nothing.
+    rig.sim.feedLines("%window-pane-changed @1 %4");
+    expect(rig.pendingSyncs).toHaveLength(0);
+    await rig.channel.dispose();
+  });
+
   it("does not read the panes again while the bundled build still lists the float", async () => {
     const rig = await startedRig();
     const open = "aaaa,200x50,0,0{100x50,0,0,1,99x50,101,0,2,40x10,10,5,4}<40x10,10,5,4>";

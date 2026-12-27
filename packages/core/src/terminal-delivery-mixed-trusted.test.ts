@@ -59,8 +59,10 @@ it("reuses only exact trusted cells in fresh mixed owned rows with identical wir
         calls.mockClear();
         const second = await encode();
         const repeatCalls = calls.mock.calls.length;
-        expect(first).toEqual(expected);
-        expect(second).toEqual(expected);
+        // `toEqual` walks the bytes one by one and took nine tenths of this test's
+        // time, which a busy machine once stretched past its limit.
+        expect(Buffer.compare(first, expected)).toBe(0);
+        expect(Buffer.compare(second, expected)).toBe(0);
         expect(hashTerminalReplicaSnapshot(a)).toBe(hashTerminalReplicaSnapshot(reference));
         expect(firstCalls).toBe(ownership === "owned" ? (route === "sync" ? 194 : 192) : 8192);
         expect(repeatCalls).toBe(ownership === "owned" ? 0 : 8192);

@@ -38,6 +38,15 @@ function runTmux(argv: readonly string[]): string {
   }).trimEnd();
 }
 
+function isRunning(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function traceEvents(path: string): TraceEvent[] {
   if (!existsSync(path)) return [];
   return readFileSync(path, "utf8")
@@ -148,7 +157,8 @@ describe.skipIf(!hasTmux || !hasBun)("hosted OpenTUI detach and reattach", () =>
     );
   }
 
-  afterAll(() => {
+  afterAll(async () => {
+    const programs = runTmux(["list-panes", "-a", "-F", "#{pane_pid}"]).split("\n").map(Number);
     for (const client of clients) {
       try {
         client.kill("SIGKILL");
@@ -157,6 +167,12 @@ describe.skipIf(!hasTmux || !hasBun)("hosted OpenTUI detach and reattach", () =>
       }
     }
     spawnSync("tmux", ["-L", socketName, "kill-server"], { stdio: "ignore" });
+    // The renderer still writes its trace while it shuts down: its directory
+    // goes once it has ended.
+    await vi.waitFor(() => expect(programs.filter(isRunning)).toEqual([]), {
+      timeout: 20_000,
+      interval: 20,
+    });
     rmSync(root, { recursive: true, force: true });
   });
 

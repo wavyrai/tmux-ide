@@ -80,30 +80,69 @@ fn a_slow_answer_keeps_the_stream() {
 
 /// A busy link whose answer waits behind its output is alive: output that
 /// keeps arriving counts, even with no pong at all.
+///
+/// On the stream's own clock each read comes 40 minutes after the last and the
+/// limit is an hour. So the ping soon waits past the limit, and only what
+/// arrived since keeps the stream; how long the test takes changes nothing.
 #[test]
 fn output_that_keeps_coming_keeps_the_stream_without_a_pong() {
-    let (client, peer) = with_limits(100, 400, || {
-        peer(None, |socket| {
-            let until = Instant::now() + Duration::from_millis(2000);
-            while Instant::now() < until {
-                // Never reads, so never answers a ping.
+    const MINUTE: u64 = 60_000;
+    pinger::STEP_PER_READ.with(|step| step.set(Duration::from_millis(40 * MINUTE)));
+    let (output_tx, output_rx) = bounded(1);
+    let (key_tx, key_rx) = bounded(1);
+    let (client, peer) = with_limits(MINUTE, 60 * MINUTE, || {
+        peer(None, move |socket| {
+            // Never reads the client's bytes, so never answers its ping; it
+            // only sees that more came.
+            let mut sent = Vec::new();
+            for _ in 0..8 {
                 socket
                     .send(Message::Ping(b"daemon".to_vec().into()))
                     .unwrap();
-                thread::sleep(Duration::from_millis(100));
+                more(socket, &mut sent);
             }
+            output_tx.send(()).unwrap();
+            more(socket, &mut sent);
+            key_tx.send(client_pings(&sent)).unwrap();
             hold_open(socket);
         })
     });
-    assert!(
-        client
-            .completion()
-            .recv_timeout(Duration::from_millis(2000))
-            .is_err(),
-        "a busy link was ended"
-    );
+    pinger::STEP_PER_READ.with(|step| step.set(Duration::ZERO));
+    // The stream answered all of the output. A key goes out a turn after the
+    // answer to the last of it, so after the turn that judged the silence.
+    output_rx.recv_timeout(WAIT).unwrap();
+    client
+        .try_send(Command::from_json(r#"{"type":"presence"}"#.into()).unwrap())
+        .unwrap();
+    let pings = key_rx.recv_timeout(WAIT);
+    let ended = client.completion().try_recv();
+    assert!(ended.is_err(), "a busy link was ended: {ended:?}");
+    assert_eq!(pings, Ok(1), "one ping waited all along");
     drop(client);
     peer.join().unwrap();
+}
+/// Waits until the client sent more than `seen`, and leaves it unread.
+fn more(socket: &mut WebSocket<TcpStream>, seen: &mut Vec<u8>) {
+    let started = Instant::now();
+    let mut waiting = [0; 4096];
+    loop {
+        let len = socket.get_mut().peek(&mut waiting).unwrap();
+        if len > seen.len() {
+            *seen = waiting[..len].to_vec();
+            return;
+        }
+        assert!(started.elapsed() < WAIT, "the client sent nothing more");
+        thread::sleep(Duration::from_millis(1));
+    }
+}
+/// The pings of its own in what the client sent (masked frames under 126 bytes).
+fn client_pings(mut sent: &[u8]) -> usize {
+    let mut pings = 0;
+    while let [kind, len, ..] = *sent {
+        pings += usize::from(kind == 0x89);
+        sent = &sent[6 + usize::from(len & 0x7f)..];
+    }
+    pings
 }
 
 /// A probe (the Mac woke, the network changed) pings at once, not at the

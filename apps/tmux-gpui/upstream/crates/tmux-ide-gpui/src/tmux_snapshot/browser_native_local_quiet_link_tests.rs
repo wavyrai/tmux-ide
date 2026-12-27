@@ -121,22 +121,29 @@ fn a_session_lane_drop_keeps_the_rows_and_retries() {
 fn a_wake_retries_home_at_once() {
     let (mut local, _events) = window(false);
     let lost = || DaemonError::CatalogWatch(Box::new(CatalogWatchError::Timeout));
-    let held = |local: &Local| local.sources.0.lock().unwrap().catalog.held;
+    // Counted, not read from `held`: this fixture has no daemon, so the lane
+    // a retry opens may fail and be held again within the same tick.
+    let retries = |local: &Local| local.sources.test_releases();
     // Four failed retries in a row: the next waits 4 s.
     local.home_catalog_failed(lost()).unwrap();
-    for _ in 0..4 {
+    let mut failed = Instant::now();
+    for retry in 1..=4 {
         local.home.retry_now(Instant::now());
         local.home_recovery_tick().unwrap();
-        assert!(!held(&local));
+        assert_eq!(retries(&local), retry);
+        failed = Instant::now();
         local.home_catalog_failed(lost()).unwrap();
     }
-    assert!(held(&local));
-    assert!((local.home.wait(Instant::now())).is_some_and(|wait| wait > Duration::from_secs(1)));
+    assert!((local.home.wait(failed)).is_some_and(|wait| wait > Duration::from_secs(1)));
     local.home_recovery_tick().unwrap();
-    assert!(held(&local), "retried before its backoff");
+    // Only while the backoff has not run out, however slow the machine.
+    if failed.elapsed() < Duration::from_secs(1) {
+        assert_eq!(retries(&local), 4, "retried before its backoff");
+    }
+    let before = retries(&local);
     network_watch::simulate_wake();
     local.home_recovery_tick().unwrap();
-    assert!(!held(&local), "a wake did not retry at once");
+    assert_eq!(retries(&local), before + 1, "a wake did not retry at once");
     assert_eq!(
         local.home.attempt(),
         Some(1),

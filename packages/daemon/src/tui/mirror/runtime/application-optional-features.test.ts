@@ -2,6 +2,15 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 import { createApplicationOptionalFeatureRegistry } from "./application-optional-features.ts";
+// Loaded with this file, so that no test's time goes to loading hundreds of
+// modules: the registry's own imports then find them loaded. What the registry
+// starts, and when, is read from its counters.
+import "../features/home/feature.tsx";
+import "../features/dialogs/feature.tsx";
+import "../features/settings/feature.ts";
+import "../features/palette/feature.ts";
+import "../features/rich-preview/feature.tsx";
+import "../features/performance-hud/feature.tsx";
 
 describe("application optional feature loaders", () => {
   it("uses literal imports for every deferred module in the standalone Bun graph", () => {

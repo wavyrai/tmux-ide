@@ -935,19 +935,28 @@ describe("bounded stop on a signal", () => {
     );
     try {
       await vi.waitFor(() => expect(f.harness.lines).toHaveLength(1));
-      const signalled = performance.now();
+      // The stop runs on a fake clock: a busy runner looks later than asked.
+      vi.useFakeTimers({
+        toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "performance"],
+      });
+      const ended = expect(running).rejects.toMatchObject({ code: "DAEMON_STOP_TIMEOUT" });
       f.harness.signals.get("SIGTERM")?.();
-      await expect(running).rejects.toMatchObject({ code: "DAEMON_STOP_TIMEOUT" });
-      const waited = performance.now() - signalled;
-      // 120 ms after the progress at 20 ms; a fixed look every 120 ms would exit at 240.
-      expect(waited).toBeGreaterThanOrEqual(120);
-      expect(waited).toBeLessThan(210);
+      // The step settles at 20 ms, so 120 ms are not over before 140; a watch
+      // that counts from the signal exits at 120.
+      await vi.advanceTimersByTimeAsync(139);
+      expect(f.exit).not.toHaveBeenCalled();
+      // It looks every 15 ms and sees the step at 30; a fixed look every
+      // 120 ms would exit at 240.
+      await vi.advanceTimersByTimeAsync(11);
+      expect(f.exit).toHaveBeenCalledTimes(1);
+      await ended;
       expect(f.errors).toHaveBeenCalledExactlyOnceWith(
         "daemon-lifecycle",
         expect.any(String),
         expect.objectContaining({ deadlineMs: 120, maxMs: 5_000, stepsSettled: 3 }),
       );
     } finally {
+      vi.useRealTimers();
       f.errors.mockRestore();
     }
   });

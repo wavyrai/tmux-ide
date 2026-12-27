@@ -127,6 +127,9 @@ struct Cancellation {
     /// Reads that waited on an empty socket.
     #[cfg(test)]
     blocked_reads: std::sync::atomic::AtomicU64,
+    /// See `pinger::STEP_PER_READ`.
+    #[cfg(test)]
+    step: Duration,
 }
 
 impl Cancellation {
@@ -248,6 +251,8 @@ impl PaneStream {
             backlog: std::sync::atomic::AtomicUsize::new(0),
             #[cfg(test)]
             blocked_reads: std::sync::atomic::AtomicU64::new(0),
+            #[cfg(test)]
+            step: super::pinger::STEP_PER_READ.with(std::cell::Cell::get),
         });
         let worker_cancellation = Arc::clone(&cancellation);
         if let Ok(mut streams) = STREAMS.lock() {
@@ -412,6 +417,21 @@ struct Stream {
     /// Reads that waited on an empty socket.
     #[cfg(test)]
     blocked_reads: u64,
+    /// How far this stream's clock is ahead, and its step (`pinger::STEP_PER_READ`).
+    #[cfg(test)]
+    ahead: Duration,
+    #[cfg(test)]
+    step: Duration,
+}
+
+impl Stream {
+    /// The clock that silence and the pings are judged by.
+    fn now(&self) -> Instant {
+        #[cfg(test)]
+        return Instant::now() + self.ahead;
+        #[cfg(not(test))]
+        Instant::now()
+    }
 }
 
 impl Read for Stream {
@@ -442,7 +462,11 @@ impl Read for Stream {
             }
         };
         if read > 0 {
-            self.heard = Instant::now();
+            #[cfg(test)]
+            {
+                self.ahead += self.step;
+            }
+            self.heard = self.now();
         }
         self.boundary.observe(&buf[..read]);
         if self.boundary.binary_oversized() {
@@ -593,6 +617,10 @@ fn run(
         heard: Instant::now(),
         #[cfg(test)]
         blocked_reads: 0,
+        #[cfg(test)]
+        ahead: Duration::ZERO,
+        #[cfg(test)]
+        step: cancel.step,
     };
     let deadline = Instant::now() + READY_TIMEOUT;
     let mut handshake = tungstenite::client::client_with_config(request, stream, Some(config));
@@ -675,7 +703,7 @@ fn run(
             if !fenced {
                 let sent = commands.send(&mut socket, cancel)?;
                 let probe = cancel.probe.swap(false, Ordering::AcqRel);
-                let now = Instant::now();
+                let now = socket.get_ref().now();
                 if pinger.due(now, socket.get_ref().heard, probe, sent) {
                     let payload = uuid::Uuid::new_v4().as_bytes()[..8]
                         .try_into()
@@ -690,7 +718,8 @@ fn run(
             let room = backlog.has_room();
             if !room {
                 // Bytes left unread on purpose are not silence.
-                socket.get_mut().heard = Instant::now();
+                let now = socket.get_ref().now();
+                socket.get_mut().heard = now;
             }
             if readable && room {
                 match socket.read() {
@@ -731,8 +760,9 @@ fn run(
                         // Checked only after a read that found nothing, so bytes that
                         // waited in the buffer (the app was suspended) count first.
                         let heard = socket.get_ref().heard;
-                        if silence.is_some_and(|limit| heard.elapsed() >= limit)
-                            || pinger.dead(heard, Instant::now())
+                        let now = socket.get_ref().now();
+                        if silence.is_some_and(|limit| now.duration_since(heard) >= limit)
+                            || pinger.dead(heard, now)
                         {
                             return Err(Error::Silent);
                         }
