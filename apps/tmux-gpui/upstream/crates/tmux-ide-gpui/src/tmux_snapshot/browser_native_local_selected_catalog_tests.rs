@@ -183,12 +183,17 @@ fn registered(online: bool) -> ServerRegistration {
 /// Soak, 12 Nov 2026: the tmux server was killed and started again. The
 /// 2.9.22 daemon listed it offline, the app showed "Create a local session to
 /// begin", and nothing read the catalog again until someone refreshed.
+/// Without any server online the wait ends at 30 s (#1095): this read may be
+/// the only thing that finds a machine's next first session.
 #[test]
 fn a_catalog_with_a_server_away_reads_itself_again_with_a_growing_wait() {
-    for servers in [
-        vec![registered(false)],
-        vec![registered(true), registered(false)],
-        vec![],
+    for (servers, expected) in [
+        (vec![registered(false)], [5, 10, 20, 30, 30, 30]),
+        (
+            vec![registered(true), registered(false)],
+            [5, 10, 20, 40, 60, 60],
+        ),
+        (vec![], [5, 10, 20, 30, 30, 30]),
     ] {
         let mut gate = Gate::default();
         gate.seed(&away(servers));
@@ -203,7 +208,7 @@ fn a_catalog_with_a_server_away_reads_itself_again_with_a_growing_wait() {
             now += wait;
             assert!(gate.recheck_due(now));
         }
-        assert_eq!(waits, [5, 10, 20, 40, 60, 60]);
+        assert_eq!(waits, expected);
     }
 }
 
