@@ -2,6 +2,7 @@
 //! would: it streams, asks, takes the answer, steers, stops and resumes.
 #![allow(clippy::unwrap_used)]
 use super::*;
+use crate::chat_kit::in_view;
 use core::prelude::v1::test;
 
 fn open(cx: &mut TestAppContext) -> (Entity<Playground>, &mut VisualTestContext) {
@@ -61,6 +62,7 @@ fn the_demo_streams_edits_asks_and_finishes_once_allowed(cx: &mut TestAppContext
         matches!(item, Item::Tools { steps } if steps.iter().any(|s| s.diff.is_some() && s.status == StepStatus::Done))
     });
     assert!(edited, "the edit landed with its diff");
+    cx.executor().advance_clock(in_view::READ);
     cx.simulate_keystrokes("cmd-enter");
     until(&playground, cx, |vm| vm.turn == Turn::Idle);
     let vm = vm(&playground, cx);
@@ -77,6 +79,7 @@ fn the_demo_streams_edits_asks_and_finishes_once_allowed(cx: &mut TestAppContext
 fn cmd_backspace_denies_and_the_turn_ends(cx: &mut TestAppContext) {
     let (playground, cx) = open(cx);
     until(&playground, cx, |vm| vm.permission.is_some());
+    cx.executor().advance_clock(in_view::READ);
     cx.simulate_keystrokes("cmd-backspace");
     until(&playground, cx, |vm| vm.turn == Turn::Idle);
     assert!(notices(&vm(&playground, cx)).contains(&"Denied".to_owned()));
