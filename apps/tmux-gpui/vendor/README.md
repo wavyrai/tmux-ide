@@ -54,6 +54,10 @@ a rendering error instead of panicking. RGBA IOSurface allocation returned CoreV
 the qualification host, so this patch does not advertise RGBA support. A producer
 must negotiate BGRA and alpha semantics; this renderer does not convert formats.
 
+Font matching (`src/text_system.rs`) counts a weight of 500 to 540 as Medium.
+macOS reports the system font's Medium as about 530, so a request for 500 drew
+Regular.
+
 `surface_owner::retain_surface_owner` binds a thread-safe Rust owner to the actual
 CoreVideo buffer through a private, non-propagating attachment. Attach before
 publishing; never remove or replace it. Final buffer release drops the owner,

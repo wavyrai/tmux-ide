@@ -161,14 +161,18 @@ impl PlatformTextSystem for AppleTextSystem {
 
             let candidate_properties = candidates
                 .iter()
-                .map(|font_id| lock.fonts[font_id.0].properties())
+                .map(|font_id| {
+                    let mut properties = lock.fonts[font_id.0].properties();
+                    properties.weight = medium_as_500(properties.weight);
+                    properties
+                })
                 .collect::<SmallVec<[_; 4]>>();
 
             let ix = font_kit::matching::find_best_match(
                 &candidate_properties,
                 &font_kit::properties::Properties {
                     style: fontkit_style(font.style),
-                    weight: fontkit_weight(font.weight),
+                    weight: medium_as_500(fontkit_weight(font.weight)),
                     stretch: Default::default(),
                 },
             )?;
@@ -723,6 +727,16 @@ fn fontkit_weight(value: FontWeight) -> FontkitWeight {
     FontkitWeight(value.0)
 }
 
+/// The system font reports its Medium as about 530. With no exact 500 among
+/// the faces, the CSS matching tries 400 first, so Medium drew Regular.
+fn medium_as_500(weight: FontkitWeight) -> FontkitWeight {
+    if (500. ..=540.).contains(&weight.0) {
+        FontkitWeight::MEDIUM
+    } else {
+        weight
+    }
+}
+
 fn fontkit_style(style: FontStyle) -> FontkitStyle {
     match style {
         FontStyle::Normal => FontkitStyle::Normal,
@@ -775,7 +789,9 @@ mod lenient_font_attributes {
 #[cfg(test)]
 mod tests {
     use crate::AppleTextSystem;
-    use gpui::{FontFallbacks, FontFeatures, FontRun, GlyphId, PlatformTextSystem, font, px};
+    use gpui::{
+        FontFallbacks, FontFeatures, FontRun, FontWeight, GlyphId, PlatformTextSystem, font, px,
+    };
     use std::sync::Arc;
 
     #[test]
@@ -799,6 +815,35 @@ mod tests {
         );
         assert_eq!(layout.len, 6);
         assert!(!layout.runs.is_empty());
+    }
+
+    #[test]
+    fn test_medium_draws_medium() {
+        let fonts = AppleTextSystem::new();
+        let width = |family: &'static str, weight: f32| {
+            let mut font = font(family);
+            font.weight = FontWeight(weight);
+            let font_id = fonts.font_id(&font).unwrap();
+            let text = "Review the session cookies";
+            let len = text.len();
+            let run = FontRun { font_id, len };
+            f32::from(fonts.layout_line(text, px(13.), &[run]).width)
+        };
+        let system = |weight| width(".AppleSystemUIFont", weight);
+        assert!(system(400.) < system(500.));
+        assert!(system(500.) < system(600.));
+        assert!(system(600.) < system(700.));
+        for medium in [510., 530., 540.] {
+            assert_eq!(system(medium), system(500.));
+        }
+        // A family with no Medium keeps its Regular.
+        let id = |weight| {
+            let mut font = font("Menlo");
+            font.weight = FontWeight(weight);
+            fonts.font_id(&font).unwrap()
+        };
+        assert_eq!(id(500.), id(400.));
+        assert_ne!(id(500.), id(700.));
     }
 
     #[test]
