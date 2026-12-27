@@ -106,6 +106,22 @@ fn a_second_choice_right_after_the_first_is_followed() {
     }
 }
 
+/// The time a second choice waits starts over with every pair of choices: a
+/// pair made later, on the same stream, is followed too.
+#[test]
+fn a_second_choice_is_still_followed_long_after_an_earlier_one_waited() {
+    let mut app = start(300);
+    for request in [4, 6] {
+        choose(&app, request, "right");
+        choose(&app, request + 1, "left");
+        app.until("the pane chosen last is up", |state| {
+            chosen(state, request + 1, "left") && state.input_ready
+        });
+        // Longer than a second choice may wait.
+        thread::sleep(Duration::from_millis(2_100));
+    }
+}
+
 /// Keys typed after the choice wait `LEAVE_LIMIT` from the first one. The
 /// longest a choice can take fits in it: the save gets no answer for its 3 s,
 /// and then the choice takes its own time.
