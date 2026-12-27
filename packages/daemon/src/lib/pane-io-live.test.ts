@@ -62,7 +62,9 @@ describe.skipIf(!executable).sequential("sends and reads, live tmux", () => {
     } as const;
     const pinned = createPinnedWorkspaceTmuxAsyncRunner(tmuxAuthority, { timeoutMs });
     const sentToTmux: (readonly string[])[] = [];
-    const generation = randomUUID();
+    // `if-shell -F` takes any text that starts with 0 for false, so a condition
+    // on the bare mark, which starts with this id, would fail 1 time in 16.
+    const generation = `0${randomUUID().slice(1)}`;
     const multiplexer = new WorkspaceMultiplexerAuthority({
       daemonInstanceId: generation,
       registry,
@@ -215,7 +217,7 @@ describe.skipIf(!executable).sequential("sends and reads, live tmux", () => {
     const seen: string[] = [];
     r.hook(
       "after-set-option",
-      `if-shell -F '#{${INTERNAL_SEND_OPERATION_OPTION}}' 'run-shell "sleep 3"'`,
+      `if-shell -F '#{!=:#{${INTERNAL_SEND_OPERATION_OPTION}},}' 'run-shell "sleep 3"'`,
     );
     const look = setInterval(() => seen.push(mark()), 100);
     cleanups.push(() => clearInterval(look));
