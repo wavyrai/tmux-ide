@@ -62,6 +62,8 @@ pub(in crate::tmux_snapshot) fn key(
     keys: impl Into<SharedString>,
 ) -> Div {
     bezel_ui::popover::kbd_hint(bezel, keys)
+        .flex()
+        .items_center()
         .font_family(Config::default().ui.family)
         .typeset(typography::BADGE)
 }

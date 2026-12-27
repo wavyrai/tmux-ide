@@ -98,8 +98,14 @@ pub(crate) trait Typeset: Styled + Sized {
 impl<E: Styled> Typeset for E {}
 
 /// Sets documents, an agent's answer and the reader's page, in the app's
-/// styles.
+/// styles. It acts once; every frame may call it.
 pub(crate) fn install(cx: &mut App) {
+    struct Installed;
+    impl gpui::Global for Installed {}
+    if cx.has_global::<Installed>() {
+        return;
+    }
+    cx.set_global(Installed);
     use bezel_markdown::AppExt as _;
     let section = TEXT.semibold().metrics();
     cx.set_typography(bezel_markdown::Typography {

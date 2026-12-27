@@ -217,6 +217,9 @@ fn menus_cards_and_buttons_take_the_approved_corners(cx: &mut TestAppContext) {
         design::prepare(&crate::config::Theme::default(), false, cx);
         let bezel = bezel_theme::Theme::of(cx).clone();
         let near = |a: f32, b: f32| (a - b).abs() < 0.01;
+        // Documents take the app's text styles with them (#1132).
+        let documents = bezel_markdown::AppExt::typography(cx);
+        assert!(near(documents.body.size(), crate::typography::TEXT.size()));
         assert!(near(bezel_theme::Theme::surface_radius(), 16.));
         let mut item = bezel_ui::popover::menu_row(&bezel, false, None);
         let Some(AbsoluteLength::Pixels(corner)) = item.style().corner_radii.top_left else {

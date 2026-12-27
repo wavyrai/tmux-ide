@@ -8,12 +8,12 @@ use gpui::App;
 const BASE_RADIUS: f32 = crate::lattice::size::CARD_RADIUS / 1.5;
 
 /// Gives Bezel the app's corners, and its documents the app's text styles.
-/// It keeps the corners with its brand, for the whole
-/// process, so this acts once: before the first window opens.
+/// It keeps the corners with its brand, for the whole process, so they are
+/// set once: before the first window opens.
 pub(super) fn prepare(cx: &mut App) {
+    crate::typography::install(cx);
     let brand = cx.brand();
     if brand.radius != BASE_RADIUS {
-        crate::typography::install(cx);
         // It installs a palette too; the caller has to put its own back.
         cx.set_brand(Brand {
             radius: BASE_RADIUS,
