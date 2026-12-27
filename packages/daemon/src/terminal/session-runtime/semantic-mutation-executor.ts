@@ -234,7 +234,7 @@ export class SessionSemanticMutationExecutor {
   readonly #observability: SessionRuntimeObservability;
   readonly #lanes = new Map<string, SessionLanes>();
   readonly #stopNow = new AbortController();
-  readonly #stopSends = new AbortController();
+  readonly #stopEffects = new AbortController();
   readonly #pending = new Map<string, Map<string, PendingObservation>>();
   readonly #operations = new Map<SessionLedgerKey, OperationLedger>();
   readonly #listeners = new Set<(receipt: InteractionReceipt) => void>();
@@ -495,7 +495,7 @@ export class SessionSemanticMutationExecutor {
     this.#stopNow.abort();
     this.#rejectPending("workspace.pane.read", "rejected", "The daemon stopped during the read");
     const grace = this.#scheduler.timer(() => {
-      this.#stopSends.abort();
+      this.#stopEffects.abort();
       this.#rejectPending("workspace.pane.send", "unknown", UNKNOWN_SEND);
     }, SESSION_RUNTIME_STOP_GRACE_MS);
     try {
@@ -674,7 +674,7 @@ export class SessionSemanticMutationExecutor {
           ? { interactionContext, origin, executionId, authoredReceiptAdmissionSequence }
           : undefined,
         revalidateBeforeEffect,
-        isSend ? this.#stopSends.signal : this.#stopNow.signal,
+        intent.verb === "workspace.pane.read" ? this.#stopNow.signal : this.#stopEffects.signal,
       );
     } catch (cause) {
       if (needsTmuxObservation) this.#deletePending(session, operationId);

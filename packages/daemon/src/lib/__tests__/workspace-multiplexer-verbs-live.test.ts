@@ -81,8 +81,6 @@ describe.skipIf(!hasTmux)("multiplexer verbs against live tmux", () => {
       io: {
         runTmux: tmux,
         canonicalProjectDir: () => root,
-        isMissingTmuxTarget: (error) =>
-          /can't find session|no server running/iu.test(String(error)),
       },
     });
     const [editorPane, shellPane] = tmux([

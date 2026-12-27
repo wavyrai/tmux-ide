@@ -16,8 +16,11 @@ export type PaneCommandRefusal =
   | "not-delivered"
   | "server-changed"
   | "session-changed"
+  | "session-missing"
   /** The pane has carried out a newer send or read. */
-  | "out-of-order";
+  | "out-of-order"
+  /** One of the `require` conditions did not hold. */
+  | "state-changed";
 
 /**
  * tmux did not carry the command out, or its pane closed under it. Any other
@@ -35,7 +38,13 @@ export class PaneCommandRefused extends Error {
 
 export interface PaneCommand {
   readonly paneId: string;
+  /** The session to see the pane in, for commands and conditions about its windows. */
+  readonly sessionName?: string;
   readonly commands: readonly (readonly string[])[];
+  /** Formats that must all be true for the pane, checked together with the commands. */
+  readonly require?: readonly string[];
+  /** After these commands a missing pane proves nothing. */
+  readonly removesPane?: boolean;
   /** Refuse this command once a newer ordered one ran on the pane, and the other way round. */
   readonly ordered: boolean;
   /** Runs again right before the command goes to tmux; it stops the command by throwing. */
@@ -44,18 +53,33 @@ export interface PaneCommand {
   readonly output?: Omit<WorkspaceTmuxAsyncRunOptions, "inventory">;
 }
 
-/** tmux as the sends and reads of one server use it: without blocking the daemon. */
+export interface SessionCommand {
+  readonly sessionName: string;
+  /** Only this session: a name can go to another one. */
+  readonly sessionId?: string;
+  readonly commands: readonly (readonly string[])[];
+  readonly authorize?: () => void;
+  readonly signal?: AbortSignal;
+}
+
+/** tmux as the actions of one server use it: without blocking the daemon. */
 export interface PaneTmux {
   listPanes(sessionName: string, format: string, signal?: AbortSignal): Promise<string>;
   /** Rejects with {@link PaneCommandRefused} only when tmux said so. */
   run(command: PaneCommand): Promise<string>;
+  /** The same, for a session as a whole. */
+  runOnSession(command: SessionCommand): Promise<string>;
 }
 
 /** What tmux reads as one plain word; short, because a command has at most 16 KB. */
 const WORD = /^(?:%[0-9]+|[A-Za-z0-9_@.:=/+-]+)$/u;
 const quote = (word: string) => (WORD.test(word) ? word : `'${word.replaceAll("'", "'\\''")}'`);
-const text = (commands: readonly (readonly string[])[]) =>
+/** Commands as one argument of another command. */
+export const tmuxCommandText = (commands: readonly (readonly string[])[]): string =>
   commands.map((command) => command.map(quote).join(" ")).join(" ; ");
+/** Text for an argument that tmux expands as a format. It leaves `#[` alone, also after more `#`. */
+export const tmuxArgumentText = (value: string): string =>
+  value.replace(/#+(\[)?/gu, (run, style) => (style ? run : run + run));
 /** One condition: older tmux versions take only two at a time. */
 const all = (conditions: readonly string[]) =>
   conditions.reduceRight((rest, condition) => `#{&&:${condition},${rest}}`);
@@ -102,6 +126,7 @@ export function createPaneTmux(options: {
     command: string,
     session: NativeOperationSessionGuard | null,
     number: number | null,
+    require: readonly string[],
     signal: AbortSignal | undefined,
     runOptions: WorkspaceTmuxAsyncRunOptions | undefined,
   ): Promise<string> => {
@@ -111,6 +136,7 @@ export function createPaneTmux(options: {
         ? [`#{==:#{session_id},${session.id}}`, `#{==:#{session_created},${session.created}}`]
         : []),
       ...(number === null ? [] : [risingNumberFormat(PANE_ORDER_OPTION, number)]),
+      ...require,
     ];
     // A read answers with whatever is on the pane, so a refusal must be unguessable.
     const refusal = randomBytes(8).toString("hex");
@@ -140,6 +166,8 @@ export function createPaneTmux(options: {
       throw new PaneCommandRefused("server-changed");
     if (session && (sessionId !== session.id || created !== session.created))
       throw new PaneCommandRefused("session-changed");
+    if (!sessionId) throw new PaneCommandRefused("session-missing");
+    if (number === null) throw new PaneCommandRefused("state-changed");
     throw new PaneCommandRefused("out-of-order", { cause: { newest: Number(newest) || 0 } });
   };
 
@@ -153,7 +181,8 @@ export function createPaneTmux(options: {
   const runOnce = async (command: PaneCommand): Promise<string> => {
     const session = options.session?.() ?? null;
     const number = command.ordered ? nextNumber(command.paneId) : null;
-    const target = session ? `=${session.name}:.${command.paneId}` : command.paneId;
+    const sessionName = session?.name ?? command.sessionName;
+    const target = sessionName ? `=${sessionName}:.${command.paneId}` : command.paneId;
     const commands =
       number === null
         ? command.commands
@@ -168,10 +197,11 @@ export function createPaneTmux(options: {
     }
     return send(
       target,
-      command.paneId,
-      text(commands),
+      command.removesPane ? null : command.paneId,
+      tmuxCommandText(commands),
       session,
       number,
+      command.require ?? [],
       command.signal,
       command.output,
     );
@@ -184,9 +214,10 @@ export function createPaneTmux(options: {
       return send(
         session ? `=${session.name}:` : `${target}:`,
         null,
-        text([["list-panes", "-s", "-t", target, "-F", format]]),
+        tmuxCommandText([["list-panes", "-s", "-t", target, "-F", format]]),
         session,
         null,
+        [],
         signal,
         { inventory: true },
       );
@@ -202,6 +233,26 @@ export function createPaneTmux(options: {
         numbers.set(command.paneId, Math.max(numbers.get(command.paneId) ?? 0, newest));
         return runOnce(command);
       }
+    },
+    async runOnSession({ sessionName, sessionId, commands, authorize, signal }) {
+      const session = options.session?.() ?? null;
+      try {
+        authorize?.();
+      } catch (cause) {
+        throw new PaneCommandRefused("not-authorized", { cause });
+      }
+      return send(
+        // By id where possible: a rename changes the name on the way.
+        `${sessionId ?? session?.id ?? `=${sessionName}`}:`,
+        null,
+        tmuxCommandText(commands),
+        session,
+        null,
+        // For a session that isn't there tmux runs the commands on nothing.
+        [sessionId ? `#{==:#{session_id},${sessionId}}` : "#{!=:#{session_id},}"],
+        signal,
+        undefined,
+      );
     },
   };
 }

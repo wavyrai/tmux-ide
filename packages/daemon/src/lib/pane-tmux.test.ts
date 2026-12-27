@@ -51,6 +51,47 @@ describe("createPaneTmux", () => {
     expect(always.run).toHaveBeenCalledTimes(2);
   });
 
+  it("checks what an action needs, and says when that no longer holds", async () => {
+    const changed = rig((refusal) => `${refusal} 10 20 $1 30 `);
+    const require = ["#{==:#{window_panes},2}"];
+    expect(await reasonOf(changed.tmux.run({ ...command, ordered: false, require }))).toBe(
+      "state-changed",
+    );
+    expect(changed.run).toHaveBeenCalledOnce();
+    expect(changed.run.mock.calls[0]![0][4]).toContain(require[0]);
+  });
+
+  it("doesn't take a missing pane for a refusal after a command that closes it", async () => {
+    const run = async () => {
+      throw failure("can't find pane: %1");
+    };
+    const tmux = createPaneTmux({ run, server, session: () => null });
+    expect(await reasonOf(tmux.run({ ...command, ordered: false }))).toBe("not-delivered");
+    expect(await reasonOf(tmux.run({ ...command, ordered: false, removesPane: true }))).toBe(
+      "unknown",
+    );
+  });
+
+  it("runs on a session by its id, and tells a missing one apart", async () => {
+    const run = vi.fn(
+      async (args: readonly string[]) => `${/'([0-9a-f]{16}) /u.exec(args.at(-1)!)![1]!} 10 20   `,
+    );
+    const tmux = createPaneTmux({ run, server, session: () => null });
+    const commands = [["kill-session", "-t", "$1"]];
+    expect(
+      await reasonOf(tmux.runOnSession({ sessionName: "work", sessionId: "$1", commands })),
+    ).toBe("session-missing");
+    expect(run.mock.calls[0]![0][3]).toBe("$1:");
+    expect(run.mock.calls[0]![0][4]).toContain("#{==:#{session_id},$1}");
+    const authorize = () => {
+      throw new Error("stale credential");
+    };
+    expect(await reasonOf(tmux.runOnSession({ sessionName: "work", commands, authorize }))).toBe(
+      "not-authorized",
+    );
+    expect(run).toHaveBeenCalledOnce();
+  });
+
   it("tells a changed server and a changed session apart", async () => {
     const other = rig((refusal) => `${refusal} 11 20 $1 30 `);
     expect(await reasonOf(other.tmux.run({ ...command, ordered: false }))).toBe("server-changed");

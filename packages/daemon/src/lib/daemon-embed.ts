@@ -1774,6 +1774,7 @@ async function startEmbeddedDaemonGeneration(
         return workspaceMultiplexer.mutate(
           { operationId, expectedDaemonInstanceId: instanceId, intent },
           timing,
+          { authorize: authorizeBeforeEffect, signal },
         );
       };
       const runtimeTracePath = process.env.TMUX_IDE_SESSION_RUNTIME_TRACE_LOG;

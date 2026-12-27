@@ -430,6 +430,7 @@ export async function createNativeTmuxServerOwner(options: NativeTmuxServerOwner
         return multiplexer.mutate(
           { operationId, expectedDaemonInstanceId: generation, intent },
           timing,
+          { authorize: authorizeBeforeEffect, signal },
         );
       },
       publishReceipt: (receipt) => interactionReceipts.publish(receipt),
