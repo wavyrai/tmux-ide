@@ -5,9 +5,11 @@ use crate::chat_kit::model::{
     self, Agent, AgentKind, Gone, Install, Item, Link, Machine, Missing, Notice, Permission,
     PermissionOption as KitOption, Presence, Step, StepStatus, Turn, ViewModel,
 };
+use crate::chat_kit::permission;
 use herdr_client::tmux_daemon::{
     ChatHarness, ChatItem, ChatLink, ChatPhase, ChatStatus, LaneState, PermissionItem,
-    PermissionOptionKind, PermissionState, TitleSource, ToolItem, ToolKind, ToolStatus,
+    PermissionOption, PermissionOptionKind, PermissionState, TitleSource, ToolItem, ToolKind,
+    ToolStatus,
 };
 use std::time::Duration;
 
@@ -282,6 +284,22 @@ fn step(tool: &ToolItem, turn: Turn) -> Step {
     }
 }
 
+/// What More calls an answer: the agent's name for it, or ours when it gave
+/// none. One that allows for good says so first.
+fn option_words(option: &PermissionOption) -> String {
+    let name = permission::readable(&option.name);
+    match option.kind {
+        PermissionOptionKind::AllowAlways => {
+            format!("Lasting · {}", name.as_deref().unwrap_or("Allow"))
+        }
+        PermissionOptionKind::AllowOnce => name.unwrap_or_else(|| "Allow".into()),
+        PermissionOptionKind::RejectOnce => name.unwrap_or_else(|| "Deny".into()),
+        PermissionOptionKind::RejectAlways => {
+            name.unwrap_or_else(|| "Deny, and remember it".into())
+        }
+    }
+}
+
 fn card(request: &PermissionItem, agent: &Agent) -> Permission {
     let first = |kind| request.options.iter().find(|o| o.kind == kind);
     let main = [
@@ -301,7 +319,7 @@ fn card(request: &PermissionItem, agent: &Agent) -> Permission {
             .filter(|o| !main.iter().flatten().any(|m| m.option_id == o.option_id))
             .map(|o| KitOption {
                 id: o.option_id.clone(),
-                label: o.name.clone(),
+                label: option_words(o),
             })
             .collect(),
         waiting: None,

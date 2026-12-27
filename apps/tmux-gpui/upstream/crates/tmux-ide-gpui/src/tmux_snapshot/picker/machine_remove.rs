@@ -7,6 +7,8 @@ pub(super) struct Confirmation {
     revision: u64,
     profile: browser::machines::Profile,
     submitted: bool,
+    /// Return or Space went down on Remove itself, not before it had focus.
+    pressed: bool,
     confirm_focus: FocusHandle,
     cancel_focus: FocusHandle,
 }
@@ -62,6 +64,7 @@ impl SnapshotView {
                 revision,
                 profile,
                 submitted: false,
+                pressed: false,
                 confirm_focus: cx.focus_handle(),
                 cancel_focus: cx.focus_handle(),
             });
@@ -102,9 +105,19 @@ impl SnapshotView {
             captured.confirm_focus.is_focused(window) || captured.cancel_focus.is_focused(window);
         match event.keystroke.key.as_str() {
             "escape" => self.close_picker(window, cx),
+            // The Return that opened the dialog may still be down: its repeats
+            // press nothing.
+            "enter" | "space" if event.is_held => {}
             // GPUI activates focused buttons on key-up through their captured identity.
-            "enter" | "space" if footer_focused => return,
-            "enter" => self.confirm_machine_removal(window, cx),
+            "enter" | "space" if footer_focused => {
+                let pressed = captured.confirm_focus.is_focused(window);
+                if let Some(captured) = self.picker.as_mut().and_then(|p| p.removal.as_mut()) {
+                    captured.pressed = pressed;
+                }
+                return;
+            }
+            // Return cancels until the user moves to Remove.
+            "enter" => self.close_picker(window, cx),
             "tab" => {
                 // As they stand in the footer.
                 let mut order = vec![captured.cancel_focus.clone()];
@@ -306,7 +319,16 @@ impl SnapshotView {
                                         }
                                     })
                                     .on_click(cx.listener(
-                                        move |view, _, window, cx| {
+                                        move |view, event, window, cx| {
+                                            // GPUI counts a held key's repeats as a press.
+                                            let fresh = view
+                                                .picker
+                                                .as_ref()
+                                                .and_then(|p| p.removal.as_ref())
+                                                .is_some_and(|c| c.pressed);
+                                            if matches!(event, ClickEvent::Keyboard(_)) && !fresh {
+                                                return;
+                                            }
                                             view.confirm_machine_removal_identity(
                                                 &confirm_identity,
                                                 window,

@@ -6,6 +6,7 @@ use crate::chat_kit::{
     fixtures,
     model::{Turn, ViewModel},
     pane::ChatPane,
+    permission,
 };
 use core::prelude::v1::test;
 use gpui::*;
@@ -150,6 +151,15 @@ fn pane_at(
     vm: ViewModel,
     width: f32,
 ) -> (Entity<ChatPane>, VisualTestContext) {
+    pane_in(cx, vm, width, 720.)
+}
+
+fn pane_in(
+    cx: &mut TestAppContext,
+    vm: ViewModel,
+    width: f32,
+    height: f32,
+) -> (Entity<ChatPane>, VisualTestContext) {
     let mut cx = cx.clone();
     cx.update(|cx| {
         cx.set_reduce_motion(true);
@@ -166,8 +176,8 @@ fn pane_at(
             width: px(width),
         }
     });
-    window.simulate_resize(size(px(width), px(720.)));
-    for _ in 0..3 {
+    window.simulate_resize(size(px(width), px(height)));
+    for _ in 0..5 {
         window.update(|window, cx| window.draw(cx).clear(cx));
     }
     let pane = window.update(|_, cx| host.read(cx).pane.clone());
@@ -294,7 +304,7 @@ fn the_box_the_cards_and_the_text_share_their_edges(cx: &mut TestAppContext) {
 /// outlines with Increase Contrast.
 #[gpui::test]
 fn surfaces_are_outlined_only_under_increase_contrast(cx: &mut TestAppContext) {
-    use crate::chat_kit::{composer, permission, style};
+    use crate::chat_kit::{composer, style};
     use std::rc::Rc;
     cx.update(|cx| {
         style::install_theme(cx);
@@ -306,6 +316,7 @@ fn surfaces_are_outlined_only_under_increase_contrast(cx: &mut TestAppContext) {
             let mut card = permission::card(
                 permission::Card {
                     permission: &request,
+                    room: None,
                     away: None,
                     held: None,
                     always: false,
@@ -329,4 +340,61 @@ fn surfaces_are_outlined_only_under_increase_contrast(cx: &mut TestAppContext) {
             assert_eq!(rest != typing, high, "the message box");
         }
     });
+}
+
+/// A waiting permission with this lasting answer and command.
+fn asking(always: &str, command: &str) -> ViewModel {
+    let mut vm = fixtures::state(2);
+    let request = vm.permission.as_mut().unwrap();
+    request.always = Some(always.into());
+    request.body = command.into();
+    vm
+}
+
+/// The lasting answer shows two lines of the agent's words at most, all of
+/// them in the tooltip, and never without the line that says it lasts. A name
+/// with nothing in it to read gets our words.
+#[gpui::test]
+fn the_lasting_answer_is_short_named_and_says_it_lasts(cx: &mut TestAppContext) {
+    let long = "Yes, and don't ask again for these commands ".repeat(40);
+    for (name, lines) in [
+        ("Yes, always", 1.),
+        (&long, 2.),
+        ("", 1.),
+        (" \n\u{200b}", 1.),
+    ] {
+        let (_, mut window) = pane_at(cx, asking(name, "ls"), 320.);
+        let words = window.debug_bounds("chat-permission-always-words").unwrap();
+        assert_eq!(words.size.height, px(16. * lines), "{name:?}");
+        let ours = window.debug_bounds("chat-permission-lasting").unwrap();
+        assert!(ours.top() >= words.bottom() && ours.size.height >= px(16.));
+        let said = permission::readable(name).unwrap_or(permission::UNNAMED.into());
+        window.simulate_mouse_move(words.center(), None, Modifiers::default());
+        window
+            .executor()
+            .advance_clock(std::time::Duration::from_secs(2));
+        window.run_until_parked();
+        window.update(|window, cx| window.draw(cx).clear(cx));
+        let tip: &'static str = Box::leak(format!("chat-tooltip:{said}").into_boxed_str());
+        assert!(window.debug_bounds(tip).is_some(), "{name:?}");
+    }
+}
+
+/// However long the command and the lasting answer are, the card shows the
+/// command's first lines as it appears: with the buttons where both fit, and
+/// before them in a pane too short for that.
+#[gpui::test]
+fn the_command_shows_first_in_a_pane_of_any_height(cx: &mut TestAppContext) {
+    let label = "Yes, and don't ask again for these commands ".repeat(40);
+    let command = "rm -rf build\n".repeat(100);
+    for (height, both) in [(720., true), (420., true), (300., false), (240., false)] {
+        let (pane, mut window) = pane_in(cx, asking(&label, &command), 320., height);
+        let list = window.update(|_, cx| pane.read(cx).shown());
+        let body = window.debug_bounds("chat-permission-body").unwrap();
+        let answers = window.debug_bounds("chat-permission-answers").unwrap();
+        assert!(body.top() >= list.top(), "{height}: {body:?} in {list:?}");
+        assert!(body.size.height >= px(50.), "{height}: {body:?}");
+        assert!(body.top() + px(30.) <= list.bottom(), "{height}: {body:?}");
+        assert_eq!(answers.bottom() <= list.bottom(), both, "{height}");
+    }
 }

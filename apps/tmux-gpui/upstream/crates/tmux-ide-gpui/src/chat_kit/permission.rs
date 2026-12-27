@@ -21,8 +21,25 @@ pub(crate) struct Handlers {
     pub answer: OnAnswer,
 }
 
+/// The least of a command the card shows: two lines, then it scrolls.
+const COMMAND_MIN: f32 = 50.;
+/// What the card needs beside the command: its title, buttons and room, and
+/// two lines of the lasting answer with ours under them.
+const BESIDE: f32 = 110.;
+const BESIDE_LASTING: f32 = 56.;
+/// How much of the agent's words for its lasting answer shows; the rest is in
+/// the tooltip and in what VoiceOver says.
+const LASTING_LINES: usize = 2;
+/// Said under every lasting answer, whatever the agent called it.
+pub(crate) const LASTING: &str = "Lasting: it also covers later requests.";
+/// The lasting answer of an agent that gave it no name.
+pub(crate) const UNNAMED: &str = "Allow, and remember it";
+
 pub(crate) struct Card<'a> {
     pub permission: &'a Permission,
+    /// The height the transcript shows, once it is known: the command takes
+    /// what the rest of the card leaves of it.
+    pub room: Option<Pixels>,
     /// `Some(machine)` while that machine is away: no answers.
     pub away: Option<&'a str>,
     /// No answers until the chat is live, and why (`ViewModel::answers_held`).
@@ -42,6 +59,7 @@ pub(crate) fn card(card: Card, handlers: Handlers, theme: &Look) -> Div {
     BODY_FILL.with(|fill| fill.set(Some(theme.terminal_bg)));
     let Card {
         permission,
+        room,
         away,
         held,
         always,
@@ -78,8 +96,18 @@ pub(crate) fn card(card: Card, handlers: Handlers, theme: &Look) -> Div {
                 .text_color(theme.text_muted)
                 .child(status)
         }));
+    let beside = BESIDE
+        + match permission.always {
+            Some(_) => BESIDE_LASTING,
+            None => 0.,
+        };
     let body = theme
         .outlined(div())
+        .id("chat-permission-body")
+        .debug_selector(|| "chat-permission-body".into())
+        .when_some(room, |body, room| {
+            body.max_h((room - px(beside)).max(px(COMMAND_MIN)))
+        })
         .px(px(crate::lattice::GAP))
         .py(px(crate::lattice::SNUG))
         .rounded(px(crate::lattice::size::ROW_RADIUS))
@@ -87,7 +115,8 @@ pub(crate) fn card(card: Card, handlers: Handlers, theme: &Look) -> Div {
         .font_family(style::MONO)
         .text_size(px(11.5))
         .text_color(theme.text_muted)
-        .overflow_hidden()
+        .overflow_x_hidden()
+        .overflow_y_scroll()
         .child(permission.body.clone())
         .children(
             permission
@@ -127,6 +156,13 @@ pub(crate) fn card(card: Card, handlers: Handlers, theme: &Look) -> Div {
         .child(answers)
 }
 
+/// An agent's name for an answer on one line, or `None` when there is nothing
+/// in it to read.
+pub(crate) fn readable(name: &str) -> Option<String> {
+    let line = name.split_whitespace().collect::<Vec<_>>().join(" ");
+    line.chars().any(char::is_alphanumeric).then_some(line)
+}
+
 fn answers(
     permission: &Permission,
     always: bool,
@@ -141,9 +177,19 @@ fn answers(
     } = handlers;
     let check = permission.always.clone().map(|what| {
         let toggle = toggle_always.clone();
+        let words = SharedString::from(readable(&what).unwrap_or_else(|| UNNAMED.to_owned()));
+        let tip = words.clone();
         div()
             .id("chat-permission-always")
             .debug_selector(|| "chat-permission-always".into())
+            .role(Role::CheckBox)
+            .aria_label(words.clone())
+            .aria_description(LASTING)
+            .aria_toggled(match always {
+                true => Toggled::True,
+                false => Toggled::False,
+            })
+            .tooltip(move |_, cx| style::tooltip(tip.clone(), cx))
             .min_w_0()
             .flex()
             .gap(px(crate::lattice::GAP))
@@ -171,10 +217,27 @@ fn answers(
                         b.child(style::icon(glyph::Check, 11., theme.on_solid))
                     }),
             )
-            // The agent's own words, whole: they say what it covers and for
-            // how long ("Yes, and don't ask again for npm commands"), so the
-            // card adds none and a long one takes a second line.
-            .child(div().flex_1().min_w_0().child(what))
+            // The agent's own words ("Yes, and don't ask again for npm
+            // commands"), never enough of them to push the command away, and
+            // ours apart from them: that the answer lasts.
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .debug_selector(|| "chat-permission-always-words".into())
+                            .line_clamp(LASTING_LINES)
+                            .text_ellipsis()
+                            .child(words),
+                    )
+                    .child(
+                        div()
+                            .debug_selector(|| "chat-permission-lasting".into())
+                            .text_color(theme.text_faint)
+                            .child(LASTING),
+                    ),
+            )
     });
     let more = (!permission.more.is_empty()).then(|| {
         let toggle = toggle_more.clone();
@@ -205,11 +268,13 @@ fn answers(
         .children(more)
         .child(
             style::button("chat-permission-deny", Button::Plain, "Deny", theme)
+                .debug_selector(|| "chat-permission-deny".into())
                 .child(style::kbd("⌘⌫", theme.text_muted))
                 .on_click(move |_, window, cx| deny(Answer::Deny, window, cx)),
         )
         .child(
             style::button("chat-permission-allow", Button::Primary, "Allow", theme)
+                .debug_selector(|| "chat-permission-allow".into())
                 .child(style::kbd("⌘↩", theme.on_solid))
                 .on_click(move |_, window, cx| allow(allow_answer.clone(), window, cx)),
         );
@@ -241,7 +306,7 @@ fn more_menu(permission: &Permission, answer: OnAnswer, theme: &Theme) -> AnyEle
             .cursor_pointer()
             .hover(|row| row.bg(theme.element_hover))
             .on_click(move |_, window, cx| answer(Answer::Option(id.clone()), window, cx))
-            .child(option.label.clone())
+            .child(div().min_w_0().truncate().child(option.label.clone()))
     });
     deferred(
         anchored()
@@ -251,6 +316,7 @@ fn more_menu(permission: &Permission, answer: OnAnswer, theme: &Theme) -> AnyEle
                     .mt(px(crate::lattice::size::BUTTON + crate::lattice::NUDGE))
                     .occlude()
                     .min_w(px(200.))
+                    .max_w(px(320.))
                     .p(px(crate::lattice::TIGHT))
                     .flex()
                     .flex_col()

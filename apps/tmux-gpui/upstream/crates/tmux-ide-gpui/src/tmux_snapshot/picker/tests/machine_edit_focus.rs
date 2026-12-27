@@ -158,3 +158,27 @@ fn stale_request_footer_keyup_and_pointer_cannot_close_or_save(cx: &mut TestAppC
         |v| v.picker.as_ref().unwrap().edit.is_some(),
     );
 }
+
+/// The Return that opened the form saves nothing while it stays down.
+#[gpui::test]
+fn a_held_return_never_saves(cx: &mut TestAppContext) {
+    let (sender, receiver) = mpsc::sync_channel(64);
+    let (view, cx) = cx.add_window_view(|w, cx| tests::make_view(w, cx, sender));
+    cx.update(|w, cx| {
+        view.update(cx, |v, cx| prepare(v, w, cx));
+        w.draw(cx).clear(cx);
+    });
+    receiver.try_iter().for_each(drop);
+    cx.simulate_event(KeyDownEvent {
+        keystroke: Keystroke::parse("enter").unwrap(),
+        is_held: true,
+        prefer_character_input: false,
+        layout: None,
+    });
+    let error =
+        |cx: &mut VisualTestContext| view.read_with(cx, |v, _| v.picker.as_ref().unwrap().error);
+    assert_eq!(error(cx), None, "it tried to save");
+    cx.simulate_keystrokes("enter");
+    assert_eq!(error(cx), Some("No changes to save."));
+    assert!(receiver.try_recv().is_err());
+}

@@ -461,8 +461,14 @@ fn the_footer_stays_while_the_step_scrolls_behind_it(cx: &mut TestAppContext) {
     draw(cx);
     assert!(!page(cx).0, "scrolled to its end");
     assert_eq!(cx.debug_bounds("welcome-footer").unwrap(), footer);
+    // Short enough that the next step scrolls too: it starts at its top.
+    cx.simulate_resize(size(px(1000.), px(300.)));
+    draw(cx);
+    scroll.set_offset(point(px(0.), px(-60.)));
     act(&view, cx, G::Next);
-    assert_eq!(page(cx).1.offset().y, px(0.));
+    let next = page(cx).1;
+    assert!(next.max_offset().y > px(60.), "Keys scrolls here");
+    assert_eq!(next.offset().y, px(0.));
 }
 
 /// Five tiles fill the row, however wide it is.

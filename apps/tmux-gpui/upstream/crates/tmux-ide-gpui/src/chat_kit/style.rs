@@ -141,7 +141,7 @@ pub(crate) fn tooltip(text: impl Into<SharedString>, cx: &mut App) -> AnyView {
     cx.new(|_| Tip(text)).into()
 }
 
-/// A plain tooltip: one line of text.
+/// A plain tooltip.
 struct Tip(SharedString);
 impl Render for Tip {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -149,6 +149,8 @@ impl Render for Tip {
         let text = self.0.clone();
         div()
             .debug_selector(move || format!("chat-tooltip:{text}"))
+            // A long one wraps instead of running off the screen.
+            .max_w(px(420.))
             .px(px(crate::lattice::INSET))
             .py(px(crate::lattice::SNUG))
             .rounded(px(Theme::surface_radius()))

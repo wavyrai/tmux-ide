@@ -195,6 +195,8 @@ impl SnapshotView {
             // Focused buttons activate on key-up through their captured identity.
             // The picker owner returns before any terminal/row key handler runs.
             "enter" | "space" if footer_focused => return false,
+            // The Return that opened the form may still be down: it tries no save.
+            "enter" if event.is_held => {}
             "enter" => self.save_machine_edit(cx),
             "tab" => {
                 let mut order = vec![

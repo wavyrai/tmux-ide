@@ -46,6 +46,14 @@ pub(crate) struct ChatPane {
     /// "Always allow" ticked on the waiting permission.
     always: bool,
     more_open: bool,
+    /// The transcript's height when it last painted.
+    room: Rc<Cell<Option<Pixels>>>,
+    /// The waiting card's height when it last painted; the list does not say
+    /// while it follows its end.
+    card_height: Rc<Cell<Pixels>>,
+    /// The waiting card was too tall for the transcript, so it was shown from
+    /// its top once: the command before the buttons.
+    from_top: Rc<Cell<bool>>,
     menu_open: bool,
     /// Whether the pane was narrower than 620 px when it last painted.
     compact: Rc<Cell<bool>>,
@@ -111,6 +119,9 @@ impl ChatPane {
             attachments: Vec::new(),
             always: false,
             more_open: false,
+            room: Rc::default(),
+            card_height: Rc::default(),
+            from_top: Rc::default(),
             menu_open: false,
             compact: Rc::default(),
             narrow: Rc::default(),
@@ -159,6 +170,9 @@ impl ChatPane {
         if self.vm.permission != vm.permission {
             self.always = false;
             self.more_open = false;
+            if self.from_top.take() {
+                self.list.set_follow_mode(FollowMode::Tail);
+            }
         }
         if self.vm.placeholder() != vm.placeholder() {
             let placeholder = vm.placeholder();
@@ -220,6 +234,17 @@ impl ChatPane {
     /// Whether surfaces have outlines. Returns whether that changed.
     pub(crate) fn set_outlined(&mut self, outlined: bool) -> bool {
         std::mem::replace(&mut self.outlined, outlined) != outlined
+    }
+
+    /// What the transcript shows of the window.
+    #[cfg(test)]
+    pub(crate) fn shown(&self) -> Bounds<Pixels> {
+        self.list.viewport_bounds()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn outlined(&self) -> bool {
+        self.outlined
     }
 
     pub(crate) fn fill(&self) -> Option<Hsla> {
@@ -338,6 +363,7 @@ impl ChatPane {
         let theme = self.theme(cx);
         let away = self.vm.away().then_some(self.vm.machine.name.as_str());
         let held = self.vm.answers_held();
+        let height = self.card_height.clone();
         let this = cx.entity();
         let handlers = permission::Handlers {
             toggle_always: Rc::new({
@@ -366,9 +392,21 @@ impl ChatPane {
         div()
             .px(px(crate::lattice::BLOCK))
             .pb(px(crate::lattice::INSET))
+            .relative()
+            .child(
+                canvas(
+                    move |bounds, _, _| height.set(bounds.size.height),
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full(),
+            )
             .child(permission::card(
                 permission::Card {
                     permission: &request,
+                    room: self.room.get(),
                     away,
                     held,
                     always: self.always,
@@ -549,6 +587,13 @@ impl Render for ChatPane {
         let menu_open = self.menu_open && compact;
         let measured = self.compact.clone();
         let measured_narrow = self.narrow.clone();
+        let (list, room, card_height, from_top) = (
+            self.list.clone(),
+            self.room.clone(),
+            self.card_height.clone(),
+            self.from_top.clone(),
+        );
+        let card = self.vm.permission.is_some().then_some(self.rows.len());
         let pane = cx.entity_id();
         let meta = header::meta_row(
             &self.vm,
@@ -627,6 +672,24 @@ impl Render for ChatPane {
                         if measured.get() != compact || measured_narrow.get() != narrow {
                             measured.set(compact);
                             measured_narrow.set(narrow);
+                            cx.notify(pane);
+                        }
+                        let Some(card) = card else {
+                            return;
+                        };
+                        let shown = list.viewport_bounds().size.height;
+                        if room.replace(Some(shown)) != Some(shown) {
+                            list.remeasure_items(card..card + 1);
+                            cx.notify(pane);
+                        } else if !from_top.get()
+                            && list.is_following_tail()
+                            && card_height.get() > shown
+                        {
+                            from_top.set(true);
+                            list.scroll_to(ListOffset {
+                                item_ix: card,
+                                offset_in_item: px(0.),
+                            });
                             cx.notify(pane);
                         }
                     },

@@ -431,3 +431,33 @@ fn a_chat_the_daemon_lost_or_left_out_says_so() {
         ))]
     );
 }
+
+/// An answer under More always says something, and one that lasts says so.
+#[test]
+fn more_never_offers_a_blank_or_an_unmarked_lasting_answer() {
+    let ChatItem::Permission(mut request) = permission(1, json!({"status": "pending"})) else {
+        unreachable!()
+    };
+    let extra = |id: &str, name: &str, kind| PermissionOption {
+        option_id: id.into(),
+        name: name.into(),
+        kind,
+    };
+    request.options.pop();
+    request.options.extend([
+        extra("a", "OK", PermissionOptionKind::AllowAlways),
+        extra("b", " ", PermissionOptionKind::AllowAlways),
+        extra("c", "", PermissionOptionKind::RejectAlways),
+    ]);
+    let vm = project(
+        &[ChatItem::Permission(request)],
+        Some(&status("waiting")),
+        ChatLink::Live,
+    );
+    let more: Vec<_> = vm.permission.unwrap().more;
+    let labels: Vec<_> = more.iter().map(|o| o.label.as_str()).collect();
+    assert_eq!(
+        labels,
+        ["Lasting · OK", "Lasting · Allow", "Deny, and remember it"]
+    );
+}
