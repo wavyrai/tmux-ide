@@ -14190,9 +14190,7 @@ function rootCtrlQBindingCommands(rootBindings) {
   if (typeof rootBindings !== "string" || rootBindings.includes("\0") || Buffer.byteLength(rootBindings, "utf8") > 1024 * 1024) {
     return ["invalid-root-binding-list"];
   }
-  return rootBindings.split(/\r?\n/u).map(
-    (line) => line.match(/^\s*bind-key\s+-T\s+root\s+C-q\s+(?<command>.+?)\s*$/u)?.groups?.command
-  ).filter((command4) => command4 !== void 0);
+  return rootBindings.split(/\r?\n/u).map((line) => line.match(ROOT_CTRL_Q_LINE)?.groups).filter((groups) => groups !== void 0).map(({ flags, command: command4 }) => `${flags}${command4}`);
 }
 function hostedPutAwayBindingState(rootBindings) {
   const matches = rootCtrlQBindingCommands(rootBindings);
@@ -14201,7 +14199,7 @@ function hostedPutAwayBindingState(rootBindings) {
   if (matches[0] === listingCommand(PUT_AWAY)) return "owned";
   return matches[0] === listingCommand(OUTDATED_PUT_AWAY) ? "outdated" : "conflict";
 }
-var APP_HOST_SESSION, HOSTED_ENV, HOSTED_PUT_AWAY_KEY, HOST_RESIZE_HOOKS, PUT_AWAY, OUTDATED_PUT_AWAY, listingCommand;
+var APP_HOST_SESSION, HOSTED_ENV, HOSTED_PUT_AWAY_KEY, HOST_RESIZE_HOOKS, PUT_AWAY, OUTDATED_PUT_AWAY, listingCommand, ROOT_CTRL_Q_LINE;
 var init_hosted = __esm({
   "packages/daemon/src/tui/mirror/hosted.ts"() {
     "use strict";
@@ -14217,6 +14215,7 @@ var init_hosted = __esm({
     PUT_AWAY = "if-shell -F '#{!=:#{client_last_session},}' 'switch-client -l' 'detach-client'";
     OUTDATED_PUT_AWAY = "if-shell -F '#{client_last_session}' 'switch-client -l' 'detach-client'";
     listingCommand = (putAway) => `if-shell -F "#{==:#{session_name},${APP_HOST_SESSION}}" "${putAway}" "send-keys ${HOSTED_PUT_AWAY_KEY}"`;
+    ROOT_CTRL_Q_LINE = /^\s*bind-key\s+(?<flags>(?:-[A-Za-z]+\s+(?:(?:"(?:[^"\\]|\\.)*"|'[^']*'|[^\s"'-]\S*)\s+)?)*)-T\s+root\s+C-q\s+(?<command>.+?)\s*$/u;
   }
 });
 

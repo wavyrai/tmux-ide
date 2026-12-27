@@ -170,13 +170,18 @@ describe.skipIf(!hasTmux)("starting the hosted app on a running tmux", () => {
   );
 
   it.each([
-    ["another command", ["display-message", "mine"]],
+    ["another command", [], ["display-message", "mine"]],
+    ["another command, with -r", ["-r"], ["display-message", "mine"]],
+    ["another command, with a note", ["-N", "my note"], ["display-message", "mine"]],
+    ["another command, with -r and a note", ["-r", "-N", "note"], ["display-message", "mine"]],
+    ["the released command, with -r", ["-r"], RELEASED_BINDING],
     [
       "ours with something added",
+      [],
       [...RELEASED_BINDING.slice(0, 4), "send-keys C-q ; display mine"],
     ],
-  ])("refuses, and changes nothing, when a person bound Ctrl-Q to %s", async (_, bound) => {
-    tmux("bind-key", "-T", "root", "C-q", ...bound);
+  ])("refuses, and changes nothing, when a person bound Ctrl-Q to %s", async (_, flags, bound) => {
+    tmux("bind-key", ...flags, "-T", "root", "C-q", ...bound);
     const before = ctrlQ();
     expect(before).toHaveLength(1);
     const run = launch();
