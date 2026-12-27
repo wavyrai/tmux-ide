@@ -23420,9 +23420,6 @@ function workspaceRegistryInventoryFailure(error) {
   }
   return { status: "ambiguous", detail };
 }
-function isTmuxServerUnavailableError(error) {
-  return workspaceRegistryInventoryFailure(error).status === "unavailable";
-}
 function readWorkspaceRegistrySessionInventory(runTmux2) {
   try {
     const raw = runTmux2(["list-sessions", "-F", "#{session_name}"]);
@@ -31351,7 +31348,8 @@ function serverNotRunning(error) {
     if (!failure4) continue;
     if (failure4.code === "ENOENT" && failure4.syscall === "lstat") return true;
     if (/^(?:no server running on |error connecting to .* \(No such file or directory\)$)/mu.test(
-      String(failure4.stderr ?? "")
+      // An asynchronous client has what tmux printed only in the message.
+      String(failure4.stderr ?? failure4.message ?? "")
     ))
       return true;
   }
@@ -85969,8 +85967,8 @@ function createSharedFleetFactsReaders(run, isAbsentServer = () => false) {
             return [fields[0], fields[6], fields[9], fields[11], fields[12]].join("	");
           }).join("\n")
         );
-      } catch {
-        return null;
+      } catch (error) {
+        return isAbsentServer(error) ? /* @__PURE__ */ new Map() : null;
       }
     }
   };
@@ -90691,6 +90689,86 @@ var init_bounded_control_writer = __esm({
   }
 });
 
+// packages/daemon/src/lib/session-creation-server.ts
+function serverProcessAlive(pid) {
+  try {
+    process.kill(Number(pid), 0);
+    return true;
+  } catch (error) {
+    return error.code !== "ESRCH";
+  }
+}
+function createSessionCreationServer(authority2, options = {}) {
+  const alive = options.alive ?? serverProcessAlive;
+  const delay5 = options.delay ?? ((milliseconds) => new Promise((resolve47) => setTimeout(resolve47, milliseconds)));
+  const fresh = options.fresh ?? (() => createPinnedWorkspaceTmuxRunner({ ...authority2 }));
+  let own = null;
+  return {
+    /** The daemon's own server, each time it has another one. */
+    use(server) {
+      own = server;
+    },
+    /**
+     * Whether the process of the daemon's own server is gone. Slow, frozen or
+     * without its socket file, a server still has its process and its panes.
+     */
+    ownGone() {
+      return own !== null && !alive(own.identity.pid);
+    },
+    /** For one creation; every command of it reaches the same server. */
+    async runner() {
+      const server = own;
+      if (!server) return fresh();
+      if (alive(server.identity.pid)) {
+        try {
+          server.run(["display-message", "-p", ""]);
+          return server.run;
+        } catch (error) {
+          for (let waited = 0; alive(server.identity.pid); waited += ENDING_POLL_MS) {
+            if (waited >= ENDING_WAIT_MS) throw error;
+            await delay5(ENDING_POLL_MS);
+          }
+        }
+      }
+      return authority2.socketSelector.kind === "name" ? fresh() : server.run;
+    }
+  };
+}
+var ENDING_WAIT_MS, ENDING_POLL_MS;
+var init_session_creation_server = __esm({
+  "packages/daemon/src/lib/session-creation-server.ts"() {
+    "use strict";
+    init_workspace_pane_creation2();
+    ENDING_WAIT_MS = 1e3;
+    ENDING_POLL_MS = 20;
+  }
+});
+
+// packages/daemon/src/command-center/tmux-server-presence.ts
+function createTmuxServerPresence(options = {}) {
+  const alive = options.alive ?? serverProcessAlive;
+  let pid = options.pid ?? null;
+  return {
+    /** `run` for `FLEET_FACTS_TMUX_ARGS`, whose rows name the server's process. */
+    observe(run) {
+      return async (args, signal) => {
+        const raw = await run(args, signal);
+        const seen = raw?.split("\n", 1)[0]?.split("	")[2];
+        if (seen && /^[1-9][0-9]*$/u.test(seen)) pid = seen;
+        return raw;
+      };
+    },
+    absent: (error) => pid === null ? serverNotRunning(error) : !alive(pid)
+  };
+}
+var init_tmux_server_presence = __esm({
+  "packages/daemon/src/command-center/tmux-server-presence.ts"() {
+    "use strict";
+    init_session_creation_server();
+    init_discovery();
+  }
+});
+
 // packages/daemon/src/lib/directory-watcher.ts
 import { watch as fsWatch } from "node:fs";
 import { join as join44, sep as sep12 } from "node:path";
@@ -92781,8 +92859,8 @@ var init_fleet_push = __esm({
   "packages/daemon/src/command-center/fleet-push.ts"() {
     "use strict";
     init_src2();
-    init_workspace_registry();
     init_daemon_fleet_facts_observer();
+    init_tmux_server_presence();
     init_tmux_servers();
     FLEET_CATALOG_PUSH_COALESCE_MS = 50;
     PUSH_FRAME_MAX_BYTES = FLEET_CATALOG_PUSH_MAX_BYTES;
@@ -92836,9 +92914,10 @@ var init_fleet_push = __esm({
         }
       }
       #create(source, scope2) {
+        const presence = createTmuxServerPresence();
         const readers = createSharedFleetFactsReaders(
-          (_args, signal) => source.owners.current(scope2).readFleetFacts(signal),
-          isTmuxServerUnavailableError
+          presence.observe((_args, signal) => source.owners.current(scope2).readFleetFacts(signal)),
+          presence.absent
         );
         let queued = false;
         const changed = () => {
@@ -93402,9 +93481,10 @@ function ensureFleetFactsObserver() {
 function setFleetFactsObserverDiagnostics(diagnostics) {
   fleetFactsDiagnostics = diagnostics ?? void 0;
 }
-function setFleetFactsTmuxRunner(runTmux2) {
+function setFleetFactsTmuxRunner(runTmux2, server) {
   stopFleetFactsObserver();
-  const readers = runTmux2 ? createSharedFleetFactsReaders(runTmux2, isTmuxServerUnavailableError) : null;
+  const presence = createTmuxServerPresence(server);
+  const readers = runTmux2 ? createSharedFleetFactsReaders(presence.observe(runTmux2), presence.absent) : null;
   sessionCompositionReaderOverride = readers?.readSessions ?? null;
   agentStateReaderOverride = readers?.readAgents ?? null;
 }
@@ -93944,6 +94024,7 @@ var init_ws_events = __esm({
     init_bounded_control_writer();
     init_discovery();
     init_daemon_fleet_facts_observer();
+    init_tmux_server_presence();
     init_application_shell2();
     init_project_registry();
     init_workspace_registry();
@@ -95124,61 +95205,6 @@ var init_workspace_open_handoff2 = __esm({
         this.#expiredTokens.clear();
       }
     };
-  }
-});
-
-// packages/daemon/src/lib/session-creation-server.ts
-function processAlive4(pid) {
-  try {
-    process.kill(Number(pid), 0);
-    return true;
-  } catch (error) {
-    return error.code !== "ESRCH";
-  }
-}
-function createSessionCreationServer(authority2, options = {}) {
-  const alive = options.alive ?? processAlive4;
-  const delay5 = options.delay ?? ((milliseconds) => new Promise((resolve47) => setTimeout(resolve47, milliseconds)));
-  const fresh = options.fresh ?? (() => createPinnedWorkspaceTmuxRunner({ ...authority2 }));
-  let own = null;
-  return {
-    /** The daemon's own server, each time it has another one. */
-    use(server) {
-      own = server;
-    },
-    /**
-     * Whether the process of the daemon's own server is gone. Slow, frozen or
-     * without its socket file, a server still has its process and its panes.
-     */
-    ownGone() {
-      return own !== null && !alive(own.identity.pid);
-    },
-    /** For one creation; every command of it reaches the same server. */
-    async runner() {
-      const server = own;
-      if (!server) return fresh();
-      if (alive(server.identity.pid)) {
-        try {
-          server.run(["display-message", "-p", ""]);
-          return server.run;
-        } catch (error) {
-          for (let waited = 0; alive(server.identity.pid); waited += ENDING_POLL_MS) {
-            if (waited >= ENDING_WAIT_MS) throw error;
-            await delay5(ENDING_POLL_MS);
-          }
-        }
-      }
-      return authority2.socketSelector.kind === "name" ? fresh() : server.run;
-    }
-  };
-}
-var ENDING_WAIT_MS, ENDING_POLL_MS;
-var init_session_creation_server = __esm({
-  "packages/daemon/src/lib/session-creation-server.ts"() {
-    "use strict";
-    init_workspace_pane_creation2();
-    ENDING_WAIT_MS = 1e3;
-    ENDING_POLL_MS = 20;
   }
 });
 
@@ -115344,7 +115370,7 @@ async function startEmbeddedDaemonGeneration(opts) {
           }
         }
       });
-      setFleetFactsTmuxRunner(fleetFactsTmuxRunner);
+      setFleetFactsTmuxRunner(fleetFactsTmuxRunner, { pid: initialNativeServerIdentity?.pid });
       const pushOwners = serverOwners.owners;
       const pushServerOwners = serverOwners;
       setFleetPushSource({
@@ -120138,7 +120164,7 @@ function writeWorkerResult(path2, result2) {
   });
   renameSync27(temporary, path2);
 }
-function processAlive5(pid) {
+function processAlive4(pid) {
   try {
     process.kill(pid, 0);
     return true;
@@ -120331,7 +120357,7 @@ The restart continues in the background. Log: ${handle.log}`);
         for (; ; ) {
           const result2 = readWorkerResult(handle.resultPath);
           if (result2) return result2;
-          if (!processAlive5(handle.pid) || Date.now() > deadline) {
+          if (!processAlive4(handle.pid) || Date.now() > deadline) {
             return readWorkerResult(handle.resultPath);
           }
           await new Promise((resolve47) => setTimeout(resolve47, 200));

@@ -95,7 +95,7 @@ describe("shared fleet facts readers", () => {
     expect((await successorAgents)?.has("beta")).toBe(true);
   });
 
-  it("treats absent servers as empty sessions, not successful empty agent observations", async () => {
+  it("treats an absent server as empty, and a failed read as unknown", async () => {
     const missing = new Error("absent");
     const readers = createSharedFleetFactsReaders(
       () => {
@@ -105,11 +105,12 @@ describe("shared fleet facts readers", () => {
     );
     const [sessions, agents] = await Promise.all([readers.readSessions(), readers.readAgents()]);
     expect(sessions?.sessions).toEqual([]);
-    expect(agents).toBeNull();
+    expect(agents).toEqual(new Map());
     const failed = createSharedFleetFactsReaders(() => {
       throw new Error("other");
     });
     expect(await failed.readSessions()).toBeNull();
+    expect(await failed.readAgents()).toBeNull();
   });
 
   it("does not launch for pre-cancelled callers or accept malformed agent rows", async () => {

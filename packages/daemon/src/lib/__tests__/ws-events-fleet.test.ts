@@ -82,10 +82,14 @@ describe("/ws/events fleet composition invalidation", () => {
       new Promise((resolve) => {
         finish = resolve;
       });
-    setFleetFactsTmuxRunner(async (args) => {
-      expect(args).toEqual(FLEET_FACTS_TMUX_ARGS);
-      return read();
-    });
+    let alive = true;
+    setFleetFactsTmuxRunner(
+      async (args) => {
+        expect(args).toEqual(FLEET_FACTS_TMUX_ARGS);
+        return read();
+      },
+      { alive: () => alive },
+    );
     const socket = new ProtocolWebSocket();
     handleWsEventsConnection(socket, daemonIdentity, { mode: "semantic" });
     socket.receive(
@@ -123,6 +127,9 @@ describe("/ws/events fleet composition invalidation", () => {
       throw new Error("no server running on /tmp/tmux-501/default");
     };
     await _pollFleetFactsObserverForTests();
+    expect(changes()).toHaveLength(0);
+    alive = false;
+    await _pollFleetFactsObserverForTests();
     expect(changes().length).toBeGreaterThan(0);
     socket.sent.length = 0;
     read = async () => "";
@@ -154,6 +161,73 @@ describe("/ws/events fleet composition invalidation", () => {
         (frame) => frame.type === "resource.interests-ack" && frame.interestRevision === 1,
       ),
     ).toBe(true);
+    socket.disconnect();
+  });
+
+  /** Subscribes as the Mac app does, and says whether that was answered. */
+  async function subscribeCatalogs(socket: ProtocolWebSocket): Promise<boolean> {
+    handleWsEventsConnection(socket, daemonIdentity, { mode: "semantic" });
+    socket.receive(
+      JSON.stringify({
+        type: "subscribe",
+        sessions: [],
+        interests: ["workspace-catalog", "fleet-catalog"].map((resource) => ({
+          resource,
+          workspaceName: null,
+        })),
+        legacyEvents: false,
+        interestRevision: 1,
+      }),
+    );
+    await _pollFleetFactsObserverForTests();
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    return frames(socket).some(
+      (frame) => frame.type === "resource.interests-ack" && frame.unavailableInterests.length === 0,
+    );
+  }
+  const noServer = () => new Error("no server running on /tmp/tmux-501/default");
+
+  it("answers the app without a tmux server, and tells of the first one (#1085)", async () => {
+    let read = (): string => {
+      throw noServer();
+    };
+    setFleetFactsTmuxRunner(() => read());
+    const socket = new ProtocolWebSocket();
+    expect(await subscribeCatalogs(socket)).toBe(true);
+    socket.sent.length = 0;
+    read = () => "alpha\t0\t41\t$0\t100\t@1\t%1\t1\t1\tpane.a\twindow.a\tdone:1\tcodex";
+    await _pollFleetFactsObserverForTests();
+    const told = frames(socket).flatMap((frame) =>
+      frame.type === "resource.changed" ? [frame.resource] : [],
+    );
+    expect(told).toEqual(expect.arrayContaining(["workspace-catalog", "fleet-catalog"]));
+    socket.disconnect();
+  });
+
+  it.each([
+    ["is slow", Object.assign(new Error("spawnSync tmux ETIMEDOUT"), { code: "ETIMEDOUT" })],
+    ["refuses while its process lives", noServer()],
+  ])("does not answer for a tmux server that %s", async (_what, failure) => {
+    setFleetFactsTmuxRunner(
+      () => {
+        throw failure;
+      },
+      { pid: "41", alive: () => true },
+    );
+    const socket = new ProtocolWebSocket();
+    expect(await subscribeCatalogs(socket)).toBe(false);
+    socket.disconnect();
+  });
+
+  it("answers once its own server's process is gone, whatever tmux says", async () => {
+    setFleetFactsTmuxRunner(
+      () => {
+        throw new Error("Unix socket authority changed before use");
+      },
+      { pid: "41", alive: () => false },
+    );
+    const socket = new ProtocolWebSocket();
+    expect(await subscribeCatalogs(socket)).toBe(true);
     socket.disconnect();
   });
 

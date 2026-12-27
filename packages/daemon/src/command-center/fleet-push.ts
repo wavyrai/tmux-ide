@@ -22,12 +22,12 @@ import {
 } from "@tmux-ide/contracts";
 import type { NativeTmuxServerOwner } from "../lib/tmux-server-owner.ts";
 import type { SessionFavicon } from "../lib/session-favicon.ts";
-import { isTmuxServerUnavailableError } from "../lib/workspace-registry.ts";
 import {
   DaemonFleetFactsObserver,
   createSharedFleetFactsReaders,
   type DaemonFleetFactsObserverOptions,
 } from "./daemon-fleet-facts-observer.ts";
+import { createTmuxServerPresence } from "./tmux-server-presence.ts";
 import {
   projectTmuxServerSessionRows,
   readTmuxServerApplicationShell,
@@ -275,9 +275,10 @@ export class ServerFleetObserverPool {
   }
 
   #create(source: FleetPushSource, scope: TmuxServerScope): DaemonFleetFactsObserver {
+    const presence = createTmuxServerPresence();
     const readers = createSharedFleetFactsReaders(
-      (_args, signal) => source.owners.current(scope).readFleetFacts(signal),
-      isTmuxServerUnavailableError,
+      presence.observe((_args, signal) => source.owners.current(scope).readFleetFacts(signal)),
+      presence.absent,
     );
     // Sessions, topology and adoption can all change in one read: one change.
     let queued = false;

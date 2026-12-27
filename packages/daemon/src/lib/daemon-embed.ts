@@ -2441,7 +2441,7 @@ async function startEmbeddedDaemonGeneration(
           },
         },
       });
-      setFleetFactsTmuxRunner(fleetFactsTmuxRunner);
+      setFleetFactsTmuxRunner(fleetFactsTmuxRunner, { pid: initialNativeServerIdentity?.pid });
       const pushOwners = serverOwners.owners;
       const pushServerOwners = serverOwners;
       setFleetPushSource({
