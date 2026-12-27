@@ -2,6 +2,28 @@
 
 All notable changes to this project will be documented in this file.
 
+## 2.9.34
+
+Mac app 0.1.28:
+
+- "New session…" on Home and the sidebar's + work when no tmux server runs on this Mac (#1111). They were greyed out in 0.1.27. If the creation fails, the form says so and can be used again.
+- The first session opens once its server is listed, instead of ending in "Created session could not be verified" (#1084).
+- Home stays live without a tmux server, in front or in the background, and shows a session started elsewhere (#1081). It went back to "Checking…" or "unavailable".
+- Cmd+Return, Cmd+Backspace or Return held down from one permission request into the next no longer answers the second one, and a held Return sends no message (#1112).
+- A key answers a permission request only after its card has been in view for 500 ms without a break (#1114). A key pressed while the card is out of view brings it into view. Clicks answer at once. A key press just after a request appears, or while you compose text with an input method, may have to be repeated.
+- The newest reading place is saved also when an earlier save is still running, and a switch to another session or Home waits for it, 3 s at most (#1086). Over a slow connection, going Home right after scrolling can take longer than before: a median of 0.2 s at 150 ms per request, and 0.6 s at 300 ms.
+
+Daemon:
+
+- Chat, the remote bridge and port forwarding stay available when the daemon started before the first tmux server, as after a login (#1090). In 2.9.33 they disappeared until the daemon restarted.
+- tmux pauses the output of panes nobody views (#1062). In a test on one Mac, 6 million lines in such a pane took 460 ms of daemon CPU instead of 2,193 ms. The first visit to that pane took 390 ms instead of 363 ms. If tmux refuses the pause, everything works as before.
+- A pane whose output arrives faster than it can be parsed skips to tmux's current state (#1000). The queue had no limit: it reached 230 MB in a flood of 45 s. Clipboard writes, images and widget markers in the skipped output are still carried out, in order and once.
+- A reader keeps their row when a pane's older lines arrive, whole or in pieces (#1000, #1086). A line that has left tmux's history is still lost, and the view goes back to live.
+- A late or very large capture of one pane no longer disconnects the other panes of its session (#1067). A pane whose history was too large to load gets it again once it fits: on Retry, or on a new open after a minute or more.
+- A program in a pane can't fake the end of a reply from tmux and so end the session's connection.
+- A slow or stuck `after-capture-pane` hook of your own no longer holds up a session's output.
+- A pane nobody views shows its new name without printing anything.
+
 ## 2.9.33
 
 Breaking change:
