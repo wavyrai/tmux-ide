@@ -1,8 +1,8 @@
 import { withBundledTmuxResources } from "./bundled-tmux.ts";
 import { execFile } from "node:child_process";
 export const BOUNDED_TMUX_KILL_GRACE_MS = 250;
-/** Enough for the metadata lines before a reply, and for tmux's own message. */
-const FAILURE_STDOUT_CHARS = 2_051;
+/** Enough for a start mark and the metadata lines before a reply, and for tmux's own message. */
+const FAILURE_STDOUT_CHARS = 2_100;
 const FAILURE_STDERR_CHARS = 4_096;
 /**
  * Read-only child ownership: TERM at deadline/abort, KILL after grace; settle
@@ -19,6 +19,8 @@ export function boundedTmuxRead(
     signal?: AbortSignal;
     timeoutMs?: number;
     maxBuffer?: number;
+    /** For the child's standard input; without it that is empty. */
+    input?: string;
   },
 ): Promise<string> {
   if (options.signal?.aborted) return Promise.reject(new Error("Tmux read cancelled"));
@@ -78,6 +80,9 @@ export function boundedTmuxRead(
     const deadline = setTimeout(stop, options.timeoutMs ?? 5000);
     deadline.unref?.();
     options.signal?.addEventListener("abort", stop, { once: true });
+    // The child can end without reading it; its exit says what happened.
+    child.stdin?.once("error", () => undefined);
+    child.stdin?.end(options.input);
     child.once("error", (error) => {
       failure ??= error;
     });

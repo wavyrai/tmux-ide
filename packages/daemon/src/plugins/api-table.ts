@@ -177,7 +177,7 @@ export const API_ENTRIES: readonly ApiEntry[] = Object.freeze([
       "`focus()`, `rename(name)`, `kill()`, `rename_window(name)` and `kill_window()`. They go " +
       "through the same daemon actions and automation API as the app and the CLI. `send` needs " +
       "capabilities `panes.send`. After `E_BUSY` nothing was done, so you may try again later. " +
-      "After `E_UNKNOWN` the text may have arrived or may still arrive: don't send it again.",
+      "After `E_UNKNOWN` the text may have arrived or may still arrive: don't send it again. Read the pane before the next send: a part of the text can still be on the line.",
     errors: ["E_DENIED", "E_BUSY", "E_UNKNOWN", "E_FAILED"],
     example: 'for _, pane in ipairs(ide.panes{ session = "demo" }) do print(pane.title) end',
     ...v1,

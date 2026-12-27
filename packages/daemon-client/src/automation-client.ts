@@ -34,7 +34,7 @@ export interface AutomationClientOptions {
 function advice(code: string): string {
   if (code === "busy") return "Nothing was done. Execute this same handle again later.";
   if (code === "outcome-unknown")
-    return "The text may have arrived or may still arrive. Do not send it again.";
+    return "The text may have arrived or may still arrive. Do not send it again. Read the pane first: a part of it can still be on the line.";
   return "Check status; do not repeat with a new handle.";
 }
 

@@ -24,11 +24,14 @@ function paneTmuxFor(run: (args: readonly string[]) => string): PaneTmux {
   return {
     listPanes: async (session, format) =>
       run(["list-panes", "-s", "-t", `=${session}`, "-F", format]),
-    run: async ({ authorize, commands, ordered }) => {
+    run: async ({ authorize, commands, ordered, buffer }) => {
       authorize?.();
       if (!ordered) return runEach(run, commands);
+      const fill = buffer ? [["set-buffer", "-b", buffer.name, "--", buffer.text]] : [];
       return run(
-        commands.flatMap((command, index) => (index === 0 ? [...command] : [";", ...command])),
+        [...fill, ...commands].flatMap((command, index) =>
+          index === 0 ? [...command] : [";", ...command],
+        ),
       );
     },
     runOnSession: async ({ authorize, commands }) => {
@@ -1071,7 +1074,7 @@ describe("the multiplexer authority", () => {
           expectedKinds: submit ? ["paste-buffer", "send-keys"] : ["send-keys"],
         });
         expect(
-          plan.commands.find((cmd) => cmd[0] === (submit ? "set-buffer" : "send-keys"))!.at(-1),
+          submit ? plan.buffer!.text : plan.commands.find((cmd) => cmd[0] === "send-keys")!.at(-1),
         ).toBe(";");
         expect(
           plan.commands.some(
@@ -1112,7 +1115,9 @@ describe("the multiplexer authority", () => {
           ) => ({ output: "" }),
         );
         await nativeAuthority(native).sendToPane(request({ ...intent, text, submit }), context);
-        const sent = native.mock.calls.flatMap(([call]) => call.commands).flat();
+        const sent = native.mock.calls
+          .flatMap(([call]) => [...call.commands, [call.buffer?.text]])
+          .flat();
         expect(sent.filter((word) => word === text)).toHaveLength(1);
       },
     );
@@ -1943,7 +1948,9 @@ describe("the multiplexer authority", () => {
     });
 
     it("uses one guarded tmux subprocess after the authoritative inventory is warm", async () => {
-      await authority.mutate(request({ verb: "workspace.pane.select", semanticPaneId: "pane.two" }));
+      await authority.mutate(
+        request({ verb: "workspace.pane.select", semanticPaneId: "pane.two" }),
+      );
       tmux.calls.length = 0;
       const result = await authority.mutate(
         request({ verb: "workspace.pane.select", semanticPaneId: "pane.one" }),
@@ -1955,7 +1962,9 @@ describe("the multiplexer authority", () => {
     });
 
     it("fails closed without selecting when a cached pane identity is remapped", async () => {
-      await authority.mutate(request({ verb: "workspace.pane.select", semanticPaneId: "pane.two" }));
+      await authority.mutate(
+        request({ verb: "workspace.pane.select", semanticPaneId: "pane.two" }),
+      );
       tmux.panes[0]!.options.set("@tmux_ide_pane_id", "pane.remapped");
       tmux.calls.length = 0;
       await expectRefusal(
@@ -1968,7 +1977,9 @@ describe("the multiplexer authority", () => {
     });
 
     it("fails closed without selecting when a second pane duplicates the cached semantic stamp", async () => {
-      await authority.mutate(request({ verb: "workspace.pane.select", semanticPaneId: "pane.two" }));
+      await authority.mutate(
+        request({ verb: "workspace.pane.select", semanticPaneId: "pane.two" }),
+      );
       tmux.panes[1]!.options.set("@tmux_ide_pane_id", "pane.one");
       tmux.calls.length = 0;
       await expectRefusal(

@@ -146,6 +146,20 @@ describe("automation admission and retry retention", () => {
     expect(() => registry.reserve("a", "pane")).toThrow("unavailable");
   });
 
+  it("takes new work however many operations have finished", async () => {
+    const registry = new AutomationOperationRegistry<number>({
+      capacity: AUTOMATION_PANE_CAPACITY,
+    });
+    const handles = [];
+    for (let index = 0; index < AUTOMATION_PANE_CAPACITY * 3; index += 1) {
+      const handle = registry.reserve(`${index}`, "pane");
+      await registry.execute(handle, `${index}`, () => index);
+      handles.push(handle);
+    }
+    // They are still there to be asked for.
+    expect(registry.status(handles[0]!)).toEqual({ status: "completed", result: 0 });
+  });
+
   it("does not let a few frozen panes block the others", () => {
     const registry = new AutomationOperationRegistry<number>();
     for (let pane = 0; pane < 256 / AUTOMATION_PANE_CAPACITY; pane += 1) {

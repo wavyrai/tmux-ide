@@ -385,13 +385,13 @@ function splitPane(targetPane, direction, cwd, percent) {
     { encoding: "utf-8" }
   ).trim();
 }
-function sendLiteral(targetPane, text3) {
-  runTmux(["send-keys", "-t", targetPane, "-l", "--", text3], { stdio: "inherit" });
+function sendLiteral(targetPane, text2) {
+  runTmux(["send-keys", "-t", targetPane, "-l", "--", text2], { stdio: "inherit" });
   runTmux(["send-keys", "-t", targetPane, "Enter"], { stdio: "inherit" });
 }
-function sendKeys(targetPane, text3, options = {}) {
+function sendKeys(targetPane, text2, options = {}) {
   const { enter = true } = options;
-  runTmux(["send-keys", "-t", targetPane, "-l", "--", text3], { stdio: "inherit" });
+  runTmux(["send-keys", "-t", targetPane, "-l", "--", text2], { stdio: "inherit" });
   if (enter) {
     runTmux(["send-keys", "-t", targetPane, "Enter"], { stdio: "inherit" });
   }
@@ -1578,9 +1578,9 @@ function readOwner(path2) {
     }
     const bytes2 = Buffer.alloc(33);
     const length = readSync2(fd, bytes2, 0, bytes2.length, 0);
-    const text3 = bytes2.subarray(0, length).toString("utf8");
-    if (!/^[1-9][0-9]*\n$/.test(text3)) throw new Error("invalid private operation lock owner");
-    const pid = Number(text3.trim());
+    const text2 = bytes2.subarray(0, length).toString("utf8");
+    if (!/^[1-9][0-9]*\n$/.test(text2)) throw new Error("invalid private operation lock owner");
+    const pid = Number(text2.trim());
     if (!Number.isSafeInteger(pid) || pid > 2147483647)
       throw new Error("invalid private operation lock owner");
     return { pid, ino: actual.ino, dev: actual.dev };
@@ -3693,14 +3693,14 @@ var init_app_window_state = __esm({
 
 // packages/contracts/src/plain-text.ts
 import { z as z11 } from "zod";
-function hasUnsafeText(text3) {
-  return UNSAFE.test(text3);
+function hasUnsafeText(text2) {
+  return UNSAFE.test(text2);
 }
-function terminalSafe(text3, max = 2e3) {
-  return text3.replace(UNSAFE_GLOBAL, " ").slice(0, max);
+function terminalSafe(text2, max = 2e3) {
+  return text2.replace(UNSAFE_GLOBAL, " ").slice(0, max);
 }
-function terminalSafeBlock(text3) {
-  return text3.replace(UNSAFE_GLOBAL, (char) => char === "\n" || char === "	" ? char : " ");
+function terminalSafeBlock(text2) {
+  return text2.replace(UNSAFE_GLOBAL, (char) => char === "\n" || char === "	" ? char : " ");
 }
 function terminalSafeDeep(value, max = 1e4) {
   if (typeof value === "string") return terminalSafeBlock(value).slice(0, max);
@@ -11305,8 +11305,8 @@ function bytesToBinaryString(bytes2) {
   }
   return out;
 }
-function encodeBase64Url(text3) {
-  const bytes2 = new TextEncoder().encode(text3);
+function encodeBase64Url(text2) {
+  const bytes2 = new TextEncoder().encode(text2);
   return btoa(bytesToBinaryString(bytes2)).replace(/\+/gu, "-").replace(/\//gu, "_").replace(/=+$/u, "");
 }
 function decodeBase64Url(value) {
@@ -11358,10 +11358,10 @@ function decodeWidgetMarkerLine(line) {
 function detectWidgetMarkerFromReplicaRows(rows) {
   const lines = [];
   for (const row of rows) {
-    let text3 = "";
-    for (const cell of row.cells) text3 += cell?.grapheme ?? "";
-    if (row.wrapped && lines.length > 0) lines[lines.length - 1] += text3;
-    else lines.push(text3);
+    let text2 = "";
+    for (const cell of row.cells) text2 += cell?.grapheme ?? "";
+    if (row.wrapped && lines.length > 0) lines[lines.length - 1] += text2;
+    else lines.push(text2);
   }
   for (let index = lines.length - 1; index >= 0; index -= 1) {
     const decoded = decodeWidgetMarkerLine(lines[index]);
@@ -12166,7 +12166,7 @@ var init_automation_operations = __esm({
     readContent = /* @__PURE__ */ (() => z88.discriminatedUnion("availability", [
       z88.object({
         availability: z88.literal("available"),
-        text: z88.string().max(16384).refine((text3) => new TextEncoder().encode(text3).byteLength <= 16384)
+        text: z88.string().max(16384).refine((text2) => new TextEncoder().encode(text2).byteLength <= 16384)
       }).strict(),
       z88.object({ availability: z88.literal("replay-unavailable"), text: z88.null() }).strict()
     ]))();
@@ -13330,8 +13330,8 @@ function parseChecksumManifest(bytes2, expected) {
   if (bytes2.byteLength > MAX_CHECKSUM_MANIFEST_BYTES) {
     throw new Error(`checksum manifest exceeds ${MAX_CHECKSUM_MANIFEST_BYTES} bytes`);
   }
-  const text3 = new TextDecoder("utf-8", { fatal: true }).decode(bytes2);
-  const lines = text3.trimEnd().split(/\r?\n/u);
+  const text2 = new TextDecoder("utf-8", { fatal: true }).decode(bytes2);
+  const lines = text2.trimEnd().split(/\r?\n/u);
   if (lines.length !== 5) throw new Error("checksum manifest must contain exactly five lines");
   const asset = releaseAssetName(expected.tag);
   const binary = asset.slice(0, -3);
@@ -15331,10 +15331,10 @@ var init_lua_state = __esm({
           (id2, ms, repeating) => state.#startTimer(Number(id2), Number(ms), repeating === true)
         );
         global.set("__ide_timer_cancel", (id2) => state.#cancelTimer(Number(id2)));
-        global.set("__ide_json_decode", (text3) => {
+        global.set("__ide_json_decode", (text2) => {
           let parsed;
           try {
-            parsed = JSON.parse(String(text3));
+            parsed = JSON.parse(String(text2));
           } catch (error) {
             throw new Error(`E_INVALID: ide.json.decode: ${error.message}`, {
               cause: error
@@ -17736,10 +17736,10 @@ function stripAnsi(input) {
 }
 function parseSnapshot(raw, opts = {}) {
   const lines = opts.lines ?? DEFAULT_LINES;
-  const text3 = stripAnsi(raw ?? "");
-  const nonEmpty2 = text3.split("\n").map((line) => line.replace(/\s+$/, "")).filter((line) => line.length > 0);
+  const text2 = stripAnsi(raw ?? "");
+  const nonEmpty2 = text2.split("\n").map((line) => line.replace(/\s+$/, "")).filter((line) => line.length > 0);
   const bottomNonEmpty = lines > 0 ? nonEmpty2.slice(-lines) : [];
-  return { bottomNonEmpty, text: text3, raw: raw ?? "" };
+  return { bottomNonEmpty, text: text2, raw: raw ?? "" };
 }
 function readPaneSnapshot(target, opts = {}) {
   const lines = opts.lines ?? DEFAULT_LINES;
@@ -18945,8 +18945,8 @@ function buildCheatsheet(opts) {
   const descW = Math.max(...cells.map((c) => c.desc.length));
   const cellW = keyW + 2 + descW;
   const renderCell = (c) => {
-    const text3 = `${bold(c.keys.padEnd(keyW))}  ${dim(c.desc)}`;
-    return text3 + " ".repeat(Math.max(0, cellW - visibleWidth(text3)));
+    const text2 = `${bold(c.keys.padEnd(keyW))}  ${dim(c.desc)}`;
+    return text2 + " ".repeat(Math.max(0, cellW - visibleWidth(text2)));
   };
   const twoCols = width >= cellW * 2 + 4;
   if (twoCols) {
@@ -20138,8 +20138,8 @@ function statusPhrase(to) {
 function notifyMessage(ev) {
   const agent = ev.agent && ev.agent.length > 0 ? ev.agent : "agent";
   const where = ev.location && ev.location.length > 0 ? ev.location : ev.session;
-  const text3 = `${agent} ${ev.to} \xB7 ${where} \u2014 ${statusPhrase(ev.to)}`;
-  return text3.length > NOTIFY_MAX_LEN ? `${text3.slice(0, NOTIFY_MAX_LEN - 1)}\u2026` : text3;
+  const text2 = `${agent} ${ev.to} \xB7 ${where} \u2014 ${statusPhrase(ev.to)}`;
+  return text2.length > NOTIFY_MAX_LEN ? `${text2.slice(0, NOTIFY_MAX_LEN - 1)}\u2026` : text2;
 }
 function enabledStates(prefs) {
   const states2 = /* @__PURE__ */ new Set();
@@ -20246,19 +20246,19 @@ function sendToasts(toasts) {
     }
   }
 }
-function osc9Notification(text3) {
-  return `\x1B]9;${text3}\x07`;
+function osc9Notification(text2) {
+  return `\x1B]9;${text2}\x07`;
 }
-function osc99Notification(text3, urgent) {
-  return `\x1B]99;${urgent ? "u=2" : ""};${text3}\x1B\\`;
+function osc99Notification(text2, urgent) {
+  return `\x1B]99;${urgent ? "u=2" : ""};${text2}\x1B\\`;
 }
-function terminalNotifyEscape(termname, text3, urgent) {
+function terminalNotifyEscape(termname, text2, urgent) {
   const t = termname ?? "";
-  if (t.includes("kitty")) return osc99Notification(text3, urgent);
+  if (t.includes("kitty")) return osc99Notification(text2, urgent);
   if (t.startsWith("tmux") || t.startsWith("screen")) {
-    return tmuxPassthrough(osc9Notification(text3));
+    return tmuxPassthrough(osc9Notification(text2));
   }
-  return osc9Notification(text3);
+  return osc9Notification(text2);
 }
 function soundEligible(state, sound) {
   if (sound === "none") return false;
@@ -21766,11 +21766,11 @@ function getPaneBusyStatus(session, paneId) {
   if (SHELL_COMMANDS.has(cmd)) return "idle";
   return "busy";
 }
-function sendText(session, paneId, text3) {
-  tmux3("send-keys", "-t", paneId, "-l", "--", text3);
+function sendText(session, paneId, text2) {
+  tmux3("send-keys", "-t", paneId, "-l", "--", text2);
 }
-function sendLiteralToPane(_session, paneId, text3) {
-  tmux3("send-keys", "-t", paneId, "-l", "--", text3);
+function sendLiteralToPane(_session, paneId, text2) {
+  tmux3("send-keys", "-t", paneId, "-l", "--", text2);
 }
 function sendEnterToPane(_session, paneId) {
   tmux3("send-keys", "-t", paneId, "Enter");
@@ -22676,6 +22676,8 @@ function boundedTmuxRead(executable, args, options) {
     const deadline = setTimeout(stop3, options.timeoutMs ?? 5e3);
     deadline.unref?.();
     options.signal?.addEventListener("abort", stop3, { once: true });
+    child.stdin?.once("error", () => void 0);
+    child.stdin?.end(options.input);
     child.once("error", (error) => {
       failure4 ??= error;
     });
@@ -22689,7 +22691,7 @@ var init_bounded_tmux_read = __esm({
     "use strict";
     init_bundled_tmux();
     BOUNDED_TMUX_KILL_GRACE_MS = 250;
-    FAILURE_STDOUT_CHARS = 2051;
+    FAILURE_STDOUT_CHARS = 2100;
     FAILURE_STDERR_CHARS = 4096;
   }
 });
@@ -25859,7 +25861,7 @@ function createPinnedWorkspaceTmuxRunner(authority2, options = {}) {
         encoding: "utf8",
         env: environment,
         maxBuffer: TMUX_OUTPUT_BYTES,
-        stdio: ["ignore", "pipe", "pipe"],
+        ...runOptions?.input === void 0 ? { stdio: ["ignore", "pipe", "pipe"] } : { input: runOptions.input, stdio: "pipe" },
         timeout: options.timeoutMs ?? PINNED_SYNC_TMUX_TIMEOUT_MS,
         // A client that ignores TERM must not outlive the bound.
         killSignal: "SIGKILL"
@@ -25895,7 +25897,8 @@ function createPinnedWorkspaceTmuxAsyncRunner(authority2, options = {}) {
       env: environment,
       maxBuffer: outputBytes,
       timeoutMs,
-      signal
+      signal,
+      input: runOptions?.input
     }).then((stdout) => preserveTrailingNewlines ? stdout : stdout.replace(/(?:\r?\n)+$/u, ""));
     if (!namedFence) return execute2(selector);
     return namedFence.resolveAsync(signal).then(execute2).then(async (output) => {
@@ -27412,17 +27415,36 @@ var init_canonical_daemon_bootstrap = __esm({
   }
 });
 
-// packages/daemon/src/lib/tmux-setting-batches.ts
-function tmuxWord(value) {
-  if (PLAIN_WORD.test(value)) return value;
-  return value.split(/([\r\n])/u).map((part) => part === "\n" ? "\\n" : part === "\r" ? "\\r" : part && shellEscape(part)).join("") || "''";
+// packages/daemon/src/lib/tmux-word.ts
+function quotedTmuxWord(value) {
+  return value.split(/([\r\n]|'+)/u).map((part) => {
+    if (part === "" || part === "'") return part && "\\'";
+    if (part === "\n") return "\\n";
+    if (part === "\r") return "\\r";
+    return part.startsWith("'") ? `"${part}"` : `'${part}'`;
+  }).join("") || "''";
 }
+function tmuxWord(value) {
+  return PLAIN_WORD.test(value) ? value : quotedTmuxWord(value);
+}
+function tmuxArgvText(args) {
+  return args.map((arg) => arg === ";" ? ";" : quotedTmuxWord(arg)).join(" ");
+}
+var PLAIN_WORD;
+var init_tmux_word = __esm({
+  "packages/daemon/src/lib/tmux-word.ts"() {
+    "use strict";
+    PLAIN_WORD = /^(?:%[0-9]+|[A-Za-z0-9_@-][A-Za-z0-9_@.:/-]*)$/u;
+  }
+});
+
+// packages/daemon/src/lib/tmux-setting-batches.ts
 function settingCommand({ scope: scope2, target, option, value }) {
   const flag = scope2 === "session" ? "" : scope2 === "window" ? " -w" : " -p";
   return `set-option${flag} -t ${tmuxWord(target)} ${tmuxWord(option)} ${tmuxWord(value)}`;
 }
 function wireBytes(command4) {
-  return Buffer.byteLength(shellEscape(shellEscape(command4)), "utf8");
+  return Buffer.byteLength(quotedTmuxWord(quotedTmuxWord(command4)), "utf8");
 }
 function tmuxSettingBatches(groups, read = []) {
   const batches = [];
@@ -27443,13 +27465,12 @@ function tmuxSettingBatches(groups, read = []) {
   flush();
   return batches;
 }
-var TMUX_SETTING_BATCH_BYTES, PLAIN_WORD;
+var TMUX_SETTING_BATCH_BYTES;
 var init_tmux_setting_batches = __esm({
   "packages/daemon/src/lib/tmux-setting-batches.ts"() {
     "use strict";
-    init_shell();
+    init_tmux_word();
     TMUX_SETTING_BATCH_BYTES = 12 * 1024;
-    PLAIN_WORD = /^(?:%[0-9]+|[A-Za-z0-9_@][A-Za-z0-9_@.:/-]*)$/u;
   }
 });
 
@@ -28103,12 +28124,12 @@ __export(wait_exports, {
   waitForAgentStatus: () => waitForAgentStatus,
   waitForOutputMatch: () => waitForOutputMatch
 });
-function matchOutput(text3, pattern) {
-  const lines = text3.split("\n");
+function matchOutput(text2, pattern) {
+  const lines = text2.split("\n");
   for (const line of lines) {
     if (new RegExp(pattern).test(line)) return line;
   }
-  if (new RegExp(pattern).test(text3)) return lines[lines.length - 1] ?? "";
+  if (new RegExp(pattern).test(text2)) return lines[lines.length - 1] ?? "";
   return null;
 }
 async function waitForAgentStatus(session, want, opts = {}) {
@@ -28137,12 +28158,12 @@ async function waitForOutputMatch(target, pattern, opts = {}) {
   const sleep3 = opts.sleep ?? sleepMs2;
   const started = now();
   for (; ; ) {
-    let text3 = "";
+    let text2 = "";
     try {
-      text3 = capture(target);
+      text2 = capture(target);
     } catch {
     }
-    const matched = matchOutput(text3, pattern);
+    const matched = matchOutput(text2, pattern);
     if (matched !== null) return { ok: true, target, pattern, matched };
     if (now() - started >= timeoutMs) {
       return { ok: false, target, pattern, matched: null, timedOutAfterMs: timeoutMs };
@@ -28825,26 +28846,26 @@ var init_app_settings = __esm({
 function isSecretKey(key2) {
   return SECRET_KEY.test(key2.toLowerCase().replace(/[^a-z0-9]/gu, ""));
 }
-function redactText(text3, secrets2 = EMPTY) {
-  let out = text3;
+function redactText(text2, secrets2 = EMPTY) {
+  let out = text2;
   for (const secret of secrets2)
     if (secret && out.includes(secret)) out = out.split(secret).join(REDACTED);
   return out.replace(BEARER, `Bearer ${REDACTED}`).replace(BASIC, `Basic ${REDACTED}`).replace(URL_USERINFO, `$1${REDACTED}@`).replace(URL_QUERY_SECRET, `$1${REDACTED}`).replace(KEY_VALUE_SECRET, `$1${REDACTED}`);
 }
-function byteLength(text3) {
-  return Buffer.byteLength(text3, "utf8");
+function byteLength(text2) {
+  return Buffer.byteLength(text2, "utf8");
 }
-function truncateString(text3, maxBytes) {
-  if (byteLength(text3) <= maxBytes) return text3;
+function truncateString(text2, maxBytes) {
+  if (byteLength(text2) <= maxBytes) return text2;
   let kept = "";
   let used = 0;
-  for (const char of text3) {
+  for (const char of text2) {
     const size = byteLength(char);
     if (used + size > maxBytes) break;
     kept += char;
     used += size;
   }
-  return `${kept}\u2026[truncated ${byteLength(text3) - used} bytes]`;
+  return `${kept}\u2026[truncated ${byteLength(text2) - used} bytes]`;
 }
 function describeError(error) {
   const out = { name: error.name, message: error.message };
@@ -31067,13 +31088,13 @@ var init_layout_parse = __esm({
 function object(value, keys) {
   return value !== null && typeof value === "object" && !Array.isArray(value) && Object.keys(value).length === keys.length && keys.every((key2) => Object.hasOwn(value, key2));
 }
-function json(text3, limit) {
-  if (typeof text3 !== "string" || text3.length > limit || Buffer.byteLength(text3) > limit)
+function json(text2, limit) {
+  if (typeof text2 !== "string" || text2.length > limit || Buffer.byteLength(text2) > limit)
     throw new Error("Bounded native response required");
-  return JSON.parse(text3);
+  return JSON.parse(text2);
 }
-function nativeSplitCapability(text3) {
-  const value = json(text3, 1024);
+function nativeSplitCapability(text2) {
+  const value = json(text2, 1024);
   return object(value, [
     "schemaVersion",
     "capability",
@@ -31206,9 +31227,9 @@ function createNativeSplitCapabilityProbe(options) {
     const observation2 = options.observation();
     const current = () => observation2 !== null && options.observation() === observation2 && observation2.nativeServerEpoch === epoch && observation2.ownedOperationTransport && observation2.ownedOperationEpochGuard && observation2.ownedOperationPaneGuard && observation2.ownedOperationSessionGuard;
     const sameNativeEpoch = async () => {
-      const text3 = await options.runPinnedTmux(["tmux-ide-events", "-V"]);
-      if (typeof text3 !== "string" || Buffer.byteLength(text3) > 16384) return false;
-      const value = NativeJournalCapabilitySchemaZ.parse(JSON.parse(text3));
+      const text2 = await options.runPinnedTmux(["tmux-ide-events", "-V"]);
+      if (typeof text2 !== "string" || Buffer.byteLength(text2) > 16384) return false;
+      const value = NativeJournalCapabilitySchemaZ.parse(JSON.parse(text2));
       return value.serverEpoch === epoch && value.enabled && value.degraded === 0 && value.ownedOperationTransport === "direct-wrapper-v1" && value.ownedOperationEpochGuard === "server-epoch-v1" && value.ownedOperationPaneGuard === "direct-pane-v1" && value.ownedOperationSessionGuard === "direct-session-v1";
     };
     try {
@@ -31228,10 +31249,10 @@ function createNativeSplitReadiness(options) {
     if (observation2.nativeServerEpoch && observation2.ownedOperationSessionGuard && observation2.ownedOperationPaneGuard)
       return true;
     const probe = async () => {
-      const text3 = await options.runPinnedTmux(["tmux-ide-events", "-V"]);
-      if (typeof text3 !== "string" || Buffer.byteLength(text3) > 16384)
+      const text2 = await options.runPinnedTmux(["tmux-ide-events", "-V"]);
+      if (typeof text2 !== "string" || Buffer.byteLength(text2) > 16384)
         throw new Error("Invalid capability");
-      const value = NativeJournalCapabilitySchemaZ.parse(JSON.parse(text3));
+      const value = NativeJournalCapabilitySchemaZ.parse(JSON.parse(text2));
       if (value.degraded !== 0 || value.ownedOperationTransport !== "direct-wrapper-v1" || value.ownedOperationEpochGuard !== "server-epoch-v1" || value.ownedOperationPaneGuard !== "direct-pane-v1" || value.ownedOperationSessionGuard !== "direct-session-v1")
         throw new Error("Unsupported capability");
       return value.serverEpoch;
@@ -31258,8 +31279,8 @@ function createStockSplitProbe(options) {
       return false;
     } catch (error) {
       const failure4 = error;
-      const text3 = String(failure4?.cause?.stderr ?? failure4?.stderr ?? "");
-      return new RegExp(`^unknown command: ${command4}$`, "mu").test(text3);
+      const text2 = String(failure4?.cause?.stderr ?? failure4?.stderr ?? "");
+      return new RegExp(`^unknown command: ${command4}$`, "mu").test(text2);
     }
   };
 }
@@ -31622,6 +31643,22 @@ var init_discovery = __esm({
   }
 });
 
+// packages/daemon/src/lib/pane-send-text.ts
+function paneSendParts({ text: text2, submit }) {
+  if (submit) return { pasted: text2, typed: "" };
+  if (Buffer.byteLength(text2, "utf8") <= MAX_TYPED_BYTES) return { pasted: "", typed: text2 };
+  const typed = Array.from(text2.slice(-2)).at(-1);
+  return { pasted: text2.slice(0, -typed.length), typed };
+}
+var MAX_TYPED_BYTES, paneSendKinds;
+var init_pane_send_text = __esm({
+  "packages/daemon/src/lib/pane-send-text.ts"() {
+    "use strict";
+    MAX_TYPED_BYTES = 2e3;
+    paneSendKinds = (intent) => paneSendParts(intent).pasted ? ["paste-buffer", "send-keys"] : ["send-keys"];
+  }
+});
+
 // packages/daemon/src/lib/tmux-rising-number.ts
 function risingNumberFormat(option, number) {
   const current = `#{${option}}`;
@@ -31653,38 +31690,57 @@ function createPaneTmux(options) {
   const { server } = options;
   const numbers = /* @__PURE__ */ new Map();
   const serverChecks = server ? [`#{==:#{pid},${server.pid}}`, `#{==:#{start_time},${server.startTime}}`] : [];
-  const send2 = async (target, paneId, command4, session, number, signal, runOptions) => {
+  const send2 = async (target, paneId, command4, session, number, require2, signal, runOptions, { types = false, buffer } = {}) => {
     const checks = [
       ...serverChecks,
       ...session ? [`#{==:#{session_id},${session.id}}`, `#{==:#{session_created},${session.created}}`] : [],
-      ...number === null ? [] : [risingNumberFormat(PANE_ORDER_OPTION, number)]
+      ...number === null ? [] : [risingNumberFormat(PANE_ORDER_OPTION, number)],
+      ...require2,
+      ...types ? [`#{==:${PANE_STATE},alive}`] : []
     ];
     const refusal2 = randomBytes3(8).toString("hex");
-    const seen = `#{pid} #{start_time} #{session_id} #{session_created} #{${PANE_ORDER_OPTION}}`;
+    const seen = `#{pid} #{start_time} #{session_id} #{session_created} ${PANE_STATE} #{${PANE_ORDER_OPTION}}`;
+    const begun = `${randomBytes3(8).toString("hex")}
+`;
+    const sinceBegun = (text2) => {
+      const at = types && typeof text2 === "string" ? text2.indexOf(begun) : -1;
+      return at < 0 ? null : text2.slice(at + begun.length);
+    };
     let output;
     try {
       signal?.throwIfAborted();
       output = await options.run(
         [
-          ...["if-shell", "-F", "-t", target, all(checks.length > 0 ? checks : ["1"]), command4],
-          `display-message -p -t ${quote(target)} '${refusal2} ${seen}'`
+          ...buffer ? ["load-buffer", "-b", buffer.name, "-", ";"] : [],
+          ...["if-shell", "-F", "-t", target, all(checks.length > 0 ? checks : ["1"])],
+          types ? `display-message -p ${begun.trimEnd()} ; ${command4}` : command4,
+          `display-message -p -t ${tmuxWord(target)} '${refusal2} ${seen}'` + (buffer ? ` ; delete-buffer -b ${tmuxWord(buffer.name)}` : "")
         ],
         signal,
-        runOptions
+        buffer ? { ...runOptions, input: buffer.text } : runOptions
       );
     } catch (error) {
+      const after2 = sinceBegun(error?.stdout);
+      if (after2 !== null) throw Object.assign(error, { stdout: after2 });
       if (signal?.aborted && error === signal.reason)
         throw new PaneCommandRefused("not-delivered", { cause: error });
       if (provesRefusal(error, paneId))
         throw new PaneCommandRefused("not-delivered", { cause: error });
       throw error;
     }
-    if (!output.startsWith(`${refusal2} `)) return output;
-    const [, pid, startTime, sessionId, created, newest = ""] = output.trimEnd().split(" ");
+    const after = sinceBegun(output);
+    if (after !== null) return after;
+    const refused3 = output.split("\n").find((line) => line.startsWith(`${refusal2} `));
+    if (refused3 === void 0) return output;
+    const [, pid, startTime, sessionId, created, pane, newest = ""] = refused3.split(" ");
     if (server && (pid !== server.pid || startTime !== server.startTime))
       throw new PaneCommandRefused("server-changed");
     if (session && (sessionId !== session.id || created !== session.created))
       throw new PaneCommandRefused("session-changed");
+    if (types && pane === "gone") throw new PaneCommandRefused("not-delivered");
+    if (types && pane === "dead") throw new PaneCommandRefused("pane-dead");
+    if (!sessionId) throw new PaneCommandRefused("session-missing");
+    if (number === null) throw new PaneCommandRefused("state-changed");
     throw new PaneCommandRefused("out-of-order", { cause: { newest: Number(newest) || 0 } });
   };
   const nextNumber = (paneId) => {
@@ -31696,7 +31752,8 @@ function createPaneTmux(options) {
   const runOnce = async (command4) => {
     const session = options.session?.() ?? null;
     const number = command4.ordered ? nextNumber(command4.paneId) : null;
-    const target = session ? `=${session.name}:.${command4.paneId}` : command4.paneId;
+    const sessionName = session?.name ?? command4.sessionName;
+    const target = sessionName ? `=${sessionName}:.${command4.paneId}` : command4.paneId;
     const commands3 = number === null ? command4.commands : [
       ["set-option", "-p", "-t", command4.paneId, PANE_ORDER_OPTION, String(number)],
       ...command4.commands
@@ -31708,12 +31765,14 @@ function createPaneTmux(options) {
     }
     return send2(
       target,
-      command4.paneId,
-      text2(commands3),
+      command4.removesPane ? null : command4.paneId,
+      tmuxCommandText(commands3),
       session,
       number,
+      command4.require ?? [],
       command4.signal,
-      command4.output
+      command4.output,
+      command4
     );
   };
   return {
@@ -31723,9 +31782,10 @@ function createPaneTmux(options) {
       return send2(
         session ? `=${session.name}:` : `${target}:`,
         null,
-        text2([["list-panes", "-s", "-t", target, "-F", format]]),
+        tmuxCommandText([["list-panes", "-s", "-t", target, "-F", format]]),
         session,
         null,
+        [],
         signal,
         { inventory: true }
       );
@@ -31739,13 +31799,34 @@ function createPaneTmux(options) {
         numbers.set(command4.paneId, Math.max(numbers.get(command4.paneId) ?? 0, newest));
         return runOnce(command4);
       }
+    },
+    async runOnSession({ sessionName, sessionId, commands: commands3, authorize, signal }) {
+      const session = options.session?.() ?? null;
+      try {
+        authorize?.();
+      } catch (cause) {
+        throw new PaneCommandRefused("not-authorized", { cause });
+      }
+      return send2(
+        // By id where possible: a rename changes the name on the way.
+        `${sessionId ?? session?.id ?? `=${sessionName}`}:`,
+        null,
+        tmuxCommandText(commands3),
+        session,
+        null,
+        // For a session that isn't there tmux runs the commands on nothing.
+        [sessionId ? `#{==:#{session_id},${sessionId}}` : "#{!=:#{session_id},}"],
+        signal,
+        void 0
+      );
     }
   };
 }
-var PANE_ORDER_OPTION, MAX_NUMBERED_PANES, PaneCommandRefused, WORD, quote, text2, all;
+var PANE_ORDER_OPTION, MAX_NUMBERED_PANES, PaneCommandRefused, tmuxCommandText, tmuxArgumentText, PANE_STATE, all;
 var init_pane_tmux = __esm({
   "packages/daemon/src/lib/pane-tmux.ts"() {
     "use strict";
+    init_tmux_word();
     init_tmux_rising_number();
     PANE_ORDER_OPTION = "@tmux_ide_order";
     MAX_NUMBERED_PANES = 4096;
@@ -31757,10 +31838,60 @@ var init_pane_tmux = __esm({
       }
       reason;
     };
-    WORD = /^(?:%[0-9]+|[A-Za-z0-9_@.:=/+-]+)$/u;
-    quote = (word) => WORD.test(word) ? word : `'${word.replaceAll("'", "'\\''")}'`;
-    text2 = (commands3) => commands3.map((command4) => command4.map(quote).join(" ")).join(" ; ");
+    tmuxCommandText = (commands3) => commands3.map((command4) => command4.map(tmuxWord).join(" ")).join(" ; ");
+    tmuxArgumentText = (value) => value.replace(/#+(\[)?/gu, (run, style) => style ? run : run + run);
+    PANE_STATE = "#{?pane_dead,dead,#{?pane_id,alive,gone}}";
     all = (conditions) => conditions.reduceRight((rest, condition) => `#{&&:${condition},${rest}}`);
+  }
+});
+
+// packages/daemon/src/lib/pane-split-command.ts
+import { randomUUID as randomUUID13 } from "node:crypto";
+function stampPaneCommands(tag, target, { semanticId: [option, value], others }) {
+  const setOption = (name, to) => ["set-option", "-p", "-t", target, name, to];
+  return [
+    ...others.map(([name, to]) => setOption(name, to)),
+    [
+      "if-shell",
+      "-F",
+      "-t",
+      target,
+      `#{==:#{${option}},}`,
+      tmuxCommandText([setOption(option, value)])
+    ],
+    [
+      ...["display-message", "-p", "-t", target],
+      `${tag} ${["pane_id", option, ...others.map(([name]) => name)].map((name) => `#{${name}}`).join("	")}`
+    ]
+  ];
+}
+function splitPaneCommands(options) {
+  const { tag, source } = options;
+  const created = "#{window_id}.#{e|+|:#{pane_index},1}";
+  const isNew = `#{?#{m:* #{pane_id} *,#{${KNOWN_PANES_OPTION}}},0,1}`;
+  const placeholder = randomUUID13();
+  const marks = tmuxCommandText([
+    [
+      ...["if-shell", "-F", "-t", placeholder, isNew],
+      tmuxCommandText(stampPaneCommands(tag, placeholder, options.stamps))
+    ]
+  ]);
+  return [
+    ["set-option", "-w", "-F", "-t", source, KNOWN_PANES_OPTION, " #{P:#{pane_id} }"],
+    [
+      ...["split-window", options.direction === "right" ? "-h" : "-v", "-d"],
+      ...["-P", "-F", `${tag} #{pane_id}`, "-t", source, "-c", options.directory]
+    ],
+    ["run-shell", "-C", "-t", source, tmuxArgumentText(marks).replaceAll(placeholder, created)],
+    ["set-option", "-w", "-u", "-t", source, KNOWN_PANES_OPTION]
+  ];
+}
+var KNOWN_PANES_OPTION;
+var init_pane_split_command = __esm({
+  "packages/daemon/src/lib/pane-split-command.ts"() {
+    "use strict";
+    init_pane_tmux();
+    KNOWN_PANES_OPTION = "@tmux_ide_known_panes";
   }
 });
 
@@ -32579,7 +32710,7 @@ var init_tmux_external_interaction_observer = __esm({
 });
 
 // packages/daemon/src/terminal/mirror/window-link-authority.ts
-import { randomUUID as randomUUID13 } from "node:crypto";
+import { randomUUID as randomUUID14 } from "node:crypto";
 var WindowLinkResolutionError, WindowLinkAuthority;
 var init_window_link_authority = __esm({
   "packages/daemon/src/terminal/mirror/window-link-authority.ts"() {
@@ -32651,7 +32782,7 @@ var init_window_link_authority = __esm({
           const retained = prior?.runtimeWindowId === row.runtimeWindowId && prior.semanticWindowId === row.semanticWindowId;
           next.set(row.index, {
             ...row,
-            linkId: retained ? prior.linkId : `window-link.${randomUUID13().replaceAll("-", "")}`
+            linkId: retained ? prior.linkId : `window-link.${randomUUID14().replaceAll("-", "")}`
           });
         }
         const records = [...next.values()];
@@ -32836,6 +32967,10 @@ function resolveWindowId(rows, target) {
   }
   return [...matches][0];
 }
+function answeredOutput(failure4) {
+  const { stdout } = failure4;
+  return typeof stdout === "string" ? stdout : "";
+}
 function tmuxFormatLiteral2(value) {
   return value.replaceAll("#", "##");
 }
@@ -32844,14 +32979,15 @@ function canonicalProjectDir2(path2) {
   if (!statSync14(canonical).isDirectory()) throw new Error("project root is not a directory");
   return canonical;
 }
-var CREATION_OPTION2, SEMANTIC_PANE_OPTION2, SEMANTIC_WINDOW_OPTION, DISPLAY_TITLE_OPTION, DISPLAY_NAME_SOURCE_OPTION, ERROR_MESSAGES2, WorkspaceMultiplexerError, PANE_FIELDS, RUNTIME_PANE2, RUNTIME_WINDOW, DEFAULT_IO2, MAX_CACHED_SESSIONS, WorkspaceMultiplexerAuthority;
+var CREATION_OPTION2, SEMANTIC_PANE_OPTION2, SEMANTIC_WINDOW_OPTION, DISPLAY_TITLE_OPTION, DISPLAY_NAME_SOURCE_OPTION, ERROR_MESSAGES2, WorkspaceMultiplexerError, PANE_FIELDS, RUNTIME_PANE2, RUNTIME_WINDOW, hasOtherWindow, readBack, taggedLines, manualTitleCommands, tmuxAnswered, DEFAULT_IO2, MAX_CACHED_SESSIONS, WorkspaceMultiplexerAuthority;
 var init_workspace_multiplexer_verbs = __esm({
   "packages/daemon/src/lib/workspace-multiplexer-verbs.ts"() {
     "use strict";
     init_discovery();
     init_src2();
-    init_src();
+    init_pane_send_text();
     init_pane_tmux();
+    init_pane_split_command();
     init_workspace_pane_creation2();
     init_tmux_terminal_color();
     init_workspace_registry();
@@ -32878,13 +33014,13 @@ var init_workspace_multiplexer_verbs = __esm({
       last_window_refused: "This is the session's last window. Close the session instead if that is what you mean.",
       last_pane_refused: "This is the session's last pane. Close the session instead if that is what you mean.",
       mutation_failed: "tmux refused the requested change.",
-      mutation_unverified: "tmux accepted the change but the result could not be verified.",
+      mutation_unverified: "The outcome is unknown: the change may have been made, or may still be made. Look at the panes before you try again.",
       operation_conflict: "Another live controller owns this workspace mutation.",
       single_pane_window: "This window has only one pane, so it has no border to move.",
       zoomed_window_refused: "Unzoom this window before resizing its panes.",
       different_window_refused: "Panes can only be swapped inside the same window.",
       busy: "Too many actions are waiting for this pane or session. Nothing was done; try again later.",
-      outcome_unknown: "The outcome is unknown: the text may have arrived or may still arrive. Do not send it again."
+      outcome_unknown: "The outcome is unknown: the text may have arrived or may still arrive. Do not send it again; read the pane first."
     };
     WorkspaceMultiplexerError = class extends Error {
       code;
@@ -32910,9 +33046,18 @@ var init_workspace_multiplexer_verbs = __esm({
     ].join("	");
     RUNTIME_PANE2 = /^%(?:0|[1-9][0-9]*)$/u;
     RUNTIME_WINDOW = /^@(?:0|[1-9][0-9]*)$/u;
+    hasOtherWindow = (windowId) => `#{!=:#{W:#{?#{==:#{window_id},${windowId}},,x}},}`;
+    readBack = (tag, target, format) => [
+      ...["display-message", "-p", "-t", target, `${tag} ${format}`]
+    ];
+    taggedLines = (output, tag) => output.split("\n").filter((line) => line.startsWith(`${tag} `)).map((line) => line.slice(tag.length + 1));
+    manualTitleCommands = (paneId, name) => [
+      [DISPLAY_TITLE_OPTION, name],
+      [DISPLAY_NAME_SOURCE_OPTION, "manual"]
+    ].map(([option, value]) => ["set-option", "-p", "-t", paneId, option, value]);
+    tmuxAnswered = (failure4) => typeof failure4.code === "number";
     DEFAULT_IO2 = {
-      canonicalProjectDir: canonicalProjectDir2,
-      isMissingTmuxTarget: (error) => error instanceof TmuxError && (error.code === "SESSION_NOT_FOUND" || error.code === "TMUX_UNAVAILABLE")
+      canonicalProjectDir: canonicalProjectDir2
     };
     MAX_CACHED_SESSIONS = 512;
     WorkspaceMultiplexerAuthority = class {
@@ -32942,9 +33087,13 @@ var init_workspace_multiplexer_verbs = __esm({
        * Execute immediately in the caller's already-serialized semantic lane.
        * The returned promise is only an API envelope: no second queue or replay
        * ledger is allowed below SessionSemanticMutationExecutor.
+       *
+       * It never blocks on tmux. The conditions, the effect and the read-back are
+       * one tmux command, so a person's own tmux commands can't come in between.
+       * An effect without an answer is `mutation_unverified` and is not repeated.
        */
-      mutate(raw, timing) {
-        return this.#mutate(raw, timing);
+      mutate(raw, timing, control = {}) {
+        return this.#mutate(raw, timing, control);
       }
       /** Retained control transport; owned by the same serialized semantic lane. */
       async mutateResize(raw, transport) {
@@ -33122,7 +33271,7 @@ var init_workspace_multiplexer_verbs = __esm({
         control.authorize?.();
         let start3 = Math.max(0, bytes2.byteLength - SESSION_RUNTIME_PANE_READ_MAX_BYTES);
         while (start3 < bytes2.byteLength && (bytes2[start3] & 192) === 128) start3++;
-        const text3 = bytes2.subarray(start3).toString("utf8");
+        const text2 = bytes2.subarray(start3).toString("utf8");
         return SessionRuntimePaneReadResultSchemaZ.parse({
           verb: "workspace.pane.read",
           operationId,
@@ -33131,7 +33280,7 @@ var init_workspace_multiplexer_verbs = __esm({
           semanticPaneId: intent.semanticPaneId,
           format: "ansi",
           availability: "available",
-          text: text3,
+          text: text2,
           byteCount: bytes2.byteLength - start3,
           capturedByteCount: bytes2.byteLength,
           truncated: start3 > 0
@@ -33233,70 +33382,29 @@ var init_workspace_multiplexer_verbs = __esm({
         }
         return workspace;
       }
-      #mutate(raw, timing) {
+      async #mutate(raw, timing, control) {
         const request3 = this.#request(raw);
-        if (request3.intent.verb === "workspace.session.kill" && request3.intent.fleetTarget) {
-          const target = request3.intent.fleetTarget;
-          if (target.daemonInstanceId !== this.#daemonInstanceId)
-            throw new WorkspaceMultiplexerError("daemon_instance_mismatch", {
-              operationId: request3.operationId
-            });
-          const raw2 = this.#io.runTmux([
-            "list-panes",
-            "-a",
-            "-F",
-            "#{pid}	#{session_id}	#{session_created}	#{session_name}"
-          ]);
-          const match = raw2.split("\n").find((line) => {
-            const session = discoverLiveSessionSummaries(() => line)[0];
-            return session?.liveSessionId === target.liveSessionId && session.sessionName === target.sessionName;
-          });
-          if (!match)
-            throw new WorkspaceMultiplexerError("workspace_not_found", {
-              reason: "session_incarnation_changed"
-            });
-          const runtimeId = match.split("	")[1];
-          return this.#killSession(
-            target.sessionName,
-            {
-              operationId: request3.operationId,
-              daemonInstanceId: this.#daemonInstanceId,
-              workspaceName: request3.intent.workspaceName
-            },
-            runtimeId
-          );
-        }
-        const workspace = this.#workspace(request3);
+        const { operationId, intent } = request3;
         try {
+          if (intent.verb === "workspace.session.kill" && intent.fleetTarget)
+            return await this.#killFleetSession(request3, intent.fleetTarget, control);
+          const workspace = this.#workspace(request3);
           return WorkspaceMultiplexerMutationResultSchemaZ.parse(
-            this.#perform(request3, workspace, timing)
+            await this.#perform(request3, workspace, timing, control)
           );
         } catch (error) {
-          const mapped = error instanceof WorkspaceMultiplexerError ? error : new WorkspaceMultiplexerError(
-            "mutation_failed",
-            {
-              operationId: request3.operationId,
-              workspaceName: request3.intent.workspaceName
-            },
-            error
-          );
-          throw mapped;
+          if (error instanceof WorkspaceMultiplexerError) throw error;
+          if (error instanceof PaneCommandRefused) {
+            if (error.reason === "not-authorized") throw error.cause;
+            throw new WorkspaceMultiplexerError(
+              "mutation_failed",
+              { operationId, workspaceName: intent.workspaceName, reason: error.reason },
+              error
+            );
+          }
+          throw new WorkspaceMultiplexerError("mutation_unverified", { operationId }, error);
         }
       }
-      #panes(sessionName) {
-        let output;
-        try {
-          output = this.#io.runTmux(["list-panes", "-s", "-t", `=${sessionName}`, "-F", PANE_FIELDS]);
-        } catch (cause) {
-          throw new WorkspaceMultiplexerError(
-            "workspace_unavailable",
-            { sessionName, reason: "session_unreachable" },
-            cause
-          );
-        }
-        return this.#adoptPanes(sessionName, output);
-      }
-      /** The same listing for a send or a read, which must not block the daemon. */
       async #listPanes(sessionName, signal) {
         let output;
         try {
@@ -33329,7 +33437,7 @@ var init_workspace_multiplexer_verbs = __esm({
         this.#setPaneIdentities(sessionName, identities);
         return rows;
       }
-      #perform(request3, workspace, timing) {
+      async #perform(request3, workspace, timing, control) {
         const intent = request3.intent;
         const sessionName = workspace.sessionName;
         const envelope = {
@@ -33346,38 +33454,51 @@ var init_workspace_multiplexer_verbs = __esm({
               reason: "window_link_authority_required"
             });
           case "workspace.window.split":
-            return this.#split(request3, workspace, envelope);
+            return this.#split(request3, workspace, envelope, control);
           case "workspace.window.kill":
-            return this.#killWindow(intent, sessionName, envelope);
+            return this.#killWindow(intent, sessionName, envelope, control);
           case "workspace.pane.kill":
-            return this.#killPane(intent, sessionName, envelope);
+            return this.#killPane(intent, sessionName, envelope, control);
           case "workspace.session.kill":
-            return this.#killSession(sessionName, envelope);
+            return this.#killSession(sessionName, null, envelope, control);
           case "workspace.rename":
-            return this.#rename(intent, workspace, envelope);
+            return this.#rename(intent, workspace, envelope, control);
           case "workspace.pane.zoom.toggle":
-            return this.#zoom(intent, sessionName, envelope);
+            return this.#zoom(intent, sessionName, envelope, control);
           case "workspace.pane.select":
             return this.#select(intent, sessionName, envelope, timing);
           case "workspace.pane.send":
             throw new TypeError("Expected a synchronous verb");
           case "workspace.pane.swap":
-            return this.#swap(intent, sessionName, envelope);
+            return this.#swap(intent, sessionName, envelope, control);
           case "workspace.pane.resize":
             return this.#resize(intent, sessionName, envelope);
         }
       }
+      /** Run an effect on a pane that must still carry its semantic id. */
+      #onPane(pane, control, command4) {
+        return this.#io.paneTmux.run({
+          ...command4,
+          paneId: pane.paneId,
+          require: [
+            `#{==:#{${SEMANTIC_PANE_OPTION2}},${pane.semanticPaneId}}`,
+            ...command4.require ?? []
+          ],
+          ordered: false,
+          ...control
+        });
+      }
       // -------------------------------------------------------------------------
       // split
       // -------------------------------------------------------------------------
-      #split(request3, workspace, envelope) {
+      async #split(request3, workspace, envelope, control) {
         const intent = request3.intent;
         if (intent.verb !== "workspace.window.split") throw new TypeError("wrong intent");
         const sessionName = workspace.sessionName;
         const semanticPaneId3 = semanticPaneIdForOperation(request3.operationId);
         const displayTitle = intent.displayTitle ?? memorablePaneName(semanticPaneId3);
         const displayNameSource = intent.displayTitle ? "manual" : "generated";
-        const rows = this.#panes(sessionName);
+        const rows = await this.#listPanes(sessionName, control.signal);
         const already = rows.find((row) => row.creationId === request3.operationId);
         if (already) {
           return {
@@ -33385,95 +33506,123 @@ var init_workspace_multiplexer_verbs = __esm({
             verb: "workspace.window.split",
             outcome: "replayed",
             direction: intent.direction,
-            semanticPaneId: semanticPaneId3,
+            semanticPaneId: already.semanticPaneId ?? semanticPaneId3,
             displayTitle
           };
         }
         const source = resolvePaneRow(rows, intent.semanticPaneId);
-        const canonicalRoot = this.#io.canonicalProjectDir(workspace.projectDir);
-        prepareTmuxTruecolorEnvironment(this.#io.runTmux, sessionName);
-        const created = this.#io.runTmux([
-          "split-window",
-          intent.direction === "right" ? "-h" : "-v",
-          "-d",
-          "-P",
-          "-F",
-          "#{pane_id}	#{window_id}",
-          "-t",
-          source.paneId,
-          "-c",
-          canonicalRoot
-        ]);
-        const match = /^(%[0-9]+)\t(@[0-9]+)$/u.exec(created);
-        if (!match) {
-          throw new WorkspaceMultiplexerError("mutation_unverified", {
-            operationId: request3.operationId,
-            reason: "split_output_unparseable"
-          });
-        }
-        const paneId = match[1];
+        let directory2;
         try {
-          for (const [option, value] of [
+          directory2 = this.#io.canonicalProjectDir(workspace.projectDir);
+        } catch (error) {
+          throw new WorkspaceMultiplexerError(
+            "mutation_failed",
+            { operationId: request3.operationId, workspaceName: intent.workspaceName },
+            error
+          );
+        }
+        const tag = `split-${request3.operationId}`;
+        const stamps = {
+          semanticId: [SEMANTIC_PANE_OPTION2, semanticPaneId3],
+          others: [
             [CREATION_OPTION2, request3.operationId],
-            [SEMANTIC_PANE_OPTION2, semanticPaneId3],
             ["@ide_type", "shell"],
             ["@ide_role", "shell"],
             [DISPLAY_TITLE_OPTION, displayTitle],
             [DISPLAY_NAME_SOURCE_OPTION, displayNameSource]
-          ]) {
-            this.#io.runTmux(["set-option", "-p", "-t", paneId, option, value]);
-          }
-          const inspected = this.#io.runTmux([
-            "display-message",
-            "-p",
-            "-t",
-            paneId,
-            [
-              "#{pane_id}",
-              `#{${SEMANTIC_PANE_OPTION2}}`,
-              `#{${CREATION_OPTION2}}`,
-              `#{${DISPLAY_TITLE_OPTION}}`,
-              `#{${DISPLAY_NAME_SOURCE_OPTION}}`
-            ].join("	")
-          ]);
-          if (inspected !== [paneId, semanticPaneId3, request3.operationId, displayTitle, displayNameSource].join("	")) {
-            throw new WorkspaceMultiplexerError("mutation_unverified", {
-              operationId: request3.operationId,
-              reason: "split_stamp_mismatch"
-            });
-          }
+          ]
+        };
+        const stamped = (output2, paneId2) => {
+          const [, semantic, ...others] = taggedLines(output2, tag).map((line) => line.split("	")).find((fields) => fields.length > 1 && fields[0] === paneId2) ?? [];
+          return semantic && others.join("	") === stamps.others.map(([, value]) => value).join("	") ? semantic : null;
+        };
+        let output;
+        let failure4 = null;
+        try {
+          output = await this.#onPane(source, control, {
+            commands: [
+              ...tmuxTruecolorEnvironmentCommands(sessionName),
+              ...splitPaneCommands({
+                ...{ tag, stamps, directory: directory2 },
+                source: source.paneId,
+                direction: intent.direction
+              })
+            ]
+          });
         } catch (error) {
-          this.#cleanupOwnedPane(paneId, request3.operationId);
-          throw error;
+          if (error instanceof PaneCommandRefused) throw error;
+          failure4 = error;
+          output = answeredOutput(error);
         }
+        const paneId = taggedLines(output, tag).find((line) => RUNTIME_PANE2.test(line));
+        if (!paneId) {
+          if (failure4 !== null && tmuxAnswered(failure4))
+            throw new WorkspaceMultiplexerError(
+              "mutation_failed",
+              { operationId: request3.operationId, reason: "split_refused" },
+              failure4
+            );
+          throw new WorkspaceMultiplexerError(
+            "mutation_unverified",
+            { operationId: request3.operationId, reason: "split_output_unparseable" },
+            failure4 ?? void 0
+          );
+        }
+        const created = stamped(output, paneId) ?? await this.#finishSplit(paneId, tag, stamps, control, stamped);
         return {
           ...envelope,
           verb: "workspace.window.split",
           outcome: "applied",
           direction: intent.direction,
-          semanticPaneId: semanticPaneId3,
+          semanticPaneId: created,
           displayTitle
         };
       }
-      #cleanupOwnedPane(paneId, operationId) {
+      /**
+       * Mark a new pane that the split itself couldn't mark: a hook moved it, or
+       * took too long. When that fails too, the pane goes away again.
+       */
+      async #finishSplit(paneId, tag, stamps, { signal }, stamped) {
+        const { paneTmux } = this.#io;
+        const operationId = stamps.others[0][1];
+        let failure4;
         try {
-          const proof = this.#io.runTmux([
-            "display-message",
-            "-p",
-            "-t",
-            paneId,
-            `#{pane_id}	#{${CREATION_OPTION2}}`
-          ]);
-          if (proof !== `${paneId}	${operationId}`) return;
-          this.#io.runTmux(["kill-pane", "-t", paneId]);
-        } catch {
+          const commands3 = stampPaneCommands(tag, paneId, stamps);
+          const output = await paneTmux.run({ paneId, commands: commands3, ordered: false, signal });
+          const semanticPaneId3 = stamped(output, paneId);
+          if (semanticPaneId3) return semanticPaneId3;
+          failure4 = new Error("The new pane does not carry its stamps");
+        } catch (error) {
+          failure4 = error;
         }
+        try {
+          await paneTmux.run({
+            paneId,
+            // Only ever close a pane that this operation is proven to own.
+            require: [`#{==:#{${CREATION_OPTION2}},${operationId}}`],
+            commands: [["kill-pane", "-t", paneId]],
+            removesPane: true,
+            ordered: false,
+            signal
+          });
+        } catch {
+          throw new WorkspaceMultiplexerError(
+            "mutation_unverified",
+            { operationId, reason: "split_stamp_mismatch" },
+            failure4
+          );
+        }
+        throw new WorkspaceMultiplexerError(
+          "mutation_failed",
+          { operationId, reason: "split_stamp_mismatch" },
+          failure4
+        );
       }
       // -------------------------------------------------------------------------
       // kill
       // -------------------------------------------------------------------------
-      #killWindow(intent, sessionName, envelope) {
-        const rows = this.#panes(sessionName);
+      async #killWindow(intent, sessionName, envelope, control) {
+        const rows = await this.#listPanes(sessionName, control.signal);
         const windowId = resolveWindowId(rows, intent.target);
         const windows = windowIdsOf(rows);
         if (windows.length <= 1) {
@@ -33482,8 +33631,16 @@ var init_workspace_multiplexer_verbs = __esm({
             workspaceName: envelope.workspaceName
           });
         }
-        this.#io.runTmux(["kill-window", "-t", windowId]);
-        const after = windowIdsOf(this.#panes(sessionName));
+        await this.#io.paneTmux.run({
+          paneId: rows.find((row) => row.windowId === windowId).paneId,
+          sessionName,
+          require: [`#{==:#{window_id},${windowId}}`, hasOtherWindow(windowId)],
+          commands: [["kill-window", "-t", windowId]],
+          removesPane: true,
+          ordered: false,
+          ...control
+        });
+        const after = windowIdsOf(await this.#panesAfterEffect(sessionName, envelope, control));
         if (after.includes(windowId)) {
           throw new WorkspaceMultiplexerError("mutation_unverified", {
             operationId: envelope.operationId,
@@ -33497,8 +33654,8 @@ var init_workspace_multiplexer_verbs = __esm({
           remainingWindowCount: after.length
         };
       }
-      #killPane(intent, sessionName, envelope) {
-        const rows = this.#panes(sessionName);
+      async #killPane(intent, sessionName, envelope, control) {
+        const rows = await this.#listPanes(sessionName, control.signal);
         const pane = resolvePaneRow(rows, intent.semanticPaneId);
         const windows = windowIdsOf(rows);
         const closesWindow = pane.windowPaneCount === 1;
@@ -33508,8 +33665,16 @@ var init_workspace_multiplexer_verbs = __esm({
             workspaceName: envelope.workspaceName
           });
         }
-        this.#io.runTmux(["kill-pane", "-t", pane.paneId]);
-        const after = this.#panes(sessionName);
+        await this.#onPane(pane, control, {
+          sessionName,
+          require: [
+            `#{==:#{window_id},${pane.windowId}}`,
+            closesWindow ? hasOtherWindow(pane.windowId) : "#{!=:#{window_panes},1}"
+          ],
+          commands: [["kill-pane", "-t", pane.paneId]],
+          removesPane: true
+        });
+        const after = await this.#panesAfterEffect(sessionName, envelope, control);
         if (after.some((row) => row.paneId === pane.paneId)) {
           throw new WorkspaceMultiplexerError("mutation_unverified", {
             operationId: envelope.operationId,
@@ -33524,28 +33689,60 @@ var init_workspace_multiplexer_verbs = __esm({
           remainingWindowCount: windowIdsOf(after).length
         };
       }
-      #killSession(sessionName, envelope, exactTarget = `=${sessionName}`) {
+      async #killFleetSession(request3, target, control) {
+        const { operationId } = request3;
+        if (target.daemonInstanceId !== this.#daemonInstanceId)
+          throw new WorkspaceMultiplexerError("daemon_instance_mismatch", { operationId });
+        const row = await this.#sessionFacts(
+          target.sessionName,
+          "#{pid}	#{session_id}	#{session_created}	#{session_name}",
+          control
+        );
+        const session = row === null ? void 0 : discoverLiveSessionSummaries(() => row)[0];
+        if (row === null || session?.liveSessionId !== target.liveSessionId || session.sessionName !== target.sessionName)
+          throw new WorkspaceMultiplexerError("workspace_not_found", {
+            reason: "session_incarnation_changed"
+          });
+        return this.#killSession(
+          target.sessionName,
+          row.split("	")[1],
+          {
+            operationId,
+            daemonInstanceId: this.#daemonInstanceId,
+            workspaceName: request3.intent.workspaceName
+          },
+          control
+        );
+      }
+      /** What a session says about itself, or null when it isn't there. */
+      async #sessionFacts(sessionName, format, { signal }, sessionId) {
+        const target = `${sessionId ?? `=${sessionName}`}:`;
+        try {
+          return await this.#io.paneTmux.runOnSession({
+            ...{ sessionName, sessionId, signal },
+            commands: [["display-message", "-p", "-t", target, format]]
+          });
+        } catch (error) {
+          if (error instanceof PaneCommandRefused && error.reason === "session-missing") return null;
+          throw new WorkspaceMultiplexerError(
+            "workspace_unavailable",
+            { sessionName, reason: "session_unreachable" },
+            error
+          );
+        }
+      }
+      async #killSession(sessionName, sessionId, envelope, control) {
         let existed = true;
         try {
-          this.#io.runTmux(["has-session", "-t", exactTarget]);
+          await this.#io.paneTmux.runOnSession({
+            sessionName,
+            ...sessionId ? { sessionId } : {},
+            commands: [["kill-session", "-t", sessionId ?? `=${sessionName}`]],
+            ...control
+          });
         } catch (error) {
-          if (!this.#io.isMissingTmuxTarget(error)) throw error;
+          if (!(error instanceof PaneCommandRefused) || error.reason !== "session-missing") throw error;
           existed = false;
-        }
-        if (existed) {
-          this.#io.runTmux(["kill-session", "-t", exactTarget]);
-          let stillPresent = true;
-          try {
-            this.#io.runTmux(["has-session", "-t", exactTarget]);
-          } catch {
-            stillPresent = false;
-          }
-          if (stillPresent) {
-            throw new WorkspaceMultiplexerError("mutation_unverified", {
-              operationId: envelope.operationId,
-              reason: "session_still_present"
-            });
-          }
         }
         this.#paneIdentityCache.delete(sessionName);
         return {
@@ -33559,7 +33756,7 @@ var init_workspace_multiplexer_verbs = __esm({
       // -------------------------------------------------------------------------
       // rename
       // -------------------------------------------------------------------------
-      #rename(intent, workspace, envelope) {
+      async #rename(intent, workspace, envelope, control) {
         const sessionName = workspace.sessionName;
         if (intent.scope === "session") {
           if (sessionName === intent.name) {
@@ -33571,52 +33768,38 @@ var init_workspace_multiplexer_verbs = __esm({
               name: intent.name
             };
           }
-          this.#io.runTmux(["rename-session", "-t", `=${sessionName}`, tmuxFormatLiteral2(intent.name)]);
-          const observed2 = this.#io.runTmux([
-            "display-message",
-            "-p",
-            "-t",
-            `=${intent.name}:`,
-            "#{session_name}"
-          ]);
-          if (observed2 !== intent.name) {
-            throw new WorkspaceMultiplexerError("mutation_unverified", {
-              operationId: envelope.operationId,
-              reason: "session_name_mismatch"
-            });
-          }
-          this.#registry.renameSession(workspace.name, intent.name);
+          const name = await this.#renameSession(sessionName, intent.name, envelope, control);
+          this.#registry.renameSession(workspace.name, name);
           const cached2 = this.#paneIdentityCache.get(sessionName);
           this.#paneIdentityCache.delete(sessionName);
-          if (cached2) this.#paneIdentityCache.set(intent.name, cached2);
+          if (cached2) this.#paneIdentityCache.set(name, cached2);
           return {
             ...envelope,
             verb: "workspace.rename",
             outcome: "applied",
             scope: "session",
-            name: intent.name
+            name
           };
         }
         if (intent.scope === "pane") {
-          const pane = resolvePaneRow(this.#panes(sessionName), intent.semanticPaneId);
-          this.#io.runTmux(["set-option", "-p", "-t", pane.paneId, DISPLAY_TITLE_OPTION, intent.name]);
-          this.#io.runTmux([
-            "set-option",
-            "-p",
-            "-t",
-            pane.paneId,
-            DISPLAY_NAME_SOURCE_OPTION,
-            "manual"
-          ]);
-          this.#io.runTmux(["select-pane", "-t", pane.paneId, "-T", tmuxFormatLiteral2(intent.name)]);
-          const observed2 = this.#io.runTmux([
-            "display-message",
-            "-p",
-            "-t",
-            pane.paneId,
-            `#{${DISPLAY_TITLE_OPTION}}	#{${DISPLAY_NAME_SOURCE_OPTION}}	#{pane_title}`
-          ]);
-          if (observed2 !== `${intent.name}	manual	${intent.name}`) {
+          const pane = resolvePaneRow(
+            await this.#listPanes(sessionName, control.signal),
+            intent.semanticPaneId
+          );
+          const { paneId: paneId2 } = pane;
+          const output2 = await this.#onPane(pane, control, {
+            commands: [
+              ...manualTitleCommands(paneId2, intent.name),
+              ["select-pane", "-t", paneId2, "-T", tmuxArgumentText(intent.name)],
+              readBack(
+                envelope.operationId,
+                paneId2,
+                `#{${DISPLAY_TITLE_OPTION}}	#{${DISPLAY_NAME_SOURCE_OPTION}}	#{pane_title}`
+              )
+            ]
+          });
+          const [observed] = taggedLines(output2, envelope.operationId);
+          if (observed !== `${intent.name}	manual	${intent.name}`) {
             throw new WorkspaceMultiplexerError("mutation_unverified", {
               operationId: envelope.operationId,
               reason: "pane_name_mismatch"
@@ -33630,34 +33813,30 @@ var init_workspace_multiplexer_verbs = __esm({
             name: intent.name
           };
         }
-        const rows = this.#panes(sessionName);
+        const rows = await this.#listPanes(sessionName, control.signal);
         const windowId = resolveWindowId(rows, intent.target);
-        this.#io.runTmux(["rename-window", "-t", windowId, tmuxFormatLiteral2(intent.name)]);
-        const observed = this.#io.runTmux(["display-message", "-p", "-t", windowId, "#{window_name}"]);
-        if (observed !== intent.name) {
+        const panesOfWindow = rows.filter((row) => row.windowId === windowId);
+        const { paneId } = panesOfWindow[0];
+        const output = await this.#io.paneTmux.run({
+          paneId,
+          require: [`#{==:#{window_id},${windowId}}`, `#{==:#{window_panes},${panesOfWindow.length}}`],
+          commands: [
+            ["rename-window", "-t", windowId, tmuxArgumentText(intent.name)],
+            // The display-title record is per-PANE. Following it on rename is right for
+            // a single-pane window, where the window and its one pane are the same
+            // object to the user; on a split window each pane keeps its own title
+            // rather than being overwritten by the window's.
+            ...panesOfWindow.length === 1 ? manualTitleCommands(paneId, intent.name) : [],
+            readBack(envelope.operationId, paneId, "#{window_name}")
+          ],
+          ordered: false,
+          ...control
+        });
+        if (taggedLines(output, envelope.operationId)[0] !== intent.name) {
           throw new WorkspaceMultiplexerError("mutation_unverified", {
             operationId: envelope.operationId,
             reason: "window_name_mismatch"
           });
-        }
-        const panesOfWindow = rows.filter((row) => row.windowId === windowId);
-        if (panesOfWindow.length === 1) {
-          this.#io.runTmux([
-            "set-option",
-            "-p",
-            "-t",
-            panesOfWindow[0].paneId,
-            DISPLAY_TITLE_OPTION,
-            intent.name
-          ]);
-          this.#io.runTmux([
-            "set-option",
-            "-p",
-            "-t",
-            panesOfWindow[0].paneId,
-            DISPLAY_NAME_SOURCE_OPTION,
-            "manual"
-          ]);
         }
         return {
           ...envelope,
@@ -33667,11 +33846,63 @@ var init_workspace_multiplexer_verbs = __esm({
           name: intent.name
         };
       }
+      /** Rename a session and return the name that tmux gave it. */
+      async #renameSession(sessionName, name, { operationId }, control) {
+        const sessionId = await this.#sessionFacts(sessionName, "#{session_id}", control);
+        if (!sessionId || !/^\$[0-9]+$/u.test(sessionId))
+          throw new WorkspaceMultiplexerError("workspace_unavailable", {
+            sessionName,
+            reason: "session_unreachable"
+          });
+        let observed;
+        let failure4;
+        try {
+          const output = await this.#io.paneTmux.runOnSession({
+            ...{ sessionName, sessionId },
+            commands: [
+              ["rename-session", "-t", sessionId, tmuxArgumentText(name)],
+              readBack(operationId, `${sessionId}:`, "#{session_name}")
+            ],
+            ...control
+          });
+          observed = taggedLines(output, operationId)[0];
+        } catch (error) {
+          if (error instanceof PaneCommandRefused) throw error;
+          failure4 = error;
+          observed = await this.#sessionFacts(sessionName, "#{session_name}", control, sessionId).catch(
+            () => null
+          );
+          if (observed === sessionName && tmuxAnswered(error))
+            throw new WorkspaceMultiplexerError(
+              "mutation_failed",
+              { operationId, reason: "rename_refused" },
+              error
+            );
+        }
+        if (observed && observed !== sessionName) return observed;
+        throw new WorkspaceMultiplexerError(
+          "mutation_unverified",
+          { operationId, reason: "session_name_mismatch" },
+          failure4
+        );
+      }
+      /** The listing after an effect: tmux did the effect, so no answer isn't a failure of it. */
+      async #panesAfterEffect(sessionName, { operationId }, { signal }) {
+        try {
+          return await this.#listPanes(sessionName, signal);
+        } catch (error) {
+          throw new WorkspaceMultiplexerError(
+            "mutation_unverified",
+            { operationId, reason: "session_unreachable" },
+            error
+          );
+        }
+      }
       // -------------------------------------------------------------------------
       // zoom / select
       // -------------------------------------------------------------------------
-      #zoom(intent, sessionName, envelope) {
-        const rows = this.#panes(sessionName);
+      async #zoom(intent, sessionName, envelope, control) {
+        const rows = await this.#listPanes(sessionName, control.signal);
         const pane = resolvePaneRow(rows, intent.semanticPaneId);
         const target = intent.desired === "toggle" ? !pane.windowZoomed : intent.desired === "zoomed";
         if (target === pane.windowZoomed) {
@@ -33683,15 +33914,16 @@ var init_workspace_multiplexer_verbs = __esm({
             zoomed: pane.windowZoomed
           };
         }
-        this.#io.runTmux(["resize-pane", "-Z", "-t", pane.paneId]);
-        const observed = this.#io.runTmux([
-          "display-message",
-          "-p",
-          "-t",
-          pane.paneId,
-          "#{?window_zoomed_flag,1,0}"
-        ]);
-        const zoomed = observed === "1";
+        const flag = "#{?window_zoomed_flag,1,0}";
+        const output = await this.#onPane(pane, control, {
+          // The command toggles: on a window that changed meanwhile it does the opposite.
+          require: [`#{==:${flag},${pane.windowZoomed ? 1 : 0}}`],
+          commands: [
+            ["resize-pane", "-Z", "-t", pane.paneId],
+            readBack(envelope.operationId, pane.paneId, flag)
+          ]
+        });
+        const zoomed = taggedLines(output, envelope.operationId)[0] === "1";
         if (zoomed !== target) {
           throw new WorkspaceMultiplexerError("mutation_unverified", {
             operationId: envelope.operationId,
@@ -33813,7 +34045,7 @@ var init_workspace_multiplexer_verbs = __esm({
        * directly; only the stock after-hook bridge needs commands with a mark.
        */
       async #runAuthored(command4) {
-        const { operationId, execution, control, pane } = command4;
+        const { operationId, execution, control, pane, buffer } = command4;
         let marker = command4.sendMarker ?? null;
         try {
           if (execution && pane.nativePaneBirthId && this.#io.runAuthoredNative) {
@@ -33825,6 +34057,7 @@ var init_workspace_multiplexer_verbs = __esm({
               targetBirthId: pane.nativePaneBirthId,
               commands: command4.commands,
               expectedKinds: command4.expectedKinds,
+              ...buffer ? { buffer } : {},
               ...control
             });
             if (result2 !== null) return result2.output;
@@ -33834,12 +34067,14 @@ var init_workspace_multiplexer_verbs = __esm({
             paneId: pane.paneId,
             commands: command4.stockCommands,
             ordered: true,
+            types: command4.sendMarker !== void 0,
+            ...buffer ? { buffer } : {},
             ...control,
             output: { preserveTrailingNewlines: true }
           });
         } catch (error) {
           if (!(error instanceof PaneCommandRefused && error.reason === "not-authorized"))
-            this.#cleanUp(pane.paneId, marker, command4.buffer ?? null);
+            this.#cleanUp(pane.paneId, marker, buffer?.name ?? null);
           throw error;
         }
       }
@@ -33878,22 +34113,20 @@ var init_workspace_multiplexer_verbs = __esm({
         const rows = await this.#listPanes(sessionName, control.signal);
         const pane = resolvePaneRow(rows, intent.semanticPaneId);
         const sourcePane = intent.sourceSemanticPaneId ? resolvePaneRow(rows, intent.sourceSemanticPaneId) : null;
+        const { pasted, typed } = paneSendParts(intent);
         const sendMarker = internalInteractionOperationMarker(this.#daemonInstanceId, operationId);
         const mark2 = ["set-option", "-p", "-t", pane.paneId, INTERNAL_SEND_OPERATION_OPTION];
-        const buffer = `tmux-ide-send-${operationId}`;
-        const paste = [
-          ["set-buffer", "-b", buffer, "--", intent.text],
-          ["paste-buffer", "-d", "-b", buffer, "-t", pane.paneId]
-        ];
-        const before = intent.submit ? paste : [];
-        const keys = intent.submit ? ["send-keys", "-t", pane.paneId, "Enter"] : ["send-keys", "-t", pane.paneId, "-l", "--", intent.text];
+        const buffer = { name: `tmux-ide-send-${operationId}`, text: pasted };
+        const paste = ["paste-buffer", "-d", "-b", buffer.name, "-t", pane.paneId];
+        const before = pasted ? [intent.submit ? paste : [...paste, "-r", "-S"]] : [];
+        const keys = intent.submit ? ["send-keys", "-t", pane.paneId, "Enter"] : ["send-keys", "-t", pane.paneId, "-l", "--", typed];
         try {
           await this.#runAuthored({
             ...{ operationId, execution, control, pane, sendMarker },
-            expectedKinds: intent.submit ? ["paste-buffer", "send-keys"] : ["send-keys"],
+            expectedKinds: paneSendKinds(intent),
             commands: [...before, keys],
             stockCommands: [...before, [...mark2, sendMarker], keys],
-            ...intent.submit ? { buffer } : {}
+            ...pasted ? { buffer } : {}
           });
         } catch (error) {
           if (!(error instanceof PaneCommandRefused))
@@ -33936,8 +34169,8 @@ var init_workspace_multiplexer_verbs = __esm({
       // swap
       // -------------------------------------------------------------------------
       /** Exchange two semantic panes without exposing a tmux target to the caller. */
-      #swap(intent, sessionName, envelope) {
-        const rows = this.#panes(sessionName);
+      async #swap(intent, sessionName, envelope, control) {
+        const rows = await this.#listPanes(sessionName, control.signal);
         const source = resolvePaneRow(rows, intent.sourceSemanticPaneId);
         const target = resolvePaneRow(rows, intent.targetSemanticPaneId);
         if (source.paneId === target.paneId) {
@@ -33955,11 +34188,22 @@ var init_workspace_multiplexer_verbs = __esm({
             targetSemanticPaneId: intent.targetSemanticPaneId
           });
         }
-        this.#io.runTmux(["swap-pane", "-s", source.paneId, "-t", target.paneId]);
-        const after = this.#panes(sessionName);
-        const sourceAfter = resolvePaneRow(after, intent.sourceSemanticPaneId);
-        const targetAfter = resolvePaneRow(after, intent.targetSemanticPaneId);
-        if (sourceAfter.paneId !== source.paneId || targetAfter.paneId !== target.paneId || sourceAfter.windowId !== source.windowId || targetAfter.windowId !== target.windowId || sourceAfter.paneIndex !== target.paneIndex || targetAfter.paneIndex !== source.paneIndex) {
+        const place = "#{pane_id} #{window_id} #{pane_index}";
+        const at = (pane, index) => `${pane.paneId} ${pane.windowId} ${index}`;
+        const targetNow = `#{P:#{?#{==:#{pane_id},${target.paneId}},#{pane_index} #{${SEMANTIC_PANE_OPTION2}},}}`;
+        const output = await this.#onPane(source, control, {
+          require: [
+            `#{==:#{window_id} #{pane_index},${source.windowId} ${source.paneIndex}}`,
+            `#{==:${targetNow},${target.paneIndex} ${intent.targetSemanticPaneId}}`
+          ],
+          commands: [
+            ["swap-pane", "-s", source.paneId, "-t", target.paneId],
+            readBack(envelope.operationId, source.paneId, place),
+            readBack(envelope.operationId, target.paneId, place)
+          ]
+        });
+        const [sourceAfter, targetAfter] = taggedLines(output, envelope.operationId);
+        if (sourceAfter !== at(source, target.paneIndex) || targetAfter !== at(target, source.paneIndex)) {
           throw new WorkspaceMultiplexerError("mutation_unverified", {
             operationId: envelope.operationId,
             reason: "pane_positions_not_swapped"
@@ -34133,7 +34377,7 @@ function nativeOperationWrapperArgs(operationId, commands3, serverEpoch, target,
         throw new Error("Invalid native operation argument");
       bytes2 += Buffer.byteLength(arg, "utf8");
       if (bytes2 > MAX_BODY_BYTES) throw new Error("Native operation command limit exceeded");
-      return shellEscape(arg);
+      return quotedTmuxWord(arg);
     });
     return words.join(" ");
   }).join(" ; ");
@@ -34155,7 +34399,7 @@ var init_native_operation_command = __esm({
   "packages/daemon/src/lib/native-operation-command.ts"() {
     "use strict";
     init_src2();
-    init_shell();
+    init_tmux_word();
     MAX_COMMAND_ARGUMENTS2 = 512;
     MAX_COMMANDS = 64;
     MAX_BODY_BYTES = 262144;
@@ -34198,7 +34442,7 @@ var init_native_operation_reply = __esm({
 });
 
 // packages/daemon/src/lib/guarded-native-split-resize.ts
-import { randomUUID as randomUUID14 } from "node:crypto";
+import { randomUUID as randomUUID15 } from "node:crypto";
 function hasPane(tree, paneId) {
   return tree.kind === "leaf" ? tree.id === paneId : tree.children.some((child) => hasPane(child, paneId));
 }
@@ -34233,7 +34477,7 @@ function createGuardedNativeSplitResize(options) {
     let authorityRetired = false;
     const result2 = await resizeNativeSplit(input, (command4) => {
       const probe = command4.length === 2 && command4[1] === "-V";
-      const operationId = probe ? randomUUID14() : captured.operationId;
+      const operationId = probe ? randomUUID15() : captured.operationId;
       const args = [
         "tmux-ide-events",
         "-i",
@@ -34278,7 +34522,7 @@ var init_guarded_native_split_resize = __esm({
 });
 
 // packages/daemon/src/terminal/protocol/stock-split-resize.ts
-import { randomUUID as randomUUID15 } from "node:crypto";
+import { randomUUID as randomUUID16 } from "node:crypto";
 function minimum(node, axis, sizes, root) {
   if (node.kind === "leaf") {
     if (axis === "cols") return 1 + sizes.scrollbar;
@@ -34374,7 +34618,7 @@ async function resizeStockSplit(request3, sessionCreated, authorizeBeforeEffect,
   if (!options) return { status: "refused", reason: "unsupported" };
   const plan = planStockSplitResize(before, request3.path, request3.axis, request3.boundary, options);
   if (!plan) return { status: "refused", reason: "invalid-request" };
-  const marker = `tmux-ide-split-${randomUUID15()}`;
+  const marker = `tmux-ide-split-${randomUUID16()}`;
   const command4 = stockSplitCommand(
     request3,
     sessionCreated,
@@ -34513,14 +34757,14 @@ function encodeNativeGridCapture(source) {
   }
   return records.join("");
 }
-function decodeNativeGridCapture(text3, options = {}) {
-  if (text3.length > MAX_BYTES || Buffer.byteLength(text3, "utf8") > MAX_BYTES) return null;
+function decodeNativeGridCapture(text2, options = {}) {
+  if (text2.length > MAX_BYTES || Buffer.byteLength(text2, "utf8") > MAX_BYTES) return null;
   let offset = 0;
   const next = () => {
-    if (offset >= text3.length) return null;
-    const newline = text3.indexOf("\n", offset);
-    const end = newline < 0 ? text3.length : newline;
-    const record2 = JSON.parse(text3.slice(offset, end));
+    if (offset >= text2.length) return null;
+    const newline = text2.indexOf("\n", offset);
+    const end = newline < 0 ? text2.length : newline;
+    const record2 = JSON.parse(text2.slice(offset, end));
     offset = end + 1;
     return record2;
   };
@@ -34572,7 +34816,7 @@ function decodeNativeGridCapture(text3, options = {}) {
         })
       );
     }
-    if (offset < text3.length) return null;
+    if (offset < text2.length) return null;
     return Object.freeze({
       version: header.version,
       ...Array.isArray(attrs) ? {
@@ -34591,21 +34835,21 @@ function decodeNativeGridCapture(text3, options = {}) {
     return null;
   }
 }
-function decodeNativeHistoryPiece(text3) {
-  const newline = text3.indexOf("\n");
+function decodeNativeHistoryPiece(text2) {
+  const newline = text2.indexOf("\n");
   if (newline < 0) return null;
   let header;
   let first;
   try {
-    header = JSON.parse(text3.slice(0, newline));
-    const second = text3.indexOf("\n", newline + 1);
-    first = JSON.parse(text3.slice(newline + 1, second < 0 ? text3.length : second));
+    header = JSON.parse(text2.slice(0, newline));
+    const second = text2.indexOf("\n", newline + 1);
+    first = JSON.parse(text2.slice(newline + 1, second < 0 ? text2.length : second));
   } catch {
     return null;
   }
   if (!object2(header) || !object2(first) || !uint(first.row) || !uint(header.history)) return null;
   const firstRow = first.row;
-  const lines = text3.endsWith("\n") ? text3.slice(0, -1).split("\n") : text3.split("\n");
+  const lines = text2.endsWith("\n") ? text2.slice(0, -1).split("\n") : text2.split("\n");
   const count = lines.length - 1;
   if (firstRow + count > header.history) return null;
   const renumbered = [];
@@ -34919,8 +35163,8 @@ function parseControlLine(line, insideReply) {
   }
   return { kind: "reply-line", line };
 }
-function textToHexKeys(text3) {
-  const bytes2 = new TextEncoder().encode(text3);
+function textToHexKeys(text2) {
+  const bytes2 = new TextEncoder().encode(text2);
   const hex = [];
   for (const b of bytes2) hex.push(b.toString(16).padStart(2, "0"));
   return hex;
@@ -34932,12 +35176,12 @@ var init_control2 = __esm({
 });
 
 // packages/daemon/src/terminal/protocol/chunk-bytes.ts
-function chunkByBytes(text3, maxBytes) {
+function chunkByBytes(text2, maxBytes) {
   const enc = new TextEncoder();
   const chunks = [];
   let cur = "";
   let curBytes = 0;
-  for (const ch of text3) {
+  for (const ch of text2) {
     const b = enc.encode(ch).length;
     if (curBytes + b > maxBytes && cur.length > 0) {
       chunks.push(cur);
@@ -34980,11 +35224,11 @@ var init_input_coalescer = __esm({
       /** Buffer literal text for `pane`; a pending run for ANOTHER pane flushes
        *  first so cross-pane order is preserved. Schedules an auto-flush once per
        *  pending run. */
-      literal(pane, text3, traceId) {
-        if (!pane || !text3) return;
+      literal(pane, text2, traceId) {
+        if (!pane || !text2) return;
         if (this.buf.length > 0 && this.pane !== pane) this.flush();
         this.pane = pane;
-        this.buf += text3;
+        this.buf += text2;
         if (traceId && this.traceIds.length < MAX_INPUT_TRACE_IDS && !this.traceIds.includes(traceId))
           this.traceIds.push(traceId);
         if (!this.scheduled) {
@@ -35020,11 +35264,11 @@ var init_input_coalescer = __esm({
       flush() {
         if (this.buf.length === 0) return;
         const pane = this.pane;
-        const text3 = this.buf;
+        const text2 = this.buf;
         const traceIds = this.traceIds;
         this.buf = "";
         this.traceIds = [];
-        for (const chunk of chunkByBytes(text3, this.maxChunkBytes)) {
+        for (const chunk of chunkByBytes(text2, this.maxChunkBytes)) {
           this.emit({
             kind: "literal",
             pane,
@@ -35671,10 +35915,10 @@ function seedBytesFromCapture(lines) {
   return Buffer.from(lines.join("\r\n"), "latin1");
 }
 function captureLinesFromAnsiBytes(ansiCapture) {
-  let text3 = Buffer.from(ansiCapture).toString("latin1");
-  if (text3.endsWith("\n")) text3 = text3.slice(0, -1);
+  let text2 = Buffer.from(ansiCapture).toString("latin1");
+  if (text2.endsWith("\n")) text2 = text2.slice(0, -1);
   return Object.freeze(
-    text3.split("\n").map((line) => line.endsWith("\r") ? line.slice(0, -1) : line)
+    text2.split("\n").map((line) => line.endsWith("\r") ? line.slice(0, -1) : line)
   );
 }
 var PaneFeed;
@@ -36755,8 +36999,8 @@ var init_session_channel = __esm({
           freeze: () => this.freeze(sub),
           thaw: () => this.thaw(sub),
           reseed: (reason2) => this.reseedPlain(sub, reason2),
-          sendText: (text3) => {
-            if (!sub.closed) this.input.literal(sub.pane.runtimeId, text3);
+          sendText: (text2) => {
+            if (!sub.closed) this.input.literal(sub.pane.runtimeId, text2);
           },
           sendKey: (key2) => {
             if (!sub.closed) this.input.key(sub.pane.runtimeId, key2);
@@ -36844,12 +37088,12 @@ var init_session_channel = __esm({
       /** Controller-authorized input fast path. It deliberately reuses the one
        * session InputCoalescer, so literal/key ordering and tmux application-mode
        * named-key semantics are identical for GUI, TUI and direct subscribers. */
-      sendText(semanticPaneId3, text3, performanceTraceId, isolated = false) {
+      sendText(semanticPaneId3, text2, performanceTraceId, isolated = false) {
         const pane = this.panesBySemantic.get(semanticPaneId3);
         if (!pane)
           throw new Error(`unknown semantic pane ${semanticPaneId3} in session ${this.opts.session}`);
         if (isolated) this.input.flush();
-        this.input.literal(pane.runtimeId, text3, performanceTraceId);
+        this.input.literal(pane.runtimeId, text2, performanceTraceId);
         if (isolated) this.input.flush();
       }
       sendBytes(semanticPaneId3, data, performanceTraceId) {
@@ -39519,7 +39763,7 @@ var init_session_channel = __esm({
 });
 
 // packages/daemon/src/terminal/mirror/window-split-authority.ts
-import { randomUUID as randomUUID16 } from "node:crypto";
+import { randomUUID as randomUUID17 } from "node:crypto";
 import { z as z109 } from "zod";
 var MAX_RETAINED_WINDOWS, WindowSplitLayoutUnavailable, WindowSplitAuthority;
 var init_window_split_authority = __esm({
@@ -39590,7 +39834,7 @@ var init_window_split_authority = __esm({
               borderStatus: snapshot2.paneBorderStatus ?? "off",
               scrollbar: 0
             }))) {
-              const splitId = randomUUID16();
+              const splitId = randomUUID17();
               paths.set(splitId, childPath);
               splits.push({
                 splitId,
@@ -39609,7 +39853,7 @@ var init_window_split_authority = __esm({
         const resource3 = WindowSplitLayoutResourceSchemaZ.parse({
           version: 1,
           window: window2,
-          layoutId: randomUUID16(),
+          layoutId: randomUUID17(),
           cols: tree.width,
           rows: tree.height,
           panes,
@@ -39736,7 +39980,7 @@ var init_tmux_version = __esm({
 });
 
 // packages/daemon/src/terminal/graphics/local-image-store.ts
-import { randomUUID as randomUUID17, webcrypto } from "node:crypto";
+import { randomUUID as randomUUID18, webcrypto } from "node:crypto";
 import { constants as constants12 } from "node:fs";
 import { chmod, link, lstat as lstat2, mkdtemp, open, realpath, rmdir, unlink } from "node:fs/promises";
 import { join as join37 } from "node:path";
@@ -39844,7 +40088,7 @@ var init_local_image_store = __esm({
             this.#bytes += entry.bytes;
           }
           const lease = Object.freeze({
-            id: randomUUID17(),
+            id: randomUUID18(),
             generation: this.generation,
             client,
             digest: digest3,
@@ -39861,7 +40105,7 @@ var init_local_image_store = __esm({
       }
       async #write(digest3, data) {
         const path2 = join37(this.directory, digest3);
-        const temporary = join37(this.directory, `.pending-${randomUUID17()}`);
+        const temporary = join37(this.directory, `.pending-${randomUUID18()}`);
         const file = await open(
           temporary,
           constants12.O_CREAT | constants12.O_EXCL | constants12.O_WRONLY | constants12.O_NOFOLLOW,
@@ -39961,7 +40205,7 @@ var init_local_image_store = __esm({
 });
 
 // packages/daemon/src/terminal/graphics/local-image-owner.ts
-import { randomUUID as randomUUID18 } from "node:crypto";
+import { randomUUID as randomUUID19 } from "node:crypto";
 import { constants as constants13 } from "node:fs";
 import {
   link as link2,
@@ -40192,7 +40436,7 @@ var init_local_image_owner = __esm({
             throw new Error("Local image manifest replaced");
           if (JSON.stringify(current.manifest) === encoded) return;
         }
-        const temporary = join38(this.path, `.owner-${randomUUID18()}`);
+        const temporary = join38(this.path, `.owner-${randomUUID19()}`);
         const file = await open2(
           temporary,
           constants13.O_CREAT | constants13.O_EXCL | constants13.O_WRONLY | constants13.O_NOFOLLOW,
@@ -40474,7 +40718,7 @@ var init_pane_source_discovery = __esm({
 });
 
 // packages/daemon/src/lib/background-native-capture.ts
-import { randomUUID as randomUUID19 } from "node:crypto";
+import { randomUUID as randomUUID20 } from "node:crypto";
 function createBackgroundNativeCapture(options) {
   return async (request3, signal) => {
     signal?.throwIfAborted();
@@ -40485,7 +40729,7 @@ function createBackgroundNativeCapture(options) {
       return null;
     if (request3.mode !== "agent-status" && request3.mode !== "fleet-preview")
       throw new TypeError("Invalid background capture mode");
-    const operationId = randomUUID19();
+    const operationId = randomUUID20();
     const command4 = [
       "capture-pane",
       "-p",
@@ -40608,7 +40852,7 @@ var init_background_native_capture = __esm({
 });
 
 // packages/daemon/src/terminal/mirror/owned-viewer-adapter.ts
-import { randomUUID as randomUUID20 } from "node:crypto";
+import { randomUUID as randomUUID21 } from "node:crypto";
 var commands2, OwnedViewerAdapter;
 var init_owned_viewer_adapter = __esm({
   "packages/daemon/src/terminal/mirror/owned-viewer-adapter.ts"() {
@@ -40686,7 +40930,7 @@ var init_owned_viewer_adapter = __esm({
         let permit;
         try {
           permit = this.authority.admit({
-            operationId: randomUUID20(),
+            operationId: randomUUID21(),
             role: "viewer",
             source: null,
             connection,
@@ -40900,6 +41144,8 @@ function createAuthoredNativeCommandRunner(options) {
           )
         ],
         ordered: true,
+        types: !request3.expectedKinds.includes("capture-pane"),
+        ...request3.buffer ? { buffer: request3.buffer } : {},
         authorize: request3.authorize,
         signal: request3.signal,
         output: { preserveTrailingNewlines: true }
@@ -41446,7 +41692,7 @@ var init_authored_native_receipt_staging = __esm({
 
 // packages/daemon/src/lib/owned-native-interaction-bindings.ts
 import { isDeepStrictEqual as isDeepStrictEqual2 } from "node:util";
-import { randomUUID as randomUUID21 } from "node:crypto";
+import { randomUUID as randomUUID22 } from "node:crypto";
 function isOwnedNativePlanCompletion(value) {
   return value !== null && typeof value === "object" && ownedCompletions.has(value);
 }
@@ -41532,7 +41778,7 @@ var init_owned_native_interaction_bindings = __esm({
           return null;
         if ([...this.#connections.values()].some((c) => c.identity.connectionId === identity4.connectionId))
           return null;
-        const token2 = Object.freeze({ bindingId: randomUUID21() });
+        const token2 = Object.freeze({ bindingId: randomUUID22() });
         this.#connections.set(token2, {
           token: token2,
           identity: freeze(identity4),
@@ -41874,7 +42120,7 @@ var init_owned_native_interaction_bindings = __esm({
 });
 
 // packages/daemon/src/lib/tmux-server-generation-runner.ts
-import { randomUUID as randomUUID22 } from "node:crypto";
+import { randomUUID as randomUUID23 } from "node:crypto";
 function fenceNativeTmuxCommand(args, expected) {
   const { pid, startTime } = expected;
   if (!/^[1-9][0-9]*$/u.test(pid) || !/^[1-9][0-9]*$/u.test(startTime))
@@ -41892,8 +42138,8 @@ function fenceNativeTmuxCommand(args, expected) {
   }
   if (firstCommand === args.length) throw new Error("Missing tmux command");
   const condition = `#{&&:#{==:#{pid},${pid}},#{==:#{start_time},${startTime}}}`;
-  const command4 = args.slice(firstCommand).map((arg) => arg === ";" ? ";" : shellEscape(arg)).join(" ");
-  const refusal2 = `tmux-server-stale.${randomUUID22()}`;
+  const command4 = tmuxArgvText(args.slice(firstCommand));
+  const refusal2 = `tmux-server-stale.${randomUUID23()}`;
   return {
     argv: [...globalFlags, "if-shell", "-F", condition, command4, `display-message -p '${refusal2}'`],
     verify(output) {
@@ -41926,7 +42172,7 @@ var init_tmux_server_generation_runner = __esm({
   "packages/daemon/src/lib/tmux-server-generation-runner.ts"() {
     "use strict";
     init_workspace_pane_creation2();
-    init_shell();
+    init_tmux_word();
   }
 });
 
@@ -43608,7 +43854,7 @@ var init_fleet_agent_lifecycle = __esm({
 });
 
 // packages/daemon/src/lib/fleet-lifecycle-authority.ts
-import { createHash as createHash18, randomUUID as randomUUID23 } from "node:crypto";
+import { createHash as createHash18, randomUUID as randomUUID24 } from "node:crypto";
 import { isAbsolute as isAbsolute19, resolve as resolve22 } from "node:path";
 import { realpath as realpath3, stat } from "node:fs/promises";
 var MAX_REPLAY_OPERATIONS, sleep2, FleetLifecycleAuthorityError, FleetLifecycleAuthority;
@@ -43912,7 +44158,7 @@ var init_fleet_lifecycle_authority = __esm({
             "tmux did not return a pane identity."
           );
         }
-        const semanticPaneId3 = `pane.agent.${randomUUID23()}`;
+        const semanticPaneId3 = `pane.agent.${randomUUID24()}`;
         try {
           if (!createdSession) this.#runTmux(watchForAppArgv(paneId));
           this.#runTmux(["set-option", "-p", "-t", paneId, "@tmux_ide_pane_id", semanticPaneId3]);
@@ -44111,7 +44357,7 @@ var init_tmux_server_session_create = __esm({
 
 // packages/daemon/src/lib/tmux-session-mutation-fence.ts
 import { AsyncLocalStorage } from "node:async_hooks";
-import { randomUUID as randomUUID24 } from "node:crypto";
+import { randomUUID as randomUUID25 } from "node:crypto";
 function createTmuxSessionMutationFence() {
   const context = new AsyncLocalStorage();
   return {
@@ -44126,7 +44372,7 @@ function createTmuxSessionMutationFence() {
       return (args) => {
         const selected = context.getStore();
         if (!selected) return run(args);
-        const sentinel = `tmux-session-stale.${randomUUID24()}`;
+        const sentinel = `tmux-session-stale.${randomUUID25()}`;
         const output = run([
           "if-shell",
           "-t",
@@ -44134,7 +44380,7 @@ function createTmuxSessionMutationFence() {
           `=${selected.name}:`,
           "-F",
           `#{&&:#{==:#{session_id},${selected.id}},#{==:#{session_created},${selected.created}}}`,
-          args.map((arg) => arg === ";" ? ";" : shellEscape(arg)).join(" "),
+          tmuxArgvText(args),
           `display-message -p '${sentinel}'`
         ]);
         if (output.trim() === sentinel)
@@ -44163,7 +44409,7 @@ var init_tmux_session_mutation_fence = __esm({
     "use strict";
     init_src2();
     init_live_session_identity();
-    init_shell();
+    init_tmux_word();
   }
 });
 
@@ -45304,7 +45550,7 @@ var init_workspace_promotion2 = __esm({
 });
 
 // packages/daemon/src/lib/tmux-server-session-open.ts
-import { randomUUID as randomUUID25 } from "node:crypto";
+import { randomUUID as randomUUID26 } from "node:crypto";
 function sessionNameIs(name) {
   const pattern = name.replace(/[\\*?[]/gu, "\\$&").replaceAll("#", "?").replace(/[,}]/gu, "#$&");
   return `#{m:${pattern},#{session_name}}`;
@@ -45356,9 +45602,9 @@ function createNativeTmuxSessionOpener(options) {
     }
     const run = async (args, runOptions) => {
       assertOpen();
-      const sentinel = `tmux-session-stale.${randomUUID25()}`;
+      const sentinel = `tmux-session-stale.${randomUUID26()}`;
       const condition = `#{&&:#{&&:#{==:#{session_id},${nativeSessionId}},#{==:#{session_created},${created}}},${sessionNameIs(name)}}`;
-      const command4 = args.map((arg) => arg === ";" ? ";" : shellEscape(arg)).join(" ");
+      const command4 = tmuxArgvText(args);
       const stale = `display-message -p '${sentinel}'`;
       const output = await options.run(
         ["if-shell", "-t", nativeSessionId, "-F", condition, command4, stale],
@@ -45383,7 +45629,7 @@ function createNativeTmuxSessionOpener(options) {
     });
     try {
       const result2 = await promotion.promote({
-        operationId: randomUUID25(),
+        operationId: randomUUID26(),
         expectedDaemonInstanceId: options.generation,
         intent: { sessionId: fleetSessionIdForName(name) }
       });
@@ -45416,7 +45662,7 @@ function createNativeTmuxSessionOpener(options) {
       const observed = observedAgentSchema.parse(input);
       assertOpen();
       if (pending.size >= 16) throw new Error("Session admission capacity reached");
-      const key2 = randomUUID25();
+      const key2 = randomUUID26();
       const operation = tail2.then(async () => {
         const result2 = await open5(liveSessionId, observed);
         if (!result2.semanticPaneId) throw new Error("Agent admission returned no target");
@@ -45443,7 +45689,7 @@ var init_tmux_server_session_open = __esm({
     init_discovery();
     init_workspace_promotion2();
     init_chrome_front_door();
-    init_shell();
+    init_tmux_word();
   }
 });
 
@@ -45566,7 +45812,7 @@ var init_tmux_pane_editor_context = __esm({
 });
 
 // packages/daemon/src/terminal/session-runtime/runtime-observability.ts
-import { randomUUID as randomUUID26 } from "node:crypto";
+import { randomUUID as randomUUID27 } from "node:crypto";
 import { z as z114 } from "zod";
 function createSessionRuntimeObservability(options = {}) {
   const capacity = options.capacity ?? 1024;
@@ -45576,7 +45822,7 @@ function createSessionRuntimeObservability(options = {}) {
   const processId = options.processId ?? `daemon:${process.pid}`;
   const clockId = options.clockId ?? "node-performance-now";
   const clockKind = options.clockKind ?? "performance-now";
-  const createTraceId = options.createTraceId ?? randomUUID26;
+  const createTraceId = options.createTraceId ?? randomUUID27;
   const spans = [];
   let cursor2 = 0;
   let droppedSpans = 0;
@@ -45779,8 +46025,8 @@ function notifyNativeWrapper(state, reply) {
 }
 function historyLimitRaise(current, minimum2) {
   if (!Number.isSafeInteger(minimum2) || minimum2 <= 0) throw new RangeError("Invalid history limit");
-  const text3 = current?.trim() ?? "";
-  if (!/^\d+$/u.test(text3) || Number(text3) >= minimum2) return null;
+  const text2 = current?.trim() ?? "";
+  if (!/^\d+$/u.test(text2) || Number(text2) >= minimum2) return null;
   return `set-option -g history-limit ${minimum2}`;
 }
 function mirrorControlAttachArgs(options, pauseAfterSeconds = DEFAULT_PAUSE_AFTER_SECONDS) {
@@ -45889,7 +46135,7 @@ var init_control_channel = __esm({
         });
         return true;
       }
-      pushCommandList(replyCount, resultIndex, onReply, budget2, firstIndex = resultIndex, text3) {
+      pushCommandList(replyCount, resultIndex, onReply, budget2, firstIndex = resultIndex, text2) {
         const state = {
           firstIndex,
           resultIndex,
@@ -45899,18 +46145,18 @@ var init_control_channel = __esm({
           leadingErrorBytes: 0,
           settled: false,
           budget: budget2,
-          text: text3
+          text: text2
         };
         for (let index = 0; index < replyCount; index += 1)
           this.pending.push({ kind: "command-list", state, index });
       }
-      pushBoundedCommandList(count, index, limits, onReply, firstIndex = index, text3) {
+      pushBoundedCommandList(count, index, limits, onReply, firstIndex = index, text2) {
         if (!Number.isSafeInteger(count) || count < 1 || count > 64 || !Number.isSafeInteger(index) || index < 0 || index >= count || !Number.isSafeInteger(firstIndex) || firstIndex < 0 || firstIndex > index)
           return false;
         if (!this.pushBounded(limits, onReply)) return false;
         const budget2 = this.pending.pop();
-        this.pushCommandList(count, index, onReply, budget2, firstIndex, text3);
-        if (text3) this.pending.push({ kind: "discard" });
+        this.pushCommandList(count, index, onReply, budget2, firstIndex, text2);
+        if (text2) this.pending.push({ kind: "discard" });
         return true;
       }
       /** Reserve wrapper acknowledgement plus fixed synchronous child replies as one group. */
@@ -46189,13 +46435,13 @@ var init_control_channel = __esm({
         if (head4?.kind !== "command-list" || !head4.state.text || head4.index !== head4.state.resultIndex)
           return this.handleProtocolLine(line, receivedAtMicros);
         const { end, marker } = head4.state.text;
-        const text3 = end.take(line, receivedAtMicros, this.currentReplyGuard, marker);
-        for (const row of text3.rows) this.addReplyLine(row);
-        for (const next of text3.ended ?? []) {
+        const text2 = end.take(line, receivedAtMicros, this.currentReplyGuard, marker);
+        for (const row of text2.rows) this.addReplyLine(row);
+        for (const next of text2.ended ?? []) {
           this.handleProtocolLine(next.line, next.at);
           if (this.failed) return;
         }
-        if (text3.lost) this.failRetiredDrain(TEXT_REPLY_STUCK);
+        if (text2.lost) this.failRetiredDrain(TEXT_REPLY_STUCK);
       }
       addReplyLine(line) {
         const head4 = this.currentReplyConsumesPending ? this.pending[0] : void 0;
@@ -46357,10 +46603,10 @@ var init_control_channel = __esm({
         if (!collector) return false;
         const marker = this.captureEndMarker(collector);
         if (marker === null) return this.consumeCollectorLine(line, false);
-        const text3 = collector.textEnd.take(line, null, this.currentReplyGuard, marker);
-        for (const row of text3.rows) this.consumeCollectorLine(row, true);
-        for (const next of text3.ended ?? []) this.consumeCollectorLine(next.line, false);
-        if (text3.lost) collector.failureReason ??= "sentinel-order";
+        const text2 = collector.textEnd.take(line, null, this.currentReplyGuard, marker);
+        for (const row of text2.rows) this.consumeCollectorLine(row, true);
+        for (const next of text2.ended ?? []) this.consumeCollectorLine(next.line, false);
+        if (text2.lost) collector.failureReason ??= "sentinel-order";
         return true;
       }
       /** The line that follows a text capture's end, or null outside such a block. */
@@ -46888,7 +47134,7 @@ var init_control_channel = __esm({
       }
       commandListTextInline(cmd, count, index, limits, onReply, firstIndex = index) {
         const proc = this.proc;
-        const text3 = {
+        const text2 = {
           marker: `tmux-ide-text-reply-end-v1:${randomBytes5(24).toString("hex")}`,
           end: new TextReplyEnd(limits.maxBytes)
         };
@@ -46898,13 +47144,13 @@ var init_control_channel = __esm({
           endWatch();
           onReply(reply);
         };
-        if (!proc?.stdin?.writable || !this.core.pushBoundedCommandList(count, index, limits, settle, firstIndex, text3)) {
+        if (!proc?.stdin?.writable || !this.core.pushBoundedCommandList(count, index, limits, settle, firstIndex, text2)) {
           onReply({ ok: false, lines: [] });
           return;
         }
         endWatch = watchTextReplyEnd({
           session: this.opts.session,
-          end: text3.end,
+          end: text2.end,
           schedule: (callback, delayMs) => {
             const timer = setTimeout(callback, delayMs);
             timer.unref?.();
@@ -46920,7 +47166,7 @@ var init_control_channel = __esm({
           }
         });
         proc.stdin.write(`${cmd}
-display-message -p -l ${text3.marker}
+display-message -p -l ${text2.marker}
 `);
       }
       armAtomicPaneSnapshotCollector(spec, timeoutMs) {
@@ -47112,7 +47358,7 @@ var init_control_mode_ownership = __esm({
 });
 
 // packages/daemon/src/terminal/mirror/mirror-service.ts
-import { randomUUID as randomUUID27 } from "node:crypto";
+import { randomUUID as randomUUID28 } from "node:crypto";
 import { setTimeout as waitForPublication } from "node:timers/promises";
 import { accessSync as accessSync7, constants as constants14, realpathSync as realpathSync18, statSync as statSync15 } from "node:fs";
 import { isAbsolute as isAbsolute22 } from "node:path";
@@ -47334,9 +47580,9 @@ var init_mirror_service = __esm({
           requestNativeHistory: (historyRequest) => handle.requestNativeHistory(historyRequest),
           requestStreamCut: (historyRows) => handle.requestStreamCut(historyRows),
           captureNativeBacking: () => handle.captureNativeBacking(),
-          sendText: (text3) => {
+          sendText: (text2) => {
             this.assertWindowOwnership(request3.session);
-            handle.sendText(text3);
+            handle.sendText(text2);
           },
           sendKey: (key2) => {
             this.assertWindowOwnership(request3.session);
@@ -47444,7 +47690,7 @@ var init_mirror_service = __esm({
       }
       #readStockSplitLayout(entry, target) {
         if (entry.splitAuthority && !entry.stockSplitEpoch) throw new WindowSplitLayoutUnavailable();
-        const epoch = entry.stockSplitEpoch ??= randomUUID27();
+        const epoch = entry.stockSplitEpoch ??= randomUUID28();
         entry.splitAuthority ??= new WindowSplitAuthority({
           describe: (window2) => entry.channel.describeSplitLayout(window2, true),
           serverEpoch: () => epoch,
@@ -47501,11 +47747,11 @@ var init_mirror_service = __esm({
         return entry.channel.executeWindowLinkAction(request3);
       }
       /** Synchronous hot input on an already-retained SessionRuntime channel. */
-      sendText(session, semanticPaneId3, text3, performanceTraceId, isolated = false) {
+      sendText(session, semanticPaneId3, text2, performanceTraceId, isolated = false) {
         const entry = this.channels.get(session);
         if (!entry || entry.retired) throw new Error(`Mirror session ${session} is unavailable`);
         this.assertWindowOwnership(session);
-        entry.channel.sendText(semanticPaneId3, text3, performanceTraceId, isolated);
+        entry.channel.sendText(semanticPaneId3, text2, performanceTraceId, isolated);
       }
       sendBytes(session, semanticPaneId3, data, performanceTraceId) {
         const entry = this.channels.get(session);
@@ -48102,7 +48348,7 @@ var init_semantic_mutation_resource_changes = __esm({
 });
 
 // packages/daemon/src/terminal/session-runtime/semantic-mutation-executor.ts
-import { randomUUID as randomUUID28 } from "node:crypto";
+import { randomUUID as randomUUID29 } from "node:crypto";
 import { isDeepStrictEqual as isDeepStrictEqual3 } from "node:util";
 import { z as z115 } from "zod";
 function replayedResult(result2) {
@@ -48117,6 +48363,7 @@ var SessionRuntimeIntentError, settledQuietly, UNKNOWN_SEND, SESSION_RUNTIME_OBS
 var init_semantic_mutation_executor = __esm({
   "packages/daemon/src/terminal/session-runtime/semantic-mutation-executor.ts"() {
     "use strict";
+    init_pane_send_text();
     init_owned_native_interaction_bindings();
     init_src2();
     init_interaction_evidence_facts();
@@ -48136,7 +48383,7 @@ var init_semantic_mutation_executor = __esm({
       () => void 0,
       () => void 0
     );
-    UNKNOWN_SEND = "The text may have arrived or may still arrive; do not send it again.";
+    UNKNOWN_SEND = "The text may have arrived or may still arrive; do not send it again. Read the pane first: a part of it can still be on the line.";
     SESSION_RUNTIME_OBSERVATION_TIMEOUT_MS = 1e4;
     SESSION_RUNTIME_OPERATION_LEDGER_CAPACITY = 256;
     SESSION_RUNTIME_PANE_OPERATION_CAPACITY = 65;
@@ -48150,7 +48397,7 @@ var init_semantic_mutation_executor = __esm({
       #observability;
       #lanes = /* @__PURE__ */ new Map();
       #stopNow = new AbortController();
-      #stopSends = new AbortController();
+      #stopEffects = new AbortController();
       #pending = /* @__PURE__ */ new Map();
       #operations = /* @__PURE__ */ new Map();
       #listeners = /* @__PURE__ */ new Set();
@@ -48362,7 +48609,7 @@ var init_semantic_mutation_executor = __esm({
         this.#stopNow.abort();
         this.#rejectPending("workspace.pane.read", "rejected", "The daemon stopped during the read");
         const grace = this.#scheduler.timer(() => {
-          this.#stopSends.abort();
+          this.#stopEffects.abort();
           this.#rejectPending("workspace.pane.send", "unknown", UNKNOWN_SEND);
         }, SESSION_RUNTIME_STOP_GRACE_MS);
         try {
@@ -48415,7 +48662,7 @@ var init_semantic_mutation_executor = __esm({
           this.#publish(operationId, intent, "rejected", null, void 0, origin, interactionContext);
           throw error;
         }
-        const executionId = randomUUID28();
+        const executionId = randomUUID29();
         const needsTmuxObservation = sessionRuntimeIntentNeedsTmuxObservation(intent);
         const isSend = intent.verb === "workspace.pane.send";
         let observed = null;
@@ -48435,7 +48682,7 @@ var init_semantic_mutation_executor = __esm({
           sessionPending.set(operationId, {
             executionId,
             interactionContext: interactionContext ? structuredClone(interactionContext) : null,
-            nativeCommands: intent.verb === "workspace.pane.read" ? ["capture-pane"] : intent.verb === "workspace.pane.send" && intent.submit ? ["paste-buffer", "send-keys"] : ["send-keys"],
+            nativeCommands: intent.verb === "workspace.pane.read" ? ["capture-pane"] : intent.verb === "workspace.pane.send" ? paneSendKinds(intent) : ["send-keys"],
             expected: {
               operationId,
               workspaceName: intent.workspaceName,
@@ -48501,7 +48748,7 @@ var init_semantic_mutation_executor = __esm({
             timing,
             interactionContext ? { interactionContext, origin, executionId, authoredReceiptAdmissionSequence } : void 0,
             revalidateBeforeEffect,
-            isSend ? this.#stopSends.signal : this.#stopNow.signal
+            intent.verb === "workspace.pane.read" ? this.#stopNow.signal : this.#stopEffects.signal
           );
         } catch (cause) {
           if (needsTmuxObservation) this.#deletePending(session, operationId);
@@ -48718,11 +48965,11 @@ var init_pane_output_fault = __esm({
 });
 
 // packages/daemon/src/terminal/session-runtime/history-anchor-owner.ts
-import { randomUUID as randomUUID29 } from "node:crypto";
+import { randomUUID as randomUUID30 } from "node:crypto";
 function sameText(left, right) {
   if (!left || !right) return false;
-  const text3 = (row) => row.cells.map((cell) => cell.grapheme || (cell.width === 0 ? "" : " ")).join("").trimEnd();
-  return left === right || text3(left) === text3(right);
+  const text2 = (row) => row.cells.map((cell) => cell.grapheme || (cell.width === 0 ? "" : " ")).join("").trimEnd();
+  return left === right || text2(left) === text2(right);
 }
 function historyRowsAbove(held, next) {
   if (held.cols !== next.cols || held.rows !== next.rows || held.modes.alternateScreen || next.modes.alternateScreen || !held.grid.every((row, index) => sameText(row, next.grid[index])))
@@ -48842,7 +49089,7 @@ var init_history_anchor_owner = __esm({
         const ordinal = known.first + historyIndex;
         if (ordinal < this.#first || ordinal >= this.#first + this.#length) return { status: "lost" };
         while (this.#tokens.size >= MAX_TOKENS) this.#tokens.delete(this.#tokens.keys().next().value);
-        const token2 = randomUUID29();
+        const token2 = randomUUID30();
         this.#tokens.set(token2, { ordinal });
         return { status: "captured", token: token2 };
       }
@@ -50205,8 +50452,8 @@ function isTerminalReplicaRowDeeplyFrozen(row) {
   return true;
 }
 function canonicalNumber(value) {
-  const text3 = String(value);
-  return `d${text3.length}:${text3};`;
+  const text2 = String(value);
+  return `d${text2.length}:${text2};`;
 }
 function canonicalColor(color3) {
   if (color3.kind === "default") return "o1:s4:kind;s7:default;;";
@@ -50232,11 +50479,11 @@ function encodeCanonicalCellStyle(cell) {
   );
 }
 function encodeCell(cell) {
-  const text3 = encodeCanonicalCellText(cell);
+  const text2 = encodeCanonicalCellText(cell);
   const style = encodeCanonicalCellStyle(cell);
-  const bytes2 = new Uint8Array(text3.byteLength + style.byteLength);
-  bytes2.set(text3);
-  bytes2.set(style, text3.byteLength);
+  const bytes2 = new Uint8Array(text2.byteLength + style.byteLength);
+  bytes2.set(text2);
+  bytes2.set(style, text2.byteLength);
   return bytes2;
 }
 function remember(cache3, key2, bytes2) {
@@ -50400,8 +50647,8 @@ var init_terminal_replica_hash_cache = __esm({
         if (value === 0) return void this.ascii("d1:0;");
         if (value === 1) return void this.ascii("d1:1;");
         if (value === 2) return void this.ascii("d1:2;");
-        const text3 = String(value);
-        this.ascii(`d${text3.length}:${text3};`);
+        const text2 = String(value);
+        this.ascii(`d${text2.length}:${text2};`);
       }
       boolean(value) {
         this.ascii(value ? "b1;" : "b0;");
@@ -50496,8 +50743,8 @@ var init_terminal_replica_hash_cache = __esm({
         if (cached2) return { prepared: cached2, allocatedBytes: 0, cacheMiss: false };
         const graphemeBytes = UTF8_ENCODER.encode(cell.grapheme);
         const numberText = (value) => {
-          const text3 = String(value);
-          return `d${text3.length}:${text3};`;
+          const text2 = String(value);
+          return `d${text2.length}:${text2};`;
         };
         const colorText = (color3) => {
           if (color3.kind === "default") return "o1:s4:kind;s7:default;;";
@@ -50540,12 +50787,12 @@ var init_terminal_replica_hash_cache = __esm({
 
 // packages/core/src/terminal-replica-packed-reader.ts
 function textSegment(content, cell, whole) {
-  const text3 = encodeCanonicalCellText(cell);
-  if (!whole) return new Segment(content, cell.width, text3);
+  const text2 = encodeCanonicalCellText(cell);
+  if (!whole) return new Segment(content, cell.width, text2);
   const style = encodeCanonicalCellStyle(cell);
-  const bytes2 = new Uint8Array(text3.length + style.length);
-  bytes2.set(text3);
-  bytes2.set(style, text3.length);
+  const bytes2 = new Uint8Array(text2.length + style.length);
+  bytes2.set(text2);
+  bytes2.set(style, text2.length);
   return new Segment(content, cell.width, bytes2);
 }
 var PackedRowArena, Segment, TABLE_AFTER_USES, PACKED_SEGMENT_LIMIT, FULL_TABLE_CELLS, RECENT, HEADER_ENCODER, TerminalReplicaPackedReader, ROW_TRAILER2;
@@ -50645,10 +50892,10 @@ var init_terminal_replica_packed_reader = __esm({
           let segment;
           let run = 1;
           if ((content & combinedMask) !== 0) {
-            const text3 = line.combined[column];
-            if (text3 === void 0) return null;
-            (combined ??= /* @__PURE__ */ new Map()).set(column, text3);
-            segment = this.#combinedText(content, foreground, background, text3, style === null);
+            const text2 = line.combined[column];
+            if (text2 === void 0) return null;
+            (combined ??= /* @__PURE__ */ new Map()).set(column, text2);
+            segment = this.#combinedText(content, foreground, background, text2, style === null);
           } else {
             segment = (style ? this.#textsRecent : this.#plainRecent)[content & RECENT - 1];
             if (segment?.key !== content)
@@ -50703,7 +50950,7 @@ var init_terminal_replica_packed_reader = __esm({
           if (source[index] !== words[offset + last] || source[index + 1] !== words[offset + last + 1] || source[index + 2] !== words[offset + last + 2])
             return false;
         if (combined) {
-          for (const [column, text3] of combined) if (line.combined[column] !== text3) return false;
+          for (const [column, text2] of combined) if (line.combined[column] !== text2) return false;
         }
         return true;
       }
@@ -50782,11 +51029,11 @@ var init_terminal_replica_packed_reader = __esm({
         (plain ? this.#plainRecent : this.#textsRecent)[content & RECENT - 1] = segment;
         return segment;
       }
-      #combinedText(content, foreground, background, text3, plain) {
-        const key2 = `${plain ? "p" : "s"}${content}:${text3}`;
+      #combinedText(content, foreground, background, text2, plain) {
+        const key2 = `${plain ? "p" : "s"}${content}:${text2}`;
         let segment = this.#combined.get(key2);
         if (!segment) {
-          const cell = this.#format.decode(content, foreground, background, text3);
+          const cell = this.#format.decode(content, foreground, background, text2);
           if (!cell) return null;
           segment = textSegment(content, cell, plain);
           this.#combined.set(key2, segment);
@@ -50794,11 +51041,11 @@ var init_terminal_replica_packed_reader = __esm({
         }
         return segment;
       }
-      #style(content, foreground, background, text3) {
+      #style(content, foreground, background, text2) {
         let byBackground = this.#styles.get(foreground);
         let segment = byBackground?.get(background);
         if (!segment) {
-          const cell = this.#format.decode(content, foreground, background, text3);
+          const cell = this.#format.decode(content, foreground, background, text2);
           if (!cell) return null;
           segment = new Segment(foreground, 1, encodeCanonicalCellStyle(cell));
           if (!byBackground) this.#styles.set(foreground, byBackground = /* @__PURE__ */ new Map());
@@ -53692,15 +53939,15 @@ function parseOsc52(data) {
   if (body % 4 === 1) return { kind: "invalid" };
   if (padding > 0 && payload.length % 4 !== 0) return { kind: "invalid" };
   if (!BASE64.test(payload.slice(0, body))) return { kind: "invalid" };
-  let text3;
+  let text2;
   try {
-    text3 = UTF8.decode(Buffer.from(payload, "base64"));
+    text2 = UTF8.decode(Buffer.from(payload, "base64"));
   } catch {
     return { kind: "invalid" };
   }
-  text3 = text3.replaceAll("\0", "");
-  if (text3 === "") return { kind: "ignored" };
-  return { kind: "text", text: text3, bytes: Buffer.byteLength(text3, "utf8") };
+  text2 = text2.replaceAll("\0", "");
+  if (text2 === "") return { kind: "ignored" };
+  return { kind: "text", text: text2, bytes: Buffer.byteLength(text2, "utf8") };
 }
 var OSC_CLIPBOARD, SELECTION, BASE64, UTF8;
 var init_osc52 = __esm({
@@ -62225,11 +62472,11 @@ ${stackTraceFormattedLines.join("\n")}
         const chWidth = UnicodeService.extractWidth(joinState);
         const x = this._activeBuffer.x - chWidth;
         const bufferRow = this._activeBuffer.lines.get(this._activeBuffer.ybase + this._activeBuffer.y);
-        const text3 = bufferRow.getString(x);
-        const data = new Uint32Array(text3.length * length);
+        const text2 = bufferRow.getString(x);
+        const data = new Uint32Array(text2.length * length);
         let idata = 0;
-        for (let itext = 0; itext < text3.length; ) {
-          const ch = text3.codePointAt(itext) || 0;
+        for (let itext = 0; itext < text2.length; ) {
+          const ch = text2.codePointAt(itext) || 0;
           data[idata++] = ch;
           itext += ch > 65535 ? 2 : 1;
         }
@@ -69525,9 +69772,9 @@ var init_terminal_replica_interpreter = __esm({
       }
       #observeMarkerBytes(data) {
         if (this.#widgetGate) return;
-        const text3 = this.#markerTail + new TextDecoder().decode(data);
-        if (text3.includes("TMUXIDE-WIDGET/1")) this.#widgetGate = true;
-        this.#markerTail = text3.slice(-32);
+        const text2 = this.#markerTail + new TextDecoder().decode(data);
+        if (text2.includes("TMUXIDE-WIDGET/1")) this.#widgetGate = true;
+        this.#markerTail = text2.slice(-32);
       }
     };
   }
@@ -73668,7 +73915,7 @@ var init_authority_arbiter = __esm({
 });
 
 // packages/daemon/src/terminal/session-runtime/registry.ts
-import { randomUUID as randomUUID30 } from "node:crypto";
+import { randomUUID as randomUUID31 } from "node:crypto";
 import { z as z119 } from "zod";
 async function abortable(promise, signal) {
   if (!signal) return promise;
@@ -73883,7 +74130,7 @@ var init_registry2 = __esm({
           observability: options.semanticMutations.observability ?? this.#observability
         }) : null;
         this.#resolveSession = options.semanticMutations?.resolveSession ?? null;
-        this.#createControllerToken = options.createControllerToken ?? randomUUID30;
+        this.#createControllerToken = options.createControllerToken ?? randomUUID31;
         this.#nativeGeometryHysteresisMs = options.nativeGeometryHysteresisMs;
         this.#stopExitObserver = this.#mirror.onSessionExit((session) => {
           this.#sessions.get(session)?.noteControlExit();
@@ -76117,11 +76364,11 @@ function rawDataByteLength(data, maximum) {
   return total;
 }
 function strictJsonParse(bytes2) {
-  const text3 = bytes2.toString("utf8");
-  if (Buffer.byteLength(text3, "utf8") !== bytes2.byteLength || text3.includes("\uFFFD")) {
+  const text2 = bytes2.toString("utf8");
+  if (Buffer.byteLength(text2, "utf8") !== bytes2.byteLength || text2.includes("\uFFFD")) {
     throw new TypeError("Control frame is not valid UTF-8.");
   }
-  return JSON.parse(text3);
+  return JSON.parse(text2);
 }
 function safeCloseSocket(socket, code2, reason2) {
   try {
@@ -76336,7 +76583,7 @@ var init_grouped_tmux = __esm({
 });
 
 // packages/daemon/src/terminal/attachments/lease-manager.ts
-import { createHash as createHash23, randomBytes as randomBytes6, randomUUID as randomUUID31, timingSafeEqual as timingSafeEqual3 } from "node:crypto";
+import { createHash as createHash23, randomBytes as randomBytes6, randomUUID as randomUUID32, timingSafeEqual as timingSafeEqual3 } from "node:crypto";
 import { z as z123 } from "zod";
 function positiveDuration(value, fallback, label4) {
   const resolved2 = value ?? fallback;
@@ -76409,7 +76656,7 @@ var init_lease_manager = __esm({
         this.#viewExecutor = options.viewExecutor;
         this.#now = options.now ?? Date.now;
         this.#randomBytes = options.randomBytes ?? randomBytes6;
-        this.#createId = options.createId ?? randomUUID31;
+        this.#createId = options.createId ?? randomUUID32;
         this.#ticketTtlMs = positiveDuration(options.ticketTtlMs, 15e3, "ticketTtlMs");
         this.#leaseTtlMs = positiveDuration(options.leaseTtlMs, 6e4, "leaseTtlMs");
         this.#maxLeaseTtlMs = positiveDuration(
@@ -79156,7 +79403,7 @@ var init_tmux_view_executor = __esm({
 // packages/daemon/src/terminal/attachments/pty-tmux-attachment-launcher.ts
 import { accessSync as accessSync8, constants as constants15, realpathSync as realpathSync19, statSync as statSync17 } from "node:fs";
 import { delimiter as delimiter3, isAbsolute as isAbsolute23, join as join41 } from "node:path";
-import { randomUUID as randomUUID32 } from "node:crypto";
+import { randomUUID as randomUUID33 } from "node:crypto";
 import { execFileSync as execFileSync18 } from "node:child_process";
 function defaultSchedule2(callback, delayMs) {
   const timer = setTimeout(callback, delayMs);
@@ -79350,7 +79597,7 @@ var init_pty_tmux_attachment_launcher = __esm({
         if (existing) this.#dispose(existing);
         this.#reservedAttachments.add(request3.identity.attachmentId);
         const lifecycleEpoch = this.#lifecycleEpoch;
-        const attemptId = randomUUID32();
+        const attemptId = randomUUID33();
         let resolveOutcome;
         const outcome = new Promise((resolve47) => {
           resolveOutcome = resolve47;
@@ -81832,7 +82079,7 @@ var init_agent_status_probe = __esm({
 });
 
 // packages/daemon/src/terminal/pane-stream/lease-manager.ts
-import { createHash as createHash24, randomBytes as randomBytes7, randomUUID as randomUUID33, timingSafeEqual as timingSafeEqual4 } from "node:crypto";
+import { createHash as createHash24, randomBytes as randomBytes7, randomUUID as randomUUID34, timingSafeEqual as timingSafeEqual4 } from "node:crypto";
 import { z as z127 } from "zod";
 function positiveDuration2(value, fallback, label4) {
   const resolved2 = value ?? fallback;
@@ -81885,7 +82132,7 @@ var init_lease_manager2 = __esm({
         this.#instanceId = BindingIdSchemaZ3.parse(options.daemonInstanceId);
         this.#now = options.now ?? Date.now;
         this.#randomBytes = options.randomBytes ?? randomBytes7;
-        this.#createId = options.createId ?? randomUUID33;
+        this.#createId = options.createId ?? randomUUID34;
         this.#ticketTtlMs = positiveDuration2(options.ticketTtlMs, 15e3, "ticketTtlMs");
         this.#redemptionProcessingTtlMs = positiveDuration2(
           options.redemptionProcessingTtlMs,
@@ -82056,7 +82303,7 @@ var init_lease_manager2 = __esm({
 });
 
 // packages/daemon/src/terminal/graphics/native-surface-viewer.ts
-import { randomUUID as randomUUID34 } from "node:crypto";
+import { randomUUID as randomUUID35 } from "node:crypto";
 var MAX_RETAINED, NativeSurfaceViewer;
 var init_native_surface_viewer = __esm({
   "packages/daemon/src/terminal/graphics/native-surface-viewer.ts"() {
@@ -82089,7 +82336,7 @@ var init_native_surface_viewer = __esm({
             this.#active?.session.fallback("unsupported");
             this.#active = null;
             this.#prune();
-            this.#nonce = available ? randomUUID34() : null;
+            this.#nonce = available ? randomUUID35() : null;
             this.#used = false;
             this.#send({
               type: "terminal-surface-available",
@@ -86731,9 +86978,9 @@ var init_daemon_fleet_facts_observer = __esm({
 
 // packages/daemon/src/lib/orphaned-control-clients.ts
 import { execFile as execFile11 } from "node:child_process";
-function parseProcessTable(text3) {
+function parseProcessTable(text2) {
   const rows = [];
-  for (const line of text3.split("\n")) {
+  for (const line of text2.split("\n")) {
     const match = /^\s*([0-9]+)\s+([0-9]+)\s+(.+)$/u.exec(line);
     if (match) rows.push({ pid: Number(match[1]), ppid: Number(match[2]), command: match[3] });
   }
@@ -87091,7 +87338,7 @@ var init_interaction_observation_status = __esm({
 });
 
 // packages/daemon/src/lib/interaction-evidence-authority.ts
-import { randomUUID as randomUUID35 } from "node:crypto";
+import { randomUUID as randomUUID36 } from "node:crypto";
 var HISTORY_CAPACITY, HISTORY_MS, runtimeKey, bindingKey, InteractionEvidenceAuthority;
 var init_interaction_evidence_authority = __esm({
   "packages/daemon/src/lib/interaction-evidence-authority.ts"() {
@@ -87154,7 +87401,7 @@ var init_interaction_evidence_authority = __esm({
           if (!/^\$(?:0|[1-9][0-9]*)$/u.test(row.sessionId) || !/^%(?:0|[1-9][0-9]*)$/u.test(row.runtimePaneId) || !row.semanticPaneId)
             continue;
           const lifetimeKey = `${row.runtimePaneId}\0${row.semanticPaneId}`;
-          const paneLifetimeId = lifetimes.get(lifetimeKey) ?? randomUUID35();
+          const paneLifetimeId = lifetimes.get(lifetimeKey) ?? randomUUID36();
           const result2 = InteractionPaneEndpointSchemaZ.safeParse({
             kind: "pane",
             environmentId: this.#environmentId,
@@ -87198,7 +87445,7 @@ var init_interaction_evidence_authority = __esm({
           kind: "unresolved-pane",
           environmentId: this.#environmentId,
           serverScope: structuredClone(this.#serverScope),
-          observationRef: randomUUID35()
+          observationRef: randomUUID36()
         };
       }
       /** Join a fresh fleet row only to the exact current native binding. */
@@ -87224,7 +87471,7 @@ var init_interaction_evidence_authority = __esm({
           kind: "unresolved-pane",
           environmentId: this.#environmentId,
           serverScope: structuredClone(this.#serverScope),
-          observationRef: randomUUID35()
+          observationRef: randomUUID36()
         };
       }
       /** Grant must come directly from the current credential authority, never caller JSON. */
@@ -87253,10 +87500,10 @@ var init_interaction_evidence_authority = __esm({
 });
 
 // packages/daemon/src/lib/tmux-interaction-observation-handler.ts
-import { randomUUID as randomUUID36 } from "node:crypto";
+import { randomUUID as randomUUID37 } from "node:crypto";
 function externalTmuxInteractionDraft(observation2, destination) {
   const { workspaceName, semanticPaneId: semanticPaneId3, operationKind } = observation2;
-  const operationId = randomUUID36();
+  const operationId = randomUUID37();
   const at = (/* @__PURE__ */ new Date()).toISOString();
   return {
     evidence: InteractionEvidenceSchemaZ.parse({
@@ -87308,7 +87555,7 @@ var init_tmux_interaction_observation_handler = __esm({
 
 // packages/daemon/src/lib/tmux-server-owner.ts
 import { execFileSync as execFileSync19 } from "node:child_process";
-import { createHash as createHash25, randomUUID as randomUUID37 } from "node:crypto";
+import { createHash as createHash25, randomUUID as randomUUID38 } from "node:crypto";
 import { mkdirSync as mkdirSync24 } from "node:fs";
 import { z as z129 } from "zod";
 function discoveredWorkspaceName(registry, sessionName) {
@@ -87580,7 +87827,8 @@ async function createNativeTmuxServerOwner(options) {
         }
         return multiplexer.mutate(
           { operationId, expectedDaemonInstanceId: generation, intent },
-          timing
+          timing,
+          { authorize: authorizeBeforeEffect, signal }
         );
       },
       publishReceipt: (receipt) => interactionReceipts.publish(receipt),
@@ -87676,7 +87924,7 @@ async function createNativeTmuxServerOwner(options) {
         gap.reason === "overflow" ? "retention-overflow" : gap.reason === "hooks-replaced" ? "hooks-replaced" : "uncertain-consume"
       );
     },
-    internalReadOwnerToken: randomUUID37(),
+    internalReadOwnerToken: randomUUID38(),
     registry: workspaceRegistry,
     tmuxAuthority: authority2,
     io: { runTmux: generationRunAsync },
@@ -87988,7 +88236,7 @@ var init_tmux_server_owner = __esm({
 });
 
 // packages/daemon/src/lib/tmux-server-owners.ts
-import { randomUUID as randomUUID38 } from "node:crypto";
+import { randomUUID as randomUUID39 } from "node:crypto";
 function isTmuxServerObservation(result2) {
   return result2 !== null && "fingerprint" in result2;
 }
@@ -88228,7 +88476,7 @@ var init_tmux_server_owners = __esm({
           (other) => other !== entry && other.observation?.fingerprint === next.fingerprint && other.observation.valid()
         );
         if (duplicate) return;
-        const scope2 = { serverId: entry.registration.serverId, generation: randomUUID38() };
+        const scope2 = { serverId: entry.registration.serverId, generation: randomUUID39() };
         let owner;
         const createStarted = this.#now();
         try {
@@ -88271,7 +88519,7 @@ var init_tmux_server_owners = __esm({
         return this.#serial(async () => {
           const registration = TmuxServerRegistrationSchemaZ.parse({
             ...input,
-            serverId: input.serverId ?? `tmux-server.${randomUUID38().replaceAll("-", "")}`
+            serverId: input.serverId ?? `tmux-server.${randomUUID39().replaceAll("-", "")}`
           });
           const sameSelector = [...this.#entries.values()].find(
             (entry2) => JSON.stringify(entry2.registration.selector) === JSON.stringify(registration.selector)
@@ -88440,7 +88688,7 @@ var init_tmux_server_owners = __esm({
 // packages/daemon/src/lib/tmux-server-registration.ts
 import { execFile as execFile12 } from "node:child_process";
 import { promisify as promisify2 } from "node:util";
-import { createHash as createHash26, randomUUID as randomUUID39 } from "node:crypto";
+import { createHash as createHash26, randomUUID as randomUUID40 } from "node:crypto";
 import {
   mkdirSync as mkdirSync25,
   readFileSync as readFileSync29,
@@ -88464,7 +88712,7 @@ function readTmuxServerRegistrations(path2) {
 function writeTmuxServerRegistrations(path2, registrations) {
   const file = FileSchema2.parse({ version: 1, servers: registrations });
   mkdirSync25(dirname35(path2), { recursive: true, mode: 448 });
-  const temporary = `${path2}.${randomUUID39()}.tmp`;
+  const temporary = `${path2}.${randomUUID40()}.tmp`;
   try {
     writeFileSync22(temporary, `${JSON.stringify(file, null, 2)}
 `, { mode: 384, flag: "wx" });
@@ -88952,7 +89200,7 @@ var init_pane_stream_upgrade = __esm({
 });
 
 // packages/daemon/src/lib/embedded-tmux-server-owners.ts
-import { randomUUID as randomUUID40 } from "node:crypto";
+import { randomUUID as randomUUID41 } from "node:crypto";
 import { join as join43 } from "node:path";
 function logTmuxServerOwnersEvent(event) {
   const { type, ...fields } = event;
@@ -88996,7 +89244,7 @@ async function createEmbeddedTmuxServerOwners(options) {
     }
   }
   const defaultRegistration = established ?? {
-    serverId: `tmux-server.${randomUUID40().replaceAll("-", "")}`,
+    serverId: `tmux-server.${randomUUID41().replaceAll("-", "")}`,
     label: "Default",
     selector: options.defaultAuthority.socketSelector
   };
@@ -89415,11 +89663,11 @@ function mountFleetPreviewRoute(app, options) {
         input.data.paneId
       ) : null;
       const legacy = !options.capture.snapshot ? await options.capture(input.data.liveSessionId, signal) : null;
-      const text3 = snapshot2?.text ?? legacy;
-      return text3 === null ? c.json({ error: "Session changed" }, 409) : c.json({
+      const text2 = snapshot2?.text ?? legacy;
+      return text2 === null ? c.json({ error: "Session changed" }, 409) : c.json({
         daemon: options.daemon,
         liveSessionId: input.data.liveSessionId,
-        text: text3,
+        text: text2,
         ...snapshot2 ? {
           windows: snapshot2.windows,
           selectedWindowId: snapshot2.selectedWindowId,
@@ -93164,7 +93412,7 @@ var init_fleet_push = __esm({
 });
 
 // packages/daemon/src/lib/saved-machines.ts
-import { randomUUID as randomUUID41 } from "node:crypto";
+import { randomUUID as randomUUID42 } from "node:crypto";
 import {
   closeSync as closeSync9,
   fstatSync as fstatSync7,
@@ -93234,7 +93482,7 @@ function persistSavedMachines(registry, path2) {
   if (Buffer.byteLength(contents) > MAX_REGISTRY_BYTES)
     throw new Error("Saved machine registry exceeds size limit");
   mkdirSync26(dirname37(path2), { recursive: true });
-  const temporary = `${path2}.${randomUUID41()}.tmp`;
+  const temporary = `${path2}.${randomUUID42()}.tmp`;
   try {
     writeFileSync23(temporary, contents, { flag: "wx", mode: 384 });
     renameSync17(temporary, path2);
@@ -95188,7 +95436,7 @@ var init_workspace_open2 = __esm({
 });
 
 // packages/daemon/src/lib/workspace-open-handoff.ts
-import { randomUUID as randomUUID42 } from "node:crypto";
+import { randomUUID as randomUUID43 } from "node:crypto";
 var WorkspaceOpenHandoffError, WorkspaceOpenHandoffCoordinator;
 var init_workspace_open_handoff2 = __esm({
   "packages/daemon/src/lib/workspace-open-handoff.ts"() {
@@ -95252,7 +95500,7 @@ var init_workspace_open_handoff2 = __esm({
           const preferredPaneId = "initialPaneId" in opened.resource ? opened.resource.initialPaneId : void 0;
           const proof = await this.#deps.prepareRuntime(workspaceName, preferredPaneId);
           this.#assertCurrent(ownerClientId, revision, expectedDaemonInstanceId);
-          const token2 = randomUUID42();
+          const token2 = randomUUID43();
           const result2 = {
             operationId,
             daemonInstanceId: this.#deps.daemonInstanceId,
@@ -97182,7 +97430,7 @@ var init_terminal_attachment_upgrade = __esm({
 });
 
 // packages/daemon/src/terminal/graphics/native-surface-provider-channel.ts
-import { randomUUID as randomUUID43 } from "node:crypto";
+import { randomUUID as randomUUID44 } from "node:crypto";
 import { z as z136 } from "zod";
 var Register, Offer, WatchDemand, NativeSurfaceProviderChannel;
 var init_native_surface_provider_channel = __esm({
@@ -97219,15 +97467,15 @@ var init_native_surface_provider_channel = __esm({
       #stopDemand = null;
       #demandPanes = null;
       #lastDemand = null;
-      receive(text3) {
+      receive(text2) {
         if (this.#closed) return;
-        if (Buffer.byteLength(text3) > TERMINAL_SURFACE_MAX_CONTROL_BYTES) {
+        if (Buffer.byteLength(text2) > TERMINAL_SURFACE_MAX_CONTROL_BYTES) {
           this.close();
           return;
         }
         let value;
         try {
-          value = JSON.parse(text3);
+          value = JSON.parse(text2);
         } catch {
           this.close();
           return;
@@ -97288,7 +97536,7 @@ var init_native_surface_provider_channel = __esm({
       #open(context) {
         if (this.#closed || this.#connections.size >= 32)
           throw new Error("Native provider unavailable");
-        const connection = randomUUID43();
+        const connection = randomUUID44();
         this.#connections.set(connection, context);
         return {
           start: () => {
@@ -97308,9 +97556,9 @@ var init_native_surface_provider_channel = __esm({
       }
       #send(value) {
         if (this.#closed) return;
-        const text3 = JSON.stringify(value);
+        const text2 = JSON.stringify(value);
         try {
-          if (Buffer.byteLength(text3) <= TERMINAL_SURFACE_MAX_CONTROL_BYTES && this.send(text3)) return;
+          if (Buffer.byteLength(text2) <= TERMINAL_SURFACE_MAX_CONTROL_BYTES && this.send(text2)) return;
         } catch {
         }
         this.close();
@@ -97453,12 +97701,12 @@ function attachRemoteBridge(server, options) {
   let closed = false;
   const send2 = (ws, frame) => {
     if (ws.readyState !== WebSocket2.OPEN) return;
-    const text3 = JSON.stringify(frame);
-    if (ws.bufferedAmount + Buffer.byteLength(text3) > MAX_BUFFERED_BYTES) {
+    const text2 = JSON.stringify(frame);
+    if (ws.bufferedAmount + Buffer.byteLength(text2) > MAX_BUFFERED_BYTES) {
       dropped += 1;
       return;
     }
-    ws.send(text3);
+    ws.send(text2);
   };
   const serve = (ws) => {
     open5.add(ws);
@@ -97757,8 +98005,8 @@ var init_port_forward_upgrade = __esm({
 });
 
 // packages/daemon/src/chat/chat-model.ts
-function titleFromMessage(text3) {
-  const line = text3.split("\n").map((part) => part.trim()).find((part) => part.length > 0);
+function titleFromMessage(text2) {
+  const line = text2.split("\n").map((part) => part.trim()).find((part) => part.length > 0);
   if (line === void 0) return DEFAULT_TITLE.text;
   return line.length > 80 ? `${line.slice(0, 79)}\u2026` : line;
 }
@@ -97806,14 +98054,14 @@ import { z as z137 } from "zod";
 function serializeSnapshot(snapshot2, byteCap) {
   let kept = snapshot2.items;
   let omitted = snapshot2.omittedItems;
-  let text3 = JSON.stringify(snapshot2);
-  while (Buffer.byteLength(text3) > byteCap && kept.length > 0) {
+  let text2 = JSON.stringify(snapshot2);
+  while (Buffer.byteLength(text2) > byteCap && kept.length > 0) {
     const drop = Math.max(1, Math.ceil(kept.length / 8));
     kept = kept.slice(drop);
     omitted += drop;
-    text3 = JSON.stringify({ ...snapshot2, items: kept, omittedItems: omitted });
+    text2 = JSON.stringify({ ...snapshot2, items: kept, omittedItems: omitted });
   }
-  return text3;
+  return text2;
 }
 function loadChatFromDisk(options) {
   const dir = join47(options.root, options.chatId);
@@ -97909,21 +98157,21 @@ var init_chat_event_log = __esm({
 });
 
 // packages/daemon/src/server/chat-lane-snapshot.ts
-function head3(text3, max) {
-  if (text3.length <= max) return text3;
-  const code2 = text3.charCodeAt(max - 1);
-  return text3.slice(0, code2 >= 55296 && code2 <= 56319 ? max - 1 : max);
+function head3(text2, max) {
+  if (text2.length <= max) return text2;
+  const code2 = text2.charCodeAt(max - 1);
+  return text2.slice(0, code2 >= 55296 && code2 <= 56319 ? max - 1 : max);
 }
-function tail(text3, max) {
-  if (text3.length <= max) return text3;
-  let start3 = text3.length - max;
-  const newline = text3.indexOf("\n", start3);
-  if (newline !== -1 && newline + 1 < text3.length) start3 = newline + 1;
+function tail(text2, max) {
+  if (text2.length <= max) return text2;
+  let start3 = text2.length - max;
+  const newline = text2.indexOf("\n", start3);
+  if (newline !== -1 && newline + 1 < text2.length) start3 = newline + 1;
   else {
-    const code2 = text3.charCodeAt(start3);
+    const code2 = text2.charCodeAt(start3);
     if (code2 >= 56320 && code2 <= 57343) start3 += 1;
   }
-  return text3.slice(start3);
+  return text2.slice(start3);
 }
 function jsonLength(value) {
   try {
@@ -97934,7 +98182,7 @@ function jsonLength(value) {
 }
 function boundItemForWire(item, max) {
   let originalLength = 0;
-  const text3 = (value, keep = "start") => {
+  const text2 = (value, keep = "start") => {
     if (value.length <= max) return value;
     originalLength += value.length;
     return keep === "end" ? tail(value, max) : head3(value, max);
@@ -97946,13 +98194,13 @@ function boundItemForWire(item, max) {
       case "thought":
       case "notice":
       case "error":
-        return { ...item, text: text3(item.text) };
+        return { ...item, text: text2(item.text) };
       case "permission":
         return {
           ...item,
-          title: text3(item.title),
-          detail: text3(item.detail),
-          options: item.options.map((option) => ({ ...option, name: text3(option.name) }))
+          title: text2(item.title),
+          detail: text2(item.detail),
+          options: item.options.map((option) => ({ ...option, name: text2(option.name) }))
         };
       case "tool": {
         const inputChars = jsonLength(item.input);
@@ -97960,21 +98208,21 @@ function boundItemForWire(item, max) {
         if (longInput) originalLength += inputChars;
         return {
           ...item,
-          toolCallId: text3(item.toolCallId),
-          title: text3(item.title),
+          toolCallId: text2(item.toolCallId),
+          title: text2(item.title),
           input: longInput ? null : item.input,
-          output: text3(item.output, "end"),
+          output: text2(item.output, "end"),
           diff: item.diff.map((diff) => ({
             path: diff.path,
-            oldText: diff.oldText === null ? null : text3(diff.oldText),
-            newText: text3(diff.newText)
+            oldText: diff.oldText === null ? null : text2(diff.oldText),
+            newText: text2(diff.newText)
           }))
         };
       }
       case "plan":
         return {
           ...item,
-          entries: item.entries.map((entry) => ({ ...entry, content: text3(entry.content) }))
+          entries: item.entries.map((entry) => ({ ...entry, content: text2(entry.content) }))
         };
       default: {
         const never = item;
@@ -98018,10 +98266,10 @@ Content-Length: 0\r
 }
 function parseFrame(data, binary) {
   if (binary) return null;
-  const text3 = Array.isArray(data) ? Buffer.concat(data).toString("utf8") : Buffer.from(data).toString("utf8");
+  const text2 = Array.isArray(data) ? Buffer.concat(data).toString("utf8") : Buffer.from(data).toString("utf8");
   let json3;
   try {
-    json3 = JSON.parse(text3);
+    json3 = JSON.parse(text2);
   } catch {
     return null;
   }
@@ -98104,17 +98352,17 @@ function attachChatLane(server, options) {
       end();
       ws.close(code2, reason2);
     };
-    const sendText2 = (text3, catchUp = false) => {
+    const sendText2 = (text2, catchUp = false) => {
       if (ended || ws.readyState !== WebSocket4.OPEN) return;
       if (catchUp) {
-        ws.send(text3, () => pump());
+        ws.send(text2, () => pump());
         return;
       }
-      if (ws.bufferedAmount + Buffer.byteLength(text3) > maxBuffered) {
+      if (ws.bufferedAmount + Buffer.byteLength(text2) > maxBuffered) {
         shut(TRY_AGAIN_LATER, "viewer behind; resubscribe");
         return;
       }
-      ws.send(text3);
+      ws.send(text2);
     };
     const send2 = (frame) => sendText2(JSON.stringify(frame));
     const subscribe = (chatId, afterSeq) => {
@@ -98172,9 +98420,9 @@ function attachChatLane(server, options) {
           afterSeq: afterSeq ?? 0,
           events: [...initial.events]
         };
-        const text3 = JSON.stringify(catchup);
+        const text2 = JSON.stringify(catchup);
         sendText2(
-          Buffer.byteLength(text3) > maxReplayBytes ? snapshotText(session.snapshot()) : text3,
+          Buffer.byteLength(text2) > maxReplayBytes ? snapshotText(session.snapshot()) : text2,
           true
         );
       }
@@ -98664,12 +98912,12 @@ var init_chat_transcript = __esm({
       endRun() {
         this.openRun = null;
       }
-      appendText(turn, type, text3) {
-        if (text3.length === 0) return;
+      appendText(turn, type, text2) {
+        if (text2.length === 0) return;
         const run = this.openRun;
         const item = run?.type === type ? this.find(run.id, type) : null;
         if (item === null) {
-          const added = this.add(turn, { type, text: text3 });
+          const added = this.add(turn, { type, text: text2 });
           this.openRun = { type, id: added.id };
           return;
         }
@@ -98678,7 +98926,7 @@ var init_chat_transcript = __esm({
           type: "item.append",
           id: item.id,
           revision: item.revision + 1,
-          text: text3
+          text: text2
         });
       }
       addPermission(turn, body) {
@@ -98697,12 +98945,12 @@ var init_chat_transcript = __esm({
           case "agent_message_chunk":
           case "agent_thought_chunk": {
             if (update.content.type !== "text" || !("text" in update.content)) return;
-            const text3 = update.content.text;
-            if (typeof text3 !== "string") return;
+            const text2 = update.content.text;
+            if (typeof text2 !== "string") return;
             this.appendText(
               turn,
               update.sessionUpdate === "agent_message_chunk" ? "agent_text" : "thought",
-              text3
+              text2
             );
             return;
           }
@@ -98744,7 +98992,7 @@ var init_chat_transcript = __esm({
       applyToolCall(turn, update) {
         const existingId = this.toolItems.get(update.toolCallId);
         const existing = existingId === void 0 ? null : this.find(existingId, "tool");
-        const text3 = update.content ? contentText(update.content) : null;
+        const text2 = update.content ? contentText(update.content) : null;
         const diffs = update.content ? contentDiffs(update.content) : [];
         if (existing === null) {
           const added = this.add(turn, {
@@ -98754,13 +99002,13 @@ var init_chat_transcript = __esm({
             title: update.title ?? "Tool call",
             status: update.status ?? "pending",
             input: update.rawInput ?? null,
-            output: text3 ?? rawOutputText(update.rawOutput) ?? "",
+            output: text2 ?? rawOutputText(update.rawOutput) ?? "",
             diff: diffs
           });
           this.toolItems.set(update.toolCallId, added.id);
           return;
         }
-        const output = text3 ?? rawOutputText(update.rawOutput);
+        const output = text2 ?? rawOutputText(update.rawOutput);
         this.update(existing.id, "tool", {
           ...update.title !== void 0 && { title: update.title },
           ...update.kind !== void 0 && { kind: update.kind },
@@ -99088,7 +99336,7 @@ var init_chat_session = __esm({
           this.preparing = true;
           try {
             const prepared = await this.options.launch(
-              (text3) => this.transcript.add(this.turnCounter, { type: "notice", text: text3 })
+              (text2) => this.transcript.add(this.turnCounter, { type: "notice", text: text2 })
             );
             if (this.ending !== "none") return { ok: false, reason: "closed" };
             if (!prepared.ok) {
@@ -99451,12 +99699,12 @@ var init_chat_session = __esm({
         this.rpc?.notify("session/cancel", { sessionId: this.sessionId });
         this.transcript.setStatus({ phase: "stopping" });
       }
-      beginTurn(viewer, text3, clientMsgId) {
+      beginTurn(viewer, text2, clientMsgId) {
         const turn = ++this.turnCounter;
-        this.transcript.add(turn, { type: "user", text: text3, clientMsgId, by: viewer });
+        this.transcript.add(turn, { type: "user", text: text2, clientMsgId, by: viewer });
         if (this.transcript.status.title.source === "default") {
           this.transcript.setStatus({
-            title: { text: titleFromMessage(text3), source: "first_message" }
+            title: { text: titleFromMessage(text2), source: "first_message" }
           });
         }
         this.transcript.setStatus({ phase: "running" });
@@ -99469,7 +99717,7 @@ var init_chat_session = __esm({
               const result2 = promptResultSchema.parse(
                 await rpc.request("session/prompt", {
                   sessionId: this.sessionId,
-                  prompt: [{ type: "text", text: text3 }]
+                  prompt: [{ type: "text", text: text2 }]
                 })
               );
               this.finishTurn(result2.stopReason);
@@ -100296,7 +100544,7 @@ var init_active_projects = __esm({
 });
 
 // packages/daemon/src/lib/environment-identity.ts
-import { randomUUID as randomUUID44 } from "node:crypto";
+import { randomUUID as randomUUID45 } from "node:crypto";
 import { linkSync as linkSync3, mkdirSync as mkdirSync29, readFileSync as readFileSync33, rmSync as rmSync5, writeFileSync as writeFileSync25 } from "node:fs";
 import { dirname as dirname39, join as join51 } from "node:path";
 function environmentIdentityPath() {
@@ -100313,7 +100561,7 @@ function readPersistedEnvironmentId(path2) {
   }
 }
 function persistEnvironmentId(path2, environmentId) {
-  const temporary = `${path2}.${process.pid}.${randomUUID44()}.tmp`;
+  const temporary = `${path2}.${process.pid}.${randomUUID45()}.tmp`;
   try {
     mkdirSync29(dirname39(path2), { recursive: true });
     writeFileSync25(
@@ -100339,7 +100587,7 @@ function readOrMintEnvironmentId() {
     rmSync5(path2, { force: true });
   } catch {
   }
-  const minted = randomUUID44();
+  const minted = randomUUID45();
   persistEnvironmentId(path2, minted);
   return readPersistedEnvironmentId(path2) ?? minted;
 }
@@ -100697,27 +100945,27 @@ function formatDaemonProvenanceReport(report3) {
   for (const warning of report3.warnings) lines.push(`warning: ${warning}`);
   return lines;
 }
-function lastMatch(pattern, text3) {
+function lastMatch(pattern, text2) {
   let found;
   pattern.lastIndex = 0;
-  for (const match of text3.matchAll(pattern)) found = match[1];
+  for (const match of text2.matchAll(pattern)) found = match[1];
   return found;
 }
-function extractLogIdentity(text3) {
+function extractLogIdentity(text2) {
   const out = {};
   let lastPidIndex = -1;
   for (const pattern of PID_MARKERS) {
     pattern.lastIndex = 0;
-    for (const match of text3.matchAll(pattern)) {
+    for (const match of text2.matchAll(pattern)) {
       if (match.index !== void 0 && match.index > lastPidIndex) {
         lastPidIndex = match.index;
         out.pid = Number(match[1]);
       }
     }
   }
-  const instanceId = lastMatch(INSTANCE_MARKER, text3);
+  const instanceId = lastMatch(INSTANCE_MARKER, text2);
   if (instanceId) out.instanceId = instanceId.toLowerCase();
-  const version = lastMatch(VERSION_MARKER, text3);
+  const version = lastMatch(VERSION_MARKER, text2);
   if (version) out.productVersion = version;
   return out;
 }
@@ -100915,8 +101163,8 @@ var init_workspace_chat_create = __esm({
 });
 
 // packages/daemon/src/chat/chat-agent-state.ts
-function optionText(text3) {
-  const line = text3.replace(/[\x00-\x1f\x7f]/gu, " ").replace(/\s+/gu, " ").trim();
+function optionText(text2) {
+  const line = text2.replace(/[\x00-\x1f\x7f]/gu, " ").replace(/\s+/gu, " ").trim();
   return line.length > TEXT_MAX ? `${line.slice(0, TEXT_MAX - 1)}\u2026` : line;
 }
 function chatAgentStamp(facts) {
@@ -102511,13 +102759,13 @@ function readPluginLog(path2, options = {}) {
   const limit = options.limit ?? 200;
   const out = [];
   for (const file of [`${path2}.1`, path2]) {
-    let text3;
+    let text2;
     try {
-      text3 = readFileSync35(file, "utf8");
+      text2 = readFileSync35(file, "utf8");
     } catch {
       continue;
     }
-    for (const line of text3.split("\n")) {
+    for (const line of text2.split("\n")) {
       if (!line) continue;
       try {
         const entry = JSON.parse(line);
@@ -102749,7 +102997,7 @@ function readRegularFile(path2, maxBytes) {
     closeSync12(fd);
   }
 }
-function writeFileAtomic(path2, text3, temporaryName = () => `${path2}.${randomBytes11(12).toString("hex")}.tmp`) {
+function writeFileAtomic(path2, text2, temporaryName = () => `${path2}.${randomBytes11(12).toString("hex")}.tmp`) {
   mkdirSync32(dirname43(path2), { recursive: true, mode: 448 });
   const temporary = temporaryName();
   const fd = openSync12(
@@ -102760,7 +103008,7 @@ function writeFileAtomic(path2, text3, temporaryName = () => `${path2}.${randomB
   let renamed = false;
   try {
     try {
-      const data = Buffer.from(text3, "utf8");
+      const data = Buffer.from(text2, "utf8");
       let written = 0;
       while (written < data.length) written += writeSync4(fd, data, written);
     } finally {
@@ -103040,17 +103288,17 @@ var init_plugin_store = __esm({
         this.#path = path2;
       }
       #read() {
-        let text3;
+        let text2;
         try {
-          text3 = readRegularFile(this.#path, STORE_MAX_BYTES);
+          text2 = readRegularFile(this.#path, STORE_MAX_BYTES);
         } catch (error) {
           if (error instanceof UnsafeFileError)
             throw new PluginStoreError(`E_FAILED: the store file is unusable (${error.message})`);
           throw error;
         }
-        if (text3 === null) return {};
+        if (text2 === null) return {};
         try {
-          const parsed = JSON.parse(text3);
+          const parsed = JSON.parse(text2);
           return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
         } catch {
           return {};
@@ -103078,10 +103326,10 @@ var init_plugin_store = __esm({
           if (Object.keys(data).length > STORE_MAX_KEYS)
             throw new PluginStoreError(`E_LIMIT: the store holds at most ${STORE_MAX_KEYS} keys`);
         }
-        const text3 = JSON.stringify(data);
-        if (Buffer.byteLength(text3, "utf8") > STORE_MAX_BYTES)
+        const text2 = JSON.stringify(data);
+        if (Buffer.byteLength(text2, "utf8") > STORE_MAX_BYTES)
           throw new PluginStoreError("E_LIMIT: the store may hold at most 1 MiB");
-        writeFileAtomic(this.#path, text3);
+        writeFileAtomic(this.#path, text2);
       }
     };
   }
@@ -103195,7 +103443,7 @@ var init_worktree_calls = __esm({
 });
 
 // packages/daemon/src/plugins/host-calls.ts
-import { randomUUID as randomUUID45 } from "node:crypto";
+import { randomUUID as randomUUID46 } from "node:crypto";
 import { join as join57 } from "node:path";
 import { z as z145 } from "zod";
 function daemonPort(endpoint) {
@@ -103214,7 +103462,9 @@ function failWithOutcome(code2) {
   if (code2 === "busy")
     fail4("E_BUSY: too much is waiting already; nothing was done, so try again later");
   if (code2 === "outcome-unknown" || code2 === "outcome_unknown")
-    fail4("E_UNKNOWN: the text may have arrived or may still arrive; do not send it again");
+    fail4(
+      "E_UNKNOWN: the text may have arrived or may still arrive; do not send it again. Read the pane first: a part of it can still be on the line"
+    );
 }
 function paneContextFromTmux(pane, line) {
   const [socket, pid, session, cwd] = line.replace(/\n$/u, "").split("	");
@@ -103330,8 +103580,8 @@ function createHostCallHandler(deps2) {
     async _pane_send(caller, args) {
       if (!caller.capabilities.panes)
         fail4("E_DENIED: typing into a pane needs the manifest capability 'panes.send'");
-      const [target, text3, enter] = PaneSendArgsZ.parse(args);
-      await automation(caller, { kind: "send", target, source: null, text: text3, enter });
+      const [target, text2, enter] = PaneSendArgsZ.parse(args);
+      await automation(caller, { kind: "send", target, source: null, text: text2, enter });
       return true;
     },
     async _action(caller, args) {
@@ -103340,7 +103590,7 @@ function createHostCallHandler(deps2) {
       stillActive(caller);
       const body = await request3(`/api/v2/action/${encodeURIComponent(name)}`, {
         method: "POST",
-        headers: { "X-Tmux-Ide-Operation-Id": randomUUID45() },
+        headers: { "X-Tmux-Ide-Operation-Id": randomUUID46() },
         body: JSON.stringify(input)
       });
       const envelope = ActionEnvelopeZ.safeParse(body);
@@ -103367,8 +103617,8 @@ function createHostCallHandler(deps2) {
       }
     },
     async _notify(caller, args) {
-      const [text3, level = "info"] = NotifyArgsZ.parse(args);
-      const clipped = text3.replace(/\s+/gu, " ").trim().slice(0, NOTIFY_MAX_CHARS);
+      const [text2, level = "info"] = NotifyArgsZ.parse(args);
+      const clipped = text2.replace(/\s+/gu, " ").trim().slice(0, NOTIFY_MAX_CHARS);
       if (!clipped) return false;
       await deps2.notify(caller.plugin, clipped, level);
       return true;
@@ -103766,7 +104016,7 @@ var init_discovery2 = __esm({
 
 // packages/daemon/src/plugins/supervisor.ts
 import { spawn as spawn13 } from "node:child_process";
-import { randomUUID as randomUUID46 } from "node:crypto";
+import { randomUUID as randomUUID47 } from "node:crypto";
 import { createInterface as createInterface2 } from "node:readline";
 import { z as z148 } from "zod";
 function minimalHostEnv(env = process.env) {
@@ -103780,9 +104030,9 @@ function minimalHostEnv(env = process.env) {
 function secretEnvValues(env = process.env) {
   return Object.entries(env).filter(([key2, value]) => isSecretKey(key2) && typeof value === "string" && value.length >= 8).map(([, value]) => value);
 }
-function safeJson(text3) {
+function safeJson(text2) {
   try {
-    return JSON.parse(text3);
+    return JSON.parse(text2);
   } catch {
     return null;
   }
@@ -103964,7 +104214,7 @@ var init_supervisor = __esm({
       async run(code2, options = {}) {
         if (this.#stopped) return { ok: false, error: "E_UNAVAILABLE: plugins are stopped", logs: [] };
         if (!this.#host) this.#spawn();
-        const id2 = randomUUID46();
+        const id2 = randomUUID47();
         const budgetMs = options.budgetMs ?? 5e3;
         return new Promise((resolve47) => {
           const timer = setTimeout(
@@ -104068,7 +104318,7 @@ var init_supervisor = __esm({
           return Promise.resolve({ ok: false, error: "E_UNAVAILABLE: plugins are stopped" });
         if (!this.#host)
           return Promise.resolve({ ok: false, error: "E_UNAVAILABLE: the plugin host is not running" });
-        const requestId = randomUUID46();
+        const requestId = randomUUID47();
         return new Promise((resolve47) => {
           const timer = setTimeout(
             () => {
@@ -104467,9 +104717,9 @@ var init_supervisor = __esm({
 // packages/daemon/src/plugins/daemon-plugins.ts
 import { basename as basename21, dirname as dirname44, extname as extname4, join as join59 } from "node:path";
 import { fileURLToPath as fileURLToPath10 } from "node:url";
-async function notifyTmuxClients(tmux8, plugin, text3, level) {
+async function notifyTmuxClients(tmux8, plugin, text2, level) {
   const prefix = level === "info" ? "" : `${level}: `;
-  const message2 = `${plugin}: ${prefix}${text3}`.replace(/#/gu, "##");
+  const message2 = `${plugin}: ${prefix}${text2}`.replace(/#/gu, "##");
   const clients = (await tmux8(["list-clients", "-F", "#{client_name}"])).split("\n").map((line) => line.trim()).filter(Boolean);
   await Promise.all(
     clients.map(
@@ -104514,7 +104764,7 @@ function daemonHostCallDependencies(options) {
     tmux: tmux8,
     baseEnv: () => minimalHostEnv(),
     secrets: options.secretSet,
-    notify: (plugin, text3, level) => notifyTmuxClients(tmux8, plugin, text3, level),
+    notify: (plugin, text2, level) => notifyTmuxClients(tmux8, plugin, text2, level),
     unreadable: () => daemonPrivateFiles(options.home),
     execMaxTimeoutMs: DEFAULT_PLUGIN_LIMITS.wallClockMs,
     runCli: cliRunner(resolveCliCommand()),
@@ -104562,7 +104812,7 @@ var init_daemon_plugins = __esm({
 });
 
 // packages/daemon/src/lib/automation-operation-registry.ts
-import { createHash as createHash30, randomUUID as randomUUID47 } from "node:crypto";
+import { createHash as createHash30, randomUUID as randomUUID48 } from "node:crypto";
 var AUTOMATION_PANE_CAPACITY, AUTOMATION_PANE_GUARANTEE, AutomationOperationUnavailableError, AutomationOperationBusyError, AutomationOperationRegistry;
 var init_automation_operation_registry = __esm({
   "packages/daemon/src/lib/automation-operation-registry.ts"() {
@@ -104582,7 +104832,7 @@ var init_automation_operation_registry = __esm({
       }
     };
     AutomationOperationRegistry = class {
-      #generation = randomUUID47();
+      #generation = randomUUID48();
       /** Reserved or running. */
       #unfinished = /* @__PURE__ */ new Map();
       /** Kept for a repeated request or a status, and never in the way of new work. */
@@ -104610,7 +104860,7 @@ var init_automation_operation_registry = __esm({
         for (const entry of this.#unfinished.values()) if (entry.paneKey === paneKey2) forPane += 1;
         if (forPane >= AUTOMATION_PANE_CAPACITY || this.#unfinished.size >= this.#capacity && forPane >= AUTOMATION_PANE_GUARANTEE)
           throw new AutomationOperationBusyError();
-        const operationId = randomUUID47();
+        const operationId = randomUUID48();
         this.#unfinished.set(operationId, {
           fingerprint: this.#fingerprint(canonicalIntent),
           paneKey: paneKey2,
@@ -105384,7 +105634,7 @@ import {
   unlinkSync as unlinkSync10,
   writeFileSync as writeFileSync27
 } from "node:fs";
-import { randomUUID as randomUUID48 } from "node:crypto";
+import { randomUUID as randomUUID49 } from "node:crypto";
 import { dirname as dirname46, join as join61 } from "node:path";
 function fleetClientStatePath() {
   return runtimeOwnedPath(join61(resolveRuntimeNamespace().registryDir, "fleet-view.json"));
@@ -105415,7 +105665,7 @@ function updateFleetClientState(change, path2 = fleetClientStatePath()) {
   if (Buffer.byteLength(contents) > MAX_BYTES3)
     throw new Error("Fleet view state exceeds its size limit");
   mkdirSync33(dirname46(path2), { recursive: true });
-  const temporary = `${path2}.${randomUUID48()}.tmp`;
+  const temporary = `${path2}.${randomUUID49()}.tmp`;
   try {
     writeFileSync27(temporary, contents, { flag: "wx", mode: 384 });
     renameSync23(temporary, path2);
@@ -108782,8 +109032,8 @@ import { spawn as spawn14 } from "node:child_process";
 function lineStreamer(onChunk) {
   let pending = "";
   return {
-    push(text3) {
-      pending += text3;
+    push(text2) {
+      pending += text2;
       let newline = pending.indexOf("\n");
       while (newline >= 0) {
         const line = pending.slice(0, newline).replace(/\r$/, "");
@@ -108815,9 +109065,9 @@ async function runInit(options) {
     stdoutStreamer.push(typeof data === "string" ? data : data.toString("utf-8"));
   });
   child.stderr.on("data", (data) => {
-    const text3 = typeof data === "string" ? data : data.toString("utf-8");
-    stderrBuffer += text3;
-    stderrStreamer.push(text3);
+    const text2 = typeof data === "string" ? data : data.toString("utf-8");
+    stderrBuffer += text2;
+    stderrStreamer.push(text2);
   });
   return new Promise((resolveResult, reject4) => {
     let timer = null;
@@ -110332,8 +110582,8 @@ var init_workspace_changes_authority = __esm({
             newBytes: buffer.length
           });
         }
-        const text3 = buffer.toString("utf8");
-        const rawLines = text3.split("\n");
+        const text2 = buffer.toString("utf8");
+        const rawLines = text2.split("\n");
         if (rawLines.length > 0 && rawLines[rawLines.length - 1] === "") rawLines.pop();
         const synthetic = {
           header: `@@ -0,0 +1,${rawLines.length} @@`,
@@ -110454,8 +110704,8 @@ var init_workspace_changes_authority = __esm({
           try {
             const buffer = readFileSync42(resolvePath2(repoRoot, raw.path));
             if (looksBinary(buffer)) return { additions: null, deletions: null, binary: true };
-            const text3 = buffer.toString("utf8");
-            const lines = text3.length === 0 ? 0 : text3.replace(/\n$/u, "").split("\n").length;
+            const text2 = buffer.toString("utf8");
+            const lines = text2.length === 0 ? 0 : text2.replace(/\n$/u, "").split("\n").length;
             return { additions: lines, deletions: 0, binary: false };
           } catch {
             return { additions: 0, deletions: 0, binary: false };
@@ -110789,8 +111039,8 @@ function mountPluginRoutes(app, options) {
     if (!options.backend) return c.json(unavailable, 503);
     let body;
     try {
-      const text3 = await c.req.text();
-      body = text3 ? JSON.parse(text3) : {};
+      const text2 = await c.req.text();
+      body = text2 ? JSON.parse(text2) : {};
     } catch {
       return c.json({ error: "Invalid reload request" }, 400);
     }
@@ -112492,7 +112742,7 @@ __export(widget_asset_store_exports, {
   publishWidgetAsset: () => publishWidgetAsset,
   readWidgetAsset: () => readWidgetAsset
 });
-import { createHash as createHash37, randomUUID as randomUUID50 } from "node:crypto";
+import { createHash as createHash37, randomUUID as randomUUID51 } from "node:crypto";
 import {
   chmodSync as chmodSync9,
   existsSync as existsSync43,
@@ -112593,11 +112843,11 @@ function publishWidgetAsset(bytes2, options) {
     createdAt: (/* @__PURE__ */ new Date()).toISOString()
   };
   if (!existsSync43(paths.data)) {
-    const temporary = join66(root, `.${assetId}.${randomUUID50()}.bin`);
+    const temporary = join66(root, `.${assetId}.${randomUUID51()}.bin`);
     writeFileSync29(temporary, bytes2, { mode: 384, flag: "wx" });
     renameSync25(temporary, paths.data);
   }
-  const metadataTemporary = join66(root, `.${assetId}.${randomUUID50()}.json`);
+  const metadataTemporary = join66(root, `.${assetId}.${randomUUID51()}.json`);
   writeFileSync29(metadataTemporary, `${JSON.stringify(metadata)}
 `, { mode: 384, flag: "wx" });
   renameSync25(metadataTemporary, paths.metadata);
@@ -112667,7 +112917,7 @@ import { z as z154 } from "zod";
 import { realpathSync as realpathSync31 } from "node:fs";
 import { homedir as homedir10 } from "node:os";
 import { isAbsolute as isAbsolute38, resolve as pathResolve } from "node:path";
-import { randomUUID as randomUUID51 } from "node:crypto";
+import { randomUUID as randomUUID52 } from "node:crypto";
 function bearerToken(authHeader) {
   if (!authHeader?.startsWith("Bearer ")) return null;
   return authHeader.slice("Bearer ".length);
@@ -112844,7 +113094,7 @@ function createApp(options = {}) {
   const authService = options.authService ?? new AuthService();
   const daemonIdentity = options.daemonIdentity ?? {
     productVersion: "0.0.0",
-    instanceId: randomUUID51(),
+    instanceId: randomUUID52(),
     startedAt: (/* @__PURE__ */ new Date()).toISOString()
   };
   const daemonInstanceIdentity = DaemonInstanceIdentitySchemaZ.parse({
@@ -113477,7 +113727,7 @@ function createApp(options = {}) {
         });
         scripted = true;
       }
-      if (!id2) id2 = randomUUID51();
+      if (!id2) id2 = randomUUID52();
       try {
         const upsertInput = {
           id: id2,
@@ -113589,10 +113839,10 @@ function createApp(options = {}) {
     if (!body || typeof body !== "object" || Array.isArray(body)) {
       return c.json({ error: "Invalid request body" }, 400);
     }
-    const text3 = body.text;
+    const text2 = body.text;
     const paneId = body.paneId;
     const sendEnter = body.sendEnter;
-    if (typeof text3 !== "string" || text3.trim().length === 0) {
+    if (typeof text2 !== "string" || text2.trim().length === 0) {
       return c.json({ error: "text must be a non-empty string" }, 400);
     }
     if (paneId !== void 0 && (typeof paneId !== "string" || !/^%\d+$/.test(paneId))) {
@@ -113606,7 +113856,7 @@ function createApp(options = {}) {
     if (!pane) {
       return c.json({ error: "Pane not found" }, 404);
     }
-    sendLiteralToPane(name, pane.id, text3);
+    sendLiteralToPane(name, pane.id, text2);
     if (sendEnter) sendEnterToPane(name, pane.id);
     return c.json({ ok: true });
   });
@@ -113882,7 +114132,7 @@ function createApp(options = {}) {
     if (!existsSync44(parsed.data.dir)) {
       return c.json({ error: `Directory "${parsed.data.dir}" does not exist` }, 400);
     }
-    const jobId = randomUUID51();
+    const jobId = randomUUID52();
     const command4 = process.env.TMUX_IDE_INIT_COMMAND ?? "tmux-ide";
     void (async () => {
       try {
@@ -114169,7 +114419,7 @@ var init_types = __esm({
 // packages/daemon/src/lib/daemon-embed.ts
 import { dirname as dirname51, join as join67 } from "node:path";
 import { execFileSync as execFileSync24 } from "node:child_process";
-import { randomBytes as randomBytes14, randomUUID as randomUUID52 } from "node:crypto";
+import { randomBytes as randomBytes14, randomUUID as randomUUID53 } from "node:crypto";
 import { createWriteStream } from "node:fs";
 import { createServer as createServer3 } from "node:http";
 import { createRequire as createRequire3 } from "node:module";
@@ -114949,7 +115199,7 @@ async function startEmbeddedDaemonGeneration(opts) {
     validatePort(port);
     const dir = process.cwd();
     const productVersion = resolveDaemonProductVersion(opts.productVersion);
-    const instanceId = randomUUID52();
+    const instanceId = randomUUID53();
     const startedAt = (/* @__PURE__ */ new Date()).toISOString();
     const environmentId = readOrMintEnvironmentId();
     const workspaceRegistry = getDefaultWorkspaceRegistry();
@@ -115028,7 +115278,7 @@ async function startEmbeddedDaemonGeneration(opts) {
         try {
           await workspacePromotion.promote({
             expectedDaemonInstanceId: instanceId,
-            operationId: randomUUID52(),
+            operationId: randomUUID53(),
             intent: { sessionId: fleetSessionIdForName(workspace.sessionName) }
           });
         } catch (error) {
@@ -115260,7 +115510,8 @@ async function startEmbeddedDaemonGeneration(opts) {
         }
         return workspaceMultiplexer.mutate(
           { operationId, expectedDaemonInstanceId: instanceId, intent },
-          timing
+          timing,
+          { authorize: authorizeBeforeEffect, signal }
         );
       };
       const runtimeTracePath = process.env.TMUX_IDE_SESSION_RUNTIME_TRACE_LOG;
@@ -115294,7 +115545,7 @@ async function startEmbeddedDaemonGeneration(opts) {
         };
         const diagnostics = {
           nowMicros: () => Math.floor(performance3.now() * 1e3),
-          createTraceId: randomUUID52,
+          createTraceId: randomUUID53,
           publish: publishObserverDiagnostic
         };
         externalInteractionObserver.setDiagnostics(diagnostics);
@@ -115382,7 +115633,7 @@ async function startEmbeddedDaemonGeneration(opts) {
           const consumer = sessionRuntimeRegistry.connect(
             record2.sessionName,
             "workspace-open-prepare",
-            `workspace-open-${randomUUID52()}`
+            `workspace-open-${randomUUID53()}`
           );
           try {
             const layout = await consumer.describe();
@@ -118012,7 +118263,7 @@ import {
   realpathSync as realpathSync35,
   linkSync as linkSync4
 } from "node:fs";
-import { randomUUID as randomUUID53 } from "node:crypto";
+import { randomUUID as randomUUID54 } from "node:crypto";
 import { dirname as dirname52, join as join72 } from "node:path";
 import { homedir as homedir12 } from "node:os";
 import { z as z155 } from "zod";
@@ -118154,7 +118405,7 @@ async function manageDaemonService(action, executable, deps2 = defaults()) {
       );
       wroteRecord = true;
       mkdirSync37(dirname52(plan.unitPath), { recursive: true, mode: 448 });
-      const unitStage = `${plan.unitPath}.${randomUUID53()}.tmp`;
+      const unitStage = `${plan.unitPath}.${randomUUID54()}.tmp`;
       writeFileSync32(unitStage, contents, { flag: "wx", mode: 384 });
       try {
         linkSync4(unitStage, plan.unitPath);
@@ -118178,7 +118429,7 @@ async function manageDaemonService(action, executable, deps2 = defaults()) {
         refused("Service manager has not confirmed the daemon stopped; reservation retained");
       assertFiles(allowMissingUnit);
       const removalRecord = JSON.stringify({ ...record2, removing: true }) + "\n";
-      const temporaryRecord = `${plan.recordPath}.${randomUUID53()}.tmp`;
+      const temporaryRecord = `${plan.recordPath}.${randomUUID54()}.tmp`;
       writeFileSync32(temporaryRecord, removalRecord, { flag: "wx", mode: 384 });
       try {
         if (ownedFile(plan.recordPath) !== previousRecord)
@@ -118781,8 +119032,8 @@ function nativeCommands(probe) {
   };
   const split = ask("tmux-ide-resize-split");
   const events = ask("tmux-ide-events");
-  const failures = [split.failure, events.failure].filter((text3) => text3 !== void 0);
-  if (failures.some((text3) => /no server running|error connecting/u.test(text3)))
+  const failures = [split.failure, events.failure].filter((text2) => text2 !== void 0);
+  if (failures.some((text2) => /no server running|error connecting/u.test(text2)))
     return "no-server";
   const refused3 = (answer, command4) => answer.failure !== void 0 && UNKNOWN(command4).test(answer.failure);
   if (refused3(split, "tmux-ide-resize-split")) {
@@ -119202,8 +119453,8 @@ function liveListableSessions() {
       { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 3e3 }
     ).split("\n").filter((name) => name && isListableSession(name));
   } catch (error) {
-    const text3 = String(error.stderr ?? "");
-    return /no server running|error connecting/u.test(text3) ? [] : null;
+    const text2 = String(error.stderr ?? "");
+    return /no server running|error connecting/u.test(text2) ? [] : null;
   }
 }
 function runTmuxFeatureProbes(executable) {
@@ -120633,11 +120884,11 @@ async function confirmAt(question, terminal) {
 function answerIsYes(answer) {
   return answer !== null && /^y(es)?$/iu.test(answer.trim());
 }
-function writeDurably(path2, text3) {
+function writeDurably(path2, text2) {
   mkdirSync39(dirname55(path2), { recursive: true, mode: 448 });
   const fd = openSync15(path2, "wx", 384);
   try {
-    writeSync5(fd, text3);
+    writeSync5(fd, text2);
     fsyncSync2(fd);
   } finally {
     closeSync15(fd);
@@ -120656,8 +120907,8 @@ function newUpgradeDirectory(now = /* @__PURE__ */ new Date()) {
   const stamp = now.toISOString().replace(/[:.]/gu, "-");
   return join75(resolveRuntimeNamespace().stateHome, "upgrades", stamp);
 }
-function parseWorkerState(text3) {
-  return WorkerStateSchemaZ.parse(JSON.parse(text3));
+function parseWorkerState(text2) {
+  return WorkerStateSchemaZ.parse(JSON.parse(text2));
 }
 function readWorkerResult(path2) {
   try {
@@ -120686,7 +120937,7 @@ function createUpgradeIo(options) {
   const socket = targetSocket(options.target);
   let directory2 = null;
   const runDirectory = () => directory2 ??= newUpgradeDirectory();
-  const print = (text3) => options.json ? console.error(text3) : console.log(text3);
+  const print = (text2) => options.json ? console.error(text2) : console.log(text2);
   return {
     host: () => hostname3(),
     bundled() {
@@ -120820,10 +121071,10 @@ function createUpgradeIo(options) {
     confirm: (question) => confirmAt(question, {
       isTTY: Boolean(process.stdin.isTTY),
       print,
-      ask: async (text3) => {
+      ask: async (text2) => {
         const prompt = createInterface3({ input: process.stdin, output: process.stdout });
         try {
-          return await prompt.question(text3);
+          return await prompt.question(text2);
         } finally {
           prompt.close();
         }
@@ -121652,7 +121903,7 @@ __export(tmux_servers_cli_exports, {
   parseTmuxServersOperation: () => parseTmuxServersOperation,
   runTmuxServersCli: () => runTmuxServersCli
 });
-import { randomUUID as randomUUID54 } from "node:crypto";
+import { randomUUID as randomUUID55 } from "node:crypto";
 function parseTmuxServersOperation(options) {
   const command4 = options.command ?? "list";
   if (options.ssh !== void 0) SavedMachineSchema.shape.sshTarget.parse(options.ssh);
@@ -121693,7 +121944,7 @@ function parseTmuxServersOperation(options) {
   );
 }
 async function connectTmuxServersCli(options) {
-  const hostClientId = randomUUID54();
+  const hostClientId = randomUUID55();
   if (options.ssh !== void 0) {
     const transport = await openSshDaemonTransport({ alias: options.ssh });
     try {
@@ -121762,7 +122013,7 @@ async function runTmuxServersCli(options, connect7) {
       generation: server.generation
     });
     try {
-      return operation.command === "create" ? await client.createSession(randomUUID54(), operation.input) : await client.sessions();
+      return operation.command === "create" ? await client.createSession(randomUUID55(), operation.input) : await client.sessions();
     } finally {
       client.dispose();
     }
@@ -121907,7 +122158,7 @@ __export(machines_exports, {
   machines: () => machines
 });
 import { readFileSync as readFileSync49, statSync as statSync33 } from "node:fs";
-import { randomUUID as randomUUID55 } from "node:crypto";
+import { randomUUID as randomUUID56 } from "node:crypto";
 async function machines(command4, argument, options) {
   const current = loadSavedMachines();
   if ((command4 === "enable" || command4 === "disable" || command4 === "remove" || command4 === "edit") && argument) {
@@ -121991,7 +122242,7 @@ async function machines(command4, argument, options) {
       version: 1,
       machines: [
         existing ?? SavedMachineSchema.parse({
-          id: randomUUID55(),
+          id: randomUUID56(),
           label: options.label ?? argument,
           sshTarget: argument,
           enabled: true
@@ -122496,7 +122747,7 @@ var init_tmux_server_interaction_events3 = __esm({
 function advice(code2) {
   if (code2 === "busy") return "Nothing was done. Execute this same handle again later.";
   if (code2 === "outcome-unknown")
-    return "The text may have arrived or may still arrive. Do not send it again.";
+    return "The text may have arrived or may still arrive. Do not send it again. Read the pane first: a part of it can still be on the line.";
   return "Check status; do not repeat with a new handle.";
 }
 async function boundedResponse(response3, limit, signal) {
@@ -123083,7 +123334,7 @@ var init_api_table = __esm({
         kind: "function",
         signature: "ide.panes{ session?, workspace? } -> { pane\u2026 }",
         summary: "The panes tmux-ide manages, as pane objects.",
-        details: 'A pane has `id`, `workspace`, `session` and `title`, and methods `read()`, `send(text, { enter = true })`, `split{ dir = "right"|"down", title? }`, `zoom(on?)`, `focus()`, `rename(name)`, `kill()`, `rename_window(name)` and `kill_window()`. They go through the same daemon actions and automation API as the app and the CLI. `send` needs capabilities `panes.send`. After `E_BUSY` nothing was done, so you may try again later. After `E_UNKNOWN` the text may have arrived or may still arrive: don\'t send it again.',
+        details: 'A pane has `id`, `workspace`, `session` and `title`, and methods `read()`, `send(text, { enter = true })`, `split{ dir = "right"|"down", title? }`, `zoom(on?)`, `focus()`, `rename(name)`, `kill()`, `rename_window(name)` and `kill_window()`. They go through the same daemon actions and automation API as the app and the CLI. `send` needs capabilities `panes.send`. After `E_BUSY` nothing was done, so you may try again later. After `E_UNKNOWN` the text may have arrived or may still arrive: don\'t send it again. Read the pane before the next send: a part of the text can still be on the line.',
         errors: ["E_DENIED", "E_BUSY", "E_UNKNOWN", "E_FAILED"],
         example: 'for _, pane in ipairs(ide.panes{ session = "demo" }) do print(pane.title) end',
         ...v1
@@ -123263,8 +123514,8 @@ import { parseArgs as parseArgs2 } from "node:util";
 function terminalSafeIo(io) {
   return {
     ...io,
-    out: (text3) => io.out(terminalSafeBlock(text3)),
-    err: (text3) => io.err(terminalSafeBlock(text3)),
+    out: (text2) => io.out(terminalSafeBlock(text2)),
+    err: (text2) => io.err(terminalSafeBlock(text2)),
     ask: (question) => io.ask(terminalSafe(question))
   };
 }
@@ -123611,8 +123862,8 @@ ${PLUGIN_USAGE}`, 2);
       mkdirSync40(dir, { recursive: true, mode: 493 });
       writeFileSync35(join77(dir, "manifest.json"), `${JSON.stringify(example.manifest, null, 2)}
 `);
-      for (const [file, text3] of Object.entries(example.files))
-        writeFileSync35(join77(dir, file), text3);
+      for (const [file, text2] of Object.entries(example.files))
+        writeFileSync35(join77(dir, file), text2);
       io.out(
         [
           `Copied the ${name} example to ${dir}.`,
@@ -123672,9 +123923,9 @@ async function defaultPluginCliIo() {
   const { resolveCanonicalDaemonEndpoint: resolveCanonicalDaemonEndpoint2, cliBridgeFetch: cliBridgeFetch2 } = await Promise.resolve().then(() => (init_cli_action_bridge(), cli_action_bridge_exports));
   const { stateHome: stateHome2 } = await Promise.resolve().then(() => (init_state_home(), state_home_exports));
   return {
-    out: (text3) => process.stdout.write(`${text3}
+    out: (text2) => process.stdout.write(`${text2}
 `),
-    err: (text3) => process.stderr.write(`${text3}
+    err: (text2) => process.stderr.write(`${text2}
 `),
     readFile: (path2) => readFileSync50(path2, "utf8"),
     readStdin: () => readFileSync50(0, "utf8"),
@@ -124001,7 +124252,7 @@ function recovery(code2) {
   if (code2 === "busy")
     return "Nothing was done. Wait a moment, then execute this exact handle again.";
   if (code2 === "outcome-unknown")
-    return "The text may have arrived, or may still arrive until a later read or send of this pane succeeds. Never send it again. Read the pane to see what it shows.";
+    return "The text may have arrived, or may still arrive until a later read or send of this pane succeeds. Never send it again. Read the pane before the next send: a part of the text can still be on the line, and a next send would join it.";
   return "Check status or retry this exact handle. Never prepare a new operation to retry an uncertain effect.";
 }
 async function call(work) {
@@ -124674,8 +124925,8 @@ function parseWorktreeList(porcelain) {
   return entries;
 }
 function mapWorktreeError(stderr, fallbackMessage) {
-  const text3 = stderr.trim();
-  const lower = text3.toLowerCase();
+  const text2 = stderr.trim();
+  const lower = text2.toLowerCase();
   if (lower.includes("not a git repository")) {
     return new WorktreeError(
       "Not a git repository. Run `tmux-ide worktree` from inside a git repo.",
@@ -124684,31 +124935,31 @@ function mapWorktreeError(stderr, fallbackMessage) {
   }
   if (lower.includes("already exists") && lower.includes("branch")) {
     return new WorktreeError(
-      `${text3}
+      `${text2}
 Use \`tmux-ide worktree create <branch>\` without --from to check out the existing branch, or pick a new name.`,
       "BRANCH_EXISTS"
     );
   }
   if (lower.includes("is already checked out") || lower.includes("already used by worktree")) {
-    return new WorktreeError(text3, "ALREADY_CHECKED_OUT");
+    return new WorktreeError(text2, "ALREADY_CHECKED_OUT");
   }
   if (lower.includes("already exists")) {
-    return new WorktreeError(text3, "WORKTREE_EXISTS");
+    return new WorktreeError(text2, "WORKTREE_EXISTS");
   }
   if ((lower.includes("invalid reference") || lower.includes("not a valid ref")) && !lower.includes("already")) {
-    return new WorktreeError(text3, "BRANCH_NOT_FOUND");
+    return new WorktreeError(text2, "BRANCH_NOT_FOUND");
   }
   if (lower.includes("contains modified or untracked files") || lower.includes("use --force") || lower.includes("use 'remove -f'")) {
     return new WorktreeError(
-      `${text3}
+      `${text2}
 Re-run with --force to discard those changes.`,
       "WORKTREE_DIRTY"
     );
   }
   if (lower.includes("is not a working tree") || lower.includes("not a working tree")) {
-    return new WorktreeError(text3, "WORKTREE_NOT_FOUND");
+    return new WorktreeError(text2, "WORKTREE_NOT_FOUND");
   }
-  return new WorktreeError(text3.length > 0 ? text3 : fallbackMessage, "GIT_FAILED");
+  return new WorktreeError(text2.length > 0 ? text2 : fallbackMessage, "GIT_FAILED");
 }
 function gitHooksOff(env) {
   const count = Number.parseInt(env.GIT_CONFIG_COUNT ?? "0", 10);
@@ -124732,8 +124983,8 @@ function runGit2(repoDir, args, fallbackMessage) {
     return gitRunner(repoDir, args);
   } catch (error) {
     const stderr = error.stderr;
-    const text3 = stderr ? stderr.toString() : "";
-    throw mapWorktreeError(text3, fallbackMessage);
+    const text2 = stderr ? stderr.toString() : "";
+    throw mapWorktreeError(text2, fallbackMessage);
   }
 }
 function createWorktree(repoDir, branch, worktreeAbsPath, options = {}) {
@@ -125113,12 +125364,12 @@ import { basename as basename30, extname as extname5 } from "node:path";
 function imageMediaTypeFor(fileName) {
   return IMAGE_MEDIA_BY_EXTENSION.get(extname5(fileName).toLowerCase()) ?? null;
 }
-function buildMarkdownAnnouncement(text3, title) {
-  if (text3.trim().length === 0) {
+function buildMarkdownAnnouncement(text2, title) {
+  if (text2.trim().length === 0) {
     throw new PaneWidgetRefusal("empty", "There is no markdown to render: the input was empty.");
   }
   try {
-    return widgetMarkerAnnouncement("markdown", title === void 0 ? { text: text3 } : { text: text3, title });
+    return widgetMarkerAnnouncement("markdown", title === void 0 ? { text: text2 } : { text: text2, title });
   } catch {
     throw new PaneWidgetRefusal(
       "too-large",
@@ -125493,27 +125744,27 @@ var init_chat_viewer = __esm({
         this.throttled = count >= 2;
         if (!this.throttled) this.flush();
       }
-      write(text3) {
-        if (text3.length === 0) return;
-        this.lastChar = text3[text3.length - 1];
+      write(text2) {
+        if (text2.length === 0) return;
+        this.lastChar = text2[text2.length - 1];
         if (!this.throttled) {
-          this.output.write(text3);
+          this.output.write(text2);
           return;
         }
-        this.buffer += text3;
+        this.buffer += text2;
         this.timer ??= setTimeout(() => this.flush(), THROTTLE_MS);
       }
       /** Writes a block on its own lines; an open block leaves its last line open for more text. */
-      block(text3, open5 = false) {
-        this.write(`${this.lastChar === "\n" ? "" : "\n"}${text3}${open5 ? "" : "\n"}`);
+      block(text2, open5 = false) {
+        this.write(`${this.lastChar === "\n" ? "" : "\n"}${text2}${open5 ? "" : "\n"}`);
       }
       flush() {
         if (this.timer !== null) clearTimeout(this.timer);
         this.timer = null;
         if (this.buffer.length === 0) return;
-        const text3 = this.buffer;
+        const text2 = this.buffer;
         this.buffer = "";
-        this.output.write(text3);
+        this.output.write(text2);
       }
     };
     TranscriptPrinter = class {
@@ -125580,9 +125831,9 @@ var init_chat_viewer = __esm({
         }
         this.printItem(item);
       }
-      line(text3) {
+      line(text2) {
         this.open = null;
-        this.out.block(text3);
+        this.out.block(text2);
       }
       apply(event) {
         applyLoggedEvent(this.items, event);
@@ -127130,10 +127381,10 @@ try {
       const { readFileSync: readFileSync54, existsSync: existsSync52, statSync: statSync36, openSync: openSync18, readSync: readSync7, closeSync: closeSync18 } = await import("node:fs");
       const { eventsPath: eventsPath2, formatEventLine: formatEventLine2 } = await Promise.resolve().then(() => (init_events(), events_exports));
       const path2 = eventsPath2();
-      const paintStatus = (status2, text3) => {
-        if (noColor || status2 === null) return text3;
+      const paintStatus = (status2, text2) => {
+        if (noColor || status2 === null) return text2;
         const code2 = status2 === "blocked" ? "203" : status2 === "working" ? "221" : status2 === "done" ? "111" : status2 === "idle" ? "114" : "244";
-        return `\x1B[38;5;${code2}m${text3}\x1B[39m`;
+        return `\x1B[38;5;${code2}m${text2}\x1B[39m`;
       };
       const printLine = (raw) => {
         if (json2) {
@@ -127293,7 +127544,7 @@ try {
         }
         const teams = await Promise.resolve().then(() => (init_claude_agent_teams(), claude_agent_teams_exports));
         const { homedir: homedir13 } = await import("node:os");
-        const tilde = (text3) => text3.replaceAll(`${homedir13()}/`, "~/");
+        const tilde = (text2) => text2.replaceAll(`${homedir13()}/`, "~/");
         if (action === "status") {
           const status2 = teams.claudeAgentTeamsStatus();
           if (json2) console.log(JSON.stringify(status2, null, 2));

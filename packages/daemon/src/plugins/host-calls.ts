@@ -114,7 +114,9 @@ function failWithOutcome(code: unknown): void {
   if (code === "busy")
     fail("E_BUSY: too much is waiting already; nothing was done, so try again later");
   if (code === "outcome-unknown" || code === "outcome_unknown")
-    fail("E_UNKNOWN: the text may have arrived or may still arrive; do not send it again");
+    fail(
+      "E_UNKNOWN: the text may have arrived or may still arrive; do not send it again. Read the pane first: a part of it can still be on the line",
+    );
 }
 
 const EndpointArgZ = AutomationPaneEndpointSchemaZ;

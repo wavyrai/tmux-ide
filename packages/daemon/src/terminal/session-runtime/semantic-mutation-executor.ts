@@ -1,3 +1,4 @@
+import { paneSendKinds } from "../../lib/pane-send-text.ts";
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import {
@@ -189,7 +190,8 @@ const settledQuietly = (work: Promise<unknown>): Promise<void> =>
     () => undefined,
   );
 
-const UNKNOWN_SEND = "The text may have arrived or may still arrive; do not send it again.";
+const UNKNOWN_SEND =
+  "The text may have arrived or may still arrive; do not send it again. Read the pane first: a part of it can still be on the line.";
 
 /** Allows hook repair and a loaded tmux server to settle without false failure. */
 export const SESSION_RUNTIME_OBSERVATION_TIMEOUT_MS = 10_000;
@@ -201,7 +203,7 @@ export const SESSION_RUNTIME_PANE_OPERATION_CAPACITY = 65;
 export const SESSION_RUNTIME_SESSION_OPERATION_CAPACITY = 256;
 /** A pane always gets this many, so that a few slow panes cannot shut out the rest. */
 export const SESSION_RUNTIME_PANE_OPERATION_GUARANTEE = 4;
-/** How long a stop waits for sends that tmux is busy with. */
+/** How long a stop waits for sends and changes that tmux is busy with. */
 export const SESSION_RUNTIME_STOP_GRACE_MS = 2_000;
 const MISSING_SESSION_LEDGER = Symbol("missing-session-ledger");
 type SessionLedgerKey = string | typeof MISSING_SESSION_LEDGER;
@@ -491,7 +493,7 @@ export class SessionSemanticMutationExecutor {
     if (this.#disposed) return;
     this.#disposed = true;
     // Whatever waits is refused as soon as its turn comes, and reads end now.
-    // A send that tmux already has gets a moment, to end with a known outcome.
+    // A change that tmux already has gets a moment, to end with a known outcome.
     this.#stopNow.abort();
     this.#rejectPending("workspace.pane.read", "rejected", "The daemon stopped during the read");
     const grace = this.#scheduler.timer(() => {
@@ -596,8 +598,8 @@ export class SessionSemanticMutationExecutor {
         nativeCommands:
           intent.verb === "workspace.pane.read"
             ? ["capture-pane"]
-            : intent.verb === "workspace.pane.send" && intent.submit
-              ? ["paste-buffer", "send-keys"]
+            : intent.verb === "workspace.pane.send"
+              ? paneSendKinds(intent)
               : ["send-keys"],
         expected: {
           operationId,

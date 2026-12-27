@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import type { NativeTmuxServerIdentity } from "./tmux-server-generation-runner.ts";
 import type { NativeOperationSessionGuard } from "./native-operation-command.ts";
 import type { WorkspaceTmuxAsyncRunOptions } from "./workspace-pane-creation.ts";
+import { tmuxWord } from "./tmux-word.ts";
 import { nextRisingNumber, risingNumberFormat } from "./tmux-rising-number.ts";
 
 /** The number of the newest send or read that a pane carried out. */
@@ -17,6 +18,8 @@ export type PaneCommandRefusal =
   | "server-changed"
   | "session-changed"
   | "session-missing"
+  /** The pane is still there, but its program has ended. */
+  | "pane-dead"
   /** The pane has carried out a newer send or read. */
   | "out-of-order"
   /** One of the `require` conditions did not hold. */
@@ -50,7 +53,14 @@ export interface PaneCommand {
   /** Runs again right before the command goes to tmux; it stops the command by throwing. */
   readonly authorize?: () => void;
   readonly signal?: AbortSignal;
-  readonly output?: Omit<WorkspaceTmuxAsyncRunOptions, "inventory">;
+  readonly output?: Omit<WorkspaceTmuxAsyncRunOptions, "inventory" | "input">;
+  /**
+   * The commands type into the pane. Then a dead pane is refused, and what tmux
+   * says once they have begun is no refusal: a hook can say the same afterwards.
+   */
+  readonly types?: boolean;
+  /** Text for the commands, put in a tmux buffer first. tmux never parses it. */
+  readonly buffer?: { readonly name: string; readonly text: string };
 }
 
 export interface SessionCommand {
@@ -71,15 +81,14 @@ export interface PaneTmux {
   runOnSession(command: SessionCommand): Promise<string>;
 }
 
-/** What tmux reads as one plain word; short, because a command has at most 16 KB. */
-const WORD = /^(?:%[0-9]+|[A-Za-z0-9_@.:=/+-]+)$/u;
-const quote = (word: string) => (WORD.test(word) ? word : `'${word.replaceAll("'", "'\\''")}'`);
 /** Commands as one argument of another command. */
 export const tmuxCommandText = (commands: readonly (readonly string[])[]): string =>
-  commands.map((command) => command.map(quote).join(" ")).join(" ; ");
+  commands.map((command) => command.map(tmuxWord).join(" ")).join(" ; ");
 /** Text for an argument that tmux expands as a format. It leaves `#[` alone, also after more `#`. */
 export const tmuxArgumentText = (value: string): string =>
   value.replace(/#+(\[)?/gu, (run, style) => (style ? run : run + run));
+/** A command for a pane that is gone still runs, with nothing in its formats. */
+const PANE_STATE = "#{?pane_dead,dead,#{?pane_id,alive,gone}}";
 /** One condition: older tmux versions take only two at a time. */
 const all = (conditions: readonly string[]) =>
   conditions.reduceRight((rest, condition) => `#{&&:${condition},${rest}}`);
@@ -129,6 +138,7 @@ export function createPaneTmux(options: {
     require: readonly string[],
     signal: AbortSignal | undefined,
     runOptions: WorkspaceTmuxAsyncRunOptions | undefined,
+    { types = false, buffer }: Pick<PaneCommand, "types" | "buffer"> = {},
   ): Promise<string> => {
     const checks = [
       ...serverChecks,
@@ -137,35 +147,53 @@ export function createPaneTmux(options: {
         : []),
       ...(number === null ? [] : [risingNumberFormat(PANE_ORDER_OPTION, number)]),
       ...require,
+      ...(types ? [`#{==:${PANE_STATE},alive}`] : []),
     ];
     // A read answers with whatever is on the pane, so a refusal must be unguessable.
     const refusal = randomBytes(8).toString("hex");
-    const seen = `#{pid} #{start_time} #{session_id} #{session_created} #{${PANE_ORDER_OPTION}}`;
+    const seen = `#{pid} #{start_time} #{session_id} #{session_created} ${PANE_STATE} #{${PANE_ORDER_OPTION}}`;
+    const begun = `${randomBytes(8).toString("hex")}\n`;
+    /** The output after the line that says that the commands began, or null without one. */
+    const sinceBegun = (text: unknown): string | null => {
+      const at = types && typeof text === "string" ? text.indexOf(begun) : -1;
+      return at < 0 ? null : (text as string).slice(at + begun.length);
+    };
     let output: string;
     try {
       signal?.throwIfAborted();
       // An async wrapper: the runner checks the socket before it starts, and throws.
       output = await options.run(
         [
-          ...["if-shell", "-F", "-t", target, all(checks.length > 0 ? checks : ["1"]), command],
-          `display-message -p -t ${quote(target)} '${refusal} ${seen}'`,
+          ...(buffer ? ["load-buffer", "-b", buffer.name, "-", ";"] : []),
+          ...["if-shell", "-F", "-t", target, all(checks.length > 0 ? checks : ["1"])],
+          types ? `display-message -p ${begun.trimEnd()} ; ${command}` : command,
+          `display-message -p -t ${tmuxWord(target)} '${refusal} ${seen}'` +
+            (buffer ? ` ; delete-buffer -b ${tmuxWord(buffer.name)}` : ""),
         ],
         signal,
-        runOptions,
+        buffer ? { ...runOptions, input: buffer.text } : runOptions,
       );
     } catch (error) {
+      const after = sinceBegun((error as { stdout?: unknown } | null)?.stdout);
+      if (after !== null) throw Object.assign(error as object, { stdout: after });
       if (signal?.aborted && error === signal.reason)
         throw new PaneCommandRefused("not-delivered", { cause: error });
       if (provesRefusal(error, paneId))
         throw new PaneCommandRefused("not-delivered", { cause: error });
       throw error;
     }
-    if (!output.startsWith(`${refusal} `)) return output;
-    const [, pid, startTime, sessionId, created, newest = ""] = output.trimEnd().split(" ");
+    const after = sinceBegun(output);
+    if (after !== null) return after;
+    // A user's hook on the buffer can print something before it.
+    const refused = output.split("\n").find((line) => line.startsWith(`${refusal} `));
+    if (refused === undefined) return output;
+    const [, pid, startTime, sessionId, created, pane, newest = ""] = refused.split(" ");
     if (server && (pid !== server.pid || startTime !== server.startTime))
       throw new PaneCommandRefused("server-changed");
     if (session && (sessionId !== session.id || created !== session.created))
       throw new PaneCommandRefused("session-changed");
+    if (types && pane === "gone") throw new PaneCommandRefused("not-delivered");
+    if (types && pane === "dead") throw new PaneCommandRefused("pane-dead");
     if (!sessionId) throw new PaneCommandRefused("session-missing");
     if (number === null) throw new PaneCommandRefused("state-changed");
     throw new PaneCommandRefused("out-of-order", { cause: { newest: Number(newest) || 0 } });
@@ -204,6 +232,7 @@ export function createPaneTmux(options: {
       command.require ?? [],
       command.signal,
       command.output,
+      command,
     );
   };
 

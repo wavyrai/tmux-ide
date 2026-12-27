@@ -24,7 +24,7 @@ function recovery(code: string): string {
   if (code === "busy")
     return "Nothing was done. Wait a moment, then execute this exact handle again.";
   if (code === "outcome-unknown")
-    return "The text may have arrived, or may still arrive until a later read or send of this pane succeeds. Never send it again. Read the pane to see what it shows.";
+    return "The text may have arrived, or may still arrive until a later read or send of this pane succeeds. Never send it again. Read the pane before the next send: a part of the text can still be on the line, and a next send would join it.";
   return "Check status or retry this exact handle. Never prepare a new operation to retry an uncertain effect.";
 }
 async function call(work: () => Promise<unknown>) {
