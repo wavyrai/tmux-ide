@@ -5,16 +5,28 @@
  */
 import { execFileSync, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { once } from "node:events";
 import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { WebSocket } from "ws";
 import {
+  CHAT_LANE_PATH,
+  CHAT_LANE_SUBPROTOCOL,
   REMOTE_BRIDGE_PATH,
   REMOTE_BRIDGE_SUBPROTOCOL,
   TmuxServersResourceSchemaZ,
 } from "@tmux-ide/contracts";
+import { CLAUDE_CODE_HARNESS } from "../../chat/chat-service.ts";
 import { startEmbeddedDaemon, type EmbeddedDaemonHandle } from "../daemon-embed.ts";
 import { WorkspaceRegistry, _setDefaultWorkspaceRegistryForTests } from "../workspace-registry.ts";
 
@@ -34,6 +46,10 @@ vi.mock("../tmux-server-registration.ts", async (original) => {
       real.tmuxServerSocketPresent({ kind: "path", path: path(selector) }),
   };
 });
+const FAKE_AGENT = fileURLToPath(
+  new URL("../../chat/__fixtures__/fake-acp-agent.mjs", import.meta.url),
+);
+const BUILT_CLI = fileURLToPath(new URL("../../../../../bin/cli.js", import.meta.url));
 
 describe
   .skipIf(!executable)
@@ -45,6 +61,8 @@ describe
     let handle: EmbeddedDaemonHandle | null = null;
     let registry: WorkspaceRegistry;
     let bridge: WebSocket;
+    let lane: WebSocket;
+    const agents = join(root, "agents.pids");
     let firstPid = 0;
 
     const tmux = (...args: string[]) =>
@@ -62,6 +80,8 @@ describe
         return false;
       }
     };
+    const agentsAlive = () =>
+      readFileSync(agents, "utf8").split("\n").filter(Boolean).map(Number).filter(alive);
     const request = (path: string, body?: unknown) =>
       fetch(`${handle!.apiBaseUrl}${path}`, {
         method: body === undefined ? "GET" : "POST",
@@ -92,6 +112,16 @@ describe
     const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
     beforeAll(async () => {
+      const bin = join(root, "bin");
+      mkdirSync(bin);
+      writeFileSync(agents, "");
+      writeFileSync(
+        join(bin, "claude-agent-acp"),
+        `#!/bin/sh\nFAKE_ACP_REGISTRY='${agents}' exec '${process.execPath}' '${FAKE_AGENT}'\n`,
+      );
+      writeFileSync(join(bin, "claude"), `#!/bin/sh\necho '{"loggedIn":false}'\n`);
+      chmodSync(join(bin, "claude-agent-acp"), 0o755);
+      chmodSync(join(bin, "claude"), 0o755);
       const env: Record<string, string | undefined> = {
         TMUX: undefined,
         TMUX_IDE_HOME: join(root, "home"),
@@ -103,6 +133,7 @@ describe
         TMUX_IDE_TMUX_SOCKET_NAME: socketName,
         TMUX_IDE_SESSION: undefined,
         TMUX_IDE_PORT_FORWARD: undefined,
+        PATH: `${process.env.PATH}:${bin}`,
       };
       for (const [key, value] of Object.entries(env)) {
         saved.set(key, process.env[key]);
@@ -113,7 +144,17 @@ describe
       _setDefaultWorkspaceRegistryForTests(registry);
       tmux("new-session", "-d", "-x", "120", "-y", "40", "-s", "work", "-c", root, "exec sh -i");
       firstPid = serverPid();
-      handle = await startEmbeddedDaemon({ localBypassToken: ownerToken, silent: true });
+      handle = await startEmbeddedDaemon({
+        localBypassToken: ownerToken,
+        silent: true,
+        chatPlaceholderCli: [process.execPath, BUILT_CLI],
+        chatHarnesses: [
+          {
+            ...CLAUDE_CODE_HARNESS,
+            launch: (env) => ({ command: join(bin, "claude-agent-acp"), args: [], env }),
+          },
+        ],
+      });
       bridge = new WebSocket(
         `${handle.apiBaseUrl.replace(/^http/u, "ws")}${REMOTE_BRIDGE_PATH}`,
         REMOTE_BRIDGE_SUBPROTOCOL,
@@ -126,8 +167,10 @@ describe
     afterAll(async () => {
       if (firstPid && alive(firstPid)) process.kill(firstPid, "SIGCONT");
       bridge?.terminate();
+      lane?.terminate();
       await handle?.stop({ gracefulMs: 100 }).catch(() => undefined);
       spawnSync(executable, ["-L", socketName, "kill-server"], { stdio: "ignore" });
+      for (const pid of agentsAlive()) process.kill(pid, "SIGKILL");
       _setDefaultWorkspaceRegistryForTests(null);
       for (const [key, value] of saved) {
         if (value === undefined) delete process.env[key];
@@ -136,14 +179,40 @@ describe
       rmSync(root, { recursive: true, force: true });
     });
 
+    it("has a chat whose agent is busy", async () => {
+      const response = await request("/api/v2/action/workspace.chat.create", {
+        target: { pane: tmux("display-message", "-p", "-t", "work", "#{pane_id}") },
+        harness: "claude-code",
+      });
+      const chat = (await response.json()) as { error?: unknown; result: { chatId: string } };
+      expect(chat.error).toBeUndefined();
+      const { chatId } = chat.result;
+      lane = new WebSocket(
+        `${handle!.apiBaseUrl.replace(/^http/u, "ws")}${CHAT_LANE_PATH}`,
+        CHAT_LANE_SUBPROTOCOL,
+        { headers: { Authorization: `Bearer ${ownerToken}` } },
+      );
+      await once(lane, "open");
+      const send = (message: object) => lane.send(JSON.stringify(message));
+      send({ type: "hello", version: 1 });
+      await once(lane, "message");
+      send({ type: "subscribe", chatId, afterSeq: null });
+      const command = { type: "prompt", clientMsgId: randomUUID(), text: "hang please" };
+      send({ type: "command", requestId: randomUUID(), chatId, command });
+      await vi.waitFor(
+        () => expect(tmux("list-panes", "-a", "-F", "#{@agent_state}")).toMatch(/^working:/mu),
+        { timeout: 10_000 },
+      );
+      expect(agentsAlive().length).toBeGreaterThan(0);
+    });
+
     it("stays online while tmux is frozen", async () => {
       expect(await handle!.tmuxAuthorityReplaced!()).toBe(false);
       process.kill(firstPid, "SIGSTOP");
       try {
-        for (let look = 0; look < 12; look++) {
-          await pause(500);
+        // By time: with a chat, tmux that does not answer slows down every look.
+        for (const until = Date.now() + 8_000; Date.now() < until; await pause(500))
           expect(await state()).toBe("online");
-        }
         expect(await handle!.tmuxAuthorityReplaced!()).toBe(false);
       } finally {
         process.kill(firstPid, "SIGCONT");
@@ -165,10 +234,12 @@ describe
       await vi.waitFor(() => expect(serverPid()).toBe(firstPid));
     });
 
-    it("says offline soon after the last session closed, and keeps the rest", async () => {
-      tmux("send-keys", "-t", "work", "exit", "Enter");
+    it("says offline soon after the last session closed, ends its chat, and keeps the rest", async () => {
+      expect(agentsAlive().length).toBeGreaterThan(0); // Neither frozen nor without its file.
+      tmux("kill-session", "-t", "work");
       await vi.waitFor(() => expect(alive(firstPid)).toBe(false), { timeout: 5_000 });
       await vi.waitFor(async () => expect(await state()).toBe("offline"), { timeout: 4_000 });
+      await vi.waitFor(() => expect(agentsAlive()).toEqual([]), { timeout: 10_000 });
       expect(await handle!.tmuxAuthorityReplaced!()).toBe(false);
       expect(await offered()).toEqual(["chatLane", "remoteBridge", "portForward"]);
       expect(bridge.readyState).toBe(WebSocket.OPEN);

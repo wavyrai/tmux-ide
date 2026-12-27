@@ -88838,6 +88838,13 @@ async function createEmbeddedTmuxServerOwners(options) {
       socket.end("HTTP/1.1 410 Gone\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
   };
   const sweepTimer = setInterval(() => {
+    try {
+      options.onSweep?.();
+    } catch (error) {
+      logger.warn("tmux-server-owners", "the embedder's part of a sweep failed", {
+        error: error instanceof Error ? error.message : String(error)
+      });
+    }
     if (defaultAdopted && !defaultRetired && owners.list().length <= 1 && !newServerRestarts())
       return;
     void owners.sweep().catch(() => void 0);
@@ -95122,6 +95129,13 @@ function createSessionCreationServer(authority2, options = {}) {
     /** The daemon's own server, each time it has another one. */
     use(server) {
       own = server;
+    },
+    /**
+     * Whether the process of the daemon's own server is gone. Slow, frozen or
+     * without its socket file, a server still has its process and its panes.
+     */
+    ownGone() {
+      return own !== null && !alive(own.identity.pid);
     },
     /** For one creation; every command of it reaches the same server. */
     async runner() {
@@ -101604,6 +101618,23 @@ var init_chat_runtime = __esm({
           this.server.current = next;
           return;
         }
+        this.letChatsGo();
+        this.server.current = next;
+        for (const { session, pane } of takeUpPanes(this.options, this.panes, this.bindings)) {
+          this.stamps.start(session, pane);
+        }
+      }
+      /**
+       * The daemon's tmux server ended and there is no other one yet. Its chats
+       * ended with their panes. Only for a server whose process is gone: one that
+       * is slow, or lost its socket file, still has the panes.
+       */
+      serverEnded() {
+        if (this.disposed) return;
+        this.letChatsGo();
+        this.server.current = null;
+      }
+      letChatsGo() {
         const log = this.options.log ?? (() => {
         });
         for (const chatId of this.panes.trackedChats()) {
@@ -101613,10 +101644,6 @@ var init_chat_runtime = __esm({
           void this.service.close(chatId).catch((error) => {
             log(`chat ${chatId}: close after its tmux server went away failed: ${String(error)}`);
           });
-        }
-        this.server.current = next;
-        for (const { session, pane } of takeUpPanes(this.options, this.panes, this.bindings)) {
-          this.stamps.start(session, pane);
         }
       }
       /** Starts a chat and splits its placeholder pane. A pane that can't be made closes the chat. */
@@ -115005,6 +115032,9 @@ async function startEmbeddedDaemonGeneration(opts) {
           );
         },
         replacementWatched: () => replacementWatched,
+        onSweep: () => {
+          if (sessionCreationServer.ownGone()) chatRuntime?.serverEnded();
+        },
         onDefaultServerOwner: ({ tmux: tmux8, workspaceRegistry: discovered }) => {
           sessionCreationServer.use(tmux8);
           chatRuntime?.useServer({

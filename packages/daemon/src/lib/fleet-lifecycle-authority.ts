@@ -167,8 +167,9 @@ export class FleetLifecycleAuthority {
       try {
         createdId = run(newSession);
       } catch (error) {
-        // The server can end between the answer above and this command. Only
-        // then is there another one to ask, and nothing was created on this one.
+        // The server can end between the answer above and this command, and
+        // nothing was created on it then. The daemon's own server is never
+        // asked twice; without one, whatever the socket has is asked once more.
         const next = await this.#sessionServer().catch(() => run);
         if (next === run) throw error;
         run = next;

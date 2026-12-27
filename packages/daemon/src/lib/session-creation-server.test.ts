@@ -67,6 +67,19 @@ describe("where a new session goes (#1089)", () => {
     expect(await server.runner()).toBe(own);
   });
 
+  it("says that the own server is gone only once its process is", () => {
+    const r = rig();
+    r.state.alive = false;
+    expect(r.server.ownGone()).toBe(false); // There was none yet.
+    r.use();
+    expect(r.server.ownGone()).toBe(true);
+    r.state.alive = true;
+    r.answer.mockImplementation(() => {
+      throw new Error("timed out");
+    });
+    expect(r.server.ownGone()).toBe(false);
+  });
+
   it("starts no server at a path that someone else chose", async () => {
     const r = rig(atPath);
     r.use();

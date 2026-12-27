@@ -48,6 +48,13 @@ export function createSessionCreationServer(
     use(server: { readonly identity: NativeTmuxServerIdentity; readonly run: Run }): void {
       own = server;
     },
+    /**
+     * Whether the process of the daemon's own server is gone. Slow, frozen or
+     * without its socket file, a server still has its process and its panes.
+     */
+    ownGone(): boolean {
+      return own !== null && !alive(own.identity.pid);
+    },
     /** For one creation; every command of it reaches the same server. */
     async runner(): Promise<Run> {
       const server = own;

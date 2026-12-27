@@ -2115,6 +2115,9 @@ async function startEmbeddedDaemonGeneration(
           );
         },
         replacementWatched: () => replacementWatched,
+        onSweep: () => {
+          if (sessionCreationServer.ownGone()) chatRuntime?.serverEnded();
+        },
         onDefaultServerOwner: ({ tmux, workspaceRegistry: discovered }) => {
           sessionCreationServer.use(tmux);
           chatRuntime?.useServer({

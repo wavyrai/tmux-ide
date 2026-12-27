@@ -2,7 +2,7 @@ import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterAll, afterEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { createFixtureReaper } from "./__fixtures__/fixture-reaper.js";
 import type { ChatId } from "./chat-model.js";
 import { ChatRuntime, type ChatTmuxServer } from "./chat-runtime.js";
@@ -163,6 +163,36 @@ describe("the chat runtime's tmux server", () => {
     b.renew();
     b.runtime.panes.tick();
     expect(next.writes()).toEqual([]);
+  });
+
+  it("ends the chats of a server that ended, before there is another one", async () => {
+    const [old, next] = [fakeServer("1:100"), fakeServer("2:200")];
+    const b = await bench(old);
+    const created = await b.chat();
+    if (!created.ok) throw new Error(created.reason);
+    await b.service.get(created.chatId)!.prompt({ viewer: "lane:app", text: "hang please" });
+    old.alive = false;
+    b.runtime.serverEnded();
+
+    expect(b.service.get(created.chatId)).toBeNull();
+    expect(b.runtime.isBoundChatPane(created.chatId, 4242)).toBe(false);
+    await vi.waitFor(() => expect(reaper.alive()).toEqual([]), { timeout: 5_000 });
+    b.renew();
+    b.runtime.panes.tick();
+    expect(await b.chat()).toMatchObject({ ok: false, stage: "pane" });
+    expect(b.service.list()).toEqual([]);
+
+    b.runtime.useServer(next.tmux);
+    expect(await b.chat()).toMatchObject({ ok: true, pane: "%7" });
+  });
+
+  it("makes no pane when the server ends while the agent starts", async () => {
+    const old = fakeServer("1:100");
+    const b = await bench(old);
+    b.whileStarting(() => b.runtime.serverEnded());
+    expect(await b.chat()).toMatchObject({ ok: false, stage: "pane" });
+    expect(old.writes()).toEqual([]);
+    expect(b.service.list()).toEqual([]);
   });
 
   it("keeps the chats when the same server gets a new owner", async () => {

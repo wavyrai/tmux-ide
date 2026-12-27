@@ -84,6 +84,8 @@ export async function createEmbeddedTmuxServerOwners(options: {
   readonly onDefaultServerOwner?: (
     owner: Pick<BuiltTmuxServerOwner, "tmux" | "workspaceRegistry">,
   ) => void;
+  /** Runs with every sweep, whatever the owners do. */
+  readonly onSweep?: () => void;
   /** Whether the embedder watches for a new default server, to restart the generation. */
   readonly replacementWatched?: () => boolean;
 }) {
@@ -292,6 +294,13 @@ export async function createEmbeddedTmuxServerOwners(options: {
   // restart adapter (tmuxAuthorityReplaced), which rebuilds the generation.
   // With that adapter, the sweep only says when the server is gone (#1089).
   const sweepTimer = setInterval(() => {
+    try {
+      options.onSweep?.();
+    } catch (error) {
+      logger.warn("tmux-server-owners", "the embedder's part of a sweep failed", {
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
     if (defaultAdopted && !defaultRetired && owners.list().length <= 1 && !newServerRestarts())
       return;
     void owners.sweep().catch(() => undefined);

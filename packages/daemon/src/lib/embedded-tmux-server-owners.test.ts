@@ -97,7 +97,7 @@ describe("embedded owner initialization cleanup", () => {
       valid: () => valid,
       nativeServerIdentity: { pid: String(pid), startTime: "100" },
     });
-    const embed = async (adopted: object, watched = true) => {
+    const embed = async (adopted: object, watched = true, onSweep = () => {}) => {
       vi.useFakeTimers();
       mocks.probe.mockResolvedValue(adopted);
       const dispose = vi.fn(async () => {});
@@ -116,6 +116,7 @@ describe("embedded owner initialization cleanup", () => {
         stateDirectory: "/fixture",
         webSocketBaseUrl: "ws://localhost:1234",
         replacementWatched: () => watched,
+        onSweep,
         onServersChanged,
       });
       mocks.probe.mockClear();
@@ -158,6 +159,24 @@ describe("embedded owner initialization cleanup", () => {
       await embedded.dispose();
     });
 
+    it("tells the embedder of every sweep, with one server and with several", async () => {
+      const onSweep = vi.fn(() => {
+        throw new Error("only logged");
+      });
+      const { embedded } = await embed(server(process.pid), false, onSweep);
+      await sweep();
+      expect(onSweep).toHaveBeenCalledTimes(1);
+      await embedded.owners.register({
+        label: "Other",
+        selector: { kind: "path", path: "/other" },
+      });
+      await sweep();
+      expect(onSweep).toHaveBeenCalledTimes(2);
+      await embedded.dispose();
+      await sweep();
+      expect(onSweep).toHaveBeenCalledTimes(2);
+    });
+
     it("builds an owner instead of restarting once another server is registered", async () => {
       const { embedded } = await embed(server(deadPid));
       await sweep();
@@ -176,6 +195,12 @@ describe("embedded owner initialization cleanup", () => {
       await embedded.owners.refresh();
       expect(mocks.createNative).toHaveBeenCalledTimes(1);
       expect(embedded.owners.list()[0]).toMatchObject({ state: "online" });
+
+      // The daemon has an owner for this server now, also once it is the only one again.
+      const other = embedded.owners.list().find(({ label }) => label === "Other")!;
+      await embedded.owners.remove(other.serverId);
+      expect(embedded.owners.list()).toHaveLength(1);
+      expect(embedded.newServerRestarts()).toBe(false);
       await embedded.dispose();
     });
   });
