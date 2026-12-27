@@ -33956,7 +33956,7 @@ var init_canonical_split_mutation = __esm({
 
 // packages/daemon/src/lib/tmux-argument.ts
 function tmuxArgument(value) {
-  if (!/[\r\n]/u.test(value)) return shellEscape(value);
+  if (!/\\\n|\n[ \t#]/u.test(value)) return shellEscape(value);
   const escaped = value.replace(/["\\$~]/gu, "\\$&").replaceAll("\n", "\\n").replaceAll("\r", "\\r");
   return `"${escaped}"`;
 }
