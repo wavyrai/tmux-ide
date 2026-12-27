@@ -49,7 +49,7 @@ import { prepareTmuxTruecolorEnvironment } from "./tmux-terminal-color.ts";
 import { getDefaultWorkspaceRegistry, type WorkspaceRegistry } from "./workspace-registry.ts";
 import { internalInteractionOperationMarker } from "./tmux-external-interaction-observer.ts";
 import {
-  INTERNAL_READ_OPERATION_OPTION,
+  CARRIED_READ_MARK_PREFIX,
   INTERNAL_SEND_OPERATION_OPTION,
 } from "./tmux-interaction-options.ts";
 import { memorablePaneName } from "../terminal/protocol/pane-display-name.ts";
@@ -593,32 +593,16 @@ export class WorkspaceMultiplexerAuthority {
         ["capture-pane"],
         [
           [
-            "set-option",
-            "-p",
-            "-t",
-            pane.paneId,
-            INTERNAL_READ_OPERATION_OPTION,
-            internalInteractionOperationMarker(this.#daemonInstanceId, operationId),
+            ...["capture-pane", "-p", "-e", "-J", "-S", "-2000", "-t", pane.paneId],
+            "-b",
+            CARRIED_READ_MARK_PREFIX +
+              internalInteractionOperationMarker(this.#daemonInstanceId, operationId),
           ],
-          ["capture-pane", "-p", "-e", "-J", "-S", "-2000", "-t", pane.paneId],
         ],
         dispatch,
         { preserveTrailingNewlines: true },
       );
     } catch {
-      if (!dispatch.native) {
-        try {
-          this.#io.runTmux([
-            "set-option",
-            "-pu",
-            "-t",
-            pane.paneId,
-            INTERNAL_READ_OPERATION_OPTION,
-          ]);
-        } catch {
-          // The pane may have disappeared with the failed capture.
-        }
-      }
       // Child-process errors can contain private stdout/stderr; do not expose them.
       throw new WorkspaceMultiplexerError("mutation_failed", {
         operationId,
@@ -1440,17 +1424,20 @@ export class WorkspaceMultiplexerAuthority {
     if (execution && pane.nativePaneBirthId && this.#io.runAuthoredNative) {
       // Native outcomes complete the executor directly. Pane markers are only
       // for the stock after-hook bridge and must not trigger native-path hooks.
-      const nativeCommands = commands.filter(
-        (command) =>
-          !(
-            command[0] === "set-option" &&
-            command[1] === "-p" &&
-            command[2] === "-t" &&
-            command[3] === pane.paneId &&
-            (command[4] === INTERNAL_SEND_OPERATION_OPTION ||
-              command[4] === INTERNAL_READ_OPERATION_OPTION)
-          ),
-      );
+      const nativeCommands = commands
+        .filter(
+          (command) =>
+            !(
+              command[0] === "set-option" &&
+              command[1] === "-p" &&
+              command[2] === "-t" &&
+              command[3] === pane.paneId &&
+              command[4] === INTERNAL_SEND_OPERATION_OPTION
+            ),
+        )
+        .map((command) =>
+          command.at(-1)?.startsWith(CARRIED_READ_MARK_PREFIX) ? command.slice(0, -2) : command,
+        );
       dispatch.native = true;
       const result = this.#io.runAuthoredNative(
         {

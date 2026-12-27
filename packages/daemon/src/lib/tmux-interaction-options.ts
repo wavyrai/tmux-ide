@@ -3,6 +3,18 @@ import { createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypt
 /** Private tmux pane options used only to correlate/suppress interaction hooks. */
 export const INTERNAL_SEND_OPERATION_OPTION = "@tmux_ide_send_operation";
 export const INTERNAL_READ_OPERATION_OPTION = "@tmux_ide_read_operation";
+/**
+ * For a capture that runs without hooks. Nobody else reads it, so it can't
+ * replace the mark of a read that still waits for its own hook.
+ */
+export const HOOKLESS_CAPTURE_OPERATION_OPTION = "@tmux_ide_capture_operation";
+
+/**
+ * Starts the buffer name of a read that carries its own mark. With `-p`, tmux
+ * ignores the name but shows it to the hook of that one capture, so no other
+ * reader of the pane can replace or remove the mark.
+ */
+export const CARRIED_READ_MARK_PREFIX = "tmux-ide-read-by-";
 
 const INTERNAL_READ_PREFIX = "tmux-ide-internal-read-v2:";
 const INTERNAL_READ_TTL_MS = 10_000;
