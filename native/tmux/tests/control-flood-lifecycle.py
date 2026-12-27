@@ -148,6 +148,19 @@ def respawn_piped(server):
     respawn(server)
 
 
+def respawn_piped_heard(server):
+    # The pipe's own offset starts again too, or it misses the new program.
+    out = pathlib.Path(server.root) / 'piped'
+    server.call('pipe-pane', '-t', server.pane, f'cat >{out}')
+    time.sleep(.3)
+    server.call('respawn-pane', '-k', '-t', server.pane, SPEAK)
+    end = time.monotonic() + 5
+    while MARK.encode() not in out.read_bytes()[-4096:]:
+        server.alive()
+        assert time.monotonic() < end, ('the pipe never got the new program', out.read_bytes()[-200:])
+        time.sleep(.05)
+
+
 def respawn_after_exit(server):
     client = server.client()
     server.client(reads=False)
@@ -227,6 +240,7 @@ CASES = {
     'respawn-paused': (respawn_paused, {}),
     'respawn-window': (respawn_window, {}),
     'respawn-piped': (respawn_piped, {}),
+    'respawn-piped-heard': (respawn_piped_heard, {}),
     'respawn-after-exit': (respawn_after_exit, {'command': BRIEF, 'remain': True}),
     'kill-pane': (ends('kill-pane'), {}),
     'kill-window': (ends('kill-window'), {}),

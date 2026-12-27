@@ -7,14 +7,14 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { TerminalReplicaSnapshot } from "@tmux-ide/contracts";
 import { terminalReplicaRowsEqual } from "@tmux-ide/core";
+import { respawnPaneHeld } from "../../lib/respawn-pane-held.ts";
 import { MirrorService } from "../mirror/mirror-service.ts";
 import { daemonRemoteClipboardHub } from "../remote-bridge/clipboard-hub.ts";
 import type { HistoryAnchorIdentity } from "./history-anchor-owner.ts";
 import { OutputBacklogBudget } from "./output-backlog.ts";
 import { SessionRuntimeTerminalReplicaOwner } from "./terminal-replica-owner.ts";
 
-const version = (spawnSync("tmux", ["-V"], { encoding: "utf8" }).stdout ?? "").trim();
-const hasTmux = version !== "";
+const hasTmux = spawnSync("tmux", ["-V"]).status === 0;
 afterEach(() => void vi.restoreAllMocks());
 
 /**
@@ -347,11 +347,11 @@ describe.skipIf(!hasTmux)("a pane that skips to tmux's state", () => {
     }
   }, 120_000);
 
-  // tmux 3.7's server can die when a pane respawns while a control client reads
-  // its flood; it does so with a bare `tmux -C` client too, and 3.8a does not.
+  // Respawns as a relaunch does: with a plain respawn-pane an upstream tmux 3.7
+  // server can die while a control client reads the pane's flood (#1136).
   it.each([
     ["resizes", false],
-    ...(version === "tmux 3.7" ? [] : [["resizes and a respawn", true] as const]),
+    ["resizes and a respawn", true],
   ] as const)(
     "ends in tmux's state after %s in the middle of a flood",
     async (_name, respawn) => {
@@ -382,7 +382,11 @@ describe.skipIf(!hasTmux)("a pane that skips to tmux's state", () => {
         }
         await new Promise((resolve) => setTimeout(resolve, 500));
         if (respawn) {
-          rig.tmux("respawn-pane", "-k", "-t", "a", rig.program(100_000, "again"));
+          const id = rig.tmux("display-message", "-p", "-t", "a", "#{pane_id}").trim();
+          await respawnPaneHeld((args) => rig.tmux(...args), id, [
+            ...["respawn-pane", "-k", "-t", id],
+            rig.program(100_000, "again"),
+          ]);
           await new Promise((resolve) => setTimeout(resolve, 700));
           rig.tmux("send-keys", "-t", "a", "Enter");
         }

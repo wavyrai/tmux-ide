@@ -28517,42 +28517,56 @@ var init_agent_lifecycle = __esm({
 
 // packages/daemon/src/lib/respawn-pane-held.ts
 async function respawnPaneHeld(run, paneId, respawn) {
-  const held = [];
-  for (const client of await controlClients(run)) {
-    try {
-      await run(outputArgs(client, paneId, "off"));
-      held.push(client);
-    } catch {
+  const held = /* @__PURE__ */ new Map();
+  for (let look = 0; look < 3; look += 1) {
+    const found = [...await clientsShowing(run, paneId)].filter(([client]) => !held.has(client));
+    if (found.length === 0) break;
+    for (const [client, hold] of found) {
+      try {
+        await run(outputArgs(client, paneId, hold));
+        held.set(client, hold);
+      } catch {
+      }
     }
   }
+  const releases = [...held].map(([client, hold]) => outputArgs(client, paneId, RELEASE[hold]));
   try {
-    await run([
-      ...respawn,
-      ...held.flatMap((client) => [";", ...outputArgs(client, paneId, "on")])
-    ]);
+    await run([...respawn, ...releases.flatMap((args) => [";", ...args])]);
   } catch (error) {
-    for (const client of held) {
+    for (const args of releases) {
       try {
-        await run(outputArgs(client, paneId, "on"));
+        await run(args);
       } catch {
       }
     }
     throw error;
   }
 }
-async function controlClients(run) {
+async function clientsShowing(run, paneId) {
+  const clients = /* @__PURE__ */ new Map();
   try {
-    const list = await run(["list-clients", "-F", "#{client_control_mode} #{client_name}"]);
-    return list.split("\n").flatMap((line) => CONTROL_CLIENT.exec(line.trim())?.[1] ?? []);
+    const panes = await run(["list-panes", "-a", "-F", "#{pane_id} #{session_id}"]);
+    const sessions = new Set(
+      panes.split("\n").flatMap((line) => {
+        const [pane, session] = line.trim().split(" ");
+        return pane === paneId && session ? [session] : [];
+      })
+    );
+    for (const line of (await run(["list-clients", "-F", CLIENTS])).split("\n")) {
+      const [, session, hold, client] = CONTROL_CLIENT.exec(line.trim()) ?? [];
+      if (client && sessions.has(session)) clients.set(client, hold);
+    }
   } catch {
-    return [];
   }
+  return clients;
 }
-var CONTROL_CLIENT, outputArgs;
+var RELEASE, CLIENTS, CONTROL_CLIENT, outputArgs;
 var init_respawn_pane_held = __esm({
   "packages/daemon/src/lib/respawn-pane-held.ts"() {
     "use strict";
-    CONTROL_CLIENT = /^1 (\S+)$/u;
+    RELEASE = { off: "on", pause: "continue" };
+    CLIENTS = "#{client_control_mode} #{session_id} #{?#{m:*pause-after=*,#{client_flags}},off,pause} #{client_name}";
+    CONTROL_CLIENT = /^1 (\$\d+) (off|pause) (\S+)$/u;
     outputArgs = (client, paneId, state) => [
       "refresh-client",
       "-t",

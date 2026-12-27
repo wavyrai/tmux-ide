@@ -6,17 +6,31 @@
  * moment makes the server exit or crash, with every session on it. The bundled
  * tmux has the fix, but a running server keeps the tmux it started with.
  *
- * So each control client drops the pane's output first (`refresh-client -A
- * %1:off`). That is a tmux call of its own: the server empties the old buffer
- * between two calls. The respawn turns the output on again in the same tmux
- * command sequence, so nothing the new program prints is missed. What the old
- * program still had queued is dropped, as the fixed tmux does.
+ * So the control clients drop the pane's output first. That is a tmux call of
+ * its own: the server empties the old buffer between two calls. The respawn
+ * turns the output on again in the same tmux command sequence, so nothing the
+ * new program prints is missed. What the old program still had queued is
+ * dropped, as the fixed tmux does.
+ *
+ * Only clients whose session shows the pane are held. Turning the output on
+ * gives a client a read position, and tmux keeps everything after it: for a
+ * client that never reads the pane, that is all the pane will ever print.
  */
 type TmuxRun = (args: readonly string[]) => string | Promise<string>;
 
-const CONTROL_CLIENT = /^1 (\S+)$/u;
+/**
+ * tmux doesn't tell whether a client had the pane off or paused already, but
+ * each pair leaves the other state alone. A client with pause-after (the
+ * daemon's own) may have paused the pane, so it gets off and on; another one
+ * may have turned the pane off, so it gets pause and continue.
+ */
+const RELEASE = { off: "on", pause: "continue" } as const;
+type Hold = keyof typeof RELEASE;
+const CLIENTS =
+  "#{client_control_mode} #{session_id} #{?#{m:*pause-after=*,#{client_flags}},off,pause} #{client_name}";
+const CONTROL_CLIENT = /^1 (\$\d+) (off|pause) (\S+)$/u;
 
-const outputArgs = (client: string, paneId: string, state: "on" | "off") => [
+const outputArgs = (client: string, paneId: string, state: string) => [
   "refresh-client",
   "-t",
   client,
@@ -30,25 +44,28 @@ export async function respawnPaneHeld(
   paneId: string,
   respawn: readonly string[],
 ): Promise<void> {
-  const held: string[] = [];
-  for (const client of await controlClients(run)) {
-    try {
-      await run(outputArgs(client, paneId, "off"));
-      held.push(client);
-    } catch {
-      // The client has gone, or this tmux can't hold a pane's output.
+  const held = new Map<string, Hold>();
+  // Looks again after holding: a client may have come to the pane meanwhile.
+  for (let look = 0; look < 3; look += 1) {
+    const found = [...(await clientsShowing(run, paneId))].filter(([client]) => !held.has(client));
+    if (found.length === 0) break;
+    for (const [client, hold] of found) {
+      try {
+        await run(outputArgs(client, paneId, hold));
+        held.set(client, hold);
+      } catch {
+        // The client has gone, or this tmux can't hold a pane's output.
+      }
     }
   }
+  const releases = [...held].map(([client, hold]) => outputArgs(client, paneId, RELEASE[hold]));
   try {
-    await run([
-      ...respawn,
-      ...held.flatMap((client) => [";", ...outputArgs(client, paneId, "on")]),
-    ]);
+    await run([...respawn, ...releases.flatMap((args) => [";", ...args])]);
   } catch (error) {
-    // tmux stops a sequence at its first error: turn on whatever is still off.
-    for (const client of held) {
+    // tmux stops a sequence at its first error: release whoever is still held.
+    for (const args of releases) {
       try {
-        await run(outputArgs(client, paneId, "on"));
+        await run(args);
       } catch {
         // The client has gone.
       }
@@ -57,11 +74,24 @@ export async function respawnPaneHeld(
   }
 }
 
-async function controlClients(run: TmuxRun): Promise<string[]> {
+/** The control clients whose session has the pane, each with the way to hold it. */
+async function clientsShowing(run: TmuxRun, paneId: string): Promise<Map<string, Hold>> {
+  const clients = new Map<string, Hold>();
   try {
-    const list = await run(["list-clients", "-F", "#{client_control_mode} #{client_name}"]);
-    return list.split("\n").flatMap((line) => CONTROL_CLIENT.exec(line.trim())?.[1] ?? []);
+    // A window linked into several sessions is listed once for each.
+    const panes = await run(["list-panes", "-a", "-F", "#{pane_id} #{session_id}"]);
+    const sessions = new Set(
+      panes.split("\n").flatMap((line) => {
+        const [pane, session] = line.trim().split(" ");
+        return pane === paneId && session ? [session] : [];
+      }),
+    );
+    for (const line of (await run(["list-clients", "-F", CLIENTS])).split("\n")) {
+      const [, session, hold, client] = CONTROL_CLIENT.exec(line.trim()) ?? [];
+      if (client && sessions.has(session!)) clients.set(client, hold as Hold);
+    }
   } catch {
-    return [];
+    // Without a list nobody is held.
   }
+  return clients;
 }

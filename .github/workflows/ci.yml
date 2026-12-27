@@ -222,6 +222,16 @@ jobs:
           export PATH="$bundle:$PATH"
           pnpm test:tmux-boundary 2>&1 | tee "$proof/boundary.log"
 
+      # About half a minute, nearly all of it fixed waits.
+      - name: Check that a flood can't end the bundled tmux server
+        timeout-minutes: 5
+        shell: bash
+        env:
+          PROOF: ${{ steps.tmux_boundary.outputs.evidence }}
+        run: |
+          set -euo pipefail
+          python3 native/tmux/tests/control-flood-lifecycle.py "$RUNNER_TEMP/tmux-boundary-bundle/tmux" 2>&1 | tee "$PROOF/control-flood.log"
+
       - name: Retain bundled boundary reports including failures
         if: always()
         uses: actions/upload-artifact@v4
