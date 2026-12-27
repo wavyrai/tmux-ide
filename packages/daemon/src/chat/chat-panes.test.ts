@@ -418,6 +418,21 @@ describe("ChatPaneWatcher", () => {
       expect(onRespawned).not.toHaveBeenCalled();
     });
 
+    it("does not bind a chat that ended while its new pid was being stamped", async () => {
+      const { watcher, calls, onRespawned } = slowWatcher();
+      watcher.track(CHAT, "claude-code", "%7");
+      const pass = watcher.tick();
+      calls[0]!.answer(`%7\t1\t11\t${stampFor(CHAT, 11)}\n`);
+      await settle();
+      calls[1]!.answer("22");
+      await settle();
+      expect(calls[2]!.args).toContain(stampFor(CHAT, 22));
+      watcher.untrack(CHAT);
+      calls[2]!.answer("");
+      expect((await pass).respawned).toEqual([]);
+      expect(onRespawned).not.toHaveBeenCalled();
+    });
+
     it("does nothing with an answer that comes after stop()", async () => {
       const { watcher, calls, onClosed } = slowWatcher();
       watcher.track(CHAT, "claude-code", "%7");
