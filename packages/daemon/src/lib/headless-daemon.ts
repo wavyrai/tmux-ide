@@ -747,6 +747,10 @@ async function runHeadlessDaemonGeneration(
     } catch (error) {
       const gone = ownServerGone(error);
       await handle.stop().catch(() => undefined);
+      // A supervised stop keeps the record; without this the next generation
+      // takes it for another daemon that is still alive.
+      if (options.supervisionId && !stopFailure && !signalRequested)
+        lifecycle.predecessor = ownedPublication;
       if (signalRequested) {
         if (stopFailure) throw stopFailure;
         return "stopped";

@@ -1392,6 +1392,80 @@ describe("supervised foreground generation handoff", () => {
       }
     },
   );
+  it.each([
+    ["its tmux server is gone", true, false],
+    ["it could not prove its tmux server", false, false],
+    ["its server is gone but it did not stop cleanly", true, true],
+  ])("hands over during the start-up check when %s", async (_what, gone, stopFails) => {
+    const intent = { source: "explicit", selector: { kind: "name", name: "zz-proof-test" } };
+    const proof = { version: 1 as const, kind: "live" as const, digest: "a".repeat(64) };
+    const h = createHarness();
+    const starts: EmbeddedDaemonOptions[] = [];
+    // A supervised stop leaves the record, whose process is still this one.
+    const record = (instanceId: string) =>
+      validState({
+        ...daemonInfo({ pid: process.pid, supervisionId: "fixture", instanceId }),
+        tmuxServerProofVersion: 1,
+      });
+    let state: CanonicalDaemonInfoState = record("00000000-0000-4000-8000-000000000000");
+    let serving = false;
+    let first: CanonicalDaemonInfoState | undefined;
+    const deps: HeadlessDaemonDependencies = {
+      ...h.deps,
+      attachabilityTimeoutMs: gone ? 60_000 : 0,
+      delay: async () => undefined,
+      serverProof: () => proof,
+      inspectCanonicalDaemonInfo: () => state,
+      isCanonicalDaemonAlive: async () => starts.length > 0,
+      probeCanonicalDaemonHealth: async () =>
+        serving && state.status === "valid"
+          ? {
+              ok: true,
+              protocolVersion: state.info.protocolVersion,
+              productVersion: state.info.productVersion,
+              uptime: 1,
+            }
+          : null,
+      probeCanonicalDaemonIdentity: async () =>
+        serving && state.status === "valid"
+          ? { ok: true, ...state.info, tmuxServerProof: starts.length === 1 ? null : proof }
+          : null,
+      startEmbeddedDaemon: async (options) => {
+        starts.push(options);
+        const n = starts.length;
+        const base = await h.deps.startEmbeddedDaemon(options);
+        const instanceId = `${n}`.repeat(8) + "-1111-4111-8111-111111111111";
+        state = record(instanceId);
+        serving = true;
+        if (n === 1) first = structuredClone(state);
+        return {
+          ...base,
+          pid: process.pid,
+          instanceId,
+          ownTmuxServerGone: () => gone && n === 1,
+          stop: async () => {
+            serving = false;
+            if (stopFails && n === 1) throw new Error("owned-stop-failed");
+          },
+        };
+      },
+    };
+    const running = runHeadlessDaemon(
+      { supervisionId: "fixture", tmuxServerIntent: intent as never },
+      deps,
+    );
+    if (stopFails) {
+      await expect(running).rejects.toThrow();
+      expect(starts).toHaveLength(1);
+      return;
+    }
+    void running.catch(() => undefined);
+    await vi.waitFor(() => expect(h.lines).toHaveLength(1), { timeout: 4_000 });
+    expect(starts).toHaveLength(2);
+    expect(starts[1]!.predecessor).toEqual(first);
+    h.signals.get("SIGTERM")?.();
+    await expect(running).resolves.toBe("stopped");
+  });
   it("missing or mismatched reservation refuses before embedded startup", async () => {
     for (const state of [
       { status: "missing" as const },

@@ -116396,6 +116396,8 @@ async function runHeadlessDaemonGeneration(options, deps2, restoreTmuxWorkspaces
     } catch (error) {
       const gone = ownServerGone(error);
       await handle.stop().catch(() => void 0);
+      if (options.supervisionId && !stopFailure && !signalRequested)
+        lifecycle.predecessor = ownedPublication;
       if (signalRequested) {
         if (stopFailure) throw stopFailure;
         return "stopped";
