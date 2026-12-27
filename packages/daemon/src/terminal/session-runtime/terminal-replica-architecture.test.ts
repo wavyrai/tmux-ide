@@ -4,36 +4,38 @@ import { describe, expect, it } from "vitest";
 
 const daemonSrc = join(import.meta.dirname, "../..");
 const daemonRoot = join(daemonSrc, "..");
+// Read once, with the file: nearly a thousand small files, and a busy disk can
+// take seconds over them. The tests only search the text.
+const productionSources = sourceFiles(daemonSrc)
+  .filter((file) => !file.endsWith(".test.ts") && !file.endsWith(".test.tsx"))
+  .map((file) => ({ file, text: readFileSync(file, "utf8") }));
 
 describe("terminal replica architecture", () => {
   it("keeps the pinned canonical xterm fork daemon-owned and singular", () => {
-    const imports = sourceFiles(daemonSrc)
-      .filter((file) => !file.endsWith(".test.ts") && !file.endsWith(".test.tsx"))
-      .filter((file) => readFileSync(file, "utf8").includes('from "@tmux-ide/xterm-headless"'))
-      .map((file) => file.slice(daemonSrc.length + 1));
+    const imports = productionSources
+      .filter(({ text }) => text.includes('from "@tmux-ide/xterm-headless"'))
+      .map(({ file }) => file.slice(daemonSrc.length + 1));
     expect(imports.sort()).toEqual([
       "terminal/session-runtime/xterm-terminal-interpreter-backend.ts",
       "terminal/session-runtime/xterm-unexpected-error.ts",
     ]);
-    const stockImports = sourceFiles(daemonSrc)
-      .filter((file) => !file.endsWith(".test.ts") && !file.endsWith(".test.tsx"))
-      .filter((file) => readFileSync(file, "utf8").includes("@xterm/headless-stock"));
+    const stockImports = productionSources
+      .filter(({ text }) => text.includes("@xterm/headless-stock"))
+      .map(({ file }) => file);
     expect(stockImports).toEqual([]);
   });
 
   it("keeps historical parser test support out of production imports", () => {
-    const imports = sourceFiles(daemonSrc)
-      .filter((file) => !file.endsWith(".test.ts") && !file.endsWith(".test.tsx"))
-      .filter((file) =>
-        /from\s+["'][^"']*test-support\/pane-mirror\.ts["']/u.test(readFileSync(file, "utf8")),
-      );
+    const imports = productionSources
+      .filter(({ text }) => /from\s+["'][^"']*test-support\/pane-mirror\.ts["']/u.test(text))
+      .map(({ file }) => file);
     expect(imports).toEqual([]);
   });
 
   it("keeps shadow projections out of production GUI/OpenTUI imports", () => {
-    const consumers = sourceFiles(daemonSrc)
-      .filter((file) => !file.endsWith(".test.ts") && !file.endsWith(".test.tsx"))
-      .filter((file) => readFileSync(file, "utf8").includes("terminal-replica-shadow-projections"));
+    const consumers = productionSources
+      .filter(({ text }) => text.includes("terminal-replica-shadow-projections"))
+      .map(({ file }) => file);
     expect(consumers).toEqual([]);
   });
 
