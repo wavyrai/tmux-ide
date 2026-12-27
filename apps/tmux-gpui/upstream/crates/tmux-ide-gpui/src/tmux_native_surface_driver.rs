@@ -212,8 +212,14 @@ impl surfaces::Driver for Driver {
             "terminal-surface-peer" => connection.accept_peer(raw.as_bytes()),
             "terminal-surface-offer" => {
                 let pane = header.pane.ok_or(Error::Identity)?;
-                let current = committed.get(pane).ok_or(Error::Identity)?;
-                connection.admit(raw.as_bytes(), pane, current, Instant::now())
+                // A pane opened again after a cut-off has no picture yet: the
+                // offer falls back, it does not end the session.
+                match committed.get(pane) {
+                    Some(current) => {
+                        connection.admit(raw.as_bytes(), pane, current, Instant::now())
+                    }
+                    None => Err(super::connection::Error::Identity),
+                }
             }
             "terminal-surface-fallback" => {
                 connection.accept_fallback(raw.as_bytes())?;

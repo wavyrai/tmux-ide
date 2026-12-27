@@ -120,7 +120,7 @@ impl Graphics {
         if self.retired {
             return Err(Error::Retired);
         }
-        if pane.tombstone {
+        if pane.tombstone || pane.starts_over() {
             return Ok(None);
         }
         if pane

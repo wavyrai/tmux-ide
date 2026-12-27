@@ -90,20 +90,21 @@ impl Graphics {
             return Err(Error::Retired);
         }
         let (header, bytes, decoded) = decode(data)?;
-        if self
-            .panes
-            .get(&header.pane)
-            .and_then(|pane| pane.state.as_ref())
-            .is_none_or(|state| {
-                state.binary_blobs != Some(true)
-                    || (decoded.is_some() && state.compressed_blobs != Some(true))
-            })
+        if !self.late(&header.pane)
+            && self
+                .panes
+                .get(&header.pane)
+                .and_then(|pane| pane.state.as_ref())
+                .is_none_or(|state| {
+                    state.binary_blobs != Some(true)
+                        || (decoded.is_some() && state.compressed_blobs != Some(true))
+                })
         {
             return Err(Error::Identity);
         }
         // Reject stale registry entries and contradictory metadata before doing
         // decompression work. Superseded frames are normal during redraws.
-        if decoded.is_some() {
+        if decoded.is_some() && !self.late(&header.pane) {
             let pane = self.panes.get(&header.pane).ok_or(Error::Identity)?;
             if pane.tombstone || pane.incarnation.is_none() {
                 return Ok(GraphicsUpdate {

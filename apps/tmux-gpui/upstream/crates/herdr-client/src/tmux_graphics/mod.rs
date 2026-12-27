@@ -1,5 +1,6 @@
 //! Connection-scoped Kitty side channel. Decode once in Rust; verify before the final chunk.
 mod binary;
+mod cut_off;
 #[cfg(test)]
 pub(crate) use binary::COMPRESSED_CHUNKS;
 pub(crate) mod local;
@@ -85,12 +86,14 @@ pub struct PanePlacements {
     /// Placeholder cells name an image the daemon does not hold (group H).
     pub orphaned: bool,
 }
+#[derive(Default)]
 struct Pane {
     incarnation: Option<String>,
     tombstone: bool,
     state: Option<State>,
     visible: BTreeSet<u32>,
     resolver: placeholders::Resolver,
+    cut_off: cut_off::CutOff,
 }
 struct Partial {
     pane: String,
@@ -127,16 +130,7 @@ impl Graphics {
             if pane.is_empty() || pane.len() > 128 || panes.contains_key(&pane) {
                 return Err(Error::Identity);
             }
-            panes.insert(
-                pane,
-                Pane {
-                    incarnation: None,
-                    tombstone: false,
-                    state: None,
-                    visible: BTreeSet::new(),
-                    resolver: placeholders::Resolver::default(),
-                },
-            );
+            panes.insert(pane, Pane::default());
         }
         Ok(Self {
             generation,
@@ -239,7 +233,7 @@ impl Graphics {
                     }
                 }
                 let pane = self.panes.get_mut(&frame.pane).ok_or(Error::Identity)?;
-                if pane.tombstone {
+                if pane.tombstone || !pane.cut_off.takes_state() {
                     return Ok(GraphicsUpdate {
                         handled: true,
                         ..Default::default()
@@ -320,8 +314,11 @@ impl Graphics {
         if bytes.is_empty() || bytes.len() > CHUNK_BYTES {
             return Err(Error::Bounds);
         }
-        let pane = self.panes.get(pane_id).ok_or(Error::Identity)?;
-        if pane.tombstone || pane.incarnation.is_none() {
+        let pane = self.panes.get_mut(pane_id).ok_or(Error::Identity)?;
+        if pane.tombstone
+            || pane.cut_off.drops_piece(&blob.digest, blob.offset)
+            || pane.incarnation.is_none()
+        {
             return Ok(GraphicsUpdate {
                 handled: true,
                 ..Default::default()
@@ -611,16 +608,7 @@ impl Graphics {
             if pane.is_empty() || pane.len() > 128 || self.panes.contains_key(pane) {
                 return Err(Error::Identity);
             }
-            self.panes.insert(
-                pane.clone(),
-                Pane {
-                    incarnation: None,
-                    tombstone: false,
-                    state: None,
-                    visible: BTreeSet::new(),
-                    resolver: placeholders::Resolver::default(),
-                },
-            );
+            self.panes.insert(pane.clone(), Pane::default());
         }
         if self.panes.is_empty() || self.panes.len() > 24 {
             return Err(Error::Identity);
