@@ -182,6 +182,40 @@ fn a_card_that_shows_only_its_title_is_not_read(cx: &mut TestAppContext) {
     }
 }
 
+/// The agent's menu of a narrow pane can lie over the card, and stays until
+/// its button is clicked again: a card under it is not read, and its time
+/// starts over once the menu is gone.
+#[gpui::test]
+fn a_card_under_the_compact_agent_menu_is_not_read(cx: &mut TestAppContext) {
+    let (pane, events, cx) = open(cx, fixtures::state(1), 560.);
+    cx.simulate_resize(size(px(560.), px(300.)));
+    draw(cx);
+    let button = cx.debug_bounds("chat-meta-compact").unwrap().center();
+    cx.simulate_click(button, Modifiers::none());
+    cx.update(|_, cx| pane.update(cx, |pane, cx| pane.set_view_model(fixtures::state(2), cx)));
+    draw(cx);
+    let menu = cx.debug_bounds("chat-meta-menu-open").unwrap();
+    let title = cx.debug_bounds("chat-permission-title").unwrap();
+    assert!(menu.intersects(&title), "{menu:?} over {title:?}");
+    for key in ["cmd-enter", "cmd-backspace"] {
+        cx.executor().advance_clock(in_view::READ);
+        cx.simulate_keystrokes(key);
+        draw(cx);
+        assert!(events.borrow().is_empty(), "{key}: {:?}", events.borrow());
+    }
+    cx.simulate_click(button, Modifiers::none());
+    draw(cx);
+    assert!(!shown(cx, "chat-meta-menu-open"));
+    cx.simulate_keystrokes("cmd-enter");
+    assert!(events.borrow().is_empty(), "only now in view");
+    cx.executor().advance_clock(in_view::READ);
+    cx.simulate_keystrokes("cmd-enter");
+    assert_eq!(
+        events.borrow().as_slice(),
+        [Event::Answer(Asked::default(), Answer::Allow)]
+    );
+}
+
 /// The end of a tall card says nothing of the command: a key answers there
 /// only if the start was in view long enough before, and else goes to it.
 #[gpui::test]
