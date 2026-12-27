@@ -214,6 +214,7 @@ describe
         for (const until = Date.now() + 8_000; Date.now() < until; await pause(500))
           expect(await state()).toBe("online");
         expect(await handle!.tmuxAuthorityReplaced!()).toBe(false);
+        expect(handle!.ownTmuxServerGone!()).toBe(false);
       } finally {
         process.kill(firstPid, "SIGCONT");
       }
@@ -240,6 +241,7 @@ describe
       await vi.waitFor(() => expect(alive(firstPid)).toBe(false), { timeout: 5_000 });
       await vi.waitFor(async () => expect(await state()).toBe("offline"), { timeout: 4_000 });
       await vi.waitFor(() => expect(agentsAlive()).toEqual([]), { timeout: 10_000 });
+      expect(handle!.ownTmuxServerGone!()).toBe(true);
       expect(await handle!.tmuxAuthorityReplaced!()).toBe(false);
       expect(await offered()).toEqual(["chatLane", "remoteBridge", "portForward"]);
       expect(bridge.readyState).toBe(WebSocket.OPEN);

@@ -1415,6 +1415,7 @@ describe("a generation that cannot prove its own tmux server (soak o3)", () => {
     daemonProof: (generation: number, read: number) => boolean;
     clientProof?: (call: number) => boolean;
     replacedAfterReady?: (generation: number) => boolean;
+    ownServerGone?: (generation: number) => boolean;
     attachabilityTimeoutMs: number;
   }) {
     const harness = createHarness();
@@ -1459,6 +1460,7 @@ describe("a generation that cannot prove its own tmux server (soak o3)", () => {
         return {
           ...handle,
           tmuxAuthorityReplaced: async () => options.replacedAfterReady?.(current) ?? false,
+          ownTmuxServerGone: () => options.ownServerGone?.(current) ?? false,
           stop: async () => {
             events.push(`stop-${current}`);
           },
@@ -1520,5 +1522,47 @@ describe("a generation that cannot prove its own tmux server (soak o3)", () => {
     expect(h.delays).toEqual([]);
     h.harness.signals.get("SIGTERM")?.();
     await expect(running).resolves.toBe("stopped");
+  });
+
+  it("starts again at once when its server is gone, however often that happens", async () => {
+    // More often than a proof that is only missing is tried.
+    const h = proofHarness({
+      daemonProof: (generation) => generation === 7,
+      ownServerGone: (generation) => generation < 7,
+      attachabilityTimeoutMs: 60_000,
+    });
+    const running = runHeadlessDaemon({ tmuxServerIntent: intent as never }, h.deps);
+    await vi.waitFor(() => expect(h.harness.lines).toHaveLength(1), { timeout: 4_000 });
+    expect(h.starts()).toBe(7);
+    expect(h.events.filter((event) => event.startsWith("stop-"))).toHaveLength(6);
+    expect(h.delays).toEqual([250, 250, 250, 250, 250, 250]);
+    h.harness.signals.get("SIGTERM")?.();
+    await expect(running).resolves.toBe("stopped");
+  });
+
+  it("keeps waiting for a server that is slow but not gone", async () => {
+    const h = proofHarness({
+      daemonProof: (_generation, read) => read > 9,
+      ownServerGone: () => false,
+      attachabilityTimeoutMs: 10_000,
+    });
+    const running = runHeadlessDaemon({ tmuxServerIntent: intent as never }, h.deps);
+    await vi.waitFor(() => expect(h.harness.lines).toHaveLength(1), { timeout: 4_000 });
+    expect(h.starts()).toBe(1);
+    h.harness.signals.get("SIGTERM")?.();
+    await expect(running).resolves.toBe("stopped");
+  });
+
+  it("does not take another start-up failure for a server that is gone", async () => {
+    const h = proofHarness({
+      daemonProof: () => true,
+      ownServerGone: () => true,
+      attachabilityTimeoutMs: 0,
+    });
+    h.deps.probeCanonicalDaemonHealth = async () => null;
+    await expect(
+      runHeadlessDaemon({ tmuxServerIntent: intent as never }, h.deps),
+    ).rejects.toMatchObject({ code: "DAEMON_UNHEALTHY" });
+    expect(h.starts()).toBe(1);
   });
 });

@@ -353,7 +353,7 @@ async function waitForAttachableDaemon(
   info: CanonicalDaemonInfo,
   options: HeadlessDaemonOptions,
   timeoutMs = DAEMON_ATTACHABILITY_TIMEOUT_MS,
-  shouldAbort: () => boolean = () => false,
+  shouldAbort: (error: unknown) => boolean = () => false,
 ): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   while (true) {
@@ -362,7 +362,7 @@ async function waitForAttachableDaemon(
       return;
     } catch (error) {
       if (!isTransientAttachabilityError(error)) throw error;
-      if (shouldAbort() || Date.now() >= deadline) throw error;
+      if (shouldAbort(error) || Date.now() >= deadline) throw error;
     }
     await delay(DAEMON_ATTACHABILITY_POLL_MS);
   }
@@ -728,6 +728,10 @@ async function runHeadlessDaemonGeneration(
     }
     ownedPublication = structuredClone(published);
     lifecycle.predecessor = undefined;
+    // This generation can prove only the server it started on. Once that is
+    // gone no wait helps, but the next generation starts on what is there then.
+    const ownServerGone = (error: unknown): boolean =>
+      daemonServerProofPending(error) && handle?.ownTmuxServerGone?.() === true;
     try {
       // Publication precedes the external handshake. Under CPU or module-load
       // contention, one 750ms loopback probe is not a sound reason for the
@@ -737,14 +741,26 @@ async function runHeadlessDaemonGeneration(
         info,
         options,
         deps.attachabilityTimeoutMs ?? DAEMON_ATTACHABILITY_TIMEOUT_MS,
-        () => signalRequested,
+        (error) => signalRequested || ownServerGone(error),
       );
       options.onOwnedReady?.(info);
     } catch (error) {
+      const gone = ownServerGone(error);
       await handle.stop().catch(() => undefined);
       if (signalRequested) {
         if (stopFailure) throw stopFailure;
         return "stopped";
+      }
+      if (gone) {
+        // Not counted below: every such restart takes a server that really ended.
+        logger.info("daemon-lifecycle", "its tmux server ended during the start; starting again", {
+          generation,
+          startReason,
+        });
+        await (deps.delay ?? delay)(250);
+        if (signalRequested) return "stopped";
+        lifecycle.startReason = "tmux-server-gone";
+        return "restart";
       }
       const retry = ownServerProofRetry(error, {
         startReason,
