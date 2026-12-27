@@ -1,5 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-const mocks = vi.hoisted(() => ({ execute: vi.fn(), capture: vi.fn(), revalidate: vi.fn() }));
+const mocks = vi.hoisted(() => ({
+  execute: vi.fn(),
+  capture: vi.fn(),
+  revalidate: vi.fn(),
+  remember: vi.fn(),
+}));
+// It looks up the process itself; the reads counted here are those of tmux.
+vi.mock("./tmux-server-process.ts", () => ({ tmuxServerProcesses: { remember: mocks.remember } }));
 vi.mock("node:child_process", () => ({
   execFile: Object.assign(() => {}, {
     [Symbol.for("nodejs.util.promisify.custom")]: mocks.execute,
@@ -47,6 +54,7 @@ describe("server probe ownership proof", () => {
     expect(mocks.revalidate.mock.invocationCallOrder[0]).toBeGreaterThan(
       mocks.execute.mock.invocationCallOrder[0]!,
     );
+    expect(mocks.remember).toHaveBeenCalledExactlyOnceWith({ pid: "41", startTime: "100" });
     expect(observed?.valid()).toBe(true);
     mocks.revalidate.mockImplementation(() => {
       throw new Error("replaced");
@@ -68,6 +76,7 @@ describe("server probe ownership proof", () => {
       expect(
         await createTmuxServerProbe(process.execPath)({ kind: "path", path: socket.path }),
       ).toBeNull();
+      expect(mocks.remember).not.toHaveBeenCalled();
     },
   );
   it("keeps two reads for named selectors", async () => {
