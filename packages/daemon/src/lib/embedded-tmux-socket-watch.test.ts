@@ -54,8 +54,9 @@ describe("the daemon's watch on tmux's socket directory (#1126)", () => {
     rmSync(root, { recursive: true, force: true });
   });
   /** A daemon that started without a tmux server. */
-  const embed = () =>
+  const embed = (onSweep?: () => void) =>
     createEmbeddedTmuxServerOwners({
+      onSweep,
       environmentId: "00000000-0000-4000-8000-000000000001",
       defaultAuthority: {
         executablePath: "/fixture/tmux",
@@ -115,12 +116,20 @@ describe("the daemon's watch on tmux's socket directory (#1126)", () => {
     async (retirement) => {
       const watcher = new Watcher();
       mocks.watch.mockReturnValue(watcher);
-      const embedded = await embed();
+      const onSweep = vi.fn();
+      const embedded = await embed(onSweep);
+      await vi.advanceTimersByTimeAsync(OWNER_SWEEP_INTERVAL_MS);
+      expect(onSweep).toHaveBeenCalledTimes(1);
+      // The daemon stops while a look at a changed socket file is still due.
+      const changed = mocks.watch.mock.calls[0]![2] as (event: string, file: string) => void;
+      changed("rename", "default");
       expect(watcher.close).not.toHaveBeenCalled();
       await embedded.dispose(retirement);
       expect(watcher.close).toHaveBeenCalledTimes(1);
-      // Nothing opens it again.
+      // Nothing is left that could open it again: neither the sweep nor the look.
+      expect(vi.getTimerCount()).toBe(0);
       await vi.advanceTimersByTimeAsync(3 * OWNER_SWEEP_INTERVAL_MS);
+      expect(onSweep).toHaveBeenCalledTimes(1);
       expect(mocks.watch).toHaveBeenCalledTimes(1);
     },
   );

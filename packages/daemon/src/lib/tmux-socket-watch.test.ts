@@ -131,5 +131,7 @@ describe("tmux socket watch (#1126)", () => {
     writeFileSync(join(directory, "x"), "");
     await pause(800);
     expect(look).not.toHaveBeenCalled();
+    // An update that comes after the close opens nothing.
+    expect(opened).toHaveLength(1);
   });
 });

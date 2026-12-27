@@ -1,0 +1,188 @@
+import { execFileSync, spawnSync } from "node:child_process";
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { spawn as spawnPty, type IPty } from "node-pty";
+import { DAEMON_WIRE_PROTOCOL_VERSION } from "@tmux-ide/contracts";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { APP_HOST_SESSION, hostedPutAwayBindingState } from "./hosted.ts";
+
+const hasTmux = spawnSync("tmux", ["-V"], { stdio: "ignore" }).status === 0;
+const repository = fileURLToPath(new URL("../../../../../", import.meta.url));
+const productVersion = (
+  JSON.parse(readFileSync(join(repository, "package.json"), "utf8")) as { version: string }
+).version;
+
+/** What every release from 2.9.0-beta.10 to 2.9.34 bound, word for word. */
+const RELEASED_BINDING = [
+  "if-shell",
+  "-F",
+  "#{==:#{session_name},_tmux-ide-app}",
+  "if-shell -F '#{client_last_session}' 'switch-client -l' 'detach-client'",
+  "send-keys C-q",
+];
+
+/** `tmux-ide app --detachable` from source, in a terminal, on a tmux that already runs (#1144). */
+describe.skipIf(!hasTmux)("starting the hosted app on a running tmux", () => {
+  vi.setConfig({ testTimeout: 60_000, hookTimeout: 30_000 });
+
+  let root = "";
+  let env: Record<string, string> = {};
+  let daemon: Server;
+  let terminal: IPty | null = null;
+
+  const tmux = (...args: string[]) =>
+    execFileSync("tmux", ["-f", "/dev/null", ...args], {
+      encoding: "utf8",
+      env,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+  const rootKeys = () => tmux("list-keys", "-T", "root");
+  const ctrlQ = () =>
+    rootKeys()
+      .split("\n")
+      .filter((line) => /\sC-q\s/u.test(line));
+
+  beforeEach(async () => {
+    // Short: a tmux socket's path has a small limit. tmux gets its own directory.
+    root = realpathSync(mkdtempSync("/tmp/tmux-ide-launch-"));
+    const state = join(root, "state");
+    mkdirSync(state, { mode: 0o700 });
+    const app = join(root, "app");
+    writeFileSync(app, "#!/bin/sh\nexec cat\n");
+    chmodSync(app, 0o755);
+
+    // A daemon that is already there, so that the command starts none.
+    const identity = {
+      pid: process.pid,
+      protocolVersion: DAEMON_WIRE_PROTOCOL_VERSION,
+      productVersion,
+      instanceId: "9bcf33b0-c837-4a94-b5e8-c0977f54464f",
+      startedAt: "2026-07-21T00:00:00.000Z",
+    };
+    daemon = createServer((request, response) => {
+      const body =
+        request.url === "/identity"
+          ? { ok: true, ...identity }
+          : request.url === "/health"
+            ? {
+                ok: true,
+                protocolVersion: identity.protocolVersion,
+                productVersion,
+                uptime: 1,
+              }
+            : null;
+      response.writeHead(body ? 200 : 404, { "content-type": "application/json" });
+      response.end(body ? JSON.stringify(body) : "");
+    });
+    await new Promise<void>((resolve) => daemon.listen(0, "127.0.0.1", resolve));
+    writeFileSync(
+      join(state, "daemon.json"),
+      JSON.stringify({
+        ...identity,
+        port: (daemon.address() as AddressInfo).port,
+        bindHostname: "127.0.0.1",
+        authToken: null,
+      }),
+      { mode: 0o600 },
+    );
+
+    env = Object.fromEntries(
+      Object.entries(process.env).filter(
+        (entry): entry is [string, string] =>
+          entry[1] !== undefined &&
+          !entry[0].startsWith("TMUX_IDE_") &&
+          !["TMUX", "TMUX_PANE", "NODE_OPTIONS"].includes(entry[0]),
+      ),
+    );
+    Object.assign(env, {
+      HOME: root,
+      TERM: "xterm-256color",
+      TMUX_TMPDIR: root,
+      TMUX_IDE_HOME: state,
+      TMUX_IDE_CONFIG: join(state, "config.json"),
+      TMUX_IDE_DAEMON_INFO_DIR: state,
+      TMUX_IDE_REGISTRY_DIR: state,
+      TMUX_IDE_SETTINGS_DIR: state,
+      TMUX_IDE_TUI_BIN: app,
+    });
+    tmux("new-session", "-d", "-s", "work", "cat");
+  });
+
+  afterEach(async () => {
+    spawnSync("tmux", ["kill-server"], { env, stdio: "ignore" });
+    terminal?.kill("SIGKILL");
+    terminal = null;
+    await new Promise((resolve) => daemon.close(resolve));
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  function launch() {
+    const started = spawnPty(
+      process.execPath,
+      ["--import", "tsx", join(repository, "bin/cli.ts"), "app", "--detachable"],
+      { cwd: repository, env, cols: 100, rows: 30 },
+    );
+    terminal = started;
+    const run = { output: "", exitCode: null as number | null };
+    started.onData((data) => (run.output += data));
+    started.onExit(({ exitCode }) => {
+      run.exitCode = exitCode;
+      terminal = null;
+    });
+    return run;
+  }
+  /** The command shows the app in its terminal; then the terminal leaves it. */
+  async function opensAndLeaves(run: ReturnType<typeof launch>) {
+    await vi.waitFor(
+      () => {
+        expect(run.exitCode, run.output).toBeNull();
+        expect(tmux("list-clients", "-F", "#{session_name}").trim()).toBe(APP_HOST_SESSION);
+      },
+      { timeout: 40_000, interval: 50 },
+    );
+    tmux("detach-client", "-s", `=${APP_HOST_SESSION}`);
+    await vi.waitFor(() => expect(run.exitCode, run.output).toBe(0), { timeout: 10_000 });
+  }
+
+  it.each([
+    ["has the Ctrl-Q binding of 2.9.33 and 2.9.34", RELEASED_BINDING, "outdated"],
+    ["has no Ctrl-Q binding", null, "absent"],
+  ] as const)(
+    "opens, and binds Ctrl-Q as this release does, when tmux %s",
+    async (_, bound, state) => {
+      if (bound) tmux("bind-key", "-T", "root", "C-q", ...bound);
+      expect(hostedPutAwayBindingState(rootKeys())).toBe(state);
+      await opensAndLeaves(launch());
+      expect(hostedPutAwayBindingState(rootKeys())).toBe("owned");
+      expect(ctrlQ()).toHaveLength(1);
+    },
+  );
+
+  it.each([
+    ["another command", ["display-message", "mine"]],
+    [
+      "ours with something added",
+      [...RELEASED_BINDING.slice(0, 4), "send-keys C-q ; display mine"],
+    ],
+  ])("refuses, and changes nothing, when a person bound Ctrl-Q to %s", async (_, bound) => {
+    tmux("bind-key", "-T", "root", "C-q", ...bound);
+    const before = ctrlQ();
+    expect(before).toHaveLength(1);
+    const run = launch();
+    await vi.waitFor(() => expect(run.exitCode).not.toBeNull(), { timeout: 40_000 });
+    expect(run.exitCode).toBe(1);
+    expect(run.output).toContain("C-q key is already user-bound");
+    expect(ctrlQ()).toEqual(before);
+  });
+});
