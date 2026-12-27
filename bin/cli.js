@@ -27134,7 +27134,7 @@ function daemonServerProofPending(error) {
 async function assertServerIntent(deps2, info, identity4, intent) {
   if (!intent) return;
   let proof = deps2.serverProof(intent);
-  for (let attempt = 0; attempt < 2 && info.tmuxServerProofVersion === 1 && (!identity4.tmuxServerProof || !proof); attempt += 1) {
+  for (let attempt = 0; attempt < 2 && info.tmuxServerProofVersion === 1 && (!identity4.tmuxServerProof || !proof || identity4.tmuxServerProof.kind !== proof.kind); attempt += 1) {
     await deps2.sleep(100);
     const refreshed = await deps2.identity(info, void 0, true);
     if (refreshed) {
