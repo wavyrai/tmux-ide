@@ -38,12 +38,26 @@ fn switched_after(steps: &[i16]) -> Duration {
     }
 }
 #[test]
-fn a_switch_goes_at_once_when_the_newest_place_had_to_wait() {
-    let took = switched_after(&[1, 1]);
-    assert!(took < Duration::from_secs(1), "{took:?}");
+fn a_switch_from_the_newest_row_goes_at_once() {
+    for steps in [&[1][..], &[1, 1]] {
+        let took = switched_after(steps);
+        assert!(took < Duration::from_secs(1), "{steps:?}: {took:?}");
+    }
 }
 #[test]
-fn a_switch_that_waited_for_a_place_in_vain_is_not_refused() {
-    let took = switched_after(&[1]);
-    assert!(took >= Duration::from_secs(2), "{took:?}");
+fn leaving_a_place_waits_for_it_three_seconds_at_most() {
+    let mut app = Loop::start();
+    for _ in 0..3 {
+        app.send(scroll(1));
+    }
+    app.until("scrolled", |state| state.history_offset > 0);
+    let started = Instant::now();
+    app.send(Command::Home { request: 4 });
+    while app.homes.load(std::sync::atomic::Ordering::SeqCst) == 0 {
+        assert!(started.elapsed() < Duration::from_secs(5), "never went");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let took = started.elapsed();
+    let limit = Duration::from_secs(2)..Duration::from_millis(3500);
+    assert!(limit.contains(&took), "{took:?}");
 }

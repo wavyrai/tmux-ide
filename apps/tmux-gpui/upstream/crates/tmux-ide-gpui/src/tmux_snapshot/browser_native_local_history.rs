@@ -30,8 +30,11 @@ impl Local {
         })();
         match validated {
             // A scroll faster than the answers: only the newest place counts, and
-            // it replaces one that still waits.
+            // it replaces one that still waits or has not been sent.
             Ok((scope, body)) if matches!(self.stage, None | Some(Stage::History { .. })) => {
+                if !self.submitted {
+                    self.stage = None;
+                }
                 self.waiting_history = Some(Stage::History {
                     scope,
                     id,

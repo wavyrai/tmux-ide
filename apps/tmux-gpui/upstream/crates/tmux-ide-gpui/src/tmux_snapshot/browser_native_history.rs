@@ -1,8 +1,10 @@
 //! Only opaque anchor tokens persist across native connection lifetimes.
 use super::{Error, browser::Command, browser_direct::NativePresentation};
-use herdr_client::tmux_history::{AnchorResult, Ticket, decode_result};
+use herdr_client::tmux_history::{Ticket, decode_result};
 use serde::Deserialize;
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
+/// How long a save, or a switch that waits for saves, may take.
+const WAIT_MS: u64 = 3000;
 type Key = (String, String, String, String, String);
 pub(super) type Cache = Rc<RefCell<BTreeMap<Key, String>>>;
 #[derive(Deserialize)]
@@ -17,7 +19,7 @@ pub(super) struct Response {
     status: Status,
     body: Option<String>,
     #[serde(skip)]
-    native_result: Option<Option<AnchorResult>>,
+    native_result: Option<Option<herdr_client::tmux_history::AnchorResult>>,
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -31,7 +33,10 @@ impl Response {
         id: String,
         request: u64,
         operation_id: u64,
-        result: Result<Option<AnchorResult>, herdr_client::tmux_daemon::Error>,
+        result: Result<
+            Option<herdr_client::tmux_history::AnchorResult>,
+            herdr_client::tmux_daemon::Error,
+        >,
     ) -> Self {
         let (status, native_result) = match result {
             Ok(result) => (Status::Ok, Some(result)),
@@ -76,13 +81,8 @@ pub(super) struct History {
     cache: Cache,
     operation: u64,
     pending: Option<(u64, Ticket, u64)>,
-    /// `pending` was asked while another request ran, so it had to wait.
-    waited: bool,
-    /// The last answered place of this read of the history: what is kept when
-    /// a newer one is given up. Gone once the reader is at the newest row.
-    older: Option<String>,
-    /// Captures up to this one belong to an earlier read, or another pane.
-    before: u64,
+    /// When a switch began to wait for the newest place.
+    leaving: Option<u64>,
     restore: Option<String>,
 }
 impl History {
@@ -102,9 +102,7 @@ impl History {
             cache,
             operation: 0,
             pending: None,
-            waited: false,
-            older: None,
-            before: 0,
+            leaving: None,
             restore,
         }
     }
@@ -116,8 +114,7 @@ impl History {
             return;
         }
         let mut cache = self.cache.borrow_mut();
-        let older = (self.older.as_deref()).filter(|_| !presentation.history_left());
-        if let Some(token) = presentation.history_token().or(older) {
+        if let Some(token) = presentation.history_token() {
             if cache.len() >= 64 && !cache.contains_key(key) {
                 cache.pop_first();
             }
@@ -137,19 +134,6 @@ impl History {
             self.restore = self.cache.borrow().get(key).cloned();
         }
         self.pending = None;
-        self.older = None;
-        self.before = self.operation;
-    }
-    /// Follows the read: its last known place, until the reader leaves it.
-    fn follow(&mut self, presentation: &NativePresentation) {
-        if let Some(token) = presentation.history_token() {
-            if self.older.as_deref() != Some(token) {
-                self.older = Some(token.into());
-            }
-        } else if presentation.history_left() {
-            self.older = None;
-            self.before = self.operation;
-        }
     }
     pub fn after_pane(&mut self, presentation: &mut NativePresentation, now: u64) -> bool {
         if let Some(token) = self.restore.take() {
@@ -159,21 +143,31 @@ impl History {
             false
         }
     }
-    /// Navigation drains the latest capture for at most three seconds, without
-    /// replay, and does not wait for one that had to wait itself: the place
-    /// before it is kept instead. Whether it must stay back this turn: giving
-    /// a capture up takes the input targets away until the next frame, and a
-    /// switch without them is refused.
+    /// Navigation drains the latest capture, also one that has yet to start,
+    /// without replay: for at most three seconds in all, counted from the
+    /// capture or the switch, whichever came first. Whether it must stay back
+    /// this turn: giving a capture up takes the input targets away until the
+    /// next frame, and a switch without them is refused.
     pub fn drain(
         &mut self,
         presentation: &mut NativePresentation,
         now: u64,
         navigating: bool,
     ) -> bool {
+        self.leaving = navigating.then(|| self.leaving.unwrap_or(now));
         let Some((_, ticket, deadline)) = &self.pending else {
             return false;
         };
-        if now >= *deadline || (navigating && self.waited) {
+        let live = presentation.history_offset() == 0 && presentation.history_token().is_none();
+        if navigating && live {
+            // Back at the newest row: there is no place left to wait for.
+            self.pending = None;
+            self.save(presentation);
+            return false;
+        }
+        if now >= *deadline
+            || (self.leaving).is_some_and(|since| now >= since.saturating_add(WAIT_MS))
+        {
             presentation.fail_history(ticket, now);
             self.pending = None;
             self.save(presentation);
@@ -188,7 +182,6 @@ impl History {
         session: &str,
         now: u64,
     ) -> Result<Option<Command>, Error> {
-        self.follow(presentation);
         let Some(action) = presentation.take_history_action() else {
             return Ok(None);
         };
@@ -206,8 +199,7 @@ impl History {
             .map_err(|_| Error::Invalid("native history request identity"))?;
         let body = String::from_utf8(body)
             .map_err(|_| Error::Invalid("native history request encoding"))?;
-        self.waited = self.pending.is_some();
-        self.pending = Some((self.operation, action.ticket, now.saturating_add(3000)));
+        self.pending = Some((self.operation, action.ticket, now.saturating_add(WAIT_MS)));
         Ok(Some(Command::NativeHistory {
             version: 1,
             id: id.into(),
@@ -227,12 +219,6 @@ impl History {
             .as_ref()
             .is_none_or(|(operation, _, _)| *operation != response.operation_id)
         {
-            // A newer capture took its place, but its row is still near.
-            if response.operation_id > self.before
-                && let Some(Some(AnchorResult::Captured { token })) = response.native_result
-            {
-                self.older = Some(token);
-            }
             return Ok(false);
         }
         let Some((_, ticket, _)) = self.pending.take() else {
@@ -254,7 +240,6 @@ impl History {
             }
         };
         let changed = presentation.complete_history(&ticket, result, now);
-        self.follow(presentation);
         self.save(presentation);
         Ok(changed)
     }

@@ -108,10 +108,6 @@ impl NativePresentation {
     pub fn take_history_action(&mut self) -> Option<AnchorAction> {
         self.history_action.take()
     }
-    /// No place is the reader's: they are at the newest row, or theirs is gone.
-    pub fn history_left(&self) -> bool {
-        self.viewport.offset() == 0 || self.restoration.state() == HistoryState::Lost
-    }
     pub fn history_token(&self) -> Option<&str> {
         self.pending_restore
             .as_ref()
