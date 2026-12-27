@@ -59,6 +59,8 @@ describe("where a new session goes (#1089)", () => {
     });
     await expect(r.server.runner()).rejects.toThrow("timed out");
     expect(r.state.waits).toBe(50);
+    r.state.other = null; // Nobody can tell whether it is another process.
+    await expect(r.server.runner()).rejects.toThrow("timed out");
     expect(r.fresh).not.toHaveBeenCalled();
   });
 

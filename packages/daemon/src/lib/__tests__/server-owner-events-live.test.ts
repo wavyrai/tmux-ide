@@ -9,6 +9,8 @@ import { existsSync, mkdtempSync, rmSync, unlinkSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { WebSocket } from "ws";
+import { onFleetFactsReadRequested } from "../../command-center/fleet-facts-trigger.ts";
+import { tmuxServerProcesses } from "../tmux-server-process.ts";
 import { startEmbeddedDaemon, type EmbeddedDaemonHandle } from "../daemon-embed.ts";
 import { WorkspaceRegistry, _setDefaultWorkspaceRegistryForTests } from "../workspace-registry.ts";
 
@@ -134,6 +136,8 @@ describe
       return (await response.json()) as { ok: boolean };
     };
 
+    const isOther = vi.spyOn(tmuxServerProcesses, "isOther");
+
     beforeAll(async () => {
       const env: Record<string, string | undefined> = {
         TMUX: undefined,
@@ -195,8 +199,13 @@ describe
       await new Promise((resolve) => setTimeout(resolve, 3_000));
       // The server still runs, so this is no "no sessions".
       expect(client.answer()).toBeUndefined();
+      const asked = vi.fn();
+      const ignore = onFleetFactsReadRequested(asked);
       await remake();
       await client.answered(5_000);
+      ignore();
+      // The new owner has it read at once, however rarely it was reading by then.
+      expect(asked).toHaveBeenCalledWith("now");
       await client.hears(() => session(own, "during"));
       await client.close();
     });
@@ -223,7 +232,7 @@ describe
       );
     });
 
-    it("still waits for a frozen server, and answers once that ended", async () => {
+    it("still waits for a frozen server, and answers once it goes on", async () => {
       process.kill(ownPid, "SIGSTOP");
       const client = await subscribe();
       try {
@@ -234,6 +243,27 @@ describe
       }
       await client.answered(15_000);
       await client.close();
+      // The daemon knows since when this process runs, and that it is still the server.
+      const startTime = tmux(own, "display-message", "-p", "#{start_time}");
+      expect(await tmuxServerProcesses.isOther({ pid: String(ownPid), startTime })).toBe(false);
+    });
+
+    it("answers when another process has the number of its server (#1124)", async () => {
+      // The number can't be given away here: a stopped server that the check calls another process.
+      isOther.mockImplementation(async ({ pid }) => (pid === String(ownPid) ? true : null));
+      process.kill(ownPid, "SIGSTOP");
+      try {
+        const client = await subscribe();
+        // The first read still waits for its own time limit.
+        await client.answered(7_000);
+        await client.close();
+      } finally {
+        isOther.mockRestore();
+        process.kill(ownPid, "SIGCONT");
+      }
+    });
+
+    it("answers at once when its server ended", async () => {
       tmux(own, "kill-server");
       await vi.waitFor(() => expect(alive(ownPid)).toBe(false), { timeout: 5_000 });
       const empty = await subscribe();
