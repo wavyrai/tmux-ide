@@ -24,6 +24,7 @@ function fixture() {
       wsUrl: `ws://127.0.0.1:${4000 + index}/ws/events`,
       localBypassToken: `local-${index}`,
       tmuxAuthorityReplaced: vi.fn(async () => index > 1),
+      ownTmuxServerGone: () => true,
       compatibilityTerminalAttachmentRuntimeConstructed: () => index > 1,
       activateProject: vi.fn(async () => ({ stop: async () => {} })),
       stop: vi.fn(async () => {}),
@@ -82,6 +83,7 @@ describe("standalone embedded lifecycle", () => {
     expect(handle.wsUrl).toBe("ws://127.0.0.1:4002/ws/events");
     expect(handle.localBypassToken).toBe("local-2");
     expect(await handle.tmuxAuthorityReplaced!()).toBe(true);
+    expect(handle.ownTmuxServerGone!()).toBe(true);
     expect(handle.compatibilityTerminalAttachmentRuntimeConstructed()).toBe(true);
     await handle.activateProject("workspace");
     expect(f.generations[1]!.activateProject).toHaveBeenCalledWith("workspace", undefined);

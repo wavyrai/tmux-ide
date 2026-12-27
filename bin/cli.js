@@ -89307,6 +89307,7 @@ async function startOwnedEmbeddedDaemon(options, start3) {
       return current.localBypassToken;
     },
     tmuxAuthorityReplaced: () => current.tmuxAuthorityReplaced?.() ?? Promise.resolve(false),
+    ownTmuxServerGone: () => current.ownTmuxServerGone?.() ?? false,
     compatibilityTerminalAttachmentRuntimeConstructed: () => current.compatibilityTerminalAttachmentRuntimeConstructed(),
     stopDiagnostics: () => current.stopDiagnostics?.() ?? {
       started: false,
@@ -115710,6 +115711,7 @@ async function startEmbeddedDaemonGeneration(opts) {
     const apiBaseUrl = canonicalDaemonUrl("http", bindHostname, port);
     const wsUrl = canonicalDaemonUrl("ws", bindHostname, port, "/ws/events");
     const handle = {
+      ownTmuxServerGone: () => sessionCreationServer.ownGone(),
       tmuxAuthorityReplaced: async () => {
         replacementWatched = true;
         const retired = () => serverOwners?.defaultRetired && !serverOwners.newServerRestarts();
@@ -116136,7 +116138,7 @@ async function waitForAttachableDaemon(deps2, info, options, timeoutMs = DAEMON_
       return;
     } catch (error) {
       if (!isTransientAttachabilityError(error)) throw error;
-      if (shouldAbort() || Date.now() >= deadline) throw error;
+      if (shouldAbort(error) || Date.now() >= deadline) throw error;
     }
     await delay3(DAEMON_ATTACHABILITY_POLL_MS);
   }
@@ -116423,20 +116425,34 @@ async function runHeadlessDaemonGeneration(options, deps2, restoreTmuxWorkspaces
     }
     ownedPublication = structuredClone(published);
     lifecycle.predecessor = void 0;
+    const ownServerGone = (error) => daemonServerProofPending(error) && handle?.ownTmuxServerGone?.() === true;
     try {
       await waitForAttachableDaemon(
         deps2,
         info,
         options,
         deps2.attachabilityTimeoutMs ?? DAEMON_ATTACHABILITY_TIMEOUT_MS,
-        () => signalRequested
+        (error) => signalRequested || ownServerGone(error)
       );
       options.onOwnedReady?.(info);
     } catch (error) {
+      const gone = ownServerGone(error);
       await handle.stop().catch(() => void 0);
+      if (options.supervisionId && !stopFailure && !signalRequested)
+        lifecycle.predecessor = ownedPublication;
       if (signalRequested) {
         if (stopFailure) throw stopFailure;
         return "stopped";
+      }
+      if (gone) {
+        logger.info("daemon-lifecycle", "its tmux server ended during the start; starting again", {
+          generation,
+          startReason
+        });
+        await (deps2.delay ?? delay3)(250);
+        if (signalRequested) return "stopped";
+        lifecycle.startReason = "tmux-server-gone";
+        return "restart";
       }
       const retry = ownServerProofRetry(error, {
         startReason,

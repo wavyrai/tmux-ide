@@ -320,6 +320,8 @@ export interface EmbeddedDaemonOptions {
 export interface EmbeddedDaemonHandle {
   /** Evidence that this generation must retire before accepting a new tmux server. */
   tmuxAuthorityReplaced?(): Promise<boolean>;
+  /** The process of this generation's own tmux server is gone; false while it is only slow. */
+  ownTmuxServerGone?(): boolean;
   readonly instanceId: string;
   readonly pid: number;
   readonly port: number;
@@ -2836,6 +2838,7 @@ async function startEmbeddedDaemonGeneration(
     const wsUrl = canonicalDaemonUrl("ws", bindHostname, port, "/ws/events");
 
     const handle: EmbeddedDaemonHandle = {
+      ownTmuxServerGone: () => sessionCreationServer.ownGone(),
       tmuxAuthorityReplaced: async () => {
         replacementWatched = true;
         // Retired for good, unless its server only ended: then the next one restarts.
