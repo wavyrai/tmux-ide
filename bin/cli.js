@@ -19681,7 +19681,7 @@ function buildWelcomeText(keys = DEFAULT_KEYS) {
 }
 function maybeShowWelcomePopup() {
   if (!shouldShowWelcome()) return;
-  if (!process.env.TMUX) return;
+  if (!runtimeTmuxEnvironment().TMUX) return;
   try {
     const child = spawn2(
       "tmux",
@@ -19996,7 +19996,7 @@ function maybeOfferIntegrationPopup() {
     return;
   }
   if (!offer) return;
-  if (!process.env.TMUX) return;
+  if (!runtimeTmuxEnvironment().TMUX) return;
   try {
     const child = spawn3(
       "tmux",
@@ -23675,7 +23675,8 @@ function readWorkspaceRegistrySessionInventory(runTmux2) {
 }
 function listTmuxSessionsForWorkspaceRegistry(run) {
   try {
-    const raw = run("tmux", ["list-sessions", "-F", "#{session_name}"], {
+    const raw = run("tmux", runtimeTmuxArgs(["list-sessions", "-F", "#{session_name}"]), {
+      env: runtimeTmuxEnvironment(),
       encoding: "utf-8",
       stdio: ["ignore", "pipe", "pipe"],
       timeout: WORKSPACE_REGISTRY_TMUX_TIMEOUT_MS

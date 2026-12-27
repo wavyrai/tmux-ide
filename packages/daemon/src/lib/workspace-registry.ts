@@ -19,7 +19,11 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "
 import { dirname, join } from "node:path";
 import { z } from "zod";
 import { WorkspaceSchemaZ, type Workspace } from "@tmux-ide/contracts";
-import { resolveRuntimeNamespace } from "./runtime-namespace.ts";
+import {
+  resolveRuntimeNamespace,
+  runtimeTmuxArgs,
+  runtimeTmuxEnvironment,
+} from "./runtime-namespace.ts";
 
 const RegistryFileSchemaZ = z.object({
   version: z.literal(1),
@@ -52,6 +56,7 @@ type WorkspaceRegistryExecFileSync = (
     readonly encoding: "utf-8";
     readonly stdio: readonly ["ignore", "pipe", "pipe"];
     readonly timeout: number;
+    readonly env: NodeJS.ProcessEnv;
   },
 ) => string;
 
@@ -389,7 +394,8 @@ export function listTmuxSessionsForWorkspaceRegistry(
   run: WorkspaceRegistryExecFileSync,
 ): WorkspaceRegistrySessionInventory {
   try {
-    const raw = run("tmux", ["list-sessions", "-F", "#{session_name}"], {
+    const raw = run("tmux", runtimeTmuxArgs(["list-sessions", "-F", "#{session_name}"]), {
+      env: runtimeTmuxEnvironment(),
       encoding: "utf-8",
       stdio: ["ignore", "pipe", "pipe"],
       timeout: WORKSPACE_REGISTRY_TMUX_TIMEOUT_MS,

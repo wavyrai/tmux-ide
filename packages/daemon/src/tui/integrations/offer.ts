@@ -1,5 +1,5 @@
 import { runtimeOwnedPath } from "../../lib/runtime-namespace.ts";
-import { resolveRuntimeNamespace } from "../../lib/runtime-namespace.ts";
+import { resolveRuntimeNamespace, runtimeTmuxEnvironment } from "../../lib/runtime-namespace.ts";
 /**
  * The one-time INTEGRATION OFFER — shown the first time tmux-ide adopts a
  * session on a machine that has Claude Code but hasn't installed the lifecycle
@@ -118,7 +118,7 @@ export function maybeOfferIntegrationPopup(): void {
     return; // any probe failure → never risk the adopt, just don't offer
   }
   if (!offer) return;
-  if (!process.env.TMUX) return;
+  if (!runtimeTmuxEnvironment().TMUX) return;
   try {
     const child = spawn(
       "tmux",

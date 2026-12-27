@@ -213,6 +213,12 @@ describe.skipIf(!executable).sequential.each(["path", "name", "inside"] as const
       otherUntouched();
     });
 
+    it("/launch does not take the other server's session for a running one", async () => {
+      own("kill-session", "-t", `=${NAME}`);
+      expect(await post(`/api/project/${NAME}/launch`)).toMatchObject({ status: 404 });
+      otherUntouched();
+    });
+
     it("project.launch starts the session though the other server has one", async () => {
       own("kill-session", "-t", `=${NAME}`);
       expect(await post("/api/v2/action/project.launch", { name: NAME })).toMatchObject({
@@ -221,6 +227,30 @@ describe.skipIf(!executable).sequential.each(["path", "name", "inside"] as const
       });
       expect(session(own)).toMatch(/^\d+$/u);
       otherUntouched();
+    });
+
+    it.each([`/api/project/${NAME}`, `/api/project/${NAME}/panes`])(
+      "%s shows that server's panes",
+      async (path) => {
+        const answer = await get(path);
+        expect(answer).toContain("Own");
+        expect(answer).not.toContain("Other");
+      },
+    );
+
+    it("names its server in every tmux call the daemon made", () => {
+      const daemon = readFileSync(calls, "utf8")
+        .split("\n")
+        .filter((line) => line.startsWith(`${process.pid} `))
+        .map((line) => line.slice(line.indexOf(" ") + 1));
+      expect(daemon.length).toBeGreaterThan(20);
+      const socket = own("display-message", "-p", "#{socket_path}");
+      const named = [`-S ${ownSocket}`, `-S ${socket}`, `-L ${ownName}`, "-V"];
+      expect(
+        daemon.filter(
+          (line) => !named.some((start) => line.replace(/^-u /u, "").startsWith(start)),
+        ),
+      ).toEqual([]);
     });
   },
 );
