@@ -209,7 +209,8 @@ Shows the effective config and the live runtime state.
 
 <CommandEntry signature="tmux-ide doctor [--agents] [--fix] [--json]">
 Checks the local installation and its requirements, and the daemon's identity
-and log destination in one row.
+and log destination in one row. It also reads every file of tmux-ide's own tmux
+and reports a damaged one; the daemon does that only after an install or update.
 
 | Flag       | Description                                             |
 | ---------- | ------------------------------------------------------- |

@@ -1,11 +1,26 @@
 import { createHash } from "node:crypto";
-import { lstatSync, readdirSync, readFileSync, realpathSync } from "node:fs";
-import { join } from "node:path";
+import {
+  closeSync,
+  constants,
+  fstatSync,
+  lstatSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  type Stats,
+} from "node:fs";
+import { dirname, join } from "node:path";
+import { writeFileAtomic } from "../plugins/safe-files.ts";
 
 /**
  * The full check of the bundled tmux reads and hashes about 2,900 files, on
  * the daemon's only thread. This remembers that it passed, for as long as the
- * files' details stay the same (#1123).
+ * files' details stay the same (#1123). A daemon also saves that in its private
+ * folder, for its next start.
+ *
+ * Not noticed: damage that changes a terminfo file's contents and none of its
+ * details, such as a disk error. `tmux-ide doctor` always checks in full.
  */
 interface Fingerprint {
   readonly manifest: string;
@@ -15,6 +30,28 @@ interface Fingerprint {
 }
 
 const passed = new Map<string, Fingerprint>();
+
+const RECORD_FORMAT = 1;
+const RECORD_NAME = "bundled-tmux-check.json";
+const MAX_RECORD_BYTES = 4_096;
+let record: { readonly path: string; readonly product: string } | null = null;
+let recorded: string | null = null;
+
+/**
+ * Only the daemon calls this, with its private folder: a CLI command or a test
+ * must not write to the user's state. `product` is the tmux-ide version.
+ */
+export function saveBundledTmuxChecks(directory: string, product: string): void {
+  record = { path: join(directory, RECORD_NAME), product };
+  recorded = null;
+}
+
+/** For tests: what a new process knows. */
+export function _forgetBundledTmuxChecksForTests(): void {
+  passed.clear();
+  record = null;
+  recorded = null;
+}
 
 /**
  * Runs `validate` unless it passed before and nothing changed since. A bundle
@@ -27,8 +64,10 @@ export function checkBundledTmuxOnce(
   const root = realpathSync(directory);
   let before = fingerprint(root);
   const known = passed.get(root);
-  if (before && known && same(before, known)) return realpathSync(join(root, "tmux"));
-  passed.delete(root);
+  if (before && ((known && same(before, known)) || readRecord() === recordText(root, before))) {
+    passed.set(root, before);
+    return realpathSync(join(root, "tmux"));
+  }
   let executable = validate(root);
   let after = fingerprint(root);
   // The check may make tmux executable, which changes its details.
@@ -37,8 +76,56 @@ export function checkBundledTmuxOnce(
     executable = validate(root);
     after = fingerprint(root);
   }
-  if (before && after && same(before, after)) passed.set(root, after);
+  if (before && after && same(before, after)) {
+    passed.set(root, after);
+    writeRecord(recordText(root, after));
+  }
   return executable;
+}
+
+function recordText(root: string, fingerprint: Fingerprint): string {
+  return `${JSON.stringify({
+    format: RECORD_FORMAT,
+    product: record?.product,
+    platform: `${process.platform}-${process.arch}`,
+    root,
+    ...fingerprint,
+  })}\n`;
+}
+
+/** Null unless it is a plain file that only this user can have written. */
+function readRecord(): string | null {
+  if (!record) return null;
+  try {
+    if (!onlyOurs(lstatSync(dirname(record.path)), 0o022)) return null;
+    const fd = openSync(
+      record.path,
+      constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+    );
+    try {
+      const st = fstatSync(fd);
+      if (!st.isFile() || st.size > MAX_RECORD_BYTES || !onlyOurs(st, 0o077)) return null;
+      return readFileSync(fd, "utf8");
+    } finally {
+      closeSync(fd);
+    }
+  } catch {
+    return null;
+  }
+}
+
+function onlyOurs(st: Stats, forbidden: number): boolean {
+  return st.uid === process.getuid?.() && (st.mode & forbidden) === 0;
+}
+
+function writeRecord(text: string): void {
+  if (!record || recorded === text) return;
+  try {
+    writeFileAtomic(record.path, text);
+    recorded = text;
+  } catch {
+    // Not saved: the next start checks in full again.
+  }
 }
 
 function same(a: Fingerprint, b: Fingerprint): boolean {

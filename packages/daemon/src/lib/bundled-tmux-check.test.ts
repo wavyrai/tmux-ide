@@ -2,11 +2,16 @@
 import { createHash } from "node:crypto";
 import {
   chmodSync,
+  existsSync,
+  cpSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
+  readFileSync,
   renameSync,
   rmSync,
   statSync,
+  symlinkSync,
   utimesSync,
   writeFileSync,
 } from "node:fs";
@@ -27,6 +32,9 @@ vi.mock("./bundled-tmux-check.ts", async (load) => {
   };
 });
 const { bundledTmuxResourceEnvironment, resolveBundledTmux } = await import("./bundled-tmux.ts");
+const { _forgetBundledTmuxChecksForTests, checkBundledTmuxOnce, saveBundledTmuxChecks } =
+  await import("./bundled-tmux-check.ts");
+const { bundledTmuxFilesRow } = await import("../doctor.ts");
 
 let root: string;
 let bundle: string;
@@ -64,8 +72,11 @@ beforeEach(() => {
   chmodSync(join(bundle, "tmux"), 0o755);
   for (const name of ["xterm-256color", "screen-256color", "tmux-256color"])
     put(`share/terminfo/${name[0]}/${name}`, "compiled-entry");
+  // A whole second, so that a test can put exactly this time back.
+  utimesSync(entry("xterm-256color"), 1_700_000_000, 1_700_000_000);
   saveManifest();
 });
+afterEach(() => _forgetBundledTmuxChecksForTests());
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 
 const resolveTmux = () => resolveBundledTmux([join(root, "bin/cli.js")], () => "26.0");
@@ -77,9 +88,15 @@ const CHANGES: { name: string; ok: boolean; change: () => void }[] = [
     name: "a file with other contents, but the same size and modified time",
     ok: false,
     change: () => {
-      const { atime, mtime } = statSync(entry("xterm-256color"));
+      const before = statSync(entry("xterm-256color"), { bigint: true });
       writeFileSync(entry("xterm-256color"), "COMPILED-ENTRY");
-      utimesSync(entry("xterm-256color"), atime, mtime);
+      utimesSync(entry("xterm-256color"), 1_700_000_000, 1_700_000_000);
+      const after = statSync(entry("xterm-256color"), { bigint: true });
+      expect([after.ino, after.size, after.mtimeNs]).toEqual([
+        before.ino,
+        before.size,
+        before.mtimeNs,
+      ]);
     },
   },
   { name: "a missing file", ok: false, change: () => rmSync(entry("screen-256color")) },
@@ -140,6 +157,20 @@ describe("checking the bundled tmux once per process", () => {
     expect(resolveTmux).toThrow("checksum mismatch");
   });
 
+  it("does not remember a bundle that changes while it is checked", () => {
+    let checks = 0;
+    const check = () =>
+      checkBundledTmuxOnce(bundle, (directory) => {
+        checks += 1;
+        writeFileSync(entry("xterm-256color"), `change ${checks}`);
+        return join(directory, "tmux");
+      });
+    check();
+    const once = checks;
+    check();
+    expect(checks).toBe(2 * once);
+  });
+
   it("remembers a bundle whose tmux it had to make executable", () => {
     chmodSync(join(bundle, "tmux"), 0o644);
     resolveTmux();
@@ -147,5 +178,154 @@ describe("checking the bundled tmux once per process", () => {
     expect(statSync(join(bundle, "tmux")).mode & 0o111).toBe(0o111);
     resolveTmux();
     expect(full.checks).toBe(checks);
+  });
+});
+
+describe("checking the bundled tmux once per install", () => {
+  let state: string;
+  const recordPath = () => join(state, "bundled-tmux-check.json");
+  /** A new daemon process: it knows only what was saved. */
+  const start = (product = "1.0.0") => {
+    _forgetBundledTmuxChecksForTests();
+    saveBundledTmuxChecks(state, product);
+    full.checks = 0;
+    return resolveTmux();
+  };
+
+  beforeEach(() => {
+    state = join(root, "state");
+    mkdirSync(state, { mode: 0o700 });
+  });
+
+  it("the first start checks in full, the next ones do not", () => {
+    const executable = start();
+    expect(full.checks).toBe(1);
+    expect(statSync(recordPath()).mode & 0o777).toBe(0o600);
+    expect(readdirSync(state)).toEqual(["bundled-tmux-check.json"]);
+    for (let n = 0; n < 3; n++) {
+      expect(start()).toBe(executable);
+      expect(bundledTmuxResourceEnvironment(executable!).TERMINFO_DIRS).toBeDefined();
+      expect(full.checks).toBe(0);
+    }
+  });
+
+  it.each(CHANGES)("$name leads to a full check at the next start", ({ ok, change }) => {
+    start();
+    change();
+    if (ok) {
+      start();
+      expect(full.checks).toBe(1);
+      start();
+      expect(full.checks).toBe(0);
+    } else {
+      expect(() => start()).toThrow();
+      expect(() => start()).toThrow();
+      expect(full.checks).toBe(1);
+    }
+  });
+
+  it.each(["manifest", "tmux"])("hashes %s at every start", (field) => {
+    start();
+    const saved = JSON.parse(readFileSync(recordPath(), "utf8"));
+    const file = field === "tmux" ? "tmux" : "manifest.json";
+    expect(saved[field]).toBe(
+      createHash("sha256")
+        .update(readFileSync(join(bundle, file)))
+        .digest("hex"),
+    );
+    // As if only its contents had changed since.
+    writeFileSync(recordPath(), `${JSON.stringify({ ...saved, [field]: "0".repeat(64) })}\n`);
+    start();
+    expect(full.checks).toBe(1);
+  });
+
+  it("saves nothing when the check fails", () => {
+    writeFileSync(entry("xterm-256color"), "damaged");
+    expect(() => start()).toThrow("checksum mismatch");
+    expect(existsSync(recordPath())).toBe(false);
+  });
+
+  it.each<[string, () => void]>([
+    ["missing", () => rmSync(recordPath())],
+    ["not JSON", () => writeFileSync(recordPath(), "{")],
+    ["cut short", () => writeFileSync(recordPath(), readFileSync(recordPath()).subarray(0, 90))],
+    ["too large", () => writeFileSync(recordPath(), "x".repeat(1_000_000))],
+    ["readable by others", () => chmodSync(recordPath(), 0o644)],
+    ["in a folder others can write to", () => chmodSync(state, 0o777)],
+    [
+      "a link to a good one",
+      () => {
+        renameSync(recordPath(), join(root, "elsewhere"));
+        symlinkSync(join(root, "elsewhere"), recordPath());
+      },
+    ],
+    [
+      "a folder",
+      () => {
+        rmSync(recordPath());
+        mkdirSync(recordPath());
+      },
+    ],
+  ])("a saved check that is %s leads to a full check", (_name, spoil) => {
+    start();
+    spoil();
+    start();
+    expect(full.checks).toBe(1);
+  });
+
+  it("a saved check of another user leads to a full check", () => {
+    start();
+    const uid = vi.spyOn(process, "getuid").mockReturnValue(process.getuid!() + 1);
+    try {
+      start();
+      expect(full.checks).toBe(1);
+    } finally {
+      uid.mockRestore();
+    }
+  });
+
+  it("another version of tmux-ide checks in full", () => {
+    start("1.0.0");
+    start("1.0.1");
+    expect(full.checks).toBe(1);
+  });
+
+  it("a copy of the install elsewhere is checked in full", () => {
+    start();
+    const saved = readFileSync(recordPath(), "utf8");
+    cpSync(join(root, "packages"), join(root, "copy/packages"), { recursive: true });
+    _forgetBundledTmuxChecksForTests();
+    saveBundledTmuxChecks(state, "1.0.0");
+    full.checks = 0;
+    resolveBundledTmux([join(root, "copy/bin/cli.js")], () => "26.0");
+    expect(full.checks).toBe(1);
+    expect(JSON.parse(readFileSync(recordPath(), "utf8")).root).not.toBe(JSON.parse(saved).root);
+  });
+
+  it("starts when the check cannot be saved", () => {
+    chmodSync(state, 0o500);
+    try {
+      expect(start()).not.toBeNull();
+      expect(start()).not.toBeNull();
+      expect(full.checks).toBe(1);
+    } finally {
+      chmodSync(state, 0o700);
+    }
+  });
+
+  it("a process that is not the daemon saves nothing", () => {
+    resolveTmux();
+    expect(readdirSync(state)).toEqual([]);
+  });
+
+  it("doctor reads every file, also after a saved check", () => {
+    start();
+    full.checks = 0;
+    const row = () => bundledTmuxFilesRow([join(root, "bin/cli.js")]);
+    expect(row()).toMatchObject({ pass: true });
+    writeFileSync(entry("xterm-256color"), "damaged");
+    expect(row()).toMatchObject({ pass: false, detail: expect.stringContaining("reinstall") });
+    // Not through the check that remembers.
+    expect(full.checks).toBe(0);
   });
 });

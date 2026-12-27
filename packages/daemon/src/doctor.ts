@@ -5,7 +5,7 @@ import { execSync, execFileSync } from "node:child_process";
 import { accessSync, constants, existsSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, resolve, dirname, join } from "node:path";
-import { resolveBundledTmux } from "./lib/bundled-tmux.ts";
+import { resolveBundledTmux, validateBundledTmux } from "./lib/bundled-tmux.ts";
 import { readSnapshot, snapshotIsRestorePoint } from "./tui/chrome/snapshot.ts";
 import { isListableSession } from "./tui/team/sessions.ts";
 import { nativeCommands, type NativeAnswer, type TmuxProbe } from "./lib/tmux-server-features.ts";
@@ -451,6 +451,21 @@ function safeBundledTmux(): string | null {
   }
 }
 
+/**
+ * The daemon trusts a check that passed as long as the files look the same;
+ * this reads every one. Null when this install has no tmux of its own.
+ */
+export function bundledTmuxFilesRow(anchors?: readonly string[]): CheckResult | null {
+  const label = "tmux-ide's own tmux is intact";
+  try {
+    const executable = resolveBundledTmux(anchors, undefined, validateBundledTmux);
+    return executable ? { label, pass: true, detail: executable, optional: false } : null;
+  } catch (error) {
+    const detail = `damaged (${(error as Error).message}); reinstall tmux-ide`;
+    return { label, pass: false, detail, optional: false };
+  }
+}
+
 /** The `-S`/`-L` arguments that name the server doctor reads. */
 function doctorTmuxServer(): string[] {
   const socketPath = process.env[TMUX_SOCKET_PATH_ENV];
@@ -645,6 +660,8 @@ export async function doctor({
   } catch {
     // The tmux version row above already reports a missing executable.
   }
+  const bundledRow = bundledTmuxFilesRow();
+  if (bundledRow) checks.push(bundledRow);
   checks.push(plainTmuxRow(firstOnPath("tmux"), safeBundledTmux()));
   checks.push(snapshotRow(readSnapshot(), liveListableSessions(), Date.now(), liveServerStartMs()));
 

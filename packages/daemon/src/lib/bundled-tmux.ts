@@ -115,6 +115,8 @@ export function resolveBundledTmux(
   ],
   currentMacOSVersion: () => string = () =>
     execFileSync("/usr/bin/sw_vers", ["-productVersion"], { encoding: "utf8" }).trim(),
+  /** `tmux-ide doctor` passes {@link validateBundledTmux}: always the full check. */
+  check: (bundle: string) => string = (bundle) => checkBundledTmuxOnce(bundle, validateBundledTmux),
 ): string | null {
   const namespace = resolveRuntimeNamespace();
   if (namespace.development) {
@@ -122,7 +124,7 @@ export function resolveBundledTmux(
     const bundle = join(build.assets, "tmux", `${process.platform}-${process.arch}`);
     if (!existsSync(join(bundle, "manifest.json")))
       throw new Error("Development build lacks bundled tmux; rebuild with qualified native assets");
-    const executable = checkBundledTmuxOnce(bundle, validateBundledTmux);
+    const executable = check(bundle);
     if (process.platform === "darwin") {
       const manifest = JSON.parse(readFileSync(join(bundle, "manifest.json"), "utf8"));
       if (!isMacOSVersionCompatible(currentMacOSVersion(), manifest.minimumMacOS))
@@ -142,7 +144,7 @@ export function resolveBundledTmux(
         `${process.platform}-${process.arch}`,
       );
       if (existsSync(join(bundle, "manifest.json"))) {
-        const executable = checkBundledTmuxOnce(bundle, validateBundledTmux);
+        const executable = check(bundle);
         if (process.platform === "darwin") {
           const manifest = JSON.parse(readFileSync(join(bundle, "manifest.json"), "utf8"));
           if (!isMacOSVersionCompatible(currentMacOSVersion(), manifest.minimumMacOS)) return null;
