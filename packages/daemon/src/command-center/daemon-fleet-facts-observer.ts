@@ -716,7 +716,7 @@ export const FLEET_FACTS_TMUX_ARGS = [
 /** Share only an outstanding read; completed snapshots are never cached. */
 export function createSharedFleetFactsReaders(
   run: (args: readonly string[], signal?: AbortSignal) => string | null | Promise<string | null>,
-  isAbsentServer: (error: unknown) => boolean = () => false,
+  isAbsentServer: (error: unknown) => boolean | Promise<boolean> = () => false,
 ): Pick<DaemonFleetFactsObserverOptions, "readSessions" | "readAgents"> {
   interface Pending {
     controller: AbortController;
@@ -778,7 +778,9 @@ export function createSharedFleetFactsReaders(
             );
       } catch (error) {
         // No server is an authoritative empty catalog; a failed read is not.
-        return isAbsentServer(error) ? parseSessionCompositionFacts("") : null;
+        return (await isAbsentServer(error)) && !signal?.aborted
+          ? parseSessionCompositionFacts("")
+          : null;
       }
     },
     readAgents: async (signal) => {
@@ -799,7 +801,7 @@ export function createSharedFleetFactsReaders(
       } catch (error) {
         // The same for agents, so a subscriber gets its answer (#1085). That
         // completes no turn: a completed turn needs its pane in both reads.
-        return isAbsentServer(error) ? new Map() : null;
+        return (await isAbsentServer(error)) && !signal?.aborted ? new Map() : null;
       }
     },
   };

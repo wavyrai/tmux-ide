@@ -399,6 +399,23 @@ describe
       await says(await greeted(CHAT_LANE_PATH, CHAT_LANE_SUBPROTOCOL), oldChat, "hello");
     });
 
+    it("goes on with the chat while tmux's socket file is made again (#1125)", async () => {
+      const lane = await greeted(CHAT_LANE_PATH, CHAT_LANE_SUBPROTOCOL);
+      const path = tmux("display-message", "-p", "#{socket_path}");
+      const pid = Number(tmux("display-message", "-p", "#{pid}"));
+      rmSync(path);
+      await says(lane, oldChat, "without a file");
+      process.kill(pid, "SIGUSR1");
+      await until("the file", () => existsSync(path));
+      await says(lane, oldChat, "right after");
+      first = await openOnlySession(first.generation);
+      await says(lane, oldChat, "with the new owner");
+      expect(tmux("display-message", "-p", "-t", oldChat.pane, "#{session_name}")).toBe("work");
+      const second = await createChat(first);
+      expect(second.error).toBeUndefined();
+      await says(lane, second.result, "a new chat");
+    });
+
     it("never touches a pane of another server that has the chat pane's id", async () => {
       tmux("kill-server");
       await until("the old server to end", () => {

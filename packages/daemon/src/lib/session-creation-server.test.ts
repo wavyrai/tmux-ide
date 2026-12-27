@@ -6,16 +6,18 @@ const atPath = { executablePath: "/fixture/tmux", socketSelector: { kind: "path"
 type Authority = Parameters<typeof createSessionCreationServer>[0];
 
 function rig(authority: object = named) {
-  const state = { alive: true, waits: 0 };
+  const state = { alive: true, waits: 0, other: false as boolean | null };
   const answer = vi.fn((_args: readonly string[]) => "");
   const fresh = vi.fn((_args: readonly string[]) => "");
+  const isOther = vi.fn(async () => state.other);
   const server = createSessionCreationServer(authority as Authority, {
     alive: () => state.alive,
+    isOther,
     delay: async () => void (state.waits += 1),
     fresh: () => fresh,
   });
   const use = () => server.use({ identity: { pid: "7", startTime: "1" }, run: answer });
-  return { state, answer, fresh, server, use };
+  return { state, answer, fresh, isOther, server, use };
 }
 
 describe("where a new session goes (#1089)", () => {
@@ -57,6 +59,34 @@ describe("where a new session goes (#1089)", () => {
     });
     await expect(r.server.runner()).rejects.toThrow("timed out");
     expect(r.state.waits).toBe(50);
+    r.state.other = null; // Nobody can tell whether it is another process.
+    await expect(r.server.runner()).rejects.toThrow("timed out");
+    expect(r.fresh).not.toHaveBeenCalled();
+  });
+
+  it("goes past a server whose number another process has (#1124)", async () => {
+    const r = rig();
+    r.use();
+    r.state.other = true;
+    expect(await r.server.runner()).toBe(r.answer);
+    expect(r.isOther).not.toHaveBeenCalled();
+    r.answer.mockImplementation(() => {
+      throw new Error("no server running");
+    });
+    expect(await r.server.runner()).toBe(r.fresh);
+    expect(r.state.waits).toBe(0);
+    expect(r.isOther).toHaveBeenCalledTimes(1);
+  });
+
+  it("goes on with the runner that comes for its new socket file (#1125)", async () => {
+    const r = rig();
+    r.use();
+    const next = vi.fn((_args: readonly string[]) => "");
+    r.answer.mockImplementation(() => {
+      queueMicrotask(() => r.server.use({ identity: { pid: "7", startTime: "1" }, run: next }));
+      throw new Error("Unix socket authority changed before use");
+    });
+    expect(await r.server.runner()).toBe(next);
     expect(r.fresh).not.toHaveBeenCalled();
   });
 

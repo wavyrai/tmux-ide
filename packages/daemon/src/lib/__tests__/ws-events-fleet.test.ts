@@ -204,6 +204,7 @@ describe("/ws/events fleet composition invalidation", () => {
     socket.disconnect();
   });
 
+  const ownServer = { pid: "41", startTime: "1" };
   it.each([
     ["is slow", Object.assign(new Error("spawnSync tmux ETIMEDOUT"), { code: "ETIMEDOUT" })],
     ["refuses while its process lives", noServer()],
@@ -212,19 +213,22 @@ describe("/ws/events fleet composition invalidation", () => {
       () => {
         throw failure;
       },
-      { pid: "41", alive: () => true },
+      { server: () => ownServer, alive: () => true, isOther: async () => false },
     );
     const socket = new ProtocolWebSocket();
     expect(await subscribeCatalogs(socket)).toBe(false);
     socket.disconnect();
   });
 
-  it("answers once its own server's process is gone, whatever tmux says", async () => {
+  it.each([
+    ["is gone", { alive: () => false }],
+    ["is another one with its number", { alive: () => true, isOther: async () => true }],
+  ])("answers once its own server's process %s, whatever tmux says", async (_what, process) => {
     setFleetFactsTmuxRunner(
       () => {
         throw new Error("Unix socket authority changed before use");
       },
-      { pid: "41", alive: () => false },
+      { server: () => ownServer, ...process },
     );
     const socket = new ProtocolWebSocket();
     expect(await subscribeCatalogs(socket)).toBe(true);

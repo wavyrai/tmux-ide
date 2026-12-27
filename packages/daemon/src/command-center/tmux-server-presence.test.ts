@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   createSharedFleetFactsReaders,
   DaemonFleetFactsObserver,
@@ -24,18 +24,59 @@ describe("tmux server presence (#1085)", () => {
     ["a timeout", Object.assign(new Error("ETIMEDOUT"), { code: "ETIMEDOUT" }), false],
     ["a cancelled read", new Error("Tmux read cancelled or deadline exceeded"), false],
     ["a missing tmux program", Object.assign(new Error("ENOENT"), { code: "ENOENT" }), false],
-  ])("goes by tmux's words before it knows a server: %s", (_what, error, absent) => {
-    expect(createTmuxServerPresence().absent(error)).toBe(absent);
+  ])("goes by tmux's words before it knows a server: %s", async (_what, error, absent) => {
+    expect(await createTmuxServerPresence().absent(error)).toBe(absent);
   });
 
   it("goes by the process that the last read named", async () => {
     let running = "42";
-    const presence = createTmuxServerPresence({ pid: "41", alive: (pid) => pid === running });
-    expect(presence.absent(new Error("anything"))).toBe(true);
+    const presence = createTmuxServerPresence({ alive: (pid) => pid === running });
     await presence.observe(() => row("42", "idle:1"))([]);
-    expect(presence.absent(failed(refused))).toBe(false);
+    expect(await presence.absent(failed(refused))).toBe(false);
     running = "";
-    expect(presence.absent(new Error("anything"))).toBe(true);
+    expect(await presence.absent(new Error("anything"))).toBe(true);
+  });
+
+  it("goes by the server that the reads go to now", async () => {
+    let server = { pid: "41", startTime: "1" };
+    const presence = createTmuxServerPresence({
+      server: () => server,
+      alive: (pid) => pid === "42",
+      isOther: async () => false,
+    });
+    await presence.observe(() => row("41", "idle:1"))([]);
+    expect(await presence.absent(failed(refused))).toBe(true);
+    server = { pid: "42", startTime: "2" };
+    expect(await presence.absent(failed(refused))).toBe(false);
+  });
+
+  it.each([
+    ["another process has its number", true, true],
+    ["it is slow or frozen", false, false],
+    ["nobody can tell", null, false],
+  ])("a server whose number is in use: %s (#1124)", async (_what, other, absent) => {
+    const server = { pid: "41", startTime: "1" };
+    const isOther = vi.fn(async () => other);
+    const presence = createTmuxServerPresence({ server: () => server, alive: () => true, isOther });
+    await presence.observe(() => row("41", "idle:1"))([]);
+    expect(isOther).not.toHaveBeenCalled();
+    expect(await presence.absent(failed(refused))).toBe(absent);
+    expect(isOther).toHaveBeenCalledExactlyOnceWith(server);
+  });
+
+  it("asks for no answer after its reader gave up", async () => {
+    const cancel = new AbortController();
+    const readers = createSharedFleetFactsReaders(
+      () => {
+        throw failed(refused);
+      },
+      async () => {
+        cancel.abort();
+        return true;
+      },
+    );
+    expect(await readers.readSessions(cancel.signal)).toBeNull();
+    expect(await readers.readAgents()).toEqual(new Map());
   });
 
   it("completes no agent's turn when the server ends and another one starts", async () => {
