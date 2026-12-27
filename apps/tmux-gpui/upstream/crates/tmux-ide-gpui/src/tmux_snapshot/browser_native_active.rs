@@ -241,6 +241,32 @@ pub(super) fn admit_next(
     Some(command)
 }
 
+/// How long a pane choice waits for the one before it. A choice itself is given
+/// up only after 12 s (`tmux_control/intent.rs`); a stream that does not answer
+/// must not keep the user from leaving by choosing another pane.
+const CHOICE_WAIT_MS: u64 = 2_000;
+
+/// The pane choice held back while the one before it is on its way.
+#[derive(Default)]
+pub(super) struct ChoiceWait {
+    since: Option<u64>,
+}
+impl ChoiceWait {
+    /// Whether `next` waits. Past the limit it goes on, and replaces the stream.
+    pub(super) fn holds(
+        &mut self,
+        next: Option<&Command>,
+        active: Option<&Active>,
+        now: u64,
+    ) -> bool {
+        let waits = matches!(next, Some(Command::Pane { id, .. })
+            if active.is_some_and(|a| a.controller.selectable_later(id)));
+        self.since = waits.then(|| self.since.unwrap_or(now));
+        self.since
+            .is_some_and(|since| now < since.saturating_add(CHOICE_WAIT_MS))
+    }
+}
+
 /// One stderr line per stream: how long from its start until the window took
 /// input, and the delivery bytes each pane received until then (card 0 of the
 /// reconnect plan). Pane ids are tmux's own `%N`; nothing else is logged.

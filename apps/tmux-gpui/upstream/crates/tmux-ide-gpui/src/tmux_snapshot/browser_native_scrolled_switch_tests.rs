@@ -5,6 +5,7 @@
 use super::super::*;
 use super::harness::*;
 use crate::tmux_snapshot::keys::Input;
+use std::thread;
 
 const ROUND_TRIPS: [u64; 2] = [0, 300];
 
@@ -144,4 +145,20 @@ fn a_pane_left_right_after_two_quick_scrolls_keeps_its_place() {
         });
         assert_eq!(back.history_offset, place, "round trip {round_trip} ms");
     }
+}
+
+/// The first choice is never answered: the second one waits for it only
+/// briefly, and then replaces the stream.
+#[test]
+fn a_second_choice_does_not_wait_for_a_first_one_without_an_answer() {
+    let mut app = Loop::start();
+    choose(&app, 4, "right");
+    thread::sleep(Duration::from_millis(100));
+    let started = Instant::now();
+    choose(&app, 5, "left");
+    app.until("the stream is replaced", |state| {
+        state.request == 5 && state.status == "Switching window…"
+    });
+    let took = started.elapsed();
+    assert!(took < Duration::from_secs(3), "{took:?}");
 }

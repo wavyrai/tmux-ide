@@ -96,7 +96,8 @@ impl Controller {
         self.beside_selected(pane)
     }
     /// `pane` is in the selected pane's window, and can be chosen only once the
-    /// selection on its way is answered or timed out.
+    /// selection on its way is answered or given up. That can take 12 s: a
+    /// caller that waits needs a limit of its own.
     pub fn selectable_later(&self, pane: &str) -> bool {
         !self.retired && self.pending_selection.is_some() && self.beside_selected(pane).is_some()
     }

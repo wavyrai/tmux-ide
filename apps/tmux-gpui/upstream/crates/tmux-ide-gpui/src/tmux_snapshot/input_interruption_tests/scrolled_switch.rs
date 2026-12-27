@@ -507,3 +507,37 @@ fn a_block_without_a_refused_key_ends_with_a_click_only(cx: &mut TestAppContext)
         assert_eq!(view.input_interrupted, !matches!(by, By::Click), "{by:?}");
     });
 }
+
+/// Choosing the pane that is selected already is not going to another one.
+#[gpui::test]
+fn choosing_the_same_pane_keeps_the_block_of_a_refused_key(cx: &mut TestAppContext) {
+    let (sender, receiver) = mpsc::sync_channel(32);
+    let (view, cx) = cx.add_window_view(|w, cx| make_view(w, cx, sender));
+    receiver.try_iter().for_each(drop);
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            scrolled_up(view);
+            view.replace_text_in_range(None, "refused", window, cx);
+            view.select(Selection::Pane(OLD.into()), window, cx);
+            assert!(view.input_interrupted);
+            view.replace_text_in_range(None, "rest", window, cx);
+            assert_eq!(sent(&receiver).1, vec![]);
+        })
+    });
+}
+
+/// A refused key counts until typing is possible again, not for a later block
+/// that no key caused.
+#[gpui::test]
+fn a_refused_key_is_forgotten_once_typing_was_possible(cx: &mut TestAppContext) {
+    each_way(cx, |by, view, receiver, window, cx| {
+        view.replace_text_in_range(None, "refused", window, cx);
+        assert_eq!(view.pane_notice().as_deref(), Some(HOW_TO_GO_ON), "{by:?}");
+        view.clear_input_latch();
+        view.interrupt_input(cx);
+        assert_eq!(view.pane_notice(), None, "{by:?}");
+        choose(by, view, window, cx);
+        assert_eq!(sent(receiver).0, vec![NEW.to_owned()], "{by:?}");
+        assert_eq!(view.input_interrupted, !matches!(by, By::Click), "{by:?}");
+    });
+}
