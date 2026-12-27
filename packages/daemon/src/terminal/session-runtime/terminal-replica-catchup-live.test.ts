@@ -217,23 +217,6 @@ const cells = (row: TerminalReplicaSnapshot["grid"][number]) => ({
   cells: row.cells.map((cell) => JSON.stringify(cell)),
 });
 
-/**
- * #1142: a link the program did not underline is underlined when its output
- * was parsed, and is not when the row came from our tmux's grid. Until one of
- * them is chosen, the flood's links compare without their underline.
- */
-const withoutLinkUnderline = (
-  row: TerminalReplicaSnapshot["grid"][number],
-): TerminalReplicaSnapshot["grid"][number] =>
-  lineText(row).startsWith("link#")
-    ? {
-        ...row,
-        cells: row.cells.map((cell, at) =>
-          at < 4 ? { ...cell, attributes: cell.attributes & ~8 } : cell,
-        ),
-      }
-    : row;
-
 /** The pane's state equals what a new client reads from tmux. */
 function expectSame(state: TerminalReplicaSnapshot, truth: TerminalReplicaSnapshot): void {
   // Cells, renditions and links too; a row's class depends on how it was read.
@@ -241,11 +224,7 @@ function expectSame(state: TerminalReplicaSnapshot, truth: TerminalReplicaSnapsh
     expect(state[part]).toHaveLength(truth[part].length);
     // A capture prints a tab without its width, so the reference row is a guess.
     const other = state[part].findIndex(
-      (row, at) =>
-        !terminalReplicaRowsEqual(
-          withoutLinkUnderline(row),
-          withoutLinkUnderline(truth[part][at]!),
-        ) && lineText(row) !== TABBED,
+      (row, at) => !terminalReplicaRowsEqual(row, truth[part][at]!) && lineText(row) !== TABBED,
     );
     if (other >= 0)
       expect([part, other, cells(state[part][other]!)]).toEqual([
