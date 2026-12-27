@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
 import { OwnerInteractionObservation } from "./owner-interaction-observation.ts";
@@ -8,6 +8,13 @@ import { InteractionReceiptJournal } from "./interaction-receipt-journal.ts";
 import { InteractionObservationStatusStore } from "./interaction-observation-status.ts";
 import { AuthoredNativeReceiptEnricher } from "./authored-native-receipt-staging.ts";
 import { createAuthoredNativeCommandRunner } from "./authored-native-command-runner.ts";
+import {
+  randomSendText,
+  receivedText,
+  recordedInput,
+  recordInput,
+  SEND_TEXTS,
+} from "./__tests__/send-texts.ts";
 import { createPinnedWorkspaceTmuxRunner } from "./workspace-pane-creation.ts";
 import { WorkspaceMultiplexerAuthority } from "./workspace-multiplexer-verbs.ts";
 import { WorkspaceRegistry } from "./workspace-registry.ts";
@@ -104,7 +111,10 @@ it.skipIf(!binary)(
         source: null,
       };
       executor = new SessionSemanticMutationExecutor({
-        captureInteractionContext: () => context,
+        captureInteractionContext: ({ semanticPaneId }) => ({
+          ...context,
+          destination: { ...context.destination, semanticPaneId },
+        }),
         resolveSession: () => "proof",
         execute: (id, intent, timing, execution) =>
           intent.verb === "workspace.pane.read"
@@ -168,6 +178,27 @@ it.skipIf(!binary)(
       });
       expect(JSON.stringify(journal.read(0))).not.toContain("NATIVE-ONLY-COMPLETION");
       expect(metadataFailures).toEqual([]);
+      // A text with several lines arrives byte for byte.
+      const file = join(dir, "input");
+      const raw = native(
+        ...["new-window", "-d", "-P", "-F", "#{pane_id}", "-t", "proof:"],
+        recordInput(file),
+      ).trim();
+      native("set-option", "-p", "-t", raw, "@tmux_ide_pane_id", "pane.raw");
+      await vi.waitFor(() => expect(statSync(file).size).toBe(0), 5_000);
+      for (const submit of [true, false])
+        for (const [name, text] of [
+          ...Object.entries(SEND_TEXTS).filter(([name]) => name !== "only quotes"),
+          ...Array.from({ length: 30 }, (_, seed) => [`random ${seed}`, randomSendText(seed + 1)]),
+        ] as [string, string][]) {
+          const from = statSync(file).size;
+          const count = dispatched.length;
+          const plan = { ...send, semanticPaneId: "pane.raw", text, submit };
+          await executor.submit(randomUUID(), plan, { origin: "sdk" });
+          expect(dispatched.length).toBe(count + 1);
+          const expected = receivedText(text, submit);
+          expect(await recordedInput(file, from, expected), name).toBe(expected);
+        }
       // A paste can succeed before a user hook deletes the pane. Enter must fail,
       // the semantic operation stays rejected, and replay never dispatches it again.
       native("set-hook", "-g", "after-paste-buffer", `kill-pane -t ${pane}`);
@@ -196,5 +227,5 @@ it.skipIf(!binary)(
       rmSync(dir, { recursive: true, force: true });
     }
   },
-  15000,
+  30_000,
 );

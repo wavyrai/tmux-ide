@@ -33916,6 +33916,19 @@ var init_canonical_split_mutation = __esm({
   }
 });
 
+// packages/daemon/src/lib/tmux-argument.ts
+function tmuxArgument(value) {
+  if (!/[\r\n]/u.test(value)) return shellEscape(value);
+  const escaped = value.replace(/["\\$~]/gu, "\\$&").replaceAll("\n", "\\n").replaceAll("\r", "\\r");
+  return `"${escaped}"`;
+}
+var init_tmux_argument = __esm({
+  "packages/daemon/src/lib/tmux-argument.ts"() {
+    "use strict";
+    init_shell();
+  }
+});
+
 // packages/daemon/src/lib/native-operation-command.ts
 import { z as z107 } from "zod";
 function supportsNativeSessionGuard(session) {
@@ -33942,7 +33955,7 @@ function nativeOperationWrapperArgs(operationId, commands3, serverEpoch, target,
         throw new Error("Invalid native operation argument");
       bytes2 += Buffer.byteLength(arg, "utf8");
       if (bytes2 > MAX_BODY_BYTES) throw new Error("Native operation command limit exceeded");
-      return shellEscape(arg);
+      return tmuxArgument(arg);
     });
     return words.join(" ");
   }).join(" ; ");
@@ -33964,7 +33977,7 @@ var init_native_operation_command = __esm({
   "packages/daemon/src/lib/native-operation-command.ts"() {
     "use strict";
     init_src2();
-    init_shell();
+    init_tmux_argument();
     MAX_COMMAND_ARGUMENTS2 = 512;
     MAX_COMMANDS = 64;
     MAX_BODY_BYTES = 262144;
@@ -41681,7 +41694,7 @@ function fenceNativeTmuxCommand(args, expected) {
   }
   if (firstCommand === args.length) throw new Error("Missing tmux command");
   const condition = `#{&&:#{==:#{pid},${pid}},#{==:#{start_time},${startTime}}}`;
-  const command4 = args.slice(firstCommand).map((arg) => arg === ";" ? ";" : shellEscape(arg)).join(" ");
+  const command4 = args.slice(firstCommand).map((arg) => arg === ";" ? ";" : tmuxArgument(arg)).join(" ");
   const refusal2 = `tmux-server-stale.${randomUUID22()}`;
   return {
     argv: [...globalFlags, "if-shell", "-F", condition, command4, `display-message -p '${refusal2}'`],
@@ -41715,7 +41728,7 @@ var init_tmux_server_generation_runner = __esm({
   "packages/daemon/src/lib/tmux-server-generation-runner.ts"() {
     "use strict";
     init_workspace_pane_creation2();
-    init_shell();
+    init_tmux_argument();
   }
 });
 
@@ -43911,7 +43924,7 @@ function createTmuxSessionMutationFence() {
           `=${selected.name}:`,
           "-F",
           `#{&&:#{==:#{session_id},${selected.id}},#{==:#{session_created},${selected.created}}}`,
-          args.map((arg) => arg === ";" ? ";" : shellEscape(arg)).join(" "),
+          args.map((arg) => arg === ";" ? ";" : tmuxArgument(arg)).join(" "),
           `display-message -p '${sentinel}'`
         ]);
         if (output.trim() === sentinel)
@@ -43940,7 +43953,7 @@ var init_tmux_session_mutation_fence = __esm({
     "use strict";
     init_src2();
     init_live_session_identity();
-    init_shell();
+    init_tmux_argument();
   }
 });
 
@@ -45135,7 +45148,7 @@ function createNativeTmuxSessionOpener(options) {
       assertOpen();
       const sentinel = `tmux-session-stale.${randomUUID25()}`;
       const condition = `#{&&:#{&&:#{==:#{session_id},${nativeSessionId}},#{==:#{session_created},${created}}},${sessionNameIs(name)}}`;
-      const command4 = args.map((arg) => arg === ";" ? ";" : shellEscape(arg)).join(" ");
+      const command4 = args.map((arg) => arg === ";" ? ";" : tmuxArgument(arg)).join(" ");
       const stale = `display-message -p '${sentinel}'`;
       const output = await options.run(
         ["if-shell", "-t", nativeSessionId, "-F", condition, command4, stale],
@@ -45220,7 +45233,7 @@ var init_tmux_server_session_open = __esm({
     init_discovery();
     init_workspace_promotion2();
     init_chrome_front_door();
-    init_shell();
+    init_tmux_argument();
   }
 });
 
