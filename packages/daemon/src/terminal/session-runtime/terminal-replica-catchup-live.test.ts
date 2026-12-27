@@ -349,9 +349,10 @@ describe.skipIf(!hasTmux)("a pane that skips to tmux's state", () => {
 
   // tmux 3.7's server can die when a pane respawns while a control client reads
   // its flood; it does so with a bare `tmux -C` client too, and 3.8a does not.
+  // The letter releases have it as well (#1136), so all of 3.7 is left out.
   it.each([
     ["resizes", false],
-    ...(version === "tmux 3.7" ? [] : [["resizes and a respawn", true] as const]),
+    ...(version.startsWith("tmux 3.7") ? [] : [["resizes and a respawn", true] as const]),
   ] as const)(
     "ends in tmux's state after %s in the middle of a flood",
     async (_name, respawn) => {
