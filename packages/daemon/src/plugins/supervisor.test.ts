@@ -443,7 +443,8 @@ describe("PluginSupervisor", () => {
       heartbeatTimeoutMs: 200,
       restartDelayMs: () => 3_600_000,
       onLog: (entry) => {
-        if (/watchdog/u.test(entry.message)) killedAt = looks;
+        // The message reads the clock once more, for its own time.
+        if (/watchdog/u.test(entry.message)) killedAt = looks - 1;
       },
       // Every look comes 10 ms late, so 20 of its 30 ms are the host's silence.
       now: () => {
