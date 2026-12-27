@@ -237,12 +237,20 @@ impl Notice {
     }
 }
 
+/// A request, named so that no other is taken for it. Every chat numbers its
+/// own from 1, and a pane can go from one chat to another.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Asked {
+    pub chat: String,
+    pub number: u64,
+}
+
 /// A permission the agent waits on. Only the inline card answers it
 /// (#895 decision 1).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Permission {
     /// Which request this is: two that read alike are still two.
-    pub key: u64,
+    pub key: Asked,
     /// "Claude Code wants to run a command".
     pub title: String,
     /// The command or path, verbatim.

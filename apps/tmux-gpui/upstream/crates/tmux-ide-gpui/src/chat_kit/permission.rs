@@ -104,7 +104,10 @@ pub(crate) fn card(card: Card, handlers: Handlers, theme: &Look) -> Div {
     let body = theme
         .outlined(div())
         // Its own per request, so the next command opens at its first line.
-        .id(("chat-permission-body", permission.key))
+        .id(SharedString::from(format!(
+            "chat-permission-body:{}:{}",
+            permission.key.chat, permission.key.number
+        )))
         .debug_selector(|| "chat-permission-body".into())
         .when_some(room, |body, room| {
             body.max_h((room - px(beside)).max(px(COMMAND_MIN)))

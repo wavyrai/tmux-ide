@@ -8,7 +8,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 use super::conn::{Conn, Lane, Spawn};
 use crate::chat_kit::{
-    model::{Answer, Item, Link, Machine, SendKind},
+    model::{Answer, Asked, Item, Link, Machine, SendKind},
     pane::{ChatPane, Event},
 };
 use gpui::{
@@ -553,11 +553,11 @@ fn the_panes_events_go_out_as_commands(cx: &mut TestAppContext) {
     assert!(prompt["clientMsgId"].is_string(), "{prompt}");
     assert_eq!(command(&mut chats, Event::Stop), json!({"type":"cancel"}));
     assert_eq!(
-        command(&mut chats, Event::Answer(1, Answer::Allow)),
+        command(&mut chats, Event::Answer(request(1), Answer::Allow)),
         json!({"type":"answer","key":"p1","optionId":"allow"})
     );
     assert_eq!(
-        command(&mut chats, Event::Answer(1, Answer::Deny)),
+        command(&mut chats, Event::Answer(request(1), Answer::Deny)),
         json!({"type":"answer","key":"p1","optionId":"reject"})
     );
     assert_eq!(command(&mut chats, Event::Resume), json!({"type":"resume"}));
@@ -574,8 +574,15 @@ fn the_panes_events_go_out_as_commands(cx: &mut TestAppContext) {
     // Nor has an answer to a request that is not the one waiting.
     chats
         .conn
-        .handle(&chat_id(), &Event::Answer(2, Answer::Allow));
+        .handle(&chat_id(), &Event::Answer(request(2), Answer::Allow));
     peer.quiet("an answer to another request sends nothing");
+}
+
+fn request(number: u64) -> Asked {
+    Asked {
+        chat: chat_id().as_str().to_owned(),
+        number,
+    }
 }
 
 /// The lane drops: the pane says the machine is away and hides the answers.
@@ -618,7 +625,7 @@ fn a_dropped_lane_comes_back_from_the_last_seq(cx: &mut TestAppContext) {
     assert!(cx.update(|_, cx| !pane.read(cx).view_model().answers_shown()));
     chats
         .conn
-        .handle(&chat_id(), &Event::Answer(1, Answer::Allow));
+        .handle(&chat_id(), &Event::Answer(request(1), Answer::Allow));
     chats.conn.handle(&chat_id(), &Event::Stop);
     assert_eq!(
         second.recv("the cancel")["command"],

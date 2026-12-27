@@ -510,7 +510,7 @@ fn the_next_long_command_opens_at_its_first_line(cx: &mut TestAppContext) {
         "the first was scrolled"
     );
     let mut next = vm;
-    next.permission.as_mut().unwrap().key += 1;
+    next.permission.as_mut().unwrap().key.number += 1;
     window.update(|_, cx| pane.update(cx, |pane, cx| pane.set_view_model(next, cx)));
     for _ in 0..3 {
         window.update(|window, cx| window.draw(cx).clear(cx));
