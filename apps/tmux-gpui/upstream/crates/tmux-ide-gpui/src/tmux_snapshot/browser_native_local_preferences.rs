@@ -218,6 +218,14 @@ impl Local {
                 | Command::NativeEditorOpen { .. }
                 | Command::NativeHistory { .. }
         );
+        if (foreground && !matches!(command, Command::NativeHistory { .. }))
+            || matches!(
+                command,
+                Command::FleetPreference { .. } | Command::Machines { .. }
+            )
+        {
+            self.drop_places()?;
+        }
         if !foreground {
             return Ok(());
         }

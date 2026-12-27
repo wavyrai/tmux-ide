@@ -218,7 +218,7 @@ pub(super) fn handoff(port: u16) -> Handoff {
     )
     .unwrap()
         + 30_000;
-    Handoff::parse(&serde_json::to_vec(&json!({"descriptor":{"protocolVersion":2,"webSocketUrl":format!("ws://127.0.0.1:{port}/v2/terminal/pane-streams/redeem"),"subprotocol":tmux_stream::SUBPROTOCOL,"redemptionTicket":format!("ps2_{}","a".repeat(43)),"daemonInstanceId":GEN,"requestId":ID,"expiresAt":expires,"panes":["left","right"],"effectiveViewerMode":"interactive"},"origin":"http://127.0.0.1:4000","hostClientId":"native.test","workspaceName":"workspace","selectedPane":"left"})).unwrap()).unwrap()
+    Handoff::parse(&serde_json::to_vec(&json!({"descriptor":{"protocolVersion":2,"webSocketUrl":format!("ws://127.0.0.1:{port}/v2/terminal/pane-streams/redeem"),"subprotocol":tmux_stream::SUBPROTOCOL,"redemptionTicket":format!("ps2_{}","a".repeat(43)),"daemonInstanceId":GEN,"requestId":ID,"expiresAt":expires,"panes":["left","right"],"effectiveViewerMode":"interactive"},"origin":"http://127.0.0.1:4000","hostClientId":"native.test","workspaceName":"workspace","selectedPane":"left","serverScope":{"serverId":format!("tmux-server.{}","a".repeat(32)),"generation":GEN}})).unwrap()).unwrap()
 }
 
 /// The terminal loop on a scripted stream, with input ready in the
@@ -237,6 +237,8 @@ pub(super) struct Loop {
     pub(super) refreshes: Arc<AtomicU64>,
     /// How many owner operations (a new window, a new agent) the loop sent.
     pub(super) owner_actions: Arc<AtomicU64>,
+    /// How many times the loop let the window go Home.
+    pub(super) homes: Arc<AtomicU64>,
 }
 /// A scripted daemon on a fresh loopback port.
 pub(super) fn listen(seen: &mpsc::Sender<Value>, script: Script) -> u16 {
@@ -292,6 +294,8 @@ impl Loop {
         let refreshed = refreshes.clone();
         let owner_actions = Arc::new(AtomicU64::new(0));
         let owned = owner_actions.clone();
+        let homes = Arc::new(AtomicU64::new(0));
+        let went_home = homes.clone();
         let bridge = start_events(Default::default(), receiver, true, move || {
             move |command| {
                 if matches!(command, Command::NativeTerminalRefresh { .. }) {
@@ -299,6 +303,9 @@ impl Loop {
                 }
                 if matches!(command, Command::NativeOwnerAction { .. }) {
                     owned.fetch_add(1, Ordering::SeqCst);
+                }
+                if matches!(command, Command::Home { .. }) {
+                    went_home.fetch_add(1, Ordering::SeqCst);
                 }
                 if let Command::Presence { revision, .. } = command {
                     presence.store(revision, Ordering::SeqCst);
@@ -320,6 +327,7 @@ impl Loop {
             passed_on,
             refreshes,
             owner_actions,
+            homes,
         };
         running.until("input ready", |state| state.input_ready);
         running

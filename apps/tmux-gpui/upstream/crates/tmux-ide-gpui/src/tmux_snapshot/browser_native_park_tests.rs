@@ -60,6 +60,7 @@ fn start() -> (Loop, Arc<Mutex<Asked>>) {
         passed_on: Arc::new(AtomicU64::new(0)),
         refreshes: Arc::new(AtomicU64::new(0)),
         owner_actions: Arc::new(AtomicU64::new(0)),
+        homes: Default::default(),
     };
     app.until("input ready", |state| state.input_ready);
     (app, asked)

@@ -44,6 +44,8 @@ mod catalog;
 mod commands;
 #[path = "browser_native_local_editor.rs"]
 mod editor;
+#[path = "browser_native_local_history.rs"]
+mod history;
 #[path = "browser_native_local_creation.rs"]
 mod local_creation;
 #[path = "browser_native_local_navigation.rs"]
@@ -99,6 +101,8 @@ struct Local {
     state: State,
     targets: BTreeMap<String, Target>,
     stage: Option<Stage>,
+    /// The newest place to save or find, until `stage` is free.
+    waiting_history: Option<Stage>,
     submitted: bool,
     /// #806: the notice for the window chosen at open, until its route.
     window_notice: Option<&'static str>,
@@ -265,6 +269,7 @@ fn generation(
         },
         targets: BTreeMap::new(),
         stage: Some(Stage::Servers),
+        waiting_history: None,
         submitted: false,
         window_notice: None,
         active: None,
@@ -730,6 +735,7 @@ impl Local {
                 }
             }
         }
+        self.start_waiting_history();
         if let Some(response) = self.split.poll(self.active.as_ref())? {
             self.emit(Incoming::Split(response))?;
         }
@@ -896,51 +902,6 @@ impl Local {
             }
         }
         Ok(())
-    }
-    fn history(
-        &mut self,
-        id: String,
-        request: u64,
-        operation_id: u64,
-        body: String,
-    ) -> Result<(), Error> {
-        let validated = (|| {
-            let route = self
-                .active
-                .as_ref()
-                .filter(|r| r.id == id && r.request == request)
-                .ok_or(herdr_client::tmux_daemon::Error::Retired)?;
-            let body = herdr_client::tmux_history::AnchorRequest::parse(body.as_bytes())
-                .map_err(herdr_client::tmux_daemon::Error::History)?;
-            let identity = body.identity();
-            if self.stage.is_some()
-                || body.live_session_id() != route.target.live
-                || identity.0 != route.workspace
-                || identity.2 != route.target.scope.generation
-                || self.state.selected_pane.as_deref() != Some(identity.1)
-            {
-                return Err(herdr_client::tmux_daemon::Error::Retired);
-            }
-            Ok((route.target.scope.clone(), body))
-        })();
-        match validated {
-            Ok((scope, body)) => {
-                self.stage = Some(Stage::History {
-                    scope,
-                    id,
-                    request,
-                    operation_id,
-                    body,
-                });
-                Ok(())
-            }
-            Err(error) => self.emit(Incoming::History(Response::from_native(
-                id,
-                request,
-                operation_id,
-                Err(error),
-            ))),
-        }
     }
 }
 

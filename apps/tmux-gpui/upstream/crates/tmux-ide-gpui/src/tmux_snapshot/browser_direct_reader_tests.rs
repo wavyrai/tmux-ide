@@ -463,3 +463,39 @@ fn a_row_that_never_loads_ends_in_time_while_a_full_history_drops_rows() {
         assert_eq!(r.p.history_offset(), 0);
     }
 }
+/// The app keeps the newest place waiting while an older request runs (#1000).
+#[test]
+fn history_that_arrives_while_the_newest_place_waits_keeps_the_row() {
+    let mut r = Reader::scrolled(5);
+    let running = r.capture();
+    r.p.scroll(Scroll::Wheel(3));
+    let waiting = r.capture();
+    assert_eq!(r.top(), "110");
+    r.shows(output(50, 120, 0), 2, 1);
+    assert_eq!(r.top(), "110");
+    // The running request's answer is about an older place, or it failed.
+    r.p.fail_history(&running.ticket, 2);
+    assert_eq!(r.top(), "110");
+    r.captured(&waiting, 3);
+    let resolve = r.resolve();
+    r.resolved(&resolve, 2, 60, 4);
+    r.shows(output(50, 120, 0), 2, 5);
+    assert_eq!(r.top(), "110");
+    assert!(r.p.history_offset() > 0);
+}
+#[test]
+fn a_place_that_waited_does_not_bring_back_a_reader_who_went_live() {
+    let mut r = Reader::scrolled(8);
+    let waiting = r.capture();
+    r.p.scroll(Scroll::End);
+    assert!(!r.p.complete_history(
+        &waiting.ticket,
+        Some(AnchorResult::Captured {
+            token: HISTORY_TOKEN.into()
+        }),
+        1
+    ));
+    assert!(r.p.history_token().is_none());
+    r.shows(output(50, 120, 0), 2, 2);
+    assert_eq!((r.top().as_str(), r.p.history_offset()), ("118", 0));
+}

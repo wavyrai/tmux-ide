@@ -46,6 +46,7 @@ fn fixture() -> Local {
         },
         targets: BTreeMap::new(),
         stage: None,
+        waiting_history: None,
         submitted: false,
         window_notice: None,
         active: Some(route),
