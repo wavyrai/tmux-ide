@@ -1044,7 +1044,7 @@ async function runPackedGoldenJourney(installedCli, initialOwner) {
         "if-shell",
         "-F",
         "#{==:#{session_name},_tmux-ide-app}",
-        "if-shell -F '#{client_last_session}' 'switch-client -l' 'detach-client'",
+        "if-shell -F '#{!=:#{client_last_session},}' 'switch-client -l' 'detach-client'",
         "send-keys C-q",
       ]);
       if (binding.status !== 0)
