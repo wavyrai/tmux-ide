@@ -151,7 +151,10 @@ pub(super) fn worded_button(
                 })),
         ),
     };
-    framed(base, id, label, hint, style)
+    framed(base, id, label, hint, style).children(super::design::text_probe(
+        move || format!("control-glyph-{id}"),
+        icon.path(),
+    ))
 }
 
 /// A dialog's button: its words and no icon (#1028).

@@ -107,11 +107,15 @@ impl SnapshotView {
         let machine = crate::notifications::safe_text(machine, 160);
         let button = self.remote_next().cloned().map(|next| {
             let (label, says) = words(&next, &machine);
+            let icon = match next {
+                Next::New { .. } => controls::Icon::Plus,
+                Next::Again { .. } => controls::Icon::Refresh,
+            };
             controls::worded_button(
                 "home-remote-session",
                 Some(label.into()),
                 says.into(),
-                controls::Icon::Plus,
+                icon,
                 controls::ButtonStyle::Primary,
                 &palette,
             )
