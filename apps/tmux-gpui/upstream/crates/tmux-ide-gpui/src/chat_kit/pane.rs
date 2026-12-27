@@ -6,6 +6,7 @@
 use super::{
     composer::{self, Attachment},
     header,
+    in_view::InView,
     keys::{self, PermissionKey},
     model::{self, Answer, Install, Item, Primary, SendKind, ViewModel},
     not_installed, permission,
@@ -47,8 +48,8 @@ pub(crate) struct ChatPane {
     /// "Always allow" ticked on the waiting permission.
     always: bool,
     more_open: bool,
-    /// The last request whose card was drawn: only that one can be answered.
-    on_screen: Rc<Cell<Option<u64>>>,
+    /// Whether the waiting card has been in view long enough for a key.
+    in_view: InView,
     menu_open: bool,
     /// Whether the pane was narrower than 620 px when it last painted.
     compact: Rc<Cell<bool>>,
@@ -112,7 +113,7 @@ impl ChatPane {
             attachments: Vec::new(),
             always: false,
             more_open: false,
-            on_screen: Rc::default(),
+            in_view: InView::default(),
             menu_open: false,
             compact: Rc::default(),
             narrow: Rc::default(),
@@ -274,12 +275,9 @@ impl ChatPane {
         }
     }
 
-    pub(crate) fn answer(&mut self, answer: Answer, cx: &mut Context<Self>) {
-        let Some(request) = self.vm.permission.as_ref().map(|p| p.key) else {
-            return;
-        };
-        // What was pressed was pressed on the card on screen.
-        if !self.vm.answers_shown() || self.on_screen.get() != Some(request) {
+    /// The answer to the request with this key, while it is the one waiting.
+    fn answer(&mut self, request: u64, answer: Answer, cx: &mut Context<Self>) {
+        if !self.vm.answers_shown() || self.waiting() != Some(request) {
             return;
         }
         self.more_open = false;
@@ -287,9 +285,35 @@ impl ChatPane {
         cx.notify();
     }
 
+    fn waiting(&self) -> Option<u64> {
+        self.vm.permission.as_ref().map(|p| p.key)
+    }
+
+    /// The waiting request, if a key may answer it now: its card has been in
+    /// view for a moment, and the key is not one held since before. A press
+    /// on a card out of view brings it there instead.
+    fn answerable(&mut self, held: bool, cx: &mut Context<Self>) -> Option<u64> {
+        let request = self.waiting().filter(|_| !held)?;
+        if !self.in_view.shows(request) {
+            self.list.set_follow_mode(FollowMode::Tail);
+            cx.notify();
+        }
+        self.in_view
+            .read(request, cx.background_executor().now())
+            .then_some(request)
+    }
+
+    /// Return in the message box. While a request waits, sending denies it,
+    /// so the key must be one that may answer.
+    fn send_key(&mut self, held: bool, cx: &mut Context<Self>) {
+        let denies = self.vm.send_kind(self.draft_empty(cx)) == Some(SendKind::DenyAndRedirect);
+        if !held && (!denies || self.answerable(held, cx).is_some()) {
+            self.send(cx);
+        }
+    }
+
     /// Cmd+Return and Cmd+Backspace on a waiting permission. Returns whether
-    /// the key was its. A held key's repeats answer nothing: the key may have
-    /// gone down for an earlier request.
+    /// the key was its, also when it answered nothing.
     pub(crate) fn permission_key(
         &mut self,
         key: PermissionKey,
@@ -298,8 +322,8 @@ impl ChatPane {
     ) -> bool {
         match keys::permission_answer(key, self.vm.answers_shown(), self.always) {
             Some(answer) => {
-                if !held {
-                    self.answer(answer, cx);
+                if let Some(request) = self.answerable(held, cx) {
+                    self.answer(request, answer, cx);
                 }
                 true
             }
@@ -345,6 +369,7 @@ impl ChatPane {
         let theme = self.theme(cx);
         let away = self.vm.away().then_some(self.vm.machine.name.as_str());
         let held = self.vm.answers_held();
+        let key = request.key;
         let this = cx.entity();
         let handlers = permission::Handlers {
             toggle_always: Rc::new({
@@ -367,18 +392,13 @@ impl ChatPane {
                 }
             }),
             answer: Rc::new(move |answer, _, cx| {
-                this.update(cx, |pane, cx| pane.answer(answer, cx));
+                this.update(cx, |pane, cx| pane.answer(key, answer, cx));
             }),
         };
-        let (on_screen, key) = (self.on_screen.clone(), request.key);
         div()
             .pb(px(12.))
             .relative()
-            .child(
-                canvas(move |_, _, _| on_screen.set(Some(key)), |_, _, _, _| {})
-                    .absolute()
-                    .size_full(),
-            )
+            .child(self.in_view.card(key))
             .child(permission::card(
                 permission::Card {
                     permission: &request,
@@ -621,10 +641,7 @@ impl Render for ChatPane {
                 }),
             )
             .capture_action(cx.listener(|pane, _: &input::InsertNewline, window, cx| {
-                // Sending denies a waiting request, so a held key sends nothing.
-                if !window.key_is_held() {
-                    pane.send(cx);
-                }
+                pane.send_key(window.key_is_held(), cx);
                 cx.stop_propagation();
             }))
             .capture_action(cx.listener(Self::paste))
@@ -636,6 +653,7 @@ impl Render for ChatPane {
             .children(banner)
             .child(body)
             .children(composer)
+            .child(self.in_view.frame())
             .child(
                 canvas(
                     move |bounds, _, cx| {

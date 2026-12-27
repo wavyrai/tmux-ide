@@ -1,7 +1,7 @@
 //! The pane in a test window: its main button, the permission keys, the
 //! 620 px fold and picture paste.
 use crate::chat_kit::{
-    composer, fixtures,
+    composer, fixtures, in_view,
     model::{Answer, SendKind, ViewModel},
     pane::ChatPane,
     pane::Event,
@@ -39,6 +39,7 @@ fn open(
         field.focus_handle(cx).is_focused(window)
     });
     assert!(focused, "the composer's field has the keys");
+    cx.executor().advance_clock(in_view::READ);
     (pane, events, cx)
 }
 
@@ -296,6 +297,7 @@ fn always_allow_is_unticked_for_the_next_permission(cx: &mut TestAppContext) {
     let set = |cx: &mut VisualTestContext, vm: ViewModel| {
         cx.update(|_, cx| pane.update(cx, |pane, cx| pane.set_view_model(vm, cx)));
         draw(cx);
+        cx.executor().advance_clock(in_view::READ);
     };
     tick(cx);
     let mut next = fixtures::state(2);

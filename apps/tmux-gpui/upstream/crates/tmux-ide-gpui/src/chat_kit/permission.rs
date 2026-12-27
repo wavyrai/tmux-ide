@@ -231,6 +231,7 @@ fn answers(
         )
         .child(
             style::button("chat-permission-allow", Button::Primary, "Allow", theme)
+                .debug_selector(|| "chat-permission-allow".into())
                 .child(style::kbd("⌘↩", theme.on_solid))
                 .on_click(move |_, window, cx| allow(allow_answer.clone(), window, cx)),
         );
