@@ -84,7 +84,8 @@ fn every_theme_frosts_only_where_its_tiers_hold() {
     for (name, theme) in catalog_themes() {
         match frost(&theme) {
             Some(alpha) => {
-                assert!((0.6..=0.94).contains(&alpha), "{name}: {alpha}");
+                let densest = if theme.app.is_some() { 0.98 } else { 0.94 };
+                assert!((0.6..=densest).contains(&alpha), "{name}: {alpha}");
                 assert!(tiers_at(&theme, Some(alpha)).levels >= 2, "{name}");
                 assert!(palette(&theme).vibrancy, "{name}");
             }
@@ -137,7 +138,7 @@ fn the_frost_is_the_lightest_that_holds() {
 }
 
 /// Known values: Linen and Linen Dark frost at 0.93 and 0.89 with three
-/// tiers; Nord frosts with two tiers only, at 0.91; Neutral at the densest.
+/// tiers; Nord frosts with two tiers only, at 0.91; Neutral is denser than the search allows.
 #[test]
 fn known_themes_frost_where_measured() {
     use crate::tmux_snapshot::design::frost;
@@ -145,8 +146,8 @@ fn known_themes_frost_where_measured() {
     assert_eq!(at("linen"), (Some(0.93), 3));
     assert_eq!(at("linen-dark"), (Some(0.89), 3));
     assert_eq!(at("nord"), (Some(0.91), 2));
-    assert_eq!(at("neutral"), (Some(0.94), 3));
-    assert_eq!(at("neutral-dark"), (Some(0.94), 3));
+    assert_eq!(at("neutral"), (Some(0.98), 3));
+    assert_eq!(at("neutral-dark"), (Some(0.98), 3));
 }
 
 /// The search starts at 0.60 and falls back to two tiers: black ink on a

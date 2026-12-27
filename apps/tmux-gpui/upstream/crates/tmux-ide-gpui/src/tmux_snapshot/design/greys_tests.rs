@@ -208,11 +208,37 @@ fn the_bubble_and_the_permission_card_stand_out_and_their_text_reads() {
     check(misses);
 }
 
-/// Deleting and closing stay red.
+/// Deleting and closing stay red, as the button is drawn.
 #[test]
 fn a_destructive_button_stays_red() {
+    use crate::tmux_snapshot::controls::{ButtonStyle, text_button};
+    use gpui::Styled as _;
     for (name, theme) in themes() {
-        let red = gpui::Rgba::from(palette(&theme).danger_strong);
+        let mut button = text_button("delete", "Delete", "", ButtonStyle::Destructive, &theme);
+        let fill = match button.style().background.clone() {
+            Some(gpui::Fill::Color(fill)) => fill.as_solid(),
+            None => None,
+        };
+        let red = gpui::Rgba::from(fill.unwrap_or_else(|| panic!("{name}: no fill")));
         assert!(red.r > 2. * red.g && red.r > 2. * red.b, "{name}: {red:?}");
+    }
+}
+
+/// The approved look (#1076): Neutral's sidebar is darker than its panes,
+/// whatever desktop shows through it, and close to the grey it names.
+#[test]
+fn neutrals_sidebar_is_darker_than_its_panes_on_any_desktop() {
+    for dark in [true, false] {
+        let theme = neutral(dark);
+        let bezel = palette(&theme);
+        assert!(bezel.vibrancy);
+        let light = |color: u32| crate::contrast::luminance(color);
+        for desktop in design::DESKTOPS {
+            let sidebar = pack(flatten(bezel.vibrancy_tint(), rgb(desktop).into()));
+            println!("sidebar {dark} over {desktop:06x}: {sidebar:06x}");
+            assert!(light(sidebar) < light(theme.background), "{sidebar:06x}");
+            let away = (sidebar & 0xff).abs_diff(theme.surface & 0xff);
+            assert!(away <= 6, "{sidebar:06x} for {:06x}", theme.surface);
+        }
     }
 }

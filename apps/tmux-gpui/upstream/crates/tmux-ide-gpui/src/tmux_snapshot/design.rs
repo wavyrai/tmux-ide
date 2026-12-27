@@ -176,6 +176,8 @@ pub(crate) const DESKTOPS: [u32; 2] = [0xffffff, 0x000000];
 /// The lightest frost the search starts from, and the densest it allows.
 const FROST_FROM: u32 = 60;
 const FROST_TO: u32 = 94;
+/// Neutral's (#1076): its sidebar stays darker than its panes on any desktop.
+const FROST_NAMED: f32 = 0.98;
 
 /// The frost's coverage, per theme and the same rule in light and dark: the
 /// lowest alpha at which the three ink tiers hold (muted at 4.6:1, text at
@@ -183,12 +185,10 @@ const FROST_TO: u32 = 94;
 /// one of [`DESKTOPS`]. Where no alpha up to 0.94 gives three, the tiers
 /// collapse to two and the search runs again; where muted still can't read
 /// over the worst desktop, `None`: that theme runs opaque, glass off.
-///
-/// A preset that names its inks (#1076) has the densest frost: a lighter one
-/// moves its quiet text up into its second text.
+/// A preset that names its greys has [`FROST_NAMED`].
 pub(crate) fn frost(theme: &Theme) -> Option<f32> {
     if theme.app.is_some() {
-        return Some(FROST_TO as f32 / 100.);
+        return Some(FROST_NAMED);
     }
     thread_local! {
         static CACHE: std::cell::RefCell<Vec<(super::ink::ChromeKey, Option<f32>)>> =
@@ -341,6 +341,7 @@ pub(crate) fn ink_probe(key: impl Fn() -> String + 'static) -> Option<AnyElement
                     }
                 },
             )
+            .absolute()
             .size_0()
             .into_any_element(),
         )
