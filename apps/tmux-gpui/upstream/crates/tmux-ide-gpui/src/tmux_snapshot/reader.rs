@@ -8,6 +8,7 @@
 //!   routes, locally and over SSH alike (`browser_native_local_reader.rs`).
 //! - Remote images are never fetched and raw HTML stays text ([`policy`]).
 //! - Links open the system browser for http and https only ([`ReaderLinks`]).
+use crate::typography::{self, Typeset as _};
 use bezel_markdown::Doc;
 use std::sync::Arc;
 
@@ -86,7 +87,7 @@ impl bezel_markdown::Links for ReaderLinks {
                 .border_1()
                 .border_color(theme.border)
                 .text_color(theme.text)
-                .text_xs()
+                .typeset(typography::SMALL)
                 .child(text)
                 .into_any_element(),
         )
