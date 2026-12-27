@@ -363,7 +363,8 @@ fn every_refusal_says_so_and_offers_a_new_session() {
         home.lists(&[]);
         assert_eq!(home.notice(), words);
         assert_ne!(home.clicked().operation_id, request.operation_id);
-        assert!(home.shown().is_none(), "the old words stay");
+        assert!(home.shown().unwrap().busy);
+        assert_eq!(home.notice(), "Creating a session on Build…");
     }
 }
 #[test]

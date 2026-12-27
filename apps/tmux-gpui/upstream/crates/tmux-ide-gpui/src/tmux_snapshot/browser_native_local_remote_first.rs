@@ -72,9 +72,19 @@ impl Local {
             gate.action = None;
             None
         };
-        (next.is_some() || gate.notice.is_some()).then(|| RemoteSession {
+        let busy = matches!(
+            self.stage,
+            Some(Stage::RemoteCreate(_) | Stage::RemoteCatalog { .. })
+        );
+        let notice = if busy {
+            Some(format!("Creating a session on {}…", self.machine_label))
+        } else {
+            gate.notice.clone()
+        };
+        (next.is_some() || notice.is_some()).then(|| RemoteSession {
             machine: self.machine_label.clone(),
-            notice: gate.notice.clone(),
+            busy,
+            notice,
             next,
         })
     }

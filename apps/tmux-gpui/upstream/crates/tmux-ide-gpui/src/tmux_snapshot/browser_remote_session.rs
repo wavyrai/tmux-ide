@@ -5,6 +5,8 @@
 pub(crate) struct RemoteSession {
     /// The machine the session starts on, by the name the person gave it.
     pub machine: String,
+    /// A click is under way; the notice says so.
+    pub busy: bool,
     /// How the last click went, unless its session opened.
     pub notice: Option<String>,
     pub next: Option<Next>,
