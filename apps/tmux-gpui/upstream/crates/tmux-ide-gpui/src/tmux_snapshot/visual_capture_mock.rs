@@ -18,10 +18,11 @@ fn pane(id: &str, window: &str, name: &str, label: &str, source: &str) -> Result
     }))?)
 }
 
-fn favicon(letter: &str, fill: &str) -> serde_json::Value {
+/// A project's letter on a grey square (#1076): colour is left to status.
+fn favicon(letter: &str) -> serde_json::Value {
     use base64::{Engine as _, engine::general_purpose::STANDARD};
     let svg = format!(
-        r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><rect width="16" height="16" rx="4" fill="{fill}"/><text x="8" y="12" font-size="10" font-family="Helvetica" font-weight="700" text-anchor="middle" fill="#fff">{letter}</text></svg>"##
+        r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><rect width="16" height="16" rx="4" fill="#8a8a87" fill-opacity="0.25"/><text x="8" y="12" font-size="10" font-family="Helvetica" font-weight="700" text-anchor="middle" fill="#8a8a87">{letter}</text></svg>"##
     );
     serde_json::json!({"mime": "image/svg+xml", "data": STANDARD.encode(svg)})
 }
@@ -46,8 +47,8 @@ pub(super) fn with_mock_fleet(mut state: browser::State) -> Result<browser::Stat
             "servers": [{"id": "default", "label": "default", "state": "online",
                 "generation": SCOPE, "selection": "33333333-3333-4333-8333-333333333333"}],
             "sessions": [
-                session("fleet-a", "tmux-ide", "session-a", 4, true, Some(favicon("T", "#2f6f5e"))),
-                session("fleet-b", "sfora", "session-b", 5, false, Some(favicon("S", "#3b5fa8"))),
+                session("fleet-a", "tmux-ide", "session-a", 4, true, Some(favicon("T"))),
+                session("fleet-b", "sfora", "session-b", 5, false, Some(favicon("S"))),
                 session("fleet-c", "bezel", "session-c", 6, false, None),
                 session("fleet-d", "notes", "session-d", 7, false, None),
             ]
@@ -467,43 +468,25 @@ pub(super) fn with_mock_home(mut state: browser::State) -> Result<browser::State
                n: u128,
                fav: bool,
                active: bool,
-               icon: Option<(&str, &str)>| {
+               icon: Option<&str>| {
         let mut s = serde_json::json!({"id": format!("m-{name}"), "name": name, "paneCount": p,
             "windowCount": w, "lastActivity": now - ago, "favoriteAction": token(100 + n),
             "serverId": "default", "sessionId": format!("${n}"), "selection": token(200 + n),
             "favorite": fav, "active": active});
-        if let Some((letter, fill)) = icon {
-            s["favicon"] = favicon(letter, fill);
+        if let Some(letter) = icon {
+            s["favicon"] = favicon(letter);
         }
         s
     };
     let local = vec![
-        row("tmux-ide", 2, 4, 5, 1, true, true, Some(("T", "#2f6f5e"))),
+        row("tmux-ide", 2, 4, 5, 1, true, true, Some("T")),
         row("notes", 1, 2, 3 * 3600, 2, false, false, None),
     ];
     let spark = vec![
-        row("sfora", 1, 2, 60, 10, true, false, Some(("S", "#3b5fa8"))),
+        row("sfora", 1, 2, 60, 10, true, false, Some("S")),
         row("bezel", 1, 2, 8 * 60, 11, false, false, None),
-        row(
-            "api",
-            2,
-            4,
-            25 * 60,
-            12,
-            false,
-            false,
-            Some(("A", "#b0632e")),
-        ),
-        row(
-            "growth",
-            1,
-            1,
-            3600,
-            13,
-            false,
-            false,
-            Some(("G", "#5b8a3a")),
-        ),
+        row("api", 2, 4, 25 * 60, 12, false, false, Some("A")),
+        row("growth", 1, 1, 3600, 13, false, false, Some("G")),
         row("infra", 2, 3, 26 * 3600, 14, false, false, None),
         row("docs", 1, 1, 30 * 3600, 15, false, false, None),
         row("scratch", 1, 1, 8 * 86_400, 16, false, false, None),
