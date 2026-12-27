@@ -82329,15 +82329,19 @@ function paneStreamCloseForRetirement(retirement) {
     return PANE_STREAM_DAEMON_SHUTDOWN_CLOSE;
   return retirement === "generation-restart" ? PANE_STREAM_DAEMON_RESTARTING_CLOSE : PANE_STREAM_OWNER_RETIRED_CLOSE;
 }
+function semanticIntentRefusalCode(reason2) {
+  if (reason2 === "mutation_unverified") return "intent-timed-out";
+  return SEMANTIC_INTENT_REFUSAL_CODES.has(reason2) ? reason2 : "stream-unavailable";
+}
 function semanticBackendRefusal(error) {
   let candidate = error;
   for (let depth = 0; depth < 3; depth += 1) {
     if (!candidate || typeof candidate !== "object") return null;
-    if ("code" in candidate && candidate.code === "mutation_unverified")
-      return "mutation_unverified";
     const context = "context" in candidate ? candidate.context : null;
     const reason2 = context && typeof context === "object" && "reason" in context ? context.reason : null;
     if (typeof reason2 === "string" && SEMANTIC_BACKEND_REFUSALS.has(reason2)) return reason2;
+    if ("code" in candidate && candidate.code === "mutation_unverified")
+      return "mutation_unverified";
     candidate = "cause" in candidate ? candidate.cause : null;
   }
   return null;
@@ -82487,7 +82491,7 @@ function manyPaneAtOpen(descriptor, panes, currentWindow) {
     ])
   );
 }
-var PANE_STREAM_MAX_REDEMPTION_BYTES, PANE_STREAM_MAX_CONTROL_BYTES, PANE_STREAM_DAEMON_SHUTDOWN_CLOSE, PANE_STREAM_OWNER_RETIRED_CLOSE, PANE_STREAM_DAEMON_RESTARTING_CLOSE, PANE_STREAM_MAX_REDEMPTION_MS, WS_OPEN3, CANONICAL_KEY_INPUT_FRAME_PREFIX, CANONICAL_TEXT_INPUT_FRAME_PREFIX, SEMANTIC_BACKEND_REFUSALS, TYPE_FIRST_INPUT_FRAME_PREFIX, TicketPattern3, BindingIdSchemaZ4, PaneStreamAdmissionError, PaneStreamAdmissionCoordinator, PreAuthAdmission2, PANE_STREAM_TOPOLOGY_SETTLE_MS, PANE_STREAM_OPEN_RETRY_DELAYS_MS, PANE_STREAM_DEFERRED_PANE_RETRY_DELAYS_MS, PANE_STREAM_PANE_REOPEN_DELAYS_MS, PANE_STREAM_PANE_BACKLOG_DEADLINE_MS, PANE_REOPEN_STREAK_RESET_MS, PANE_STREAM_OWNERSHIP_WAIT_MS, PANE_STREAM_OWNERSHIP_HELD_FRAMES, GRAPHICS_MAX_QUEUED_DIGESTS, GRAPHICS_SEND_WINDOW_BYTES, PaneStreamLiveConnection;
+var PANE_STREAM_MAX_REDEMPTION_BYTES, PANE_STREAM_MAX_CONTROL_BYTES, PANE_STREAM_DAEMON_SHUTDOWN_CLOSE, PANE_STREAM_OWNER_RETIRED_CLOSE, PANE_STREAM_DAEMON_RESTARTING_CLOSE, PANE_STREAM_MAX_REDEMPTION_MS, WS_OPEN3, CANONICAL_KEY_INPUT_FRAME_PREFIX, CANONICAL_TEXT_INPUT_FRAME_PREFIX, SEMANTIC_BACKEND_REFUSALS, SEMANTIC_INTENT_REFUSAL_CODES, TYPE_FIRST_INPUT_FRAME_PREFIX, TicketPattern3, BindingIdSchemaZ4, PaneStreamAdmissionError, PaneStreamAdmissionCoordinator, PreAuthAdmission2, PANE_STREAM_TOPOLOGY_SETTLE_MS, PANE_STREAM_OPEN_RETRY_DELAYS_MS, PANE_STREAM_DEFERRED_PANE_RETRY_DELAYS_MS, PANE_STREAM_PANE_REOPEN_DELAYS_MS, PANE_STREAM_PANE_BACKLOG_DEADLINE_MS, PANE_REOPEN_STREAK_RESET_MS, PANE_STREAM_OWNERSHIP_WAIT_MS, PANE_STREAM_OWNERSHIP_HELD_FRAMES, GRAPHICS_MAX_QUEUED_DIGESTS, GRAPHICS_SEND_WINDOW_BYTES, PaneStreamLiveConnection;
 var init_pane_stream_websocket = __esm({
   "packages/daemon/src/terminal/pane-stream/pane-stream-websocket.ts"() {
     "use strict";
@@ -82528,6 +82532,20 @@ var init_pane_stream_websocket = __esm({
       "pane_inventory_not_ready",
       "pane_identity_changed_before_select",
       "pane_not_active"
+    ]);
+    SEMANTIC_INTENT_REFUSAL_CODES = /* @__PURE__ */ new Set([
+      "controller-conflict",
+      "controller-target-unavailable",
+      "stale-controller-lease",
+      "invalid-client-capability",
+      "invalid-source-pane-binding",
+      "intent-session-mismatch",
+      "intent-rejected",
+      "intent-timed-out",
+      "pane_inventory_not_ready",
+      "pane_identity_changed_before_select",
+      "pane_not_active",
+      "stream-unavailable"
     ]);
     TYPE_FIRST_INPUT_FRAME_PREFIX = Buffer.from('{"type":"input",', "utf8");
     TicketPattern3 = /^ps2_[A-Za-z0-9_-]{43}$/u;
@@ -85422,25 +85440,13 @@ var init_pane_stream_websocket = __esm({
         }).catch((error) => {
           const backendRefusal = semanticBackendRefusal(error);
           const rawCode = backendRefusal ?? (error && typeof error === "object" && "code" in error ? String(error.code) : error && typeof error === "object" && "outcome" in error ? `intent-${String(error.outcome)}` : "stream-unavailable");
-          const code2 = [
-            "controller-conflict",
-            "controller-target-unavailable",
-            "stale-controller-lease",
-            "invalid-client-capability",
-            "invalid-source-pane-binding",
-            "intent-session-mismatch",
-            "intent-rejected",
-            "intent-timed-out",
-            "pane_inventory_not_ready",
-            "pane_identity_changed_before_select",
-            "pane_not_active",
-            "mutation_unverified"
-          ].includes(rawCode) ? rawCode : "stream-unavailable";
+          const code2 = semanticIntentRefusalCode(rawCode);
           logger.info("pane-stream", "intent rejected", {
             session: this.#descriptor.sessionName,
             clientId: this.#clientId,
             verb: intent.verb,
-            code: code2
+            code: code2,
+            ...rawCode === "mutation_unverified" ? { reason: rawCode } : {}
           });
           this.#sendFrame(null, {
             type: "semantic-intent-ack",
@@ -85448,7 +85454,7 @@ var init_pane_stream_websocket = __esm({
             outcome: {
               status: "rejected",
               code: code2,
-              message: code2 === "mutation_unverified" ? "Mutation outcome is uncertain; do not retry with a new operation ID." : error instanceof Error ? error.message.slice(0, 512) : "Semantic intent failed"
+              message: rawCode === "mutation_unverified" ? "Mutation outcome is uncertain; do not retry with a new operation ID." : error instanceof Error && error.message.slice(0, 512) || "Semantic intent failed"
             }
           });
         });
