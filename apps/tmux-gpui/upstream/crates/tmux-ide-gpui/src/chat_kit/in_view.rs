@@ -86,8 +86,9 @@ impl InView {
     }
 
     /// Comes after the transcript, once per frame: the frame is laid out, so
-    /// whether it shows a card is known.
-    pub(crate) fn frame(&self) -> impl IntoElement + use<> {
+    /// whether it shows a card is known. `menu`: this frame draws the pane's
+    /// own menu, which can lie over the card as well.
+    pub(crate) fn frame(&self, menu: bool) -> impl IntoElement + use<> {
         let Self {
             drawn,
             seen,
@@ -101,7 +102,7 @@ impl InView {
             });
             let now = cx.background_executor().now();
             let before = seen.take();
-            let drawn = drawn.take().filter(|_| !covered.get());
+            let drawn = drawn.take().filter(|_| !menu && !covered.get());
             *seen.borrow_mut() = drawn.map(|(key, start)| {
                 let before = before.filter(|before| before.key == key);
                 Seen {

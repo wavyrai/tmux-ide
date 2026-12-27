@@ -725,7 +725,7 @@ impl Render for ChatPane {
             .children(banner)
             .child(body)
             .children(composer)
-            .child(self.in_view.frame())
+            .child(self.in_view.frame(menu_open))
             .child(
                 canvas(
                     move |bounds, _, cx| {
