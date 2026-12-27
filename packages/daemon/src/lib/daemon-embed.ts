@@ -156,6 +156,7 @@ import { WorkspaceOpenAuthority } from "./workspace-open.ts";
 import { WorkspacePromotionAuthority } from "./workspace-promotion.ts";
 import { WorkspaceOpenHandoffCoordinator } from "./workspace-open-handoff.ts";
 import { FleetLifecycleAuthority } from "./fleet-lifecycle-authority.ts";
+import { createSessionCreationServer } from "./session-creation-server.ts";
 import { AppWindowMutationAuthority } from "./app-window-mutation.ts";
 import { WorkspaceMultiplexerAuthority } from "./workspace-multiplexer-verbs.ts";
 import { replaceOtherUpdater } from "./chrome-updater-owner.ts";
@@ -1297,6 +1298,7 @@ async function startEmbeddedDaemonGeneration(
   } else {
     claim = acquireCanonicalDaemonClaim(claimIntent);
   }
+  let startedChats: { dispose(): Promise<void> } | null = null;
   try {
     // After the claim, so only the one owner rewrites the settings.
     retireRemoteAccessSetting();
@@ -1478,6 +1480,7 @@ async function startEmbeddedDaemonGeneration(
       ...(opts.chatPlaceholderCli && { cli: opts.chatPlaceholderCli }),
       log: (message) => logger.warn("chat", message),
     });
+    startedChats = chatRuntime;
     const workspaceOpen = new WorkspaceOpenAuthority({
       daemonInstanceId: instanceId,
       registry: workspaceRegistry,
@@ -1492,19 +1495,34 @@ async function startEmbeddedDaemonGeneration(
     });
     if (opts.restoreTmuxWorkspaces) {
       for (const workspace of workspaceRegistry.list()) {
-        await workspacePromotion.promote({
-          expectedDaemonInstanceId: instanceId,
-          operationId: randomUUID(),
-          intent: { sessionId: fleetSessionIdForName(workspace.sessionName) },
-        });
+        try {
+          await workspacePromotion.promote({
+            expectedDaemonInstanceId: instanceId,
+            operationId: randomUUID(),
+            intent: { sessionId: fleetSessionIdForName(workspace.sessionName) },
+          });
+        } catch (error) {
+          // It can close while the daemon starts. Opening one admits it again.
+          logger.warn("daemon-lifecycle", "a session could not be restored at startup", {
+            workspace: workspace.name,
+            error: error instanceof Error ? error.message.slice(0, 200) : String(error),
+          });
+        }
       }
     }
+    const sessionCreationServer = createSessionCreationServer(tmuxAuthority);
+    if (initialNativeServerIdentity)
+      sessionCreationServer.use({
+        identity: initialNativeServerIdentity,
+        run: nativeGenerationTmuxRunner,
+      });
     const fleetLifecycle = new FleetLifecycleAuthority({
       daemonInstanceId: instanceId,
       productVersion,
       startedAt,
       registry: workspaceRegistry,
       runTmux: nativeGenerationTmuxRunner,
+      sessionServer: () => sessionCreationServer.runner(),
       readFleet: () => readAdoptedFleet(workspaceRegistry, catalogTmuxRunner),
     });
     const appWindowMutation = new AppWindowMutationAuthority({
@@ -1634,6 +1652,8 @@ async function startEmbeddedDaemonGeneration(
     const stopProgress = createStopProgress();
     let localImages: LocalImageOwner | undefined;
     let serverOwners: Awaited<ReturnType<typeof createEmbeddedTmuxServerOwners>> | null = null;
+    /** An embedder that never asks whether tmux was replaced restarts nothing. */
+    let replacementWatched = false;
     let defaultFleetScope: TmuxServerScope | null = null;
     let defaultEditorContextRetired = false;
     const defaultDiagnosticsLifetime = new AbortController();
@@ -2094,13 +2114,19 @@ async function startEmbeddedDaemonGeneration(
             instanceId,
           );
         },
-        onDefaultServerOwner: ({ tmux, workspaceRegistry: discovered }) =>
+        replacementWatched: () => replacementWatched,
+        onSweep: () => {
+          if (sessionCreationServer.ownGone()) chatRuntime?.serverEnded();
+        },
+        onDefaultServerOwner: ({ tmux, workspaceRegistry: discovered }) => {
+          sessionCreationServer.use(tmux);
           chatRuntime?.useServer({
             identity: chatServerIdentity(tmux.identity),
             run: tmux.run,
             runAsync: (args) => tmux.runAsync(args),
             workspaces: { get: (name) => discovered.get(name) ?? workspaceRegistry.get(name) },
-          }),
+          });
+        },
         localImages,
         environmentId,
         onDefaultScope: async (scope) => {
@@ -2811,15 +2837,14 @@ async function startEmbeddedDaemonGeneration(
 
     const handle: EmbeddedDaemonHandle = {
       tmuxAuthorityReplaced: async () => {
-        if (serverOwners?.defaultRetired) return false;
+        replacementWatched = true;
+        // Retired for good, unless its server only ended: then the next one restarts.
+        const retired = () => serverOwners?.defaultRetired && !serverOwners.newServerRestarts();
+        if (retired()) return false;
         const replaced = await tmuxAuthorityReplaced();
         // A native server replacement cannot restart unrelated server owners.
         // Legacy default-only callers retain the established restart adapter.
-        if (
-          replaced &&
-          serverOwners &&
-          (serverOwners.owners.list().length > 1 || serverOwners.defaultRetired)
-        ) {
+        if (replaced && serverOwners && (serverOwners.owners.list().length > 1 || retired())) {
           await serverOwners.owners.refresh();
           return false;
         }
@@ -2974,6 +2999,8 @@ async function startEmbeddedDaemonGeneration(
 
     return handle;
   } catch (error) {
+    // Its socket would keep the next start in this process without chats.
+    await startedChats?.dispose().catch(() => undefined);
     releaseCanonicalDaemonClaim(claim);
     throw error;
   }

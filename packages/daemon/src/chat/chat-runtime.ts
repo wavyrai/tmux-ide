@@ -56,7 +56,7 @@ export interface ChatTmuxServer {
   readonly workspaces?: ChatWorkspaces;
 }
 
-/** The server in use now. Null until the first one: the daemon can start before tmux. */
+/** The server in use now. Null before the first one, and after one ended without a next one. */
 interface ServerSlot {
   current: ChatTmuxServer | null;
 }
@@ -378,6 +378,25 @@ export class ChatRuntime implements ChatPaneBackend {
       this.server.current = next;
       return;
     }
+    this.letChatsGo();
+    this.server.current = next;
+    for (const { session, pane } of takeUpPanes(this.options, this.panes, this.bindings)) {
+      this.stamps.start(session, pane);
+    }
+  }
+
+  /**
+   * The daemon's tmux server ended and there is no other one yet. Its chats
+   * ended with their panes. Only for a server whose process is gone: one that
+   * is slow, or lost its socket file, still has the panes.
+   */
+  serverEnded(): void {
+    if (this.disposed) return;
+    this.letChatsGo();
+    this.server.current = null;
+  }
+
+  private letChatsGo(): void {
     const log = this.options.log ?? (() => {});
     for (const chatId of this.panes.trackedChats()) {
       this.panes.untrack(chatId);
@@ -386,10 +405,6 @@ export class ChatRuntime implements ChatPaneBackend {
       void this.service.close(chatId).catch((error: unknown) => {
         log(`chat ${chatId}: close after its tmux server went away failed: ${String(error)}`);
       });
-    }
-    this.server.current = next;
-    for (const { session, pane } of takeUpPanes(this.options, this.panes, this.bindings)) {
-      this.stamps.start(session, pane);
     }
   }
 

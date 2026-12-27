@@ -84,6 +84,10 @@ export async function createEmbeddedTmuxServerOwners(options: {
   readonly onDefaultServerOwner?: (
     owner: Pick<BuiltTmuxServerOwner, "tmux" | "workspaceRegistry">,
   ) => void;
+  /** Runs with every sweep, whatever the owners do. */
+  readonly onSweep?: () => void;
+  /** Whether the embedder watches for a new default server, to restart the generation. */
+  readonly replacementWatched?: () => boolean;
 }) {
   const path = join(options.stateDirectory, "tmux-servers.json");
   const persisted = readTmuxServerRegistrations(path);
@@ -148,6 +152,12 @@ export async function createEmbeddedTmuxServerOwners(options: {
   let builtForDefault: BuiltTmuxServerOwner | null = null;
   let defaultRetired = false;
   let defaultAdopted = false;
+  /** The adopted default server is the only one, so the next one restarts the generation. */
+  const newServerRestarts = (): boolean =>
+    defaultAdopted &&
+    builtForDefault === null &&
+    owners.list().length <= 1 &&
+    options.replacementWatched?.() === true;
   const retireDefault = async (retirement?: TmuxServerOwnerRetirement) => {
     if (defaultRetired) return;
     defaultRetired = true;
@@ -169,6 +179,7 @@ export async function createEmbeddedTmuxServerOwners(options: {
     selectorSocketRefuses: (selector) =>
       unixSocketRefusesConnections(tmuxSelectorSocketPath(selector)),
     serverProcessReplaced: tmuxServerProcessReplaced,
+    newServerRestarts,
     onEvent: (event) => {
       logTmuxServerOwnersEvent(event);
       if (
@@ -281,8 +292,17 @@ export async function createEmbeddedTmuxServerOwners(options: {
   // Read routes no longer check liveness, so this does. While the adopted
   // default is the only server, its replacement belongs to the embedder's
   // restart adapter (tmuxAuthorityReplaced), which rebuilds the generation.
+  // With that adapter, the sweep only says when the server is gone (#1089).
   const sweepTimer = setInterval(() => {
-    if (defaultAdopted && !defaultRetired && owners.list().length <= 1) return;
+    try {
+      options.onSweep?.();
+    } catch (error) {
+      logger.warn("tmux-server-owners", "the embedder's part of a sweep failed", {
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+    if (defaultAdopted && !defaultRetired && owners.list().length <= 1 && !newServerRestarts())
+      return;
     void owners.sweep().catch(() => undefined);
   }, OWNER_SWEEP_INTERVAL_MS);
   sweepTimer.unref?.();
@@ -332,5 +352,6 @@ export async function createEmbeddedTmuxServerOwners(options: {
     get defaultRetired() {
       return defaultRetired;
     },
+    newServerRestarts,
   };
 }

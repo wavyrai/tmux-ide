@@ -203,6 +203,13 @@ export interface TmuxServerOwnersOptions<T extends DisposableTmuxServerOwner> {
   readonly selectorSocketRefuses?: (
     selector: TmuxServerRegistration["selector"],
   ) => Promise<boolean>;
+  /**
+   * True while a new server on this selector restarts the whole daemon
+   * generation (#1089). Then nothing is built or replaced here: the owner only
+   * goes offline, and only once its server's process no longer exists. A slow
+   * or frozen server, or one whose socket file was deleted, has its process.
+   */
+  readonly newServerRestarts?: (registration: TmuxServerRegistration) => boolean;
   readonly onEvent?: (event: TmuxServerOwnersEvent) => void;
   readonly now?: () => number;
   readonly delay?: (milliseconds: number) => Promise<void>;
@@ -319,8 +326,10 @@ export class TmuxServerOwners<T extends DisposableTmuxServerOwner> {
   #hasCheapEvidence(entry: Entry<T>): boolean {
     const current = entry.observation;
     if (!entry.owner || !current) return false;
-    if (!current.valid()) return true;
-    const pid = current.nativeServerIdentity?.pid;
+    return !current.valid() || this.#processGone(current);
+  }
+  #processGone(observation: TmuxServerObservation): boolean {
+    const pid = observation.nativeServerIdentity?.pid;
     return pid !== undefined && !(this.options.serverProcessAlive ?? processAlive)(pid);
   }
   async #refresh(
@@ -328,6 +337,11 @@ export class TmuxServerOwners<T extends DisposableTmuxServerOwner> {
     observed?: TmuxServerProbeResult,
     pass: { readonly confirming?: boolean; readonly respectBackoff?: boolean } = {},
   ): Promise<void> {
+    if (this.options.newServerRestarts?.(entry.registration)) {
+      if (entry.owner && entry.observation && this.#processGone(entry.observation))
+        await this.#retire(entry, "server-process-gone");
+      return;
+    }
     if (!entry.owner && pass.respectBackoff) {
       if (this.#now() < entry.nextCreateAt) return;
       let refuses = false;

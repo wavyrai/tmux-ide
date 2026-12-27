@@ -27134,7 +27134,7 @@ function daemonServerProofPending(error) {
 async function assertServerIntent(deps2, info, identity4, intent) {
   if (!intent) return;
   let proof = deps2.serverProof(intent);
-  for (let attempt = 0; attempt < 2 && info.tmuxServerProofVersion === 1 && (!identity4.tmuxServerProof || !proof); attempt += 1) {
+  for (let attempt = 0; attempt < 2 && info.tmuxServerProofVersion === 1 && (!identity4.tmuxServerProof || !proof || identity4.tmuxServerProof.kind !== proof.kind); attempt += 1) {
     await deps2.sleep(100);
     const refreshed = await deps2.identity(info, void 0, true);
     if (refreshed) {
@@ -43427,6 +43427,7 @@ var init_fleet_lifecycle_authority = __esm({
       #startedAt;
       #registry;
       #runTmux;
+      #sessionServer;
       #ensureChromeUpdater;
       #readFleet;
       #operations = /* @__PURE__ */ new Map();
@@ -43438,6 +43439,7 @@ var init_fleet_lifecycle_authority = __esm({
         this.#registry = options.registry;
         this.#ensureChromeUpdater = options.ensureChromeUpdater ?? true;
         this.#runTmux = options.runTmux;
+        this.#sessionServer = options.sessionServer ?? (async () => options.runTmux);
         this.#readFleet = options.readFleet ?? (() => readAdoptedFleet(this.#registry));
       }
       createSession(operationId, generation, input) {
@@ -43453,6 +43455,7 @@ var init_fleet_lifecycle_authority = __esm({
         const existing = this.#registry.list().find(
           (workspace) => workspace.name === identity4.workspaceName || workspace.sessionName === identity4.sessionName
         );
+        let run = await this.#sessionServer();
         if (existing) {
           let existingCwd;
           try {
@@ -43469,8 +43472,8 @@ var init_fleet_lifecycle_authority = __esm({
               "The requested session identity is already registered for another directory."
             );
           try {
-            this.#runTmux(["has-session", "-t", `=${existing.sessionName}`]);
-            prepareTmuxTruecolorEnvironment(this.#runTmux, existing.sessionName);
+            run(["has-session", "-t", `=${existing.sessionName}`]);
+            prepareTmuxTruecolorEnvironment(run, existing.sessionName);
             const result3 = {
               operationId,
               daemonInstanceId: this.#daemonInstanceId,
@@ -43487,7 +43490,7 @@ var init_fleet_lifecycle_authority = __esm({
         let created = false;
         let liveSessionId;
         try {
-          const createdId = this.#runTmux([
+          const newSession = [
             "new-session",
             "-d",
             "-P",
@@ -43501,16 +43504,25 @@ var init_fleet_lifecycle_authority = __esm({
             "-c",
             cwd,
             TMUX_TRUECOLOR_INTERACTIVE_SHELL_COMMAND
-          ]);
+          ];
+          let createdId;
+          try {
+            createdId = run(newSession);
+          } catch (error) {
+            const next = await this.#sessionServer().catch(() => run);
+            if (next === run) throw error;
+            run = next;
+            createdId = run(newSession);
+          }
           const [serverPid, sessionId, sessionCreated] = createdId.trim().split("	");
           if (serverPid && /^\d+$/u.test(serverPid) && sessionId && /^\$\d+$/u.test(sessionId) && sessionCreated && /^\d+$/u.test(sessionCreated))
             liveSessionId = liveSessionIdForNativeIdentity(serverPid, sessionId, sessionCreated);
           created = true;
-          prepareTmuxTruecolorEnvironment(this.#runTmux, identity4.sessionName);
-          this.#runTmux(["set-environment", "-t", identity4.sessionName, "TMUX_IDE", "1"]);
-          this.#runTmux(adoptMarkArgv(identity4.sessionName));
+          prepareTmuxTruecolorEnvironment(run, identity4.sessionName);
+          run(["set-environment", "-t", identity4.sessionName, "TMUX_IDE", "1"]);
+          run(adoptMarkArgv(identity4.sessionName));
           if (this.#ensureChromeUpdater) {
-            this.#runTmux(startUpdaterArgv());
+            run(startUpdaterArgv());
           }
           if (!existing)
             this.#registry.add({
@@ -43525,7 +43537,7 @@ var init_fleet_lifecycle_authority = __esm({
         } catch (error) {
           if (created)
             try {
-              this.#runTmux(["kill-session", "-t", identity4.sessionName]);
+              run(["kill-session", "-t", identity4.sessionName]);
             } catch {
             }
           throw error;
@@ -87848,11 +87860,18 @@ var init_tmux_server_owners = __esm({
       #hasCheapEvidence(entry) {
         const current = entry.observation;
         if (!entry.owner || !current) return false;
-        if (!current.valid()) return true;
-        const pid = current.nativeServerIdentity?.pid;
+        return !current.valid() || this.#processGone(current);
+      }
+      #processGone(observation2) {
+        const pid = observation2.nativeServerIdentity?.pid;
         return pid !== void 0 && !(this.options.serverProcessAlive ?? processAlive3)(pid);
       }
       async #refresh(entry, observed, pass = {}) {
+        if (this.options.newServerRestarts?.(entry.registration)) {
+          if (entry.owner && entry.observation && this.#processGone(entry.observation))
+            await this.#retire(entry, "server-process-gone");
+          return;
+        }
         if (!entry.owner && pass.respectBackoff) {
           if (this.#now() < entry.nextCreateAt) return;
           let refuses = false;
@@ -88721,6 +88740,7 @@ async function createEmbeddedTmuxServerOwners(options) {
   let builtForDefault = null;
   let defaultRetired = false;
   let defaultAdopted = false;
+  const newServerRestarts = () => defaultAdopted && builtForDefault === null && owners.list().length <= 1 && options.replacementWatched?.() === true;
   const retireDefault = async (retirement) => {
     if (defaultRetired) return;
     defaultRetired = true;
@@ -88741,6 +88761,7 @@ async function createEmbeddedTmuxServerOwners(options) {
     serverSocketPresent: tmuxServerSocketPresent,
     selectorSocketRefuses: (selector) => unixSocketRefusesConnections(tmuxSelectorSocketPath(selector)),
     serverProcessReplaced: tmuxServerProcessReplaced,
+    newServerRestarts,
     onEvent: (event) => {
       logTmuxServerOwnersEvent(event);
       if (event.type === "owner-created" && builtForDefault !== null && builtForDefault.generation === event.generation) {
@@ -88833,7 +88854,15 @@ async function createEmbeddedTmuxServerOwners(options) {
       socket.end("HTTP/1.1 410 Gone\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
   };
   const sweepTimer = setInterval(() => {
-    if (defaultAdopted && !defaultRetired && owners.list().length <= 1) return;
+    try {
+      options.onSweep?.();
+    } catch (error) {
+      logger.warn("tmux-server-owners", "the embedder's part of a sweep failed", {
+        error: error instanceof Error ? error.message : String(error)
+      });
+    }
+    if (defaultAdopted && !defaultRetired && owners.list().length <= 1 && !newServerRestarts())
+      return;
     void owners.sweep().catch(() => void 0);
   }, OWNER_SWEEP_INTERVAL_MS);
   sweepTimer.unref?.();
@@ -88882,7 +88911,8 @@ async function createEmbeddedTmuxServerOwners(options) {
     /** Legacy default routes remain bound to their original authority; never retarget. */
     get defaultRetired() {
       return defaultRetired;
-    }
+    },
+    newServerRestarts
   };
 }
 var DEFAULT_SERVER_STARTUP_PROBE_ATTEMPTS, OWNER_SWEEP_INTERVAL_MS;
@@ -95094,6 +95124,61 @@ var init_workspace_open_handoff2 = __esm({
         this.#expiredTokens.clear();
       }
     };
+  }
+});
+
+// packages/daemon/src/lib/session-creation-server.ts
+function processAlive4(pid) {
+  try {
+    process.kill(Number(pid), 0);
+    return true;
+  } catch (error) {
+    return error.code !== "ESRCH";
+  }
+}
+function createSessionCreationServer(authority2, options = {}) {
+  const alive = options.alive ?? processAlive4;
+  const delay5 = options.delay ?? ((milliseconds) => new Promise((resolve47) => setTimeout(resolve47, milliseconds)));
+  const fresh = options.fresh ?? (() => createPinnedWorkspaceTmuxRunner({ ...authority2 }));
+  let own = null;
+  return {
+    /** The daemon's own server, each time it has another one. */
+    use(server) {
+      own = server;
+    },
+    /**
+     * Whether the process of the daemon's own server is gone. Slow, frozen or
+     * without its socket file, a server still has its process and its panes.
+     */
+    ownGone() {
+      return own !== null && !alive(own.identity.pid);
+    },
+    /** For one creation; every command of it reaches the same server. */
+    async runner() {
+      const server = own;
+      if (!server) return fresh();
+      if (alive(server.identity.pid)) {
+        try {
+          server.run(["display-message", "-p", ""]);
+          return server.run;
+        } catch (error) {
+          for (let waited = 0; alive(server.identity.pid); waited += ENDING_POLL_MS) {
+            if (waited >= ENDING_WAIT_MS) throw error;
+            await delay5(ENDING_POLL_MS);
+          }
+        }
+      }
+      return authority2.socketSelector.kind === "name" ? fresh() : server.run;
+    }
+  };
+}
+var ENDING_WAIT_MS, ENDING_POLL_MS;
+var init_session_creation_server = __esm({
+  "packages/daemon/src/lib/session-creation-server.ts"() {
+    "use strict";
+    init_workspace_pane_creation2();
+    ENDING_WAIT_MS = 1e3;
+    ENDING_POLL_MS = 20;
   }
 });
 
@@ -101549,6 +101634,23 @@ var init_chat_runtime = __esm({
           this.server.current = next;
           return;
         }
+        this.letChatsGo();
+        this.server.current = next;
+        for (const { session, pane } of takeUpPanes(this.options, this.panes, this.bindings)) {
+          this.stamps.start(session, pane);
+        }
+      }
+      /**
+       * The daemon's tmux server ended and there is no other one yet. Its chats
+       * ended with their panes. Only for a server whose process is gone: one that
+       * is slow, or lost its socket file, still has the panes.
+       */
+      serverEnded() {
+        if (this.disposed) return;
+        this.letChatsGo();
+        this.server.current = null;
+      }
+      letChatsGo() {
         const log = this.options.log ?? (() => {
         });
         for (const chatId of this.panes.trackedChats()) {
@@ -101558,10 +101660,6 @@ var init_chat_runtime = __esm({
           void this.service.close(chatId).catch((error) => {
             log(`chat ${chatId}: close after its tmux server went away failed: ${String(error)}`);
           });
-        }
-        this.server.current = next;
-        for (const { session, pane } of takeUpPanes(this.options, this.panes, this.bindings)) {
-          this.stamps.start(session, pane);
         }
       }
       /** Starts a chat and splits its placeholder pane. A pane that can't be made closes the chat. */
@@ -114278,6 +114376,7 @@ async function startEmbeddedDaemonGeneration(opts) {
   } else {
     claim = acquireCanonicalDaemonClaim(claimIntent);
   }
+  let startedChats = null;
   try {
     retireRemoteAccessSetting();
     const existingCanonical = inspectCanonicalDaemonInfo();
@@ -114406,6 +114505,7 @@ async function startEmbeddedDaemonGeneration(opts) {
       ...opts.chatPlaceholderCli && { cli: opts.chatPlaceholderCli },
       log: (message2) => logger.warn("chat", message2)
     });
+    startedChats = chatRuntime;
     const workspaceOpen = new WorkspaceOpenAuthority({
       daemonInstanceId: instanceId,
       registry: workspaceRegistry,
@@ -114420,19 +114520,33 @@ async function startEmbeddedDaemonGeneration(opts) {
     });
     if (opts.restoreTmuxWorkspaces) {
       for (const workspace of workspaceRegistry.list()) {
-        await workspacePromotion.promote({
-          expectedDaemonInstanceId: instanceId,
-          operationId: randomUUID52(),
-          intent: { sessionId: fleetSessionIdForName(workspace.sessionName) }
-        });
+        try {
+          await workspacePromotion.promote({
+            expectedDaemonInstanceId: instanceId,
+            operationId: randomUUID52(),
+            intent: { sessionId: fleetSessionIdForName(workspace.sessionName) }
+          });
+        } catch (error) {
+          logger.warn("daemon-lifecycle", "a session could not be restored at startup", {
+            workspace: workspace.name,
+            error: error instanceof Error ? error.message.slice(0, 200) : String(error)
+          });
+        }
       }
     }
+    const sessionCreationServer = createSessionCreationServer(tmuxAuthority);
+    if (initialNativeServerIdentity)
+      sessionCreationServer.use({
+        identity: initialNativeServerIdentity,
+        run: nativeGenerationTmuxRunner
+      });
     const fleetLifecycle = new FleetLifecycleAuthority({
       daemonInstanceId: instanceId,
       productVersion,
       startedAt,
       registry: workspaceRegistry,
       runTmux: nativeGenerationTmuxRunner,
+      sessionServer: () => sessionCreationServer.runner(),
       readFleet: () => readAdoptedFleet(workspaceRegistry, catalogTmuxRunner)
     });
     const appWindowMutation = new AppWindowMutationAuthority({
@@ -114543,6 +114657,7 @@ async function startEmbeddedDaemonGeneration(opts) {
     const stopProgress = createStopProgress();
     let localImages;
     let serverOwners = null;
+    let replacementWatched = false;
     let defaultFleetScope = null;
     let defaultEditorContextRetired = false;
     const defaultDiagnosticsLifetime = new AbortController();
@@ -114932,12 +115047,19 @@ async function startEmbeddedDaemonGeneration(opts) {
             instanceId
           );
         },
-        onDefaultServerOwner: ({ tmux: tmux8, workspaceRegistry: discovered }) => chatRuntime?.useServer({
-          identity: chatServerIdentity(tmux8.identity),
-          run: tmux8.run,
-          runAsync: (args) => tmux8.runAsync(args),
-          workspaces: { get: (name) => discovered.get(name) ?? workspaceRegistry.get(name) }
-        }),
+        replacementWatched: () => replacementWatched,
+        onSweep: () => {
+          if (sessionCreationServer.ownGone()) chatRuntime?.serverEnded();
+        },
+        onDefaultServerOwner: ({ tmux: tmux8, workspaceRegistry: discovered }) => {
+          sessionCreationServer.use(tmux8);
+          chatRuntime?.useServer({
+            identity: chatServerIdentity(tmux8.identity),
+            run: tmux8.run,
+            runAsync: (args) => tmux8.runAsync(args),
+            workspaces: { get: (name) => discovered.get(name) ?? workspaceRegistry.get(name) }
+          });
+        },
         localImages,
         environmentId,
         onDefaultScope: async (scope2) => {
@@ -115563,9 +115685,11 @@ async function startEmbeddedDaemonGeneration(opts) {
     const wsUrl = canonicalDaemonUrl("ws", bindHostname, port, "/ws/events");
     const handle = {
       tmuxAuthorityReplaced: async () => {
-        if (serverOwners?.defaultRetired) return false;
+        replacementWatched = true;
+        const retired = () => serverOwners?.defaultRetired && !serverOwners.newServerRestarts();
+        if (retired()) return false;
         const replaced = await tmuxAuthorityReplaced();
-        if (replaced && serverOwners && (serverOwners.owners.list().length > 1 || serverOwners.defaultRetired)) {
+        if (replaced && serverOwners && (serverOwners.owners.list().length > 1 || retired())) {
           await serverOwners.owners.refresh();
           return false;
         }
@@ -115701,6 +115825,7 @@ async function startEmbeddedDaemonGeneration(opts) {
     void sessionMonitor?.runOnce();
     return handle;
   } catch (error) {
+    await startedChats?.dispose().catch(() => void 0);
     releaseCanonicalDaemonClaim(claim);
     throw error;
   }
@@ -115771,6 +115896,7 @@ var init_daemon_embed = __esm({
     init_workspace_promotion2();
     init_workspace_open_handoff2();
     init_fleet_lifecycle_authority();
+    init_session_creation_server();
     init_app_window_mutation2();
     init_workspace_multiplexer_verbs();
     init_chrome_updater_owner();
@@ -116137,6 +116263,7 @@ async function runHeadlessDaemonGeneration(options, deps2, restoreTmuxWorkspaces
       emitStatus(deps2, options.json === true, "already-running", existing);
       return "already-running";
     }
+    let restartTries = 0;
     for (let startAttempt = 0; startAttempt < 2 && !handle; startAttempt += 1) {
       try {
         handle = await deps2.startEmbeddedDaemon({
@@ -116163,6 +116290,19 @@ async function runHeadlessDaemonGeneration(options, deps2, restoreTmuxWorkspaces
           ...options.expectedVersion ? { productVersion: options.expectedVersion } : {}
         });
       } catch (error) {
+        if (generation > 1 && restartTries < RESTART_TRIES && !(error instanceof DaemonStartupError) && error?.code !== "EADDRINUSE") {
+          restartTries += 1;
+          logger.warn("daemon-lifecycle", "restart failed; trying again", {
+            generation,
+            startReason,
+            tries: restartTries,
+            error: error instanceof Error ? error.message.slice(0, 200) : String(error)
+          });
+          await (deps2.delay ?? delay3)(250 * restartTries);
+          if (signalRequested) return "stopped";
+          startAttempt -= 1;
+          continue;
+        }
         if (requestedPort2 === void 0 && port !== void 0) {
           logger.warn("daemon-lifecycle", "could not keep the previous port; picking a free one", {
             generation,
@@ -116337,7 +116477,7 @@ async function runHeadlessDaemonGeneration(options, deps2, restoreTmuxWorkspaces
     deps2.offSignal("SIGTERM", onSigterm);
   }
 }
-var SIGNAL_STOP_DEADLINE_MS, SIGNAL_STOP_MAX_MS, SIGNAL_STOP_TIMEOUT_EXIT_CODE, defaultDependencies2, OWN_SERVER_PROOF_RESTARTS, DAEMON_ATTACHABILITY_TIMEOUT_MS, DAEMON_ATTACHABILITY_POLL_MS;
+var SIGNAL_STOP_DEADLINE_MS, SIGNAL_STOP_MAX_MS, SIGNAL_STOP_TIMEOUT_EXIT_CODE, defaultDependencies2, OWN_SERVER_PROOF_RESTARTS, RESTART_TRIES, DAEMON_ATTACHABILITY_TIMEOUT_MS, DAEMON_ATTACHABILITY_POLL_MS;
 var init_headless_daemon = __esm({
   "packages/daemon/src/lib/headless-daemon.ts"() {
     "use strict";
@@ -116366,6 +116506,7 @@ var init_headless_daemon = __esm({
       offSignal: (signal, listener) => process.off(signal, listener)
     };
     OWN_SERVER_PROOF_RESTARTS = 4;
+    RESTART_TRIES = 3;
     DAEMON_ATTACHABILITY_TIMEOUT_MS = 15e3;
     DAEMON_ATTACHABILITY_POLL_MS = 25;
   }
@@ -119997,7 +120138,7 @@ function writeWorkerResult(path2, result2) {
   });
   renameSync27(temporary, path2);
 }
-function processAlive4(pid) {
+function processAlive5(pid) {
   try {
     process.kill(pid, 0);
     return true;
@@ -120190,7 +120331,7 @@ The restart continues in the background. Log: ${handle.log}`);
         for (; ; ) {
           const result2 = readWorkerResult(handle.resultPath);
           if (result2) return result2;
-          if (!processAlive4(handle.pid) || Date.now() > deadline) {
+          if (!processAlive5(handle.pid) || Date.now() > deadline) {
             return readWorkerResult(handle.resultPath);
           }
           await new Promise((resolve47) => setTimeout(resolve47, 200));
