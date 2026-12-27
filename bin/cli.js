@@ -32006,8 +32006,8 @@ var init_tmux_external_interaction_observer = __esm({
           const marker = `#{?${carried},#{s/^${CARRIED_READ_MARK_PREFIX}//:hook_flag_b},${sharedMarker}}`;
           const stampOption = "@tmux_ide_pane_id";
           const validStamp = `#{&&:#{m/r:^[A-Za-z0-9][A-Za-z0-9._-]*$,#{${stampOption}}},#{e|<=:#{n:${stampOption}},128}}`;
-          const stamp2 = `#{?${validStamp},#{${stampOption}},}`;
-          const data = `#{pane_id}${FIELD_SEPARATOR}${marker}${FIELD_SEPARATOR}${operationKind}${FIELD_SEPARATOR}#{session_id}${FIELD_SEPARATOR}${stamp2}${EVENT_SEPARATOR2}`;
+          const stamp = `#{?${validStamp},#{${stampOption}},}`;
+          const data = `#{pane_id}${FIELD_SEPARATOR}${marker}${FIELD_SEPARATOR}${operationKind}${FIELD_SEPARATOR}#{session_id}${FIELD_SEPARATOR}${stamp}${EVENT_SEPARATOR2}`;
           const append = boundedTmuxInteractionAppendCommand(this.#bufferName, "RECORD").replace("#{=", "##{=").replace("RECORD", data);
           const publish = `run-shell -b -C "${append} ; wait-for -S '${this.#signalChannel}'"`;
           const consume = consumeMarker ? ` ; if-shell -F '#{?${carried},,1}' "set-option -pu '${markerOption}'"` : "";
@@ -38964,12 +38964,12 @@ var init_session_channel = __esm({
             throw new Error(`window layout truth for ${this.opts.session} is malformed`);
           }
           seenIndexes.add(index);
-          const stamp2 = decodeTmuxArgument(stampRaw);
+          const stamp = decodeTmuxArgument(stampRaw);
           const name = decodeTmuxArgument(nameRaw);
           rows.push({
             index,
             runtimeId,
-            stamp: stamp2.length > 0 ? stamp2 : null,
+            stamp: stamp.length > 0 ? stamp : null,
             name: name.length > 0 ? name : null,
             active: active3 === "1",
             visible,
@@ -42674,8 +42674,8 @@ var init_semantic_resource_id = __esm({
 // packages/daemon/src/command-center/resources/application-shell.ts
 import { hostname as hostname2 } from "node:os";
 import { basename as basename15 } from "node:path";
-function agentIdForPaneStamp(stamp2) {
-  return semanticResourceId("agent", stamp2);
+function agentIdForPaneStamp(stamp) {
+  return semanticResourceId("agent", stamp);
 }
 function isHostNameTitle(title, hostName) {
   if (!title) return false;
@@ -42712,16 +42712,16 @@ function proveWindow(windowId, panes, stampToWindowIds) {
     group.map((pane) => validWindowStamp(pane.windowStamp)).filter((s) => s !== null)
   );
   if (distinctStamps.size > 1) return { ok: false, reason: "window-stamp-inconsistent" };
-  const stamp2 = distinctStamps.size === 1 ? [...distinctStamps][0] : null;
+  const stamp = distinctStamps.size === 1 ? [...distinctStamps][0] : null;
   if (paneCount > 1) {
-    if (stamp2 === null) return { ok: false, reason: "missing-window-stamp" };
+    if (stamp === null) return { ok: false, reason: "missing-window-stamp" };
     if (stampedCount !== group.length) return { ok: false, reason: "window-stamp-inconsistent" };
   }
-  if (stamp2 !== null) {
-    if ((stampToWindowIds.get(stamp2)?.size ?? 0) > 1) {
+  if (stamp !== null) {
+    if ((stampToWindowIds.get(stamp)?.size ?? 0) > 1) {
       return { ok: false, reason: "duplicate-window-stamp" };
     }
-    return { ok: true, windowResourceId: semanticResourceId("terminal-window", stamp2) };
+    return { ok: true, windowResourceId: semanticResourceId("terminal-window", stamp) };
   }
   return { ok: true, windowResourceId: null };
 }
@@ -42734,11 +42734,11 @@ function paneIdentities(session) {
   }
   const stampToWindowIds = /* @__PURE__ */ new Map();
   for (const pane of panes) {
-    const stamp2 = validWindowStamp(pane.windowStamp);
-    if (stamp2 === null || pane.windowId === void 0) continue;
-    const windows = stampToWindowIds.get(stamp2) ?? /* @__PURE__ */ new Set();
+    const stamp = validWindowStamp(pane.windowStamp);
+    if (stamp === null || pane.windowId === void 0) continue;
+    const windows = stampToWindowIds.get(stamp) ?? /* @__PURE__ */ new Set();
     windows.add(pane.windowId);
-    stampToWindowIds.set(stamp2, windows);
+    stampToWindowIds.set(stamp, windows);
   }
   const windowVerdicts = /* @__PURE__ */ new Map();
   const verdictFor = (windowId) => {
@@ -43984,10 +43984,10 @@ async function captureAgentAdmission(run, session, observed) {
       throw new Error("Agent inventory exceeds admission bounds");
     const rows = raw.replace(/\n+$/u, "").split("\n").map((line) => {
       const fields = line.split("	");
-      const [id2, window2, pane, birth, stamp2] = fields;
+      const [id2, window2, pane, birth, stamp] = fields;
       if (fields.length !== 5 || id2 !== session.id || !/^@\d+$/.test(window2) || !/^%\d+$/.test(pane) || !/^(?:[1-9]\d*)?$/.test(birth))
         throw new Error("Agent native identity is unavailable");
-      return { window: window2, pane, birth, stamp: stamp2 };
+      return { window: window2, pane, birth, stamp };
     });
     if (rows.length > 512) throw new Error("Agent inventory exceeds admission bounds");
     if (rows.some((row) => row.birth === "") && rows.some((row) => row.birth !== ""))
@@ -44611,11 +44611,11 @@ var init_workspace_promotion2 = __esm({
           this.#assertConflictFreeIdentity(identity4);
           let canonicalRoot;
           for (let attempt = 1; ; attempt += 1) {
-            const stamp2 = await this.#stampSession(request3, session, identity4);
-            canonicalRoot = stamp2.canonicalRoot;
+            const stamp = await this.#stampSession(request3, session, identity4);
+            canonicalRoot = stamp.canonicalRoot;
             this.#assertActive(request3.operationId);
             try {
-              await this.#verifyPromotedInventory(session.sessionId, identity4, stamp2.stamped);
+              await this.#verifyPromotedInventory(session.sessionId, identity4, stamp.stamped);
               break;
             } catch (error) {
               if (attempt >= PROMOTION_PROOF_ATTEMPTS || !(error instanceof WorkspacePromotionError) || error.context.reason !== "inventory_changed_during_proof")
@@ -79832,7 +79832,7 @@ function parsePaneSnapshot(stdout, expected) {
       runtimePaneId,
       paneCountValue,
       windowCountValue,
-      stamp2,
+      stamp,
       indexValue,
       title,
       currentCommand,
@@ -79859,7 +79859,7 @@ function parsePaneSnapshot(stdout, expected) {
       runtimePaneId,
       windowPaneCount: positiveInteger3(paneCountValue),
       sessionWindowCount: positiveInteger3(windowCountValue),
-      semanticPaneId: nullable2(stamp2),
+      semanticPaneId: nullable2(stamp),
       nativePaneBirthId: nativePaneBirthId || null,
       windowStamp: nullable2(windowStampValue),
       index: nonnegativeInteger(indexValue),
@@ -81140,13 +81140,13 @@ var init_native_runtime = __esm({
         const windowStamps = /* @__PURE__ */ new Map();
         let windowIdentityReady = true;
         for (const pane of sessionCatalog.rows) {
-          const stamp2 = pane.windowStamp ?? null;
+          const stamp = pane.windowStamp ?? null;
           const previous = windowStamps.get(pane.windowId);
-          if (stamp2 === null || previous !== void 0 && previous !== stamp2) {
+          if (stamp === null || previous !== void 0 && previous !== stamp) {
             windowIdentityReady = false;
             break;
           }
-          windowStamps.set(pane.windowId, stamp2);
+          windowStamps.set(pane.windowId, stamp);
         }
         if (new Set(windowStamps.values()).size !== windowStamps.size) windowIdentityReady = false;
         const shouldPrewarm = !sessionCatalog.invalidRuntimeProof && !sessionCatalog.missingSemanticStamp && !sessionCatalog.duplicateSemanticStamp && !sessionCatalog.duplicateRuntimePaneBinding && windowIdentityReady;
@@ -92006,9 +92006,9 @@ function projectTerminalRuntimeInventoryV2(session, resourceRevision) {
   const windows = /* @__PURE__ */ new Map();
   session.panes.forEach((pane, index) => {
     if (pane.windowId === void 0) return;
-    const stamp2 = pane.windowStamp ?? null;
+    const stamp = pane.windowStamp ?? null;
     const entry = windows.get(pane.windowId) ?? {
-      semanticWindowId: stamp2,
+      semanticWindowId: stamp,
       active: false,
       panes: [],
       complete: true
@@ -100656,7 +100656,7 @@ function optionText(text2) {
 }
 function chatAgentStamp(facts) {
   const displayName = optionText(facts.title) || DEFAULT_TITLE.text;
-  const stamp2 = (state, statusText = null) => ({
+  const stamp = (state, statusText = null) => ({
     state,
     displayName,
     statusText: statusText === null ? null : optionText(statusText) || null
@@ -100664,16 +100664,16 @@ function chatAgentStamp(facts) {
   switch (facts.phase) {
     case "running":
     case "stopping":
-      return stamp2("working");
+      return stamp("working");
     case "waiting":
-      return stamp2("blocked", facts.pendingPermissionTitle);
+      return stamp("blocked", facts.pendingPermissionTitle);
     case "failed":
-      return stamp2("idle", AGENT_EXITED);
+      return stamp("idle", AGENT_EXITED);
     case "idle":
-      return stamp2(facts.turnEndedUnviewed ? "done" : "idle");
+      return stamp(facts.turnEndedUnviewed ? "done" : "idle");
     case "starting":
     case "stopped":
-      return stamp2("idle");
+      return stamp("idle");
   }
 }
 function defaultEvery(ms, fn) {
@@ -100823,8 +100823,8 @@ function launchArgs(cwd, env, command4) {
   args.push(...command4);
   return args;
 }
-function respawnAndReadPid(run, pane, launch2, kill) {
-  return run([
+function respawnArgs3(pane, launch2, kill) {
+  return [
     "respawn-pane",
     ...kill ? ["-k"] : [],
     "-t",
@@ -100836,17 +100836,17 @@ function respawnAndReadPid(run, pane, launch2, kill) {
     "-t",
     pane,
     "#{pane_pid}"
-  ]).trim();
+  ];
 }
-function stamp(run, pane, pid, chatId, harness) {
-  run([
+function stampArgs(pane, pid, chatId, harness) {
+  return [
     "set-option",
     "-p",
     "-t",
     pane,
     CHAT_PANE_OPTION,
     formatChatOption({ pid, chatId, harness })
-  ]);
+  ];
 }
 function createChatPane(options) {
   const { run, chatId, harness, target } = options;
@@ -100873,14 +100873,14 @@ function createChatPane(options) {
       code: "CHAT_PANE_CREATE_FAILED"
     });
   run(["set-option", "-p", "-t", pane, "remain-on-exit", "on"]);
-  const pid = respawnAndReadPid(run, pane, launch2, true);
+  const pid = run(respawnArgs3(pane, launch2, true)).trim();
   if (!PID.test(pid)) {
     run(["kill-pane", "-t", pane]);
     throw new IdeError("tmux did not start the chat placeholder.", {
       code: "CHAT_PANE_CREATE_FAILED"
     });
   }
-  stamp(run, pane, Number(pid), chatId, harness);
+  run(stampArgs(pane, Number(pid), chatId, harness));
   return { pane, session, window: window2, pid: Number(pid) };
 }
 function takeOverPane(options, target, launch2) {
@@ -100888,7 +100888,7 @@ function takeOverPane(options, target, launch2) {
   run(["set-option", "-p", "-t", target.pane, "remain-on-exit", "on"]);
   let pid;
   try {
-    pid = respawnAndReadPid(run, target.pane, launch2, true);
+    pid = run(respawnArgs3(target.pane, launch2, true)).trim();
   } catch {
     pid = "";
   }
@@ -100898,7 +100898,7 @@ function takeOverPane(options, target, launch2) {
       code: "CHAT_PANE_CREATE_FAILED"
     });
   }
-  stamp(run, target.pane, Number(pid), chatId, harness);
+  run(stampArgs(target.pane, Number(pid), chatId, harness));
   return { pane: target.pane, session: target.session, window: target.window, pid: Number(pid) };
 }
 function giveBack(run, pane, chatId, cwd) {
@@ -100917,16 +100917,16 @@ function giveBack(run, pane, chatId, cwd) {
   } catch {
   }
 }
-function listPanes2(run) {
+function parsePanes(listing) {
   const panes = /* @__PURE__ */ new Map();
-  for (const line of run(["list-panes", "-a", "-F", LIST_FORMAT]).split("\n")) {
+  for (const line of listing.split("\n")) {
     const [pane = "", dead2 = "", pid = "", ...rest] = line.split("	");
     if (!PANE_ID.test(pane)) continue;
     panes.set(pane, { pane, dead: dead2 === "1", pid, option: rest.join("	") });
   }
   return panes;
 }
-var CHAT_PANE_OPTION, PANE_HOLDER, PANE_ID, PID, ENV_KEY, LIST_FORMAT, RESPAWN_LIMIT, ChatPaneWatcher;
+var CHAT_PANE_OPTION, PANE_HOLDER, PANE_ID, PID, ENV_KEY, LIST_FORMAT, LIST_ARGS, RESPAWN_LIMIT, ChatPaneWatcher;
 var init_chat_panes = __esm({
   "packages/daemon/src/chat/chat-panes.ts"() {
     "use strict";
@@ -100938,6 +100938,7 @@ var init_chat_panes = __esm({
     PID = /^[1-9]\d{0,9}$/u;
     ENV_KEY = /^[A-Za-z_][A-Za-z0-9_]*$/u;
     LIST_FORMAT = `#{pane_id}	#{pane_dead}	#{pane_pid}	#{${CHAT_PANE_OPTION}}`;
+    LIST_ARGS = ["list-panes", "-a", "-F", LIST_FORMAT];
     RESPAWN_LIMIT = { count: 5, windowMs: 3e4 };
     ChatPaneWatcher = class {
       constructor(options) {
@@ -100948,6 +100949,8 @@ var init_chat_panes = __esm({
       respawns = /* @__PURE__ */ new Map();
       timer = null;
       errorCount = 0;
+      passing = false;
+      stopped = false;
       /** Ticks that threw while running on the interval. */
       get errors() {
         return this.errorCount;
@@ -100967,13 +100970,21 @@ var init_chat_panes = __esm({
       trackedPane(chatId) {
         return this.tracked.get(chatId)?.pane;
       }
-      /** One pass. Throws, and changes nothing, when tmux cannot be listed. */
-      tick() {
-        const { run } = this.options;
+      /**
+       * One pass. Rejects, and changes nothing, when tmux cannot be listed or does
+       * not answer in time. While it waits, chats can open or end and the server
+       * can change, so it judges only what was tracked when it asked and still is.
+       */
+      async tick() {
+        const run = this.options.runAsync ?? (async (args) => this.options.run(args));
         const report3 = { respawned: [], closed: [], failed: [] };
         if (this.tracked.size === 0) return report3;
-        const panes = listPanes2(run);
-        for (const [chatId, { harness, pane }] of [...this.tracked]) {
+        const asked = [...this.tracked];
+        const panes = parsePanes(await run(LIST_ARGS));
+        for (const [chatId, entry] of asked) {
+          if (this.stopped) break;
+          if (this.tracked.get(chatId) !== entry) continue;
+          const { harness, pane } = entry;
           const listed = panes.get(pane);
           const owner = listed === void 0 ? null : stampedChat(listed.option);
           if (listed === void 0 || owner?.chatId !== chatId) {
@@ -101002,18 +101013,16 @@ var init_chat_panes = __esm({
           }
           recent.push(now);
           try {
-            const pid = respawnAndReadPid(
-              run,
-              pane,
-              launchArgs(
-                this.options.cwd(chatId),
-                this.options.env(chatId),
-                this.options.command(chatId)
-              ),
-              false
+            const launch2 = launchArgs(
+              this.options.cwd(chatId),
+              this.options.env(chatId),
+              this.options.command(chatId)
             );
+            const pid = (await run(respawnArgs3(pane, launch2, false))).trim();
+            if (this.tracked.get(chatId) !== entry) continue;
             if (!PID.test(pid)) throw new Error(`tmux returned no pid for ${pane}`);
-            stamp(run, pane, Number(pid), chatId, harness);
+            await run(stampArgs(pane, Number(pid), chatId, harness));
+            if (this.stopped || this.tracked.get(chatId) !== entry) continue;
             report3.respawned.push({ chatId, pane, pid: Number(pid) });
             this.options.onRespawned?.(chatId, pane, Number(pid));
           } catch (error) {
@@ -101029,12 +101038,12 @@ var init_chat_panes = __esm({
        */
       discover() {
         const found = [];
-        for (const listed of listPanes2(this.options.run).values()) {
-          const stamp2 = stampedChat(listed.option);
-          if (stamp2 === null) continue;
+        for (const listed of parsePanes(this.options.run(LIST_ARGS)).values()) {
+          const stamp = stampedChat(listed.option);
+          if (stamp === null) continue;
           found.push({
-            chatId: stamp2.chatId,
-            harness: stamp2.harness,
+            chatId: stamp.chatId,
+            harness: stamp.harness,
             pane: listed.pane,
             pid: !listed.dead && PID.test(listed.pid) ? Number(listed.pid) : null,
             dead: listed.dead
@@ -101044,16 +101053,20 @@ var init_chat_panes = __esm({
       }
       start() {
         if (this.timer !== null) return;
+        this.stopped = false;
         this.timer = setInterval(() => {
-          try {
-            this.tick();
-          } catch {
+          if (this.passing) return;
+          this.passing = true;
+          void this.tick().catch(() => {
             this.errorCount += 1;
-          }
+          }).finally(() => {
+            this.passing = false;
+          });
         }, this.options.intervalMs ?? 1e3);
         this.timer.unref?.();
       }
       stop() {
+        this.stopped = true;
         if (this.timer === null) return;
         clearInterval(this.timer);
         this.timer = null;
@@ -101335,6 +101348,12 @@ function runOn(slot2) {
   return (args) => {
     if (slot2.current === null) throw new Error("no tmux server is running yet");
     return slot2.current.run(args);
+  };
+}
+function runAsyncOn(slot2) {
+  return async (args) => {
+    if (slot2.current === null) throw new Error("no tmux server is running yet");
+    return tmuxAsync(slot2.current, args);
   };
 }
 function takeUpPanes(options, panes, bindings) {
@@ -101619,6 +101638,7 @@ var init_chat_runtime = __esm({
         const stamps = new PaneStamps(options, run);
         const panes = new ChatPaneWatcher({
           run,
+          runAsync: runAsyncOn(server),
           command: (chatId) => placeholderCommand(options.cli, chatId),
           env: () => options.paneEnv,
           cwd: (chatId) => service.get(chatId)?.cwd ?? homedir6(),
@@ -111449,11 +111469,11 @@ function projectApplicationShellAgentGraphOverlay(input) {
     nodeWindowIds.add(windowId);
     if (pane.role === "lead") leadWindowIds.push(windowId);
     else if (INFERRED_SUBORDINATE_ROLES.has(pane.role ?? "")) subordinateWindowIds.push(windowId);
-    const stamp2 = (pane.missionStamp ?? "").trim();
-    if (stamp2.length > 0) {
-      const members = missionStampMembers.get(stamp2);
+    const stamp = (pane.missionStamp ?? "").trim();
+    if (stamp.length > 0) {
+      const members = missionStampMembers.get(stamp);
       if (members) members.push(windowId);
-      else missionStampMembers.set(stamp2, [windowId]);
+      else missionStampMembers.set(stamp, [windowId]);
     }
   });
   const edges = [];
@@ -120153,8 +120173,8 @@ function writeDurably(path2, text2) {
   }
 }
 function newUpgradeDirectory(now = /* @__PURE__ */ new Date()) {
-  const stamp2 = now.toISOString().replace(/[:.]/gu, "-");
-  return join75(resolveRuntimeNamespace().stateHome, "upgrades", stamp2);
+  const stamp = now.toISOString().replace(/[:.]/gu, "-");
+  return join75(resolveRuntimeNamespace().stateHome, "upgrades", stamp);
 }
 function parseWorkerState(text2) {
   return WorkerStateSchemaZ.parse(JSON.parse(text2));
@@ -123643,13 +123663,13 @@ function assignPaneTeam(options, run = (args) => execFileSync30("tmux", args, { 
     run(args(["display-message", "-p", "-t", options.paneId, "#{pane_pid}"])).trim()
   );
   if (!Number.isSafeInteger(pid) || pid < 1) throw new Error("Pane is no longer available");
-  const stamp2 = options.name === null ? null : manualPaneTeamStamp(options.name, pid);
+  const stamp = options.name === null ? null : manualPaneTeamStamp(options.name, pid);
   run(
     args(
-      stamp2 === null ? ["set-option", "-p", "-u", "-t", options.paneId, PANE_TEAM_OPTION] : ["set-option", "-p", "-t", options.paneId, PANE_TEAM_OPTION, stamp2]
+      stamp === null ? ["set-option", "-p", "-u", "-t", options.paneId, PANE_TEAM_OPTION] : ["set-option", "-p", "-t", options.paneId, PANE_TEAM_OPTION, stamp]
     )
   );
-  return { paneId: options.paneId, team: options.name, source: stamp2 === null ? null : "manual" };
+  return { paneId: options.paneId, team: options.name, source: stamp === null ? null : "manual" };
 }
 var init_pane_team2 = __esm({
   "packages/daemon/src/pane-team.ts"() {
@@ -123958,8 +123978,8 @@ function writeSettings(path2, settings, exists) {
   if (exists) {
     backup = existingBackup(path2);
     if (!backup) {
-      const stamp2 = (/* @__PURE__ */ new Date()).toISOString().replace(/[-:]/gu, "").replace(/\.\d+Z$/u, "Z");
-      backup = `${path2}${BACKUP_INFIX}${stamp2}`;
+      const stamp = (/* @__PURE__ */ new Date()).toISOString().replace(/[-:]/gu, "").replace(/\.\d+Z$/u, "Z");
+      backup = `${path2}${BACKUP_INFIX}${stamp}`;
       copyFileSync3(path2, backup);
     }
   }

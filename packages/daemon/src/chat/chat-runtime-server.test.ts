@@ -161,7 +161,7 @@ describe("the chat runtime's tmux server", () => {
     expect(b.runtime.panes.trackedChats()).toEqual([]);
     await settled();
     b.renew();
-    b.runtime.panes.tick();
+    await b.runtime.panes.tick();
     expect(next.writes()).toEqual([]);
   });
 
@@ -178,7 +178,7 @@ describe("the chat runtime's tmux server", () => {
     expect(b.runtime.isBoundChatPane(created.chatId, 4242)).toBe(false);
     await vi.waitFor(() => expect(reaper.alive()).toEqual([]), { timeout: 5_000 });
     b.renew();
-    b.runtime.panes.tick();
+    await b.runtime.panes.tick();
     expect(await b.chat()).toMatchObject({ ok: false, stage: "pane" });
     expect(b.service.list()).toEqual([]);
 
@@ -203,7 +203,7 @@ describe("the chat runtime's tmux server", () => {
     if (!created.ok) throw new Error(created.reason);
     again.show(created.chatId);
     b.runtime.useServer(again.tmux);
-    b.runtime.panes.tick();
+    await b.runtime.panes.tick();
     expect(b.runtime.panes.trackedPane(created.chatId)).toBe("%7");
 
     server.calls.length = 0;

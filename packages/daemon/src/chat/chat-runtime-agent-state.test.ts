@@ -228,7 +228,7 @@ describe("a chat's pane carries the standard agent stamp (S6)", () => {
     stamps(b);
     b.now = 1010;
     b.panes = `${PANE}\t1\t\t${formatChatOption({ pid: PID, chatId: b.chatId, harness: "custom" })}\n`;
-    expect(b.runtime.panes.tick().respawned).toHaveLength(1);
+    expect((await b.runtime.panes.tick()).respawned).toHaveLength(1);
     expect(stamps(b)).toEqual([
       set("@agent_display_name", "New chat"),
       unset("@agent_status_text"),
@@ -245,7 +245,7 @@ describe("a chat's pane carries the standard agent stamp (S6)", () => {
       set("@agent_state", "working:1010"),
     ]);
     b.panes = "";
-    expect(b.runtime.panes.tick().closed).toEqual([b.chatId]);
+    expect((await b.runtime.panes.tick()).closed).toEqual([b.chatId]);
     await waitFor(() => b.session.status().phase === "stopped", "the closed chat");
     b.now = 1070;
     b.tick();

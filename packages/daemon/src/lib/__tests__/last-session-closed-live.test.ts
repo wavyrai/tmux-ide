@@ -29,6 +29,7 @@ import {
 import { CLAUDE_CODE_HARNESS } from "../../chat/chat-service.ts";
 import { startEmbeddedDaemon, type EmbeddedDaemonHandle } from "../daemon-embed.ts";
 import { WorkspaceRegistry, _setDefaultWorkspaceRegistryForTests } from "../workspace-registry.ts";
+import { watchEventLoop } from "./event-loop-gap.ts";
 
 const executable = spawnSync("which", ["tmux"], { encoding: "utf8" }).stdout.trim();
 // The run's tmux guard keeps named sockets in its own directory, so that is
@@ -210,9 +211,11 @@ describe
       expect(await handle!.tmuxAuthorityReplaced!()).toBe(false);
       process.kill(firstPid, "SIGSTOP");
       try {
-        // By time: with a chat, tmux that does not answer slows down every look.
-        for (const until = Date.now() + 8_000; Date.now() < until; await pause(500))
+        const loop = watchEventLoop();
+        for (const until = Date.now() + 8_000; Date.now() < until; await pause(100))
           expect(await state()).toBe("online");
+        // With a chat open, tmux that does not answer holds up nobody else.
+        expect(loop.stop()).toBeLessThan(1_000);
         expect(await handle!.tmuxAuthorityReplaced!()).toBe(false);
         expect(handle!.ownTmuxServerGone!()).toBe(false);
       } finally {
