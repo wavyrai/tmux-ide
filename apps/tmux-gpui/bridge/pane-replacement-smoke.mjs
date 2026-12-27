@@ -66,7 +66,8 @@ const observed = () =>
 const stage = (message) => console.log(message);
 let latest,
   buffer = "",
-  stderr = "";
+  stderr = "",
+  published = "";
 const until = async (predicate) => {
   const deadline = Date.now() + (pipeDir ? 180000 : 20000);
   while (true) {
@@ -74,7 +75,14 @@ const until = async (predicate) => {
     if (pipeError) throw pipeError;
     if (browser.exitCode !== null || browser.signalCode !== null)
       throw new Error("Browser exited instead of retaining recovery: " + stderr);
-    if (Date.now() > deadline) throw new Error("Startup recovery deadline: " + stderr);
+    if (Date.now() > deadline) {
+      // What the app last showed, without the screen: a lost notice and a late
+      // one look the same without it.
+      const last = JSON.stringify({ ...latest, snapshot: !!latest?.snapshot });
+      throw new Error(
+        `Pane replacement deadline: last state ${last}; helper: ${published}; ${stderr}`,
+      );
+    }
     if (predicate()) {
       if (pipeError) throw pipeError;
       return;
@@ -129,6 +137,7 @@ try {
     while ((end = buffer.indexOf("\n")) >= 0) {
       const publication = JSON.parse(buffer.slice(0, end));
       if (publication.connection) brokerConnection = publication.connection;
+      if (publication.connection) published = publication.status;
       if (pipeDir) latest = publication;
       buffer = buffer.slice(end + 1);
     }
@@ -240,6 +249,9 @@ try {
       !latest.snapshot,
   );
   assert.equal(latest.inputReady, false);
+  // The helper has to say it too. The app shows whatever the helper publishes
+  // next, so a helper that still says "Live" soon takes the app's notice away.
+  if (!pipeDir) await until(() => /unavailable|interrupted/.test(published));
   send({
     type: "input",
     request: originalRequest,
