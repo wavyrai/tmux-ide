@@ -19,7 +19,16 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const full = vi.hoisted(() => ({ checks: 0 }));
+const full = vi.hoisted(() => ({ checks: 0, reads: 0 }));
+// Every full check reads each terminfo file once, whoever asks for it.
+vi.mock("node:fs", async (load) => {
+  const real = await load<typeof import("node:fs")>();
+  const readFileSync = ((path: unknown, ...rest: unknown[]) => {
+    if (String(path).endsWith("/x/xterm-256color")) full.reads += 1;
+    return (real.readFileSync as (...args: unknown[]) => unknown)(path, ...rest);
+  }) as typeof real.readFileSync;
+  return { ...real, readFileSync };
+});
 vi.mock("./bundled-tmux-check.ts", async (load) => {
   const real = await load<typeof import("./bundled-tmux-check.ts")>();
   return {
@@ -51,7 +60,10 @@ function saveManifest(extra: Record<string, unknown> = {}) {
       arch: process.arch,
       extension: "tmux-ide-native-grid-v2",
       files,
-      terminfo: { directory: "share/terminfo", entries: Object.keys(files).length - 1 },
+      terminfo: {
+        directory: "share/terminfo",
+        entries: Object.keys(files).filter((name) => name.startsWith("share/")).length,
+      },
       ...extra,
     }),
   );
@@ -65,10 +77,14 @@ function put(name: string, bytes: string) {
 
 beforeEach(() => {
   full.checks = 0;
+  full.reads = 0;
   files = {};
+  // The bundle was installed a while ago.
+  vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 60_000 });
   root = mkdtempSync(join(tmpdir(), "tmux-bundle-once-"));
   bundle = join(root, "packages/daemon/dist/native/tmux", `${process.platform}-${process.arch}`);
   put("tmux", "#!/bin/sh\nexit 0\n");
+  put("lib/libevent.dylib", "library");
   chmodSync(join(bundle, "tmux"), 0o755);
   for (const name of ["xterm-256color", "screen-256color", "tmux-256color"])
     put(`share/terminfo/${name[0]}/${name}`, "compiled-entry");
@@ -76,7 +92,10 @@ beforeEach(() => {
   utimesSync(entry("xterm-256color"), 1_700_000_000, 1_700_000_000);
   saveManifest();
 });
-afterEach(() => _forgetBundledTmuxChecksForTests());
+afterEach(() => {
+  vi.useRealTimers();
+  _forgetBundledTmuxChecksForTests();
+});
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 
 const resolveTmux = () => resolveBundledTmux([join(root, "bin/cli.js")], () => "26.0");
@@ -109,6 +128,17 @@ const CHANGES: { name: string; ok: boolean; change: () => void }[] = [
       renameSync(join(root, "other"), entry("tmux-256color"));
     },
   },
+  {
+    // Leaves every detail of the files in it as it was, and their order.
+    name: "a renamed folder",
+    ok: false,
+    change: () => renameSync(join(bundle, "share/terminfo/x"), join(bundle, "share/terminfo/y")),
+  },
+  {
+    name: "a changed library",
+    ok: false,
+    change: () => writeFileSync(join(bundle, "lib/libevent.dylib"), "LIBRARY"),
+  },
   { name: "a changed tmux", ok: false, change: () => writeFileSync(join(bundle, "tmux"), "x") },
   {
     name: "an update to a new version",
@@ -127,6 +157,7 @@ describe("checking the bundled tmux once per process", () => {
     expect(resolveTmux()).toBe(executable);
     expect(bundledTmuxResourceEnvironment(executable).TERMINFO_DIRS).toContain("share/terminfo");
     expect(full.checks).toBe(1);
+    expect(full.reads).toBe(1);
   });
 
   it.each(CHANGES)("$name leads to a full check", ({ ok, change }) => {
@@ -189,6 +220,7 @@ describe("checking the bundled tmux once per install", () => {
     _forgetBundledTmuxChecksForTests();
     saveBundledTmuxChecks(state, product);
     full.checks = 0;
+    full.reads = 0;
     return resolveTmux();
   };
 
@@ -206,6 +238,7 @@ describe("checking the bundled tmux once per install", () => {
       expect(start()).toBe(executable);
       expect(bundledTmuxResourceEnvironment(executable!).TERMINFO_DIRS).toBeDefined();
       expect(full.checks).toBe(0);
+      expect(full.reads).toBe(0);
     }
   });
 
@@ -224,19 +257,40 @@ describe("checking the bundled tmux once per install", () => {
     }
   });
 
-  it.each(["manifest", "tmux"])("hashes %s at every start", (field) => {
+  it.each(["manifest", "code"])("compares the hash of the %s at every start", (field) => {
     start();
     const saved = JSON.parse(readFileSync(recordPath(), "utf8"));
-    const file = field === "tmux" ? "tmux" : "manifest.json";
-    expect(saved[field]).toBe(
-      createHash("sha256")
-        .update(readFileSync(join(bundle, file)))
-        .digest("hex"),
-    );
     // As if only its contents had changed since.
     writeFileSync(recordPath(), `${JSON.stringify({ ...saved, [field]: "0".repeat(64) })}\n`);
     start();
     expect(full.checks).toBe(1);
+  });
+
+  it("the hashes follow the contents of the manifest, tmux and the libraries", () => {
+    const saved = () => {
+      start();
+      return JSON.parse(readFileSync(recordPath(), "utf8")) as { manifest: string; code: string };
+    };
+    const first = saved();
+    put("lib/libevent.dylib", "LIBRARY");
+    saveManifest();
+    const library = saved();
+    expect(library.code).not.toBe(first.code);
+    expect(library.manifest).not.toBe(first.manifest);
+    put("tmux", "#!/bin/sh\nexit 1\n");
+    saveManifest();
+    expect(saved().code).not.toBe(library.code);
+  });
+
+  it("saves nothing yet for a bundle that changed less than 2 s ago", () => {
+    vi.setSystemTime(statSync(join(bundle, "manifest.json")).ctimeMs + 1_500);
+    start();
+    expect(existsSync(recordPath())).toBe(false);
+    vi.setSystemTime(Date.now() + 1_000);
+    start();
+    expect(full.checks).toBe(1);
+    start();
+    expect(full.checks).toBe(0);
   });
 
   it("saves nothing when the check fails", () => {

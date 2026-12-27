@@ -1188,7 +1188,7 @@ function checkBundledTmuxOnce(directory2, validate2) {
   }
   if (before && after && same(before, after)) {
     passed.set(root, after);
-    writeRecord(recordText(root, after));
+    if (Date.now() - after.newestChangeMs >= SETTLED_MS) writeRecord(recordText(root, after));
   }
   return executable;
 }
@@ -1198,7 +1198,9 @@ function recordText(root, fingerprint3) {
     product: record?.product,
     platform: `${process.platform}-${process.arch}`,
     root,
-    ...fingerprint3
+    manifest: fingerprint3.manifest,
+    code: fingerprint3.code,
+    files: fingerprint3.files
   })}
 `;
 }
@@ -1233,11 +1235,13 @@ function writeRecord(text2) {
   }
 }
 function same(a, b) {
-  return a.manifest === b.manifest && a.tmux === b.tmux && a.files === b.files;
+  return a.manifest === b.manifest && a.code === b.code && a.files === b.files;
 }
 function fingerprint(root) {
   try {
     const files = createHash2("sha256");
+    const code2 = createHash2("sha256");
+    let newestChangeMs = 0;
     const visit = (directory2, prefix) => {
       for (const name of readdirSync(directory2).sort()) {
         const path2 = join4(directory2, name);
@@ -1246,6 +1250,9 @@ function fingerprint(root) {
           visit(path2, `${prefix}${name}/`);
           continue;
         }
+        newestChangeMs = Math.max(newestChangeMs, Number(st.ctimeNs / 1000000n));
+        if (!`${prefix}${name}`.startsWith(TERMINFO))
+          code2.update(`${prefix}${name}\0${sha256(path2)}\0`);
         files.update(
           `${prefix}${name}\0${st.ino}:${st.mode}:${st.size}:${st.mtimeNs}:${st.ctimeNs}\0`
         );
@@ -1254,8 +1261,9 @@ function fingerprint(root) {
     visit(root, "");
     return {
       manifest: sha256(join4(root, "manifest.json")),
-      tmux: sha256(join4(root, "tmux")),
-      files: files.digest("hex")
+      code: code2.digest("hex"),
+      files: files.digest("hex"),
+      newestChangeMs
     };
   } catch {
     return null;
@@ -1264,7 +1272,7 @@ function fingerprint(root) {
 function sha256(path2) {
   return createHash2("sha256").update(readFileSync(path2)).digest("hex");
 }
-var passed, RECORD_FORMAT, RECORD_NAME, MAX_RECORD_BYTES, record, recorded;
+var passed, RECORD_FORMAT, RECORD_NAME, MAX_RECORD_BYTES, SETTLED_MS, TERMINFO, record, recorded;
 var init_bundled_tmux_check = __esm({
   "packages/daemon/src/lib/bundled-tmux-check.ts"() {
     "use strict";
@@ -1273,6 +1281,8 @@ var init_bundled_tmux_check = __esm({
     RECORD_FORMAT = 1;
     RECORD_NAME = "bundled-tmux-check.json";
     MAX_RECORD_BYTES = 4096;
+    SETTLED_MS = 2e3;
+    TERMINFO = "share/terminfo/";
     record = null;
     recorded = null;
   }

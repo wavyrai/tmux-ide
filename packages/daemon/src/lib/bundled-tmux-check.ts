@@ -24,9 +24,15 @@ import { writeFileAtomic } from "../plugins/safe-files.ts";
  */
 interface Fingerprint {
   readonly manifest: string;
-  readonly tmux: string;
-  /** Every file's name, inode, mode, size, modified and changed time. */
+  /** The contents of every file that is not terminfo: tmux and its libraries. */
+  readonly code: string;
+  /**
+   * Every file's name, inode, mode, size, modified and changed time. Not the
+   * device: its number may differ after a restart of the machine, which would
+   * cost a full check each time.
+   */
   readonly files: string;
+  readonly newestChangeMs: number;
 }
 
 const passed = new Map<string, Fingerprint>();
@@ -34,6 +40,13 @@ const passed = new Map<string, Fingerprint>();
 const RECORD_FORMAT = 1;
 const RECORD_NAME = "bundled-tmux-check.json";
 const MAX_RECORD_BYTES = 4_096;
+/**
+ * Some file systems keep times in whole seconds: a change right after the
+ * check could then look like the file that was checked. So a bundle this new
+ * is not saved yet; a later start checks it in full once more.
+ */
+const SETTLED_MS = 2_000;
+const TERMINFO = "share/terminfo/";
 let record: { readonly path: string; readonly product: string } | null = null;
 let recorded: string | null = null;
 
@@ -78,7 +91,7 @@ export function checkBundledTmuxOnce(
   }
   if (before && after && same(before, after)) {
     passed.set(root, after);
-    writeRecord(recordText(root, after));
+    if (Date.now() - after.newestChangeMs >= SETTLED_MS) writeRecord(recordText(root, after));
   }
   return executable;
 }
@@ -89,7 +102,9 @@ function recordText(root: string, fingerprint: Fingerprint): string {
     product: record?.product,
     platform: `${process.platform}-${process.arch}`,
     root,
-    ...fingerprint,
+    manifest: fingerprint.manifest,
+    code: fingerprint.code,
+    files: fingerprint.files,
   })}\n`;
 }
 
@@ -129,13 +144,15 @@ function writeRecord(text: string): void {
 }
 
 function same(a: Fingerprint, b: Fingerprint): boolean {
-  return a.manifest === b.manifest && a.tmux === b.tmux && a.files === b.files;
+  return a.manifest === b.manifest && a.code === b.code && a.files === b.files;
 }
 
 /** Null when it cannot be read: the full check then says what is wrong. */
 function fingerprint(root: string): Fingerprint | null {
   try {
     const files = createHash("sha256");
+    const code = createHash("sha256");
+    let newestChangeMs = 0;
     const visit = (directory: string, prefix: string) => {
       for (const name of readdirSync(directory).sort()) {
         const path = join(directory, name);
@@ -144,6 +161,9 @@ function fingerprint(root: string): Fingerprint | null {
           visit(path, `${prefix}${name}/`);
           continue;
         }
+        newestChangeMs = Math.max(newestChangeMs, Number(st.ctimeNs / 1_000_000n));
+        if (!`${prefix}${name}`.startsWith(TERMINFO))
+          code.update(`${prefix}${name}\0${sha256(path)}\0`);
         files.update(
           `${prefix}${name}\0${st.ino}:${st.mode}:${st.size}:${st.mtimeNs}:${st.ctimeNs}\0`,
         );
@@ -152,8 +172,9 @@ function fingerprint(root: string): Fingerprint | null {
     visit(root, "");
     return {
       manifest: sha256(join(root, "manifest.json")),
-      tmux: sha256(join(root, "tmux")),
+      code: code.digest("hex"),
       files: files.digest("hex"),
+      newestChangeMs,
     };
   } catch {
     return null;
