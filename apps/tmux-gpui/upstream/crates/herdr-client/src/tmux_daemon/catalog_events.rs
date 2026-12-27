@@ -184,6 +184,10 @@ impl CatalogEvents {
     pub fn ready(&self) -> bool {
         self.phase == Phase::Live
     }
+    /// The daemon said who it is, on this lane.
+    pub fn greeted(&self) -> bool {
+        matches!(self.phase, Phase::Barrier | Phase::Live)
+    }
     /// Only a daemon without fleet push needs Home's periodic fallback refresh.
     pub fn needs_fallback(&self) -> bool {
         !self.fleet_push

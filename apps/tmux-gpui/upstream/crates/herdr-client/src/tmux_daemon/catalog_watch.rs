@@ -47,6 +47,8 @@ struct Cancellation {
     sequence: AtomicU64,
     /// The lane passed its barrier.
     live: AtomicBool,
+    /// See [`CatalogWatchWorker::settled`].
+    unacknowledged: AtomicBool,
     /// [`probe_all`] asked for a ping now: the Mac woke or its network changed.
     probe: AtomicBool,
     /// The daemon granted pushed catalogs / agent rows on this lane (#979).
@@ -295,6 +297,13 @@ impl CatalogWatchWorker {
     pub fn live(&self) -> bool {
         self.cancel.live.load(Ordering::Acquire) && self.cancel.check().is_ok()
     }
+    /// The lane is open and its daemon answers: live, or without the
+    /// acknowledgement that a daemon up to 2.9.33 keeps back while its tmux
+    /// server does not run (#1095). It still sends changes then.
+    pub fn settled(&self) -> bool {
+        self.live()
+            || (self.cancel.unacknowledged.load(Ordering::Acquire) && self.cancel.check().is_ok())
+    }
     /// Sampled before a catalog read is submitted: a read started now reflects
     /// at least every change up to this sequence. `None` until the lane is
     /// live, when its sequence says nothing about the catalog yet.
@@ -342,6 +351,12 @@ impl CatalogWatchWorker {
     /// does for every lane.
     pub fn probe(&self) {
         self.cancel.probe.store(true, Ordering::Release);
+    }
+    /// Makes a detached lane one without an acknowledgement.
+    #[doc(hidden)]
+    pub fn unacknowledged_detached(&self) {
+        self.cancel.live.store(false, Ordering::Release);
+        self.cancel.unacknowledged.store(true, Ordering::Release);
     }
     /// [`probe_all`] would reach this lane.
     #[cfg(test)]
@@ -426,11 +441,14 @@ fn run(
         let probe_failed = probed
             .as_ref()
             .is_some_and(|probing| probing.dead(now, received));
-        if (!lane.ready() && now >= ready_deadline)
-            || now.duration_since(received) >= silence
-            || probe_failed
-        {
+        let late = !lane.ready() && now >= ready_deadline;
+        if (late && !lane.greeted()) || now.duration_since(received) >= silence || probe_failed {
             return Err(CatalogWatchError::Timeout);
+        }
+        // The daemon runs but does not acknowledge (`settled`). The lane stays,
+        // and the caller reads once: nothing was replayed to it.
+        if late && !cancel.unacknowledged.swap(true, Ordering::AcqRel) {
+            changed();
         }
         if cancel.probe.swap(false, Ordering::AcqRel) && probed.is_none() {
             socket.send(Message::Ping(Vec::new().into()))?;
@@ -551,7 +569,12 @@ fn run(
                     cancel
                         .fleet_push
                         .store(!lane.needs_fallback(), Ordering::Release);
-                    woke();
+                    if cancel.unacknowledged.load(Ordering::Acquire) {
+                        // Reads since then had no cursor: read once more.
+                        changed();
+                    } else {
+                        woke();
+                    }
                 }
                 CatalogEventEffect::Unchanged => {}
             },

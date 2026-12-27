@@ -339,7 +339,7 @@ impl Local {
             return Ok(());
         }
         self.home_recovered();
-        self.state.status = "Sessions ready".into();
+        self.state.status = self.listed_status().into();
         self.publish()
     }
     /// The open session's catalog lane dropped (card #876). A dropped link to

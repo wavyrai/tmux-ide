@@ -72,6 +72,23 @@ fn a_dropped_lane_waits_for_the_retry_then_resumes() {
         "the retry connects again"
     );
 }
+/// #1095: a lane whose daemon runs no tmux server is not acknowledged, but the
+/// connection is back: Home stops saying that it reconnects.
+#[test]
+fn a_lane_without_an_acknowledgement_ends_a_reconnect() {
+    let source = CatalogSource::Local(PathBuf::from("/nonexistent-selected-watch-fixture"));
+    let mut gate = Gate::default();
+    gate.seed(&snapshot());
+    gate.recovering = true;
+    let lane = CatalogWatchWorker::detached(0);
+    lane.unacknowledged_detached();
+    gate.watch = Some(lane);
+    assert!(matches!(
+        gate.poll(&source, true, true).unwrap(),
+        Some(Notice::Resumed)
+    ));
+    assert!(!gate.recovering && gate.watch.is_some());
+}
 /// With no kept catalog there is nothing to resume: Home reads from scratch.
 #[test]
 fn a_reset_lane_cannot_resume() {

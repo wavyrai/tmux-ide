@@ -28,11 +28,10 @@ impl Local {
             self.reconnect_catalog()?;
             return Ok(());
         }
-        if servers.is_empty() {
-            if self.machine_id == "local"
-                && self.local_record.is_some()
-                && self.uncertain_create.is_none()
-            {
+        // Another machine whose daemon answered is connected, with or without a
+        // tmux server (#1095): an empty list is its list.
+        if servers.is_empty() && self.machine_id == "local" {
+            if self.local_record.is_some() && self.uncertain_create.is_none() {
                 return self.no_local_servers();
             }
             return self.unavailable_retrying("No online tmux servers");
@@ -80,7 +79,7 @@ impl Local {
         self.state.home_phase = HomePhase::Live;
         self.state.session_catalog_complete = true;
         self.cache_catalog();
-        self.state.status = "Sessions ready".into();
+        self.state.status = self.listed_status().into();
         self.creation_status();
         if !initial
             || (!self.tab_catalog()?

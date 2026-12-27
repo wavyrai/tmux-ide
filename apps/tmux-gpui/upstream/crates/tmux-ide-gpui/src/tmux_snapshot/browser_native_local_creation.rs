@@ -149,6 +149,17 @@ impl Local {
         self.state.status = "Checking local session creation".into();
         self.publish()
     }
+    /// What a live Home says about the list it shows.
+    pub(super) fn listed_status(&self) -> &'static str {
+        let mut servers = (self.state.fleet.iter())
+            .flat_map(|fleet| &fleet.groups)
+            .flat_map(|group| &group.servers);
+        if !servers.any(|server| server.state == fleet::ServerPhase::Online) {
+            NO_SESSIONS
+        } else {
+            "Sessions ready"
+        }
+    }
     fn home_live(&self) -> bool {
         self.state.surface == Surface::Home && self.state.home_phase == HomePhase::Live
     }

@@ -18,7 +18,7 @@ pub(super) struct Gate {
     reading_from: Option<u64>,
     /// Dropped: the kept catalog waits for Home's retry (`release`).
     held: bool,
-    /// Re-armed after a drop: report `Resumed` once the lane is live.
+    /// Re-armed after a drop: report `Resumed` once the lane is settled.
     recovering: bool,
     /// When the kept catalog is read again because a server in it is away,
     /// and how often it was ([`Gate::recheck_due`]).
@@ -281,7 +281,7 @@ impl Gate {
         if let Some(error) = self.failure.take() {
             return Ok(Some(Notice::Failed(error)));
         }
-        if self.recovering && self.watch.as_ref().is_some_and(CatalogWatchWorker::live) {
+        if self.recovering && self.watch.as_ref().is_some_and(CatalogWatchWorker::settled) {
             self.recovering = false;
             return Ok(Some(Notice::Resumed));
         }
