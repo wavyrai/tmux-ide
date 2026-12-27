@@ -199,7 +199,9 @@ fn a_click_makes_one_session_on_the_machine_home_shows_and_opens_it() {
 fn this_mac_is_never_offered_this_way() {
     let mut home = Home::new();
     let action = home.new_action();
+    // The same empty list, of this Mac.
     home.local.machine_id = "local".into();
+    home.local.state.fleet.as_mut().unwrap().groups[0].id = "local".into();
     assert!(home.shown().is_none());
     home.click(action, Some("First"));
     assert!(home.local.stage.is_none());
