@@ -7,6 +7,7 @@ use super::{
     steps, style,
 };
 use crate::tmux_snapshot::design::ink_probe;
+use crate::typography::{self, Typeset as _};
 use bezel_markdown::{
     Affinity, BlockLayouts, Cursor, Doc, Editing, Part, Selection,
     render::selectable::{self, Pointer},
@@ -353,8 +354,7 @@ pub(crate) fn bubble(fill: Hsla, look: &style::Look) -> Div {
         .py(px(crate::lattice::GAP))
         .rounded(px(Theme::bubble_radius()))
         .bg(fill)
-        .text_size(px(13.))
-        .line_height(px(18.))
+        .typeset(typography::TEXT)
         .text_color(look.text)
 }
 
@@ -387,9 +387,10 @@ pub(crate) fn thumb(image: &ImageRef, theme: &Theme) -> AnyElement {
                 div()
                     .absolute()
                     .left(px(4.))
+                    .right(px(4.))
                     .bottom(px(3.))
-                    .font_family(style::MONO)
-                    .text_size(px(9.))
+                    .truncate()
+                    .typeset(typography::SMALL)
                     .text_color(theme.text_muted)
                     .child(image.name.clone()),
             )
@@ -406,7 +407,7 @@ pub(crate) fn notice_line(text: &str, theme: &Theme) -> Div {
         .flex()
         .items_center()
         .gap(px(crate::lattice::GAP))
-        .text_size(px(11.5))
+        .typeset(typography::SMALL)
         .text_color(theme.text_muted)
         .child(rule())
         .child(

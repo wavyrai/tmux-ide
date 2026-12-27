@@ -7,6 +7,7 @@ use super::{
     style::{self, Button, Look},
 };
 use crate::tmux_snapshot::design::ink_probe;
+use crate::typography::{self, Typeset as _};
 use bezel_theme::Theme;
 use bezel_ui::icons::glyph;
 use gpui::{prelude::*, *};
@@ -77,8 +78,7 @@ pub(crate) fn card(card: Card, handlers: Handlers, theme: &Look) -> Div {
         .flex()
         .items_center()
         .gap(px(crate::lattice::GAP))
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_size(px(13.))
+        .typeset(typography::TEXT.medium())
         .text_color(theme.text)
         .child(style::icon(glyph::TriangleAlert, 14., attention))
         // The title shortens; the status beside it keeps its words.
@@ -95,8 +95,7 @@ pub(crate) fn card(card: Card, handlers: Handlers, theme: &Look) -> Div {
             div()
                 .flex_none()
                 .ml_auto()
-                .text_size(px(11.))
-                .font_weight(FontWeight::NORMAL)
+                .typeset(typography::SMALL)
                 .text_color(theme.text_muted)
                 .child(status)
         }));
@@ -121,7 +120,7 @@ pub(crate) fn card(card: Card, handlers: Handlers, theme: &Look) -> Div {
         .rounded(px(crate::lattice::size::ROW_RADIUS))
         .bg(theme.terminal_bg)
         .font_family(style::MONO)
-        .text_size(px(11.5))
+        .typeset(typography::CODE)
         .text_color(theme.text_muted)
         .overflow_x_hidden()
         .overflow_y_scroll()
@@ -139,13 +138,13 @@ pub(crate) fn card(card: Card, handlers: Handlers, theme: &Look) -> Div {
     let answers = match away {
         Some(machine) => div()
             .debug_selector(|| "chat-permission-away".into())
-            .text_size(px(12.))
+            .typeset(typography::SMALL)
             .text_color(theme.text_muted)
             .child(format!("You can answer when {machine} is back.")),
         None => match held {
             Some(held) => div()
                 .debug_selector(|| "chat-permission-held".into())
-                .text_size(px(12.))
+                .typeset(typography::SMALL)
                 .text_color(theme.text_muted)
                 .child(held),
             None => answers(permission, always, more_open, handlers, theme),
@@ -205,8 +204,7 @@ fn answers(
             .min_w_0()
             .flex()
             .gap(px(crate::lattice::GAP))
-            .text_size(px(12.))
-            .line_height(px(16.))
+            .typeset(typography::SMALL)
             .text_color(theme.text_muted)
             .cursor_pointer()
             .on_click(move |_, window, cx| toggle(window, cx))
@@ -316,7 +314,7 @@ fn more_menu(permission: &Permission, answer: OnAnswer, theme: &Theme) -> AnyEle
                 Theme::surface_radius(),
                 crate::lattice::TIGHT,
             )))
-            .text_size(px(12.))
+            .typeset(typography::LABEL)
             .text_color(theme.text)
             .cursor_pointer()
             .hover(|row| row.bg(theme.element_hover))

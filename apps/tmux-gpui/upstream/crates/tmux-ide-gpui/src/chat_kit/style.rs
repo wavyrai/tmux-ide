@@ -2,6 +2,7 @@
 //! Colours come from the window's Bezel palette (`design::palette`), so a chat
 //! pane follows the tmux theme as the reader does.
 use crate::tmux_snapshot::design::ink_probe;
+use crate::typography::{self, Typeset as _};
 use bezel_theme::Theme;
 use gpui::{prelude::*, *};
 
@@ -57,6 +58,7 @@ pub(crate) fn install_theme(cx: &mut App) {
     if !cx.has_global::<Theme>() {
         let theme = theme(cx).theme;
         cx.set_global(theme);
+        typography::install(cx);
     }
 }
 
@@ -89,8 +91,7 @@ pub(crate) fn pill(label: impl Into<SharedString>, theme: &Theme) -> Div {
         .items_center()
         .gap(px(crate::lattice::TIGHT))
         .text_color(theme.warning)
-        .text_size(px(11.))
-        .font_weight(FontWeight::SEMIBOLD)
+        .typeset(typography::SMALL)
         .whitespace_nowrap()
         .child(div().size(px(5.)).rounded_full().bg(theme.warning))
         .child(label.into())
@@ -166,7 +167,7 @@ impl Render for Tip {
             .bg(theme.surface_overlay)
             .border_1()
             .border_color(theme.border_strong)
-            .text_size(px(12.))
+            .typeset(typography::SMALL)
             .text_color(theme.text)
             .child(self.0.clone())
     }
@@ -198,8 +199,7 @@ fn frame(id: impl Into<ElementId>, kind: Button, theme: &Look) -> Stateful<Div> 
         .bg(bg)
         .when(kind == Button::Plain, |b| theme.outlined(b))
         .text_color(ink)
-        .text_size(px(12.))
-        .font_weight(FontWeight::MEDIUM)
+        .typeset(typography::LABEL.medium())
         .whitespace_nowrap()
         .cursor_pointer()
         .hover(|b| match kind {
@@ -211,8 +211,7 @@ fn frame(id: impl Into<ElementId>, kind: Button, theme: &Look) -> Stateful<Div> 
 /// A key hint inside a button: "⌘↩".
 pub(crate) fn kbd(text: &'static str, ink: Hsla) -> Div {
     div()
-        .font_family(MONO)
-        .text_size(px(10.))
+        .typeset(typography::BADGE)
         .text_color(ink)
         .children(ink_probe(move || format!("chat-key-{text}")))
         .child(text)
@@ -223,7 +222,7 @@ pub(crate) fn kbd(text: &'static str, ink: Hsla) -> Div {
 pub(crate) fn spinner(theme: &Theme) -> Div {
     div()
         .font_family(MONO)
-        .text_size(px(12.))
+        .typeset(typography::CODE)
         .text_color(theme.busy)
         .children(ink_probe(|| "chat-spinner".into()))
         .child("⠋")

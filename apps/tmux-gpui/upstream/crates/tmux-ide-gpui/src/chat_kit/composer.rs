@@ -8,6 +8,7 @@ use super::{
     style::{self, Button},
 };
 use crate::tmux_snapshot::design::ink_probe;
+use crate::typography::{self, Typeset as _};
 use bezel_theme::Theme;
 use bezel_ui::{icons::glyph, input::TextField};
 use gpui::{prelude::*, *};
@@ -140,7 +141,7 @@ pub(crate) fn view(composer: Composer, on: Handlers, theme: &Look) -> Div {
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .text_size(px(11.))
+                    .typeset(typography::SMALL)
                     .text_color(if notice {
                         theme.warning
                     } else {
@@ -183,7 +184,7 @@ pub(crate) fn view(composer: Composer, on: Handlers, theme: &Look) -> Div {
 /// The field, over what it says while it is empty. Those words are in the
 /// flow then, so they wrap as the field's own would.
 fn words(field: &Entity<TextField>, placeholder: Option<String>, theme: &Look) -> Div {
-    let words = div().relative().text_size(px(13.));
+    let words = div().relative().typeset(typography::TEXT);
     match placeholder {
         None => words.child(field.clone()),
         Some(placeholder) => words
@@ -258,7 +259,7 @@ fn primary_button(primary: Primary, press: OnClick, narrow: bool, theme: &Look) 
             .gap(px(crate::lattice::SNUG))
             .rounded(px(crate::lattice::size::PILL))
             .bg(theme.surface_raised)
-            .text_size(px(12.))
+            .typeset(typography::LABEL.medium())
             .text_color(theme.text)
             .cursor_pointer()
             .on_click(move |_, window, cx| press(window, cx))

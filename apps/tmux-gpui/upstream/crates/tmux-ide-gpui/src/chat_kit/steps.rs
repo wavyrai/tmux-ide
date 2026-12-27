@@ -5,6 +5,7 @@ use super::{
     model::{DiffLine, Step, StepStatus, ToolKind, fold_failed, fold_summary},
     style,
 };
+use crate::typography::{self, Typeset as _};
 use bezel_theme::Theme;
 use bezel_ui::icons::{Icon, glyph};
 use gpui::{prelude::*, *};
@@ -43,7 +44,7 @@ fn row(theme: &Theme) -> Div {
         .gap(px(crate::lattice::GAP))
         .px(px(crate::lattice::GAP))
         .rounded(px(crate::lattice::size::ROW_RADIUS))
-        .text_size(px(12.))
+        .typeset(typography::SMALL)
         .text_color(theme.text_muted)
         .min_w_0()
 }
@@ -64,7 +65,7 @@ fn status_mark(status: StepStatus, theme: &Theme) -> AnyElement {
             .w(px(12.))
             .flex_none()
             .font_family(style::MONO)
-            .text_size(px(12.))
+            .typeset(typography::CODE)
             .text_color(ink)
             .child(text)
             .into_any_element()
@@ -164,7 +165,7 @@ pub(crate) fn step_row(step: &Step, theme: &Theme) -> Div {
             .flex()
             .gap(px(crate::lattice::TIGHT))
             .font_family(style::MONO)
-            .text_size(px(11.))
+            .typeset(typography::CODE)
             .child(div().text_color(theme.success).child(format!("+{add}")))
             .child(div().text_color(theme.danger).child(format!("−{del}")))
     });
@@ -185,7 +186,7 @@ pub(crate) fn step_row(step: &Step, theme: &Theme) -> Div {
                 .child(
                     div()
                         .flex_none()
-                        .font_weight(FontWeight::MEDIUM)
+                        .weight(typography::MEDIUM)
                         .text_color(theme.text)
                         .child(step.verb.clone()),
                 )
@@ -200,7 +201,7 @@ pub(crate) fn step_row(step: &Step, theme: &Theme) -> Div {
         .children(step.detail.clone().map(|detail| {
             div()
                 .flex_none()
-                .text_size(px(11.))
+                .typeset(typography::SMALL)
                 .text_color(theme.text_muted)
                 .child(detail)
         }))
@@ -251,8 +252,7 @@ pub(crate) fn diff_lines(lines: &[DiffLine], theme: &Theme) -> Div {
         .flex()
         .flex_col()
         .font_family(style::MONO)
-        .text_size(px(11.5))
-        .line_height(px(18.))
+        .typeset(typography::CODE)
         .children(lines.iter().map(|l| {
             match l {
                 DiffLine::Hunk(text) => div()

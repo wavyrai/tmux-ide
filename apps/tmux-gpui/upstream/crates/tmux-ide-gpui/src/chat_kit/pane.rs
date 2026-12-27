@@ -13,6 +13,7 @@ use super::{
     rows::Row,
     style::{self, Button},
 };
+use crate::typography::{self, Typeset as _};
 use bezel_ui::input::{self, FieldEvent, Shape, TextField};
 use gpui::{prelude::*, *};
 use std::{cell::Cell, rc::Rc};
@@ -94,6 +95,7 @@ impl ChatPane {
         let field = cx.new(|cx| {
             TextField::new(cx)
                 .with_frame(false)
+                .with_metrics(typography::TEXT.metrics())
                 .with_shape(Shape::Grow { min: 1, max: 8 })
         });
         let subscription = cx.subscribe(&field, |_, _, event: &FieldEvent, cx| {
@@ -542,13 +544,13 @@ impl ChatPane {
                 .gap(px(crate::lattice::GAP))
                 .rounded(px(crate::lattice::size::ROW_RADIUS))
                 .bg(theme.surface_raised)
-                .text_size(px(12.))
+                .typeset(typography::SMALL)
                 .text_color(theme.text_muted)
                 .child(style::spinner(theme))
                 .child(
                     div()
                         .text_color(theme.text)
-                        .font_weight(FontWeight::SEMIBOLD)
+                        .weight(typography::SEMIBOLD)
                         .child(format!("{machine} is reconnecting")),
                 )
                 .child(format!(

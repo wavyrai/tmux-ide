@@ -8,6 +8,7 @@ use super::{
     permission::OnClick,
     style::{self, Button},
 };
+use crate::typography::{self, Typeset as _};
 use bezel_ui::icons::{Icon, glyph};
 use gpui::{prelude::*, *};
 
@@ -43,7 +44,7 @@ pub(crate) fn body(vm: &ViewModel, missing: &Missing, on: Handlers, theme: &styl
                 .child(
                     div()
                         .ml_auto()
-                        .text_size(px(11.))
+                        .typeset(typography::SMALL)
                         .text_color(ink)
                         .child(label),
                 )
@@ -65,7 +66,7 @@ pub(crate) fn body(vm: &ViewModel, missing: &Missing, on: Handlers, theme: &styl
         .px(px(crate::lattice::MARGIN))
         .pt(px(crate::lattice::MARGIN))
         .pb(px(crate::lattice::MARGIN))
-        .text_size(px(13.))
+        .typeset(typography::TEXT)
         .child(
             div()
                 .size(px(44.))
@@ -79,8 +80,7 @@ pub(crate) fn body(vm: &ViewModel, missing: &Missing, on: Handlers, theme: &styl
         .child(
             div()
                 .mt(px(crate::lattice::TIGHT))
-                .text_size(px(16.))
-                .font_weight(FontWeight::SEMIBOLD)
+                .typeset(typography::HEADING)
                 .text_color(theme.text)
                 .child(format!("{agent} isn't installed on {machine}")),
         )
@@ -88,7 +88,6 @@ pub(crate) fn body(vm: &ViewModel, missing: &Missing, on: Handlers, theme: &styl
             div()
                 .max_w(px(380.))
                 .text_center()
-                .line_height(px(19.))
                 .text_color(theme.text_muted)
                 .child(format!(
                     "tmux-ide looked for a {agent} chat adapter on {machine} and didn't find one. \
@@ -104,7 +103,7 @@ pub(crate) fn body(vm: &ViewModel, missing: &Missing, on: Handlers, theme: &styl
                 .flex_col()
                 .rounded(px(crate::lattice::size::ROW_RADIUS))
                 .bg(theme.surface)
-                .text_size(px(12.))
+                .typeset(typography::LABEL)
                 .children(found),
         )
         .child(
@@ -119,7 +118,7 @@ pub(crate) fn body(vm: &ViewModel, missing: &Missing, on: Handlers, theme: &styl
                 .rounded(px(crate::lattice::size::ROW_RADIUS))
                 .bg(theme.surface)
                 .font_family(style::MONO)
-                .text_size(px(12.))
+                .typeset(typography::CODE)
                 .text_color(theme.text_muted)
                 .child(
                     div()
