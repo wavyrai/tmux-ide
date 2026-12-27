@@ -357,6 +357,8 @@ fn graphics_state() -> Value {
     state
 }
 
+#[path = "tmux_native_session_cut_off_tests.rs"]
+mod cut_off_tests;
 #[cfg(unix)]
 #[path = "tmux_native_session_local_tests.rs"]
 mod local_tests;
