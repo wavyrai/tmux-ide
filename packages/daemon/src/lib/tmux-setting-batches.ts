@@ -1,4 +1,4 @@
-import { shellEscape } from "./shell.ts";
+import { quotedTmuxWord, tmuxWord } from "./tmux-word.ts";
 
 /** One `set-option` on an exact session, window or pane id. */
 export interface TmuxSetting {
@@ -15,24 +15,6 @@ export interface TmuxSetting {
  */
 export const TMUX_SETTING_BATCH_BYTES = 12 * 1024;
 
-/** Words tmux's parser reads as themselves. A `%` starts a directive unless digits follow. */
-const PLAIN_WORD = /^(?:%[0-9]+|[A-Za-z0-9_@][A-Za-z0-9_@.:/-]*)$/u;
-
-/**
- * One literal word in a tmux command string. Single quotes keep everything but
- * a line break: after one, tmux's parser drops leading blanks and `#` comments
- * even inside quotes, so breaks are written as escapes between the quotes.
- */
-export function tmuxWord(value: string): string {
-  if (PLAIN_WORD.test(value)) return value;
-  return (
-    value
-      .split(/([\r\n])/u)
-      .map((part) => (part === "\n" ? "\\n" : part === "\r" ? "\\r" : part && shellEscape(part)))
-      .join("") || "''"
-  );
-}
-
 function settingCommand({ scope, target, option, value }: TmuxSetting): string {
   const flag = scope === "session" ? "" : scope === "window" ? " -w" : " -p";
   return `set-option${flag} -t ${tmuxWord(target)} ${tmuxWord(option)} ${tmuxWord(value)}`;
@@ -40,7 +22,7 @@ function settingCommand({ scope, target, option, value }: TmuxSetting): string {
 
 /** The session guard and the server-generation guard each quote the script once more. */
 function wireBytes(command: string): number {
-  return Buffer.byteLength(shellEscape(shellEscape(command)), "utf8");
+  return Buffer.byteLength(quotedTmuxWord(quotedTmuxWord(command)), "utf8");
 }
 
 /**

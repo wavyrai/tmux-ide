@@ -1,3 +1,4 @@
+import { paneSendKinds } from "../../lib/pane-send-text.ts";
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import {
@@ -189,7 +190,8 @@ const settledQuietly = (work: Promise<unknown>): Promise<void> =>
     () => undefined,
   );
 
-const UNKNOWN_SEND = "The text may have arrived or may still arrive; do not send it again.";
+const UNKNOWN_SEND =
+  "The text may have arrived or may still arrive; do not send it again. Read the pane first: a part of it can still be on the line.";
 
 /** Allows hook repair and a loaded tmux server to settle without false failure. */
 export const SESSION_RUNTIME_OBSERVATION_TIMEOUT_MS = 10_000;
@@ -596,8 +598,8 @@ export class SessionSemanticMutationExecutor {
         nativeCommands:
           intent.verb === "workspace.pane.read"
             ? ["capture-pane"]
-            : intent.verb === "workspace.pane.send" && intent.submit
-              ? ["paste-buffer", "send-keys"]
+            : intent.verb === "workspace.pane.send"
+              ? paneSendKinds(intent)
               : ["send-keys"],
         expected: {
           operationId,

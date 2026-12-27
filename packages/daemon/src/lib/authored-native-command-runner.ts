@@ -129,6 +129,8 @@ export function createAuthoredNativeCommandRunner(options: {
           ),
         ],
         ordered: true,
+        types: !request.expectedKinds.includes("capture-pane"),
+        ...(request.buffer ? { buffer: request.buffer } : {}),
         authorize: request.authorize,
         signal: request.signal,
         output: { preserveTrailingNewlines: true },

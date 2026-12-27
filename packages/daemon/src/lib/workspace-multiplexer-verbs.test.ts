@@ -24,10 +24,13 @@ function paneTmuxFor(run: (args: readonly string[]) => string): PaneTmux {
   return {
     listPanes: async (session, format) =>
       run(["list-panes", "-s", "-t", `=${session}`, "-F", format]),
-    run: async ({ authorize, commands }) => {
+    run: async ({ authorize, commands, buffer }) => {
       authorize?.();
+      const fill = buffer ? [["set-buffer", "-b", buffer.name, "--", buffer.text]] : [];
       return run(
-        commands.flatMap((command, index) => (index === 0 ? [...command] : [";", ...command])),
+        [...fill, ...commands].flatMap((command, index) =>
+          index === 0 ? [...command] : [";", ...command],
+        ),
       );
     },
   };
@@ -1045,7 +1048,7 @@ describe("the multiplexer authority", () => {
           expectedKinds: submit ? ["paste-buffer", "send-keys"] : ["send-keys"],
         });
         expect(
-          plan.commands.find((cmd) => cmd[0] === (submit ? "set-buffer" : "send-keys"))!.at(-1),
+          submit ? plan.buffer!.text : plan.commands.find((cmd) => cmd[0] === "send-keys")!.at(-1),
         ).toBe(";");
         expect(
           plan.commands.some(
@@ -1086,7 +1089,9 @@ describe("the multiplexer authority", () => {
           ) => ({ output: "" }),
         );
         await nativeAuthority(native).sendToPane(request({ ...intent, text, submit }), context);
-        const sent = native.mock.calls.flatMap(([call]) => call.commands).flat();
+        const sent = native.mock.calls
+          .flatMap(([call]) => [...call.commands, [call.buffer?.text]])
+          .flat();
         expect(sent.filter((word) => word === text)).toHaveLength(1);
       },
     );

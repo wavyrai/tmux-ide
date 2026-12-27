@@ -86,6 +86,8 @@ Two error codes of `execute` ask for something different:
 After `outcome-unknown`, a later read or send of the same pane that succeeds
 settles it: text that had not arrived by then won't arrive any more. Until then
 it still can. Executing the handle again gives the same error and sends nothing.
+Read the pane before you send anything else: a part of the text can still be on
+the line, and the next send would join it.
 
 A pane can have 64 unfinished operations. The daemon handles 256 together, but a
 pane can always have 4, so a few stuck panes don't stop the others.

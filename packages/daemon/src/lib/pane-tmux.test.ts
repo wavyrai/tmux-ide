@@ -42,11 +42,13 @@ describe("createPaneTmux", () => {
 
   it("goes on from a higher number on the pane once, and no more than once", async () => {
     const newest = Date.now() + 1_000_000;
-    const higher = rig((refusal, call) => (call === 1 ? `${refusal} 10 20 $1 30 ${newest}` : ""));
+    const higher = rig((refusal, call) =>
+      call === 1 ? `${refusal} 10 20 $1 30 alive ${newest}` : "",
+    );
     expect(await reasonOf(higher.tmux.run({ ...command, ordered: true }))).toBe("ran");
     expect(higher.run.mock.calls[1]![0][5]).toContain(`@tmux_ide_order ${newest + 1} ;`);
 
-    const always = rig((refusal) => `${refusal} 10 20 $1 30 ${newest}`);
+    const always = rig((refusal) => `${refusal} 10 20 $1 30 alive ${newest}`);
     expect(await reasonOf(always.tmux.run({ ...command, ordered: true }))).toBe("out-of-order");
     expect(always.run).toHaveBeenCalledTimes(2);
   });
@@ -63,7 +65,7 @@ describe("createPaneTmux", () => {
 
   it("asks right before the command whether the caller still may, also the second time", async () => {
     const cause = new Error("stale");
-    const { run, tmux } = rig((refusal) => `${refusal} 10 20 $1 30 9999999999999`);
+    const { run, tmux } = rig((refusal) => `${refusal} 10 20 $1 30 alive 9999999999999`);
     let checks = 0;
     const authorize = () => {
       if (++checks === 2) throw cause;
@@ -93,6 +95,43 @@ describe("createPaneTmux", () => {
       throw error;
     });
     expect(await reasonOf(tmux.run({ ...command, ordered: true }))).toBe(reason);
+  });
+
+  it("puts text in a buffer first, and never in a command", async () => {
+    const { run, tmux } = rig(() => "");
+    const buffer = { name: "b", text: "  # it's\n\tx" };
+    await tmux.run({ ...command, ordered: true, types: true, buffer });
+    const [args, , options] = run.mock.calls[0]!;
+    expect(args.slice(0, 7)).toEqual(["load-buffer", "-b", "b", "-", ";", "if-shell", "-F"]);
+    expect(options).toMatchObject({ input: buffer.text });
+    expect(args.join(" ")).not.toContain("# it");
+  });
+
+  it("knows no refusal once a command that types has begun", async () => {
+    const answering = (begun: boolean) => {
+      const run = async (args: readonly string[]) => {
+        const mark = /^display-message -p ([0-9a-f]{16}) ; /u.exec(args[5]!)![1]!;
+        const stdout = `from a hook\n${begun ? `${mark}\nmeta\n` : ""}`;
+        throw Object.assign(failure("can't find pane: %1\n"), { stdout });
+      };
+      return createPaneTmux({ run, server, session: () => session });
+    };
+    const typing = { ...command, ordered: true, types: true };
+    expect(await reasonOf(answering(false).run(typing))).toBe("not-delivered");
+    const error = await answering(true)
+      .run(typing)
+      .catch((e: unknown) => e);
+    expect(error).not.toBeInstanceOf(PaneCommandRefused);
+    expect(error).toMatchObject({ stdout: "meta\n" });
+  });
+
+  it.each([
+    ["gone", "not-delivered"],
+    ["dead", "pane-dead"],
+  ])("refuses to type into a pane that is %s", async (state, reason) => {
+    const { run, tmux } = rig((refusal) => `${refusal} 10 20 $1 30 ${state} `);
+    expect(await reasonOf(tmux.run({ ...command, ordered: true, types: true }))).toBe(reason);
+    expect(run).toHaveBeenCalledOnce();
   });
 
   it("does not start a command after its stop", async () => {

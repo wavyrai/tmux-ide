@@ -22676,6 +22676,8 @@ function boundedTmuxRead(executable, args, options) {
     const deadline = setTimeout(stop3, options.timeoutMs ?? 5e3);
     deadline.unref?.();
     options.signal?.addEventListener("abort", stop3, { once: true });
+    child.stdin?.once("error", () => void 0);
+    child.stdin?.end(options.input);
     child.once("error", (error) => {
       failure4 ??= error;
     });
@@ -22689,7 +22691,7 @@ var init_bounded_tmux_read = __esm({
     "use strict";
     init_bundled_tmux();
     BOUNDED_TMUX_KILL_GRACE_MS = 250;
-    FAILURE_STDOUT_CHARS = 2051;
+    FAILURE_STDOUT_CHARS = 2100;
     FAILURE_STDERR_CHARS = 4096;
   }
 });
@@ -25859,7 +25861,7 @@ function createPinnedWorkspaceTmuxRunner(authority2, options = {}) {
         encoding: "utf8",
         env: environment,
         maxBuffer: TMUX_OUTPUT_BYTES,
-        stdio: ["ignore", "pipe", "pipe"],
+        ...runOptions?.input === void 0 ? { stdio: ["ignore", "pipe", "pipe"] } : { input: runOptions.input, stdio: "pipe" },
         timeout: options.timeoutMs ?? PINNED_SYNC_TMUX_TIMEOUT_MS,
         // A client that ignores TERM must not outlive the bound.
         killSignal: "SIGKILL"
@@ -25895,7 +25897,8 @@ function createPinnedWorkspaceTmuxAsyncRunner(authority2, options = {}) {
       env: environment,
       maxBuffer: outputBytes,
       timeoutMs,
-      signal
+      signal,
+      input: runOptions?.input
     }).then((stdout) => preserveTrailingNewlines ? stdout : stdout.replace(/(?:\r?\n)+$/u, ""));
     if (!namedFence) return execute2(selector);
     return namedFence.resolveAsync(signal).then(execute2).then(async (output) => {
@@ -27412,17 +27415,36 @@ var init_canonical_daemon_bootstrap = __esm({
   }
 });
 
-// packages/daemon/src/lib/tmux-setting-batches.ts
-function tmuxWord(value) {
-  if (PLAIN_WORD.test(value)) return value;
-  return value.split(/([\r\n])/u).map((part) => part === "\n" ? "\\n" : part === "\r" ? "\\r" : part && shellEscape(part)).join("") || "''";
+// packages/daemon/src/lib/tmux-word.ts
+function quotedTmuxWord(value) {
+  return value.split(/([\r\n]|'+)/u).map((part) => {
+    if (part === "" || part === "'") return part && "\\'";
+    if (part === "\n") return "\\n";
+    if (part === "\r") return "\\r";
+    return part.startsWith("'") ? `"${part}"` : `'${part}'`;
+  }).join("") || "''";
 }
+function tmuxWord(value) {
+  return PLAIN_WORD.test(value) ? value : quotedTmuxWord(value);
+}
+function tmuxArgvText(args) {
+  return args.map((arg) => arg === ";" ? ";" : quotedTmuxWord(arg)).join(" ");
+}
+var PLAIN_WORD;
+var init_tmux_word = __esm({
+  "packages/daemon/src/lib/tmux-word.ts"() {
+    "use strict";
+    PLAIN_WORD = /^(?:%[0-9]+|[A-Za-z0-9_@-][A-Za-z0-9_@.:/-]*)$/u;
+  }
+});
+
+// packages/daemon/src/lib/tmux-setting-batches.ts
 function settingCommand({ scope: scope2, target, option, value }) {
   const flag = scope2 === "session" ? "" : scope2 === "window" ? " -w" : " -p";
   return `set-option${flag} -t ${tmuxWord(target)} ${tmuxWord(option)} ${tmuxWord(value)}`;
 }
 function wireBytes(command4) {
-  return Buffer.byteLength(shellEscape(shellEscape(command4)), "utf8");
+  return Buffer.byteLength(quotedTmuxWord(quotedTmuxWord(command4)), "utf8");
 }
 function tmuxSettingBatches(groups, read = []) {
   const batches = [];
@@ -27443,13 +27465,12 @@ function tmuxSettingBatches(groups, read = []) {
   flush();
   return batches;
 }
-var TMUX_SETTING_BATCH_BYTES, PLAIN_WORD;
+var TMUX_SETTING_BATCH_BYTES;
 var init_tmux_setting_batches = __esm({
   "packages/daemon/src/lib/tmux-setting-batches.ts"() {
     "use strict";
-    init_shell();
+    init_tmux_word();
     TMUX_SETTING_BATCH_BYTES = 12 * 1024;
-    PLAIN_WORD = /^(?:%[0-9]+|[A-Za-z0-9_@][A-Za-z0-9_@.:/-]*)$/u;
   }
 });
 
@@ -31622,6 +31643,22 @@ var init_discovery = __esm({
   }
 });
 
+// packages/daemon/src/lib/pane-send-text.ts
+function paneSendParts({ text: text3, submit }) {
+  if (submit) return { pasted: text3, typed: "" };
+  if (Buffer.byteLength(text3, "utf8") <= MAX_TYPED_BYTES) return { pasted: "", typed: text3 };
+  const typed = Array.from(text3.slice(-2)).at(-1);
+  return { pasted: text3.slice(0, -typed.length), typed };
+}
+var MAX_TYPED_BYTES, paneSendKinds;
+var init_pane_send_text = __esm({
+  "packages/daemon/src/lib/pane-send-text.ts"() {
+    "use strict";
+    MAX_TYPED_BYTES = 2e3;
+    paneSendKinds = (intent) => paneSendParts(intent).pasted ? ["paste-buffer", "send-keys"] : ["send-keys"];
+  }
+});
+
 // packages/daemon/src/lib/tmux-rising-number.ts
 function risingNumberFormat(option, number) {
   const current = `#{${option}}`;
@@ -31653,38 +31690,54 @@ function createPaneTmux(options) {
   const { server } = options;
   const numbers = /* @__PURE__ */ new Map();
   const serverChecks = server ? [`#{==:#{pid},${server.pid}}`, `#{==:#{start_time},${server.startTime}}`] : [];
-  const send2 = async (target, paneId, command4, session, number, signal, runOptions) => {
+  const send2 = async (target, paneId, command4, session, number, signal, runOptions, { types = false, buffer } = {}) => {
     const checks = [
       ...serverChecks,
       ...session ? [`#{==:#{session_id},${session.id}}`, `#{==:#{session_created},${session.created}}`] : [],
-      ...number === null ? [] : [risingNumberFormat(PANE_ORDER_OPTION, number)]
+      ...number === null ? [] : [risingNumberFormat(PANE_ORDER_OPTION, number)],
+      ...types ? [`#{==:${PANE_STATE},alive}`] : []
     ];
     const refusal2 = randomBytes3(8).toString("hex");
-    const seen = `#{pid} #{start_time} #{session_id} #{session_created} #{${PANE_ORDER_OPTION}}`;
+    const seen = `#{pid} #{start_time} #{session_id} #{session_created} ${PANE_STATE} #{${PANE_ORDER_OPTION}}`;
+    const begun = `${randomBytes3(8).toString("hex")}
+`;
+    const sinceBegun = (text3) => {
+      const at = types && typeof text3 === "string" ? text3.indexOf(begun) : -1;
+      return at < 0 ? null : text3.slice(at + begun.length);
+    };
     let output;
     try {
       signal?.throwIfAborted();
       output = await options.run(
         [
-          ...["if-shell", "-F", "-t", target, all(checks.length > 0 ? checks : ["1"]), command4],
-          `display-message -p -t ${quote(target)} '${refusal2} ${seen}'`
+          ...buffer ? ["load-buffer", "-b", buffer.name, "-", ";"] : [],
+          ...["if-shell", "-F", "-t", target, all(checks.length > 0 ? checks : ["1"])],
+          types ? `display-message -p ${begun.trimEnd()} ; ${command4}` : command4,
+          `display-message -p -t ${tmuxWord(target)} '${refusal2} ${seen}'` + (buffer ? ` ; delete-buffer -b ${tmuxWord(buffer.name)}` : "")
         ],
         signal,
-        runOptions
+        buffer ? { ...runOptions, input: buffer.text } : runOptions
       );
     } catch (error) {
+      const after2 = sinceBegun(error?.stdout);
+      if (after2 !== null) throw Object.assign(error, { stdout: after2 });
       if (signal?.aborted && error === signal.reason)
         throw new PaneCommandRefused("not-delivered", { cause: error });
       if (provesRefusal(error, paneId))
         throw new PaneCommandRefused("not-delivered", { cause: error });
       throw error;
     }
-    if (!output.startsWith(`${refusal2} `)) return output;
-    const [, pid, startTime, sessionId, created, newest = ""] = output.trimEnd().split(" ");
+    const after = sinceBegun(output);
+    if (after !== null) return after;
+    const refused3 = output.split("\n").find((line) => line.startsWith(`${refusal2} `));
+    if (refused3 === void 0) return output;
+    const [, pid, startTime, sessionId, created, pane, newest = ""] = refused3.split(" ");
     if (server && (pid !== server.pid || startTime !== server.startTime))
       throw new PaneCommandRefused("server-changed");
     if (session && (sessionId !== session.id || created !== session.created))
       throw new PaneCommandRefused("session-changed");
+    if (types && pane === "gone") throw new PaneCommandRefused("not-delivered");
+    if (types && pane === "dead") throw new PaneCommandRefused("pane-dead");
     throw new PaneCommandRefused("out-of-order", { cause: { newest: Number(newest) || 0 } });
   };
   const nextNumber = (paneId) => {
@@ -31713,7 +31766,8 @@ function createPaneTmux(options) {
       session,
       number,
       command4.signal,
-      command4.output
+      command4.output,
+      command4
     );
   };
   return {
@@ -31742,10 +31796,11 @@ function createPaneTmux(options) {
     }
   };
 }
-var PANE_ORDER_OPTION, MAX_NUMBERED_PANES, PaneCommandRefused, WORD, quote, text2, all;
+var PANE_ORDER_OPTION, MAX_NUMBERED_PANES, PaneCommandRefused, text2, PANE_STATE, all;
 var init_pane_tmux = __esm({
   "packages/daemon/src/lib/pane-tmux.ts"() {
     "use strict";
+    init_tmux_word();
     init_tmux_rising_number();
     PANE_ORDER_OPTION = "@tmux_ide_order";
     MAX_NUMBERED_PANES = 4096;
@@ -31757,9 +31812,8 @@ var init_pane_tmux = __esm({
       }
       reason;
     };
-    WORD = /^(?:%[0-9]+|[A-Za-z0-9_@.:=/+-]+)$/u;
-    quote = (word) => WORD.test(word) ? word : `'${word.replaceAll("'", "'\\''")}'`;
-    text2 = (commands3) => commands3.map((command4) => command4.map(quote).join(" ")).join(" ; ");
+    text2 = (commands3) => commands3.map((command4) => command4.map(tmuxWord).join(" ")).join(" ; ");
+    PANE_STATE = "#{?pane_dead,dead,#{?pane_id,alive,gone}}";
     all = (conditions) => conditions.reduceRight((rest, condition) => `#{&&:${condition},${rest}}`);
   }
 });
@@ -32851,6 +32905,7 @@ var init_workspace_multiplexer_verbs = __esm({
     init_discovery();
     init_src2();
     init_src();
+    init_pane_send_text();
     init_pane_tmux();
     init_workspace_pane_creation2();
     init_tmux_terminal_color();
@@ -32884,7 +32939,7 @@ var init_workspace_multiplexer_verbs = __esm({
       zoomed_window_refused: "Unzoom this window before resizing its panes.",
       different_window_refused: "Panes can only be swapped inside the same window.",
       busy: "Too many actions are waiting for this pane or session. Nothing was done; try again later.",
-      outcome_unknown: "The outcome is unknown: the text may have arrived or may still arrive. Do not send it again."
+      outcome_unknown: "The outcome is unknown: the text may have arrived or may still arrive. Do not send it again; read the pane first."
     };
     WorkspaceMultiplexerError = class extends Error {
       code;
@@ -33813,7 +33868,7 @@ var init_workspace_multiplexer_verbs = __esm({
        * directly; only the stock after-hook bridge needs commands with a mark.
        */
       async #runAuthored(command4) {
-        const { operationId, execution, control, pane } = command4;
+        const { operationId, execution, control, pane, buffer } = command4;
         let marker = command4.sendMarker ?? null;
         try {
           if (execution && pane.nativePaneBirthId && this.#io.runAuthoredNative) {
@@ -33825,6 +33880,7 @@ var init_workspace_multiplexer_verbs = __esm({
               targetBirthId: pane.nativePaneBirthId,
               commands: command4.commands,
               expectedKinds: command4.expectedKinds,
+              ...buffer ? { buffer } : {},
               ...control
             });
             if (result2 !== null) return result2.output;
@@ -33834,12 +33890,14 @@ var init_workspace_multiplexer_verbs = __esm({
             paneId: pane.paneId,
             commands: command4.stockCommands,
             ordered: true,
+            types: command4.sendMarker !== void 0,
+            ...buffer ? { buffer } : {},
             ...control,
             output: { preserveTrailingNewlines: true }
           });
         } catch (error) {
           if (!(error instanceof PaneCommandRefused && error.reason === "not-authorized"))
-            this.#cleanUp(pane.paneId, marker, command4.buffer ?? null);
+            this.#cleanUp(pane.paneId, marker, buffer?.name ?? null);
           throw error;
         }
       }
@@ -33878,22 +33936,20 @@ var init_workspace_multiplexer_verbs = __esm({
         const rows = await this.#listPanes(sessionName, control.signal);
         const pane = resolvePaneRow(rows, intent.semanticPaneId);
         const sourcePane = intent.sourceSemanticPaneId ? resolvePaneRow(rows, intent.sourceSemanticPaneId) : null;
+        const { pasted, typed } = paneSendParts(intent);
         const sendMarker = internalInteractionOperationMarker(this.#daemonInstanceId, operationId);
         const mark2 = ["set-option", "-p", "-t", pane.paneId, INTERNAL_SEND_OPERATION_OPTION];
-        const buffer = `tmux-ide-send-${operationId}`;
-        const paste = [
-          ["set-buffer", "-b", buffer, "--", intent.text],
-          ["paste-buffer", "-d", "-b", buffer, "-t", pane.paneId]
-        ];
-        const before = intent.submit ? paste : [];
-        const keys = intent.submit ? ["send-keys", "-t", pane.paneId, "Enter"] : ["send-keys", "-t", pane.paneId, "-l", "--", intent.text];
+        const buffer = { name: `tmux-ide-send-${operationId}`, text: pasted };
+        const paste = ["paste-buffer", "-d", "-b", buffer.name, "-t", pane.paneId];
+        const before = pasted ? [intent.submit ? paste : [...paste, "-r", "-S"]] : [];
+        const keys = intent.submit ? ["send-keys", "-t", pane.paneId, "Enter"] : ["send-keys", "-t", pane.paneId, "-l", "--", typed];
         try {
           await this.#runAuthored({
             ...{ operationId, execution, control, pane, sendMarker },
-            expectedKinds: intent.submit ? ["paste-buffer", "send-keys"] : ["send-keys"],
+            expectedKinds: paneSendKinds(intent),
             commands: [...before, keys],
             stockCommands: [...before, [...mark2, sendMarker], keys],
-            ...intent.submit ? { buffer } : {}
+            ...pasted ? { buffer } : {}
           });
         } catch (error) {
           if (!(error instanceof PaneCommandRefused))
@@ -34133,7 +34189,7 @@ function nativeOperationWrapperArgs(operationId, commands3, serverEpoch, target,
         throw new Error("Invalid native operation argument");
       bytes2 += Buffer.byteLength(arg, "utf8");
       if (bytes2 > MAX_BODY_BYTES) throw new Error("Native operation command limit exceeded");
-      return shellEscape(arg);
+      return quotedTmuxWord(arg);
     });
     return words.join(" ");
   }).join(" ; ");
@@ -34155,7 +34211,7 @@ var init_native_operation_command = __esm({
   "packages/daemon/src/lib/native-operation-command.ts"() {
     "use strict";
     init_src2();
-    init_shell();
+    init_tmux_word();
     MAX_COMMAND_ARGUMENTS2 = 512;
     MAX_COMMANDS = 64;
     MAX_BODY_BYTES = 262144;
@@ -40900,6 +40956,8 @@ function createAuthoredNativeCommandRunner(options) {
           )
         ],
         ordered: true,
+        types: !request3.expectedKinds.includes("capture-pane"),
+        ...request3.buffer ? { buffer: request3.buffer } : {},
         authorize: request3.authorize,
         signal: request3.signal,
         output: { preserveTrailingNewlines: true }
@@ -41892,7 +41950,7 @@ function fenceNativeTmuxCommand(args, expected) {
   }
   if (firstCommand === args.length) throw new Error("Missing tmux command");
   const condition = `#{&&:#{==:#{pid},${pid}},#{==:#{start_time},${startTime}}}`;
-  const command4 = args.slice(firstCommand).map((arg) => arg === ";" ? ";" : shellEscape(arg)).join(" ");
+  const command4 = tmuxArgvText(args.slice(firstCommand));
   const refusal2 = `tmux-server-stale.${randomUUID22()}`;
   return {
     argv: [...globalFlags, "if-shell", "-F", condition, command4, `display-message -p '${refusal2}'`],
@@ -41926,7 +41984,7 @@ var init_tmux_server_generation_runner = __esm({
   "packages/daemon/src/lib/tmux-server-generation-runner.ts"() {
     "use strict";
     init_workspace_pane_creation2();
-    init_shell();
+    init_tmux_word();
   }
 });
 
@@ -44134,7 +44192,7 @@ function createTmuxSessionMutationFence() {
           `=${selected.name}:`,
           "-F",
           `#{&&:#{==:#{session_id},${selected.id}},#{==:#{session_created},${selected.created}}}`,
-          args.map((arg) => arg === ";" ? ";" : shellEscape(arg)).join(" "),
+          tmuxArgvText(args),
           `display-message -p '${sentinel}'`
         ]);
         if (output.trim() === sentinel)
@@ -44163,7 +44221,7 @@ var init_tmux_session_mutation_fence = __esm({
     "use strict";
     init_src2();
     init_live_session_identity();
-    init_shell();
+    init_tmux_word();
   }
 });
 
@@ -45358,7 +45416,7 @@ function createNativeTmuxSessionOpener(options) {
       assertOpen();
       const sentinel = `tmux-session-stale.${randomUUID25()}`;
       const condition = `#{&&:#{&&:#{==:#{session_id},${nativeSessionId}},#{==:#{session_created},${created}}},${sessionNameIs(name)}}`;
-      const command4 = args.map((arg) => arg === ";" ? ";" : shellEscape(arg)).join(" ");
+      const command4 = tmuxArgvText(args);
       const stale = `display-message -p '${sentinel}'`;
       const output = await options.run(
         ["if-shell", "-t", nativeSessionId, "-F", condition, command4, stale],
@@ -45443,7 +45501,7 @@ var init_tmux_server_session_open = __esm({
     init_discovery();
     init_workspace_promotion2();
     init_chrome_front_door();
-    init_shell();
+    init_tmux_word();
   }
 });
 
@@ -48117,6 +48175,7 @@ var SessionRuntimeIntentError, settledQuietly, UNKNOWN_SEND, SESSION_RUNTIME_OBS
 var init_semantic_mutation_executor = __esm({
   "packages/daemon/src/terminal/session-runtime/semantic-mutation-executor.ts"() {
     "use strict";
+    init_pane_send_text();
     init_owned_native_interaction_bindings();
     init_src2();
     init_interaction_evidence_facts();
@@ -48136,7 +48195,7 @@ var init_semantic_mutation_executor = __esm({
       () => void 0,
       () => void 0
     );
-    UNKNOWN_SEND = "The text may have arrived or may still arrive; do not send it again.";
+    UNKNOWN_SEND = "The text may have arrived or may still arrive; do not send it again. Read the pane first: a part of it can still be on the line.";
     SESSION_RUNTIME_OBSERVATION_TIMEOUT_MS = 1e4;
     SESSION_RUNTIME_OPERATION_LEDGER_CAPACITY = 256;
     SESSION_RUNTIME_PANE_OPERATION_CAPACITY = 65;
@@ -48435,7 +48494,7 @@ var init_semantic_mutation_executor = __esm({
           sessionPending.set(operationId, {
             executionId,
             interactionContext: interactionContext ? structuredClone(interactionContext) : null,
-            nativeCommands: intent.verb === "workspace.pane.read" ? ["capture-pane"] : intent.verb === "workspace.pane.send" && intent.submit ? ["paste-buffer", "send-keys"] : ["send-keys"],
+            nativeCommands: intent.verb === "workspace.pane.read" ? ["capture-pane"] : intent.verb === "workspace.pane.send" ? paneSendKinds(intent) : ["send-keys"],
             expected: {
               operationId,
               workspaceName: intent.workspaceName,
@@ -103214,7 +103273,9 @@ function failWithOutcome(code2) {
   if (code2 === "busy")
     fail4("E_BUSY: too much is waiting already; nothing was done, so try again later");
   if (code2 === "outcome-unknown" || code2 === "outcome_unknown")
-    fail4("E_UNKNOWN: the text may have arrived or may still arrive; do not send it again");
+    fail4(
+      "E_UNKNOWN: the text may have arrived or may still arrive; do not send it again. Read the pane first: a part of it can still be on the line"
+    );
 }
 function paneContextFromTmux(pane, line) {
   const [socket, pid, session, cwd] = line.replace(/\n$/u, "").split("	");
@@ -122496,7 +122557,7 @@ var init_tmux_server_interaction_events3 = __esm({
 function advice(code2) {
   if (code2 === "busy") return "Nothing was done. Execute this same handle again later.";
   if (code2 === "outcome-unknown")
-    return "The text may have arrived or may still arrive. Do not send it again.";
+    return "The text may have arrived or may still arrive. Do not send it again. Read the pane first: a part of it can still be on the line.";
   return "Check status; do not repeat with a new handle.";
 }
 async function boundedResponse(response3, limit, signal) {
@@ -123083,7 +123144,7 @@ var init_api_table = __esm({
         kind: "function",
         signature: "ide.panes{ session?, workspace? } -> { pane\u2026 }",
         summary: "The panes tmux-ide manages, as pane objects.",
-        details: 'A pane has `id`, `workspace`, `session` and `title`, and methods `read()`, `send(text, { enter = true })`, `split{ dir = "right"|"down", title? }`, `zoom(on?)`, `focus()`, `rename(name)`, `kill()`, `rename_window(name)` and `kill_window()`. They go through the same daemon actions and automation API as the app and the CLI. `send` needs capabilities `panes.send`. After `E_BUSY` nothing was done, so you may try again later. After `E_UNKNOWN` the text may have arrived or may still arrive: don\'t send it again.',
+        details: 'A pane has `id`, `workspace`, `session` and `title`, and methods `read()`, `send(text, { enter = true })`, `split{ dir = "right"|"down", title? }`, `zoom(on?)`, `focus()`, `rename(name)`, `kill()`, `rename_window(name)` and `kill_window()`. They go through the same daemon actions and automation API as the app and the CLI. `send` needs capabilities `panes.send`. After `E_BUSY` nothing was done, so you may try again later. After `E_UNKNOWN` the text may have arrived or may still arrive: don\'t send it again. Read the pane before the next send: a part of the text can still be on the line.',
         errors: ["E_DENIED", "E_BUSY", "E_UNKNOWN", "E_FAILED"],
         example: 'for _, pane in ipairs(ide.panes{ session = "demo" }) do print(pane.title) end',
         ...v1
@@ -124001,7 +124062,7 @@ function recovery(code2) {
   if (code2 === "busy")
     return "Nothing was done. Wait a moment, then execute this exact handle again.";
   if (code2 === "outcome-unknown")
-    return "The text may have arrived, or may still arrive until a later read or send of this pane succeeds. Never send it again. Read the pane to see what it shows.";
+    return "The text may have arrived, or may still arrive until a later read or send of this pane succeeds. Never send it again. Read the pane before the next send: a part of the text can still be on the line, and a next send would join it.";
   return "Check status or retry this exact handle. Never prepare a new operation to retry an uncertain effect.";
 }
 async function call(work) {

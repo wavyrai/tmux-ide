@@ -38,7 +38,13 @@ import {
 } from "@tmux-ide/contracts";
 import { TmuxError } from "@tmux-ide/tmux-bridge";
 
-import { createPaneTmux, PaneCommandRefused, type PaneTmux } from "./pane-tmux.ts";
+import { paneSendKinds, paneSendParts } from "./pane-send-text.ts";
+import {
+  createPaneTmux,
+  PaneCommandRefused,
+  type PaneCommand,
+  type PaneTmux,
+} from "./pane-tmux.ts";
 import {
   createPinnedWorkspaceTmuxAsyncRunner,
   createPinnedWorkspaceTmuxRunner,
@@ -125,7 +131,7 @@ const ERROR_MESSAGES: Readonly<Record<WorkspaceMultiplexerErrorCode, string>> = 
   different_window_refused: "Panes can only be swapped inside the same window.",
   busy: "Too many actions are waiting for this pane or session. Nothing was done; try again later.",
   outcome_unknown:
-    "The outcome is unknown: the text may have arrived or may still arrive. Do not send it again.",
+    "The outcome is unknown: the text may have arrived or may still arrive. Do not send it again; read the pane first.",
 };
 
 export class WorkspaceMultiplexerError extends Error {
@@ -346,6 +352,8 @@ export interface AuthoredNativeCommandRequest extends PaneOperationControl {
   readonly targetPaneId: string;
   readonly targetBirthId: string;
   readonly commands: readonly (readonly string[])[];
+  /** Text that the commands paste. */
+  readonly buffer?: PaneCommand["buffer"];
   readonly expectedKinds: readonly (
     | "send-keys"
     | "paste-buffer"
@@ -1491,9 +1499,9 @@ export class WorkspaceMultiplexerAuthority {
     readonly stockCommands: readonly (readonly string[])[];
     /** What a failure can leave on the pane and in the server. */
     readonly sendMarker?: string;
-    readonly buffer?: string;
+    readonly buffer?: PaneCommand["buffer"];
   }): Promise<string> {
-    const { operationId, execution, control, pane } = command;
+    const { operationId, execution, control, pane, buffer } = command;
     let marker = command.sendMarker ?? null;
     try {
       if (execution && pane.nativePaneBirthId && this.#io.runAuthoredNative) {
@@ -1505,6 +1513,7 @@ export class WorkspaceMultiplexerAuthority {
           targetBirthId: pane.nativePaneBirthId,
           commands: command.commands,
           expectedKinds: command.expectedKinds,
+          ...(buffer ? { buffer } : {}),
           ...control,
         });
         // Null alone permits the stock path: nothing was dispatched.
@@ -1515,12 +1524,14 @@ export class WorkspaceMultiplexerAuthority {
         paneId: pane.paneId,
         commands: command.stockCommands,
         ordered: true,
+        types: command.sendMarker !== undefined,
+        ...(buffer ? { buffer } : {}),
         ...control,
         output: { preserveTrailingNewlines: true },
       });
     } catch (error) {
       if (!(error instanceof PaneCommandRefused && error.reason === "not-authorized"))
-        this.#cleanUp(pane.paneId, marker, command.buffer ?? null);
+        this.#cleanUp(pane.paneId, marker, buffer?.name ?? null);
       throw error;
     }
   }
@@ -1574,27 +1585,28 @@ export class WorkspaceMultiplexerAuthority {
     // `send-keys -l` treats a trailing carriage return as literal input rather
     // than the Enter key. For submitted text, paste the caller bytes from a
     // private one-shot tmux buffer, then mark and send exactly one Enter key.
+    // tmux reads the buffer from its client's standard input: no quoting, no
+    // limit of 16 KB, and the text isn't in the list of processes.
     // This preserves literal-data safety and gives the after-send hook exactly
-    // one authoritative completion edge. Non-submitted input remains one
-    // marked literal send.
+    // one authoritative completion edge. Non-submitted input is one marked
+    // literal send; of a long one, all but the last character is pasted first,
+    // with `-r -S`: byte for byte, as `-l` does.
+    const { pasted, typed } = paneSendParts(intent);
     const sendMarker = internalInteractionOperationMarker(this.#daemonInstanceId, operationId);
     const mark = ["set-option", "-p", "-t", pane.paneId, INTERNAL_SEND_OPERATION_OPTION];
-    const buffer = `tmux-ide-send-${operationId}`;
-    const paste = [
-      ["set-buffer", "-b", buffer, "--", intent.text],
-      ["paste-buffer", "-d", "-b", buffer, "-t", pane.paneId],
-    ];
-    const before = intent.submit ? paste : [];
+    const buffer = { name: `tmux-ide-send-${operationId}`, text: pasted };
+    const paste = ["paste-buffer", "-d", "-b", buffer.name, "-t", pane.paneId];
+    const before = pasted ? [intent.submit ? paste : [...paste, "-r", "-S"]] : [];
     const keys = intent.submit
       ? ["send-keys", "-t", pane.paneId, "Enter"]
-      : ["send-keys", "-t", pane.paneId, "-l", "--", intent.text];
+      : ["send-keys", "-t", pane.paneId, "-l", "--", typed];
     try {
       await this.#runAuthored({
         ...{ operationId, execution, control, pane, sendMarker },
-        expectedKinds: intent.submit ? ["paste-buffer", "send-keys"] : ["send-keys"],
+        expectedKinds: paneSendKinds(intent),
         commands: [...before, keys],
         stockCommands: [...before, [...mark, sendMarker], keys],
-        ...(intent.submit ? { buffer } : {}),
+        ...(pasted ? { buffer } : {}),
       });
     } catch (error) {
       if (!(error instanceof PaneCommandRefused))
