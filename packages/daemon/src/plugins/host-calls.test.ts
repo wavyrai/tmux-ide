@@ -12,6 +12,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+// Loaded with the file: the whole server takes seconds to load on a busy
+// machine, and a test that imports it spends its own time on that.
+import { createApp } from "../command-center/server.ts";
 import { notifyTmuxClients } from "./daemon-plugins.ts";
 import { sandboxedArgv } from "./exec-sandbox.ts";
 import {
@@ -472,7 +475,6 @@ describe("host call wiring", () => {
   });
 
   it("reaches the daemon's real action route, through its owner gate", async () => {
-    const { createApp } = await import("../command-center/server.ts");
     const app = createApp({
       remoteAccess: { ownerToken: "owner-token", localBypassToken: "owner-token" },
     });
