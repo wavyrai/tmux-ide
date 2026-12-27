@@ -5,7 +5,7 @@
 //! so the terminal is never drawn for it.
 use super::project::{self, Inputs};
 use crate::chat_kit::{
-    model::{Answer, Item, Machine},
+    model::{Answer, Asked, Item, Machine},
     pane::{ChatPane, Event},
 };
 use gpui::{App, Entity, EntityId, Global, WeakEntity};
@@ -262,7 +262,7 @@ impl Conn {
             }
             Event::Stop => ChatCommand::Cancel,
             Event::Resume | Event::CheckAgain => ChatCommand::Resume,
-            Event::Answer(answer) => self.answer(chat, answer)?,
+            Event::Answer(request, answer) => self.answer(chat, request, answer)?,
             Event::RetryNow => {
                 self.retry_now();
                 return None;
@@ -282,8 +282,13 @@ impl Conn {
         }
     }
 
-    /// The answer to the oldest waiting permission, which the card shows.
-    fn answer(&self, chat: &ChatId, answer: &Answer) -> Option<ChatCommand> {
+    /// The answer to the request the card showed, while it still waits: never
+    /// to one that came after it.
+    fn answer(&self, chat: &ChatId, asked: &Asked, answer: &Answer) -> Option<ChatCommand> {
+        // The pane may still show the chat it had before this one.
+        if asked.chat != chat.as_str() {
+            return None;
+        }
         let (_, lane) = self.lane.as_ref()?;
         let mut command = None;
         lane.read(chat, &mut |store| {
@@ -292,7 +297,8 @@ impl Conn {
             }
             let request = store.items.iter().find_map(|item| match item {
                 ChatItem::Permission(p)
-                    if p.state == herdr_client::tmux_daemon::PermissionState::Pending =>
+                    if p.key.0 == asked.number
+                        && p.state == herdr_client::tmux_daemon::PermissionState::Pending =>
                 {
                     Some(p)
                 }
@@ -359,6 +365,7 @@ fn update(
         .is_some();
     if !appended {
         let vm = project::view_model(&Inputs {
+            chat: &follow.chat,
             items: store.items,
             status: store.status,
             omitted: store.omitted,

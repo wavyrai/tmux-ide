@@ -346,7 +346,7 @@ impl Playground {
                 self.vm.turn = Turn::Running;
                 self.script.extend(resume_script());
             }
-            Event::Answer(answer) => self.answer(answer),
+            Event::Answer(_, answer) => self.answer(answer),
             Event::RetryNow => {
                 self.vm.link = Link::Live;
                 self.vm
@@ -491,6 +491,7 @@ fn turn_script(turn: usize) -> Vec<Act> {
     ));
     acts.push(Act::Pause(6));
     acts.push(Act::Ask(Permission {
+        key: Default::default(),
         title: "Claude Code wants to run a command".into(),
         body: "npm test -- reconnect --repeat 20".into(),
         context: Some("in ~/Developer/tmux-ide".into()),

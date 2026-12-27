@@ -213,10 +213,10 @@ impl Panel for ChatPanel {
         let m = keystroke.modifiers;
         self.body.update(cx, |pane, cx| {
             if m.platform && keystroke.key == "enter" {
-                return pane.permission_key(PermissionKey::Allow, cx);
+                return pane.permission_key(PermissionKey::Allow, event.is_held, cx);
             }
             if m.platform && keystroke.key == "backspace" {
-                return pane.permission_key(PermissionKey::Deny, cx);
+                return pane.permission_key(PermissionKey::Deny, event.is_held, cx);
             }
             if m.platform || m.control || m.function {
                 return false;
