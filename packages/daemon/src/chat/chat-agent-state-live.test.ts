@@ -99,23 +99,32 @@ describe.skipIf(!hasTmux).sequential("a chat pane's agent stamp, live tmux", () 
       }),
     };
     const socketPath = join(dir, "c.sock");
-    const service = new ChatService({
-      root: join(dir, "chats"),
-      harnesses: [harness],
-      timings: { closeGraceMs: 300, termGraceMs: 300 },
-    });
-    const runtime = await ChatRuntime.start({
-      service,
-      socketPath,
-      run: (args) => run(args),
-      runAsync: (options.through ?? ((same) => same))(
-        createServerGenerationFencedTmuxAsyncRunner(authority, identity),
-      ),
-      cli: [process.execPath, "--import", TSX_LOADER, VIEWER_MAIN, socketPath],
-      paneEnv: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: dir },
-      watchIntervalMs: options.watchIntervalMs ?? 100,
-      ...(options.every && { agentStamps: { every: options.every } }),
-    });
+    const newService = () =>
+      new ChatService({
+        root: join(dir, "chats"),
+        harnesses: [harness],
+        timings: { closeGraceMs: 300, termGraceMs: 300 },
+      });
+    const start = (chats: ChatService, through?: (run: TmuxRunAsync) => TmuxRunAsync) =>
+      ChatRuntime.start({
+        service: chats,
+        socketPath,
+        run: (args) => run(args),
+        runAsync: (through ?? ((same) => same))(
+          createServerGenerationFencedTmuxAsyncRunner(authority, identity),
+        ),
+        cli: [process.execPath, "--import", TSX_LOADER, VIEWER_MAIN, socketPath],
+        paneEnv: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: dir },
+        watchIntervalMs: options.watchIntervalMs ?? 100,
+        ...(options.every && { agentStamps: { every: options.every } }),
+      });
+    const service = newService();
+    const runtime = await start(service, options.through);
+    const restart = async (through: (run: TmuxRunAsync) => TmuxRunAsync) => {
+      const next = await start(newService(), through);
+      cleanups.push(() => next.dispose());
+      return next;
+    };
     cleanups.push(async () => {
       await runtime.dispose();
       spawnSync("tmux", ["-S", tmuxSocket, "kill-server"], { stdio: "ignore" });
@@ -136,7 +145,7 @@ describe.skipIf(!hasTmux).sequential("a chat pane's agent stamp, live tmux", () 
     expect(option("@agent_display_name")).toBe("New chat");
     // The placeholder's viewer attaches in the pane; it is not the app looking.
     await waitFor(() => tmux("capture-pane", "-p", "-t", pane).includes("[idle]"), "the viewer");
-    return { runtime, chat, option, state, pane, tmux, serverPid: Number(pid) };
+    return { runtime, restart, chat, option, state, pane, tmux, serverPid: Number(pid) };
   }
 
   it("stores working, blocked with the permission title, done, and the title as typed", async () => {
@@ -218,6 +227,56 @@ describe.skipIf(!hasTmux).sequential("a chat pane's agent stamp, live tmux", () 
     const [first] = calls;
     tmux(...first!);
     expect([state(), option("@tmux_ide_chat_stamp")]).toEqual(["idle", newest]);
+  });
+
+  it("writes a status that never reached tmux, soon and once", async () => {
+    let lose = false;
+    const { chat, state } = await liveChat({
+      through: (run) => (args, signal) => {
+        if (!lose || !args.join(" ").includes("@agent_state")) return run(args, signal);
+        lose = false;
+        return Promise.reject(new Error("timed out"));
+      },
+    });
+    lose = true;
+    await chat.prompt({ viewer: "lane:app", text: "permission please" });
+    await waitFor(() => state() === "blocked", "the blocked stamp", 8_000);
+    expect(lose).toBe(false);
+  });
+
+  it("gets a new stamp through when the clock went back, also in a new daemon, without a loop", async () => {
+    const first = await liveChat();
+    await waitFor(() => first.state() === "idle", "the first stamp");
+    const ahead = Date.now() + 86_400_000;
+    first.tmux("set-option", "-p", "-t", first.pane, "@tmux_ide_chat_stamp", String(ahead));
+    await first.chat.prompt({ viewer: "lane:app", text: "permission please" });
+    await waitFor(() => first.state() === "blocked", "the blocked stamp");
+    expect(Number(first.option("@tmux_ide_chat_stamp"))).toBeGreaterThan(ahead);
+
+    // A new daemon starts without the number the old one had reached.
+    await first.runtime.dispose();
+    expect(first.state()).toBe("idle");
+    first.tmux("set-option", "-p", "-t", first.pane, "@agent_state", "working:1");
+    const before = Number(first.option("@tmux_ide_chat_stamp"));
+    const calls: string[] = [];
+    const next = await first.restart((run) => (args, signal) => {
+      if (args.join(" ").includes("@tmux_ide_chat_stamp")) calls.push(args[0]!);
+      return run(args, signal);
+    });
+    expect(next.restored).toHaveLength(1);
+    await waitFor(() => first.state() === "idle", "the new daemon's stamp");
+    await new Promise((resolve) => setTimeout(resolve, 1_500));
+    expect(Number(first.option("@tmux_ide_chat_stamp"))).toBe(before + 1);
+    // The refused write and the one that went on from the pane's number.
+    expect(calls).toEqual(["if-shell", "if-shell"]);
+  });
+
+  it("stores a title exactly as typed", async () => {
+    const { chat, option } = await liveChat();
+    const title = `it's "#{pane_id}" $HOME \\ #(id) %1 ~ {x} ; y;`;
+    await chat.prompt({ viewer: "lane:app", text: title });
+    await waitFor(() => option("@agent_display_name") !== "New chat", "the title");
+    expect(option("@agent_display_name")).toBe(title);
   });
 
   it("binds a placeholder that a slow tmux started after its respawn timed out", async () => {
