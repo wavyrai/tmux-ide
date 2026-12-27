@@ -329,7 +329,7 @@ describe("ChatAgentStamper with a tmux that answers later", () => {
     };
     const states = () => writes.map(({ commands }) => commands.at(-1)?.at(-1) ?? "asks");
     /** The number of a write, from its condition. */
-    const number = (index: number) => /,(\d+)\}$/u.exec(writes[index]!.args[4]!)![1]!;
+    const number = (index: number) => /stamp\},(\d+)\}/u.exec(writes[index]!.args[4]!)![1]!;
     return {
       b,
       stamper,
@@ -452,7 +452,7 @@ describe("ChatAgentStamper with a tmux that answers later", () => {
     await writes[0]!.ok();
     await change({ phase: "running" });
     expect(Number(number(1))).toBeGreaterThan(Number(number(0)));
-    expect(writes[1]!.args[4]).toBe(`#{<:#{@tmux_ide_chat_stamp},${number(1)}}`);
+    expect(writes[1]!.args[4]).toContain(`#{<:#{@tmux_ide_chat_stamp},${number(1)}}`);
     expect(writes[1]!.args[5]).toContain(`'@tmux_ide_chat_stamp' '${number(1)}'`);
     const ahead = Number(number(1)) + 3_600_000;
     await writes[1]!.ok(`newer stamp:${ahead}\n`);
@@ -502,20 +502,65 @@ describe("ChatAgentStamper with a tmux that answers later", () => {
     expect(logged).toEqual([]);
   });
 
-  it("stamps idle last when released: after the running write, over a waiting change", async () => {
-    const { writes, change, stamper, states } = slow({ phase: "running" });
+  it("waits before it tries again when the pane refuses the number that went on from its own", async () => {
+    vi.useFakeTimers();
+    const { writes, number } = slow({ phase: "running" });
+    const refuse = async (index: number) => {
+      void writes[index]!.ok(`newer stamp:${Number(number(index)) + 1}\n`);
+      await vi.advanceTimersByTimeAsync(0);
+    };
+    await refuse(0);
+    expect(writes).toHaveLength(2);
+    await refuse(1);
+    expect(writes).toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(RETRY_MS - 1);
+    expect(writes).toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(writes).toHaveLength(3);
+    void writes[2]!.ok();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("stamps idle at once when released, over a write that still runs, and nothing after", async () => {
+    const { writes, change, stamper, states, number } = slow({ phase: "running" });
     await change({ phase: "waiting", pendingPermissionTitle: "Run it" });
     let released = false;
     const release = stamper.release().then(() => (released = true));
-    await change({ phase: "running" });
-    expect(writes).toHaveLength(1);
-    await writes[0]!.ok();
     expect(states()).toEqual(["working:1000", "idle:1000"]);
+    // All of it, with a higher number: tmux refuses the running write if that lands later.
+    expect(writes[1]!.commands).toHaveLength(3);
+    expect(Number(number(1))).toBeGreaterThan(Number(number(0)));
+    await change({ phase: "running" });
+    await writes[0]!.fail();
     expect(released).toBe(false);
     await writes[1]!.ok();
     await release;
     await change({ phase: "running" });
     expect(writes).toHaveLength(2);
+  });
+
+  it("stamps idle at once when released while it asks what became of a write", async () => {
+    const { writes, tick, stamper, states } = slow({ phase: "running" });
+    await writes[0]!.fail();
+    await tick();
+    const release = stamper.release();
+    expect(states()).toEqual(["working:1000", "asks", "idle:1000"]);
+    await writes[2]!.ok();
+    await release;
+    expect(writes).toHaveLength(3);
+    expect(writes[1]!.signal!.aborted).toBe(true);
+  });
+
+  it("goes on from a higher number on the pane with its last idle too", async () => {
+    const { writes, stamper, number } = slow({ phase: "running" });
+    const release = stamper.release();
+    const ahead = Number(number(1)) + 3_600_000;
+    await writes[1]!.ok(`newer stamp:${ahead}\n`);
+    expect(number(2)).toBe(String(ahead + 1));
+    await writes[2]!.ok();
+    await release;
+    expect(writes).toHaveLength(3);
   });
 
   it("does not follow the chat to another pane once released", async () => {
@@ -529,12 +574,12 @@ describe("ChatAgentStamper with a tmux that answers later", () => {
     expect(writes[1]!.args[3]).toBe("%7");
   });
 
-  it("ends the wait of a release when stopped, without another write", async () => {
+  it("ends the wait of a release when stopped, and cancels what still runs", async () => {
     const { writes, stamper } = slow({ phase: "running" });
     const release = stamper.release();
     stamper.stop();
     await release;
-    expect(writes).toHaveLength(1);
+    expect(writes.map(({ signal }) => signal!.aborted)).toEqual([true, true]);
   });
 
   it.each([

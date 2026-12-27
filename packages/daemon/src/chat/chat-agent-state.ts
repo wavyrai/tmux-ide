@@ -112,19 +112,23 @@ function reason(error: unknown): string {
 /** The number of the newest stamp a pane has; tmux refuses one that is not newer. */
 const STAMP_NUMBER_OPTION = "@tmux_ide_chat_stamp";
 const REFUSED = "newer stamp:";
+/** A time in ms, until 2255. Anything else on a pane is not ours, and gives way. */
+const STAMP_NUMBER_PATTERN = `^[0-8]${"[0-9]".repeat(12)}$`;
 
 /**
  * Runs `commands` on `pane` only when `number` is newer than the pane's, in one
  * tmux command. So a write that we gave up on, and that a slow tmux carries out
  * late, can never land over a newer one, not even one of a later daemon. The
- * numbers are times in ms: compared as text, and of equal length until 2286.
+ * numbers are times in ms, all of equal length, so tmux can compare them as text.
  */
 function numbered(pane: string, number: number, commands: readonly string[][]): string[] {
+  const current = `#{${STAMP_NUMBER_OPTION}}`;
+  const ours = `#{m/r:${STAMP_NUMBER_PATTERN},${current}}`;
   const all = [...commands, ["set-option", "-p", "-t", pane, STAMP_NUMBER_OPTION, String(number)]];
   return [
-    ...["if-shell", "-F", "-t", pane, `#{<:#{${STAMP_NUMBER_OPTION}},${number}}`],
+    ...["if-shell", "-F", "-t", pane, `#{?${ours},#{<:${current},${number}},1}`],
     all.map((command) => command.map(shellEscape).join(" ")).join(" ; "),
-    `display-message -p -t ${pane} '${REFUSED}#{${STAMP_NUMBER_OPTION}}'`,
+    `display-message -p -t ${pane} '${REFUSED}${current}'`,
   ];
 }
 
@@ -138,6 +142,9 @@ function numbered(pane: string, number: number, commands: readonly string[][]): 
  * After a failed write, the pane is asked until it answers whether tmux carried
  * it out after all, and only then written to: sending it again blindly could
  * undo what the user did since, such as viewing a chat that was done.
+ *
+ * Only the last "idle" of a stopping daemon does not wait for a write that
+ * still runs: its number is higher, so tmux keeps it whichever comes first.
  */
 export class ChatAgentStamper {
   private pane: string;
@@ -149,9 +156,10 @@ export class ChatAgentStamper {
   private retry: ReturnType<typeof setTimeout> | undefined;
   /** The failure is in the log already, and nothing has worked since. */
   private reported = false;
-  private writing: Promise<void> = Promise.resolve();
   private busy = false;
   private changed = false;
+  /** The pane refused the last write: its number was not the newest. */
+  private refused = false;
   private renewing = false;
   /** The chat moved while a write ran, maybe to a new process in the same pane. */
   private moved = false;
@@ -175,6 +183,7 @@ export class ChatAgentStamper {
     this.pane = pane;
     this.written = null;
     this.doubtful = null;
+    this.refused = false;
     this.moved = this.busy;
     this.update();
   }
@@ -193,8 +202,8 @@ export class ChatAgentStamper {
   async release(): Promise<void> {
     if (this.stopped) return;
     this.releasing = true;
-    this.update();
-    await this.writing;
+    clearTimeout(this.retry);
+    await this.writeLast();
     this.stop();
   }
 
@@ -213,17 +222,25 @@ export class ChatAgentStamper {
     this.update();
   }
 
+  /** Stamps idle, and once more when the pane has a higher number than this stamper knew. */
+  private async writeLast(): Promise<void> {
+    const stamp = this.wanted();
+    const commands = this.commands(stamp);
+    if (commands.length === 0) return;
+    if ((await this.send(commands)).result === "refused") await this.send(commands);
+  }
+
   /** Brings the pane up to date now, or right after the write that runs. */
   private update(): void {
     this.changed = true;
-    if (!this.busy) this.writing = this.writeChanges();
+    if (!this.busy && !this.releasing) void this.writeChanges();
   }
 
   private async writeChanges(): Promise<void> {
     this.busy = true;
     clearTimeout(this.retry);
     try {
-      while (this.changed && !this.stopped) {
+      while (this.changed && !this.stopped && !this.releasing) {
         this.changed = false;
         this.moved = false;
         if (this.doubtful && !(await this.settleDoubt(this.doubtful))) continue;
@@ -232,7 +249,7 @@ export class ChatAgentStamper {
     } finally {
       this.busy = false;
     }
-    if (!this.doubtful || this.stopped) return;
+    if (this.stopped || this.releasing || !(this.doubtful || this.refused)) return;
     this.retry = setTimeout(() => this.update(), RETRY_MS);
     this.retry.unref?.();
   }
@@ -241,6 +258,7 @@ export class ChatAgentStamper {
   private async settleDoubt(doubtful: { stamp: ChatAgentStamp; number: number }): Promise<boolean> {
     const format = `#{${STAMP_NUMBER_OPTION}}`;
     const number = await this.tryRun(["display-message", "-p", "-t", this.pane, format]);
+    if (this.releasing) return false;
     if (this.moved) return true;
     if (number === null) return false;
     this.written = number.trim() === String(doubtful.number) ? doubtful.stamp : null;
@@ -253,18 +271,31 @@ export class ChatAgentStamper {
     const stamp = this.wanted();
     const commands = this.commands(stamp);
     if (commands.length === 0) return;
+    this.written = null;
+    const refusedBefore = this.refused;
+    this.refused = false;
+    const { result, number } = await this.send(commands);
+    if (this.moved) return;
+    if (result === "unknown") this.doubtful = { stamp, number };
+    else if (result === "written") this.written = stamp;
+    else {
+      // The clock went back since the pane's last stamp. Go on from there at
+      // once; if that is refused too, someone else writes here, so wait first.
+      this.refused = true;
+      this.changed = !refusedBefore;
+    }
+  }
+
+  private async send(
+    commands: readonly string[][],
+  ): Promise<{ readonly result: "written" | "refused" | "unknown"; readonly number: number }> {
     const number = Math.max(Date.now(), this.lastNumber + 1);
     this.lastNumber = number;
-    this.written = null;
     const answer = await this.tryRun(numbered(this.pane, number, commands));
-    if (this.moved) return;
-    if (answer === null) this.doubtful = { stamp, number };
-    else if (!answer.startsWith(REFUSED)) this.written = stamp;
-    else {
-      // The clock went back since the pane's last stamp. Go on from there.
-      this.lastNumber = Number(answer.slice(REFUSED.length)) || number;
-      this.changed = true;
-    }
+    if (answer === null) return { result: "unknown", number };
+    if (!answer.startsWith(REFUSED)) return { result: "written", number };
+    this.lastNumber = Math.max(this.lastNumber, Number(answer.slice(REFUSED.length)) || 0);
+    return { result: "refused", number };
   }
 
   private wanted(): ChatAgentStamp {

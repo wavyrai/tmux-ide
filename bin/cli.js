@@ -100650,14 +100650,16 @@ function reason(error) {
   return rest.join(" ").trim() || "tmux refused it";
 }
 function numbered(pane, number, commands3) {
+  const current = `#{${STAMP_NUMBER_OPTION}}`;
+  const ours = `#{m/r:${STAMP_NUMBER_PATTERN},${current}}`;
   const all = [...commands3, ["set-option", "-p", "-t", pane, STAMP_NUMBER_OPTION, String(number)]];
   return [
-    ...["if-shell", "-F", "-t", pane, `#{<:#{${STAMP_NUMBER_OPTION}},${number}}`],
+    ...["if-shell", "-F", "-t", pane, `#{?${ours},#{<:${current},${number}},1}`],
     all.map((command4) => command4.map(shellEscape).join(" ")).join(" ; "),
-    `display-message -p -t ${pane} '${REFUSED}#{${STAMP_NUMBER_OPTION}}'`
+    `display-message -p -t ${pane} '${REFUSED}${current}'`
   ];
 }
-var AGENT_EXITED, RESTAMP_INTERVAL_MS, RETRY_MS2, TEXT_MAX, STAMP_NUMBER_OPTION, REFUSED, ChatAgentStamper;
+var AGENT_EXITED, RESTAMP_INTERVAL_MS, RETRY_MS2, TEXT_MAX, STAMP_NUMBER_OPTION, REFUSED, STAMP_NUMBER_PATTERN, ChatAgentStamper;
 var init_chat_agent_state = __esm({
   "packages/daemon/src/chat/chat-agent-state.ts"() {
     "use strict";
@@ -100669,6 +100671,7 @@ var init_chat_agent_state = __esm({
     TEXT_MAX = 160;
     STAMP_NUMBER_OPTION = "@tmux_ide_chat_stamp";
     REFUSED = "newer stamp:";
+    STAMP_NUMBER_PATTERN = `^[0-8]${"[0-9]".repeat(12)}$`;
     ChatAgentStamper = class {
       constructor(options) {
         this.options = options;
@@ -100687,9 +100690,10 @@ var init_chat_agent_state = __esm({
       retry;
       /** The failure is in the log already, and nothing has worked since. */
       reported = false;
-      writing = Promise.resolve();
       busy = false;
       changed = false;
+      /** The pane refused the last write: its number was not the newest. */
+      refused = false;
       renewing = false;
       /** The chat moved while a write ran, maybe to a new process in the same pane. */
       moved = false;
@@ -100705,6 +100709,7 @@ var init_chat_agent_state = __esm({
         this.pane = pane;
         this.written = null;
         this.doubtful = null;
+        this.refused = false;
         this.moved = this.busy;
         this.update();
       }
@@ -100721,8 +100726,8 @@ var init_chat_agent_state = __esm({
       async release() {
         if (this.stopped) return;
         this.releasing = true;
-        this.update();
-        await this.writing;
+        clearTimeout(this.retry);
+        await this.writeLast();
         this.stop();
       }
       schedule() {
@@ -100738,16 +100743,23 @@ var init_chat_agent_state = __esm({
         this.renewing = true;
         this.update();
       }
+      /** Stamps idle, and once more when the pane has a higher number than this stamper knew. */
+      async writeLast() {
+        const stamp = this.wanted();
+        const commands3 = this.commands(stamp);
+        if (commands3.length === 0) return;
+        if ((await this.send(commands3)).result === "refused") await this.send(commands3);
+      }
       /** Brings the pane up to date now, or right after the write that runs. */
       update() {
         this.changed = true;
-        if (!this.busy) this.writing = this.writeChanges();
+        if (!this.busy && !this.releasing) void this.writeChanges();
       }
       async writeChanges() {
         this.busy = true;
         clearTimeout(this.retry);
         try {
-          while (this.changed && !this.stopped) {
+          while (this.changed && !this.stopped && !this.releasing) {
             this.changed = false;
             this.moved = false;
             if (this.doubtful && !await this.settleDoubt(this.doubtful)) continue;
@@ -100756,7 +100768,7 @@ var init_chat_agent_state = __esm({
         } finally {
           this.busy = false;
         }
-        if (!this.doubtful || this.stopped) return;
+        if (this.stopped || this.releasing || !(this.doubtful || this.refused)) return;
         this.retry = setTimeout(() => this.update(), RETRY_MS2);
         this.retry.unref?.();
       }
@@ -100764,6 +100776,7 @@ var init_chat_agent_state = __esm({
       async settleDoubt(doubtful) {
         const format = `#{${STAMP_NUMBER_OPTION}}`;
         const number = await this.tryRun(["display-message", "-p", "-t", this.pane, format]);
+        if (this.releasing) return false;
         if (this.moved) return true;
         if (number === null) return false;
         this.written = number.trim() === String(doubtful.number) ? doubtful.stamp : null;
@@ -100775,17 +100788,26 @@ var init_chat_agent_state = __esm({
         const stamp = this.wanted();
         const commands3 = this.commands(stamp);
         if (commands3.length === 0) return;
+        this.written = null;
+        const refusedBefore = this.refused;
+        this.refused = false;
+        const { result: result2, number } = await this.send(commands3);
+        if (this.moved) return;
+        if (result2 === "unknown") this.doubtful = { stamp, number };
+        else if (result2 === "written") this.written = stamp;
+        else {
+          this.refused = true;
+          this.changed = !refusedBefore;
+        }
+      }
+      async send(commands3) {
         const number = Math.max(Date.now(), this.lastNumber + 1);
         this.lastNumber = number;
-        this.written = null;
         const answer = await this.tryRun(numbered(this.pane, number, commands3));
-        if (this.moved) return;
-        if (answer === null) this.doubtful = { stamp, number };
-        else if (!answer.startsWith(REFUSED)) this.written = stamp;
-        else {
-          this.lastNumber = Number(answer.slice(REFUSED.length)) || number;
-          this.changed = true;
-        }
+        if (answer === null) return { result: "unknown", number };
+        if (!answer.startsWith(REFUSED)) return { result: "written", number };
+        this.lastNumber = Math.max(this.lastNumber, Number(answer.slice(REFUSED.length)) || 0);
+        return { result: "refused", number };
       }
       wanted() {
         const stamp = chatAgentStamp(this.options.facts());

@@ -126,8 +126,11 @@ describe.skipIf(!hasTmux).sequential("a chat pane's agent stamp, live tmux", () 
       return next;
     };
     cleanups.push(async () => {
+      // A test that failed half-way may have left tmux frozen.
+      process.kill(Number(pid), "SIGCONT");
       await runtime.dispose();
-      spawnSync("tmux", ["-S", tmuxSocket, "kill-server"], { stdio: "ignore" });
+      const kill = ["-S", tmuxSocket, "kill-server"];
+      spawnSync(executable, kill, { stdio: "ignore", timeout: 5_000 });
       rmSync(dir, { recursive: true, force: true });
     });
 
@@ -197,36 +200,88 @@ describe.skipIf(!hasTmux).sequential("a chat pane's agent stamp, live tmux", () 
 
   it("leaves a done chat as viewed when tmux stamped it late, and orders late writes", async () => {
     let renew = () => {};
-    const calls: (readonly string[])[] = [];
-    const { chat, option, state, pane, tmux, serverPid } = await liveChat({
-      through: (run) => (args, signal) => {
-        if (args.join(" ").includes("@tmux_ide_chat_stamp")) calls.push(args);
-        return run(args, signal);
+    let viewed = () => {};
+    const untilViewed = new Promise<void>((resolve) => (viewed = resolve));
+    let thawed = () => {};
+    const untilThawed = new Promise<void>((resolve) => (thawed = resolve));
+    const stamps: (readonly string[])[] = [];
+    let done: readonly string[] | undefined;
+    let answered = 0;
+    const { chat, option, state, pane, tmux } = await liveChat({
+      through: (run) => async (args, signal) => {
+        if (!args.join(" ").includes("@tmux_ide_chat_stamp")) return run(args, signal);
+        if (done) {
+          // Whatever the daemon does about its lost write reaches tmux after the user looked.
+          await untilViewed;
+          return run(args, signal).finally(() => (answered += 1));
+        }
+        stamps.push(args);
+        if (!args.join(" ").includes("'done:")) return run(args, signal);
+        done = args;
+        const server = Number(tmux("display-message", "-p", "#{pid}"));
+        process.kill(server, "SIGSTOP");
+        return run(args, signal).finally(() => (process.kill(server, "SIGCONT"), thawed()));
       },
       every: (_ms, fn) => ((renew = fn), () => {}),
     });
-    process.kill(serverPid, "SIGSTOP");
-    try {
-      await chat.prompt({ viewer: "placeholder:1", text: "stream please" });
-      await chat.settled();
-      // The first write and the question after it both run into their limit.
-      await waitFor(() => calls.length === 3, "a write and a question that time out");
-      await new Promise((resolve) => setTimeout(resolve, 5_500));
-    } finally {
-      process.kill(serverPid, "SIGCONT");
-    }
-    renew();
-    await waitFor(() => state() === "done", "the done stamp");
+    await chat.prompt({ viewer: "placeholder:1", text: "stream please" });
+    await untilThawed;
+    await waitFor(() => state() === "done", "the done stamp, carried out late");
     const newest = option("@tmux_ide_chat_stamp");
     // The team view does this when the user looks at the pane.
     tmux("set-option", "-p", "-t", pane, "@agent_state", `idle:${Math.floor(Date.now() / 1000)}`);
+    viewed();
+    await waitFor(() => answered > 0, "the daemon's question");
     renew();
+    await new Promise((resolve) => setTimeout(resolve, 1_500));
+    expect(state()).toBe("idle");
+    // Writes from before, carried out only now, change nothing.
+    for (const late of [stamps[0]!, done!]) tmux(...late);
+    expect([state(), option("@tmux_ide_chat_stamp")]).toEqual(["idle", newest]);
+  });
+
+  it.each(["abc", "9", "98765432109876", "9999999999999", "0", "-1", "#{pid}", "1,2}"])(
+    "writes its status once over %j, which it did not put on the pane",
+    async (odd) => {
+      let calls = 0;
+      const { chat, option, state, pane, tmux } = await liveChat({
+        through: (run) => (args, signal) => {
+          if (args.join(" ").includes("@tmux_ide_chat_stamp")) calls += 1;
+          return run(args, signal);
+        },
+      });
+      tmux("set-option", "-p", "-t", pane, "@tmux_ide_chat_stamp", odd);
+      calls = 0;
+      await chat.prompt({ viewer: "lane:app", text: "permission please" });
+      await waitFor(() => state() === "blocked", "the blocked stamp", 3_000);
+      await new Promise((resolve) => setTimeout(resolve, 1_500));
+      expect(option("@tmux_ide_chat_stamp")).toMatch(/^[0-9]{13}$/u);
+      // The title and "working" may go out before "blocked".
+      expect(calls).toBeLessThanOrEqual(3);
+    },
+  );
+
+  it("shows idle after a stop while a frozen tmux still has a status to write", async () => {
+    let writes = 0;
+    const { runtime, chat, state, serverPid } = await liveChat({
+      through: (run) => (args, signal) => {
+        if (args.join(" ").includes("'working:")) writes += 1;
+        return run(args, signal);
+      },
+    });
+    process.kill(serverPid, "SIGSTOP");
+    const from = performance.now();
+    try {
+      await chat.prompt({ viewer: "lane:app", text: "permission please" });
+      await waitFor(() => writes > 0, "a write that waits for tmux");
+      await runtime.dispose();
+    } finally {
+      process.kill(serverPid, "SIGCONT");
+    }
+    expect(performance.now() - from).toBeLessThan(5_000);
+    await waitFor(() => state() !== "working" && state() !== "blocked", "idle", 3_000);
     await new Promise((resolve) => setTimeout(resolve, 500));
     expect(state()).toBe("idle");
-    // A write from before, carried out only now, changes nothing.
-    const [first] = calls;
-    tmux(...first!);
-    expect([state(), option("@tmux_ide_chat_stamp")]).toEqual(["idle", newest]);
   });
 
   it("writes a status that never reached tmux, soon and once", async () => {
