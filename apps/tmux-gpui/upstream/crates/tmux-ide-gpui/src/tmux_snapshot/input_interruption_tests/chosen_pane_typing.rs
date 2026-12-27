@@ -114,6 +114,7 @@ fn fitted(view: &SnapshotView) -> crate::tmux_snapshot::display_frame::DisplayFr
             height,
             cursor: None,
             rows: vec![row; usize::from(height)],
+            resting: Vec::new(),
         },
     ))
 }

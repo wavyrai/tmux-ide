@@ -24,61 +24,49 @@ fn inset_content_keeps_headers_cells_and_resize_in_one_measured_rectangle(cx: &m
         let content = cx.debug_bounds("tmux-workspace-content").unwrap();
         let top_row = cx.debug_bounds("sidebar-top-row").unwrap();
         assert!(cx.debug_bounds("pane-header-row").is_none());
-        // Beside the sidebar the cards start where it ends (#746); without
-        // it they keep the window's 8 pt inset.
-        let left = if hidden {
-            px(super::super::CONTENT_INSET)
-        } else {
-            px(0.)
-        };
-        assert_eq!(content.left(), inset.left() + left);
-        assert_eq!(content.top(), inset.top() + px(super::super::CONTENT_INSET));
+        // The page is flush with the window's edges, beside the sidebar and
+        // without it (#1028).
+        assert_eq!(content, inset);
         assert_eq!(
-            content.right(),
-            body.right() - px(super::super::CONTENT_INSET)
-        );
-        assert_eq!(
-            content.bottom(),
-            body.bottom() - px(super::super::CONTENT_INSET)
+            (content.right(), content.bottom()),
+            (body.right(), body.bottom())
         );
         if !hidden {
             let sidebar = cx.debug_bounds("tmux-sidebar-viewport").unwrap();
-            // The #746 mockup's sidebar: 252 pt.
-            assert_eq!(sidebar.size.width, px(252.));
+            // The approved spacing's sidebar (#1028).
+            assert_eq!(sidebar.size.width, px(275.));
             assert_eq!(sidebar.right(), inset.left());
             // #746 v3 (card 5): no full-width strip. The top row heads the
-            // sidebar's column, and the cards start 8 pt from the top.
+            // sidebar's column, and the page starts at the window's top.
             assert!(cx.debug_bounds("titlebar").is_none());
             assert_eq!(top_row.top(), body.top());
             assert!(top_row.right() <= inset.left());
             // A status notice floats over the list, so nothing sits between.
-            assert_eq!(sidebar.top(), top_row.bottom());
+            // The row leaves 2 pt under it, so its icons centre on the lights.
+            assert_eq!(sidebar.top(), top_row.bottom() + px(2.));
             assert_eq!(inset.top(), body.top());
-            // The row's band and the 8 pt over the cards move the window.
+            // The row's band and the page's top 6 pt move the window.
             let band = cx.debug_bounds("sidebar-titlebar").unwrap();
-            assert_eq!(band.size.width, px(252.));
+            assert_eq!(band.size.width, px(275.));
             assert!(band.contains(&top_row.center()));
             let grip = cx.debug_bounds("content-titlebar-grip").unwrap();
             assert_eq!(grip.top(), body.top());
-            assert_eq!(grip.size.height, px(super::super::CONTENT_INSET));
+            assert_eq!(grip.size.height, px(6.));
             assert_eq!((grip.left(), grip.right()), (inset.left(), inset.right()));
-            assert_eq!(grip.bottom(), content.top());
+            assert_eq!(grip.top(), content.top());
         } else {
             assert!(cx.debug_bounds("sidebar-titlebar").is_none());
             assert_eq!(inset.left(), body.left());
             // Hidden, the sidebar's row keeps the strip over everything,
-            // compact on macOS: the lights' row, then the cards 8 pt under
-            // it (owner, 11 Nov).
+            // compact on macOS: the lights' row, then the page (owner,
+            // 11 Nov).
             let strip = cx.debug_bounds("titlebar").unwrap();
             let expected = crate::titlebar::strip_height(cfg!(target_os = "macos"), false);
             assert_eq!(strip.size.height, px(expected));
             assert_eq!(body.top(), strip.bottom());
             assert!(top_row.bottom() <= body.top());
-            assert_eq!(
-                content.top(),
-                strip.bottom() + px(super::super::CONTENT_INSET)
-            );
-            // No grip here: the strip's controls hang into this gutter.
+            assert_eq!(content.top(), strip.bottom());
+            // No grip here: the strip itself moves the window.
             assert!(cx.debug_bounds("content-titlebar-grip").is_none());
         }
         // The controls sit on one centre line, the traffic lights', with the
@@ -87,7 +75,7 @@ fn inset_content_keeps_headers_cells_and_resize_in_one_measured_rectangle(cx: &m
         let toggle = cx.debug_bounds("sidebar-toggle").unwrap();
         assert_eq!(
             toggle.center().y,
-            px(crate::titlebar::HEIGHT / 2.),
+            px(crate::titlebar::CENTRE),
             "hidden: {hidden}"
         );
         assert!(
@@ -121,8 +109,8 @@ fn inset_content_keeps_headers_cells_and_resize_in_one_measured_rectangle(cx: &m
     });
     let content = cx.debug_bounds("tmux-workspace-content").unwrap();
     let home = cx.debug_bounds("tmux-home").unwrap();
-    assert!(home.left() > content.left() && home.right() < content.right());
-    assert!(home.top() > content.top() && home.bottom() < content.bottom());
+    // Home fills the page: its line is laid over it (#1028).
+    assert_eq!(home, content);
     assert!(receiver.try_recv().is_err());
 }
 

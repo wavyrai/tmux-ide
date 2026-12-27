@@ -589,8 +589,8 @@ impl Render for SearchInput {
             .when(!self.masked, |field| {
                 field.aria_value(self.edit.text.clone())
             })
-            .px_2()
-            .py_1()
+            .px(px(crate::lattice::GAP))
+            .py(px(crate::lattice::TIGHT))
             .debug_selector(|| "theme-search".into())
             .w_full()
             .text_color(rgb(self.theme.foreground))

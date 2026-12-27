@@ -265,20 +265,21 @@ impl Render for Row {
             Item::Assistant { streaming, .. } => self.assistant(streaming, &theme, window, cx),
             Item::Steps { steps } => {
                 let open = self.open;
-                steps::fold(&steps, open, &theme)
-                    .id(SharedString::from(format!("chat-fold:{}", cx.entity_id())))
-                    .on_click(cx.listener(|row, _, _, cx| {
-                        row.open = !row.open;
-                        cx.notify();
-                    }))
-                    .into_any_element()
+                steps::fold(&steps, open, &theme, |head| {
+                    head.id(SharedString::from(format!("chat-fold:{}", cx.entity_id())))
+                        .on_click(cx.listener(|row, _, _, cx| {
+                            row.open = !row.open;
+                            cx.notify();
+                        }))
+                        .into_any_element()
+                })
+                .into_any_element()
             }
             Item::Tools { steps } => {
                 let entity = cx.entity_id();
                 steps::tools(&steps, &theme, |at, row| match steps[at].diff.is_some() {
                     true => row
                         .id(SharedString::from(format!("chat-edit:{entity}:{at}")))
-                        .cursor_pointer()
                         .on_click(cx.listener(move |row, _, _, cx| row.toggle_diff(at, cx)))
                         .into_any_element(),
                     false => row.into_any_element(),
@@ -287,6 +288,7 @@ impl Render for Row {
             }
             Item::Notice(notice) => notice_line(notice.text(), &theme).into_any_element(),
         };
+        let step = matches!(self.item, Item::Steps { .. } | Item::Tools { .. });
         let (height, pane) = (self.height.clone(), self.pane);
         // The list gives a cached row the height it last measured, and the
         // root fills it. The content sits in its own box, which keeps its
@@ -297,7 +299,13 @@ impl Render for Row {
             .flex_none()
             .flex()
             .flex_col()
-            .pb(px(12.))
+            // A step's row has the other half of `BLOCK` inside it, so its
+            // words start on the text's edge and its hover fill stands out.
+            .map(|content| match step {
+                true => content.px(px(crate::lattice::GAP)),
+                false => content.px(px(crate::lattice::BLOCK)),
+            })
+            .pb(px(crate::lattice::INSET))
             .child(body)
             .child(
                 canvas(
@@ -323,8 +331,8 @@ pub(crate) fn bubble(theme: &Theme) -> Div {
     div()
         .self_end()
         .max_w(px(BUBBLE_MAX))
-        .px(px(11.))
-        .py(px(8.))
+        .px(px(crate::lattice::INSET))
+        .py(px(crate::lattice::GAP))
         .rounded(px(Theme::bubble_radius()))
         .bg(theme.surface_raised)
         .text_size(px(13.))
@@ -337,8 +345,8 @@ pub(crate) fn bubble(theme: &Theme) -> Div {
 pub(crate) fn thumbs(images: &[ImageRef], theme: &Theme) -> Div {
     div()
         .flex()
-        .gap(px(6.))
-        .mb(px(7.))
+        .gap(px(crate::lattice::SNUG))
+        .mb(px(crate::lattice::GAP))
         .children(images.iter().map(|image| thumb(image, theme)))
 }
 
@@ -379,7 +387,7 @@ pub(crate) fn notice_line(text: &str, theme: &Theme) -> Div {
         .w_full()
         .flex()
         .items_center()
-        .gap(px(10.))
+        .gap(px(crate::lattice::GAP))
         .text_size(px(11.5))
         .text_color(theme.text_muted)
         .child(rule())
@@ -387,7 +395,7 @@ pub(crate) fn notice_line(text: &str, theme: &Theme) -> Div {
             div()
                 .flex()
                 .items_center()
-                .gap(px(6.))
+                .gap(px(crate::lattice::SNUG))
                 .child(style::icon(
                     bezel_ui::icons::glyph::RefreshCw,
                     12.,

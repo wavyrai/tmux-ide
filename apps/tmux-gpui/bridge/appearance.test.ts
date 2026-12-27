@@ -136,7 +136,7 @@ test("Light and Dark keep neutral chrome without changing canonical terminal col
       assert.equal(a.active, light ? 0xe8e8e8 : 0x303030);
       assert.equal(a.background, pack(t.surfaces.terminal));
       assert.equal(a.foreground, pack(t.text.primary));
-      assert.equal(a.cursor, pack(t.selection.hover));
+      assert.equal(a.cursor, a.foreground);
       assert.equal(a.muted, pack(t.text.muted));
       assert.deepEqual(
         a.palette,

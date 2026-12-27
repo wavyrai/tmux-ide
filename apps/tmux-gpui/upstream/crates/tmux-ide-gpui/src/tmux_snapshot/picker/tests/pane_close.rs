@@ -104,3 +104,29 @@ fn close_reopen_stale_background_and_full_queue_refuse(cx: &mut TestAppContext) 
         })
     });
 }
+
+/// The close card opens with no ring on Cancel; Tab shows which button
+/// Return would press.
+#[gpui::test]
+fn the_close_cards_ring_waits_for_the_keyboard(cx: &mut TestAppContext) {
+    let (sender, receiver) = mpsc::sync_channel(64);
+    let (view, cx) = cx.add_window_view(|window, cx| make_view(window, cx, sender));
+    cx.update(|window, cx| {
+        view.update(cx, |view, _| ready_pane(view, false));
+        window.draw(cx).clear(cx);
+    });
+    cx.simulate_resize(size(px(640.), px(400.)));
+    receiver.try_iter().for_each(drop);
+    crate::tmux_snapshot::fit_test_support::settle(&view, cx, &receiver);
+    cx.simulate_keystrokes("f5");
+    cx.simulate_input("close pane");
+    cx.simulate_keystrokes("enter");
+    let ring = |cx: &mut VisualTestContext| {
+        view.read_with(cx, |view, _| view.pane_close.as_ref().unwrap().ring())
+    };
+    assert_eq!(ring(cx), None);
+    cx.simulate_keystrokes("tab");
+    assert_eq!(ring(cx), Some(1), "Close pane");
+    cx.simulate_keystrokes("tab");
+    assert_eq!(ring(cx), Some(0), "Cancel");
+}

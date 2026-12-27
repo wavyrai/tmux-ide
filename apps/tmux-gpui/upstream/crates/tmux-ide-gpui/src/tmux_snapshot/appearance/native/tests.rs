@@ -131,15 +131,22 @@ fn the_default_system_theme_is_linen_in_light_and_linen_dark_in_dark() {
 #[test]
 fn only_linen_names_its_own_card_border() {
     let mut owner = Owner::load(None).unwrap();
+    // An opaque line comes back from the flattening a rounding error off.
+    let is = |line: gpui::Hsla, value: u32| {
+        let (a, b) = (gpui::Rgba::from(line), gpui::rgb(value));
+        [(a.r, b.r), (a.g, b.g), (a.b, b.b)]
+            .iter()
+            .all(|(a, b)| (a - b).abs() < 0.001)
+    };
     let border = |owner: &Owner| {
         let theme = owner.publication().native();
         let palette = crate::tmux_snapshot::design::palette(&theme);
-        crate::tmux_snapshot::pane_cards::render::card_border(&theme, &palette)
+        crate::tmux_snapshot::pane_cards::render::Lines::of(&theme, &palette).rest
     };
     // System is Linen Dark in dark mode and Linen in light mode.
-    assert_eq!(border(&owner), gpui::rgb(0x3a362f).into());
+    assert!(is(border(&owner), 0x3a362f));
     owner.system(System::Light);
-    assert_eq!(border(&owner), gpui::rgb(0xe1dbcf).into());
+    assert!(is(border(&owner), 0xe1dbcf));
     for preset in &owner.presets {
         let linen = preset.id.starts_with("linen") || preset.id == "system";
         for colors in [&preset.dark, &preset.light] {
@@ -149,8 +156,8 @@ fn only_linen_names_its_own_card_border() {
                 theme.card_border = colors.card_border;
                 let palette = crate::tmux_snapshot::design::palette(&theme);
                 assert_eq!(
-                    crate::tmux_snapshot::pane_cards::render::card_border(&theme, &palette),
-                    palette.border,
+                    crate::tmux_snapshot::pane_cards::render::Lines::of(&theme, &palette).rest,
+                    bezel_theme::flatten(palette.border, palette.terminal_bg),
                     "{} keeps Bezel's border",
                     preset.id
                 );

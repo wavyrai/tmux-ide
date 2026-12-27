@@ -29,9 +29,10 @@ fn removal_footer_cycles_both_directions_and_cancel_restores_focus(cx: &mut Test
     });
     receiver.try_iter().for_each(drop);
     for (keys, confirm) in [
-        ("tab", true),
         ("tab", false),
         ("tab", true),
+        ("tab", false),
+        ("shift-tab", true),
         ("shift-tab", false),
     ] {
         cx.simulate_keystrokes(keys);
@@ -62,7 +63,7 @@ fn removal_footer_cycles_both_directions_and_cancel_restores_focus(cx: &mut Test
         w.draw(cx).clear(cx);
     });
     receiver.try_iter().for_each(drop);
-    cx.simulate_keystrokes("shift-tab");
+    cx.simulate_keystrokes("tab");
     cx.update(|w, cx| {
         view.read_with(cx, |v, _| {
             assert!(
@@ -91,7 +92,7 @@ fn removal_footer_waits_for_keyup_submits_once_and_pending_keeps_cancel(cx: &mut
         w.draw(cx).clear(cx);
     });
     receiver.try_iter().for_each(drop);
-    cx.simulate_keystrokes("tab enter");
+    cx.simulate_keystrokes("tab tab enter");
     cx.simulate_event(KeyDownEvent {
         keystroke: Keystroke::parse("enter").unwrap(),
         is_held: true,
@@ -213,4 +214,57 @@ fn removal_feedback_tracks_registry_confirmation_without_retrying(cx: &mut TestA
     cx.simulate_keystrokes("escape");
     assert!(view.read_with(cx, |v, _| v.picker.is_none()));
     assert!(receiver.try_recv().is_err());
+}
+
+fn held(cx: &mut VisualTestContext) {
+    cx.simulate_event(KeyDownEvent {
+        keystroke: Keystroke::parse("enter").unwrap(),
+        is_held: true,
+        prefer_character_input: false,
+        layout: None,
+    });
+}
+fn released(cx: &mut VisualTestContext) {
+    cx.simulate_event(KeyUpEvent {
+        layout: None,
+        keystroke: Keystroke::parse("enter").unwrap(),
+    });
+}
+
+/// The Return that opened the dialog removes nothing while it stays down, even
+/// once Remove has the focus, and does not close it either. A new Return
+/// cancels until the user moves to Remove.
+#[gpui::test]
+fn removal_needs_a_new_return_on_remove(cx: &mut TestAppContext) {
+    let (sender, receiver) = mpsc::sync_channel(64);
+    let (view, cx) = cx.add_window_view(|w, cx| tests::make_view(w, cx, sender));
+    let open = |cx: &mut VisualTestContext| {
+        cx.update(|w, cx| {
+            view.update(cx, |v, cx| prepare(v, w, cx));
+            w.draw(cx).clear(cx);
+        });
+        receiver.try_iter().for_each(drop);
+    };
+    let still_asking = |cx: &mut VisualTestContext| {
+        view.read_with(cx, |v, _| {
+            v.picker.as_ref().is_some_and(|p| p.removal.is_some())
+        })
+    };
+    open(cx);
+    held(cx);
+    assert!(still_asking(cx));
+    cx.simulate_keystrokes("tab tab");
+    held(cx);
+    released(cx);
+    assert!(still_asking(cx));
+    assert!(receiver.try_recv().is_err(), "held from before");
+    cx.simulate_keystrokes("enter");
+    released(cx);
+    assert!(receiver.try_recv().is_ok(), "a new press on Remove");
+    cx.simulate_keystrokes("escape");
+    open(cx);
+    cx.simulate_keystrokes("enter");
+    released(cx);
+    assert!(view.read_with(cx, |v, _| v.picker.is_none()));
+    assert!(receiver.try_recv().is_err(), "Return cancels");
 }

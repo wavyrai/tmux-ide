@@ -38,6 +38,7 @@ fn frames() -> (FrameData, NativeFrame) {
         width: 3,
         height: 2,
         cursor: None,
+        resting: Vec::new(),
     };
     (flat, native)
 }
@@ -66,6 +67,7 @@ fn missing_or_overlong_native_rows_never_escape_geometry() {
         height: 3,
         rows: vec![Arc::from(vec![cell("x"); 4]), Arc::from(vec![cell("y")])],
         cursor: None,
+        resting: Vec::new(),
     };
     let view = FrameView::Rows(&native);
     assert_eq!(view.row(0).unwrap().len(), 2);
@@ -81,6 +83,7 @@ fn missing_or_overlong_native_rows_never_escape_geometry() {
         height: 1,
         rows: vec![Arc::from(vec![cell("x")])],
         cursor: None,
+        resting: Vec::new(),
     };
     assert!(FrameView::Rows(&empty).cell_at(0).is_none());
 }

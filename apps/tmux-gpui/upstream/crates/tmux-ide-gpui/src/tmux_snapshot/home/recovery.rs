@@ -76,7 +76,7 @@ impl SnapshotView {
         cx.notify();
     }
     pub(super) fn home_recovery_controls(&self, cx: &mut Context<Self>) -> AnyElement {
-        let mut row = div().flex().flex_wrap().gap(px(SPACE)).min_w_0();
+        let mut row = div().flex().flex_wrap().gap(px(lattice::GAP)).min_w_0();
         if let Some(capability) = &self.browser_state.home_agent_recovery {
             let request = self.browser_request;
             let revision = capability.revision;

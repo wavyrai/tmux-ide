@@ -19,7 +19,7 @@ fn projects_are_headings_with_exact_routes_and_machines_stay_on_home() {
     assert_eq!(projected.iter().filter(|r| r.selected).count(), 1);
     // No machine, server or "Other sessions" rows (#746); an offline server
     // is one quiet line.
-    assert!(projected.iter().all(|r| r.machine.is_none()));
+    assert!(projected.iter().all(|r| r.kind != Kind::Machine));
     assert!(!projected.iter().any(|r| r.label == "Other sessions"));
     assert!(
         projected
@@ -66,13 +66,17 @@ fn projects_are_headings_with_exact_routes_and_machines_stay_on_home() {
     );
 }
 #[test]
-fn a_remote_project_names_its_machine_only_when_there_are_several() {
+fn projects_are_grouped_by_machine_when_there_are_several() {
     let mut f = fleet();
     let state = browser::State {
         fleet: Some(f.clone()),
         ..Default::default()
     };
-    assert!(rows(&state).iter().all(|r| r.aside.is_none()));
+    assert!(
+        rows(&state)
+            .iter()
+            .all(|r| r.aside.is_none() && r.kind != Kind::Machine)
+    );
     let mut other = f.groups[0].clone();
     other.id = "spark".into();
     other.label = "spark".into();
@@ -84,13 +88,34 @@ fn a_remote_project_names_its_machine_only_when_there_are_several() {
         fleet: Some(f),
         ..Default::default()
     };
-    let asides: Vec<_> = rows(&state)
-        .into_iter()
-        .filter(|r| r.kind == Kind::Heading)
-        .map(|r| r.aside)
+    // Each machine heads its projects (#1028). A project's own row doesn't
+    // repeat the name; VoiceOver hears it with the project.
+    let rows = rows(&state);
+    let machines: Vec<_> = rows
+        .iter()
+        .filter(|r| r.kind == Kind::Machine)
+        .map(|r| (r.label.as_str(), r.aside.as_deref(), &r.target))
         .collect();
-    assert!(asides.contains(&Some("spark".into())));
-    assert!(asides.contains(&Some("Duplicate".into())));
+    assert_eq!(
+        machines,
+        [("Duplicate", None, &None), ("spark", None, &None)]
+    );
+    assert_eq!(rows[0].kind, Kind::Machine);
+    let projects = rows.iter().filter(|r| r.kind == Kind::Heading);
+    let spoken: Vec<_> = projects
+        .inspect(|r| assert_eq!(r.aside, None))
+        .map(|r| pane_row::label(r, None))
+        .collect();
+    assert!(
+        spoken.contains(&"Other, project on spark".to_owned()),
+        "{spoken:?}"
+    );
+    // A project after another row has 8 pt more over it, the first under its
+    // machine none.
+    for pair in rows.windows(2) {
+        let after_a_project = pair[1].kind == Kind::Heading && pair[0].kind != Kind::Machine;
+        assert_eq!(pair[1].spaced, after_a_project, "{}", pair[1].label);
+    }
 }
 #[gpui::test]
 fn workspace_hierarchy_keyboard_exact_second_route_and_stale_removal(cx: &mut TestAppContext) {
@@ -308,7 +333,7 @@ fn hierarchy_omitted_counts_use_singular_only_for_one() {
     }
 }
 #[test]
-fn the_open_project_leads_and_this_macs_projects_name_no_machine() {
+fn the_open_projects_machine_leads_and_the_open_project_leads_on_it() {
     let mut f = fleet();
     f.groups[0].id = "local".into();
     f.groups[0].label = "Local".into();
@@ -333,20 +358,25 @@ fn the_open_project_leads_and_this_macs_projects_name_no_machine() {
     };
     let headings: Vec<_> = rows(&state)
         .into_iter()
-        .filter(|r| r.kind == Kind::Heading)
-        .map(|r| (r.label, r.aside))
+        .filter(|r| matches!(r.kind, Kind::Machine | Kind::Heading))
+        .map(|r| r.label)
         .collect();
-    // Open project first (#746, card 12 option C), then each machine's
-    // favourites, then by name; only spark's projects name their machine.
-    assert_eq!(headings[0], ("Unscoped".into(), Some("spark".into())));
-    assert_eq!(headings[1], ("Duplicate".into(), None));
-    assert_eq!(headings.len(), 8);
+    // Open project first (#746, card 12 option C), then its machine's
+    // favourites, then by name; the other machine after it (#1028).
     assert_eq!(
-        headings
-            .iter()
-            .filter(|(label, _)| label == "Unscoped")
-            .count(),
-        2
+        headings,
+        [
+            "spark",
+            "Unscoped",
+            "Duplicate",
+            "Duplicate",
+            "Other",
+            "Local",
+            "Duplicate",
+            "Duplicate",
+            "Other",
+            "Unscoped",
+        ]
     );
 }
 
@@ -373,7 +403,7 @@ fn an_away_machines_rows_are_marked_away() {
     let quiet = hierarchy::rows(&state, &fleet, at + std::time::Duration::from_secs(3));
     let api = quiet.iter().find(|r| r.label == "api").unwrap();
     assert!(!api.away);
-    assert_eq!(api.aside.as_deref(), Some("spark"));
+    assert_eq!(api.aside, None);
     assert!(
         !quiet
             .iter()
@@ -386,7 +416,7 @@ fn an_away_machines_rows_are_marked_away() {
     );
     let api = rows.iter().find(|r| r.label == "api").unwrap();
     assert!(api.away);
-    assert_eq!(api.aside.as_deref(), Some("spark · away"));
+    assert_eq!(api.aside.as_deref(), Some("away"));
     let web = rows.iter().find(|r| r.label == "web").unwrap();
     assert!(!web.away);
 }

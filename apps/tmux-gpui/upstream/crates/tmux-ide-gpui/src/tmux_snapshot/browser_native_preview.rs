@@ -107,6 +107,7 @@ impl Cache {
             width: frame.width,
             height: frame.height,
             cursor: None,
+            resting: Vec::new(),
         });
         self.entries.push_back(Entry {
             proof: route.clone(),

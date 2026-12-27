@@ -16,8 +16,8 @@ pub(super) fn separator(theme: &Theme) -> Hsla {
     }
 }
 
-pub(super) const CONTROL_HEIGHT: f32 = 32.;
-const CONTENT_GAP: f32 = 6.;
+pub(super) const CONTROL_HEIGHT: f32 = crate::lattice::size::BUTTON;
+const CONTENT_GAP: f32 = crate::lattice::SNUG;
 
 #[cfg(test)]
 #[path = "controls_tests.rs"]
@@ -28,10 +28,7 @@ pub(super) enum Icon {
     Copy,
     Sidebar,
     Plus,
-    Trash,
-    Close,
     Home,
-    Terminal,
     Sessions,
     Machines,
     Theme,
@@ -44,12 +41,9 @@ impl Icon {
     fn path(self) -> &'static str {
         match self {
             Self::Copy => "icons/copy.svg",
-            Self::Trash => "icons/trash.svg",
-            Self::Close => "icons/close.svg",
             Self::Sidebar => "icons/panel-left.svg",
             Self::Plus => "icons/plus.svg",
             Self::Home => "icons/tmux-home.svg",
-            Self::Terminal => "icons/terminal.svg",
             Self::Sessions => "icons/sessions.svg",
             Self::Machines => "icons/devices.svg",
             Self::Theme => "icons/theme.svg",
@@ -151,6 +145,49 @@ pub(super) fn worded_button(
                 })),
         ),
     };
+    framed(base, id, label, hint, style)
+}
+
+/// A dialog's button: its words and no icon (#1028).
+pub(super) fn text_button(
+    id: &'static str,
+    label: &'static str,
+    hint: &'static str,
+    style: ButtonStyle,
+    theme: &Theme,
+) -> Stateful<Div> {
+    let bezel = super::design::palette(theme);
+    // Bezel's own fills; its button would add the label a second time.
+    let solid = |fill: Hsla, ink: Hsla| {
+        div()
+            .id(id)
+            .bg(fill)
+            .text_color(ink)
+            .font_weight(FontWeight::MEDIUM)
+            .cursor_pointer()
+            .hover(|s| s.opacity(0.9))
+    };
+    let base = match style {
+        ButtonStyle::Primary => solid(bezel.text, bezel.on_solid),
+        ButtonStyle::Destructive => solid(bezel.danger_strong, white()),
+        _ => bezel.ghost(id),
+    };
+    framed(base, id, Some(label.into()), hint.into(), style)
+}
+
+/// The size, corners, label and tooltip every button shares.
+fn framed(
+    base: Stateful<Div>,
+    id: &'static str,
+    label: Option<SharedString>,
+    hint: SharedString,
+    style: ButtonStyle,
+) -> Stateful<Div> {
+    let height = if label.is_some() {
+        CONTROL_HEIGHT
+    } else {
+        crate::lattice::size::ICON_BUTTON
+    };
     base.control_size(ControlSize::Regular)
         .role(Role::Button)
         .border_1()
@@ -158,8 +195,9 @@ pub(super) fn worded_button(
         .accessibility_id(id)
         .aria_label(label.clone().unwrap_or_else(|| hint.clone()))
         .debug_selector(move || id.to_owned())
-        .h(px(CONTROL_HEIGHT))
-        .min_w(px(CONTROL_HEIGHT))
+        .h(px(height))
+        .min_w(px(height))
+        .rounded(px(crate::lattice::size::PILL))
         .flex_shrink_0()
         .flex()
         .items_center()
@@ -167,9 +205,9 @@ pub(super) fn worded_button(
         .gap(px(CONTENT_GAP))
         .map(|control| {
             if label.is_some() {
-                control.w_auto().px(px(10.))
+                control.w_auto().px(px(crate::lattice::INSET))
             } else {
-                control.w(px(CONTROL_HEIGHT)).px_0()
+                control.w(px(height)).px_0()
             }
         })
         .when(matches!(style, ButtonStyle::Unavailable), |control| {

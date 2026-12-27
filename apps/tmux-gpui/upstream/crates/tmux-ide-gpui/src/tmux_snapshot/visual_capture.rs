@@ -18,6 +18,8 @@ use std::{
     sync::{Arc, mpsc},
 };
 
+#[path = "visual_capture_dialogs.rs"]
+mod dialogs;
 #[path = "visual_capture_mock.rs"]
 mod mock;
 #[path = "visual_capture_parity.rs"]
@@ -255,6 +257,7 @@ fn capture_view(
         pane_actions: None,
         pane_close: None,
         welcome: Default::default(),
+        guide_page: Default::default(),
         browser_address: None,
         about: None,
         new_session: None,
@@ -265,6 +268,7 @@ fn capture_view(
         home_fleet: Default::default(),
         sidebar_hidden: false,
         sidebar_keyboard: Default::default(),
+        sidebar_resize: Default::default(),
         developer_mode: Default::default(),
         cursor_motion: Default::default(),
         new_pane: Default::default(),
@@ -568,8 +572,6 @@ fn capture_theme(cx: &mut VisualTestAppContext, dir: &Path, id: &str) -> Result<
     // `+glyphs`: the mock's shell also shows box drawing and a powerline
     // prompt, to check cells join at the terminal's line height.
     let glyphs = extras.contains(&"glyphs");
-    // `+closing`: the close-pane card open on the mock's selected pane.
-    let closing = extras.contains(&"closing");
     // `+nosidebar`: the sidebar hidden (F10), as a user toggles it.
     let nosidebar = extras.contains(&"nosidebar");
     let state = if mock {
@@ -577,6 +579,22 @@ fn capture_theme(cx: &mut VisualTestAppContext, dir: &Path, id: &str) -> Result<
     } else {
         state
     };
+    let state = if extras.contains(&"two") {
+        mock::with_mock_machines(state)?
+    } else {
+        state
+    };
+    // `+words`: the mock's agents where the sidebar says which each is
+    // (#1028): a long title that waits, an idle one and a chat.
+    let state = if extras.contains(&"words") {
+        mock::with_mock_words(state)?
+    } else {
+        state
+    };
+    // `+sb<N>`: the sidebar N pt wide.
+    let sidebar_width = (extras.iter())
+        .find_map(|extra| extra.strip_prefix("sb")?.parse::<f32>().ok())
+        .unwrap_or(crate::lattice::size::SIDEBAR);
     let state = if owner {
         with_owner_split(state, COLS, ROWS)?
     } else {
@@ -592,8 +610,8 @@ fn capture_theme(cx: &mut VisualTestAppContext, dir: &Path, id: &str) -> Result<
     // and `+interrupted` pick the chat's state, else it streams (#929).
     let chat_pane = extras.contains(&"chat");
     if chat_pane {
-        state = super::chat::capture::with_chat(state, !extras.contains(&"rest"));
         let scene = super::chat::capture::scene(&extras);
+        state = super::chat::capture::with_chat(state, !extras.contains(&"rest"), scene);
         cx.update(|cx| super::chat::capture::install(scene, cx));
     }
     // `+picker`: pane-b shows the new-pane picker, selected (#922, #929).
@@ -643,6 +661,9 @@ fn capture_theme(cx: &mut VisualTestAppContext, dir: &Path, id: &str) -> Result<
     if mockhome && extras.contains(&"chats") {
         state = mock::with_mock_chats(state)?;
     }
+    if mockhome && extras.contains(&"crowded") {
+        state = mock::with_mock_crowd(state)?;
+    }
     let home_b = extras.contains(&"home-b");
     if home_b {
         let fixture = if extras.contains(&"one") {
@@ -672,6 +693,9 @@ fn capture_theme(cx: &mut VisualTestAppContext, dir: &Path, id: &str) -> Result<
     } else {
         (width, height)
     };
+    // `+h<N>`: the window N pt high (#1028).
+    let high = (extras.iter()).find_map(|extra| extra.strip_prefix('h')?.parse::<f32>().ok());
+    let (height, owner_height) = (high.unwrap_or(height), high.unwrap_or(OWNER_HEIGHT));
     // `+home-empty` is Home with a live catalog and no sessions, `+home-error`
     // with local setup failed, and `+home-warning` with the catalog unavailable.
     for extra in &extras {
@@ -740,8 +764,8 @@ fn capture_theme(cx: &mut VisualTestAppContext, dir: &Path, id: &str) -> Result<
         origin: point(px(-10000.), px(-10000.)),
         // `+w<N>`: the window N px wide, to size a split's panes (#929).
         size: match (owner, super::chat::capture::window_width(&extras)) {
-            (true, Some(wide)) => size(px(wide), px(OWNER_HEIGHT)),
-            (true, None) => size(px(OWNER_WIDTH), px(OWNER_HEIGHT)),
+            (true, Some(wide)) => size(px(wide), px(owner_height)),
+            (true, None) => size(px(OWNER_WIDTH), px(owner_height)),
             (false, Some(wide)) => size(px(wide), px(height)),
             (false, None) => size(px(width), px(height)),
         },
@@ -761,6 +785,8 @@ fn capture_theme(cx: &mut VisualTestAppContext, dir: &Path, id: &str) -> Result<
                     if chat_pane {
                         view.chat.test_source = Some(super::chat::capture::source());
                     }
+                    view.sidebar_resize.set_width(sidebar_width);
+                    mock::adjust(&mut view, &extras, window, cx);
                     // `+sidebar` keeps Home's sidebar (#746).
                     view.sidebar_hidden = (home_b && !with_sidebar) || nosidebar;
                     if welcome || welcome_existing || whats_new {
@@ -798,6 +824,16 @@ fn capture_theme(cx: &mut VisualTestAppContext, dir: &Path, id: &str) -> Result<
                 if keyboard {
                     view.update(cx, |view, cx| {
                         view.focus_sidebar_scope(window, cx);
+                        // `+down`: on the row below, the selected pane's (#1028).
+                        if extras.contains(&"down") {
+                            let down = KeyDownEvent {
+                                keystroke: Keystroke::parse("down").unwrap_or_default(),
+                                is_held: false,
+                                prefer_character_input: false,
+                                layout: Default::default(),
+                            };
+                            view.sidebar_keyboard_key(&down, window, cx);
+                        }
                     });
                 }
                 if palette {
@@ -873,6 +909,7 @@ fn capture_theme(cx: &mut VisualTestAppContext, dir: &Path, id: &str) -> Result<
                     view.terminal_height(),
                 )
                 .ok_or_else(|| anyhow!("owner capture: no fit"))?;
+                eprintln!("{id}: {cols} columns, {rows} rows");
                 let state = std::mem::take(&mut view.browser_state);
                 let state = if mock {
                     mock::with_mock_panes(state, cols.into(), rows.into(), glyphs)?
@@ -881,7 +918,11 @@ fn capture_theme(cx: &mut VisualTestAppContext, dir: &Path, id: &str) -> Result<
                 };
                 // The split selects pane-b again; `+rest` keeps the chat resting.
                 let state = match chat_pane {
-                    true => super::chat::capture::with_chat(state, !extras.contains(&"rest")),
+                    true => super::chat::capture::with_chat(
+                        state,
+                        !extras.contains(&"rest"),
+                        super::chat::capture::scene(&extras),
+                    ),
                     false => state,
                 };
                 view.frame = state.frame.clone();
@@ -909,22 +950,24 @@ fn capture_theme(cx: &mut VisualTestAppContext, dir: &Path, id: &str) -> Result<
             }
         });
     }
-    if closing && let Some(view) = root.borrow().clone() {
+    // `+typing`: the message box holds the keyboard (#1028).
+    if extras.contains(&"typing")
+        && let Some(view) = root.borrow().clone()
+    {
         cx.update_window(handle.into(), |_, window, cx| {
-            view.update(cx, |view, cx| {
-                view.browser_state.pane_actions =
-                    view.browser_state
-                        .selected_pane
-                        .clone()
-                        .map(|id| browser::PaneActions {
-                            token: "capture".into(),
-                            id,
-                            zoomed: false,
-                        });
-                if let Some(target) = super::pane_actions::Target::capture(&view.browser_state) {
-                    view.begin_pane_close(target, window, cx);
-                }
-            })
+            if let Some(field) = view.read(cx).panel_focus("pane-b", cx) {
+                window.focus(&field, cx);
+            }
+            window.refresh();
+        })?;
+        cx.run_until_parked();
+        cx.update_window(handle.into(), |_, window, _| window.refresh())?;
+    }
+    if dialogs::any(&extras)
+        && let Some(view) = root.borrow().clone()
+    {
+        cx.update_window(handle.into(), |_, window, cx| {
+            view.update(cx, |view, cx| dialogs::open(view, &extras, window, cx))
         })?;
         for _ in 0..2 {
             cx.run_until_parked();

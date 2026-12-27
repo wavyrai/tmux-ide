@@ -128,6 +128,11 @@ impl SnapshotView {
                 .items_start()
                 .gap(px(crate::lattice::GAP))
                 .children(notice)
+                // A clicked button keeps its place until the machine answers:
+                // the sessions below must not rise under a second click.
+                .when(button.is_none() && self.creating_session(), |body| {
+                    body.child(div().h(px(controls::CONTROL_HEIGHT)))
+                })
                 .children(button),
         )
     }

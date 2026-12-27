@@ -168,6 +168,8 @@ mod fleet_layout;
 
 #[path = "tests/columns.rs"]
 mod columns;
+#[path = "tests/narrow_rows.rs"]
+mod narrow_rows;
 
 #[path = "tests/local_setup.rs"]
 mod local_setup;

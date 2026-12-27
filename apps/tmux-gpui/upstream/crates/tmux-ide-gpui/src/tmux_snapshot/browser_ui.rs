@@ -508,6 +508,8 @@ impl SnapshotView {
         let sidebar = self.sidebar_element(window, cx);
         if !show_sidebar {
             self.sidebar_unmounted();
+            // Home in a small window hides it too.
+            self.drop_sidebar_edge(cx);
         }
         let terminal = (self.browser_state.surface != browser::Surface::Home).then(|| {
             div()
@@ -562,8 +564,8 @@ impl SnapshotView {
                             .debug_selector(|| "tmux-selected-title".into())
                             .flex_none()
                             .max_w(px(160.))
-                            .px_2()
-                            .py_1()
+                            .px(px(crate::lattice::GAP))
+                            .py(px(crate::lattice::TIGHT))
                             .truncate()
                             .children(super::design::ink_probe(|| "status-title".into()))
                             .child(title)
@@ -578,8 +580,8 @@ impl SnapshotView {
                         .flex_1()
                         .min_w_0()
                         .max_h(px(72.))
-                        .px_2()
-                        .py_1()
+                        .px(px(crate::lattice::GAP))
+                        .py(px(crate::lattice::TIGHT))
                         .children(super::design::ink_probe(|| "status-text".into()))
                         .child(div().w_full().child(status)),
                     Axis::Vertical,
@@ -589,7 +591,6 @@ impl SnapshotView {
                 self.status_notice_text(status, self.title_strip(window), cx)
                     .into_any_element()
             });
-        // Cards own their terminal background; the surrounding canvas exposes gutters.
         let content_background = self.canvas();
         let mut context = Some(context);
         let notice = if show_notice {
@@ -601,9 +602,13 @@ impl SnapshotView {
             None
         };
         let (application_tabs, sidebar) = self.top_chrome(sidebar, notice, window, cx);
-        let card_border =
-            super::pane_cards::render::card_border(&theme, &super::design::palette(&theme));
-        let content = super::shell::content_panel(content_background, card_border, is_home)
+        let lines = super::pane_cards::render::Lines::of(&theme, &super::design::palette(&theme));
+        let line = if self.outlines() {
+            lines.strong
+        } else {
+            lines.rest
+        };
+        let content = super::shell::content_panel(content_background, show_sidebar)
             .relative()
             .children(home)
             .when(!is_home, |panel| {
@@ -643,6 +648,7 @@ impl SnapshotView {
             .flex_1()
             .min_h_0()
             .w_full()
+            .relative()
             .flex()
             // The width snaps, so the terminal grid resizes once; the
             // contents fade in over FADE_QUICK (#761).
@@ -656,9 +662,18 @@ impl SnapshotView {
                     .flex_1()
                     .min_w_0()
                     .h_full()
-                    .map(|inset| self.inset_edges(inset, show_sidebar, window))
-                    .child(content),
-            );
+                    .relative()
+                    .child(content)
+                    .child(super::shell::content_line(
+                        line,
+                        show_sidebar,
+                        self.outlines(),
+                    ))
+                    .children(self.content_grip(window)),
+            )
+            .when(show_sidebar, |main| {
+                main.child(self.sidebar_handle(window, cx))
+            });
         let body = div()
             .relative()
             .size_full()
@@ -687,9 +702,6 @@ impl SnapshotView {
     }
 }
 
-/// The sidebar's width; the top row's sidebar controls end at its edge.
-/// The sidebar's width: the #746 mockup's 252 pt.
-pub(super) const SIDEBAR_WIDTH: f32 = 252.;
 /// The narrowest window that shows Home's sidebar beside its table.
 pub(super) const HOME_SIDEBAR_MIN: f32 = 900.;
 
@@ -719,7 +731,7 @@ fn ring(bezel: &bezel_theme::Theme) -> Div {
         .debug_selector(|| "tmux-sidebar-focus-ring".into())
         .absolute()
         .inset_0()
-        .rounded(px(bezel_theme::Theme::control_radius()))
+        .rounded(px(crate::lattice::size::ROW_RADIUS))
         .border_1()
         .border_color(bezel.ring)
 }
