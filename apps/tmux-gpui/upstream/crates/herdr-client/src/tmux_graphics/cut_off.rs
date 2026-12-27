@@ -20,7 +20,8 @@ pub(super) struct CutOff {
     /// The pane was cut off before, so old frames can still arrive.
     happened: bool,
     /// Images whose transfer the cut-off interrupted. Their later pieces are
-    /// dropped, until the image starts again from its first byte.
+    /// dropped, until the image starts again from its first byte. Another
+    /// pane's too: it can be sending the same image, whose start was ignored.
     interrupted: BTreeSet<String>,
 }
 impl CutOff {
@@ -36,9 +37,8 @@ impl CutOff {
     pub fn late(&self) -> bool {
         self.stage != Stage::Open
     }
-    /// Whether this piece continues an interrupted transfer. `begun`: the
-    /// image is being received for the current delivery.
-    pub fn drops_piece(&mut self, digest: &str, offset: usize, begun: bool) -> bool {
+    /// Whether this piece continues an interrupted transfer.
+    pub fn drops_piece(&mut self, digest: &str, offset: usize) -> bool {
         if self.late() {
             self.interrupt(digest.to_owned());
             return true;
@@ -46,7 +46,7 @@ impl CutOff {
         if offset == 0 {
             self.interrupted.remove(digest);
         }
-        !begun && self.interrupted.contains(digest)
+        self.interrupted.contains(digest)
     }
     fn interrupt(&mut self, digest: String) {
         if self.interrupted.len() < MAX_HELD {
@@ -68,16 +68,21 @@ impl Graphics {
         let mut gone = BTreeSet::new();
         for (digest, partial) in &self.partials {
             if partial.pane == pane_id {
-                pane.cut_off.interrupt(digest.clone());
                 gone.insert(digest.clone());
             }
         }
+        let interrupted = gone.clone();
         // Asked for and not begun: the daemon forgot the request.
         for image in old.state.iter().flat_map(|state| &state.images) {
             if !self.partials.contains_key(&image.digest)
                 && (self.held.get(&image.digest)).is_some_and(|held| !held.complete)
             {
                 gone.insert(image.digest.clone());
+            }
+        }
+        for pane in self.panes.values_mut() {
+            for digest in &interrupted {
+                pane.cut_off.interrupt(digest.clone());
             }
         }
         let gone = gone.into_iter().collect::<Vec<_>>();

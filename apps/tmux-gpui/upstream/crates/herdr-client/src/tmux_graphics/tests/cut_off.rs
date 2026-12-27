@@ -155,3 +155,50 @@ fn an_old_image_that_starts_after_the_cut_off_is_dropped_whole() {
     state(&mut graphics, "pane", &vector["state"], now);
     late(&mut graphics, 32);
 }
+
+/// Two panes show one image and both send it; the first owns the transfer.
+#[test]
+fn the_other_pane_sending_the_same_image_starts_it_again() {
+    let vector = &vectors()[0];
+    let now = Instant::now();
+    let mut graphics = graphics();
+    let image = &vector["state"]["images"][0];
+    let bytes = STANDARD.decode(vector["bytes"].as_str().unwrap()).unwrap();
+    for pane in ["pane", "other"] {
+        graphics.bind(pane, &committed(vector)).unwrap();
+        state(&mut graphics, pane, &vector["state"], now);
+    }
+    let send = |graphics: &mut Graphics, pane: &str, offset: usize| {
+        let piece = &bytes[offset..offset + 32];
+        blob(graphics, pane, image, offset, piece, now)
+            .unwrap()
+            .chunk
+    };
+    assert!(send(&mut graphics, "pane", 0).is_some());
+    assert!(send(&mut graphics, "other", 0).is_none());
+    graphics.cut_off("pane");
+    assert!(send(&mut graphics, "other", 32).is_none());
+    assert!(send(&mut graphics, "other", 0).is_some());
+    let last = send(&mut graphics, "other", 32).unwrap();
+    assert!(last.complete_verified);
+}
+
+#[test]
+fn a_second_cut_off_does_not_forget_the_interrupted_image() {
+    let vector = &vectors()[0];
+    let now = Instant::now();
+    let mut graphics = graphics();
+    let image = &vector["state"]["images"][0];
+    let bytes = STANDARD.decode(vector["bytes"].as_str().unwrap()).unwrap();
+    graphics.bind("pane", &committed(vector)).unwrap();
+    state(&mut graphics, "pane", &vector["state"], now);
+    blob(&mut graphics, "pane", image, 0, &bytes[..32], now).unwrap();
+    for _ in 0..2 {
+        graphics.cut_off("pane");
+        graphics.reopened("pane");
+    }
+    graphics.bind("pane", &committed(vector)).unwrap();
+    state(&mut graphics, "pane", &vector["state"], now);
+    let late = blob(&mut graphics, "pane", image, 32, &bytes[32..64], now);
+    assert!(late.unwrap().chunk.is_none());
+}

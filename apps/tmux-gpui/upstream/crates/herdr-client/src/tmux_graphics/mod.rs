@@ -315,9 +315,8 @@ impl Graphics {
             return Err(Error::Bounds);
         }
         let pane = self.panes.get_mut(pane_id).ok_or(Error::Identity)?;
-        let begun = (self.partials.get(&blob.digest)).is_some_and(|p| p.pane == pane_id);
         if pane.tombstone
-            || pane.cut_off.drops_piece(&blob.digest, blob.offset, begun)
+            || pane.cut_off.drops_piece(&blob.digest, blob.offset)
             || pane.incarnation.is_none()
         {
             return Ok(GraphicsUpdate {
