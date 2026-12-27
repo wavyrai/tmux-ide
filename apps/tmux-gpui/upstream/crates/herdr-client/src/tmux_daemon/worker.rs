@@ -40,6 +40,12 @@ pub enum CatalogAction {
     VerifyLocalSessionOwner {
         proof: super::LocalSessionProof,
     },
+    CreateRemoteSession(super::RemoteSessionRequest),
+    /// The same for a session on another machine.
+    RemoteSessionCatalog {
+        daemon: super::CatalogIdentity,
+        live_session_id: Option<String>,
+    },
     FleetCatalog,
     Catalog,
     FleetPreferences {
@@ -371,6 +377,19 @@ fn execute(
                 .created_session_catalog(proof, live_session_id.as_deref(), cancelled)
                 .map(CatalogResult::FleetCatalog);
         }
+        CatalogAction::CreateRemoteSession(request) => {
+            return daemon
+                .create_remote_session(request, cancelled)
+                .map(CatalogResult::Created);
+        }
+        CatalogAction::RemoteSessionCatalog {
+            daemon: expected,
+            live_session_id,
+        } => {
+            return daemon
+                .remote_session_catalog(expected, live_session_id.as_deref(), cancelled)
+                .map(CatalogResult::FleetCatalog);
+        }
         CatalogAction::ProveLocalSession => {
             return daemon
                 .local()?
@@ -475,7 +494,9 @@ fn execute(
         } => client
             .observe_agents(&live_session_id, &workspace_name)
             .map(CatalogResult::AgentObservation),
-        CatalogAction::ProveLocalSession
+        CatalogAction::CreateRemoteSession(_)
+        | CatalogAction::RemoteSessionCatalog { .. }
+        | CatalogAction::ProveLocalSession
         | CatalogAction::LocalSessionCatalog { .. }
         | CatalogAction::CreateLocalSession { .. }
         | CatalogAction::VerifyLocalSessionOwner { .. }

@@ -176,6 +176,7 @@ impl Local {
         self.sources
             .set_machine(&self.machine_id, &self.machine_label);
         self.selected_profile = profile;
+        self.local_creation.remote = Default::default();
         self.fleet_resync()?;
         // A saved profile reaches this boundary only after its registry reread.
         self.begin_home(request, true)?;

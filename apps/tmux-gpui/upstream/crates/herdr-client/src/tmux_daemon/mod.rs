@@ -139,6 +139,8 @@ mod source;
 pub use machines::{MachineChange, MachinePatch, SavedMachine, SavedMachineRegistry};
 pub use source::{CatalogSource, probe_routes, route_probe_rounds};
 mod record;
+mod remote_session;
+pub use remote_session::RemoteSessionRequest;
 mod servers;
 mod sessions;
 mod split_layout;
@@ -169,6 +171,12 @@ pub enum Error {
     MachineMutationUncertain(#[source] Box<Error>),
     #[error("This operation requires trusted local daemon provenance")]
     LocalAuthorityRequired,
+    #[error("This operation is for another machine")]
+    RemoteRouteRequired,
+    #[error("The daemon refused the action")]
+    ActionRefused(String),
+    #[error("The daemon does not know this action")]
+    ActionUnknown,
     #[cfg(unix)]
     #[error("Remote daemon operation failed")]
     Remote(#[source] Box<crate::tmux_ssh::TransportError>),

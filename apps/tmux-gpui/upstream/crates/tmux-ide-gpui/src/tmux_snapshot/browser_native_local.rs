@@ -60,6 +60,8 @@ mod preferences;
 mod reconnect;
 #[path = "browser_native_local_machines.rs"]
 mod registry;
+#[path = "browser_native_local_remote_first.rs"]
+mod remote_first;
 #[path = "browser_native_local_routes.rs"]
 mod routes;
 #[path = "browser_native_local_topology.rs"]
@@ -376,6 +378,7 @@ impl Local {
                 && state.home_phase == HomePhase::Live
                 && !state.home_fault
         });
+        state.remote_session = self.remote_session();
         self.emit(Incoming::Catalog(Box::new(state)))
     }
     fn close(&mut self) -> Result<(), Error> {
@@ -418,6 +421,7 @@ impl Local {
     fn drop_link(&mut self) -> Result<(), Error> {
         self.recovery = None;
         self.cancel_local_creation();
+        self.cancel_remote_session();
         self.sources.cancel_catalog_read()?;
         self.sources.cancel_setup()?;
         self.fleet_cancel_control();
@@ -449,7 +453,9 @@ impl Local {
     }
     fn home(&mut self, request: u64) -> Result<(), Error> {
         self.background_fleet.refresh();
-        self.begin_home(request, false)
+        self.begin_home(request, false)?;
+        self.remote_session_refresh();
+        Ok(())
     }
     fn begin_home(&mut self, request: u64, profile_verified: bool) -> Result<(), Error> {
         self.restart_discovery(profile_verified)?;
@@ -690,6 +696,14 @@ impl Local {
                     {
                         self.local_creation_failed(stage, error)?
                     }
+                    Err(error)
+                        if matches!(
+                            stage,
+                            Stage::RemoteCreate(_) | Stage::RemoteCatalog { .. }
+                        ) =>
+                    {
+                        self.remote_session_failed(stage, error)?
+                    }
                     Err(_) if matches!(stage, Stage::Preferences { .. }) => {
                         self.preference_failed()?
                     }
@@ -803,6 +817,12 @@ impl Local {
             }
             (Stage::LocalCatalog { receipt, .. }, CatalogResult::FleetCatalog(snapshot)) => {
                 self.local_creation_catalog(receipt, snapshot)?
+            }
+            (Stage::RemoteCreate(request), CatalogResult::Created(receipt)) => {
+                self.remote_session_created(request.daemon, receipt)?
+            }
+            (Stage::RemoteCatalog { daemon, receipt }, CatalogResult::FleetCatalog(snapshot)) => {
+                self.remote_session_listed(daemon, receipt, snapshot)?
             }
             (Stage::Preferences { .. }, CatalogResult::FleetPreferences { state, owner }) => {
                 self.preference_received(state, owner)?

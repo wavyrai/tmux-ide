@@ -113,6 +113,18 @@ pub(super) fn action_button_on(
     style: ButtonStyle,
     bezel: &bezel_theme::Theme,
 ) -> Stateful<Div> {
+    worded_button(id, label.map(Into::into), hint.into(), icon, style, bezel)
+}
+
+/// [`action_button_on`] with words made at run time, such as a machine's name.
+pub(super) fn worded_button(
+    id: &'static str,
+    label: Option<SharedString>,
+    hint: SharedString,
+    icon: Icon,
+    style: ButtonStyle,
+    bezel: &bezel_theme::Theme,
+) -> Stateful<Div> {
     use bezel_ui::widgets::ButtonStyle as BezelStyle;
     let asset = bezel_ui::icons::Icon::asset(icon.path());
     let base = match style {
@@ -144,7 +156,7 @@ pub(super) fn action_button_on(
         .border_1()
         .border_color(transparent_black())
         .accessibility_id(id)
-        .aria_label(label.unwrap_or(hint))
+        .aria_label(label.clone().unwrap_or_else(|| hint.clone()))
         .debug_selector(move || id.to_owned())
         .h(px(CONTROL_HEIGHT))
         .min_w(px(CONTROL_HEIGHT))
@@ -170,5 +182,5 @@ pub(super) fn action_button_on(
                 .child(label)
                 .children(super::design::ink_probe(move || format!("control-{id}")))
         }))
-        .tooltip(move |_, cx| super::glass_ink::tooltip(hint, None, cx))
+        .tooltip(move |_, cx| super::glass_ink::tooltip(hint.clone(), None, cx))
 }

@@ -255,10 +255,11 @@ fn the_button_is_back_after_the_first_session(cx: &mut TestAppContext) {
         .read_with(shown.cx, |view, _| view.browser_state.clone());
     let submit = |shown: &mut Shown| {
         shown.click("home-new-local-session");
-        shown.turn();
+        // This test plays the loop from here. What the real one still
+        // publishes has the first offer, which would close the second form.
+        shown.cx.update(|window, cx| window.draw(cx).clear(cx));
         shown.cx.simulate_input("first");
         shown.cx.simulate_keystrokes("enter");
-        // Not passed on: this test plays the loop from here.
         assert_eq!(shown.clicks.try_iter().count(), 1);
         assert!(!shown.available());
     };
