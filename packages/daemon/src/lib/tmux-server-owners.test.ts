@@ -766,6 +766,55 @@ describe("owner retirement needs positive evidence (#840)", () => {
     await f.owners.dispose();
   });
 
+  // #1126: tmux leaves its socket file behind, so only a new file says that a server is back.
+  it("asks a server that is long gone again as soon as its socket file is another one", async () => {
+    const f = liveFixture();
+    let file: string | null = "file-1";
+    const owners = new TmuxServerOwners({
+      ...f.owners.options,
+      serverSocketMark: () => file,
+    });
+    f.observations.set("a", f.native("a"));
+    await owners.register({ selector: { kind: "name", name: "a" }, label: "a" });
+    f.alive.delete("41");
+    f.observations.set("a", null);
+    expect((await owners.sweep())[0]).toMatchObject({ state: "offline" });
+    for (let i = 0; i < 40; i += 1) {
+      f.clock.now += 2_000;
+      await owners.sweep();
+    }
+    // The old file: long waits, and no probe for a sweep in between.
+    f.probe.mockClear();
+    await owners.sweep();
+    expect(f.probe).not.toHaveBeenCalled();
+    // A new file whose server does not answer yet is asked once, then waited for again.
+    file = "file-2";
+    await owners.sweep();
+    await owners.sweep();
+    expect(f.probe).toHaveBeenCalledTimes(1);
+    f.alive.add("42");
+    f.observations.set("a", f.native("b", "42"));
+    f.clock.now += 500;
+    expect((await owners.sweep())[0]).toMatchObject({ state: "online" });
+    await owners.dispose();
+  });
+
+  it("does not hurry a failing build because its socket file is the same one", async () => {
+    const f = liveFixture();
+    let file = "file-1";
+    const owners = new TmuxServerOwners({ ...f.owners.options, serverSocketMark: () => file });
+    f.observations.set("a", f.native("a"));
+    f.create.mockRejectedValue(new Error("inventory startup failed"));
+    await owners.register({ selector: { kind: "name", name: "a" }, label: "a" });
+    await owners.sweep();
+    await owners.observe();
+    expect(f.create).toHaveBeenCalledTimes(1);
+    file = "file-2"; // Another server: the last one's failure says nothing about it.
+    await owners.observe();
+    expect(f.create).toHaveBeenCalledTimes(2);
+    await owners.dispose();
+  });
+
   it("an absent server is asked less often by the sweep but at once by a read", async () => {
     const f = liveFixture();
     await f.owners.register({ selector: { kind: "name", name: "gone" }, label: "gone" });
