@@ -58,17 +58,27 @@ describe("chatAgentStamp: a chat's phase as the standard agent stamp", () => {
   });
 
   it("keeps a stamped text to one line tmux stores as given", () => {
-    // Control characters become spaces; tmux drops a trailing ";" as a command
-    // separator unless it is escaped.
+    // Control characters become spaces; a lone ";" would separate two commands.
     expect(
       chatAgentStamp(facts({ title: "  run\tthe\u0000tests\u001bnow\u007f;  " })).displayName,
-    ).toBe("run the tests now \\;");
+    ).toBe("run the tests now ;");
     expect(chatAgentStamp(facts({ title: "   " })).displayName).toBe("New chat");
     expect(
       chatAgentStamp(facts({ phase: "waiting", pendingPermissionTitle: "Run a;" })).statusText,
-    ).toBe("Run a\\;");
+    ).toBe("Run a;");
+    expect(chatAgentStamp(facts({ title: ";" })).displayName).toBe("; ");
   });
 });
+
+/** One tmux call's commands, each as its argv. */
+function split(args: readonly string[]): string[][] {
+  const commands: string[][] = [[]];
+  for (const arg of args) {
+    if (arg === ";") commands.push([]);
+    else commands.at(-1)!.push(arg);
+  }
+  return commands;
+}
 
 interface Bench {
   readonly calls: string[][];
@@ -96,9 +106,9 @@ function bench(initial: Partial<ChatAgentFacts> = {}): Bench {
   const full = b as Bench;
   const stamper = new ChatAgentStamper({
     pane: "%7",
-    run: (args) => {
+    run: async (args) => {
       if (full.fail) throw new Error("tmux is gone");
-      full.calls.push([...args]);
+      full.calls.push(...split(args));
       return "";
     },
     facts: () => full.current,
@@ -151,6 +161,7 @@ describe("ChatAgentStamper: writes the stamp through tmux only when it changes",
 
   it("writes only the parts that changed, the state last, once for a burst of events", async () => {
     const b = bench();
+    await settle();
     b.calls.length = 0;
     b.now = 1010;
     b.current = facts({ phase: "running", title: "New title" });
@@ -167,11 +178,13 @@ describe("ChatAgentStamper: writes the stamp through tmux only when it changes",
 
   it("re-stamps working and blocked every 60 s with a fresh epoch, and leaves done and idle alone", async () => {
     const b = bench({ phase: "running" });
+    await settle();
     expect(b.every.ms).toBe(RESTAMP_INTERVAL_MS);
     expect(RESTAMP_INTERVAL_MS).toBe(60_000);
     b.calls.length = 0;
     b.now = 1060;
     b.tick();
+    await settle();
     expect(b.calls).toEqual([["set-option", "-p", "-t", "%7", "@agent_state", "working:1060"]]);
 
     b.current = facts({ phase: "waiting", pendingPermissionTitle: "Run it" });
@@ -180,6 +193,7 @@ describe("ChatAgentStamper: writes the stamp through tmux only when it changes",
     b.calls.length = 0;
     b.now = 1120;
     b.tick();
+    await settle();
     expect(b.calls).toEqual([["set-option", "-p", "-t", "%7", "@agent_state", "blocked:1120"]]);
 
     for (const idle of [facts({ phase: "idle", turnEndedUnviewed: true }), facts()]) {
@@ -189,12 +203,14 @@ describe("ChatAgentStamper: writes the stamp through tmux only when it changes",
       b.calls.length = 0;
       b.now += 60;
       b.tick();
+      await settle();
       expect(b.calls).toEqual([]);
     }
   });
 
-  it("stamps the whole triple again on the pane it is moved to", () => {
+  it("stamps the whole triple again on the pane it is moved to", async () => {
     const b = bench({ phase: "running" });
+    await settle();
     b.calls.length = 0;
     b.now = 1030;
     b.stamper.moveTo("%9");
@@ -207,12 +223,13 @@ describe("ChatAgentStamper: writes the stamp through tmux only when it changes",
 
   it("logs a failed write instead of throwing, and retries the whole triple on the timer", async () => {
     const b = bench();
+    await settle();
     b.calls.length = 0;
     b.fail = true;
     b.current = facts({ phase: "running" });
     expect(() => b.emit()).not.toThrow();
     await settle();
-    expect(b.logged.join("\n")).toContain("could not set @agent_state: Error: tmux is gone");
+    expect(b.logged.join("\n")).toContain("could not set its status: tmux is gone");
     b.fail = false;
     b.tick();
     expect(b.calls).toEqual([
@@ -224,6 +241,7 @@ describe("ChatAgentStamper: writes the stamp through tmux only when it changes",
 
   it("writes the whole triple on the next change after a failed write", async () => {
     const b = bench();
+    await settle();
     b.calls.length = 0;
     b.fail = true;
     b.current = facts({ phase: "running" });
@@ -254,9 +272,10 @@ describe("ChatAgentStamper: writes the stamp through tmux only when it changes",
 
   it("stamps idle without a status text when released, then stops", async () => {
     const b = bench({ phase: "waiting", pendingPermissionTitle: "Run it" });
+    await settle();
     b.calls.length = 0;
     b.now = 1200;
-    b.stamper.release();
+    await b.stamper.release();
     expect(b.calls).toEqual([
       ["set-option", "-p", "-u", "-t", "%7", "@agent_status_text"],
       ["set-option", "-p", "-t", "%7", "@agent_state", "idle:1200"],
@@ -266,5 +285,165 @@ describe("ChatAgentStamper: writes the stamp through tmux only when it changes",
     await settle();
     b.tick();
     expect(b.calls).toEqual([]);
+  });
+});
+
+describe("ChatAgentStamper with a tmux that answers later", () => {
+  /** Each write waits until the test ends it. */
+  function slow(initial: Partial<ChatAgentFacts> = {}) {
+    const listeners = new Set<() => void>();
+    const writes: {
+      commands: string[][];
+      signal: AbortSignal | undefined;
+      ok(): Promise<void>;
+      fail(message?: string): Promise<void>;
+    }[] = [];
+    const logged: string[] = [];
+    let tick = () => {};
+    const b = { current: facts(initial), now: 1000 };
+    const stamper = new ChatAgentStamper({
+      pane: "%7",
+      run: (args, signal) =>
+        new Promise((resolve, reject) => {
+          signal?.addEventListener("abort", () => reject(new Error("cancelled")));
+          writes.push({
+            commands: split(args),
+            signal,
+            ok: () => (resolve(""), settle()),
+            fail: (message = "timed out") => (reject(new Error(message)), settle()),
+          });
+        }),
+      facts: () => b.current,
+      subscribe: (listener) => {
+        listeners.add(listener);
+        return () => listeners.delete(listener);
+      },
+      nowSec: () => b.now,
+      every: (_ms, fn) => {
+        tick = fn;
+        return () => {};
+      },
+      log: (message) => logged.push(message),
+    });
+    const change = async (next: Partial<ChatAgentFacts>) => {
+      b.current = facts(next);
+      for (const listener of [...listeners]) listener();
+      await settle();
+    };
+    const states = () => writes.map(({ commands }) => commands.at(-1)!.at(-1));
+    return { b, stamper, writes, logged, change, states, tick: () => (tick(), settle()) };
+  }
+
+  it("writes the whole stamp in one call, so a frozen tmux costs one time limit", () => {
+    const { writes } = slow();
+    expect(writes).toHaveLength(1);
+    expect(writes[0]!.commands.map((command) => command.find((arg) => arg[0] === "@"))).toEqual([
+      "@agent_display_name",
+      "@agent_status_text",
+      "@agent_state",
+    ]);
+  });
+
+  it("runs one write at a time, and of all changes meanwhile writes only the newest", async () => {
+    const { writes, change, states } = slow();
+    await change({ phase: "running" });
+    await change({ phase: "waiting", pendingPermissionTitle: "Run it" });
+    for (let i = 0; i < 100; i += 1) await change({ phase: "running" });
+    await change({ turnEndedUnviewed: true });
+    expect(writes).toHaveLength(1);
+    await writes[0]!.ok();
+    expect(states()).toEqual(["idle:1000", "done:1000"]);
+    await writes[1]!.ok();
+    expect(writes).toHaveLength(2);
+  });
+
+  it("writes nothing more when the chat is back where the running write left it", async () => {
+    const { writes, change } = slow();
+    await change({ phase: "running" });
+    await change({});
+    await writes[0]!.ok();
+    expect(writes).toHaveLength(1);
+  });
+
+  it("does not repeat a failed write by itself, and sends all of it on the renewal", async () => {
+    const { writes, tick } = slow({ phase: "running" });
+    await writes[0]!.fail();
+    expect(writes).toHaveLength(1);
+    await tick();
+    expect(writes[1]!.commands).toHaveLength(3);
+  });
+
+  it("sends the whole stamp once more after a failure, which tmux may still carry out late", async () => {
+    const { writes, change, tick, states } = slow({ phase: "running" });
+    await writes[0]!.fail();
+    await change({});
+    await writes[1]!.ok();
+    await tick();
+    expect(states()).toEqual(["working:1000", "idle:1000", "idle:1000"]);
+    expect(writes[2]!.commands).toHaveLength(3);
+    await writes[2]!.ok();
+    await tick();
+    expect(writes).toHaveLength(3);
+  });
+
+  it("skips a renewal while a write runs", async () => {
+    const { writes, tick } = slow({ phase: "running" });
+    await tick();
+    await writes[0]!.ok();
+    expect(writes).toHaveLength(1);
+  });
+
+  it.each(["%9", "%7"])("stamps all of it on %s when moved there during a write", async (pane) => {
+    const { writes, stamper } = slow({ phase: "running" });
+    stamper.moveTo(pane);
+    expect(writes).toHaveLength(1);
+    await writes[0]!.ok();
+    expect(writes[1]!.commands).toHaveLength(3);
+    expect(writes[1]!.commands.every((command) => command.includes(pane))).toBe(true);
+  });
+
+  it("cancels the running write when stopped, and says nothing about it", async () => {
+    const { writes, change, stamper, logged } = slow();
+    await change({ phase: "running" });
+    stamper.stop();
+    expect(writes[0]!.signal!.aborted).toBe(true);
+    await settle();
+    expect(writes).toHaveLength(1);
+    expect(logged).toEqual([]);
+  });
+
+  it("stamps idle last when released: after the running write, over a waiting change", async () => {
+    const { writes, change, stamper, states } = slow({ phase: "running" });
+    await change({ phase: "waiting", pendingPermissionTitle: "Run it" });
+    let released = false;
+    const release = stamper.release().then(() => (released = true));
+    await change({ phase: "running" });
+    expect(writes).toHaveLength(1);
+    await writes[0]!.ok();
+    expect(states()).toEqual(["working:1000", "idle:1000"]);
+    expect(released).toBe(false);
+    await writes[1]!.ok();
+    await release;
+    await change({ phase: "running" });
+    expect(writes).toHaveLength(2);
+  });
+
+  it("ends the wait of a release when stopped, without another write", async () => {
+    const { writes, stamper } = slow({ phase: "running" });
+    const release = stamper.release();
+    stamper.stop();
+    await release;
+    expect(writes).toHaveLength(1);
+  });
+
+  it("logs why a write failed without the chat's texts", async () => {
+    const { writes, change, logged } = slow({ title: "Secret plan" });
+    await writes[0]!.fail("Command failed: tmux set-option Secret plan\nno such pane: %7\n");
+    await change({ title: "Secret plan", phase: "running" });
+    await writes[1]!.fail("Command failed: tmux set-option Secret plan");
+    expect(logged).toEqual([
+      "chat pane %7: could not set its status: no such pane: %7",
+      "chat pane %7: could not set its status: tmux refused it",
+    ]);
   });
 });

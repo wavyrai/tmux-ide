@@ -1,5 +1,5 @@
 import { DEFAULT_TITLE, type ChatPhase } from "./chat-model.js";
-import type { TmuxRun } from "./chat-panes.js";
+import type { TmuxRunAsync } from "./chat-panes.js";
 
 /**
  * S6 (#896): a chat's pane carries the standard agent options, so Home, the
@@ -42,9 +42,9 @@ export const RESTAMP_INTERVAL_MS = 60_000;
 const TEXT_MAX = 160;
 
 /**
- * One line, as tmux stores it: control characters become spaces, and a
- * trailing ";" is escaped, because tmux reads an argument ending in ";" as a
- * command separator and drops it.
+ * One line: control characters become spaces. The daemon's runners quote each
+ * argument, so a ";" at the end is safe; only an argument that is ";" and
+ * nothing else separates two commands.
  */
 function optionText(text: string): string {
   const line = text
@@ -53,7 +53,7 @@ function optionText(text: string): string {
     .replace(/\s+/gu, " ")
     .trim();
   const clamped = line.length > TEXT_MAX ? `${line.slice(0, TEXT_MAX - 1)}…` : line;
-  return clamped.endsWith(";") ? `${clamped.slice(0, -1)}\\;` : clamped;
+  return clamped === ";" ? "; " : clamped;
 }
 
 /** PURE: the stamp a chat shows for its facts. */
@@ -81,7 +81,7 @@ export function chatAgentStamp(facts: ChatAgentFacts): ChatAgentStamp {
 }
 
 export interface ChatAgentStamperOptions {
-  readonly run: TmuxRun;
+  readonly run: TmuxRunAsync;
   readonly pane: string;
   readonly facts: () => ChatAgentFacts;
   /** Calls the listener after each change of the chat; returns the unsubscribe. */
@@ -99,16 +99,42 @@ function defaultEvery(ms: number, fn: () => void): () => void {
 }
 
 /**
- * Keeps one chat pane's agent options in step with its chat. It writes only
- * the options that changed, the state last; a burst of chat events in one
- * tick writes once. A failed write is logged, and the next change writes the
- * whole stamp again.
+ * Why a write failed, without the command: that holds the chat's title and
+ * its permission's text, which do not belong in a log.
+ */
+function reason(error: unknown): string {
+  const [first = "", ...rest] = String(error instanceof Error ? error.message : error).split("\n");
+  if (!first.startsWith("Command failed")) return first;
+  return rest.join(" ").trim() || "tmux refused it";
+}
+
+/**
+ * Keeps one chat pane's agent options in step with its chat, without blocking
+ * the daemon. One write runs at a time. What changes meanwhile waits as one
+ * mark, and the next write reads the chat again, so a tmux that does not
+ * answer never builds up a queue. A write sends only the options that changed,
+ * the state last. After a failed one the whole stamp is sent again, on the
+ * next change or renewal.
  */
 export class ChatAgentStamper {
   private pane: string;
+  /** What the pane shows; null when that is not known. */
   private written: ChatAgentStamp | null = null;
+  private writing: Promise<void> = Promise.resolve();
+  private busy = false;
+  private changed = false;
+  private renewing = false;
+  /** The chat moved while a write ran, maybe to a new process in the same pane. */
+  private moved = false;
+  /**
+   * A write failed, and tmux may still carry it out after a newer one: once
+   * a write has worked, the next renewal sends the whole stamp again.
+   */
+  private unsettled = false;
   private scheduled = false;
+  private releasing = false;
   private stopped = false;
+  private readonly cancel = new AbortController();
   private readonly unsubscribe: () => void;
   private readonly cancelTimer: () => void;
 
@@ -124,26 +150,28 @@ export class ChatAgentStamper {
     if (this.stopped) return;
     this.pane = pane;
     this.written = null;
+    this.moved = this.busy;
     this.update();
   }
 
-  /** Stops writing; the pane is gone or the chat closed. */
+  /** Stops writing, also the write that runs; the pane is gone or the chat closed. */
   stop(): void {
     if (this.stopped) return;
     this.stopped = true;
     this.unsubscribe();
     this.cancelTimer();
+    this.cancel.abort();
   }
 
-  /** The daemon is stopping and the agent goes with it: stamp idle, then stop. */
-  release(): void {
+  /**
+   * The daemon is stopping and the agent goes with it: after the write that
+   * runs, stamp idle, then stop. `stop()` ends the wait.
+   */
+  async release(): Promise<void> {
     if (this.stopped) return;
-    const current = this.options.facts();
-    this.write({
-      state: "idle",
-      displayName: chatAgentStamp(current).displayName,
-      statusText: null,
-    });
+    this.releasing = true;
+    this.update();
+    await this.writing;
     this.stop();
   }
 
@@ -156,21 +184,51 @@ export class ChatAgentStamper {
     });
   }
 
-  private update(): void {
-    this.write(chatAgentStamp(this.options.facts()));
-  }
-
   private renew(): void {
-    if (this.stopped) return;
+    if (this.stopped || this.busy) return;
     // A write that failed is retried here when no chat event comes to retry it.
-    if (this.written === null) return this.update();
-    const { state } = this.written;
-    if (state !== "working" && state !== "blocked") return;
-    this.tryRun(this.stateArgs(state));
+    if (this.unsettled) this.written = null;
+    this.unsettled = false;
+    this.renewing = true;
+    this.update();
   }
 
-  private write(next: ChatAgentStamp): void {
+  /** Brings the pane up to date now, or right after the write that runs. */
+  private update(): void {
+    this.changed = true;
+    if (!this.busy) this.writing = this.writeChanges();
+  }
+
+  private async writeChanges(): Promise<void> {
+    this.busy = true;
+    try {
+      while (this.changed && !this.stopped) {
+        this.changed = false;
+        this.moved = false;
+        const next = this.wanted();
+        const commands = this.commands(next);
+        if (commands.length === 0) continue;
+        this.written = null;
+        const worked = await this.tryRun(
+          commands.flatMap((command, index) => (index === 0 ? command : [";", ...command])),
+        );
+        if (!worked) this.unsettled = true;
+        else if (!this.moved) this.written = next;
+      }
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  private wanted(): ChatAgentStamp {
+    const stamp = chatAgentStamp(this.options.facts());
+    return this.releasing ? { ...stamp, state: "idle", statusText: null } : stamp;
+  }
+
+  private commands(next: ChatAgentStamp): string[][] {
     const before = this.written;
+    const renewing = this.renewing && (next.state === "working" || next.state === "blocked");
+    this.renewing = false;
     const commands: string[][] = [];
     if (before === null || before.displayName !== next.displayName) {
       commands.push(this.setArgs("@agent_display_name", next.displayName));
@@ -182,30 +240,24 @@ export class ChatAgentStamper {
           : this.setArgs("@agent_status_text", next.statusText),
       );
     }
-    if (before === null || before.state !== next.state) commands.push(this.stateArgs(next.state));
-    if (commands.length === 0) return;
-    this.written = null;
-    for (const command of commands) if (!this.tryRun(command)) return;
-    this.written = next;
-  }
-
-  private stateArgs(state: ChatAgentState): string[] {
-    const now = Math.floor(this.options.nowSec?.() ?? Date.now() / 1000);
-    return this.setArgs("@agent_state", `${state}:${now}`);
+    if (before === null || before.state !== next.state || renewing) {
+      const now = Math.floor(this.options.nowSec?.() ?? Date.now() / 1000);
+      commands.push(this.setArgs("@agent_state", `${next.state}:${now}`));
+    }
+    return commands;
   }
 
   private setArgs(option: string, value: string): string[] {
     return ["set-option", "-p", "-t", this.pane, option, value];
   }
 
-  private tryRun(args: readonly string[]): boolean {
+  private async tryRun(args: readonly string[]): Promise<boolean> {
     try {
-      this.options.run(args);
+      await this.options.run(args, this.cancel.signal);
       return true;
     } catch (error) {
-      this.options.log?.(
-        `chat pane ${this.pane}: could not set ${args.find((arg) => arg.startsWith("@")) ?? args[0]}: ${String(error)}`,
-      );
+      if (!this.stopped)
+        this.options.log?.(`chat pane ${this.pane}: could not set its status: ${reason(error)}`);
       return false;
     }
   }

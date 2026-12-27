@@ -30,8 +30,8 @@ function stampedChat(value: string): { chatId: ChatId; harness: HarnessId } | nu
 
 /** One synchronous tmux call on the daemon's pinned server; throws on failure. */
 export type TmuxRun = (args: readonly string[]) => string;
-/** The same, without blocking. It must reject after a time limit of its own. */
-export type TmuxRunAsync = (args: readonly string[]) => Promise<string>;
+/** The same, without blocking. It must reject after a time limit of its own, and on abort. */
+export type TmuxRunAsync = (args: readonly string[], signal?: AbortSignal) => Promise<string>;
 
 export type ChatPaneTarget =
   | { session: string; window: string; sourcePane: string }

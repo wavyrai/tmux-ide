@@ -7,9 +7,13 @@ import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { createFixtureReaper } from "./__fixtures__/fixture-reaper.js";
-import type { TmuxRun } from "./chat-panes.js";
 import { ChatRuntime } from "./chat-runtime.js";
 import { ChatService, type ChatHarness } from "./chat-service.js";
+import { watchEventLoop } from "../lib/__tests__/event-loop-gap.ts";
+import {
+  createServerGenerationFencedTmuxAsyncRunner,
+  createServerGenerationFencedTmuxRunner,
+} from "../lib/tmux-server-generation-runner.ts";
 import { parseAuthority } from "../tui/detect/classify.ts";
 
 /**
@@ -18,7 +22,8 @@ import { parseAuthority } from "../tui/detect/classify.ts";
  * viewer running in the pane.
  */
 
-const hasTmux = spawnSync("tmux", ["-V"], { stdio: "ignore" }).status === 0;
+const executable = spawnSync("which", ["tmux"], { encoding: "utf8" }).stdout.trim();
+const hasTmux = executable !== "";
 const FAKE_AGENT = fileURLToPath(new URL("./__fixtures__/fake-acp-agent.mjs", import.meta.url));
 const VIEWER_MAIN = fileURLToPath(new URL("./__fixtures__/chat-viewer-main.ts", import.meta.url));
 const TSX_LOADER = pathToFileURL(
@@ -53,37 +58,31 @@ async function waitFor(check: () => boolean, what: string, timeoutMs = 15_000): 
 describe.skipIf(!hasTmux).sequential("a chat pane's agent stamp, live tmux", () => {
   vi.setConfig({ testTimeout: 30_000 });
 
-  it("stores working, blocked with the permission title, done, and the title as typed", async () => {
+  /** A chat on a private tmux server, through the runners the daemon uses. */
+  async function liveChat() {
     // Short: the chat socket's path must fit in sun_path.
     const dir = realpathSync(mkdtempSync(join(tmpdir(), "zz-s6l-")));
     const tmuxSocket = join(dir, "t");
-    const run: TmuxRun = (args) => {
-      const result = spawnSync("tmux", ["-S", tmuxSocket, ...args], {
+    const tmux = (...args: string[]) => {
+      const result = spawnSync(executable, ["-S", tmuxSocket, "-f", "/dev/null", ...args], {
         encoding: "utf8",
         timeout: 5000,
       });
       if (result.status !== 0) throw new Error(result.stderr || `tmux ${args[0]} failed`);
-      return result.stdout;
+      return result.stdout.replace(/\n$/u, "");
     };
-    const [session, window, sourcePane] = run([
-      "new-session",
-      "-d",
-      "-s",
-      `s6l-${randomUUID().slice(0, 8)}`,
-      "-x",
-      "160",
-      "-y",
-      "50",
-      "-c",
-      dir,
-      "-P",
-      "-F",
-      "#{session_id}\t#{window_id}\t#{pane_id}",
-      "sleep",
-      "600",
-    ])
-      .trim()
-      .split("\t");
+    const format = "#{session_id}\t#{window_id}\t#{pane_id}\t#{pid}\t#{start_time}";
+    const size = ["-x", "160", "-y", "50"];
+    const [session, window, sourcePane, pid, startTime] = tmux(
+      ...["new-session", "-d", "-s", `s6l-${randomUUID().slice(0, 8)}`, ...size, "-c", dir],
+      ...["-P", "-F", format, "sleep", "600"],
+    ).split("\t");
+    const authority = {
+      executablePath: executable,
+      socketSelector: { kind: "path", path: tmuxSocket },
+    } as const;
+    const identity = { pid: pid!, startTime: startTime! };
+    const run = createServerGenerationFencedTmuxRunner(authority, identity);
     const harness: ChatHarness = {
       id: "custom",
       launch: (env) => ({
@@ -101,7 +100,8 @@ describe.skipIf(!hasTmux).sequential("a chat pane's agent stamp, live tmux", () 
     const runtime = await ChatRuntime.start({
       service,
       socketPath,
-      run,
+      run: (args) => run(args),
+      runAsync: createServerGenerationFencedTmuxAsyncRunner(authority, identity),
       cli: [process.execPath, "--import", TSX_LOADER, VIEWER_MAIN, socketPath],
       paneEnv: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: dir },
       watchIntervalMs: 100,
@@ -119,22 +119,22 @@ describe.skipIf(!hasTmux).sequential("a chat pane's agent stamp, live tmux", () 
     });
     if (!created.ok) throw new Error(created.reason);
     const pane = created.pane;
-    const option = (name: string) =>
-      run(["display-message", "-p", "-t", pane, `#{${name}}`]).replace(/\n$/u, "");
+    const option = (name: string) => tmux("display-message", "-p", "-t", pane, `#{${name}}`);
     const state = () => parseAuthority(option("@agent_state"), Math.floor(Date.now() / 1000));
     const chat = service.get(created.chatId)!;
-    expect(state()).toBe("idle");
+    await waitFor(() => state() === "idle", "the first stamp");
     expect(option("@agent_display_name")).toBe("New chat");
     // The placeholder's viewer attaches in the pane; it is not the app looking.
-    await waitFor(
-      () => run(["capture-pane", "-p", "-t", pane]).includes("[idle]"),
-      "the placeholder",
-    );
+    await waitFor(() => tmux("capture-pane", "-p", "-t", pane).includes("[idle]"), "the viewer");
+    return { runtime, chat, option, state, serverPid: Number(pid) };
+  }
+
+  it("stores working, blocked with the permission title, done, and the title as typed", async () => {
+    const { runtime, chat, option, state } = await liveChat();
 
     await chat.prompt({ viewer: "lane:app", text: "permission please;" });
     await waitFor(() => state() === "blocked", "the blocked stamp");
     expect(option("@agent_status_text")).toBe("Run rm -rf build");
-    // tmux would have dropped the trailing ";" as a command separator.
     expect(option("@agent_display_name")).toBe("permission please;");
 
     const item = chat.snapshot().items.find((candidate) => candidate.type === "permission");
@@ -145,5 +145,33 @@ describe.skipIf(!hasTmux).sequential("a chat pane's agent stamp, live tmux", () 
 
     await runtime.dispose();
     expect(state()).toBe("idle");
+  });
+
+  it("never blocks the daemon while tmux is frozen, and stores the newest stamp after", async () => {
+    const { runtime, chat, option, state, serverPid } = await liveChat();
+    const frozen = async (work: () => Promise<void>) => {
+      process.kill(serverPid, "SIGSTOP");
+      const loop = watchEventLoop();
+      try {
+        await work();
+      } finally {
+        process.kill(serverPid, "SIGCONT");
+      }
+      expect(loop.stop()).toBeLessThan(1_000);
+    };
+    await frozen(async () => {
+      await chat.prompt({ viewer: "lane:app", text: "stream please" });
+      await chat.settled();
+      await chat.prompt({ viewer: "lane:app", text: "permission please" });
+      await waitFor(() => chat.status().phase === "waiting", "the permission request");
+      // Longer than one write may take.
+      await new Promise((resolve) => setTimeout(resolve, 6_000));
+    });
+    await waitFor(() => state() === "blocked", "the blocked stamp");
+    expect(option("@agent_status_text")).toBe("Run rm -rf build");
+
+    const from = performance.now();
+    await frozen(() => runtime.dispose());
+    expect(performance.now() - from).toBeLessThan(5_000);
   });
 });

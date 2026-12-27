@@ -123,10 +123,11 @@ async function bench(): Promise<Bench> {
 }
 
 /** The agent-option writes since the last call, as argv. */
-function stamps(b: Bench): string[][] {
-  const out = b.calls.filter(
-    (args) => args[0] === "set-option" && args.some((arg) => arg.startsWith("@agent_")),
-  );
+function stamps(b: { readonly calls: string[][] }): string[][] {
+  const out = b.calls
+    .flatMap((args) => args.join("\0").split("\0;\0"))
+    .map((command) => command.split("\0"))
+    .filter((args) => args[0] === "set-option" && args.some((arg) => arg.startsWith("@agent_")));
   b.calls.length = 0;
   return out;
 }
@@ -318,13 +319,7 @@ describe("a chat's pane carries the standard agent stamp (S6)", () => {
     const chats = service();
     second = await ChatRuntime.start(options(chats, "b.sock"));
     expect(second.restored.map((session) => session.chatId)).toEqual([chatId]);
-    const agentWrites = () => {
-      const out = calls.filter(
-        (args) => args[0] === "set-option" && args.some((arg) => arg.startsWith("@agent_")),
-      );
-      calls.length = 0;
-      return out;
-    };
+    const agentWrites = () => stamps({ calls });
     expect(agentWrites()).toEqual([
       set("@agent_display_name", "New chat"),
       unset("@agent_status_text"),

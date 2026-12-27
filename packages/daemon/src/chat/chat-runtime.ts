@@ -53,7 +53,7 @@ export interface ChatTmuxServer {
   /** Must refuse to run on any other server process: pane ids repeat across servers. */
   readonly run: TmuxRun;
   /** The same tmux as `run`, without blocking; see `ChatRuntimeOptions.runAsync`. */
-  readonly runAsync?: (args: readonly string[]) => Promise<string>;
+  readonly runAsync?: TmuxRunAsync;
   readonly workspaces?: ChatWorkspaces;
 }
 
@@ -70,9 +70,9 @@ function runOn(slot: ServerSlot): TmuxRun {
 }
 
 function runAsyncOn(slot: ServerSlot): TmuxRunAsync {
-  return async (args) => {
+  return async (args, signal) => {
     if (slot.current === null) throw new Error("no tmux server is running yet");
-    return tmuxAsync(slot.current, args);
+    return tmuxAsync(slot.current, args, signal);
   };
 }
 
@@ -112,10 +112,10 @@ export interface ChatRuntimeOptions {
   readonly processAgeMs?: (pid: string) => number | null;
   /**
    * The same tmux as `run`, without blocking: `here`'s busy check, its
-   * startup wait and the pane watcher go through it, so they never stall
-   * other panes' streams. Without it they fall back to `run`.
+   * startup wait, the pane watcher and the agent stamps go through it, so
+   * they never stall other panes' streams. Without it they fall back to `run`.
    */
-  readonly runAsync?: (args: readonly string[]) => Promise<string>;
+  readonly runAsync?: TmuxRunAsync;
   /** The clock and timer of the panes' agent stamps (S6); tests pass their own. */
   readonly agentStamps?: {
     readonly nowSec?: () => number;
@@ -194,6 +194,9 @@ class PaneBindings {
   }
 }
 
+/** How long a stopping daemon waits for the panes' last stamps. */
+export const RELEASE_LIMIT_MS = 2_000;
+
 /**
  * S6 (#896): each chat pane's agent stamp (`@agent_state` and its texts), so
  * Home and the sidebar list the chat like any agent.
@@ -203,7 +206,7 @@ class PaneStamps {
 
   constructor(
     private readonly options: ChatRuntimeOptions,
-    private readonly run: TmuxRun,
+    private readonly run: TmuxRunAsync,
   ) {}
 
   start(session: ChatSession, pane: string): void {
@@ -240,10 +243,18 @@ class PaneStamps {
     this.stampers.delete(chatId);
   }
 
-  /** The daemon is stopping and its agents with it: every pane says idle. */
-  releaseAll(): void {
-    for (const stamper of this.stampers.values()) stamper.release();
+  /**
+   * The daemon is stopping and its agents with it: every pane says idle. A
+   * tmux that does not answer holds this up for {@link RELEASE_LIMIT_MS} in all.
+   */
+  async releaseAll(): Promise<void> {
+    const stampers = [...this.stampers.values()];
     this.stampers.clear();
+    const limit = setTimeout(() => {
+      for (const stamper of stampers) stamper.stop();
+    }, RELEASE_LIMIT_MS);
+    await Promise.all(stampers.map((stamper) => stamper.release()));
+    clearTimeout(limit);
   }
 }
 
@@ -346,7 +357,7 @@ export class ChatRuntime implements ChatPaneBackend {
             },
     };
     const run = runOn(server);
-    const stamps = new PaneStamps(options, run);
+    const stamps = new PaneStamps(options, runAsyncOn(server));
     const panes = new ChatPaneWatcher({
       run,
       runAsync: runAsyncOn(server),
@@ -784,16 +795,21 @@ export class ChatRuntime implements ChatPaneBackend {
     if (this.disposed) return;
     this.disposed = true;
     this.panes.stop();
-    this.stamps.releaseAll();
+    const released = this.stamps.releaseAll();
     this.bindings.unbindAll();
     await this.socket.close();
     await this.service.shutdown();
+    await released;
   }
 }
 
-/** A tmux read that never blocks: `runAsync` when the daemon gives one. */
-function tmuxAsync(server: ChatTmuxServer, args: readonly string[]): Promise<string> {
-  if (server.runAsync) return server.runAsync(args);
+/** A tmux call that never blocks: `runAsync` when the daemon gives one. */
+function tmuxAsync(
+  server: ChatTmuxServer,
+  args: readonly string[],
+  signal?: AbortSignal,
+): Promise<string> {
+  if (server.runAsync) return server.runAsync(args, signal);
   return new Promise((resolve) => resolve(server.run(args)));
 }
 
@@ -964,7 +980,7 @@ export async function startChatRuntime(options: {
   readonly service: ChatService;
   readonly run: TmuxRun | null;
   readonly serverIdentity?: string;
-  readonly runAsync?: (args: readonly string[]) => Promise<string>;
+  readonly runAsync?: TmuxRunAsync;
   readonly cli?: readonly string[];
   readonly workspaces?: ChatWorkspaces;
   readonly log: (message: string) => void;

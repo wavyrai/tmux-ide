@@ -1476,8 +1476,8 @@ async function startEmbeddedDaemonGeneration(
             serverIdentity: chatServerIdentity(initialNativeServerIdentity),
           }
         : { run: null }),
-      // Reads only, on the same server: `here`'s busy check never blocks.
-      runAsync: (args) => fleetFactsTmuxRunner(args),
+      // The same server, without blocking.
+      runAsync: (args, signal) => fleetFactsTmuxRunner(args, signal),
       workspaces: workspaceRegistry,
       ...(opts.chatPlaceholderCli && { cli: opts.chatPlaceholderCli }),
       log: (message) => logger.warn("chat", message),
@@ -2125,7 +2125,7 @@ async function startEmbeddedDaemonGeneration(
           chatRuntime?.useServer({
             identity: chatServerIdentity(tmux.identity),
             run: tmux.run,
-            runAsync: (args) => tmux.runAsync(args),
+            runAsync: (args, signal) => tmux.runAsync(args, signal),
             workspaces: { get: (name) => discovered.get(name) ?? workspaceRegistry.get(name) },
           });
         },
