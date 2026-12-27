@@ -103,7 +103,8 @@ pub(crate) fn card(card: Card, handlers: Handlers, theme: &Look) -> Div {
         };
     let body = theme
         .outlined(div())
-        .id("chat-permission-body")
+        // Its own per request, so the next command opens at its first line.
+        .id(("chat-permission-body", permission.key))
         .debug_selector(|| "chat-permission-body".into())
         .when_some(room, |body, room| {
             body.max_h((room - px(beside)).max(px(COMMAND_MIN)))
@@ -117,7 +118,11 @@ pub(crate) fn card(card: Card, handlers: Handlers, theme: &Look) -> Div {
         .text_color(theme.text_muted)
         .overflow_x_hidden()
         .overflow_y_scroll()
-        .child(permission.body.clone())
+        .child(
+            div()
+                .debug_selector(|| "chat-permission-command".into())
+                .child(permission.body.clone()),
+        )
         .children(
             permission
                 .context

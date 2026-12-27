@@ -5,7 +5,10 @@ use super::{
     conn::{Hub, Lane, Store},
     *,
 };
-use crate::chat_kit::model::{Item, Link};
+use crate::chat_kit::{
+    in_view,
+    model::{Item, Link},
+};
 use crate::tmux_snapshot::{agent_spinner, fit_test_support::fixture_view, terminal_render};
 use core::prelude::v1::test;
 use herdr_client::{
@@ -491,6 +494,7 @@ fn typing_on_a_selected_chat_goes_to_its_composer(cx: &mut TestAppContext) {
         let focus = view.read(cx).terminal_focus.clone();
         focus.focus(window, cx);
     });
+    cx.executor().advance_clock(in_view::READ);
     cx.simulate_keystrokes("cmd-enter");
     assert_eq!(
         lane.sent(),
@@ -544,6 +548,7 @@ fn answers_wait_for_a_live_chat(cx: &mut TestAppContext) {
         let held = matches!(state, LaneState::Connecting) || link == ChatLink::Opening;
         let held_line = cx.debug_bounds("chat-permission-held").is_some();
         assert_eq!(held_line, held, "{state:?} {link:?}");
+        cx.executor().advance_clock(in_view::READ);
         cx.simulate_keystrokes("cmd-enter");
         let answered = lane
             .sent()
@@ -716,6 +721,7 @@ fn a_refused_chat_shows_its_permission_without_answers(cx: &mut TestAppContext) 
             cx.debug_bounds("chat-permission-held").is_some(),
             "{refused:?}"
         );
+        cx.executor().advance_clock(in_view::READ);
         cx.simulate_keystrokes("cmd-enter");
         assert_eq!(lane.sent(), Vec::<ChatCommand>::new(), "{refused:?}");
     }

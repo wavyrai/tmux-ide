@@ -46,41 +46,81 @@ fn repeat(cx: &mut VisualTestContext, key: &str) {
     });
 }
 
+/// The card on screen has been there long enough to read.
+fn read(cx: &mut VisualTestContext) {
+    cx.executor().advance_clock(in_view::READ);
+}
+
+fn focus_box(view: &Entity<SnapshotView>, cx: &mut VisualTestContext) {
+    cx.update(|window, cx| {
+        let field = chat_of(view, cx).read(cx).field().clone();
+        window.focus(&field.focus_handle(cx), cx);
+    });
+    draw(cx);
+}
+
+/// The wheel over the chat: up for more than nothing.
+fn scroll(cx: &mut VisualTestContext, by: f32) {
+    let position = cx.debug_bounds("chat-pane").unwrap().center();
+    cx.simulate_event(ScrollWheelEvent {
+        position,
+        delta: ScrollDelta::Pixels(point(px(0.), px(by))),
+        ..Default::default()
+    });
+    draw(cx);
+    draw(cx);
+}
+
+/// A chat too long for its pane, following its end, where a request waits.
+fn ask_in_a_long_chat(view: &Entity<SnapshotView>, lane: &FakeLane, cx: &mut VisualTestContext) {
+    lane.edit(|chat| {
+        chat.items = (1..=60).map(|id| user(id, "hello")).collect();
+        chat.items.push(asks(61, "p61"));
+        chat.status = Some(status("waiting"));
+    });
+    tick(view, cx);
+    draw(cx);
+    draw(cx);
+}
+
 /// A key held from one request into the next answers only the first; let go
-/// and pressed again, it answers the second. From the terminal's focus and
-/// from the message box, which hear keys in different ways.
+/// and pressed again, it answers the second.
 #[gpui::test]
 fn a_held_key_never_answers_the_next_request(cx: &mut TestAppContext) {
+    hold_into_the_next_request(cx, false);
+}
+
+/// The message box hears keys as actions, which do not say they are held.
+#[gpui::test]
+fn a_held_key_in_the_message_box_never_answers_the_next_request(cx: &mut TestAppContext) {
+    hold_into_the_next_request(cx, true);
+}
+
+fn hold_into_the_next_request(cx: &mut TestAppContext, in_box: bool) {
     let mut open = open(cx, true);
     live(&mut open);
     let Open { view, lane, cx, .. } = open;
-    let mut id = 3;
-    for in_box in [false, true] {
-        if in_box {
-            cx.update(|window, cx| {
-                let field = chat_of(&view, cx).read(cx).field().clone();
-                window.focus(&field.focus_handle(cx), cx);
-            });
-            draw(cx);
-        }
-        for (key, answer) in [("cmd-enter", "yes"), ("cmd-backspace", "no")] {
-            ask(&view, &lane, cx, id);
-            cx.simulate_keystrokes(key);
-            assert_eq!(answers(&lane), [answer], "{key}, in the box: {in_box}");
+    if in_box {
+        focus_box(&view, cx);
+    }
+    for (id, key, answer) in [(3, "cmd-enter", "yes"), (5, "cmd-backspace", "no")] {
+        ask(&view, &lane, cx, id);
+        read(cx);
+        cx.simulate_keystrokes(key);
+        assert_eq!(answers(&lane), [answer], "{key}");
+        repeat(cx, key);
+        ask(&view, &lane, cx, id + 1);
+        for _ in 0..3 {
             repeat(cx, key);
-            ask(&view, &lane, cx, id + 1);
-            for _ in 0..3 {
-                repeat(cx, key);
-            }
-            assert!(answers(&lane).is_empty(), "{key}, in the box: {in_box}");
-            cx.simulate_event(KeyUpEvent {
-                keystroke: Keystroke::parse(key).unwrap(),
-                layout: None,
-            });
-            cx.simulate_keystrokes(key);
-            assert_eq!(answers(&lane), [answer], "{key}, in the box: {in_box}");
-            id += 2;
+            read(cx);
         }
+        assert!(answers(&lane).is_empty(), "{key} was still held");
+        cx.simulate_event(KeyUpEvent {
+            keystroke: Keystroke::parse(key).unwrap(),
+            layout: None,
+        });
+        cx.simulate_keystrokes(key);
+        assert_eq!(answers(&lane), [answer], "{key}, pressed again");
     }
 }
 
@@ -91,18 +131,143 @@ fn a_held_return_never_sends_a_message_that_denies(cx: &mut TestAppContext) {
     let mut open = open(cx, true);
     live(&mut open);
     let Open { view, lane, cx, .. } = open;
-    cx.update(|window, cx| {
-        let field = chat_of(&view, cx).read(cx).field().clone();
-        window.focus(&field.focus_handle(cx), cx);
-    });
-    draw(cx);
+    focus_box(&view, cx);
     cx.simulate_input("use pnpm");
-    ask(&view, &lane, cx, 3);
     lane.sent();
+    repeat(cx, "enter");
+    assert!(lane.sent().is_empty(), "with no request waiting either");
+    ask(&view, &lane, cx, 3);
+    read(cx);
     repeat(cx, "enter");
     assert!(lane.sent().is_empty());
     cx.simulate_keystrokes("enter");
     assert_eq!(lane.sent().len(), 1);
+}
+
+/// The pane still shows one request when another takes its place in the
+/// store: a press then answers neither.
+#[gpui::test]
+fn an_answer_goes_only_to_the_request_on_the_card(cx: &mut TestAppContext) {
+    let mut open = open(cx, true);
+    live(&mut open);
+    let Open { view, lane, cx, .. } = open;
+    ask(&view, &lane, cx, 3);
+    read(cx);
+    lane.edit(|chat| {
+        chat.items.truncate(2);
+        chat.items.push(asks(4, "p4"));
+    });
+    cx.simulate_keystrokes("cmd-enter");
+    assert!(answers(&lane).is_empty(), "p4 was never shown");
+}
+
+/// A key pressed before the card could be read does nothing, then or later,
+/// and a message stays in the box. A click answers at once: it has to land
+/// on the card.
+#[gpui::test]
+fn a_key_answers_only_once_the_card_could_be_read(cx: &mut TestAppContext) {
+    let mut open = open(cx, true);
+    live(&mut open);
+    let Open { view, lane, cx, .. } = open;
+    for (id, in_box, key, answer) in [
+        (3, false, "cmd-enter", "yes"),
+        (4, false, "cmd-backspace", "no"),
+        (5, true, "cmd-enter", "yes"),
+        (6, true, "cmd-backspace", "no"),
+    ] {
+        if in_box {
+            focus_box(&view, cx);
+        }
+        ask(&view, &lane, cx, id);
+        cx.simulate_keystrokes(key);
+        cx.executor()
+            .advance_clock(in_view::READ - std::time::Duration::from_millis(1));
+        cx.simulate_keystrokes(key);
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(1));
+        draw(cx);
+        assert!(answers(&lane).is_empty(), "{key}, in the box: {in_box}");
+        cx.simulate_keystrokes(key);
+        assert_eq!(answers(&lane), [answer], "{key}, in the box: {in_box}");
+    }
+    cx.simulate_input("use pnpm");
+    ask(&view, &lane, cx, 7);
+    lane.sent();
+    cx.simulate_keystrokes("enter");
+    assert!(lane.sent().is_empty());
+    let draft = cx.update(|_, cx| {
+        chat_of(&view, cx)
+            .read(cx)
+            .field()
+            .read(cx)
+            .content()
+            .to_string()
+    });
+    assert_eq!(draft, "use pnpm");
+    read(cx);
+    cx.simulate_keystrokes("enter");
+    assert_eq!(lane.sent().len(), 1);
+    ask(&view, &lane, cx, 8);
+    let allow = cx.debug_bounds("chat-permission-allow").unwrap().center();
+    cx.simulate_click(allow, Modifiers::none());
+    assert_eq!(answers(&lane), ["yes"], "a click does not wait");
+}
+
+/// A key on a card that is out of view, or shows no more than its edge,
+/// brings it into view and answers nothing; the wait starts again there.
+#[gpui::test]
+fn a_key_brings_a_card_out_of_view_back_first(cx: &mut TestAppContext) {
+    let mut open = open(cx, true);
+    live(&mut open);
+    let Open { view, lane, cx, .. } = open;
+    ask_in_a_long_chat(&view, &lane, cx);
+    let card = |cx: &mut VisualTestContext| cx.debug_bounds("chat-permission");
+    let there = card(cx).expect("the card is in view");
+    for by in [100_000., f32::from(there.size.height)] {
+        read(cx);
+        scroll(cx, by);
+        assert_ne!(card(cx), Some(there), "it moved");
+        read(cx);
+        cx.simulate_keystrokes("cmd-enter");
+        draw(cx);
+        assert_eq!(card(cx), Some(there), "it is back");
+        cx.simulate_keystrokes("cmd-enter");
+        assert!(answers(&lane).is_empty(), "scrolled by {by}");
+    }
+    read(cx);
+    cx.simulate_keystrokes("cmd-enter");
+    assert_eq!(answers(&lane), ["yes"]);
+}
+
+/// Time in view counts only without a break: not when the card was scrolled
+/// away, nor when the window showed something else.
+#[gpui::test]
+fn a_card_that_left_the_screen_starts_its_wait_again(cx: &mut TestAppContext) {
+    let mut open = open(cx, true);
+    live(&mut open);
+    let Open { view, lane, cx, .. } = open;
+    ask_in_a_long_chat(&view, &lane, cx);
+    read(cx);
+    scroll(cx, 100_000.);
+    scroll(cx, -100_000.);
+    cx.simulate_keystrokes("cmd-enter");
+    assert!(answers(&lane).is_empty(), "after a scroll");
+    read(cx);
+    for surface in [browser::Surface::Home, browser::Surface::Workspace] {
+        view.update(cx, |view, cx| {
+            view.browser_state.surface = surface;
+            cx.notify();
+        });
+        draw(cx);
+        draw(cx);
+        let shown = cx.debug_bounds("chat-permission").is_some();
+        assert_eq!(shown, surface == browser::Surface::Workspace);
+    }
+    cx.simulate_keystrokes("cmd-enter");
+    assert!(answers(&lane).is_empty(), "after Home");
+    read(cx);
+    cx.simulate_keystrokes("cmd-enter");
+    assert_eq!(answers(&lane), ["yes"]);
 }
 
 /// Ticking the lasting answer and then denying allows nothing, by key and by
@@ -123,6 +288,7 @@ fn a_ticked_box_then_deny_allows_nothing(cx: &mut TestAppContext) {
     assert_eq!(answers(&lane), ["no"]);
     ask(&view, &lane, cx, 4);
     click(cx, "chat-permission-always");
+    read(cx);
     cx.simulate_keystrokes("cmd-backspace");
     assert_eq!(answers(&lane), ["no"]);
     ask(&view, &lane, cx, 5);

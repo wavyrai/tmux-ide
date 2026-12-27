@@ -426,3 +426,123 @@ fn a_lasting_answer_under_more_says_so_after_any_name(cx: &mut TestAppContext) {
     }
     assert!(widths[0] > px(50.) && widths[0] == widths[1], "{widths:?}");
 }
+
+/// A card shown from its top stays where it is when a row arrives above it,
+/// in a pane of any height.
+#[gpui::test]
+fn a_waiting_card_stays_when_a_row_arrives(cx: &mut TestAppContext) {
+    let command = "rm -rf build\n".repeat(100);
+    for height in [720., 420., 300., 240.] {
+        let vm = asking("Yes, always", &command);
+        let (pane, mut window) = pane_in(cx, vm.clone(), 320., height);
+        let before = window.debug_bounds("chat-permission").unwrap();
+        for more in 1..=2 {
+            let mut vm = vm.clone();
+            for _ in 0..more {
+                vm.items.push(vm.items[0].clone());
+            }
+            window.update(|_, cx| pane.update(cx, |pane, cx| pane.set_view_model(vm, cx)));
+            for _ in 0..3 {
+                window.update(|window, cx| window.draw(cx).clear(cx));
+            }
+            let after = window.debug_bounds("chat-permission");
+            assert_eq!(after, Some(before), "{height}, {more} more");
+        }
+    }
+}
+
+/// A reader scrolled up keeps the place when a row arrives at the end.
+#[gpui::test]
+fn a_reader_keeps_the_place_when_a_row_arrives(cx: &mut TestAppContext) {
+    let mut vm = fixtures::state(1);
+    let row = vm.items[0].clone();
+    vm.items = vec![row.clone(); 60];
+    let (pane, mut window) = pane_at(cx, vm.clone(), 700.);
+    let place = |window: &mut VisualTestContext| {
+        window.update(|_, cx| {
+            let top = pane.read(cx).list_top();
+            (top.item_ix, top.offset_in_item)
+        })
+    };
+    let position = window.debug_bounds("chat-pane").unwrap().center();
+    window.simulate_event(ScrollWheelEvent {
+        position,
+        delta: ScrollDelta::Pixels(point(px(0.), px(700.))),
+        ..Default::default()
+    });
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    let before = place(&mut window);
+    assert!(before.0 > 0 && before.0 < 60, "{before:?}");
+    vm.items.push(row);
+    window.update(|_, cx| pane.update(cx, |pane, cx| pane.set_view_model(vm, cx)));
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    assert_eq!(place(&mut window), before);
+}
+
+/// Of two long requests back to back, the second opens at its first line,
+/// however far the first was scrolled.
+#[gpui::test]
+fn the_next_long_command_opens_at_its_first_line(cx: &mut TestAppContext) {
+    let command = "rm -rf build\n".repeat(100);
+    let vm = asking("Yes, always", &command);
+    let (pane, mut window) = pane_at(cx, vm.clone(), 700.);
+    let line = |window: &mut VisualTestContext| {
+        let body = window.debug_bounds("chat-permission-body").unwrap();
+        window
+            .debug_bounds("chat-permission-command")
+            .unwrap()
+            .top()
+            - body.top()
+    };
+    let first = line(&mut window);
+    let position = window
+        .debug_bounds("chat-permission-body")
+        .unwrap()
+        .center();
+    window.simulate_event(ScrollWheelEvent {
+        position,
+        delta: ScrollDelta::Pixels(point(px(0.), px(-100_000.))),
+        ..Default::default()
+    });
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(
+        line(&mut window) < first - px(100.),
+        "the first was scrolled"
+    );
+    let mut next = vm;
+    next.permission.as_mut().unwrap().key += 1;
+    window.update(|_, cx| pane.update(cx, |pane, cx| pane.set_view_model(next, cx)));
+    for _ in 0..3 {
+        window.update(|window, cx| window.draw(cx).clear(cx));
+    }
+    assert_eq!(line(&mut window), first);
+}
+
+/// A key that brings a tall card back shows it from its top again.
+#[gpui::test]
+fn a_key_brings_a_tall_card_back_from_its_top(cx: &mut TestAppContext) {
+    let mut vm = asking("Yes, always", &"rm -rf build\n".repeat(100));
+    vm.items = vec![vm.items[0].clone(); 60];
+    let (pane, mut window) = pane_in(cx, vm, 320., 240.);
+    window.update(|window, cx| {
+        let field = pane.read(cx).field().clone();
+        window.focus(&field.focus_handle(cx), cx);
+    });
+    let before = window.debug_bounds("chat-permission").unwrap();
+    let position = window
+        .debug_bounds("chat-permission-title")
+        .unwrap()
+        .center();
+    window.simulate_event(ScrollWheelEvent {
+        position,
+        delta: ScrollDelta::Pixels(point(px(0.), px(100_000.))),
+        ..Default::default()
+    });
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    assert_ne!(window.debug_bounds("chat-permission"), Some(before));
+    window.simulate_keystrokes("cmd-enter");
+    for _ in 0..3 {
+        window.update(|window, cx| window.draw(cx).clear(cx));
+    }
+    assert_eq!(window.debug_bounds("chat-permission"), Some(before));
+}

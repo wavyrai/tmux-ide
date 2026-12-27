@@ -14,6 +14,7 @@ pub(crate) mod fixtures;
 #[cfg(feature = "visual-capture")]
 pub(crate) mod gallery;
 mod header;
+pub(crate) mod in_view;
 pub(crate) mod keys;
 pub(crate) mod mark;
 pub(crate) mod model;
