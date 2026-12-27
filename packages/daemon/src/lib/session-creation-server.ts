@@ -1,4 +1,5 @@
 import type { NativeTmuxServerIdentity } from "./tmux-server-generation-runner.ts";
+import { tmuxServerProcesses } from "./tmux-server-process.ts";
 import {
   createPinnedWorkspaceTmuxRunner,
   type WorkspacePaneTmuxAuthority,
@@ -32,18 +33,20 @@ export function createSessionCreationServer(
   authority: WorkspacePaneTmuxAuthority,
   options: {
     readonly alive?: (pid: string) => boolean;
+    readonly isOther?: (server: NativeTmuxServerIdentity) => Promise<boolean | null>;
     readonly delay?: (milliseconds: number) => Promise<void>;
     readonly fresh?: () => Run;
   } = {},
 ) {
   const alive = options.alive ?? serverProcessAlive;
+  const isOther = options.isOther ?? tmuxServerProcesses.isOther;
   const delay =
     options.delay ??
     ((milliseconds) => new Promise<void>((resolve) => setTimeout(resolve, milliseconds)));
   // A copy: what a runner is pinned to is kept per authority object.
   const fresh = options.fresh ?? (() => createPinnedWorkspaceTmuxRunner({ ...authority }));
   let own: { readonly identity: NativeTmuxServerIdentity; readonly run: Run } | null = null;
-  return {
+  const creationServer = {
     /** The daemon's own server, each time it has another one. */
     use(server: { readonly identity: NativeTmuxServerIdentity; readonly run: Run }): void {
       own = server;
@@ -65,6 +68,10 @@ export function createSessionCreationServer(
           return server.run;
         } catch (error) {
           for (let waited = 0; alive(server.identity.pid); waited += ENDING_POLL_MS) {
+            // Its socket file was made again, and the daemon followed it (#1125).
+            if (own !== server) return creationServer.runner();
+            // It ended, and another process has its number (#1124).
+            if (waited === 0 && (await isOther(server.identity)) === true) break;
             // Slow, frozen or refusing, but not gone.
             if (waited >= ENDING_WAIT_MS) throw error;
             await delay(ENDING_POLL_MS);
@@ -75,4 +82,5 @@ export function createSessionCreationServer(
       return authority.socketSelector.kind === "name" ? fresh() : server.run;
     },
   };
+  return creationServer;
 }

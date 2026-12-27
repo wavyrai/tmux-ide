@@ -46,7 +46,7 @@ import {
   createServerGenerationFencedTmuxRunner,
   createServerGenerationFencedTmuxAsyncRunner,
 } from "./tmux-server-generation-runner.ts";
-import { createNativeTmuxServerCatalog } from "./tmux-server-owner.ts";
+import { createNativeTmuxServerCatalog, type BuiltTmuxServerOwner } from "./tmux-server-owner.ts";
 import { createEmbeddedTmuxServerOwners } from "./embedded-tmux-server-owners.ts";
 import type { TmuxServerOwnerRetirement } from "./tmux-server-owners.ts";
 import {
@@ -127,6 +127,7 @@ import {
 import { negotiatePush } from "../command-center/fleet-push.ts";
 import { createSessionFaviconResolver } from "./session-favicon.ts";
 import { FLEET_FACTS_TMUX_ARGS } from "../command-center/daemon-fleet-facts-observer.ts";
+import { requestFleetFactsRead } from "../command-center/fleet-facts-trigger.ts";
 import type { DaemonRestartRequest } from "./daemon-restart-request.ts";
 import {
   setDaemonShutdownBackend,
@@ -1378,6 +1379,10 @@ async function startEmbeddedDaemonGeneration(
     const fleetFactsTmuxRunner = initialNativeServerIdentity
       ? createServerGenerationFencedTmuxAsyncRunner(tmuxAuthority, initialNativeServerIdentity)
       : createPinnedWorkspaceTmuxAsyncRunner(tmuxAuthority);
+    // Where the event reader reads. It follows the daemon's own server (#1125).
+    let eventsServer: Pick<BuiltTmuxServerOwner["tmux"], "runAsync"> & {
+      readonly identity: BuiltTmuxServerOwner["tmux"]["identity"] | undefined;
+    } = { identity: initialNativeServerIdentity, runAsync: fleetFactsTmuxRunner };
     // The daemon's own server: a predecessor killed without a stop may have
     // left control clients attached to it.
     const defaultServerOrphanWatch = createOrphanedControlClientWatch({
@@ -2124,6 +2129,9 @@ async function startEmbeddedDaemonGeneration(
           if (sessionCreationServer.ownGone()) chatRuntime?.serverEnded();
         },
         onDefaultServerOwner: ({ tmux, workspaceRegistry: discovered }) => {
+          eventsServer = tmux;
+          // A client can be waiting for its answer.
+          requestFleetFactsRead();
           sessionCreationServer.use(tmux);
           chatRuntime?.useServer({
             identity: chatServerIdentity(tmux.identity),
@@ -2446,7 +2454,9 @@ async function startEmbeddedDaemonGeneration(
           },
         },
       });
-      setFleetFactsTmuxRunner(fleetFactsTmuxRunner, { pid: initialNativeServerIdentity?.pid });
+      setFleetFactsTmuxRunner((args, signal) => eventsServer.runAsync(args, signal), {
+        server: () => eventsServer.identity,
+      });
       const pushOwners = serverOwners.owners;
       const pushServerOwners = serverOwners;
       setFleetPushSource({

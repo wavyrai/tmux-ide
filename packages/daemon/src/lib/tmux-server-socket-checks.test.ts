@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:net";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { tmuxServerProcesses } from "./tmux-server-process.ts";
 import {
   processIsNotTmuxServer,
   tmuxSelectorSocketPath,
@@ -93,6 +94,13 @@ describe("cheap checks on a tmux server socket (no subprocess)", () => {
       for (const line of ["", "garbage", "tmux", "02:13"])
         expect(processIsNotTmuxServer(line, String(now), now)).toBe(false);
       expect(processIsNotTmuxServer("   02:13 tmux", "not-a-number", now)).toBe(false);
+    });
+    it("goes by the start mark of a server it has seen, whatever its name or clock says", async () => {
+      // This process is no tmux and says another start time: only the mark speaks for it.
+      const seen = { pid: String(process.pid), startTime: "2" };
+      expect(await tmuxServerProcessReplaced(seen)).toBe(true);
+      tmuxServerProcesses.remember(seen);
+      expect(await tmuxServerProcessReplaced(seen)).toBe(false);
     });
     it("asks ps about a real process and never throws", async () => {
       // This test process is alive and is not tmux.

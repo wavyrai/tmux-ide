@@ -62,7 +62,11 @@ export function faviconDigest(favicon: { readonly mime: string; readonly data: s
 
 export type FleetPushOwner = Pick<
   NativeTmuxServerOwner,
-  "catalog" | "workspaceRegistry" | "terminalInventoryRuntime" | "readFleetFacts"
+  | "catalog"
+  | "workspaceRegistry"
+  | "terminalInventoryRuntime"
+  | "readFleetFacts"
+  | "nativeServerIdentity"
 >;
 
 export interface FleetPushOwners {
@@ -275,7 +279,13 @@ export class ServerFleetObserverPool {
   }
 
   #create(source: FleetPushSource, scope: TmuxServerScope): DaemonFleetFactsObserver {
-    const presence = createTmuxServerPresence();
+    let server: FleetPushOwner["nativeServerIdentity"];
+    try {
+      server = source.owners.current(scope).nativeServerIdentity;
+    } catch {
+      // It ended meanwhile; its observer stops at the next reconcile.
+    }
+    const presence = createTmuxServerPresence({ server: () => server });
     const readers = createSharedFleetFactsReaders(
       presence.observe((_args, signal) => source.owners.current(scope).readFleetFacts(signal)),
       presence.absent,
