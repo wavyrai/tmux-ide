@@ -160,6 +160,24 @@ impl Home {
             .completed(stage, CatalogResult::FleetCatalog(catalog))
             .unwrap();
     }
+    /// A drop after the click: it may have made its session.
+    fn lost(&mut self) -> RemoteSessionRequest {
+        let request = self.clicked();
+        self.fails(uncertain(&request, dropped()));
+        self.lists(&[]);
+        request
+    }
+    /// "Try again" sends that same request, not a new one.
+    #[track_caller]
+    fn tries_again(&mut self, request: &RemoteSessionRequest) {
+        let action = self.again_action();
+        self.click(action, None);
+        let again = RemoteSessionRequest {
+            again: true,
+            ..request.clone()
+        };
+        assert_eq!(self.sent(), again);
+    }
     fn front(&mut self, active: bool) {
         presence(&mut self.local, active);
     }
@@ -319,6 +337,119 @@ fn a_link_that_ends_during_the_request_keeps_it_for_another_try() {
     let action = home.again_action();
     home.click(action, None);
     assert_eq!(home.sent().operation_id, request.operation_id);
+}
+/// It says nothing about the first try, which may have made the session.
+#[test]
+fn trying_again_without_reaching_the_machine_keeps_the_request_and_says_so() {
+    for error in [dropped(), DaemonError::RequestStatus(503)] {
+        let mut home = Home::new();
+        let request = home.lost();
+        home.tries_again(&request);
+        home.fails(error);
+        for _ in 0..2 {
+            assert_eq!(
+                home.notice(),
+                "Couldn't try again on Build. The session may have been created."
+            );
+            home.lists(&[]);
+        }
+        home.tries_again(&request);
+    }
+}
+#[test]
+fn trying_again_from_a_window_that_left_the_front_keeps_the_request_and_says_so() {
+    let mut home = Home::new();
+    let request = home.lost();
+    let action = home.again_action();
+    home.click(action, None);
+    home.front(false);
+    assert!(home.local.stage.is_none());
+    home.front(true);
+    assert_eq!(
+        home.notice(),
+        "Couldn't try again on Build. The session may have been created."
+    );
+    home.tries_again(&request);
+}
+#[test]
+fn a_refresh_keeps_the_request_that_may_have_made_a_session() {
+    let mut home = Home::new();
+    let request = home.lost();
+    let words = home.notice();
+    let next = home.local.state.request + 1;
+    (home.local)
+        .command(Command::Refresh { request: next })
+        .unwrap();
+    home.lists(&[]);
+    assert_eq!(home.notice(), words);
+    home.tries_again(&request);
+}
+#[test]
+fn a_click_on_an_older_home_sends_nothing() {
+    let mut home = Home::new();
+    let action = home.new_action();
+    home.local.state.request += 1;
+    (home.local)
+        .command(Command::CreateRemoteSession {
+            request: home.local.state.request - 1,
+            action,
+            name: Some("First".into()),
+        })
+        .unwrap();
+    assert!(home.local.stage.is_none());
+}
+/// Neither a new session nor the last one again.
+#[test]
+fn nothing_is_offered_when_two_saved_machines_disagree_about_one_daemon() {
+    for lost in [false, true] {
+        let mut home = Home::new();
+        home.daemon.environment_id = Some("shared".into());
+        home.lists(&[]);
+        if lost {
+            home.lost();
+        }
+        let other = CatalogIdentity {
+            environment_id: Some("shared".into()),
+            ..identity()
+        };
+        (home.local.background_fleet).lists_machine("other", catalog(&other, &[]));
+        home.shown();
+        assert!(!home.local.background_fleet.allows_current());
+        assert!(home.nothing_offered(), "lost: {lost}");
+    }
+}
+#[test]
+fn nothing_is_offered_while_a_session_reconnects() {
+    let mut home = Home::new();
+    home.lists(&[LIVE]);
+    let target = home.local.targets.values().next().unwrap().clone();
+    home.lists(&[]);
+    let action = home.new_action();
+    home.local.recovery = Some(reconnect::Recovery::of(target));
+    home.click(action, Some("First"));
+    assert!(home.local.stage.is_none());
+    assert!(home.nothing_offered());
+}
+#[test]
+fn a_created_session_does_not_open_from_the_background() {
+    for listed_late in [false, true] {
+        let mut home = Home::new();
+        let request = home.clicked();
+        home.answers(&request);
+        if listed_late {
+            home.finds(&[]);
+            home.front(false);
+            home.lists(&[LIVE]);
+        } else {
+            home.front(false);
+            home.finds(&[LIVE]);
+        }
+        assert_eq!(home.local.state.surface, Surface::Home);
+        // Nor later, by itself.
+        home.front(true);
+        home.lists(&[LIVE]);
+        assert_eq!(home.local.state.surface, Surface::Home);
+    }
 }
 #[test]
 fn a_restarted_daemon_is_not_asked_again() {
