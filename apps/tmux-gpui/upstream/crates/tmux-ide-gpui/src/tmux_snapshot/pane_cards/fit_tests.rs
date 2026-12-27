@@ -155,7 +155,7 @@ fn the_grid_sent_for_two_panes_is_the_grid_the_cards_hold(cx: &mut TestAppContex
             used + advance > f32::from(canvas.width),
             "a spare column: {cols} columns use {used}pt of {canvas:?}"
         );
-        let tall = f32::from(rows) * line + HEADER + 2. * V_PAD;
+        let tall = f32::from(rows) * line + CHROME;
         assert!(tall <= f32::from(canvas.height) && tall + line > f32::from(canvas.height));
         let layout = view.card_layout(advance).unwrap();
         assert!(layout.regions == side_by_side(cols, rows));

@@ -168,7 +168,12 @@ impl SnapshotView {
         }
         cx.notify();
     }
-    fn open_browser_address(&mut self, pane: String, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn open_browser_address(
+        &mut self,
+        pane: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(state) = self.current_browser(&pane).cloned() else {
             return;
         };
@@ -230,7 +235,12 @@ impl SnapshotView {
         let palette = super::design::palette(&theme);
         let ink = super::pane_chrome::header_ink(&theme);
         let hover = palette.element_hover;
-        let mut row = div().flex().items_center().gap_1().flex_1().min_w_0();
+        let mut row = div()
+            .flex()
+            .items_center()
+            .gap(px(crate::lattice::TIGHT))
+            .flex_1()
+            .min_w_0();
         for (name, label, action, available) in [
             (
                 "browser-back",
@@ -274,6 +284,7 @@ impl SnapshotView {
                         None,
                     )
                     .id(name)
+                    .rounded(px(crate::lattice::size::PILL))
                     .role(Role::Button)
                     .aria_label(label)
                     .debug_selector(move || name.into())
@@ -301,6 +312,7 @@ impl SnapshotView {
                 use bezel_ui::widgets::Buttons as _;
                 palette
                     .ghost("browser-address")
+                    .rounded(px(crate::lattice::size::PILL))
                     .role(Role::Button)
                     .aria_label("Edit browser address")
                     .tooltip(|_, cx| {
@@ -309,7 +321,7 @@ impl SnapshotView {
                     .debug_selector(|| "browser-address".into())
                     .flex_1()
                     .min_w_0()
-                    .px(px(bezel_theme::Theme::SPACE / 2.))
+                    .px(px(crate::lattice::TIGHT))
                     .when(mark == Some(Mark::Stale), |address| {
                         address.text_color(ink.muted)
                     })
@@ -364,7 +376,6 @@ impl SnapshotView {
             4.6,
         ))
         .into();
-        let space = px(bezel_theme::Theme::SPACE);
         Some(
             // The wrapper holds the place above the footer; the card inside
             // it rises over DIALOG_IN, which positions it relatively (#761).
@@ -379,8 +390,8 @@ impl SnapshotView {
                         .role(Role::Dialog)
                         .aria_label("Browser address")
                         .w(px(480.))
-                        .p(space)
-                        .gap(space)
+                        .p(px(crate::lattice::BLOCK))
+                        .gap(px(crate::lattice::INSET))
                         .occlude()
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .on_key_down(cx.listener(|view, event: &KeyDownEvent, window, cx| {
@@ -407,7 +418,7 @@ impl SnapshotView {
                             div()
                                 .flex()
                                 .items_center()
-                                .gap(space)
+                                .gap(px(crate::lattice::INSET))
                                 .child(key_hint(&palette, (cap, muted), "return", "Open"))
                                 .child(key_hint(&palette, (cap, muted), "esc", "Cancel")),
                         ),
@@ -428,7 +439,7 @@ fn key_hint(
     div()
         .flex()
         .items_center()
-        .gap(px(bezel_theme::Theme::SPACE / 2.))
+        .gap(px(crate::lattice::TIGHT))
         .child(
             bezel_ui::popover::key_cap(palette)
                 .text_style(bezel_theme::TextStyle::Subheadline)

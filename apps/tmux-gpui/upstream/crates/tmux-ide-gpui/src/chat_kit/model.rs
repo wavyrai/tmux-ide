@@ -257,7 +257,8 @@ pub(crate) struct Permission {
     pub body: String,
     /// A dimmed line under the body: where it runs.
     pub context: Option<String>,
-    /// What "Always allow" covers ("npm test"), when the agent offers it.
+    /// The lasting answer in the agent's own words ("Yes, and don't ask again
+    /// for npm commands"), when it offers one.
     pub always: Option<String>,
     /// The agent's other options, for More.
     pub more: Vec<PermissionOption>,
@@ -269,6 +270,8 @@ pub(crate) struct Permission {
 pub(crate) struct PermissionOption {
     pub id: String,
     pub label: String,
+    /// It allows for good, which the menu says after the label.
+    pub lasting: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

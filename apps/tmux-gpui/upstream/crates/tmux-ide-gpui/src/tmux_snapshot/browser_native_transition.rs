@@ -133,6 +133,7 @@ impl Transition {
             width: frame.width,
             height: frame.height,
             cursor: None,
+            resting: Vec::new(),
         }));
         let presentation = State {
             surface: Surface::Workspace,

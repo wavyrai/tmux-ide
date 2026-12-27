@@ -326,11 +326,11 @@ fn the_rows_stay_put_when_a_notice_goes_at_the_lists_end_with(
     glass: bool,
 ) {
     // Many sessions, and so few that the list scrolls only for the notice.
-    for sessions in [30, 6] {
+    for sessions in [30, 7] {
         let (view, _receiver, cx) = notice_fixture(cx, sessions, glass);
         show(&view, cx, "Connected", false);
         let full = cx.debug_bounds("session-list").unwrap().bottom();
-        if sessions == 6 {
+        if sessions == 7 {
             let first = cx.debug_bounds("tmux-sidebar-row-0").unwrap();
             wheel(cx, -5000.);
             show(&view, cx, "Connected", false);

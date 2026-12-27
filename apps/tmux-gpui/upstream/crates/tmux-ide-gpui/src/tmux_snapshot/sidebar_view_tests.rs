@@ -76,7 +76,7 @@ fn painted(cx: &mut VisualTestContext) -> String {
         let height = window.viewport_size().height;
         let slot = Bounds::new(
             point(px(0.), px(0.)),
-            size(px(crate::tmux_snapshot::browser_ui::SIDEBAR_WIDTH), height),
+            size(px(crate::lattice::size::SIDEBAR), height),
         )
         .scale(scale);
         let inside = |b: &Bounds<ScaledPixels>| slot.contains(&b.origin);
@@ -149,6 +149,12 @@ fn the_cached_sidebar_paints_what_a_fresh_one_would(cx: &mut TestAppContext) {
     same_as_fresh(&snapshot, cx, "back to the workspace", |view, _| {
         view.browser_state.surface = browser::Surface::Workspace;
     });
+    same_as_fresh(&snapshot, cx, "the sidebar's width", |view, _| {
+        view.sidebar_resize.set_width(320.);
+    });
+    same_as_fresh(&snapshot, cx, "the width it starts at", |view, _| {
+        view.sidebar_resize.set_width(crate::lattice::size::SIDEBAR);
+    });
     same_as_fresh(&snapshot, cx, "the sidebar hidden", |view, _| {
         view.sidebar_hidden = true;
     });
@@ -197,7 +203,8 @@ fn a_terminal_frame_does_not_render_the_sidebar(cx: &mut TestAppContext) {
 #[gpui::test]
 fn each_sidebar_input_changes_the_key(cx: &mut TestAppContext) {
     type Change = fn(&mut SnapshotView);
-    let changes: [(&str, Change); 6] = [
+    let changes: [(&str, Change); 7] = [
+        ("width", |view| view.sidebar_resize.set_width(300.)),
         ("keyboard", |view| {
             view.sidebar_keyboard.active = !view.sidebar_keyboard.active
         }),
@@ -265,7 +272,8 @@ fn home() -> browser::State {
 /// The tree main builds for [`home`], where the sidebar's elements are part
 /// of `SnapshotView`'s own render (850b150d; the same outline function, run
 /// there). The sidebar's nodes come after the title controls and before
-/// Home's, each row a heading with its favourite button.
+/// Home's, each row a heading with its favourite button. Last is the handle
+/// on the sidebar's edge (#1028).
 const MAIN_OUTLINE: &str = r#"Window
   Button label="Show / hide sidebar · F10"
   Button label="Browse sessions…"
@@ -292,7 +300,8 @@ const MAIN_OUTLINE: &str = r#"Window
   Grid label="Sessions"
     Button label="Add favorite"
     Button label="Add favorite"
-    Button label="Add favorite""#;
+    Button label="Add favorite"
+  Splitter label="Sidebar width""#;
 
 /// GPUI builds the accessibility tree from the elements a frame prepaints, and
 /// a replayed view prepaints none. So while an assistive client is connected

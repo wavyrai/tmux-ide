@@ -1,4 +1,4 @@
-use super::super::controls::{self, ButtonStyle, Icon};
+use super::super::controls::{self, ButtonStyle};
 use super::{Action, Mode, Row, SnapshotView, Target, browser};
 use gpui::{prelude::*, *};
 
@@ -147,7 +147,7 @@ impl SnapshotView {
         super::super::design::dialog_overlay("saved-machines-overlay", &theme)
             .child(bezel_motion::dialog_in(
                 "saved-machines-dialog-in",
-                bezel_ui::popover::dialog_card(&super::super::design::palette(&theme))
+                super::super::design::dialog_card(&super::super::design::palette(&theme))
                     .id("saved-machines-dialog")
                     .w(px(520.))
                     .max_w_full()
@@ -155,7 +155,7 @@ impl SnapshotView {
                     .max_h_full()
                     .flex()
                     .flex_col()
-                    .gap_2()
+                    .gap(px(crate::lattice::INSET))
                     .overflow_hidden()
                     .child(
                         div()
@@ -177,11 +177,10 @@ impl SnapshotView {
                     .child(self.picker_render(cx))
                     .child(
                         div().flex().justify_end().child(
-                            controls::action_button(
+                            controls::text_button(
                                 "saved-machines-cancel",
-                                Some("Cancel"),
+                                "Cancel",
                                 "Close dialog",
-                                Icon::Close,
                                 ButtonStyle::Quiet,
                                 &theme,
                             )

@@ -14,15 +14,14 @@ fn drawn(state: &State) -> Vec<String> {
     (sidebar::rows(state).iter())
         .map(|row| {
             format!(
-                "{} | {:?} | {:?} | {:?} | {:?} | {:?} | {:?} | {} | {:?}",
+                "{} | {:?} | {:?} | {:?} | {:?} | {:?} | {:?} | {:?}",
                 row.label,
                 row.kind,
-                row.depth,
                 row.icon,
                 row.aside,
                 row.pane,
                 row.agent,
-                row.chat,
+                row.words,
                 row.target.as_ref().filter(|_| row.agent.is_none()),
             )
         })
@@ -41,6 +40,7 @@ fn paint(state: &mut State) {
             width: 80,
             height: 24,
             cursor: None,
+            resting: Vec::new(),
         },
     )));
     state.input_ready = true;

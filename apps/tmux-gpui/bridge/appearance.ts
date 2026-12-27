@@ -70,7 +70,8 @@ export function resolveNativeAppearance(selected: string, system: SystemAppearan
       canvas: chrome.canvas,
       background: colors.background,
       foreground: colors.foreground,
-      cursor: packed(t.selection.hover),
+      // No theme names a cursor colour, so it is the text's (#1028).
+      cursor: colors.foreground,
       surface: chrome.surface,
       active: chrome.active,
       muted: colors.muted,

@@ -23,29 +23,38 @@ fn tool_icon(kind: ToolKind) -> Icon {
     }
 }
 
-/// The box adjacent calls share.
-fn frame(theme: &Theme) -> Div {
-    div()
-        .w_full()
-        .flex()
-        .flex_col()
-        .rounded(px(8.))
-        .border_1()
-        .border_color(theme.border)
-        .bg(theme.surface)
-        .overflow_hidden()
+/// Adjacent calls, one under the other with no box (#1028).
+fn frame() -> Div {
+    div().w_full().flex().flex_col()
+}
+
+/// A row that opens and closes: a soft fill under the pointer.
+fn opens(row: Div, theme: &Theme) -> Div {
+    let fill = theme.element_hover;
+    row.cursor_pointer().hover(move |row| row.bg(fill))
 }
 
 fn row(theme: &Theme) -> Div {
     div()
+        .debug_selector(|| "chat-step".into())
         .h(px(ROW_HEIGHT))
         .flex()
         .items_center()
-        .gap(px(8.))
-        .px(px(10.))
+        .gap(px(crate::lattice::GAP))
+        .px(px(crate::lattice::GAP))
+        .rounded(px(crate::lattice::size::ROW_RADIUS))
         .text_size(px(12.))
         .text_color(theme.text_muted)
         .min_w_0()
+}
+
+/// The glyph a row starts with, on the text's edge; the words after it line
+/// up from row to row.
+fn mark(glyph: Svg) -> Div {
+    div()
+        .w(px(crate::lattice::size::ICON))
+        .flex_none()
+        .child(glyph)
 }
 
 /// How a call went, at the row's end.
@@ -69,12 +78,17 @@ fn status_mark(status: StepStatus, theme: &Theme) -> AnyElement {
 }
 
 /// Finished calls folded into one row, with a disclosure. A failure among
-/// them is flagged on the fold.
-pub(crate) fn fold(steps: &[Step], open: bool, theme: &Theme) -> Div {
+/// them is flagged on the fold. `toggle` makes its row the button; the open
+/// steps are indented under its words.
+pub(crate) fn fold(
+    steps: &[Step],
+    open: bool,
+    theme: &Theme,
+    toggle: impl FnOnce(Div) -> AnyElement,
+) -> Div {
     let failed = fold_failed(steps);
-    let head = row(theme)
-        .cursor_pointer()
-        .child(style::icon(
+    let head = opens(row(theme), theme)
+        .child(mark(style::icon(
             if open {
                 glyph::ChevronDown
             } else {
@@ -82,7 +96,7 @@ pub(crate) fn fold(steps: &[Step], open: bool, theme: &Theme) -> Div {
             },
             12.,
             theme.text_muted,
-        ))
+        )))
         .child(
             div()
                 .flex_1()
@@ -98,13 +112,15 @@ pub(crate) fn fold(steps: &[Step], open: bool, theme: &Theme) -> Div {
             },
             theme,
         ));
-    let mut frame = frame(theme).child(head);
-    if open {
-        for step in steps {
-            frame = frame.child(divider(theme)).child(step_row(step, theme));
-        }
-    }
-    frame
+    frame().child(toggle(head)).when(open, |frame| {
+        frame.child(
+            div()
+                .flex()
+                .flex_col()
+                .pl(px(crate::lattice::MARGIN))
+                .children(steps.iter().map(|step| step_row(step, theme))),
+        )
+    })
 }
 
 /// Calls shown one per row: the live one, an edit with its diff.
@@ -114,23 +130,28 @@ pub(crate) fn tools(
     theme: &Theme,
     mut decorate: impl FnMut(usize, Div) -> AnyElement,
 ) -> Div {
-    let mut frame = frame(theme);
+    let mut frame = frame();
     for (at, step) in steps.iter().enumerate() {
-        if at > 0 {
-            frame = frame.child(divider(theme));
-        }
-        frame = frame.child(decorate(at, step_row(step, theme)));
+        let row = step_row(step, theme);
+        frame = frame.child(match step.diff {
+            Some(_) => decorate(at, opens(row, theme)),
+            None => decorate(at, row),
+        });
         if let Some(diff) = step.diff.as_ref().filter(|d| d.open) {
-            frame = frame
-                .child(divider(theme))
-                .child(diff_lines(&diff.lines, theme));
+            // The lines are a block of code: a fill on the text's edges.
+            frame = frame.child(
+                div()
+                    .mx(px(crate::lattice::GAP))
+                    .mt(px(crate::lattice::TIGHT))
+                    .py(px(crate::lattice::TIGHT))
+                    .rounded(px(crate::lattice::size::ROW_RADIUS))
+                    .bg(theme.surface)
+                    .overflow_hidden()
+                    .child(diff_lines(&diff.lines, theme)),
+            );
         }
     }
     frame
-}
-
-fn divider(theme: &Theme) -> Div {
-    div().h(px(1.)).w_full().bg(theme.border)
 }
 
 /// One call: icon, verb, subject in monospace, its figure, and how it went.
@@ -141,7 +162,7 @@ pub(crate) fn step_row(step: &Step, theme: &Theme) -> Div {
         div()
             .flex_none()
             .flex()
-            .gap(px(4.))
+            .gap(px(crate::lattice::TIGHT))
             .font_family(style::MONO)
             .text_size(px(11.))
             .child(div().text_color(theme.success).child(format!("+{add}")))
@@ -149,7 +170,7 @@ pub(crate) fn step_row(step: &Step, theme: &Theme) -> Div {
     });
     let open = step.diff.as_ref().map(|d| d.open);
     row(theme)
-        .child(div().w(px(14.)).flex_none().child(style::icon(
+        .child(mark(style::icon(
             tool_icon(step.kind),
             13.,
             theme.text_muted,
@@ -160,7 +181,7 @@ pub(crate) fn step_row(step: &Step, theme: &Theme) -> Div {
                 .min_w_0()
                 .truncate()
                 .flex()
-                .gap(px(4.))
+                .gap(px(crate::lattice::TIGHT))
                 .child(
                     div()
                         .flex_none()
@@ -202,7 +223,7 @@ pub(crate) fn diff_lines(lines: &[DiffLine], theme: &Theme) -> Div {
                 div()
                     .w(px(34.))
                     .flex_none()
-                    .pr(px(8.))
+                    .pr(px(crate::lattice::GAP))
                     .flex()
                     .justify_end()
                     .text_color(theme.text_faint)
@@ -235,7 +256,7 @@ pub(crate) fn diff_lines(lines: &[DiffLine], theme: &Theme) -> Div {
         .children(lines.iter().map(|l| {
             match l {
                 DiffLine::Hunk(text) => div()
-                    .pl(px(10.))
+                    .pl(px(crate::lattice::INSET))
                     .bg(theme.diff_hunk_bg)
                     .text_color(theme.text_faint)
                     .child(SharedString::from(text.clone())),

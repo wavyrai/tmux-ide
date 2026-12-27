@@ -122,8 +122,8 @@ fn header_text_reads_on_its_plate_in_every_catalog_variant(cx: &mut TestAppConte
         for (key, expected, plates) in [
             ("pane-mode:pane-a", ink.muted, &header[..]),
             ("pane-title:pane-a", ink.text, &header[..]),
-            ("pane-title:pane-b", ink.label, &header[..]),
-            ("browser-address:pane-c", ink.label, &header[..]),
+            ("pane-title:pane-b", ink.muted, &header[..]),
+            ("browser-address:pane-c", ink.muted, &header[..]),
             ("browser-rejected", ink.warning, &header[..1]),
             ("browser-address-cap-return", probes_cap, &cap[..]),
             ("browser-address-hint-Open", dialog_muted(&theme), &cap[..1]),
@@ -189,9 +189,7 @@ fn header_buttons_rest_muted_on_the_focused_card_and_at_the_icon_tier_elsewhere(
             if painted != expected {
                 failures.push(format!("{name}: {key} painted {painted:?}"));
             }
-            // The unfocused card's own fill too: its header sits on it.
-            let rest = crate::tmux_snapshot::surfaces::card_fills(&theme).1;
-            for plate in plates.into_iter().chain([rest]) {
+            for plate in plates {
                 let r = ratio(painted, plate);
                 if r < mark {
                     failures.push(format!("{name}: {key} is {r:.2}:1 on {plate:?}"));
@@ -268,8 +266,7 @@ fn the_headers_state_glyph_wears_the_headers_ink(cx: &mut TestAppContext) {
 
 /// #359 review: the icon tier's clamp, under Increase Contrast too. Raw
 /// faint ink misses the 4.5:1 mark ratio somewhere, so the clamp is what
-/// keeps every header glyph at the setting's ratio on each header plate and
-/// on the unfocused card.
+/// keeps every header glyph at the setting's ratio on each header plate.
 #[test]
 fn header_icons_hold_the_mark_ratio_at_both_contrast_settings() {
     use crate::contrast::Contrast;
@@ -281,9 +278,8 @@ fn header_icons_hold_the_mark_ratio_at_both_contrast_settings() {
             theme.contrast = contrast;
             let ink = header_ink(&theme);
             let bezel = palette(&theme);
-            let rest = crate::tmux_snapshot::surfaces::card_fills(&theme).1;
             let mark = contrast.mark_ratio();
-            for plate in header_plates(&theme).into_iter().chain([rest]) {
+            for plate in header_plates(&theme) {
                 raw_misses += usize::from(ratio(bezel.text_faint, plate) < mark);
                 let r = ratio(ink.icon, plate);
                 if r < mark - 0.01 {

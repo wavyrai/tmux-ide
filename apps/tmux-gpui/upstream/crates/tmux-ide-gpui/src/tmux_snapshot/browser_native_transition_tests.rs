@@ -21,6 +21,7 @@ fn live() -> State {
                 skip: false,
                 hyperlink: None,
             }])],
+            resting: Vec::new(),
         }))),
         ..State::default()
     }

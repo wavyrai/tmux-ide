@@ -2,7 +2,7 @@
 //! channel, the background service it is connected to, three links and Copy
 //! diagnostics. A placeholder for the designed About, kept to Bezel parts.
 use super::SnapshotView;
-use super::controls::{self, ButtonStyle, Icon};
+use super::controls::{self, ButtonStyle};
 use super::menu_bar::APP_NAME;
 use gpui::{prelude::*, *};
 use std::sync::{Arc, LazyLock};
@@ -248,13 +248,16 @@ impl SnapshotView {
         let link = |id: &'static str, label: &'static str, control: Control| {
             bezel
                 .ghost(id)
+                .rounded(px(crate::lattice::size::PILL))
                 .border_1()
                 .border_color(ring(control))
                 .debug_selector(move || id.into())
                 .role(Role::Link)
                 .aria_label(label)
-                .h(px(28.))
-                .px(px(10.))
+                .h(px(crate::lattice::size::BUTTON))
+                .flex()
+                .items_center()
+                .px(px(crate::lattice::INSET))
                 .text_style(TextStyle::Callout)
                 .text_color(bezel.accent)
                 .child(label)
@@ -267,7 +270,7 @@ impl SnapshotView {
                 .flex()
                 .flex_col()
                 .items_center()
-                .gap_0p5()
+                .gap(px(crate::lattice::NUDGE))
                 .text_center()
                 .child(
                     div()
@@ -277,7 +280,7 @@ impl SnapshotView {
                 )
                 .child(div().text_style(TextStyle::Callout).child(value))
         };
-        let card = bezel_ui::popover::dialog_card(&bezel)
+        let card = super::design::dialog_card(&bezel)
             .id("about-card")
             .debug_selector(|| "about-card".into())
             .track_focus(&about.focus)
@@ -287,7 +290,7 @@ impl SnapshotView {
             .w(px(360.))
             .max_w_full()
             .items_center()
-            .gap_3()
+            .gap(px(crate::lattice::INSET))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(img(ICON.clone()).size(px(64.)))
             .child(bezel_ui::popover::dialog_title(&bezel, APP_NAME).text_style(TextStyle::Title2))
@@ -295,7 +298,7 @@ impl SnapshotView {
                 div()
                     .flex()
                     .items_center()
-                    .gap_2()
+                    .gap(px(crate::lattice::GAP))
                     .text_style(TextStyle::Callout)
                     .text_color(muted)
                     .child(
@@ -320,7 +323,7 @@ impl SnapshotView {
                     .child(row(CONNECTION_LABEL, self.about_connection())),
             )
             .child(
-                div().flex().gap_1().children(
+                div().flex().gap(px(crate::lattice::TIGHT)).children(
                     [
                         ("about-website", "Website", Control::Website),
                         ("about-docs", "Docs", Control::Docs),
@@ -334,11 +337,10 @@ impl SnapshotView {
                 ),
             )
             .child(
-                controls::action_button(
+                controls::text_button(
                     "about-copy-diagnostics",
-                    Some("Copy diagnostics"),
+                    "Copy diagnostics",
                     "Copy safe error details",
-                    Icon::Copy,
                     ButtonStyle::Quiet,
                     &theme,
                 )

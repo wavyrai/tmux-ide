@@ -11,7 +11,7 @@ use gpui::{prelude::*, *};
 use std::{cell::Cell, rc::Rc};
 
 // Match the pinned Bezel card's private MENU_PAD and SNAP geometry.
-const MENU_PAD: f32 = 4.;
+const MENU_PAD: f32 = crate::lattice::TIGHT;
 const SNAP: f32 = 8.;
 type Shown = (Option<usize>, Size<Pixels>);
 #[derive(Clone, Default)]
@@ -19,6 +19,7 @@ struct Scrolled(ScrollHandle, Rc<Cell<Option<Shown>>>);
 
 pub(super) fn card(
     theme: &bezel_theme::Theme,
+    outlined: bool,
     items: &[Item],
     cursor: &Cursor,
     window: &mut Window,
@@ -48,7 +49,7 @@ pub(super) fn card(
                     } => {
                         let label = label.clone();
                         let enabled = item.selectable();
-                        popover::menu_row(theme, lit == Some(index), None)
+                        super::super::design::menu_row(theme, lit == Some(index), outlined)
                             .id(SharedString::from(format!("pane-actions-{index}")))
                             .role(Role::MenuItem)
                             .aria_label(label.clone())

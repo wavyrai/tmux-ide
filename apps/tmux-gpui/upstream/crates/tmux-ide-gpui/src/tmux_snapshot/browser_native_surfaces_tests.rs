@@ -8,6 +8,7 @@ fn state(window: &PresentedWindow) -> State {
             width: window.paint.cols as u16,
             height: window.paint.rows as u16,
             cursor: None,
+            resting: Vec::new(),
         }))),
         ..Default::default()
     }

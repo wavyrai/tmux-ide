@@ -1,82 +1,106 @@
 //! The spacing check (#1027): every padding, margin and gap in the app's
-//! source is a lattice name, an exception with a reason, or on `unmoved.txt`,
-//! the list of what #1028 still has to move. Both lists must match the source
-//! exactly, so new spacing fails and so does an entry that is fixed.
+//! source is a lattice name or an exception with a reason. The list must match
+//! the source exactly, so new spacing fails and so does an entry that is gone.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
 use super::source::{NAMES, app_files, violations};
 use proc_macro2::TokenStream;
 use std::collections::BTreeMap;
 
-/// File, spacing, how often, and why it stays (#1026).
+/// File, spacing, how often, and why it stays (#1026, #1028).
 ///
-/// A value of 2 passes as `lattice::NUDGE` once #1028 writes it so; its entry
-/// goes then. The other exceptions on #1026 aren't in the source yet, or ever:
-/// - The last header button to the pane's edge, 2: 6 today (`ACTS_PAD`), so
-///   it is on the list until #1028.
-/// - The warning icon in the close card, 2: 1 today, so on the list too.
-/// - A key hint, 2: no key hint has a 2 today, so #1028 adds it where needed.
+/// The other exceptions on #1026 aren't in the source yet, or ever; a value of
+/// 2 passes as `lattice::NUDGE`:
 /// - The empty room at the bottom of Home's page, 64: Bezel's own.
 /// - Inside Bezel's text fields, warning strips, key caps and menu rows, 5, 6,
 ///   7 and 10: Bezel's own, fixed there.
-const EXCEPTIONS: [(&str, &str, usize, &str); 5] = [
+const EXCEPTIONS: [(&str, &str, usize, &str); 13] = [
     (
-        "tmux_snapshot/sidebar/footer.rs",
-        "const CAPSULE_PAD = 2.",
+        "chat_kit/permission.rs",
+        ".mt(px(crate::lattice::size::BUTTON + crate::lattice::NUDGE))",
         1,
-        "optical: the round button follows the capsule's edge",
-    ),
-    (
-        "tmux_snapshot/sidebar/footer.rs",
-        ".p(px(CAPSULE_PAD))",
-        1,
-        "optical: the round button follows the capsule's edge",
-    ),
-    (
-        "tmux_snapshot/sidebar/footer.rs",
-        ".gap(px(CAPSULE_PAD))",
-        1,
-        "optical: the round button follows the capsule's edge",
-    ),
-    (
-        "tmux_snapshot/sidebar.rs",
-        ".mt(px(2.))",
-        1,
-        "optical: the count under a name lines up with it",
+        "placement, not spacing: the menu starts under the button it opens from",
     ),
     (
         "tmux_snapshot/pane_close.rs",
-        ".ml(px(22.))",
+        ".ml(px(ICON + crate::lattice::GAP))",
         2,
-        "text under the icon: the icon (14) plus GAP; written as that sum in #1028",
+        "text under the icon: the icon (14) plus GAP",
+    ),
+    (
+        "tmux_snapshot/workspace_chrome.rs",
+        ".pt(px(crate::titlebar::row_inset(height)))",
+        1,
+        "centring, not spacing: the row on the traffic lights' line",
+    ),
+    (
+        "tmux_snapshot/pane_chrome.rs",
+        ".pr(px(action_width(header, width) + if self.header_mode_visible(header, width) \
+         { MODE_WIDTH + lattice::NUDGE } else { lattice::NUDGE }))",
+        1,
+        "computed: the width of the buttons the title must not run under",
+    ),
+    (
+        "tmux_snapshot/pane_cards.rs",
+        "const GAP = lattice::size::PANE_LINE",
+        1,
+        "the line two panes meet at, 1: approved on #1028 (option A)",
+    ),
+    (
+        "tmux_snapshot/home/fleet.rs",
+        ".ml(px(-lattice::TIGHT))",
+        1,
+        "the first filter's words stand under Home's title: INSET less TIGHT",
+    ),
+    (
+        "tmux_snapshot/welcome/render.rs",
+        ".ml(px(-crate::lattice::INSET))",
+        1,
+        "Skip setup's words stand under the page's, so its fill stands out by its own INSET",
+    ),
+    (
+        "tmux_snapshot/sidebar/window.rs",
+        "const GAP = px(1.)",
+        1,
+        "between sidebar rows, 1: approved on #1028",
+    ),
+    (
+        "tmux_snapshot/sidebar_view.rs",
+        ".gap(sidebar::window::GAP)",
+        1,
+        "between sidebar rows, 1: approved on #1028",
+    ),
+    (
+        "tmux_snapshot/sidebar/window.rs",
+        ".mt(space.lead - GAP)",
+        1,
+        "computed: what a placeholder's row had above it",
+    ),
+    (
+        "chat_kit/composer.rs",
+        ".pt(px(REMOVE / 2.))",
+        1,
+        "centring, not spacing: room for half the remove button",
+    ),
+    (
+        "chat_kit/composer.rs",
+        ".pr(px(REMOVE / 2.))",
+        1,
+        "centring, not spacing: room for half the remove button",
+    ),
+    (
+        "tmux_snapshot/picker/render.rs",
+        ".pt((viewport.height / 6.).min(px(80.)))",
+        1,
+        "placement, not spacing: the palette's top, from the window's height",
     ),
 ];
 
 type Counts = BTreeMap<(String, String), usize>;
 
-/// `unmoved.txt`: a file's path, then its spacing, one per line, with a count.
-fn unmoved() -> Counts {
-    let mut file = "";
-    let mut counts = Counts::new();
-    for line in include_str!("unmoved.txt").lines() {
-        if line.is_empty() || line.starts_with('#') {
-            continue;
-        }
-        let Some(entry) = line.strip_prefix("  ") else {
-            file = line;
-            continue;
-        };
-        let (count, spacing) = entry.split_once(' ').expect("a count, then the spacing");
-        let count = count.parse().expect("a count");
-        let twice = counts.insert((file.to_owned(), spacing.to_owned()), count);
-        assert_eq!(twice, None, "unmoved.txt lists {file} {spacing} twice");
-    }
-    counts
-}
-
 #[test]
 fn every_padding_margin_and_gap_is_a_lattice_name() {
-    let mut allowed = unmoved();
+    let mut allowed = Counts::new();
     for (file, spacing, count, _) in EXCEPTIONS {
         *allowed
             .entry((file.to_owned(), spacing.to_owned()))
@@ -107,9 +131,9 @@ fn every_padding_margin_and_gap_is_a_lattice_name() {
     }
     assert!(
         wrong.is_empty(),
-        "the app's spacing and its lists differ:\n{}\n\n\
+        "the app's spacing and its list differ:\n{}\n\n\
          new: write a name from src/lattice.rs, such as `px(lattice::GAP)`, in place of the value.\n\
-         fixed: lower or remove the entry in src/lattice/unmoved.txt or check.rs's EXCEPTIONS.",
+         fixed: lower or remove the entry in check.rs's EXCEPTIONS.",
         wrong.join("\n"),
     );
 }
@@ -118,12 +142,12 @@ fn every_padding_margin_and_gap_is_a_lattice_name() {
 fn the_names_are_the_approved_scale() {
     use super::*;
     assert_eq!(
-        [NUDGE, TIGHT, GAP, INSET, BLOCK, MARGIN, PAGE],
-        [2., 4., 8., 12., 16., 24., 32.]
+        [NUDGE, TIGHT, SNUG, GAP, INSET, BLOCK, MARGIN],
+        [2., 4., 6., 8., 12., 16., 24.]
     );
     assert_eq!(
         NAMES,
-        ["NUDGE", "TIGHT", "GAP", "INSET", "BLOCK", "MARGIN", "PAGE"]
+        ["NUDGE", "TIGHT", "SNUG", "GAP", "INSET", "BLOCK", "MARGIN"]
     );
 }
 
@@ -231,4 +255,14 @@ fn a_constant_is_the_nearest_of_its_name() {
     assert_eq!(reported_in(&files(by_path)), Vec::<String>::new());
     // It can't tell which one is imported, so it takes the worst.
     assert_eq!(reported_in(&files(bare)), ["view.rs .p(px(SIDE)) 1"]);
+}
+
+#[test]
+fn a_size_is_not_spacing() {
+    let size = "pub(crate) const BUTTON: f32 = 32.;";
+    let view = "fn view() { div().h(px(lattice::size::BUTTON)).p(px(lattice::size::BUTTON)); }";
+    assert_eq!(
+        reported_in(&[("lattice/size.rs", size), ("view.rs", view)]),
+        ["view.rs .p(px(lattice::size::BUTTON)) 1"]
+    );
 }

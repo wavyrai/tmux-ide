@@ -12,6 +12,7 @@ fn frame(cols: u16, rows: u16) -> DisplayFrame {
         width: cols,
         height: rows,
         cursor: None,
+        resting: Vec::new(),
     }))
 }
 /// A window of the session, up at `size` on `pane` and taking input.

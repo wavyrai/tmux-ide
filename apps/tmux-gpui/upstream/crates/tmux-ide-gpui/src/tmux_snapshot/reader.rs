@@ -70,7 +70,7 @@ impl bezel_markdown::Links for ReaderLinks {
         _: &mut gpui::Window,
         cx: &mut gpui::App,
     ) -> Option<gpui::AnyElement> {
-        use gpui::prelude::*;
+        use gpui::{prelude::*, px};
         let text: gpui::SharedString = match policy::link_action(link.url) {
             policy::LinkAction::Jump => return None,
             policy::LinkAction::Web(url) => url.chars().take(200).collect::<String>().into(),
@@ -79,8 +79,8 @@ impl bezel_markdown::Links for ReaderLinks {
         let theme = bezel_theme::Theme::of(cx);
         Some(
             gpui::div()
-                .px_2()
-                .py_1()
+                .px(px(crate::lattice::GAP))
+                .py(px(crate::lattice::TIGHT))
                 .rounded_md()
                 .bg(theme.surface_overlay)
                 .border_1()

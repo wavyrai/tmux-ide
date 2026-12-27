@@ -166,7 +166,7 @@ impl SnapshotView {
         intent: HeaderIntent,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        if slot(intent) == 0. || action_width(header, width) < slot(intent) * SLOT {
+        if slot(intent) == 0. || action_width(header, width) < slots_width(slot(intent)) {
             return None;
         }
         let frame = self.browser_state.frame.clone()?;
@@ -178,7 +178,7 @@ impl SnapshotView {
             .pane_actions
             .as_ref()
             .is_some_and(|a| a.zoomed);
-        let offset = slot(intent) * SLOT + ACTS_PAD;
+        let offset = slots_width(slot(intent));
         let (name, icon, hint, keys) = face(intent, restore)?;
         let bezel = super::super::design::palette(&self.theme());
         let ink = header_ink(&self.theme());
@@ -186,6 +186,7 @@ impl SnapshotView {
         // muted on the focused one; the text ink under the hover wash.
         let focused = self.browser_state.selected_pane.as_deref() == Some(&header.id);
         let rest = if focused { ink.muted } else { ink.icon };
+        let shown = self.header_buttons_shown(&id);
         let pressed = matches!(intent, HeaderIntent::Close) && self.pane_close_open_for(&id);
         Some(
             div()
@@ -207,13 +208,14 @@ impl SnapshotView {
                 .justify_center()
                 .cursor_pointer()
                 .occlude()
+                .when(!shown, |button| button.opacity(0.))
                 .tooltip(move |_, cx| {
                     super::super::glass_ink::tooltip(hint, keys.map(Into::into), cx)
                 })
-                // A 22 pt ghost button with a 12 pt glyph, sized to the
-                // cell-aligned header.
+                // A ghost button with a 12 pt glyph, no taller than a header
+                // drawn on a terminal row.
                 .child({
-                    let side = px(22.).min(self.header_rect(header, width).size.height);
+                    let side = px(SLOT).min(self.header_rect(header, width).size.height);
                     let hover = bezel.element_hover;
                     let text = ink.text;
                     div()
@@ -226,7 +228,7 @@ impl SnapshotView {
                         .flex()
                         .items_center()
                         .justify_center()
-                        .rounded(px(6.))
+                        .rounded(px(lattice::size::PILL))
                         .text_color(rest)
                         // Pressed while its close card is open (c1).
                         .when(pressed, |b| b.bg(bezel.element_active))
@@ -257,8 +259,8 @@ impl SnapshotView {
     }
 }
 impl SnapshotView {
-    /// `pane`'s close button in window coordinates: the last 28 pt slot at
-    /// its header's right end, the 24 pt button centred in it.
+    /// `pane`'s close button in window coordinates: the last one at
+    /// its header's right end.
     pub(in crate::tmux_snapshot) fn close_button_bounds(
         &self,
         pane: &str,
@@ -270,7 +272,7 @@ impl SnapshotView {
             .into_iter()
             .find(|h| h.id == pane)?;
         let rect = self.header_rect(&header, width);
-        let side = px(22.).min(rect.size.height);
+        let side = px(SLOT).min(rect.size.height);
         let right = canvas.origin.x + rect.right() - px(ACTS_PAD) - (px(SLOT) - side) / 2.;
         let top = canvas.origin.y + rect.top() + (rect.size.height - side) / 2.;
         Some(Bounds::new(point(right - side, top), size(side, side)))
