@@ -127,6 +127,25 @@ fn cmd_return_allows_and_cmd_backspace_denies_from_the_composer(cx: &mut TestApp
     );
 }
 
+/// A card far taller than its pane never shows half of itself: filling the
+/// room it has is enough for a key.
+#[gpui::test]
+fn a_card_taller_than_the_pane_is_still_answered_by_key(cx: &mut TestAppContext) {
+    let mut vm = fixtures::state(2);
+    vm.permission.as_mut().unwrap().body = "rm -rf build\n".repeat(200);
+    let (_, events, cx) = open(cx, vm, 700.);
+    let card = cx.debug_bounds("chat-permission").unwrap();
+    assert!(
+        card.size.height > px(1600.),
+        "{card:?} in a window 800 high"
+    );
+    cx.simulate_keystrokes("cmd-enter");
+    assert_eq!(
+        events.borrow().as_slice(),
+        [Event::Answer(Asked::default(), Answer::Allow)]
+    );
+}
+
 #[gpui::test]
 fn always_allow_ticked_makes_cmd_return_an_always(cx: &mut TestAppContext) {
     let (_, events, cx) = open(cx, fixtures::state(2), 700.);
