@@ -38,6 +38,7 @@ import {
 } from "@tmux-ide/contracts";
 import { TmuxError } from "@tmux-ide/tmux-bridge";
 
+import { noInputMessage, PANE_NO_INPUT_FORMAT } from "./pane-no-input.ts";
 import {
   createPinnedWorkspaceTmuxRunner,
   resolveWorkspacePaneTmuxAuthority,
@@ -119,6 +120,12 @@ const ERROR_MESSAGES: Readonly<Record<WorkspaceMultiplexerErrorCode, string>> = 
   different_window_refused: "Panes can only be swapped inside the same window.",
 };
 
+/** Whether a send was refused, with certainty, because of the state of its pane. */
+export const paneTakesNoInput = (error: unknown): boolean =>
+  error instanceof WorkspaceMultiplexerError
+    ? noInputMessage(error.context.reason) !== null
+    : error instanceof Error && paneTakesNoInput(error.cause);
+
 export class WorkspaceMultiplexerError extends Error {
   readonly code: WorkspaceMultiplexerErrorCode;
   readonly context: Readonly<Record<string, string>>;
@@ -128,7 +135,10 @@ export class WorkspaceMultiplexerError extends Error {
     context: Readonly<Record<string, string>> = {},
     cause?: unknown,
   ) {
-    super(ERROR_MESSAGES[code], cause === undefined ? undefined : { cause });
+    super(
+      noInputMessage(context.reason) ?? ERROR_MESSAGES[code],
+      cause === undefined ? undefined : { cause },
+    );
     this.name = "WorkspaceMultiplexerError";
     this.code = code;
     this.context = Object.freeze({ ...context });
@@ -1490,6 +1500,14 @@ export class WorkspaceMultiplexerAuthority {
     const sourcePane = intent.sourceSemanticPaneId
       ? resolvePaneRow(before, intent.sourceSemanticPaneId)
       : null;
+    const reason = this.#io
+      .runTmux(["display-message", "-p", "-t", pane.paneId, PANE_NO_INPUT_FORMAT])
+      .trim();
+    if (noInputMessage(reason))
+      throw new WorkspaceMultiplexerError("mutation_failed", {
+        operationId: envelope.operationId,
+        reason,
+      });
     // `send-keys -l` treats a trailing carriage return as literal input rather
     // than the Enter key. For submitted text, paste the caller bytes from a
     // private one-shot tmux buffer, then mark and send exactly one Enter key.

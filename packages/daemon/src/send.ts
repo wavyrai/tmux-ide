@@ -9,6 +9,7 @@ import {
   sendCommand,
   sendText,
   getPaneBusyStatus,
+  paneNoInputMessage,
   type PaneInfo,
   type PaneBusyStatus,
 } from "./widgets/lib/pane-comms.ts";
@@ -142,6 +143,7 @@ export function deliverMessage(opts: {
     });
   }
 
+  requirePaneInput(pane.id);
   const busyStatus = getPaneBusyStatus(session, pane.id);
   const message = prepareMessage(opts.message, busyStatus);
 
@@ -238,6 +240,11 @@ export function cliPaneSourceCredential(
   }
 }
 
+function requirePaneInput(paneId: string): void {
+  const message = paneNoInputMessage(paneId);
+  if (message) throw new IdeError(message, { code: "PANE_INPUT_FAILED" });
+}
+
 /**
  * Use the canonical daemon when it is already authoritative for the session.
  * A lost response is deliberately an error instead of a direct-tmux fallback:
@@ -268,6 +275,7 @@ async function deliverMessageThroughDaemon(opts: {
   const workspace = registry.list().find((candidate) => candidate.sessionName === opts.session);
   if (!workspace) return null;
 
+  requirePaneInput(pane.id);
   const busyStatus = getPaneBusyStatus(opts.session, pane.id);
   const prepared = prepareMessage(opts.message, busyStatus);
   const dispatch = opts.noEnter ? null : writeDispatchFile(opts.dir, pane.id, prepared);

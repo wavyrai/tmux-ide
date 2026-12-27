@@ -25,6 +25,7 @@ import {
 import type { NativeTmuxServerOwner } from "../lib/tmux-server-owner.ts";
 import { TmuxServerOwners } from "../lib/tmux-server-owners.ts";
 import { PANE_SOURCE_CREDENTIAL_HEADER } from "../lib/pane-source-credentials.ts";
+import { paneTakesNoInput } from "../lib/workspace-multiplexer-verbs.ts";
 import { ownerBearerMatches } from "./owner-authority.ts";
 
 type Endpoint = AutomationOperationIntent["target"];
@@ -291,14 +292,18 @@ export function mountAutomationRoutes(app: Hono, options: AutomationRoutesOption
               )
                 throw new Error("Unavailable send result");
               return { kind: "send", submitted: sent.submitted };
-            } catch {
+            } catch (error) {
               // Registry may retain a rejection; never retain tmux stderr or captured content.
-              throw new AutomationRequestError("operation-unavailable");
+              throw new AutomationRequestError(
+                paneTakesNoInput(error) ? "invalid-target" : "operation-unavailable",
+              );
             }
           },
         );
-      } catch {
-        throw new AutomationRequestError("operation-unavailable");
+      } catch (error) {
+        throw error instanceof AutomationRequestError
+          ? error
+          : new AutomationRequestError("operation-unavailable");
       }
       if (result.kind === "read" && !read)
         read = { availability: "replay-unavailable", text: null };

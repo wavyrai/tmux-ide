@@ -1,3 +1,4 @@
+import { PANE_NO_INPUT_FORMAT } from "./pane-no-input.ts";
 import { testInteractionContext } from "../../test-support/interaction-evidence.ts";
 import { randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -120,6 +121,7 @@ class FakeTmux {
           this.panes.filter((candidate) => candidate.windowId === pane.windowId).indexOf(pane),
         );
       case "#{pane_birth_id}":
+      case PANE_NO_INPUT_FORMAT:
         return "";
       case "#{pane_width}":
         return String(pane.width);

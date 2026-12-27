@@ -1,3 +1,4 @@
+import { WorkspaceMultiplexerError } from "../lib/workspace-multiplexer-verbs.ts";
 import { Hono } from "hono";
 import { randomUUID } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
@@ -339,6 +340,17 @@ describe("daemon automation routes", () => {
       const response = await f.request("/execute", { version: 1, handle, intent: f.intent });
       expect(response.status).toBe(409);
       expect(await response.json()).toEqual({ error: { code: "operation-unavailable" } });
+    }
+    expect(f.records[0]!.submit).toHaveBeenCalledTimes(1);
+  });
+  it("says that the pane is the reason when it takes no input", async () => {
+    const f = fixture();
+    const handle = await f.reserve();
+    const cause = new WorkspaceMultiplexerError("mutation_failed", { reason: "pane_in_mode" });
+    f.records[0]!.submit.mockRejectedValue(new Error("tmux rejected it", { cause }));
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const response = await f.request("/execute", { version: 1, handle, intent: f.intent });
+      expect(await response.json()).toEqual({ error: { code: "invalid-target" } });
     }
     expect(f.records[0]!.submit).toHaveBeenCalledTimes(1);
   });

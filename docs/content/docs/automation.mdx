@@ -51,6 +51,9 @@ when the daemon can verify that credential.
 A send intent also includes `"text"` and `"enter"`, with `"kind": "send"`.
 `enter: true` presses Enter after the text and can execute a shell command.
 Input is limited to 16 KiB of UTF-8 text and cannot contain NUL.
+A pane in a tmux mode, such as copy mode while someone scrolls, takes no input.
+A send to it fails with `invalid-target` and sends nothing. Reserve a new
+operation after that mode ends.
 
 ## Reserve, execute and recover a send safely
 
