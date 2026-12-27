@@ -553,11 +553,11 @@ fn the_panes_events_go_out_as_commands(cx: &mut TestAppContext) {
     assert!(prompt["clientMsgId"].is_string(), "{prompt}");
     assert_eq!(command(&mut chats, Event::Stop), json!({"type":"cancel"}));
     assert_eq!(
-        command(&mut chats, Event::Answer(Answer::Allow)),
+        command(&mut chats, Event::Answer(1, Answer::Allow)),
         json!({"type":"answer","key":"p1","optionId":"allow"})
     );
     assert_eq!(
-        command(&mut chats, Event::Answer(Answer::Deny)),
+        command(&mut chats, Event::Answer(1, Answer::Deny)),
         json!({"type":"answer","key":"p1","optionId":"reject"})
     );
     assert_eq!(command(&mut chats, Event::Resume), json!({"type":"resume"}));
@@ -571,6 +571,11 @@ fn the_panes_events_go_out_as_commands(cx: &mut TestAppContext) {
         },
     );
     peer.quiet("a blank message sends nothing");
+    // Nor has an answer to a request that is not the one waiting.
+    chats
+        .conn
+        .handle(&chat_id(), &Event::Answer(2, Answer::Allow));
+    peer.quiet("an answer to another request sends nothing");
 }
 
 /// The lane drops: the pane says the machine is away and hides the answers.
@@ -611,7 +616,9 @@ fn a_dropped_lane_comes_back_from_the_last_seq(cx: &mut TestAppContext) {
         (pane.read(cx).view_model().link == Link::Opening).then_some(())
     });
     assert!(cx.update(|_, cx| !pane.read(cx).view_model().answers_shown()));
-    chats.conn.handle(&chat_id(), &Event::Answer(Answer::Allow));
+    chats
+        .conn
+        .handle(&chat_id(), &Event::Answer(1, Answer::Allow));
     chats.conn.handle(&chat_id(), &Event::Stop);
     assert_eq!(
         second.recv("the cancel")["command"],

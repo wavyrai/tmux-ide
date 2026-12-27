@@ -207,7 +207,8 @@ fn a_waiting_permission_is_the_card_and_a_settled_one_a_line() {
         card.more,
         vec![KitOption {
             id: "never".into(),
-            label: "Never".into()
+            label: "Never".into(),
+            lasting: false,
         }]
     );
     assert!(vm.items.is_empty(), "the card is not a row");
@@ -455,9 +456,13 @@ fn more_never_offers_a_blank_or_an_unmarked_lasting_answer() {
         ChatLink::Live,
     );
     let more: Vec<_> = vm.permission.unwrap().more;
-    let labels: Vec<_> = more.iter().map(|o| o.label.as_str()).collect();
+    let labels: Vec<_> = more.iter().map(|o| (o.label.as_str(), o.lasting)).collect();
     assert_eq!(
         labels,
-        ["Lasting · OK", "Lasting · Allow", "Deny, and remember it"]
+        [
+            ("OK", true),
+            ("Allow", true),
+            ("Deny, and remember it", false)
+        ]
     );
 }

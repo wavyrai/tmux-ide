@@ -31,7 +31,7 @@ const BESIDE_LASTING: f32 = 56.;
 /// the tooltip and in what VoiceOver says.
 const LASTING_LINES: usize = 2;
 /// Said under every lasting answer, whatever the agent called it.
-pub(crate) const LASTING: &str = "Lasting: it also covers later requests.";
+pub(crate) const LASTING: &str = "Also applies to later requests.";
 /// The lasting answer of an agent that gave it no name.
 pub(crate) const UNNAMED: &str = "Allow, and remember it";
 
@@ -246,6 +246,7 @@ fn answers(
             .child(
                 style::button("chat-permission-more", Button::Ghost, "More", theme)
                     .child(style::icon(glyph::ChevronDown, 11., theme.text_muted))
+                    .debug_selector(|| "chat-permission-more".into())
                     .on_click(move |_, window, cx| toggle(window, cx)),
             )
             .children(more_open.then(|| more_menu(permission, answer.clone(), theme)))
@@ -291,8 +292,10 @@ fn more_menu(permission: &Permission, answer: OnAnswer, theme: &Theme) -> AnyEle
     let rows = permission.more.iter().enumerate().map(|(at, option)| {
         let answer = answer.clone();
         let id = option.id.clone();
+        let tip = option.label.clone();
         div()
             .id(("chat-permission-option", at))
+            .debug_selector(|| "chat-permission-option".into())
             .h(px(crate::lattice::size::SIDEBAR_ROW))
             .px(px(crate::lattice::GAP))
             .flex()
@@ -306,7 +309,17 @@ fn more_menu(permission: &Permission, answer: OnAnswer, theme: &Theme) -> AnyEle
             .cursor_pointer()
             .hover(|row| row.bg(theme.element_hover))
             .on_click(move |_, window, cx| answer(Answer::Option(id.clone()), window, cx))
+            .tooltip(move |_, cx| style::tooltip(tip.clone(), cx))
             .child(div().min_w_0().truncate().child(option.label.clone()))
+            // Apart from the agent's words, so a long name never hides it.
+            .children(option.lasting.then(|| {
+                div()
+                    .debug_selector(|| "chat-permission-option-lasting".into())
+                    .flex_none()
+                    .whitespace_nowrap()
+                    .text_color(theme.text_muted)
+                    .child("\u{a0}· applies later too")
+            }))
     });
     deferred(
         anchored()

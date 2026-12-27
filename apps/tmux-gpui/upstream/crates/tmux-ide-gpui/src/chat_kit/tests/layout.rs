@@ -4,7 +4,7 @@
 //! button keeps its label or its icon.
 use crate::chat_kit::{
     fixtures,
-    model::{Turn, ViewModel},
+    model::{PermissionOption, Turn, ViewModel},
     pane::ChatPane,
     permission,
 };
@@ -397,4 +397,32 @@ fn the_command_shows_first_in_a_pane_of_any_height(cx: &mut TestAppContext) {
         assert!(body.top() + px(30.) <= list.bottom(), "{height}: {body:?}");
         assert_eq!(answers.bottom() <= list.bottom(), both, "{height}");
     }
+}
+
+/// Under More, a lasting answer says so in full after the agent's name for
+/// it, however long that name is.
+#[gpui::test]
+fn a_lasting_answer_under_more_says_so_after_any_name(cx: &mut TestAppContext) {
+    let long = "Allow these commands from now on ".repeat(10);
+    let mut widths = Vec::new();
+    for name in ["Allow", &long] {
+        let mut vm = asking("Yes, always", "ls");
+        vm.permission.as_mut().unwrap().more = vec![PermissionOption {
+            id: "a".into(),
+            label: name.into(),
+            lasting: true,
+        }];
+        let (_, mut window) = pane_at(cx, vm, 700.);
+        let more = window.debug_bounds("chat-permission-more").unwrap();
+        window.simulate_click(more.center(), Modifiers::none());
+        window.update(|window, cx| window.draw(cx).clear(cx));
+        let row = window.debug_bounds("chat-permission-option").unwrap();
+        let ours = window
+            .debug_bounds("chat-permission-option-lasting")
+            .unwrap();
+        assert!(row.size.width <= px(320.), "{row:?}");
+        assert!(ours.right() <= row.right() && ours.left() > row.left());
+        widths.push(ours.size.width);
+    }
+    assert!(widths[0] > px(50.) && widths[0] == widths[1], "{widths:?}");
 }

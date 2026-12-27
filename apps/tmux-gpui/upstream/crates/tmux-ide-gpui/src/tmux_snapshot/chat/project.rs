@@ -284,20 +284,17 @@ fn step(tool: &ToolItem, turn: Turn) -> Step {
     }
 }
 
-/// What More calls an answer: the agent's name for it, or ours when it gave
-/// none. One that allows for good says so first.
+/// What More calls an answer: the agent's name for it, or ours when there is
+/// nothing in it to read.
 fn option_words(option: &PermissionOption) -> String {
-    let name = permission::readable(&option.name);
-    match option.kind {
-        PermissionOptionKind::AllowAlways => {
-            format!("Lasting · {}", name.as_deref().unwrap_or("Allow"))
+    permission::readable(&option.name).unwrap_or_else(|| {
+        match option.kind {
+            PermissionOptionKind::AllowOnce | PermissionOptionKind::AllowAlways => "Allow",
+            PermissionOptionKind::RejectOnce => "Deny",
+            PermissionOptionKind::RejectAlways => "Deny, and remember it",
         }
-        PermissionOptionKind::AllowOnce => name.unwrap_or_else(|| "Allow".into()),
-        PermissionOptionKind::RejectOnce => name.unwrap_or_else(|| "Deny".into()),
-        PermissionOptionKind::RejectAlways => {
-            name.unwrap_or_else(|| "Deny, and remember it".into())
-        }
-    }
+        .to_owned()
+    })
 }
 
 fn card(request: &PermissionItem, agent: &Agent) -> Permission {
@@ -309,6 +306,7 @@ fn card(request: &PermissionItem, agent: &Agent) -> Permission {
     ];
     let detail: String = request.detail.chars().take(DETAIL_MAX).collect();
     Permission {
+        key: request.key.0,
         title: format!("{} asks: {}", agent.name, request.title.trim()),
         body: detail,
         context: None,
@@ -320,6 +318,7 @@ fn card(request: &PermissionItem, agent: &Agent) -> Permission {
             .map(|o| KitOption {
                 id: o.option_id.clone(),
                 label: option_words(o),
+                lasting: o.kind == PermissionOptionKind::AllowAlways,
             })
             .collect(),
         waiting: None,

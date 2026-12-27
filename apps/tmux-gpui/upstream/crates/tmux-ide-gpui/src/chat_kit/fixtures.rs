@@ -155,6 +155,7 @@ fn waiting() -> ViewModel {
     ]);
     ViewModel {
         permission: Some(Permission {
+            key: 0,
             title: "Claude Code wants to run a command".into(),
             body: "npm test -- reconnect --repeat 20".into(),
             context: Some("in ~/Developer/tmux-ide".into()),
@@ -163,10 +164,12 @@ fn waiting() -> ViewModel {
                 PermissionOption {
                     id: "allow_session".into(),
                     label: "Allow for this session".into(),
+                    lasting: false,
                 },
                 PermissionOption {
                     id: "reject_always".into(),
                     label: "Always deny npm test".into(),
+                    lasting: false,
                 },
             ],
             waiting: Some("waiting · 2 min".into()),
@@ -307,6 +310,7 @@ fn reconnecting() -> ViewModel {
         turn: Turn::Running,
         items,
         permission: Some(Permission {
+            key: 0,
             title: "Claude Code wants to run a command".into(),
             body: "pnpm test uploads".into(),
             context: None,
