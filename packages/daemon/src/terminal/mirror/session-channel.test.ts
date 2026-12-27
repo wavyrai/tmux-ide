@@ -643,6 +643,19 @@ describe("floating panes (#882)", () => {
     await rig.channel.dispose();
   });
 
+  it("asks tmux nothing when the focus moves in another session's window", async () => {
+    const rig = await startedRig();
+    const before = rig.sim.written.length;
+    for (let turn = 0; turn < 10; turn += 1) {
+      rig.sim.feedLines(`%window-pane-changed @9 %${90 + (turn % 2)}`);
+      // Each read that was asked for runs, as it would between two switches.
+      while (rig.pendingSyncs.length > 0) rig.pendingSyncs.shift()!();
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+    expect(rig.sim.written.slice(before)).toEqual([]);
+    await rig.channel.dispose();
+  });
+
   it("does not read the panes again while the bundled build still lists the float", async () => {
     const rig = await startedRig();
     const open = "aaaa,200x50,0,0{100x50,0,0,1,99x50,101,0,2,40x10,10,5,4}<40x10,10,5,4>";
