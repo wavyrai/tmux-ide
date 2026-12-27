@@ -1,0 +1,99 @@
+Keep the server alive when a pane is respawned, or a control client goes, while
+output or a command is still pending. Both changes are backports from tmux
+3.8, under tmux's own ISC licence (COPYING), adapted to 3.7c.
+
+1. 4714f478fed87ae2c510ecd035aa89c5a90dedf8, nicm, 18 Aug 2026:
+   "When a pane is respawned, reset the control mode offsets. GitHub issue
+   5498 from Alex Rattray." Unchanged apart from context.
+2. 93169e2e6231853c61c33432bceebf4ffc91015b, nicm, 3 Sep 2026:
+   "Do not attempt to write to control clients which have been destroyed,
+   reported by Artur Penttinen in GitHub issue 5570." Only control_write is
+   guarded: 3.7c has no control_write_guard or control_notify_write.
+
+diff --git a/control.c b/control.c
+index c09f657..a8c61ca 100644
+--- a/control.c
++++ b/control.c
+@@ -450,6 +450,25 @@ control_pause_pane(struct client *c, struct window_pane *wp)
+ 	}
+ }
+ 
++/*
++ * Reset a pane after its buffer has been replaced: drop any output still
++ * queued from the old buffer and start again from the pane's own offset.
++ */
++void
++control_reset_pane(struct client *c, struct window_pane *wp)
++{
++	struct control_pane	*cp;
++
++	if (c->control_state == NULL)
++		return;
++	cp = control_get_pane(c, wp);
++	if (cp == NULL)
++		return;
++	control_discard_pane(c, cp);
++	memcpy(&cp->offset, &wp->offset, sizeof cp->offset);
++	memcpy(&cp->queued, &wp->offset, sizeof cp->queued);
++}
++
+ static void control_journal_close(struct client *);
+ 
+ /* Write a line. */
+@@ -483,6 +502,10 @@ control_write(struct client *c, const char *fmt, ...)
+ 	struct control_block	*cb;
+ 	va_list			 ap;
+ 
++	/* The client may already be destroyed while a command still runs. */
++	if (c->control_state == NULL)
++		return;
++
+ 	va_start(ap, fmt);
+ 
+ 	if (TAILQ_EMPTY(&cs->all_blocks)) {
+diff --git a/spawn.c b/spawn.c
+index 3c9846e..54818bb 100644
+--- a/spawn.c
++++ b/spawn.c
+@@ -202,7 +202,7 @@ spawn_pane(struct spawn_context *sc, char **cause)
+ {
+ 	struct cmdq_item	 *item = sc->item;
+ 	struct cmd_find_state	 *target = cmdq_get_target(item);
+-	struct client		 *c = cmdq_get_client(item);
++	struct client		 *c = cmdq_get_client(item), *loop;
+ 	struct session		 *s = sc->s;
+ 	struct window		 *w = sc->wl->window;
+ 	struct window_pane	 *new_wp;
+@@ -261,6 +261,20 @@ spawn_pane(struct spawn_context *sc, char **cause)
+ 		screen_reinit(&sc->wp0->base);
+ 		input_free(sc->wp0->ictx);
+ 		sc->wp0->ictx = NULL;
++
++		/*
++		 * The old buffer is gone and the new one starts empty, so
++		 * offsets into the old buffer no longer mean anything. Reset
++		 * them, and drop output control clients still had queued.
++		 */
++		sc->wp0->offset.used = 0;
++		sc->wp0->base_offset = 0;
++		sc->wp0->pipe_offset.used = 0;
++		TAILQ_FOREACH(loop, &clients, entry) {
++			if (loop->flags & CLIENT_CONTROL)
++				control_reset_pane(loop, sc->wp0);
++		}
++
+ 		new_wp = sc->wp0;
+ 		new_wp->flags &= ~(PANE_STATUSREADY|PANE_STATUSDRAWN);
+ 	} else {
+diff --git a/tmux.h b/tmux.h
+index 3f5d338..884d773 100644
+--- a/tmux.h
++++ b/tmux.h
+@@ -3695,6 +3695,7 @@ int cmdq_guarded_snapshot_origin(struct cmdq_item *);
+ int input_snapshot_ready(struct input_ctx *);
+ const char *tmux_ide_server_epoch(void);
+ void	control_pause_pane(struct client *, struct window_pane *);
++void	control_reset_pane(struct client *, struct window_pane *);
+ struct window_pane_offset *control_pane_offset(struct client *,
+ 	   struct window_pane *, int *);
+ void	control_reset_offsets(struct client *);

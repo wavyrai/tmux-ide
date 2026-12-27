@@ -30,6 +30,10 @@
     {
       "patch": "precise-cell-pixels.patch",
       "patchSha256": "11b2f09f347d0369a744be5aef14e7be3407f4bfa6cae2047b9477234a01ba24"
+    },
+    {
+      "patch": "control-lifecycle.patch",
+      "patchSha256": "ef5d1d02ccd22a482fc39d1a016036c74f0e4e8f81971ece88ede6e2aa7c8f4b"
     }
   ],
   "experimentalExtensions": ["tmux-ide-interaction-journal-v2"]
