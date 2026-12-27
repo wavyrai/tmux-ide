@@ -1,0 +1,211 @@
+/**
+ * Two tmux servers hold a session of the same name (#1150). Everything the
+ * daemon is asked to read, type, end or start happens on the server it was set
+ * to, and never on the one a plain `tmux` would reach.
+ */
+import { execFileSync, spawnSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { startEmbeddedDaemon, type EmbeddedDaemonHandle } from "../daemon-embed.ts";
+import { registerProject } from "../project-registry.ts";
+import { WorkspaceRegistry, _setDefaultWorkspaceRegistryForTests } from "../workspace-registry.ts";
+
+const executable = spawnSync("which", ["tmux"], { encoding: "utf8" }).stdout.trim();
+const BUILT_CLI = fileURLToPath(new URL("../../../../../bin/cli.js", import.meta.url));
+const NAME = "twin";
+
+type Server = (...args: string[]) => string;
+
+describe.skipIf(!executable).sequential.each(["path", "name", "inside"] as const)(
+  "a daemon set to its server by %s, next to a server with the same session",
+  { timeout: 60_000 },
+  (selection) => {
+    const root = realpathSync(mkdtempSync("/tmp/tmux-own-server-"));
+    const project = join(root, "project");
+    const calls = join(root, "calls.log");
+    const ownSocket = join(root, "own.sock");
+    const ownName = `own-${randomUUID().slice(0, 8)}`;
+    const ownerToken = `fixture-${randomUUID()}`;
+    const saved = new Map<string, string | undefined>();
+    let handle: EmbeddedDaemonHandle | null = null;
+
+    const server =
+      (prefix: readonly string[], directory?: string): Server =>
+      (...args) =>
+        execFileSync(executable, [...prefix, "-f", "/dev/null", ...args], {
+          cwd: root,
+          env: { ...process.env, TMUX: "", ...(directory ? { TMUX_TMPDIR: directory } : {}) },
+          encoding: "utf8",
+          stdio: ["ignore", "pipe", "pipe"],
+        }).trimEnd();
+    const guardDirectory = dirname(executable);
+    const own =
+      selection === "name" ? server(["-L", ownName], guardDirectory) : server(["-S", ownSocket]);
+    // Where a call without a server ends up: the default server of TMUX_TMPDIR.
+    const other = server([], root);
+
+    const post = async (path: string, body: unknown = {}) => {
+      const response = await fetch(`${handle!.apiBaseUrl}${path}`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${ownerToken}`,
+          "Content-Type": "application/json",
+          "X-Tmux-Ide-Operation-Id": randomUUID(),
+          "X-Tmux-Ide-Expected-Daemon-Instance-Id": handle!.instanceId,
+          "X-Tmux-Ide-Host-Client-Id": "embedded:own-server",
+        },
+        body: JSON.stringify(body),
+      });
+      return { status: response.status, body: (await response.json()) as Record<string, unknown> };
+    };
+    const get = async (path: string) =>
+      (
+        await fetch(`${handle!.apiBaseUrl}${path}`, {
+          headers: { Authorization: `Bearer ${ownerToken}` },
+        })
+      ).text();
+    /** The pid of the session's first pane: another one means that it was made again. */
+    const session = (on: Server) => {
+      try {
+        return on("list-panes", "-s", "-t", `=${NAME}`, "-F", "#{pane_pid}").split("\n")[0]!;
+      } catch {
+        return null;
+      }
+    };
+    const screen = (on: Server) => on("capture-pane", "-p", "-t", `=${NAME}:`);
+    const start = (on: Server, title: string) => {
+      if (session(on)) on("kill-session", "-t", `=${NAME}`);
+      on("new-session", "-d", "-x", "100", "-y", "30", "-s", NAME, "-c", project, "exec cat");
+      on("select-pane", "-t", `=${NAME}:`, "-T", title);
+    };
+
+    beforeAll(async () => {
+      const bin = join(root, "bin");
+      mkdirSync(bin);
+      mkdirSync(join(project, ".tmux-ide"), { recursive: true });
+      writeFileSync(calls, "");
+      writeFileSync(
+        join(project, ".tmux-ide", "workspace.yml"),
+        `version: 1\nname: ${NAME}\nterminal:\n  rows:\n    - panes:\n        - title: Fresh\n          command: cat\n`,
+      );
+      // Notes who called and how, then runs the guarded tmux.
+      writeFileSync(
+        join(bin, "tmux"),
+        `#!/bin/sh\necho "$PPID $*" | head -1 >> '${calls}'\nexec '${executable}' "$@"\n`,
+      );
+      writeFileSync(
+        join(bin, "tmux-ide"),
+        `#!/bin/sh\nexec '${process.execPath}' '${BUILT_CLI}' "$@"\n`,
+      );
+      for (const file of ["tmux", "tmux-ide"]) chmodSync(join(bin, file), 0o755);
+      own("new-session", "-d", "-s", "keep", "cat");
+      other("new-session", "-d", "-s", "keep", "cat");
+      const inside = (on: Server) => on("display-message", "-p", "#{socket_path},#{pid},0");
+      const env: Record<string, string | undefined> = {
+        TMUX: { path: inside(other), name: undefined, inside: inside(own) }[selection],
+        TMUX_PANE: undefined,
+        TMUX_TMPDIR: root,
+        TMUX_IDE_TMUX_BIN: join(bin, "tmux"),
+        TMUX_IDE_TMUX_SOCKET_PATH: selection === "path" ? ownSocket : undefined,
+        TMUX_IDE_TMUX_SOCKET_NAME: selection === "name" ? ownName : undefined,
+        TMUX_IDE_HOME: join(root, "home"),
+        TMUX_IDE_REGISTRY_DIR: join(root, "registry"),
+        TMUX_IDE_DAEMON_INFO_DIR: join(root, "daemon"),
+        TMUX_IDE_SETTINGS_DIR: join(root, "settings"),
+        TMUX_IDE_CONFIG: join(root, "config.json"),
+        TMUX_IDE_SESSION: undefined,
+        TMUX_IDE_PORT_FORWARD: "off",
+        PATH: `${bin}:${process.env.PATH}`,
+      };
+      for (const [key, value] of Object.entries(env)) {
+        saved.set(key, process.env[key]);
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+      const registry = new WorkspaceRegistry({
+        dir: join(root, "registry"),
+        listSessions: () => [],
+      });
+      _setDefaultWorkspaceRegistryForTests(registry);
+      await registerProject({ dir: project, name: NAME });
+      start(own, "Own");
+      handle = await startEmbeddedDaemon({ localBypassToken: ownerToken, silent: true });
+      if (!registry.has(NAME))
+        registry.add({
+          name: NAME,
+          sessionName: NAME,
+          projectDir: project,
+          ideConfigPath: null,
+          configKind: "workspace",
+          configPath: join(project, ".tmux-ide", "workspace.yml"),
+          hasWorkspaceConfig: true,
+        });
+    });
+
+    afterAll(async () => {
+      await handle?.stop({ gracefulMs: 100 }).catch(() => undefined);
+      for (const on of [own, other])
+        try {
+          on("kill-server");
+        } catch {
+          // Already gone.
+        }
+      _setDefaultWorkspaceRegistryForTests(null);
+      for (const [key, value] of saved)
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      rmSync(root, { recursive: true, force: true });
+    });
+
+    let before: { own: string; other: string };
+    beforeEach(() => {
+      start(own, "Own");
+      start(other, "Other");
+      before = { own: session(own)!, other: session(other)! };
+    });
+    const otherUntouched = () => {
+      expect(session(other)).toBe(before.other);
+      expect(screen(other).trim()).toBe("");
+    };
+
+    it.each([
+      [`/api/project/${NAME}/stop`, {}],
+      ["/api/v2/action/project.stop", { name: NAME }],
+    ])("%s ends that session", async (path, body) => {
+      expect(await post(path, body)).toMatchObject({ status: 200, body: { ok: true } });
+      expect(session(own)).toBeNull();
+      otherUntouched();
+    });
+
+    it.each([
+      [`/api/project/${NAME}/restart`, {}],
+      ["/api/v2/action/project.restart", { name: NAME }],
+    ])("%s ends that session and makes it again", async (path, body) => {
+      expect(await post(path, body)).toMatchObject({ status: 200, body: { ok: true } });
+      expect(session(own)).toMatch(/^\d+$/u);
+      expect(session(own)).not.toBe(before.own);
+      otherUntouched();
+    });
+
+    it("project.launch starts the session though the other server has one", async () => {
+      own("kill-session", "-t", `=${NAME}`);
+      expect(await post("/api/v2/action/project.launch", { name: NAME })).toMatchObject({
+        status: 200,
+        body: { ok: true, result: { started: true } },
+      });
+      expect(session(own)).toMatch(/^\d+$/u);
+      otherUntouched();
+    });
+  },
+);

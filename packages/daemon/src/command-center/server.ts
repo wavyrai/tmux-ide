@@ -21,8 +21,6 @@ import { mountFleetPreviewRoute } from "./resources/fleet-preview-route.ts";
 import { mountSavedMachineRoute } from "./resources/saved-machine-route.ts";
 import { mountUploadRoute } from "./upload-route.ts";
 import { mountFleetClientStateRoute } from "./resources/fleet-client-state-route.ts";
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
 import { existsSync, readdirSync } from "node:fs";
 import { basename } from "node:path";
 import { Hono, type Context, type MiddlewareHandler } from "hono";
@@ -47,6 +45,8 @@ import {
 } from "../widgets/lib/pane-comms.ts";
 import { resolvePane } from "../send.ts";
 import { getSessionState, killSession, stopSessionMonitor } from "@tmux-ide/tmux-bridge";
+import { launch } from "../launch.ts";
+import { restart } from "../restart.ts";
 import { writeConfig } from "../lib/yaml-io.ts";
 import { resolveConfig } from "../lib/resolved-config.ts";
 import { resolveProjectConfigContext } from "../lib/config-context.ts";
@@ -1737,22 +1737,14 @@ export function createApp(options: CreateAppOptions = {}): Hono {
     }
   });
 
-  // Launch a tmux-ide session (shells out to CLI since launch has complex side effects)
-  const execFileAsync = promisify(execFile);
-
-  // POST /api/project/:name/restart — fire `tmux-ide restart` async. The CLI
-  // handles stop+launch; this endpoint is fire-and-forget aside from a short
-  // 30s timeout so the client can retry on its own.
+  // Restart and launch run in this process, like project.restart: a child
+  // command would choose a tmux server by itself (#1150).
   app.post("/api/project/:name/restart", async (c) => {
     const name = c.req.param("name");
     const session = lookupSession(name);
     if (typeof session === "string") return sessionMissing(c, session);
     try {
-      await execFileAsync("tmux-ide", ["restart", "--json"], {
-        cwd: session.dir,
-        timeout: 30000,
-        env: { ...process.env, TMUX: "" },
-      });
+      await restart(session.dir, { json: false, attach: false });
       return c.json({ ok: true, session: name, status: "restarted" });
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
@@ -1772,11 +1764,7 @@ export function createApp(options: CreateAppOptions = {}): Hono {
     }
 
     try {
-      await execFileAsync("tmux-ide", ["--json"], {
-        cwd: session.dir,
-        timeout: 30000,
-        env: { ...process.env, TMUX: "" }, // Clear TMUX to avoid nesting
-      });
+      await launch(session.dir, { json: false, attach: false });
       return c.json({ ok: true, session: name, status: "launched" });
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : String(err);

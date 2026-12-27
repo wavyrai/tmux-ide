@@ -42,6 +42,7 @@ import { oncePerTurn } from "./once-per-turn.ts";
 import { createNativeTmuxSessionOpener } from "./tmux-server-session-open.ts";
 import { observedAgentSchema } from "./tmux-server-agent-admission.ts";
 import { createPaneEditorContextResolver } from "./tmux-pane-editor-context.ts";
+import { requireDaemonTmuxServer, useDaemonTmuxServer } from "./daemon-tmux-server.ts";
 import {
   createServerGenerationFencedTmuxRunner,
   createServerGenerationFencedTmuxAsyncRunner,
@@ -1254,6 +1255,7 @@ async function startEmbeddedDaemonGeneration(
   opts: EmbeddedDaemonOptions,
 ): Promise<EmbeddedDaemonHandle> {
   const tmuxServerIntent = resolveTmuxServerIntent();
+  requireDaemonTmuxServer();
   const sessionName = opts.sessionName ?? EMBEDDED_SESSION_NAME;
   const sessionless = opts.sessionName == null;
   const requestedBind = opts.bindHostname ?? opts.hostname ?? DEFAULT_HOSTNAME;
@@ -1354,6 +1356,7 @@ async function startEmbeddedDaemonGeneration(
     const productVersion = resolveDaemonProductVersion(opts.productVersion);
     saveBundledTmuxChecks(resolveRuntimeNamespace().daemonInfoDir, productVersion);
     const tmuxAuthority = resolveWorkspacePaneTmuxAuthority();
+    useDaemonTmuxServer(tmuxAuthority);
     requireSupportedTmuxVersion(
       execFileSync(tmuxAuthority.executablePath, ["-V"], { encoding: "utf8", timeout: 3000 }),
     );

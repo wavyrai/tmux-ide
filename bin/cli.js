@@ -1021,6 +1021,17 @@ function developmentChildEnvironment(namespace, source = process.env) {
   );
   return { ...env, ...runtimeNamespaceEnvironment(namespace) };
 }
+function bindPlainTmux(server) {
+  plainTmux = server;
+}
+function plainTmuxTarget(source = process.env) {
+  if (plainTmux === null) return null;
+  if (plainTmux === "unknown") throw new Error("The daemon's tmux server is not known yet");
+  const environment = { ...source };
+  for (const key2 of ["TMUX", "TMUX_PANE", "TMUX_TMPDIR"]) delete environment[key2];
+  const args = plainTmux.kind === "path" ? ["-S", plainTmux.path] : ["-L", plainTmux.name];
+  return { args, environment };
+}
 function runtimeTmuxArgs(args) {
   const namespace = resolveRuntimeNamespace();
   if (!namespace.development) return [...args];
@@ -1043,7 +1054,7 @@ function resolveTmuxServerIntent(options = {}) {
   const current = /^(.*),[0-9]+,[0-9]+$/u.exec(env.TMUX ?? "")?.[1];
   return current ? { source: "current", selector: { kind: "path", path: current } } : null;
 }
-var RUNTIME_MODE_ENV, STATE_HOME_ENV, REGISTRY_DIR_ENV, DAEMON_INFO_DIR_ENV, TMUX_SOCKET_NAME_ENV, TMUX_SOCKET_PATH_ENV, CLEANUP_TOKEN_ENV, ISOLATED_MODES, SAFE_SOCKET_NAME, SAFE_CLEANUP_TOKEN;
+var RUNTIME_MODE_ENV, STATE_HOME_ENV, REGISTRY_DIR_ENV, DAEMON_INFO_DIR_ENV, TMUX_SOCKET_NAME_ENV, TMUX_SOCKET_PATH_ENV, CLEANUP_TOKEN_ENV, ISOLATED_MODES, SAFE_SOCKET_NAME, SAFE_CLEANUP_TOKEN, plainTmux;
 var init_runtime_namespace = __esm({
   "packages/daemon/src/lib/runtime-namespace.ts"() {
     "use strict";
@@ -1065,6 +1076,7 @@ var init_runtime_namespace = __esm({
     ]);
     SAFE_SOCKET_NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/u;
     SAFE_CLEANUP_TOKEN = /^[A-Za-z0-9][A-Za-z0-9_.:-]{7,127}$/u;
+    plainTmux = null;
   }
 });
 
@@ -45568,6 +45580,34 @@ var init_tmux_pane_editor_context = __esm({
     "use strict";
     init_src2();
     init_workspace_state2();
+  }
+});
+
+// packages/daemon/src/lib/daemon-tmux-server.ts
+function requireDaemonTmuxServer() {
+  bindPlainTmux("unknown");
+  configureTmuxClientResolver(() => {
+    plainTmuxTarget();
+    throw new Error("unreachable");
+  });
+}
+function useDaemonTmuxServer(authority2) {
+  bindPlainTmux(authority2.socketSelector);
+  configureTmuxClientResolver((source) => {
+    const target = plainTmuxTarget(source);
+    return {
+      executable: authority2.executablePath,
+      environment: withBundledTmuxResources(authority2.executablePath, target.environment),
+      globalArgs: target.args
+    };
+  });
+}
+var init_daemon_tmux_server = __esm({
+  "packages/daemon/src/lib/daemon-tmux-server.ts"() {
+    "use strict";
+    init_src();
+    init_runtime_namespace();
+    init_bundled_tmux();
   }
 });
 
@@ -105541,474 +105581,6 @@ var init_fleet_client_state_route = __esm({
   }
 });
 
-// packages/daemon/src/lib/yaml-io.ts
-function readConfig(dir) {
-  return readConfigCompatSync(dir);
-}
-function writeConfig(dir, config2) {
-  return writeLaunchProjectionConfig(dir, config2);
-}
-var init_yaml_io = __esm({
-  "packages/daemon/src/lib/yaml-io.ts"() {
-    "use strict";
-    init_resolved_config();
-  }
-});
-
-// packages/daemon/src/lib/templates-dir.ts
-import { existsSync as existsSync37 } from "node:fs";
-import { dirname as dirname49, isAbsolute as isAbsolute34, join as join63 } from "node:path";
-import { fileURLToPath as fileURLToPath11 } from "node:url";
-function templatesDir(here = dirname49(fileURLToPath11(import.meta.url)), env = process.env) {
-  const configured = env.TMUX_IDE_TEMPLATES_DIR;
-  if (configured && isAbsolute34(configured)) return configured;
-  const candidates = [
-    join63(here, "../templates"),
-    // bundled bin/cli.js → package root
-    join63(here, "../../../../templates")
-    // source src/lib → repo root
-  ];
-  return candidates.find((candidate) => existsSync37(candidate)) ?? candidates[0];
-}
-var init_templates_dir = __esm({
-  "packages/daemon/src/lib/templates-dir.ts"() {
-    "use strict";
-  }
-});
-
-// packages/daemon/src/command-center/actions/semantic-multiplexer-actions.ts
-function isSemanticMultiplexerActionName(actionName) {
-  return semanticMultiplexerActionNames.has(actionName);
-}
-var SEMANTIC_MULTIPLEXER_ACTION_NAMES, semanticMultiplexerActionNames;
-var init_semantic_multiplexer_actions = __esm({
-  "packages/daemon/src/command-center/actions/semantic-multiplexer-actions.ts"() {
-    "use strict";
-    SEMANTIC_MULTIPLEXER_ACTION_NAMES = [
-      "workspace.window.split",
-      "workspace.window.kill",
-      "workspace.pane.kill",
-      "workspace.session.kill",
-      "workspace.rename",
-      "workspace.pane.zoom.toggle",
-      "workspace.pane.select",
-      "workspace.pane.send",
-      "workspace.pane.swap",
-      "workspace.pane.resize"
-    ];
-    semanticMultiplexerActionNames = new Set(
-      SEMANTIC_MULTIPLEXER_ACTION_NAMES
-    );
-  }
-});
-
-// packages/daemon/src/command-center/schemas.ts
-import { z as z151 } from "zod";
-var updateTaskSchema, createTaskSchema, savePlanSchema, savePlanContentSchema, sendCommandSchema, createMilestoneSchema, updateMilestoneSchema, updateAssertionSchema, triggerResearchSchema, launchSchema, stopSchema, skillNameRegex, createSkillSchema, updateSkillSchema;
-var init_schemas = __esm({
-  "packages/daemon/src/command-center/schemas.ts"() {
-    "use strict";
-    updateTaskSchema = z151.object({
-      status: z151.enum(["todo", "in-progress", "review", "done"]).optional(),
-      assignee: z151.string().optional(),
-      title: z151.string().optional(),
-      description: z151.string().optional(),
-      priority: z151.number().optional()
-    });
-    createTaskSchema = z151.object({
-      title: z151.string().trim().min(1, "Title is required"),
-      description: z151.string().optional(),
-      priority: z151.number().optional(),
-      goal: z151.string().optional(),
-      tags: z151.array(z151.string()).optional()
-    });
-    savePlanSchema = z151.object({
-      content: z151.string().max(1e6, "Plan content is too large")
-    });
-    savePlanContentSchema = z151.object({
-      content: z151.string().max(1e6, "Plan content is too large")
-    });
-    sendCommandSchema = z151.object({
-      target: z151.string().min(1, "Target pane is required"),
-      message: z151.string().min(1, "Message is required"),
-      noEnter: z151.boolean().optional()
-    });
-    createMilestoneSchema = z151.object({
-      title: z151.string().trim().min(1, "Title is required"),
-      sequence: z151.number().int().positive(),
-      description: z151.string().optional()
-    });
-    updateMilestoneSchema = z151.object({
-      status: z151.enum(["locked", "active", "done", "validating"]).optional(),
-      title: z151.string().optional(),
-      description: z151.string().optional()
-    });
-    updateAssertionSchema = z151.object({
-      status: z151.enum(["pending", "passing", "failing", "blocked"]),
-      evidence: z151.string().optional(),
-      verifiedBy: z151.string().optional()
-    });
-    triggerResearchSchema = z151.object({
-      type: z151.string().trim().min(1, "Research type is required")
-    });
-    launchSchema = z151.object({
-      attach: z151.boolean().optional()
-    }).optional();
-    stopSchema = z151.object({}).optional();
-    skillNameRegex = /^[A-Za-z0-9._ -]+$/;
-    createSkillSchema = z151.object({
-      name: z151.string().trim().min(1, "Skill name is required").regex(
-        skillNameRegex,
-        "Skill name may only contain letters, digits, dot, dash, underscore, or space"
-      ),
-      role: z151.string().trim().optional(),
-      description: z151.string().optional(),
-      specialties: z151.array(z151.string()).optional(),
-      body: z151.string().optional()
-    });
-    updateSkillSchema = z151.object({
-      role: z151.string().trim().optional(),
-      description: z151.string().optional(),
-      specialties: z151.array(z151.string()).optional(),
-      body: z151.string().optional()
-    });
-  }
-});
-
-// packages/daemon/src/lib/terminals-store.ts
-import { createHash as createHash33 } from "node:crypto";
-import { realpathSync as realpathSync28 } from "node:fs";
-import { existsSync as existsSync38, mkdirSync as mkdirSync34, readFileSync as readFileSync39, renameSync as renameSync24, writeFileSync as writeFileSync28 } from "node:fs";
-import { dirname as dirname50, join as join64 } from "node:path";
-function path(dir) {
-  const namespace = resolveRuntimeNamespace();
-  if (namespace.development) {
-    const identity4 = createHash33("sha256").update(realpathSync28(dir)).digest("hex");
-    return runtimeOwnedPath(join64(namespace.stateHome, "projects", identity4, "terminals.json"));
-  }
-  return join64(dir, TERMINALS_FILE);
-}
-function ensureDir(dir) {
-  mkdirSync34(dirname50(path(dir)), { recursive: true });
-}
-function loadTerminals(dir) {
-  const file = path(dir);
-  if (!existsSync38(file)) return [];
-  try {
-    const body = readFileSync39(file, "utf-8");
-    const parsed = JSON.parse(body);
-    if (!parsed.terminals || !Array.isArray(parsed.terminals)) return [];
-    return parsed.terminals.filter((t) => isTerminal(t)).map((t) => ({ ...t }));
-  } catch {
-    return [];
-  }
-}
-function isTerminal(value) {
-  if (!value || typeof value !== "object") return false;
-  const v = value;
-  return typeof v.id === "string" && SAFE_ID.test(v.id) && typeof v.projectId === "string" && typeof v.scopeId === "string" && typeof v.name === "string" && (v.kind === "shell" || v.kind === "setup" || v.kind === "run" || v.kind === "teardown") && typeof v.createdAt === "string" && typeof v.updatedAt === "string";
-}
-function writeAtomic(dir, terminals) {
-  ensureDir(dir);
-  const file = path(dir);
-  const tmp = `${file}.tmp`;
-  writeFileSync28(tmp, JSON.stringify({ terminals }, null, 2) + "\n");
-  renameSync24(tmp, file);
-}
-function upsertTerminal(dir, input) {
-  if (!SAFE_ID.test(input.id)) {
-    throw new Error(`invalid terminal id "${input.id}"`);
-  }
-  const existing = loadTerminals(dir);
-  const idx = existing.findIndex((t) => t.id === input.id);
-  const now = (/* @__PURE__ */ new Date()).toISOString();
-  const next = {
-    id: input.id,
-    projectId: input.projectId,
-    scopeId: input.scopeId,
-    name: input.name,
-    kind: input.kind,
-    createdAt: existing[idx]?.createdAt ?? now,
-    updatedAt: now,
-    ...input.scripted ? { scripted: true } : {}
-  };
-  if (idx === -1) existing.push(next);
-  else existing[idx] = next;
-  writeAtomic(dir, existing);
-  return next;
-}
-function renameTerminal(dir, id2, name) {
-  const all = loadTerminals(dir);
-  const idx = all.findIndex((t) => t.id === id2);
-  if (idx === -1) return null;
-  const trimmed = name.trim();
-  if (!trimmed) throw new Error("name required");
-  const next = {
-    ...all[idx],
-    name: trimmed,
-    updatedAt: (/* @__PURE__ */ new Date()).toISOString()
-  };
-  all[idx] = next;
-  writeAtomic(dir, all);
-  return next;
-}
-function deleteTerminal(dir, id2) {
-  const all = loadTerminals(dir);
-  const next = all.filter((t) => t.id !== id2);
-  if (next.length === all.length) return false;
-  writeAtomic(dir, next);
-  return true;
-}
-var TERMINALS_FILE, SAFE_ID;
-var init_terminals_store = __esm({
-  "packages/daemon/src/lib/terminals-store.ts"() {
-    "use strict";
-    init_runtime_namespace();
-    init_runtime_namespace();
-    TERMINALS_FILE = ".tmux-ide/terminals.json";
-    SAFE_ID = /^[A-Za-z0-9_-]+$/u;
-  }
-});
-
-// packages/daemon/src/lib/auth/auth-service.ts
-var auth_service_exports = {};
-__export(auth_service_exports, {
-  AuthService: () => AuthService
-});
-import * as crypto2 from "node:crypto";
-import { readFileSync as readFileSync40, existsSync as existsSync39 } from "node:fs";
-import { join as join65 } from "node:path";
-import { homedir as homedir8 } from "node:os";
-function base64url(buf) {
-  const b = typeof buf === "string" ? Buffer.from(buf) : buf;
-  return b.toString("base64url");
-}
-function decodeBase64url(str) {
-  return Buffer.from(str, "base64url");
-}
-function signJwt(payload, secret, expiresInSec) {
-  const header = { alg: "HS256", typ: "JWT" };
-  const now = Math.floor(Date.now() / 1e3);
-  const body = { ...payload, iat: now, exp: now + expiresInSec };
-  const segments = [base64url(JSON.stringify(header)), base64url(JSON.stringify(body))];
-  const sigInput = segments.join(".");
-  const sig = crypto2.createHmac("sha256", secret).update(sigInput).digest();
-  segments.push(base64url(sig));
-  return segments.join(".");
-}
-function verifyJwt(token2, secret) {
-  const parts = token2.split(".");
-  if (parts.length !== 3) return { valid: false };
-  const sigInput = parts[0] + "." + parts[1];
-  const expected = crypto2.createHmac("sha256", secret).update(sigInput).digest();
-  const actual = decodeBase64url(parts[2]);
-  if (expected.length !== actual.length || !crypto2.timingSafeEqual(expected, actual)) {
-    return { valid: false };
-  }
-  try {
-    const payload = JSON.parse(decodeBase64url(parts[1]).toString());
-    if (typeof payload.exp === "number" && payload.exp < Math.floor(Date.now() / 1e3)) {
-      return { valid: false };
-    }
-    return { valid: true, payload };
-  } catch {
-    return { valid: false };
-  }
-}
-var TOKEN_EXPIRY_SEC, CHALLENGE_TIMEOUT_MS, AuthService;
-var init_auth_service = __esm({
-  "packages/daemon/src/lib/auth/auth-service.ts"() {
-    "use strict";
-    init_runtime_namespace();
-    init_log();
-    TOKEN_EXPIRY_SEC = 24 * 60 * 60;
-    CHALLENGE_TIMEOUT_MS = 5 * 60 * 1e3;
-    AuthService = class {
-      challenges = /* @__PURE__ */ new Map();
-      jwtSecret;
-      cleanupTimer;
-      constructor(secret) {
-        this.jwtSecret = secret ?? process.env.JWT_SECRET ?? crypto2.randomBytes(64).toString("hex");
-        this.cleanupTimer = setInterval(() => this.cleanupExpiredChallenges(), 6e4);
-      }
-      dispose() {
-        clearInterval(this.cleanupTimer);
-      }
-      cleanupExpiredChallenges() {
-        const now = Date.now();
-        for (const [id2, ch] of this.challenges) {
-          if (now - ch.timestamp > CHALLENGE_TIMEOUT_MS) {
-            this.challenges.delete(id2);
-          }
-        }
-      }
-      // ---- JWT ----------------------------------------------------------------
-      generateToken(userId) {
-        return signJwt({ userId }, this.jwtSecret, TOKEN_EXPIRY_SEC);
-      }
-      verifyToken(token2) {
-        const result2 = verifyJwt(token2, this.jwtSecret);
-        if (!result2.valid) return { valid: false };
-        return { valid: true, userId: result2.payload.userId };
-      }
-      // ---- SSH challenge-response --------------------------------------------
-      createChallenge(userId) {
-        const challengeId = crypto2.randomUUID();
-        const challenge = crypto2.randomBytes(32);
-        this.challenges.set(challengeId, {
-          challengeId,
-          challenge,
-          timestamp: Date.now(),
-          userId
-        });
-        return { challengeId, challenge: challenge.toString("base64") };
-      }
-      async authenticateWithSSHKey(auth) {
-        const challenge = this.challenges.get(auth.challengeId);
-        if (!challenge) {
-          return { success: false, error: "Invalid or expired challenge" };
-        }
-        const sigBuf = Buffer.from(auth.signature, "base64");
-        if (!this.verifySSHSignature(challenge.challenge, sigBuf, auth.publicKey)) {
-          return { success: false, error: "Invalid SSH key signature" };
-        }
-        const authorized = this.checkSSHKeyAuthorization(challenge.userId, auth.publicKey);
-        if (!authorized) {
-          return { success: false, error: "SSH key not authorized for this user" };
-        }
-        this.challenges.delete(auth.challengeId);
-        const token2 = this.generateToken(challenge.userId);
-        return { success: true, userId: challenge.userId, token: token2 };
-      }
-      // ---- SSH helpers -------------------------------------------------------
-      verifySSHSignature(challenge, signature, publicKeyStr) {
-        try {
-          const parts = publicKeyStr.trim().split(" ");
-          if (parts.length < 2) return false;
-          const keyType = parts[0];
-          const keyData = parts[1];
-          if (keyType !== "ssh-ed25519") {
-            logger.warn("auth", `Unsupported key type: ${keyType}`);
-            return false;
-          }
-          if (signature.length !== 64) return false;
-          const sshBuf = Buffer.from(keyData, "base64");
-          let offset = 0;
-          const algLen = sshBuf.readUInt32BE(offset);
-          offset += 4 + algLen;
-          const keyLen = sshBuf.readUInt32BE(offset);
-          offset += 4;
-          if (keyLen !== 32) return false;
-          const rawPub = sshBuf.subarray(offset, offset + 32);
-          const pubKey = crypto2.createPublicKey({
-            key: Buffer.concat([
-              Buffer.from([48, 42]),
-              Buffer.from([48, 5]),
-              Buffer.from([6, 3, 43, 101, 112]),
-              Buffer.from([3, 33, 0]),
-              rawPub
-            ]),
-            format: "der",
-            type: "spki"
-          });
-          return crypto2.verify(null, challenge, pubKey, signature);
-        } catch (err) {
-          logger.error("auth", "SSH signature verification failed", {
-            error: String(err)
-          });
-          return false;
-        }
-      }
-      checkSSHKeyAuthorization(userId, publicKey) {
-        if (resolveRuntimeNamespace().development) return false;
-        try {
-          const home = userId === process.env.USER ? homedir8() : `/home/${userId}`;
-          const authKeysPath = join65(home, ".ssh", "authorized_keys");
-          if (!existsSync39(authKeysPath)) return false;
-          const authorizedKeys = readFileSync40(authKeysPath, "utf-8");
-          const parts = publicKey.trim().split(" ");
-          const keyData = parts.length > 1 ? parts[1] : parts[0];
-          return authorizedKeys.includes(keyData);
-        } catch {
-          return false;
-        }
-      }
-      getCurrentUser() {
-        return process.env.USER ?? process.env.USERNAME ?? "unknown";
-      }
-    };
-  }
-});
-
-// packages/daemon/src/lib/auth/middleware.ts
-function authMiddleware(authService, config2) {
-  return async (c, next) => {
-    if (config2.method === "none") {
-      return next();
-    }
-    const path2 = new URL(c.req.url).pathname;
-    if (path2 === "/health" || path2 === "/healthz" || path2 === "/identity" || path2.startsWith("/api/auth/")) {
-      return next();
-    }
-    const authHeader = c.req.header("Authorization");
-    if (!authHeader?.startsWith("Bearer ")) {
-      return c.json({ error: "Missing or invalid Authorization header" }, 401);
-    }
-    const token2 = authHeader.slice(7);
-    const result2 = authService.verifyToken(token2);
-    if (!result2.valid) {
-      return c.json({ error: "Invalid or expired token" }, 401);
-    }
-    c.set("userId", result2.userId);
-    return next();
-  };
-}
-var init_middleware = __esm({
-  "packages/daemon/src/lib/auth/middleware.ts"() {
-    "use strict";
-  }
-});
-
-// packages/daemon/src/command-center/actions/handlers/app-window-mutate.ts
-async function appWindowMutateHandler(input, context = {}, deps2 = {}) {
-  const authority2 = deps2.authority ?? context.appWindowMutationBackend;
-  if (!authority2) {
-    throw new ActionError({
-      code: "workspace_unavailable",
-      message: "App-window mutation is not available from this daemon."
-    });
-  }
-  if (!context.operationId || !context.daemonInstanceId) {
-    throw new ActionError({
-      code: "bad_request",
-      message: "App-window mutation requires trusted host retry and generation metadata."
-    });
-  }
-  try {
-    return await authority2.mutate({
-      operationId: context.operationId,
-      expectedDaemonInstanceId: context.daemonInstanceId,
-      intent: input
-    });
-  } catch (error) {
-    if (!(error instanceof AppWindowMutationError)) throw error;
-    const actionCode = error.code === "revision_conflict" || error.code === "document_unavailable" ? "workspace_resource_changed" : error.code === "mutation_failed" ? "internal" : error.code;
-    throw new ActionError({
-      code: actionCode,
-      message: error.message,
-      details: error.context,
-      cause: error
-    });
-  }
-}
-var init_app_window_mutate = __esm({
-  "packages/daemon/src/command-center/actions/handlers/app-window-mutate.ts"() {
-    "use strict";
-    init_app_window_mutation2();
-    init_errors3();
-  }
-});
-
 // packages/daemon/src/lib/sizes.ts
 function computeSizes(items) {
   let claimed = 0;
@@ -106041,9 +105613,9 @@ var init_sizes = __esm({
 
 // packages/daemon/src/lib/launch-plan.ts
 import { resolve as resolve28 } from "node:path";
-import { createHash as createHash34 } from "node:crypto";
+import { createHash as createHash33 } from "node:crypto";
 function semanticWindowIdForSession(session) {
-  const digest3 = createHash34("sha256").update("tmux-ide.launch.window.v1\0", "utf8").update(session, "utf8").digest("hex").slice(0, 20);
+  const digest3 = createHash33("sha256").update("tmux-ide.launch.window.v1\0", "utf8").update(session, "utf8").digest("hex").slice(0, 20);
   return `window.launch.${digest3}`;
 }
 function semanticPaneIdForPane(pane) {
@@ -106059,7 +105631,7 @@ function semanticPaneIdForPane(pane) {
       ([left], [right]) => left < right ? -1 : left > right ? 1 : 0
     )
   });
-  const digest3 = createHash34("sha256").update(metadata).digest("hex").slice(0, 16);
+  const digest3 = createHash33("sha256").update(metadata).digest("hex").slice(0, 16);
   const label4 = paneIdentityLabel(pane);
   return `pane-${label4}-${digest3}`;
 }
@@ -106459,12 +106031,12 @@ __export(resolve_exports, {
   resolveWidgetCommand: () => resolveWidgetCommand,
   resolveWidgetSpawn: () => resolveWidgetSpawn
 });
-import { resolve as resolve30, dirname as dirname51 } from "node:path";
-import { existsSync as existsSync40 } from "node:fs";
-import { fileURLToPath as fileURLToPath12 } from "node:url";
+import { resolve as resolve30, dirname as dirname49 } from "node:path";
+import { existsSync as existsSync37 } from "node:fs";
+import { fileURLToPath as fileURLToPath11 } from "node:url";
 function widgetEntryPath(entry) {
   const sibling = resolve30(__dirname3, entry);
-  if (existsSync40(sibling)) return sibling;
+  if (existsSync37(sibling)) return sibling;
   return resolve30(__dirname3, "../packages/daemon/src/widgets", entry);
 }
 function widgetArgs(opts) {
@@ -106520,7 +106092,7 @@ var init_resolve = __esm({
     "use strict";
     init_shell();
     init_compiled();
-    __dirname3 = dirname51(fileURLToPath12(import.meta.url));
+    __dirname3 = dirname49(fileURLToPath11(import.meta.url));
     WIDGET_ENTRY_POINTS = {
       explorer: "explorer/index.tsx",
       changes: "changes/index.tsx",
@@ -106529,7 +106101,7 @@ var init_resolve = __esm({
       config: "config/index.tsx",
       sidebar: "sidebar/index.tsx"
     };
-    REPO_ROOT = existsSync40(resolve30(__dirname3, "explorer/index.tsx")) ? resolve30(__dirname3, "../../../..") : resolve30(__dirname3, "..");
+    REPO_ROOT = existsSync37(resolve30(__dirname3, "explorer/index.tsx")) ? resolve30(__dirname3, "../../../..") : resolve30(__dirname3, "..");
     WIDGET_TYPES = Object.keys(WIDGET_ENTRY_POINTS);
   }
 });
@@ -106544,7 +106116,7 @@ __export(launch_exports, {
 });
 import { resolve as resolve31 } from "node:path";
 import { execSync } from "node:child_process";
-import { createHash as createHash35 } from "node:crypto";
+import { createHash as createHash34 } from "node:crypto";
 function stripWidgetPanes(rows) {
   return rows.map((row) => ({
     ...row,
@@ -106555,7 +106127,7 @@ function sleepMs3(ms) {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 }
 function configHash(config2) {
-  return createHash35("sha256").update(JSON.stringify(config2)).digest("hex").slice(0, 12);
+  return createHash34("sha256").update(JSON.stringify(config2)).digest("hex").slice(0, 12);
 }
 function waitForPaneCommand(targetPane, expectedCommands, {
   attempts = 20,
@@ -106788,6 +106360,499 @@ var init_launch = __esm({
   }
 });
 
+// packages/daemon/src/restart.ts
+var restart_exports = {};
+__export(restart_exports, {
+  restart: () => restart
+});
+import { resolve as resolve32 } from "node:path";
+async function restart(targetDir, { json: json3, attach: attach2 } = {}) {
+  const dir = resolve32(targetDir ?? ".");
+  const { sessionName: session } = await resolveProjectConfigContext(dir);
+  stopSessionMonitor(session);
+  const result2 = killSession(session);
+  if (result2.stopped) {
+    console.log(`Stopped session "${session}"`);
+  }
+  await launch(dir, { json: json3, attach: attach2 });
+}
+var init_restart = __esm({
+  "packages/daemon/src/restart.ts"() {
+    "use strict";
+    init_config_context();
+    init_launch();
+    init_src();
+  }
+});
+
+// packages/daemon/src/lib/yaml-io.ts
+function readConfig(dir) {
+  return readConfigCompatSync(dir);
+}
+function writeConfig(dir, config2) {
+  return writeLaunchProjectionConfig(dir, config2);
+}
+var init_yaml_io = __esm({
+  "packages/daemon/src/lib/yaml-io.ts"() {
+    "use strict";
+    init_resolved_config();
+  }
+});
+
+// packages/daemon/src/lib/templates-dir.ts
+import { existsSync as existsSync38 } from "node:fs";
+import { dirname as dirname50, isAbsolute as isAbsolute34, join as join63 } from "node:path";
+import { fileURLToPath as fileURLToPath12 } from "node:url";
+function templatesDir(here = dirname50(fileURLToPath12(import.meta.url)), env = process.env) {
+  const configured = env.TMUX_IDE_TEMPLATES_DIR;
+  if (configured && isAbsolute34(configured)) return configured;
+  const candidates = [
+    join63(here, "../templates"),
+    // bundled bin/cli.js → package root
+    join63(here, "../../../../templates")
+    // source src/lib → repo root
+  ];
+  return candidates.find((candidate) => existsSync38(candidate)) ?? candidates[0];
+}
+var init_templates_dir = __esm({
+  "packages/daemon/src/lib/templates-dir.ts"() {
+    "use strict";
+  }
+});
+
+// packages/daemon/src/command-center/actions/semantic-multiplexer-actions.ts
+function isSemanticMultiplexerActionName(actionName) {
+  return semanticMultiplexerActionNames.has(actionName);
+}
+var SEMANTIC_MULTIPLEXER_ACTION_NAMES, semanticMultiplexerActionNames;
+var init_semantic_multiplexer_actions = __esm({
+  "packages/daemon/src/command-center/actions/semantic-multiplexer-actions.ts"() {
+    "use strict";
+    SEMANTIC_MULTIPLEXER_ACTION_NAMES = [
+      "workspace.window.split",
+      "workspace.window.kill",
+      "workspace.pane.kill",
+      "workspace.session.kill",
+      "workspace.rename",
+      "workspace.pane.zoom.toggle",
+      "workspace.pane.select",
+      "workspace.pane.send",
+      "workspace.pane.swap",
+      "workspace.pane.resize"
+    ];
+    semanticMultiplexerActionNames = new Set(
+      SEMANTIC_MULTIPLEXER_ACTION_NAMES
+    );
+  }
+});
+
+// packages/daemon/src/command-center/schemas.ts
+import { z as z151 } from "zod";
+var updateTaskSchema, createTaskSchema, savePlanSchema, savePlanContentSchema, sendCommandSchema, createMilestoneSchema, updateMilestoneSchema, updateAssertionSchema, triggerResearchSchema, launchSchema, stopSchema, skillNameRegex, createSkillSchema, updateSkillSchema;
+var init_schemas = __esm({
+  "packages/daemon/src/command-center/schemas.ts"() {
+    "use strict";
+    updateTaskSchema = z151.object({
+      status: z151.enum(["todo", "in-progress", "review", "done"]).optional(),
+      assignee: z151.string().optional(),
+      title: z151.string().optional(),
+      description: z151.string().optional(),
+      priority: z151.number().optional()
+    });
+    createTaskSchema = z151.object({
+      title: z151.string().trim().min(1, "Title is required"),
+      description: z151.string().optional(),
+      priority: z151.number().optional(),
+      goal: z151.string().optional(),
+      tags: z151.array(z151.string()).optional()
+    });
+    savePlanSchema = z151.object({
+      content: z151.string().max(1e6, "Plan content is too large")
+    });
+    savePlanContentSchema = z151.object({
+      content: z151.string().max(1e6, "Plan content is too large")
+    });
+    sendCommandSchema = z151.object({
+      target: z151.string().min(1, "Target pane is required"),
+      message: z151.string().min(1, "Message is required"),
+      noEnter: z151.boolean().optional()
+    });
+    createMilestoneSchema = z151.object({
+      title: z151.string().trim().min(1, "Title is required"),
+      sequence: z151.number().int().positive(),
+      description: z151.string().optional()
+    });
+    updateMilestoneSchema = z151.object({
+      status: z151.enum(["locked", "active", "done", "validating"]).optional(),
+      title: z151.string().optional(),
+      description: z151.string().optional()
+    });
+    updateAssertionSchema = z151.object({
+      status: z151.enum(["pending", "passing", "failing", "blocked"]),
+      evidence: z151.string().optional(),
+      verifiedBy: z151.string().optional()
+    });
+    triggerResearchSchema = z151.object({
+      type: z151.string().trim().min(1, "Research type is required")
+    });
+    launchSchema = z151.object({
+      attach: z151.boolean().optional()
+    }).optional();
+    stopSchema = z151.object({}).optional();
+    skillNameRegex = /^[A-Za-z0-9._ -]+$/;
+    createSkillSchema = z151.object({
+      name: z151.string().trim().min(1, "Skill name is required").regex(
+        skillNameRegex,
+        "Skill name may only contain letters, digits, dot, dash, underscore, or space"
+      ),
+      role: z151.string().trim().optional(),
+      description: z151.string().optional(),
+      specialties: z151.array(z151.string()).optional(),
+      body: z151.string().optional()
+    });
+    updateSkillSchema = z151.object({
+      role: z151.string().trim().optional(),
+      description: z151.string().optional(),
+      specialties: z151.array(z151.string()).optional(),
+      body: z151.string().optional()
+    });
+  }
+});
+
+// packages/daemon/src/lib/terminals-store.ts
+import { createHash as createHash35 } from "node:crypto";
+import { realpathSync as realpathSync28 } from "node:fs";
+import { existsSync as existsSync39, mkdirSync as mkdirSync34, readFileSync as readFileSync39, renameSync as renameSync24, writeFileSync as writeFileSync28 } from "node:fs";
+import { dirname as dirname51, join as join64 } from "node:path";
+function path(dir) {
+  const namespace = resolveRuntimeNamespace();
+  if (namespace.development) {
+    const identity4 = createHash35("sha256").update(realpathSync28(dir)).digest("hex");
+    return runtimeOwnedPath(join64(namespace.stateHome, "projects", identity4, "terminals.json"));
+  }
+  return join64(dir, TERMINALS_FILE);
+}
+function ensureDir(dir) {
+  mkdirSync34(dirname51(path(dir)), { recursive: true });
+}
+function loadTerminals(dir) {
+  const file = path(dir);
+  if (!existsSync39(file)) return [];
+  try {
+    const body = readFileSync39(file, "utf-8");
+    const parsed = JSON.parse(body);
+    if (!parsed.terminals || !Array.isArray(parsed.terminals)) return [];
+    return parsed.terminals.filter((t) => isTerminal(t)).map((t) => ({ ...t }));
+  } catch {
+    return [];
+  }
+}
+function isTerminal(value) {
+  if (!value || typeof value !== "object") return false;
+  const v = value;
+  return typeof v.id === "string" && SAFE_ID.test(v.id) && typeof v.projectId === "string" && typeof v.scopeId === "string" && typeof v.name === "string" && (v.kind === "shell" || v.kind === "setup" || v.kind === "run" || v.kind === "teardown") && typeof v.createdAt === "string" && typeof v.updatedAt === "string";
+}
+function writeAtomic(dir, terminals) {
+  ensureDir(dir);
+  const file = path(dir);
+  const tmp = `${file}.tmp`;
+  writeFileSync28(tmp, JSON.stringify({ terminals }, null, 2) + "\n");
+  renameSync24(tmp, file);
+}
+function upsertTerminal(dir, input) {
+  if (!SAFE_ID.test(input.id)) {
+    throw new Error(`invalid terminal id "${input.id}"`);
+  }
+  const existing = loadTerminals(dir);
+  const idx = existing.findIndex((t) => t.id === input.id);
+  const now = (/* @__PURE__ */ new Date()).toISOString();
+  const next = {
+    id: input.id,
+    projectId: input.projectId,
+    scopeId: input.scopeId,
+    name: input.name,
+    kind: input.kind,
+    createdAt: existing[idx]?.createdAt ?? now,
+    updatedAt: now,
+    ...input.scripted ? { scripted: true } : {}
+  };
+  if (idx === -1) existing.push(next);
+  else existing[idx] = next;
+  writeAtomic(dir, existing);
+  return next;
+}
+function renameTerminal(dir, id2, name) {
+  const all = loadTerminals(dir);
+  const idx = all.findIndex((t) => t.id === id2);
+  if (idx === -1) return null;
+  const trimmed = name.trim();
+  if (!trimmed) throw new Error("name required");
+  const next = {
+    ...all[idx],
+    name: trimmed,
+    updatedAt: (/* @__PURE__ */ new Date()).toISOString()
+  };
+  all[idx] = next;
+  writeAtomic(dir, all);
+  return next;
+}
+function deleteTerminal(dir, id2) {
+  const all = loadTerminals(dir);
+  const next = all.filter((t) => t.id !== id2);
+  if (next.length === all.length) return false;
+  writeAtomic(dir, next);
+  return true;
+}
+var TERMINALS_FILE, SAFE_ID;
+var init_terminals_store = __esm({
+  "packages/daemon/src/lib/terminals-store.ts"() {
+    "use strict";
+    init_runtime_namespace();
+    init_runtime_namespace();
+    TERMINALS_FILE = ".tmux-ide/terminals.json";
+    SAFE_ID = /^[A-Za-z0-9_-]+$/u;
+  }
+});
+
+// packages/daemon/src/lib/auth/auth-service.ts
+var auth_service_exports = {};
+__export(auth_service_exports, {
+  AuthService: () => AuthService
+});
+import * as crypto2 from "node:crypto";
+import { readFileSync as readFileSync40, existsSync as existsSync40 } from "node:fs";
+import { join as join65 } from "node:path";
+import { homedir as homedir8 } from "node:os";
+function base64url(buf) {
+  const b = typeof buf === "string" ? Buffer.from(buf) : buf;
+  return b.toString("base64url");
+}
+function decodeBase64url(str) {
+  return Buffer.from(str, "base64url");
+}
+function signJwt(payload, secret, expiresInSec) {
+  const header = { alg: "HS256", typ: "JWT" };
+  const now = Math.floor(Date.now() / 1e3);
+  const body = { ...payload, iat: now, exp: now + expiresInSec };
+  const segments = [base64url(JSON.stringify(header)), base64url(JSON.stringify(body))];
+  const sigInput = segments.join(".");
+  const sig = crypto2.createHmac("sha256", secret).update(sigInput).digest();
+  segments.push(base64url(sig));
+  return segments.join(".");
+}
+function verifyJwt(token2, secret) {
+  const parts = token2.split(".");
+  if (parts.length !== 3) return { valid: false };
+  const sigInput = parts[0] + "." + parts[1];
+  const expected = crypto2.createHmac("sha256", secret).update(sigInput).digest();
+  const actual = decodeBase64url(parts[2]);
+  if (expected.length !== actual.length || !crypto2.timingSafeEqual(expected, actual)) {
+    return { valid: false };
+  }
+  try {
+    const payload = JSON.parse(decodeBase64url(parts[1]).toString());
+    if (typeof payload.exp === "number" && payload.exp < Math.floor(Date.now() / 1e3)) {
+      return { valid: false };
+    }
+    return { valid: true, payload };
+  } catch {
+    return { valid: false };
+  }
+}
+var TOKEN_EXPIRY_SEC, CHALLENGE_TIMEOUT_MS, AuthService;
+var init_auth_service = __esm({
+  "packages/daemon/src/lib/auth/auth-service.ts"() {
+    "use strict";
+    init_runtime_namespace();
+    init_log();
+    TOKEN_EXPIRY_SEC = 24 * 60 * 60;
+    CHALLENGE_TIMEOUT_MS = 5 * 60 * 1e3;
+    AuthService = class {
+      challenges = /* @__PURE__ */ new Map();
+      jwtSecret;
+      cleanupTimer;
+      constructor(secret) {
+        this.jwtSecret = secret ?? process.env.JWT_SECRET ?? crypto2.randomBytes(64).toString("hex");
+        this.cleanupTimer = setInterval(() => this.cleanupExpiredChallenges(), 6e4);
+      }
+      dispose() {
+        clearInterval(this.cleanupTimer);
+      }
+      cleanupExpiredChallenges() {
+        const now = Date.now();
+        for (const [id2, ch] of this.challenges) {
+          if (now - ch.timestamp > CHALLENGE_TIMEOUT_MS) {
+            this.challenges.delete(id2);
+          }
+        }
+      }
+      // ---- JWT ----------------------------------------------------------------
+      generateToken(userId) {
+        return signJwt({ userId }, this.jwtSecret, TOKEN_EXPIRY_SEC);
+      }
+      verifyToken(token2) {
+        const result2 = verifyJwt(token2, this.jwtSecret);
+        if (!result2.valid) return { valid: false };
+        return { valid: true, userId: result2.payload.userId };
+      }
+      // ---- SSH challenge-response --------------------------------------------
+      createChallenge(userId) {
+        const challengeId = crypto2.randomUUID();
+        const challenge = crypto2.randomBytes(32);
+        this.challenges.set(challengeId, {
+          challengeId,
+          challenge,
+          timestamp: Date.now(),
+          userId
+        });
+        return { challengeId, challenge: challenge.toString("base64") };
+      }
+      async authenticateWithSSHKey(auth) {
+        const challenge = this.challenges.get(auth.challengeId);
+        if (!challenge) {
+          return { success: false, error: "Invalid or expired challenge" };
+        }
+        const sigBuf = Buffer.from(auth.signature, "base64");
+        if (!this.verifySSHSignature(challenge.challenge, sigBuf, auth.publicKey)) {
+          return { success: false, error: "Invalid SSH key signature" };
+        }
+        const authorized = this.checkSSHKeyAuthorization(challenge.userId, auth.publicKey);
+        if (!authorized) {
+          return { success: false, error: "SSH key not authorized for this user" };
+        }
+        this.challenges.delete(auth.challengeId);
+        const token2 = this.generateToken(challenge.userId);
+        return { success: true, userId: challenge.userId, token: token2 };
+      }
+      // ---- SSH helpers -------------------------------------------------------
+      verifySSHSignature(challenge, signature, publicKeyStr) {
+        try {
+          const parts = publicKeyStr.trim().split(" ");
+          if (parts.length < 2) return false;
+          const keyType = parts[0];
+          const keyData = parts[1];
+          if (keyType !== "ssh-ed25519") {
+            logger.warn("auth", `Unsupported key type: ${keyType}`);
+            return false;
+          }
+          if (signature.length !== 64) return false;
+          const sshBuf = Buffer.from(keyData, "base64");
+          let offset = 0;
+          const algLen = sshBuf.readUInt32BE(offset);
+          offset += 4 + algLen;
+          const keyLen = sshBuf.readUInt32BE(offset);
+          offset += 4;
+          if (keyLen !== 32) return false;
+          const rawPub = sshBuf.subarray(offset, offset + 32);
+          const pubKey = crypto2.createPublicKey({
+            key: Buffer.concat([
+              Buffer.from([48, 42]),
+              Buffer.from([48, 5]),
+              Buffer.from([6, 3, 43, 101, 112]),
+              Buffer.from([3, 33, 0]),
+              rawPub
+            ]),
+            format: "der",
+            type: "spki"
+          });
+          return crypto2.verify(null, challenge, pubKey, signature);
+        } catch (err) {
+          logger.error("auth", "SSH signature verification failed", {
+            error: String(err)
+          });
+          return false;
+        }
+      }
+      checkSSHKeyAuthorization(userId, publicKey) {
+        if (resolveRuntimeNamespace().development) return false;
+        try {
+          const home = userId === process.env.USER ? homedir8() : `/home/${userId}`;
+          const authKeysPath = join65(home, ".ssh", "authorized_keys");
+          if (!existsSync40(authKeysPath)) return false;
+          const authorizedKeys = readFileSync40(authKeysPath, "utf-8");
+          const parts = publicKey.trim().split(" ");
+          const keyData = parts.length > 1 ? parts[1] : parts[0];
+          return authorizedKeys.includes(keyData);
+        } catch {
+          return false;
+        }
+      }
+      getCurrentUser() {
+        return process.env.USER ?? process.env.USERNAME ?? "unknown";
+      }
+    };
+  }
+});
+
+// packages/daemon/src/lib/auth/middleware.ts
+function authMiddleware(authService, config2) {
+  return async (c, next) => {
+    if (config2.method === "none") {
+      return next();
+    }
+    const path2 = new URL(c.req.url).pathname;
+    if (path2 === "/health" || path2 === "/healthz" || path2 === "/identity" || path2.startsWith("/api/auth/")) {
+      return next();
+    }
+    const authHeader = c.req.header("Authorization");
+    if (!authHeader?.startsWith("Bearer ")) {
+      return c.json({ error: "Missing or invalid Authorization header" }, 401);
+    }
+    const token2 = authHeader.slice(7);
+    const result2 = authService.verifyToken(token2);
+    if (!result2.valid) {
+      return c.json({ error: "Invalid or expired token" }, 401);
+    }
+    c.set("userId", result2.userId);
+    return next();
+  };
+}
+var init_middleware = __esm({
+  "packages/daemon/src/lib/auth/middleware.ts"() {
+    "use strict";
+  }
+});
+
+// packages/daemon/src/command-center/actions/handlers/app-window-mutate.ts
+async function appWindowMutateHandler(input, context = {}, deps2 = {}) {
+  const authority2 = deps2.authority ?? context.appWindowMutationBackend;
+  if (!authority2) {
+    throw new ActionError({
+      code: "workspace_unavailable",
+      message: "App-window mutation is not available from this daemon."
+    });
+  }
+  if (!context.operationId || !context.daemonInstanceId) {
+    throw new ActionError({
+      code: "bad_request",
+      message: "App-window mutation requires trusted host retry and generation metadata."
+    });
+  }
+  try {
+    return await authority2.mutate({
+      operationId: context.operationId,
+      expectedDaemonInstanceId: context.daemonInstanceId,
+      intent: input
+    });
+  } catch (error) {
+    if (!(error instanceof AppWindowMutationError)) throw error;
+    const actionCode = error.code === "revision_conflict" || error.code === "document_unavailable" ? "workspace_resource_changed" : error.code === "mutation_failed" ? "internal" : error.code;
+    throw new ActionError({
+      code: actionCode,
+      message: error.message,
+      details: error.context,
+      cause: error
+    });
+  }
+}
+var init_app_window_mutate = __esm({
+  "packages/daemon/src/command-center/actions/handlers/app-window-mutate.ts"() {
+    "use strict";
+    init_app_window_mutation2();
+    init_errors3();
+  }
+});
+
 // packages/daemon/src/command-center/actions/handlers/_resolve-project.ts
 function resolveProject2(name, deps2 = {}) {
   const lookup2 = deps2.getProject ?? getProject;
@@ -106986,31 +107051,6 @@ var init_project_stop = __esm({
     init_src();
     init_errors3();
     init_resolve_project();
-  }
-});
-
-// packages/daemon/src/restart.ts
-var restart_exports = {};
-__export(restart_exports, {
-  restart: () => restart
-});
-import { resolve as resolve32 } from "node:path";
-async function restart(targetDir, { json: json3, attach: attach2 } = {}) {
-  const dir = resolve32(targetDir ?? ".");
-  const { sessionName: session } = await resolveProjectConfigContext(dir);
-  stopSessionMonitor(session);
-  const result2 = killSession(session);
-  if (result2.stopped) {
-    console.log(`Stopped session "${session}"`);
-  }
-  await launch(dir, { json: json3, attach: attach2 });
-}
-var init_restart = __esm({
-  "packages/daemon/src/restart.ts"() {
-    "use strict";
-    init_config_context();
-    init_launch();
-    init_src();
   }
 });
 
@@ -112693,8 +112733,6 @@ __export(server_exports2, {
   getCompatibilityMetrics: () => getCompatibilityMetrics,
   getSseMetrics: () => getSseMetrics
 });
-import { execFile as execFile18 } from "node:child_process";
-import { promisify as promisify6 } from "node:util";
 import { existsSync as existsSync44, readdirSync as readdirSync15 } from "node:fs";
 import { basename as basename26 } from "node:path";
 import { Hono as Hono3 } from "hono";
@@ -113738,17 +113776,12 @@ function createApp(options = {}) {
       return c.json({ error: "Failed to write workspace config", detail: message2 }, 500);
     }
   });
-  const execFileAsync3 = promisify6(execFile18);
   app.post("/api/project/:name/restart", async (c) => {
     const name = c.req.param("name");
     const session = lookupSession(name);
     if (typeof session === "string") return sessionMissing(c, session);
     try {
-      await execFileAsync3("tmux-ide", ["restart", "--json"], {
-        cwd: session.dir,
-        timeout: 3e4,
-        env: { ...process.env, TMUX: "" }
-      });
+      await restart(session.dir, { json: false, attach: false });
       return c.json({ ok: true, session: name, status: "restarted" });
     } catch (err) {
       const message2 = err instanceof Error ? err.message : String(err);
@@ -113764,12 +113797,7 @@ function createApp(options = {}) {
       return c.json({ ok: true, session: name, status: "already_running" });
     }
     try {
-      await execFileAsync3("tmux-ide", ["--json"], {
-        cwd: session.dir,
-        timeout: 3e4,
-        env: { ...process.env, TMUX: "" }
-        // Clear TMUX to avoid nesting
-      });
+      await launch(session.dir, { json: false, attach: false });
       return c.json({ ok: true, session: name, status: "launched" });
     } catch (err) {
       const message2 = err instanceof Error ? err.message : String(err);
@@ -114082,6 +114110,8 @@ var init_server2 = __esm({
     init_pane_comms();
     init_send();
     init_src();
+    init_launch();
+    init_restart();
     init_yaml_io();
     init_resolved_config();
     init_config_context();
@@ -114882,6 +114912,7 @@ async function startEmbeddedDaemon(opts) {
 }
 async function startEmbeddedDaemonGeneration(opts) {
   const tmuxServerIntent = resolveTmuxServerIntent();
+  requireDaemonTmuxServer();
   const sessionName = opts.sessionName ?? EMBEDDED_SESSION_NAME;
   const sessionless = opts.sessionName == null;
   const requestedBind = opts.bindHostname ?? opts.hostname ?? DEFAULT_HOSTNAME;
@@ -114955,6 +114986,7 @@ async function startEmbeddedDaemonGeneration(opts) {
     const productVersion = resolveDaemonProductVersion(opts.productVersion);
     saveBundledTmuxChecks(resolveRuntimeNamespace().daemonInfoDir, productVersion);
     const tmuxAuthority = resolveWorkspacePaneTmuxAuthority();
+    useDaemonTmuxServer(tmuxAuthority);
     requireSupportedTmuxVersion(
       execFileSync24(tmuxAuthority.executablePath, ["-V"], { encoding: "utf8", timeout: 3e3 })
     );
@@ -116412,6 +116444,7 @@ var init_daemon_embed = __esm({
     init_tmux_server_session_open();
     init_tmux_server_agent_admission();
     init_tmux_pane_editor_context();
+    init_daemon_tmux_server();
     init_tmux_server_generation_runner();
     init_tmux_server_owner();
     init_embedded_tmux_server_owners();
@@ -117775,7 +117808,7 @@ var init_attach = __esm({
 });
 
 // packages/daemon/src/lib/daemon-service-manager.ts
-import { execFile as execFile19 } from "node:child_process";
+import { execFile as execFile18 } from "node:child_process";
 function createDaemonServiceManager(plan, run = runCommand2) {
   const launchd = plan.manager === "launchd";
   const file = launchd ? "/bin/launchctl" : "systemctl";
@@ -117872,7 +117905,7 @@ var init_daemon_service_manager = __esm({
   "packages/daemon/src/lib/daemon-service-manager.ts"() {
     "use strict";
     runCommand2 = (file, args) => new Promise((resolve47) => {
-      execFile19(
+      execFile18(
         file,
         [...args],
         {
