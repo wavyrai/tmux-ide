@@ -8,7 +8,7 @@ use super::{
     header,
     in_view::InView,
     keys::{self, PermissionKey},
-    model::{self, Answer, Install, Item, Primary, SendKind, ViewModel},
+    model::{self, Answer, Asked, Install, Item, Primary, SendKind, ViewModel},
     not_installed, permission,
     rows::Row,
     style::{self, Button},
@@ -27,8 +27,8 @@ pub(crate) enum Event {
     },
     Stop,
     Resume,
-    /// The answer to the request with this key.
-    Answer(u64, Answer),
+    /// The answer to this request.
+    Answer(Asked, Answer),
     RetryNow,
     CheckAgain,
     OpenAgentSetup,
@@ -275,9 +275,9 @@ impl ChatPane {
         }
     }
 
-    /// The answer to the request with this key, while it is the one waiting.
-    fn answer(&mut self, request: u64, answer: Answer, cx: &mut Context<Self>) {
-        if !self.vm.answers_shown() || self.waiting() != Some(request) {
+    /// The answer to this request, while it is the one waiting.
+    fn answer(&mut self, request: Asked, answer: Answer, cx: &mut Context<Self>) {
+        if !self.vm.answers_shown() || self.waiting().as_ref() != Some(&request) {
             return;
         }
         self.more_open = false;
@@ -285,21 +285,21 @@ impl ChatPane {
         cx.notify();
     }
 
-    fn waiting(&self) -> Option<u64> {
-        self.vm.permission.as_ref().map(|p| p.key)
+    fn waiting(&self) -> Option<Asked> {
+        self.vm.permission.as_ref().map(|p| p.key.clone())
     }
 
     /// The waiting request, if a key may answer it now: its card has been in
     /// view for a moment, and the key is not one held since before. A press
     /// on a card out of view brings it there instead.
-    fn answerable(&mut self, held: bool, cx: &mut Context<Self>) -> Option<u64> {
+    fn answerable(&mut self, held: bool, cx: &mut Context<Self>) -> Option<Asked> {
         let request = self.waiting().filter(|_| !held)?;
-        if !self.in_view.shows(request) {
+        if !self.in_view.shows(&request) {
             self.list.set_follow_mode(FollowMode::Tail);
             cx.notify();
         }
         self.in_view
-            .read(request, cx.background_executor().now())
+            .read(&request, cx.background_executor().now())
             .then_some(request)
     }
 
@@ -369,7 +369,7 @@ impl ChatPane {
         let theme = self.theme(cx);
         let away = self.vm.away().then_some(self.vm.machine.name.as_str());
         let held = self.vm.answers_held();
-        let key = request.key;
+        let key = request.key.clone();
         let this = cx.entity();
         let handlers = permission::Handlers {
             toggle_always: Rc::new({
@@ -392,13 +392,13 @@ impl ChatPane {
                 }
             }),
             answer: Rc::new(move |answer, _, cx| {
-                this.update(cx, |pane, cx| pane.answer(key, answer, cx));
+                this.update(cx, |pane, cx| pane.answer(key.clone(), answer, cx));
             }),
         };
         div()
             .pb(px(12.))
             .relative()
-            .child(self.in_view.card(key))
+            .child(self.in_view.card(request.key.clone()))
             .child(permission::card(
                 permission::Card {
                     permission: &request,

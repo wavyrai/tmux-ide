@@ -269,3 +269,54 @@ fn a_card_that_left_the_screen_starts_its_wait_again(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("cmd-enter");
     assert_eq!(answers(&lane), ["yes"]);
 }
+
+/// Every chat numbers its requests from 1, and a pane can go from one chat to
+/// another. A request with the number of the one before it, in another chat,
+/// is a new one: not answered from the old card, nor before its own was read.
+#[gpui::test]
+fn a_request_in_another_chat_is_another_request(cx: &mut TestAppContext) {
+    let mut open = open(cx, true);
+    live(&mut open);
+    let Open { view, lane, cx, .. } = open;
+    ask(&view, &lane, cx, 3);
+    read(cx);
+    let other = ChatId::try_from("chat_window0002".to_owned()).unwrap();
+    // It is known before the pane is brought up to date.
+    lane.follow(other.clone());
+    {
+        let mut fake = lane.0.borrow_mut();
+        let chat = fake.chats.get_mut(&other).unwrap();
+        chat.items = vec![user(1, "hello"), asks(3, "p3")];
+        chat.status = Some(status("waiting"));
+        chat.link = ChatLink::Live;
+    }
+    view.update(cx, |view, cx| {
+        view.browser_state.chat_panes.insert(
+            "pane-a".into(),
+            ChatBadge {
+                chat_id: other.clone(),
+                harness: ChatHarness::ClaudeCode,
+            },
+        );
+        cx.notify();
+    });
+    draw(cx);
+    cx.simulate_keystrokes("cmd-enter");
+    cx.simulate_keystrokes("cmd-backspace");
+    let allow = cx.debug_bounds("chat-permission-allow").unwrap().center();
+    cx.simulate_click(allow, Modifiers::none());
+    assert!(answers(&lane).is_empty(), "the old chat's card is showing");
+    tick(&view, cx);
+    draw(cx);
+    draw(cx);
+    cx.simulate_keystrokes("cmd-enter");
+    cx.simulate_keystrokes("cmd-backspace");
+    assert!(answers(&lane).is_empty(), "the new card was not read yet");
+    read(cx);
+    cx.simulate_keystrokes("cmd-enter");
+    let sent = lane.0.borrow_mut().sent.pop();
+    assert!(
+        matches!(&sent, Some((chat, ChatCommand::Answer { .. })) if *chat == other),
+        "{sent:?}"
+    );
+}

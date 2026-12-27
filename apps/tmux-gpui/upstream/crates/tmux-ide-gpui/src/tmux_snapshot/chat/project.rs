@@ -2,11 +2,11 @@
 //! kit's [`ViewModel`]. Pure, so tests build it from recorded items.
 use super::diff;
 use crate::chat_kit::model::{
-    self, Agent, AgentKind, Gone, Install, Item, Link, Machine, Missing, Notice, Permission,
+    self, Agent, AgentKind, Asked, Gone, Install, Item, Link, Machine, Missing, Notice, Permission,
     PermissionOption as KitOption, Presence, Step, StepStatus, Turn, ViewModel,
 };
 use herdr_client::tmux_daemon::{
-    ChatHarness, ChatItem, ChatLink, ChatPhase, ChatStatus, LaneState, PermissionItem,
+    ChatHarness, ChatId, ChatItem, ChatLink, ChatPhase, ChatStatus, LaneState, PermissionItem,
     PermissionOptionKind, PermissionState, TitleSource, ToolItem, ToolKind, ToolStatus,
 };
 use std::time::Duration;
@@ -22,6 +22,7 @@ const DETAIL_MAX: usize = 2_000;
 
 /// What the projection reads.
 pub(super) struct Inputs<'a> {
+    pub chat: &'a ChatId,
     pub items: &'a [ChatItem],
     pub status: Option<&'a ChatStatus>,
     pub omitted: u64,
@@ -217,7 +218,7 @@ fn transcript(inputs: &Inputs, agent: &Agent, turn: Turn) -> (Vec<Item>, Option<
             ChatItem::Permission(request) => match &request.state {
                 PermissionState::Pending => {
                     if permission.is_none() {
-                        permission = Some(card(request, agent));
+                        permission = Some(card(inputs.chat, request, agent));
                     }
                 }
                 state => out.push(Item::Notice(Notice::Text(settled(request, state)))),
@@ -282,7 +283,7 @@ fn step(tool: &ToolItem, turn: Turn) -> Step {
     }
 }
 
-fn card(request: &PermissionItem, agent: &Agent) -> Permission {
+fn card(chat: &ChatId, request: &PermissionItem, agent: &Agent) -> Permission {
     let first = |kind| request.options.iter().find(|o| o.kind == kind);
     let main = [
         first(PermissionOptionKind::AllowOnce),
@@ -291,7 +292,10 @@ fn card(request: &PermissionItem, agent: &Agent) -> Permission {
     ];
     let detail: String = request.detail.chars().take(DETAIL_MAX).collect();
     Permission {
-        key: request.key.0,
+        key: Asked {
+            chat: chat.as_str().to_owned(),
+            number: request.key.0,
+        },
         title: format!("{} asks: {}", agent.name, request.title.trim()),
         body: detail,
         context: None,

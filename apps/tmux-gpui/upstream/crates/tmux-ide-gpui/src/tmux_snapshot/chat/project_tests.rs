@@ -38,8 +38,13 @@ fn status(phase: &str) -> ChatStatus {
     .unwrap()
 }
 
+fn this_chat() -> ChatId {
+    ChatId::try_from("chat_projected".to_owned()).unwrap()
+}
+
 fn project(items: &[ChatItem], status: Option<&ChatStatus>, link: ChatLink) -> ViewModel {
     view_model(&Inputs {
+        chat: &this_chat(),
         items,
         status,
         omitted: 0,
@@ -178,6 +183,7 @@ fn a_waiting_permission_shows_its_answers_only_while_live() {
     ];
     for (lane, chat, shown, answers) in cases {
         let vm = view_model(&Inputs {
+            chat: &this_chat(),
             items: &items,
             status: Some(&s),
             omitted: 0,
@@ -416,6 +422,7 @@ fn a_chat_the_daemon_lost_or_left_out_says_so() {
         ))]
     );
     let vm = view_model(&Inputs {
+        chat: &this_chat(),
         items: &[],
         status: None,
         omitted: 3,
