@@ -99,7 +99,7 @@ export async function runUpgradeCli(options: UpgradeCliOptions): Promise<void> {
     } catch (error) {
       result = {
         status: "failed",
-        message: `${(error as Error).message} If the sessions are missing, run: ${retryCommand(work.snapshotPath, work.resumeAgents)}`,
+        message: `${(error as Error).message} If the sessions are missing, run: ${retryCommand(work.snapshotPath, work.server.socketPath, work.resumeAgents)}`,
       };
     }
     console.log(`${new Date().toISOString()} ${result.status}: ${result.message}`);

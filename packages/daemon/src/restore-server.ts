@@ -1,0 +1,133 @@
+/**
+ * Starting the server a restore rebuilds into (#1138). A line in the user's
+ * tmux config can end every session as soon as it exists, so a restore that
+ * kept nothing is done again on a server without that config.
+ *
+ * Every call goes through `runTmux`: the caller chooses the server.
+ */
+import { configureTmuxClientResolver, runTmux } from "@tmux-ide/tmux-bridge";
+import { withBundledTmuxResources } from "./lib/bundled-tmux.ts";
+import { isListableSession } from "./tui/team/sessions.ts";
+import type { RestoreOutcome } from "./restore.ts";
+
+/** A hidden session that keeps the new server running while it is rebuilt. */
+export const HOLD_SESSION = "_tmux-ide-upgrade";
+
+/** Without a shell: two words run as they are, whatever default-command says. */
+const HOLD = ["new-session", "-d", "-s", HOLD_SESSION, "sleep", "600"];
+
+/** Runs `work` with every `runTmux` going to this server, through this tmux. */
+export async function onServer<T>(
+  executable: string,
+  socket: string,
+  work: () => Promise<T>,
+): Promise<T> {
+  const environment = withBundledTmuxResources(executable, process.env);
+  const release = configureTmuxClientResolver(() => ({
+    executable,
+    environment,
+    globalArgs: ["-S", socket],
+  }));
+  try {
+    return await work();
+  } finally {
+    release();
+  }
+}
+
+const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+function sessionNames(): string[] {
+  try {
+    return runTmux(["list-sessions", "-F", "#{session_name}"]).toString().split("\n");
+  } catch {
+    return [];
+  }
+}
+
+/** Whether the server has a session of the user's. */
+export const hasSessions = () => sessionNames().some((name) => name && isListableSession(name));
+
+/** Reads options and hooks; both are needed for {@link configFaults}. */
+export const FAULTS_ARGV = ["show-options", "-g", ";", "show-hooks", "-g"];
+
+/** A hook that runs while sessions are rebuilt, and ends one. */
+const KILLING_HOOK =
+  /^(session-created|window-linked|after-new-session|after-new-window|after-split-window)(?:\[\d+\])? .*\b(kill-server|kill-session)\b/u;
+
+/** PURE: settings that end restored sessions, from {@link FAULTS_ARGV}'s output. */
+export function configFaults(output: string): string[] {
+  return output.split("\n").flatMap((line) => {
+    // keep-last spares a session on its own, and the last one of a group.
+    const unattached = /^destroy-unattached (on|keep-group)$/u.exec(line);
+    if (unattached) return [`destroy-unattached is ${unattached[1]}`];
+    const [, name, command] = KILLING_HOOK.exec(line) ?? [];
+    return command ? [`the hook ${name} runs ${command}`] : [];
+  });
+}
+
+/** Loads the user's config without a session and names what is wrong with it. */
+function faultsOfNewServer(): string[] {
+  try {
+    const output = runTmux(["start-server", ";", ...FAULTS_ARGV]).toString();
+    const command = /^default-command (?!''$|""$)(.+)$/mu.exec(output)?.[1];
+    const faults = configFaults(output);
+    return faults.length || !command ? faults : [`its default-command is ${command}`];
+  } catch {
+    return [];
+  }
+}
+
+/** Ends a server that has only tmux-ide's own hidden sessions, so a new one can start. */
+async function endEmptyServer(): Promise<void> {
+  for (let tries = 0; tries < 20; tries += 1) {
+    const names = sessionNames().filter(Boolean);
+    if (names.some((name) => !name.startsWith("_tmux-ide"))) return;
+    try {
+      // Refused when none runs; that is what this waits for.
+      runTmux(["kill-server"]);
+    } catch {
+      return;
+    }
+    await pause(100);
+  }
+}
+
+/** Starts a server, runs `restore` on it, and waits for sessions that end at once. */
+export async function restoreOnServer(
+  restore: () => Promise<RestoreOutcome>,
+  { userConfig }: { userConfig: boolean },
+): Promise<RestoreOutcome> {
+  if (!userConfig) await endEmptyServer();
+  try {
+    // Explicitly, so a binary that can't start one throws here instead of
+    // failing each session one by one.
+    runTmux([...(userConfig ? [] : ["-f", "/dev/null"]), ...HOLD]);
+    return await restore();
+  } finally {
+    try {
+      runTmux(["kill-session", "-t", `=${HOLD_SESSION}`]);
+    } catch {
+      // Never started, or already gone.
+    }
+    await pause(1_000);
+  }
+}
+
+/** What to tell when the sessions came back without the user's config. */
+function configNote(faults: readonly string[]): string {
+  const why = faults.length ? `: ${faults.join("; ")}` : "";
+  return `Your tmux config is not loaded, because with it the new server kept none of your sessions${why}. Correct it before you load it again with \`tmux source-file\`.`;
+}
+
+/**
+ * Restores on a server without the user's config, after one with it kept
+ * nothing. The note says so, and why; it is null when this kept nothing either.
+ */
+export async function restoreWithoutConfig(
+  restore: () => Promise<RestoreOutcome>,
+): Promise<{ outcome: RestoreOutcome; note: string | null }> {
+  const faults = faultsOfNewServer();
+  const outcome = await restoreOnServer(restore, { userConfig: false });
+  return { outcome, note: hasSessions() ? configNote(faults) : null };
+}

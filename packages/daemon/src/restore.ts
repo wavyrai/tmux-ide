@@ -23,6 +23,8 @@
  * are PURE (unit-tested); {@link restore} is the thin io wrapper that reads the
  * snapshot + registry + live tmux + config, then executes the plan.
  */
+import { mkdirSync } from "node:fs";
+import { dirname } from "node:path";
 import { runTmux } from "@tmux-ide/tmux-bridge";
 import { appConfigPath, loadAppConfig, parseAppConfig } from "./lib/app-config.ts";
 import { IdeError } from "./lib/errors.ts";
@@ -32,6 +34,8 @@ import { watchForAppArgv } from "./lib/chrome-updater-owner.ts";
 import { adoptSession } from "./tui/chrome/statusline.ts";
 import { startUpdaterIfNeeded } from "./tui/chrome/updater.ts";
 import { textLayout } from "./tmux-upgrade/layout.ts";
+import { hasSessions, onServer, restoreWithoutConfig } from "./restore-server.ts";
+import { ordinaryTargetSocket, resolveTmuxExecutable } from "./lib/tmux-client-execution.ts";
 import {
   readSnapshot,
   type FleetSnapshot,
@@ -221,6 +225,8 @@ interface RebuildOptions {
   runCommands: boolean;
   /** Relaunch resumable agent panes as `claude --resume <id>` (`--resume-agents`). */
   resumeAgents: boolean;
+  /** Conversations opened so far: a window linked into two sessions is listed twice. */
+  opened: Set<string>;
 }
 
 /** What one raw rebuild did. A problem names a window and what it misses. */
@@ -286,6 +292,21 @@ function rebuildSession(session: SessionSnapshot, opts: RebuildOptions): Rebuilt
   return rebuilt;
 }
 
+/** A session that shares the windows of `leader`, which is there already. */
+function joinGroup(session: SessionSnapshot, leader: string): Rebuilt {
+  const rebuilt: Rebuilt = { resumed: [], problems: [] };
+  runTmux(["new-session", "-d", "-s", session.name, "-t", `=${leader}`]);
+  try {
+    // By place: the numbers can differ from the snapshot's (base-index, gaps).
+    const ids = tmuxCapture(["list-windows", "-t", `=${session.name}`, "-F", "#{window_id}"]);
+    const active = ids.split("\n")[session.windows.findIndex((window) => window.active)];
+    if (active) runTmux(["select-window", "-t", `=${session.name}:${active}`]);
+  } catch (error) {
+    rebuilt.problems.push(`session ${session.name} shows another window (${reason(error)})`);
+  }
+  return rebuilt;
+}
+
 /**
  * Panes, layout, name, titles and commands of one window that has its first pane.
  *
@@ -298,7 +319,7 @@ function rebuildWindow(
   window: WindowSnapshot,
   windowId: string,
   windowCwd: string,
-  { runCommands, resumeAgents }: RebuildOptions,
+  { runCommands, resumeAgents, opened }: RebuildOptions,
   { resumed, problems }: Rebuilt,
 ): void {
   const label = `window ${session.name}:${window.index}`;
@@ -340,7 +361,9 @@ function rebuildWindow(
       // Resume the agent conversation if eligible; that takes precedence over
       // the recorded-command replay so a pane is never sent two commands.
       const resumeCmd = paneResumeCommand(pane, { resumeAgents });
+      if (resumeCmd && opened.has(resumeCmd)) return;
       if (resumeCmd) {
+        opened.add(resumeCmd);
         runTmux(["send-keys", "-t", paneId, "-l", "--", resumeCmd]);
         runTmux(["send-keys", "-t", paneId, "Enter"]);
         resumed.push(pane.title || paneId);
@@ -421,6 +444,10 @@ export interface RestoreOptions {
   snapshotOnly?: boolean;
   /** OR `resumeAgents` with the config default (default true). The upgrade passes false. */
   resumeFromConfig?: boolean;
+  /** Runs before each session; what it throws ends the restore. */
+  checkpoint?: () => Promise<void>;
+  /** Restore on this server, not the one an ordinary tmux command reaches; implies `snapshotOnly`. */
+  socket?: string;
 }
 
 /** What one restore run did. A session that is missing or incomplete is in `failed`. */
@@ -450,15 +477,44 @@ interface ResumedSession {
  * conversations via `claude --resume <id>`.
  */
 export async function restore(options: RestoreOptions = {}): Promise<void> {
-  const { json = false, dryRun = false } = options;
-  const outcome = await restoreFleet(options);
+  const { json = false, dryRun = false, socket } = options;
+  const { outcome, note } = socket
+    ? await pinned(socket, () => restoreKeeping(options))
+    : await restoreKeeping(options);
   reportPlan(outcome.plan, outcome.snapshot, { ...outcome, json, dryRun });
+  if (note) console.error(note);
   if (outcome.failed.length) {
     throw new IdeError(`could not fully rebuild ${outcome.failed.join(", ")}`, {
       code: "RESTORE_FAILED",
       exitCode: 1,
     });
   }
+}
+
+/** Runs `work` on this server with tmux-ide's own client, also after a reboot took the folder. */
+function pinned<T>(socket: string, work: () => Promise<T>): Promise<T> {
+  mkdirSync(dirname(socket), { recursive: true, mode: 0o700 });
+  return onServer(resolveTmuxExecutable(), socket, work);
+}
+
+/** Restores; when the new server kept nothing, once more without the user's tmux config. */
+async function restoreKeeping(
+  options: RestoreOptions,
+): Promise<{ outcome: RestoreOutcome; note: string | null }> {
+  const startsServer = !options.dryRun && liveSessions().length === 0;
+  const fleet = () => restoreFleet(options);
+  if (!startsServer) return { outcome: await fleet(), note: null };
+  // Pinned: an ordinary client turns to the PATH's tmux once a server answered,
+  // and would start that one after a config ended the first.
+  const socket =
+    options.socket ?? (process.env.TMUX?.split(",")[0] || ordinaryTargetSocket(process.env)!);
+  return pinned(socket, async () => {
+    const outcome = await fleet();
+    if (!outcome.snapshot.sessions.length) return { outcome, note: null };
+    // A shell that can't start ends its session a moment later.
+    await new Promise((resolve) => setTimeout(resolve, 1_000));
+    return hasSessions() ? { outcome, note: null } : restoreWithoutConfig(fleet);
+  });
 }
 
 /**
@@ -471,8 +527,11 @@ export async function restoreFleet({
   runCommands = false,
   resumeAgents = false,
   from,
-  snapshotOnly = false,
+  socket,
+  // A project's own launch can't be sent to a chosen server.
+  snapshotOnly = Boolean(socket),
   resumeFromConfig = true,
+  checkpoint,
 }: RestoreOptions = {}): Promise<RestoreOutcome> {
   const snapshot = readSnapshot(from);
   if (!snapshot) {
@@ -506,10 +565,22 @@ export async function restoreFleet({
   const recordResumed = (session: string, panes: string[]) => {
     if (panes.length) outcome.resumed.push({ session, panes });
   };
+  // The first session of each group that is there; the others share its windows.
+  const leaders = new Map<string, string>();
+  const lead = ({ name, group }: SessionSnapshot) => {
+    if (group && !leaders.has(group)) leaders.set(group, name);
+  };
+  for (const action of plan.actions)
+    if (action.kind === "skip") lead(snapshot.sessions.find((s) => s.name === action.session)!);
+  const opened = new Set<string>();
   const rebuild = (session: SessionSnapshot) => {
     let rebuilt: Rebuilt;
+    const leader = session.group && leaders.get(session.group);
     try {
-      rebuilt = rebuildSession(session, { runCommands, resumeAgents: resume });
+      rebuilt = leader
+        ? joinGroup(session, leader)
+        : rebuildSession(session, { runCommands, resumeAgents: resume, opened });
+      lead(session);
     } catch (error) {
       outcome.failed.push(session.name);
       outcome.problems.push(`session ${session.name} is missing (${reason(error)})`);
@@ -521,6 +592,7 @@ export async function restoreFleet({
     (rebuilt.problems.length ? outcome.failed : outcome.restored).push(session.name);
   };
   for (const action of plan.actions) {
+    await checkpoint?.();
     if (action.kind === "skip") continue;
     if (action.kind === "launch") {
       const ok = await launchProject(action.dir, json);

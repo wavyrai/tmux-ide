@@ -18,11 +18,18 @@ import {
   writeSync,
 } from "node:fs";
 import { hostname, tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { z } from "zod";
-import { configureTmuxClientResolver } from "@tmux-ide/tmux-bridge";
 import { restoreFleet } from "../restore.ts";
+import {
+  configFaults,
+  FAULTS_ARGV,
+  HOLD_SESSION,
+  onServer,
+  restoreOnServer,
+  restoreWithoutConfig,
+} from "../restore-server.ts";
 import {
   collectFleetSnapshot,
   readSnapshot,
@@ -36,16 +43,10 @@ import { isListableSession } from "../tui/team/sessions.ts";
 import { resolveBundledTmux, withBundledTmuxResources } from "../lib/bundled-tmux.ts";
 import { IdeError } from "../lib/errors.ts";
 import { resolveRuntimeNamespace } from "../lib/runtime-namespace.ts";
-import {
-  nativeCommands,
-  type ServerFeatures,
-  type TmuxProbe,
-} from "../lib/tmux-server-features.ts";
+import { nativeCommands, type TmuxProbe } from "../lib/tmux-server-features.ts";
 import { COVERAGE_PANE_FORMAT, REHEARSAL_PANE_FORMAT, rehearsalProblems } from "./plan.ts";
-import type { RestoreCounts, ServerFacts, UpgradeIo, UpgradeResult, WorkerState } from "./run.ts";
-
-/** A hidden session that starts the new server before restore rebuilds into it. */
-export const UPGRADE_HOLD_SESSION = "_tmux-ide-upgrade";
+import { takeUpgradeLock } from "./lock.ts";
+import type { ServerFacts, UpgradeIo, UpgradeResult, WorkerState } from "./run.ts";
 
 /** Which server the command targets, as the user named it. */
 export interface UpgradeTarget {
@@ -68,7 +69,7 @@ export function targetSocket(
       exitCode: 2,
     });
   const directory = join(environment.TMUX_TMPDIR || "/tmp", `tmux-${process.getuid?.() ?? 0}`);
-  if (target.socketPath) return target.socketPath;
+  if (target.socketPath) return resolve(target.socketPath);
   if (target.socketName) return join(directory, target.socketName);
   const envPath = environment.TMUX_IDE_TMUX_SOCKET_PATH?.trim();
   if (envPath) return envPath;
@@ -226,16 +227,18 @@ export function answerIsYes(answer: string | null): boolean {
   return answer !== null && /^y(es)?$/iu.test(answer.trim());
 }
 
-/** Write a new file, fsync it and its folder. Never overwrites. */
+/** Write a file whole, fsync it and its folder; an earlier one stays until then. */
 function writeDurably(path: string, text: string): void {
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-  const fd = openSync(path, "wx", 0o600);
+  const temporary = `${path}.${process.pid}.tmp`;
+  const fd = openSync(temporary, "w", 0o600);
   try {
     writeSync(fd, text);
     fsyncSync(fd);
   } finally {
     closeSync(fd);
   }
+  renameSync(temporary, path);
   try {
     const dir = openSync(dirname(path), "r");
     try {
@@ -248,10 +251,19 @@ function writeDurably(path: string, text: string): void {
   }
 }
 
-/** `~/.tmux-ide/upgrades/<timestamp>`, unique per run. */
+/** Makes `~/.tmux-ide/upgrades/<timestamp>`; a run that finds it taken gets the next millisecond. */
 export function newUpgradeDirectory(now: Date = new Date()): string {
-  const stamp = now.toISOString().replace(/[:.]/gu, "-");
-  return join(resolveRuntimeNamespace().stateHome, "upgrades", stamp);
+  const upgrades = join(resolveRuntimeNamespace().stateHome, "upgrades");
+  mkdirSync(upgrades, { recursive: true, mode: 0o700 });
+  for (let at = now.getTime(); ; at += 1) {
+    const directory = join(upgrades, new Date(at).toISOString().replace(/[:.]/gu, "-"));
+    try {
+      mkdirSync(directory, { mode: 0o700 });
+      return directory;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    }
+  }
 }
 
 const ServerIdentitySchemaZ = z
@@ -321,27 +333,48 @@ function processAlive(pid: number): boolean {
   }
 }
 
-/** Every session from the snapshot, with each tmux call going to `client` on `socket`. */
-async function restoreInto(
+const SIGNALS = { SIGHUP: 129, SIGINT: 130, SIGTERM: 143 } as const;
+
+/**
+ * Runs `work` with a private server's socket in a temporary folder, and ends
+ * that server and removes the folder whatever happens. A signal that would end
+ * this process ends the work first, at its next `checkpoint`.
+ */
+async function withScratchServer<T>(
   client: string,
-  socket: string,
-  options: { from: string; resumeAgents: boolean },
-): Promise<RestoreCounts> {
-  const environment = withBundledTmuxResources(client, process.env);
-  const release = configureTmuxClientResolver(() => ({
-    executable: client,
-    environment,
-    globalArgs: ["-S", socket],
-  }));
+  prefix: string,
+  work: (scratch: {
+    folder: string;
+    socket: string;
+    checkpoint: () => Promise<void>;
+  }) => Promise<T>,
+): Promise<T> {
+  let exitCode = 0;
+  const handlers = (Object.keys(SIGNALS) as (keyof typeof SIGNALS)[])
+    // The background worker ignores some on purpose.
+    .filter((signal) => process.listenerCount(signal) === 0)
+    .map((signal) => [signal, () => void (exitCode ||= SIGNALS[signal])] as const);
+  for (const [signal, handler] of handlers) process.on(signal, handler);
+  // Signals arrive between turns of the event loop, and tmux calls block it.
+  const turn = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+  const checkpoint = async () => {
+    await turn();
+    if (exitCode) throw new Error("interrupted");
+  };
+  const folder = mkdtempSync(join(tmpdir(), prefix));
+  const socket = join(folder, "s");
   try {
-    const { restored, failed, problems } = await restoreFleet({
-      ...options,
-      snapshotOnly: true,
-      resumeFromConfig: false,
-    });
-    return { restored, failed, problems };
+    return await work({ folder, socket, checkpoint });
   } finally {
-    release();
+    try {
+      tmux(client, socket, ["kill-server"]);
+    } catch {
+      // Never started, or already gone.
+    }
+    rmSync(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    await turn();
+    for (const [signal, handler] of handlers) process.off(signal, handler);
+    if (exitCode) process.exit(exitCode);
   }
 }
 
@@ -412,30 +445,41 @@ export function createUpgradeIo(options: UpgradeIoOptions): UpgradeIo {
       const answer = nativeCommands(probe);
       return answer === "no-server" ? "unknown" : answer;
     },
-    scratchFeatures(client): ServerFeatures {
-      const scratch = mkdtempSync(join(tmpdir(), "tmi-upgrade-"));
-      const at = join(scratch, "s");
-      const run = (args: readonly string[]) =>
-        execFileSync(client, ["-S", at, "-f", "/dev/null", ...args], {
-          encoding: "utf8",
-          stdio: ["ignore", "pipe", "pipe"],
-          timeout: 5000,
-          env: withBundledTmuxResources(client, process.env),
-        });
-      try {
-        run(["new-session", "-d", "-s", "probe"]);
-        const answer = nativeCommands(run);
-        return answer === "no-server" ? "unknown" : answer;
-      } catch {
-        return "unknown";
-      } finally {
+    scratchFeatures: (client) =>
+      withScratchServer(client, "tmi-upgrade-", async ({ socket: at }) => {
         try {
-          run(["kill-server"]);
+          // No config and no shell: neither may run anything of the user's.
+          tmux(client, at, ["-f", "/dev/null", "new-session", "-d", "-s", "probe", "sleep", "600"]);
+          const answer = nativeCommands((args) => tmux(client, at, args));
+          return answer === "no-server" ? "unknown" : answer;
         } catch {
-          // Already gone.
+          return "unknown";
         }
-        rmSync(scratch, { recursive: true, force: true });
+      }),
+    configFaults(client, at) {
+      try {
+        return configFaults(tmux(client, at, FAULTS_ARGV));
+      } catch {
+        // An older tmux without hooks: the restore itself will show it.
+        return [];
       }
+    },
+    lock(at) {
+      let lock: ReturnType<typeof takeUpgradeLock>;
+      try {
+        lock = takeUpgradeLock(resolveRuntimeNamespace().stateHome, at);
+      } catch (error) {
+        throw new IdeError(
+          `The upgrade's lock could not be written: ${(error as Error).message}. Nothing was stopped.`,
+          { code: "UPGRADE_LOCK", exitCode: 1 },
+        );
+      }
+      if ("heldBy" in lock)
+        throw new IdeError(
+          `Another upgrade of this server is running (process ${lock.heldBy}). Nothing was stopped by this one.`,
+          { code: "UPGRADE_RUNNING", exitCode: 1 },
+        );
+      return lock;
     },
     endingPanes(client, at) {
       const table = readProcessTable();
@@ -589,46 +633,56 @@ export function createUpgradeIo(options: UpgradeIoOptions): UpgradeIo {
     async rehearse({ client, snapshotPath }) {
       const snapshot = readSnapshot(snapshotPath);
       if (!snapshot) return ["the snapshot can't be read"];
-      const scratch = mkdtempSync(join(tmpdir(), "tmi-rehearse-"));
-      const at = join(scratch, "s");
-      try {
-        // Unadopted, so the trial starts no updater and draws no status bar.
-        const copy = join(scratch, "snapshot.json");
-        const sessions = snapshot.sessions.map((session) => ({ ...session, adopted: false }));
-        writeFileSync(copy, JSON.stringify({ ...snapshot, sessions }), { mode: 0o600 });
-        // No user config, and no shells: neither may run anything of the user's twice.
-        const idle = "exec sleep 600";
-        const start = ["-f", "/dev/null", "new-session", "-d", "-s", UPGRADE_HOLD_SESSION, idle];
-        tmux(client, at, [...start, ";", "set-option", "-g", "default-command", idle]);
-        const outcome = await restoreInto(client, at, { from: copy, resumeAgents: false });
-        const listing = tmux(client, at, ["list-panes", "-a", "-F", REHEARSAL_PANE_FORMAT]);
-        return outcome.problems.length
-          ? outcome.problems
-          : rehearsalProblems(snapshot, listing.split("\n").filter(Boolean));
-      } catch (error) {
-        return [stderrOf(error).trim().split("\n")[0] || "the trial server failed"];
-      } finally {
-        try {
-          tmux(client, at, ["kill-server"]);
-        } catch {
-          // Never started, or already gone.
-        }
-        rmSync(scratch, { recursive: true, force: true });
-      }
+      return withScratchServer(
+        client,
+        "tmi-rehearse-",
+        async ({ folder, socket: at, checkpoint }) => {
+          try {
+            // Unadopted, so the trial starts no updater and draws no status bar.
+            const copy = join(folder, "snapshot.json");
+            const sessions = snapshot.sessions.map((session) => ({ ...session, adopted: false }));
+            writeFileSync(copy, JSON.stringify({ ...snapshot, sessions }), { mode: 0o600 });
+            // No user config, and no shell of the user's: neither may run anything
+            // twice. The first pane has none; tmux runs the others' command in sh.
+            tmux(client, at, [
+              ...["-f", "/dev/null", "new-session", "-d", "-s", HOLD_SESSION, "sleep", "600", ";"],
+              ...["set-option", "-g", "default-shell", "/bin/sh", ";"],
+              ...["set-option", "-g", "default-command", "exec sleep 600"],
+            ]);
+            const outcome = await onServer(client, at, () =>
+              restoreFleet({
+                from: copy,
+                snapshotOnly: true,
+                resumeAgents: false,
+                resumeFromConfig: false,
+                checkpoint,
+              }),
+            );
+            const listing = tmux(client, at, ["list-panes", "-a", "-F", REHEARSAL_PANE_FORMAT]);
+            return outcome.problems.length
+              ? outcome.problems
+              : rehearsalProblems(snapshot, listing.split("\n").filter(Boolean));
+          } catch (error) {
+            return [stderrOf(error).trim().split("\n")[0] || "the trial server failed"];
+          }
+        },
+      );
     },
-    async restore({ client, socket: at, snapshotPath, resumeAgents }) {
-      try {
-        // Start the server explicitly, so a binary that can't start one throws here
-        // instead of failing each session one by one.
-        tmux(client, at, ["new-session", "-d", "-s", UPGRADE_HOLD_SESSION]);
-        return await restoreInto(client, at, { from: snapshotPath, resumeAgents });
-      } finally {
-        try {
-          tmux(client, at, ["kill-session", "-t", `=${UPGRADE_HOLD_SESSION}`]);
-        } catch {
-          // Never started, or already gone.
-        }
-      }
+    async restore({ client, socket: at, snapshotPath, resumeAgents, userConfig }) {
+      const restore = () =>
+        restoreFleet({
+          from: snapshotPath,
+          snapshotOnly: true,
+          resumeAgents,
+          resumeFromConfig: false,
+        });
+      const { outcome, note } = await onServer(client, at, async () =>
+        userConfig
+          ? { outcome: await restoreOnServer(restore, { userConfig }), note: null }
+          : await restoreWithoutConfig(restore),
+      );
+      const { restored, failed, problems } = outcome;
+      return { restored, failed, problems, note };
     },
     print,
     nowSec: () => Math.floor(Date.now() / 1000),

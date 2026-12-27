@@ -12,11 +12,13 @@
 import { IdeError } from "../lib/errors.ts";
 import type { FleetSnapshot } from "../tui/chrome/snapshot.ts";
 import type { ServerFeatures } from "../lib/tmux-server-features.ts";
+import type { UpgradeLock } from "./lock.ts";
 import {
   atRisk,
   buildUpgradePlan,
   confirmation,
   coverage,
+  newSince,
   renderPlan,
   sameShape,
   type EndingPane,
@@ -43,12 +45,16 @@ export interface UpgradeIo {
   identify(client: string): ServerFacts | null;
   features(client: string, socket: string): ServerFeatures;
   /** Start a throwaway server from `client` on a private socket and probe it. */
-  scratchFeatures(client: string): ServerFeatures;
+  scratchFeatures(client: string): Promise<ServerFeatures>;
+  /** Settings of the running server that would end every session on a new one. */
+  configFaults(client: string, socket: string): string[];
+  /** One upgrade per server at a time; throws when another one runs. */
+  lock(socket: string): UpgradeLock;
   listPanes(client: string, socket: string): string[];
   /** Panes of sessions the snapshot skips (`_…`, `zz-…`), with what they run. */
   endingPanes(client: string, socket: string): EndingPane[];
   collect(client: string, socket: string): FleetSnapshot;
-  /** Write the snapshot to a new file of its own (fsync'd); returns its path. */
+  /** Write the snapshot to this run's own file (fsync'd), in place of an earlier one; returns its path. */
   saveSnapshot(snapshot: FleetSnapshot): string;
   loadSnapshot(path: string): FleetSnapshot | null;
   /** The `session:window.pane` this process runs in on that server, by process ancestry. */
@@ -75,6 +81,8 @@ export interface UpgradeIo {
     socket: string;
     snapshotPath: string;
     resumeAgents: boolean;
+    /** False: on a server that did not load the user's tmux config. */
+    userConfig: boolean;
   }): Promise<RestoreCounts>;
   print(text: string): void;
   nowSec(): number;
@@ -86,6 +94,8 @@ export interface RestoreCounts {
   failed: string[];
   /** What each of those misses. */
   problems: string[];
+  /** Restored without the user's config: that it is not loaded, and why. */
+  note?: string | null;
 }
 
 export interface WorkerHandle {
@@ -119,9 +129,12 @@ export interface UpgradeResult {
   failed?: string[];
 }
 
-/** The line that rebuilds the sessions by hand from a pinned snapshot. */
-export const retryCommand = (snapshotPath: string, resumeAgents: boolean) =>
-  `tmux-ide restore --from ${snapshotPath}${resumeAgents ? " --resume-agents" : ""}`;
+const quoted = (path: string) =>
+  /^[\w@%+=:,./-]+$/u.test(path) ? path : `'${path.replaceAll("'", "'\\''")}'`;
+
+/** The line that rebuilds the sessions by hand, from this snapshot and on this server. */
+export const retryCommand = (snapshotPath: string, socketPath: string, resumeAgents: boolean) =>
+  `tmux-ide restore --from ${quoted(snapshotPath)} --socket-path ${quoted(socketPath)}${resumeAgents ? " --resume-agents" : ""}`;
 
 const nothingChanged = (message: string, code: string) =>
   new IdeError(`${message} Nothing was stopped.`, { code, exitCode: 1 });
@@ -183,32 +196,67 @@ export async function upgradeServer(
       status: "already-full",
       message: `${server.host} (${server.socketPath}) already runs tmux-ide's own tmux.`,
     };
-  const scratch = io.scratchFeatures(client);
+  const faults = io.configFaults(client, facts.socketPath);
+  if (faults.length)
+    throw nothingChanged(
+      `Your tmux settings would end every session on the new server: ${faults.join("; ")}. Take that out of your tmux config and out of the running server (\`tmux set -gu OPTION\`, \`tmux set-hook -gu HOOK\`), then try again.`,
+      "CONFIG_ENDS_SESSIONS",
+    );
+  const scratch = await io.scratchFeatures(client);
   if (scratch !== "full")
     throw nothingChanged(
       `A scratch server from the bundled tmux reports "${scratch}", not full features.`,
       "BUNDLE_NOT_FULL",
     );
 
+  // A preview ends nothing, so it may run beside an upgrade.
+  const lock = options.dryRun || (options.json && !options.yes) ? null : io.lock(facts.socketPath);
+  try {
+    return await askAndStart(io, options, { server, bundled, lock });
+  } finally {
+    lock?.release();
+  }
+}
+
+async function askAndStart(
+  io: UpgradeIo,
+  options: UpgradeOptions,
+  {
+    server,
+    bundled,
+    lock,
+  }: {
+    server: ServerIdentity;
+    bundled: { executable: string; version: string };
+    lock: UpgradeLock | null;
+  },
+): Promise<UpgradeResult> {
+  const client = bundled.executable;
+  const { resumeAgents } = options;
+  const selfPane = io.ownPane(client, server.socketPath);
+  const look = () => {
+    const { snapshot, path, notRestored } = pinnedSnapshot(io, client, server.socketPath);
+    return buildUpgradePlan({
+      server,
+      bundled,
+      snapshot,
+      snapshotPath: path,
+      notRestored,
+      ending: io.endingPanes(client, server.socketPath),
+      selfPane,
+      resumeAgents,
+      nowSec: io.nowSec(),
+    });
+  };
+  let plan = look();
   for (let attempt = 0; ; attempt++) {
-    const pinned = pinnedSnapshot(io, client, server.socketPath);
-    const missing = await io.rehearse({ client, snapshotPath: pinned.path });
+    const { snapshotPath } = plan;
+    const missing = await io.rehearse({ client, snapshotPath });
     if (missing.length)
       throw nothingChanged(
         `${rehearsalFailure(bundled.version, missing)} This server (tmux ${server.version}) keeps running as it is.`,
         "REBUILD_REHEARSAL",
       );
-    const plan = buildUpgradePlan({
-      server,
-      bundled,
-      snapshot: pinned.snapshot,
-      snapshotPath: pinned.path,
-      notRestored: pinned.notRestored,
-      ending: io.endingPanes(client, server.socketPath),
-      selfPane: io.ownPane(client, server.socketPath),
-      resumeAgents: options.resumeAgents,
-      nowSec: io.nowSec(),
-    });
     const decision = confirmation({ ...options, risk: atRisk(plan) });
     if (decision.kind === "preview") return { status: "preview", message: renderPlan(plan), plan };
     if (decision.kind === "refuse") {
@@ -220,28 +268,25 @@ export async function upgradeServer(
       if (!(await io.confirm("Restart the server and restore? [y/N] ")))
         return { status: "declined", message: "Nothing was stopped.", plan };
     }
-    // The server may have changed while the question was open.
-    if (!coverage(pinned.snapshot, io.listPanes(client, server.socketPath)).ok) {
+    // The question can stay open for hours: what is restored is what runs now.
+    const now = look();
+    const changes = options.yes && options.endRunningAgents ? [] : newSince(plan, now, selfPane);
+    plan = now;
+    if (changes.length) {
       if (attempt >= 2)
         throw nothingChanged(
           "The server keeps changing; try again in a moment.",
           "SERVER_CHANGING",
         );
-      io.print("The server changed since the snapshot. Taking a new one.");
+      io.print(`The server changed since the snapshot: ${changes.join("; ")}. Taking a new one.`);
       continue;
     }
-    const work: WorkerState = {
-      server,
-      client,
-      snapshotPath: pinned.path,
-      resumeAgents: options.resumeAgents,
-    };
+    const retry = retryCommand(snapshotPath, server.socketPath, resumeAgents);
     // Before anything is ended, in every mode: where the snapshot is and how to use it.
-    io.print(
-      `Snapshot saved: ${pinned.path}\nIf the sessions do not come back, run: ${retryCommand(pinned.path, options.resumeAgents)}`,
-    );
+    io.print(`Snapshot saved: ${snapshotPath}\nIf the sessions do not come back, run: ${retry}`);
     const inside = io.insideTarget(client, server.socketPath);
-    const worker = io.startWorker(work);
+    const worker = io.startWorker({ server, client, snapshotPath, resumeAgents });
+    lock?.share(worker.pid);
     io.print(`The restart runs in the background. Log: ${worker.log}`);
     if (inside)
       return {
@@ -253,7 +298,7 @@ export async function upgradeServer(
     if (!result)
       return {
         status: "failed",
-        message: `The background restart did not report back. Read ${worker.log}. If the sessions are missing, run: ${retryCommand(pinned.path, options.resumeAgents)}`,
+        message: `The background restart did not report back. Read ${worker.log}. If the sessions are missing, run: ${retry}`,
         plan,
       };
     return { ...result, plan };
@@ -287,7 +332,7 @@ async function stopAndRestore(
   snapshot: FleetSnapshot,
 ): Promise<UpgradeResult> {
   const { server, client, snapshotPath, resumeAgents } = work;
-  const retry = `Snapshot: ${snapshotPath}. Retry with: ${retryCommand(snapshotPath, resumeAgents)}`;
+  const retry = `Snapshot: ${snapshotPath}. Retry with: ${retryCommand(snapshotPath, server.socketPath, resumeAgents)}`;
   try {
     io.kill(client, server);
   } catch (error) {
@@ -307,51 +352,72 @@ async function stopAndRestore(
       };
     io.print(`Another server (pid ${now.pid}) now answers on the socket; restoring into it.`);
   }
-  const input = { socket: server.socketPath, snapshotPath, resumeAgents };
-  let outcome: RestoreCounts;
-  try {
-    outcome = await io.restore({ ...input, client });
-  } catch (error) {
-    if (!server.executable)
-      return {
-        status: "failed",
-        message: `tmux-ide's tmux could not start a server (${(error as Error).message}). ${retry}`,
-      };
+  /** What the server lacks of the snapshot; everything when no server answers. */
+  const compare = () => {
+    let listing: string[] = [];
     try {
-      outcome = await io.restore({ ...input, client: server.executable });
-    } catch (fallback) {
-      return {
-        status: "failed",
-        message: `Neither tmux could start a server (${(fallback as Error).message}). ${retry}`,
-      };
+      listing = io.listPanes(client, server.socketPath);
+    } catch {
+      // No server.
     }
-    return {
-      status: "failed",
-      message: `tmux-ide's tmux could not start a server (${(error as Error).message}); your sessions were restored on ${server.executable} instead. ${retry}`,
-      restored: outcome.restored,
-      failed: outcome.failed,
-    };
-  }
-  let shape = sameShape(snapshot, io.listPanes(client, server.socketPath));
-  if (shape.some((line) => line.endsWith("did not come back"))) {
-    // The new server ended halfway, or refused a session: once more for the missing ones.
+    return sameShape(snapshot, listing);
+  };
+  const names = snapshot.sessions.map(({ name }) => name);
+  const absent = () => names.filter((name) => shape.includes(`session ${name} did not come back`));
+  let startError: string | null = null;
+  let outcome: RestoreCounts = { restored: [], failed: [], problems: [] };
+  let shape: string[] = [];
+  /** Rebuilds what is missing. False when this tmux could not start a server. */
+  const rebuild = async (executable: string, userConfig: boolean): Promise<boolean> => {
     try {
-      const again = await io.restore({ ...input, client });
+      const again = await io.restore({
+        socket: server.socketPath,
+        snapshotPath,
+        resumeAgents,
+        client: executable,
+        userConfig,
+      });
       const failed = outcome.failed.filter((name) => !again.restored.includes(name));
       outcome = {
         restored: [...new Set([...outcome.restored, ...again.restored])],
         failed: [...new Set([...failed, ...again.failed])],
         problems: [...outcome.problems, ...again.problems],
+        note: again.note,
       };
-    } catch {
-      // The listing below says what is missing.
+      return true;
+    } catch (error) {
+      startError = (error as Error).message;
+      return false;
+    } finally {
+      shape = compare();
     }
-    shape = sameShape(snapshot, io.listPanes(client, server.socketPath));
+  };
+  const nothing = () => names.length > 0 && absent().length === names.length;
+
+  const started = await rebuild(client, true);
+  // The new server ended halfway, or refused a session: once more for the missing ones.
+  if (started && absent().length) await rebuild(client, true);
+  // A line in the user's config can end every session: then without the config.
+  if (!started || nothing()) await rebuild(client, false);
+  let oldTmux = "";
+  if (nothing() && server.executable) {
+    oldTmux = server.executable;
+    await rebuild(oldTmux, true);
+    if (nothing()) await rebuild(oldTmux, false);
   }
-  const features = io.features(client, server.socketPath);
-  const absent = (name: string) => shape.includes(`session ${name} did not come back`);
-  const incomplete = outcome.failed.filter((name) => !absent(name));
-  outcome = { ...outcome, restored: outcome.restored.filter((name) => !absent(name)) };
+  if (nothing()) {
+    const why = [...new Set([...(startError ? [startError] : []), ...outcome.problems])];
+    return {
+      status: "failed",
+      message: `No session came back${why.length ? ` (${why.join("; ")})` : ""}. ${retry}`,
+      restored: [],
+      failed: names,
+    };
+  }
+  const missing = absent();
+  const incomplete = outcome.failed.filter((name) => !missing.includes(name));
+  const restored = outcome.restored.filter((name) => !missing.includes(name));
+  const features = oldTmux ? null : io.features(client, server.socketPath);
   const problems = [
     ...outcome.problems.filter((line) =>
       incomplete.some(
@@ -359,27 +425,38 @@ async function stopAndRestore(
       ),
     ),
     ...shape.filter((line) => !incomplete.some((name) => line.startsWith(`session ${name} `))),
-    ...(features === "full" ? [] : [`the new server reports "${features}", not full features`]),
+    ...(features === null || features === "full"
+      ? []
+      : [`the new server reports "${features}", not full features`]),
   ];
-  if (problems.length) {
+  const notes = [
+    ...(oldTmux
+      ? [
+          `tmux-ide's tmux could not keep a session${startError ? ` (${startError})` : ""}; your sessions were restored on ${oldTmux} instead.`,
+        ]
+      : []),
+    ...(outcome.note ? [outcome.note] : []),
+  ];
+  if (problems.length || notes.length) {
     // Restore skips a session that exists, so an incomplete one has to go first.
     const first = incomplete.length
-      ? ` What came back is running. To rebuild ${incomplete.join(", ")} from the snapshot, end ${incomplete.length === 1 ? "it" : "them"} first.`
-      : "";
+      ? [
+          `What came back is running. To rebuild ${incomplete.join(", ")} from the snapshot, end ${incomplete.length === 1 ? "it" : "them"} first.`,
+        ]
+      : [];
+    const back = problems.length ? [`${problems.join("; ")}.`] : ["Every session is back."];
     return {
       status: "failed",
-      message: `${problems.join("; ")}.${first} ${retry}`,
-      restored: outcome.restored,
+      message: [...back, ...notes, ...first, ...(problems.length ? [retry] : [])].join(" "),
+      restored,
       failed: outcome.failed,
     };
   }
-  io.print(
-    `Restored ${outcome.restored.length} sessions. tmux features: bundled tmux: full features.`,
-  );
+  io.print(`Restored ${restored.length} sessions. tmux features: bundled tmux: full features.`);
   return {
     status: "upgraded",
     message: `${server.host} (${server.socketPath}) now runs tmux-ide's own tmux.`,
-    restored: outcome.restored,
+    restored,
     failed: outcome.failed,
   };
 }

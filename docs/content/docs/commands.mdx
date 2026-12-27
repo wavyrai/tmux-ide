@@ -168,20 +168,22 @@ Shows the session's status.
 
 </CommandEntry>
 
-<CommandEntry signature="tmux-ide restore [--from FILE] [--dry-run] [--run-commands] [--resume-agents] [--json]">
+<CommandEntry signature="tmux-ide restore [--from FILE] [--socket-path PATH|--socket-name NAME] [--dry-run] [--run-commands] [--resume-agents] [--json]">
 Rebuilds the fleet from the last snapshot after a tmux crash. It does not run
 the recorded pane commands again unless you ask. tmux-ide records each agent's
 conversation ID for Codex and Cursor while a session is adopted, and for Claude
 Code and opencode once their integration is installed; Copilot resumes only
 when it recorded its own ID. See [Restore and resume](/docs/restore-resume#support-per-agent).
 
-| Flag              | Description                                                       |
-| ----------------- | ----------------------------------------------------------------- |
-| `--from FILE`     | Restore from this snapshot instead of the last one                |
-| `--dry-run`       | Print the plan without touching tmux                              |
-| `--run-commands`  | Run each pane's recorded command again                            |
-| `--resume-agents` | Reopen each agent's conversation with that agent's resume command |
-| `--json`          | Print the plan or the result as JSON                              |
+| Flag                 | Description                                                       |
+| -------------------- | ----------------------------------------------------------------- |
+| `--from FILE`        | Restore from this snapshot instead of the last one                |
+| `--socket-path PATH` | Rebuild on the server on this socket, from the snapshot only      |
+| `--socket-name NAME` | The same, for the server of `tmux -L NAME`                        |
+| `--dry-run`          | Print the plan without touching tmux                              |
+| `--run-commands`     | Run each pane's recorded command again                            |
+| `--resume-agents`    | Reopen each agent's conversation with that agent's resume command |
+| `--json`             | Print the plan or the result as JSON                              |
 
 </CommandEntry>
 

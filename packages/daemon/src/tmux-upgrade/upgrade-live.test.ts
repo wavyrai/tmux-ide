@@ -20,10 +20,11 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import { resolveBundledTmux } from "../lib/bundled-tmux.ts";
 import { serverAnswers } from "../lib/tmux-client-execution.ts";
 import { nativeCommands } from "../lib/tmux-server-features.ts";
+import type { FleetSnapshot } from "../tui/chrome/snapshot.ts";
 import { createUpgradeIo } from "./io.ts";
 import { layoutGeometry } from "./layout.ts";
 import { finishUpgrade } from "./run.ts";
@@ -169,14 +170,16 @@ it.skipIf(!ready)(
   () => {
     const before = shape();
     const oldPid = serverPid();
-    chmodSync(join(dir, "state"), 0o500);
+    const upgrades = join(dir, "state", "upgrades");
+    mkdirSync(upgrades);
+    chmodSync(upgrades, 0o500);
     try {
       const result = upgrade("--yes");
       expect(result.code).toBe(1);
       expect(`${result.stdout}${result.stderr}`).toMatch(/snapshot could not be written/i);
       expect(`${result.stdout}${result.stderr}`).toMatch(/Nothing was stopped/);
     } finally {
-      chmodSync(join(dir, "state"), 0o700);
+      chmodSync(upgrades, 0o700);
     }
     expect(serverPid()).toBe(oldPid);
     expect(shape()).toEqual(before);
@@ -538,6 +541,273 @@ it.skipIf(!ready)(
     // The first window kept its panes, name and layout.
     expect(windows()).toEqual(["api code 1", "notes main 1"]);
     expect(shape().filter((line) => line.startsWith("api "))).toHaveLength(9);
+  },
+  LIVE_TIMEOUT_MS,
+);
+
+const conf = (text: string) => writeFileSync(join(dir, "home", ".tmux.conf"), text);
+const oldBinaries = () => ({ ...env, PATH: `${dirname(stock!)}:/usr/bin:/bin` });
+/** Processes whose command line names this path. */
+const processesAt = (path: string) =>
+  execFileSync("/bin/ps", ["-axo", "pid=,command="], { encoding: "utf8" })
+    .split("\n")
+    .filter((line) => line.includes(path));
+
+const shortFolders: string[] = [];
+afterEach(() => {
+  for (const folder of shortFolders.splice(0)) rmSync(folder, { recursive: true, force: true });
+});
+/** A TMPDIR for the command: `dir` is too long for a socket two folders down. */
+function shortFolder(): string {
+  const folder = realpathSync(mkdtempSync("/tmp/tmu-"));
+  shortFolders.push(folder);
+  return folder;
+}
+
+/**
+ * A trial with everything of the user's that could run in it: a config and a
+ * shell that leave a mark, and a session with tmux-ide's own status bar.
+ */
+async function trial(replace = "") {
+  const temporary = shortFolder();
+  const ran = join(dir, "ran");
+  const calls = join(dir, "calls");
+  for (const file of [join(dir, "home", ".tmux.conf"), join(dir, "xdg", "tmux", "tmux.conf")]) {
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, `run-shell "echo config >> '${ran}'"\n`);
+  }
+  const shell = join(dir, "user-shell");
+  writeFileSync(shell, `#!/bin/sh\necho shell >> '${ran}'\nexec /bin/sh "$@"\n`, { mode: 0o755 });
+  const client = join(dir, "tmux-logged");
+  writeFileSync(
+    client,
+    `#!/bin/sh\nexport HOME='${env.HOME}' XDG_CONFIG_HOME='${env.XDG_CONFIG_HOME}' SHELL='${shell}'\necho "$*" >> '${calls}'\ncase "$*" in *kill-server) sleep .3;; esac\n${replace}\nexec '${bundled}' "$@"\n`,
+    { mode: 0o755 },
+  );
+  const io = createUpgradeIo({ target: { socketPath: socket }, cliEntry: cliPath, json: true });
+  const snapshot: FleetSnapshot = io.collect(bundled!, socket);
+  for (const session of snapshot.sessions) session.adopted = true;
+  const snapshotPath = join(dir, "snapshot.json");
+  writeFileSync(snapshotPath, JSON.stringify(snapshot));
+  vi.stubEnv("TMPDIR", temporary);
+  try {
+    const features = await io.scratchFeatures(client);
+    const missing = await io.rehearse({ client, snapshotPath });
+    // A shell or an updater started last would need a moment to leave its mark.
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    return {
+      features,
+      missing,
+      ran: existsSync(ran) ? readFileSync(ran, "utf8") : "",
+      calls: readFileSync(calls, "utf8"),
+      left: [...readdirSync(temporary), ...processesAt(temporary)],
+    };
+  } finally {
+    vi.unstubAllEnvs();
+  }
+}
+
+it.skipIf(!ready)(
+  "tries the rebuild without the user's config, shell or status bar, and leaves nothing",
+  async () => {
+    growOldServer();
+    const result = await trial();
+    expect(result.features).toBe("full");
+    expect(result.missing).toEqual([]);
+    expect(result.ran).toBe("");
+    expect(result.calls).toMatch(/ new-window /u);
+    expect(result.calls).not.toMatch(/send-keys|adopted|updater|status|set-hook/u);
+    expect(result.left).toEqual([]);
+  },
+  LIVE_TIMEOUT_MS,
+);
+
+it.skipIf(!ready)(
+  "compares the layouts of the trial with the snapshot",
+  async () => {
+    growOldServer();
+    const result = await trial(`case "$*" in *" select-layout "*,*) exit 0;; esac`);
+    expect(result.missing.join("; ")).toMatch(/window api:0 gets another layout/u);
+    expect(result.left).toEqual([]);
+  },
+  LIVE_TIMEOUT_MS,
+);
+
+for (const [signal, code] of [
+  ["SIGINT", 130],
+  ["SIGHUP", 129],
+  ["SIGTERM", 143],
+] as const)
+  it.skipIf(!ready)(
+    `ends the trial's server and folder on ${signal}`,
+    async () => {
+      growOldServer();
+      const oldPid = serverPid();
+      const temporary = shortFolder();
+      const child = spawn(
+        process.execPath,
+        [cliPath, "servers", "upgrade", "--socket-path", socket, "--yes", "--end-running-agents"],
+        { cwd: dir, env: { ...env, TMPDIR: temporary }, stdio: "ignore" },
+      );
+      const exited = new Promise((resolve) => child.on("exit", resolve));
+      await vi.waitFor(
+        () => {
+          const [folder] = readdirSync(temporary).filter((name) => name.startsWith("tmi-reh"));
+          expect(existsSync(join(temporary, folder ?? "none", "s"))).toBe(true);
+        },
+        { timeout: 30_000, interval: 5 },
+      );
+      child.kill(signal);
+      expect(await exited).toBe(code);
+      expect([...readdirSync(temporary), ...processesAt(temporary)]).toEqual([]);
+      expect(serverPid()).toBe(oldPid);
+    },
+    LIVE_TIMEOUT_MS,
+  );
+
+it.skipIf(!ready)(
+  "lets one upgrade of a server run at a time, also after one was killed",
+  async () => {
+    const args = [cliPath, "servers", "upgrade", "--socket-path", socket, "--yes"];
+    const first = spawn(process.execPath, [...args, "--end-running-agents"], {
+      cwd: dir,
+      env,
+      stdio: "ignore",
+    });
+    const exited = new Promise((resolve) => first.on("exit", resolve));
+    onTestFinished(() => void first.kill("SIGKILL"));
+    const locks = join(dir, "state", "upgrade-locks");
+    await vi.waitFor(
+      () => expect(readdirSync(join(locks, readdirSync(locks)[0]!))).toHaveLength(1),
+      { timeout: 30_000, interval: 5 },
+    );
+    first.kill("SIGSTOP");
+    const oldPid = serverPid();
+    const second = upgrade("--yes", "--end-running-agents");
+    expect(second.code).toBe(1);
+    expect(`${second.stdout}${second.stderr}`).toMatch(
+      new RegExp(`Another upgrade of this server is running \\(process ${first.pid}\\)`, "u"),
+    );
+    expect(upgrade().status).toBe("preview");
+    expect(serverPid()).toBe(oldPid);
+    first.kill("SIGKILL");
+    await exited;
+    expect(upgrade("--yes", "--end-running-agents").status).toBe("upgraded");
+  },
+  LIVE_TIMEOUT_MS,
+);
+
+const ENDS_SESSIONS = [
+  ["set -g destroy-unattached on", /destroy-unattached is on/u],
+  ["set-hook -g session-created 'kill-server'", /the hook session-created runs kill-server/u],
+  ["set -g default-command 'exec /no/such/shell'", /default-command is "?exec \/no\/such\/shell/u],
+] as const;
+
+for (const [line, why] of ENDS_SESSIONS)
+  it.skipIf(!ready)(
+    `brings every session back without a config that says: ${line}`,
+    () => {
+      conf(`${line}\n`);
+      const before = shape();
+      const result = upgrade("--yes", "--end-running-agents");
+      expect(result.status, result.stderr).toBe("failed");
+      expect(result.code).toBe(1);
+      expect(result.message).toMatch(/^Every session is back\. Your tmux config is not loaded/u);
+      expect(result.message).toMatch(why);
+      expect(shape()).toEqual(before);
+      expect(nativeCommands((args) => run(bundled!, args))).toBe("full");
+
+      // The printed line does the same, with another tmux first on the PATH.
+      run(bundled!, ["kill-server"]);
+      const [folder] = readdirSync(join(dir, "state", "upgrades"));
+      const from = join(dir, "state", "upgrades", folder!, "snapshot.json");
+      const again = spawnSync(
+        process.execPath,
+        [cliPath, "restore", "--from", from, "--socket-path", socket],
+        { cwd: dir, env: oldBinaries(), encoding: "utf8", timeout: 60_000 },
+      );
+      expect(again.stderr).toMatch(why);
+      expect(shape()).toEqual(before);
+      expect(nativeCommands((args) => run(bundled!, args))).toBe("full");
+      // Nothing went to the default server.
+      expect(existsSync(join(dir, `tmux-${process.getuid!()}`, "default"))).toBe(false);
+    },
+    LIVE_TIMEOUT_MS,
+  );
+
+it.skipIf(!ready)(
+  "restores on the default server without such a config too, on tmux-ide's own tmux",
+  () => {
+    // This one leaves the server up for a moment, long enough to be remembered.
+    conf("set -g default-command 'sleep 0.6'\n");
+    const before = shape();
+    const io = createUpgradeIo({ target: { socketPath: socket }, cliEntry: cliPath, json: true });
+    const from = join(dir, "snapshot.json");
+    writeFileSync(from, JSON.stringify(io.collect(bundled!, socket)));
+    run(stock!, ["kill-server"]);
+    // As after a reboot: tmux's own folder is not there.
+    const result = spawnSync(process.execPath, [cliPath, "restore", "--from", from], {
+      cwd: dir,
+      env: oldBinaries(),
+      encoding: "utf8",
+      timeout: 60_000,
+    });
+    expect(result.stderr).toMatch(/Your tmux config is not loaded/u);
+    // The rest of this test, and its cleanup, read that server.
+    socket = join(dir, `tmux-${process.getuid!()}`, "default");
+    expect(shape()).toEqual(before);
+    expect(nativeCommands((args) => run(bundled!, args))).toBe("full");
+  },
+  LIVE_TIMEOUT_MS,
+);
+
+it.skipIf(!ready)(
+  "stops nothing when the running server shows that its config ends sessions",
+  () => {
+    run(stock!, ["set-hook", "-g", "session-created", "kill-server"]);
+    const oldPid = serverPid();
+    for (const args of [[], ["--yes", "--end-running-agents"]]) {
+      const result = upgrade(...args);
+      expect(result.code).toBe(1);
+      expect(`${result.stdout}${result.stderr}`).toMatch(
+        /the hook session-created runs kill-server.*Nothing was stopped/u,
+      );
+    }
+    expect(serverPid()).toBe(oldPid);
+  },
+  LIVE_TIMEOUT_MS,
+);
+
+it.skipIf(!ready)(
+  "keeps sessions of a group on the same windows, each on its own active one",
+  () => {
+    run(stock!, ["new-window", "-t", "api:", "-n", "logs", "-c", join(dir, "c")]);
+    run(stock!, ["new-session", "-d", "-s", "view", "-t", "api"]);
+    run(stock!, ["select-window", "-t", "view:code"]);
+    const before = [shape(), windows()];
+    const result = upgrade("--yes", "--end-running-agents");
+    expect(result.status, result.message).toBe("upgraded");
+    expect([shape(), windows()]).toEqual(before);
+    const ids = (session: string) =>
+      run(bundled!, ["list-panes", "-s", "-t", session, "-F", "#{pane_id}"]);
+    expect(ids("view")).toBe(ids("api"));
+  },
+  LIVE_TIMEOUT_MS,
+);
+
+it.skipIf(!ready)(
+  "keeps the layouts under a config with other borders, bars and numbers",
+  () => {
+    conf(
+      "set -g pane-border-status top\nset -g pane-border-lines heavy\nset -g status 2\nset -g base-index 1\nset -g pane-base-index 1\n",
+    );
+    growOldServer();
+    run(stock!, ["source-file", join(dir, "home", ".tmux.conf")]);
+    const before = [shapeUnnumbered(), windows()];
+    const result = upgrade("--yes", "--end-running-agents");
+    expect(result.status, result.message).toBe("upgraded");
+    expect([shapeUnnumbered(), windows()]).toEqual(before);
+    expect(run(bundled!, ["show-options", "-gv", "status"]).trim()).toBe("2");
   },
   LIVE_TIMEOUT_MS,
 );

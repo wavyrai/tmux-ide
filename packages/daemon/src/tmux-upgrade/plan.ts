@@ -226,12 +226,17 @@ export function buildUpgradePlan(input: {
 }): UpgradePlan {
   const agents: PlannedAgent[] = [];
   const programs: UpgradePlan["programs"] = [];
+  const groups = new Set<string>();
   let paneCount = 0;
   const sessions = input.snapshot.sessions.map((session) => {
     let panes = 0;
+    // Sessions of one group show the same panes: list what runs there once.
+    const shown = session.group !== undefined && groups.has(session.group);
+    if (session.group !== undefined) groups.add(session.group);
     for (const window of session.windows)
       for (const pane of window.panes) {
         panes++;
+        if (shown) continue;
         const target = `${session.name}:${window.index}.${pane.index}`;
         if (pane.agent) {
           agents.push({
@@ -244,7 +249,7 @@ export function buildUpgradePlan(input: {
         } else if (pane.command && target !== input.selfPane)
           programs.push({ target, command: pane.command });
       }
-    paneCount += panes;
+    if (!shown) paneCount += panes;
     return { name: session.name, windows: session.windows.length, panes };
   });
   return {
@@ -263,6 +268,51 @@ export function buildUpgradePlan(input: {
     notRestored: input.notRestored,
     resumeAgents: input.resumeAgents,
   };
+}
+
+/**
+ * PURE: what `now` would end that the user did not agree to in `agreed`: other
+ * sessions, windows, panes, agents or programs, or an agent that began a turn.
+ * An agent that finished its turn, or changed conversation, needs no new
+ * question: the newer snapshot has it.
+ */
+export function newSince(agreed: UpgradePlan, now: UpgradePlan, selfPane: string | null): string[] {
+  const other = <T>(before: readonly T[], after: readonly T[], text: (item: T) => string) => {
+    const known = new Set(before.map(text));
+    const left = new Set(after.map(text));
+    return [
+      ...[...left].filter((line) => !known.has(line)),
+      ...[...known].filter((line) => !left.has(line)).map((line) => `no longer ${line}`),
+    ];
+  };
+  const busy = (plan: UpgradePlan) =>
+    new Set(
+      plan.agents
+        .filter(({ target, state }) => target !== selfPane && !["idle", "done"].includes(state))
+        .map(({ target }) => target),
+    );
+  const wasBusy = busy(agreed);
+  return [
+    ...other(agreed.sessions, now.sessions, ({ name, windows, panes }) =>
+      [`session ${name} with ${plural(windows, "window")}`, plural(panes, "pane")].join(", "),
+    ),
+    ...other(
+      agreed.agents,
+      now.agents,
+      ({ target, agent, resumes }) =>
+        `${agent} in ${target}${resumes ? "" : ", without a saved conversation"}`,
+    ),
+    ...other(agreed.programs, now.programs, ({ target, command }) => `${command} in ${target}`),
+    ...other(
+      agreed.ending,
+      now.ending,
+      ({ target, agent, command }) => `${agent ?? command} in ${target}`,
+    ),
+    ...other(agreed.notRestored, now.notRestored, (name) => `session ${name}, not restored`),
+    ...[...busy(now)]
+      .filter((target) => !wasBusy.has(target))
+      .map((target) => `the agent in ${target} may be mid-turn now`),
+  ];
 }
 
 /** PURE: whether tmux version `a` is older than `b` (3.7c < 3.8 < 3.8a). */

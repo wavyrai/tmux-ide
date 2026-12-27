@@ -65,7 +65,7 @@ const fleet = (): FleetSnapshot => ({
             cwd: `/work/${name}`,
             command: "claude",
             agent: "claude",
-            agentSessionId: "0f3c9a2e-1111-4222-8333-944455556666",
+            agentSessionId: `0f3c9a2e-1111-4222-8333-944455556666-${name}`,
             agentState: null,
             title: "agent",
           },
@@ -192,6 +192,31 @@ describe("restoreFleet", () => {
     const outcome = await restoreFleet({ from: file, snapshotOnly: true });
     expect(outcome.failed).toEqual(["api"]);
     expect(outcome.restored).toEqual(["web"]);
+  });
+
+  it("gives a session of a group its leader's windows instead of copies", async () => {
+    const snapshot = fleet();
+    for (const session of snapshot.sessions) session.group = "api";
+    writeFileSync(file, JSON.stringify(snapshot));
+    const outcome = await restoreFleet({ from: file, snapshotOnly: true, resumeAgents: true });
+    expect(outcome.restored).toEqual(["api", "web"]);
+    expect(calls).toContainEqual(["new-session", "-d", "-s", "web", "-t", "=api"]);
+    expect(resumes()).toHaveLength(1);
+
+    // When the first one can't be made, the next one gets the windows.
+    calls.length = 0;
+    failOn = (args) => args[0] === "new-session" && args.includes("api");
+    await restoreFleet({ from: file, snapshotOnly: true, resumeAgents: true });
+    expect(resumes()).toHaveLength(1);
+  });
+
+  it("opens a conversation once when its window is linked into two sessions", async () => {
+    const snapshot = fleet();
+    for (const session of snapshot.sessions)
+      session.windows[0]!.panes[0]!.agentSessionId = "0f3c9a2e-1111-4222-8333-944455556666";
+    writeFileSync(file, JSON.stringify(snapshot));
+    await restoreFleet({ from: file, snapshotOnly: true, resumeAgents: true });
+    expect(resumes()).toHaveLength(1);
   });
 
   it("refuses a missing or unreadable --from file", async () => {
