@@ -34,6 +34,10 @@ pub(super) struct Gate {
     /// sampled on.
     #[cfg(test)]
     advance_after_submit: Option<u64>,
+    /// Tests: how often a retry released the kept catalog. The lane it opens
+    /// may fail at once and set `held` again before a test can look.
+    #[cfg(test)]
+    releases: u32,
 }
 /// A catalog with a registered server offline, or with no server online, is
 /// read again by itself: first after 5 s, then doubling to once a minute. A
@@ -146,6 +150,10 @@ impl Gate {
             return false;
         }
         self.recovering = true;
+        #[cfg(test)]
+        {
+            self.releases += 1;
+        }
         true
     }
     fn seed(&mut self, snapshot: &FleetCatalog) {
@@ -481,6 +489,10 @@ impl Owner {
     /// Whether the kept catalog waits for a retry after a drop.
     pub(in crate::tmux_snapshot) fn test_held(&self) -> bool {
         self.0.lock().unwrap().catalog.held
+    }
+    /// How often a retry released the kept catalog ([`Gate::release`]).
+    pub(in crate::tmux_snapshot) fn test_releases(&self) -> u32 {
+        self.0.lock().unwrap().catalog.releases
     }
 }
 impl Local {
