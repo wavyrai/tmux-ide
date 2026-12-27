@@ -616,7 +616,7 @@ impl SnapshotView {
                 ),
             );
         }
-        if setup_phase.is_none() && !self.local_session_available() && self.new_session.is_none() {
+        if setup_phase.is_none() && self.local_needs_terminal() {
             body = body.child(
                 div()
                     .w_full()

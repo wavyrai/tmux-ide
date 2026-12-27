@@ -846,3 +846,6 @@ fn live_first_session_opens_after_it_is_created() {
     assert_eq!(created.count(), 1, "{sessions}");
     owner.shutdown().unwrap();
 }
+
+#[path = "browser_native_local_first_session_view_tests.rs"]
+mod view;
