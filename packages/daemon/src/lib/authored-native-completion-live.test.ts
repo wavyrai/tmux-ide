@@ -7,8 +7,12 @@ import { OwnerInteractionObservation } from "./owner-interaction-observation.ts"
 import { InteractionReceiptJournal } from "./interaction-receipt-journal.ts";
 import { InteractionObservationStatusStore } from "./interaction-observation-status.ts";
 import { AuthoredNativeReceiptEnricher } from "./authored-native-receipt-staging.ts";
+import { createPaneTmux } from "./pane-tmux.ts";
 import { createAuthoredNativeCommandRunner } from "./authored-native-command-runner.ts";
-import { createPinnedWorkspaceTmuxRunner } from "./workspace-pane-creation.ts";
+import {
+  createPinnedWorkspaceTmuxAsyncRunner,
+  createPinnedWorkspaceTmuxRunner,
+} from "./workspace-pane-creation.ts";
 import { WorkspaceMultiplexerAuthority } from "./workspace-multiplexer-verbs.ts";
 import { WorkspaceRegistry } from "./workspace-registry.ts";
 import { SessionSemanticMutationExecutor } from "../terminal/session-runtime/semantic-mutation-executor.ts";
@@ -72,7 +76,10 @@ it.skipIf(!binary)(
         environmentId,
         serverScope: scope,
         observation: () => owner!,
-        runPinnedTmux: pinned,
+        tmux: createPaneTmux({
+          run: createPinnedWorkspaceTmuxAsyncRunner(authority),
+          server: { pid: pid!, startTime: startTime! },
+        }),
       });
       const registry = new WorkspaceRegistry({
         dir: join(dir, "registry"),
@@ -86,9 +93,9 @@ it.skipIf(!binary)(
         io: {
           runTmux: pinned,
           canonicalProjectDir: (p) => p,
-          runAuthoredNative: (request, options) => {
+          runAuthoredNative: (request) => {
             dispatched.push(request.commands.map((c) => [...c]));
-            return runner(request, options);
+            return runner(request);
           },
         },
       });
@@ -106,12 +113,11 @@ it.skipIf(!binary)(
       executor = new SessionSemanticMutationExecutor({
         captureInteractionContext: () => context,
         resolveSession: () => "proof",
-        execute: (id, intent, timing, execution) =>
+        execute: (id, intent, _timing, execution) =>
           intent.verb === "workspace.pane.read"
             ? multiplexer.readPane(id, intent, execution)
-            : multiplexer.mutate(
+            : multiplexer.sendToPane(
                 { operationId: id, expectedDaemonInstanceId: generation, intent },
-                timing,
                 execution,
               ),
         publishReceipt: (r) => journal.publish(r),
@@ -168,6 +174,14 @@ it.skipIf(!binary)(
       });
       expect(JSON.stringify(journal.read(0))).not.toContain("NATIVE-ONLY-COMPLETION");
       expect(metadataFailures).toEqual([]);
+      // tmux reports the command before the user's hook ends, and replies after it.
+      native("set-hook", "-g", "after-send-keys", 'run-shell "sleep 4"');
+      const slow = randomUUID();
+      await expect(
+        executor.submit(slow, { ...send, text: "SLOW" }, { origin: "sdk" }),
+      ).resolves.toMatchObject({ outcome: "applied" });
+      expect(completed).toContain(slow);
+      native("set-hook", "-gu", "after-send-keys");
       // A paste can succeed before a user hook deletes the pane. Enter must fail,
       // the semantic operation stays rejected, and replay never dispatches it again.
       native("set-hook", "-g", "after-paste-buffer", `kill-pane -t ${pane}`);
@@ -196,5 +210,5 @@ it.skipIf(!binary)(
       rmSync(dir, { recursive: true, force: true });
     }
   },
-  15000,
+  30_000,
 );

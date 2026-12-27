@@ -38,7 +38,9 @@ import {
 } from "@tmux-ide/contracts";
 import { TmuxError } from "@tmux-ide/tmux-bridge";
 
+import { createPaneTmux, PaneCommandRefused, type PaneTmux } from "./pane-tmux.ts";
 import {
+  createPinnedWorkspaceTmuxAsyncRunner,
   createPinnedWorkspaceTmuxRunner,
   resolveWorkspacePaneTmuxAuthority,
   semanticPaneIdForOperation,
@@ -94,7 +96,11 @@ export type WorkspaceMultiplexerErrorCode =
   /** Refused: a zoomed pane fills its window, so its size is not the layout's. */
   | "zoomed_window_refused"
   /** Refused: direct manipulation may only reorder panes inside one window. */
-  | "different_window_refused";
+  | "different_window_refused"
+  /** Refused before anything was sent: too much is waiting already. */
+  | "busy"
+  /** The text may have arrived, or may still arrive. */
+  | "outcome_unknown";
 
 const ERROR_MESSAGES: Readonly<Record<WorkspaceMultiplexerErrorCode, string>> = {
   daemon_instance_mismatch: "The daemon generation changed before the verb ran.",
@@ -117,6 +123,9 @@ const ERROR_MESSAGES: Readonly<Record<WorkspaceMultiplexerErrorCode, string>> = 
   single_pane_window: "This window has only one pane, so it has no border to move.",
   zoomed_window_refused: "Unzoom this window before resizing its panes.",
   different_window_refused: "Panes can only be swapped inside the same window.",
+  busy: "Too many actions are waiting for this pane or session. Nothing was done; try again later.",
+  outcome_unknown:
+    "The outcome is unknown: the text may have arrived or may still arrive. Do not send it again.",
 };
 
 export class WorkspaceMultiplexerError extends Error {
@@ -292,6 +301,14 @@ export function resolvePaneRow(
   return matches[0]!;
 }
 
+/** Whether a later listing still has the pane that a command went to. */
+function samePane(before: MultiplexerPaneRow, after: MultiplexerPaneRow): boolean {
+  return (
+    after.paneId === before.paneId &&
+    (before.nativePaneBirthId == null || after.nativePaneBirthId === before.nativePaneBirthId)
+  );
+}
+
 /** Resolve a window target named either by its own stamp or by a pane inside it. */
 export function resolveWindowId(
   rows: readonly MultiplexerPaneRow[],
@@ -323,7 +340,7 @@ function tmuxFormatLiteral(value: string): string {
   return value.replaceAll("#", "##");
 }
 
-export interface AuthoredNativeCommandRequest {
+export interface AuthoredNativeCommandRequest extends PaneOperationControl {
   readonly operationId: string;
   readonly context: AuthoredExecutionContext;
   readonly targetPaneId: string;
@@ -337,12 +354,20 @@ export interface AuthoredNativeCommandRequest {
   )[];
 }
 
+/** What the executor of a send or read decides while it waits for tmux. */
+export interface PaneOperationControl {
+  /** Throws when the caller may not do this any more. */
+  readonly authorize?: () => void;
+  readonly signal?: AbortSignal;
+}
+
 export interface WorkspaceMultiplexerIo {
   /** Null means unsupported before dispatch. Throwing must never trigger a retry. */
   readonly runAuthoredNative?: (
     request: AuthoredNativeCommandRequest,
-    options?: WorkspaceTmuxRunOptions,
-  ) => { readonly output: string } | null;
+  ) => Promise<{ readonly output: string } | null>;
+  /** For sends and reads, which must not block the daemon. */
+  readonly paneTmux: PaneTmux;
   readonly runTmux: (args: readonly string[], options?: WorkspaceTmuxRunOptions) => string;
   readonly canonicalProjectDir: (path: string) => string;
   readonly isMissingTmuxTarget: (error: unknown) => boolean;
@@ -359,7 +384,7 @@ function canonicalProjectDir(path: string): string {
   return canonical;
 }
 
-const DEFAULT_IO: Omit<WorkspaceMultiplexerIo, "runTmux"> = {
+const DEFAULT_IO: Omit<WorkspaceMultiplexerIo, "runTmux" | "paneTmux"> = {
   canonicalProjectDir,
   isMissingTmuxTarget: (error) =>
     error instanceof TmuxError &&
@@ -387,6 +412,7 @@ export class WorkspaceMultiplexerAuthority {
     string,
     ReadonlyMap<string, Readonly<{ paneId: string; windowId: string }>>
   >();
+  readonly #stopped = new AbortController();
   #disposed = false;
 
   constructor(options: {
@@ -397,14 +423,21 @@ export class WorkspaceMultiplexerAuthority {
   }) {
     this.#daemonInstanceId = options.daemonInstanceId;
     this.#registry = options.registry ?? getDefaultWorkspaceRegistry();
+    const authority = () => options.tmuxAuthority ?? resolveWorkspacePaneTmuxAuthority();
+    const { runTmux, paneTmux } = options.io ?? {};
     this.#io = {
       ...DEFAULT_IO,
       ...options.io,
-      runTmux:
-        options.io?.runTmux ??
-        createPinnedWorkspaceTmuxRunner(
-          options.tmuxAuthority ?? resolveWorkspacePaneTmuxAuthority(),
-        ),
+      runTmux: runTmux ?? createPinnedWorkspaceTmuxRunner(authority()),
+      paneTmux:
+        paneTmux ??
+        createPaneTmux({
+          // A given runner decides the server: never go to another one beside it.
+          run: runTmux
+            ? async (args, _signal, output) => runTmux(args, output)
+            : createPinnedWorkspaceTmuxAsyncRunner(authority()),
+          server: null,
+        }),
     };
   }
 
@@ -416,9 +449,8 @@ export class WorkspaceMultiplexerAuthority {
   mutate(
     raw: WorkspaceMultiplexerMutationRequest,
     timing?: WorkspaceMultiplexerOperationTiming,
-    execution?: AuthoredExecutionContext,
   ): WorkspaceMultiplexerMutationResult {
-    return this.#mutate(raw, timing, execution);
+    return this.#mutate(raw, timing);
   }
 
   /** Retained control transport; owned by the same serialized semantic lane. */
@@ -565,11 +597,12 @@ export class WorkspaceMultiplexerAuthority {
    * the separate stock after-capture hook is command-observation evidence only.
    * SessionRuntimeRegistry serializes this lane with authored sends.
    */
-  readPane(
+  async readPane(
     operationId: string,
     intent: SessionRuntimePaneReadIntent,
     execution?: AuthoredExecutionContext,
-  ): SessionRuntimePaneReadResult {
+    control: PaneOperationControl = {},
+  ): Promise<SessionRuntimePaneReadResult> {
     if (this.#disposed) {
       throw new WorkspaceMultiplexerError("workspace_unavailable", {
         reason: "authority_disposed",
@@ -582,27 +615,26 @@ export class WorkspaceMultiplexerAuthority {
         workspaceName: intent.workspaceName,
       });
     }
-    const pane = resolvePaneRow(this.#panes(workspace.sessionName), intent.semanticPaneId);
-    const dispatch = { native: false };
+    const pane = resolvePaneRow(
+      await this.#listPanes(workspace.sessionName, control.signal),
+      intent.semanticPaneId,
+    );
+    const capture = ["capture-pane", "-p", "-e", "-J", "-S", "-2000", "-t", pane.paneId];
+    const marker = internalInteractionOperationMarker(this.#daemonInstanceId, operationId);
     let captured: string;
     try {
-      captured = this.#runAuthored(
+      captured = await this.#runAuthored({
         operationId,
         execution,
+        control,
         pane,
-        ["capture-pane"],
-        [
-          [
-            ...["capture-pane", "-p", "-e", "-J", "-S", "-2000", "-t", pane.paneId],
-            "-b",
-            CARRIED_READ_MARK_PREFIX +
-              internalInteractionOperationMarker(this.#daemonInstanceId, operationId),
-          ],
-        ],
-        dispatch,
-        { preserveTrailingNewlines: true },
-      );
-    } catch {
+        expectedKinds: ["capture-pane"],
+        commands: [capture],
+        stockCommands: [[...capture, "-b", CARRIED_READ_MARK_PREFIX + marker]],
+      });
+    } catch (error) {
+      if (error instanceof PaneCommandRefused && error.reason === "not-authorized")
+        throw error.cause;
       // Child-process errors can contain private stdout/stderr; do not expose them.
       throw new WorkspaceMultiplexerError("mutation_failed", {
         operationId,
@@ -616,16 +648,18 @@ export class WorkspaceMultiplexerAuthority {
         reason: "pane_capture_output_limit",
       });
     }
-    const observed = resolvePaneRow(this.#panes(workspace.sessionName), intent.semanticPaneId);
-    if (
-      observed.paneId !== pane.paneId ||
-      (pane.nativePaneBirthId != null && observed.nativePaneBirthId !== pane.nativePaneBirthId)
-    ) {
+    const observed = resolvePaneRow(
+      await this.#listPanes(workspace.sessionName, control.signal),
+      intent.semanticPaneId,
+    );
+    if (!samePane(pane, observed)) {
       throw new WorkspaceMultiplexerError("mutation_unverified", {
         operationId,
         reason: "pane_identity_changed_during_read",
       });
     }
+    // The caller may have lost its right to this text while tmux was busy.
+    control.authorize?.();
     // Retain the latest output, never split a UTF-8 code point at the cut.
     let start = Math.max(0, bytes.byteLength - SESSION_RUNTIME_PANE_READ_MAX_BYTES);
     while (start < bytes.byteLength && (bytes[start]! & 0xc0) === 0x80) start++;
@@ -647,6 +681,7 @@ export class WorkspaceMultiplexerAuthority {
 
   dispose(): Promise<void> {
     this.#disposed = true;
+    this.#stopped.abort();
     this.#paneIdentityCache.clear();
     return Promise.resolve();
   }
@@ -746,11 +781,7 @@ export class WorkspaceMultiplexerAuthority {
     }
   }
 
-  #mutate(
-    raw: WorkspaceMultiplexerMutationRequest,
-    timing?: WorkspaceMultiplexerOperationTiming,
-    execution?: AuthoredExecutionContext,
-  ): WorkspaceMultiplexerMutationResult {
+  #request(raw: WorkspaceMultiplexerMutationRequest): WorkspaceMultiplexerMutationRequest {
     if (this.#disposed) {
       throw new WorkspaceMultiplexerError("workspace_unavailable", {
         reason: "authority_disposed",
@@ -762,6 +793,25 @@ export class WorkspaceMultiplexerAuthority {
         operationId: request.operationId,
       });
     }
+    return request;
+  }
+
+  #workspace(request: WorkspaceMultiplexerMutationRequest): Workspace {
+    const workspace = this.#registry.get(request.intent.workspaceName);
+    if (!workspace) {
+      throw new WorkspaceMultiplexerError("workspace_not_found", {
+        operationId: request.operationId,
+        workspaceName: request.intent.workspaceName,
+      });
+    }
+    return workspace;
+  }
+
+  #mutate(
+    raw: WorkspaceMultiplexerMutationRequest,
+    timing?: WorkspaceMultiplexerOperationTiming,
+  ): WorkspaceMultiplexerMutationResult {
+    const request = this.#request(raw);
     if (request.intent.verb === "workspace.session.kill" && request.intent.fleetTarget) {
       const target = request.intent.fleetTarget;
       if (target.daemonInstanceId !== this.#daemonInstanceId)
@@ -798,17 +848,11 @@ export class WorkspaceMultiplexerAuthority {
         runtimeId,
       );
     }
-    const workspace = this.#registry.get(request.intent.workspaceName);
-    if (!workspace) {
-      throw new WorkspaceMultiplexerError("workspace_not_found", {
-        operationId: request.operationId,
-        workspaceName: request.intent.workspaceName,
-      });
-    }
+    const workspace = this.#workspace(request);
 
     try {
       return WorkspaceMultiplexerMutationResultSchemaZ.parse(
-        this.#perform(request, workspace, timing, execution),
+        this.#perform(request, workspace, timing),
       );
     } catch (error) {
       const mapped =
@@ -837,6 +881,28 @@ export class WorkspaceMultiplexerAuthority {
         cause,
       );
     }
+    return this.#adoptPanes(sessionName, output);
+  }
+
+  /** The same listing for a send or a read, which must not block the daemon. */
+  async #listPanes(
+    sessionName: string,
+    signal: AbortSignal | undefined,
+  ): Promise<readonly MultiplexerPaneRow[]> {
+    let output: string;
+    try {
+      output = await this.#io.paneTmux.listPanes(sessionName, PANE_FIELDS, signal);
+    } catch (cause) {
+      throw new WorkspaceMultiplexerError(
+        "workspace_unavailable",
+        { sessionName, reason: "session_unreachable" },
+        cause,
+      );
+    }
+    return this.#adoptPanes(sessionName, output);
+  }
+
+  #adoptPanes(sessionName: string, output: string): readonly MultiplexerPaneRow[] {
     const rows = parseMultiplexerPaneRows(output);
     const identities = new Map<string, { paneId: string; windowId: string }>();
     const ambiguous = new Set<string>();
@@ -860,7 +926,6 @@ export class WorkspaceMultiplexerAuthority {
     request: WorkspaceMultiplexerMutationRequest,
     workspace: Workspace,
     timing?: WorkspaceMultiplexerOperationTiming,
-    execution?: AuthoredExecutionContext,
   ): WorkspaceMultiplexerMutationResult {
     const intent = request.intent;
     const sessionName = workspace.sessionName;
@@ -893,7 +958,8 @@ export class WorkspaceMultiplexerAuthority {
       case "workspace.pane.select":
         return this.#select(intent, sessionName, envelope, timing);
       case "workspace.pane.send":
-        return this.#send(intent, sessionName, envelope, execution);
+        // It waits for tmux, so it has its own way in: `sendToPane`.
+        throw new TypeError("Expected a synchronous verb");
       case "workspace.pane.swap":
         return this.#swap(intent, sessionName, envelope);
       case "workspace.pane.resize":
@@ -1411,56 +1477,73 @@ export class WorkspaceMultiplexerAuthority {
   // send
   // -------------------------------------------------------------------------
 
-  /** Optional metadata path; null alone permits pre-dispatch stock fallback. */
-  #runAuthored(
-    operationId: string,
-    execution: AuthoredExecutionContext | undefined,
-    pane: MultiplexerPaneRow,
-    expectedKinds: AuthoredNativeCommandRequest["expectedKinds"],
-    commands: readonly (readonly string[])[],
-    dispatch: { native: boolean },
-    options?: WorkspaceTmuxRunOptions,
-  ): string {
-    if (execution && pane.nativePaneBirthId && this.#io.runAuthoredNative) {
-      // Native outcomes complete the executor directly. Pane markers are only
-      // for the stock after-hook bridge and must not trigger native-path hooks.
-      const nativeCommands = commands
-        .filter(
-          (command) =>
-            !(
-              command[0] === "set-option" &&
-              command[1] === "-p" &&
-              command[2] === "-t" &&
-              command[3] === pane.paneId &&
-              command[4] === INTERNAL_SEND_OPERATION_OPTION
-            ),
-        )
-        .map((command) =>
-          command[0] === "capture-pane" &&
-          command.at(-2) === "-b" &&
-          command.at(-1)!.startsWith(CARRIED_READ_MARK_PREFIX)
-            ? command.slice(0, -2)
-            : command,
-        );
-      dispatch.native = true;
-      const result = this.#io.runAuthoredNative(
-        {
+  /**
+   * Run one send or read on a pane. The native path completes the executor
+   * directly; only the stock after-hook bridge needs commands with a mark.
+   */
+  async #runAuthored(command: {
+    readonly operationId: string;
+    readonly execution: AuthoredExecutionContext | undefined;
+    readonly control: PaneOperationControl;
+    readonly pane: MultiplexerPaneRow;
+    readonly expectedKinds: AuthoredNativeCommandRequest["expectedKinds"];
+    readonly commands: readonly (readonly string[])[];
+    readonly stockCommands: readonly (readonly string[])[];
+    /** What a failure can leave on the pane and in the server. */
+    readonly sendMarker?: string;
+    readonly buffer?: string;
+  }): Promise<string> {
+    const { operationId, execution, control, pane } = command;
+    let marker = command.sendMarker ?? null;
+    try {
+      if (execution && pane.nativePaneBirthId && this.#io.runAuthoredNative) {
+        marker = null;
+        const result = await this.#io.runAuthoredNative({
           operationId,
           context: execution,
           targetPaneId: pane.paneId,
           targetBirthId: pane.nativePaneBirthId,
-          commands: nativeCommands,
-          expectedKinds,
-        },
-        options,
-      );
-      if (result !== null) return result.output;
-      dispatch.native = false;
+          commands: command.commands,
+          expectedKinds: command.expectedKinds,
+          ...control,
+        });
+        // Null alone permits the stock path: nothing was dispatched.
+        if (result !== null) return result.output;
+        marker = command.sendMarker ?? null;
+      }
+      return await this.#io.paneTmux.run({
+        paneId: pane.paneId,
+        commands: command.stockCommands,
+        ordered: true,
+        ...control,
+        output: { preserveTrailingNewlines: true },
+      });
+    } catch (error) {
+      if (!(error instanceof PaneCommandRefused && error.reason === "not-authorized"))
+        this.#cleanUp(pane.paneId, marker, command.buffer ?? null);
+      throw error;
     }
-    return this.#io.runTmux(
-      commands.flatMap((command, index) => (index === 0 ? [...command] : [";", ...command])),
-      options,
-    );
+  }
+
+  /**
+   * Remove what a failed command may have left, without holding up the pane.
+   * By now the pane can carry the mark of a next command: that one stays.
+   */
+  #cleanUp(paneId: string, marker: string | null, buffer: string | null): void {
+    const commands: (readonly string[])[] = [];
+    if (marker)
+      commands.push([
+        ...["if-shell", "-F", "-t", paneId, `#{==:#{${INTERNAL_SEND_OPERATION_OPTION}},${marker}}`],
+        `set-option -pu -t ${paneId} ${INTERNAL_SEND_OPERATION_OPTION}`,
+      ]);
+    // Last, because it fails when the paste already removed the buffer.
+    if (buffer) commands.push(["delete-buffer", "-b", buffer]);
+    if (commands.length === 0) return;
+    void this.#io.paneTmux
+      .run({ paneId, commands, ordered: false, signal: this.#stopped.signal })
+      .catch(() => {
+        // The pane or the server may have gone with the failed command.
+      });
   }
 
   /**
@@ -1468,18 +1551,25 @@ export class WorkspaceMultiplexerAuthority {
    * command plus a post-send identity read-back proves that the resolved pane
    * survived the operation; terminal output remains the independent observation
    * lane and is intentionally not parsed for prompt content.
+   *
+   * Once tmux may have the text, every failure is `outcome_unknown`: the text
+   * can have arrived, or still arrive until a later send or read of that pane.
    */
-  #send(
-    intent: Extract<WorkspaceMultiplexerIntent, { verb: "workspace.pane.send" }>,
-    sessionName: string,
-    envelope: { operationId: string; daemonInstanceId: string; workspaceName: string },
+  async sendToPane(
+    raw: WorkspaceMultiplexerMutationRequest,
     execution?: AuthoredExecutionContext,
-  ): WorkspaceMultiplexerMutationResult {
-    const dispatch = { native: false };
-    const before = this.#panes(sessionName);
-    const pane = resolvePaneRow(before, intent.semanticPaneId);
+    control: PaneOperationControl = {},
+  ): Promise<WorkspaceMultiplexerMutationResult> {
+    const request = this.#request(raw);
+    const workspace = this.#workspace(request);
+    const intent = request.intent;
+    if (intent.verb !== "workspace.pane.send") throw new TypeError("Expected pane send");
+    const { operationId } = request;
+    const { sessionName } = workspace;
+    const rows = await this.#listPanes(sessionName, control.signal);
+    const pane = resolvePaneRow(rows, intent.semanticPaneId);
     const sourcePane = intent.sourceSemanticPaneId
-      ? resolvePaneRow(before, intent.sourceSemanticPaneId)
+      ? resolvePaneRow(rows, intent.sourceSemanticPaneId)
       : null;
     // `send-keys -l` treats a trailing carriage return as literal input rather
     // than the Enter key. For submitted text, paste the caller bytes from a
@@ -1487,87 +1577,53 @@ export class WorkspaceMultiplexerAuthority {
     // This preserves literal-data safety and gives the after-send hook exactly
     // one authoritative completion edge. Non-submitted input remains one
     // marked literal send.
-    const marker = internalInteractionOperationMarker(this.#daemonInstanceId, envelope.operationId);
-    if (intent.submit) {
-      const buffer = `tmux-ide-send-${envelope.operationId}`;
-      try {
-        this.#runAuthored(
-          envelope.operationId,
-          execution,
-          pane,
-          ["paste-buffer", "send-keys"],
-          [
-            ["set-buffer", "-b", buffer, "--", intent.text],
-            ["paste-buffer", "-d", "-b", buffer, "-t", pane.paneId],
-            ["set-option", "-p", "-t", pane.paneId, INTERNAL_SEND_OPERATION_OPTION, marker],
-            ["send-keys", "-t", pane.paneId, "Enter"],
-          ],
-          dispatch,
-        );
-      } catch (error) {
-        try {
-          this.#io.runTmux(["delete-buffer", "-b", buffer]);
-        } catch {
-          // The one-shot paste already removed it, or the server disappeared.
-        }
-        if (!dispatch.native) {
-          try {
-            this.#io.runTmux([
-              "set-option",
-              "-pu",
-              "-t",
-              pane.paneId,
-              INTERNAL_SEND_OPERATION_OPTION,
-            ]);
-          } catch {
-            // The pane may have disappeared with the failed send.
-          }
-        }
-        throw error;
-      }
-    } else {
-      try {
-        this.#runAuthored(
-          envelope.operationId,
-          execution,
-          pane,
-          ["send-keys"],
-          [
-            ["set-option", "-p", "-t", pane.paneId, INTERNAL_SEND_OPERATION_OPTION, marker],
-            ["send-keys", "-t", pane.paneId, "-l", "--", intent.text],
-          ],
-          dispatch,
-        );
-      } catch (error) {
-        if (!dispatch.native) {
-          try {
-            this.#io.runTmux([
-              "set-option",
-              "-pu",
-              "-t",
-              pane.paneId,
-              INTERNAL_SEND_OPERATION_OPTION,
-            ]);
-          } catch {
-            // The pane may have disappeared with the failed send.
-          }
-        }
-        throw error;
-      }
+    const sendMarker = internalInteractionOperationMarker(this.#daemonInstanceId, operationId);
+    const mark = ["set-option", "-p", "-t", pane.paneId, INTERNAL_SEND_OPERATION_OPTION];
+    const buffer = `tmux-ide-send-${operationId}`;
+    const paste = [
+      ["set-buffer", "-b", buffer, "--", intent.text],
+      ["paste-buffer", "-d", "-b", buffer, "-t", pane.paneId],
+    ];
+    const before = intent.submit ? paste : [];
+    const keys = intent.submit
+      ? ["send-keys", "-t", pane.paneId, "Enter"]
+      : ["send-keys", "-t", pane.paneId, "-l", "--", intent.text];
+    try {
+      await this.#runAuthored({
+        ...{ operationId, execution, control, pane, sendMarker },
+        expectedKinds: intent.submit ? ["paste-buffer", "send-keys"] : ["send-keys"],
+        commands: [...before, keys],
+        stockCommands: [...before, [...mark, sendMarker], keys],
+        ...(intent.submit ? { buffer } : {}),
+      });
+    } catch (error) {
+      if (!(error instanceof PaneCommandRefused))
+        throw new WorkspaceMultiplexerError("outcome_unknown", { operationId }, error);
+      if (error.reason === "not-authorized") throw error.cause;
+      throw new WorkspaceMultiplexerError(
+        "mutation_failed",
+        { operationId, workspaceName: intent.workspaceName, reason: error.reason },
+        error,
+      );
     }
 
-    const observed = resolvePaneRow(this.#panes(sessionName), intent.semanticPaneId);
-    if (
-      observed.paneId !== pane.paneId ||
-      (pane.nativePaneBirthId != null && observed.nativePaneBirthId !== pane.nativePaneBirthId)
-    ) {
-      throw new WorkspaceMultiplexerError("mutation_unverified", {
-        operationId: envelope.operationId,
-        reason: "pane_identity_changed_during_send",
-      });
+    try {
+      const observed = resolvePaneRow(
+        await this.#listPanes(sessionName, control.signal),
+        intent.semanticPaneId,
+      );
+      if (!samePane(pane, observed)) throw new Error("The pane changed during the send");
+    } catch (error) {
+      throw new WorkspaceMultiplexerError(
+        "outcome_unknown",
+        { operationId, reason: "pane_identity_changed_during_send" },
+        error,
+      );
     }
-    return {
-      ...envelope,
+    return WorkspaceMultiplexerMutationResultSchemaZ.parse({
+      operationId,
+      daemonInstanceId: this.#daemonInstanceId,
+      workspaceName: intent.workspaceName,
       verb: "workspace.pane.send",
       outcome: "applied",
       sourceSemanticPaneId: sourcePane?.semanticPaneId ?? null,
@@ -1576,7 +1632,7 @@ export class WorkspaceMultiplexerAuthority {
       characterCount: Array.from(intent.text).length,
       byteCount: Buffer.byteLength(intent.text, "utf8"),
       submitted: intent.submit,
-    };
+    });
   }
 
   // -------------------------------------------------------------------------

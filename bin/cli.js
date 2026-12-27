@@ -26,9 +26,9 @@ var __commonJS = (cb, mod) => function __require2() {
     throw mod = 0, e;
   }
 };
-var __export = (target, all) => {
-  for (var name in all)
-    __defProp(target, name, { get: all[name], enumerable: true });
+var __export = (target, all2) => {
+  for (var name in all2)
+    __defProp(target, name, { get: all2[name], enumerable: true });
 };
 var __copyProps = (to, from, except, desc) => {
   if (from && typeof from === "object" || typeof from === "function") {
@@ -385,13 +385,13 @@ function splitPane(targetPane, direction, cwd, percent) {
     { encoding: "utf-8" }
   ).trim();
 }
-function sendLiteral(targetPane, text2) {
-  runTmux(["send-keys", "-t", targetPane, "-l", "--", text2], { stdio: "inherit" });
+function sendLiteral(targetPane, text3) {
+  runTmux(["send-keys", "-t", targetPane, "-l", "--", text3], { stdio: "inherit" });
   runTmux(["send-keys", "-t", targetPane, "Enter"], { stdio: "inherit" });
 }
-function sendKeys(targetPane, text2, options = {}) {
+function sendKeys(targetPane, text3, options = {}) {
   const { enter = true } = options;
-  runTmux(["send-keys", "-t", targetPane, "-l", "--", text2], { stdio: "inherit" });
+  runTmux(["send-keys", "-t", targetPane, "-l", "--", text3], { stdio: "inherit" });
   if (enter) {
     runTmux(["send-keys", "-t", targetPane, "Enter"], { stdio: "inherit" });
   }
@@ -1578,9 +1578,9 @@ function readOwner(path2) {
     }
     const bytes2 = Buffer.alloc(33);
     const length = readSync2(fd, bytes2, 0, bytes2.length, 0);
-    const text2 = bytes2.subarray(0, length).toString("utf8");
-    if (!/^[1-9][0-9]*\n$/.test(text2)) throw new Error("invalid private operation lock owner");
-    const pid = Number(text2.trim());
+    const text3 = bytes2.subarray(0, length).toString("utf8");
+    if (!/^[1-9][0-9]*\n$/.test(text3)) throw new Error("invalid private operation lock owner");
+    const pid = Number(text3.trim());
     if (!Number.isSafeInteger(pid) || pid > 2147483647)
       throw new Error("invalid private operation lock owner");
     return { pid, ino: actual.ino, dev: actual.dev };
@@ -3693,14 +3693,14 @@ var init_app_window_state = __esm({
 
 // packages/contracts/src/plain-text.ts
 import { z as z11 } from "zod";
-function hasUnsafeText(text2) {
-  return UNSAFE.test(text2);
+function hasUnsafeText(text3) {
+  return UNSAFE.test(text3);
 }
-function terminalSafe(text2, max = 2e3) {
-  return text2.replace(UNSAFE_GLOBAL, " ").slice(0, max);
+function terminalSafe(text3, max = 2e3) {
+  return text3.replace(UNSAFE_GLOBAL, " ").slice(0, max);
 }
-function terminalSafeBlock(text2) {
-  return text2.replace(UNSAFE_GLOBAL, (char) => char === "\n" || char === "	" ? char : " ");
+function terminalSafeBlock(text3) {
+  return text3.replace(UNSAFE_GLOBAL, (char) => char === "\n" || char === "	" ? char : " ");
 }
 function terminalSafeDeep(value, max = 1e4) {
   if (typeof value === "string") return terminalSafeBlock(value).slice(0, max);
@@ -11305,8 +11305,8 @@ function bytesToBinaryString(bytes2) {
   }
   return out;
 }
-function encodeBase64Url(text2) {
-  const bytes2 = new TextEncoder().encode(text2);
+function encodeBase64Url(text3) {
+  const bytes2 = new TextEncoder().encode(text3);
   return btoa(bytesToBinaryString(bytes2)).replace(/\+/gu, "-").replace(/\//gu, "_").replace(/=+$/u, "");
 }
 function decodeBase64Url(value) {
@@ -11358,10 +11358,10 @@ function decodeWidgetMarkerLine(line) {
 function detectWidgetMarkerFromReplicaRows(rows) {
   const lines = [];
   for (const row of rows) {
-    let text2 = "";
-    for (const cell of row.cells) text2 += cell?.grapheme ?? "";
-    if (row.wrapped && lines.length > 0) lines[lines.length - 1] += text2;
-    else lines.push(text2);
+    let text3 = "";
+    for (const cell of row.cells) text3 += cell?.grapheme ?? "";
+    if (row.wrapped && lines.length > 0) lines[lines.length - 1] += text3;
+    else lines.push(text3);
   }
   for (let index = lines.length - 1; index >= 0; index -= 1) {
     const decoded = decodeWidgetMarkerLine(lines[index]);
@@ -12082,12 +12082,14 @@ var init_tmux_server_interaction_events = __esm({
 
 // packages/contracts/src/automation-operations.ts
 import { z as z88 } from "zod";
-var AUTOMATION_API_PATH, AUTOMATION_INPUT_MAX_BYTES, AutomationOperationHandleSchemaZ, AutomationPaneEndpointSchemaZ, endpoints, AutomationOperationIntentSchemaZ, AutomationReserveRequestSchemaZ, AutomationExecuteRequestSchemaZ, AutomationOperationSummarySchemaZ, AutomationOperationStatusSchemaZ, displayLabel, AutomationPanesResponseSchemaZ, AutomationReserveResponseSchemaZ, readContent, AutomationExecuteResponseSchemaZ, statusEnvelope, AutomationStatusResponseSchemaZ, AutomationErrorResponseSchemaZ;
+var AUTOMATION_API_PATH, AUTOMATION_ERRORS_HEADER, AUTOMATION_ERRORS_VERSION, AUTOMATION_INPUT_MAX_BYTES, AutomationOperationHandleSchemaZ, AutomationPaneEndpointSchemaZ, endpoints, AutomationOperationIntentSchemaZ, AutomationReserveRequestSchemaZ, AutomationExecuteRequestSchemaZ, AutomationOperationSummarySchemaZ, AutomationOperationStatusSchemaZ, displayLabel, AutomationPanesResponseSchemaZ, AutomationReserveResponseSchemaZ, readContent, AutomationExecuteResponseSchemaZ, statusEnvelope, AutomationStatusResponseSchemaZ, AutomationErrorResponseSchemaZ;
 var init_automation_operations = __esm({
   "packages/contracts/src/automation-operations.ts"() {
     "use strict";
     init_interaction_evidence();
     AUTOMATION_API_PATH = /* @__PURE__ */ (() => "/api/v1/automation")();
+    AUTOMATION_ERRORS_HEADER = /* @__PURE__ */ (() => "X-Tmux-Ide-Automation-Errors")();
+    AUTOMATION_ERRORS_VERSION = /* @__PURE__ */ (() => "2")();
     AUTOMATION_INPUT_MAX_BYTES = /* @__PURE__ */ (() => 16 * 1024)();
     AutomationOperationHandleSchemaZ = /* @__PURE__ */ (() => z88.object({ generation: z88.uuid(), operationId: z88.uuid() }).strict())();
     AutomationPaneEndpointSchemaZ = /* @__PURE__ */ (() => InteractionPaneEndpointSchemaZ.options[0])();
@@ -12164,7 +12166,7 @@ var init_automation_operations = __esm({
     readContent = /* @__PURE__ */ (() => z88.discriminatedUnion("availability", [
       z88.object({
         availability: z88.literal("available"),
-        text: z88.string().max(16384).refine((text2) => new TextEncoder().encode(text2).byteLength <= 16384)
+        text: z88.string().max(16384).refine((text3) => new TextEncoder().encode(text3).byteLength <= 16384)
       }).strict(),
       z88.object({ availability: z88.literal("replay-unavailable"), text: z88.null() }).strict()
     ]))();
@@ -12195,7 +12197,11 @@ var init_automation_operations = __esm({
           "invalid-target",
           "capacity",
           "server-unavailable",
-          "operation-unavailable"
+          "operation-unavailable",
+          // Nothing was done: the same handle can be executed again later.
+          "busy",
+          // A send may have arrived or may still arrive: do not send it again.
+          "outcome-unknown"
         ])
       }).strict()
     }).strict())();
@@ -13324,8 +13330,8 @@ function parseChecksumManifest(bytes2, expected) {
   if (bytes2.byteLength > MAX_CHECKSUM_MANIFEST_BYTES) {
     throw new Error(`checksum manifest exceeds ${MAX_CHECKSUM_MANIFEST_BYTES} bytes`);
   }
-  const text2 = new TextDecoder("utf-8", { fatal: true }).decode(bytes2);
-  const lines = text2.trimEnd().split(/\r?\n/u);
+  const text3 = new TextDecoder("utf-8", { fatal: true }).decode(bytes2);
+  const lines = text3.trimEnd().split(/\r?\n/u);
   if (lines.length !== 5) throw new Error("checksum manifest must contain exactly five lines");
   const asset = releaseAssetName(expected.tag);
   const binary = asset.slice(0, -3);
@@ -15325,10 +15331,10 @@ var init_lua_state = __esm({
           (id2, ms, repeating) => state.#startTimer(Number(id2), Number(ms), repeating === true)
         );
         global.set("__ide_timer_cancel", (id2) => state.#cancelTimer(Number(id2)));
-        global.set("__ide_json_decode", (text2) => {
+        global.set("__ide_json_decode", (text3) => {
           let parsed;
           try {
-            parsed = JSON.parse(String(text2));
+            parsed = JSON.parse(String(text3));
           } catch (error) {
             throw new Error(`E_INVALID: ide.json.decode: ${error.message}`, {
               cause: error
@@ -17730,10 +17736,10 @@ function stripAnsi(input) {
 }
 function parseSnapshot(raw, opts = {}) {
   const lines = opts.lines ?? DEFAULT_LINES;
-  const text2 = stripAnsi(raw ?? "");
-  const nonEmpty2 = text2.split("\n").map((line) => line.replace(/\s+$/, "")).filter((line) => line.length > 0);
+  const text3 = stripAnsi(raw ?? "");
+  const nonEmpty2 = text3.split("\n").map((line) => line.replace(/\s+$/, "")).filter((line) => line.length > 0);
   const bottomNonEmpty = lines > 0 ? nonEmpty2.slice(-lines) : [];
-  return { bottomNonEmpty, text: text2, raw: raw ?? "" };
+  return { bottomNonEmpty, text: text3, raw: raw ?? "" };
 }
 function readPaneSnapshot(target, opts = {}) {
   const lines = opts.lines ?? DEFAULT_LINES;
@@ -18939,8 +18945,8 @@ function buildCheatsheet(opts) {
   const descW = Math.max(...cells.map((c) => c.desc.length));
   const cellW = keyW + 2 + descW;
   const renderCell = (c) => {
-    const text2 = `${bold(c.keys.padEnd(keyW))}  ${dim(c.desc)}`;
-    return text2 + " ".repeat(Math.max(0, cellW - visibleWidth(text2)));
+    const text3 = `${bold(c.keys.padEnd(keyW))}  ${dim(c.desc)}`;
+    return text3 + " ".repeat(Math.max(0, cellW - visibleWidth(text3)));
   };
   const twoCols = width >= cellW * 2 + 4;
   if (twoCols) {
@@ -20132,8 +20138,8 @@ function statusPhrase(to) {
 function notifyMessage(ev) {
   const agent = ev.agent && ev.agent.length > 0 ? ev.agent : "agent";
   const where = ev.location && ev.location.length > 0 ? ev.location : ev.session;
-  const text2 = `${agent} ${ev.to} \xB7 ${where} \u2014 ${statusPhrase(ev.to)}`;
-  return text2.length > NOTIFY_MAX_LEN ? `${text2.slice(0, NOTIFY_MAX_LEN - 1)}\u2026` : text2;
+  const text3 = `${agent} ${ev.to} \xB7 ${where} \u2014 ${statusPhrase(ev.to)}`;
+  return text3.length > NOTIFY_MAX_LEN ? `${text3.slice(0, NOTIFY_MAX_LEN - 1)}\u2026` : text3;
 }
 function enabledStates(prefs) {
   const states2 = /* @__PURE__ */ new Set();
@@ -20240,19 +20246,19 @@ function sendToasts(toasts) {
     }
   }
 }
-function osc9Notification(text2) {
-  return `\x1B]9;${text2}\x07`;
+function osc9Notification(text3) {
+  return `\x1B]9;${text3}\x07`;
 }
-function osc99Notification(text2, urgent) {
-  return `\x1B]99;${urgent ? "u=2" : ""};${text2}\x1B\\`;
+function osc99Notification(text3, urgent) {
+  return `\x1B]99;${urgent ? "u=2" : ""};${text3}\x1B\\`;
 }
-function terminalNotifyEscape(termname, text2, urgent) {
+function terminalNotifyEscape(termname, text3, urgent) {
   const t = termname ?? "";
-  if (t.includes("kitty")) return osc99Notification(text2, urgent);
+  if (t.includes("kitty")) return osc99Notification(text3, urgent);
   if (t.startsWith("tmux") || t.startsWith("screen")) {
-    return tmuxPassthrough(osc9Notification(text2));
+    return tmuxPassthrough(osc9Notification(text3));
   }
-  return osc9Notification(text2);
+  return osc9Notification(text3);
 }
 function soundEligible(state, sound) {
   if (sound === "none") return false;
@@ -21760,11 +21766,11 @@ function getPaneBusyStatus(session, paneId) {
   if (SHELL_COMMANDS.has(cmd)) return "idle";
   return "busy";
 }
-function sendText(session, paneId, text2) {
-  tmux3("send-keys", "-t", paneId, "-l", "--", text2);
+function sendText(session, paneId, text3) {
+  tmux3("send-keys", "-t", paneId, "-l", "--", text3);
 }
-function sendLiteralToPane(_session, paneId, text2) {
-  tmux3("send-keys", "-t", paneId, "-l", "--", text2);
+function sendLiteralToPane(_session, paneId, text3) {
+  tmux3("send-keys", "-t", paneId, "-l", "--", text3);
 }
 function sendEnterToPane(_session, paneId) {
   tmux3("send-keys", "-t", paneId, "Enter");
@@ -22616,6 +22622,7 @@ function boundedTmuxRead(executable, args, options) {
   if (options.signal?.aborted) return Promise.reject(new Error("Tmux read cancelled"));
   return new Promise((resolve47, reject4) => {
     let output = "";
+    let errorOutput = "";
     let failure4 = null;
     let escalation = null;
     const child = execFile4(
@@ -22627,9 +22634,10 @@ function boundedTmuxRead(executable, args, options) {
         maxBuffer: options.maxBuffer ?? 1024 * 1024,
         windowsHide: true
       },
-      (error, stdout) => {
+      (error, stdout, stderr) => {
         failure4 ??= error;
         output = stdout;
+        errorOutput = stderr;
       }
     );
     let abandon = null;
@@ -22641,7 +22649,13 @@ function boundedTmuxRead(executable, args, options) {
       if (escalation) clearTimeout(escalation);
       if (abandon) clearTimeout(abandon);
       options.signal?.removeEventListener("abort", stop3);
-      if (failure4) reject4(failure4);
+      if (failure4)
+        reject4(
+          Object.assign(failure4, {
+            stdout: output.slice(0, FAILURE_STDOUT_CHARS),
+            stderr: errorOutput.slice(0, FAILURE_STDERR_CHARS)
+          })
+        );
       else resolve47(output);
     };
     const stop3 = () => {
@@ -22669,12 +22683,14 @@ function boundedTmuxRead(executable, args, options) {
     if (options.signal?.aborted) stop3();
   });
 }
-var BOUNDED_TMUX_KILL_GRACE_MS;
+var BOUNDED_TMUX_KILL_GRACE_MS, FAILURE_STDOUT_CHARS, FAILURE_STDERR_CHARS;
 var init_bounded_tmux_read = __esm({
   "packages/daemon/src/lib/bounded-tmux-read.ts"() {
     "use strict";
     init_bundled_tmux();
     BOUNDED_TMUX_KILL_GRACE_MS = 250;
+    FAILURE_STDOUT_CHARS = 2051;
+    FAILURE_STDERR_CHARS = 4096;
   }
 });
 
@@ -24426,13 +24442,13 @@ var init_project_runtime_repository = __esm({
         };
         const replacement = encodeUtf8(`${JSON.stringify(envelope, null, 2)}
 `);
-        const recovery = this.reserveRecoveryOperation(path2, actualToken);
-        const backupPath = `${recovery.relativePath}/previous.bak`;
-        const metadataPath = `${recovery.relativePath}/audit.json`;
+        const recovery2 = this.reserveRecoveryOperation(path2, actualToken);
+        const backupPath = `${recovery2.relativePath}/previous.bak`;
+        const metadataPath = `${recovery2.relativePath}/audit.json`;
         const preparedMetadata = {
           version: 1,
           status: "prepared",
-          operationId: recovery.operationId,
+          operationId: recovery2.operationId,
           path: path2,
           backupPath,
           previousRawSha256: actualToken,
@@ -24447,8 +24463,8 @@ var init_project_runtime_repository = __esm({
           this.atomicWriteBytes(backupTarget, raw, backupPath, true);
         } catch (error) {
           try {
-            rmdirSync2(recovery.target);
-            this.io.fsyncDirectory(resolve17(recovery.target, ".."));
+            rmdirSync2(recovery2.target);
+            this.io.fsyncDirectory(resolve17(recovery2.target, ".."));
           } catch {
           }
           throw error;
@@ -28087,12 +28103,12 @@ __export(wait_exports, {
   waitForAgentStatus: () => waitForAgentStatus,
   waitForOutputMatch: () => waitForOutputMatch
 });
-function matchOutput(text2, pattern) {
-  const lines = text2.split("\n");
+function matchOutput(text3, pattern) {
+  const lines = text3.split("\n");
   for (const line of lines) {
     if (new RegExp(pattern).test(line)) return line;
   }
-  if (new RegExp(pattern).test(text2)) return lines[lines.length - 1] ?? "";
+  if (new RegExp(pattern).test(text3)) return lines[lines.length - 1] ?? "";
   return null;
 }
 async function waitForAgentStatus(session, want, opts = {}) {
@@ -28121,12 +28137,12 @@ async function waitForOutputMatch(target, pattern, opts = {}) {
   const sleep3 = opts.sleep ?? sleepMs2;
   const started = now();
   for (; ; ) {
-    let text2 = "";
+    let text3 = "";
     try {
-      text2 = capture(target);
+      text3 = capture(target);
     } catch {
     }
-    const matched = matchOutput(text2, pattern);
+    const matched = matchOutput(text3, pattern);
     if (matched !== null) return { ok: true, target, pattern, matched };
     if (now() - started >= timeoutMs) {
       return { ok: false, target, pattern, matched: null, timedOutAfterMs: timeoutMs };
@@ -28809,26 +28825,26 @@ var init_app_settings = __esm({
 function isSecretKey(key2) {
   return SECRET_KEY.test(key2.toLowerCase().replace(/[^a-z0-9]/gu, ""));
 }
-function redactText(text2, secrets2 = EMPTY) {
-  let out = text2;
+function redactText(text3, secrets2 = EMPTY) {
+  let out = text3;
   for (const secret of secrets2)
     if (secret && out.includes(secret)) out = out.split(secret).join(REDACTED);
   return out.replace(BEARER, `Bearer ${REDACTED}`).replace(BASIC, `Basic ${REDACTED}`).replace(URL_USERINFO, `$1${REDACTED}@`).replace(URL_QUERY_SECRET, `$1${REDACTED}`).replace(KEY_VALUE_SECRET, `$1${REDACTED}`);
 }
-function byteLength(text2) {
-  return Buffer.byteLength(text2, "utf8");
+function byteLength(text3) {
+  return Buffer.byteLength(text3, "utf8");
 }
-function truncateString(text2, maxBytes) {
-  if (byteLength(text2) <= maxBytes) return text2;
+function truncateString(text3, maxBytes) {
+  if (byteLength(text3) <= maxBytes) return text3;
   let kept = "";
   let used = 0;
-  for (const char of text2) {
+  for (const char of text3) {
     const size = byteLength(char);
     if (used + size > maxBytes) break;
     kept += char;
     used += size;
   }
-  return `${kept}\u2026[truncated ${byteLength(text2) - used} bytes]`;
+  return `${kept}\u2026[truncated ${byteLength(text3) - used} bytes]`;
 }
 function describeError(error) {
   const out = { name: error.name, message: error.message };
@@ -31051,13 +31067,13 @@ var init_layout_parse = __esm({
 function object(value, keys) {
   return value !== null && typeof value === "object" && !Array.isArray(value) && Object.keys(value).length === keys.length && keys.every((key2) => Object.hasOwn(value, key2));
 }
-function json(text2, limit) {
-  if (typeof text2 !== "string" || text2.length > limit || Buffer.byteLength(text2) > limit)
+function json(text3, limit) {
+  if (typeof text3 !== "string" || text3.length > limit || Buffer.byteLength(text3) > limit)
     throw new Error("Bounded native response required");
-  return JSON.parse(text2);
+  return JSON.parse(text3);
 }
-function nativeSplitCapability(text2) {
-  const value = json(text2, 1024);
+function nativeSplitCapability(text3) {
+  const value = json(text3, 1024);
   return object(value, [
     "schemaVersion",
     "capability",
@@ -31190,9 +31206,9 @@ function createNativeSplitCapabilityProbe(options) {
     const observation2 = options.observation();
     const current = () => observation2 !== null && options.observation() === observation2 && observation2.nativeServerEpoch === epoch && observation2.ownedOperationTransport && observation2.ownedOperationEpochGuard && observation2.ownedOperationPaneGuard && observation2.ownedOperationSessionGuard;
     const sameNativeEpoch = async () => {
-      const text2 = await options.runPinnedTmux(["tmux-ide-events", "-V"]);
-      if (typeof text2 !== "string" || Buffer.byteLength(text2) > 16384) return false;
-      const value = NativeJournalCapabilitySchemaZ.parse(JSON.parse(text2));
+      const text3 = await options.runPinnedTmux(["tmux-ide-events", "-V"]);
+      if (typeof text3 !== "string" || Buffer.byteLength(text3) > 16384) return false;
+      const value = NativeJournalCapabilitySchemaZ.parse(JSON.parse(text3));
       return value.serverEpoch === epoch && value.enabled && value.degraded === 0 && value.ownedOperationTransport === "direct-wrapper-v1" && value.ownedOperationEpochGuard === "server-epoch-v1" && value.ownedOperationPaneGuard === "direct-pane-v1" && value.ownedOperationSessionGuard === "direct-session-v1";
     };
     try {
@@ -31212,10 +31228,10 @@ function createNativeSplitReadiness(options) {
     if (observation2.nativeServerEpoch && observation2.ownedOperationSessionGuard && observation2.ownedOperationPaneGuard)
       return true;
     const probe = async () => {
-      const text2 = await options.runPinnedTmux(["tmux-ide-events", "-V"]);
-      if (typeof text2 !== "string" || Buffer.byteLength(text2) > 16384)
+      const text3 = await options.runPinnedTmux(["tmux-ide-events", "-V"]);
+      if (typeof text3 !== "string" || Buffer.byteLength(text3) > 16384)
         throw new Error("Invalid capability");
-      const value = NativeJournalCapabilitySchemaZ.parse(JSON.parse(text2));
+      const value = NativeJournalCapabilitySchemaZ.parse(JSON.parse(text3));
       if (value.degraded !== 0 || value.ownedOperationTransport !== "direct-wrapper-v1" || value.ownedOperationEpochGuard !== "server-epoch-v1" || value.ownedOperationPaneGuard !== "direct-pane-v1" || value.ownedOperationSessionGuard !== "direct-session-v1")
         throw new Error("Unsupported capability");
       return value.serverEpoch;
@@ -31242,8 +31258,8 @@ function createStockSplitProbe(options) {
       return false;
     } catch (error) {
       const failure4 = error;
-      const text2 = String(failure4?.cause?.stderr ?? failure4?.stderr ?? "");
-      return new RegExp(`^unknown command: ${command4}$`, "mu").test(text2);
+      const text3 = String(failure4?.cause?.stderr ?? failure4?.stderr ?? "");
+      return new RegExp(`^unknown command: ${command4}$`, "mu").test(text3);
     }
   };
 }
@@ -31603,6 +31619,148 @@ var init_discovery = __esm({
       FLEET_LINE_SENTINEL
     ].join(FLEET_FIELD_SEPARATOR);
     FLEET_PANES_ARGS = ["list-panes", "-a", "-F", FLEET_PANE_FORMAT];
+  }
+});
+
+// packages/daemon/src/lib/tmux-rising-number.ts
+function risingNumberFormat(option, number) {
+  const current = `#{${option}}`;
+  const ours = `#{m/r:${NUMBER_PATTERN},${current}}`;
+  return `#{?${ours},#{<:${current},${number}},1}`;
+}
+function nextRisingNumber(last) {
+  return Math.max(Date.now(), last + 1);
+}
+var NUMBER_PATTERN;
+var init_tmux_rising_number = __esm({
+  "packages/daemon/src/lib/tmux-rising-number.ts"() {
+    "use strict";
+    NUMBER_PATTERN = `^[0-8]${"[0-9]".repeat(12)}$`;
+  }
+});
+
+// packages/daemon/src/lib/pane-tmux.ts
+import { randomBytes as randomBytes3 } from "node:crypto";
+function provesRefusal(error, paneId) {
+  if (!error || typeof error !== "object") return false;
+  const failure4 = error;
+  if (typeof failure4.syscall === "string" && failure4.syscall.startsWith("spawn")) return true;
+  if (typeof failure4.code !== "number" || typeof failure4.stderr !== "string") return false;
+  const message2 = failure4.stderr.trimStart().split("\n", 1)[0].trimEnd();
+  return message2 === "command too long" || message2 === "target pane has exited" || message2 === `can't find pane: ${paneId}` || message2 === `no such pane: ${paneId}` || /^(?:no server running on |error connecting to )/u.test(message2);
+}
+function createPaneTmux(options) {
+  const { server } = options;
+  const numbers = /* @__PURE__ */ new Map();
+  const serverChecks = server ? [`#{==:#{pid},${server.pid}}`, `#{==:#{start_time},${server.startTime}}`] : [];
+  const send2 = async (target, paneId, command4, session, number, signal, runOptions) => {
+    const checks = [
+      ...serverChecks,
+      ...session ? [`#{==:#{session_id},${session.id}}`, `#{==:#{session_created},${session.created}}`] : [],
+      ...number === null ? [] : [risingNumberFormat(PANE_ORDER_OPTION, number)]
+    ];
+    const refusal2 = randomBytes3(8).toString("hex");
+    const seen = `#{pid} #{start_time} #{session_id} #{session_created} #{${PANE_ORDER_OPTION}}`;
+    let output;
+    try {
+      signal?.throwIfAborted();
+      output = await options.run(
+        [
+          ...["if-shell", "-F", "-t", target, all(checks.length > 0 ? checks : ["1"]), command4],
+          `display-message -p -t ${quote(target)} '${refusal2} ${seen}'`
+        ],
+        signal,
+        runOptions
+      );
+    } catch (error) {
+      if (signal?.aborted && error === signal.reason)
+        throw new PaneCommandRefused("not-delivered", { cause: error });
+      if (provesRefusal(error, paneId))
+        throw new PaneCommandRefused("not-delivered", { cause: error });
+      throw error;
+    }
+    if (!output.startsWith(`${refusal2} `)) return output;
+    const [, pid, startTime, sessionId, created, newest = ""] = output.trimEnd().split(" ");
+    if (server && (pid !== server.pid || startTime !== server.startTime))
+      throw new PaneCommandRefused("server-changed");
+    if (session && (sessionId !== session.id || created !== session.created))
+      throw new PaneCommandRefused("session-changed");
+    throw new PaneCommandRefused("out-of-order", { cause: { newest: Number(newest) || 0 } });
+  };
+  const nextNumber = (paneId) => {
+    const number = nextRisingNumber(numbers.get(paneId) ?? 0);
+    if (numbers.size >= MAX_NUMBERED_PANES && !numbers.has(paneId)) numbers.clear();
+    numbers.set(paneId, number);
+    return number;
+  };
+  const runOnce = async (command4) => {
+    const session = options.session?.() ?? null;
+    const number = command4.ordered ? nextNumber(command4.paneId) : null;
+    const target = session ? `=${session.name}:.${command4.paneId}` : command4.paneId;
+    const commands3 = number === null ? command4.commands : [
+      ["set-option", "-p", "-t", command4.paneId, PANE_ORDER_OPTION, String(number)],
+      ...command4.commands
+    ];
+    try {
+      command4.authorize?.();
+    } catch (cause) {
+      throw new PaneCommandRefused("not-authorized", { cause });
+    }
+    return send2(
+      target,
+      command4.paneId,
+      text2(commands3),
+      session,
+      number,
+      command4.signal,
+      command4.output
+    );
+  };
+  return {
+    listPanes(sessionName, format, signal) {
+      const session = options.session?.() ?? null;
+      const target = `=${sessionName}`;
+      return send2(
+        session ? `=${session.name}:` : `${target}:`,
+        null,
+        text2([["list-panes", "-s", "-t", target, "-F", format]]),
+        session,
+        null,
+        signal,
+        { inventory: true }
+      );
+    },
+    async run(command4) {
+      try {
+        return await runOnce(command4);
+      } catch (error) {
+        if (!(error instanceof PaneCommandRefused) || error.reason !== "out-of-order") throw error;
+        const { newest } = error.cause;
+        numbers.set(command4.paneId, Math.max(numbers.get(command4.paneId) ?? 0, newest));
+        return runOnce(command4);
+      }
+    }
+  };
+}
+var PANE_ORDER_OPTION, MAX_NUMBERED_PANES, PaneCommandRefused, WORD, quote, text2, all;
+var init_pane_tmux = __esm({
+  "packages/daemon/src/lib/pane-tmux.ts"() {
+    "use strict";
+    init_tmux_rising_number();
+    PANE_ORDER_OPTION = "@tmux_ide_order";
+    MAX_NUMBERED_PANES = 4096;
+    PaneCommandRefused = class extends Error {
+      constructor(reason2, options) {
+        super(`tmux did not run the pane command: ${reason2}`, options);
+        this.reason = reason2;
+        this.name = "PaneCommandRefused";
+      }
+      reason;
+    };
+    WORD = /^(?:%[0-9]+|[A-Za-z0-9_@.:=/+-]+)$/u;
+    quote = (word) => WORD.test(word) ? word : `'${word.replaceAll("'", "'\\''")}'`;
+    text2 = (commands3) => commands3.map((command4) => command4.map(quote).join(" ")).join(" ; ");
+    all = (conditions) => conditions.reduceRight((rest, condition) => `#{&&:${condition},${rest}}`);
   }
 });
 
@@ -32656,6 +32814,9 @@ function resolvePaneRow(rows, semanticPaneId3) {
   }
   return matches[0];
 }
+function samePane(before, after) {
+  return after.paneId === before.paneId && (before.nativePaneBirthId == null || after.nativePaneBirthId === before.nativePaneBirthId);
+}
 function resolveWindowId(rows, target) {
   if (target.by === "pane") {
     return resolvePaneRow(rows, target.semanticPaneId).windowId;
@@ -32690,6 +32851,7 @@ var init_workspace_multiplexer_verbs = __esm({
     init_discovery();
     init_src2();
     init_src();
+    init_pane_tmux();
     init_workspace_pane_creation2();
     init_tmux_terminal_color();
     init_workspace_registry();
@@ -32720,7 +32882,9 @@ var init_workspace_multiplexer_verbs = __esm({
       operation_conflict: "Another live controller owns this workspace mutation.",
       single_pane_window: "This window has only one pane, so it has no border to move.",
       zoomed_window_refused: "Unzoom this window before resizing its panes.",
-      different_window_refused: "Panes can only be swapped inside the same window."
+      different_window_refused: "Panes can only be swapped inside the same window.",
+      busy: "Too many actions are waiting for this pane or session. Nothing was done; try again later.",
+      outcome_unknown: "The outcome is unknown: the text may have arrived or may still arrive. Do not send it again."
     };
     WorkspaceMultiplexerError = class extends Error {
       code;
@@ -32756,16 +32920,22 @@ var init_workspace_multiplexer_verbs = __esm({
       #registry;
       #io;
       #paneIdentityCache = /* @__PURE__ */ new Map();
+      #stopped = new AbortController();
       #disposed = false;
       constructor(options) {
         this.#daemonInstanceId = options.daemonInstanceId;
         this.#registry = options.registry ?? getDefaultWorkspaceRegistry();
+        const authority2 = () => options.tmuxAuthority ?? resolveWorkspacePaneTmuxAuthority();
+        const { runTmux: runTmux2, paneTmux } = options.io ?? {};
         this.#io = {
           ...DEFAULT_IO2,
           ...options.io,
-          runTmux: options.io?.runTmux ?? createPinnedWorkspaceTmuxRunner(
-            options.tmuxAuthority ?? resolveWorkspacePaneTmuxAuthority()
-          )
+          runTmux: runTmux2 ?? createPinnedWorkspaceTmuxRunner(authority2()),
+          paneTmux: paneTmux ?? createPaneTmux({
+            // A given runner decides the server: never go to another one beside it.
+            run: runTmux2 ? async (args, _signal, output) => runTmux2(args, output) : createPinnedWorkspaceTmuxAsyncRunner(authority2()),
+            server: null
+          })
         };
       }
       /**
@@ -32773,8 +32943,8 @@ var init_workspace_multiplexer_verbs = __esm({
        * The returned promise is only an API envelope: no second queue or replay
        * ledger is allowed below SessionSemanticMutationExecutor.
        */
-      mutate(raw, timing, execution) {
-        return this.#mutate(raw, timing, execution);
+      mutate(raw, timing) {
+        return this.#mutate(raw, timing);
       }
       /** Retained control transport; owned by the same serialized semantic lane. */
       async mutateResize(raw, transport) {
@@ -32894,7 +33064,7 @@ var init_workspace_multiplexer_verbs = __esm({
        * the separate stock after-capture hook is command-observation evidence only.
        * SessionRuntimeRegistry serializes this lane with authored sends.
        */
-      readPane(operationId, intent, execution) {
+      async readPane(operationId, intent, execution, control = {}) {
         if (this.#disposed) {
           throw new WorkspaceMultiplexerError("workspace_unavailable", {
             reason: "authority_disposed"
@@ -32907,26 +33077,26 @@ var init_workspace_multiplexer_verbs = __esm({
             workspaceName: intent.workspaceName
           });
         }
-        const pane = resolvePaneRow(this.#panes(workspace.sessionName), intent.semanticPaneId);
-        const dispatch = { native: false };
+        const pane = resolvePaneRow(
+          await this.#listPanes(workspace.sessionName, control.signal),
+          intent.semanticPaneId
+        );
+        const capture = ["capture-pane", "-p", "-e", "-J", "-S", "-2000", "-t", pane.paneId];
+        const marker = internalInteractionOperationMarker(this.#daemonInstanceId, operationId);
         let captured;
         try {
-          captured = this.#runAuthored(
+          captured = await this.#runAuthored({
             operationId,
             execution,
+            control,
             pane,
-            ["capture-pane"],
-            [
-              [
-                ...["capture-pane", "-p", "-e", "-J", "-S", "-2000", "-t", pane.paneId],
-                "-b",
-                CARRIED_READ_MARK_PREFIX + internalInteractionOperationMarker(this.#daemonInstanceId, operationId)
-              ]
-            ],
-            dispatch,
-            { preserveTrailingNewlines: true }
-          );
-        } catch {
+            expectedKinds: ["capture-pane"],
+            commands: [capture],
+            stockCommands: [[...capture, "-b", CARRIED_READ_MARK_PREFIX + marker]]
+          });
+        } catch (error) {
+          if (error instanceof PaneCommandRefused && error.reason === "not-authorized")
+            throw error.cause;
           throw new WorkspaceMultiplexerError("mutation_failed", {
             operationId,
             reason: "pane_capture_failed"
@@ -32939,16 +33109,20 @@ var init_workspace_multiplexer_verbs = __esm({
             reason: "pane_capture_output_limit"
           });
         }
-        const observed = resolvePaneRow(this.#panes(workspace.sessionName), intent.semanticPaneId);
-        if (observed.paneId !== pane.paneId || pane.nativePaneBirthId != null && observed.nativePaneBirthId !== pane.nativePaneBirthId) {
+        const observed = resolvePaneRow(
+          await this.#listPanes(workspace.sessionName, control.signal),
+          intent.semanticPaneId
+        );
+        if (!samePane(pane, observed)) {
           throw new WorkspaceMultiplexerError("mutation_unverified", {
             operationId,
             reason: "pane_identity_changed_during_read"
           });
         }
+        control.authorize?.();
         let start3 = Math.max(0, bytes2.byteLength - SESSION_RUNTIME_PANE_READ_MAX_BYTES);
         while (start3 < bytes2.byteLength && (bytes2[start3] & 192) === 128) start3++;
-        const text2 = bytes2.subarray(start3).toString("utf8");
+        const text3 = bytes2.subarray(start3).toString("utf8");
         return SessionRuntimePaneReadResultSchemaZ.parse({
           verb: "workspace.pane.read",
           operationId,
@@ -32957,7 +33131,7 @@ var init_workspace_multiplexer_verbs = __esm({
           semanticPaneId: intent.semanticPaneId,
           format: "ansi",
           availability: "available",
-          text: text2,
+          text: text3,
           byteCount: bytes2.byteLength - start3,
           capturedByteCount: bytes2.byteLength,
           truncated: start3 > 0
@@ -32965,6 +33139,7 @@ var init_workspace_multiplexer_verbs = __esm({
       }
       dispose() {
         this.#disposed = true;
+        this.#stopped.abort();
         this.#paneIdentityCache.clear();
         return Promise.resolve();
       }
@@ -33034,7 +33209,7 @@ var init_workspace_multiplexer_verbs = __esm({
           this.#paneIdentityCache.delete(oldest);
         }
       }
-      #mutate(raw, timing, execution) {
+      #request(raw) {
         if (this.#disposed) {
           throw new WorkspaceMultiplexerError("workspace_unavailable", {
             reason: "authority_disposed"
@@ -33046,6 +33221,20 @@ var init_workspace_multiplexer_verbs = __esm({
             operationId: request3.operationId
           });
         }
+        return request3;
+      }
+      #workspace(request3) {
+        const workspace = this.#registry.get(request3.intent.workspaceName);
+        if (!workspace) {
+          throw new WorkspaceMultiplexerError("workspace_not_found", {
+            operationId: request3.operationId,
+            workspaceName: request3.intent.workspaceName
+          });
+        }
+        return workspace;
+      }
+      #mutate(raw, timing) {
+        const request3 = this.#request(raw);
         if (request3.intent.verb === "workspace.session.kill" && request3.intent.fleetTarget) {
           const target = request3.intent.fleetTarget;
           if (target.daemonInstanceId !== this.#daemonInstanceId)
@@ -33077,16 +33266,10 @@ var init_workspace_multiplexer_verbs = __esm({
             runtimeId
           );
         }
-        const workspace = this.#registry.get(request3.intent.workspaceName);
-        if (!workspace) {
-          throw new WorkspaceMultiplexerError("workspace_not_found", {
-            operationId: request3.operationId,
-            workspaceName: request3.intent.workspaceName
-          });
-        }
+        const workspace = this.#workspace(request3);
         try {
           return WorkspaceMultiplexerMutationResultSchemaZ.parse(
-            this.#perform(request3, workspace, timing, execution)
+            this.#perform(request3, workspace, timing)
           );
         } catch (error) {
           const mapped = error instanceof WorkspaceMultiplexerError ? error : new WorkspaceMultiplexerError(
@@ -33111,6 +33294,23 @@ var init_workspace_multiplexer_verbs = __esm({
             cause
           );
         }
+        return this.#adoptPanes(sessionName, output);
+      }
+      /** The same listing for a send or a read, which must not block the daemon. */
+      async #listPanes(sessionName, signal) {
+        let output;
+        try {
+          output = await this.#io.paneTmux.listPanes(sessionName, PANE_FIELDS, signal);
+        } catch (cause) {
+          throw new WorkspaceMultiplexerError(
+            "workspace_unavailable",
+            { sessionName, reason: "session_unreachable" },
+            cause
+          );
+        }
+        return this.#adoptPanes(sessionName, output);
+      }
+      #adoptPanes(sessionName, output) {
         const rows = parseMultiplexerPaneRows(output);
         const identities = /* @__PURE__ */ new Map();
         const ambiguous = /* @__PURE__ */ new Set();
@@ -33129,7 +33329,7 @@ var init_workspace_multiplexer_verbs = __esm({
         this.#setPaneIdentities(sessionName, identities);
         return rows;
       }
-      #perform(request3, workspace, timing, execution) {
+      #perform(request3, workspace, timing) {
         const intent = request3.intent;
         const sessionName = workspace.sessionName;
         const envelope = {
@@ -33160,7 +33360,7 @@ var init_workspace_multiplexer_verbs = __esm({
           case "workspace.pane.select":
             return this.#select(intent, sessionName, envelope, timing);
           case "workspace.pane.send":
-            return this.#send(intent, sessionName, envelope, execution);
+            throw new TypeError("Expected a synchronous verb");
           case "workspace.pane.swap":
             return this.#swap(intent, sessionName, envelope);
           case "workspace.pane.resize":
@@ -33608,119 +33808,120 @@ var init_workspace_multiplexer_verbs = __esm({
       // -------------------------------------------------------------------------
       // send
       // -------------------------------------------------------------------------
-      /** Optional metadata path; null alone permits pre-dispatch stock fallback. */
-      #runAuthored(operationId, execution, pane, expectedKinds, commands3, dispatch, options) {
-        if (execution && pane.nativePaneBirthId && this.#io.runAuthoredNative) {
-          const nativeCommands2 = commands3.filter(
-            (command4) => !(command4[0] === "set-option" && command4[1] === "-p" && command4[2] === "-t" && command4[3] === pane.paneId && command4[4] === INTERNAL_SEND_OPERATION_OPTION)
-          ).map(
-            (command4) => command4[0] === "capture-pane" && command4.at(-2) === "-b" && command4.at(-1).startsWith(CARRIED_READ_MARK_PREFIX) ? command4.slice(0, -2) : command4
-          );
-          dispatch.native = true;
-          const result2 = this.#io.runAuthoredNative(
-            {
+      /**
+       * Run one send or read on a pane. The native path completes the executor
+       * directly; only the stock after-hook bridge needs commands with a mark.
+       */
+      async #runAuthored(command4) {
+        const { operationId, execution, control, pane } = command4;
+        let marker = command4.sendMarker ?? null;
+        try {
+          if (execution && pane.nativePaneBirthId && this.#io.runAuthoredNative) {
+            marker = null;
+            const result2 = await this.#io.runAuthoredNative({
               operationId,
               context: execution,
               targetPaneId: pane.paneId,
               targetBirthId: pane.nativePaneBirthId,
-              commands: nativeCommands2,
-              expectedKinds
-            },
-            options
-          );
-          if (result2 !== null) return result2.output;
-          dispatch.native = false;
+              commands: command4.commands,
+              expectedKinds: command4.expectedKinds,
+              ...control
+            });
+            if (result2 !== null) return result2.output;
+            marker = command4.sendMarker ?? null;
+          }
+          return await this.#io.paneTmux.run({
+            paneId: pane.paneId,
+            commands: command4.stockCommands,
+            ordered: true,
+            ...control,
+            output: { preserveTrailingNewlines: true }
+          });
+        } catch (error) {
+          if (!(error instanceof PaneCommandRefused && error.reason === "not-authorized"))
+            this.#cleanUp(pane.paneId, marker, command4.buffer ?? null);
+          throw error;
         }
-        return this.#io.runTmux(
-          commands3.flatMap((command4, index) => index === 0 ? [...command4] : [";", ...command4]),
-          options
-        );
+      }
+      /**
+       * Remove what a failed command may have left, without holding up the pane.
+       * By now the pane can carry the mark of a next command: that one stays.
+       */
+      #cleanUp(paneId, marker, buffer) {
+        const commands3 = [];
+        if (marker)
+          commands3.push([
+            ...["if-shell", "-F", "-t", paneId, `#{==:#{${INTERNAL_SEND_OPERATION_OPTION}},${marker}}`],
+            `set-option -pu -t ${paneId} ${INTERNAL_SEND_OPERATION_OPTION}`
+          ]);
+        if (buffer) commands3.push(["delete-buffer", "-b", buffer]);
+        if (commands3.length === 0) return;
+        void this.#io.paneTmux.run({ paneId, commands: commands3, ordered: false, signal: this.#stopped.signal }).catch(() => {
+        });
       }
       /**
        * Deliver literal bytes to a semantically addressed pane. A successful tmux
        * command plus a post-send identity read-back proves that the resolved pane
        * survived the operation; terminal output remains the independent observation
        * lane and is intentionally not parsed for prompt content.
+       *
+       * Once tmux may have the text, every failure is `outcome_unknown`: the text
+       * can have arrived, or still arrive until a later send or read of that pane.
        */
-      #send(intent, sessionName, envelope, execution) {
-        const dispatch = { native: false };
-        const before = this.#panes(sessionName);
-        const pane = resolvePaneRow(before, intent.semanticPaneId);
-        const sourcePane = intent.sourceSemanticPaneId ? resolvePaneRow(before, intent.sourceSemanticPaneId) : null;
-        const marker = internalInteractionOperationMarker(this.#daemonInstanceId, envelope.operationId);
-        if (intent.submit) {
-          const buffer = `tmux-ide-send-${envelope.operationId}`;
-          try {
-            this.#runAuthored(
-              envelope.operationId,
-              execution,
-              pane,
-              ["paste-buffer", "send-keys"],
-              [
-                ["set-buffer", "-b", buffer, "--", intent.text],
-                ["paste-buffer", "-d", "-b", buffer, "-t", pane.paneId],
-                ["set-option", "-p", "-t", pane.paneId, INTERNAL_SEND_OPERATION_OPTION, marker],
-                ["send-keys", "-t", pane.paneId, "Enter"]
-              ],
-              dispatch
-            );
-          } catch (error) {
-            try {
-              this.#io.runTmux(["delete-buffer", "-b", buffer]);
-            } catch {
-            }
-            if (!dispatch.native) {
-              try {
-                this.#io.runTmux([
-                  "set-option",
-                  "-pu",
-                  "-t",
-                  pane.paneId,
-                  INTERNAL_SEND_OPERATION_OPTION
-                ]);
-              } catch {
-              }
-            }
-            throw error;
-          }
-        } else {
-          try {
-            this.#runAuthored(
-              envelope.operationId,
-              execution,
-              pane,
-              ["send-keys"],
-              [
-                ["set-option", "-p", "-t", pane.paneId, INTERNAL_SEND_OPERATION_OPTION, marker],
-                ["send-keys", "-t", pane.paneId, "-l", "--", intent.text]
-              ],
-              dispatch
-            );
-          } catch (error) {
-            if (!dispatch.native) {
-              try {
-                this.#io.runTmux([
-                  "set-option",
-                  "-pu",
-                  "-t",
-                  pane.paneId,
-                  INTERNAL_SEND_OPERATION_OPTION
-                ]);
-              } catch {
-              }
-            }
-            throw error;
-          }
-        }
-        const observed = resolvePaneRow(this.#panes(sessionName), intent.semanticPaneId);
-        if (observed.paneId !== pane.paneId || pane.nativePaneBirthId != null && observed.nativePaneBirthId !== pane.nativePaneBirthId) {
-          throw new WorkspaceMultiplexerError("mutation_unverified", {
-            operationId: envelope.operationId,
-            reason: "pane_identity_changed_during_send"
+      async sendToPane(raw, execution, control = {}) {
+        const request3 = this.#request(raw);
+        const workspace = this.#workspace(request3);
+        const intent = request3.intent;
+        if (intent.verb !== "workspace.pane.send") throw new TypeError("Expected pane send");
+        const { operationId } = request3;
+        const { sessionName } = workspace;
+        const rows = await this.#listPanes(sessionName, control.signal);
+        const pane = resolvePaneRow(rows, intent.semanticPaneId);
+        const sourcePane = intent.sourceSemanticPaneId ? resolvePaneRow(rows, intent.sourceSemanticPaneId) : null;
+        const sendMarker = internalInteractionOperationMarker(this.#daemonInstanceId, operationId);
+        const mark2 = ["set-option", "-p", "-t", pane.paneId, INTERNAL_SEND_OPERATION_OPTION];
+        const buffer = `tmux-ide-send-${operationId}`;
+        const paste = [
+          ["set-buffer", "-b", buffer, "--", intent.text],
+          ["paste-buffer", "-d", "-b", buffer, "-t", pane.paneId]
+        ];
+        const before = intent.submit ? paste : [];
+        const keys = intent.submit ? ["send-keys", "-t", pane.paneId, "Enter"] : ["send-keys", "-t", pane.paneId, "-l", "--", intent.text];
+        try {
+          await this.#runAuthored({
+            ...{ operationId, execution, control, pane, sendMarker },
+            expectedKinds: intent.submit ? ["paste-buffer", "send-keys"] : ["send-keys"],
+            commands: [...before, keys],
+            stockCommands: [...before, [...mark2, sendMarker], keys],
+            ...intent.submit ? { buffer } : {}
           });
+        } catch (error) {
+          if (!(error instanceof PaneCommandRefused))
+            throw new WorkspaceMultiplexerError("outcome_unknown", { operationId }, error);
+          if (error.reason === "not-authorized") throw error.cause;
+          throw new WorkspaceMultiplexerError(
+            "mutation_failed",
+            { operationId, workspaceName: intent.workspaceName, reason: error.reason },
+            error
+          );
         }
-        return {
-          ...envelope,
+        try {
+          const observed = resolvePaneRow(
+            await this.#listPanes(sessionName, control.signal),
+            intent.semanticPaneId
+          );
+          if (!samePane(pane, observed)) throw new Error("The pane changed during the send");
+        } catch (error) {
+          throw new WorkspaceMultiplexerError(
+            "outcome_unknown",
+            { operationId, reason: "pane_identity_changed_during_send" },
+            error
+          );
+        }
+        return WorkspaceMultiplexerMutationResultSchemaZ.parse({
+          operationId,
+          daemonInstanceId: this.#daemonInstanceId,
+          workspaceName: intent.workspaceName,
           verb: "workspace.pane.send",
           outcome: "applied",
           sourceSemanticPaneId: sourcePane?.semanticPaneId ?? null,
@@ -33729,7 +33930,7 @@ var init_workspace_multiplexer_verbs = __esm({
           characterCount: Array.from(intent.text).length,
           byteCount: Buffer.byteLength(intent.text, "utf8"),
           submitted: intent.submit
-        };
+        });
       }
       // -------------------------------------------------------------------------
       // swap
@@ -34312,14 +34513,14 @@ function encodeNativeGridCapture(source) {
   }
   return records.join("");
 }
-function decodeNativeGridCapture(text2, options = {}) {
-  if (text2.length > MAX_BYTES || Buffer.byteLength(text2, "utf8") > MAX_BYTES) return null;
+function decodeNativeGridCapture(text3, options = {}) {
+  if (text3.length > MAX_BYTES || Buffer.byteLength(text3, "utf8") > MAX_BYTES) return null;
   let offset = 0;
   const next = () => {
-    if (offset >= text2.length) return null;
-    const newline = text2.indexOf("\n", offset);
-    const end = newline < 0 ? text2.length : newline;
-    const record2 = JSON.parse(text2.slice(offset, end));
+    if (offset >= text3.length) return null;
+    const newline = text3.indexOf("\n", offset);
+    const end = newline < 0 ? text3.length : newline;
+    const record2 = JSON.parse(text3.slice(offset, end));
     offset = end + 1;
     return record2;
   };
@@ -34371,7 +34572,7 @@ function decodeNativeGridCapture(text2, options = {}) {
         })
       );
     }
-    if (offset < text2.length) return null;
+    if (offset < text3.length) return null;
     return Object.freeze({
       version: header.version,
       ...Array.isArray(attrs) ? {
@@ -34390,21 +34591,21 @@ function decodeNativeGridCapture(text2, options = {}) {
     return null;
   }
 }
-function decodeNativeHistoryPiece(text2) {
-  const newline = text2.indexOf("\n");
+function decodeNativeHistoryPiece(text3) {
+  const newline = text3.indexOf("\n");
   if (newline < 0) return null;
   let header;
   let first;
   try {
-    header = JSON.parse(text2.slice(0, newline));
-    const second = text2.indexOf("\n", newline + 1);
-    first = JSON.parse(text2.slice(newline + 1, second < 0 ? text2.length : second));
+    header = JSON.parse(text3.slice(0, newline));
+    const second = text3.indexOf("\n", newline + 1);
+    first = JSON.parse(text3.slice(newline + 1, second < 0 ? text3.length : second));
   } catch {
     return null;
   }
   if (!object2(header) || !object2(first) || !uint(first.row) || !uint(header.history)) return null;
   const firstRow = first.row;
-  const lines = text2.endsWith("\n") ? text2.slice(0, -1).split("\n") : text2.split("\n");
+  const lines = text3.endsWith("\n") ? text3.slice(0, -1).split("\n") : text3.split("\n");
   const count = lines.length - 1;
   if (firstRow + count > header.history) return null;
   const renumbered = [];
@@ -34718,8 +34919,8 @@ function parseControlLine(line, insideReply) {
   }
   return { kind: "reply-line", line };
 }
-function textToHexKeys(text2) {
-  const bytes2 = new TextEncoder().encode(text2);
+function textToHexKeys(text3) {
+  const bytes2 = new TextEncoder().encode(text3);
   const hex = [];
   for (const b of bytes2) hex.push(b.toString(16).padStart(2, "0"));
   return hex;
@@ -34731,12 +34932,12 @@ var init_control2 = __esm({
 });
 
 // packages/daemon/src/terminal/protocol/chunk-bytes.ts
-function chunkByBytes(text2, maxBytes) {
+function chunkByBytes(text3, maxBytes) {
   const enc = new TextEncoder();
   const chunks = [];
   let cur = "";
   let curBytes = 0;
-  for (const ch of text2) {
+  for (const ch of text3) {
     const b = enc.encode(ch).length;
     if (curBytes + b > maxBytes && cur.length > 0) {
       chunks.push(cur);
@@ -34779,11 +34980,11 @@ var init_input_coalescer = __esm({
       /** Buffer literal text for `pane`; a pending run for ANOTHER pane flushes
        *  first so cross-pane order is preserved. Schedules an auto-flush once per
        *  pending run. */
-      literal(pane, text2, traceId) {
-        if (!pane || !text2) return;
+      literal(pane, text3, traceId) {
+        if (!pane || !text3) return;
         if (this.buf.length > 0 && this.pane !== pane) this.flush();
         this.pane = pane;
-        this.buf += text2;
+        this.buf += text3;
         if (traceId && this.traceIds.length < MAX_INPUT_TRACE_IDS && !this.traceIds.includes(traceId))
           this.traceIds.push(traceId);
         if (!this.scheduled) {
@@ -34819,11 +35020,11 @@ var init_input_coalescer = __esm({
       flush() {
         if (this.buf.length === 0) return;
         const pane = this.pane;
-        const text2 = this.buf;
+        const text3 = this.buf;
         const traceIds = this.traceIds;
         this.buf = "";
         this.traceIds = [];
-        for (const chunk of chunkByBytes(text2, this.maxChunkBytes)) {
+        for (const chunk of chunkByBytes(text3, this.maxChunkBytes)) {
           this.emit({
             kind: "literal",
             pane,
@@ -35470,10 +35671,10 @@ function seedBytesFromCapture(lines) {
   return Buffer.from(lines.join("\r\n"), "latin1");
 }
 function captureLinesFromAnsiBytes(ansiCapture) {
-  let text2 = Buffer.from(ansiCapture).toString("latin1");
-  if (text2.endsWith("\n")) text2 = text2.slice(0, -1);
+  let text3 = Buffer.from(ansiCapture).toString("latin1");
+  if (text3.endsWith("\n")) text3 = text3.slice(0, -1);
   return Object.freeze(
-    text2.split("\n").map((line) => line.endsWith("\r") ? line.slice(0, -1) : line)
+    text3.split("\n").map((line) => line.endsWith("\r") ? line.slice(0, -1) : line)
   );
 }
 var PaneFeed;
@@ -35846,7 +36047,7 @@ var init_stock_pane_snapshot = __esm({
 });
 
 // packages/daemon/src/terminal/mirror/session-channel.ts
-import { randomBytes as randomBytes3 } from "node:crypto";
+import { randomBytes as randomBytes4 } from "node:crypto";
 import { hostname } from "node:os";
 function nativeBootstrapUnsupported(lines, native2) {
   return isStockRawGridCapture(lines) || native2 !== null && (native2.version !== 2 || native2.currentAttributes === void 0);
@@ -35859,10 +36060,10 @@ function layoutIdentitiesEqual(left, right) {
   return left.zoomed === right.zoomed && JSON.stringify(paneIds(left)) === JSON.stringify(paneIds(right)) && JSON.stringify(paneIds(left.unzoomed)) === JSON.stringify(paneIds(right.unzoomed));
 }
 function defaultMirrorPaneId() {
-  return `pane.mirror.${randomBytes3(8).toString("hex")}`;
+  return `pane.mirror.${randomBytes4(8).toString("hex")}`;
 }
 function defaultMirrorWindowId() {
-  return `window.mirror.${randomBytes3(8).toString("hex")}`;
+  return `window.mirror.${randomBytes4(8).toString("hex")}`;
 }
 var TMUX_SERVER_HOSTNAME, STRUCTURAL_NOTIFICATIONS, NATIVE_CLIENT_NOTIFICATIONS, NATIVE_CLIENT_SUBSCRIPTION, AGENT_STATE_SUBSCRIPTION, PANE_NAME_SUBSCRIPTION, SYNC_DEBOUNCE_MS, DISPLAY_NAME_SYNC_INTERVAL_MS, RECOVERY_COMMAND_DEADLINE_MS, RECOVERY_NO_PROGRESS_DEADLINE_MS, RECOVERY_ABSOLUTE_DEADLINE_MS, RECOVERY_MAX_ATTEMPTS, LAYOUT_HOLD_PANE_MAX_BYTES, LAYOUT_HOLD_PANE_MAX_RECORDS, RECOVERY_HOLD_AFTER_FAILURES, RECOVERY_HOLD_BASE_MS, RECOVERY_HOLD_MAX_MS, MAX_QUEUED_SNAPSHOTS, RECOVERY_CAPTURE_MAX_BYTES, RECOVERY_CAPTURE_MAX_LINES, RECOVERY_CURSOR_MAX_BYTES, RECOVERY_REDUCED_HISTORY_ROWS, FULL_CAPTURE_RETRY_BASE_MS, FULL_CAPTURE_RETRY_MAX_MS, NATIVE_SEED_FALLBACK_COLS, NATIVE_HISTORY_PIECE_LIMITS, RECOVERY_CURSOR_PROBE_FORMAT, FAILED_RESEED_RESULT, SplitLayoutPublicationPending, SessionChannel;
 var init_session_channel = __esm({
@@ -36554,8 +36755,8 @@ var init_session_channel = __esm({
           freeze: () => this.freeze(sub),
           thaw: () => this.thaw(sub),
           reseed: (reason2) => this.reseedPlain(sub, reason2),
-          sendText: (text2) => {
-            if (!sub.closed) this.input.literal(sub.pane.runtimeId, text2);
+          sendText: (text3) => {
+            if (!sub.closed) this.input.literal(sub.pane.runtimeId, text3);
           },
           sendKey: (key2) => {
             if (!sub.closed) this.input.key(sub.pane.runtimeId, key2);
@@ -36643,12 +36844,12 @@ var init_session_channel = __esm({
       /** Controller-authorized input fast path. It deliberately reuses the one
        * session InputCoalescer, so literal/key ordering and tmux application-mode
        * named-key semantics are identical for GUI, TUI and direct subscribers. */
-      sendText(semanticPaneId3, text2, performanceTraceId, isolated = false) {
+      sendText(semanticPaneId3, text3, performanceTraceId, isolated = false) {
         const pane = this.panesBySemantic.get(semanticPaneId3);
         if (!pane)
           throw new Error(`unknown semantic pane ${semanticPaneId3} in session ${this.opts.session}`);
         if (isolated) this.input.flush();
-        this.input.literal(pane.runtimeId, text2, performanceTraceId);
+        this.input.literal(pane.runtimeId, text3, performanceTraceId);
         if (isolated) this.input.flush();
       }
       sendBytes(semanticPaneId3, data, performanceTraceId) {
@@ -37127,32 +37328,32 @@ var init_session_channel = __esm({
         const timer = setTimeout(callback, delayMs);
         return () => clearTimeout(timer);
       }
-      observeRecovery(pane, recovery, phase, failureReason = null, fingerprintExact = null) {
+      observeRecovery(pane, recovery2, phase, failureReason = null, fingerprintExact = null) {
         const elapsedMicros = Math.min(
           RECOVERY_ABSOLUTE_DEADLINE_MS * 1e3,
-          Math.max(0, Math.floor((this.recoveryNowMs() - recovery.startedAtMs) * 1e3))
+          Math.max(0, Math.floor((this.recoveryNowMs() - recovery2.startedAtMs) * 1e3))
         );
         try {
           this.opts.onFlowRecoveryObserved?.(
             Object.freeze({
               semanticPaneId: pane.semanticId,
               phase,
-              reseedReason: recovery.reseedReason,
-              recoveryOrdinal: recovery.ordinal,
-              paneIncarnation: recovery.paneIncarnation,
-              outputOrdinal: this.outputOrdinals.get(recovery.runtimeId) ?? 0,
+              reseedReason: recovery2.reseedReason,
+              recoveryOrdinal: recovery2.ordinal,
+              paneIncarnation: recovery2.paneIncarnation,
+              outputOrdinal: this.outputOrdinals.get(recovery2.runtimeId) ?? 0,
               failureReason,
               elapsedMicros,
               fingerprintExact,
-              confirmationOrdinal: recovery.confirmationOrdinal,
-              collectorStarted: recovery.collectorStarted,
-              collectorLastCompletedOrdinal: recovery.collectorLastCompletedOrdinal,
-              collectorCaptureLineCount: recovery.collectorCaptureLineCount,
-              collectorCaptureByteCount: recovery.collectorCaptureByteCount,
-              collectorContinueObserved: recovery.collectorContinueObserved,
-              collectorStatusObserved: recovery.collectorStatusObserved,
-              collectorObserverEmissionObserved: recovery.collectorObserverEmissionObserved,
-              collectorFailureReason: recovery.collectorFailureReason
+              confirmationOrdinal: recovery2.confirmationOrdinal,
+              collectorStarted: recovery2.collectorStarted,
+              collectorLastCompletedOrdinal: recovery2.collectorLastCompletedOrdinal,
+              collectorCaptureLineCount: recovery2.collectorCaptureLineCount,
+              collectorCaptureByteCount: recovery2.collectorCaptureByteCount,
+              collectorContinueObserved: recovery2.collectorContinueObserved,
+              collectorStatusObserved: recovery2.collectorStatusObserved,
+              collectorObserverEmissionObserved: recovery2.collectorObserverEmissionObserved,
+              collectorFailureReason: recovery2.collectorFailureReason
             })
           );
         } catch {
@@ -37161,26 +37362,26 @@ var init_session_channel = __esm({
       recoveryNowMs() {
         return this.opts.recoveryNowMs?.() ?? performance.now();
       }
-      recoveryPane(recovery) {
-        const pane = this.panesByRuntime.get(recovery.runtimeId);
-        return !this.disposed && this.recoveries.get(recovery.runtimeId) === recovery && pane?.incarnation === recovery.paneIncarnation ? !recovery.retired ? pane : null : null;
+      recoveryPane(recovery2) {
+        const pane = this.panesByRuntime.get(recovery2.runtimeId);
+        return !this.disposed && this.recoveries.get(recovery2.runtimeId) === recovery2 && pane?.incarnation === recovery2.paneIncarnation ? !recovery2.retired ? pane : null : null;
       }
       cancelRecovery(runtime) {
-        const recovery = this.recoveries.get(runtime);
-        if (!recovery) return;
-        recovery.retired = true;
+        const recovery2 = this.recoveries.get(runtime);
+        if (!recovery2) return;
+        recovery2.retired = true;
         this.recoveries.delete(runtime);
         this.snapshotQueue.delete(runtime);
-        recovery.cancelCommandDeadline?.();
-        recovery.cancelNoProgressDeadline?.();
-        recovery.cancelAbsoluteDeadline?.();
+        recovery2.cancelCommandDeadline?.();
+        recovery2.cancelNoProgressDeadline?.();
+        recovery2.cancelAbsoluteDeadline?.();
         const pane = this.panesByRuntime.get(runtime);
-        if (pane?.incarnation === recovery.paneIncarnation)
+        if (pane?.incarnation === recovery2.paneIncarnation)
           for (const sub of pane.subs) sub.feed.abortCurrent();
-        if (recovery.lease) this.retireSnapshotLease(recovery.lease);
-        else if (recovery.atomicCollectorNonce)
-          this.io.retireAtomicPaneSnapshotCollector?.(recovery.atomicCollectorNonce, "retired");
-        recovery.atomicCollectorNonce = null;
+        if (recovery2.lease) this.retireSnapshotLease(recovery2.lease);
+        else if (recovery2.atomicCollectorNonce)
+          this.io.retireAtomicPaneSnapshotCollector?.(recovery2.atomicCollectorNonce, "retired");
+        recovery2.atomicCollectorNonce = null;
       }
       beginRecovery(pane, reason2, reseedReason) {
         if (this.disposed) return;
@@ -37198,7 +37399,7 @@ var init_session_channel = __esm({
           }
           return;
         }
-        const recovery = {
+        const recovery2 = {
           ordinal: ++this.recoveryOrdinal,
           runtimeId: pane.runtimeId,
           paneIncarnation: pane.incarnation,
@@ -37223,11 +37424,11 @@ var init_session_channel = __esm({
           cancelNoProgressDeadline: null,
           cancelAbsoluteDeadline: null
         };
-        this.recoveries.set(pane.runtimeId, recovery);
-        if (recovery.startedAtMs < pane.recoveryHoldUntilMs)
-          this.failRecovery(recovery, "held-after-failures");
+        this.recoveries.set(pane.runtimeId, recovery2);
+        if (recovery2.startedAtMs < pane.recoveryHoldUntilMs)
+          this.failRecovery(recovery2, "held-after-failures");
         else {
-          this.snapshotQueue.set(pane.runtimeId, recovery);
+          this.snapshotQueue.set(pane.runtimeId, recovery2);
           this.drainSnapshots();
         }
       }
@@ -37247,21 +37448,21 @@ var init_session_channel = __esm({
       }
       drainSnapshots() {
         if (this.snapshotActive || this.disposed) return;
-        for (const [runtime, recovery] of this.snapshotQueue) {
-          if (recovery.waitForSyncAfter !== void 0 && this.completedSyncOrdinal <= recovery.waitForSyncAfter)
+        for (const [runtime, recovery2] of this.snapshotQueue) {
+          if (recovery2.waitForSyncAfter !== void 0 && this.completedSyncOrdinal <= recovery2.waitForSyncAfter)
             continue;
           this.snapshotQueue.delete(runtime);
-          const pane = this.recoveryPane(recovery);
+          const pane = this.recoveryPane(recovery2);
           if (!pane || ![...pane.subs].some((sub) => !sub.closed && !sub.frozen)) {
             this.cancelRecovery(runtime);
             continue;
           }
-          if (recovery.attempts >= RECOVERY_MAX_ATTEMPTS) {
-            this.failRecovery(recovery, "attempts-exhausted");
+          if (recovery2.attempts >= RECOVERY_MAX_ATTEMPTS) {
+            this.failRecovery(recovery2, "attempts-exhausted");
             continue;
           }
           const lease = {
-            recovery,
+            recovery: recovery2,
             retired: false,
             wireNonce: null,
             retry: false,
@@ -37269,22 +37470,22 @@ var init_session_channel = __esm({
             cancelFence: null
           };
           this.snapshotActive = lease;
-          recovery.lease = lease;
-          if (!recovery.cancelAbsoluteDeadline) {
-            recovery.startedAtMs = this.recoveryNowMs();
-            this.beginRecoveryConvergence(recovery);
-          } else this.noteRecoveryProgress(recovery);
+          recovery2.lease = lease;
+          if (!recovery2.cancelAbsoluteDeadline) {
+            recovery2.startedAtMs = this.recoveryNowMs();
+            this.beginRecoveryConvergence(recovery2);
+          } else this.noteRecoveryProgress(recovery2);
           for (const sub of pane.subs) if (!sub.closed && !sub.frozen) sub.feed.abortCurrent();
           const target = this.nativeRecoveryTarget(pane);
-          if (recovery.nativeOwner && (target?.serverEpoch !== recovery.nativeOwner.serverEpoch || target?.paneBirthId !== recovery.nativeOwner.paneBirthId)) {
-            this.failRecovery(recovery, "command-error");
+          if (recovery2.nativeOwner && (target?.serverEpoch !== recovery2.nativeOwner.serverEpoch || target?.paneBirthId !== recovery2.nativeOwner.paneBirthId)) {
+            this.failRecovery(recovery2, "command-error");
             return;
           }
           if (target) {
-            recovery.nativeOwner ??= target;
-            recovery.stock = void 0;
-            this.recoverNativeAtomic(pane, recovery, target);
-          } else this.startStockSnapshot(pane, recovery, lease);
+            recovery2.nativeOwner ??= target;
+            recovery2.stock = void 0;
+            this.recoverNativeAtomic(pane, recovery2, target);
+          } else this.startStockSnapshot(pane, recovery2, lease);
           return;
         }
       }
@@ -37328,7 +37529,7 @@ var init_session_channel = __esm({
         }
         if (lease.fencePending) return;
         lease.fencePending = true;
-        const token2 = `tmux-ide-snapshot-admission:${randomBytes3(24).toString("hex")}`;
+        const token2 = `tmux-ide-snapshot-admission:${randomBytes4(24).toString("hex")}`;
         const failed = () => {
           if (this.snapshotActive !== lease) return;
           lease.retry = false;
@@ -37359,42 +37560,42 @@ var init_session_channel = __esm({
           );
         else this.io.commandInline(`display-message -p -l ${token2}`, done);
       }
-      awaitSnapshotLayout(recovery) {
-        recovery.cancelNoProgressDeadline?.();
-        recovery.cancelNoProgressDeadline = null;
-        recovery.waitForSyncAfter = this.syncOrdinal;
+      awaitSnapshotLayout(recovery2) {
+        recovery2.cancelNoProgressDeadline?.();
+        recovery2.cancelNoProgressDeadline = null;
+        recovery2.waitForSyncAfter = this.syncOrdinal;
         this.scheduleSync();
       }
-      retrySnapshot(recovery) {
-        const pane = this.recoveryPane(recovery);
+      retrySnapshot(recovery2) {
+        const pane = this.recoveryPane(recovery2);
         if (!pane) return;
         for (const sub of pane.subs) if (!sub.closed && !sub.frozen) sub.feed.abortCurrent();
-        recovery.stock?.invalidate();
-        if (recovery.attempts >= RECOVERY_MAX_ATTEMPTS || recovery.cancelAbsoluteDeadline && this.recoveryNowMs() - recovery.startedAtMs >= RECOVERY_ABSOLUTE_DEADLINE_MS) {
-          this.failRecovery(recovery, "attempts-exhausted");
+        recovery2.stock?.invalidate();
+        if (recovery2.attempts >= RECOVERY_MAX_ATTEMPTS || recovery2.cancelAbsoluteDeadline && this.recoveryNowMs() - recovery2.startedAtMs >= RECOVERY_ABSOLUTE_DEADLINE_MS) {
+          this.failRecovery(recovery2, "attempts-exhausted");
           return;
         }
-        if (recovery.lease) this.retireSnapshotLease(recovery.lease, true);
+        if (recovery2.lease) this.retireSnapshotLease(recovery2.lease, true);
         else {
-          recovery.stage = "queued";
-          this.snapshotQueue.set(recovery.runtimeId, recovery);
+          recovery2.stage = "queued";
+          this.snapshotQueue.set(recovery2.runtimeId, recovery2);
           this.drainSnapshots();
         }
       }
-      startStockSnapshot(pane, recovery, lease) {
+      startStockSnapshot(pane, recovery2, lease) {
         if (!this.io.armAtomicPaneSnapshotCollector || !this.io.retireAtomicPaneSnapshotCollector) {
-          this.failRecovery(recovery, "command-error");
+          this.failRecovery(recovery2, "command-error");
           return;
         }
         if (!this.nativeBootstrapConfirmed && !this.nativeBootstrapUnavailable && [...pane.subs].some((sub) => !sub.closed && !sub.frozen && sub.nativeBootstrap)) {
-          recovery.nativeProbeAttempts = (recovery.nativeProbeAttempts ?? 0) + 1;
+          recovery2.nativeProbeAttempts = (recovery2.nativeProbeAttempts ?? 0) + 1;
           let marker = null;
           let probeSettled = false;
-          recovery.cancelCommandDeadline = this.scheduleRecovery(() => {
+          recovery2.cancelCommandDeadline = this.scheduleRecovery(() => {
             if (probeSettled || !this.snapshotLeaseCurrent(lease)) return;
             probeSettled = true;
-            if ((recovery.nativeProbeAttempts ?? 0) < 2) this.retrySnapshot(recovery);
-            else this.failRecovery(recovery, "command-timeout");
+            if ((recovery2.nativeProbeAttempts ?? 0) < 2) this.retrySnapshot(recovery2);
+            else this.failRecovery(recovery2, "command-timeout");
           }, RECOVERY_COMMAND_DEADLINE_MS);
           this.captureWithViewer(
             pane.runtimeId,
@@ -37406,8 +37607,8 @@ var init_session_channel = __esm({
               if (marker) this.retireInternalReadMarker(pane.runtimeId, marker);
               if (probeSettled || !this.snapshotLeaseCurrent(lease)) return;
               probeSettled = true;
-              recovery.cancelCommandDeadline?.();
-              recovery.cancelCommandDeadline = null;
+              recovery2.cancelCommandDeadline?.();
+              recovery2.cancelCommandDeadline = null;
               const probe = readNativeBootstrapProbe(reply.ok, reply.lines);
               if (probe === "native") this.nativeBootstrapConfirmed = true;
               else if (probe === "unsupported") {
@@ -37415,24 +37616,24 @@ var init_session_channel = __esm({
                 for (const current of this.panesByRuntime.values())
                   for (const sub of current.subs) sub.nativeBootstrap = false;
               } else {
-                if ((recovery.nativeProbeAttempts ?? 0) < 2) this.retrySnapshot(recovery);
-                else this.failRecovery(recovery, "command-error");
+                if ((recovery2.nativeProbeAttempts ?? 0) < 2) this.retrySnapshot(recovery2);
+                else this.failRecovery(recovery2, "command-error");
                 return;
               }
-              this.startStockSnapshot(pane, recovery, lease);
+              this.startStockSnapshot(pane, recovery2, lease);
             },
             NATIVE_BOOTSTRAP_PROBE_LIMITS
           );
           return;
         }
-        recovery.attempts += 1;
+        recovery2.attempts += 1;
         lease.attemptCharged = true;
-        recovery.stage = "stock-pause";
-        recovery.stock = new StockPaneSnapshot(this.snapshotContext(pane));
+        recovery2.stage = "stock-pause";
+        recovery2.stock = new StockPaneSnapshot(this.snapshotContext(pane));
         const pending = pane.windowRuntimeId ? this.pendingLayoutOutput.get(pane.windowRuntimeId) : null;
         pending?.panes.delete(pane.runtimeId);
-        this.observeRecovery(pane, recovery, "pause");
-        const nonce = randomBytes3(24).toString("hex");
+        this.observeRecovery(pane, recovery2, "pause");
+        const nonce = randomBytes4(24).toString("hex");
         const hook = `@tmux_ide_pause_${nonce}`;
         const body = `display-message -p -l '%tmux-ide-atomic-v1 ${nonce} start' ; refresh-client -A '${pane.runtimeId}:pause' ; display-message -p -l '%tmux-ide-atomic-v1 ${nonce} complete'`;
         let settled = false;
@@ -37449,9 +37650,9 @@ var init_session_channel = __esm({
           if (settled) return;
           settled = true;
           cleanup();
-          if (this.snapshotLeaseCurrent(lease)) this.retrySnapshot(recovery);
+          if (this.snapshotLeaseCurrent(lease)) this.retrySnapshot(recovery2);
         };
-        recovery.cancelCommandDeadline = this.scheduleRecovery(failed, RECOVERY_COMMAND_DEADLINE_MS);
+        recovery2.cancelCommandDeadline = this.scheduleRecovery(failed, RECOVERY_COMMAND_DEADLINE_MS);
         this.input.flush();
         this.io.commandInline(
           `set-option -po -t ${pane.runtimeId} ${hook} ${tmuxSingleQuote(body)}`,
@@ -37481,7 +37682,7 @@ var init_session_channel = __esm({
                     failed();
                     return;
                   }
-                  accepted = recovery.stock.observePause(this.snapshotContext(pane));
+                  accepted = recovery2.stock.observePause(this.snapshotContext(pane));
                   if (!accepted) {
                     failed();
                     return;
@@ -37490,8 +37691,8 @@ var init_session_channel = __esm({
                   this.observedPaused.add(pane.runtimeId);
                   this.ledger.notePause(pane.runtimeId);
                   settled = true;
-                  recovery.cancelCommandDeadline?.();
-                  recovery.cancelCommandDeadline = null;
+                  recovery2.cancelCommandDeadline?.();
+                  recovery2.cancelCommandDeadline = null;
                 },
                 onDrained: (reason2) => {
                   if (lease.wireNonce === nonce) lease.wireNonce = null;
@@ -37503,14 +37704,14 @@ var init_session_channel = __esm({
                     this.releaseSnapshotLease(lease);
                     return;
                   }
-                  recovery.stage = "stock-capture";
+                  recovery2.stage = "stock-capture";
                   this.reseedRecoverySubscribersAtomic(
                     pane,
-                    recovery,
+                    recovery2,
                     (result2) => {
                       if (!this.snapshotLeaseCurrent(lease)) return;
-                      if (!result2.ok || !result2.publish()) this.retrySnapshot(recovery);
-                      else this.convergeRecovery(pane, recovery);
+                      if (!result2.ok || !result2.publish()) this.retrySnapshot(recovery2);
+                      else this.convergeRecovery(pane, recovery2);
                     },
                     true
                   );
@@ -37519,7 +37720,7 @@ var init_session_channel = __esm({
               Math.max(
                 1,
                 Math.floor(
-                  RECOVERY_ABSOLUTE_DEADLINE_MS - (this.recoveryNowMs() - recovery.startedAtMs)
+                  RECOVERY_ABSOLUTE_DEADLINE_MS - (this.recoveryNowMs() - recovery2.startedAtMs)
                 )
               )
             );
@@ -37553,39 +37754,39 @@ var init_session_channel = __esm({
         }
         return live.length > 0 && birth && epoch ? { serverEpoch: epoch, paneId: pane.runtimeId, paneBirthId: birth, representation } : null;
       }
-      recoverNativeAtomic(pane, recovery, target) {
-        const lease = recovery.lease;
-        if (!lease || !this.snapshotLeaseCurrent(lease) || this.recoveryPane(recovery) !== pane) return;
+      recoverNativeAtomic(pane, recovery2, target) {
+        const lease = recovery2.lease;
+        if (!lease || !this.snapshotLeaseCurrent(lease) || this.recoveryPane(recovery2) !== pane) return;
         const currentTarget = this.nativeRecoveryTarget(pane);
         if (currentTarget?.serverEpoch !== target.serverEpoch || currentTarget.paneBirthId !== target.paneBirthId || currentTarget.representation !== target.representation) {
-          this.failRecovery(recovery, "command-error");
+          this.failRecovery(recovery2, "command-error");
           return;
         }
-        if (recovery.attempts >= RECOVERY_MAX_ATTEMPTS) {
-          this.failRecovery(recovery, "attempts-exhausted");
+        if (recovery2.attempts >= RECOVERY_MAX_ATTEMPTS) {
+          this.failRecovery(recovery2, "attempts-exhausted");
           return;
         }
-        recovery.attempts += 1;
+        recovery2.attempts += 1;
         lease.attemptCharged = true;
-        const ordinal = ++recovery.reseedOrdinal;
+        const ordinal = ++recovery2.reseedOrdinal;
         const participants = [...pane.subs].filter((sub) => !sub.closed && !sub.frozen).map((sub) => ({ sub, epoch: sub.feed.beginReseed() }));
         const exact = () => {
           const current = this.nativeRecoveryTarget(pane);
           const live = [...pane.subs].filter((sub) => !sub.closed && !sub.frozen);
-          return this.recoveryPane(recovery) === pane && this.snapshotLeaseCurrent(lease) && recovery.reseedOrdinal === ordinal && current?.serverEpoch === target.serverEpoch && current.paneBirthId === target.paneBirthId && current.representation === target.representation && live.length === participants.length && participants.every(({ sub }) => live.includes(sub));
+          return this.recoveryPane(recovery2) === pane && this.snapshotLeaseCurrent(lease) && recovery2.reseedOrdinal === ordinal && current?.serverEpoch === target.serverEpoch && current.paneBirthId === target.paneBirthId && current.representation === target.representation && live.length === participants.length && participants.every(({ sub }) => live.includes(sub));
         };
         let settled = false;
         const failed = () => {
-          if (settled || this.recoveryPane(recovery) !== pane || recovery.reseedOrdinal !== ordinal)
+          if (settled || this.recoveryPane(recovery2) !== pane || recovery2.reseedOrdinal !== ordinal)
             return;
           settled = true;
-          recovery.cancelCommandDeadline?.();
-          recovery.cancelCommandDeadline = null;
+          recovery2.cancelCommandDeadline?.();
+          recovery2.cancelCommandDeadline = null;
           for (const { sub } of participants) sub.feed.abortCurrent();
-          this.retrySnapshot(recovery);
+          this.retrySnapshot(recovery2);
         };
-        recovery.stage = "native-pause";
-        recovery.cancelCommandDeadline = this.scheduleRecovery(failed, RECOVERY_COMMAND_DEADLINE_MS);
+        recovery2.stage = "native-pause";
+        recovery2.cancelCommandDeadline = this.scheduleRecovery(failed, RECOVERY_COMMAND_DEADLINE_MS);
         this.input.flush();
         lease.ownsPause = true;
         this.io.commandInline(`refresh-client -A '${pane.runtimeId}:pause'`, (pauseReply) => {
@@ -37597,9 +37798,9 @@ var init_session_channel = __esm({
             failed();
             return;
           }
-          recovery.stage = "native-capture";
-          recovery.cancelCommandDeadline?.();
-          recovery.cancelCommandDeadline = this.scheduleRecovery(failed, RECOVERY_COMMAND_DEADLINE_MS);
+          recovery2.stage = "native-capture";
+          recovery2.cancelCommandDeadline?.();
+          recovery2.cancelCommandDeadline = this.scheduleRecovery(failed, RECOVERY_COMMAND_DEADLINE_MS);
           const accepted = this.opts.ownedViewer.tryDispatch(
             this.io,
             target.representation === "dual" ? nativeAtomicDualSnapshotPlan(
@@ -37641,7 +37842,7 @@ var init_session_channel = __esm({
                 return;
               }
               if (pane.windowRuntimeId !== null && this.pendingLayoutOutput.has(pane.windowRuntimeId) || size && (size.cols !== probe.cols || size.rows !== probe.rows)) {
-                this.awaitSnapshotLayout(recovery);
+                this.awaitSnapshotLayout(recovery2);
                 failed();
                 return;
               }
@@ -37682,52 +37883,52 @@ var init_session_channel = __esm({
                 return;
               }
               settled = true;
-              this.convergeRecovery(pane, recovery);
+              this.convergeRecovery(pane, recovery2);
             }
           );
           if (!accepted) failed();
         });
       }
-      beginRecoveryConvergence(recovery) {
-        if (recovery.cancelAbsoluteDeadline) return;
-        recovery.cancelAbsoluteDeadline = this.scheduleRecovery(() => {
-          if (this.recoveryPane(recovery)) this.failRecovery(recovery, "absolute-deadline");
+      beginRecoveryConvergence(recovery2) {
+        if (recovery2.cancelAbsoluteDeadline) return;
+        recovery2.cancelAbsoluteDeadline = this.scheduleRecovery(() => {
+          if (this.recoveryPane(recovery2)) this.failRecovery(recovery2, "absolute-deadline");
         }, RECOVERY_ABSOLUTE_DEADLINE_MS);
-        this.noteRecoveryProgress(recovery);
+        this.noteRecoveryProgress(recovery2);
       }
-      noteRecoveryProgress(recovery) {
-        if (!this.recoveryPane(recovery) || !recovery.cancelAbsoluteDeadline) return;
-        recovery.cancelNoProgressDeadline?.();
+      noteRecoveryProgress(recovery2) {
+        if (!this.recoveryPane(recovery2) || !recovery2.cancelAbsoluteDeadline) return;
+        recovery2.cancelNoProgressDeadline?.();
         const cancel = this.scheduleRecovery(() => {
-          if (recovery.cancelNoProgressDeadline !== cancel) return;
-          if (this.recoveryPane(recovery)) this.failRecovery(recovery, "no-progress");
+          if (recovery2.cancelNoProgressDeadline !== cancel) return;
+          if (this.recoveryPane(recovery2)) this.failRecovery(recovery2, "no-progress");
         }, RECOVERY_NO_PROGRESS_DEADLINE_MS);
-        recovery.cancelNoProgressDeadline = cancel;
+        recovery2.cancelNoProgressDeadline = cancel;
       }
-      noteAtomicCollectorProgress(recovery, nonce, progress) {
-        if (this.recoveryPane(recovery) === null || recovery.atomicCollectorNonce !== nonce || !progress.started)
+      noteAtomicCollectorProgress(recovery2, nonce, progress) {
+        if (this.recoveryPane(recovery2) === null || recovery2.atomicCollectorNonce !== nonce || !progress.started)
           return;
-        recovery.collectorStarted = true;
-        recovery.collectorLastCompletedOrdinal = Math.max(
-          recovery.collectorLastCompletedOrdinal,
+        recovery2.collectorStarted = true;
+        recovery2.collectorLastCompletedOrdinal = Math.max(
+          recovery2.collectorLastCompletedOrdinal,
           progress.lastCompletedOrdinal
         );
-        recovery.collectorCaptureLineCount = Math.max(
-          recovery.collectorCaptureLineCount,
+        recovery2.collectorCaptureLineCount = Math.max(
+          recovery2.collectorCaptureLineCount,
           progress.captureLineCount
         );
-        recovery.collectorCaptureByteCount = Math.max(
-          recovery.collectorCaptureByteCount,
+        recovery2.collectorCaptureByteCount = Math.max(
+          recovery2.collectorCaptureByteCount,
           progress.captureByteCount
         );
-        recovery.collectorContinueObserved ||= progress.continueObserved;
-        recovery.collectorStatusObserved ||= progress.statusObserved;
-        recovery.collectorObserverEmissionObserved ||= progress.observerEmissionObserved;
-        this.noteRecoveryProgress(recovery);
+        recovery2.collectorContinueObserved ||= progress.continueObserved;
+        recovery2.collectorStatusObserved ||= progress.statusObserved;
+        recovery2.collectorObserverEmissionObserved ||= progress.observerEmissionObserved;
+        this.noteRecoveryProgress(recovery2);
       }
-      reseedRecoverySubscribersAtomic(pane, recovery, done, deferPublish) {
-        const lease = recovery.lease;
-        const stock = recovery.stock;
+      reseedRecoverySubscribersAtomic(pane, recovery2, done, deferPublish) {
+        const lease = recovery2.lease;
+        const stock = recovery2.stock;
         if (!lease || !stock || !this.snapshotLeaseCurrent(lease)) {
           done(FAILED_RESEED_RESULT);
           return;
@@ -37740,8 +37941,8 @@ var init_session_channel = __esm({
         const participants = live.map((sub) => Object.freeze({ sub, epoch: sub.feed.beginReseed() }));
         const nativeCapture = !this.nativeBootstrapUnavailable && participants.some(({ sub }) => sub.nativeBootstrap);
         const dualCapture = nativeCapture && participants.some(({ sub }) => !sub.nativeBootstrap);
-        const reseedOrdinal = ++recovery.reseedOrdinal;
-        const nonce = this.opts.generateAtomicHookNonce?.() ?? randomBytes3(24).toString("hex");
+        const reseedOrdinal = ++recovery2.reseedOrdinal;
+        const nonce = this.opts.generateAtomicHookNonce?.() ?? randomBytes4(24).toString("hex");
         if (!/^[0-9a-f]{32,128}$/u.test(nonce)) {
           for (const { sub } of participants) sub.feed.abortCurrent();
           done(FAILED_RESEED_RESULT);
@@ -37751,17 +37952,17 @@ var init_session_channel = __esm({
         const expectedName = `@tmux_ide_atomic_expected_${nonce}`;
         const ownerName = `@tmux_ide_atomic_owner_${nonce}`;
         const internalReadMarker = registerInternalReadOperation(pane.runtimeId);
-        recovery.atomicCollectorNonce = nonce;
-        recovery.collectorStarted = false;
-        recovery.collectorLastCompletedOrdinal = -1;
-        recovery.collectorCaptureLineCount = 0;
-        recovery.collectorCaptureByteCount = 0;
-        recovery.collectorContinueObserved = false;
-        recovery.collectorStatusObserved = false;
-        recovery.collectorObserverEmissionObserved = false;
-        recovery.collectorFailureReason = null;
+        recovery2.atomicCollectorNonce = nonce;
+        recovery2.collectorStarted = false;
+        recovery2.collectorLastCompletedOrdinal = -1;
+        recovery2.collectorCaptureLineCount = 0;
+        recovery2.collectorCaptureByteCount = 0;
+        recovery2.collectorContinueObserved = false;
+        recovery2.collectorStatusObserved = false;
+        recovery2.collectorObserverEmissionObserved = false;
+        recovery2.collectorFailureReason = null;
         const participantsExact = () => {
-          if (this.recoveryPane(recovery) !== pane || !this.snapshotLeaseCurrent(lease) || recovery.reseedOrdinal !== reseedOrdinal || participants.some(
+          if (this.recoveryPane(recovery2) !== pane || !this.snapshotLeaseCurrent(lease) || recovery2.reseedOrdinal !== reseedOrdinal || participants.some(
             ({ sub }) => sub.closed || sub.frozen || sub.pane !== pane || !pane.subs.has(sub)
           ))
             return false;
@@ -37805,7 +38006,7 @@ var init_session_channel = __esm({
         const fail5 = (statusObserved = false) => {
           if (settled) return;
           settled = true;
-          if (recovery.atomicCollectorNonce === nonce) recovery.atomicCollectorNonce = null;
+          if (recovery2.atomicCollectorNonce === nonce) recovery2.atomicCollectorNonce = null;
           cleanupHook();
           if (!statusObserved && !observerEmitted)
             this.retireInternalReadMarker(
@@ -37843,7 +38044,7 @@ var init_session_channel = __esm({
             return;
           }
           const remaining = Math.floor(
-            RECOVERY_ABSOLUTE_DEADLINE_MS - (this.recoveryNowMs() - recovery.startedAtMs)
+            RECOVERY_ABSOLUTE_DEADLINE_MS - (this.recoveryNowMs() - recovery2.startedAtMs)
           );
           if (remaining <= 0) {
             fail5();
@@ -37852,7 +38053,7 @@ var init_session_channel = __esm({
           lease.wireNonce = nonce;
           this.observedPaused.delete(pane.runtimeId);
           const askedRows = pane.captureHistoryRows;
-          recovery.askedHistoryRows = askedRows;
+          recovery2.askedHistoryRows = askedRows;
           const armed = this.io.armAtomicPaneSnapshotCollector(
             {
               nonce,
@@ -37870,34 +38071,34 @@ var init_session_channel = __esm({
                   return;
                 }
                 if (reason2 === "fence" && replyBytes > RECOVERY_CAPTURE_MAX_BYTES && pane.captureHistoryRows === askedRows)
-                  this.captureLessOf(pane, recovery);
+                  this.captureLessOf(pane, recovery2);
                 this.releaseSnapshotLease(lease);
               },
-              onProgress: (progress) => this.noteAtomicCollectorProgress(recovery, nonce, progress),
+              onProgress: (progress) => this.noteAtomicCollectorProgress(recovery2, nonce, progress),
               onSettled: (result2) => {
-                if (recovery.atomicCollectorNonce === nonce) recovery.atomicCollectorNonce = null;
-                recovery.collectorStarted ||= result2.started;
-                recovery.collectorLastCompletedOrdinal = Math.max(
-                  recovery.collectorLastCompletedOrdinal,
+                if (recovery2.atomicCollectorNonce === nonce) recovery2.atomicCollectorNonce = null;
+                recovery2.collectorStarted ||= result2.started;
+                recovery2.collectorLastCompletedOrdinal = Math.max(
+                  recovery2.collectorLastCompletedOrdinal,
                   result2.lastCompletedOrdinal
                 );
-                recovery.collectorCaptureLineCount = Math.max(
-                  recovery.collectorCaptureLineCount,
+                recovery2.collectorCaptureLineCount = Math.max(
+                  recovery2.collectorCaptureLineCount,
                   result2.captureLineCount
                 );
-                recovery.collectorCaptureByteCount = Math.max(
-                  recovery.collectorCaptureByteCount,
+                recovery2.collectorCaptureByteCount = Math.max(
+                  recovery2.collectorCaptureByteCount,
                   result2.captureByteCount
                 );
-                recovery.collectorContinueObserved ||= result2.continueObserved;
-                recovery.collectorStatusObserved ||= result2.statusObserved;
-                recovery.collectorObserverEmissionObserved ||= result2.observerEmissionObserved;
-                recovery.collectorFailureReason = result2.failureReason;
+                recovery2.collectorContinueObserved ||= result2.continueObserved;
+                recovery2.collectorStatusObserved ||= result2.statusObserved;
+                recovery2.collectorObserverEmissionObserved ||= result2.observerEmissionObserved;
+                recovery2.collectorFailureReason = result2.failureReason;
                 observerEmitted = result2.observerEmissionObserved && safeObserver;
                 cleanupHook();
                 if (settled) return;
                 if (result2.failureReason === "capture-byte-cap" || result2.failureReason === "capture-line-cap")
-                  this.captureWasTooLarge(pane, recovery);
+                  this.captureWasTooLarge(pane, recovery2);
                 if (!result2.ok || !participantsExact() || result2.cursorLine === null) {
                   fail5(result2.statusObserved);
                   return;
@@ -37929,7 +38130,7 @@ var init_session_channel = __esm({
                   return;
                 }
                 if (pendingLayout || layoutSize && (layoutSize.cols !== probe.cols || layoutSize.rows !== probe.rows)) {
-                  this.awaitSnapshotLayout(recovery);
+                  this.awaitSnapshotLayout(recovery2);
                   fail5(result2.statusObserved);
                   return;
                 }
@@ -38025,31 +38226,31 @@ var init_session_channel = __esm({
           }
         );
       }
-      convergeRecovery(pane, recovery) {
-        recovery.cancelCommandDeadline?.();
-        recovery.cancelCommandDeadline = null;
-        recovery.cancelNoProgressDeadline?.();
-        recovery.cancelNoProgressDeadline = null;
-        recovery.cancelAbsoluteDeadline?.();
-        recovery.cancelAbsoluteDeadline = null;
-        this.recoveries.delete(recovery.runtimeId);
-        recovery.retired = true;
+      convergeRecovery(pane, recovery2) {
+        recovery2.cancelCommandDeadline?.();
+        recovery2.cancelCommandDeadline = null;
+        recovery2.cancelNoProgressDeadline?.();
+        recovery2.cancelNoProgressDeadline = null;
+        recovery2.cancelAbsoluteDeadline?.();
+        recovery2.cancelAbsoluteDeadline = null;
+        this.recoveries.delete(recovery2.runtimeId);
+        recovery2.retired = true;
         pane.failedRecoveries = 0;
         pane.captureReducing = false;
-        if (recovery.askedHistoryRows === null) pane.fullCaptureWaitMs = FULL_CAPTURE_RETRY_BASE_MS;
-        this.ledger.noteContinued(recovery.runtimeId);
-        if (recovery.reason === "requested") this.ledger.clearRequest(recovery.runtimeId);
+        if (recovery2.askedHistoryRows === null) pane.fullCaptureWaitMs = FULL_CAPTURE_RETRY_BASE_MS;
+        this.ledger.noteContinued(recovery2.runtimeId);
+        if (recovery2.reason === "requested") this.ledger.clearRequest(recovery2.runtimeId);
         for (const sub of pane.subs) {
           if (!sub.frozen && !sub.closed) {
             sub.feed.releaseQuarantine();
             try {
-              sub.onEvent({ type: "flow", state: "resumed", reason: recovery.reason });
+              sub.onEvent({ type: "flow", state: "resumed", reason: recovery2.reason });
             } catch {
             }
           }
         }
-        this.observeRecovery(pane, recovery, "converged", null);
-        if (recovery.lease) this.retireSnapshotLease(recovery.lease);
+        this.observeRecovery(pane, recovery2, "converged", null);
+        if (recovery2.lease) this.retireSnapshotLease(recovery2.lease);
       }
       /**
        * tmux told the pane's history size. Trimming drops a tenth; less than half
@@ -38064,14 +38265,14 @@ var init_session_channel = __esm({
         pane.historySize = size;
       }
       /** A capture was too large: ask for less, or say so when there is no less. */
-      captureLessOf(pane, recovery) {
+      captureLessOf(pane, recovery2) {
         if (pane.captureHistoryRows === 0) {
           pane.heldWhy = "too-large";
           pane.captureReducing = false;
           return;
         }
-        if (recovery.counted) {
-          recovery.counted = false;
+        if (recovery2.counted) {
+          recovery2.counted = false;
           pane.failedRecoveries = Math.max(0, pane.failedRecoveries - 1);
           pane.recoveryHoldUntilMs = 0;
         }
@@ -38083,50 +38284,50 @@ var init_session_channel = __esm({
         pane.captureHistoryRows = pane.captureHistoryRows === null ? Math.min(RECOVERY_REDUCED_HISTORY_ROWS, this.opts.historyLines ?? Infinity) : 0;
       }
       /** The next try asks for less; a screen too large on its own fails the pane. */
-      captureWasTooLarge(pane, recovery) {
-        if (this.recoveryPane(recovery) !== pane) return;
+      captureWasTooLarge(pane, recovery2) {
+        if (this.recoveryPane(recovery2) !== pane) return;
         if (pane.captureHistoryRows === 0) {
           pane.captureReducing = false;
-          this.failRecovery(recovery, "command-error");
+          this.failRecovery(recovery2, "command-error");
           return;
         }
-        this.captureLessOf(pane, recovery);
-        recovery.cancelNoProgressDeadline?.();
-        recovery.cancelNoProgressDeadline = null;
-        recovery.cancelAbsoluteDeadline?.();
-        recovery.cancelAbsoluteDeadline = null;
+        this.captureLessOf(pane, recovery2);
+        recovery2.cancelNoProgressDeadline?.();
+        recovery2.cancelNoProgressDeadline = null;
+        recovery2.cancelAbsoluteDeadline?.();
+        recovery2.cancelAbsoluteDeadline = null;
       }
       restartRecoveryAfterOutputOverflow(pane, reseedReason) {
-        const recovery = this.recoveries.get(pane.runtimeId);
-        if (recovery) this.retrySnapshot(recovery);
+        const recovery2 = this.recoveries.get(pane.runtimeId);
+        if (recovery2) this.retrySnapshot(recovery2);
         else this.beginLocalOverflowRecovery(pane, reseedReason);
       }
-      failRecovery(recovery, failureReason) {
-        const pane = this.recoveryPane(recovery);
+      failRecovery(recovery2, failureReason) {
+        const pane = this.recoveryPane(recovery2);
         if (!pane) return;
         if (failureReason !== "held-after-failures") {
           pane.failedRecoveries += 1;
-          recovery.counted = true;
-          pane.heldWhy = recovery.collectorFailureReason === "capture-byte-cap" || recovery.collectorFailureReason === "capture-line-cap" ? "too-large" : "failed";
+          recovery2.counted = true;
+          pane.heldWhy = recovery2.collectorFailureReason === "capture-byte-cap" || recovery2.collectorFailureReason === "capture-line-cap" ? "too-large" : "failed";
           const repeats = pane.failedRecoveries - RECOVERY_HOLD_AFTER_FAILURES;
           if (repeats >= 0)
             pane.recoveryHoldUntilMs = this.recoveryNowMs() + Math.min(RECOVERY_HOLD_MAX_MS, RECOVERY_HOLD_BASE_MS * 2 ** repeats);
         }
-        recovery.cancelCommandDeadline?.();
-        recovery.cancelCommandDeadline = null;
-        recovery.cancelNoProgressDeadline?.();
-        recovery.cancelNoProgressDeadline = null;
-        recovery.cancelAbsoluteDeadline?.();
-        recovery.cancelAbsoluteDeadline = null;
-        recovery.retired = true;
-        this.snapshotQueue.delete(recovery.runtimeId);
-        this.recoveries.delete(recovery.runtimeId);
+        recovery2.cancelCommandDeadline?.();
+        recovery2.cancelCommandDeadline = null;
+        recovery2.cancelNoProgressDeadline?.();
+        recovery2.cancelNoProgressDeadline = null;
+        recovery2.cancelAbsoluteDeadline?.();
+        recovery2.cancelAbsoluteDeadline = null;
+        recovery2.retired = true;
+        this.snapshotQueue.delete(recovery2.runtimeId);
+        this.recoveries.delete(recovery2.runtimeId);
         for (const sub of pane.subs) sub.feed.abortCurrent();
-        if (recovery.lease) this.retireSnapshotLease(recovery.lease);
-        const collectorNonce = recovery.atomicCollectorNonce;
-        recovery.atomicCollectorNonce = null;
+        if (recovery2.lease) this.retireSnapshotLease(recovery2.lease);
+        const collectorNonce = recovery2.atomicCollectorNonce;
+        recovery2.atomicCollectorNonce = null;
         if (collectorNonce) this.io.retireAtomicPaneSnapshotCollector?.(collectorNonce, "retired");
-        this.observeRecovery(pane, recovery, "nonconverged", failureReason);
+        this.observeRecovery(pane, recovery2, "nonconverged", failureReason);
         const hold = failureReason === "held-after-failures" ? {
           // Positive: a refusal starts before the hold ends.
           retryInMs: Math.ceil(pane.recoveryHoldUntilMs - this.recoveryNowMs()),
@@ -38321,14 +38522,14 @@ var init_session_channel = __esm({
           this.layoutNotificationOrdinals.set(change.windowId, this.windowAuthorityOrdinal);
           for (const pane of this.panesByRuntime.values()) {
             if (pane.windowRuntimeId !== change.windowId) continue;
-            const recovery = this.recoveries.get(pane.runtimeId);
-            if (recovery?.lease && !recovery.lease.retired) {
-              if (recovery.lease.attemptCharged) {
-                recovery.lease.attemptCharged = false;
-                recovery.attempts -= 1;
+            const recovery2 = this.recoveries.get(pane.runtimeId);
+            if (recovery2?.lease && !recovery2.lease.retired) {
+              if (recovery2.lease.attemptCharged) {
+                recovery2.lease.attemptCharged = false;
+                recovery2.attempts -= 1;
               }
-              this.awaitSnapshotLayout(recovery);
-              this.retrySnapshot(recovery);
+              this.awaitSnapshotLayout(recovery2);
+              this.retrySnapshot(recovery2);
             }
           }
           const pendingLayout = {
@@ -39292,7 +39493,7 @@ var init_session_channel = __esm({
         this.snapshotActive?.cancelFence?.();
         this.snapshotActive = null;
         this.snapshotQueue.clear();
-        for (const recovery of this.recoveries.values()) recovery.lease = void 0;
+        for (const recovery2 of this.recoveries.values()) recovery2.lease = void 0;
         this.opts.ownedViewer?.dispose();
         this.windowLinkAuthority?.dispose();
         this.nativeGrid.dispose();
@@ -40623,7 +40824,7 @@ function failurePrefix(error) {
   return null;
 }
 function createAuthoredNativeCommandRunner(options) {
-  return (request3, _runOptions) => {
+  return async (request3) => {
     if (options.canDispatch && !options.canDispatch()) return null;
     const observer = options.observation();
     if (!observer?.ownedOperationTransport || !observer.ownedOperationPaneGuard) return null;
@@ -40657,6 +40858,13 @@ function createAuthoredNativeCommandRunner(options) {
       } catch {
       }
     };
+    const release = (certain) => {
+      try {
+        if (certain) observer.cancelUndispatchedOwnedOperation(permit);
+        else observer.abandonUnacknowledgedOwnedOperation(permit);
+      } catch {
+      }
+    };
     const expected = { serverEpoch: native2.serverEpoch, operationId: request3.operationId };
     const observe = (output2) => {
       const reply = decodeNativeOperationInvocation(output2, expected);
@@ -40676,12 +40884,11 @@ function createAuthoredNativeCommandRunner(options) {
     };
     let output;
     try {
-      output = options.runPinnedTmux(
-        [
-          "tmux-ide-events",
-          "-i",
-          ";",
-          ...nativeOperationWrapperArgs(
+      output = await options.tmux.run({
+        paneId: request3.targetPaneId,
+        commands: [
+          ["tmux-ide-events", "-i"],
+          nativeOperationWrapperArgs(
             request3.operationId,
             request3.commands,
             native2.serverEpoch,
@@ -40692,10 +40899,17 @@ function createAuthoredNativeCommandRunner(options) {
             session ?? void 0
           )
         ],
-        { preserveTrailingNewlines: true }
-      );
+        ordered: true,
+        authorize: request3.authorize,
+        signal: request3.signal,
+        output: { preserveTrailingNewlines: true }
+      });
     } catch (error) {
       const prefix = failurePrefix(error);
+      if (prefix === null && error instanceof PaneCommandRefused) {
+        release(true);
+        throw error;
+      }
       if (prefix !== null) {
         try {
           observe(prefix);
@@ -40705,12 +40919,14 @@ function createAuthoredNativeCommandRunner(options) {
       } else {
         uncertain();
       }
+      release(false);
       throw error;
     }
     try {
       return { output: observe(output) };
     } catch {
       uncertain();
+      release(false);
       if (request3.expectedKinds.includes("capture-pane"))
         throw new Error("Native pane snapshot acknowledgement unavailable");
       return { output: "" };
@@ -40720,6 +40936,7 @@ function createAuthoredNativeCommandRunner(options) {
 var init_authored_native_command_runner = __esm({
   "packages/daemon/src/lib/authored-native-command-runner.ts"() {
     "use strict";
+    init_pane_tmux();
     init_native_pane_identity();
     init_native_operation_command();
     init_native_operation_reply();
@@ -41467,7 +41684,7 @@ var init_owned_native_interaction_bindings = __esm({
         this.#pending.push({
           item,
           permit,
-          expiresAt: Math.min(permit.expiresAt, this.#now() + this.#pendingMs)
+          expiresAt: permit.request.role === "authored" ? permit.expiresAt : Math.min(permit.expiresAt, this.#now() + this.#pendingMs)
         });
         return released;
       }
@@ -45553,7 +45770,7 @@ var init_registered_window_guard = __esm({
 
 // packages/daemon/src/terminal/mirror/control-channel.ts
 import { spawn as spawn7 } from "node:child_process";
-import { randomBytes as randomBytes4 } from "node:crypto";
+import { randomBytes as randomBytes5 } from "node:crypto";
 function notifyNativeWrapper(state, reply) {
   try {
     state.onReply(reply);
@@ -45562,8 +45779,8 @@ function notifyNativeWrapper(state, reply) {
 }
 function historyLimitRaise(current, minimum2) {
   if (!Number.isSafeInteger(minimum2) || minimum2 <= 0) throw new RangeError("Invalid history limit");
-  const text2 = current?.trim() ?? "";
-  if (!/^\d+$/u.test(text2) || Number(text2) >= minimum2) return null;
+  const text3 = current?.trim() ?? "";
+  if (!/^\d+$/u.test(text3) || Number(text3) >= minimum2) return null;
   return `set-option -g history-limit ${minimum2}`;
 }
 function mirrorControlAttachArgs(options, pauseAfterSeconds = DEFAULT_PAUSE_AFTER_SECONDS) {
@@ -45672,7 +45889,7 @@ var init_control_channel = __esm({
         });
         return true;
       }
-      pushCommandList(replyCount, resultIndex, onReply, budget2, firstIndex = resultIndex, text2) {
+      pushCommandList(replyCount, resultIndex, onReply, budget2, firstIndex = resultIndex, text3) {
         const state = {
           firstIndex,
           resultIndex,
@@ -45682,18 +45899,18 @@ var init_control_channel = __esm({
           leadingErrorBytes: 0,
           settled: false,
           budget: budget2,
-          text: text2
+          text: text3
         };
         for (let index = 0; index < replyCount; index += 1)
           this.pending.push({ kind: "command-list", state, index });
       }
-      pushBoundedCommandList(count, index, limits, onReply, firstIndex = index, text2) {
+      pushBoundedCommandList(count, index, limits, onReply, firstIndex = index, text3) {
         if (!Number.isSafeInteger(count) || count < 1 || count > 64 || !Number.isSafeInteger(index) || index < 0 || index >= count || !Number.isSafeInteger(firstIndex) || firstIndex < 0 || firstIndex > index)
           return false;
         if (!this.pushBounded(limits, onReply)) return false;
         const budget2 = this.pending.pop();
-        this.pushCommandList(count, index, onReply, budget2, firstIndex, text2);
-        if (text2) this.pending.push({ kind: "discard" });
+        this.pushCommandList(count, index, onReply, budget2, firstIndex, text3);
+        if (text3) this.pending.push({ kind: "discard" });
         return true;
       }
       /** Reserve wrapper acknowledgement plus fixed synchronous child replies as one group. */
@@ -45972,13 +46189,13 @@ var init_control_channel = __esm({
         if (head4?.kind !== "command-list" || !head4.state.text || head4.index !== head4.state.resultIndex)
           return this.handleProtocolLine(line, receivedAtMicros);
         const { end, marker } = head4.state.text;
-        const text2 = end.take(line, receivedAtMicros, this.currentReplyGuard, marker);
-        for (const row of text2.rows) this.addReplyLine(row);
-        for (const next of text2.ended ?? []) {
+        const text3 = end.take(line, receivedAtMicros, this.currentReplyGuard, marker);
+        for (const row of text3.rows) this.addReplyLine(row);
+        for (const next of text3.ended ?? []) {
           this.handleProtocolLine(next.line, next.at);
           if (this.failed) return;
         }
-        if (text2.lost) this.failRetiredDrain(TEXT_REPLY_STUCK);
+        if (text3.lost) this.failRetiredDrain(TEXT_REPLY_STUCK);
       }
       addReplyLine(line) {
         const head4 = this.currentReplyConsumesPending ? this.pending[0] : void 0;
@@ -46140,10 +46357,10 @@ var init_control_channel = __esm({
         if (!collector) return false;
         const marker = this.captureEndMarker(collector);
         if (marker === null) return this.consumeCollectorLine(line, false);
-        const text2 = collector.textEnd.take(line, null, this.currentReplyGuard, marker);
-        for (const row of text2.rows) this.consumeCollectorLine(row, true);
-        for (const next of text2.ended ?? []) this.consumeCollectorLine(next.line, false);
-        if (text2.lost) collector.failureReason ??= "sentinel-order";
+        const text3 = collector.textEnd.take(line, null, this.currentReplyGuard, marker);
+        for (const row of text3.rows) this.consumeCollectorLine(row, true);
+        for (const next of text3.ended ?? []) this.consumeCollectorLine(next.line, false);
+        if (text3.lost) collector.failureReason ??= "sentinel-order";
         return true;
       }
       /** The line that follows a text capture's end, or null outside such a block. */
@@ -46671,8 +46888,8 @@ var init_control_channel = __esm({
       }
       commandListTextInline(cmd, count, index, limits, onReply, firstIndex = index) {
         const proc = this.proc;
-        const text2 = {
-          marker: `tmux-ide-text-reply-end-v1:${randomBytes4(24).toString("hex")}`,
+        const text3 = {
+          marker: `tmux-ide-text-reply-end-v1:${randomBytes5(24).toString("hex")}`,
           end: new TextReplyEnd(limits.maxBytes)
         };
         let endWatch = () => {
@@ -46681,13 +46898,13 @@ var init_control_channel = __esm({
           endWatch();
           onReply(reply);
         };
-        if (!proc?.stdin?.writable || !this.core.pushBoundedCommandList(count, index, limits, settle, firstIndex, text2)) {
+        if (!proc?.stdin?.writable || !this.core.pushBoundedCommandList(count, index, limits, settle, firstIndex, text3)) {
           onReply({ ok: false, lines: [] });
           return;
         }
         endWatch = watchTextReplyEnd({
           session: this.opts.session,
-          end: text2.end,
+          end: text3.end,
           schedule: (callback, delayMs) => {
             const timer = setTimeout(callback, delayMs);
             timer.unref?.();
@@ -46703,7 +46920,7 @@ var init_control_channel = __esm({
           }
         });
         proc.stdin.write(`${cmd}
-display-message -p -l ${text2.marker}
+display-message -p -l ${text3.marker}
 `);
       }
       armAtomicPaneSnapshotCollector(spec, timeoutMs) {
@@ -46791,7 +47008,7 @@ display-message -p -l ${text2.marker}
           return;
         }
         if (this.atomicCollectorOwner !== owner) return;
-        const fence = `tmux-ide-collector-drain-v1:${randomBytes4(24).toString("hex")}`;
+        const fence = `tmux-ide-collector-drain-v1:${randomBytes5(24).toString("hex")}`;
         this.commandBoundedInline(
           `display-message -p -l ${fence}`,
           { maxBytes: 256, maxLines: 1 },
@@ -47117,9 +47334,9 @@ var init_mirror_service = __esm({
           requestNativeHistory: (historyRequest) => handle.requestNativeHistory(historyRequest),
           requestStreamCut: (historyRows) => handle.requestStreamCut(historyRows),
           captureNativeBacking: () => handle.captureNativeBacking(),
-          sendText: (text2) => {
+          sendText: (text3) => {
             this.assertWindowOwnership(request3.session);
-            handle.sendText(text2);
+            handle.sendText(text3);
           },
           sendKey: (key2) => {
             this.assertWindowOwnership(request3.session);
@@ -47284,11 +47501,11 @@ var init_mirror_service = __esm({
         return entry.channel.executeWindowLinkAction(request3);
       }
       /** Synchronous hot input on an already-retained SessionRuntime channel. */
-      sendText(session, semanticPaneId3, text2, performanceTraceId, isolated = false) {
+      sendText(session, semanticPaneId3, text3, performanceTraceId, isolated = false) {
         const entry = this.channels.get(session);
         if (!entry || entry.retired) throw new Error(`Mirror session ${session} is unavailable`);
         this.assertWindowOwnership(session);
-        entry.channel.sendText(semanticPaneId3, text2, performanceTraceId, isolated);
+        entry.channel.sendText(semanticPaneId3, text3, performanceTraceId, isolated);
       }
       sendBytes(session, semanticPaneId3, data, performanceTraceId) {
         const entry = this.channels.get(session);
@@ -47896,7 +48113,7 @@ function replayedResult(result2) {
 function retainedResult(result2) {
   return result2?.verb === "workspace.pane.read" ? { ...result2, availability: "replay-unavailable", text: null } : result2;
 }
-var SessionRuntimeIntentError, SESSION_RUNTIME_OBSERVATION_TIMEOUT_MS, SESSION_RUNTIME_OPERATION_LEDGER_CAPACITY, MISSING_SESSION_LEDGER, SessionSemanticMutationExecutor;
+var SessionRuntimeIntentError, settledQuietly, UNKNOWN_SEND, SESSION_RUNTIME_OBSERVATION_TIMEOUT_MS, SESSION_RUNTIME_OPERATION_LEDGER_CAPACITY, SESSION_RUNTIME_PANE_OPERATION_CAPACITY, SESSION_RUNTIME_SESSION_OPERATION_CAPACITY, SESSION_RUNTIME_PANE_OPERATION_GUARANTEE, SESSION_RUNTIME_STOP_GRACE_MS, MISSING_SESSION_LEDGER, SessionSemanticMutationExecutor;
 var init_semantic_mutation_executor = __esm({
   "packages/daemon/src/terminal/session-runtime/semantic-mutation-executor.ts"() {
     "use strict";
@@ -47915,14 +48132,25 @@ var init_semantic_mutation_executor = __esm({
       }
       outcome;
     };
+    settledQuietly = (work) => work.then(
+      () => void 0,
+      () => void 0
+    );
+    UNKNOWN_SEND = "The text may have arrived or may still arrive; do not send it again.";
     SESSION_RUNTIME_OBSERVATION_TIMEOUT_MS = 1e4;
     SESSION_RUNTIME_OPERATION_LEDGER_CAPACITY = 256;
+    SESSION_RUNTIME_PANE_OPERATION_CAPACITY = 65;
+    SESSION_RUNTIME_SESSION_OPERATION_CAPACITY = 256;
+    SESSION_RUNTIME_PANE_OPERATION_GUARANTEE = 4;
+    SESSION_RUNTIME_STOP_GRACE_MS = 2e3;
     MISSING_SESSION_LEDGER = /* @__PURE__ */ Symbol("missing-session-ledger");
     SessionSemanticMutationExecutor = class {
       #options;
       #scheduler;
       #observability;
-      #tails = /* @__PURE__ */ new Map();
+      #lanes = /* @__PURE__ */ new Map();
+      #stopNow = new AbortController();
+      #stopSends = new AbortController();
       #pending = /* @__PURE__ */ new Map();
       #operations = /* @__PURE__ */ new Map();
       #listeners = /* @__PURE__ */ new Set();
@@ -47946,8 +48174,11 @@ var init_semantic_mutation_executor = __esm({
             (sum, pending) => sum + pending.size,
             0
           ),
-          activeSessionLanes: this.#tails.size,
-          ledgerEntries: [...this.#operations.values()].reduce((sum, ledger2) => sum + ledger2.size, 0)
+          activeSessionLanes: this.#lanes.size,
+          ledgerEntries: [...this.#operations.values()].reduce(
+            (sum, ledger2) => sum + ledger2.active.size + ledger2.settled.size,
+            0
+          )
         });
       }
       submit(rawOperationId, rawIntent, authority2) {
@@ -47984,7 +48215,8 @@ var init_semantic_mutation_executor = __esm({
           origin,
           interactionContext
         ]);
-        const existing = ledger2.get(operationId);
+        const active3 = ledger2.active.get(operationId);
+        const existing = active3 ?? ledger2.settled.get(operationId);
         if (existing) {
           if (existing.fingerprint !== fingerprint2) {
             return Promise.reject(
@@ -47994,13 +48226,14 @@ var init_semantic_mutation_executor = __esm({
               )
             );
           }
-          return existing.status === "active" ? existing.promise : existing.promise.then(replayedResult);
+          return active3 ? existing.promise : existing.promise.then(replayedResult);
         }
-        if (!this.#makeOperationRoom(ledger2)) {
+        const paneId = intent.verb === "workspace.pane.send" || intent.verb === "workspace.pane.read" ? intent.semanticPaneId : null;
+        if (session !== null && !this.#hasRoom(session, paneId, interactionContext?.destination.kind === "pane")) {
           return Promise.reject(
             new SessionRuntimeIntentError(
-              "rejected",
-              "All session semantic mutation ledger slots are active"
+              "busy",
+              "Too many actions are waiting for this pane or session; nothing was done"
             )
           );
         }
@@ -48023,18 +48256,9 @@ var init_semantic_mutation_executor = __esm({
           this.#remember(ledger2, operationId, fingerprint2, rejected);
           return rejected;
         }
-        const previous = this.#tails.get(session) ?? Promise.resolve();
-        const result2 = previous.then(
-          () => this.#run(
-            session,
-            operationId,
-            intent,
-            authenticatedSourceSemanticPaneId,
-            accepted.sequence,
-            authority2.authorizeBeforeEffect,
-            origin,
-            interactionContext
-          ),
+        const result2 = this.#enqueue(
+          session,
+          paneId,
           () => this.#run(
             session,
             operationId,
@@ -48046,15 +48270,55 @@ var init_semantic_mutation_executor = __esm({
             interactionContext
           )
         );
-        const tail2 = result2.then(
-          () => void 0,
-          () => void 0
-        );
-        this.#tails.set(session, tail2);
         this.#remember(ledger2, operationId, fingerprint2, result2, intent.verb === "workspace.pane.read");
-        void tail2.finally(() => {
-          if (this.#tails.get(session) === tail2) this.#tails.delete(session);
-        });
+        return result2;
+      }
+      #hasRoom(session, paneId, paneIsKnown) {
+        const lanes = this.#lanes.get(session);
+        if (!lanes) return true;
+        if (paneId === null) return lanes.otherActions < SESSION_RUNTIME_SESSION_OPERATION_CAPACITY;
+        const unfinished = lanes.panes.get(paneId)?.unfinished ?? 0;
+        if (unfinished >= SESSION_RUNTIME_PANE_OPERATION_CAPACITY) return false;
+        return lanes.paneOperations < SESSION_RUNTIME_SESSION_OPERATION_CAPACITY || // Only for panes that exist: a made-up name is no way around the limit.
+        paneIsKnown && unfinished < SESSION_RUNTIME_PANE_OPERATION_GUARANTEE;
+      }
+      #enqueue(session, paneId, run) {
+        let lanes = this.#lanes.get(session);
+        if (!lanes) {
+          lanes = { barrier: Promise.resolve(), panes: /* @__PURE__ */ new Map(), paneOperations: 0, otherActions: 0 };
+          this.#lanes.set(session, lanes);
+        }
+        const current = lanes;
+        let result2;
+        let finish;
+        if (paneId === null) {
+          const tails = [...current.panes.values()].map((pane) => pane.tail);
+          const before = tails.length === 0 ? current.barrier : Promise.all([current.barrier, ...tails]);
+          result2 = before.then(run);
+          current.barrier = settledQuietly(result2);
+          for (const pane of current.panes.values()) pane.tail = current.barrier;
+          current.otherActions += 1;
+          finish = () => {
+            current.otherActions -= 1;
+          };
+        } else {
+          const pane = current.panes.get(paneId) ?? { tail: current.barrier, unfinished: 0 };
+          current.panes.set(paneId, pane);
+          result2 = pane.tail.then(run);
+          pane.tail = settledQuietly(result2);
+          pane.unfinished += 1;
+          current.paneOperations += 1;
+          finish = () => {
+            pane.unfinished -= 1;
+            current.paneOperations -= 1;
+            if (pane.unfinished === 0) current.panes.delete(paneId);
+          };
+        }
+        const done = () => {
+          finish();
+          if (current.paneOperations + current.otherActions === 0) this.#lanes.delete(session);
+        };
+        void result2.then(done, done);
         return result2;
       }
       observe(observation2) {
@@ -48071,7 +48335,7 @@ var init_semantic_mutation_executor = __esm({
       }
       /** Only the same owner's proof authority can release the existing observation barrier. */
       observeOwnedNativePlan(proof) {
-        if (this.#disposed || !isOwnedNativePlanCompletion(proof)) return false;
+        if (!isOwnedNativePlanCompletion(proof)) return false;
         const destination = proof.authoredDestination;
         const session = this.#options.resolveSession(destination.workspaceName);
         if (session === null) return false;
@@ -48095,53 +48359,52 @@ var init_semantic_mutation_executor = __esm({
       async dispose() {
         if (this.#disposed) return;
         this.#disposed = true;
-        const error = new SessionRuntimeIntentError(
-          "rejected",
-          "Session semantic mutation executor shut down"
-        );
-        for (const sessionPending of this.#pending.values()) {
-          for (const pending of sessionPending.values()) pending.reject(error);
+        this.#stopNow.abort();
+        this.#rejectPending("workspace.pane.read", "rejected", "The daemon stopped during the read");
+        const grace = this.#scheduler.timer(() => {
+          this.#stopSends.abort();
+          this.#rejectPending("workspace.pane.send", "unknown", UNKNOWN_SEND);
+        }, SESSION_RUNTIME_STOP_GRACE_MS);
+        try {
+          await Promise.all(
+            [...this.#lanes.values()].flatMap((lanes) => [
+              lanes.barrier,
+              ...[...lanes.panes.values()].map((pane) => pane.tail)
+            ])
+          );
+        } finally {
+          grace.cancel();
         }
-        await Promise.allSettled(this.#tails.values());
         this.#pending.clear();
-        this.#tails.clear();
+        this.#lanes.clear();
         this.#listeners.clear();
         this.#operations.clear();
+      }
+      #rejectPending(kind, outcome, message2) {
+        for (const sessionPending of this.#pending.values())
+          for (const pending of sessionPending.values())
+            if (pending.expected.operationKind === kind)
+              pending.reject(new SessionRuntimeIntentError(outcome, message2));
       }
       #ledger(key2) {
         const existing = this.#operations.get(key2);
         if (existing) return existing;
-        const ledger2 = /* @__PURE__ */ new Map();
+        const ledger2 = { active: /* @__PURE__ */ new Map(), settled: /* @__PURE__ */ new Map() };
         this.#operations.set(key2, ledger2);
         return ledger2;
       }
       #remember(ledger2, operationId, fingerprint2, promise, containsSnapshot = false) {
         const retainedPromise = containsSnapshot ? promise.then(retainedResult) : promise;
-        const record2 = { fingerprint: fingerprint2, promise: retainedPromise, status: "active" };
-        ledger2.set(operationId, record2);
-        void retainedPromise.then(
-          () => {
-            record2.status = "settled";
-          },
-          () => {
-            record2.status = "settled";
-          }
-        );
-      }
-      /**
-       * Keep exact replay/conflict protection inside the bounded settled ledger
-       * horizon. A new unique operation may retire the oldest settled record, but
-       * pending work is never evicted or duplicated. This matches the daemon's
-       * bounded replay journal rather than imposing a lifetime mutation ceiling.
-       */
-      #makeOperationRoom(ledger2) {
-        if (ledger2.size < SESSION_RUNTIME_OPERATION_LEDGER_CAPACITY) return true;
-        for (const [operationId, record2] of ledger2) {
-          if (record2.status !== "settled") continue;
-          ledger2.delete(operationId);
-          return true;
-        }
-        return false;
+        const record2 = { fingerprint: fingerprint2, promise: retainedPromise };
+        ledger2.active.set(operationId, record2);
+        const settle = () => {
+          ledger2.active.delete(operationId);
+          ledger2.settled.set(operationId, record2);
+          if (ledger2.settled.size <= SESSION_RUNTIME_OPERATION_LEDGER_CAPACITY) return;
+          const [oldest] = ledger2.settled.keys();
+          ledger2.settled.delete(oldest);
+        };
+        void retainedPromise.then(settle, settle);
       }
       async #run(session, operationId, intent, authenticatedSourceSemanticPaneId, authoredReceiptAdmissionSequence, authorizeBeforeEffect, origin = "sdk", interactionContext = null) {
         if (this.#disposed) {
@@ -48154,6 +48417,7 @@ var init_semantic_mutation_executor = __esm({
         }
         const executionId = randomUUID28();
         const needsTmuxObservation = sessionRuntimeIntentNeedsTmuxObservation(intent);
+        const isSend = intent.verb === "workspace.pane.send";
         let observed = null;
         if (needsTmuxObservation) {
           let settleObservation;
@@ -48162,6 +48426,7 @@ var init_semantic_mutation_executor = __esm({
             settleObservation = resolve47;
             rejectObservation = reject4;
           });
+          observed.catch(() => void 0);
           let sessionPending = this.#pending.get(session);
           if (!sessionPending) {
             sessionPending = /* @__PURE__ */ new Map();
@@ -48235,16 +48500,27 @@ var init_semantic_mutation_executor = __esm({
             intent,
             timing,
             interactionContext ? { interactionContext, origin, executionId, authoredReceiptAdmissionSequence } : void 0,
-            revalidateBeforeEffect
+            revalidateBeforeEffect,
+            isSend ? this.#stopSends.signal : this.#stopNow.signal
           );
         } catch (cause) {
           if (needsTmuxObservation) this.#deletePending(session, operationId);
+          const code2 = cause && typeof cause === "object" && "code" in cause ? cause.code : null;
+          const unknown2 = code2 === "outcome_unknown";
           const error = new SessionRuntimeIntentError(
-            "rejected",
-            cause && typeof cause === "object" && "code" in cause && cause.code === "mutation_unverified" ? "Mutation outcome is uncertain; do not retry with a new operation ID." : "tmux rejected the semantic interaction",
+            unknown2 ? "unknown" : "rejected",
+            unknown2 ? UNKNOWN_SEND : code2 === "mutation_unverified" ? "Mutation outcome is uncertain; do not retry with a new operation ID." : "tmux rejected the semantic interaction",
             { cause }
           );
-          this.#publish(operationId, intent, "rejected", null, void 0, origin, interactionContext);
+          this.#publish(
+            operationId,
+            intent,
+            unknown2 ? "timed-out" : "rejected",
+            null,
+            void 0,
+            origin,
+            interactionContext
+          );
           throw error;
         } finally {
           executionActive = false;
@@ -48266,11 +48542,19 @@ var init_semantic_mutation_executor = __esm({
         } catch (cause) {
           if (needsTmuxObservation) this.#deletePending(session, operationId);
           const error = new SessionRuntimeIntentError(
-            "rejected",
-            "tmux returned invalid semantic mutation proof",
+            isSend ? "unknown" : "rejected",
+            isSend ? UNKNOWN_SEND : "tmux returned invalid semantic mutation proof",
             { cause }
           );
-          this.#publish(operationId, intent, "rejected", null, void 0, origin, interactionContext);
+          this.#publish(
+            operationId,
+            intent,
+            isSend ? "timed-out" : "rejected",
+            null,
+            void 0,
+            origin,
+            interactionContext
+          );
           throw error;
         }
         if (needsTmuxObservation) {
@@ -48282,7 +48566,7 @@ var init_semantic_mutation_executor = __esm({
               new Promise((_, reject4) => {
                 timeout = this.#scheduler.timer(
                   () => reject4(
-                    new SessionRuntimeIntentError(
+                    isSend ? new SessionRuntimeIntentError("unknown", UNKNOWN_SEND) : new SessionRuntimeIntentError(
                       "timed-out",
                       "tmux did not expose the interaction through its observation hook in time"
                     )
@@ -48298,7 +48582,7 @@ var init_semantic_mutation_executor = __esm({
             this.#publish(
               operationId,
               intent,
-              error.outcome,
+              error.outcome === "rejected" ? "rejected" : "timed-out",
               null,
               void 0,
               origin,
@@ -48437,8 +48721,8 @@ var init_pane_output_fault = __esm({
 import { randomUUID as randomUUID29 } from "node:crypto";
 function sameText(left, right) {
   if (!left || !right) return false;
-  const text2 = (row) => row.cells.map((cell) => cell.grapheme || (cell.width === 0 ? "" : " ")).join("").trimEnd();
-  return left === right || text2(left) === text2(right);
+  const text3 = (row) => row.cells.map((cell) => cell.grapheme || (cell.width === 0 ? "" : " ")).join("").trimEnd();
+  return left === right || text3(left) === text3(right);
 }
 function historyRowsAbove(held, next) {
   if (held.cols !== next.cols || held.rows !== next.rows || held.modes.alternateScreen || next.modes.alternateScreen || !held.grid.every((row, index) => sameText(row, next.grid[index])))
@@ -49921,8 +50205,8 @@ function isTerminalReplicaRowDeeplyFrozen(row) {
   return true;
 }
 function canonicalNumber(value) {
-  const text2 = String(value);
-  return `d${text2.length}:${text2};`;
+  const text3 = String(value);
+  return `d${text3.length}:${text3};`;
 }
 function canonicalColor(color3) {
   if (color3.kind === "default") return "o1:s4:kind;s7:default;;";
@@ -49948,11 +50232,11 @@ function encodeCanonicalCellStyle(cell) {
   );
 }
 function encodeCell(cell) {
-  const text2 = encodeCanonicalCellText(cell);
+  const text3 = encodeCanonicalCellText(cell);
   const style = encodeCanonicalCellStyle(cell);
-  const bytes2 = new Uint8Array(text2.byteLength + style.byteLength);
-  bytes2.set(text2);
-  bytes2.set(style, text2.byteLength);
+  const bytes2 = new Uint8Array(text3.byteLength + style.byteLength);
+  bytes2.set(text3);
+  bytes2.set(style, text3.byteLength);
   return bytes2;
 }
 function remember(cache3, key2, bytes2) {
@@ -50116,8 +50400,8 @@ var init_terminal_replica_hash_cache = __esm({
         if (value === 0) return void this.ascii("d1:0;");
         if (value === 1) return void this.ascii("d1:1;");
         if (value === 2) return void this.ascii("d1:2;");
-        const text2 = String(value);
-        this.ascii(`d${text2.length}:${text2};`);
+        const text3 = String(value);
+        this.ascii(`d${text3.length}:${text3};`);
       }
       boolean(value) {
         this.ascii(value ? "b1;" : "b0;");
@@ -50212,8 +50496,8 @@ var init_terminal_replica_hash_cache = __esm({
         if (cached2) return { prepared: cached2, allocatedBytes: 0, cacheMiss: false };
         const graphemeBytes = UTF8_ENCODER.encode(cell.grapheme);
         const numberText = (value) => {
-          const text2 = String(value);
-          return `d${text2.length}:${text2};`;
+          const text3 = String(value);
+          return `d${text3.length}:${text3};`;
         };
         const colorText = (color3) => {
           if (color3.kind === "default") return "o1:s4:kind;s7:default;;";
@@ -50256,12 +50540,12 @@ var init_terminal_replica_hash_cache = __esm({
 
 // packages/core/src/terminal-replica-packed-reader.ts
 function textSegment(content, cell, whole) {
-  const text2 = encodeCanonicalCellText(cell);
-  if (!whole) return new Segment(content, cell.width, text2);
+  const text3 = encodeCanonicalCellText(cell);
+  if (!whole) return new Segment(content, cell.width, text3);
   const style = encodeCanonicalCellStyle(cell);
-  const bytes2 = new Uint8Array(text2.length + style.length);
-  bytes2.set(text2);
-  bytes2.set(style, text2.length);
+  const bytes2 = new Uint8Array(text3.length + style.length);
+  bytes2.set(text3);
+  bytes2.set(style, text3.length);
   return new Segment(content, cell.width, bytes2);
 }
 var PackedRowArena, Segment, TABLE_AFTER_USES, PACKED_SEGMENT_LIMIT, FULL_TABLE_CELLS, RECENT, HEADER_ENCODER, TerminalReplicaPackedReader, ROW_TRAILER2;
@@ -50361,10 +50645,10 @@ var init_terminal_replica_packed_reader = __esm({
           let segment;
           let run = 1;
           if ((content & combinedMask) !== 0) {
-            const text2 = line.combined[column];
-            if (text2 === void 0) return null;
-            (combined ??= /* @__PURE__ */ new Map()).set(column, text2);
-            segment = this.#combinedText(content, foreground, background, text2, style === null);
+            const text3 = line.combined[column];
+            if (text3 === void 0) return null;
+            (combined ??= /* @__PURE__ */ new Map()).set(column, text3);
+            segment = this.#combinedText(content, foreground, background, text3, style === null);
           } else {
             segment = (style ? this.#textsRecent : this.#plainRecent)[content & RECENT - 1];
             if (segment?.key !== content)
@@ -50419,7 +50703,7 @@ var init_terminal_replica_packed_reader = __esm({
           if (source[index] !== words[offset + last] || source[index + 1] !== words[offset + last + 1] || source[index + 2] !== words[offset + last + 2])
             return false;
         if (combined) {
-          for (const [column, text2] of combined) if (line.combined[column] !== text2) return false;
+          for (const [column, text3] of combined) if (line.combined[column] !== text3) return false;
         }
         return true;
       }
@@ -50498,11 +50782,11 @@ var init_terminal_replica_packed_reader = __esm({
         (plain ? this.#plainRecent : this.#textsRecent)[content & RECENT - 1] = segment;
         return segment;
       }
-      #combinedText(content, foreground, background, text2, plain) {
-        const key2 = `${plain ? "p" : "s"}${content}:${text2}`;
+      #combinedText(content, foreground, background, text3, plain) {
+        const key2 = `${plain ? "p" : "s"}${content}:${text3}`;
         let segment = this.#combined.get(key2);
         if (!segment) {
-          const cell = this.#format.decode(content, foreground, background, text2);
+          const cell = this.#format.decode(content, foreground, background, text3);
           if (!cell) return null;
           segment = textSegment(content, cell, plain);
           this.#combined.set(key2, segment);
@@ -50510,11 +50794,11 @@ var init_terminal_replica_packed_reader = __esm({
         }
         return segment;
       }
-      #style(content, foreground, background, text2) {
+      #style(content, foreground, background, text3) {
         let byBackground = this.#styles.get(foreground);
         let segment = byBackground?.get(background);
         if (!segment) {
-          const cell = this.#format.decode(content, foreground, background, text2);
+          const cell = this.#format.decode(content, foreground, background, text3);
           if (!cell) return null;
           segment = new Segment(foreground, 1, encodeCanonicalCellStyle(cell));
           if (!byBackground) this.#styles.set(foreground, byBackground = /* @__PURE__ */ new Map());
@@ -53408,15 +53692,15 @@ function parseOsc52(data) {
   if (body % 4 === 1) return { kind: "invalid" };
   if (padding > 0 && payload.length % 4 !== 0) return { kind: "invalid" };
   if (!BASE64.test(payload.slice(0, body))) return { kind: "invalid" };
-  let text2;
+  let text3;
   try {
-    text2 = UTF8.decode(Buffer.from(payload, "base64"));
+    text3 = UTF8.decode(Buffer.from(payload, "base64"));
   } catch {
     return { kind: "invalid" };
   }
-  text2 = text2.replaceAll("\0", "");
-  if (text2 === "") return { kind: "ignored" };
-  return { kind: "text", text: text2, bytes: Buffer.byteLength(text2, "utf8") };
+  text3 = text3.replaceAll("\0", "");
+  if (text3 === "") return { kind: "ignored" };
+  return { kind: "text", text: text3, bytes: Buffer.byteLength(text3, "utf8") };
 }
 var OSC_CLIPBOARD, SELECTION, BASE64, UTF8;
 var init_osc52 = __esm({
@@ -61941,11 +62225,11 @@ ${stackTraceFormattedLines.join("\n")}
         const chWidth = UnicodeService.extractWidth(joinState);
         const x = this._activeBuffer.x - chWidth;
         const bufferRow = this._activeBuffer.lines.get(this._activeBuffer.ybase + this._activeBuffer.y);
-        const text2 = bufferRow.getString(x);
-        const data = new Uint32Array(text2.length * length);
+        const text3 = bufferRow.getString(x);
+        const data = new Uint32Array(text3.length * length);
         let idata = 0;
-        for (let itext = 0; itext < text2.length; ) {
-          const ch = text2.codePointAt(itext) || 0;
+        for (let itext = 0; itext < text3.length; ) {
+          const ch = text3.codePointAt(itext) || 0;
           data[idata++] = ch;
           itext += ch > 65535 ? 2 : 1;
         }
@@ -67922,11 +68206,11 @@ var init_kitty_graphics = __esm({
       #delete(control) {
         const what = control.get("d") ?? "a";
         const id2 = int(control, "i");
-        const all = what === "a" || what === "A";
+        const all2 = what === "a" || what === "A";
         const byId = (what === "i" || what === "I") && id2 !== 0;
-        if (!all && !byId) return;
+        if (!all2 && !byId) return;
         const placementId = control.has("p") ? int(control, "p") : null;
-        const doomed = (imageId, placement) => all || imageId === id2 && (placementId === null || placement === placementId);
+        const doomed = (imageId, placement) => all2 || imageId === id2 && (placementId === null || placement === placementId);
         const kept = this.#cursorPlacements.filter((p) => !doomed(p.imageId, p.placementId));
         if (kept.length !== this.#cursorPlacements.length) {
           this.#cursorPlacements.length = 0;
@@ -69241,9 +69525,9 @@ var init_terminal_replica_interpreter = __esm({
       }
       #observeMarkerBytes(data) {
         if (this.#widgetGate) return;
-        const text2 = this.#markerTail + new TextDecoder().decode(data);
-        if (text2.includes("TMUXIDE-WIDGET/1")) this.#widgetGate = true;
-        this.#markerTail = text2.slice(-32);
+        const text3 = this.#markerTail + new TextDecoder().decode(data);
+        if (text3.includes("TMUXIDE-WIDGET/1")) this.#widgetGate = true;
+        this.#markerTail = text3.slice(-32);
       }
     };
   }
@@ -75833,11 +76117,11 @@ function rawDataByteLength(data, maximum) {
   return total;
 }
 function strictJsonParse(bytes2) {
-  const text2 = bytes2.toString("utf8");
-  if (Buffer.byteLength(text2, "utf8") !== bytes2.byteLength || text2.includes("\uFFFD")) {
+  const text3 = bytes2.toString("utf8");
+  if (Buffer.byteLength(text3, "utf8") !== bytes2.byteLength || text3.includes("\uFFFD")) {
     throw new TypeError("Control frame is not valid UTF-8.");
   }
-  return JSON.parse(text2);
+  return JSON.parse(text3);
 }
 function safeCloseSocket(socket, code2, reason2) {
   try {
@@ -76052,7 +76336,7 @@ var init_grouped_tmux = __esm({
 });
 
 // packages/daemon/src/terminal/attachments/lease-manager.ts
-import { createHash as createHash23, randomBytes as randomBytes5, randomUUID as randomUUID31, timingSafeEqual as timingSafeEqual3 } from "node:crypto";
+import { createHash as createHash23, randomBytes as randomBytes6, randomUUID as randomUUID31, timingSafeEqual as timingSafeEqual3 } from "node:crypto";
 import { z as z123 } from "zod";
 function positiveDuration(value, fallback, label4) {
   const resolved2 = value ?? fallback;
@@ -76124,7 +76408,7 @@ var init_lease_manager = __esm({
         this.#catalog = options.catalog;
         this.#viewExecutor = options.viewExecutor;
         this.#now = options.now ?? Date.now;
-        this.#randomBytes = options.randomBytes ?? randomBytes5;
+        this.#randomBytes = options.randomBytes ?? randomBytes6;
         this.#createId = options.createId ?? randomUUID31;
         this.#ticketTtlMs = positiveDuration(options.ticketTtlMs, 15e3, "ticketTtlMs");
         this.#leaseTtlMs = positiveDuration(options.leaseTtlMs, 6e4, "leaseTtlMs");
@@ -79732,10 +80016,10 @@ function hasWindowStampCollision(rows) {
   }
   return false;
 }
-function sharesPanes(panes, all) {
+function sharesPanes(panes, all2) {
   const own = new Set(panes);
   const ids = new Set(panes.map((pane) => pane.runtimePaneId));
-  return all.some((pane) => !own.has(pane) && ids.has(pane.runtimePaneId));
+  return all2.some((pane) => !own.has(pane) && ids.has(pane.runtimePaneId));
 }
 function hasCompleteWindowIdentity(rows) {
   const stamps = /* @__PURE__ */ new Map();
@@ -81548,7 +81832,7 @@ var init_agent_status_probe = __esm({
 });
 
 // packages/daemon/src/terminal/pane-stream/lease-manager.ts
-import { createHash as createHash24, randomBytes as randomBytes6, randomUUID as randomUUID33, timingSafeEqual as timingSafeEqual4 } from "node:crypto";
+import { createHash as createHash24, randomBytes as randomBytes7, randomUUID as randomUUID33, timingSafeEqual as timingSafeEqual4 } from "node:crypto";
 import { z as z127 } from "zod";
 function positiveDuration2(value, fallback, label4) {
   const resolved2 = value ?? fallback;
@@ -81600,7 +81884,7 @@ var init_lease_manager2 = __esm({
       constructor(options) {
         this.#instanceId = BindingIdSchemaZ3.parse(options.daemonInstanceId);
         this.#now = options.now ?? Date.now;
-        this.#randomBytes = options.randomBytes ?? randomBytes6;
+        this.#randomBytes = options.randomBytes ?? randomBytes7;
         this.#createId = options.createId ?? randomUUID33;
         this.#ticketTtlMs = positiveDuration2(options.ticketTtlMs, 15e3, "ticketTtlMs");
         this.#redemptionProcessingTtlMs = positiveDuration2(
@@ -82093,6 +82377,11 @@ function paneStreamCloseForRetirement(retirement) {
   if (retirement === void 0 || retirement === "shutdown")
     return PANE_STREAM_DAEMON_SHUTDOWN_CLOSE;
   return retirement === "generation-restart" ? PANE_STREAM_DAEMON_RESTARTING_CLOSE : PANE_STREAM_OWNER_RETIRED_CLOSE;
+}
+function intentCode(outcome) {
+  if (outcome === "busy") return "intent-rejected";
+  if (outcome === "unknown") return "intent-timed-out";
+  return `intent-${outcome}`;
 }
 function semanticBackendRefusal(error) {
   let candidate = error;
@@ -85186,7 +85475,7 @@ var init_pane_stream_websocket = __esm({
           });
         }).catch((error) => {
           const backendRefusal = semanticBackendRefusal(error);
-          const rawCode = backendRefusal ?? (error && typeof error === "object" && "code" in error ? String(error.code) : error && typeof error === "object" && "outcome" in error ? `intent-${String(error.outcome)}` : "stream-unavailable");
+          const rawCode = backendRefusal ?? (error && typeof error === "object" && "code" in error ? String(error.code) : error && typeof error === "object" && "outcome" in error ? intentCode(String(error.outcome)) : "stream-unavailable");
           const code2 = [
             "controller-conflict",
             "controller-target-unavailable",
@@ -85640,6 +85929,10 @@ function createSessionRuntimeMultiplexerBackend(options) {
       if (error instanceof SessionRuntimeIntentError && error.cause instanceof WorkspaceMultiplexerError) {
         throw error.cause;
       }
+      if (error instanceof SessionRuntimeIntentError && error.outcome === "busy")
+        throw new WorkspaceMultiplexerError("busy", {}, error);
+      if (error instanceof SessionRuntimeIntentError && error.outcome === "unknown")
+        throw new WorkspaceMultiplexerError("outcome_unknown", {}, error);
       throw error;
     }
   };
@@ -86438,9 +86731,9 @@ var init_daemon_fleet_facts_observer = __esm({
 
 // packages/daemon/src/lib/orphaned-control-clients.ts
 import { execFile as execFile11 } from "node:child_process";
-function parseProcessTable(text2) {
+function parseProcessTable(text3) {
   const rows = [];
-  for (const line of text2.split("\n")) {
+  for (const line of text3.split("\n")) {
     const match = /^\s*([0-9]+)\s+([0-9]+)\s+(.+)$/u.exec(line);
     if (match) rows.push({ pid: Number(match[1]), ppid: Number(match[2]), command: match[3] });
   }
@@ -87139,18 +87432,24 @@ async function createNativeTmuxServerOwner(options) {
     serverId: options.serverId
   });
   void orphanWatch.onOwnership();
+  const paneTmux = createPaneTmux({
+    run: createPinnedWorkspaceTmuxAsyncRunner(authority2),
+    server: nativeServerIdentity,
+    session: () => sessionMutationFence.snapshot()
+  });
   const multiplexer = new WorkspaceMultiplexerAuthority({
     daemonInstanceId: generation,
     registry: workspaceRegistry,
     tmuxAuthority: authority2,
     io: {
       runTmux: generationRun,
+      paneTmux,
       runAuthoredNative: createAuthoredNativeCommandRunner({
         environmentId: options.environmentId,
         serverScope: { serverId: options.serverId, generation },
         sessionGuard: () => sessionMutationFence.snapshot(),
         observation: () => observationSelector,
-        runPinnedTmux: createPinnedWorkspaceTmuxRunner(authority2, { timeoutMs: 5e3 })
+        tmux: paneTmux
       })
     }
   });
@@ -87231,7 +87530,7 @@ async function createNativeTmuxServerOwner(options) {
           throw new Error("Interaction target lifetime is no longer current");
       },
       resolveSession: (name) => workspaceRegistry.get(name)?.sessionName ?? null,
-      execute: (operationId, intent, timing, execution, authorizeBeforeEffect) => {
+      execute: (operationId, intent, timing, execution, authorizeBeforeEffect, signal) => {
         assertOpen();
         if (intent.verb === "workspace.window.split.resize")
           return executeCanonicalSplitMutation(
@@ -87253,7 +87552,16 @@ async function createNativeTmuxServerOwner(options) {
             }
           );
         if (intent.verb === "workspace.pane.read")
-          return multiplexer.readPane(operationId, intent, execution);
+          return multiplexer.readPane(operationId, intent, execution, {
+            authorize: authorizeBeforeEffect,
+            signal
+          });
+        if (intent.verb === "workspace.pane.send")
+          return multiplexer.sendToPane(
+            { operationId, expectedDaemonInstanceId: generation, intent },
+            execution,
+            { authorize: authorizeBeforeEffect, signal }
+          );
         if (intent.verb === "workspace.window.link.select" || intent.verb === "workspace.window.link.unlink" || intent.verb === "workspace.pane.select") {
           return multiplexer.mutateWindowLink(
             { operationId, expectedDaemonInstanceId: generation, intent },
@@ -87272,8 +87580,7 @@ async function createNativeTmuxServerOwner(options) {
         }
         return multiplexer.mutate(
           { operationId, expectedDaemonInstanceId: generation, intent },
-          timing,
-          execution
+          timing
         );
       },
       publishReceipt: (receipt) => interactionReceipts.publish(receipt),
@@ -87646,6 +87953,7 @@ var init_tmux_server_owner = __esm({
     init_background_native_capture();
     init_owned_viewer_factory();
     init_authored_native_command_runner();
+    init_pane_tmux();
     init_authored_native_receipt_staging();
     init_owner_interaction_observation();
     init_pane_source_credentials();
@@ -89107,11 +89415,11 @@ function mountFleetPreviewRoute(app, options) {
         input.data.paneId
       ) : null;
       const legacy = !options.capture.snapshot ? await options.capture(input.data.liveSessionId, signal) : null;
-      const text2 = snapshot2?.text ?? legacy;
-      return text2 === null ? c.json({ error: "Session changed" }, 409) : c.json({
+      const text3 = snapshot2?.text ?? legacy;
+      return text3 === null ? c.json({ error: "Session changed" }, 409) : c.json({
         daemon: options.daemon,
         liveSessionId: input.data.liveSessionId,
-        text: text2,
+        text: text3,
         ...snapshot2 ? {
           windows: snapshot2.windows,
           selectedWindowId: snapshot2.selectedWindowId,
@@ -96911,15 +97219,15 @@ var init_native_surface_provider_channel = __esm({
       #stopDemand = null;
       #demandPanes = null;
       #lastDemand = null;
-      receive(text2) {
+      receive(text3) {
         if (this.#closed) return;
-        if (Buffer.byteLength(text2) > TERMINAL_SURFACE_MAX_CONTROL_BYTES) {
+        if (Buffer.byteLength(text3) > TERMINAL_SURFACE_MAX_CONTROL_BYTES) {
           this.close();
           return;
         }
         let value;
         try {
-          value = JSON.parse(text2);
+          value = JSON.parse(text3);
         } catch {
           this.close();
           return;
@@ -97000,9 +97308,9 @@ var init_native_surface_provider_channel = __esm({
       }
       #send(value) {
         if (this.#closed) return;
-        const text2 = JSON.stringify(value);
+        const text3 = JSON.stringify(value);
         try {
-          if (Buffer.byteLength(text2) <= TERMINAL_SURFACE_MAX_CONTROL_BYTES && this.send(text2)) return;
+          if (Buffer.byteLength(text3) <= TERMINAL_SURFACE_MAX_CONTROL_BYTES && this.send(text3)) return;
         } catch {
         }
         this.close();
@@ -97145,12 +97453,12 @@ function attachRemoteBridge(server, options) {
   let closed = false;
   const send2 = (ws, frame) => {
     if (ws.readyState !== WebSocket2.OPEN) return;
-    const text2 = JSON.stringify(frame);
-    if (ws.bufferedAmount + Buffer.byteLength(text2) > MAX_BUFFERED_BYTES) {
+    const text3 = JSON.stringify(frame);
+    if (ws.bufferedAmount + Buffer.byteLength(text3) > MAX_BUFFERED_BYTES) {
       dropped += 1;
       return;
     }
-    ws.send(text2);
+    ws.send(text3);
   };
   const serve = (ws) => {
     open5.add(ws);
@@ -97449,8 +97757,8 @@ var init_port_forward_upgrade = __esm({
 });
 
 // packages/daemon/src/chat/chat-model.ts
-function titleFromMessage(text2) {
-  const line = text2.split("\n").map((part) => part.trim()).find((part) => part.length > 0);
+function titleFromMessage(text3) {
+  const line = text3.split("\n").map((part) => part.trim()).find((part) => part.length > 0);
   if (line === void 0) return DEFAULT_TITLE.text;
   return line.length > 80 ? `${line.slice(0, 79)}\u2026` : line;
 }
@@ -97498,14 +97806,14 @@ import { z as z137 } from "zod";
 function serializeSnapshot(snapshot2, byteCap) {
   let kept = snapshot2.items;
   let omitted = snapshot2.omittedItems;
-  let text2 = JSON.stringify(snapshot2);
-  while (Buffer.byteLength(text2) > byteCap && kept.length > 0) {
+  let text3 = JSON.stringify(snapshot2);
+  while (Buffer.byteLength(text3) > byteCap && kept.length > 0) {
     const drop = Math.max(1, Math.ceil(kept.length / 8));
     kept = kept.slice(drop);
     omitted += drop;
-    text2 = JSON.stringify({ ...snapshot2, items: kept, omittedItems: omitted });
+    text3 = JSON.stringify({ ...snapshot2, items: kept, omittedItems: omitted });
   }
-  return text2;
+  return text3;
 }
 function loadChatFromDisk(options) {
   const dir = join47(options.root, options.chatId);
@@ -97601,21 +97909,21 @@ var init_chat_event_log = __esm({
 });
 
 // packages/daemon/src/server/chat-lane-snapshot.ts
-function head3(text2, max) {
-  if (text2.length <= max) return text2;
-  const code2 = text2.charCodeAt(max - 1);
-  return text2.slice(0, code2 >= 55296 && code2 <= 56319 ? max - 1 : max);
+function head3(text3, max) {
+  if (text3.length <= max) return text3;
+  const code2 = text3.charCodeAt(max - 1);
+  return text3.slice(0, code2 >= 55296 && code2 <= 56319 ? max - 1 : max);
 }
-function tail(text2, max) {
-  if (text2.length <= max) return text2;
-  let start3 = text2.length - max;
-  const newline = text2.indexOf("\n", start3);
-  if (newline !== -1 && newline + 1 < text2.length) start3 = newline + 1;
+function tail(text3, max) {
+  if (text3.length <= max) return text3;
+  let start3 = text3.length - max;
+  const newline = text3.indexOf("\n", start3);
+  if (newline !== -1 && newline + 1 < text3.length) start3 = newline + 1;
   else {
-    const code2 = text2.charCodeAt(start3);
+    const code2 = text3.charCodeAt(start3);
     if (code2 >= 56320 && code2 <= 57343) start3 += 1;
   }
-  return text2.slice(start3);
+  return text3.slice(start3);
 }
 function jsonLength(value) {
   try {
@@ -97626,7 +97934,7 @@ function jsonLength(value) {
 }
 function boundItemForWire(item, max) {
   let originalLength = 0;
-  const text2 = (value, keep = "start") => {
+  const text3 = (value, keep = "start") => {
     if (value.length <= max) return value;
     originalLength += value.length;
     return keep === "end" ? tail(value, max) : head3(value, max);
@@ -97638,13 +97946,13 @@ function boundItemForWire(item, max) {
       case "thought":
       case "notice":
       case "error":
-        return { ...item, text: text2(item.text) };
+        return { ...item, text: text3(item.text) };
       case "permission":
         return {
           ...item,
-          title: text2(item.title),
-          detail: text2(item.detail),
-          options: item.options.map((option) => ({ ...option, name: text2(option.name) }))
+          title: text3(item.title),
+          detail: text3(item.detail),
+          options: item.options.map((option) => ({ ...option, name: text3(option.name) }))
         };
       case "tool": {
         const inputChars = jsonLength(item.input);
@@ -97652,21 +97960,21 @@ function boundItemForWire(item, max) {
         if (longInput) originalLength += inputChars;
         return {
           ...item,
-          toolCallId: text2(item.toolCallId),
-          title: text2(item.title),
+          toolCallId: text3(item.toolCallId),
+          title: text3(item.title),
           input: longInput ? null : item.input,
-          output: text2(item.output, "end"),
+          output: text3(item.output, "end"),
           diff: item.diff.map((diff) => ({
             path: diff.path,
-            oldText: diff.oldText === null ? null : text2(diff.oldText),
-            newText: text2(diff.newText)
+            oldText: diff.oldText === null ? null : text3(diff.oldText),
+            newText: text3(diff.newText)
           }))
         };
       }
       case "plan":
         return {
           ...item,
-          entries: item.entries.map((entry) => ({ ...entry, content: text2(entry.content) }))
+          entries: item.entries.map((entry) => ({ ...entry, content: text3(entry.content) }))
         };
       default: {
         const never = item;
@@ -97688,7 +97996,7 @@ var init_chat_lane_snapshot = __esm({
 });
 
 // packages/daemon/src/server/chat-lane-upgrade.ts
-import { randomBytes as randomBytes7 } from "node:crypto";
+import { randomBytes as randomBytes8 } from "node:crypto";
 import { WebSocket as WebSocket4, WebSocketServer as WebSocketServer6 } from "ws";
 function headerCount3(request3, name) {
   let count = 0;
@@ -97710,10 +98018,10 @@ Content-Length: 0\r
 }
 function parseFrame(data, binary) {
   if (binary) return null;
-  const text2 = Array.isArray(data) ? Buffer.concat(data).toString("utf8") : Buffer.from(data).toString("utf8");
+  const text3 = Array.isArray(data) ? Buffer.concat(data).toString("utf8") : Buffer.from(data).toString("utf8");
   let json3;
   try {
-    json3 = JSON.parse(text2);
+    json3 = JSON.parse(text3);
   } catch {
     return null;
   }
@@ -97774,7 +98082,7 @@ function attachChatLane(server, options) {
   const open5 = /* @__PURE__ */ new Map();
   let closed = false;
   const serve = (ws) => {
-    const viewer = `lane:${randomBytes7(6).toString("base64url")}`;
+    const viewer = `lane:${randomBytes8(6).toString("base64url")}`;
     const subscriptions = /* @__PURE__ */ new Map();
     const pending = /* @__PURE__ */ new Map();
     open5.set(ws, { subscriptions, pending });
@@ -97796,17 +98104,17 @@ function attachChatLane(server, options) {
       end();
       ws.close(code2, reason2);
     };
-    const sendText2 = (text2, catchUp = false) => {
+    const sendText2 = (text3, catchUp = false) => {
       if (ended || ws.readyState !== WebSocket4.OPEN) return;
       if (catchUp) {
-        ws.send(text2, () => pump());
+        ws.send(text3, () => pump());
         return;
       }
-      if (ws.bufferedAmount + Buffer.byteLength(text2) > maxBuffered) {
+      if (ws.bufferedAmount + Buffer.byteLength(text3) > maxBuffered) {
         shut(TRY_AGAIN_LATER, "viewer behind; resubscribe");
         return;
       }
-      ws.send(text2);
+      ws.send(text3);
     };
     const send2 = (frame) => sendText2(JSON.stringify(frame));
     const subscribe = (chatId, afterSeq) => {
@@ -97864,9 +98172,9 @@ function attachChatLane(server, options) {
           afterSeq: afterSeq ?? 0,
           events: [...initial.events]
         };
-        const text2 = JSON.stringify(catchup);
+        const text3 = JSON.stringify(catchup);
         sendText2(
-          Buffer.byteLength(text2) > maxReplayBytes ? snapshotText(session.snapshot()) : text2,
+          Buffer.byteLength(text3) > maxReplayBytes ? snapshotText(session.snapshot()) : text3,
           true
         );
       }
@@ -98356,12 +98664,12 @@ var init_chat_transcript = __esm({
       endRun() {
         this.openRun = null;
       }
-      appendText(turn, type, text2) {
-        if (text2.length === 0) return;
+      appendText(turn, type, text3) {
+        if (text3.length === 0) return;
         const run = this.openRun;
         const item = run?.type === type ? this.find(run.id, type) : null;
         if (item === null) {
-          const added = this.add(turn, { type, text: text2 });
+          const added = this.add(turn, { type, text: text3 });
           this.openRun = { type, id: added.id };
           return;
         }
@@ -98370,7 +98678,7 @@ var init_chat_transcript = __esm({
           type: "item.append",
           id: item.id,
           revision: item.revision + 1,
-          text: text2
+          text: text3
         });
       }
       addPermission(turn, body) {
@@ -98389,12 +98697,12 @@ var init_chat_transcript = __esm({
           case "agent_message_chunk":
           case "agent_thought_chunk": {
             if (update.content.type !== "text" || !("text" in update.content)) return;
-            const text2 = update.content.text;
-            if (typeof text2 !== "string") return;
+            const text3 = update.content.text;
+            if (typeof text3 !== "string") return;
             this.appendText(
               turn,
               update.sessionUpdate === "agent_message_chunk" ? "agent_text" : "thought",
-              text2
+              text3
             );
             return;
           }
@@ -98436,7 +98744,7 @@ var init_chat_transcript = __esm({
       applyToolCall(turn, update) {
         const existingId = this.toolItems.get(update.toolCallId);
         const existing = existingId === void 0 ? null : this.find(existingId, "tool");
-        const text2 = update.content ? contentText(update.content) : null;
+        const text3 = update.content ? contentText(update.content) : null;
         const diffs = update.content ? contentDiffs(update.content) : [];
         if (existing === null) {
           const added = this.add(turn, {
@@ -98446,13 +98754,13 @@ var init_chat_transcript = __esm({
             title: update.title ?? "Tool call",
             status: update.status ?? "pending",
             input: update.rawInput ?? null,
-            output: text2 ?? rawOutputText(update.rawOutput) ?? "",
+            output: text3 ?? rawOutputText(update.rawOutput) ?? "",
             diff: diffs
           });
           this.toolItems.set(update.toolCallId, added.id);
           return;
         }
-        const output = text2 ?? rawOutputText(update.rawOutput);
+        const output = text3 ?? rawOutputText(update.rawOutput);
         this.update(existing.id, "tool", {
           ...update.title !== void 0 && { title: update.title },
           ...update.kind !== void 0 && { kind: update.kind },
@@ -98650,7 +98958,7 @@ var init_json_rpc = __esm({
 });
 
 // packages/daemon/src/chat/chat-session.ts
-import { randomBytes as randomBytes8 } from "node:crypto";
+import { randomBytes as randomBytes9 } from "node:crypto";
 function startFailureText(help, exit) {
   const head4 = `Chat couldn't start ${help.agent}`;
   if (exit.kind === "spawn_failed") {
@@ -98660,7 +98968,7 @@ function startFailureText(help, exit) {
   return `${head4}: it ${how} before it answered.`;
 }
 function newChatId() {
-  return `chat_${randomBytes8(9).toString("base64url")}`;
+  return `chat_${randomBytes9(9).toString("base64url")}`;
 }
 function createChatSession(options) {
   return new ChatSession(options);
@@ -98780,7 +99088,7 @@ var init_chat_session = __esm({
           this.preparing = true;
           try {
             const prepared = await this.options.launch(
-              (text2) => this.transcript.add(this.turnCounter, { type: "notice", text: text2 })
+              (text3) => this.transcript.add(this.turnCounter, { type: "notice", text: text3 })
             );
             if (this.ending !== "none") return { ok: false, reason: "closed" };
             if (!prepared.ok) {
@@ -99143,12 +99451,12 @@ var init_chat_session = __esm({
         this.rpc?.notify("session/cancel", { sessionId: this.sessionId });
         this.transcript.setStatus({ phase: "stopping" });
       }
-      beginTurn(viewer, text2, clientMsgId) {
+      beginTurn(viewer, text3, clientMsgId) {
         const turn = ++this.turnCounter;
-        this.transcript.add(turn, { type: "user", text: text2, clientMsgId, by: viewer });
+        this.transcript.add(turn, { type: "user", text: text3, clientMsgId, by: viewer });
         if (this.transcript.status.title.source === "default") {
           this.transcript.setStatus({
-            title: { text: titleFromMessage(text2), source: "first_message" }
+            title: { text: titleFromMessage(text3), source: "first_message" }
           });
         }
         this.transcript.setStatus({ phase: "running" });
@@ -99161,7 +99469,7 @@ var init_chat_session = __esm({
               const result2 = promptResultSchema.parse(
                 await rpc.request("session/prompt", {
                   sessionId: this.sessionId,
-                  prompt: [{ type: "text", text: text2 }]
+                  prompt: [{ type: "text", text: text3 }]
                 })
               );
               this.finishTurn(result2.stopReason);
@@ -99321,10 +99629,10 @@ function unknown(reason2) {
   return { kind: "unknown", reason: reason2, label: "Claude login unknown" };
 }
 function planLabel(plan) {
-  const words = plan.split(/[\s_-]+/).filter((word) => word.length > 0).filter((word, index, all) => {
+  const words = plan.split(/[\s_-]+/).filter((word) => word.length > 0).filter((word, index, all2) => {
     const lower = word.toLowerCase();
     if (index === 0 && lower === "claude") return false;
-    return !(index === all.length - 1 && lower === "subscription");
+    return !(index === all2.length - 1 && lower === "subscription");
   }).map((word) => word[0].toUpperCase() + word.slice(1).toLowerCase());
   return words.length === 0 ? "Claude subscription" : `Claude ${words.join(" ")} subscription`;
 }
@@ -100389,27 +100697,27 @@ function formatDaemonProvenanceReport(report3) {
   for (const warning of report3.warnings) lines.push(`warning: ${warning}`);
   return lines;
 }
-function lastMatch(pattern, text2) {
+function lastMatch(pattern, text3) {
   let found;
   pattern.lastIndex = 0;
-  for (const match of text2.matchAll(pattern)) found = match[1];
+  for (const match of text3.matchAll(pattern)) found = match[1];
   return found;
 }
-function extractLogIdentity(text2) {
+function extractLogIdentity(text3) {
   const out = {};
   let lastPidIndex = -1;
   for (const pattern of PID_MARKERS) {
     pattern.lastIndex = 0;
-    for (const match of text2.matchAll(pattern)) {
+    for (const match of text3.matchAll(pattern)) {
       if (match.index !== void 0 && match.index > lastPidIndex) {
         lastPidIndex = match.index;
         out.pid = Number(match[1]);
       }
     }
   }
-  const instanceId = lastMatch(INSTANCE_MARKER, text2);
+  const instanceId = lastMatch(INSTANCE_MARKER, text3);
   if (instanceId) out.instanceId = instanceId.toLowerCase();
-  const version = lastMatch(VERSION_MARKER, text2);
+  const version = lastMatch(VERSION_MARKER, text3);
   if (version) out.productVersion = version;
   return out;
 }
@@ -100607,8 +100915,8 @@ var init_workspace_chat_create = __esm({
 });
 
 // packages/daemon/src/chat/chat-agent-state.ts
-function optionText(text2) {
-  const line = text2.replace(/[\x00-\x1f\x7f]/gu, " ").replace(/\s+/gu, " ").trim();
+function optionText(text3) {
+  const line = text3.replace(/[\x00-\x1f\x7f]/gu, " ").replace(/\s+/gu, " ").trim();
   return line.length > TEXT_MAX ? `${line.slice(0, TEXT_MAX - 1)}\u2026` : line;
 }
 function chatAgentStamp(facts) {
@@ -100644,28 +100952,26 @@ function reason(error) {
   return rest.join(" ").trim() || "tmux refused it";
 }
 function numbered(pane, number, commands3) {
-  const current = `#{${STAMP_NUMBER_OPTION}}`;
-  const ours = `#{m/r:${STAMP_NUMBER_PATTERN},${current}}`;
-  const all = [...commands3, ["set-option", "-p", "-t", pane, STAMP_NUMBER_OPTION, String(number)]];
+  const all2 = [...commands3, ["set-option", "-p", "-t", pane, STAMP_NUMBER_OPTION, String(number)]];
   return [
-    ...["if-shell", "-F", "-t", pane, `#{?${ours},#{<:${current},${number}},1}`],
-    all.map((command4) => command4.map(shellEscape).join(" ")).join(" ; "),
-    `display-message -p -t ${pane} '${REFUSED}${current}'`
+    ...["if-shell", "-F", "-t", pane, risingNumberFormat(STAMP_NUMBER_OPTION, number)],
+    all2.map((command4) => command4.map(shellEscape).join(" ")).join(" ; "),
+    `display-message -p -t ${pane} '${REFUSED}#{${STAMP_NUMBER_OPTION}}'`
   ];
 }
-var AGENT_EXITED, RESTAMP_INTERVAL_MS, RETRY_MS2, TEXT_MAX, STAMP_NUMBER_OPTION, REFUSED, STAMP_NUMBER_PATTERN, ChatAgentStamper;
+var AGENT_EXITED, RESTAMP_INTERVAL_MS, RETRY_MS2, TEXT_MAX, STAMP_NUMBER_OPTION, REFUSED, ChatAgentStamper;
 var init_chat_agent_state = __esm({
   "packages/daemon/src/chat/chat-agent-state.ts"() {
     "use strict";
     init_chat_model();
     init_shell();
+    init_tmux_rising_number();
     AGENT_EXITED = "Agent exited";
     RESTAMP_INTERVAL_MS = 6e4;
     RETRY_MS2 = 1e3;
     TEXT_MAX = 160;
     STAMP_NUMBER_OPTION = "@tmux_ide_chat_stamp";
     REFUSED = "newer stamp:";
-    STAMP_NUMBER_PATTERN = `^[0-8]${"[0-9]".repeat(12)}$`;
     ChatAgentStamper = class {
       constructor(options) {
         this.options = options;
@@ -100795,7 +101101,7 @@ var init_chat_agent_state = __esm({
         }
       }
       async send(commands3) {
-        const number = Math.max(Date.now(), this.lastNumber + 1);
+        const number = nextRisingNumber(this.lastNumber);
         this.lastNumber = number;
         const answer = await this.tryRun(numbered(this.pane, number, commands3));
         if (answer === null) return { result: "unknown", number };
@@ -101161,7 +101467,7 @@ __export(chat_viewer_socket_exports, {
   readChatKey: () => readChatKey,
   startChatViewerSocket: () => startChatViewerSocket
 });
-import { randomBytes as randomBytes9, timingSafeEqual as timingSafeEqual7 } from "node:crypto";
+import { randomBytes as randomBytes10, timingSafeEqual as timingSafeEqual7 } from "node:crypto";
 import {
   chmodSync as chmodSync8,
   existsSync as existsSync32,
@@ -101242,7 +101548,7 @@ async function startChatViewerSocket(options) {
   }
   assertPrivateChatDir(dir);
   await claimSocketPath2(path2);
-  const key2 = randomBytes9(32).toString("base64url");
+  const key2 = randomBytes10(32).toString("base64url");
   const keyPath = chatKeyPath(path2);
   const keyTemp = `${keyPath}.${process.pid}.tmp`;
   writeFileSync26(keyTemp, `${key2}
@@ -102205,13 +102511,13 @@ function readPluginLog(path2, options = {}) {
   const limit = options.limit ?? 200;
   const out = [];
   for (const file of [`${path2}.1`, path2]) {
-    let text2;
+    let text3;
     try {
-      text2 = readFileSync35(file, "utf8");
+      text3 = readFileSync35(file, "utf8");
     } catch {
       continue;
     }
-    for (const line of text2.split("\n")) {
+    for (const line of text3.split("\n")) {
       if (!line) continue;
       try {
         const entry = JSON.parse(line);
@@ -102401,7 +102707,7 @@ var init_exec_sandbox = __esm({
 });
 
 // packages/daemon/src/plugins/safe-files.ts
-import { randomBytes as randomBytes10 } from "node:crypto";
+import { randomBytes as randomBytes11 } from "node:crypto";
 import {
   closeSync as closeSync12,
   constants as constants20,
@@ -102443,7 +102749,7 @@ function readRegularFile(path2, maxBytes) {
     closeSync12(fd);
   }
 }
-function writeFileAtomic(path2, text2, temporaryName = () => `${path2}.${randomBytes10(12).toString("hex")}.tmp`) {
+function writeFileAtomic(path2, text3, temporaryName = () => `${path2}.${randomBytes11(12).toString("hex")}.tmp`) {
   mkdirSync32(dirname43(path2), { recursive: true, mode: 448 });
   const temporary = temporaryName();
   const fd = openSync12(
@@ -102454,7 +102760,7 @@ function writeFileAtomic(path2, text2, temporaryName = () => `${path2}.${randomB
   let renamed = false;
   try {
     try {
-      const data = Buffer.from(text2, "utf8");
+      const data = Buffer.from(text3, "utf8");
       let written = 0;
       while (written < data.length) written += writeSync4(fd, data, written);
     } finally {
@@ -102734,17 +103040,17 @@ var init_plugin_store = __esm({
         this.#path = path2;
       }
       #read() {
-        let text2;
+        let text3;
         try {
-          text2 = readRegularFile(this.#path, STORE_MAX_BYTES);
+          text3 = readRegularFile(this.#path, STORE_MAX_BYTES);
         } catch (error) {
           if (error instanceof UnsafeFileError)
             throw new PluginStoreError(`E_FAILED: the store file is unusable (${error.message})`);
           throw error;
         }
-        if (text2 === null) return {};
+        if (text3 === null) return {};
         try {
-          const parsed = JSON.parse(text2);
+          const parsed = JSON.parse(text3);
           return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
         } catch {
           return {};
@@ -102772,10 +103078,10 @@ var init_plugin_store = __esm({
           if (Object.keys(data).length > STORE_MAX_KEYS)
             throw new PluginStoreError(`E_LIMIT: the store holds at most ${STORE_MAX_KEYS} keys`);
         }
-        const text2 = JSON.stringify(data);
-        if (Buffer.byteLength(text2, "utf8") > STORE_MAX_BYTES)
+        const text3 = JSON.stringify(data);
+        if (Buffer.byteLength(text3, "utf8") > STORE_MAX_BYTES)
           throw new PluginStoreError("E_LIMIT: the store may hold at most 1 MiB");
-        writeFileAtomic(this.#path, text2);
+        writeFileAtomic(this.#path, text3);
       }
     };
   }
@@ -102904,6 +103210,12 @@ function daemonPort(endpoint) {
 function fail4(message2) {
   throw new HostCallError(message2);
 }
+function failWithOutcome(code2) {
+  if (code2 === "busy")
+    fail4("E_BUSY: too much is waiting already; nothing was done, so try again later");
+  if (code2 === "outcome-unknown" || code2 === "outcome_unknown")
+    fail4("E_UNKNOWN: the text may have arrived or may still arrive; do not send it again");
+}
 function paneContextFromTmux(pane, line) {
   const [socket, pid, session, cwd] = line.replace(/\n$/u, "").split("	");
   const index = /^\$(\d+)$/u.exec(session ?? "")?.[1];
@@ -102921,12 +103233,17 @@ function createHostCallHandler(deps2) {
       headers: {
         Authorization: `Bearer ${endpoint.ownerToken}`,
         "Content-Type": "application/json",
+        [AUTOMATION_ERRORS_HEADER]: AUTOMATION_ERRORS_VERSION,
         ...init2.headers
       }
     });
     const body = await response3.json().catch(() => null);
     if (!response3.ok) {
       const error = body && typeof body === "object" && "error" in body ? body.error : null;
+      if (error && typeof error === "object" && "code" in error)
+        failWithOutcome(
+          path2.endsWith("/reserve") && error.code === "capacity" ? "busy" : error.code
+        );
       const message2 = typeof error === "string" ? error : error && typeof error === "object" && "message" in error ? String(error.message) : error && typeof error === "object" && "code" in error ? String(error.code) : `HTTP ${response3.status}`;
       fail4(`E_FAILED: ${message2}`);
     }
@@ -103013,8 +103330,8 @@ function createHostCallHandler(deps2) {
     async _pane_send(caller, args) {
       if (!caller.capabilities.panes)
         fail4("E_DENIED: typing into a pane needs the manifest capability 'panes.send'");
-      const [target, text2, enter] = PaneSendArgsZ.parse(args);
-      await automation(caller, { kind: "send", target, source: null, text: text2, enter });
+      const [target, text3, enter] = PaneSendArgsZ.parse(args);
+      await automation(caller, { kind: "send", target, source: null, text: text3, enter });
       return true;
     },
     async _action(caller, args) {
@@ -103028,7 +103345,10 @@ function createHostCallHandler(deps2) {
       });
       const envelope = ActionEnvelopeZ.safeParse(body);
       if (!envelope.success) fail4("E_FAILED: the daemon sent an unexpected answer");
-      if (!envelope.data.ok) fail4(`E_FAILED: ${envelope.data.error.message}`);
+      if (!envelope.data.ok) {
+        failWithOutcome(envelope.data.error.code);
+        fail4(`E_FAILED: ${envelope.data.error.message}`);
+      }
       return envelope.data.result ?? null;
     },
     async _worktree(caller, args) {
@@ -103047,8 +103367,8 @@ function createHostCallHandler(deps2) {
       }
     },
     async _notify(caller, args) {
-      const [text2, level = "info"] = NotifyArgsZ.parse(args);
-      const clipped = text2.replace(/\s+/gu, " ").trim().slice(0, NOTIFY_MAX_CHARS);
+      const [text3, level = "info"] = NotifyArgsZ.parse(args);
+      const clipped = text3.replace(/\s+/gu, " ").trim().slice(0, NOTIFY_MAX_CHARS);
       if (!clipped) return false;
       await deps2.notify(caller.plugin, clipped, level);
       return true;
@@ -103130,7 +103450,10 @@ var init_host_calls = __esm({
     StoreKeyZ = z145.string().min(1).max(200);
     ActionEnvelopeZ = z145.discriminatedUnion("ok", [
       z145.object({ ok: z145.literal(true), result: z145.unknown().optional() }),
-      z145.object({ ok: z145.literal(false), error: z145.object({ message: z145.string() }) })
+      z145.object({
+        ok: z145.literal(false),
+        error: z145.object({ code: z145.string().optional(), message: z145.string() })
+      })
     ]);
   }
 });
@@ -103457,9 +103780,9 @@ function minimalHostEnv(env = process.env) {
 function secretEnvValues(env = process.env) {
   return Object.entries(env).filter(([key2, value]) => isSecretKey(key2) && typeof value === "string" && value.length >= 8).map(([, value]) => value);
 }
-function safeJson(text2) {
+function safeJson(text3) {
   try {
-    return JSON.parse(text2);
+    return JSON.parse(text3);
   } catch {
     return null;
   }
@@ -104144,9 +104467,9 @@ var init_supervisor = __esm({
 // packages/daemon/src/plugins/daemon-plugins.ts
 import { basename as basename21, dirname as dirname44, extname as extname4, join as join59 } from "node:path";
 import { fileURLToPath as fileURLToPath10 } from "node:url";
-async function notifyTmuxClients(tmux8, plugin, text2, level) {
+async function notifyTmuxClients(tmux8, plugin, text3, level) {
   const prefix = level === "info" ? "" : `${level}: `;
-  const message2 = `${plugin}: ${prefix}${text2}`.replace(/#/gu, "##");
+  const message2 = `${plugin}: ${prefix}${text3}`.replace(/#/gu, "##");
   const clients = (await tmux8(["list-clients", "-F", "#{client_name}"])).split("\n").map((line) => line.trim()).filter(Boolean);
   await Promise.all(
     clients.map(
@@ -104191,7 +104514,7 @@ function daemonHostCallDependencies(options) {
     tmux: tmux8,
     baseEnv: () => minimalHostEnv(),
     secrets: options.secretSet,
-    notify: (plugin, text2, level) => notifyTmuxClients(tmux8, plugin, text2, level),
+    notify: (plugin, text3, level) => notifyTmuxClients(tmux8, plugin, text3, level),
     unreadable: () => daemonPrivateFiles(options.home),
     execMaxTimeoutMs: DEFAULT_PLUGIN_LIMITS.wallClockMs,
     runCli: cliRunner(resolveCliCommand()),
@@ -104240,25 +104563,38 @@ var init_daemon_plugins = __esm({
 
 // packages/daemon/src/lib/automation-operation-registry.ts
 import { createHash as createHash30, randomUUID as randomUUID47 } from "node:crypto";
-var AutomationOperationUnavailableError, AutomationOperationRegistry;
+var AUTOMATION_PANE_CAPACITY, AUTOMATION_PANE_GUARANTEE, AutomationOperationUnavailableError, AutomationOperationBusyError, AutomationOperationRegistry;
 var init_automation_operation_registry = __esm({
   "packages/daemon/src/lib/automation-operation-registry.ts"() {
     "use strict";
+    AUTOMATION_PANE_CAPACITY = 64;
+    AUTOMATION_PANE_GUARANTEE = 4;
     AutomationOperationUnavailableError = class extends Error {
       constructor() {
         super("Operation is unavailable; its effect must not be repeated with a new handle");
         this.name = "AutomationOperationUnavailableError";
       }
     };
+    AutomationOperationBusyError = class extends Error {
+      constructor() {
+        super("Too many automation operations are waiting; nothing was done");
+        this.name = "AutomationOperationBusyError";
+      }
+    };
     AutomationOperationRegistry = class {
       #generation = randomUUID47();
-      #entries = /* @__PURE__ */ new Map();
+      /** Reserved or running. */
+      #unfinished = /* @__PURE__ */ new Map();
+      /** Kept for a repeated request or a status, and never in the way of new work. */
+      #finished = /* @__PURE__ */ new Map();
       #capacity;
+      #finishedCapacity;
       #retentionMs;
       #now;
       #disposed = false;
       constructor(options = {}) {
         this.#capacity = options.capacity ?? 256;
+        this.#finishedCapacity = options.finishedCapacity ?? 4096;
         this.#retentionMs = options.retentionMs ?? 6e4;
         this.#now = options.now ?? (() => performance.now());
         if (!Number.isSafeInteger(this.#capacity) || this.#capacity < 1 || this.#capacity > 4096)
@@ -104266,14 +104602,18 @@ var init_automation_operation_registry = __esm({
         if (!Number.isSafeInteger(this.#retentionMs) || this.#retentionMs < 1)
           throw new RangeError("Invalid automation operation retention");
       }
-      reserve(canonicalIntent) {
+      /** `paneKey` names the existing pane that the operation is for. */
+      reserve(canonicalIntent, paneKey2) {
         if (this.#disposed) throw new AutomationOperationUnavailableError();
         this.#prune();
-        if (this.#entries.size >= this.#capacity)
-          throw new Error("Automation operation capacity reached");
+        let forPane = 0;
+        for (const entry of this.#unfinished.values()) if (entry.paneKey === paneKey2) forPane += 1;
+        if (forPane >= AUTOMATION_PANE_CAPACITY || this.#unfinished.size >= this.#capacity && forPane >= AUTOMATION_PANE_GUARANTEE)
+          throw new AutomationOperationBusyError();
         const operationId = randomUUID47();
-        this.#entries.set(operationId, {
+        this.#unfinished.set(operationId, {
           fingerprint: this.#fingerprint(canonicalIntent),
+          paneKey: paneKey2,
           expiresAt: this.#now() + this.#retentionMs,
           state: "reserved"
         });
@@ -104294,10 +104634,16 @@ var init_automation_operation_registry = __esm({
           return effect(operationId);
         }).then((result2) => {
           entry.result = structuredClone(result2);
-          entry.state = "completed";
+          this.#finish(operationId, entry, "completed");
           return entry.result;
         }).catch((error) => {
-          entry.state = "outcome-unknown";
+          if (error instanceof AutomationOperationBusyError) {
+            entry.state = "reserved";
+            entry.promise = void 0;
+            entry.expiresAt = this.#now() + this.#retentionMs;
+          } else {
+            this.#finish(operationId, entry, "outcome-unknown");
+          }
           throw error;
         });
         return entry.promise.then((result2) => structuredClone(result2));
@@ -104311,17 +104657,32 @@ var init_automation_operation_registry = __esm({
       }
       dispose() {
         this.#disposed = true;
-        this.#entries.clear();
+        this.#unfinished.clear();
+        this.#finished.clear();
       }
       #lookup(handle) {
         if (this.#disposed || handle.generation !== this.#generation) return void 0;
         this.#prune();
-        return this.#entries.get(handle.operationId);
+        return this.#unfinished.get(handle.operationId) ?? this.#finished.get(handle.operationId);
       }
       #prune() {
         const now = this.#now();
-        for (const [id2, entry] of this.#entries)
-          if (entry.state !== "running" && entry.expiresAt <= now) this.#entries.delete(id2);
+        for (const [id2, entry] of this.#unfinished)
+          if (entry.state !== "running" && entry.expiresAt <= now) this.#unfinished.delete(id2);
+        for (const [id2, entry] of this.#finished) {
+          if (entry.expiresAt > now) break;
+          this.#finished.delete(id2);
+        }
+      }
+      #finish(operationId, entry, state) {
+        entry.state = state;
+        if (this.#disposed) return;
+        entry.expiresAt = this.#now() + this.#retentionMs;
+        this.#unfinished.delete(operationId);
+        this.#finished.set(operationId, entry);
+        if (this.#finished.size <= this.#finishedCapacity) return;
+        const [oldest] = this.#finished.keys();
+        this.#finished.delete(oldest);
       }
       #fingerprint(intent) {
         return createHash30("sha256").update(intent).digest("hex");
@@ -104373,10 +104734,11 @@ function mountAutomationRoutes(app, options) {
     try {
       return await work(c);
     } catch (error) {
-      const code2 = error instanceof AutomationRequestError ? error.code : error instanceof z149.ZodError || error instanceof SyntaxError || error instanceof TypeError ? "invalid-request" : "server-unavailable";
+      const knowsOutcomes = c.req.header(AUTOMATION_ERRORS_HEADER) === AUTOMATION_ERRORS_VERSION;
+      const code2 = error instanceof AutomationRequestError ? !knowsOutcomes && (error.code === "busy" || error.code === "outcome-unknown") ? "operation-unavailable" : error.code : error instanceof z149.ZodError || error instanceof SyntaxError || error instanceof TypeError ? "invalid-request" : "server-unavailable";
       return c.json(
         { error: { code: code2 } },
-        code2 === "invalid-request" ? 400 : code2 === "capacity" ? 429 : code2 === "server-unavailable" ? 503 : 409
+        code2 === "invalid-request" ? 400 : code2 === "capacity" || code2 === "busy" ? 429 : code2 === "server-unavailable" ? 503 : 409
       );
     }
   };
@@ -104475,7 +104837,10 @@ function mountAutomationRoutes(app, options) {
       const request3 = AutomationReserveRequestSchemaZ.parse(await boundedJson2(c.req.raw));
       const authority2 = await validate2(request3.intent, c.req.header(PANE_SOURCE_CREDENTIAL_HEADER));
       try {
-        const handle = operations.reserve(JSON.stringify([request3.origin, authority2.fingerprint]));
+        const handle = operations.reserve(
+          JSON.stringify([request3.origin, authority2.fingerprint]),
+          JSON.stringify(request3.intent.target)
+        );
         return c.json(AutomationReserveResponseSchemaZ.parse({ version: 1, handle }), 201);
       } catch (error) {
         throw new AutomationRequestError(
@@ -104496,6 +104861,7 @@ function mountAutomationRoutes(app, options) {
           request3.handle,
           JSON.stringify([request3.origin, authority2.fingerprint]),
           async (operationId) => {
+            let sent = false;
             try {
               authority2.authorizeBeforeEffect();
               const intent = request3.intent.kind === "read" ? {
@@ -104529,17 +104895,23 @@ function mountAutomationRoutes(app, options) {
                   truncated: snapshot2.truncated
                 };
               }
-              const sent = WorkspacePaneSendResultSchemaZ.parse(response3);
-              if (sent.operationId !== operationId || sent.daemonInstanceId !== request3.intent.target.serverScope.generation || sent.workspaceName !== request3.intent.target.workspaceName || sent.semanticPaneId !== request3.intent.target.semanticPaneId)
+              sent = true;
+              const receipt = WorkspacePaneSendResultSchemaZ.parse(response3);
+              if (receipt.operationId !== operationId || receipt.daemonInstanceId !== request3.intent.target.serverScope.generation || receipt.workspaceName !== request3.intent.target.workspaceName || receipt.semanticPaneId !== request3.intent.target.semanticPaneId)
                 throw new Error("Unavailable send result");
-              return { kind: "send", submitted: sent.submitted };
-            } catch {
-              throw new AutomationRequestError("operation-unavailable");
+              return { kind: "send", submitted: receipt.submitted };
+            } catch (error) {
+              const outcome = error instanceof SessionRuntimeIntentError ? error.outcome : null;
+              if (outcome === "busy") throw new AutomationOperationBusyError();
+              throw new AutomationRequestError(
+                sent || outcome === "unknown" ? "outcome-unknown" : "operation-unavailable"
+              );
             }
           }
         );
-      } catch {
-        throw new AutomationRequestError("operation-unavailable");
+      } catch (error) {
+        if (error instanceof AutomationOperationBusyError) throw new AutomationRequestError("busy");
+        throw error instanceof AutomationRequestError ? error : new AutomationRequestError("operation-unavailable");
       }
       if (result2.kind === "read" && !read)
         read = { availability: "replay-unavailable", text: null };
@@ -104572,6 +104944,7 @@ var init_automation = __esm({
     "use strict";
     init_src2();
     init_automation_operation_registry();
+    init_semantic_mutation_executor();
     init_pane_source_credentials();
     init_owner_authority();
     AutomationRequestError = class extends Error {
@@ -104844,7 +105217,7 @@ var init_saved_machine_route = __esm({
 });
 
 // packages/daemon/src/command-center/upload-route.ts
-import { createHash as createHash31, randomBytes as randomBytes11 } from "node:crypto";
+import { createHash as createHash31, randomBytes as randomBytes12 } from "node:crypto";
 import { constants as constants21, promises as fs2 } from "node:fs";
 import { dirname as dirname45, join as join60 } from "node:path";
 function sniffImage(head4) {
@@ -104923,7 +105296,7 @@ function mountUploadRoute(app, options) {
     } catch {
       return c.text("Uploads directory is unavailable", 500);
     }
-    const tempPath = join60(dir, `.upload-${randomBytes11(12).toString("hex")}.tmp`);
+    const tempPath = join60(dir, `.upload-${randomBytes12(12).toString("hex")}.tmp`);
     let handle;
     try {
       handle = await fs2.open(
@@ -105327,24 +105700,24 @@ function upsertTerminal(dir, input) {
   return next;
 }
 function renameTerminal(dir, id2, name) {
-  const all = loadTerminals(dir);
-  const idx = all.findIndex((t) => t.id === id2);
+  const all2 = loadTerminals(dir);
+  const idx = all2.findIndex((t) => t.id === id2);
   if (idx === -1) return null;
   const trimmed = name.trim();
   if (!trimmed) throw new Error("name required");
   const next = {
-    ...all[idx],
+    ...all2[idx],
     name: trimmed,
     updatedAt: (/* @__PURE__ */ new Date()).toISOString()
   };
-  all[idx] = next;
-  writeAtomic(dir, all);
+  all2[idx] = next;
+  writeAtomic(dir, all2);
   return next;
 }
 function deleteTerminal(dir, id2) {
-  const all = loadTerminals(dir);
-  const next = all.filter((t) => t.id !== id2);
-  if (next.length === all.length) return false;
+  const all2 = loadTerminals(dir);
+  const next = all2.filter((t) => t.id !== id2);
+  if (next.length === all2.length) return false;
   writeAtomic(dir, next);
   return true;
 }
@@ -108409,8 +108782,8 @@ import { spawn as spawn14 } from "node:child_process";
 function lineStreamer(onChunk) {
   let pending = "";
   return {
-    push(text2) {
-      pending += text2;
+    push(text3) {
+      pending += text3;
       let newline = pending.indexOf("\n");
       while (newline >= 0) {
         const line = pending.slice(0, newline).replace(/\r$/, "");
@@ -108442,9 +108815,9 @@ async function runInit(options) {
     stdoutStreamer.push(typeof data === "string" ? data : data.toString("utf-8"));
   });
   child.stderr.on("data", (data) => {
-    const text2 = typeof data === "string" ? data : data.toString("utf-8");
-    stderrBuffer += text2;
-    stderrStreamer.push(text2);
+    const text3 = typeof data === "string" ? data : data.toString("utf-8");
+    stderrBuffer += text3;
+    stderrStreamer.push(text3);
   });
   return new Promise((resolveResult, reject4) => {
     let timer = null;
@@ -109959,8 +110332,8 @@ var init_workspace_changes_authority = __esm({
             newBytes: buffer.length
           });
         }
-        const text2 = buffer.toString("utf8");
-        const rawLines = text2.split("\n");
+        const text3 = buffer.toString("utf8");
+        const rawLines = text3.split("\n");
         if (rawLines.length > 0 && rawLines[rawLines.length - 1] === "") rawLines.pop();
         const synthetic = {
           header: `@@ -0,0 +1,${rawLines.length} @@`,
@@ -110081,8 +110454,8 @@ var init_workspace_changes_authority = __esm({
           try {
             const buffer = readFileSync42(resolvePath2(repoRoot, raw.path));
             if (looksBinary(buffer)) return { additions: null, deletions: null, binary: true };
-            const text2 = buffer.toString("utf8");
-            const lines = text2.length === 0 ? 0 : text2.replace(/\n$/u, "").split("\n").length;
+            const text3 = buffer.toString("utf8");
+            const lines = text3.length === 0 ? 0 : text3.replace(/\n$/u, "").split("\n").length;
             return { additions: lines, deletions: 0, binary: false };
           } catch {
             return { additions: 0, deletions: 0, binary: false };
@@ -110416,8 +110789,8 @@ function mountPluginRoutes(app, options) {
     if (!options.backend) return c.json(unavailable, 503);
     let body;
     try {
-      const text2 = await c.req.text();
-      body = text2 ? JSON.parse(text2) : {};
+      const text3 = await c.req.text();
+      body = text3 ? JSON.parse(text3) : {};
     } catch {
       return c.json({ error: "Invalid reload request" }, 400);
     }
@@ -113216,10 +113589,10 @@ function createApp(options = {}) {
     if (!body || typeof body !== "object" || Array.isArray(body)) {
       return c.json({ error: "Invalid request body" }, 400);
     }
-    const text2 = body.text;
+    const text3 = body.text;
     const paneId = body.paneId;
     const sendEnter = body.sendEnter;
-    if (typeof text2 !== "string" || text2.trim().length === 0) {
+    if (typeof text3 !== "string" || text3.trim().length === 0) {
       return c.json({ error: "text must be a non-empty string" }, 400);
     }
     if (paneId !== void 0 && (typeof paneId !== "string" || !/^%\d+$/.test(paneId))) {
@@ -113233,7 +113606,7 @@ function createApp(options = {}) {
     if (!pane) {
       return c.json({ error: "Pane not found" }, 404);
     }
-    sendLiteralToPane(name, pane.id, text2);
+    sendLiteralToPane(name, pane.id, text3);
     if (sendEnter) sendEnterToPane(name, pane.id);
     return c.json({ ok: true });
   });
@@ -113796,7 +114169,7 @@ var init_types = __esm({
 // packages/daemon/src/lib/daemon-embed.ts
 import { dirname as dirname51, join as join67 } from "node:path";
 import { execFileSync as execFileSync24 } from "node:child_process";
-import { randomBytes as randomBytes13, randomUUID as randomUUID52 } from "node:crypto";
+import { randomBytes as randomBytes14, randomUUID as randomUUID52 } from "node:crypto";
 import { createWriteStream } from "node:fs";
 import { createServer as createServer3 } from "node:http";
 import { createRequire as createRequire3 } from "node:module";
@@ -114033,7 +114406,7 @@ function delay2(ms) {
   return new Promise((resolve47) => setTimeout(resolve47, ms));
 }
 function generateLocalBypassToken() {
-  return randomBytes13(32).toString("base64url");
+  return randomBytes14(32).toString("base64url");
 }
 function createTakeoverDeadline(timeoutMs) {
   if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
@@ -114685,6 +115058,11 @@ async function startEmbeddedDaemonGeneration(opts) {
       daemonInstanceId: instanceId,
       registry: workspaceRegistry
     });
+    const paneTmux = createPaneTmux({
+      run: createPinnedWorkspaceTmuxAsyncRunner(tmuxAuthority),
+      server: initialNativeServerIdentity ?? null,
+      session: () => sessionMutationFence.snapshot()
+    });
     let authoredNativeRunner = null;
     const workspaceMultiplexer = new WorkspaceMultiplexerAuthority({
       daemonInstanceId: instanceId,
@@ -114693,7 +115071,8 @@ async function startEmbeddedDaemonGeneration(opts) {
       ...initialTmuxProof ? {
         io: {
           runTmux: nativeGenerationTmuxRunner,
-          runAuthoredNative: (request3, options) => authoredNativeRunner?.(request3, options) ?? null
+          paneTmux,
+          runAuthoredNative: async (request3) => authoredNativeRunner?.(request3) ?? null
         }
       } : {}
     });
@@ -114829,7 +115208,7 @@ async function startEmbeddedDaemonGeneration(opts) {
     let startedServer;
     try {
       const selector = tmuxAuthority.socketSelector;
-      const executeRuntimeIntent = (operationId, intent, timing, execution, authorizeBeforeEffect) => {
+      const executeRuntimeIntent = (operationId, intent, timing, execution, authorizeBeforeEffect, signal) => {
         if (intent.verb === "workspace.window.split.resize") {
           if (!sessionRuntimeRegistry) throw new Error("Session runtime unavailable");
           return executeCanonicalSplitMutation(
@@ -114848,7 +115227,17 @@ async function startEmbeddedDaemonGeneration(opts) {
           );
         }
         if (intent.verb === "workspace.pane.read") {
-          return workspaceMultiplexer.readPane(operationId, intent, execution);
+          return workspaceMultiplexer.readPane(operationId, intent, execution, {
+            authorize: authorizeBeforeEffect,
+            signal
+          });
+        }
+        if (intent.verb === "workspace.pane.send") {
+          return workspaceMultiplexer.sendToPane(
+            { operationId, expectedDaemonInstanceId: instanceId, intent },
+            execution,
+            { authorize: authorizeBeforeEffect, signal }
+          );
         }
         if (intent.verb === "workspace.window.link.select" || intent.verb === "workspace.window.link.unlink" || intent.verb === "workspace.pane.select") {
           return workspaceMultiplexer.mutateWindowLink(
@@ -114871,8 +115260,7 @@ async function startEmbeddedDaemonGeneration(opts) {
         }
         return workspaceMultiplexer.mutate(
           { operationId, expectedDaemonInstanceId: instanceId, intent },
-          timing,
-          execution
+          timing
         );
       };
       const runtimeTracePath = process.env.TMUX_IDE_SESSION_RUNTIME_TRACE_LOG;
@@ -115230,7 +115618,7 @@ async function startEmbeddedDaemonGeneration(opts) {
             serverScope: scope2,
             sessionGuard: () => sessionMutationFence.snapshot(),
             observation: () => observationSelector,
-            runPinnedTmux: createPinnedWorkspaceTmuxRunner(tmuxAuthority, { timeoutMs: 5e3 })
+            tmux: paneTmux
           });
           observationSelector.stockAvailable(externalInteractionObserver.available);
           if (nativeObservationRequested) interactionObservation.noteGap("uncertain-consume");
@@ -115986,6 +116374,7 @@ var init_daemon_embed = __esm({
     init_owned_viewer_factory();
     init_interaction_receipt_publication();
     init_authored_native_command_runner();
+    init_pane_tmux();
     init_authored_native_receipt_staging();
     init_owner_interaction_observation();
     init_tmux_server_session_create();
@@ -116077,9 +116466,9 @@ var init_daemon_embed = __esm({
 });
 
 // packages/daemon/src/lib/auth-token.ts
-import { randomBytes as randomBytes14 } from "node:crypto";
+import { randomBytes as randomBytes15 } from "node:crypto";
 function generateAuthToken() {
-  return randomBytes14(32).toString("base64url");
+  return randomBytes15(32).toString("base64url");
 }
 var init_auth_token = __esm({
   "packages/daemon/src/lib/auth-token.ts"() {
@@ -118392,8 +118781,8 @@ function nativeCommands(probe) {
   };
   const split = ask("tmux-ide-resize-split");
   const events = ask("tmux-ide-events");
-  const failures = [split.failure, events.failure].filter((text2) => text2 !== void 0);
-  if (failures.some((text2) => /no server running|error connecting/u.test(text2)))
+  const failures = [split.failure, events.failure].filter((text3) => text3 !== void 0);
+  if (failures.some((text3) => /no server running|error connecting/u.test(text3)))
     return "no-server";
   const refused3 = (answer, command4) => answer.failure !== void 0 && UNKNOWN(command4).test(answer.failure);
   if (refused3(split, "tmux-ide-resize-split")) {
@@ -118813,8 +119202,8 @@ function liveListableSessions() {
       { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 3e3 }
     ).split("\n").filter((name) => name && isListableSession(name));
   } catch (error) {
-    const text2 = String(error.stderr ?? "");
-    return /no server running|error connecting/u.test(text2) ? [] : null;
+    const text3 = String(error.stderr ?? "");
+    return /no server running|error connecting/u.test(text3) ? [] : null;
   }
 }
 function runTmuxFeatureProbes(executable) {
@@ -120244,11 +120633,11 @@ async function confirmAt(question, terminal) {
 function answerIsYes(answer) {
   return answer !== null && /^y(es)?$/iu.test(answer.trim());
 }
-function writeDurably(path2, text2) {
+function writeDurably(path2, text3) {
   mkdirSync39(dirname55(path2), { recursive: true, mode: 448 });
   const fd = openSync15(path2, "wx", 384);
   try {
-    writeSync5(fd, text2);
+    writeSync5(fd, text3);
     fsyncSync2(fd);
   } finally {
     closeSync15(fd);
@@ -120267,8 +120656,8 @@ function newUpgradeDirectory(now = /* @__PURE__ */ new Date()) {
   const stamp = now.toISOString().replace(/[:.]/gu, "-");
   return join75(resolveRuntimeNamespace().stateHome, "upgrades", stamp);
 }
-function parseWorkerState(text2) {
-  return WorkerStateSchemaZ.parse(JSON.parse(text2));
+function parseWorkerState(text3) {
+  return WorkerStateSchemaZ.parse(JSON.parse(text3));
 }
 function readWorkerResult(path2) {
   try {
@@ -120297,7 +120686,7 @@ function createUpgradeIo(options) {
   const socket = targetSocket(options.target);
   let directory2 = null;
   const runDirectory = () => directory2 ??= newUpgradeDirectory();
-  const print = (text2) => options.json ? console.error(text2) : console.log(text2);
+  const print = (text3) => options.json ? console.error(text3) : console.log(text3);
   return {
     host: () => hostname3(),
     bundled() {
@@ -120431,10 +120820,10 @@ function createUpgradeIo(options) {
     confirm: (question) => confirmAt(question, {
       isTTY: Boolean(process.stdin.isTTY),
       print,
-      ask: async (text2) => {
+      ask: async (text3) => {
         const prompt = createInterface3({ input: process.stdin, output: process.stdout });
         try {
-          return await prompt.question(text2);
+          return await prompt.question(text3);
         } finally {
           prompt.close();
         }
@@ -122104,6 +122493,12 @@ var init_tmux_server_interaction_events3 = __esm({
 });
 
 // packages/daemon-client/src/automation-client.ts
+function advice(code2) {
+  if (code2 === "busy") return "Nothing was done. Execute this same handle again later.";
+  if (code2 === "outcome-unknown")
+    return "The text may have arrived or may still arrive. Do not send it again.";
+  return "Check status; do not repeat with a new handle.";
+}
 async function boundedResponse(response3, limit, signal) {
   if (!response3.body) throw new Error("Missing automation response");
   const reader = response3.body.getReader();
@@ -122146,6 +122541,7 @@ function createAutomationClient(options) {
   const headers2 = {
     Authorization: `Bearer ${options.ownerToken}`,
     "Content-Type": "application/json",
+    [AUTOMATION_ERRORS_HEADER]: AUTOMATION_ERRORS_VERSION,
     ...options.sourceCredential ? { "X-Tmux-Ide-Pane-Source-Credential": options.sourceCredential } : {}
   };
   async function request3(path2, schema, body, handle = null, signal) {
@@ -122249,7 +122645,7 @@ var init_automation_client = __esm({
     AutomationInvocationError = class extends Error {
       constructor(code2, handle) {
         super(
-          handle ? `Automation operation ${handle.operationId}: ${code2}. Check status; do not repeat with a new handle.` : `Automation request failed: ${code2}`
+          handle ? `Automation operation ${handle.operationId}: ${code2}. ${advice(code2)}` : `Automation request failed: ${code2}`
         );
         this.code = code2;
         this.handle = handle;
@@ -122687,7 +123083,8 @@ var init_api_table = __esm({
         kind: "function",
         signature: "ide.panes{ session?, workspace? } -> { pane\u2026 }",
         summary: "The panes tmux-ide manages, as pane objects.",
-        details: 'A pane has `id`, `workspace`, `session` and `title`, and methods `read()`, `send(text, { enter = true })`, `split{ dir = "right"|"down", title? }`, `zoom(on?)`, `focus()`, `rename(name)`, `kill()`, `rename_window(name)` and `kill_window()`. They go through the same daemon actions and automation API as the app and the CLI. `send` needs capabilities `panes.send`.',
+        details: 'A pane has `id`, `workspace`, `session` and `title`, and methods `read()`, `send(text, { enter = true })`, `split{ dir = "right"|"down", title? }`, `zoom(on?)`, `focus()`, `rename(name)`, `kill()`, `rename_window(name)` and `kill_window()`. They go through the same daemon actions and automation API as the app and the CLI. `send` needs capabilities `panes.send`. After `E_BUSY` nothing was done, so you may try again later. After `E_UNKNOWN` the text may have arrived or may still arrive: don\'t send it again.',
+        errors: ["E_DENIED", "E_BUSY", "E_UNKNOWN", "E_FAILED"],
         example: 'for _, pane in ipairs(ide.panes{ session = "demo" }) do print(pane.title) end',
         ...v1
       },
@@ -122866,8 +123263,8 @@ import { parseArgs as parseArgs2 } from "node:util";
 function terminalSafeIo(io) {
   return {
     ...io,
-    out: (text2) => io.out(terminalSafeBlock(text2)),
-    err: (text2) => io.err(terminalSafeBlock(text2)),
+    out: (text3) => io.out(terminalSafeBlock(text3)),
+    err: (text3) => io.err(terminalSafeBlock(text3)),
     ask: (question) => io.ask(terminalSafe(question))
   };
 }
@@ -123214,8 +123611,8 @@ ${PLUGIN_USAGE}`, 2);
       mkdirSync40(dir, { recursive: true, mode: 493 });
       writeFileSync35(join77(dir, "manifest.json"), `${JSON.stringify(example.manifest, null, 2)}
 `);
-      for (const [file, text2] of Object.entries(example.files))
-        writeFileSync35(join77(dir, file), text2);
+      for (const [file, text3] of Object.entries(example.files))
+        writeFileSync35(join77(dir, file), text3);
       io.out(
         [
           `Copied the ${name} example to ${dir}.`,
@@ -123275,9 +123672,9 @@ async function defaultPluginCliIo() {
   const { resolveCanonicalDaemonEndpoint: resolveCanonicalDaemonEndpoint2, cliBridgeFetch: cliBridgeFetch2 } = await Promise.resolve().then(() => (init_cli_action_bridge(), cli_action_bridge_exports));
   const { stateHome: stateHome2 } = await Promise.resolve().then(() => (init_state_home(), state_home_exports));
   return {
-    out: (text2) => process.stdout.write(`${text2}
+    out: (text3) => process.stdout.write(`${text3}
 `),
-    err: (text2) => process.stderr.write(`${text2}
+    err: (text3) => process.stderr.write(`${text3}
 `),
     readFile: (path2) => readFileSync50(path2, "utf8"),
     readStdin: () => readFileSync50(0, "utf8"),
@@ -123600,6 +123997,13 @@ __export(mcp_exports, {
 import { McpServer } from "@modelcontextprotocol/server";
 import { serveStdio, StdioServerTransport } from "@modelcontextprotocol/server/stdio";
 import { z as z159 } from "zod";
+function recovery(code2) {
+  if (code2 === "busy")
+    return "Nothing was done. Wait a moment, then execute this exact handle again.";
+  if (code2 === "outcome-unknown")
+    return "The text may have arrived, or may still arrive until a later read or send of this pane succeeds. Never send it again. Read the pane to see what it shows.";
+  return "Check status or retry this exact handle. Never prepare a new operation to retry an uncertain effect.";
+}
 async function call(work) {
   try {
     return result(await work());
@@ -123609,7 +124013,7 @@ async function call(work) {
         error instanceof AutomationInvocationError ? {
           error: error.code,
           handle: error.handle,
-          recovery: "Check status or retry this exact handle. Never prepare a new operation to retry an uncertain effect."
+          recovery: recovery(error.code)
         } : { error: "automation-unavailable" }
       ),
       isError: true
@@ -124270,8 +124674,8 @@ function parseWorktreeList(porcelain) {
   return entries;
 }
 function mapWorktreeError(stderr, fallbackMessage) {
-  const text2 = stderr.trim();
-  const lower = text2.toLowerCase();
+  const text3 = stderr.trim();
+  const lower = text3.toLowerCase();
   if (lower.includes("not a git repository")) {
     return new WorktreeError(
       "Not a git repository. Run `tmux-ide worktree` from inside a git repo.",
@@ -124280,31 +124684,31 @@ function mapWorktreeError(stderr, fallbackMessage) {
   }
   if (lower.includes("already exists") && lower.includes("branch")) {
     return new WorktreeError(
-      `${text2}
+      `${text3}
 Use \`tmux-ide worktree create <branch>\` without --from to check out the existing branch, or pick a new name.`,
       "BRANCH_EXISTS"
     );
   }
   if (lower.includes("is already checked out") || lower.includes("already used by worktree")) {
-    return new WorktreeError(text2, "ALREADY_CHECKED_OUT");
+    return new WorktreeError(text3, "ALREADY_CHECKED_OUT");
   }
   if (lower.includes("already exists")) {
-    return new WorktreeError(text2, "WORKTREE_EXISTS");
+    return new WorktreeError(text3, "WORKTREE_EXISTS");
   }
   if ((lower.includes("invalid reference") || lower.includes("not a valid ref")) && !lower.includes("already")) {
-    return new WorktreeError(text2, "BRANCH_NOT_FOUND");
+    return new WorktreeError(text3, "BRANCH_NOT_FOUND");
   }
   if (lower.includes("contains modified or untracked files") || lower.includes("use --force") || lower.includes("use 'remove -f'")) {
     return new WorktreeError(
-      `${text2}
+      `${text3}
 Re-run with --force to discard those changes.`,
       "WORKTREE_DIRTY"
     );
   }
   if (lower.includes("is not a working tree") || lower.includes("not a working tree")) {
-    return new WorktreeError(text2, "WORKTREE_NOT_FOUND");
+    return new WorktreeError(text3, "WORKTREE_NOT_FOUND");
   }
-  return new WorktreeError(text2.length > 0 ? text2 : fallbackMessage, "GIT_FAILED");
+  return new WorktreeError(text3.length > 0 ? text3 : fallbackMessage, "GIT_FAILED");
 }
 function gitHooksOff(env) {
   const count = Number.parseInt(env.GIT_CONFIG_COUNT ?? "0", 10);
@@ -124328,8 +124732,8 @@ function runGit2(repoDir, args, fallbackMessage) {
     return gitRunner(repoDir, args);
   } catch (error) {
     const stderr = error.stderr;
-    const text2 = stderr ? stderr.toString() : "";
-    throw mapWorktreeError(text2, fallbackMessage);
+    const text3 = stderr ? stderr.toString() : "";
+    throw mapWorktreeError(text3, fallbackMessage);
   }
 }
 function createWorktree(repoDir, branch, worktreeAbsPath, options = {}) {
@@ -124709,12 +125113,12 @@ import { basename as basename30, extname as extname5 } from "node:path";
 function imageMediaTypeFor(fileName) {
   return IMAGE_MEDIA_BY_EXTENSION.get(extname5(fileName).toLowerCase()) ?? null;
 }
-function buildMarkdownAnnouncement(text2, title) {
-  if (text2.trim().length === 0) {
+function buildMarkdownAnnouncement(text3, title) {
+  if (text3.trim().length === 0) {
     throw new PaneWidgetRefusal("empty", "There is no markdown to render: the input was empty.");
   }
   try {
-    return widgetMarkerAnnouncement("markdown", title === void 0 ? { text: text2 } : { text: text2, title });
+    return widgetMarkerAnnouncement("markdown", title === void 0 ? { text: text3 } : { text: text3, title });
   } catch {
     throw new PaneWidgetRefusal(
       "too-large",
@@ -124819,7 +125223,7 @@ __export(chat_viewer_exports, {
   renderItem: () => renderItem,
   runChatViewer: () => runChatViewer
 });
-import { randomBytes as randomBytes15 } from "node:crypto";
+import { randomBytes as randomBytes16 } from "node:crypto";
 import { connect as connect6 } from "node:net";
 import { createInterface as createInterface4 } from "node:readline";
 import { z as z160 } from "zod";
@@ -124901,7 +125305,7 @@ async function runChatViewer(options) {
     } else if (line === "/resume") {
       frame = { type: "resume" };
     } else {
-      frame = { type: "prompt", text: line, clientMsgId: `m_${randomBytes15(6).toString("hex")}` };
+      frame = { type: "prompt", text: line, clientMsgId: `m_${randomBytes16(6).toString("hex")}` };
     }
     if (!send2(frame)) printer.line("-- not connected; the line was not sent");
   });
@@ -125089,27 +125493,27 @@ var init_chat_viewer = __esm({
         this.throttled = count >= 2;
         if (!this.throttled) this.flush();
       }
-      write(text2) {
-        if (text2.length === 0) return;
-        this.lastChar = text2[text2.length - 1];
+      write(text3) {
+        if (text3.length === 0) return;
+        this.lastChar = text3[text3.length - 1];
         if (!this.throttled) {
-          this.output.write(text2);
+          this.output.write(text3);
           return;
         }
-        this.buffer += text2;
+        this.buffer += text3;
         this.timer ??= setTimeout(() => this.flush(), THROTTLE_MS);
       }
       /** Writes a block on its own lines; an open block leaves its last line open for more text. */
-      block(text2, open5 = false) {
-        this.write(`${this.lastChar === "\n" ? "" : "\n"}${text2}${open5 ? "" : "\n"}`);
+      block(text3, open5 = false) {
+        this.write(`${this.lastChar === "\n" ? "" : "\n"}${text3}${open5 ? "" : "\n"}`);
       }
       flush() {
         if (this.timer !== null) clearTimeout(this.timer);
         this.timer = null;
         if (this.buffer.length === 0) return;
-        const text2 = this.buffer;
+        const text3 = this.buffer;
         this.buffer = "";
-        this.output.write(text2);
+        this.output.write(text3);
       }
     };
     TranscriptPrinter = class {
@@ -125176,9 +125580,9 @@ var init_chat_viewer = __esm({
         }
         this.printItem(item);
       }
-      line(text2) {
+      line(text3) {
         this.open = null;
-        this.out.block(text2);
+        this.out.block(text3);
       }
       apply(event) {
         applyLoggedEvent(this.items, event);
@@ -125193,11 +125597,11 @@ var init_chat_viewer = __esm({
 });
 
 // packages/daemon/src/lib/local-access-token.ts
-import { randomBytes as randomBytes16 } from "node:crypto";
+import { randomBytes as randomBytes17 } from "node:crypto";
 import { closeSync as closeSync17, constants as constants26, fchmodSync as fchmodSync2, mkdirSync as mkdirSync42, openSync as openSync17, writeSync as writeSync6 } from "node:fs";
 import { dirname as dirname63, join as join83 } from "node:path";
 function generateAccessToken() {
-  return randomBytes16(32).toString("base64url");
+  return randomBytes17(32).toString("base64url");
 }
 function accessTokenPath(name) {
   return runtimeOwnedPath(join83(stateHome(), name));
@@ -126726,10 +127130,10 @@ try {
       const { readFileSync: readFileSync54, existsSync: existsSync52, statSync: statSync36, openSync: openSync18, readSync: readSync7, closeSync: closeSync18 } = await import("node:fs");
       const { eventsPath: eventsPath2, formatEventLine: formatEventLine2 } = await Promise.resolve().then(() => (init_events(), events_exports));
       const path2 = eventsPath2();
-      const paintStatus = (status2, text2) => {
-        if (noColor || status2 === null) return text2;
+      const paintStatus = (status2, text3) => {
+        if (noColor || status2 === null) return text3;
         const code2 = status2 === "blocked" ? "203" : status2 === "working" ? "221" : status2 === "done" ? "111" : status2 === "idle" ? "114" : "244";
-        return `\x1B[38;5;${code2}m${text2}\x1B[39m`;
+        return `\x1B[38;5;${code2}m${text3}\x1B[39m`;
       };
       const printLine = (raw) => {
         if (json2) {
@@ -126889,7 +127293,7 @@ try {
         }
         const teams = await Promise.resolve().then(() => (init_claude_agent_teams(), claude_agent_teams_exports));
         const { homedir: homedir13 } = await import("node:os");
-        const tilde = (text2) => text2.replaceAll(`${homedir13()}/`, "~/");
+        const tilde = (text3) => text3.replaceAll(`${homedir13()}/`, "~/");
         if (action === "status") {
           const status2 = teams.claudeAgentTeamsStatus();
           if (json2) console.log(JSON.stringify(status2, null, 2));

@@ -204,6 +204,17 @@ const SEMANTIC_BACKEND_REFUSALS = new Set([
   "pane_not_active",
 ]);
 
+/**
+ * Released apps refuse a code that they don't know, so "busy" and "unknown"
+ * share one with the outcome that asks the same of the caller. The message
+ * tells them apart.
+ */
+function intentCode(outcome: string): string {
+  if (outcome === "busy") return "intent-rejected";
+  if (outcome === "unknown") return "intent-timed-out";
+  return `intent-${outcome}`;
+}
+
 function semanticBackendRefusal(error: unknown): string | null {
   let candidate = error;
   for (let depth = 0; depth < 3; depth += 1) {
@@ -4322,7 +4333,7 @@ export class PaneStreamLiveConnection {
           (error && typeof error === "object" && "code" in error
             ? String(error.code)
             : error && typeof error === "object" && "outcome" in error
-              ? `intent-${String(error.outcome)}`
+              ? intentCode(String(error.outcome))
               : "stream-unavailable");
         const code = [
           "controller-conflict",

@@ -13,6 +13,7 @@ import {
   decodeTerminalGraphicsBinary,
   decodeTerminalGraphicsCompressed,
   decodeTerminalDeliveryBinaryChunk,
+  PaneStreamSemanticIntentAckFrameSchemaZ,
   PANE_STREAM_PROTOCOL_VERSION,
   PANE_STREAM_READER_CAPABILITY_VERSION,
   PANE_STREAM_READER_TOPOLOGY_BUNDLE_CAPABILITY_VERSION,
@@ -2330,6 +2331,37 @@ describe("PaneStreamAdmissionCoordinator", () => {
         message: "Mutation outcome is uncertain; do not retry with a new operation ID.",
       },
     });
+
+    // Released apps drop an answer with a code they don't know.
+    for (const [index, outcome, code] of [
+      [5, "busy", "intent-rejected"],
+      [6, "unknown", "intent-timed-out"],
+    ] as const) {
+      h.submitIntent.mockRejectedValueOnce(
+        new SessionRuntimeIntentError(outcome, `${outcome}: what to do`, {
+          cause: new WorkspaceMultiplexerError(outcome === "busy" ? "busy" : "outcome_unknown"),
+        }),
+      );
+      socket.message({
+        type: "semantic-intent",
+        operationId: `00000000-0000-4000-8000-00000000007${index}`,
+        intent: {
+          verb: "workspace.pane.send",
+          workspaceName: "workspace.alpha",
+          semanticPaneId: "pane.editor",
+          text: "x",
+          submit: true,
+          origin: "gui",
+        },
+      });
+      await vi.waitFor(() =>
+        expect(socket.framesOfType("semantic-intent-ack")).toHaveLength(index + 1),
+      );
+      const frame = socket.framesOfType("semantic-intent-ack")[index];
+      expect(PaneStreamSemanticIntentAckFrameSchemaZ.parse(frame)).toMatchObject({
+        outcome: { status: "rejected", code, message: `${outcome}: what to do` },
+      });
+    }
 
     // Terminal input stays FIFO and byte-exact across named keys and bracketed
     // paste while both daemon transport edges retain the originating trace.

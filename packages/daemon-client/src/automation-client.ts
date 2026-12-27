@@ -1,5 +1,7 @@
 import {
   AUTOMATION_API_PATH,
+  AUTOMATION_ERRORS_HEADER,
+  AUTOMATION_ERRORS_VERSION,
   AutomationErrorResponseSchemaZ,
   AutomationExecuteRequestSchemaZ,
   AutomationExecuteResponseSchemaZ,
@@ -29,6 +31,13 @@ export interface AutomationClientOptions {
   readonly timeoutMs?: number;
 }
 
+function advice(code: string): string {
+  if (code === "busy") return "Nothing was done. Execute this same handle again later.";
+  if (code === "outcome-unknown")
+    return "The text may have arrived or may still arrive. Do not send it again.";
+  return "Check status; do not repeat with a new handle.";
+}
+
 /** A failed response is never permission to reserve and submit a new operation. */
 export class AutomationInvocationError extends Error {
   constructor(
@@ -37,7 +46,7 @@ export class AutomationInvocationError extends Error {
   ) {
     super(
       handle
-        ? `Automation operation ${handle.operationId}: ${code}. Check status; do not repeat with a new handle.`
+        ? `Automation operation ${handle.operationId}: ${code}. ${advice(code)}`
         : `Automation request failed: ${code}`,
     );
     this.name = "AutomationInvocationError";
@@ -92,6 +101,7 @@ export function createAutomationClient(options: AutomationClientOptions) {
   const headers = {
     Authorization: `Bearer ${options.ownerToken}`,
     "Content-Type": "application/json",
+    [AUTOMATION_ERRORS_HEADER]: AUTOMATION_ERRORS_VERSION,
     ...(options.sourceCredential
       ? { "X-Tmux-Ide-Pane-Source-Credential": options.sourceCredential }
       : {}),

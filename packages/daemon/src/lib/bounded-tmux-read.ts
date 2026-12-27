@@ -1,11 +1,15 @@
 import { withBundledTmuxResources } from "./bundled-tmux.ts";
 import { execFile } from "node:child_process";
 export const BOUNDED_TMUX_KILL_GRACE_MS = 250;
+/** Enough for the metadata lines before a reply, and for tmux's own message. */
+const FAILURE_STDOUT_CHARS = 2_051;
+const FAILURE_STDERR_CHARS = 4_096;
 /**
  * Read-only child ownership: TERM at deadline/abort, KILL after grace; settle
  * after close. "close" needs every holder of the pipes to let go, so once the
  * child has been killed the read settles one more grace later regardless: a
  * wrapper's lingering grandchild must not turn a deadline into a hang (#839).
+ * A failure carries the start of what the child wrote (`stdout`, `stderr`).
  */
 export function boundedTmuxRead(
   executable: string,
@@ -20,6 +24,7 @@ export function boundedTmuxRead(
   if (options.signal?.aborted) return Promise.reject(new Error("Tmux read cancelled"));
   return new Promise((resolve, reject) => {
     let output = "";
+    let errorOutput = "";
     let failure: Error | null = null;
     let escalation: ReturnType<typeof setTimeout> | null = null;
     const child = execFile(
@@ -31,9 +36,10 @@ export function boundedTmuxRead(
         maxBuffer: options.maxBuffer ?? 1024 * 1024,
         windowsHide: true,
       },
-      (error, stdout) => {
+      (error, stdout, stderr) => {
         failure ??= error;
         output = stdout;
+        errorOutput = stderr;
       },
     );
     let abandon: ReturnType<typeof setTimeout> | null = null;
@@ -45,7 +51,13 @@ export function boundedTmuxRead(
       if (escalation) clearTimeout(escalation);
       if (abandon) clearTimeout(abandon);
       options.signal?.removeEventListener("abort", stop);
-      if (failure) reject(failure);
+      if (failure)
+        reject(
+          Object.assign(failure, {
+            stdout: output.slice(0, FAILURE_STDOUT_CHARS),
+            stderr: errorOutput.slice(0, FAILURE_STDERR_CHARS),
+          }),
+        );
       else resolve(output);
     };
     const stop = () => {

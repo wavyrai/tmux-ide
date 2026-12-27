@@ -1,0 +1,283 @@
+import { spawnSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import type { InteractionReceipt, SessionRuntimeSemanticIntent } from "@tmux-ide/contracts";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { testInteractionContext } from "../../test-support/interaction-evidence.ts";
+import { SessionSemanticMutationExecutor } from "../terminal/session-runtime/semantic-mutation-executor.ts";
+import { watchEventLoop } from "./__tests__/event-loop-gap.ts";
+import { createPaneTmux, PANE_ORDER_OPTION } from "./pane-tmux.ts";
+import { TmuxExternalInteractionObserver } from "./tmux-external-interaction-observer.ts";
+import { INTERNAL_SEND_OPERATION_OPTION } from "./tmux-interaction-options.ts";
+import { WorkspaceMultiplexerAuthority } from "./workspace-multiplexer-verbs.ts";
+import { createPinnedWorkspaceTmuxAsyncRunner } from "./workspace-pane-creation.ts";
+import { WorkspaceRegistry } from "./workspace-registry.ts";
+
+/** Sends and reads on a private tmux that is slow, frozen or gone (#1119). */
+
+const executable = spawnSync("which", ["tmux"], { encoding: "utf8" }).stdout.trim();
+const LOOP_LIMIT_MS = 1_000;
+const cleanups: (() => Promise<void> | void)[] = [];
+afterEach(async () => {
+  while (cleanups.length > 0) await cleanups.pop()!();
+});
+const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+describe.skipIf(!executable).sequential("sends and reads, live tmux", () => {
+  vi.setConfig({ testTimeout: 40_000 });
+
+  /** Two panes, `a` and `b`, that show what is typed into them. */
+  async function rig(timeoutMs = 5_000) {
+    const dir = realpathSync(mkdtempSync("/tmp/zz-pio-"));
+    const socket = join(dir, "t");
+    const tmux = (...args: string[]) => {
+      const result = spawnSync(executable, ["-S", socket, "-f", "/dev/null", ...args], {
+        encoding: "utf8",
+        timeout: 5_000,
+      });
+      if (result.status !== 0) throw new Error(result.stderr || `tmux ${args[0]} failed`);
+      return result.stdout.replace(/\n$/u, "");
+    };
+    const [a, pid, startTime] = tmux(
+      ...["new-session", "-d", "-s", "work", "-x", "100", "-y", "30"],
+      ...["-P", "-F", "#{pane_id}\t#{pid}\t#{start_time}", "cat"],
+    ).split("\t") as [string, string, string];
+    const b = tmux("split-window", "-d", "-t", a, "-P", "-F", "#{pane_id}", "cat");
+    tmux("set-option", "-p", "-t", a, "@tmux_ide_pane_id", "pane.a");
+    tmux("set-option", "-p", "-t", b, "@tmux_ide_pane_id", "pane.b");
+    const freeze = () => process.kill(Number(pid), "SIGSTOP");
+    const thaw = () => process.kill(Number(pid), "SIGCONT");
+
+    const registry = new WorkspaceRegistry({
+      dir: join(dir, "registry"),
+      listSessions: () => ["work"],
+    });
+    registry.add({ name: "work", sessionName: "work", projectDir: dir });
+    const tmuxAuthority = {
+      executablePath: executable,
+      socketSelector: { kind: "path", path: socket },
+    } as const;
+    const pinned = createPinnedWorkspaceTmuxAsyncRunner(tmuxAuthority, { timeoutMs });
+    const sentToTmux: (readonly string[])[] = [];
+    const generation = randomUUID();
+    const multiplexer = new WorkspaceMultiplexerAuthority({
+      daemonInstanceId: generation,
+      registry,
+      tmuxAuthority,
+      io: {
+        paneTmux: createPaneTmux({
+          run: (args, signal, options) => {
+            sentToTmux.push(args);
+            return pinned(args, signal, options);
+          },
+          server: { pid, startTime },
+        }),
+      },
+    });
+    const receipts: InteractionReceipt[] = [];
+    const executor = new SessionSemanticMutationExecutor({
+      captureInteractionContext: testInteractionContext,
+      resolveSession: () => "work",
+      execute: (operationId, intent, _timing, execution, authorize, signal) => {
+        const request = { operationId, expectedDaemonInstanceId: generation, intent };
+        if (intent.verb === "workspace.pane.read")
+          return multiplexer.readPane(operationId, intent, execution, { authorize, signal });
+        return multiplexer.sendToPane(request as never, execution, { authorize, signal });
+      },
+      publishReceipt: (input) => {
+        const receipt = { type: "interaction.receipt", sequence: receipts.length + 1, ...input };
+        receipts.push(receipt as InteractionReceipt);
+        return receipt as InteractionReceipt;
+      },
+    });
+    const observer = new TmuxExternalInteractionObserver({
+      daemonInstanceId: generation,
+      tmuxAuthority,
+      registry,
+      onObserved: (observation) =>
+        observation.operationId !== null &&
+        executor.observe({ ...observation, operationId: observation.operationId }),
+    });
+    await observer.start();
+    cleanups.push(async () => {
+      thaw();
+      await executor.dispose();
+      await multiplexer.dispose();
+      await observer.dispose();
+      spawnSync(executable, ["-S", socket, "kill-server"], { stdio: "ignore", timeout: 5_000 });
+      rmSync(dir, { recursive: true, force: true });
+    });
+
+    const submit = (intent: SessionRuntimeSemanticIntent, operationId = randomUUID()) => {
+      const result = executor.submit(operationId, intent, { origin: "sdk" });
+      result.catch(() => undefined);
+      return result;
+    };
+    const at = (pane: "a" | "b") =>
+      ({ workspaceName: "work", semanticPaneId: `pane.${pane}`, origin: "sdk" }) as const;
+    const send = (pane: "a" | "b", text: string, options: { id?: string; submit?: boolean } = {}) =>
+      submit(
+        { verb: "workspace.pane.send", ...at(pane), text, submit: options.submit ?? true },
+        options.id,
+      );
+    const read = async (pane: "a" | "b") => {
+      const result = await submit({ verb: "workspace.pane.read", ...at(pane) });
+      return (result as { text: string }).text;
+    };
+    const screen = (pane: string) => tmux("capture-pane", "-p", "-t", pane);
+    /** A hook of the user, beside the ones of the observer. */
+    const hook = (name: string, command: string) => tmux("set-hook", "-g", `${name}[90]`, command);
+    return {
+      ...{ a, b, tmux, freeze, thaw, executor, receipts, sentToTmux, pinned },
+      ...{ send, read, screen, hook },
+    };
+  }
+
+  it("keeps the daemon and other panes going while a user's hook takes 4 s", async () => {
+    const r = await rig();
+    const slow = `if-shell -F '#{==:#{pane_id},${r.a}}' 'run-shell "sleep 4"'`;
+    r.hook("after-send-keys", slow);
+    r.hook("after-capture-pane", slow);
+    const loop = watchEventLoop();
+    const started = Date.now();
+    const slowSend = r.send("a", "SLOW").then(() => Date.now() - started);
+    await r.send("b", "QUICK");
+    expect(await r.read("b")).toContain("QUICK");
+    expect(Date.now() - started).toBeLessThan(3_500);
+    expect(await slowSend).toBeGreaterThan(3_500);
+    expect(await r.read("a")).toContain("SLOW");
+    expect(loop.stop()).toBeLessThan(LOOP_LIMIT_MS);
+  });
+
+  it("calls a send to a frozen tmux unknown, and does not send it twice", async () => {
+    const r = await rig(1_500);
+    // Freeze it between the listing and the send itself.
+    const id = randomUUID();
+    const marker = `LATE-${id.slice(0, 8)}`;
+    const push = r.sentToTmux.push.bind(r.sentToTmux);
+    r.sentToTmux.push = (args) => {
+      if (args[5]?.includes(marker)) r.freeze();
+      return push(args);
+    };
+    const loop = watchEventLoop();
+    await expect(r.send("a", marker, { id })).rejects.toMatchObject({ outcome: "unknown" });
+    expect(loop.stop()).toBeLessThan(LOOP_LIMIT_MS);
+    expect(r.receipts.map((receipt) => receipt.phase)).toEqual(["accepted", "timed-out"]);
+    r.thaw();
+    await expect(r.send("a", marker, { id })).rejects.toMatchObject({ outcome: "unknown" });
+    expect(r.sentToTmux.filter((args) => args[5]?.includes(`-- ${marker}`))).toHaveLength(1);
+    // What a later read shows is final.
+    const shown = await r.read("a");
+    await pause(1_000);
+    expect(r.screen(r.a).trimEnd()).toBe(shown.trimEnd());
+  });
+
+  it("refuses a send that reaches tmux after a newer read or send of the pane", async () => {
+    const r = await rig();
+    await r.send("a", "FIRST");
+    const late = r.sentToTmux.find((args) => args[5]?.includes("-- FIRST"))!;
+    const wait = () => vi.waitFor(() => expect(r.screen(r.a)).toContain("FIRST"));
+    await wait();
+    const shown = await r.read("a");
+    // The same command once more, as a tmux that was frozen would run it.
+    expect(await r.pinned(late)).toMatch(/^[0-9a-f]{16} /u);
+    await pause(300);
+    expect(r.screen(r.a).trimEnd()).toBe(shown.trimEnd());
+    // Another pane has its own order.
+    await r.send("b", "OTHER");
+    await vi.waitFor(() => expect(r.screen(r.b)).toContain("OTHER"));
+  });
+
+  it("goes on when the clock went back, or when something else is in the option", async () => {
+    const r = await rig();
+    for (const value of [String(Date.now() + 3_600_000), "9999999999999", "abc", "5"]) {
+      r.tmux("set-option", "-p", "-t", r.a, PANE_ORDER_OPTION, value);
+      const marker = `M${randomUUID().slice(0, 8)}`;
+      await r.send("a", marker);
+      expect(await r.read("a")).toContain(marker);
+    }
+  });
+
+  it("cleans up its own mark and buffer after a send without an answer", async () => {
+    const r = await rig(1_000);
+    const mark = () =>
+      r.tmux("display-message", "-p", "-t", r.a, `#{${INTERNAL_SEND_OPERATION_OPTION}}`);
+    r.hook("after-set-buffer", 'run-shell "sleep 3"');
+    await expect(r.send("a", "x")).rejects.toMatchObject({ outcome: "unknown" });
+    await vi.waitFor(
+      () => expect(r.tmux("list-buffers", "-F", "#{buffer_name}")).not.toContain("tmux-ide-send"),
+      5_000,
+    );
+    r.tmux("set-hook", "-gu", "after-set-buffer[90]");
+
+    const seen: string[] = [];
+    r.hook(
+      "after-set-option",
+      `if-shell -F '#{${INTERNAL_SEND_OPERATION_OPTION}}' 'run-shell "sleep 3"'`,
+    );
+    const look = setInterval(() => seen.push(mark()), 100);
+    cleanups.push(() => clearInterval(look));
+    await expect(r.send("a", "x", { submit: false })).rejects.toMatchObject({
+      outcome: "unknown",
+    });
+    r.tmux("set-hook", "-gu", "after-set-option[90]");
+    clearInterval(look);
+    expect(seen.some((value) => value !== "")).toBe(true);
+    await vi.waitFor(() => expect(mark()).toBe(""), 5_000);
+  });
+
+  it("leaves the mark of another operation alone", async () => {
+    const r = await rig(1_000);
+    const other = `other:${randomUUID()}`;
+    r.hook(
+      "after-send-keys",
+      `set-option -p -t ${r.a} ${INTERNAL_SEND_OPERATION_OPTION} ${other} ; run-shell "sleep 3"`,
+    );
+    await expect(r.send("a", "x", { submit: false })).rejects.toMatchObject({
+      outcome: "unknown",
+    });
+    await pause(1_000);
+    expect(r.tmux("display-message", "-p", "-t", r.a, `#{${INTERNAL_SEND_OPERATION_OPTION}}`)).toBe(
+      other,
+    );
+  });
+
+  it("stops within a few seconds of a frozen tmux, without blocking", async () => {
+    const r = await rig();
+    r.hook("after-send-keys", 'run-shell "sleep 30"');
+    const running = r.send("a", "RUNNING");
+    const waiting = r.send("a", "WAITING");
+    await vi.waitFor(() => expect(r.screen(r.a)).toContain("RUNNING"));
+    r.freeze();
+    const loop = watchEventLoop();
+    const started = Date.now();
+    await r.executor.dispose();
+    expect(Date.now() - started).toBeLessThan(4_000);
+    expect(loop.stop()).toBeLessThan(LOOP_LIMIT_MS);
+    await expect(running).rejects.toMatchObject({ outcome: "unknown" });
+    await expect(waiting).rejects.toMatchObject({ outcome: "rejected" });
+    r.thaw();
+    r.tmux("set-hook", "-gu", "after-send-keys[90]");
+    await pause(500);
+    expect(r.screen(r.a)).not.toContain("WAITING");
+  });
+
+  it("calls a send to a pane that closed meanwhile failed", async () => {
+    const r = await rig();
+    r.tmux("set-option", "-g", "remain-on-exit", "on");
+    r.tmux("send-keys", "-t", r.a, "C-d");
+    await vi.waitFor(() =>
+      expect(r.tmux("display-message", "-p", "-t", r.a, "#{pane_dead}")).toBe("1"),
+    );
+    await expect(r.send("a", "x")).rejects.toMatchObject({ outcome: "rejected" });
+  });
+
+  it("carries text of the largest size and any characters", async () => {
+    const r = await rig();
+    const text = `it's "$HOME" #{pid} ; \\; \`x\` ${"é".repeat(20)}`;
+    await r.send("a", text);
+    expect(await r.read("a")).toContain(text);
+    await expect(r.send("a", "x".repeat(17_000))).rejects.toMatchObject({ outcome: "rejected" });
+  });
+});

@@ -11,6 +11,8 @@
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import {
+  AUTOMATION_ERRORS_HEADER,
+  AUTOMATION_ERRORS_VERSION,
   AutomationExecuteResponseSchemaZ,
   AutomationPaneEndpointSchemaZ,
   AutomationPanesResponseSchemaZ,
@@ -107,6 +109,14 @@ function fail(message: string): never {
   throw new HostCallError(message);
 }
 
+/** The two failures after which a plugin must act differently have their own code. */
+function failWithOutcome(code: unknown): void {
+  if (code === "busy")
+    fail("E_BUSY: too much is waiting already; nothing was done, so try again later");
+  if (code === "outcome-unknown" || code === "outcome_unknown")
+    fail("E_UNKNOWN: the text may have arrived or may still arrive; do not send it again");
+}
+
 const EndpointArgZ = AutomationPaneEndpointSchemaZ;
 const PaneReadArgsZ = z.tuple([EndpointArgZ]);
 const PaneSendArgsZ = z.tuple([
@@ -125,7 +135,10 @@ const NotifyArgsZ = z.tuple([
 const StoreKeyZ = z.string().min(1).max(200);
 const ActionEnvelopeZ = z.discriminatedUnion("ok", [
   z.object({ ok: z.literal(true), result: z.unknown().optional() }),
-  z.object({ ok: z.literal(false), error: z.object({ message: z.string() }) }),
+  z.object({
+    ok: z.literal(false),
+    error: z.object({ code: z.string().optional(), message: z.string() }),
+  }),
 ]);
 
 /** Parse `#{socket_path}\t#{pid}\t#{session_id}\t#{pane_current_path}`. */
@@ -147,12 +160,17 @@ export function createHostCallHandler(deps: HostCallDependencies) {
       headers: {
         Authorization: `Bearer ${endpoint.ownerToken}`,
         "Content-Type": "application/json",
+        [AUTOMATION_ERRORS_HEADER]: AUTOMATION_ERRORS_VERSION,
         ...(init.headers as Record<string, string> | undefined),
       },
     });
     const body: unknown = await response.json().catch(() => null);
     if (!response.ok) {
       const error = body && typeof body === "object" && "error" in body ? body.error : null;
+      if (error && typeof error === "object" && "code" in error)
+        failWithOutcome(
+          path.endsWith("/reserve") && error.code === "capacity" ? "busy" : error.code,
+        );
       const message =
         typeof error === "string"
           ? error
@@ -270,7 +288,10 @@ export function createHostCallHandler(deps: HostCallDependencies) {
       // refusals it reaches after the gate.
       const envelope = ActionEnvelopeZ.safeParse(body);
       if (!envelope.success) fail("E_FAILED: the daemon sent an unexpected answer");
-      if (!envelope.data.ok) fail(`E_FAILED: ${envelope.data.error.message}`);
+      if (!envelope.data.ok) {
+        failWithOutcome(envelope.data.error.code);
+        fail(`E_FAILED: ${envelope.data.error.message}`);
+      }
       return envelope.data.result ?? null;
     },
     async _worktree(caller, args) {

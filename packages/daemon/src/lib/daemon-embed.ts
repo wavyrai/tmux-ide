@@ -30,6 +30,8 @@ import { createBackgroundNativeCapture } from "./background-native-capture.ts";
 import { createOwnedViewerAdapterFactory } from "./owned-viewer-factory.ts";
 import { publishOwnerInteractionReceipt } from "./interaction-receipt-publication.ts";
 import { createAuthoredNativeCommandRunner } from "./authored-native-command-runner.ts";
+import { createPaneTmux } from "./pane-tmux.ts";
+import type { AuthoredExecutionContext } from "../terminal/session-runtime/semantic-mutation-executor.ts";
 import { AuthoredNativeReceiptEnricher } from "./authored-native-receipt-staging.ts";
 import {
   OwnerInteractionObservation,
@@ -1531,6 +1533,11 @@ async function startEmbeddedDaemonGeneration(
       daemonInstanceId: instanceId,
       registry: workspaceRegistry,
     });
+    const paneTmux = createPaneTmux({
+      run: createPinnedWorkspaceTmuxAsyncRunner(tmuxAuthority),
+      server: initialNativeServerIdentity ?? null,
+      session: () => sessionMutationFence.snapshot(),
+    });
     let authoredNativeRunner: ReturnType<typeof createAuthoredNativeCommandRunner> | null = null;
     const workspaceMultiplexer = new WorkspaceMultiplexerAuthority({
       daemonInstanceId: instanceId,
@@ -1540,8 +1547,8 @@ async function startEmbeddedDaemonGeneration(
         ? {
             io: {
               runTmux: nativeGenerationTmuxRunner,
-              runAuthoredNative: (request, options) =>
-                authoredNativeRunner?.(request, options) ?? null,
+              paneTmux,
+              runAuthoredNative: async (request) => authoredNativeRunner?.(request) ?? null,
             },
           }
         : {}),
@@ -1707,8 +1714,9 @@ async function startEmbeddedDaemonGeneration(
         operationId: string,
         intent: SessionRuntimeSemanticIntent,
         timing?: Parameters<typeof workspaceMultiplexer.mutate>[1],
-        execution?: Parameters<typeof workspaceMultiplexer.mutate>[2],
+        execution?: AuthoredExecutionContext,
         authorizeBeforeEffect?: () => void,
+        signal?: AbortSignal,
       ) => {
         if (intent.verb === "workspace.window.split.resize") {
           if (!sessionRuntimeRegistry) throw new Error("Session runtime unavailable");
@@ -1728,7 +1736,17 @@ async function startEmbeddedDaemonGeneration(
           );
         }
         if (intent.verb === "workspace.pane.read") {
-          return workspaceMultiplexer.readPane(operationId, intent, execution);
+          return workspaceMultiplexer.readPane(operationId, intent, execution, {
+            authorize: authorizeBeforeEffect,
+            signal,
+          });
+        }
+        if (intent.verb === "workspace.pane.send") {
+          return workspaceMultiplexer.sendToPane(
+            { operationId, expectedDaemonInstanceId: instanceId, intent },
+            execution,
+            { authorize: authorizeBeforeEffect, signal },
+          );
         }
         if (
           intent.verb === "workspace.window.link.select" ||
@@ -1756,7 +1774,6 @@ async function startEmbeddedDaemonGeneration(
         return workspaceMultiplexer.mutate(
           { operationId, expectedDaemonInstanceId: instanceId, intent },
           timing,
-          execution,
         );
       };
       const runtimeTracePath = process.env.TMUX_IDE_SESSION_RUNTIME_TRACE_LOG;
@@ -2167,7 +2184,7 @@ async function startEmbeddedDaemonGeneration(
             serverScope: scope,
             sessionGuard: () => sessionMutationFence.snapshot(),
             observation: () => observationSelector,
-            runPinnedTmux: createPinnedWorkspaceTmuxRunner(tmuxAuthority, { timeoutMs: 5_000 }),
+            tmux: paneTmux,
           });
           observationSelector.stockAvailable(externalInteractionObserver.available);
           if (nativeObservationRequested) interactionObservation.noteGap("uncertain-consume");
