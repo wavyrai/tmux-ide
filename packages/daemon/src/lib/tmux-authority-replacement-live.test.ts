@@ -1,4 +1,4 @@
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { realpathSync, renameSync, rmSync } from "node:fs";
 import { describe, expect, it } from "vitest";
@@ -111,6 +111,42 @@ describe.skipIf(!hasTmux)("named tmux authority replacement", () => {
         env: { TERM: "xterm-256color" },
       });
       if (ownedSocket) rmSync(ownedSocket, { force: true });
+    }
+  });
+
+  // #1126: without the start time the new server was refused for as long as
+  // any process had the old one's number.
+  it("recognizes the next server when another process has the old one's number", async () => {
+    const executablePath = realpathSync(
+      execFileSync("which", ["tmux"], { encoding: "utf8" }).trim(),
+    );
+    const name = `tmi-reused-${randomUUID()}`;
+    const env = { TERM: "xterm-256color" };
+    const native = (args: string[]) =>
+      execFileSync(executablePath, ["-L", name, ...args], {
+        encoding: "utf8",
+        env,
+        stdio: ["ignore", "pipe", "pipe"],
+      }).trimEnd();
+    const other = spawn("sleep", ["300"], { stdio: "ignore" });
+    let socket: string | null = null;
+    try {
+      native(["-f", "/dev/null", "new-session", "-d", "-s", "owned", "exec sleep 300"]);
+      socket = native(["display-message", "-p", "#{socket_path}"]);
+      const authority = { executablePath, socketSelector: { kind: "path" as const, path: socket } };
+      const run = createPinnedWorkspaceTmuxRunner(authority);
+      const pid = native(["display-message", "-p", "#{pid}"]);
+      const probe = createTmuxAuthorityReplacementProbe(authority, (args) =>
+        run(args).replace(`|${pid}`, `|${other.pid}`),
+      );
+      native(["kill-server"]);
+      expect(await probe()).toBe(false);
+      native(["-f", "/dev/null", "new-session", "-d", "-s", "owned", "exec sleep 300"]);
+      await expect.poll(probe).toBe(true);
+    } finally {
+      other.kill("SIGKILL");
+      spawnSync(executablePath, ["-L", name, "kill-server"], { stdio: "ignore", env });
+      if (socket) rmSync(socket, { force: true });
     }
   });
 });
