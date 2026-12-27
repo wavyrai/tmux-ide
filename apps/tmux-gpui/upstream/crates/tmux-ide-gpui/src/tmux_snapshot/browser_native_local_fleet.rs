@@ -161,6 +161,11 @@ impl Gate {
         Ok(())
     }
     #[cfg(test)]
+    pub(super) fn lists_machine(&mut self, id: &str, catalog: FleetCatalog) {
+        (self.labels).insert(id.into(), (id.into(), uuid::Uuid::new_v4()));
+        self.catalogs.insert(id.into(), catalog);
+    }
+    #[cfg(test)]
     pub(super) fn refresh_requested(&self) -> bool {
         self.refresh_requested
     }

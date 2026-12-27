@@ -21,6 +21,10 @@ pub(super) struct Gate {
     /// Created and not in the list yet: its daemon and its live session id.
     awaited: Option<(CatalogIdentity, String)>,
 }
+/// The first try may have made the session: this one says nothing about it.
+fn not_sent_again(machine: &str) -> String {
+    format!("Couldn't try again on {machine}. The session may have been created.")
+}
 impl Local {
     /// The machine Home shows takes a click now.
     fn remote_ready(&self) -> bool {
@@ -99,7 +103,9 @@ impl Local {
             && let Some(Stage::RemoteCreate(request)) = &self.stage
         {
             if request.again {
-                self.local_creation.remote.lost = Some(request.clone());
+                let gate = &mut self.local_creation.remote;
+                gate.lost = Some(request.clone());
+                gate.notice = Some(not_sent_again(&self.machine_label));
             }
             self.stage = None;
             self.state.status = self.listed_status().into();
@@ -216,13 +222,13 @@ impl Local {
             DaemonError::ActionInput => ("Enter a valid session name.".into(), None),
             // Before anything was sent.
             error => {
-                if request.again {
+                let notice = if request.again {
                     gate.lost = Some(request);
-                }
-                (
-                    format!("Couldn't create the session on {machine}."),
-                    Some(error),
-                )
+                    not_sent_again(&machine)
+                } else {
+                    format!("Couldn't create the session on {machine}.")
+                };
+                (notice, Some(error))
             }
         };
         gate.notice = Some(notice);
