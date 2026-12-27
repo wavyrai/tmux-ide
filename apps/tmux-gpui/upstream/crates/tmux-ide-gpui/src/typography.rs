@@ -74,11 +74,19 @@ impl Style {
     }
 
     /// For Bezel's text fields and documents, which take a step of Bezel's
-    /// own scale and a factor.
+    /// own scale and a factor. The products are never above our numbers: a
+    /// line of 20.000001 is drawn half a point higher.
     pub(crate) fn metrics(self) -> bezel_theme::Metrics {
         let body = bezel_theme::TextStyle::Body;
-        bezel_theme::Metrics::new(body, self.line / self.size, self.weight)
-            .scaled(self.size() / body.painted())
+        let mut metrics = bezel_theme::Metrics::new(body, self.line / self.size, self.weight)
+            .scaled(self.size() / body.painted());
+        while metrics.size() > self.size() {
+            metrics.scale = metrics.scale.next_down();
+        }
+        while metrics.line_height() > self.line() {
+            metrics.leading = metrics.leading.next_down();
+        }
+        metrics
     }
 }
 

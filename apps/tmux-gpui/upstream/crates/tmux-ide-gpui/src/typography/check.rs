@@ -236,13 +236,15 @@ fn the_styles_are_the_approved_ones() {
 /// Bezel's fields and documents come out at our sizes.
 #[test]
 fn a_document_has_our_sizes() {
-    for style in [TITLE, HEADING, TEXT, SMALL, CODE] {
+    for style in [TITLE, HEADING, TEXT, LABEL, SMALL, BADGE, CODE] {
         let metrics = style.metrics();
         assert!((metrics.size() - style.size()).abs() < 0.001, "{style:?}");
         assert!(
             (metrics.line_height() - style.line()).abs() < 0.001,
             "{style:?}"
         );
+        // Above it, a line would be drawn half a point higher.
+        assert!(metrics.size() <= style.size() && metrics.line_height() <= style.line());
         assert_eq!(metrics.weight, style.weight);
     }
     assert_eq!(LABEL.at_most(26.), LABEL);

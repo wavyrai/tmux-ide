@@ -2,7 +2,11 @@
 //! every theme: its words read, blue is only "Working", and the card, the
 //! bubble and Allow have the app's own fills.
 use crate::{
-    chat_kit::{fixtures, model::ViewModel, pane::ChatPane},
+    chat_kit::{
+        fixtures,
+        model::{Link, ViewModel},
+        pane::ChatPane,
+    },
     contrast::Contrast,
     tmux_snapshot::{
         design::{self, InkProbes},
@@ -193,6 +197,56 @@ fn a_click_on_the_placeholder_types_in_the_field(cx: &mut TestAppContext) {
     cx.simulate_click(words.center(), Modifiers::default());
     cx.simulate_input("hi");
     assert!(!draw(cx).inks.contains_key("chat-placeholder"));
+    pane.read_with(cx, |pane, cx| {
+        assert_eq!(pane.field().read(cx).content(), "hi")
+    });
+}
+
+/// The box is as high with the first letter in it as with the placeholder, so
+/// the chat above it stays where it is.
+#[gpui::test]
+fn the_message_box_keeps_its_height_at_the_first_letter(cx: &mut TestAppContext) {
+    let (_, cx) = open(cx, fixtures::state(1));
+    assert!(draw(cx).inks.contains_key("chat-placeholder"));
+    let empty = cx.debug_bounds("chat-composer").unwrap();
+    let words = cx.debug_bounds("chat-placeholder").unwrap();
+    let line = px(crate::typography::TEXT.line());
+    assert!((words.size.height - line).abs() < px(0.51), "{words:?}");
+    cx.simulate_click(words.center(), Modifiers::default());
+    cx.simulate_input("h");
+    assert!(!draw(cx).inks.contains_key("chat-placeholder"));
+    assert_eq!(cx.debug_bounds("chat-composer").unwrap(), empty);
+    cx.simulate_keystrokes("backspace");
+    assert!(draw(cx).inks.contains_key("chat-placeholder"));
+    assert_eq!(cx.debug_bounds("chat-composer").unwrap(), empty);
+}
+
+/// In a narrow chat the placeholder wraps, and every line of it takes a click.
+#[gpui::test]
+fn a_click_on_any_line_of_the_placeholder_types_in_the_field(cx: &mut TestAppContext) {
+    let mut vm = fixtures::state(1);
+    vm.link = Link::Connecting;
+    let (pane, cx) = open(cx, vm);
+    cx.simulate_resize(size(px(260.), px(800.)));
+    draw(cx);
+    let words = cx.debug_bounds("chat-placeholder").unwrap();
+    let line = px(crate::typography::TEXT.line());
+    let lines = (words.size.height / line).round() as usize;
+    assert!(lines >= 3, "{words:?}");
+    for at in (0..lines).rev() {
+        cx.update(|window, cx| window.blur(cx));
+        draw(cx);
+        cx.simulate_click(
+            words.origin + point(px(4.), line * (at as f32 + 0.5)),
+            Modifiers::default(),
+        );
+        draw(cx);
+        cx.update(|window, cx| {
+            let field = pane.read(cx).field().focus_handle(cx);
+            assert!(field.is_focused(window), "line {at}");
+        });
+    }
+    cx.simulate_input("hi");
     pane.read_with(cx, |pane, cx| {
         assert_eq!(pane.field().read(cx).content(), "hi")
     });

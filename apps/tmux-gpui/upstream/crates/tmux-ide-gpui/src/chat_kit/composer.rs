@@ -182,12 +182,24 @@ pub(crate) fn view(composer: Composer, on: Handlers, theme: &Look) -> Div {
 }
 
 /// The field, over what it says while it is empty. Those words are in the
-/// flow then, so they wrap as the field's own would.
+/// flow then, so they wrap as the field's own would. Both are in the same
+/// style, so the box keeps its height at the first letter.
 fn words(field: &Entity<TextField>, placeholder: Option<String>, theme: &Look) -> Div {
     let words = div().relative().typeset(typography::TEXT);
     match placeholder {
         None => words.child(field.clone()),
         Some(placeholder) => words
+            // The empty field is one line high; the words can wrap to more,
+            // and a click on any of them types in the field.
+            .cursor_text()
+            .on_mouse_down(MouseButton::Left, {
+                let field = field.clone();
+                move |_, window, cx| {
+                    field.focus_handle(cx).focus(window, cx);
+                    // Or the pane under it takes the focus.
+                    window.prevent_default();
+                }
+            })
             .child(
                 div()
                     .debug_selector(|| "chat-placeholder".into())
