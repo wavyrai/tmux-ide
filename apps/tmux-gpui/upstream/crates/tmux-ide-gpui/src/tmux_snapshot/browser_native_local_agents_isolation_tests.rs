@@ -283,9 +283,9 @@ fn one_chats_change_rebuilds_its_row_and_no_other() {
             "blocked",
             AgentActivity::Waiting,
             Some("Run pnpm build"),
-            "BLOCKED",
+            "Needs input",
         ),
-        ("done", AgentActivity::Complete, None, "DONE"),
+        ("done", AgentActivity::Complete, None, "Done"),
     ] {
         assert!(gate.apply(&alpha.key, epoch, Ok(chat(alpha, activity, text))));
         let next = gate.publication();

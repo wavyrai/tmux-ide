@@ -72,7 +72,7 @@ impl SnapshotView {
                 controls::button(
                     "sidebar-toggle",
                     None,
-                    "Show / hide sidebar · F10",
+                    "Show or hide sidebar · F10",
                     controls::Icon::Sidebar,
                     &theme,
                 ),

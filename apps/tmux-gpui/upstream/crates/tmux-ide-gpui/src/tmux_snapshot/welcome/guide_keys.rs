@@ -1,5 +1,5 @@
 //! The guide's Keys step: eight keys from the app's own key table, the one
-//! the menus and Keyboard shortcuts… read. Pressing one here ticks its row
+//! the menus and Keyboard shortcuts read. Pressing one here ticks its row
 //! instead of acting, and every other key goes on as usual.
 use super::guide::Act as GuideAct;
 use super::render::{Stop, mark};

@@ -400,7 +400,7 @@ fn voiceover_reads_the_guide(cx: &mut TestAppContext) {
     }
 }
 
-/// Commands → Welcome to Tmux IDE… starts at Set up with every step open,
+/// Commands → Welcome to Tmux IDE starts at Set up with every step open,
 /// whether the guide was closed further on or is still open at a later step.
 #[gpui::test]
 fn reopening_from_commands_starts_at_set_up_with_every_step_open(cx: &mut TestAppContext) {

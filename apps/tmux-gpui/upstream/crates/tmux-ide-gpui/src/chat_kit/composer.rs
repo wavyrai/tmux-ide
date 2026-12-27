@@ -228,7 +228,7 @@ fn primary_button(primary: Primary, press: OnClick, narrow: bool, theme: &Look) 
                     .bg(ink)
                     .into_any_element()
             },
-            "Stop (esc)",
+            "Stop (Esc)",
             theme,
         )
         .debug_selector(|| "chat-primary-stop".into())
@@ -265,7 +265,7 @@ fn primary_button(primary: Primary, press: OnClick, narrow: bool, theme: &Look) 
             .on_click(move |_, window, cx| press(window, cx))
             .child(div().size(px(9.)).rounded(px(2.)).bg(theme.text))
             .child("Stop")
-            .child(style::kbd("esc", theme.text_muted))
+            .child(style::kbd("Esc", theme.text_muted))
             .into_any_element(),
         Primary::Resume => style::icon_button(
             "chat-resume",

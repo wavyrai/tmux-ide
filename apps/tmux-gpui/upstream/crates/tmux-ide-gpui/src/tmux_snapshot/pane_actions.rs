@@ -111,11 +111,11 @@ impl Menu {
     fn items(&self) -> Vec<bezel_ui::menu::Item> {
         use bezel_ui::menu::Item;
         vec![
-            Item::action("Rename"),
+            Item::action("Rename…"),
             Item::action(if self.target.actions.zoomed {
-                "Restore"
+                "Restore pane"
             } else {
-                "Zoom"
+                "Zoom pane"
             })
             .with_keystroke(super::kbd::ZOOM),
             Item::Separator,

@@ -434,7 +434,7 @@ impl SnapshotView {
         let (label, hint) = if history > 0 {
             ("Back to live", "Return to the live terminal")
         } else {
-            ("Restore", "Restore pane layout")
+            ("Restore", "Restore pane")
         };
         let hover = palette.element_hover;
         Some(

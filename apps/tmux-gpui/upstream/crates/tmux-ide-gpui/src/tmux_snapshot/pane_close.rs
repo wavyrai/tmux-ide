@@ -395,7 +395,7 @@ impl SnapshotView {
                     .justify_end()
                     .gap(px(crate::lattice::GAP))
                     .child(
-                        button("pane-close-cancel", "Cancel", "esc", card.ring() == Some(0))
+                        button("pane-close-cancel", "Cancel", "Esc", card.ring() == Some(0))
                             .hover(move |s| s.bg(hover))
                             .text_color(theme.text)
                             .on_click(cx.listener(move |view, _, window, cx| {

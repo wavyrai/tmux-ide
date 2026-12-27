@@ -73,7 +73,7 @@ fn list_selection_follows_pointer_and_keys_and_survives_a_vanished_machine(
     cx.simulate_keystrokes("right");
     assert_eq!(fleet_view(&view, cx), View::All);
     cx.simulate_keystrokes("]");
-    assert_eq!(fleet_view(&view, cx), View::Favourites);
+    assert_eq!(fleet_view(&view, cx), View::Favorites);
     assert_eq!(shown_machines(cx), Vec::<usize>::new());
     assert!(cx.debug_bounds("home-fleet-empty").is_some());
     cx.simulate_keystrokes("] ]");
@@ -97,7 +97,7 @@ fn list_selection_follows_pointer_and_keys_and_survives_a_vanished_machine(
     assert_eq!(fleet_view(&view, cx), View::All);
     assert_eq!(shown_machines(cx), [0, 1, 2]);
     cx.simulate_keystrokes("]");
-    assert_eq!(fleet_view(&view, cx), View::Favourites);
+    assert_eq!(fleet_view(&view, cx), View::Favorites);
     assert!(receiver.try_recv().is_err());
 }
 
@@ -229,7 +229,7 @@ fn up_and_escape_hand_the_keyboard_back_to_the_list(cx: &mut TestAppContext) {
         assert_eq!(focus(cx), (true, false), "after {back}");
         // Back on the filters, → moves them again.
         cx.simulate_keystrokes("right");
-        assert_eq!(fleet_view(&view, cx), View::Favourites, "after {back}");
+        assert_eq!(fleet_view(&view, cx), View::Favorites, "after {back}");
         cx.simulate_keystrokes("left");
     }
     // ↑ below the first row moves the cursor; on the first row it leaves.
@@ -245,11 +245,11 @@ fn up_and_escape_hand_the_keyboard_back_to_the_list(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("down right left");
     assert_eq!(fleet_view(&view, cx), View::All);
     cx.simulate_keystrokes("]");
-    assert_eq!(fleet_view(&view, cx), View::Favourites);
+    assert_eq!(fleet_view(&view, cx), View::Favorites);
     cx.simulate_keystrokes("[");
     assert_eq!(fleet_view(&view, cx), View::All);
     cx.simulate_keystrokes("escape");
-    // An empty table does not take the keyboard: ↓ and Enter on Favourites
+    // An empty table does not take the keyboard: ↓ and Enter on Favorites
     // stay on the filters, and Enter reaches nothing behind it.
     cx.simulate_keystrokes("right down enter right");
     assert_eq!(fleet_view(&view, cx), View::Machine("qa-local".into()));
@@ -283,7 +283,7 @@ fn the_palette_keeps_its_keys_from_the_list_behind_it(cx: &mut TestAppContext) {
     receiver.try_iter().for_each(drop);
     // Control: without the palette, `]` moves the list.
     cx.simulate_keystrokes("]");
-    assert_eq!(fleet_view(&view, cx), View::Favourites);
+    assert_eq!(fleet_view(&view, cx), View::Favorites);
     cx.simulate_keystrokes("[");
     cx.update(|window, cx| view.update(cx, |v, cx| v.open_picker(window, cx)));
     assert!(view.read_with(cx, |v, _| v.picker.is_some()));
@@ -525,7 +525,7 @@ fn a_connected_machines_dot_is_grey_and_the_others_have_a_word(cx: &mut TestAppC
     cx.update(|window, cx| window.draw(cx).clear(cx));
     let bezel = view.read_with(cx, |v, _| v.home_palette());
     let mut seen = 0;
-    // The filters start with All sessions and Favourites.
+    // The filters start with All sessions and Favorites.
     for (index, group) in (2..).zip(fleet_fixture().groups) {
         let ready = !group.conflict && matches!(group.state, browser::fleet::Phase::Ready);
         let word = cx.debug_bounds(Box::leak(format!("home-nav-word-{index}").into_boxed_str()));

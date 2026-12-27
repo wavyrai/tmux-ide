@@ -26,7 +26,7 @@ fn the_filter_row_sits_over_the_table_at_every_width(cx: &mut TestAppContext) {
         assert!(table.top() > nav.bottom(), "{width}");
         assert_eq!(table.left(), nav.left());
         let all = cx.debug_bounds("home-nav-all").unwrap();
-        let favourites = cx.debug_bounds("home-nav-favourites").unwrap();
+        let favourites = cx.debug_bounds("home-nav-favorites").unwrap();
         assert_eq!(all.top(), favourites.top());
         assert!(all.right() <= favourites.left());
         // Agents sit under the table, in its column.

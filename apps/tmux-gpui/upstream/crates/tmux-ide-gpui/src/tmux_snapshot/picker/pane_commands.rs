@@ -50,7 +50,7 @@ pub(super) fn rows(state: &browser::State, query: &str) -> Vec<Row> {
         (Action::Close, "Close pane…"),
         (
             Action::Zoom(!zoomed),
-            if zoomed { "Unzoom pane" } else { "Zoom pane" },
+            if zoomed { "Restore pane" } else { "Zoom pane" },
         ),
         (Action::SplitRight, "Split right"),
         (Action::SplitDown, "Split down"),

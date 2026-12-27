@@ -48,13 +48,13 @@ pub(super) fn face(
         HeaderIntent::Expand if restore => (
             "restore",
             "icons/window-restore.svg",
-            "Restore pane layout",
+            "Restore pane",
             Some(super::super::kbd::ZOOM),
         ),
         HeaderIntent::Expand => (
             "expand",
             "icons/zoom.svg",
-            "Expand pane to fill workspace",
+            "Zoom pane",
             Some(super::super::kbd::ZOOM),
         ),
         HeaderIntent::Menu => return None,

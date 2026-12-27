@@ -28,7 +28,7 @@ pub(super) const LOOK_TITLE: &str = "Make it yours";
 pub(super) const LOOK_LEDE: &str = "Each choice is saved and applied as you make it.";
 pub(super) const KEYS_TITLE: &str = "Keys you'll use";
 pub(super) const KEYS_LEDE: &str =
-    "Press one to try it here. Every shortcut is listed in Commands: Keyboard shortcuts…";
+    "Press one to try it here. Every shortcut is listed in Commands: Keyboard shortcuts.";
 pub(super) const HINT: &str = "Esc closes · everything is saved as you go";
 pub(super) const START_USING: &str = "Start using Tmux IDE";
 

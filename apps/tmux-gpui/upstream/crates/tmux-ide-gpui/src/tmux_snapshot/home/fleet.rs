@@ -1,4 +1,4 @@
-//! Home's fleet: the left list (All sessions, Favourites, machines, Add
+//! Home's fleet: the left list (All sessions, Favorites, machines, Add
 //! machine) and the session table for the list's entry (#684, #705 Option A):
 //! machines are label lines over their rows, with no card and no line
 //! (#1028). The rows themselves are in `fleet_rows`.
@@ -148,7 +148,7 @@ impl SnapshotView {
         // A machine's filter leads with its status dot, not an icon (#746 v3).
         let (icon, label) = match (entry, group) {
             (View::All, _) => (Some("icons/sessions.svg"), "All sessions".to_owned()),
-            (View::Favourites, _) => (Some("icons/fleet-star.svg"), "Favourites".to_owned()),
+            (View::Favorites, _) => (Some("icons/fleet-star.svg"), "Favorites".to_owned()),
             (View::Machine(_), Some(group)) => (None, group.label.clone()),
             (View::Machine(id), None) => (None, id.clone()),
         };
@@ -253,7 +253,7 @@ impl SnapshotView {
             })
     }
 
-    /// The filter row over the table (#746): All sessions, Favourites, each
+    /// The filter row over the table (#746): All sessions, Favorites, each
     /// machine with its status dot, and Add machine…, wrapping in a narrow
     /// window. `None` without a fleet.
     pub(super) fn fleet_nav(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -408,7 +408,7 @@ impl SnapshotView {
                 .into_any_element(),
             );
         }
-        // One machine needs no collapse (Favourites does that), unless it
+        // One machine needs no collapse (Favorites does that), unless it
         // was collapsed before and must be able to open again.
         let collapse = collapsible && (several || group.collapsed);
         if !several && ready && actions.is_empty() && !collapse {
@@ -731,10 +731,10 @@ impl SnapshotView {
         let tracks = self.table_tracks(window);
         let no_rows = fleet_nav::table_rows(&view, only, Some(fleet)).is_empty();
         // Connected machines with no session between them: one invitation
-        // instead of an empty table (#705). Favourites keeps its own.
+        // instead of an empty table (#705). Favorites keeps its own.
         let shown_groups: Vec<_> = fleet.groups.iter().filter(|g| shows_group(g)).collect();
         if no_rows
-            && view != View::Favourites
+            && view != View::Favorites
             && only.is_none()
             && !shown_groups.is_empty()
             && shown_groups.iter().all(|g| {
@@ -815,11 +815,11 @@ impl SnapshotView {
                     })
                     .collect();
                 // All sessions hides an empty server only on a collapsed
-                // machine; Favourites hides every server without a favourite.
+                // machine; Favorites hides every server without a favourite.
                 let hide = only.is_some()
                     || match &view {
                         View::All => group.collapsed,
-                        View::Favourites => true,
+                        View::Favorites => true,
                         View::Machine(_) => false,
                     };
                 if rows.is_empty() && hide {
@@ -877,8 +877,8 @@ impl SnapshotView {
         }
         if shown == 0 {
             let (title, hint) = match view {
-                View::Favourites => (
-                    "No favourites",
+                View::Favorites => (
+                    "No favorites",
                     "Star a session to keep it here, on every machine.",
                 ),
                 _ => ("No machines", "Add a machine to see its sessions here."),

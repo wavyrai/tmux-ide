@@ -258,7 +258,7 @@ impl SnapshotView {
                 .as_ref()
                 .filter(|p| request == self.browser_request && p.scope == scope)
         });
-        let mut heading = div().flex().flex_col().child("Agent attention · F7");
+        let mut heading = div().flex().flex_col().px(px(crate::lattice::GAP));
         if let Some(p) = publication {
             let phase = match p.roster.phase {
                 Phase::Loading => "Loading observations…",

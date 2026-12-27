@@ -59,3 +59,15 @@ fn separator_is_bezels_faint_hairline_and_its_strong_one_in_high_contrast() {
     );
     assert_ne!(separator(&normal), separator(&high));
 }
+
+#[test]
+fn a_tooltip_shows_a_function_key_apart_from_its_words() {
+    assert_eq!(split_key("Home · F1"), ("Home", Some("F1")));
+    assert_eq!(
+        split_key("Show or hide sidebar · F10"),
+        ("Show or hide sidebar", Some("F10"))
+    );
+    for whole in ["Browse sessions…", "spark · Failed"] {
+        assert_eq!(split_key(whole), (whole, None));
+    }
+}

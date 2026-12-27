@@ -115,7 +115,7 @@ fn header_text_reads_on_its_plate_in_every_catalog_variant(cx: &mut TestAppConte
         // The cap's ink is what the bridge's dialog muted becomes on the cap;
         // that it reads there is what is checked.
         let probes_cap = probes
-            .get("browser-address-cap-esc")
+            .get("browser-address-cap-Esc")
             .copied()
             .unwrap_or_default();
         for (key, expected, plates) in [
@@ -126,7 +126,7 @@ fn header_text_reads_on_its_plate_in_every_catalog_variant(cx: &mut TestAppConte
             ("browser-rejected", ink.warning, &header[..1]),
             ("browser-address-cap-return", probes_cap, &cap[..]),
             ("browser-address-hint-Open", dialog_muted(&theme), &cap[..1]),
-            ("browser-address-cap-esc", probes_cap, &cap[..]),
+            ("browser-address-cap-Esc", probes_cap, &cap[..]),
             (
                 "browser-address-hint-Cancel",
                 dialog_muted(&theme),

@@ -424,7 +424,7 @@ impl SnapshotView {
                                 .items_center()
                                 .gap(px(crate::lattice::INSET))
                                 .child(key_hint(&palette, (cap, muted), "return", "Open"))
-                                .child(key_hint(&palette, (cap, muted), "esc", "Cancel")),
+                                .child(key_hint(&palette, (cap, muted), "Esc", "Cancel")),
                         ),
                 ))
                 .into_any_element(),

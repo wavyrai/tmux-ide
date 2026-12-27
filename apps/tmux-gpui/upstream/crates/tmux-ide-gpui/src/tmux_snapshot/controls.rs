@@ -214,5 +214,23 @@ fn framed(
                 .child(label)
                 .children(super::design::ink_probe(move || format!("control-{id}")))
         }))
-        .tooltip(move |_, cx| super::glass_ink::tooltip(hint, None, cx))
+        .tooltip(move |_, cx| {
+            let (words, key) = split_key(hint);
+            super::glass_ink::tooltip(words, key.map(Into::into), cx)
+        })
+}
+
+/// "Home · F1" as a tooltip shows it, the key apart from the words. A screen
+/// reader gets both as they are written.
+fn split_key(hint: &'static str) -> (&'static str, Option<&'static str>) {
+    match hint.rsplit_once(" · ") {
+        Some((words, key))
+            if key
+                .strip_prefix('F')
+                .is_some_and(|n| n.parse::<u8>().is_ok()) =>
+        {
+            (words, Some(key))
+        }
+        _ => (hint, None),
+    }
 }

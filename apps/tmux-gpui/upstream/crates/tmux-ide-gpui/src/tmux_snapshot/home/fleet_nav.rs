@@ -1,4 +1,4 @@
-//! Home's left list: All sessions, Favourites, then one entry per machine.
+//! Home's left list: All sessions, Favorites, then one entry per machine.
 //! The entry picks what the session table shows. The choice lives in Home's
 //! controls for the window's life, and falls back to All sessions when its
 //! machine leaves the fleet.
@@ -8,7 +8,7 @@ use super::browser::fleet::{Fleet, Group, Session};
 pub(in crate::tmux_snapshot) enum View {
     #[default]
     All,
-    Favourites,
+    Favorites,
     /// A machine, by its fleet group id.
     Machine(String),
 }
@@ -18,7 +18,7 @@ impl View {
     pub(super) fn shows_group(&self, group: &Group) -> bool {
         match self {
             Self::All => true,
-            Self::Favourites => group.sessions.iter().any(|s| s.favorite),
+            Self::Favorites => group.sessions.iter().any(|s| s.favorite),
             Self::Machine(id) => &group.id == id,
         }
     }
@@ -28,7 +28,7 @@ impl View {
     pub(super) fn shows_session(&self, group: &Group, session: &Session) -> bool {
         match self {
             Self::All => group.shows(session),
-            Self::Favourites => session.favorite,
+            Self::Favorites => session.favorite,
             Self::Machine(id) => &group.id == id,
         }
     }
@@ -37,7 +37,7 @@ impl View {
     pub(super) fn selector(&self, index: usize) -> String {
         match self {
             Self::All => "home-nav-all".into(),
-            Self::Favourites => "home-nav-favourites".into(),
+            Self::Favorites => "home-nav-favorites".into(),
             Self::Machine(_) => format!("home-nav-machine-{}", index.saturating_sub(2)),
         }
     }
@@ -45,7 +45,7 @@ impl View {
 
 /// The list's entries in order.
 pub(super) fn entries(fleet: Option<&Fleet>) -> Vec<View> {
-    let mut entries = vec![View::All, View::Favourites];
+    let mut entries = vec![View::All, View::Favorites];
     if let Some(fleet) = fleet {
         entries.extend(fleet.groups.iter().map(|g| View::Machine(g.id.clone())));
     }
@@ -87,7 +87,7 @@ pub(super) fn count(view: &View, fleet: Option<&Fleet>) -> usize {
             .map(|g| match view {
                 // All counts every session, collapsed or not.
                 View::All | View::Machine(_) => g.sessions.len(),
-                View::Favourites => g.sessions.iter().filter(|s| s.favorite).count(),
+                View::Favorites => g.sessions.iter().filter(|s| s.favorite).count(),
             })
             .sum()
     })
@@ -201,12 +201,12 @@ mod tests {
             entries(Some(&fleet)),
             vec![
                 View::All,
-                View::Favourites,
+                View::Favorites,
                 View::Machine("local".into()),
                 View::Machine("spark".into())
             ]
         );
-        assert_eq!(entries(None), vec![View::All, View::Favourites]);
+        assert_eq!(entries(None), vec![View::All, View::Favorites]);
     }
 
     #[test]
@@ -214,8 +214,8 @@ mod tests {
         let fleet = fleet(&["local", "spark"]);
         let f = Some(&fleet);
         let spark = View::Machine("spark".into());
-        assert_eq!(step(&View::All, f, "right"), Some(View::Favourites));
-        assert_eq!(step(&View::All, f, "]"), Some(View::Favourites));
+        assert_eq!(step(&View::All, f, "right"), Some(View::Favorites));
+        assert_eq!(step(&View::All, f, "]"), Some(View::Favorites));
         assert_eq!(step(&View::All, f, "left"), Some(View::All));
         assert_eq!(step(&View::All, f, "end"), Some(spark.clone()));
         assert_eq!(step(&spark, f, "right"), Some(spark.clone()));
@@ -235,7 +235,7 @@ mod tests {
         assert_eq!(reconcile(&spark, Some(&before)), spark);
         assert_eq!(reconcile(&spark, Some(&after)), View::All);
         assert_eq!(reconcile(&spark, None), View::All);
-        assert_eq!(reconcile(&View::Favourites, None), View::Favourites);
+        assert_eq!(reconcile(&View::Favorites, None), View::Favorites);
     }
 
     #[test]
@@ -245,10 +245,10 @@ mod tests {
         let machine = View::Machine("spark".into());
         assert!(!machine.shows_group(local) && machine.shows_group(spark));
         assert!(machine.shows_session(spark, &spark.sessions[1]));
-        assert!(View::Favourites.shows_session(spark, &spark.sessions[0]));
-        assert!(!View::Favourites.shows_session(spark, &spark.sessions[1]));
+        assert!(View::Favorites.shows_session(spark, &spark.sessions[0]));
+        assert!(!View::Favorites.shows_session(spark, &spark.sessions[1]));
         assert_eq!(count(&View::All, Some(&fleet)), 4);
-        assert_eq!(count(&View::Favourites, Some(&fleet)), 2);
+        assert_eq!(count(&View::Favorites, Some(&fleet)), 2);
         assert_eq!(count(&machine, Some(&fleet)), 2);
     }
 
@@ -291,7 +291,7 @@ mod tests {
             Some(key("spark", "a"))
         );
         assert_eq!(
-            step_row(&View::Favourites, None, f, Some(&key("spark", "b")), ""),
+            step_row(&View::Favorites, None, f, Some(&key("spark", "b")), ""),
             Some(key("local", "a"))
         );
         assert_eq!(step_row(&View::All, None, None, None, "down"), None);
@@ -324,8 +324,8 @@ mod tests {
             table_rows(&View::All, None, f),
             vec![(0, 2), (0, 1), (0, 0), (0, 3)]
         );
-        // Favourites drops the plain session under its server too.
-        assert_eq!(table_rows(&View::Favourites, None, f), vec![(0, 2), (0, 0)]);
+        // Favorites drops the plain session under its server too.
+        assert_eq!(table_rows(&View::Favorites, None, f), vec![(0, 2), (0, 0)]);
     }
 
     #[test]

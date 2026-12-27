@@ -275,7 +275,7 @@ fn home() -> browser::State {
 /// Home's, each row a heading with its favourite button. Last is the handle
 /// on the sidebar's edge (#1028).
 const MAIN_OUTLINE: &str = r#"Window
-  Button label="Show / hide sidebar · F10"
+  Button label="Show or hide sidebar · F10"
   Button label="Browse sessions…"
   Button label="New session on this Mac"
   Button label="Home" selected=true
@@ -294,7 +294,7 @@ const MAIN_OUTLINE: &str = r#"Window
   Button label="New session…" description="Connect to a local tmux server from Your fleet, then create a session."
   TabList label="Fleet"
     Tab label="All sessions" selected=true
-    Tab label="Favourites" selected=false
+    Tab label="Favorites" selected=false
     Tab label="Local" selected=false
     Button label="Add machine…"
   Grid label="Sessions"

@@ -206,7 +206,9 @@ impl SnapshotView {
                 ))
             })
             .when(picker.mode == Mode::Attention, |panel| {
-                panel.child(self.attention_heading())
+                panel
+                    .child(section_heading(&bezel, ink, "Needs attention", Some("F7")))
+                    .child(self.attention_heading())
             })
             .child(picker.search.clone());
         if picker.mode == Mode::Theme
@@ -357,7 +359,7 @@ impl SnapshotView {
                     .flex()
                     .gap(px(crate::lattice::INSET))
                     .children(
-                        [("↑↓", "Browse"), ("↩", "Apply"), ("esc", "Close")]
+                        [("↑↓", "Browse"), ("↩", "Apply"), ("Esc", "Close")]
                             .map(|(cap, label)| key_hint(&bezel, ink, cap, label)),
                     ),
             )

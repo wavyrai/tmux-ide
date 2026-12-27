@@ -407,7 +407,7 @@ without closing the broader Home/fleet acceptance checklist.
 
 ## F5 pane actions — 11 October checkpoint
 
-Workspace F5 exposes Zoom/Unzoom pane, Split right and Split down through the
+Workspace F5 exposes Zoom pane and Restore pane, Split right and Split down through the
 existing captured pane-action capability. Queue refusal leaves the picker open;
 stale tokens and callbacks from a replaced picker cannot dispatch. Terminal input
 is not rearmed and the tested canvas stays unchanged. Independent review, focused

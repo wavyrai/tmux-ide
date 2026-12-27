@@ -504,7 +504,7 @@ impl Picker {
         .child(
             line(
                 "new-pane-footer",
-                "↑↓ move · 1–3 pick · ↩ open · esc terminal",
+                "↑↓ move · 1–3 pick · ↩ open · Esc terminal",
             )
             .pt(px(crate::lattice::TIGHT))
             .typeset(typography::SMALL)
@@ -581,7 +581,9 @@ impl Picker {
                             .flex()
                             .items_center()
                             .cursor_pointer()
-                            .child("Back  esc")
+                            .gap(px(crate::lattice::GAP))
+                            .child("Back")
+                            .child(design::key(p, "Esc"))
                             .on_click(cx.listener(|picker, _, _, cx| {
                                 picker.step = Step::List;
                                 cx.notify();

@@ -611,12 +611,12 @@ pub(super) fn last_active_step(now: i64, then: i64) -> (u8, i64) {
 pub(super) fn last_active(now: i64, then: i64) -> String {
     let ago = (now - then).max(0);
     match ago {
-        0..60 => "now".into(),
+        0..60 => "Now".into(),
         60..3600 => format!("{} min ago", ago / 60),
         3600..86_400 => format!("{} h ago", ago / 3600),
-        86_400..172_800 => "yesterday".into(),
+        86_400..172_800 => "Yesterday".into(),
         _ if ago < 7 * 86_400 => format!("{} days ago", ago / 86_400),
-        _ if ago < 14 * 86_400 => "last week".into(),
+        _ if ago < 14 * 86_400 => "Last week".into(),
         _ => format!("{} weeks ago", ago / (7 * 86_400)),
     }
 }

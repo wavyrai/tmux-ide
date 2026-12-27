@@ -196,7 +196,7 @@ fn hover_tooltip(window: &mut VisualTestContext, target: &'static str) -> Vec<&'
     window.update(|window, cx| window.draw(cx).clear(cx));
     [
         ("chat-tooltip:Resume", "Resume"),
-        ("chat-tooltip:Stop (esc)", "Stop (esc)"),
+        ("chat-tooltip:Stop (Esc)", "Stop (Esc)"),
         (
             "chat-tooltip:Resume, or send a message to carry on",
             "Resume, or send a message to carry on",
@@ -221,7 +221,7 @@ fn icon_buttons_and_a_short_hint_say_the_rest_in_a_tooltip(cx: &mut TestAppConte
     let (_, mut window) = pane_at(cx, fixtures::state(1), 320.);
     assert_eq!(
         hover_tooltip(&mut window, "chat-primary-stop"),
-        ["Stop (esc)"]
+        ["Stop (Esc)"]
     );
     let (_, mut window) = pane_at(cx, interrupted(), 500.);
     assert_eq!(
