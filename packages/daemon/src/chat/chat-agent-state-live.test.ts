@@ -61,7 +61,11 @@ describe.skipIf(!hasTmux).sequential("a chat pane's agent stamp, live tmux", () 
 
   /** A chat on a private tmux server, through the runners the daemon uses. */
   async function liveChat(
-    options: { watchIntervalMs?: number; through?: (run: TmuxRunAsync) => TmuxRunAsync } = {},
+    options: {
+      watchIntervalMs?: number;
+      through?: (run: TmuxRunAsync) => TmuxRunAsync;
+      every?: (ms: number, fn: () => void) => () => void;
+    } = {},
   ) {
     // Short: the chat socket's path must fit in sun_path.
     const dir = realpathSync(mkdtempSync(join(tmpdir(), "zz-s6l-")));
@@ -110,6 +114,7 @@ describe.skipIf(!hasTmux).sequential("a chat pane's agent stamp, live tmux", () 
       cli: [process.execPath, "--import", TSX_LOADER, VIEWER_MAIN, socketPath],
       paneEnv: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: dir },
       watchIntervalMs: options.watchIntervalMs ?? 100,
+      ...(options.every && { agentStamps: { every: options.every } }),
     });
     cleanups.push(async () => {
       await runtime.dispose();
@@ -178,6 +183,40 @@ describe.skipIf(!hasTmux).sequential("a chat pane's agent stamp, live tmux", () 
     const from = performance.now();
     await frozen(() => runtime.dispose());
     expect(performance.now() - from).toBeLessThan(5_000);
+  });
+
+  it("leaves a done chat as viewed when tmux stamped it late, and orders late writes", async () => {
+    let renew = () => {};
+    const calls: (readonly string[])[] = [];
+    const { chat, option, state, pane, tmux, serverPid } = await liveChat({
+      through: (run) => (args, signal) => {
+        if (args.join(" ").includes("@tmux_ide_chat_stamp")) calls.push(args);
+        return run(args, signal);
+      },
+      every: (_ms, fn) => ((renew = fn), () => {}),
+    });
+    process.kill(serverPid, "SIGSTOP");
+    try {
+      await chat.prompt({ viewer: "placeholder:1", text: "stream please" });
+      await chat.settled();
+      // The first write and the question after it both run into their limit.
+      await waitFor(() => calls.length === 3, "a write and a question that time out");
+      await new Promise((resolve) => setTimeout(resolve, 5_500));
+    } finally {
+      process.kill(serverPid, "SIGCONT");
+    }
+    renew();
+    await waitFor(() => state() === "done", "the done stamp");
+    const newest = option("@tmux_ide_chat_stamp");
+    // The team view does this when the user looks at the pane.
+    tmux("set-option", "-p", "-t", pane, "@agent_state", `idle:${Math.floor(Date.now() / 1000)}`);
+    renew();
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    expect(state()).toBe("idle");
+    // A write from before, carried out only now, changes nothing.
+    const [first] = calls;
+    tmux(...first!);
+    expect([state(), option("@tmux_ide_chat_stamp")]).toEqual(["idle", newest]);
   });
 
   it("binds a placeholder that a slow tmux started after its respawn timed out", async () => {

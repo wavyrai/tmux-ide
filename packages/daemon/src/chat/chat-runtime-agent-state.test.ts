@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, afterEach, describe, expect, it } from "vitest";
 import { createFixtureReaper } from "./__fixtures__/fixture-reaper.js";
+import { stampWrites } from "./__fixtures__/stamp-writes.ts";
 import type { ChatId } from "./chat-model.js";
 import type { TmuxRunAsync } from "./chat-panes.js";
 import { ChatRuntime, RELEASE_LIMIT_MS } from "./chat-runtime.js";
@@ -126,10 +127,7 @@ async function bench(runAsync?: TmuxRunAsync): Promise<Bench> {
 
 /** The agent-option writes since the last call, as argv. */
 function stamps(b: { readonly calls: string[][] }): string[][] {
-  const out = b.calls
-    .flatMap((args) => args.join("\0").split("\0;\0"))
-    .map((command) => command.split("\0"))
-    .filter((args) => args[0] === "set-option" && args.some((arg) => arg.startsWith("@agent_")));
+  const out = b.calls.flatMap(stampWrites);
   b.calls.length = 0;
   return out;
 }
@@ -259,9 +257,11 @@ describe("a chat's pane carries the standard agent stamp (S6)", () => {
   it("waits for the last stamp when it stops, but not for a tmux that never answers", async () => {
     const stamped: string[] = [];
     let silent = false;
+    let last: AbortSignal | undefined;
     const b = await bench((args, signal) => {
-      stamped.push(args.at(-1)!);
+      stamped.push(stampWrites(args).at(-1)!.at(-1)!);
       if (!silent) return Promise.resolve("");
+      last = signal;
       return new Promise((_resolve, reject) => {
         signal?.addEventListener("abort", () => reject(new Error("cancelled")));
       });
@@ -276,6 +276,7 @@ describe("a chat's pane carries the standard agent stamp (S6)", () => {
     const from = Date.now();
     await b.runtime.dispose();
     expect(stamped.at(-1)).toBe("idle:1000");
+    expect(last!.aborted).toBe(true);
     expect(Date.now() - from).toBeGreaterThanOrEqual(RELEASE_LIMIT_MS - 50);
     expect(Date.now() - from).toBeLessThan(RELEASE_LIMIT_MS + 1_500);
   });

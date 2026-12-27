@@ -1,5 +1,6 @@
 import { DEFAULT_TITLE, type ChatPhase } from "./chat-model.js";
 import type { TmuxRunAsync } from "./chat-panes.js";
+import { shellEscape } from "../lib/shell.ts";
 
 /**
  * S6 (#896): a chat's pane carries the standard agent options, so Home, the
@@ -42,9 +43,7 @@ export const RESTAMP_INTERVAL_MS = 60_000;
 const TEXT_MAX = 160;
 
 /**
- * One line: control characters become spaces. The daemon's runners quote each
- * argument, so a ";" at the end is safe; only an argument that is ";" and
- * nothing else separates two commands.
+ * One line: control characters become spaces. It is quoted when it is sent.
  */
 function optionText(text: string): string {
   const line = text
@@ -52,8 +51,7 @@ function optionText(text: string): string {
     .replace(/[\x00-\x1f\x7f]/gu, " ")
     .replace(/\s+/gu, " ")
     .trim();
-  const clamped = line.length > TEXT_MAX ? `${line.slice(0, TEXT_MAX - 1)}…` : line;
-  return clamped === ";" ? "; " : clamped;
+  return line.length > TEXT_MAX ? `${line.slice(0, TEXT_MAX - 1)}…` : line;
 }
 
 /** PURE: the stamp a chat shows for its facts. */
@@ -108,29 +106,49 @@ function reason(error: unknown): string {
   return rest.join(" ").trim() || "tmux refused it";
 }
 
+/** The number of the newest stamp a pane has; tmux refuses one that is not newer. */
+const STAMP_NUMBER_OPTION = "@tmux_ide_chat_stamp";
+const REFUSED = "newer stamp:";
+
+/**
+ * Runs `commands` on `pane` only when `number` is newer than the pane's, in one
+ * tmux command. So a write that we gave up on, and that a slow tmux carries out
+ * late, can never land over a newer one, not even one of a later daemon. The
+ * numbers are times in ms: compared as text, and of equal length until 2286.
+ */
+function numbered(pane: string, number: number, commands: readonly string[][]): string[] {
+  const all = [...commands, ["set-option", "-p", "-t", pane, STAMP_NUMBER_OPTION, String(number)]];
+  return [
+    ...["if-shell", "-F", "-t", pane, `#{<:#{${STAMP_NUMBER_OPTION}},${number}}`],
+    all.map((command) => command.map(shellEscape).join(" ")).join(" ; "),
+    `display-message -p -t ${pane} '${REFUSED}#{${STAMP_NUMBER_OPTION}}'`,
+  ];
+}
+
 /**
  * Keeps one chat pane's agent options in step with its chat, without blocking
- * the daemon. One write runs at a time. What changes meanwhile waits as one
- * mark, and the next write reads the chat again, so a tmux that does not
- * answer never builds up a queue. A write sends only the options that changed,
- * the state last. After a failed one the whole stamp is sent again, on the
- * next change or renewal.
+ * the daemon. One write runs at a time, also when the pane changes. What
+ * changes meanwhile waits as one mark, and the next write reads the chat
+ * again, so a tmux that does not answer never builds up a queue. A write sends
+ * only the options that changed, the state last.
+ *
+ * A failed write is not repeated by itself. The next change or renewal first
+ * asks the pane whether tmux carried it out after all: sending it again could
+ * undo what the user did since, such as viewing a chat that was done.
  */
 export class ChatAgentStamper {
   private pane: string;
-  /** What the pane shows; null when that is not known. */
+  /** What this stamper last left on the pane; null when that is not known. */
   private written: ChatAgentStamp | null = null;
+  /** A write that failed, or that nobody answered. */
+  private doubtful: { readonly stamp: ChatAgentStamp; readonly number: number } | null = null;
+  private lastNumber = 0;
   private writing: Promise<void> = Promise.resolve();
   private busy = false;
   private changed = false;
   private renewing = false;
   /** The chat moved while a write ran, maybe to a new process in the same pane. */
   private moved = false;
-  /**
-   * A write failed, and tmux may still carry it out after a newer one: once
-   * a write has worked, the next renewal sends the whole stamp again.
-   */
-  private unsettled = false;
   private scheduled = false;
   private releasing = false;
   private stopped = false;
@@ -147,9 +165,10 @@ export class ChatAgentStamper {
 
   /** The chat's pane changed: stamp all of it there. */
   moveTo(pane: string): void {
-    if (this.stopped) return;
+    if (this.stopped || this.releasing) return;
     this.pane = pane;
     this.written = null;
+    this.doubtful = null;
     this.moved = this.busy;
     this.update();
   }
@@ -163,10 +182,7 @@ export class ChatAgentStamper {
     this.cancel.abort();
   }
 
-  /**
-   * The daemon is stopping and the agent goes with it: after the write that
-   * runs, stamp idle, then stop. `stop()` ends the wait.
-   */
+  /** The daemon is stopping and the agent goes with it: stamp idle as the last write, then stop. */
   async release(): Promise<void> {
     if (this.stopped) return;
     this.releasing = true;
@@ -186,9 +202,6 @@ export class ChatAgentStamper {
 
   private renew(): void {
     if (this.stopped || this.busy) return;
-    // A write that failed is retried here when no chat event comes to retry it.
-    if (this.unsettled) this.written = null;
-    this.unsettled = false;
     this.renewing = true;
     this.update();
   }
@@ -205,18 +218,41 @@ export class ChatAgentStamper {
       while (this.changed && !this.stopped) {
         this.changed = false;
         this.moved = false;
-        const next = this.wanted();
-        const commands = this.commands(next);
-        if (commands.length === 0) continue;
-        this.written = null;
-        const worked = await this.tryRun(
-          commands.flatMap((command, index) => (index === 0 ? command : [";", ...command])),
-        );
-        if (!worked) this.unsettled = true;
-        else if (!this.moved) this.written = next;
+        if (this.doubtful && !(await this.settleDoubt(this.doubtful))) continue;
+        await this.writeOnce();
       }
     } finally {
       this.busy = false;
+    }
+  }
+
+  /** Whether the pane says what became of a failed write; `written` then holds what it has. */
+  private async settleDoubt(doubtful: { stamp: ChatAgentStamp; number: number }): Promise<boolean> {
+    const format = `#{${STAMP_NUMBER_OPTION}}`;
+    const number = await this.tryRun(["display-message", "-p", "-t", this.pane, format]);
+    if (this.moved) return true;
+    if (number === null) return false;
+    this.written = number.trim() === String(doubtful.number) ? doubtful.stamp : null;
+    this.doubtful = null;
+    return true;
+  }
+
+  private async writeOnce(): Promise<void> {
+    this.moved = false;
+    const stamp = this.wanted();
+    const commands = this.commands(stamp);
+    if (commands.length === 0) return;
+    const number = Math.max(Date.now(), this.lastNumber + 1);
+    this.lastNumber = number;
+    this.written = null;
+    const answer = await this.tryRun(numbered(this.pane, number, commands));
+    if (this.moved) return;
+    if (answer === null) this.doubtful = { stamp, number };
+    else if (!answer.startsWith(REFUSED)) this.written = stamp;
+    else {
+      // The clock went back since the pane's last stamp. Go on from there.
+      this.lastNumber = Number(answer.slice(REFUSED.length)) || number;
+      this.changed = true;
     }
   }
 
@@ -251,14 +287,14 @@ export class ChatAgentStamper {
     return ["set-option", "-p", "-t", this.pane, option, value];
   }
 
-  private async tryRun(args: readonly string[]): Promise<boolean> {
+  /** The answer, or null when tmux refused it or did not answer. */
+  private async tryRun(args: readonly string[]): Promise<string | null> {
     try {
-      await this.options.run(args, this.cancel.signal);
-      return true;
+      return await this.options.run(args, this.cancel.signal);
     } catch (error) {
       if (!this.stopped)
         this.options.log?.(`chat pane ${this.pane}: could not set its status: ${reason(error)}`);
-      return false;
+      return null;
     }
   }
 }

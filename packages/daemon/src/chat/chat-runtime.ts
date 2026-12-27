@@ -203,6 +203,7 @@ export const RELEASE_LIMIT_MS = 2_000;
  */
 class PaneStamps {
   private readonly stampers = new Map<ChatId, ChatAgentStamper>();
+  private released = false;
 
   constructor(
     private readonly options: ChatRuntimeOptions,
@@ -210,6 +211,7 @@ class PaneStamps {
   ) {}
 
   start(session: ChatSession, pane: string): void {
+    if (this.released) return;
     this.stop(session.chatId);
     const log = this.options.log;
     this.stampers.set(
@@ -245,16 +247,20 @@ class PaneStamps {
 
   /**
    * The daemon is stopping and its agents with it: every pane says idle. A
-   * tmux that does not answer holds this up for {@link RELEASE_LIMIT_MS} in all.
+   * tmux that does not answer holds this up for {@link RELEASE_LIMIT_MS} in all:
+   * its cancelled clients end by themselves. No stamp starts after this.
    */
   async releaseAll(): Promise<void> {
+    this.released = true;
     const stampers = [...this.stampers.values()];
     this.stampers.clear();
-    const limit = setTimeout(() => {
-      for (const stamper of stampers) stamper.stop();
-    }, RELEASE_LIMIT_MS);
-    await Promise.all(stampers.map((stamper) => stamper.release()));
+    let limit: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([
+      Promise.all(stampers.map((stamper) => stamper.release())),
+      new Promise<void>((resolve) => (limit = setTimeout(resolve, RELEASE_LIMIT_MS))),
+    ]);
     clearTimeout(limit);
+    for (const stamper of stampers) stamper.stop();
   }
 }
 

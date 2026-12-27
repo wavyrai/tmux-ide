@@ -100615,8 +100615,7 @@ var init_workspace_chat_create = __esm({
 // packages/daemon/src/chat/chat-agent-state.ts
 function optionText(text2) {
   const line = text2.replace(/[\x00-\x1f\x7f]/gu, " ").replace(/\s+/gu, " ").trim();
-  const clamped = line.length > TEXT_MAX ? `${line.slice(0, TEXT_MAX - 1)}\u2026` : line;
-  return clamped === ";" ? "; " : clamped;
+  return line.length > TEXT_MAX ? `${line.slice(0, TEXT_MAX - 1)}\u2026` : line;
 }
 function chatAgentStamp(facts) {
   const displayName = optionText(facts.title) || DEFAULT_TITLE.text;
@@ -100650,14 +100649,25 @@ function reason(error) {
   if (!first.startsWith("Command failed")) return first;
   return rest.join(" ").trim() || "tmux refused it";
 }
-var AGENT_EXITED, RESTAMP_INTERVAL_MS, TEXT_MAX, ChatAgentStamper;
+function numbered(pane, number, commands3) {
+  const all = [...commands3, ["set-option", "-p", "-t", pane, STAMP_NUMBER_OPTION, String(number)]];
+  return [
+    ...["if-shell", "-F", "-t", pane, `#{<:#{${STAMP_NUMBER_OPTION}},${number}}`],
+    all.map((command4) => command4.map(shellEscape).join(" ")).join(" ; "),
+    `display-message -p -t ${pane} '${REFUSED}#{${STAMP_NUMBER_OPTION}}'`
+  ];
+}
+var AGENT_EXITED, RESTAMP_INTERVAL_MS, TEXT_MAX, STAMP_NUMBER_OPTION, REFUSED, ChatAgentStamper;
 var init_chat_agent_state = __esm({
   "packages/daemon/src/chat/chat-agent-state.ts"() {
     "use strict";
     init_chat_model();
+    init_shell();
     AGENT_EXITED = "Agent exited";
     RESTAMP_INTERVAL_MS = 6e4;
     TEXT_MAX = 160;
+    STAMP_NUMBER_OPTION = "@tmux_ide_chat_stamp";
+    REFUSED = "newer stamp:";
     ChatAgentStamper = class {
       constructor(options) {
         this.options = options;
@@ -100668,19 +100678,17 @@ var init_chat_agent_state = __esm({
       }
       options;
       pane;
-      /** What the pane shows; null when that is not known. */
+      /** What this stamper last left on the pane; null when that is not known. */
       written = null;
+      /** A write that failed, or that nobody answered. */
+      doubtful = null;
+      lastNumber = 0;
       writing = Promise.resolve();
       busy = false;
       changed = false;
       renewing = false;
       /** The chat moved while a write ran, maybe to a new process in the same pane. */
       moved = false;
-      /**
-       * A write failed, and tmux may still carry it out after a newer one: once
-       * a write has worked, the next renewal sends the whole stamp again.
-       */
-      unsettled = false;
       scheduled = false;
       releasing = false;
       stopped = false;
@@ -100689,9 +100697,10 @@ var init_chat_agent_state = __esm({
       cancelTimer;
       /** The chat's pane changed: stamp all of it there. */
       moveTo(pane) {
-        if (this.stopped) return;
+        if (this.stopped || this.releasing) return;
         this.pane = pane;
         this.written = null;
+        this.doubtful = null;
         this.moved = this.busy;
         this.update();
       }
@@ -100703,10 +100712,7 @@ var init_chat_agent_state = __esm({
         this.cancelTimer();
         this.cancel.abort();
       }
-      /**
-       * The daemon is stopping and the agent goes with it: after the write that
-       * runs, stamp idle, then stop. `stop()` ends the wait.
-       */
+      /** The daemon is stopping and the agent goes with it: stamp idle as the last write, then stop. */
       async release() {
         if (this.stopped) return;
         this.releasing = true;
@@ -100724,8 +100730,6 @@ var init_chat_agent_state = __esm({
       }
       renew() {
         if (this.stopped || this.busy) return;
-        if (this.unsettled) this.written = null;
-        this.unsettled = false;
         this.renewing = true;
         this.update();
       }
@@ -100740,18 +100744,38 @@ var init_chat_agent_state = __esm({
           while (this.changed && !this.stopped) {
             this.changed = false;
             this.moved = false;
-            const next = this.wanted();
-            const commands3 = this.commands(next);
-            if (commands3.length === 0) continue;
-            this.written = null;
-            const worked = await this.tryRun(
-              commands3.flatMap((command4, index) => index === 0 ? command4 : [";", ...command4])
-            );
-            if (!worked) this.unsettled = true;
-            else if (!this.moved) this.written = next;
+            if (this.doubtful && !await this.settleDoubt(this.doubtful)) continue;
+            await this.writeOnce();
           }
         } finally {
           this.busy = false;
+        }
+      }
+      /** Whether the pane says what became of a failed write; `written` then holds what it has. */
+      async settleDoubt(doubtful) {
+        const format = `#{${STAMP_NUMBER_OPTION}}`;
+        const number = await this.tryRun(["display-message", "-p", "-t", this.pane, format]);
+        if (this.moved) return true;
+        if (number === null) return false;
+        this.written = number.trim() === String(doubtful.number) ? doubtful.stamp : null;
+        this.doubtful = null;
+        return true;
+      }
+      async writeOnce() {
+        this.moved = false;
+        const stamp = this.wanted();
+        const commands3 = this.commands(stamp);
+        if (commands3.length === 0) return;
+        const number = Math.max(Date.now(), this.lastNumber + 1);
+        this.lastNumber = number;
+        this.written = null;
+        const answer = await this.tryRun(numbered(this.pane, number, commands3));
+        if (this.moved) return;
+        if (answer === null) this.doubtful = { stamp, number };
+        else if (!answer.startsWith(REFUSED)) this.written = stamp;
+        else {
+          this.lastNumber = Number(answer.slice(REFUSED.length)) || number;
+          this.changed = true;
         }
       }
       wanted() {
@@ -100780,14 +100804,14 @@ var init_chat_agent_state = __esm({
       setArgs(option, value) {
         return ["set-option", "-p", "-t", this.pane, option, value];
       }
+      /** The answer, or null when tmux refused it or did not answer. */
       async tryRun(args) {
         try {
-          await this.options.run(args, this.cancel.signal);
-          return true;
+          return await this.options.run(args, this.cancel.signal);
         } catch (error) {
           if (!this.stopped)
             this.options.log?.(`chat pane ${this.pane}: could not set its status: ${reason(error)}`);
-          return false;
+          return null;
         }
       }
     };
@@ -101575,7 +101599,9 @@ var init_chat_runtime = __esm({
       options;
       run;
       stampers = /* @__PURE__ */ new Map();
+      released = false;
       start(session, pane) {
+        if (this.released) return;
         this.stop(session.chatId);
         const log = this.options.log;
         this.stampers.set(
@@ -101608,16 +101634,20 @@ var init_chat_runtime = __esm({
       }
       /**
        * The daemon is stopping and its agents with it: every pane says idle. A
-       * tmux that does not answer holds this up for {@link RELEASE_LIMIT_MS} in all.
+       * tmux that does not answer holds this up for {@link RELEASE_LIMIT_MS} in all:
+       * its cancelled clients end by themselves. No stamp starts after this.
        */
       async releaseAll() {
+        this.released = true;
         const stampers = [...this.stampers.values()];
         this.stampers.clear();
-        const limit = setTimeout(() => {
-          for (const stamper of stampers) stamper.stop();
-        }, RELEASE_LIMIT_MS);
-        await Promise.all(stampers.map((stamper) => stamper.release()));
+        let limit;
+        await Promise.race([
+          Promise.all(stampers.map((stamper) => stamper.release())),
+          new Promise((resolve47) => limit = setTimeout(resolve47, RELEASE_LIMIT_MS))
+        ]);
         clearTimeout(limit);
+        for (const stamper of stampers) stamper.stop();
       }
     };
     NO_SERVER = "No tmux server is running yet.";
