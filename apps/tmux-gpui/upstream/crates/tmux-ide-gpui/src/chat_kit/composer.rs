@@ -180,13 +180,34 @@ pub(crate) fn view(composer: Composer, on: Handlers, theme: &Look) -> Div {
         )
 }
 
+/// The message's size and line height. The field and its placeholder share
+/// them, so the box keeps its height at the first letter.
+pub(super) fn field_text() -> bezel_theme::Metrics {
+    bezel_theme::TextStyle::Body.into()
+}
+
 /// The field, over what it says while it is empty. Those words are in the
 /// flow then, so they wrap as the field's own would.
 fn words(field: &Entity<TextField>, placeholder: Option<String>, theme: &Look) -> Div {
-    let words = div().relative().text_size(px(13.));
+    let text = field_text();
+    let words = div()
+        .relative()
+        .text_size(px(text.size()))
+        .line_height(px(text.line_height()));
     match placeholder {
         None => words.child(field.clone()),
         Some(placeholder) => words
+            // The empty field is one line high; the words can wrap to more,
+            // and a click on any of them types in the field.
+            .cursor_text()
+            .on_mouse_down(MouseButton::Left, {
+                let field = field.clone();
+                move |_, window, cx| {
+                    field.focus_handle(cx).focus(window, cx);
+                    // Or the pane under it takes the focus.
+                    window.prevent_default();
+                }
+            })
             .child(
                 div()
                     .debug_selector(|| "chat-placeholder".into())

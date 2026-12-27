@@ -94,6 +94,7 @@ impl ChatPane {
         let field = cx.new(|cx| {
             TextField::new(cx)
                 .with_frame(false)
+                .with_metrics(composer::field_text())
                 .with_shape(Shape::Grow { min: 1, max: 8 })
         });
         let subscription = cx.subscribe(&field, |_, _, event: &FieldEvent, cx| {
