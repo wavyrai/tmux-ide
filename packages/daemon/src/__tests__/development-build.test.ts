@@ -314,30 +314,29 @@ it("actual owner environment ignores ambient opt-in and derives only the selecte
   expect(disabled).toEqual(legacy);
 });
 
-it("manager CLI rejects invalid observation switches before resolving or creating an instance", () => {
+// One start of the command per test: each loads it from source.
+it.each([
+  [["up", "--native-observation", "enabled"]],
+  [["rebuild", "--native-observation", "true"]],
+  [["rebuild", "--container", "--native-observation", "disabled"]],
+])("manager CLI rejects %j before resolving or creating an instance", (args) => {
   const root = fileURLToPath(new URL("../../../../", import.meta.url));
-  for (const args of [
-    ["up", "--native-observation", "enabled"],
-    ["rebuild", "--native-observation", "true"],
-    ["rebuild", "--container", "--native-observation", "disabled"],
-  ]) {
-    try {
-      execFileSync(
-        process.execPath,
-        [
-          "--import",
-          join(root, "node_modules/tsx/dist/loader.mjs"),
-          join(root, "scripts/development-instance.ts"),
-          ...args,
-        ],
-        { encoding: "utf8", stdio: "pipe", timeout: 10000 },
-      );
-      throw new Error("Unexpected CLI admission");
-    } catch (error) {
-      expect((error as { status: number }).status).toBe(1);
-      expect(String((error as { stderr: string }).stderr)).toContain(
-        "native-observation requires rebuild",
-      );
-    }
+  try {
+    execFileSync(
+      process.execPath,
+      [
+        "--import",
+        join(root, "node_modules/tsx/dist/loader.mjs"),
+        join(root, "scripts/development-instance.ts"),
+        ...args,
+      ],
+      { encoding: "utf8", stdio: "pipe", timeout: 10000 },
+    );
+    throw new Error("Unexpected CLI admission");
+  } catch (error) {
+    expect((error as { status: number }).status).toBe(1);
+    expect(String((error as { stderr: string }).stderr)).toContain(
+      "native-observation requires rebuild",
+    );
   }
 });

@@ -935,19 +935,28 @@ describe("bounded stop on a signal", () => {
     );
     try {
       await vi.waitFor(() => expect(f.harness.lines).toHaveLength(1));
-      const signalled = performance.now();
+      // The stop runs on a fake clock: a busy runner looks later than asked.
+      vi.useFakeTimers({
+        toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "performance"],
+      });
+      const ended = expect(running).rejects.toMatchObject({ code: "DAEMON_STOP_TIMEOUT" });
       f.harness.signals.get("SIGTERM")?.();
-      await expect(running).rejects.toMatchObject({ code: "DAEMON_STOP_TIMEOUT" });
-      const waited = performance.now() - signalled;
-      // 120 ms after the progress at 20 ms; a fixed look every 120 ms would exit at 240.
-      expect(waited).toBeGreaterThanOrEqual(120);
-      expect(waited).toBeLessThan(210);
+      // The step settles at 20 ms, so 120 ms are not over before 140; a watch
+      // that counts from the signal exits at 120.
+      await vi.advanceTimersByTimeAsync(139);
+      expect(f.exit).not.toHaveBeenCalled();
+      // It looks every 15 ms and sees the step at 30; a fixed look every
+      // 120 ms would exit at 240.
+      await vi.advanceTimersByTimeAsync(11);
+      expect(f.exit).toHaveBeenCalledTimes(1);
+      await ended;
       expect(f.errors).toHaveBeenCalledExactlyOnceWith(
         "daemon-lifecycle",
         expect.any(String),
         expect.objectContaining({ deadlineMs: 120, maxMs: 5_000, stepsSettled: 3 }),
       );
     } finally {
+      vi.useRealTimers();
       f.errors.mockRestore();
     }
   });
@@ -1143,6 +1152,69 @@ describe("a restart in place", () => {
     }
   });
 
+  describe("a restart whose new tmux server ends again while the daemon starts (#1089)", () => {
+    const restart = (failures: number) => {
+      const harness = createHarness();
+      const start = harness.deps.startEmbeddedDaemon;
+      const failure = new Error("no server running");
+      let starts = 0;
+      const running = runHeadlessDaemon(
+        {},
+        {
+          ...harness.deps,
+          delay: async () => {},
+          startEmbeddedDaemon: async (options) => {
+            const attempt = ++starts;
+            if (attempt > 1 && attempt <= failures + 1) {
+              harness.startOptions.push(options);
+              throw failure;
+            }
+            return { ...(await start(options)), tmuxAuthorityReplaced: async () => attempt === 1 };
+          },
+        },
+      );
+      return { harness, running, failure };
+    };
+
+    it("tries again on the same port", async () => {
+      const { harness, running } = restart(3);
+      await vi.waitFor(() => expect(harness.lines).toHaveLength(2), { timeout: 3_000 });
+      expect(harness.startOptions.map(({ port }) => port)).toEqual([
+        undefined,
+        4321,
+        4321,
+        4321,
+        4321,
+      ]);
+      harness.signals.get("SIGTERM")?.();
+      await expect(running).resolves.toBe("stopped");
+    });
+
+    it("does not try a first start again", async () => {
+      const harness = createHarness();
+      const start = vi.fn(async () => {
+        throw new Error("no server running");
+      });
+      await expect(
+        runHeadlessDaemon({}, { ...harness.deps, startEmbeddedDaemon: start }),
+      ).rejects.toThrow("no server running");
+      expect(start).toHaveBeenCalledTimes(1);
+    });
+
+    it("ends the process when that does not help", async () => {
+      const { harness, running, failure } = restart(Number.POSITIVE_INFINITY);
+      await expect(running).rejects.toBe(failure);
+      expect(harness.startOptions.map(({ port }) => port)).toEqual([
+        undefined,
+        4321,
+        4321,
+        4321,
+        4321,
+        undefined,
+      ]);
+    });
+  });
+
   it("does not retry a port the caller asked for", async () => {
     const harness = createHarness();
     const failure = Object.assign(new Error("listen EADDRINUSE"), { code: "EADDRINUSE" });
@@ -1329,6 +1401,80 @@ describe("supervised foreground generation handoff", () => {
       }
     },
   );
+  it.each([
+    ["its tmux server is gone", true, false],
+    ["it could not prove its tmux server", false, false],
+    ["its server is gone but it did not stop cleanly", true, true],
+  ])("hands over during the start-up check when %s", async (_what, gone, stopFails) => {
+    const intent = { source: "explicit", selector: { kind: "name", name: "zz-proof-test" } };
+    const proof = { version: 1 as const, kind: "live" as const, digest: "a".repeat(64) };
+    const h = createHarness();
+    const starts: EmbeddedDaemonOptions[] = [];
+    // A supervised stop leaves the record, whose process is still this one.
+    const record = (instanceId: string) =>
+      validState({
+        ...daemonInfo({ pid: process.pid, supervisionId: "fixture", instanceId }),
+        tmuxServerProofVersion: 1,
+      });
+    let state: CanonicalDaemonInfoState = record("00000000-0000-4000-8000-000000000000");
+    let serving = false;
+    let first: CanonicalDaemonInfoState | undefined;
+    const deps: HeadlessDaemonDependencies = {
+      ...h.deps,
+      attachabilityTimeoutMs: gone ? 60_000 : 0,
+      delay: async () => undefined,
+      serverProof: () => proof,
+      inspectCanonicalDaemonInfo: () => state,
+      isCanonicalDaemonAlive: async () => starts.length > 0,
+      probeCanonicalDaemonHealth: async () =>
+        serving && state.status === "valid"
+          ? {
+              ok: true,
+              protocolVersion: state.info.protocolVersion,
+              productVersion: state.info.productVersion,
+              uptime: 1,
+            }
+          : null,
+      probeCanonicalDaemonIdentity: async () =>
+        serving && state.status === "valid"
+          ? { ok: true, ...state.info, tmuxServerProof: starts.length === 1 ? null : proof }
+          : null,
+      startEmbeddedDaemon: async (options) => {
+        starts.push(options);
+        const n = starts.length;
+        const base = await h.deps.startEmbeddedDaemon(options);
+        const instanceId = `${n}`.repeat(8) + "-1111-4111-8111-111111111111";
+        state = record(instanceId);
+        serving = true;
+        if (n === 1) first = structuredClone(state);
+        return {
+          ...base,
+          pid: process.pid,
+          instanceId,
+          ownTmuxServerGone: () => gone && n === 1,
+          stop: async () => {
+            serving = false;
+            if (stopFails && n === 1) throw new Error("owned-stop-failed");
+          },
+        };
+      },
+    };
+    const running = runHeadlessDaemon(
+      { supervisionId: "fixture", tmuxServerIntent: intent as never },
+      deps,
+    );
+    if (stopFails) {
+      await expect(running).rejects.toThrow();
+      expect(starts).toHaveLength(1);
+      return;
+    }
+    void running.catch(() => undefined);
+    await vi.waitFor(() => expect(h.lines).toHaveLength(1), { timeout: 4_000 });
+    expect(starts).toHaveLength(2);
+    expect(starts[1]!.predecessor).toEqual(first);
+    h.signals.get("SIGTERM")?.();
+    await expect(running).resolves.toBe("stopped");
+  });
   it("missing or mismatched reservation refuses before embedded startup", async () => {
     for (const state of [
       { status: "missing" as const },
@@ -1352,6 +1498,7 @@ describe("a generation that cannot prove its own tmux server (soak o3)", () => {
     daemonProof: (generation: number, read: number) => boolean;
     clientProof?: (call: number) => boolean;
     replacedAfterReady?: (generation: number) => boolean;
+    ownServerGone?: (generation: number) => boolean;
     attachabilityTimeoutMs: number;
   }) {
     const harness = createHarness();
@@ -1396,6 +1543,7 @@ describe("a generation that cannot prove its own tmux server (soak o3)", () => {
         return {
           ...handle,
           tmuxAuthorityReplaced: async () => options.replacedAfterReady?.(current) ?? false,
+          ownTmuxServerGone: () => options.ownServerGone?.(current) ?? false,
           stop: async () => {
             events.push(`stop-${current}`);
           },
@@ -1457,5 +1605,47 @@ describe("a generation that cannot prove its own tmux server (soak o3)", () => {
     expect(h.delays).toEqual([]);
     h.harness.signals.get("SIGTERM")?.();
     await expect(running).resolves.toBe("stopped");
+  });
+
+  it("starts again at once when its server is gone, however often that happens", async () => {
+    // More often than a proof that is only missing is tried.
+    const h = proofHarness({
+      daemonProof: (generation) => generation === 7,
+      ownServerGone: (generation) => generation < 7,
+      attachabilityTimeoutMs: 60_000,
+    });
+    const running = runHeadlessDaemon({ tmuxServerIntent: intent as never }, h.deps);
+    await vi.waitFor(() => expect(h.harness.lines).toHaveLength(1), { timeout: 4_000 });
+    expect(h.starts()).toBe(7);
+    expect(h.events.filter((event) => event.startsWith("stop-"))).toHaveLength(6);
+    expect(h.delays).toEqual([250, 250, 250, 250, 250, 250]);
+    h.harness.signals.get("SIGTERM")?.();
+    await expect(running).resolves.toBe("stopped");
+  });
+
+  it("keeps waiting for a server that is slow but not gone", async () => {
+    const h = proofHarness({
+      daemonProof: (_generation, read) => read > 9,
+      ownServerGone: () => false,
+      attachabilityTimeoutMs: 10_000,
+    });
+    const running = runHeadlessDaemon({ tmuxServerIntent: intent as never }, h.deps);
+    await vi.waitFor(() => expect(h.harness.lines).toHaveLength(1), { timeout: 4_000 });
+    expect(h.starts()).toBe(1);
+    h.harness.signals.get("SIGTERM")?.();
+    await expect(running).resolves.toBe("stopped");
+  });
+
+  it("does not take another start-up failure for a server that is gone", async () => {
+    const h = proofHarness({
+      daemonProof: () => true,
+      ownServerGone: () => true,
+      attachabilityTimeoutMs: 0,
+    });
+    h.deps.probeCanonicalDaemonHealth = async () => null;
+    await expect(
+      runHeadlessDaemon({ tmuxServerIntent: intent as never }, h.deps),
+    ).rejects.toMatchObject({ code: "DAEMON_UNHEALTHY" });
+    expect(h.starts()).toBe(1);
   });
 });

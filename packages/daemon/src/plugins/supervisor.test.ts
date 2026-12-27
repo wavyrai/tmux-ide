@@ -355,10 +355,10 @@ describe("PluginSupervisor", () => {
       `coroutine.yield({ ["then"] = function() while true do end end }) ide.log.info("spinner: after")`,
     );
     writeFileSync(join(home, "init.lua"), `ide.log.info("init ran")`);
-    const s = supervisor({ heartbeatTimeoutMs: 1500, watchdogIntervalMs: 100 });
-    const started = Date.now();
+    // The heartbeat is not what is tested here: a slow machine may keep the
+    // host quiet for a second or two. A host that spins never finishes the loads.
+    const s = supervisor({ heartbeatTimeoutMs: 60_000 });
     const status = await s.start();
-    expect(Date.now() - started).toBeLessThan(5000);
     const byName = Object.fromEntries(status.plugins.map((p) => [p.name, p]));
     expect(byName.never).toMatchObject({
       state: "failed",
@@ -369,12 +369,54 @@ describe("PluginSupervisor", () => {
       error: expect.stringMatching(/E_INVALID/u),
     });
     expect(byName.init?.state).toBe("loaded");
-    // Nothing spun outside the budget: the host stays up, with no restarts.
-    await new Promise((resolve) => setTimeout(resolve, 2000));
+    // Nothing spins or waits outside the budget: the same host goes on to answer.
+    expect(await s.run("return 1")).toMatchObject({ ok: true, values: [1] });
     expect(s.status().host).toMatchObject({ running: true, restarts: 0 });
     expect(logs.map((entry) => entry.message)).toContain("init ran");
     expect(logs.some((entry) => /after/u.test(entry.message))).toBe(false);
-  }, 20_000);
+  }, 30_000);
+
+  it("shows a plugin that waits for a new host as loading, without its old error", async () => {
+    plugin("broken", `error("boom")`);
+    const s = supervisor({ restartDelayMs: () => 3_600_000 });
+    expect((await s.start()).plugins).toMatchObject([
+      { state: "failed", error: expect.stringMatching(/boom/u) },
+    ]);
+    process.kill(s.status().host.pid!, "SIGKILL");
+    await until(
+      () => s.status().host.running,
+      (running) => !running,
+    );
+    expect(s.status().plugins).toEqual([
+      { name: "broken", kind: "plugin", state: "loading", trips: 0 },
+    ]);
+  });
+
+  it("does not take time in which the daemon stood still for the host's silence", async () => {
+    plugin("fine", `ide.log.info("fine ran")`);
+    let slept = 0;
+    let looks = 0;
+    const s = supervisor({
+      watchdogIntervalMs: 20,
+      now: () => {
+        looks += 1;
+        return Date.now() + slept;
+      },
+    });
+    const { pid } = (await s.start()).host;
+    // The computer sleeps for an hour; the watchdog looks before a heartbeat comes.
+    slept = 3_600_000;
+    const woke = looks;
+    await until(
+      () => looks,
+      (count) => count > woke + 10,
+    );
+    expect(await s.run("return 1")).toMatchObject({ ok: true });
+    expect(s.status()).toMatchObject({
+      host: { running: true, pid, restarts: 0 },
+      plugins: [{ name: "fine", state: "loaded", trips: 0 }],
+    });
+  });
 
   it("does not blame a loading plugin when a stuck lua run is what the watchdog killed", async () => {
     const s = supervisor({

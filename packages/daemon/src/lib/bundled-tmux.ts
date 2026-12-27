@@ -1,3 +1,4 @@
+import { checkBundledTmuxOnce } from "./bundled-tmux-check.ts";
 import { resolveRuntimeNamespace } from "./runtime-namespace.ts";
 import { readDevelopmentBuild } from "./development-build.ts";
 import { execFileSync } from "node:child_process";
@@ -16,7 +17,10 @@ import {
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
-/** Validate a complete platform bundle before selecting it as daemon authority. */
+/**
+ * Validate a complete platform bundle before selecting it as daemon authority.
+ * Always the full check; callers that only need tmux use checkBundledTmuxOnce.
+ */
 export function validateBundledTmux(
   directory: string,
   platform = process.platform,
@@ -111,6 +115,8 @@ export function resolveBundledTmux(
   ],
   currentMacOSVersion: () => string = () =>
     execFileSync("/usr/bin/sw_vers", ["-productVersion"], { encoding: "utf8" }).trim(),
+  /** `tmux-ide doctor` passes {@link validateBundledTmux}: always the full check. */
+  check: (bundle: string) => string = (bundle) => checkBundledTmuxOnce(bundle, validateBundledTmux),
 ): string | null {
   const namespace = resolveRuntimeNamespace();
   if (namespace.development) {
@@ -118,7 +124,7 @@ export function resolveBundledTmux(
     const bundle = join(build.assets, "tmux", `${process.platform}-${process.arch}`);
     if (!existsSync(join(bundle, "manifest.json")))
       throw new Error("Development build lacks bundled tmux; rebuild with qualified native assets");
-    const executable = validateBundledTmux(bundle);
+    const executable = check(bundle);
     if (process.platform === "darwin") {
       const manifest = JSON.parse(readFileSync(join(bundle, "manifest.json"), "utf8"));
       if (!isMacOSVersionCompatible(currentMacOSVersion(), manifest.minimumMacOS))
@@ -138,7 +144,7 @@ export function resolveBundledTmux(
         `${process.platform}-${process.arch}`,
       );
       if (existsSync(join(bundle, "manifest.json"))) {
-        const executable = validateBundledTmux(bundle);
+        const executable = check(bundle);
         if (process.platform === "darwin") {
           const manifest = JSON.parse(readFileSync(join(bundle, "manifest.json"), "utf8"));
           if (!isMacOSVersionCompatible(currentMacOSVersion(), manifest.minimumMacOS)) return null;
@@ -206,7 +212,7 @@ export function bundledTmuxResourceEnvironment(
     return {};
   // Immutable bundle owners validate once; commands/resizes reuse the sealed environment.
   // In-place catalog edits after owner admission are unsupported; this is not per-command tamper detection.
-  if (validateBundledTmux(root) !== canonical)
+  if (checkBundledTmuxOnce(root, validateBundledTmux) !== canonical)
     throw new Error("Bundled terminfo executable mismatch");
   const directory = realpathSync(join(root, "share/terminfo"));
   if (!directory.startsWith(`${root}${sep}`))

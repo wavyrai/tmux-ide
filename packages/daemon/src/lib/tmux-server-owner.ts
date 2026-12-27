@@ -785,6 +785,7 @@ export async function createNativeTmuxServerOwner(options: NativeTmuxServerOwner
       return sessionRuntimeRegistry.submitAutomationIntent(operationId, intent, authority);
     },
     workspaceRegistry,
+    nativeServerIdentity,
     /** This server process and the runners fenced to it, for the daemon's chat panes. */
     tmux: { identity: nativeServerIdentity, run: generationRun, runAsync: generationRunAsync },
     interactionReceipts,
@@ -815,4 +816,5 @@ export async function createNativeTmuxServerOwner(options: NativeTmuxServerOwner
 
 export type BuiltTmuxServerOwner = Awaited<ReturnType<typeof createNativeTmuxServerOwner>>;
 /** An owner as the routes see it: without the raw runners. */
-export type NativeTmuxServerOwner = Omit<BuiltTmuxServerOwner, "tmux">;
+export type NativeTmuxServerOwner = Omit<BuiltTmuxServerOwner, "tmux" | "nativeServerIdentity"> &
+  Partial<Pick<BuiltTmuxServerOwner, "nativeServerIdentity">>;

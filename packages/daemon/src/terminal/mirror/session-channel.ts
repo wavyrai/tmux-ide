@@ -142,6 +142,7 @@ import type {
   TrustedMirrorSessionInventory,
 } from "./trusted-inventory.ts";
 import {
+  HOOKLESS_CAPTURE_OPERATION_OPTION,
   INTERNAL_READ_OPERATION_OPTION,
   registerInternalReadOperation,
   retireInternalReadOperation,
@@ -1838,14 +1839,22 @@ export class SessionChannel {
     this.beginRecovery(sub.pane, "requested", reseedReason);
   }
 
-  private retireInternalReadMarker(runtime: string, marker: string): void {
+  private retireInternalReadMarker(
+    runtime: string,
+    marker: string,
+    option = INTERNAL_READ_OPERATION_OPTION,
+  ): void {
     if (!/^%(?:0|[1-9][0-9]*)$/u.test(runtime))
       throw new TypeError("internal read cleanup requires a runtime pane id");
     retireInternalReadOperation(marker, runtime);
-    this.clearInternalReadMarkerOption(runtime, marker);
+    this.clearInternalReadMarkerOption(runtime, marker, option);
   }
 
-  private clearInternalReadMarkerOption(runtime: string, marker: string): void {
+  private clearInternalReadMarkerOption(
+    runtime: string,
+    marker: string,
+    option = INTERNAL_READ_OPERATION_OPTION,
+  ): void {
     if (!/^%(?:0|[1-9][0-9]*)$/u.test(runtime))
       throw new TypeError("internal read cleanup requires a runtime pane id");
     // Success must keep the in-memory proof redeemable by a delayed observer.
@@ -1856,8 +1865,8 @@ export class SessionChannel {
     // own reply. An empty false branch emits none and shifts the control FIFO
     // whenever the true branch runs during capture cancellation.
     this.io.commandListInline(
-      `if-shell -t ${runtime} -F "#{==:#{${INTERNAL_READ_OPERATION_OPTION}},${marker}}" ` +
-        `"set-option -pu -t ${runtime} ${INTERNAL_READ_OPERATION_OPTION}" ` +
+      `if-shell -t ${runtime} -F "#{==:#{${option}},${marker}}" ` +
+        `"set-option -pu -t ${runtime} ${option}" ` +
         `"display-message -p -t ${runtime} ''"`,
       2,
       1,
@@ -2967,7 +2976,11 @@ export class SessionChannel {
       if (recovery.atomicCollectorNonce === nonce) recovery.atomicCollectorNonce = null;
       cleanupHook();
       if (!statusObserved && !observerEmitted)
-        this.retireInternalReadMarker(pane.runtimeId, internalReadMarker);
+        this.retireInternalReadMarker(
+          pane.runtimeId,
+          internalReadMarker,
+          HOOKLESS_CAPTURE_OPERATION_OPTION,
+        );
       for (const { sub } of participants) sub.feed.abortCurrent();
       done(FAILED_RESEED_RESULT);
     };
@@ -3003,7 +3016,7 @@ export class SessionChannel {
     // of the session would freeze until the drain watch closes the channel,
     // 15 to 60 s later.
     const body =
-      `set-option -p -t ${pane.runtimeId} ${INTERNAL_READ_OPERATION_OPTION} ${internalReadMarker}` +
+      `set-option -p -t ${pane.runtimeId} ${HOOKLESS_CAPTURE_OPERATION_OPTION} ${internalReadMarker}` +
       ` ; ${sentinel("start")}` +
       ` ; capture-pane -p ${nativeCapture ? "-R" : "-e -J"} -S -${nativeCapture ? this.nativeSeedHistoryRowsFor(pane) : (this.captureHistoryRowsFor(pane) ?? "")} -t ${pane.runtimeId}` +
       ` ; ${sentinel("capture-end")}` +
@@ -3015,8 +3028,8 @@ export class SessionChannel {
       ` ; refresh-client -A ${tmuxSingleQuote(`${pane.runtimeId}:continue`)}` +
       observerCommands +
       ` ; if-shell -t ${pane.runtimeId} -F ` +
-      `"#{==:#{${INTERNAL_READ_OPERATION_OPTION}},${internalReadMarker}}" ` +
-      tmuxSingleQuote(`set-option -pu -t ${pane.runtimeId} ${INTERNAL_READ_OPERATION_OPTION}`) +
+      `"#{==:#{${HOOKLESS_CAPTURE_OPERATION_OPTION}},${internalReadMarker}}" ` +
+      tmuxSingleQuote(`set-option -pu -t ${pane.runtimeId} ${HOOKLESS_CAPTURE_OPERATION_OPTION}`) +
       ` ${tmuxSingleQuote(`${sentinel("marker-rejected")}`)}` +
       ` ; ${sentinel("status-ok")}` +
       ` ; set-option -pu -t ${pane.runtimeId} ${hookName}` +
@@ -3680,7 +3693,7 @@ export class SessionChannel {
           !floatingIds.has(pane.runtimeId),
       );
       if (
-        membership.leaves.some((leaf) => !this.panesByRuntime.has(leaf.id)) ||
+        [...leafIds, ...floatingIds].some((id) => !this.panesByRuntime.has(id)) ||
         knownPaneVanished
       ) {
         this.scheduleSync();
@@ -3735,6 +3748,11 @@ export class SessionChannel {
       }
       this.emitLayout(change.windowId);
       this.emitLayoutAuthority();
+      // A floating pane that opens takes the focus, and tmux 3.8 leaves it out
+      // of the layout: this is the only notice that names it. Without a read
+      // it stayed unknown until tmux's next sampled subscription, up to a
+      // second later.
+      if (!this.panesByRuntime.has(change.paneId)) this.scheduleSync();
       return;
     }
     if (name === "session-window-changed") {

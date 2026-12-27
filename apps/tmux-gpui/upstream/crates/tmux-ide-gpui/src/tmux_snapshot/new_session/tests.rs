@@ -207,3 +207,4 @@ fn initial_home_zero_actual_button_keyboard_and_escape(cx: &mut TestAppContext) 
 }
 
 mod local;
+mod remote;

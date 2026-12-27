@@ -613,7 +613,7 @@ function launchHostedApp(scriptPath: string, appArgs: string[]): void {
       { code: "USAGE", exitCode: 1 },
     );
   }
-  if (putAwayBinding === "absent") {
+  if (putAwayBinding !== "owned") {
     execFileSync("tmux", hostPutAwayBindingArgv(), { stdio: "ignore" });
   }
   execFileSync("tmux", hostAttachArgv(Boolean(process.env.TMUX)), { stdio: "inherit" });

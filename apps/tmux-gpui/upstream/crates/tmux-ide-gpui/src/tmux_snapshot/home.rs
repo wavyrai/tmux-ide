@@ -537,6 +537,11 @@ impl SnapshotView {
             .bg(rgb(canvas))
             .text_color(bezel.text)
             .typeset(typography::LABEL)
+            .capture_any_mouse_down(cx.listener(|view, event: &MouseDownEvent, _, cx| {
+                if event.click_count > 1 && view.creating_session() {
+                    cx.stop_propagation();
+                }
+            }))
             .children(design::ink_probe(|| "home-text".into()));
         // The status slot (#746): under the toolbar, over the filter row,
         // left-aligned with Home's title and spanning the column. A quiet

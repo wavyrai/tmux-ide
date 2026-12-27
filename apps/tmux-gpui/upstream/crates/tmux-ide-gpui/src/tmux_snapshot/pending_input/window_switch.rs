@@ -18,6 +18,10 @@ use super::*;
 /// pane commits in under 0.8 s even with 3000 lines of history per pane
 /// (conn-daemon-o, 17 Nov, p50 under load), well inside this.
 pub(super) const SWITCH_LIMIT: Duration = Duration::from_secs(3);
+/// The same when the pane left is scrolled up: the switch first waits until its
+/// place is saved, at most 3 s (`browser_native_history.rs`), and only then has
+/// [`SWITCH_LIMIT`]. One limit from the first key for both.
+pub(in crate::tmux_snapshot) const LEAVE_LIMIT: Duration = Duration::from_secs(6);
 /// The same for a session: its catalog is read before its stream is opened,
 /// each over SSH for another machine (0.7 s in all on 22 Dec 2026).
 pub(super) const OPEN_LIMIT: Duration = Duration::from_secs(5);
@@ -25,9 +29,12 @@ pub(super) const OPEN_LIMIT: Duration = Duration::from_secs(5);
 pub(in crate::tmux_snapshot) struct Hold {
     /// Begun by choosing a session.
     session: bool,
+    /// The pane left was scrolled up.
+    leaves_place: bool,
     /// The new stream takes input for the pane: `Pending::token` is its token.
     bound: bool,
-    /// A stream took input on another pane first: the keys have nowhere to go.
+    /// A stream took input on another pane first, or the chosen one is up but
+    /// scrolled up: the keys have nowhere to go.
     stray: bool,
     /// The first held key was sent: the rest go too, whatever the clock says.
     pub(super) delivering: bool,
@@ -46,6 +53,8 @@ impl Hold {
     pub(super) fn limit(&self) -> Duration {
         if self.session {
             OPEN_LIMIT
+        } else if self.leaves_place {
+            LEAVE_LIMIT
         } else {
             SWITCH_LIMIT
         }
@@ -87,6 +96,7 @@ impl Pending {
         Some(Self {
             kind: Kind::Switch(Hold {
                 session: opens_session,
+                leaves_place: view.browser_state.history_offset > 0,
                 bound: false,
                 stray: false,
                 delivering: false,
@@ -168,6 +178,7 @@ impl SnapshotView {
         let state = &self.browser_state;
         let request = state.request;
         let ready = self.terminal_input_ready();
+        let scrolled_up = state.history_offset > 0 && !state.retained_preview;
         let selected = state.selected_pane.clone();
         let targets = state.input_targets.clone();
         let Some(pending) = self.pending_input.as_mut() else {
@@ -176,7 +187,14 @@ impl SnapshotView {
         let Kind::Switch(hold) = &mut pending.kind else {
             return;
         };
-        if hold.bound || !ready || request != pending.request {
+        if hold.bound || request != pending.request {
+            return;
+        }
+        if scrolled_up && selected.as_ref() == Some(&pending.id) {
+            hold.stray = true;
+            return;
+        }
+        if !ready {
             return;
         }
         let Some(selected) = selected else {

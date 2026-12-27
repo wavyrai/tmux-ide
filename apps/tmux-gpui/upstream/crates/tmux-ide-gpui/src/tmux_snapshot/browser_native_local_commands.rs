@@ -44,6 +44,11 @@ impl Local {
                 action,
                 name,
             } => self.create_local_session(request, action, name),
+            Command::CreateRemoteSession {
+                request,
+                action,
+                name,
+            } => self.create_remote_session(request, action, name),
             Command::LocalSetup { request } => self.start_local_setup(request),
             Command::SessionTab {
                 request,
@@ -146,7 +151,8 @@ impl Local {
                     // Back at the window: try now, whatever the backoff says.
                     self.reconnect_now(self.state.request)?;
                 }
-                self.foreground = active;
+                let was = std::mem::replace(&mut self.foreground, active);
+                self.remote_session_presence(was)?;
                 if !active
                     && matches!(
                         self.stage,

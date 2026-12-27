@@ -14,7 +14,8 @@ use herdr_client::{
 };
 
 const NO_SESSIONS: &str = "No tmux sessions yet";
-const NOT_LISTED: &str = "Your new session is not in the list yet. Tmux IDE keeps looking for it.";
+pub(super) const NOT_LISTED: &str =
+    "Your new session is not in the list yet. Tmux IDE keeps looking for it.";
 /// The wait after a failed question doubles from the first to the cap.
 const RETRY_FIRST: Duration = Duration::from_secs(1);
 const RETRY_CAP: Duration = Duration::from_secs(5);
@@ -27,6 +28,8 @@ pub(super) struct Gate {
     /// A session that was created and is not listed yet: its operation, and
     /// its live session id. Ends the operation's warning once it is listed.
     awaited: Option<(uuid::Uuid, String)>,
+    /// The same for another machine, which has no proof and no question.
+    pub(super) remote: remote_first::Gate,
 }
 /// The question waits for its time and for the window to be in front.
 struct Question {
@@ -50,6 +53,7 @@ impl Gate {
     pub(super) fn server_online(&mut self) {
         *self = Self {
             awaited: self.awaited.take(),
+            remote: std::mem::take(&mut self.remote),
             ..Self::default()
         };
     }
@@ -148,6 +152,17 @@ impl Local {
         self.state.home_phase = HomePhase::Loading;
         self.state.status = "Checking local session creation".into();
         self.publish()
+    }
+    /// What a live Home says about the list it shows.
+    pub(super) fn listed_status(&self) -> &'static str {
+        let mut servers = (self.state.fleet.iter())
+            .flat_map(|fleet| &fleet.groups)
+            .flat_map(|group| &group.servers);
+        if !servers.any(|server| server.state == fleet::ServerPhase::Online) {
+            NO_SESSIONS
+        } else {
+            "Sessions ready"
+        }
     }
     fn home_live(&self) -> bool {
         self.state.surface == Surface::Home && self.state.home_phase == HomePhase::Live

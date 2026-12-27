@@ -289,6 +289,11 @@ impl SnapshotView {
         let input_ready = self.terminal_input_ready();
 
         if !input_ready {
+            if event.modifiers == Modifiers::default()
+                && self.click_chooses_pane(event.position, window, cx)
+            {
+                return;
+            }
             // A click is not dropped input. Only a verified foreground target may
             // hold later, never-dispatched typing until the new lease arrives.
             if !self.focus_click_matches_selected(event.position) {

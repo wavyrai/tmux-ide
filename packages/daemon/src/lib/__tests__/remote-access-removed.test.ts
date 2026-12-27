@@ -1,5 +1,6 @@
 /** Card #1014: a real daemon on a settings file that 2.9.32 left with remote access on. */
-import { once } from "node:events";
+import { subscribe, unsubscribe } from "node:diagnostics_channel";
+import { EventEmitter, once } from "node:events";
 import {
   chmodSync,
   existsSync,
@@ -10,7 +11,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { connect } from "node:net";
+import { connect, type Socket } from "node:net";
 import { networkInterfaces, tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -74,16 +75,29 @@ async function startOn(settings: string): Promise<EmbeddedDaemonHandle> {
   return daemon;
 }
 
+/**
+ * Whether the daemon, which runs in this process, takes a connection to
+ * `host`. That something answers there is not enough: a program that listens
+ * on every address can hold the same port number beside a loopback listener.
+ */
 async function reachable(host: string, port: number): Promise<boolean> {
-  const socket = connect({ host, port, timeout: 2_000 });
+  const accepted: (number | undefined)[] = [];
+  const arrived = new EventEmitter();
+  const onAccept = (message: unknown) => {
+    accepted.push((message as { socket: Socket }).socket.remotePort);
+    arrived.emit("one");
+  };
+  subscribe("net.server.socket", onAccept);
+  const socket = connect({ host, port });
   try {
-    return await Promise.race([
-      once(socket, "connect").then(() => true),
-      once(socket, "timeout").then(() => false),
-    ]);
+    const signal = AbortSignal.timeout(2_000);
+    await once(socket, "connect", { signal });
+    while (!accepted.includes(socket.localPort)) await once(arrived, "one", { signal });
+    return true;
   } catch {
     return false;
   } finally {
+    unsubscribe("net.server.socket", onAccept);
     socket.destroy();
   }
 }

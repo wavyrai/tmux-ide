@@ -4,10 +4,14 @@ use crate::search_input::SearchInput;
 use crate::tmux_snapshot::design::Notes as _;
 use gpui::{prelude::*, *};
 
+mod remote;
+
 enum Target {
     CurrentScoped,
     LocalServer(browser::fleet::SelectedServer),
     LocalDaemon(String),
+    /// The first session on the machine Home shows, by its offer.
+    Remote(String),
 }
 pub(super) struct Dialog {
     request: u64,
@@ -20,7 +24,7 @@ pub(super) struct Queued {
     request: u64,
     /// The creation state's revision when it was sent.
     revision: u64,
-    /// The first local session's offer that it used.
+    /// The first session's offer that it used, on this Mac or another machine.
     offer: Option<String>,
 }
 impl Queued {
@@ -34,7 +38,11 @@ impl Queued {
                         && state
                             .local_session_create
                             .as_ref()
-                            .is_none_or(|c| &c.action != action))
+                            .is_none_or(|c| &c.action != action)
+                        && state.remote_session.as_ref().is_none_or(|remote| {
+                            use browser::remote_session::Next;
+                            !matches!(&remote.next, Some(Next::New { action: now } | Next::Again { action: now }) if now == action)
+                        }))
             }
             None => state.create_session.as_ref().is_some_and(|state| {
                 state.revision > self.revision && state.phase != browser::CreatePhase::Pending
@@ -91,6 +99,13 @@ impl SnapshotView {
             });
         self.begin_session_dialog(request, target, window, cx);
     }
+    /// A new session was asked for and there is no answer yet. The form is
+    /// gone and what was below it moved up, so the second half of a double
+    /// click must not press what is there now.
+    pub(super) fn creating_session(&self) -> bool {
+        self.new_session_queued.is_some()
+            || (self.browser_state.remote_session.as_ref()).is_some_and(|remote| remote.busy)
+    }
     fn begin_session_dialog(
         &mut self,
         request: u64,
@@ -138,6 +153,8 @@ impl SnapshotView {
                     && !self.can_create_session())
                 || (matches!(dialog.local_target, Target::LocalDaemon(_))
                     && (!self.can_create_session() || !self.local_dialog_ready(dialog)))
+                || (matches!(dialog.local_target, Target::Remote(_))
+                    && !self.local_dialog_ready(dialog))
         }) {
             self.new_session = None;
             cx.notify();
@@ -157,7 +174,8 @@ impl SnapshotView {
         if dialog.input.read(cx).is_composing() {
             return;
         }
-        if !self.can_create_session() || !self.local_dialog_ready(dialog) {
+        let remote = matches!(dialog.local_target, Target::Remote(_));
+        if (!remote && !self.can_create_session()) || !self.local_dialog_ready(dialog) {
             if let Some(dialog) = &mut self.new_session {
                 dialog.error =
                     Some("Local server is not ready — wait for connection or cancel and retry.");
@@ -179,7 +197,7 @@ impl SnapshotView {
             .as_ref()
             .map_or(0, |state| state.revision);
         let offer = match &dialog.local_target {
-            Target::LocalDaemon(action) => Some(action.clone()),
+            Target::LocalDaemon(action) | Target::Remote(action) => Some(action.clone()),
             _ => None,
         };
         let command = match &dialog.local_target {
@@ -187,6 +205,11 @@ impl SnapshotView {
                 request,
                 action: action.clone(),
                 name,
+            },
+            Target::Remote(action) => browser::Command::CreateRemoteSession {
+                request,
+                action: action.clone(),
+                name: Some(name),
             },
             _ => browser::Command::CreateSession { request, name },
         };
@@ -272,6 +295,7 @@ impl SnapshotView {
     fn local_dialog_ready(&self, dialog: &Dialog) -> bool {
         match &dialog.local_target {
             Target::CurrentScoped => true,
+            Target::Remote(action) => self.remote_offered(action),
             Target::LocalDaemon(action) => self
                 .browser_state
                 .local_session_create
@@ -382,6 +406,7 @@ impl SnapshotView {
         if target.is_none()
             && self.new_session.is_none()
             && self.browser_state.create_session.is_none()
+            && self.browser_state.remote_session.is_none()
             && self.new_session_queued.is_none()
         {
             return None;
@@ -417,13 +442,15 @@ impl SnapshotView {
                 body.p(px(crate::lattice::INSET))
                     .w_full()
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .child(if !matches!(dialog.local_target, Target::CurrentScoped) {
-                        "New local session"
-                    } else {
-                        "New session"
+                    .child(match &dialog.local_target {
+                        Target::CurrentScoped => SharedString::from("New session"),
+                        Target::Remote(_) => {
+                            remote::title(self.remote_machine().unwrap_or_default()).into()
+                        }
+                        _ => "New local session".into(),
                     })
                     .children(match &dialog.local_target {
-                        Target::CurrentScoped => None,
+                        Target::CurrentScoped | Target::Remote(_) => None,
                         Target::LocalDaemon(_) => Some(
                             div()
                                 .text_color(rgb(self.theme().muted))
@@ -483,6 +510,8 @@ impl SnapshotView {
                                 )),
                             ),
                     );
+        } else if let Some(controls) = self.remote_session_controls(cx) {
+            body = body.child(controls);
         } else if self.can_create_session() && self.browser_state.create_session.is_some() {
             body = body.child(
                 controls::action_button(

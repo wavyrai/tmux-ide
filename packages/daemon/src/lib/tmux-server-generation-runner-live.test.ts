@@ -33,7 +33,10 @@ it.skipIf(spawnSync("tmux", ["-V"], { stdio: "ignore" }).status !== 0)(
       native(["new-session", "-d", "-s", "shared", "sleep 300"]);
       writeFileSync(
         wrapper,
-        `#!/bin/sh\nif [ -f ${shellEscape(marker)} ]; then\nrm ${shellEscape(marker)}\n${shellEscape(executable)} -S ${shellEscape(socket)} kill-server\n${shellEscape(executable)} -S ${shellEscape(socket)} -f /dev/null new-session -d -s shared -n replacement 'sleep 300'\nfi\nexec ${shellEscape(executable)} "$@"\n`,
+        // The old server is gone before the new one starts: `kill-server` returns
+        // earlier, and a session made meanwhile can be made on the old server
+        // and end with it.
+        `#!/bin/sh\nif [ -f ${shellEscape(marker)} ]; then\nrm ${shellEscape(marker)}\nold=$(${shellEscape(executable)} -S ${shellEscape(socket)} display-message -p '#{pid}')\n${shellEscape(executable)} -S ${shellEscape(socket)} kill-server\nwhile kill -0 "$old" 2>/dev/null; do sleep 0.01; done\n${shellEscape(executable)} -S ${shellEscape(socket)} -f /dev/null new-session -d -s shared -n replacement 'sleep 300'\nfi\nexec ${shellEscape(executable)} "$@"\n`,
         { mode: 0o700 },
       );
       const authority = {

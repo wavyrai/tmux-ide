@@ -140,6 +140,7 @@ fn browser_fixture(
         input_geometry: None,
         input_cell_width: None,
         painted_focus: None,
+        painted_layout: None,
         painted_frame: None,
         pointer: Default::default(),
         selection: None,

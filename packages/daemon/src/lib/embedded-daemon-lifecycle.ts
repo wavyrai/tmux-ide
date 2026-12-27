@@ -82,6 +82,7 @@ export async function startOwnedEmbeddedDaemon(
       return current.localBypassToken;
     },
     tmuxAuthorityReplaced: () => current.tmuxAuthorityReplaced?.() ?? Promise.resolve(false),
+    ownTmuxServerGone: () => current.ownTmuxServerGone?.() ?? false,
     compatibilityTerminalAttachmentRuntimeConstructed: () =>
       current.compatibilityTerminalAttachmentRuntimeConstructed(),
     stopDiagnostics: () =>

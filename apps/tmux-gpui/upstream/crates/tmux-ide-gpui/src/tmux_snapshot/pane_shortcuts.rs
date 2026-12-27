@@ -93,7 +93,7 @@ impl SnapshotView {
     ) {
         if self.browser_state.surface != browser::Surface::Workspace
             || !self.presence.ready()
-            || !self.browser_state.input_ready
+            || !(self.browser_state.input_ready || self.pane_choice_ready())
             || self.browser_state.retained_preview
         {
             return;

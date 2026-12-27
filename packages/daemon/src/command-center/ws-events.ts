@@ -22,12 +22,13 @@ import {
   type DaemonFleetFactsObserverOptions,
   type DaemonFleetFactsObserverDiagnostic,
 } from "./daemon-fleet-facts-observer.ts";
+import {
+  createTmuxServerPresence,
+  type TmuxServerPresenceOptions,
+} from "./tmux-server-presence.ts";
 import { agentIdForPaneStamp } from "./resources/application-shell.ts";
 import { projectRegistryEmitter } from "../lib/project-registry.ts";
-import {
-  getDefaultWorkspaceRegistry,
-  isTmuxServerUnavailableError,
-} from "../lib/workspace-registry.ts";
+import { getDefaultWorkspaceRegistry } from "../lib/workspace-registry.ts";
 import {
   DaemonEventClientFrameSchemaZ,
   DaemonEventResourceChangedFrameSchemaZ,
@@ -598,10 +599,12 @@ export function setFleetFactsObserverDiagnostics(
 /** Pin fleet invalidations to the same tmux authority as catalog HTTP reads. */
 export function setFleetFactsTmuxRunner(
   runTmux: ((args: readonly string[], signal?: AbortSignal) => string | Promise<string>) | null,
+  server?: TmuxServerPresenceOptions,
 ): void {
   stopFleetFactsObserver();
+  const presence = createTmuxServerPresence(server);
   const readers = runTmux
-    ? createSharedFleetFactsReaders(runTmux, isTmuxServerUnavailableError)
+    ? createSharedFleetFactsReaders(presence.observe(runTmux), presence.absent)
     : null;
   sessionCompositionReaderOverride = readers?.readSessions ?? null;
   agentStateReaderOverride = readers?.readAgents ?? null;

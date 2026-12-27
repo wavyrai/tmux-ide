@@ -2306,6 +2306,7 @@ describe("PaneStreamAdmissionCoordinator", () => {
     });
     expect(socket.closed).toBeNull();
 
+    const unverifiedLog = vi.spyOn(logger, "info").mockImplementation(() => {});
     h.submitIntent.mockRejectedValueOnce(
       new SessionRuntimeIntentError("rejected", "internal detail", {
         cause: new WorkspaceMultiplexerError("mutation_unverified"),
@@ -2326,10 +2327,51 @@ describe("PaneStreamAdmissionCoordinator", () => {
     expect(socket.framesOfType("semantic-intent-ack")[4]).toMatchObject({
       outcome: {
         status: "rejected",
-        code: "mutation_unverified",
+        code: "intent-timed-out",
         message: "Mutation outcome is uncertain; do not retry with a new operation ID.",
       },
     });
+    expect(unverifiedLog.mock.calls.filter(([, message]) => message === "intent rejected")).toEqual(
+      [
+        [
+          "pane-stream",
+          "intent rejected",
+          expect.objectContaining({ code: "intent-timed-out", reason: "mutation_unverified" }),
+        ],
+      ],
+    );
+    unverifiedLog.mockRestore();
+
+    // A selection that is known not to have worked keeps its own code.
+    for (const [index, reason] of [
+      "pane_identity_changed_before_select",
+      "pane_not_active",
+    ].entries()) {
+      h.submitIntent.mockRejectedValueOnce(
+        new SessionRuntimeIntentError("rejected", "", {
+          cause: new WorkspaceMultiplexerError("mutation_unverified", { reason }),
+        }),
+      );
+      socket.message({
+        type: "semantic-intent",
+        operationId: `00000000-0000-4000-8000-00000000007${index}`,
+        intent: {
+          verb: "workspace.pane.select",
+          workspaceName: "workspace.alpha",
+          semanticPaneId: "pane.editor",
+        },
+      });
+      await vi.waitFor(() =>
+        expect(socket.framesOfType("semantic-intent-ack")).toHaveLength(6 + index),
+      );
+      expect(socket.framesOfType("semantic-intent-ack")[5 + index]).toMatchObject({
+        outcome: { status: "rejected", code: reason },
+      });
+    }
+
+    // Apps close the whole connection on an answer that the contract doesn't allow.
+    for (const frame of socket.framesOfType("semantic-intent-ack"))
+      expect(PaneStreamServerFrameSchemaZ.safeParse(frame).error).toBeUndefined();
 
     // Terminal input stays FIFO and byte-exact across named keys and bracketed
     // paste while both daemon transport edges retain the originating trace.

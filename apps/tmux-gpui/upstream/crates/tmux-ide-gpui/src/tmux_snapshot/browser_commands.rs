@@ -274,6 +274,14 @@ pub(in crate::tmux_snapshot) enum Command {
         action: String,
         name: String,
     },
+    /// The first session on the machine that Home shows, or without a name
+    /// the last such request once more.
+    #[serde(rename = "create-remote-session")]
+    CreateRemoteSession {
+        request: u64,
+        action: String,
+        name: Option<String>,
+    },
     #[serde(rename = "create-session")]
     CreateSession {
         request: u64,

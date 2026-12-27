@@ -10,6 +10,8 @@ pub(super) mod local_session;
 pub(super) mod local_setup;
 #[path = "browser_machines.rs"]
 pub(super) mod machines;
+#[path = "browser_remote_session.rs"]
+pub(super) mod remote_session;
 use super::display_frame::DisplayFrame;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -196,6 +198,7 @@ pub(super) struct State {
     /// guide.
     pub service: local_setup::ServiceSeen,
     pub local_session_create: Option<local_session::Capability>,
+    pub remote_session: Option<remote_session::RemoteSession>,
     pub machines: Option<machines::Registry>,
     pub fleet: Option<fleet::Fleet>,
     pub selected_server: Option<fleet::SelectedServer>,
@@ -706,6 +709,7 @@ impl Reader {
             local_setup: p.local_setup,
             service: Default::default(),
             local_session_create: p.local_session_create,
+            remote_session: None,
             machines: p.machines,
             fleet: p.fleet,
             selected_server: p.selected_server,

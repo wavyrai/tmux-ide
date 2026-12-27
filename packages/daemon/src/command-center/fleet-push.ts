@@ -22,12 +22,12 @@ import {
 } from "@tmux-ide/contracts";
 import type { NativeTmuxServerOwner } from "../lib/tmux-server-owner.ts";
 import type { SessionFavicon } from "../lib/session-favicon.ts";
-import { isTmuxServerUnavailableError } from "../lib/workspace-registry.ts";
 import {
   DaemonFleetFactsObserver,
   createSharedFleetFactsReaders,
   type DaemonFleetFactsObserverOptions,
 } from "./daemon-fleet-facts-observer.ts";
+import { createTmuxServerPresence } from "./tmux-server-presence.ts";
 import {
   projectTmuxServerSessionRows,
   readTmuxServerApplicationShell,
@@ -62,7 +62,11 @@ export function faviconDigest(favicon: { readonly mime: string; readonly data: s
 
 export type FleetPushOwner = Pick<
   NativeTmuxServerOwner,
-  "catalog" | "workspaceRegistry" | "terminalInventoryRuntime" | "readFleetFacts"
+  | "catalog"
+  | "workspaceRegistry"
+  | "terminalInventoryRuntime"
+  | "readFleetFacts"
+  | "nativeServerIdentity"
 >;
 
 export interface FleetPushOwners {
@@ -275,9 +279,16 @@ export class ServerFleetObserverPool {
   }
 
   #create(source: FleetPushSource, scope: TmuxServerScope): DaemonFleetFactsObserver {
+    let server: FleetPushOwner["nativeServerIdentity"];
+    try {
+      server = source.owners.current(scope).nativeServerIdentity;
+    } catch {
+      // It ended meanwhile; its observer stops at the next reconcile.
+    }
+    const presence = createTmuxServerPresence({ server: () => server });
     const readers = createSharedFleetFactsReaders(
-      (_args, signal) => source.owners.current(scope).readFleetFacts(signal),
-      isTmuxServerUnavailableError,
+      presence.observe((_args, signal) => source.owners.current(scope).readFleetFacts(signal)),
+      presence.absent,
     );
     // Sessions, topology and adoption can all change in one read: one change.
     let queued = false;

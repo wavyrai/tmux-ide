@@ -893,6 +893,11 @@ mod owner {
     const CLIENT: &str = "127.0.0.1:52000";
     const LISTENER: &str = "127.0.0.1:3000";
 
+    /// For the tests of an answer, which wait for it: macOS checks a freshly
+    /// written script at its first start, for seconds on a busy machine. The
+    /// deadline has its own test.
+    const ANSWERS: std::time::Duration = std::time::Duration::from_secs(3600);
+
     fn ask(program: std::path::PathBuf, deadline: std::time::Duration) -> bool {
         LsofPeerOwner::with(program, deadline).is_own(addr(CLIENT), addr(LISTENER))
     }
@@ -902,19 +907,19 @@ mod owner {
         let uid = LsofPeerOwner::default().uid();
         let line = |uid: u32| format!("p1\nu{uid}\nf9\nn{CLIENT}->{LISTENER}\n");
         let (_own, own) = fake_lsof(&line(uid), 0, 0);
-        assert!(ask(own, std::time::Duration::from_secs(3)));
+        assert!(ask(own, ANSWERS));
         let (_other, other) = fake_lsof(&line(uid + 1), 0, 0);
-        assert!(!ask(other, std::time::Duration::from_secs(3)));
+        assert!(!ask(other, ANSWERS));
     }
 
     #[test]
     fn an_lsof_that_is_missing_or_fails_refuses() {
         let missing = std::path::PathBuf::from("/nonexistent/lsof");
-        assert!(!ask(missing, std::time::Duration::from_secs(3)));
+        assert!(!ask(missing, ANSWERS));
         // Exit 1, even with this user's line on stdout: not trusted.
         let uid = LsofPeerOwner::default().uid();
         let (_failed, failed) = fake_lsof(&format!("p1\nu{uid}\nn{CLIENT}->{LISTENER}\n"), 1, 0);
-        assert!(!ask(failed, std::time::Duration::from_secs(3)));
+        assert!(!ask(failed, ANSWERS));
     }
 
     #[test]

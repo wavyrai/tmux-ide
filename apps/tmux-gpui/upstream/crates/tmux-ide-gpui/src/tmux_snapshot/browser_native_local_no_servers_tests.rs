@@ -27,6 +27,10 @@ struct Daemon {
 }
 impl Daemon {
     fn start() -> Self {
+        Self::of_version(false)
+    }
+    /// `acknowledges`: also without a tmux server, as after 2.9.33 (#1085).
+    fn of_version(acknowledges: bool) -> Self {
         let dir = tempfile::tempdir().unwrap();
         std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -64,7 +68,7 @@ impl Daemon {
                     (identity.clone(), proof.to_string(), machines.to_string());
                 let (wrote, listed, there) = (wrote.clone(), listed.clone(), there.clone());
                 std::thread::spawn(move || {
-                    connection(socket, &identity, &there, |method, path| {
+                    connection(socket, &identity, &there, acknowledges, |method, path| {
                         if method != "GET" {
                             wrote.fetch_add(1, Ordering::SeqCst);
                         }
@@ -122,12 +126,13 @@ impl Daemon {
 }
 /// One connection: requests answered by `answer`, or the events socket. A
 /// real daemon without a tmux server says hello there and never acknowledges
-/// what the app asked for (2.9.33). With one it does, and says when its
-/// sessions change.
+/// what the app asked for (2.9.33), until one starts: then it says so first.
+/// With one it does, and says when its sessions change.
 fn connection(
     mut socket: TcpStream,
     identity: &serde_json::Value,
     online: &AtomicU64,
+    acknowledges: bool,
     answer: impl Fn(&str, &str) -> Option<String>,
 ) {
     socket.set_nonblocking(false).unwrap();
@@ -145,13 +150,15 @@ fn connection(
             let hello = serde_json::json!({"type": "hello", "daemon": identity, "sessions": [], "eventSequence": 0});
             let _ = events.send(tungstenite::Message::Text(hello.to_string().into()));
             let mut known = online.load(Ordering::SeqCst);
-            if known == 0 {
-                std::thread::sleep(Duration::from_secs(60));
-                return;
-            }
             let _ = events.read();
-            let ack = serde_json::json!({"type": "resource.interests-ack", "interestRevision": 1, "sequence": 0, "unavailableInterests": []});
-            let _ = events.send(tungstenite::Message::Text(ack.to_string().into()));
+            let acknowledge = |events: &mut tungstenite::WebSocket<TcpStream>, sequence: u64| {
+                let ack = serde_json::json!({"type": "resource.interests-ack", "interestRevision": 1, "sequence": sequence, "unavailableInterests": []});
+                let _ = events.send(tungstenite::Message::Text(ack.to_string().into()));
+            };
+            let mut acknowledged = acknowledges || known > 0;
+            if acknowledged {
+                acknowledge(&mut events, 0);
+            }
             let mut sequence = 0;
             let end = Instant::now() + Duration::from_secs(60);
             while Instant::now() < end {
@@ -160,6 +167,9 @@ fn connection(
                     sequence += 1;
                     let change = serde_json::json!({"type": "resource.changed", "sequence": sequence, "resource": "fleet-catalog", "workspaceName": null, "revision": sequence, "causeOperationId": null});
                     let _ = events.send(tungstenite::Message::Text(change.to_string().into()));
+                    if !std::mem::replace(&mut acknowledged, true) {
+                        acknowledge(&mut events, sequence);
+                    }
                 }
                 std::thread::sleep(Duration::from_millis(10));
             }
@@ -579,7 +589,7 @@ fn the_guide_of_a_stopped_home_says_what_this_macs_service_did() {
         .unwrap();
     local.machine_id = "remote".into();
     no_servers(&mut local);
-    assert_eq!(local.state.home_phase, HomePhase::Unavailable);
+    assert_eq!(local.state.home_phase, HomePhase::Live);
     assert_eq!(guide(&events), ["Installed", "Running"]);
 }
 
@@ -721,6 +731,82 @@ fn a_window_that_stays_in_the_background_hears_of_every_session() {
         }
         owner.shutdown().unwrap();
     }
+}
+/// #1095: another machine without a tmux server is connected and shows an
+/// empty list, with nothing of this Mac offered for it. Its first session
+/// appears by itself, by the events lane: the timed reads are far apart by
+/// then. With a daemon that acknowledges the lane and with one that does not.
+#[test]
+fn another_machine_without_a_tmux_server_is_connected_and_shows_its_first_session() {
+    for (acknowledges, active) in [(false, true), (true, true), (false, false)] {
+        let daemon = Daemon::of_version(acknowledges);
+        let (bridge, owner) = start_source(
+            CatalogSource::Local(daemon.record()),
+            None,
+            "native-ssh".into(),
+            "Build".into(),
+            Default::default(),
+        )
+        .unwrap();
+        let mut window = Window {
+            bridge,
+            revision: 0,
+        };
+        window.focus(active);
+        let state = window.until("connected", 10, empty);
+        assert_eq!(state.status, "No tmux sessions yet");
+        let group = &state.fleet.as_ref().unwrap().groups[0];
+        assert_eq!(group.state.label(), "Connected");
+        // Past the wait for an acknowledgement and the first timed reads,
+        // which are due after 5 and 15 s.
+        window.stays(18);
+        // A read lists the servers twice: at the start, when the lane settled,
+        // and those two.
+        let listed = daemon.lists.load(Ordering::SeqCst);
+        assert!(listed <= 8, "listed {listed} times");
+        for count in 1..=2 {
+            daemon.online.store(count, Ordering::SeqCst);
+            window.until(&format!("session {count}, {acknowledges}"), 4, |state| {
+                state.home_phase == HomePhase::Live
+                    && state.sessions.len() as u64 == count
+                    && state.status == "Sessions ready"
+            });
+            window.stays(1);
+        }
+        assert_eq!(daemon.writes.load(Ordering::SeqCst), 0);
+        owner.shutdown().unwrap();
+    }
+}
+/// #1095: the connection to such a machine drops and comes back: its list is
+/// still an empty one.
+#[test]
+fn another_machine_without_a_tmux_server_says_so_after_a_reconnect() {
+    let (mut local, _events) = fixture();
+    local.machine_id = "remote".into();
+    no_servers(&mut local);
+    local.stage = None;
+    let lost = herdr_client::tmux_daemon::CatalogWatchError::Closed;
+    local
+        .home_catalog_failed(DaemonError::CatalogWatch(Box::new(lost)))
+        .unwrap();
+    assert!(local.home.active());
+    assert_ne!(local.state.status, "No tmux sessions yet");
+    local.home_resumed().unwrap();
+    assert!(!local.home.active());
+    assert_eq!(local.state.home_phase, HomePhase::Live);
+    assert_eq!(local.state.status, "No tmux sessions yet");
+}
+/// #1095: a list that cannot be read is not an empty one.
+#[test]
+fn another_machine_whose_list_failed_is_not_shown_as_empty() {
+    let (mut local, _events) = fixture();
+    local.machine_id = "remote".into();
+    local.state.home_phase = HomePhase::Loading;
+    local
+        .stage_failed(Stage::Servers, &DaemonError::RequestStatus(500))
+        .unwrap();
+    assert_ne!(local.state.home_phase, HomePhase::Live);
+    assert_ne!(local.state.status, "No tmux sessions yet");
 }
 /// The same journey on a real daemon. Runs only on the private tmux server of its
 /// harness (`native-home-requests-smoke.mjs`, SMOKE_TEST, SMOKE_NO_TMUX=1).

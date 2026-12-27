@@ -470,14 +470,16 @@ function cancelTerminalRecovery() {
   terminalRecovery.cancel();
   recoveryTarget = null;
 }
-function recoverTerminal(reason: string) {
+/** Whether a recovery runs: a route without a saved target has none. */
+function recoverTerminal(reason: string): boolean {
   if (!recoveryTarget || recoveryTarget.request !== request || stopped || surface !== "workspace")
-    return;
+    return false;
   // Fixed stage only, no host identifiers, credentials or terminal content.
   process.stderr.write(`TMUX_GPUI_RECOVERY ${reason}\n`);
   status = "Reconnecting terminal";
   terminalRecovery.start();
   publish();
+  return true;
 }
 let retainedPreviewTimer: ReturnType<typeof setTimeout> | undefined;
 function frameProof(key: string): string | null {
@@ -1449,7 +1451,12 @@ async function command(value: unknown) {
         acceptsNativeInterrupted(currentDirectScope, value, presenceRevision)
       ) {
         nativeReady = null;
-        recoverTerminal("native-connection-interrupted");
+        // The app shows the last status published here: "Live" would replace its
+        // own notice over a pane that is gone, and stay.
+        if (!recoverTerminal("native-connection-interrupted")) {
+          status = "Terminal connection interrupted — refresh";
+          publish();
+        }
       }
       return;
     }

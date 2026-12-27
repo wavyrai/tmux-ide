@@ -303,6 +303,8 @@ mod reconnect_hold;
 mod reconnect_hold_bounds;
 #[path = "input_interruption_tests/reveal_hold.rs"]
 mod reveal_hold;
+#[path = "input_interruption_tests/scrolled_switch.rs"]
+mod scrolled_switch;
 #[path = "input_interruption_tests/split_hold.rs"]
 mod split_hold;
 #[path = "input_interruption_tests/uncertain_pointer.rs"]

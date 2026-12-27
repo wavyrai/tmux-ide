@@ -1,5 +1,5 @@
 #![allow(clippy::unwrap_used)]
-use super::super::tests::{Answer, answering_fixture};
+use super::super::tests::{Answer, Meeting, answering_fixture};
 use super::*;
 use crate::tmux_ssh::RemoteTransport;
 use std::{
@@ -109,27 +109,19 @@ fn a_wake_probe_replaces_a_route_only_on_a_failure_or_two_misses() {
 }
 
 /// The routes are probed side by side, so a slow machine does not hold up
-/// the others: two routes that each miss twice take two misses together.
+/// the others: each route here answers only once the other was asked too. One
+/// at a time, the first would never answer and be replaced.
 #[test]
 fn a_wake_probe_probes_every_route_side_by_side() {
-    let miss = Duration::from_millis(500);
-    let slow = Duration::from_secs(3);
+    let meeting = Meeting::of(2);
     let routes = [
-        route(Answer::After(Duration::ZERO)),
-        route(Answer::After(slow)),
-        route(Answer::After(slow)),
+        route(Answer::Together(meeting)),
+        route(Answer::Together(meeting)),
     ];
-    let started = Instant::now();
-    assert_eq!(
-        probe_each(&routes, miss),
-        [Probed::Kept, Probed::Replaced, Probed::Replaced]
-    );
-    assert!(
-        started.elapsed() < miss * 3,
-        "one route at a time: {:?}",
-        started.elapsed()
-    );
-    end(&routes[0]);
+    assert_eq!(probe_each(&routes, MISS), [Probed::Kept, Probed::Kept]);
+    for route in &routes {
+        end(route);
+    }
 }
 
 /// A route replaced while its wake probe ran (a discovery found it dead and

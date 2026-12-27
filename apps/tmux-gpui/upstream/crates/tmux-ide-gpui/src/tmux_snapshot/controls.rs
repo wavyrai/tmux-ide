@@ -108,6 +108,18 @@ pub(super) fn action_button_on(
     style: ButtonStyle,
     bezel: &bezel_theme::Theme,
 ) -> Stateful<Div> {
+    worded_button(id, label.map(Into::into), hint.into(), icon, style, bezel)
+}
+
+/// [`action_button_on`] with words made at run time, such as a machine's name.
+pub(super) fn worded_button(
+    id: &'static str,
+    label: Option<SharedString>,
+    hint: SharedString,
+    icon: Icon,
+    style: ButtonStyle,
+    bezel: &bezel_theme::Theme,
+) -> Stateful<Div> {
     use bezel_ui::widgets::ButtonStyle as BezelStyle;
     let asset = bezel_ui::icons::Icon::asset(icon.path());
     let base = match style {
@@ -165,15 +177,15 @@ pub(super) fn text_button(
         ButtonStyle::Destructive => solid(bezel.danger_strong, white()),
         _ => bezel.ghost(id),
     };
-    framed(base, id, Some(label), hint, style)
+    framed(base, id, Some(label.into()), hint.into(), style)
 }
 
 /// The size, corners, label and tooltip every button shares.
 fn framed(
     base: Stateful<Div>,
     id: &'static str,
-    label: Option<&'static str>,
-    hint: &'static str,
+    label: Option<SharedString>,
+    hint: SharedString,
     style: ButtonStyle,
 ) -> Stateful<Div> {
     let height = if label.is_some() {
@@ -187,7 +199,7 @@ fn framed(
         .border_1()
         .border_color(transparent_black())
         .accessibility_id(id)
-        .aria_label(label.unwrap_or(hint))
+        .aria_label(label.clone().unwrap_or_else(|| hint.clone()))
         .debug_selector(move || id.to_owned())
         .h(px(height))
         .min_w(px(height))
@@ -215,14 +227,15 @@ fn framed(
                 .children(super::design::ink_probe(move || format!("control-{id}")))
         }))
         .tooltip(move |_, cx| {
-            let (words, key) = split_key(hint);
-            super::glass_ink::tooltip(words, key.map(Into::into), cx)
+            let (words, key) = split_key(&hint);
+            let (words, key) = (words.to_owned(), key.map(|key| key.to_owned().into()));
+            super::glass_ink::tooltip(words, key, cx)
         })
 }
 
 /// "Home · F1" as a tooltip shows it, the key apart from the words. A screen
 /// reader gets both as they are written.
-fn split_key(hint: &'static str) -> (&'static str, Option<&'static str>) {
+fn split_key(hint: &str) -> (&str, Option<&str>) {
     match hint.rsplit_once(" · ") {
         Some((words, key))
             if key

@@ -204,16 +204,46 @@ const SEMANTIC_BACKEND_REFUSALS = new Set([
   "pane_not_active",
 ]);
 
+type SemanticIntentRefusalCode = Extract<
+  Extract<PaneStreamServerFrame, { type: "semantic-intent-ack" }>["outcome"],
+  { status: "rejected" }
+>["code"];
+
+/** An app closes the whole connection on a code that isn't in the contract. */
+const SEMANTIC_INTENT_REFUSAL_CODES: ReadonlySet<string> = new Set([
+  "controller-conflict",
+  "controller-target-unavailable",
+  "stale-controller-lease",
+  "invalid-client-capability",
+  "invalid-source-pane-binding",
+  "intent-session-mismatch",
+  "intent-rejected",
+  "intent-timed-out",
+  "pane_inventory_not_ready",
+  "pane_identity_changed_before_select",
+  "pane_not_active",
+  "stream-unavailable",
+] satisfies SemanticIntentRefusalCode[]);
+
+function semanticIntentRefusalCode(reason: string): SemanticIntentRefusalCode {
+  // Apps don't know this reason. After a time-out they don't know the outcome
+  // either, and that is what they must take from it.
+  if (reason === "mutation_unverified") return "intent-timed-out";
+  return SEMANTIC_INTENT_REFUSAL_CODES.has(reason)
+    ? (reason as SemanticIntentRefusalCode)
+    : "stream-unavailable";
+}
+
 function semanticBackendRefusal(error: unknown): string | null {
   let candidate = error;
   for (let depth = 0; depth < 3; depth += 1) {
     if (!candidate || typeof candidate !== "object") return null;
-    if ("code" in candidate && candidate.code === "mutation_unverified")
-      return "mutation_unverified";
     const context = "context" in candidate ? candidate.context : null;
     const reason =
       context && typeof context === "object" && "reason" in context ? context.reason : null;
     if (typeof reason === "string" && SEMANTIC_BACKEND_REFUSALS.has(reason)) return reason;
+    if ("code" in candidate && candidate.code === "mutation_unverified")
+      return "mutation_unverified";
     candidate = "cause" in candidate ? candidate.cause : null;
   }
   return null;
@@ -4324,22 +4354,7 @@ export class PaneStreamLiveConnection {
             : error && typeof error === "object" && "outcome" in error
               ? `intent-${String(error.outcome)}`
               : "stream-unavailable");
-        const code = [
-          "controller-conflict",
-          "controller-target-unavailable",
-          "stale-controller-lease",
-          "invalid-client-capability",
-          "invalid-source-pane-binding",
-          "intent-session-mismatch",
-          "intent-rejected",
-          "intent-timed-out",
-          "pane_inventory_not_ready",
-          "pane_identity_changed_before_select",
-          "pane_not_active",
-          "mutation_unverified",
-        ].includes(rawCode)
-          ? rawCode
-          : "stream-unavailable";
+        const code = semanticIntentRefusalCode(rawCode);
         // A refused intent is answered to the client only; without this line a
         // click that did nothing leaves no trace in either log (#764).
         logger.info("pane-stream", "intent rejected", {
@@ -4347,6 +4362,7 @@ export class PaneStreamLiveConnection {
           clientId: this.#clientId,
           verb: intent.verb,
           code,
+          ...(rawCode === "mutation_unverified" ? { reason: rawCode } : {}),
         });
         this.#sendFrame(null, {
           type: "semantic-intent-ack",
@@ -4355,11 +4371,10 @@ export class PaneStreamLiveConnection {
             status: "rejected",
             code,
             message:
-              code === "mutation_unverified"
+              rawCode === "mutation_unverified"
                 ? "Mutation outcome is uncertain; do not retry with a new operation ID."
-                : error instanceof Error
-                  ? error.message.slice(0, 512)
-                  : "Semantic intent failed",
+                : (error instanceof Error && error.message.slice(0, 512)) ||
+                  "Semantic intent failed",
           },
         });
       });
