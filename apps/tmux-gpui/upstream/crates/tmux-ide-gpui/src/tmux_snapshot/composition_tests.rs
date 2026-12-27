@@ -76,6 +76,7 @@ fn composition_commits_once_and_rejects_retired_input(cx: &mut TestAppContext) {
             input_geometry: None,
             input_cell_width: None,
             painted_focus: None,
+            painted_layout: None,
             painted_frame: None,
             pointer: Default::default(),
             selection: None,

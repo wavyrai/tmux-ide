@@ -162,6 +162,7 @@ fn pending_header_menu_is_cancelled_by_competing_modal_or_navigation(cx: &mut Te
 }
 
 mod back_to_live;
+mod scrolled_switch;
 
 #[path = "header_buttons.rs"]
 mod buttons;

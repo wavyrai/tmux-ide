@@ -840,6 +840,8 @@ impl SnapshotView {
     pub(super) fn pane_notice(&self) -> Option<String> {
         if self.key_refused() {
             Some(not_sent_words(self.connection.keys_not_sent))
+        } else if self.refused_scrolled_up() {
+            Some(super::pane_choice::NOT_SENT_SCROLLED_UP.into())
         } else {
             self.reconnect_card()
         }
@@ -866,9 +868,10 @@ impl SnapshotView {
 
     /// In the pane the keys were typed in, on glass: "N keys not sent…" from
     /// the first key a reconnect could not deliver until the stream is back;
+    /// how to go on, when the pane is scrolled up and refused a key;
     /// otherwise, from 2 s into a drop, "Reconnecting…" with "Retry now".
     pub(super) fn not_sent_toast(&self, width: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let refused = self.key_refused();
+        let refused = self.key_refused() || self.refused_scrolled_up();
         let words = self.pane_notice()?;
         use bezel_ui::surface::Surfaced as _;
         let bezel = bezel_theme::Theme::of(cx).clone();

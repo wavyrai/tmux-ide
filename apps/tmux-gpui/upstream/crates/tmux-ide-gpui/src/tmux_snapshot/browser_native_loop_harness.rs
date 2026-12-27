@@ -7,6 +7,7 @@ use crate::tmux_snapshot::keys::Input;
 use herdr_client::{tmux_handoff::Handoff, tmux_stream};
 use serde_json::{Value, json};
 use std::{
+    collections::VecDeque,
     net::TcpListener,
     sync::{
         Arc,
@@ -50,6 +51,11 @@ pub(super) struct Script {
     pub(super) add_pane_now: Arc<AtomicBool>,
     /// The window's columns as tmux has it, until the app fits it (#1022).
     pub(super) cols: Option<u16>,
+    /// Pane choices, inputs and saves of the reader's place are answered, each
+    /// after this long. Without it a choice and a save get no answer.
+    pub(super) round_trip: Option<Duration>,
+    /// Saves of the reader's place take this long instead.
+    pub(super) save_trip: Option<Duration>,
 }
 
 /// A daemon's pane stream: two panes, input granted on every request and
@@ -112,6 +118,7 @@ pub(super) fn daemon(listener: TcpListener, seen: mpsc::Sender<Value>, script: S
         .set_read_timeout(Some(Duration::from_millis(20)))
         .unwrap();
     let mut unanswered: Vec<Value> = Vec::new();
+    let mut answers: VecDeque<(Instant, Value)> = VecDeque::new();
     let deadline = Instant::now() + Duration::from_secs(30);
     while Instant::now() < deadline {
         if script.close_now.load(Ordering::SeqCst) {
@@ -123,6 +130,13 @@ pub(super) fn daemon(listener: TcpListener, seen: mpsc::Sender<Value>, script: S
         if script.add_pane_now.load(Ordering::SeqCst) {
             send(&mut socket, split_in());
             script.add_pane_now.store(false, Ordering::SeqCst);
+        }
+        while answers
+            .front()
+            .is_some_and(|(due, _)| *due <= Instant::now())
+        {
+            let (_, answer) = answers.pop_front().unwrap();
+            send(&mut socket, answer);
         }
         if !script.hold_acks.load(Ordering::SeqCst) {
             for (pane, seq) in unanswered
@@ -189,8 +203,21 @@ pub(super) fn daemon(listener: TcpListener, seen: mpsc::Sender<Value>, script: S
                 return;
             }
         }
-        if kind == "input" {
-            unanswered.push(value.clone());
+        match (kind, script.round_trip) {
+            ("input", Some(wait)) => answers.push_back((
+                Instant::now() + wait,
+                json!({"type":"input-ack","pane":value["pane"],"seq":value["seq"]}),
+            )),
+            ("input", None) => unanswered.push(value.clone()),
+            ("semantic-intent", Some(wait)) => {
+                let (operation, pane) = (&value["operationId"], &value["intent"]["semanticPaneId"]);
+                assert!(pane.is_string(), "{value}");
+                answers.push_back((
+                    Instant::now() + wait,
+                    json!({"type":"semantic-intent-ack","operationId":operation,"outcome":{"status":"applied","result":{"verb":"workspace.pane.select","operationId":operation,"daemonInstanceId":GEN,"workspaceName":"workspace","outcome":"applied","semanticPaneId":pane}}}),
+                ));
+            }
+            _ => {}
         }
         if kind == "viewport" && script.cols.is_some() {
             send(
@@ -240,6 +267,36 @@ pub(super) struct Loop {
     /// How many times the loop let the window go Home.
     pub(super) homes: Arc<AtomicU64>,
 }
+/// The catalog's answer to a save of the reader's place, or to a question
+/// where that place is now, with the proof the save came with.
+fn place_answer(saved: &mut Option<(Value, Value)>, command: &Command) -> Option<Incoming> {
+    let Command::NativeHistory {
+        id,
+        request,
+        operation_id,
+        body,
+        ..
+    } = command
+    else {
+        return None;
+    };
+    let asked: Value = serde_json::from_str(body).unwrap();
+    let result = if asked["operation"]["kind"] == "capture" {
+        *saved = Some((
+            asked["proof"].clone(),
+            asked["operation"]["historyIndex"].clone(),
+        ));
+        json!({"status":"captured","token":NONCE})
+    } else {
+        let (proof, index) = saved.clone()?;
+        json!({"status":"resolved","proof":proof,"historyIndex":index})
+    };
+    let body = json!({"version":1,"server":{"serverId":format!("tmux-server.{}","a".repeat(32)),"generation":GEN},"result":result});
+    let answer = json!({"type":"native-history-result","version":1,"id":id,"request":request,"operationId":operation_id,"status":"ok","body":body.to_string()});
+    Some(Incoming::History(
+        Response::parse(&serde_json::to_vec(&answer).unwrap()).unwrap(),
+    ))
+}
 /// A scripted daemon on a fresh loopback port.
 pub(super) fn listen(seen: &mpsc::Sender<Value>, script: Script) -> u16 {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -283,6 +340,7 @@ impl Loop {
     }
     pub(super) fn start_with(script: Script) -> Self {
         let (seen_tx, seen) = mpsc::channel();
+        let save_trip = script.save_trip.or(script.round_trip);
         let port = listen(&seen_tx, script);
         let (events, receiver) = mpsc::sync_channel(8);
         let gate = Arc::new(AtomicBool::new(false));
@@ -296,8 +354,19 @@ impl Loop {
         let owned = owner_actions.clone();
         let homes = Arc::new(AtomicU64::new(0));
         let went_home = homes.clone();
+        let answered = events.clone();
         let bridge = start_events(Default::default(), receiver, true, move || {
+            let mut saved = None;
             move |command| {
+                if let Some(wait) = save_trip
+                    && let Some(answer) = place_answer(&mut saved, &command)
+                {
+                    let answered = answered.clone();
+                    thread::spawn(move || {
+                        thread::sleep(wait);
+                        let _ = answered.send(answer);
+                    });
+                }
                 if matches!(command, Command::NativeTerminalRefresh { .. }) {
                     refreshed.fetch_add(1, Ordering::SeqCst);
                 }

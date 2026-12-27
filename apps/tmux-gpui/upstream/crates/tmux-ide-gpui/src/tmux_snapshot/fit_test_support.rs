@@ -163,6 +163,7 @@ pub(super) fn fixture_view(
         )),
         input_cell_width: Some(10.),
         painted_focus: None,
+        painted_layout: None,
         painted_frame: Some(DisplayFrame::Legacy(frame.clone())),
         pointer: Default::default(),
         selection: None,

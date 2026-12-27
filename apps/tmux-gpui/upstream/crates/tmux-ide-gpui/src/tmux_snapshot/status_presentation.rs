@@ -19,6 +19,9 @@ impl super::SnapshotView {
         if state.reconnect_attempt.is_some() && !self.developer_mode.enabled {
             return String::new();
         }
+        if self.refused_scrolled_up() {
+            return super::pane_choice::NOT_SENT_SCROLLED_UP.into();
+        }
         if self.typing.notice() {
             return super::typing_burst::NOT_SENT.into();
         }

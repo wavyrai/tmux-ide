@@ -440,8 +440,12 @@ pub(super) fn run_events<F: FnMut(Command) -> Result<(), Error>>(
                         && !a.input.waiting()
                         && (!action_waiting || !a.input.busy())
                 });
+            // A pane chosen while the choice before it is on its way goes after it.
+            let choice_waits = matches!(pending.front(), Some(Command::Pane { id, .. })
+                if active.as_ref().is_some_and(|a| a.controller.selectable_later(id)));
             let mut admitted = false;
             if can_admit
+                && !choice_waits
                 && let Some(command) =
                     active::admit_next(&mut pending, split_command, active.as_mut())
             {

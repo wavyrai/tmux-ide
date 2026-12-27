@@ -113,6 +113,9 @@ impl SnapshotView {
         if typed && self.counts_refused_keys() {
             self.connection.keys_not_sent += 1;
         }
+        if typed {
+            self.typing.note_unsent_key();
+        }
         self.refuse_typing(cx);
     }
     /// Whether a key may go to the terminal now (or wait in a hold). A key
@@ -121,6 +124,7 @@ impl SnapshotView {
         self.observe_typing(cx);
         let offered = self.offer_terminal(cx);
         if !offered {
+            self.typing.note_unsent_key();
             self.refuse_rest_of_burst(cx);
         }
         if !offered && self.counts_refused_keys() {

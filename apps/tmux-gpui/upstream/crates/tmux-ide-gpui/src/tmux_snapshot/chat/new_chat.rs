@@ -9,7 +9,7 @@
 //! - The daemon answers with the chat's id. The pane whose chat badge names
 //!   it is selected, and once its panel is open the composer gets the
 //!   keyboard. A pane that shows up before its badge is left alone.
-use super::super::{SnapshotView, browser, browser_ui::Selection, pane_actions};
+use super::super::{SnapshotView, browser, pane_actions};
 use gpui::*;
 use herdr_client::tmux_daemon::{
     ChatCreate, ChatCreateError, ChatId, ChatPlacement, CreatedChat, RefusalCode,
@@ -159,9 +159,7 @@ impl SnapshotView {
                 self.chat.new_chat.selecting = Some(pane.clone());
                 let view = cx.entity().downgrade();
                 window.defer(cx, move |window, cx| {
-                    let _ = view.update(cx, |view, cx| {
-                        view.select(Selection::Pane(pane), window, cx)
-                    });
+                    let _ = view.update(cx, |view, cx| view.select_unasked(pane, window, cx));
                 });
             }
             return;
