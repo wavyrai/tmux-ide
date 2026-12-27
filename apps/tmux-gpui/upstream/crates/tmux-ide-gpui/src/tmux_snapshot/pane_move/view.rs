@@ -1,7 +1,7 @@
 //! The drag in the window: the press on a header, the pointer while the
 //! button is held, the layers that show it, the result and Cmd-Z.
 use super::*;
-use crate::tmux_snapshot::{browser_ui::Selection, design, pane_actions::Target};
+use crate::tmux_snapshot::{design, pane_actions::Target};
 
 impl SnapshotView {
     /// What rules a drag out: at the press, and on every draw while one
@@ -125,7 +125,7 @@ impl SnapshotView {
                 && self.browser_state.selected_pane.as_ref() != Some(&source)
             {
                 let before = self.browser_state.selected_pane.clone();
-                self.select(Selection::Pane(source), window, cx);
+                self.select_unasked(source, window, cx);
                 // The selection is a new request on the same session; the
                 // drag goes on under it.
                 if let Some(gesture) = self.pointer.moving.gesture.as_mut() {
@@ -369,7 +369,7 @@ impl SnapshotView {
             && self.browser_state.panes.iter().any(|p| p.id == before)
             && self.browser_state.selected_pane.as_ref() != Some(&before)
         {
-            self.select(Selection::Pane(before), window, cx);
+            self.select_unasked(before, window, cx);
         }
         if self
             .pointer

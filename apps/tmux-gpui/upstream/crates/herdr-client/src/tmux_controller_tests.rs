@@ -162,6 +162,31 @@ fn same_window_selection_uses_existing_socket_and_no_geometry() {
     drop(response);
     peer.join().unwrap();
 }
+/// While a selection is on its way another pane of the window can wait for it;
+/// a pane of another window is never reached that way.
+#[test]
+fn only_a_pane_of_this_window_waits_for_the_selection_on_its_way() {
+    let (mut c, observed, response, peer) = fixture();
+    let far = c.current["right"].clone();
+    c.current.insert("far".into(), far);
+    c.topology.apply_control(&serde_json::value::to_raw_value(&json!({"type":"layout","semanticWindowId":"window.two","windowName":"Other","currentWindow":false,"cols":4,"rows":2,"zoomed":false,"paneBorderStatus":"off","modeKeys":null,"panes":[{"pane":"far","left":0,"top":0,"width":4,"height":2,"active":true}]})).unwrap()).unwrap();
+    assert!(
+        c.topology
+            .layouts()
+            .values()
+            .any(|l| l.semantic_window_id.as_deref() == Some("window.two"))
+    );
+    let lifetime = c.selectable("right").unwrap();
+    assert!(!c.selectable_later("right"), "nothing is on its way");
+    c.select_pane("right", &lifetime, OP, 0).unwrap();
+    observed.recv_timeout(Duration::from_secs(3)).unwrap();
+    assert!(c.selectable_later("right") && c.selectable_later("left"));
+    assert!(!c.selectable_later("far"));
+    c.retire();
+    assert!(!c.selectable_later("left"));
+    drop(response);
+    peer.join().unwrap();
+}
 #[test]
 fn selection_ack_cannot_commit_after_target_lifetime_changes() {
     let (mut c, observed, response, peer) = fixture();

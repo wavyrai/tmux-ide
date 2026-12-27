@@ -5,17 +5,46 @@ use super::*;
 use crate::tmux_snapshot::{geometry, pending_input, session_open};
 impl SnapshotView {
     /// The user chose `selection`.
+    ///
+    /// The user's own choice of another pane ends the block of a key refused
+    /// because the pane left is scrolled up: the next keys are for that pane.
     pub(in crate::tmux_snapshot) fn select(
         &mut self,
         selection: Selection,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let unblocks = self.refused_scrolled_up()
+            && matches!(&selection, Selection::Pane(id)
+                if self.browser_state.selected_pane.as_ref() != Some(id));
         self.cancel_pending_input(cx);
+        if unblocks {
+            self.clear_input_latch();
+        }
         self.typing_starts_over(match &selection {
             Selection::Pane(id) => Some(id),
             _ => None,
         });
+        self.go_or_interrupt(selection, window, cx);
+    }
+    /// A pane the user did not point at: the app goes there as part of
+    /// something else. A refused key's block stays.
+    pub(in crate::tmux_snapshot) fn select_unasked(
+        &mut self,
+        pane: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.cancel_pending_input(cx);
+        self.typing_goes_to(&pane);
+        self.go_or_interrupt(Selection::Pane(pane), window, cx);
+    }
+    fn go_or_interrupt(
+        &mut self,
+        selection: Selection,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let request = self.browser_request;
         self.go_to(selection, window, cx);
         if self.browser_request == request {

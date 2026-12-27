@@ -11,6 +11,8 @@ pub(super) use focus_reclaim::PaintedFocus;
 use gpui::Context;
 use serde::Deserialize;
 use std::time::{Duration, Instant};
+#[cfg(test)]
+pub(super) use window_switch::LEAVE_LIMIT;
 
 #[derive(Clone, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -163,7 +165,8 @@ impl Pending {
                     view.browser_state.history_offset == offset
                         || view.browser_state.history_offset == 0
                 }
-                _ => view.browser_state.history_offset == 0,
+                // What shows until the chosen pane is up is the pane left.
+                _ => waiting || view.browser_state.history_offset == 0,
             }
             && view.picker.is_none()
             && view.pane_actions.is_none()
@@ -243,6 +246,7 @@ impl SnapshotView {
         {
             self.pending_input = None;
         } else if self.pending_input.is_some() {
+            self.typing.note_unsent_key();
             self.refuse_typing(cx);
         }
     }

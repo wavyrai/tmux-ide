@@ -57,6 +57,7 @@ mod opaque_window;
 mod other_machine;
 mod pane_actions;
 mod pane_cards;
+mod pane_choice;
 mod pane_chrome;
 mod pane_close;
 mod pane_move;
@@ -418,6 +419,7 @@ fn show_owned(
                         input_geometry: None,
                         input_cell_width: None,
                         painted_focus: None,
+                        painted_layout: None,
                         painted_frame: None,
                         pointer: Default::default(),
                         selection: None,
@@ -527,6 +529,7 @@ struct SnapshotView {
     marked_selection: Option<std::ops::Range<usize>>,
     input_cell_width: Option<f32>,
     painted_focus: Option<pending_input::PaintedFocus>,
+    painted_layout: Option<pane_choice::Layout>,
     painted_frame: Option<DisplayFrame>,
     pointer: pointer::Owner,
     selection: Option<selection::Capture>,

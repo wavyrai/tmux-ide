@@ -162,6 +162,7 @@ impl SnapshotView {
                     view.resize_gesture
                         .record_painted_gutters(painted_gutters.clone());
                     view.record_painted_focus();
+                    view.record_painted_layout();
                     if let Some((cols, rows)) = geometry::cell_grid(
                         f32::from(
                             bounds.size.width

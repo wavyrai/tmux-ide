@@ -50,6 +50,8 @@ pub(super) struct Burst {
     held: Option<String>,
     /// Until when the notice shows.
     notice: Option<Instant>,
+    /// A key was refused since typing was last possible.
+    unsent: bool,
 }
 impl Burst {
     pub(super) fn due_at(&self) -> Option<Instant> {
@@ -77,6 +79,16 @@ impl Burst {
         self.chosen = None;
         self.awaits(request, true);
     }
+    /// `request` is the user's latest choice, and no key reached its pane yet.
+    pub(super) fn awaits_pane(&self, request: u64) -> bool {
+        self.awaiting == Some(request)
+    }
+    pub(super) fn key_unsent(&self) -> bool {
+        self.unsent
+    }
+    pub(super) fn note_unsent_key(&mut self) {
+        self.unsent = true;
+    }
     /// Typed input went to the pane.
     pub(super) fn reached_pane(&mut self) {
         self.awaiting = None;
@@ -102,6 +114,7 @@ impl SnapshotView {
     }
     pub(super) fn clear_input_latch(&mut self) {
         self.input_interrupted = false;
+        self.typing.unsent = false;
         self.typing.end();
     }
     /// Whether Home shows only until the session the user chose opens: while

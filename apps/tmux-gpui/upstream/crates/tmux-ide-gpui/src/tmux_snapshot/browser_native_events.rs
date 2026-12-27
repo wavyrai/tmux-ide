@@ -28,6 +28,7 @@ pub(super) fn run_events<F: FnMut(Command) -> Result<(), Error>>(
         // #1022: the size the window last asked for, for the next window.
         let mut fit: Option<Input> = None;
         let mut releases = loss::Releases::default();
+        let mut choice_wait = active::ChoiceWait::default();
         let mut browser_read_at = 0;
         let mut presence = seen.presence;
         let mut pending = std::collections::VecDeque::new();
@@ -440,8 +441,11 @@ pub(super) fn run_events<F: FnMut(Command) -> Result<(), Error>>(
                         && !a.input.waiting()
                         && (!action_waiting || !a.input.busy())
                 });
+            // A pane chosen while the choice before it is on its way goes after it.
+            let choice_waits = choice_wait.holds(pending.front(), active.as_ref(), now);
             let mut admitted = false;
             if can_admit
+                && !choice_waits
                 && let Some(command) =
                     active::admit_next(&mut pending, split_command, active.as_mut())
             {

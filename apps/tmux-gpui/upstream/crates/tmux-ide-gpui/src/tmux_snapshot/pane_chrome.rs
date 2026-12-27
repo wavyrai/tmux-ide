@@ -364,7 +364,7 @@ impl SnapshotView {
         };
         let old_request = self.browser_request;
         let intent = self.header_controls.intent;
-        self.select(Selection::Pane(id.to_owned()), window, cx);
+        self.select_unasked(id.to_owned(), window, cx);
         if self.browser_request != old_request {
             self.header_controls.intent = intent;
             self.header_controls.pending = Some((self.browser_request, session, id.to_owned()));
