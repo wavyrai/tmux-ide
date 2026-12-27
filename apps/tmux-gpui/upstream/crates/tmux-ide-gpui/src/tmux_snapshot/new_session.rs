@@ -15,6 +15,33 @@ pub(super) struct Dialog {
     input: Entity<SearchInput>,
     error: Option<&'static str>,
 }
+/// A submitted form, until the terminal loop says how it went.
+pub(super) struct Queued {
+    request: u64,
+    /// The creation state's revision when it was sent.
+    revision: u64,
+    /// The first local session's offer that it used.
+    offer: Option<String>,
+}
+impl Queued {
+    /// An offer is used up once Home shows its list without it, or once
+    /// a session is open.
+    fn settled(&self, state: &browser::State) -> bool {
+        match &self.offer {
+            Some(action) => {
+                state.surface != browser::Surface::Home
+                    || (state.home_phase == browser::HomePhase::Live
+                        && state
+                            .local_session_create
+                            .as_ref()
+                            .is_none_or(|c| &c.action != action))
+            }
+            None => state.create_session.as_ref().is_some_and(|state| {
+                state.revision > self.revision && state.phase != browser::CreatePhase::Pending
+            }),
+        }
+    }
+}
 fn name(value: &str) -> Option<String> {
     // Match ECMAScript String.trim used by the canonical Zod display-name schema.
     // Rust whitespace additionally includes U+0085 (a forbidden control) and omits FEFF.
@@ -38,11 +65,13 @@ impl SnapshotView {
             && self.browser_state.home_phase == browser::HomePhase::Live
             && self.browser_state.request == self.browser_request
             && self.new_session_queued.is_none()
-            && self
-                .browser_state
-                .create_session
-                .as_ref()
-                .is_some_and(|state| state.phase == browser::CreatePhase::Idle)
+            // Only a selected server has a creation state. The offer of a first
+            // local session, with no server at all, says by itself that one
+            // may be created: it ends when a creation starts.
+            && self.browser_state.create_session.as_ref().map_or(
+                self.browser_state.local_session_create.is_some(),
+                |state| state.phase == browser::CreatePhase::Idle,
+            )
     }
     pub(super) fn open_new_session(
         &mut self,
@@ -98,19 +127,8 @@ impl SnapshotView {
         cx.notify();
     }
     pub(super) fn refresh_new_session(&mut self, cx: &mut Context<Self>) {
-        if self
-            .new_session_queued
-            .is_some_and(|(request, _)| request != self.browser_request)
-        {
-            self.new_session_queued = None;
-        }
-        if self.new_session_queued.is_some_and(|(_, revision)| {
-            self.browser_state
-                .create_session
-                .as_ref()
-                .is_some_and(|state| {
-                    state.revision > revision && state.phase != browser::CreatePhase::Pending
-                })
+        if self.new_session_queued.as_ref().is_some_and(|queued| {
+            queued.request != self.browser_request || queued.settled(&self.browser_state)
         }) {
             self.new_session_queued = None;
         }
@@ -160,6 +178,10 @@ impl SnapshotView {
             .create_session
             .as_ref()
             .map_or(0, |state| state.revision);
+        let offer = match &dialog.local_target {
+            Target::LocalDaemon(action) => Some(action.clone()),
+            _ => None,
+        };
         let command = match &dialog.local_target {
             Target::LocalDaemon(action) => browser::Command::CreateLocalSession {
                 request,
@@ -173,7 +195,11 @@ impl SnapshotView {
             .as_ref()
             .is_some_and(|sender| sender.try_send(command).is_ok())
         {
-            self.new_session_queued = Some((request, revision));
+            self.new_session_queued = Some(Queued {
+                request,
+                revision,
+                offer,
+            });
             self.close_new_session(window, cx);
         } else {
             if let Some(dialog) = &mut self.new_session {
@@ -337,6 +363,22 @@ impl SnapshotView {
             || (self.can_create_session() && self.browser_state.local_session_create.is_some()))
             && self.new_session.is_none()
     }
+    /// Whether tmux may have to be started in Terminal. Not while this Mac's
+    /// service answers: without a tmux server it offers a first session.
+    pub(super) fn local_needs_terminal(&self) -> bool {
+        let answers = self.browser_state.fleet.as_ref().is_some_and(|fleet| {
+            fleet.groups.iter().any(|group| {
+                group.id == "local"
+                    && group.state == browser::fleet::Phase::Ready
+                    && !group.conflict
+            })
+        });
+        !answers
+            && !self.local_session_available()
+            && self.new_session.is_none()
+            && self.new_session_queued.is_none()
+            && self.browser_state.home_phase != browser::HomePhase::Loading
+    }
     pub(super) fn new_session_controls(&self, cx: &mut Context<Self>) -> AnyElement {
         let request = self.browser_request;
         let mut body = (if self.new_session.is_some() {
@@ -432,7 +474,7 @@ impl SnapshotView {
                         cx.listener(|view, _, window, cx| view.close_new_session(window, cx)),
                     ),
                 );
-        } else if self.can_create_session() {
+        } else if self.can_create_session() && self.browser_state.create_session.is_some() {
             body = body.child(
                 controls::action_button(
                     "home-new-session",
@@ -447,6 +489,8 @@ impl SnapshotView {
                     view.open_new_session(request, window, cx)
                 })),
             );
+        } else if self.browser_state.create_session.is_none() && self.new_session_queued.is_some() {
+            body = body.child("Creating session…");
         } else if let Some(state) = &self.browser_state.create_session {
             let message = match state.phase {
                 browser::CreatePhase::Failed => state
