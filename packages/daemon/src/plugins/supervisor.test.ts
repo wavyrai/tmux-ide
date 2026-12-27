@@ -418,6 +418,49 @@ describe("PluginSupervisor", () => {
     });
   });
 
+  it("takes no more than the late part of each look off the host's silence", async () => {
+    plugin("quiet", `return true`);
+    // A stand-in host that loads its plugin and then says nothing more.
+    const fake = join(home, "silent-host.mjs");
+    writeFileSync(
+      fake,
+      `import { writeSync } from "node:fs";
+       import { createInterface } from "node:readline";
+       const emit = (e) => writeSync(3, JSON.stringify(e) + "\\n");
+       emit({ type: "hello", protocolVersion: 1, pid: process.pid });
+       createInterface({ input: process.stdin }).on("line", (line) => {
+         const c = JSON.parse(line);
+         if (c.type === "load") emit({ type: "loaded", plugin: c.plugin.name, ok: true });
+       }).on("close", () => process.exit(0));`,
+    );
+    let time = 0;
+    let looks = 0;
+    let killedAt = 0;
+    let late = false;
+    const s = supervisor({
+      hostCommand: [process.execPath, fake],
+      watchdogIntervalMs: 20,
+      heartbeatTimeoutMs: 200,
+      restartDelayMs: () => 3_600_000,
+      onLog: (entry) => {
+        if (/watchdog/u.test(entry.message)) killedAt = looks;
+      },
+      // Every look comes 10 ms late, so 20 of its 30 ms are the host's silence.
+      now: () => {
+        if (late) {
+          looks += 1;
+          time += 30;
+        }
+        return time;
+      },
+    });
+    await s.start();
+    expect(s.status().host.running).toBe(true);
+    late = true;
+    // The eleventh look is the first past 200 ms. All 30 ms would be the seventh.
+    expect(await until(() => killedAt, Boolean)).toBe(11);
+  });
+
   it("does not blame a loading plugin when a stuck lua run is what the watchdog killed", async () => {
     const s = supervisor({
       heartbeatTimeoutMs: 1500,

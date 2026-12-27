@@ -158,7 +158,11 @@ describe.skipIf(!hasTmux || !hasBun)("hosted OpenTUI detach and reattach", () =>
   }
 
   afterAll(async () => {
-    const programs = runTmux(["list-panes", "-a", "-F", "#{pane_pid}"]).split("\n").map(Number);
+    // Without a server there is nothing to list; the directory still goes.
+    const listed = spawnSync("tmux", ["-L", socketName, "list-panes", "-a", "-F", "#{pane_pid}"], {
+      encoding: "utf8",
+    });
+    const programs = listed.status === 0 ? listed.stdout.trim().split("\n").map(Number) : [];
     for (const client of clients) {
       try {
         client.kill("SIGKILL");
