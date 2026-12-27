@@ -27,8 +27,10 @@ pub enum CatalogAction {
         workspace_name: String,
     },
     ProveLocalSession,
+    /// The catalog after a create, once it lists the created session.
     LocalSessionCatalog {
         proof: super::LocalSessionProof,
+        live_session_id: Option<String>,
     },
     CreateLocalSession {
         proof: super::LocalSessionProof,
@@ -361,12 +363,13 @@ fn execute(
         return Err(Error::IdentityChanged);
     }
     let scope = match &action {
-        CatalogAction::LocalSessionCatalog { proof } => {
-            let local = daemon.local()?;
-            local.verify_local_session_owner(proof)?;
-            let catalog = daemon.fleet_catalog(cancelled)?;
-            local.verify_local_session_owner(proof)?;
-            return Ok(CatalogResult::FleetCatalog(catalog));
+        CatalogAction::LocalSessionCatalog {
+            proof,
+            live_session_id,
+        } => {
+            return daemon
+                .created_session_catalog(proof, live_session_id.as_deref(), cancelled)
+                .map(CatalogResult::FleetCatalog);
         }
         CatalogAction::ProveLocalSession => {
             return daemon

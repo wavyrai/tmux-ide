@@ -489,7 +489,8 @@ impl SnapshotView {
                 cx,
             )
         });
-        let next_enabled = step != Step::SetUp || matches!(stage, Stage::Ready { .. });
+        let next_enabled =
+            step != Step::SetUp || matches!(stage, Stage::Ready { .. } | Stage::Answered);
         if next_enabled {
             stops.push((slot::NEXT, Act::Guide(GuideAct::Next), Kind::Press));
         }

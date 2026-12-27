@@ -406,9 +406,10 @@ pub(super) fn run_events<F: FnMut(Command) -> Result<(), Error>>(
                 )
             });
             let navigation_waiting = pending.front().is_some_and(navigates);
-            let draining_history = active
-                .as_mut()
-                .is_some_and(|a| a.history.drain(&mut a.presentation, now));
+            let draining_history = active.as_mut().is_some_and(|a| {
+                a.history
+                    .drain(&mut a.presentation, now, navigation_waiting)
+            });
             // A drag release/cancel closes the barrier even if newer input or a fit
             // is queued behind its Begin. Those terminal commands keep their FIFO order.
             let continuing_split = active.as_ref().is_some_and(|a| a.divider.busy());

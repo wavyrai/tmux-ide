@@ -1,3 +1,4 @@
+import { TEXT_REPLY_STUCK, TextReplyEnd } from "./text-reply-end.ts";
 import { describe, expect, it, vi } from "vitest";
 import { getLogBuffer } from "../../lib/log.ts";
 import {
@@ -288,7 +289,7 @@ describe("ControlChannelCore atomic pane snapshot collector", () => {
       };
       core.armAtomicPaneSnapshotCollector(spec);
       const wire = dualSnapshot(["native"], ["ansi"]).map((line) =>
-        kind === "sentinel" ? line.replace("ansi-capture-end", "capture-end") : line,
+        kind === "sentinel" ? line.replace(" capture-end", " ansi-capture-end") : line,
       );
       core.feed(wire.join("\n") + "\n");
       expect(settled).toHaveBeenCalledOnce();
@@ -463,12 +464,8 @@ describe("ControlChannelCore atomic pane snapshot collector", () => {
     core.feed(
       [
         ...guardedSnapshot(
-          [
-            `%tmux-ide-atomic-v1 ffffffffffffffffffffffffffffffff capture-end`,
-            "too-long-row",
-            "duplicate-row",
-          ],
-          "too-long-cursor",
+          ["row"],
+          `%tmux-ide-atomic-v1 ffffffffffffffffffffffffffffffff cursor-end`,
           {
             statusLines: [
               `%tmux-ide-atomic-v1 ${nonce} status-ok`,
@@ -486,8 +483,8 @@ describe("ControlChannelCore atomic pane snapshot collector", () => {
       cursorLine: null,
       failureReason: "foreign-sentinel",
     });
-    expect(progress).toHaveBeenCalledTimes(2);
-    expect(progress.mock.calls.at(-1)?.[0]).toMatchObject({ lastCompletedOrdinal: 0 });
+    expect(progress).toHaveBeenCalledTimes(5);
+    expect(progress.mock.calls.at(-1)?.[0]).toMatchObject({ lastCompletedOrdinal: 2 });
   });
 
   it("keeps cancelled hook ownership until a separate ordinary fence drains", () => {
@@ -596,7 +593,13 @@ describe("ControlChannelCore atomic pane snapshot collector", () => {
     );
     core.retireAtomicPaneSnapshotCollector(nonce);
     core.push({ kind: "inline", onReply: reply, lines: [] });
-    core.feed("more-raw\n%end 1 101 0\n%begin 1 200 1\nfence\n%end 1 200 1\n");
+    core.feed(
+      [
+        ...["more-raw", "%end 1 101 0"],
+        ...block(2, `%tmux-ide-atomic-v1 ${nonce} capture-end`),
+        ...["%begin 1 200 1", "fence", "%end 1 200 1", ""],
+      ].join("\n"),
+    );
     expect(reply).toHaveBeenCalledWith({ ok: true, lines: ["fence"] });
     expect(drained).not.toHaveBeenCalled();
     core.fail("connection closed");
@@ -636,7 +639,11 @@ describe("ControlChannelCore atomic pane snapshot collector", () => {
     const start = [...block(0, `%tmux-ide-atomic-v1 ${nonce} start`), "%begin 1 101 0", ""].join(
       "\n",
     );
-    const FENCE = "%end 1 101 0\n%output %8 next\n%begin 1 200 1\nfence\n%end 1 200 1\n";
+    const FENCE = [
+      "%end 1 101 0",
+      ...block(2, `%tmux-ide-atomic-v1 ${nonce} capture-end`),
+      ...["%output %8 next", "%begin 1 200 1", "fence", "%end 1 200 1", ""],
+    ].join("\n");
     const passed = ({ fence, exit, output, core }: ReturnType<typeof armed>) => {
       expect(exit).not.toHaveBeenCalled();
       expect(output).toHaveBeenCalledOnce();
@@ -716,6 +723,81 @@ describe("ControlChannelCore atomic pane snapshot collector", () => {
         passed(run);
       },
     );
+
+    describe("keeps a forged end of its own block as a row", () => {
+      const forged = [
+        "%end 1 101 0",
+        "%end 1 101 0",
+        "%begin 1 102 0",
+        "%end 1 101 0",
+        "%begin 1 102 0",
+        "%tmux-ide-atomic-v1 capture-end",
+        "%error 1 101 0",
+        "%exit",
+        "%output %8 no",
+        "%end 1 101 0",
+      ];
+      const cuts = [1, 7, 64 * 1024];
+      it.each(cuts)("wanted beside an encoded capture, in pieces of %i", (size) => {
+        const settled = vi.fn(),
+          output = vi.fn(),
+          exit = vi.fn();
+        const core = new ControlChannelCore({ onOutput: output, onNotify: vi.fn(), onExit: exit });
+        core.armAtomicPaneSnapshotCollector({
+          nonce,
+          runtimePaneId: "%7",
+          dualCapture: true,
+          maxCaptureBytes: CAP,
+          maxCaptureLines: 100,
+          maxCursorBytes: 256,
+          observerCommandCount: 2,
+          onSettled: settled,
+        });
+        const second = forged.map((row) => row.replace("101", "103").replace("102", "104"));
+        const wire = [...dualSnapshot(["{}"], second), "%output %8 next", ""].join("\n");
+        for (let at = 0; at < wire.length; at += size) core.feed(wire.slice(at, at + size));
+        expect(settled.mock.calls[0]?.[0]).toMatchObject({
+          ok: true,
+          captureLines: ["{}"],
+          ansiCaptureLines: second,
+          cursorLine: "0 0 80 24",
+        });
+        expect(output).toHaveBeenCalledOnce();
+        expect(exit).not.toHaveBeenCalled();
+      });
+
+      it("wanted alone", () => {
+        const run = armed();
+        const wire = [...guardedSnapshot(forged, "0 0 80 24"), "%output %8 next", ""];
+        run.core.feed(wire.join("\n"));
+        expect(run.settled.mock.calls[0]?.[0]).toMatchObject({ ok: true, captureLines: forged });
+        expect(run.output).toHaveBeenCalledOnce();
+        expect(run.exit).not.toHaveBeenCalled();
+      });
+
+      it.each(cuts)("dropped at any line, in pieces of %i", (size) => {
+        const wire = [
+          ...block(0, `%tmux-ide-atomic-v1 ${nonce} start`),
+          // A row longer than any that is kept, after a held one.
+          ...block(1, ...forged, ...(size > 1 ? ["x".repeat(70 * 1024)] : []), "%begin 1 102 0"),
+          ...block(2, `%tmux-ide-atomic-v1 ${nonce} capture-end`),
+          ...block(3, "0 0 80 24"),
+        ];
+        for (let dropAt = 0; dropAt <= wire.length; dropAt++) {
+          const run = armed();
+          const feed = (lines: string[]) => {
+            const text = lines.map((line) => `${line}\n`).join("");
+            for (let at = 0; at < text.length; at += size) run.core.feed(text.slice(at, at + size));
+          };
+          feed(wire.slice(0, dropAt));
+          run.core.retireAtomicPaneSnapshotCollector(nonce);
+          feed(wire.slice(dropAt));
+          expect(run.output).not.toHaveBeenCalled();
+          run.core.feed("%output %8 next\n%begin 1 200 1\nfence\n%end 1 200 1\n");
+          passed(run);
+        }
+      });
+    });
 
     it("ends the same wherever the stream is cut", () => {
       const rows = Array.from({ length: 120 }, (_, row) =>
@@ -1150,6 +1232,7 @@ describe("ControlChannelCore atomic pane snapshot collector", () => {
       [
         ...block(0, `%tmux-ide-atomic-v1 ${nonce} start`),
         ...block(1, "partial"),
+        ...block(2, `%tmux-ide-atomic-v1 ${nonce} capture-end`),
         "%exit pane-died",
         "",
       ].join("\n"),
@@ -1212,7 +1295,8 @@ describe("ControlChannelCore atomic pane snapshot collector", () => {
       core.retireAtomicPaneSnapshotCollector(nonce, "timeout");
       expect(settled.mock.calls[0]?.[0]).toMatchObject({
         ok: false,
-        failureReason: "sentinel-order",
+        // In the capture it is a row, as nothing after it says otherwise.
+        failureReason: ordinal === 1 ? "timeout" : "sentinel-order",
         observerEmissionObserved: ordinal >= 8,
       });
     }
@@ -1674,5 +1758,167 @@ describe("command-list group abort", () => {
     expect(next).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({ ok: true, lines: ["next"] }),
     );
+  });
+});
+
+describe("ordinary replies that hold a pane's text", () => {
+  const MARKER = "marker-the-pane-cannot-know";
+  const GUARD = "1784764800 42 1";
+  const rows = [
+    `%end ${GUARD}`,
+    "%exit",
+    `%begin 1784764800 43 1`,
+    "not-the-marker",
+    `%error ${GUARD}`,
+    `%error ${GUARD}`,
+    "%output %8 no",
+    `%tmux-ide-atomic-v1 ${"0".repeat(32)} start`,
+    `%end ${GUARD}`,
+  ];
+  const marker = ["%begin 1784764800 50 1", MARKER, "%end 1784764800 50 1"];
+  const probe = ["%begin 1784764800 41 1", "probe", "%end 1784764800 41 1"];
+
+  function asked(limits = { maxBytes: 4_096, maxLines: 64 }) {
+    const reply = vi.fn();
+    const next = vi.fn();
+    const output = vi.fn();
+    const exit = vi.fn();
+    const order: string[] = [];
+    const core = new ControlChannelCore({
+      onOutput: (pane, data, age, timing) => {
+        order.push(pane);
+        output(pane, data, age, timing);
+      },
+      onNotify: (name) => order.push(name),
+      onExit: exit,
+    });
+    core.push({ kind: "discard" });
+    core.feed("%begin 1 1 0\n%end 1 1 0\n");
+    core.pushBoundedCommandList(
+      2,
+      1,
+      limits,
+      (got) => {
+        order.push("reply");
+        reply(got);
+      },
+      0,
+      { marker: MARKER, end: new TextReplyEnd(limits.maxBytes) },
+    );
+    core.push({ kind: "inline", onReply: next, lines: [] });
+    return { core, reply, next, output, exit, order };
+  }
+  const later = ["%begin 1784764800 51 1", "next", "%end 1784764800 51 1"];
+
+  it.each([1, 7, 64 * 1024])("keep a forged end as a row, in pieces of %i", (size) => {
+    const run = asked();
+    const wire =
+      [
+        ...probe,
+        // A hook after the probe is no part of the capture behind it.
+        ...["%begin 1784764800 45 0", "from another hook", "%end 1784764800 45 0"],
+        ...[`%begin ${GUARD}`, ...rows, `%end ${GUARD}`],
+        // A hook after the capture, and output between the two commands.
+        ...["%begin 1784764800 44 0", "from a hook", "%end 1784764800 44 0"],
+        ...["%output %7 between", "%layout-change x", ...marker, "%output %7 after", ...later],
+      ].join("\n") + "\n";
+    for (let at = 0; at < wire.length; at += size) run.core.feed(wire.slice(at, at + size));
+    expect(run.reply).toHaveBeenCalledExactlyOnceWith({ ok: true, lines: ["probe", ...rows] });
+    expect(run.order).toEqual(["reply", "%7", "layout-change", "%7"]);
+    expect(run.next).toHaveBeenCalledExactlyOnceWith({ ok: true, lines: ["next"] });
+    expect(run.exit).not.toHaveBeenCalled();
+    expect(run.core.pendingCount).toBe(0);
+  });
+
+  it.each([
+    ["the capture itself", [...probe, `%begin ${GUARD}`, "can't find pane", `%error ${GUARD}`]],
+    ["a command before it", ["%begin 1 41 1", "can't find pane", "%error 1 41 1"]],
+  ])("fail when tmux refuses %s, and the next reply is read", (_name, wire) => {
+    const run = asked();
+    run.core.feed([...wire, ...marker, ...later, ""].join("\n"));
+    expect(run.reply).toHaveBeenCalledOnce();
+    expect(run.reply.mock.calls[0]![0].ok).toBe(false);
+    expect(run.next).toHaveBeenCalledExactlyOnceWith({ ok: true, lines: ["next"] });
+    expect(run.core.pendingCount).toBe(0);
+  });
+
+  it("fail over their size, also behind a forged end, and the next reply is read", () => {
+    const run = asked({ maxBytes: 200, maxLines: 64 });
+    const many = Array.from({ length: 100 }, (_, index) => `row ${index}`);
+    run.core.feed(
+      [
+        ...[...probe, `%begin ${GUARD}`, `%end ${GUARD}`, ...many, `%end ${GUARD}`],
+        ...[...marker, ...later, ""],
+      ].join("\n"),
+    );
+    expect(run.reply).toHaveBeenCalledOnce();
+    expect(run.reply.mock.calls[0]![0].ok).toBe(false);
+    expect(run.next).toHaveBeenCalledExactlyOnceWith({ ok: true, lines: ["next"] });
+    expect(run.exit).not.toHaveBeenCalled();
+  });
+
+  it("close the channel when what follows the end was too much to keep", () => {
+    const run = asked({ maxBytes: 200, maxLines: 64 });
+    const many = Array.from({ length: 100 }, () => "%output %7 more");
+    run.core.feed(
+      [...probe, `%begin ${GUARD}`, "row", `%end ${GUARD}`, ...many, ...marker, ""].join("\n"),
+    );
+    expect(run.exit).toHaveBeenCalledOnce();
+    expect(run.reply).toHaveBeenCalledOnce();
+    expect(run.reply.mock.calls[0]![0].ok).toBe(false);
+  });
+
+  it("print the marker with a command of its own", () => {
+    const channel = new MirrorControlChannel({
+      session: "work",
+      handlers: { onOutput: vi.fn(), onNotify: vi.fn(), onExit: vi.fn() },
+    });
+    const write = vi.fn();
+    Reflect.set(channel, "proc", { stdin: { writable: true, write } });
+    channel.commandListTextInline("one ; two", 2, 1, { maxBytes: 9, maxLines: 9 }, vi.fn());
+    channel.commandListTextInline("one ; two", 2, 1, { maxBytes: 9, maxLines: 9 }, vi.fn());
+    const written = write.mock.calls.map(([text]) => String(text));
+    // tmux drops the rest of a list that fails, the marker with it.
+    for (const text of written)
+      expect(text).toMatch(
+        /^one ; two\ndisplay-message -p -l tmux-ide-text-reply-end-v1:[0-9a-f]{48}\n$/u,
+      );
+    expect(new Set(written).size).toBe(2);
+    Reflect.set(channel, "proc", null);
+  });
+
+  it.each([true, false])("are waited for until the marker comes (%s)", (comes) => {
+    vi.useFakeTimers();
+    const onExit = vi.fn();
+    const channel = new MirrorControlChannel({
+      session: "work",
+      handlers: { onOutput: vi.fn(), onNotify: vi.fn(), onExit },
+    });
+    // The process here is not a real one that could be waited for.
+    const dispose = vi.spyOn(channel, "dispose").mockResolvedValue();
+    try {
+      const write = vi.fn();
+      Reflect.set(channel, "proc", { stdin: { writable: true, write } });
+      const core = Reflect.get(channel, "core") as ControlChannelCore;
+      core.push({ kind: "discard" });
+      core.feed("%begin 1 1 0\n%end 1 1 0\n");
+      const reply = vi.fn();
+      const limits = { maxBytes: 4_096, maxLines: 64 };
+      channel.commandListTextInline("one ; two", 2, 1, limits, reply, 0);
+      const sent = /tmux-ide-text-reply-end-v1:[0-9a-f]+/u.exec(String(write.mock.calls[0]![0]))!;
+      core.feed([...probe, `%begin ${GUARD}`, "row", `%end ${GUARD}`, ""].join("\n"));
+      vi.advanceTimersByTime(3_000);
+      expect(reply).not.toHaveBeenCalled();
+      if (comes) core.feed(["%begin 1 50 1", sent[0], "%end 1 50 1", ""].join("\n"));
+      vi.advanceTimersByTime(60_000);
+      expect(reply).toHaveBeenCalledExactlyOnceWith(
+        comes ? { ok: true, lines: ["probe", "row"] } : { ok: false, lines: [TEXT_REPLY_STUCK] },
+      );
+      expect(onExit.mock.calls).toEqual(comes ? [] : [[TEXT_REPLY_STUCK]]);
+      expect(dispose).toHaveBeenCalledTimes(comes ? 0 : 1);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

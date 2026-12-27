@@ -26,6 +26,7 @@ pub(in super::super) fn fixture() -> (Local, mpsc::Receiver<Incoming>) {
             },
             targets: BTreeMap::new(),
             stage: None,
+            waiting_history: None,
             submitted: false,
             window_notice: None,
             active: Some(Route {

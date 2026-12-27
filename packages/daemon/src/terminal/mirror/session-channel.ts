@@ -116,8 +116,17 @@ import {
   buildNativeWindowLinkPaneSelectGuard,
   classifyNativeWindowLinkGuardResult,
 } from "../../lib/tmux-window-link-guard.ts";
+import { logger } from "../../lib/log.ts";
 import { LeftPanes, pausePanesCommand } from "./unviewed-panes.ts";
+import {
+  CAPTURE_HOOK_FORMAT,
+  HOOK_WAITS_MS,
+  READ_STUCK_MS,
+  hookMayWait,
+  type TextReads,
+} from "./capture-hook.ts";
 import { watchDrain } from "./drain-watch.ts";
+import { TEXT_REPLY_STUCK } from "./text-reply-end.ts";
 import { FlowLedger } from "./flow-ledger.ts";
 import { requestFleetFactsRead } from "../../command-center/fleet-facts-trigger.ts";
 import {
@@ -336,6 +345,8 @@ export interface MirrorFlowRecoveryObservation {
 }
 
 export interface SessionChannelOptions {
+  /** What the channels of one session, one after the other, remember. */
+  textReads?: TextReads;
   onWindowMembership?: (windows: readonly string[]) => void;
   hasSharedWindowConflict?: () => boolean;
   beforeIdentityRepair?: () => Promise<void>;
@@ -649,6 +660,7 @@ export class SessionChannel {
   private snapshotActive: SnapshotLease | null = null;
   private readonly observedPaused = new Set<string>();
   private readonly leftPanes: LeftPanes<PaneRecord>;
+  private readonly textReads: TextReads;
   private readonly outputOrdinals = new Map<string, number>();
   private readonly outputOrder = new OutputOrder();
   /**
@@ -808,6 +820,7 @@ export class SessionChannel {
 
   constructor(opts: SessionChannelOptions) {
     this.opts = opts;
+    this.textReads = opts.textReads ?? { blockedUntilMs: 0 };
     this.io = opts.createIo({
       onOutput: (pane, data, ageMs, timing) => {
         this.outputOrder.output(pane);
@@ -1989,8 +2002,9 @@ export class SessionChannel {
       !this.outputHeld(pane) &&
       sub.feed.currentState() === "live" &&
       sub.feed.reseedEpoch() === feedEpoch;
-    if (!this.io.commandListBoundedInline || !current()) return false;
     const native = sub.nativeBootstrap && !this.nativeBootstrapUnavailable;
+    const ask = native ? "commandListBoundedInline" : "commandListTextInline";
+    if (!this.io[ask] || !current()) return false;
     const limit = this.opts.historyLines;
     const rows = Math.max(
       0,
@@ -1999,10 +2013,42 @@ export class SessionChannel {
         native ? this.nativeSeedHistoryRowsFor(pane) : (limit ?? Number.MAX_SAFE_INTEGER),
       ),
     );
+    if (native) {
+      this.sendStreamCut(sub, rows, true, current);
+      return true;
+    }
+    const refuse = (unavailable: boolean) => {
+      if (!sub.closed && !this.disposed)
+        sub.onEvent({ type: "cut", cut: null, ...(unavailable ? { unavailable: true } : {}) });
+    };
+    if (this.recoveryNowMs() < this.textReads.blockedUntilMs) {
+      queueMicrotask(() => refuse(true));
+      return true;
+    }
+    this.io.commandInline(
+      `display-message -p -t ${runtimeId} "${CAPTURE_HOOK_FORMAT}"`,
+      (reply) => {
+        if (!reply.ok || !current()) return refuse(false);
+        if (!hookMayWait(reply.lines.join("\n")))
+          return this.sendStreamCut(sub, rows, false, current);
+        this.textReads.blockedUntilMs = this.recoveryNowMs() + HOOK_WAITS_MS;
+        refuse(true);
+      },
+    );
+    return true;
+  }
+
+  private sendStreamCut(
+    sub: SubRecord,
+    rows: number,
+    native: boolean,
+    current: () => boolean,
+  ): void {
+    const { runtimeId } = sub.pane;
     this.input.flush();
     const sent = this.outputOrder.count(runtimeId);
     const marker = registerInternalReadOperation(runtimeId);
-    this.io.commandListBoundedInline(
+    this.io[native ? "commandListBoundedInline" : "commandListTextInline"]!(
       `set-option -p -t ${runtimeId} ${INTERNAL_READ_OPERATION_OPTION} ${marker}` +
         ` ; display-message -p -t ${runtimeId} "${RECOVERY_CURSOR_PROBE_FORMAT}${STREAM_CUT_PROBE_SUFFIX}"` +
         ` ; capture-pane -p ${native ? "-R" : "-e -J"} -S -${rows} -t ${runtimeId}`,
@@ -2011,6 +2057,15 @@ export class SessionChannel {
       { maxBytes: RECOVERY_CAPTURE_MAX_BYTES, maxLines: RECOVERY_CAPTURE_MAX_LINES },
       (reply) => {
         const exact = this.outputOrder.exact(runtimeId, sent);
+        // The next channel must not run into the same thing at once.
+        if (!reply.ok && reply.lines[0] === TEXT_REPLY_STUCK) {
+          this.textReads.blockedUntilMs = this.recoveryNowMs() + READ_STUCK_MS;
+          logger.warn("terminal-mirror", "a text read got stuck; no more for a while", {
+            session: this.opts.session,
+            pane: runtimeId,
+            blockedMs: READ_STUCK_MS,
+          });
+        }
         if (reply.ok) this.clearInternalReadMarkerOption(runtimeId, marker);
         else this.retireInternalReadMarker(runtimeId, marker);
         if (sub.closed || this.disposed) return;
@@ -2029,7 +2084,6 @@ export class SessionChannel {
       },
       1,
     );
-    return true;
   }
 
   private layoutSizeFor(runtime: string): { cols: number; rows: number } | null {
@@ -2944,8 +2998,12 @@ export class SessionChannel {
       ? ` ; ${boundedTmuxInteractionAppendCommand(observer!.bufferName, observer!.record)}` +
         ` ; wait-for -S ${observer!.signalChannel}`
       : "";
+    // Keep a text capture (`-e -J`) to flags that cannot fail once "start" is
+    // printed. Its real %error reads like one the program printed: every pane
+    // of the session would freeze until the drain watch closes the channel,
+    // 15 to 60 s later.
     const body =
-      `set-option -po -t ${pane.runtimeId} ${INTERNAL_READ_OPERATION_OPTION} ${internalReadMarker}` +
+      `set-option -p -t ${pane.runtimeId} ${INTERNAL_READ_OPERATION_OPTION} ${internalReadMarker}` +
       ` ; ${sentinel("start")}` +
       ` ; capture-pane -p ${nativeCapture ? "-R" : "-e -J"} -S -${nativeCapture ? this.nativeSeedHistoryRowsFor(pane) : (this.captureHistoryRowsFor(pane) ?? "")} -t ${pane.runtimeId}` +
       ` ; ${sentinel("capture-end")}` +
@@ -2993,6 +3051,7 @@ export class SessionChannel {
           maxCursorBytes: RECOVERY_CURSOR_MAX_BYTES,
           observerCommandCount: safeObserver ? 2 : 0,
           dualCapture,
+          encodedCapture: nativeCapture,
           onDrained: (reason, replyBytes) => {
             if (lease.wireNonce === nonce) lease.wireNonce = null;
             if (reason === "channel-exit") {

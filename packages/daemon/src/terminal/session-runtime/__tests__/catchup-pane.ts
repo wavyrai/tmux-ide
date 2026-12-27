@@ -169,6 +169,7 @@ export async function open(
     settled: () =>
       vi.waitFor(() => expect(daemonOutputBacklog.bytes).toBe(0), { timeout: 20_000, interval: 1 }),
     answer: (cut: MirrorStreamCut | null) => emit({ type: "cut", cut }),
+    unavailable: () => emit({ type: "cut", cut: null, unavailable: true }),
     tooLarge: () => emit({ type: "cut", cut: null, failed: true }),
     close: () => emit({ type: "closed" }),
     fault: () => emit({ type: "fault", reason: "native-recovery-failed" }),

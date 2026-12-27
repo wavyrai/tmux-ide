@@ -135,6 +135,7 @@ impl Local {
         &mut self,
         error: &herdr_client::tmux_daemon::Error,
     ) -> Result<(), Error> {
+        let answer_changed = self.home.note_answer(error);
         let before = self.state.ssh_failure.take();
         self.note_ssh_failure(error);
         if another_machine(error) {
@@ -160,6 +161,10 @@ impl Local {
         // The machine's log may only be readable by now.
         if (shown != words && replaceable) || (!told(&before) && told(&self.state.ssh_failure)) {
             self.state.status = words.into();
+            return self.publish();
+        }
+        if answer_changed && replaceable {
+            // The setup guide says whether the service answers.
             return self.publish();
         }
         Ok(())

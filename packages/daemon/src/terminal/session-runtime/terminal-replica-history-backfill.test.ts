@@ -1077,3 +1077,150 @@ describe("the daemon's cap on rows held per pane (#873, owner decision of 25 Nov
     }
   });
 });
+
+describe("owner: a reader's place while the backfill runs (#1000)", () => {
+  const encode = (data: string) => new TextEncoder().encode(data);
+
+  /** Fifteen history rows, R0..R14, of which R10..R14 are held: the reader is at R12. */
+  async function reading(historyRowCap?: number) {
+    const r = await ownerRig({
+      historyRows: 15,
+      omitted: 10,
+      ...(historyRowCap !== undefined ? { historyRowCap } : {}),
+    });
+    await vi.waitFor(() => expect(r.requests).toHaveLength(1));
+    let shown!: CanonicalTerminalReplicaUpdate;
+    let history: readonly TerminalReplicaRow[] = [];
+    await r.owner.subscribe((update) => {
+      shown = update;
+      if (update.type === "terminal.seed") history = update.snapshot.history;
+      else if (update.type === "terminal.patch") {
+        const { history: all, historyDelta } = update.patch;
+        if (all) history = all;
+        else if (historyDelta)
+          history = [...history.slice(historyDelta.trim), ...historyDelta.append];
+      }
+    });
+    const before = shown;
+    const save = (index: number) => {
+      const place = r.owner.captureHistoryAnchor(before, index);
+      if (place.status !== "captured") throw new Error(place.status);
+      return place.token;
+    };
+    const token = save(2);
+    expect(text(history[2]!)).toBe("R12");
+    return {
+      ...r,
+      save,
+      token,
+      history: () => history,
+      resolve: (place = token) => r.owner.resolveHistoryAnchor(shown, place),
+      /** The row the app would show for a place, by the number it is given. */
+      row(place = token) {
+        const now = r.owner.resolveHistoryAnchor(shown, place);
+        return now.status === "resolved" ? text(history[now.historyIndex]!) : now.status;
+      },
+      older(first: number, count: number, historySize = 15) {
+        r.event({
+          type: "history",
+          piece: piece(tmuxRows(historySize), first, count, historySize),
+        });
+      },
+    };
+  }
+
+  it("moves the place with each piece, to the same row", async () => {
+    const r = await reading();
+    try {
+      r.older(6, 4);
+      await vi.waitFor(() => expect(r.history()).toHaveLength(9));
+      expect(r.resolve()).toMatchObject({ status: "resolved", historyIndex: 6 });
+      expect(r.row()).toBe("R12");
+      await vi.waitFor(() => expect(r.requests).toHaveLength(2));
+      r.older(0, 6);
+      await vi.waitFor(() => expect(r.history()).toHaveLength(15));
+      expect(r.resolve()).toMatchObject({ status: "resolved", historyIndex: 12 });
+      expect(r.row()).toBe("R12");
+      // A scroll the app sent before it saw the pieces finds its own row too.
+      expect(r.row(r.save(3))).toBe("R13");
+    } finally {
+      await r.owner.dispose();
+    }
+  });
+
+  it("moves the place with a piece between two outputs, the first not published yet", async () => {
+    const r = await reading();
+    try {
+      // Just after an update, output with more behind it waits for the next one.
+      r.event({ type: "delta", data: encode("\r\nW") });
+      while (r.history().length < 6) await new Promise<void>((done) => setImmediate(done));
+      const lengths: number[] = [];
+      await r.owner.subscribe((update) => {
+        if (update.type === "terminal.patch") lengths.push(r.history().length);
+      });
+      r.event({ type: "delta", data: encode("\r\nX") });
+      r.older(0, 10, 17);
+      r.event({ type: "delta", data: encode("\r\nY") });
+      await vi.waitFor(() => expect(r.history()).toHaveLength(18));
+      // X, the piece, Y: the piece's own update adds its ten rows only.
+      expect(lengths).toEqual([7, 17, 18]);
+      expect(r.resolve()).toMatchObject({ status: "resolved", historyIndex: 12 });
+      expect(r.row()).toBe("R12");
+    } finally {
+      await r.owner.dispose();
+    }
+  });
+
+  it.each([
+    { name: "the history is cleared", data: "\x1b[3J", status: "lost" },
+    { name: "a program opens its own screen", data: "\x1b[?1049h", status: "unavailable" },
+  ])("drops the place when $name after a piece", async ({ data, status }) => {
+    const r = await reading();
+    try {
+      r.older(0, 10);
+      await vi.waitFor(() => expect(r.history()).toHaveLength(15));
+      expect(r.row()).toBe("R12");
+      r.event({ type: "delta", data: encode(data) });
+      await vi.waitFor(() => expect(r.row()).toBe(status));
+    } finally {
+      await r.owner.dispose();
+    }
+  });
+
+  it.each([
+    { name: "a resize", reset: (r: Awaited<ReturnType<typeof reading>>) => r.layout(COLS + 4) },
+    { name: "a new capture", reset: (r: Awaited<ReturnType<typeof reading>>) => r.seed(0) },
+  ])("drops the place on $name after a piece", async ({ reset }) => {
+    const r = await reading();
+    try {
+      r.older(0, 10);
+      await vi.waitFor(() => expect(r.history()).toHaveLength(15));
+      expect(r.row()).toBe("R12");
+      reset(r);
+      await flush();
+      expect(r.resolve().status).not.toBe("resolved");
+    } finally {
+      await r.owner.dispose();
+    }
+  });
+
+  it("drops the place once its line has left the history, and not before", async () => {
+    const r = await reading(10);
+    try {
+      r.older(5, 5);
+      await vi.waitFor(() => expect(r.history()).toHaveLength(10));
+      expect(r.resolve()).toMatchObject({ status: "resolved", historyIndex: 7 });
+      for (const [added, row] of [
+        [7, "R12"],
+        [1, "lost"],
+      ] as const) {
+        r.event({ type: "delta", data: encode("\r\nX".repeat(added)) });
+        const newest = added === 7 ? "R12" : "R13";
+        await vi.waitFor(() => expect(text(r.history()[0]!)).toBe(newest));
+        expect(r.row()).toBe(row);
+      }
+    } finally {
+      await r.owner.dispose();
+    }
+  });
+});

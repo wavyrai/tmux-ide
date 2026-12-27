@@ -242,11 +242,7 @@ impl Local {
             worker.reset();
         }
         self.background_fleet.invalidate()?;
-        if self.local_creation.offer.is_some() {
-            self.cancel_local_creation();
-            self.state.home_phase = HomePhase::Unavailable;
-            self.state.status = "Local owner unavailable — refresh sessions".into();
-        }
+        self.local_offer_doubted();
         self.registry.finish(Err(error));
         if self.selected_profile.is_some() {
             self.retire_saved_route()?;

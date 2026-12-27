@@ -109,6 +109,8 @@ pub(super) fn rows(state: &browser::State, connected: bool, attempt: Option<&Att
             Stage::Ready { sessions: n } => here(sessions(n), Mark::Done),
             Stage::Setup(_) => here("Not set up".into(), Mark::Problem),
             Stage::Waiting => here("Checking…".into(), Mark::Pending),
+            Stage::Answered => here("Running".into(), Mark::Done),
+            Stage::Silent => here("Not answering".into(), Mark::Pending),
         },
     }];
     let saved = state.machines.as_ref().map_or(&[][..], |r| &r.machines[..]);

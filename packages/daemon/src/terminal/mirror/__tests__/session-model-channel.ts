@@ -394,6 +394,7 @@ export class SessionModelChannel implements MirrorChannelIo {
     this.frames.length = 0;
     this.jobs.length = 0;
     this.core.feed("%exit model disconnect\n");
+    this.core.fail("control channel exited");
     this.disposed = true;
   }
   get collectorIdle(): boolean {

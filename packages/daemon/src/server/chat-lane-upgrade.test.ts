@@ -27,7 +27,6 @@ interface Fixture {
   port: number;
   chats: Map<string, ChatSession>;
   boundary: ReturnType<typeof attachChatLane>;
-  current: { value: boolean };
 }
 
 const fixtures: Fixture[] = [];
@@ -86,18 +85,16 @@ async function start(
 ): Promise<Fixture> {
   const server = createServer();
   const chats = new Map<string, ChatSession>();
-  const current = { value: true };
   const boundary = attachChatLane(server, {
     ownerToken: OWNER,
     chats: { get: (chatId) => chats.get(chatId) ?? null },
-    isCurrent: () => current.value,
     ...options,
   });
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
   const address = server.address();
   if (!address || typeof address === "string") throw new Error("no listener");
-  const fixture = { server, port: address.port, chats, boundary, current };
+  const fixture = { server, port: address.port, chats, boundary };
   fixtures.push(fixture);
   return fixture;
 }
@@ -247,7 +244,7 @@ describe("chat lane: auth before the upgrade", () => {
     expect(await upgradeStatus(port, good)).toBe(403);
   });
 
-  it("refuses a wrong subprotocol or a query with 400, and a stale daemon with 410", async () => {
+  it("refuses a wrong subprotocol or a query with 400", async () => {
     const fixture = await start();
     expect(await upgradeStatus(fixture.port, { ...good, "Sec-WebSocket-Protocol": "x" })).toBe(400);
     expect(
@@ -257,10 +254,6 @@ describe("chat lane: auth before the upgrade", () => {
       }),
     ).toBe(400);
     expect(await upgradeStatus(fixture.port, good, `${CHAT_LANE_PATH}?chatId=chat_x`)).toBe(400);
-    fixture.current.value = false;
-    expect(await upgradeStatus(fixture.port, good)).toBe(410);
-    // A caller without the token learns nothing, not even that the daemon is stale.
-    expect(await upgradeStatus(fixture.port, { ...good, Authorization: "Bearer wrong" })).toBe(403);
   });
 });
 
@@ -899,14 +892,5 @@ describe("chat lane: hostile and broken clients", () => {
     await until(lane, (frame) => frame.type === "snapshot");
     fixture.boundary.close();
     expect((await lane.closed).code).toBe(1001);
-  });
-
-  it("closes a lane when the daemon stops being current", async () => {
-    const { fixture, chatId } = await withChat();
-    const lane = await open(fixture);
-    fixture.current.value = false;
-    lane.send({ type: "subscribe", chatId, afterSeq: null });
-    expect((await lane.closed).code).toBe(1008);
-    expect(lane.frames.some((frame) => frame.type === "snapshot")).toBe(false);
   });
 });

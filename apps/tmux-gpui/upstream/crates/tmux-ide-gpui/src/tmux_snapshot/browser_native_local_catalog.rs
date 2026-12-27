@@ -29,21 +29,16 @@ impl Local {
             return Ok(());
         }
         if servers.is_empty() {
-            self.local_creation.offer = None;
             if self.machine_id == "local"
                 && self.local_record.is_some()
-                && self.foreground
                 && self.uncertain_create.is_none()
             {
-                self.state.local_session_create = None;
-                self.state.home_phase = HomePhase::Loading;
-                self.state.status = "Checking local session creation".into();
-                self.stage = Some(Stage::LocalProve);
-                return self.publish();
+                return self.no_local_servers();
             }
             return self.unavailable_retrying("No online tmux servers");
         }
-        self.local_creation.offer = None;
+        self.local_creation.server_online();
+        self.created_listed(&snapshot.sessions);
         self.state.local_session_create = None;
         for group in snapshot.sessions {
             for session in group.sessions {

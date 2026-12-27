@@ -55,7 +55,6 @@ export interface ChatLaneDirectory {
 export interface ChatLaneOptions {
   readonly ownerToken: string | null;
   readonly chats: ChatLaneDirectory;
-  readonly isCurrent: () => boolean;
   readonly heartbeat?: WebSocketHeartbeat;
   readonly helloTimeoutMs?: number;
   readonly maxBufferedBytes?: number;
@@ -341,7 +340,7 @@ export function attachChatLane(server: Server, options: ChatLaneOptions): ChatLa
 
     const handleFrame = (data: RawData, binary: boolean): void => {
       const frame = parseFrame(data, binary);
-      if (frame === null || !options.isCurrent() || greeted !== (frame.type !== "hello")) {
+      if (frame === null || greeted !== (frame.type !== "hello")) {
         shut(POLICY, "unexpected frame");
         return;
       }
@@ -390,7 +389,7 @@ export function attachChatLane(server: Server, options: ChatLaneOptions): ChatLa
       headerCount(request, "authorization") === 1 &&
       ownerBearerMatches(request.headers.authorization, options.ownerToken);
     if (!authorized) return reject(socket, 403);
-    if (closed || !options.isCurrent()) return reject(socket, 410);
+    if (closed) return reject(socket, 410);
     if (
       url !== CHAT_LANE_PATH ||
       headerCount(request, "sec-websocket-protocol") !== 1 ||

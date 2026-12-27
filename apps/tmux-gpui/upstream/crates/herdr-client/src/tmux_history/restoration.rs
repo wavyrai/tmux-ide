@@ -47,7 +47,6 @@ struct Frame {
     rows: usize,
     alternate: bool,
     start: usize,
-    unloaded: usize,
     history: Shown,
     /// Rows before `start` can still be loaded (capability 122) and shown.
     older: bool,
@@ -151,16 +150,16 @@ impl Restoration {
             alternate: snapshot.modes.alternate_screen,
             // Indexes count the whole history, unloaded rows first.
             start: unloaded + loaded.saturating_sub(history.len()),
-            unloaded,
             older: unloaded > 0 && history.len() == loaded && loaded < MAX_ROWS,
             history,
         };
-        // While older rows come, the wait for them has not stalled.
+        // While older rows come, the wait for them has not stalled. Fewer rows
+        // left to load may also mean that a full history dropped its oldest.
         if self.loading
             && self
                 .frames
                 .back()
-                .is_some_and(|f| frame.unloaded < f.unloaded)
+                .is_some_and(|f| frame.history.grew_before(&f.history))
             && let Some(pending) = &mut self.pending
         {
             let deadline = now_ms.saturating_add(RESOLVE_MS);

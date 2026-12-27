@@ -261,7 +261,9 @@ fn each_stage_offers_its_actions() {
     // Set up, or still checking: the guide's Continue is what comes next.
     assert_eq!(buttons(Stage::Ready { sessions: 3 }), None);
     assert_eq!(buttons(Stage::Ready { sessions: 0 }), None);
-    assert_eq!(buttons(Stage::Waiting), None);
+    for stage in [Stage::Waiting, Stage::Answered, Stage::Silent] {
+        assert_eq!(buttons(stage), None);
+    }
     // Where setup can't finish here, the guide offers to go on without it.
     for phase in [
         Phase::Failed,
@@ -277,9 +279,31 @@ fn each_stage_offers_its_actions() {
         Stage::Setup(Phase::Running),
         Stage::Ready { sessions: 0 },
         Stage::Waiting,
+        Stage::Answered,
+        Stage::Silent,
     ] {
         assert!(!setup_blocked(stage), "{stage:?}");
     }
+}
+
+/// #1081: "Checking…" is for a check that runs. A Home that stopped is not
+/// checking anything.
+#[test]
+fn the_guide_says_checking_only_while_home_loads() {
+    let statuses = |home_phase| {
+        let state = browser::State {
+            home_phase,
+            ..Default::default()
+        };
+        lines(stage(&state, true), None, None)
+            .into_iter()
+            .map(|line| line.status)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(statuses(browser::HomePhase::Loading), ["Checking…"; 2]);
+    assert_eq!(statuses(browser::HomePhase::Live), ["Installed", "Running"]);
+    let stopped = statuses(browser::HomePhase::Unavailable);
+    assert!(!stopped.contains(&"Checking…".to_owned()), "{stopped:?}");
 }
 
 #[test]
@@ -318,6 +342,8 @@ fn the_welcome_speaks_plainly() {
         Stage::Ready { sessions: 2 },
         Stage::Ready { sessions: 0 },
         Stage::Waiting,
+        Stage::Answered,
+        Stage::Silent,
     ] {
         for l in lines(stage, Some(SETUP_DEADLINE), Some(SETUP_DEADLINE)) {
             texts.extend([l.title, l.status]);

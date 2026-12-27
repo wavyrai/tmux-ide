@@ -54,6 +54,7 @@ import {
   type MirrorReseedReason,
   type SessionChannelOptions,
 } from "./session-channel.ts";
+import type { TextReads } from "./capture-hook.ts";
 import type { TrustedMirrorSessionInventory } from "./trusted-inventory.ts";
 import type { InputAction } from "../protocol/input-coalescer.ts";
 import type { NativeGridReadResult } from "./native-grid-reader.ts";
@@ -203,6 +204,7 @@ const OWNERSHIP_RETRY_MS = [100, 250, 500, 1_000] as const;
 export class MirrorService {
   private readonly opts: MirrorServiceOptions;
   private readonly channels = new Map<string, ChannelEntry>();
+  private readonly textReads = new Map<string, TextReads>();
   private readonly sharedWindows = new SharedWindowIndex<SessionChannel>();
   private readonly channelSessions = new Map<SessionChannel, string>();
   private registeredWindows: RegisteredWindowGuard | null = null;
@@ -955,6 +957,7 @@ export class MirrorService {
             });
           },
           historyLines: this.opts.historyLines,
+          textReads: this.textReadsOf(session),
           internalReadHookEmission: this.opts.internalReadHookEmission,
           generatePaneId: this.opts.generatePaneId,
           generateWindowId: this.opts.generateWindowId,
@@ -1021,6 +1024,12 @@ export class MirrorService {
       return await this.acquire(session);
     }
     return entry;
+  }
+
+  private textReadsOf(session: string): TextReads {
+    let reads = this.textReads.get(session);
+    if (!reads) this.textReads.set(session, (reads = { blockedUntilMs: 0 }));
+    return reads;
   }
 
   private release(session: string, entry: ChannelEntry): void {

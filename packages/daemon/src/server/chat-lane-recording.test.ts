@@ -81,7 +81,6 @@ async function start(session: ChatSession): Promise<number> {
   const boundary = attachChatLane(server, {
     ownerToken: OWNER,
     chats: { get: (chatId) => (chatId === session.chatId ? session : null) },
-    isCurrent: () => true,
   });
   server.listen(0, "127.0.0.1");
   await once(server, "listening");

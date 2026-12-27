@@ -43,6 +43,23 @@ fn output(from: usize, to: usize, unloaded: usize) -> Arc<Snapshot> {
     };
     Arc::new(s)
 }
+/// `output` as a patch or a load leaves it: rows `old` has too are the same.
+fn after(old: &Snapshot, from: usize, to: usize, unloaded: usize) -> Arc<Snapshot> {
+    let mut known = old.history.materialized().unwrap().to_vec();
+    known.extend(old.grid.iter().cloned());
+    let keep = |row: &Arc<Row>| {
+        let same = known.iter().find(|k| text(k) == text(row));
+        same.unwrap_or(row).clone()
+    };
+    let mut s = Snapshot::clone(&output(from, to, unloaded));
+    s.grid = s.grid.iter().map(keep).collect();
+    let rows: Vec<_> = s.history.materialized().unwrap().iter().map(keep).collect();
+    match &mut s.history {
+        History::Partial(partial) => partial.loaded = rows.into(),
+        history => *history = History::from(rows),
+    }
+    Arc::new(s)
+}
 fn text(row: &Row) -> String {
     row.cells().map(|cell| cell.grapheme.to_string()).collect()
 }
@@ -215,15 +232,17 @@ fn a_row_the_seed_did_not_carry_is_loaded_before_the_view_moves() {
     r.captured(&capture, 1);
     // Output went on, and the seed holds its newest rows only: the reader is
     // not near the oldest of them, so nothing else asks for more.
-    r.shows(output(0, 142, 115), 2, 2);
+    let seed = output(0, 142, 115);
+    r.shows(seed.clone(), 2, 2);
     let resolve = r.resolve();
     r.resolved(&resolve, 2, 110, 3);
     assert_eq!(r.top(), "110");
     assert!(r.p.history_wanted());
     // Older rows come at the same revision, on a slow link: the wait goes on.
-    r.shows(output(0, 142, 114), 2, 2900);
+    let more = after(&seed, 0, 142, 114);
+    r.shows(more.clone(), 2, 2900);
     assert!(r.p.history_wanted());
-    r.shows(output(0, 142, 60), 2, 5800);
+    r.shows(after(&more, 0, 142, 60), 2, 5800);
     assert_eq!((r.top().as_str(), r.p.history_offset()), ("110", 30));
     assert!(!r.p.viewport.held());
 }
@@ -393,17 +412,90 @@ fn a_row_loaded_at_a_later_revision_is_found_by_asking_again() {
     let mut r = Reader::scrolled(8);
     let capture = r.capture();
     r.captured(&capture, 1);
-    r.shows(output(0, 142, 115), 2, 0);
+    let seed = output(0, 142, 115);
+    r.shows(seed.clone(), 2, 0);
     let ask = r.resolve();
     r.resolved(&ask, 2, 110, 10);
     assert!(r.p.history_wanted());
     // Rows come late in the first three seconds, for a newer revision.
-    r.shows(output(0, 143, 114), 3, 2900);
+    let more = after(&seed, 0, 143, 114);
+    r.shows(more.clone(), 3, 2900);
     let ask = r.resolve();
     assert!(r.p.history_wanted(), "also while it is asked again");
     r.resolved(&ask, 3, 110, 2910);
-    r.shows(output(0, 144, 60), 4, 5800);
+    r.shows(after(&more, 0, 144, 60), 4, 5800);
     let ask = r.resolve();
     r.resolved(&ask, 4, 110, 5810);
     assert_eq!((r.top().as_str(), r.p.history_offset()), ("110", 32));
+}
+/// Each line a full history takes drops its oldest row, which is one that was
+/// not loaded: fewer rows are left to load, but none came. Nor does one come
+/// with a seed, which replaces the rows.
+#[test]
+fn a_row_that_never_loads_ends_in_time_while_a_full_history_drops_rows() {
+    for seeds in [false, true] {
+        let mut r = Reader::scrolled(8);
+        let capture = r.capture();
+        r.captured(&capture, 1);
+        let first = 1000;
+        let mut shown = output(0, 142, 115);
+        let mut last = 0;
+        for step in 0..60_usize {
+            let now = first + 100 * step as u64;
+            let revision = 2 + step as u64;
+            shown = if seeds {
+                output(step, 142 + step, 115 - step)
+            } else {
+                after(&shown, step, 142 + step, 115 - step)
+            };
+            r.shows(shown.clone(), revision, now);
+            if !r.p.viewport.held() {
+                break;
+            }
+            last = now;
+            if let Some(ask) = r.p.take_history_action() {
+                r.resolved(&ask, revision, 110 - step, now);
+                assert!(r.p.history_wanted());
+            }
+        }
+        assert_eq!(last, first + 2900);
+        assert!(r.p.history_token().is_none());
+        assert_eq!(r.p.history_offset(), 0);
+    }
+}
+/// The app keeps the newest place waiting while an older request runs (#1000).
+#[test]
+fn history_that_arrives_while_the_newest_place_waits_keeps_the_row() {
+    let mut r = Reader::scrolled(5);
+    let running = r.capture();
+    r.p.scroll(Scroll::Wheel(3));
+    let waiting = r.capture();
+    assert_eq!(r.top(), "110");
+    r.shows(output(50, 120, 0), 2, 1);
+    assert_eq!(r.top(), "110");
+    // The running request's answer is about an older place, or it failed.
+    r.p.fail_history(&running.ticket, 2);
+    assert_eq!(r.top(), "110");
+    r.captured(&waiting, 3);
+    let resolve = r.resolve();
+    r.resolved(&resolve, 2, 60, 4);
+    r.shows(output(50, 120, 0), 2, 5);
+    assert_eq!(r.top(), "110");
+    assert!(r.p.history_offset() > 0);
+}
+#[test]
+fn a_place_that_waited_does_not_bring_back_a_reader_who_went_live() {
+    let mut r = Reader::scrolled(8);
+    let waiting = r.capture();
+    r.p.scroll(Scroll::End);
+    assert!(!r.p.complete_history(
+        &waiting.ticket,
+        Some(AnchorResult::Captured {
+            token: HISTORY_TOKEN.into()
+        }),
+        1
+    ));
+    assert!(r.p.history_token().is_none());
+    r.shows(output(50, 120, 0), 2, 2);
+    assert_eq!((r.top().as_str(), r.p.history_offset()), ("118", 0));
 }

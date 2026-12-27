@@ -46,6 +46,7 @@ pub(in crate::tmux_snapshot) fn window(session: bool) -> (Local, mpsc::Receiver<
         },
         targets: BTreeMap::new(),
         stage: None,
+        waiting_history: None,
         submitted: false,
         window_notice: None,
         active: session.then(|| Route {

@@ -24,7 +24,6 @@ const GOING_AWAY = 1001;
 export interface RemoteBridgeOptions {
   readonly ownerToken: string | null;
   readonly hub: Pick<RemoteClipboardHub, "subscribe">;
-  readonly isCurrent: () => boolean;
   readonly heartbeat?: WebSocketHeartbeat;
   readonly helloTimeoutMs?: number;
 }
@@ -112,7 +111,7 @@ export function attachRemoteBridge(
           hello = false;
         }
       }
-      if (!hello || !options.isCurrent()) {
+      if (!hello) {
         end();
         ws.close(POLICY, "unexpected frame");
         return;
@@ -136,7 +135,7 @@ export function attachRemoteBridge(
       headerCount(request, "authorization") === 1 &&
       ownerBearerMatches(request.headers.authorization, options.ownerToken);
     if (!authorized) return reject(socket, 403);
-    if (closed || !options.isCurrent()) return reject(socket, 410);
+    if (closed) return reject(socket, 410);
     if (
       url !== REMOTE_BRIDGE_PATH ||
       headerCount(request, "sec-websocket-protocol") !== 1 ||

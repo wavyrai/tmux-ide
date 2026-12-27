@@ -140,3 +140,34 @@ fn an_unrecognized_installation_is_reported_apart_from_an_unsupported_version() 
     assert!(offer(&dangling) == Some(Phase::Unrecognized));
     assert!(!broken.path().join("ran").exists());
 }
+
+/// #1081: the setup guide says "Checking…" while the installation is
+/// inspected, then what was found.
+#[test]
+fn a_running_check_of_the_installation_is_published() {
+    use super::super::reconnect::tests::{fixture as window, last_catalog};
+    use crate::tmux_snapshot::welcome::{Stage as Shown, stage};
+    let home = fixture();
+    let (mut local, events) = window();
+    local.active = None;
+    local.state.selected_session = None;
+    local.state.selected_pane = None;
+    local.sources.0.lock().unwrap().setup.home = Some(home.path().into());
+    local
+        .stage_failed(
+            Stage::Servers,
+            &herdr_client::tmux_daemon::Error::OwnerExited,
+        )
+        .unwrap();
+    assert_eq!(stage(&last_catalog(&events), true), Shown::Waiting);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while local.state.local_setup.is_none() {
+        assert!(Instant::now() < deadline);
+        local.setup_tick().unwrap();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(
+        stage(&last_catalog(&events), true),
+        Shown::Setup(Phase::Available)
+    );
+}

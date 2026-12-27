@@ -173,6 +173,8 @@ export class SessionRuntimeTerminalReplicaOwner {
   #historyWanted = false;
   /** What the pane showed before a capture that only reads more history. */
   #heldBeforeHistory: TerminalReplicaSnapshot | null = null;
+  /** The same for the next patch, when it only adds a backfill piece's rows. */
+  #heldBeforePiece: TerminalReplicaSnapshot | null = null;
   #lastOutputAt = 0;
   readonly #backlogBudget: OutputBacklogBudget;
   #historyTimer: SessionRuntimeTimer | null = null;
@@ -250,8 +252,9 @@ export class SessionRuntimeTerminalReplicaOwner {
       onUpdate: (update, trace) => {
         this.#historyAnchors.observe(
           update,
-          update.type === "terminal.seed" ? this.#heldBeforeHistory : null,
+          update.type === "terminal.seed" ? this.#heldBeforeHistory : this.#heldBeforePiece,
         );
+        this.#heldBeforePiece = null;
         this.#publishedIncarnation = update.incarnation;
         if (update.type === "terminal.seed") {
           this.#bootstrapped = true;
@@ -717,7 +720,7 @@ export class SessionRuntimeTerminalReplicaOwner {
   }
 
   /** Every write queued so far is in the cut; the next delta continues it. */
-  #observeCut(cut: MirrorStreamCut | null, failed: boolean): void {
+  #observeCut(cut: MirrorStreamCut | null, failed: boolean, unavailable = false): void {
     const asked = this.#cutsAsked.shift();
     const purpose = asked?.purpose;
     if (this.#disposed) return;
@@ -725,6 +728,9 @@ export class SessionRuntimeTerminalReplicaOwner {
     const forParser = this.#nativeCutTries !== null && !this.#stale && this.#reseed === null;
     if (!cut || (this.#recapturing() && !forParser)) {
       if (purpose === "skip") this.#interpreter.skipRefused();
+      // Only a pausing capture can bring the rows that a skip left in tmux.
+      if (purpose === "history" && unavailable && !this.#recapturing())
+        this.#upstream?.reseed("history-gap");
       if (forParser) this.#scheduler.timer(() => this.#recaptureNative(), BACKLOG_RETRY_MS);
       return;
     }
@@ -750,7 +756,7 @@ export class SessionRuntimeTerminalReplicaOwner {
   /** `history`: a cut that only reads more of what the pane already shows. */
   #observePane(event: MirrorPaneEvent, cut?: MirrorStreamCut, history = false): void {
     if (event.type === "cut") {
-      this.#observeCut(event.cut, event.failed === true);
+      this.#observeCut(event.cut, event.failed === true, event.unavailable === true);
       return;
     }
     if (event.type === "history") {
@@ -964,13 +970,17 @@ export class SessionRuntimeTerminalReplicaOwner {
     }
     // Queued now, behind every delta tmux sent before it read the piece.
     this.#supervise(
-      this.#interpreter.prependNativeHistory(piece).then((applied) => {
-        if (token !== this.#backfillToken) return;
-        if (applied) {
-          this.#backfillFailures = 0;
-          void this.#askForHistory(token);
-        } else this.#retryBackfill(token, true);
-      }),
+      this.#interpreter
+        .prependNativeHistory(piece, (held) => {
+          this.#heldBeforePiece = held;
+        })
+        .then((applied) => {
+          if (token !== this.#backfillToken) return;
+          if (applied) {
+            this.#backfillFailures = 0;
+            void this.#askForHistory(token);
+          } else this.#retryBackfill(token, true);
+        }),
       "output",
     );
   }
