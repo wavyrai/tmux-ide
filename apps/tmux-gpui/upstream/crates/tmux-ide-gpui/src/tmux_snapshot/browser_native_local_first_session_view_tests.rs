@@ -139,6 +139,12 @@ fn every_way_in_creates_the_first_session_with_the_offered_action(cx: &mut TestA
         });
         assert_eq!(daemon.writes.load(Ordering::SeqCst), 1, "{way}");
         assert!(!shown.available());
+        // It is over: Home does not go on saying that it creates a session.
+        assert!(
+            shown
+                .view
+                .read_with(shown.cx, |v, _| v.new_session_queued.is_none())
+        );
         for name in ["home-new-local-session", "application-new-session"] {
             shown.click(name);
             shown.turn();
@@ -200,6 +206,40 @@ fn home_says_terminal_only_after_it_loaded(cx: &mut TestAppContext) {
         shown.cx.update(|window, cx| window.draw(cx).clear(cx));
         let guidance = shown.cx.debug_bounds("home-local-guidance");
         assert_eq!(guidance.is_some(), said, "{home_phase:?}");
+    }
+    owner.shutdown().unwrap();
+}
+/// With another machine selected nothing is offered on this Mac, so Home
+/// says how to start tmux here, whether or not this Mac's service answers.
+#[gpui::test]
+fn home_says_terminal_while_another_machine_is_selected(cx: &mut TestAppContext) {
+    let daemon = Daemon::start();
+    let (shown, owner) = shown(&daemon, cx);
+    let group = |id: &str, state: &str| {
+        serde_json::json!({"id": id, "label": id, "state": state, "conflict": false,
+            "sessions": [], "omittedSessions": 0, "servers": []})
+    };
+    // The selected machine's group comes first.
+    for (groups, said) in [
+        ([group("remote", "ready"), group("local", "ready")], true),
+        (
+            [group("remote", "ready"), group("local", "connecting")],
+            true,
+        ),
+        ([group("local", "ready"), group("remote", "ready")], false),
+    ] {
+        let fleet = serde_json::json!({"groups": groups, "omittedGroups": 0});
+        let state = State {
+            home_phase: HomePhase::Live,
+            fleet: Some(serde_json::from_value(fleet).unwrap()),
+            ..State::default()
+        };
+        shown.view.update(shown.cx, |view, cx| {
+            view.apply_browser_state(Some(state), cx)
+        });
+        shown.cx.update(|window, cx| window.draw(cx).clear(cx));
+        let guidance = shown.cx.debug_bounds("home-local-guidance");
+        assert_eq!(guidance.is_some(), said, "{groups:?}");
     }
     owner.shutdown().unwrap();
 }

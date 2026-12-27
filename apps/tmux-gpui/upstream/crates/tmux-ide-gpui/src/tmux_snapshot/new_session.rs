@@ -24,13 +24,13 @@ pub(super) struct Queued {
     offer: Option<String>,
 }
 impl Queued {
-    /// An offer is used up once Home shows its list without it, or once
-    /// a session is open.
+    /// An offer is used up once Home is done without it, with a list or with
+    /// a failure, or once a session is open.
     fn settled(&self, state: &browser::State) -> bool {
         match &self.offer {
             Some(action) => {
                 state.surface != browser::Surface::Home
-                    || (state.home_phase == browser::HomePhase::Live
+                    || (state.home_phase != browser::HomePhase::Loading
                         && state
                             .local_session_create
                             .as_ref()
@@ -363,11 +363,12 @@ impl SnapshotView {
             || (self.can_create_session() && self.browser_state.local_session_create.is_some()))
             && self.new_session.is_none()
     }
-    /// Whether tmux may have to be started in Terminal. Not while this Mac's
-    /// service answers: without a tmux server it offers a first session.
+    /// Whether tmux may have to be started in Terminal. Not while this Mac is
+    /// selected and its service answers: without a tmux server it offers a
+    /// first session. The selected machine's group is the first.
     pub(super) fn local_needs_terminal(&self) -> bool {
         let answers = self.browser_state.fleet.as_ref().is_some_and(|fleet| {
-            fleet.groups.iter().any(|group| {
+            fleet.groups.first().is_some_and(|group| {
                 group.id == "local"
                     && group.state == browser::fleet::Phase::Ready
                     && !group.conflict
