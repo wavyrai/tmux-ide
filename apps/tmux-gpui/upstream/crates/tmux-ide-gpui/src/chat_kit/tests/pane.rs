@@ -127,6 +127,62 @@ fn cmd_return_allows_and_cmd_backspace_denies_from_the_composer(cx: &mut TestApp
     );
 }
 
+/// A card far taller than its pane never shows half of itself: filling the
+/// room it has is enough for a key.
+#[gpui::test]
+fn a_card_taller_than_the_pane_is_still_answered_by_key(cx: &mut TestAppContext) {
+    let mut vm = fixtures::state(2);
+    vm.permission.as_mut().unwrap().body = "rm -rf build\n".repeat(200);
+    let (pane, events, cx) = open(cx, vm, 700.);
+    cx.simulate_resize(size(px(700.), px(220.)));
+    draw(cx);
+    let card = cx.debug_bounds("chat-permission").unwrap().size.height;
+    let room = cx.update(|_, cx| pane.read(cx).shown()).size.height;
+    assert!(card > room * 2., "{card} in {room}");
+    cx.executor().advance_clock(in_view::READ);
+    cx.simulate_keystrokes("cmd-enter");
+    assert_eq!(
+        events.borrow().as_slice(),
+        [Event::Answer(Asked::default(), Answer::Allow)]
+    );
+}
+
+/// The end of a tall card says nothing of the command: a key answers there
+/// only if the start was in view long enough before, and else goes to it.
+#[gpui::test]
+fn the_end_of_a_tall_card_is_not_enough_for_a_key(cx: &mut TestAppContext) {
+    let mut vm = fixtures::state(2);
+    vm.permission.as_mut().unwrap().body = "rm -rf build\n".repeat(200);
+    let (pane, events, cx) = open(cx, vm.clone(), 700.);
+    cx.simulate_resize(size(px(700.), px(280.)));
+    draw(cx);
+    vm.permission.as_mut().unwrap().key.number = 1;
+    cx.update(|_, cx| pane.update(cx, |pane, cx| pane.set_view_model(vm, cx)));
+    draw(cx);
+    let top = |cx: &mut VisualTestContext| cx.debug_bounds("chat-permission").unwrap().top();
+    let start = top(cx);
+    let to_end = |cx: &mut VisualTestContext| {
+        let position = cx.debug_bounds("chat-permission-title").unwrap().center();
+        cx.simulate_event(ScrollWheelEvent {
+            position,
+            delta: ScrollDelta::Pixels(point(px(0.), px(-1000.))),
+            ..Default::default()
+        });
+        draw(cx);
+        assert!(top(cx) < start, "only the end is in view");
+    };
+    to_end(cx);
+    cx.executor().advance_clock(in_view::READ);
+    cx.simulate_keystrokes("cmd-enter");
+    draw(cx);
+    assert!(events.borrow().is_empty(), "{:?}", events.borrow());
+    assert_eq!(top(cx), start, "the start is back");
+    cx.executor().advance_clock(in_view::READ);
+    to_end(cx);
+    cx.simulate_keystrokes("cmd-enter");
+    assert_eq!(events.borrow().len(), 1, "read, then scrolled to its end");
+}
+
 #[gpui::test]
 fn always_allow_ticked_makes_cmd_return_an_always(cx: &mut TestAppContext) {
     let (_, events, cx) = open(cx, fixtures::state(2), 700.);

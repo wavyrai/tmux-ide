@@ -329,6 +329,12 @@ impl ChatPane {
         cx.notify();
     }
 
+    /// Whether something lies over the pane: a card under it is not read.
+    /// True when that changed.
+    pub(crate) fn set_covered(&mut self, covered: bool) -> bool {
+        self.in_view.cover(covered)
+    }
+
     fn waiting(&self) -> Option<Asked> {
         self.vm.permission.as_ref().map(|p| p.key.clone())
     }

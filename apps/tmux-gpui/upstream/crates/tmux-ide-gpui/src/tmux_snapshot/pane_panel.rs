@@ -74,6 +74,11 @@ pub(in crate::tmux_snapshot) trait Panel {
     fn outline(&mut self, _: bool, _: &mut App) -> bool {
         false
     }
+    /// Whether a picker, a menu or a dialog lies over the window's panes. True
+    /// when the body must draw afresh for it.
+    fn cover(&mut self, _: bool, _: &mut App) -> bool {
+        false
+    }
     /// The body: its own entity, drawn inside the host's opaque shell.
     fn body(&self) -> AnyView;
     /// The pane header's contents, in place of the default title.
@@ -351,9 +356,16 @@ impl SnapshotView {
             self.panels.open.remove(&pane);
         }
         let (theme, outlines) = (self.theme(), self.outlines());
+        let covered = self.picker.is_some()
+            || self.pane_actions.is_some()
+            || self.new_session.is_some()
+            || self.about.is_some();
         let mut fresh = Vec::new();
         for (pane, panel) in &mut self.panels.open {
-            if panel.outline(outlines, cx) | panel.sync(&self.browser_state, &theme, cx) {
+            if panel.outline(outlines, cx)
+                | panel.cover(covered, cx)
+                | panel.sync(&self.browser_state, &theme, cx)
+            {
                 fresh.push(pane.clone());
             }
         }

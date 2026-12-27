@@ -321,6 +321,35 @@ fn a_request_in_another_chat_is_another_request(cx: &mut TestAppContext) {
     );
 }
 
+/// A card under an open picker is not read: its wait starts when the picker
+/// has closed.
+#[gpui::test]
+fn time_under_a_picker_does_not_count(cx: &mut TestAppContext) {
+    let mut open = open(cx, true);
+    live(&mut open);
+    let Open { view, lane, cx, .. } = open;
+    ask(&view, &lane, cx, 3);
+    read(cx);
+    for close in [false, true] {
+        cx.update(|window, cx| {
+            view.update(cx, |view, cx| match close {
+                true => view.close_picker(window, cx),
+                false => view.open_picker(window, cx),
+            });
+        });
+        draw(cx);
+        assert_eq!(cx.update(|_, cx| view.read(cx).picker.is_none()), close);
+        if !close {
+            read(cx);
+        }
+    }
+    cx.simulate_keystrokes("cmd-enter");
+    assert!(answers(&lane).is_empty(), "the picker was open until now");
+    read(cx);
+    cx.simulate_keystrokes("cmd-enter");
+    assert_eq!(answers(&lane), ["yes"]);
+}
+
 /// Ticking the lasting answer and then denying allows nothing, by key and by
 /// button, and the next request starts unticked.
 #[gpui::test]

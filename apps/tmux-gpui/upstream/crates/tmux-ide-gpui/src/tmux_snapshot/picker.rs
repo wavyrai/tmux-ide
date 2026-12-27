@@ -672,7 +672,7 @@ impl SnapshotView {
         }
         picker.selected = picker.selected.min(picker.rows.len().saturating_sub(1));
     }
-    fn close_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn close_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.cancel_attention();
         self.cancel_palette();
         self.picker = None;

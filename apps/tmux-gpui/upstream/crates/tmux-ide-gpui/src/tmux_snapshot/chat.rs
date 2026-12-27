@@ -168,6 +168,10 @@ impl Panel for ChatPanel {
         self.body.update(cx, |pane, _| pane.set_outlined(on))
     }
 
+    fn cover(&mut self, covered: bool, cx: &mut App) -> bool {
+        self.body.update(cx, |pane, _| pane.set_covered(covered))
+    }
+
     fn body(&self) -> AnyView {
         self.body.clone().into()
     }
