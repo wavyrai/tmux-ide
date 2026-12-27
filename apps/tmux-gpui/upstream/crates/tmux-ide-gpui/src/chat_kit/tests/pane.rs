@@ -147,6 +147,41 @@ fn a_card_taller_than_the_pane_is_still_answered_by_key(cx: &mut TestAppContext)
     );
 }
 
+/// In a low pane the title alone can fill half the room. A key answers only
+/// once 80 points of the card's start are in view.
+#[gpui::test]
+fn a_card_that_shows_only_its_title_is_not_read(cx: &mut TestAppContext) {
+    let mut vm = fixtures::state(2);
+    vm.permission.as_mut().unwrap().body = "rm -rf build\n".repeat(200);
+    for (shown, answers) in [(px(70.), 0), (px(90.), 1)] {
+        let mut cx = cx.clone();
+        let (pane, events, cx) = open(&mut cx, vm.clone(), 700.);
+        let room = |cx: &mut VisualTestContext| cx.update(|_, cx| pane.read(cx).shown());
+        let other = f32::from(px(800.) - room(cx).size.height);
+        cx.simulate_resize(size(px(700.), px(other + 130.)));
+        draw(cx);
+        let mut next = vm.clone();
+        next.permission.as_mut().unwrap().key.number = 1;
+        cx.update(|_, cx| pane.update(cx, |pane, cx| pane.set_view_model(next, cx)));
+        draw(cx);
+        let room = room(cx);
+        let start = |cx: &mut VisualTestContext| cx.debug_bounds("chat-permission").unwrap().top();
+        assert!(room.size.height < px(140.), "{room:?}: 70 is half of it");
+        let by = room.bottom() - shown - start(cx);
+        assert!(by > px(0.));
+        cx.simulate_event(ScrollWheelEvent {
+            position: room.center(),
+            delta: ScrollDelta::Pixels(point(px(0.), by)),
+            ..Default::default()
+        });
+        draw(cx);
+        assert_eq!(room.bottom() - start(cx), shown);
+        cx.executor().advance_clock(in_view::READ);
+        cx.simulate_keystrokes("cmd-enter");
+        assert_eq!(events.borrow().len(), answers, "{shown} in view");
+    }
+}
+
 /// The end of a tall card says nothing of the command: a key answers there
 /// only if the start was in view long enough before, and else goes to it.
 #[gpui::test]

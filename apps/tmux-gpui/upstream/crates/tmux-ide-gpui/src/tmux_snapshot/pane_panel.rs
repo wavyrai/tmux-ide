@@ -324,6 +324,20 @@ impl SnapshotView {
         self.panels.open.insert(pane.to_owned(), panel);
     }
 
+    /// Whether something the user opened lies over the panes. The machine
+    /// dialogs are modes of the picker. What's new is left out on purpose: its
+    /// card is on Home, where no pane shows, and it stays due until someone
+    /// closes it there. Counting it would stop every key from answering a
+    /// request until then.
+    fn panes_covered(&self) -> bool {
+        self.picker.is_some()
+            || self.pane_actions.is_some()
+            || self.pane_close.is_some()
+            || self.browser_address.is_some()
+            || self.new_session.is_some()
+            || self.about.is_some()
+    }
+
     /// Drops the panels no kind claims, and gives the others the latest
     /// publication. Returns the panes whose body must draw afresh.
     fn sync_panels(&mut self, window: &Window, cx: &mut Context<Self>) -> Vec<String> {
@@ -356,10 +370,7 @@ impl SnapshotView {
             self.panels.open.remove(&pane);
         }
         let (theme, outlines) = (self.theme(), self.outlines());
-        let covered = self.picker.is_some()
-            || self.pane_actions.is_some()
-            || self.new_session.is_some()
-            || self.about.is_some();
+        let covered = self.panes_covered();
         let mut fresh = Vec::new();
         for (pane, panel) in &mut self.panels.open {
             if panel.outline(outlines, cx)

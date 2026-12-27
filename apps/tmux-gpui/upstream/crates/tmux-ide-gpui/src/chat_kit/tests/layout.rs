@@ -480,11 +480,12 @@ fn a_reader_keeps_the_place_when_a_row_arrives(cx: &mut TestAppContext) {
 }
 
 /// Of two long requests back to back, the second opens at its first line,
-/// however far the first was scrolled.
+/// however far the first was scrolled: in the same chat, and in another chat
+/// that numbers its requests the same.
 #[gpui::test]
 fn the_next_long_command_opens_at_its_first_line(cx: &mut TestAppContext) {
     let command = "rm -rf build\n".repeat(100);
-    let vm = asking("Yes, always", &command);
+    let mut vm = asking("Yes, always", &command);
     let (pane, mut window) = pane_at(cx, vm.clone(), 700.);
     let line = |window: &mut VisualTestContext| {
         let body = window.debug_bounds("chat-permission-body").unwrap();
@@ -495,27 +496,33 @@ fn the_next_long_command_opens_at_its_first_line(cx: &mut TestAppContext) {
             - body.top()
     };
     let first = line(&mut window);
-    let position = window
-        .debug_bounds("chat-permission-body")
-        .unwrap()
-        .center();
-    window.simulate_event(ScrollWheelEvent {
-        position,
-        delta: ScrollDelta::Pixels(point(px(0.), px(-100_000.))),
-        ..Default::default()
-    });
-    window.update(|window, cx| window.draw(cx).clear(cx));
-    assert!(
-        line(&mut window) < first - px(100.),
-        "the first was scrolled"
-    );
-    let mut next = vm;
-    next.permission.as_mut().unwrap().key.number += 1;
-    window.update(|_, cx| pane.update(cx, |pane, cx| pane.set_view_model(next, cx)));
-    for _ in 0..3 {
+    for other_chat in [false, true] {
+        let position = window
+            .debug_bounds("chat-permission-body")
+            .unwrap()
+            .center();
+        window.simulate_event(ScrollWheelEvent {
+            position,
+            delta: ScrollDelta::Pixels(point(px(0.), px(-100_000.))),
+            ..Default::default()
+        });
         window.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(
+            line(&mut window) < first - px(100.),
+            "the first was scrolled"
+        );
+        let key = &mut vm.permission.as_mut().unwrap().key;
+        match other_chat {
+            true => key.chat = "another".into(),
+            false => key.number += 1,
+        }
+        let next = vm.clone();
+        window.update(|_, cx| pane.update(cx, |pane, cx| pane.set_view_model(next, cx)));
+        for _ in 0..3 {
+            window.update(|window, cx| window.draw(cx).clear(cx));
+        }
+        assert_eq!(line(&mut window), first, "another chat: {other_chat}");
     }
-    assert_eq!(line(&mut window), first);
 }
 
 /// A key that brings a tall card back shows it from its top again.

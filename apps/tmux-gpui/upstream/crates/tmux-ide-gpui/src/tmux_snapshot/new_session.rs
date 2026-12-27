@@ -401,6 +401,7 @@ impl SnapshotView {
             div()
         })
         .id("new-session-controls")
+        .debug_selector(|| "new-session-controls".into())
         .flex()
         .flex_col()
         .items_start()
