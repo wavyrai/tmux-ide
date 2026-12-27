@@ -1,7 +1,7 @@
 ---
 title: tmux-ide 2.9.34
 metaTitle: "What's new in 2.9.34"
-description: "Creating your first session works from the Mac app, chat works when tmux starts after login, a held key never answers a permission request, and panes nobody looks at cost much less."
+description: "Your first session works from the Mac app, chat works right after login, and a held key never answers a permission request."
 ---
 
 `2.9.34` and Mac app 0.1.28 fix the first minutes with tmux-ide: starting
@@ -48,6 +48,24 @@ status and notifications go on as before.
 
 - While a pane is scrolled up, choosing another pane doesn't work until you press
   **Back to live**. A fix is planned for the next version.
+- Restarting a pane while it prints a lot can end the whole tmux server, and with it every
+  session on that server. This is a fault in tmux 3.7c, which tmux-ide ships, and earlier
+  versions of tmux-ide have it too. Stop a program that prints a lot before you relaunch its
+  pane. A fix is planned for the next version.
+- In a narrow chat pane, the small menu under the agent's name can lie over a new permission
+  request, and Cmd+Return can still allow that request. Close the menu before you answer. A
+  fix is planned for the next version.
+- Text with several lines that is sent to a pane through `tmux-ide send`, automation, MCP or a
+  plugin can arrive changed: indentation after the first line is lost, and lines that start
+  with `#` disappear. The answer still says that it worked. Earlier versions have this too.
+  Typing and pasting are not affected. Put such text in a file and send the file's path. A fix
+  is planned for the next version.
+- Don't run `tmux-ide servers upgrade` on a server that runs tmux 3.8 or newer. It ends that
+  server and then brings back only the first window of each session. A complete snapshot stays
+  in `~/.tmux-ide/upgrades`. On any version, a tmux setting such as `destroy-unattached on`
+  can make it lose every session. A fix is planned for the next version.
+- `tmux-ide servers upgrade` and `tmux-ide restore` bring back at most four panes of a window
+  that had more. A fix is planned for the next version.
 
 ## Updating
 
