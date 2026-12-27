@@ -3,8 +3,9 @@
 //! checklist the app fills in and what the user must act on.
 use super::guide::{Act as GuideAct, Kind, Step, slot};
 use super::*;
-use bezel_theme::{TextStyle, Typeset as _};
-use bezel_ui::widgets::{ButtonStyle, Buttons as _, Scaffolding as _, Status as _};
+use crate::tmux_snapshot::design::Notes as _;
+use crate::typography::{self, Typeset as _};
+use bezel_ui::widgets::{ButtonStyle, Buttons as _, Scaffolding as _};
 use std::sync::Arc;
 
 /// The app icon, drawn from the bundle's 1024 pt source.
@@ -134,7 +135,7 @@ impl SnapshotView {
             .map(|card| self.act_card(card, cx));
         let notice = self.browser_state.home_notice.as_ref().map(|notice| {
             bezel
-                .warning_strip(crate::notifications::safe_text(notice, 480))
+                .warning_note(crate::notifications::safe_text(notice, 480))
                 .text_color(bezel.warning_muted)
                 .debug_selector(|| "welcome-notice".into())
                 .w_full()
@@ -165,8 +166,7 @@ impl SnapshotView {
                     .id("welcome-title")
                     .debug_selector(|| "welcome-title".into())
                     .role(Role::Heading)
-                    .text_style(TextStyle::LargeTitle)
-                    .font_weight(FontWeight::BOLD)
+                    .typeset(typography::TITLE)
                     .text_color(bezel.text)
                     .child(title),
             )
@@ -203,7 +203,7 @@ impl SnapshotView {
             .flex()
             .flex_col()
             .bg(rgb(canvas))
-            .text_style(TextStyle::Body)
+            .typeset(typography::TEXT)
             .child(
                 div()
                     .id("welcome")
@@ -291,6 +291,7 @@ impl SnapshotView {
         let label = label.to_string();
         palette
             .button(label.clone(), style, None)
+            .typeset(typography::LABEL.medium())
             .h(px(crate::lattice::size::BUTTON))
             .px(px(crate::lattice::INSET))
             .rounded(px(crate::lattice::size::PILL))
@@ -354,7 +355,7 @@ impl SnapshotView {
                 .flex()
                 .items_center()
                 .justify_center()
-                .text_style(TextStyle::Caption)
+                .typeset(typography::BADGE)
                 .map(|n| {
                     if current {
                         n.bg(bezel.solid)
@@ -394,13 +395,13 @@ impl SnapshotView {
                 .border_1()
                 .border_color(transparent_black())
                 .focus_visible(move |s| s.border_color(ring))
-                .text_style(TextStyle::Callout)
+                .typeset(typography::LABEL)
                 .text_color(if current {
                     bezel.text
                 } else {
                     bezel.text_muted
                 })
-                .when(current, |d| d.font_weight(FontWeight::SEMIBOLD))
+                .when(current, |d| d.weight(typography::MEDIUM))
                 .when(!guide.enabled(step), |d| d.opacity(0.6))
                 .children(enabled.then(|| self.revealed(slot, cx)).flatten())
                 .child(number)
@@ -505,7 +506,7 @@ impl SnapshotView {
                     .debug_selector(|| "welcome-hint".into())
                     .flex_1()
                     .min_w(px(120.))
-                    .text_style(TextStyle::Caption)
+                    .typeset(typography::SMALL)
                     .text_color(bezel.text_muted)
                     .children(super::super::design::ink_probe(|| "welcome-hint".into()))
                     .child(HINT),
@@ -592,10 +593,15 @@ impl SnapshotView {
                         .min_w_0()
                         .flex()
                         .flex_col()
-                        .child(div().text_color(bezel.text).child(line.title.clone()))
+                        .child(
+                            div()
+                                .weight(typography::MEDIUM)
+                                .text_color(bezel.text)
+                                .child(line.title.clone()),
+                        )
                         .children(line.detail.clone().map(|detail| {
                             div()
-                                .text_style(TextStyle::Callout)
+                                .typeset(typography::SMALL)
                                 .text_color(bezel.text_muted)
                                 .children(super::super::design::ink_probe(move || {
                                     format!("welcome-detail-{index}")
@@ -606,7 +612,7 @@ impl SnapshotView {
                 .child(
                     div()
                         .flex_none()
-                        .text_style(TextStyle::Callout)
+                        .typeset(typography::SMALL)
                         .text_color(bezel.text_muted)
                         .child(line.status.clone()),
                 )
@@ -621,7 +627,7 @@ impl SnapshotView {
                 .justify_center()
                 .items_center()
                 .gap(px(crate::lattice::TIGHT))
-                .text_style(TextStyle::Callout)
+                .typeset(typography::SMALL)
                 .text_color(bezel.text_muted)
                 .children(super::super::design::ink_probe(|| "welcome-stuck".into()))
                 .aria_label(STUCK)
@@ -728,8 +734,7 @@ pub(super) fn mark(mark: Mark, bezel: &bezel_theme::Theme) -> AnyElement {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .text_style(TextStyle::Caption)
-                    .font_weight(FontWeight::BOLD)
+                    .typeset(typography::BADGE)
                     .text_color(bezel.bg)
                     .child("!"),
             )
