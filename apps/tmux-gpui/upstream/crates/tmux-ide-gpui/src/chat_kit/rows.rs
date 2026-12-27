@@ -6,6 +6,7 @@ use super::{
     model::{ImageRef, Item},
     steps, style,
 };
+use crate::tmux_snapshot::design::ink_probe;
 use bezel_markdown::{
     Affinity, BlockLayouts, Cursor, Doc, Editing, Part, Selection,
     render::selectable::{self, Pointer},
@@ -23,6 +24,8 @@ pub(crate) struct Row {
     item: Item,
     /// The pane that lists this row, told when the row's height changes.
     pane: EntityId,
+    /// Whether surfaces have outlines: with Increase Contrast.
+    outlined: bool,
     /// The height this row laid out at, last paint. The pane gives the row
     /// this definite height in its list, which a cached view needs.
     height: Rc<Cell<Option<Pixels>>>,
@@ -40,10 +43,11 @@ pub(crate) struct Row {
 }
 
 impl Row {
-    pub(crate) fn new(item: Item, pane: EntityId) -> Self {
+    pub(crate) fn new(item: Item, pane: EntityId, outlined: bool) -> Self {
         let mut row = Self {
             item,
             pane,
+            outlined,
             height: Rc::default(),
             doc: None,
             layouts: BlockLayouts::default(),
@@ -63,6 +67,13 @@ impl Row {
 
     pub(crate) fn height(&self) -> Rc<Cell<Option<Pixels>>> {
         self.height.clone()
+    }
+
+    /// Whether its surfaces have outlines; renders only when that changed.
+    pub(crate) fn set_outlined(&mut self, outlined: bool, cx: &mut Context<Self>) {
+        if std::mem::replace(&mut self.outlined, outlined) != outlined {
+            cx.notify();
+        }
     }
 
     /// Takes the store's item for this row; renders only when it changed.
@@ -256,7 +267,8 @@ pub(crate) fn caret_lit(since: Duration, period: Duration) -> bool {
 impl Render for Row {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.renders += 1;
-        let theme = style::theme(cx);
+        let mut theme = style::theme(cx);
+        theme.high = self.outlined;
         let body = match self.item.clone() {
             Item::User { text, images } => {
                 let fill = crate::tmux_snapshot::design::bubble(&theme);
@@ -333,6 +345,8 @@ impl Render for Row {
 /// alone sets it apart; Increase Contrast adds an outline.
 pub(crate) fn bubble(fill: Hsla, look: &style::Look) -> Div {
     look.outlined(div())
+        .debug_selector(|| "chat-bubble".into())
+        .children(ink_probe(|| "chat-bubble".into()))
         .self_end()
         .max_w(px(BUBBLE_MAX))
         .px(px(crate::lattice::INSET))

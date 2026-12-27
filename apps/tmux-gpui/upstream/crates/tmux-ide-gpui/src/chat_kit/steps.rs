@@ -201,7 +201,7 @@ pub(crate) fn step_row(step: &Step, theme: &Theme) -> Div {
             div()
                 .flex_none()
                 .text_size(px(11.))
-                .text_color(theme.text_faint)
+                .text_color(theme.text_muted)
                 .child(detail)
         }))
         .children(counts)
@@ -226,7 +226,7 @@ pub(crate) fn diff_lines(lines: &[DiffLine], theme: &Theme) -> Div {
                     .pr(px(crate::lattice::GAP))
                     .flex()
                     .justify_end()
-                    .text_color(theme.text_faint)
+                    .text_color(theme.text_muted)
                     .child(number.map(|n| n.to_string()).unwrap_or_default()),
             )
             .child(
@@ -258,7 +258,7 @@ pub(crate) fn diff_lines(lines: &[DiffLine], theme: &Theme) -> Div {
                 DiffLine::Hunk(text) => div()
                     .pl(px(crate::lattice::INSET))
                     .bg(theme.diff_hunk_bg)
-                    .text_color(theme.text_faint)
+                    .text_color(theme.text_muted)
                     .child(SharedString::from(text.clone())),
                 DiffLine::Context(n, text) => {
                     line(Some(*n), " ", text, theme.text_muted, transparent)

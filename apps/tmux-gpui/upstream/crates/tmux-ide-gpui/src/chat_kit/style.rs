@@ -1,6 +1,7 @@
 //! The kit's shared pieces: the palette it draws with, icons, chips and buttons.
 //! Colours come from the window's Bezel palette (`design::palette`), so a chat
 //! pane follows the tmux theme as the reader does.
+use crate::tmux_snapshot::design::ink_probe;
 use bezel_theme::Theme;
 use gpui::{prelude::*, *};
 
@@ -212,7 +213,8 @@ pub(crate) fn kbd(text: &'static str, ink: Hsla) -> Div {
     div()
         .font_family(MONO)
         .text_size(px(10.))
-        .text_color(ink.opacity(0.75))
+        .text_color(ink)
+        .children(ink_probe(move || format!("chat-key-{text}")))
         .child(text)
 }
 
@@ -223,5 +225,6 @@ pub(crate) fn spinner(theme: &Theme) -> Div {
         .font_family(MONO)
         .text_size(px(12.))
         .text_color(theme.busy)
+        .children(ink_probe(|| "chat-spinner".into()))
         .child("⠋")
 }

@@ -7,6 +7,7 @@ use super::{
     permission::OnClick,
     style::{self, Button},
 };
+use crate::tmux_snapshot::design::ink_probe;
 use bezel_theme::Theme;
 use bezel_ui::{icons::glyph, input::TextField};
 use gpui::{prelude::*, *};
@@ -70,6 +71,9 @@ pub(crate) struct Handlers {
 
 pub(crate) struct Composer<'a> {
     pub field: &'a Entity<TextField>,
+    /// What an empty field says. Drawn here in the quiet text: the field's
+    /// own is in the icons' grey, too faint for words.
+    pub placeholder: Option<String>,
     pub attachments: &'a [Attachment],
     pub primary: Primary,
     pub hint: String,
@@ -88,6 +92,7 @@ pub(crate) struct Composer<'a> {
 pub(crate) fn view(composer: Composer, on: Handlers, theme: &Look) -> Div {
     let Composer {
         field,
+        placeholder,
         attachments,
         primary,
         hint,
@@ -139,9 +144,10 @@ pub(crate) fn view(composer: Composer, on: Handlers, theme: &Look) -> Div {
                     .text_color(if notice {
                         theme.warning
                     } else {
-                        theme.text_faint
+                        theme.text_muted
                     })
                     .tooltip(move |_, cx| style::tooltip(tip.clone(), cx))
+                    .children(ink_probe(|| "chat-hint".into()))
                     .child(full)
                     .into_any_element()
             }
@@ -169,9 +175,34 @@ pub(crate) fn view(composer: Composer, on: Handlers, theme: &Look) -> Div {
                 .border_color(edge(focused, theme))
                 .when(off, |c| c.opacity(0.55))
                 .children(tray(attachments, remove, theme))
-                .child(div().text_size(px(13.)).child(field.clone()))
+                .child(words(field, placeholder, theme))
                 .child(row),
         )
+}
+
+/// The field, over what it says while it is empty. Those words are in the
+/// flow then, so they wrap as the field's own would.
+fn words(field: &Entity<TextField>, placeholder: Option<String>, theme: &Look) -> Div {
+    let words = div().relative().text_size(px(13.));
+    match placeholder {
+        None => words.child(field.clone()),
+        Some(placeholder) => words
+            .child(
+                div()
+                    .debug_selector(|| "chat-placeholder".into())
+                    .text_color(theme.text_muted)
+                    .children(ink_probe(|| "chat-placeholder".into()))
+                    .child(placeholder),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full()
+                    .child(field.clone()),
+            ),
+    }
 }
 
 /// The message box's edge.

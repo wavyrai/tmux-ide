@@ -154,12 +154,12 @@ pub(crate) fn permission_card(bezel: &bezel_theme::Theme) -> Hsla {
 }
 
 /// `bezel` with its text and status colours moved, where they must, to read
-/// on `fill`.
+/// on `fill`, also under the pointer.
 pub(crate) fn inked_on(bezel: &bezel_theme::Theme, fill: Hsla) -> bezel_theme::Theme {
     let ink = |color: Hsla| -> Hsla {
         rgb(crate::contrast::ink(
             pack(flatten(color, fill)),
-            &[pack(fill)],
+            &[pack(fill), pack(flatten(bezel.element_hover, fill))],
             crate::tmux_snapshot::ink::TARGET,
         ))
         .into()

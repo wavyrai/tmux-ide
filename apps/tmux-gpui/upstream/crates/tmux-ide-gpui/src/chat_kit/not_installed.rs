@@ -123,7 +123,7 @@ pub(crate) fn body(vm: &ViewModel, missing: &Missing, on: Handlers, theme: &styl
                 .text_color(theme.text_muted)
                 .child(
                     div()
-                        .text_color(theme.text_faint)
+                        .text_color(theme.text_muted)
                         .child(format!("{machine} $")),
                 )
                 .child(missing.command.clone())

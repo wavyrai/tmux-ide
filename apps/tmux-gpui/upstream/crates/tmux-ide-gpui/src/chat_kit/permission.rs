@@ -6,6 +6,7 @@ use super::{
     model::{Answer, Permission},
     style::{self, Button, Look},
 };
+use crate::tmux_snapshot::design::ink_probe;
 use bezel_theme::Theme;
 use bezel_ui::icons::glyph;
 use gpui::{prelude::*, *};
@@ -84,6 +85,7 @@ pub(crate) fn card(card: Card, handlers: Handlers, theme: &Look) -> Div {
         .child(
             div()
                 .debug_selector(|| "chat-permission-title".into())
+                .children(ink_probe(|| "chat-permission-title".into()))
                 .flex_1()
                 .min_w_0()
                 .truncate()
@@ -126,14 +128,14 @@ pub(crate) fn card(card: Card, handlers: Handlers, theme: &Look) -> Div {
         .child(
             div()
                 .debug_selector(|| "chat-permission-command".into())
+                .children(ink_probe(|| "chat-permission-command".into()))
                 .child(permission.body.clone()),
         )
-        .children(
-            permission
-                .context
-                .clone()
-                .map(|context| div().text_color(theme.text_faint).child(context)),
-        );
+        .children(permission.context.clone().map(|context| {
+            div()
+                .children(ink_probe(|| "chat-permission-context".into()))
+                .child(context)
+        }));
     let answers = match away {
         Some(machine) => div()
             .debug_selector(|| "chat-permission-away".into())
@@ -244,7 +246,7 @@ fn answers(
                     .child(
                         div()
                             .debug_selector(|| "chat-permission-lasting".into())
-                            .text_color(theme.text_faint)
+                            .children(ink_probe(|| "chat-permission-lasting".into()))
                             .child(LASTING),
                     ),
             )

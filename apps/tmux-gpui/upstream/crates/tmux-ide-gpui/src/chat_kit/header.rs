@@ -8,6 +8,7 @@ use super::{
     model::{Install, Turn, ViewModel},
     style,
 };
+use crate::tmux_snapshot::design::ink_probe;
 use bezel_theme::Theme;
 use bezel_ui::icons::{Icon, glyph};
 use gpui::{prelude::*, *};
@@ -65,6 +66,7 @@ pub(crate) fn state_mark(vm: &ViewModel, theme: &Theme) -> Option<AnyElement> {
                 .gap(px(crate::lattice::SNUG))
                 .text_size(px(12.))
                 .text_color(theme.busy)
+                .children(ink_probe(|| "chat-working".into()))
                 .child(style::spinner(theme))
                 .child("Working")
                 .into_any_element(),
