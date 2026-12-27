@@ -21,6 +21,7 @@ pub(in crate::tmux_snapshot) mod resize;
 mod reveal;
 #[path = "sidebar/window.rs"]
 pub(in crate::tmux_snapshot) mod window;
+use crate::typography::{self, Typeset as _};
 use crate::{config::Theme, lattice, tmux_snapshot::browser};
 pub(in crate::tmux_snapshot) use footer::height as footer_height;
 use gpui::{prelude::*, *};
@@ -209,7 +210,6 @@ pub(super) fn render_row(
     painter: bezel_motion::Painter,
 ) -> Stateful<Div> {
     use crate::tmux_snapshot::faded::{Cover, faded};
-    use bezel_theme::{TextStyle, Typeset as _};
     // Text on the frosted chrome keeps 4.5:1 whatever the desktop behind it.
     // Ink that reads on the row's own fill (selected or hovered) as well as
     // on the frosted chrome, whatever the desktop behind it.
@@ -234,15 +234,11 @@ pub(super) fn render_row(
         !heading && !machine && !window && !session && (row.pane.is_some() || row.agent.is_some());
     // Only a one-line row is held to the row's height.
     let one_line = row.pane_count.is_none() && (heading || machine || row.summary.is_none());
-    let role = if window {
-        TextStyle::Subheadline
-    } else if pane || heading || machine {
-        // As in the mockups (#746, #1028).
-        TextStyle::Body
-    } else if session {
-        TextStyle::Callout
-    } else {
-        TextStyle::Subheadline
+    // One size for every row (#1132): what stands above what shows by its
+    // ink, its weight and its place, and the selection by its fill.
+    let style = match heading || machine {
+        true => typography::TEXT.medium(),
+        false => typography::TEXT,
     };
     // A pane row's … button shows over its end.
     let cover = row
@@ -305,19 +301,10 @@ pub(super) fn render_row(
         } else {
             crate::tmux_snapshot::design::row_label(theme)
         }))
-        // The ladder's sizes at gpui's own leading, which the rows' heights
-        // are laid out on.
-        .text_style(role)
-        .when(window, |w| w.text_style(TextStyle::Caption))
-        .line_height(phi())
-        .font_weight(if heading || machine || row.selected {
-            FontWeight::MEDIUM
-        } else {
-            FontWeight::NORMAL
-        })
+        .typeset(style)
         .children(cover.as_ref().map(Cover::track))
         .children(
-            mark(index, row, bezel, if row.selected { label } else { muted }).or_else(|| {
+            mark(index, row, if row.selected { label } else { muted }).or_else(|| {
                 (pane || window).then(|| div().flex_none().size(px(lattice::size::ICON)))
             }),
         )
@@ -342,7 +329,7 @@ pub(super) fn render_row(
                             .children(row.aside.as_ref().map(|aside| {
                                 div()
                                     .flex_none()
-                                    .font_weight(FontWeight::NORMAL)
+                                    .weight(typography::REGULAR)
                                     .child(format!(" · {aside}"))
                             }))
                             .when(row.aside.is_some(), |l| l.flex().flex_row())
@@ -357,8 +344,7 @@ pub(super) fn render_row(
                         .min_w_0()
                         .max_h(px(32.))
                         .overflow_hidden()
-                        .text_style(TextStyle::Subheadline)
-                        .line_height(px(16.))
+                        .typeset(typography::SMALL)
                         .text_color(rgb(muted))
                         .child(summary.clone())
                         .children(crate::tmux_snapshot::design::ink_probe(move || {
@@ -370,8 +356,7 @@ pub(super) fn render_row(
                         .debug_selector(move || format!("tmux-sidebar-count-{index}"))
                         .min_w_0()
                         .truncate()
-                        .text_style(TextStyle::Caption)
-                        .line_height(phi())
+                        .typeset(typography::SMALL)
                         .mt(px(lattice::NUDGE))
                         .text_color(rgb(muted))
                         .child(count.clone())
@@ -404,8 +389,7 @@ pub(super) fn render_row(
 }
 
 /// The mark at a row's left edge: a project's favicon, or the row's icon.
-fn mark(index: usize, row: &Row, bezel: &bezel_theme::Theme, ink: u32) -> Option<Div> {
-    use bezel_ui::widgets::Icons as _;
+fn mark(index: usize, row: &Row, ink: u32) -> Option<Div> {
     let size = px(lattice::size::ICON);
     let slot = div().flex_none().size(size);
     if let Some(image) = row.favicon.clone() {
@@ -417,12 +401,7 @@ fn mark(index: usize, row: &Row, bezel: &bezel_theme::Theme, ink: u32) -> Option
     let icon = bezel_ui::icons::Icon::asset(row.icon?);
     Some(
         slot.debug_selector(move || format!("tmux-sidebar-glyph-{index}"))
-            .child(
-                bezel
-                    .icon_at(bezel_theme::TextStyle::Body, icon)
-                    .size(size)
-                    .text_color(rgb(ink)),
-            ),
+            .child(bezel_ui::icons::icon(icon).size(size).text_color(rgb(ink))),
     )
 }
 const FAVICON_RADIUS: f32 = 4.;

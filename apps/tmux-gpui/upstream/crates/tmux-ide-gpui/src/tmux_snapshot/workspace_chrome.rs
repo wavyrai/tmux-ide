@@ -1,6 +1,7 @@
 //! Primary application navigation is distinct from daemon-owned tmux windows.
 use super::{SnapshotView, browser, browser_ui::Selection, controls};
 use crate::lattice;
+use crate::typography::{self, Typeset as _};
 use gpui::{prelude::*, *};
 
 pub(super) const APPLICATION_TABS_HEIGHT: f32 = crate::titlebar::HEIGHT;
@@ -272,6 +273,7 @@ impl SnapshotView {
             .children(notice.map(|notice| {
                 use bezel_ui::surface::Surfaced as _;
                 let card = bezel_ui::popover::popover_card(&bezel)
+                    .typeset(typography::SMALL)
                     .debug_selector(|| "sidebar-status-notice".into())
                     .px(px(lattice::GAP))
                     .occlude()

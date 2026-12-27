@@ -160,7 +160,7 @@ fn row_geometry_holds_at_the_default_text_size(cx: &mut TestAppContext) {
     let rows: Vec<f32> = (0..6)
         .map(|index| height(cx, format!("tmux-sidebar-row-{index}")))
         .collect();
-    assert_eq!(rows, [45.5, 30.0, 30.0, 44.0, 45.5, 61.5]);
+    assert_eq!(rows, [46.0, 30.0, 30.0, 46.0, 46.0, 62.0]);
     // A row's label starts after its padding, its icon and the gap.
     let row = cx.debug_bounds("tmux-sidebar-row-2").unwrap();
     let label = cx.debug_bounds("tmux-sidebar-label-2").unwrap();

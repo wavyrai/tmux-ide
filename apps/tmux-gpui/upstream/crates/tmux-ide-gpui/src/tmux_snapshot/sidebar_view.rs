@@ -15,7 +15,7 @@
 //! unchanged.
 use super::{focus_ring, sidebar};
 use crate::tmux_snapshot::{SnapshotView, browser};
-use bezel_theme::{TextStyle, Typeset};
+use crate::typography::{self, Typeset as _};
 use gpui::{prelude::*, *};
 use std::{
     cell::Cell,
@@ -410,7 +410,7 @@ impl SnapshotView {
         if let Some(status) = self.fleet_preference_status() {
             sidebar = sidebar.child(
                 div()
-                    .text_style(TextStyle::Callout)
+                    .typeset(typography::SMALL)
                     .text_color(bezel.text_muted)
                     .children(crate::tmux_snapshot::design::ink_probe(|| {
                         "sidebar-status".into()
