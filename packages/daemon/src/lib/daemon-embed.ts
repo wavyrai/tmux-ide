@@ -1,3 +1,4 @@
+import { saveBundledTmuxChecks } from "./bundled-tmux-check.ts";
 import { createPaneReaderResolver } from "./tmux-pane-reader.ts";
 import { createNativeBrowserResolver } from "./tmux-native-browser.ts";
 import {
@@ -1348,6 +1349,9 @@ async function startEmbeddedDaemonGeneration(
     // explicit-session validation, catalog reads and later mutations must all
     // observe one daemon-generation authority rather than whichever server a
     // caller's ambient TMUX/PATH happens to select.
+    // Before that, so a bundled tmux that passed its check is not checked again.
+    const productVersion = resolveDaemonProductVersion(opts.productVersion);
+    saveBundledTmuxChecks(resolveRuntimeNamespace().daemonInfoDir, productVersion);
     const tmuxAuthority = resolveWorkspacePaneTmuxAuthority();
     requireSupportedTmuxVersion(
       execFileSync(tmuxAuthority.executablePath, ["-V"], { encoding: "utf8", timeout: 3000 }),
@@ -1392,7 +1396,6 @@ async function startEmbeddedDaemonGeneration(
     const port = opts.port ?? (await pickFreePort(bindHostname));
     validatePort(port);
     const dir = process.cwd();
-    const productVersion = resolveDaemonProductVersion(opts.productVersion);
     const instanceId = randomUUID();
     const startedAt = new Date().toISOString();
     // Stable across restarts, unlike the per-process nonce above; minted once
