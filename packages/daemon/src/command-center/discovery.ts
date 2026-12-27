@@ -122,15 +122,22 @@ export function discoverLiveSessionSummaries(
  * "no server running" for a refused connection and names ENOENT for a missing
  * socket; a socket path that is gone before the client starts fails in `lstat`.
  */
-function serverNotRunning(error: unknown): boolean {
-  type Failure = { stderr?: unknown; code?: unknown; syscall?: unknown; cause?: unknown };
+export function serverNotRunning(error: unknown): boolean {
+  type Failure = {
+    stderr?: unknown;
+    message?: unknown;
+    code?: unknown;
+    syscall?: unknown;
+    cause?: unknown;
+  };
   // The tmux runners wrap the child-process failure as the `cause` of a TmuxError.
   for (const failure of [error as Failure | null, (error as Failure | null)?.cause as Failure]) {
     if (!failure) continue;
     if (failure.code === "ENOENT" && failure.syscall === "lstat") return true;
     if (
       /^(?:no server running on |error connecting to .* \(No such file or directory\)$)/mu.test(
-        String(failure.stderr ?? ""),
+        // An asynchronous client has what tmux printed only in the message.
+        String(failure.stderr ?? failure.message ?? ""),
       )
     )
       return true;

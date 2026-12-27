@@ -10,7 +10,7 @@ type Run = (args: readonly string[]) => string;
 const ENDING_WAIT_MS = 1_000;
 const ENDING_POLL_MS = 20;
 
-function processAlive(pid: string): boolean {
+export function serverProcessAlive(pid: string): boolean {
   try {
     process.kill(Number(pid), 0);
     return true;
@@ -36,7 +36,7 @@ export function createSessionCreationServer(
     readonly fresh?: () => Run;
   } = {},
 ) {
-  const alive = options.alive ?? processAlive;
+  const alive = options.alive ?? serverProcessAlive;
   const delay =
     options.delay ??
     ((milliseconds) => new Promise<void>((resolve) => setTimeout(resolve, milliseconds)));

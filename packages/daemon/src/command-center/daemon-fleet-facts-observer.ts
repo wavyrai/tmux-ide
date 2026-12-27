@@ -777,8 +777,7 @@ export function createSharedFleetFactsReaders(
                 .join("\n"),
             );
       } catch (error) {
-        // Socket absence is an authoritative empty catalog, but must not
-        // manufacture agent turn completions from a failed agent observation.
+        // No server is an authoritative empty catalog; a failed read is not.
         return isAbsentServer(error) ? parseSessionCompositionFacts("") : null;
       }
     },
@@ -797,8 +796,10 @@ export function createSharedFleetFactsReaders(
                 })
                 .join("\n"),
             );
-      } catch {
-        return null;
+      } catch (error) {
+        // The same for agents, so a subscriber gets its answer (#1085). That
+        // completes no turn: a completed turn needs its pane in both reads.
+        return isAbsentServer(error) ? new Map() : null;
       }
     },
   };
