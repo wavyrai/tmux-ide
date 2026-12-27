@@ -193,13 +193,20 @@ describe("ChatPaneWatcher", () => {
         "PATH=/usr/bin",
         ...COMMAND,
         ";",
+        "set-option",
+        "-F",
+        "-p",
+        "-t",
+        "%7",
+        "@tmux_ide_chat",
+        stampFor(CHAT, 5151).replace("5151", "#{pane_pid}"),
+        ";",
         "display-message",
         "-p",
         "-t",
         "%7",
         "#{pane_pid}",
       ],
-      ["set-option", "-p", "-t", "%7", "@tmux_ide_chat", stampFor(CHAT, 5151)],
     ]);
     expect(onClosed).not.toHaveBeenCalled();
   });
@@ -252,7 +259,7 @@ describe("ChatPaneWatcher", () => {
     expect(onClosed).not.toHaveBeenCalled();
   });
 
-  it("stamps nothing when tmux returns no pid for the respawned pane", async () => {
+  it("binds nothing when tmux returns no pid for the respawned pane", async () => {
     const { calls, run } = recorder({
       "list-panes": `%7\t1\t4242\t${stampFor(CHAT, 4242)}\n`,
       "display-message": "\n",
@@ -262,7 +269,7 @@ describe("ChatPaneWatcher", () => {
     const report = await watcher.tick();
     expect(report.respawned).toEqual([]);
     expect(report.failed).toEqual([{ chatId: CHAT, error: "Error: tmux returned no pid for %7" }]);
-    expect(calls.some((call) => call.includes("@tmux_ide_chat"))).toBe(false);
+    expect(calls).toHaveLength(2);
     expect(watcher.trackedPane(CHAT)).toBe("%7");
   });
 
@@ -418,17 +425,34 @@ describe("ChatPaneWatcher", () => {
       expect(onRespawned).not.toHaveBeenCalled();
     });
 
-    it("does not bind a chat that ended while its new pid was being stamped", async () => {
+    it("binds a placeholder that tmux started after its respawn timed out", async () => {
       const { watcher, calls, onRespawned } = slowWatcher();
       watcher.track(CHAT, "claude-code", "%7");
-      const pass = watcher.tick();
+      let pass = watcher.tick();
       calls[0]!.answer(`%7\t1\t11\t${stampFor(CHAT, 11)}\n`);
       await settle();
-      calls[1]!.answer("22");
+      calls[1]!.fail();
+      expect((await pass).failed).toHaveLength(1);
+      pass = watcher.tick();
+      calls[2]!.answer(`%7\t0\t22\t${stampFor(CHAT, 22)}\n`);
+      expect((await pass).respawned).toEqual([{ chatId: CHAT, pane: "%7", pid: 22 }]);
+      expect(onRespawned).toHaveBeenCalledExactlyOnceWith(CHAT, "%7", 22);
+      pass = watcher.tick();
+      calls[3]!.answer(`%7\t0\t22\t${stampFor(CHAT, 22)}\n`);
+      expect((await pass).respawned).toEqual([]);
+      expect(calls).toHaveLength(4);
+    });
+
+    it("does not bind another process in the pane after a respawn failed", async () => {
+      const { watcher, calls, onRespawned } = slowWatcher();
+      watcher.track(CHAT, "claude-code", "%7");
+      let pass = watcher.tick();
+      calls[0]!.answer(`%7\t1\t11\t${stampFor(CHAT, 11)}\n`);
       await settle();
-      expect(calls[2]!.args).toContain(stampFor(CHAT, 22));
-      watcher.untrack(CHAT);
-      calls[2]!.answer("");
+      calls[1]!.fail();
+      await pass;
+      pass = watcher.tick();
+      calls[2]!.answer(`%7\t0\t33\t${stampFor(CHAT, 11)}\n`);
       expect((await pass).respawned).toEqual([]);
       expect(onRespawned).not.toHaveBeenCalled();
     });
@@ -451,7 +475,7 @@ describe("ChatPaneWatcher", () => {
       watcher.stop();
     });
 
-    it("stamps a pane whose respawn ends after stop(), but binds nothing", async () => {
+    it("binds nothing when a respawn ends after stop()", async () => {
       const { watcher, calls, onRespawned } = slowWatcher();
       watcher.track(CHAT, "claude-code", "%7");
       const pass = watcher.tick();
@@ -459,9 +483,6 @@ describe("ChatPaneWatcher", () => {
       await settle();
       watcher.stop();
       calls[1]!.answer("22");
-      await settle();
-      expect(calls[2]!.args).toContain(stampFor(CHAT, 22));
-      calls[2]!.answer("");
       await pass;
       expect(onRespawned).not.toHaveBeenCalled();
     });

@@ -100804,12 +100804,13 @@ function stampedChat(value) {
     return null;
   }
   if (typeof pid !== "number") return null;
-  return parseChatOption(
+  const badge = parseChatOption(
     value,
     String(pid),
     () => true,
     () => true
   );
+  return badge && { ...badge, pid };
 }
 function launchArgs(cwd, env, command4) {
   if (!isAbsolute29(cwd))
@@ -100845,6 +100846,13 @@ function respawnArgs3(pane, launch2, kill) {
     pane,
     "#{pane_pid}"
   ];
+}
+function respawnAndStampArgs(pane, launch2, chatId, harness) {
+  const [set2, ...stamp] = stampArgs(pane, 0, chatId, harness);
+  const value = stamp.pop().replace('"pid":0', '"pid":#{pane_pid}');
+  const respawn = respawnArgs3(pane, launch2, false);
+  const read = respawn.lastIndexOf(";");
+  return [...respawn.slice(0, read), ";", set2, "-F", ...stamp, value, ...respawn.slice(read)];
 }
 function stampArgs(pane, pid, chatId, harness) {
   return [
@@ -101006,7 +101014,11 @@ var init_chat_panes = __esm({
             }
             continue;
           }
-          if (!listed.dead) continue;
+          if (!listed.dead) {
+            if (entry.unanswered && String(owner.pid) === listed.pid)
+              this.respawned(report3, chatId, entry, owner.pid);
+            continue;
+          }
           const now = (this.options.now ?? Date.now)();
           const recent = (this.respawns.get(chatId) ?? []).filter(
             (at) => now - at < RESPAWN_LIMIT.windowMs
@@ -101026,18 +101038,21 @@ var init_chat_panes = __esm({
               this.options.env(chatId),
               this.options.command(chatId)
             );
-            const pid = (await run(respawnArgs3(pane, launch2, false))).trim();
-            if (this.tracked.get(chatId) !== entry) continue;
-            if (!PID.test(pid)) throw new Error(`tmux returned no pid for ${pane}`);
-            await run(stampArgs(pane, Number(pid), chatId, harness));
+            entry.unanswered = true;
+            const pid = (await run(respawnAndStampArgs(pane, launch2, chatId, harness))).trim();
             if (this.stopped || this.tracked.get(chatId) !== entry) continue;
-            report3.respawned.push({ chatId, pane, pid: Number(pid) });
-            this.options.onRespawned?.(chatId, pane, Number(pid));
+            if (!PID.test(pid)) throw new Error(`tmux returned no pid for ${pane}`);
+            this.respawned(report3, chatId, entry, Number(pid));
           } catch (error) {
             report3.failed.push({ chatId, error: String(error) });
           }
         }
         return report3;
+      }
+      respawned(report3, chatId, entry, pid) {
+        entry.unanswered = false;
+        report3.respawned.push({ chatId, pane: entry.pane, pid });
+        this.options.onRespawned?.(chatId, entry.pane, pid);
       }
       /**
        * Every pane carrying a well-formed chat stamp, dead or alive, without the

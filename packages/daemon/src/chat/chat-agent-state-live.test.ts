@@ -7,6 +7,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { createFixtureReaper } from "./__fixtures__/fixture-reaper.js";
+import type { TmuxRunAsync } from "./chat-panes.js";
 import { ChatRuntime } from "./chat-runtime.js";
 import { ChatService, type ChatHarness } from "./chat-service.js";
 import { watchEventLoop } from "../lib/__tests__/event-loop-gap.ts";
@@ -59,7 +60,9 @@ describe.skipIf(!hasTmux).sequential("a chat pane's agent stamp, live tmux", () 
   vi.setConfig({ testTimeout: 30_000 });
 
   /** A chat on a private tmux server, through the runners the daemon uses. */
-  async function liveChat() {
+  async function liveChat(
+    options: { watchIntervalMs?: number; through?: (run: TmuxRunAsync) => TmuxRunAsync } = {},
+  ) {
     // Short: the chat socket's path must fit in sun_path.
     const dir = realpathSync(mkdtempSync(join(tmpdir(), "zz-s6l-")));
     const tmuxSocket = join(dir, "t");
@@ -101,10 +104,12 @@ describe.skipIf(!hasTmux).sequential("a chat pane's agent stamp, live tmux", () 
       service,
       socketPath,
       run: (args) => run(args),
-      runAsync: createServerGenerationFencedTmuxAsyncRunner(authority, identity),
+      runAsync: (options.through ?? ((same) => same))(
+        createServerGenerationFencedTmuxAsyncRunner(authority, identity),
+      ),
       cli: [process.execPath, "--import", TSX_LOADER, VIEWER_MAIN, socketPath],
       paneEnv: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: dir },
-      watchIntervalMs: 100,
+      watchIntervalMs: options.watchIntervalMs ?? 100,
     });
     cleanups.push(async () => {
       await runtime.dispose();
@@ -126,7 +131,7 @@ describe.skipIf(!hasTmux).sequential("a chat pane's agent stamp, live tmux", () 
     expect(option("@agent_display_name")).toBe("New chat");
     // The placeholder's viewer attaches in the pane; it is not the app looking.
     await waitFor(() => tmux("capture-pane", "-p", "-t", pane).includes("[idle]"), "the viewer");
-    return { runtime, chat, option, state, serverPid: Number(pid) };
+    return { runtime, chat, option, state, pane, tmux, serverPid: Number(pid) };
   }
 
   it("stores working, blocked with the permission title, done, and the title as typed", async () => {
@@ -173,5 +178,40 @@ describe.skipIf(!hasTmux).sequential("a chat pane's agent stamp, live tmux", () 
     const from = performance.now();
     await frozen(() => runtime.dispose());
     expect(performance.now() - from).toBeLessThan(5_000);
+  });
+
+  it("binds a placeholder that a slow tmux started after its respawn timed out", async () => {
+    let freeze = () => {};
+    let respawns = 0;
+    const { runtime, chat, pane, tmux, serverPid } = await liveChat({
+      watchIntervalMs: 3_600_000,
+      through: (run) => async (args, signal) => {
+        if (args[0] !== "respawn-pane") return run(args, signal);
+        respawns += 1;
+        freeze();
+        return run(args, signal).finally(() => process.kill(serverPid, "SIGCONT"));
+      },
+    });
+    freeze = () => process.kill(serverPid, "SIGSTOP");
+    const panePid = () => Number(tmux("display-message", "-p", "-t", pane, "#{pane_pid}"));
+    const first = panePid();
+    expect(runtime.isBoundChatPane(chat.chatId, first)).toBe(true);
+    process.kill(first, "SIGKILL");
+    await waitFor(
+      () => tmux("display-message", "-p", "-t", pane, "#{pane_dead}") === "1",
+      "the dead pane",
+    );
+    expect((await runtime.panes.tick()).failed).toHaveLength(1);
+    await waitFor(() => panePid() !== first && panePid() > 0, "the late placeholder");
+    await waitFor(() => {
+      const [stamp, now] = [
+        tmux("show-options", "-p", "-v", "-t", pane, "@tmux_ide_chat"),
+        panePid(),
+      ];
+      return stamp.includes(`"pid":${now},`);
+    }, "the late placeholder's stamp");
+    expect((await runtime.panes.tick()).respawned).toHaveLength(1);
+    expect(runtime.isBoundChatPane(chat.chatId, panePid())).toBe(true);
+    expect(respawns).toBe(1);
   });
 });
