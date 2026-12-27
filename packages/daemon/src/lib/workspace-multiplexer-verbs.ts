@@ -1436,7 +1436,11 @@ export class WorkspaceMultiplexerAuthority {
             ),
         )
         .map((command) =>
-          command.at(-1)?.startsWith(CARRIED_READ_MARK_PREFIX) ? command.slice(0, -2) : command,
+          command[0] === "capture-pane" &&
+          command.at(-2) === "-b" &&
+          command.at(-1)!.startsWith(CARRIED_READ_MARK_PREFIX)
+            ? command.slice(0, -2)
+            : command,
         );
       dispatch.native = true;
       const result = this.#io.runAuthoredNative(

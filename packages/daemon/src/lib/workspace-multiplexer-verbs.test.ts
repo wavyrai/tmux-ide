@@ -951,6 +951,18 @@ describe("the multiplexer authority", () => {
         false,
       );
     });
+    it.each([false, true])("sends text that looks like a read's mark (submit: %s)", (submit) => {
+      const text = "tmux-ide-read-by-me";
+      const native = vi.fn(
+        (
+          _request: import("./workspace-multiplexer-verbs.ts").AuthoredNativeCommandRequest,
+          _options?: unknown,
+        ) => ({ output: "" }),
+      );
+      nativeAuthority(native).mutate(request({ ...intent, text, submit }), undefined, context);
+      const sent = native.mock.calls.flatMap(([call]) => call.commands).flat();
+      expect(sent.filter((word) => word === text)).toHaveLength(1);
+    });
     it("preserves capture bytes and rejects a birth change even when the address is unchanged", () => {
       const read = {
         verb: "workspace.pane.read" as const,

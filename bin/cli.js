@@ -33614,7 +33614,7 @@ var init_workspace_multiplexer_verbs = __esm({
           const nativeCommands2 = commands3.filter(
             (command4) => !(command4[0] === "set-option" && command4[1] === "-p" && command4[2] === "-t" && command4[3] === pane.paneId && command4[4] === INTERNAL_SEND_OPERATION_OPTION)
           ).map(
-            (command4) => command4.at(-1)?.startsWith(CARRIED_READ_MARK_PREFIX) ? command4.slice(0, -2) : command4
+            (command4) => command4[0] === "capture-pane" && command4.at(-2) === "-b" && command4.at(-1).startsWith(CARRIED_READ_MARK_PREFIX) ? command4.slice(0, -2) : command4
           );
           dispatch.native = true;
           const result2 = this.#io.runAuthoredNative(
