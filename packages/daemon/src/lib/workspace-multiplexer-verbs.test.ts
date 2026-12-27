@@ -244,12 +244,13 @@ class FakeTmux {
           .join("\t");
         return `${before}\n${after}`;
       }
+      case "capture-pane":
+        return this.captureOutput;
       case "set-option": {
         if (args[1] !== "-p") throw new Error("unsupported set-option");
         const pane = this.#pane(args[3]!);
         pane.options.set(args[4]!, args[5]!);
         if (args.length > 6) {
-          if (args[7] === "capture-pane") return this.captureOutput;
           if (
             args[6] !== ";" ||
             args[7] !== "send-keys" ||
@@ -950,6 +951,18 @@ describe("the multiplexer authority", () => {
         false,
       );
     });
+    it.each([false, true])("sends text that looks like a read's mark (submit: %s)", (submit) => {
+      const text = "tmux-ide-read-by-me";
+      const native = vi.fn(
+        (
+          _request: import("./workspace-multiplexer-verbs.ts").AuthoredNativeCommandRequest,
+          _options?: unknown,
+        ) => ({ output: "" }),
+      );
+      nativeAuthority(native).mutate(request({ ...intent, text, submit }), undefined, context);
+      const sent = native.mock.calls.flatMap(([call]) => call.commands).flat();
+      expect(sent.filter((word) => word === text)).toHaveLength(1);
+    });
     it("preserves capture bytes and rejects a birth change even when the address is unchanged", () => {
       const read = {
         verb: "workspace.pane.read" as const,
@@ -967,6 +980,9 @@ describe("the multiplexer authority", () => {
         text: '{"type":"operation-identity"}\n\n',
       });
       expect(native.mock.calls[0]![1]).toMatchObject({ preserveTrailingNewlines: true });
+      expect(native.mock.calls[0]![0].commands).toEqual([
+        ["capture-pane", "-p", "-e", "-J", "-S", "-2000", "-t", "%0"],
+      ]);
       expect(() => nativeAuthority(native, true).readPane(randomUUID(), read, context)).toThrow();
       expect(() =>
         nativeAuthority(native, true).mutate(request(intent), undefined, context),
@@ -1067,7 +1083,7 @@ describe("the multiplexer authority", () => {
       expect(tmux.calls.filter((args) => args.includes("capture-pane"))).toHaveLength(0);
     });
 
-    it("marks and captures one semantic pane in one tmux command-list", async () => {
+    it("captures one semantic pane with its mark in the same command", async () => {
       const operationId = randomUUID();
       await authority.readPane(operationId, {
         verb: "workspace.pane.read",
@@ -1077,13 +1093,6 @@ describe("the multiplexer authority", () => {
       });
 
       expect(tmux.calls).toContainEqual([
-        "set-option",
-        "-p",
-        "-t",
-        "%0",
-        "@tmux_ide_read_operation",
-        `${DAEMON_ID}:${operationId}`,
-        ";",
         "capture-pane",
         "-p",
         "-e",
@@ -1092,7 +1101,10 @@ describe("the multiplexer authority", () => {
         "-2000",
         "-t",
         "%0",
+        "-b",
+        `tmux-ide-read-by-${DAEMON_ID}:${operationId}`,
       ]);
+      expect(tmux.calls.flat()).not.toContain("@tmux_ide_read_operation");
     });
   });
 

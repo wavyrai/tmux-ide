@@ -17655,12 +17655,14 @@ function consumeInternalReadOperation(marker, runtimePaneId, operationKind) {
   internalReads.delete(marker);
   return operationKind === "workspace.pane.read" && registration.paneId === runtimePaneId && registration.expiresAt > Date.now();
 }
-var INTERNAL_SEND_OPERATION_OPTION, INTERNAL_READ_OPERATION_OPTION, INTERNAL_READ_PREFIX, INTERNAL_READ_TTL_MS, INTERNAL_READ_CAPACITY, internalReads, AUTHENTICATED_INTERNAL_READ_PREFIX, AUTHENTICATED_INTERNAL_READ_NONCE_BYTES, AUTHENTICATED_INTERNAL_READ_SIGNATURE_BYTES, AUTHENTICATED_INTERNAL_READ_CLOCK_SKEW_MS, AUTHENTICATED_INTERNAL_READ_PATTERN, AuthenticatedInternalReadVerifier;
+var INTERNAL_SEND_OPERATION_OPTION, INTERNAL_READ_OPERATION_OPTION, HOOKLESS_CAPTURE_OPERATION_OPTION, CARRIED_READ_MARK_PREFIX, INTERNAL_READ_PREFIX, INTERNAL_READ_TTL_MS, INTERNAL_READ_CAPACITY, internalReads, AUTHENTICATED_INTERNAL_READ_PREFIX, AUTHENTICATED_INTERNAL_READ_NONCE_BYTES, AUTHENTICATED_INTERNAL_READ_SIGNATURE_BYTES, AUTHENTICATED_INTERNAL_READ_CLOCK_SKEW_MS, AUTHENTICATED_INTERNAL_READ_PATTERN, AuthenticatedInternalReadVerifier;
 var init_tmux_interaction_options = __esm({
   "packages/daemon/src/lib/tmux-interaction-options.ts"() {
     "use strict";
     INTERNAL_SEND_OPERATION_OPTION = "@tmux_ide_send_operation";
     INTERNAL_READ_OPERATION_OPTION = "@tmux_ide_read_operation";
+    HOOKLESS_CAPTURE_OPERATION_OPTION = "@tmux_ide_capture_operation";
+    CARRIED_READ_MARK_PREFIX = "tmux-ide-read-by-";
     INTERNAL_READ_PREFIX = "tmux-ide-internal-read-v2:";
     INTERNAL_READ_TTL_MS = 1e4;
     INTERNAL_READ_CAPACITY = 512;
@@ -32001,14 +32003,16 @@ var init_tmux_external_interaction_observer = __esm({
         );
         const hook = (operationKind, markerOption, consumeMarker) => {
           const validMarker = `#{&&:#{m/r:^[A-Za-z0-9:._-]*$,#{${markerOption}}},#{e|<=:#{n:${markerOption}},160}}`;
-          const marker = `#{?${validMarker},#{${markerOption}},}`;
+          const sharedMarker = `#{?${validMarker},#{${markerOption}},}`;
+          const carried = `#{&&:#{m/r:^${CARRIED_READ_MARK_PREFIX}[A-Za-z0-9:._-]*$,#{hook_flag_b}},#{e|<=:#{n:hook_flag_b},180}}`;
+          const marker = `#{?${carried},#{s/^${CARRIED_READ_MARK_PREFIX}//:hook_flag_b},${sharedMarker}}`;
           const stampOption = "@tmux_ide_pane_id";
           const validStamp = `#{&&:#{m/r:^[A-Za-z0-9][A-Za-z0-9._-]*$,#{${stampOption}}},#{e|<=:#{n:${stampOption}},128}}`;
           const stamp = `#{?${validStamp},#{${stampOption}},}`;
           const data = `#{pane_id}${FIELD_SEPARATOR}${marker}${FIELD_SEPARATOR}${operationKind}${FIELD_SEPARATOR}#{session_id}${FIELD_SEPARATOR}${stamp}${EVENT_SEPARATOR2}`;
           const append = boundedTmuxInteractionAppendCommand(this.#bufferName, "RECORD").replace("#{=", "##{=").replace("RECORD", data);
           const publish = `run-shell -b -C "${append} ; wait-for -S '${this.#signalChannel}'"`;
-          const consume = consumeMarker ? ` ; set-option -pu '${markerOption}'` : "";
+          const consume = consumeMarker ? ` ; if-shell -F '#{?${carried},,1}' "set-option -pu '${markerOption}'"` : "";
           return `${publish}${consume}`;
         };
         await this.#io.runTmux(
@@ -32914,31 +32918,15 @@ var init_workspace_multiplexer_verbs = __esm({
             ["capture-pane"],
             [
               [
-                "set-option",
-                "-p",
-                "-t",
-                pane.paneId,
-                INTERNAL_READ_OPERATION_OPTION,
-                internalInteractionOperationMarker(this.#daemonInstanceId, operationId)
-              ],
-              ["capture-pane", "-p", "-e", "-J", "-S", "-2000", "-t", pane.paneId]
+                ...["capture-pane", "-p", "-e", "-J", "-S", "-2000", "-t", pane.paneId],
+                "-b",
+                CARRIED_READ_MARK_PREFIX + internalInteractionOperationMarker(this.#daemonInstanceId, operationId)
+              ]
             ],
             dispatch,
             { preserveTrailingNewlines: true }
           );
         } catch {
-          if (!dispatch.native) {
-            try {
-              this.#io.runTmux([
-                "set-option",
-                "-pu",
-                "-t",
-                pane.paneId,
-                INTERNAL_READ_OPERATION_OPTION
-              ]);
-            } catch {
-            }
-          }
           throw new WorkspaceMultiplexerError("mutation_failed", {
             operationId,
             reason: "pane_capture_failed"
@@ -33624,7 +33612,9 @@ var init_workspace_multiplexer_verbs = __esm({
       #runAuthored(operationId, execution, pane, expectedKinds, commands3, dispatch, options) {
         if (execution && pane.nativePaneBirthId && this.#io.runAuthoredNative) {
           const nativeCommands2 = commands3.filter(
-            (command4) => !(command4[0] === "set-option" && command4[1] === "-p" && command4[2] === "-t" && command4[3] === pane.paneId && (command4[4] === INTERNAL_SEND_OPERATION_OPTION || command4[4] === INTERNAL_READ_OPERATION_OPTION))
+            (command4) => !(command4[0] === "set-option" && command4[1] === "-p" && command4[2] === "-t" && command4[3] === pane.paneId && command4[4] === INTERNAL_SEND_OPERATION_OPTION)
+          ).map(
+            (command4) => command4[0] === "capture-pane" && command4.at(-2) === "-b" && command4.at(-1).startsWith(CARRIED_READ_MARK_PREFIX) ? command4.slice(0, -2) : command4
           );
           dispatch.native = true;
           const result2 = this.#io.runAuthoredNative(
@@ -36915,17 +36905,17 @@ var init_session_channel = __esm({
         if (sub.closed || sub.frozen || this.disposed) return;
         this.beginRecovery(sub.pane, "requested", reseedReason);
       }
-      retireInternalReadMarker(runtime, marker) {
+      retireInternalReadMarker(runtime, marker, option = INTERNAL_READ_OPERATION_OPTION) {
         if (!/^%(?:0|[1-9][0-9]*)$/u.test(runtime))
           throw new TypeError("internal read cleanup requires a runtime pane id");
         retireInternalReadOperation(marker, runtime);
-        this.clearInternalReadMarkerOption(runtime, marker);
+        this.clearInternalReadMarkerOption(runtime, marker, option);
       }
-      clearInternalReadMarkerOption(runtime, marker) {
+      clearInternalReadMarkerOption(runtime, marker, option = INTERNAL_READ_OPERATION_OPTION) {
         if (!/^%(?:0|[1-9][0-9]*)$/u.test(runtime))
           throw new TypeError("internal read cleanup requires a runtime pane id");
         this.io.commandListInline(
-          `if-shell -t ${runtime} -F "#{==:#{${INTERNAL_READ_OPERATION_OPTION}},${marker}}" "set-option -pu -t ${runtime} ${INTERNAL_READ_OPERATION_OPTION}" "display-message -p -t ${runtime} ''"`,
+          `if-shell -t ${runtime} -F "#{==:#{${option}},${marker}}" "set-option -pu -t ${runtime} ${option}" "display-message -p -t ${runtime} ''"`,
           2,
           1,
           () => {
@@ -37818,7 +37808,11 @@ var init_session_channel = __esm({
           if (recovery.atomicCollectorNonce === nonce) recovery.atomicCollectorNonce = null;
           cleanupHook();
           if (!statusObserved && !observerEmitted)
-            this.retireInternalReadMarker(pane.runtimeId, internalReadMarker);
+            this.retireInternalReadMarker(
+              pane.runtimeId,
+              internalReadMarker,
+              HOOKLESS_CAPTURE_OPERATION_OPTION
+            );
           for (const { sub } of participants) sub.feed.abortCurrent();
           done(FAILED_RESEED_RESULT);
         };
@@ -37837,7 +37831,7 @@ var init_session_channel = __esm({
         }
         const sentinel = (kind) => `display-message -p -l -t ${pane.runtimeId} "%tmux-ide-atomic-v1 ${nonce} ${kind}"`;
         const observerCommands = safeObserver ? ` ; ${boundedTmuxInteractionAppendCommand(observer.bufferName, observer.record)} ; wait-for -S ${observer.signalChannel}` : "";
-        const body = `set-option -p -t ${pane.runtimeId} ${INTERNAL_READ_OPERATION_OPTION} ${internalReadMarker} ; ${sentinel("start")} ; capture-pane -p ${nativeCapture ? "-R" : "-e -J"} -S -${nativeCapture ? this.nativeSeedHistoryRowsFor(pane) : this.captureHistoryRowsFor(pane) ?? ""} -t ${pane.runtimeId} ; ${sentinel("capture-end")}` + (dualCapture ? ` ; capture-pane -p -e -J -S -${this.captureHistoryRowsFor(pane) ?? ""} -t ${pane.runtimeId} ; ${sentinel("ansi-capture-end")}` : "") + ` ; display-message -p -t ${pane.runtimeId} "${RECOVERY_CURSOR_PROBE_FORMAT}" ; ${sentinel("cursor-end")} ; refresh-client -A ${tmuxSingleQuote(`${pane.runtimeId}:continue`)}` + observerCommands + ` ; if-shell -t ${pane.runtimeId} -F "#{==:#{${INTERNAL_READ_OPERATION_OPTION}},${internalReadMarker}}" ` + tmuxSingleQuote(`set-option -pu -t ${pane.runtimeId} ${INTERNAL_READ_OPERATION_OPTION}`) + ` ${tmuxSingleQuote(`${sentinel("marker-rejected")}`)} ; ${sentinel("status-ok")} ; set-option -pu -t ${pane.runtimeId} ${hookName} ; ${sentinel("complete")}`;
+        const body = `set-option -p -t ${pane.runtimeId} ${HOOKLESS_CAPTURE_OPERATION_OPTION} ${internalReadMarker} ; ${sentinel("start")} ; capture-pane -p ${nativeCapture ? "-R" : "-e -J"} -S -${nativeCapture ? this.nativeSeedHistoryRowsFor(pane) : this.captureHistoryRowsFor(pane) ?? ""} -t ${pane.runtimeId} ; ${sentinel("capture-end")}` + (dualCapture ? ` ; capture-pane -p -e -J -S -${this.captureHistoryRowsFor(pane) ?? ""} -t ${pane.runtimeId} ; ${sentinel("ansi-capture-end")}` : "") + ` ; display-message -p -t ${pane.runtimeId} "${RECOVERY_CURSOR_PROBE_FORMAT}" ; ${sentinel("cursor-end")} ; refresh-client -A ${tmuxSingleQuote(`${pane.runtimeId}:continue`)}` + observerCommands + ` ; if-shell -t ${pane.runtimeId} -F "#{==:#{${HOOKLESS_CAPTURE_OPERATION_OPTION}},${internalReadMarker}}" ` + tmuxSingleQuote(`set-option -pu -t ${pane.runtimeId} ${HOOKLESS_CAPTURE_OPERATION_OPTION}`) + ` ${tmuxSingleQuote(`${sentinel("marker-rejected")}`)} ; ${sentinel("status-ok")} ; set-option -pu -t ${pane.runtimeId} ${hookName} ; ${sentinel("complete")}`;
         this.input.flush();
         const invoke = (reply) => {
           if (settled || !this.snapshotLeaseCurrent(lease)) {
