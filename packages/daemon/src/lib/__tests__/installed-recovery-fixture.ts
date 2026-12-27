@@ -447,7 +447,8 @@ export async function createPrivateFleet(prefix: string): Promise<PrivateFleet> 
       }),
     );
     spawnSync(tmuxPath, ["-S", socketPath, "kill-server"], { env, stdio: "ignore" });
-    rmSync(root, { recursive: true, force: true });
+    // The stopped server's last processes may still write here for a moment.
+    rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
     if (existsSync(root)) throw new Error(`fixture root survived cleanup: ${root}`);
   };
 
