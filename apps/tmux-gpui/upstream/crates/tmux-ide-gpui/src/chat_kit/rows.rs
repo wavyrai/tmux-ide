@@ -258,10 +258,13 @@ impl Render for Row {
         self.renders += 1;
         let theme = style::theme(cx);
         let body = match self.item.clone() {
-            Item::User { text, images } => bubble(&theme)
-                .when(!images.is_empty(), |b| b.child(thumbs(&images, &theme)))
-                .child(text)
-                .into_any_element(),
+            Item::User { text, images } => {
+                let fill = crate::tmux_snapshot::design::bubble(&theme);
+                bubble(fill, &theme.on(fill))
+                    .when(!images.is_empty(), |b| b.child(thumbs(&images, &theme)))
+                    .child(text)
+                    .into_any_element()
+            }
             Item::Assistant { streaming, .. } => self.assistant(streaming, &theme, window, cx),
             Item::Steps { steps } => {
                 let open = self.open;
@@ -326,18 +329,19 @@ impl Render for Row {
     }
 }
 
-/// The bubble a person's words sit in, on the right of the column.
-pub(crate) fn bubble(theme: &Theme) -> Div {
-    div()
+/// The bubble a person's words sit in, on the right of the column. Its fill
+/// alone sets it apart; Increase Contrast adds an outline.
+pub(crate) fn bubble(fill: Hsla, look: &style::Look) -> Div {
+    look.outlined(div())
         .self_end()
         .max_w(px(BUBBLE_MAX))
         .px(px(crate::lattice::INSET))
         .py(px(crate::lattice::GAP))
         .rounded(px(Theme::bubble_radius()))
-        .bg(theme.surface_raised)
+        .bg(fill)
         .text_size(px(13.))
         .line_height(px(18.))
-        .text_color(theme.text)
+        .text_color(look.text)
 }
 
 /// The pictures sent with a message, as small tiles. A picture the store

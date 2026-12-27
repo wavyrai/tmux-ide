@@ -64,7 +64,7 @@ pub(crate) fn state_mark(vm: &ViewModel, theme: &Theme) -> Option<AnyElement> {
                 .items_center()
                 .gap(px(crate::lattice::SNUG))
                 .text_size(px(12.))
-                .text_color(theme.text_muted)
+                .text_color(theme.busy)
                 .child(style::spinner(theme))
                 .child("Working")
                 .into_any_element(),

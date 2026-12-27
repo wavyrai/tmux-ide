@@ -65,6 +65,8 @@ pub(crate) fn card(card: Card, handlers: Handlers, theme: &Look) -> Div {
         always,
         more_open,
     } = card;
+    let fill = crate::tmux_snapshot::design::permission_card(theme);
+    let theme = &theme.on(fill);
     let attention = theme.warning;
     let status = match away {
         Some(_) => Some("last known".to_owned()),
@@ -158,7 +160,7 @@ pub(crate) fn card(card: Card, handlers: Handlers, theme: &Look) -> Div {
         .px(px(crate::lattice::INSET))
         .py(px(crate::lattice::INSET))
         .rounded(px(crate::lattice::size::CARD_RADIUS))
-        .bg(attention.opacity(0.06))
+        .bg(fill)
         .child(top)
         .child(body)
         .child(answers)
@@ -213,7 +215,7 @@ fn answers(
                     .border_1()
                     .border_color(theme.border_strong)
                     .bg(if always {
-                        theme.text
+                        theme.solid
                     } else {
                         theme.surface_raised
                     })

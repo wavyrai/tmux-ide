@@ -262,7 +262,7 @@ fn primary_button(primary: Primary, press: OnClick, narrow: bool, theme: &Look) 
             .justify_center()
             .rounded(px(crate::lattice::size::PILL))
             .bg(if ready {
-                theme.text
+                theme.solid
             } else {
                 theme.surface_raised
             })

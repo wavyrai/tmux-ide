@@ -30,6 +30,14 @@ impl Look {
             false => surface,
         }
     }
+
+    /// The same look for what is drawn on `fill`.
+    pub(crate) fn on(&self, fill: Hsla) -> Self {
+        Self {
+            theme: crate::tmux_snapshot::design::inked_on(&self.theme, fill),
+            high: self.high,
+        }
+    }
 }
 
 /// The palette installed for the window, or the default theme's.
@@ -173,7 +181,7 @@ fn ink(kind: Button, theme: &Theme) -> Hsla {
 
 fn frame(id: impl Into<ElementId>, kind: Button, theme: &Look) -> Stateful<Div> {
     let (bg, ink) = match kind {
-        Button::Primary => (theme.text, theme.on_solid),
+        Button::Primary => (theme.solid, theme.on_solid),
         Button::Plain => (transparent_black(), theme.text),
         Button::Ghost => (transparent_black(), theme.text_muted),
     };
@@ -214,6 +222,6 @@ pub(crate) fn spinner(theme: &Theme) -> Div {
     div()
         .font_family(MONO)
         .text_size(px(12.))
-        .text_color(theme.text_muted)
+        .text_color(theme.busy)
         .child("⠋")
 }
