@@ -14182,7 +14182,7 @@ function hostPutAwayBindingArgv() {
     "if-shell",
     "-F",
     `#{==:#{session_name},${APP_HOST_SESSION}}`,
-    "if-shell -F '#{client_last_session}' 'switch-client -l' 'detach-client'",
+    PUT_AWAY,
     `send-keys ${HOSTED_PUT_AWAY_KEY}`
   ];
 }
@@ -14198,9 +14198,10 @@ function hostedPutAwayBindingState(rootBindings) {
   const matches = rootCtrlQBindingCommands(rootBindings);
   if (matches.length === 0) return "absent";
   if (matches.length !== 1) return "conflict";
-  return matches[0] === HOSTED_PUT_AWAY_LISTING_COMMAND ? "owned" : "conflict";
+  if (matches[0] === listingCommand(PUT_AWAY)) return "owned";
+  return matches[0] === listingCommand(OUTDATED_PUT_AWAY) ? "outdated" : "conflict";
 }
-var APP_HOST_SESSION, HOSTED_ENV, HOSTED_PUT_AWAY_KEY, HOST_RESIZE_HOOKS, HOSTED_PUT_AWAY_LISTING_COMMAND;
+var APP_HOST_SESSION, HOSTED_ENV, HOSTED_PUT_AWAY_KEY, HOST_RESIZE_HOOKS, PUT_AWAY, OUTDATED_PUT_AWAY, listingCommand;
 var init_hosted = __esm({
   "packages/daemon/src/tui/mirror/hosted.ts"() {
     "use strict";
@@ -14213,7 +14214,9 @@ var init_hosted = __esm({
       "client-focus-in",
       "client-session-changed"
     ];
-    HOSTED_PUT_AWAY_LISTING_COMMAND = `if-shell -F "#{==:#{session_name},${APP_HOST_SESSION}}" "if-shell -F '#{client_last_session}' 'switch-client -l' 'detach-client'" "send-keys ${HOSTED_PUT_AWAY_KEY}"`;
+    PUT_AWAY = "if-shell -F '#{!=:#{client_last_session},}' 'switch-client -l' 'detach-client'";
+    OUTDATED_PUT_AWAY = "if-shell -F '#{client_last_session}' 'switch-client -l' 'detach-client'";
+    listingCommand = (putAway) => `if-shell -F "#{==:#{session_name},${APP_HOST_SESSION}}" "${putAway}" "send-keys ${HOSTED_PUT_AWAY_KEY}"`;
   }
 });
 
@@ -126334,7 +126337,7 @@ Install bun (https://bun.sh) \u2014 the TUI surfaces run on it. Sources ship wit
       { code: "USAGE", exitCode: 1 }
     );
   }
-  if (putAwayBinding === "absent") {
+  if (putAwayBinding !== "owned") {
     execFileSync34("tmux", hostPutAwayBindingArgv(), { stdio: "ignore" });
   }
   execFileSync34("tmux", hostAttachArgv(Boolean(process.env.TMUX)), { stdio: "inherit" });

@@ -146,4 +146,36 @@ describe.skipIf(!hasTmux)("hosted exact-client Ctrl-Q routing", () => {
       Number(runTmux(["display-message", "-p", "-t", `=${APP_HOST_SESSION}:0.0`, "#{pane_pid}"])),
     ).toBe(rendererPid);
   });
+
+  it("replaces the binding of an older release", () => {
+    const argv = hostPutAwayBindingArgv();
+    const outdated = argv.map((word) =>
+      word.replace("#{!=:#{client_last_session},}", "#{client_last_session}"),
+    );
+    expect(outdated).not.toEqual(argv);
+    runTmux(outdated);
+    expect(hostedPutAwayBindingState(runTmux(hostRootBindingsArgv()))).toBe("outdated");
+    runTmux(argv);
+    expect(hostedPutAwayBindingState(runTmux(hostRootBindingsArgv()))).toBe("owned");
+  });
+
+  it.each(["0", "00", "0abc", "01 work"])(
+    "takes a client back to its previous session when that is named %j",
+    async (previous) => {
+      runTmux(hostPutAwayBindingArgv());
+      runTmux(["new-session", "-d", "-s", previous, "cat"]);
+      const client = attach(previous, 80, 24);
+      clients.push(client);
+      const row = () => inventory().find(({ pid }) => pid === client.pid);
+      await vi.waitFor(() => expect(row()).toMatchObject({ session: previous }), 5_000);
+      runTmux(["switch-client", "-c", row()!.name, "-t", `=${APP_HOST_SESSION}`]);
+      await vi.waitFor(
+        () => expect(row()).toMatchObject({ session: APP_HOST_SESSION, lastSession: previous }),
+        5_000,
+      );
+      ctrlQ(client);
+      await vi.waitFor(() => expect(row()?.session).not.toBe(APP_HOST_SESSION), 5_000);
+      expect(row()).toMatchObject({ session: previous, lastSession: APP_HOST_SESSION });
+    },
+  );
 });

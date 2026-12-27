@@ -168,7 +168,7 @@ describe("tmux argv builders", () => {
       "if-shell",
       "-F",
       `#{==:#{session_name},${APP_HOST_SESSION}}`,
-      "if-shell -F '#{client_last_session}' 'switch-client -l' 'detach-client'",
+      "if-shell -F '#{!=:#{client_last_session},}' 'switch-client -l' 'detach-client'",
       `send-keys ${HOSTED_PUT_AWAY_KEY}`,
     ]);
   });
@@ -183,9 +183,17 @@ describe("tmux argv builders", () => {
     );
     expect(
       hostedPutAwayBindingState(
-        `bind-key  -T root C-q  if-shell -F "#{==:#{session_name},${APP_HOST_SESSION}}" "if-shell -F '#{client_last_session}' 'switch-client -l' 'detach-client'" "send-keys C-q"\n`,
+        `bind-key  -T root C-q  if-shell -F "#{==:#{session_name},${APP_HOST_SESSION}}" "if-shell -F '#{!=:#{client_last_session},}' 'switch-client -l' 'detach-client'" "send-keys C-q"\n`,
       ),
     ).toBe("owned");
+  });
+
+  it("recognizes the binding of an older release, to replace it", () => {
+    expect(
+      hostedPutAwayBindingState(
+        `bind-key  -T root C-q  if-shell -F "#{==:#{session_name},${APP_HOST_SESSION}}" "if-shell -F '#{client_last_session}' 'switch-client -l' 'detach-client'" "send-keys C-q"\n`,
+      ),
+    ).toBe("outdated");
   });
 
   it("fails closed for user, duplicate, and malformed Ctrl-Q bindings", () => {
@@ -199,7 +207,7 @@ describe("tmux argv builders", () => {
     ).toBe("conflict");
     expect(
       hostedPutAwayBindingState(
-        `bind-key -T root C-q if-shell -F "#{==:#{session_name},${APP_HOST_SESSION}}" "if-shell -F '#{client_last_session}' 'switch-client -l' 'detach-client'" "send-keys C-q ; display-message augmented"\n`,
+        `bind-key -T root C-q if-shell -F "#{==:#{session_name},${APP_HOST_SESSION}}" "if-shell -F '#{!=:#{client_last_session},}' 'switch-client -l' 'detach-client'" "send-keys C-q ; display-message augmented"\n`,
       ),
     ).toBe("conflict");
     expect(hostedPutAwayBindingState("\0")).toBe("conflict");
