@@ -27667,7 +27667,7 @@ var init_canonical_daemon_bootstrap = __esm({
 
 // packages/daemon/src/lib/tmux-word.ts
 function quotedTmuxWord(value) {
-  if (/[\r\n]/u.test(value))
+  if (/\\\n|\n[ \t#]/u.test(value))
     return `"${value.replace(/["\\$~]/gu, "\\$&").replaceAll("\n", "\\n").replaceAll("\r", "\\r")}"`;
   return value.split(/('+)/u).map((part) => {
     if (part === "" || part === "'") return part && "\\'";

@@ -13,6 +13,7 @@ export const SEND_TEXTS: Readonly<Record<string, string>> = {
   crlf: "a\r\n  b\r\n# c\r\n",
   quotes: `'a' "b" ''\n''' """\n  'it''s'`,
   backslashes: "\\\n\\n \\\\ \\'\n  \\",
+  "line that goes on": "curl -s \\\n  -H 'a: b' x\na \\\nb",
   dollar: "$HOME ${HOME} $(id)\n  ~ ~/x\n~",
   separators: ";\n; kill-server ;\n  \\;",
   braces: "{\n  }\n#{pid} #(id) } {",
