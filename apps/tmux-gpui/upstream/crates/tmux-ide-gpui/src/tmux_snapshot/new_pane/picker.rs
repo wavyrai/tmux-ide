@@ -3,6 +3,7 @@
 //! pick, typing filters, and text that matches nothing runs in a terminal.
 use super::super::{SnapshotView, browser, design};
 use crate::config::Theme;
+use crate::typography::{self, Typeset as _};
 use gpui::{prelude::*, *};
 
 /// What the picker chose.
@@ -385,7 +386,7 @@ impl Render for Picker {
             .bg(palette.surface_card)
             .border_1()
             .border_color(palette.border)
-            .text_size(px(13.))
+            .typeset(typography::LABEL)
             .text_color(palette.text);
         let card = match self.step {
             Step::List => self.list(card, &palette, cx),
@@ -493,7 +494,7 @@ impl Picker {
                         )
                         .child(
                             line("new-pane-row-detail", row.detail(self.chat))
-                                .text_size(px(11.5))
+                                .typeset(typography::SMALL)
                                 .text_color(p.text_muted),
                         ),
                 )
@@ -506,7 +507,7 @@ impl Picker {
                 "↑↓ move · 1–3 pick · ↩ open · esc terminal",
             )
             .pt(px(crate::lattice::TIGHT))
-            .text_size(px(11.))
+            .typeset(typography::SMALL)
             .text_color(p.text_faint),
         )
     }
@@ -538,10 +539,10 @@ impl Picker {
                 .rounded(px(crate::lattice::size::ROW_RADIUS))
                 .border_1()
                 .child(line("new-pane-agent-name", name))
-                .child(line("new-pane-agent-note", note).text_size(px(11.5)))
+                .child(line("new-pane-agent-note", note).typeset(typography::SMALL))
         };
         card.child(line("new-pane-back-title", "‹ Chat with an agent").text_color(p.text_muted))
-            .child(line("new-pane-agent-title", "Which agent?").text_size(px(15.)))
+            .child(line("new-pane-agent-title", "Which agent?").typeset(typography::HEADING))
             .child(
                 agent(
                     "Claude Code",

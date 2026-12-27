@@ -3,6 +3,7 @@
 //! does not expose accessibility customization for rows. Keep this adaptation
 //! limited to our list rather than forking Bezel's submenu/search machinery.
 use super::SnapshotView;
+use crate::typography::{self, Typeset as _};
 use bezel_ui::{
     menu::{Cursor, Hit, Item, MenuWidth},
     popover, scroll,
@@ -97,6 +98,7 @@ pub(super) fn card(
         .unwrap_or_default()
         .min;
     popover::popover_card(theme)
+        .typeset(typography::LABEL)
         .p_0()
         .flex()
         .flex_col()

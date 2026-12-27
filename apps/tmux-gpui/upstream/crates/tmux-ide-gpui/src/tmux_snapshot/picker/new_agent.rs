@@ -208,7 +208,7 @@ impl SnapshotView {
             .flex()
             .flex_col()
             .gap(px(crate::lattice::BLOCK))
-            .child(bezel_ui::popover::dialog_title(
+            .child(crate::tmux_snapshot::design::dialog_title(
                 &crate::tmux_snapshot::design::palette(&theme),
                 "New agent",
             ))

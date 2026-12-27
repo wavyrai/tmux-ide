@@ -1,7 +1,7 @@
 //! Home-only creation editor reusing Herdr SearchInput and pane rename semantics.
 use super::{SnapshotView, browser, browser_ui::Selection, controls};
 use crate::search_input::SearchInput;
-use bezel_ui::widgets::Status;
+use crate::tmux_snapshot::design::Notes as _;
 use gpui::{prelude::*, *};
 
 enum Target {
@@ -445,7 +445,7 @@ impl SnapshotView {
                     .child(dialog.input.clone())
                     .children(dialog.error.map(|error| {
                         super::design::palette(&self.theme())
-                            .error_strip(error)
+                            .error_note(error)
                             .mt_0()
                             .px(px(crate::lattice::GAP))
                             .py(px(crate::lattice::TIGHT))
@@ -515,7 +515,7 @@ impl SnapshotView {
             let message = crate::notifications::safe_text(message, 256);
             body = body.child(match state.phase {
                 browser::CreatePhase::Failed => super::design::palette(&self.theme())
-                    .error_strip(message)
+                    .error_note(message)
                     .mt_0()
                     .px(px(crate::lattice::GAP))
                     .py(px(crate::lattice::TIGHT))
@@ -523,7 +523,7 @@ impl SnapshotView {
                     .w_full(),
                 browser::CreatePhase::Idle if self.new_session_queued.is_some() => {
                     super::design::palette(&self.theme())
-                        .warning_strip(message)
+                        .warning_note(message)
                         .mt_0()
                         .px(px(crate::lattice::GAP))
                         .py(px(crate::lattice::TIGHT))

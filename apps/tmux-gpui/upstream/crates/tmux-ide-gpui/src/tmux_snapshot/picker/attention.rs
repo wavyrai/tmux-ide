@@ -1,5 +1,6 @@
 //! One foreground attention subscription; it never changes the terminal selection.
 use super::*;
+use crate::typography::{self, Typeset as _};
 use browser::home_agents::{Phase, Roster};
 use serde::Deserialize;
 
@@ -280,6 +281,6 @@ impl SnapshotView {
         } else if self.attention.active.is_some() {
             heading = heading.child("Loading attention observations…");
         }
-        heading.text_sm().into_any_element()
+        heading.typeset(typography::SMALL).into_any_element()
     }
 }

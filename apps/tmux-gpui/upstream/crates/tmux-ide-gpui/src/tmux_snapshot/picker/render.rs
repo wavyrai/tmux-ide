@@ -1,5 +1,6 @@
 //! Shared native picker overlay chrome.
 use super::*;
+use crate::typography::{self, Typeset as _};
 impl SnapshotView {
     /// Herdr menu chrome supplies occlusion, themed borders and shadow; like the
     /// TUI palette this floats above the unchanged workspace near its top sixth.
@@ -35,9 +36,9 @@ impl SnapshotView {
             .as_ref()
             .filter(|_| pane_scope)
             .map_or(400., |p| {
-                let line = crate::config::Config::default().ui.line_height();
-                let feedback = if p.error.is_some() { line + 8. } else { 0. };
-                (112. + feedback + p.rows.len() as f32 * (line + 8.)).min(340.)
+                let line = typography::LABEL.line();
+                let feedback = if p.error.is_some() { line + 12. } else { 0. };
+                (112. + feedback + p.rows.len() as f32 * (line + 12.)).min(340.)
             });
         Some(
             div()
@@ -71,6 +72,7 @@ impl SnapshotView {
                         // glass: it floats over live terminal output (PM, #671
                         // round 2). Glass stays on the sidebar and titlebar.
                         bezel_ui::popover::popover_card(&super::super::design::palette(&theme))
+                            .typeset(typography::LABEL)
                             .bg(ink.plate)
                             .border_1()
                             .border_color(super::super::design::palette(&theme).border)
@@ -364,16 +366,20 @@ impl SnapshotView {
     }
 }
 
-/// A palette section heading: Bezel's menu heading, with the mode's key as a
-/// keycap rather than glued into the text.
+/// A palette section heading, with the mode's key as a keycap rather than
+/// glued into the text.
 fn section_heading(
     bezel: &bezel_theme::Theme,
     ink: super::super::design::PopoverInk,
     label: &'static str,
     key: Option<&'static str>,
 ) -> Div {
-    bezel_ui::popover::menu_heading(bezel, label)
+    div()
+        .px(px(crate::lattice::GAP))
+        .py(px(crate::lattice::TIGHT))
+        .typeset(typography::LABEL.medium())
         .text_color(ink.muted)
+        .child(label)
         .children(super::super::design::ink_probe(move || {
             format!("palette-heading-{label}")
         }))
@@ -411,7 +417,7 @@ fn key_hint(
         .gap(px(crate::lattice::SNUG))
         .child(
             bezel_ui::popover::key_cap(bezel)
-                .font_family(bezel.font_mono.clone())
+                .typeset(typography::BADGE)
                 .text_color(ink.muted)
                 .child(cap),
         )
