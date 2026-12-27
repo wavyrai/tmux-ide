@@ -65,14 +65,27 @@ export interface UpgradeIo {
   kill(client: string, server: ServerIdentity): void;
   /** Wait briefly; true once no server answers on the socket. */
   serverGone(client: string, socket: string): boolean;
+  /**
+   * Rebuild the snapshot on a throwaway server from `client`, with idle panes, and
+   * compare. Returns what would be missing; empty when everything came back.
+   */
+  rehearse(input: { client: string; snapshotPath: string }): Promise<string[]>;
   restore(input: {
     client: string;
     socket: string;
     snapshotPath: string;
     resumeAgents: boolean;
-  }): Promise<{ restored: string[]; failed: string[] }>;
+  }): Promise<RestoreCounts>;
   print(text: string): void;
   nowSec(): number;
+}
+
+export interface RestoreCounts {
+  restored: string[];
+  /** Sessions that are missing or incomplete. */
+  failed: string[];
+  /** What each of those misses. */
+  problems: string[];
 }
 
 export interface WorkerHandle {
@@ -112,6 +125,9 @@ export const retryCommand = (snapshotPath: string, resumeAgents: boolean) =>
 
 const nothingChanged = (message: string, code: string) =>
   new IdeError(`${message} Nothing was stopped.`, { code, exitCode: 1 });
+
+const rehearsalFailure = (version: string, missing: readonly string[]) =>
+  `A trial run on tmux-ide's own tmux${version ? ` (${version})` : ""} could not rebuild everything: ${missing.join("; ")}.`;
 
 /** Snapshot, write, read back, and prove coverage against a fresh listing. */
 function pinnedSnapshot(io: UpgradeIo, client: string, socket: string) {
@@ -176,6 +192,12 @@ export async function upgradeServer(
 
   for (let attempt = 0; ; attempt++) {
     const pinned = pinnedSnapshot(io, client, server.socketPath);
+    const missing = await io.rehearse({ client, snapshotPath: pinned.path });
+    if (missing.length)
+      throw nothingChanged(
+        `${rehearsalFailure(bundled.version, missing)} This server (tmux ${server.version}) keeps running as it is.`,
+        "REBUILD_REHEARSAL",
+      );
     const plan = buildUpgradePlan({
       server,
       bundled,
@@ -246,6 +268,10 @@ export async function finishUpgrade(io: UpgradeIo, work: WorkerState): Promise<U
       status: "failed",
       message: "The server changed since the prompt. Nothing was stopped.",
     };
+  // Again, right before the kill: the question can stay open for hours.
+  const missing = await io.rehearse({ client: work.client, snapshotPath: work.snapshotPath });
+  if (missing.length)
+    return { status: "failed", message: `${rehearsalFailure("", missing)} Nothing was stopped.` };
   const snapshot = io.loadSnapshot(work.snapshotPath);
   if (!snapshot || !coverage(snapshot, io.listPanes(work.client, work.server.socketPath)).ok)
     return {
@@ -282,7 +308,7 @@ async function stopAndRestore(
     io.print(`Another server (pid ${now.pid}) now answers on the socket; restoring into it.`);
   }
   const input = { socket: server.socketPath, snapshotPath, resumeAgents };
-  let outcome: { restored: string[]; failed: string[] };
+  let outcome: RestoreCounts;
   try {
     outcome = await io.restore({ ...input, client });
   } catch (error) {
@@ -302,24 +328,58 @@ async function stopAndRestore(
     return {
       status: "failed",
       message: `tmux-ide's tmux could not start a server (${(error as Error).message}); your sessions were restored on ${server.executable} instead. ${retry}`,
-      ...outcome,
+      restored: outcome.restored,
+      failed: outcome.failed,
     };
   }
+  let shape = sameShape(snapshot, io.listPanes(client, server.socketPath));
+  if (shape.some((line) => line.endsWith("did not come back"))) {
+    // The new server ended halfway, or refused a session: once more for the missing ones.
+    try {
+      const again = await io.restore({ ...input, client });
+      const failed = outcome.failed.filter((name) => !again.restored.includes(name));
+      outcome = {
+        restored: [...new Set([...outcome.restored, ...again.restored])],
+        failed: [...new Set([...failed, ...again.failed])],
+        problems: [...outcome.problems, ...again.problems],
+      };
+    } catch {
+      // The listing below says what is missing.
+    }
+    shape = sameShape(snapshot, io.listPanes(client, server.socketPath));
+  }
   const features = io.features(client, server.socketPath);
-  const shape = sameShape(snapshot, io.listPanes(client, server.socketPath));
+  const absent = (name: string) => shape.includes(`session ${name} did not come back`);
+  const incomplete = outcome.failed.filter((name) => !absent(name));
+  outcome = { ...outcome, restored: outcome.restored.filter((name) => !absent(name)) };
   const problems = [
-    ...outcome.failed.map((name) => `session ${name} failed to rebuild`),
-    ...shape.filter((line) => !outcome.failed.some((name) => line.includes(` ${name} `))),
+    ...outcome.problems.filter((line) =>
+      incomplete.some(
+        (name) => line.startsWith(`session ${name} `) || line.startsWith(`window ${name}:`),
+      ),
+    ),
+    ...shape.filter((line) => !incomplete.some((name) => line.startsWith(`session ${name} `))),
     ...(features === "full" ? [] : [`the new server reports "${features}", not full features`]),
   ];
-  if (problems.length)
-    return { status: "failed", message: `${problems.join("; ")}. ${retry}`, ...outcome };
+  if (problems.length) {
+    // Restore skips a session that exists, so an incomplete one has to go first.
+    const first = incomplete.length
+      ? ` What came back is running. To rebuild ${incomplete.join(", ")} from the snapshot, end ${incomplete.length === 1 ? "it" : "them"} first.`
+      : "";
+    return {
+      status: "failed",
+      message: `${problems.join("; ")}.${first} ${retry}`,
+      restored: outcome.restored,
+      failed: outcome.failed,
+    };
+  }
   io.print(
     `Restored ${outcome.restored.length} sessions. tmux features: bundled tmux: full features.`,
   );
   return {
     status: "upgraded",
     message: `${server.host} (${server.socketPath}) now runs tmux-ide's own tmux.`,
-    ...outcome,
+    restored: outcome.restored,
+    failed: outcome.failed,
   };
 }

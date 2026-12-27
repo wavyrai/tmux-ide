@@ -8,6 +8,7 @@
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import {
   chmodSync,
+  writeFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -24,6 +25,8 @@ import { resolveBundledTmux } from "../lib/bundled-tmux.ts";
 import { serverAnswers } from "../lib/tmux-client-execution.ts";
 import { nativeCommands } from "../lib/tmux-server-features.ts";
 import { createUpgradeIo } from "./io.ts";
+import { layoutGeometry } from "./layout.ts";
+import { finishUpgrade } from "./run.ts";
 
 const root = fileURLToPath(new URL("../../../../", import.meta.url));
 const cliPath = join(root, "bin/cli.js");
@@ -64,12 +67,9 @@ const shape = () =>
   ])
     .trim()
     .split("\n")
-    // Pane ids and the checksum differ on a new server; the geometry must not.
+    // Pane ids and the spelling differ on a new server; the geometry must not.
     .map((line) =>
-      line.replace(
-        / [0-9a-f]{4},(\S+)/u,
-        (_, layout: string) => ` ${layout.replace(/(\d+x\d+,\d+,\d+),\d+/gu, "$1")}`,
-      ),
+      line.replace(/ (\S*\d+x\d+,\S+|\{"V"\S+)/u, (_, text) => ` ${layoutGeometry(text)}`),
     )
     .sort();
 
@@ -425,6 +425,119 @@ it.skipIf(!ready)(
     expect(refused.status).toBe("refused");
     expect(refused.message).toMatch(/1 pane in sessions that are not restored run something/);
     expect(serverPid()).toBe(oldPid);
+  },
+  LIVE_TIMEOUT_MS,
+);
+
+/** More of what a user's server has: many panes, nested splits, a gap in the window numbers. */
+function growOldServer() {
+  const old = (...args: string[]) => run(stock!, args);
+  old("resize-window", "-t", "api:code", "-x", "200", "-y", "50");
+  for (const flag of ["-v", "-h", "-v", "-hb", "-v", "-h"]) {
+    old("split-window", flag, "-t", "api:code", "-c", join(dir, "b"));
+    old("select-layout", "-t", "api:code", "tiled");
+  }
+  old("split-window", "-fv", "-l", "9", "-t", "api:code", "-c", join(dir, "c"));
+  for (const name of ["gone", "logs", "-odd name"])
+    old("new-window", "-t", "api:", "-c", join(dir, "c"), "-n", name);
+  old("split-window", "-hb", "-t", "api:logs", "-c", join(dir, "b"));
+  old("kill-window", "-t", "api:gone");
+  old("select-window", "-t", "api:logs");
+}
+const windows = () =>
+  run(bundled!, ["list-windows", "-a", "-F", "#{session_name} #{window_name} #{window_active}"])
+    .trim()
+    .split("\n");
+/** `shape()` without window numbers: a gap in them closes on the new server. */
+const shapeUnnumbered = () =>
+  shape()
+    .map((line) => line.replace(/^(\S+) \d+/u, "$1"))
+    .sort();
+
+it.skipIf(!ready)(
+  "moves windows with many panes, odd names and a gap in their numbers",
+  () => {
+    growOldServer();
+    const before = [shapeUnnumbered(), windows()];
+    const result = upgrade("--yes", "--end-running-agents");
+    expect(result.status, `${result.message}\n${result.stderr}`).toBe("upgraded");
+    expect([shapeUnnumbered(), windows()]).toEqual(before);
+    expect(nativeCommands((args) => run(bundled!, args))).toBe("full");
+  },
+  LIVE_TIMEOUT_MS,
+);
+
+const floats = ready && run38(["list-commands"]).includes("new-pane");
+function run38(args: readonly string[]): string {
+  return execFileSync(stock!, args, { encoding: "utf8", timeout: 5000 });
+}
+
+it.skipIf(!ready || !floats)(
+  "refuses, and stops nothing, when the bundled tmux can't rebuild a window",
+  () => {
+    run(stock!, ["new-pane", "-t", "notes:main", "sleep 600"]);
+    const oldPid = serverPid();
+    const before = shape();
+    for (const args of [[], ["--yes", "--end-running-agents"]]) {
+      const result = upgrade(...args);
+      expect(result.code).toBe(1);
+      expect(`${result.stdout}${result.stderr}`).toMatch(
+        /could not rebuild everything: window notes:0 lost its layout.*Nothing was stopped/u,
+      );
+    }
+    expect(serverPid()).toBe(oldPid);
+    expect(shape()).toEqual(before);
+  },
+  LIVE_TIMEOUT_MS,
+);
+
+/**
+ * The bundled tmux behind a script that runs `trap` for each call that opens a
+ * window on the real socket, so the trial run (on its own socket) succeeds.
+ */
+function trapped(trap: string): string {
+  const path = join(dir, "tmux-trapped");
+  writeFileSync(
+    path,
+    `#!/bin/sh\nexport HOME='${env.HOME}'\ncase "$*" in *"${socket} new-window"*) ${trap};; esac\nexec '${bundled}' "$@"\n`,
+    { mode: 0o755 },
+  );
+  return path;
+}
+async function finishWith(client: string) {
+  const io = createUpgradeIo({ target: { socketPath: socket }, cliEntry: cliPath, json: true });
+  const snapshotPath = join(dir, "snapshot.json");
+  writeFileSync(snapshotPath, JSON.stringify(io.collect(bundled!, socket)));
+  const server = { ...io.identify(bundled!)!, host: "h", features: "stock" as const };
+  return finishUpgrade(io, { server, client, snapshotPath, resumeAgents: false });
+}
+
+it.skipIf(!ready)(
+  "rebuilds everything after the new server dies halfway through",
+  async () => {
+    growOldServer();
+    const before = [shapeUnnumbered(), windows()];
+    const once = join(dir, "died");
+    const kill = `[ -e '${once}' ] || { : > '${once}'; kill -9 "$('${bundled}' -S '${socket}' display-message -p '#{pid}')"; sleep .2; }`;
+    const result = await finishWith(trapped(kill));
+    expect(existsSync(once)).toBe(true);
+    expect(result.status, result.message).toBe("upgraded");
+    expect([shapeUnnumbered(), windows()]).toEqual(before);
+  },
+  LIVE_TIMEOUT_MS,
+);
+
+it.skipIf(!ready)(
+  "keeps what it could build when a window fails, and says what is missing",
+  async () => {
+    growOldServer();
+    const result = await finishWith(trapped("echo 'no more windows' >&2; exit 1"));
+    expect(result).toMatchObject({ status: "failed", restored: ["notes"], failed: ["api"] });
+    expect(result.message).toMatch(/window api:2 is missing \(no more windows\)/u);
+    expect(result.message).toMatch(/To rebuild api from the snapshot, end it first/u);
+    // The first window kept its panes, name and layout.
+    expect(windows()).toEqual(["api code 1", "notes main 1"]);
+    expect(shape().filter((line) => line.startsWith("api "))).toHaveLength(9);
   },
   LIVE_TIMEOUT_MS,
 );

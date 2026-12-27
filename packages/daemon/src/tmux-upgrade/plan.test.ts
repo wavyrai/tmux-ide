@@ -9,6 +9,7 @@ import {
   agentTurnState,
   atRisk,
   IDLE_STALE_SECONDS,
+  isOlderTmux,
   type EndingPane,
   type ServerIdentity,
 } from "./plan.ts";
@@ -372,5 +373,15 @@ describe("confirmation", () => {
         risk: risk(0),
       }).kind,
     ).toBe("proceed");
+  });
+});
+
+describe("isOlderTmux", () => {
+  it("orders releases, and answers no for a version it can't read", () => {
+    expect(isOlderTmux("3.7c", "3.8")).toBe(true);
+    expect(isOlderTmux("3.8", "3.8a")).toBe(true);
+    expect(isOlderTmux("3.7c", "3.10")).toBe(true);
+    for (const older of ["3.7c", "3.7", "3.5a", "next-3.9", ""])
+      expect(isOlderTmux("3.7c", older)).toBe(false);
   });
 });

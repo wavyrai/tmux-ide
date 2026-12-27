@@ -7,6 +7,7 @@ import { paneResumeCommand } from "../restore.ts";
 import type { FleetSnapshot } from "../tui/chrome/snapshot.ts";
 import { parseAuthority } from "../tui/detect/classify.ts";
 import { isListableSession } from "../tui/team/sessions.ts";
+import { layoutGeometry } from "./layout.ts";
 import { UPDATER_SESSION } from "../lib/chrome-front-door.ts";
 import type { ServerFeatures } from "../lib/tmux-server-features.ts";
 
@@ -129,6 +130,29 @@ export function sameShape(snapshot: FleetSnapshot, listing: readonly string[]): 
   return problems;
 }
 
+/** `list-panes -a` lines of a trial restore; the first two fields are {@link COVERAGE_PANE_FORMAT}'s. */
+export const REHEARSAL_PANE_FORMAT = `${COVERAGE_PANE_FORMAT}\t#{window_layout}`;
+
+/** PURE: what a trial restore of the snapshot misses: sessions, windows, panes or a layout. */
+export function rehearsalProblems(snapshot: FleetSnapshot, listing: readonly string[]): string[] {
+  const shape = sameShape(snapshot, listing);
+  if (shape.length) return shape;
+  const layouts = new Map<string, Map<number, string>>();
+  for (const line of listing) {
+    const [session = "", window = "", , layout = ""] = line.split("\t");
+    const windows = layouts.get(session) ?? new Map<number, string>();
+    layouts.set(session, windows.set(Number(window), layout));
+  }
+  return snapshot.sessions.flatMap((session) => {
+    const got = [...(layouts.get(session.name) ?? [])].sort(([a], [b]) => a - b);
+    return session.windows.flatMap((window, at) =>
+      layoutGeometry(got[at]?.[1] ?? "") === layoutGeometry(window.layout)
+        ? []
+        : [`window ${session.name}:${window.index} gets another layout`],
+    );
+  });
+}
+
 export type AgentTurnState = "working" | "blocked" | "idle" | "done" | "unknown";
 
 /**
@@ -241,6 +265,15 @@ export function buildUpgradePlan(input: {
   };
 }
 
+/** PURE: whether tmux version `a` is older than `b` (3.7c < 3.8 < 3.8a). */
+export function isOlderTmux(a: string, b: string): boolean {
+  const parse = (version: string) => /^(\d+)\.(\d+)([a-z]?)/u.exec(version);
+  const [left, right] = [parse(a), parse(b)];
+  if (!left || !right) return false;
+  const byNumber = Number(left[1]) - Number(right[1]) || Number(left[2]) - Number(right[2]);
+  return byNumber ? byNumber < 0 : left[3]! < right[3]!;
+}
+
 const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`;
 
 const FEATURE_NAMES: Record<ServerFeatures, string> = {
@@ -258,6 +291,11 @@ export function renderPlan(plan: UpgradePlan): string {
     `This ends ${plural(plan.sessions.length, "session")} and ${plural(plan.agents.length, "agent")} on ${server.host} (${server.socketPath}).`,
     `The server runs ${FEATURE_NAMES[server.features]} ${server.version}${server.executable ? ` (${server.executable})` : ""}.`,
     `tmux-ide's own tmux (${plan.bundled.version}) has every feature. Moving restarts the server.`,
+    ...(isOlderTmux(plan.bundled.version, server.version)
+      ? [
+          `${plan.bundled.version} is an older version than ${server.version}: settings in your tmux config that only ${server.version} knows stop working.`,
+        ]
+      : []),
     "",
     "These sessions close and come back:",
     ...plan.sessions.map(

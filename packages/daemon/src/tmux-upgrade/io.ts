@@ -41,8 +41,8 @@ import {
   type ServerFeatures,
   type TmuxProbe,
 } from "../lib/tmux-server-features.ts";
-import { COVERAGE_PANE_FORMAT } from "./plan.ts";
-import type { ServerFacts, UpgradeIo, UpgradeResult, WorkerState } from "./run.ts";
+import { COVERAGE_PANE_FORMAT, REHEARSAL_PANE_FORMAT, rehearsalProblems } from "./plan.ts";
+import type { RestoreCounts, ServerFacts, UpgradeIo, UpgradeResult, WorkerState } from "./run.ts";
 
 /** A hidden session that starts the new server before restore rebuilds into it. */
 export const UPGRADE_HOLD_SESSION = "_tmux-ide-upgrade";
@@ -321,6 +321,30 @@ function processAlive(pid: number): boolean {
   }
 }
 
+/** Every session from the snapshot, with each tmux call going to `client` on `socket`. */
+async function restoreInto(
+  client: string,
+  socket: string,
+  options: { from: string; resumeAgents: boolean },
+): Promise<RestoreCounts> {
+  const environment = withBundledTmuxResources(client, process.env);
+  const release = configureTmuxClientResolver(() => ({
+    executable: client,
+    environment,
+    globalArgs: ["-S", socket],
+  }));
+  try {
+    const { restored, failed, problems } = await restoreFleet({
+      ...options,
+      snapshotOnly: true,
+      resumeFromConfig: false,
+    });
+    return { restored, failed, problems };
+  } finally {
+    release();
+  }
+}
+
 export interface UpgradeIoOptions {
   target: UpgradeTarget;
   /** The CLI entry the detached worker runs (`node <entry> servers upgrade --continue`). */
@@ -562,27 +586,43 @@ export function createUpgradeIo(options: UpgradeIoOptions): UpgradeIo {
         execFileSync("/bin/sleep", ["0.1"]);
       }
     },
+    async rehearse({ client, snapshotPath }) {
+      const snapshot = readSnapshot(snapshotPath);
+      if (!snapshot) return ["the snapshot can't be read"];
+      const scratch = mkdtempSync(join(tmpdir(), "tmi-rehearse-"));
+      const at = join(scratch, "s");
+      try {
+        // Unadopted, so the trial starts no updater and draws no status bar.
+        const copy = join(scratch, "snapshot.json");
+        const sessions = snapshot.sessions.map((session) => ({ ...session, adopted: false }));
+        writeFileSync(copy, JSON.stringify({ ...snapshot, sessions }), { mode: 0o600 });
+        // No user config, and no shells: neither may run anything of the user's twice.
+        const idle = "exec sleep 600";
+        const start = ["-f", "/dev/null", "new-session", "-d", "-s", UPGRADE_HOLD_SESSION, idle];
+        tmux(client, at, [...start, ";", "set-option", "-g", "default-command", idle]);
+        const outcome = await restoreInto(client, at, { from: copy, resumeAgents: false });
+        const listing = tmux(client, at, ["list-panes", "-a", "-F", REHEARSAL_PANE_FORMAT]);
+        return outcome.problems.length
+          ? outcome.problems
+          : rehearsalProblems(snapshot, listing.split("\n").filter(Boolean));
+      } catch (error) {
+        return [stderrOf(error).trim().split("\n")[0] || "the trial server failed"];
+      } finally {
+        try {
+          tmux(client, at, ["kill-server"]);
+        } catch {
+          // Never started, or already gone.
+        }
+        rmSync(scratch, { recursive: true, force: true });
+      }
+    },
     async restore({ client, socket: at, snapshotPath, resumeAgents }) {
-      const environment = withBundledTmuxResources(client, process.env);
-      // Every runTmux in restore goes to this binary and this socket.
-      const release = configureTmuxClientResolver(() => ({
-        executable: client,
-        environment,
-        globalArgs: ["-S", at],
-      }));
       try {
         // Start the server explicitly, so a binary that can't start one throws here
         // instead of failing each session one by one.
         tmux(client, at, ["new-session", "-d", "-s", UPGRADE_HOLD_SESSION]);
-        const outcome = await restoreFleet({
-          from: snapshotPath,
-          snapshotOnly: true,
-          resumeAgents,
-          resumeFromConfig: false,
-        });
-        return { restored: outcome.restored, failed: outcome.failed };
+        return await restoreInto(client, at, { from: snapshotPath, resumeAgents });
       } finally {
-        release();
         try {
           tmux(client, at, ["kill-session", "-t", `=${UPGRADE_HOLD_SESSION}`]);
         } catch {

@@ -31,11 +31,13 @@ import { adoptMarkArgv, sessionTarget } from "./lib/chrome-front-door.ts";
 import { watchForAppArgv } from "./lib/chrome-updater-owner.ts";
 import { adoptSession } from "./tui/chrome/statusline.ts";
 import { startUpdaterIfNeeded } from "./tui/chrome/updater.ts";
+import { textLayout } from "./tmux-upgrade/layout.ts";
 import {
   readSnapshot,
   type FleetSnapshot,
   type PaneSnapshot,
   type SessionSnapshot,
+  type WindowSnapshot,
 } from "./tui/chrome/snapshot.ts";
 
 // ---------------------------------------------------------------------------
@@ -221,84 +223,111 @@ interface RebuildOptions {
   resumeAgents: boolean;
 }
 
+/** What one raw rebuild did. A problem names a window and what it misses. */
+interface Rebuilt {
+  resumed: string[];
+  problems: string[];
+}
+
+/** The first line tmux printed, which the bridge keeps on the error's cause. */
+function reason(error: unknown): string {
+  const { cause, message } = error as { cause?: { stderr?: unknown }; message?: string };
+  return String(cause?.stderr || message || error)
+    .trim()
+    .split("\n")[0]!;
+}
+
 /**
  * Raw-rebuild one session from its snapshot: create the session + its first
  * window, add the remaining windows, split each window's panes (with their
  * cwds), apply the recorded layout, restore titles, set the active window, and
  * relaunch each pane per {@link RebuildOptions}.
  *
- * Per pane, at most ONE command is ever sent: an agent-resume command (when
- * eligible under {@link paneResumeCommand}) takes precedence and, if it fires,
- * suppresses the `--run-commands` replay for that pane. Returns the titles of
- * the panes that were resumed (for the report).
+ * Throws only when the session itself can't be created. After that, a step that
+ * fails is reported as a problem and the rest is still built (#1138).
  */
-function rebuildSession(session: SessionSnapshot, opts: RebuildOptions): string[] {
-  const { runCommands, resumeAgents } = opts;
-  const resumedTitles: string[] = [];
+function rebuildSession(session: SessionSnapshot, opts: RebuildOptions): Rebuilt {
+  const rebuilt: Rebuilt = { resumed: [], problems: [] };
   const windows = session.windows;
   if (windows.length === 0) {
     runTmux(["new-session", "-d", "-s", session.name, "-c", session.cwd]);
-    return resumedTitles;
+    return rebuilt;
   }
 
+  let activeId: string | null = null;
   windows.forEach((window, w) => {
     const windowCwd = window.panes[0]?.cwd || session.cwd;
-    // First window comes from new-session; the rest are added detached.
-    const windowId =
-      w === 0
-        ? tmuxCapture([
-            "new-session",
-            "-d",
-            "-P",
-            "-F",
-            "#{window_id}",
-            "-s",
-            session.name,
-            "-c",
-            windowCwd,
-          ])
-        : tmuxCapture([
-            "new-window",
-            "-d",
-            "-P",
-            "-F",
-            "#{window_id}",
-            "-t",
-            `${session.name}:`,
-            "-c",
-            windowCwd,
-          ]);
-
-    // The window opens with one pane (snapshot pane 0). Create the rest; the
-    // layout string below fixes geometry, so split direction is irrelevant.
-    const paneIds = [tmuxCapture(["display-message", "-p", "-t", windowId, "#{pane_id}"])];
-    for (let p = 1; p < window.panes.length; p++) {
-      const paneCwd = window.panes[p]!.cwd || windowCwd;
-      paneIds.push(
-        tmuxCapture([
-          "split-window",
-          "-d",
-          "-P",
-          "-F",
-          "#{pane_id}",
-          "-t",
-          paneIds[p - 1]!,
-          "-c",
-          paneCwd,
-        ]),
+    const open = ["-d", "-P", "-F", "#{window_id}"];
+    let windowId: string;
+    try {
+      // First window comes from new-session; the rest are added detached.
+      windowId = tmuxCapture(
+        w === 0
+          ? ["new-session", ...open, "-s", session.name, "-c", windowCwd]
+          : ["new-window", ...open, "-t", `${session.name}:`, "-c", windowCwd],
       );
+    } catch (error) {
+      if (w === 0) throw error;
+      rebuilt.problems.push(`window ${session.name}:${window.index} is missing (${reason(error)})`);
+      return;
     }
+    if (window.active) activeId = windowId;
+    rebuildWindow(session, window, windowId, windowCwd, opts, rebuilt);
+  });
 
-    // Restore geometry from the recorded layout (tmux accepts the checksummed
-    // #{window_layout} string verbatim), then name the window.
-    if (window.layout) runTmux(["select-layout", "-t", windowId, window.layout]);
-    if (window.name) runTmux(["rename-window", "-t", windowId, window.name]);
+  // By id: the new indexes can differ from the snapshot's (base-index, gaps).
+  if (activeId) {
+    try {
+      runTmux(["select-window", "-t", activeId]);
+    } catch (error) {
+      rebuilt.problems.push(`session ${session.name} shows another window (${reason(error)})`);
+    }
+  }
+  return rebuilt;
+}
 
-    // Restore per-pane titles (and optionally replay commands). Titles are
-    // paired by creation order, which matches the snapshot's index order.
-    window.panes.forEach((pane, p) => {
-      const paneId = paneIds[p];
-      if (!paneId) return;
+/**
+ * Panes, layout, name, titles and commands of one window that has its first pane.
+ *
+ * Per pane, at most ONE command is ever sent: an agent-resume command (when
+ * eligible under {@link paneResumeCommand}) takes precedence and, if it fires,
+ * suppresses the `--run-commands` replay for that pane.
+ */
+function rebuildWindow(
+  session: SessionSnapshot,
+  window: WindowSnapshot,
+  windowId: string,
+  windowCwd: string,
+  { runCommands, resumeAgents }: RebuildOptions,
+  { resumed, problems }: Rebuilt,
+): void {
+  const label = `window ${session.name}:${window.index}`;
+  const attempt = (what: string, step: () => void) => {
+    try {
+      step();
+    } catch (error) {
+      problems.push(`${label} ${what} (${reason(error)})`);
+    }
+  };
+
+  const paneIds: string[] = [];
+  attempt("misses panes", () => {
+    // The window opens with one pane (snapshot pane 0). Create the rest; the
+    // layout below fixes geometry, so split direction is irrelevant.
+    paneIds.push(tmuxCapture(["display-message", "-p", "-t", windowId, "#{pane_id}"]));
+    for (let p = 1; p < window.panes.length; p++)
+      paneIds.push(splitAfter(paneIds[p - 1]!, windowId, window.panes[p]!.cwd || windowCwd));
+  });
+  if (window.layout) attempt("lost its layout", () => selectLayout(windowId, window.layout));
+  if (window.name)
+    attempt("lost its name", () => runTmux(["rename-window", "-t", windowId, "--", window.name]));
+
+  // Restore per-pane titles (and optionally replay commands). Titles are
+  // paired by creation order, which matches the snapshot's index order.
+  window.panes.forEach((pane, p) => {
+    const paneId = paneIds[p];
+    if (!paneId) return;
+    attempt(`lost a title or an agent in pane ${pane.index}`, () => {
       if (pane.title) runTmux(["select-pane", "-t", paneId, "-T", pane.title]);
       // Re-stamp agent identity so the next snapshot keeps it and 0037's
       // agent-resume can find the conversation to revive.
@@ -314,20 +343,38 @@ function rebuildSession(session: SessionSnapshot, opts: RebuildOptions): string[
       if (resumeCmd) {
         runTmux(["send-keys", "-t", paneId, "-l", "--", resumeCmd]);
         runTmux(["send-keys", "-t", paneId, "Enter"]);
-        resumedTitles.push(pane.title || paneId);
+        resumed.push(pane.title || paneId);
       } else if (runCommands && pane.command) {
         runTmux(["send-keys", "-t", paneId, "-l", "--", pane.command]);
         runTmux(["send-keys", "-t", paneId, "Enter"]);
       }
     });
   });
+}
 
-  // Set the active window to whatever the snapshot had focused.
-  const activeIndex = windows.findIndex((w) => w.active);
-  if (activeIndex >= 0) {
-    runTmux(["select-window", "-t", `${session.name}:${windows[activeIndex]!.index}`]);
+/** Splits below `paneId`; when that pane got too small, evens the window out first. */
+function splitAfter(paneId: string, windowId: string, cwd: string): string {
+  const args = ["split-window", "-d", "-P", "-F", "#{pane_id}", "-t", paneId, "-c", cwd];
+  try {
+    return tmuxCapture(args);
+  } catch {
+    runTmux(["select-layout", "-t", windowId, "tiled"]);
+    return tmuxCapture(args);
   }
-  return resumedTitles;
+}
+
+/** Applies a recorded layout, in the older text form when this tmux can't read it. */
+function selectLayout(windowId: string, layout: string): void {
+  try {
+    runTmux(["select-layout", "-t", windowId, layout]);
+  } catch (error) {
+    const text = textLayout(layout);
+    if (!text) {
+      if (!layout.startsWith("{")) throw error;
+      throw new Error("a newer tmux wrote it, and this one can't show the same", { cause: error });
+    }
+    runTmux(["select-layout", "-t", windowId, text]);
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -376,7 +423,7 @@ export interface RestoreOptions {
   resumeFromConfig?: boolean;
 }
 
-/** What one restore run did; sessions that threw while rebuilding are in `failed`. */
+/** What one restore run did. A session that is missing or incomplete is in `failed`. */
 export interface RestoreOutcome {
   snapshot: FleetSnapshot;
   plan: RestorePlan;
@@ -384,6 +431,8 @@ export interface RestoreOutcome {
   launched: string[];
   resumed: ResumedSession[];
   failed: string[];
+  /** What is missing or incomplete, one line each. */
+  problems: string[];
   resumeAgents: boolean;
 }
 
@@ -405,7 +454,7 @@ export async function restore(options: RestoreOptions = {}): Promise<void> {
   const outcome = await restoreFleet(options);
   reportPlan(outcome.plan, outcome.snapshot, { ...outcome, json, dryRun });
   if (outcome.failed.length) {
-    throw new IdeError(`could not rebuild ${outcome.failed.join(", ")}`, {
+    throw new IdeError(`could not fully rebuild ${outcome.failed.join(", ")}`, {
       code: "RESTORE_FAILED",
       exitCode: 1,
     });
@@ -449,6 +498,7 @@ export async function restoreFleet({
     launched: [],
     resumed: [],
     failed: [],
+    problems: [],
     resumeAgents: resume,
   };
   if (dryRun) return outcome;
@@ -457,14 +507,18 @@ export async function restoreFleet({
     if (panes.length) outcome.resumed.push({ session, panes });
   };
   const rebuild = (session: SessionSnapshot) => {
+    let rebuilt: Rebuilt;
     try {
-      recordResumed(session.name, rebuildSession(session, { runCommands, resumeAgents: resume }));
-    } catch {
+      rebuilt = rebuildSession(session, { runCommands, resumeAgents: resume });
+    } catch (error) {
       outcome.failed.push(session.name);
+      outcome.problems.push(`session ${session.name} is missing (${reason(error)})`);
       return;
     }
+    recordResumed(session.name, rebuilt.resumed);
     if (session.adopted) safeAdopt(session);
-    outcome.restored.push(session.name);
+    outcome.problems.push(...rebuilt.problems);
+    (rebuilt.problems.length ? outcome.failed : outcome.restored).push(session.name);
   };
   for (const action of plan.actions) {
     if (action.kind === "skip") continue;
@@ -544,14 +598,15 @@ interface ReportContext {
   resumed: ResumedSession[];
   /** Whether resume is on (drives the dry-run `(would resume N agents)` note). */
   resumeAgents: boolean;
-  /** Sessions whose rebuild threw. */
+  /** Sessions that are missing or incomplete, and what each misses. */
   failed: string[];
+  problems: string[];
 }
 
 function reportPlan(
   plan: RestorePlan,
   snapshot: FleetSnapshot,
-  { json, dryRun, restored, launched, resumed, resumeAgents, failed }: ReportContext,
+  { json, dryRun, restored, launched, resumed, resumeAgents, failed, problems }: ReportContext,
 ): void {
   const skipped = plan.actions.filter((a) => a.kind === "skip").map((a) => a.session);
   const willLaunch = plan.actions.filter((a) => a.kind === "launch").map((a) => a.session);
@@ -572,6 +627,7 @@ function reportPlan(
           resumedPanes,
           resumed,
           failed,
+          problems,
         },
         null,
         2,
@@ -612,8 +668,9 @@ function reportPlan(
     parts.push(`rebuilt ${restored.map((s) => `${s}${resumeSuffix(s)}`).join(", ")}`);
   if (launched.length) parts.push(`launched ${launched.join(", ")}`);
   if (skipped.length) parts.push(`skipped ${skipped.join(", ")} (already running)`);
-  if (failed.length) parts.push(`failed to rebuild ${failed.join(", ")}`);
+  if (failed.length) parts.push(`could not fully rebuild ${failed.join(", ")}`);
   // Name the snapshot's age: an old snapshot brings back an old fleet (#766).
   console.log(`Snapshot saved ${snapshot.savedAt}.`);
   console.log(parts.length ? `Restored: ${parts.join("; ")}` : "Nothing to restore.");
+  for (const problem of problems) console.log(`  ${problem}`);
 }

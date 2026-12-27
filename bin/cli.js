@@ -810,8 +810,8 @@ function pathIdentity(path2) {
 function isInsideOrEqual(path2, parent, identity4 = pathIdentity) {
   const child = identity4(path2);
   const root = identity4(parent);
-  const offset = relative(root, child);
-  return offset === "" || !offset.startsWith(`..${sep}`) && offset !== "..";
+  const offset2 = relative(root, child);
+  return offset2 === "" || !offset2.startsWith(`..${sep}`) && offset2 !== "..";
 }
 function runtimeMode(env) {
   const raw = nonEmpty(env, RUNTIME_MODE_ENV) ?? "production";
@@ -2616,10 +2616,10 @@ function normalizeStates(m) {
   const confidence = m.confidence === "tuned" ? "tuned" : "conservative";
   return { id: m.id, commands: m.commands, states: states2, confidence };
 }
-function warnOnce(path2, reason) {
+function warnOnce(path2, reason2) {
   if (warned.has(path2)) return;
   warned.add(path2);
-  process.stderr.write(`tmux-ide: skipping agent-detection override ${path2}: ${reason}
+  process.stderr.write(`tmux-ide: skipping agent-detection override ${path2}: ${reason2}
 `);
 }
 function readPackManifests(dir = overrideDir()) {
@@ -5531,7 +5531,7 @@ var init_issue_error = __esm({
       TerminalIssueErrorCodeSchemaZ
     ))();
     RendererSafeIssueReasonSchemaZ = /* @__PURE__ */ (() => z31.string().min(1).max(240).refine(
-      (reason) => !/(?:authorization|bearer\s+|owner.?token|redemptionticket|ps[12]_|ta1_)/iu.test(reason),
+      (reason2) => !/(?:authorization|bearer\s+|owner.?token|redemptionticket|ps[12]_|ta1_)/iu.test(reason2),
       "issue error reason must be credential-redacted"
     ))();
     TerminalIssueErrorSchemaZ = /* @__PURE__ */ (() => z31.object({
@@ -11521,8 +11521,8 @@ function widgetMarkerDigest(id2, payload) {
 function bytesToBinaryString(bytes2) {
   const CHUNK = 8192;
   let out = "";
-  for (let offset = 0; offset < bytes2.length; offset += CHUNK) {
-    out += String.fromCharCode(...bytes2.subarray(offset, offset + CHUNK));
+  for (let offset2 = 0; offset2 < bytes2.length; offset2 += CHUNK) {
+    out += String.fromCharCode(...bytes2.subarray(offset2, offset2 + CHUNK));
   }
   return out;
 }
@@ -14002,10 +14002,10 @@ var init_errors2 = __esm({
     };
     DaemonStartupError = class extends IdeError {
       reason;
-      constructor(message2, reason, { cause } = {}) {
-        super(message2, { code: `DAEMON_${reason.toUpperCase()}`, exitCode: 1, cause });
+      constructor(message2, reason2, { cause } = {}) {
+        super(message2, { code: `DAEMON_${reason2.toUpperCase()}`, exitCode: 1, cause });
         this.name = "DaemonStartupError";
-        this.reason = reason;
+        this.reason = reason2;
       }
     };
     DaemonShutdownError = class extends IdeError {
@@ -15735,11 +15735,11 @@ import { createInterface } from "node:readline";
 function writeEventLine(fd, event) {
   const buffer = Buffer.from(`${JSON.stringify(event)}
 `, "utf8");
-  let offset = 0;
+  let offset2 = 0;
   let spins = 0;
-  while (offset < buffer.length) {
+  while (offset2 < buffer.length) {
     try {
-      offset += writeSync2(fd, buffer, offset, buffer.length - offset);
+      offset2 += writeSync2(fd, buffer, offset2, buffer.length - offset2);
     } catch (error) {
       const code2 = error.code;
       if (code2 === "EAGAIN" && spins < 2e3) {
@@ -15901,8 +15901,8 @@ var init_main = __esm({
             if (!spec.contentHash || hashPluginDirectory(spec.includeRoots[0]) !== spec.contentHash)
               throw new Error("E_DENIED: the plugin changed since it was consented to; consent again");
           }
-          const size = statSync5(spec.entry).size;
-          if (size > MAX_SOURCE_BYTES) throw new Error(`E_INVALID: ${spec.entry} is larger than 1 MiB`);
+          const size2 = statSync5(spec.entry).size;
+          if (size2 > MAX_SOURCE_BYTES) throw new Error(`E_INVALID: ${spec.entry} is larger than 1 MiB`);
           const source = readFileSync11(spec.entry, "utf8");
           const state = await this.#createState(spec);
           this.#states.set(spec.name, state);
@@ -17157,8 +17157,8 @@ function prepareCanonicalDaemonRoot(root, expected) {
     if (descriptor !== void 0) closeSync5(descriptor);
   }
 }
-function invalidState(reason, detail, ownerPid = null, observed = null) {
-  return { status: "invalid", reason, detail, ownerPid, observation: observed };
+function invalidState(reason2, detail, ownerPid = null, observed = null) {
+  return { status: "invalid", reason: reason2, detail, ownerPid, observation: observed };
 }
 function ownerPidFromRaw(raw) {
   if (!raw || typeof raw !== "object" || !("pid" in raw)) return null;
@@ -17603,8 +17603,8 @@ function prepareCanonicalDaemonInfoForBootstrap() {
   const path2 = getCanonicalDaemonInfoPath();
   const root = dirname16(path2);
   let descriptor;
-  const blocked = (reason, detail) => ({
-    ...invalidState(reason, `${path2}: permission recovery refused: ${detail}`),
+  const blocked = (reason2, detail) => ({
+    ...invalidState(reason2, `${path2}: permission recovery refused: ${detail}`),
     recoveryDetail: detail
   });
   try {
@@ -18738,8 +18738,8 @@ function parseCodexRolloutName(name) {
 function codexIdFromStateDir(root, paneCwd, startMs, io, nowMs = Date.now()) {
   const cutoff = startMs - START_SLACK_MS;
   const candidates = [];
-  for (let offset = 0; offset <= MAX_SCAN_DAYS; offset++) {
-    const day = new Date(nowMs - offset * 864e5);
+  for (let offset2 = 0; offset2 <= MAX_SCAN_DAYS; offset2++) {
+    const day = new Date(nowMs - offset2 * 864e5);
     if (day.getTime() < cutoff - 864e5) break;
     const dir = join21(
       root,
@@ -24193,7 +24193,7 @@ function parseEventLog(stream, raw) {
     }
     assertJsonPayload(
       value.payload,
-      (payloadPath, reason) => new CorruptEventLogError(stream, lineNumber, `${payloadPath}: ${reason}`)
+      (payloadPath, reason2) => new CorruptEventLogError(stream, lineNumber, `${payloadPath}: ${reason2}`)
     );
     return {
       version: EVENT_ENVELOPE_VERSION,
@@ -24214,7 +24214,7 @@ function serializeJsonPayload(value) {
   assertJsonPayload(value);
   return cloneJson(value);
 }
-function assertJsonPayload(value, errorFactory = (path2, reason) => new InvalidJsonValueError(path2, reason)) {
+function assertJsonPayload(value, errorFactory = (path2, reason2) => new InvalidJsonValueError(path2, reason2)) {
   const stack = /* @__PURE__ */ new Set();
   function visit(candidate, path2) {
     if (candidate === null) return;
@@ -24317,15 +24317,15 @@ var init_project_runtime_repository = __esm({
     PROJECT_RUNTIME_PROCESS_INSTANCE_ID = randomUUID6();
     InvalidRuntimePathError = class extends ProjectRuntimeRepositoryError {
       path;
-      constructor(path2, reason) {
-        super("INVALID_PATH", `Invalid runtime path "${path2}": ${reason}`);
+      constructor(path2, reason2) {
+        super("INVALID_PATH", `Invalid runtime path "${path2}": ${reason2}`);
         this.path = path2;
       }
     };
     InvalidEventStreamError = class extends InvalidRuntimePathError {
       stream;
-      constructor(stream, reason) {
-        super(stream, reason);
+      constructor(stream, reason2) {
+        super(stream, reason2);
         this.name = "InvalidEventStreamError";
         this.stream = stream;
       }
@@ -24340,10 +24340,10 @@ var init_project_runtime_repository = __esm({
     CorruptRuntimeDocumentError = class extends ProjectRuntimeRepositoryError {
       path;
       reason;
-      constructor(path2, reason) {
-        super("DOCUMENT_CORRUPT", `Runtime document "${path2}" is corrupt: ${reason}`);
+      constructor(path2, reason2) {
+        super("DOCUMENT_CORRUPT", `Runtime document "${path2}" is corrupt: ${reason2}`);
         this.path = path2;
-        this.reason = reason;
+        this.reason = reason2;
       }
     };
     UnsupportedRuntimeDocumentVersionError = class extends ProjectRuntimeRepositoryError {
@@ -24361,10 +24361,10 @@ var init_project_runtime_repository = __esm({
     InvalidJsonValueError = class extends ProjectRuntimeRepositoryError {
       valuePath;
       reason;
-      constructor(valuePath, reason) {
-        super("INVALID_JSON_VALUE", `Invalid JSON value at ${valuePath}: ${reason}`);
+      constructor(valuePath, reason2) {
+        super("INVALID_JSON_VALUE", `Invalid JSON value at ${valuePath}: ${reason2}`);
         this.valuePath = valuePath;
-        this.reason = reason;
+        this.reason = reason2;
       }
     };
     ProjectRuntimeWriterLockTimeoutError = class extends ProjectRuntimeRepositoryError {
@@ -24398,11 +24398,11 @@ var init_project_runtime_repository = __esm({
       stream;
       lineNumber;
       reason;
-      constructor(stream, lineNumber, reason) {
-        super("EVENT_LOG_CORRUPT", `Event log "${stream}" is corrupt at line ${lineNumber}: ${reason}`);
+      constructor(stream, lineNumber, reason2) {
+        super("EVENT_LOG_CORRUPT", `Event log "${stream}" is corrupt at line ${lineNumber}: ${reason2}`);
         this.stream = stream;
         this.lineNumber = lineNumber;
-        this.reason = reason;
+        this.reason = reason2;
       }
     };
     ProjectRuntimeIoError = class extends ProjectRuntimeRepositoryError {
@@ -24610,8 +24610,8 @@ var init_project_runtime_repository = __esm({
         );
       }
       recoverDocumentUnlocked(path2, payload, options) {
-        const reason = options.reason.trim();
-        if (reason.length === 0 || reason.length > 512 || reason.includes("\0")) {
+        const reason2 = options.reason.trim();
+        if (reason2.length === 0 || reason2.length > 512 || reason2.includes("\0")) {
           throw new InvalidJsonValueError(
             "$.reason",
             "recovery reason must contain 1-512 non-NUL characters"
@@ -24656,7 +24656,7 @@ var init_project_runtime_repository = __esm({
           previousRawSha256: actualToken,
           replacementRawSha256: sha2563(replacement),
           replacementRevision: envelope.revision,
-          reason,
+          reason: reason2,
           recoveredAt: recoveredAt.toISOString(),
           details: options.details ?? null
         };
@@ -24703,7 +24703,7 @@ var init_project_runtime_repository = __esm({
           previousRawSha256: actualToken,
           backupPath,
           metadataPath,
-          reason
+          reason: reason2
         };
       }
       readEvents(stream) {
@@ -25540,9 +25540,9 @@ var init_mission_repository = __esm({
       startMission(missionId, actor, options = {}) {
         return this.transitionMission(missionId, "mission.started", "started", actor, options);
       }
-      blockMission(missionId, reason, actor, options = {}) {
+      blockMission(missionId, reason2, actor, options = {}) {
         return this.transitionMission(missionId, "mission.blocked", "blocked", actor, options, {
-          reason
+          reason: reason2
         });
       }
       reviewMission(missionId, actor, options = {}) {
@@ -25647,9 +25647,9 @@ var init_mission_repository = __esm({
       startTask(missionId, taskId, actor, options = {}) {
         return this.transitionTask(missionId, taskId, "task.started", "started", actor, options);
       }
-      blockTask(missionId, taskId, reason, actor, options = {}) {
+      blockTask(missionId, taskId, reason2, actor, options = {}) {
         return this.transitionTask(missionId, taskId, "task.blocked", "blocked", actor, options, {
-          reason
+          reason: reason2
         });
       }
       submitTask(missionId, taskId, actor, options = {}) {
@@ -27161,22 +27161,22 @@ var init_bootstrap_coordinator = __esm({
           }
         } catch (error) {
           const incompatible = error instanceof DaemonBootstrapError && error.code === "incompatible";
-          const reason = error instanceof DaemonBootstrapError ? error.reason : null;
+          const reason2 = error instanceof DaemonBootstrapError ? error.reason : null;
           this.#publish(
             incompatible ? "incompatible" : "failed",
             attempt,
             null,
             null,
             null,
-            reason,
+            reason2,
             timings
           );
           throw error;
         }
       }
-      #throwIncompatible(reason) {
+      #throwIncompatible(reason2) {
         throw new DaemonBootstrapError("incompatible", "The canonical daemon is incompatible.", {
-          reason
+          reason: reason2
         });
       }
       #ready(attempt, candidate, inventory, source, timings) {
@@ -27193,14 +27193,14 @@ var init_bootstrap_coordinator = __esm({
           firstClientReadyAt: null
         };
       }
-      #publish(phase, attempt, candidate, inventory, source, reason, timings) {
+      #publish(phase, attempt, candidate, inventory, source, reason2, timings) {
         this.#snapshot = Object.freeze({
           phase,
           attempt,
           candidate,
           inventory,
           source,
-          reason,
+          reason: reason2,
           timings: Object.freeze(timings)
         });
         try {
@@ -29041,10 +29041,10 @@ function truncateString(text2, maxBytes) {
   let kept = "";
   let used = 0;
   for (const char of text2) {
-    const size = byteLength(char);
-    if (used + size > maxBytes) break;
+    const size2 = byteLength(char);
+    if (used + size2 > maxBytes) break;
     kept += char;
-    used += size;
+    used += size2;
   }
   return `${kept}\u2026[truncated ${byteLength(text2) - used} bytes]`;
 }
@@ -29229,10 +29229,10 @@ function writeStructuredLog(level, component, message2, data) {
     ...identity2.version ? { version: identity2.version } : {},
     ...payload.data ? { data: payload.data } : {}
   };
-  const size = payload.bytes + Buffer.byteLength(entry.msg, "utf8") + 96;
-  entryBytes.set(entry, size);
+  const size2 = payload.bytes + Buffer.byteLength(entry.msg, "utf8") + 96;
+  entryBytes.set(entry, size2);
   logBuffer.push(entry);
-  ringBytes += size;
+  ringBytes += size2;
   while (logBuffer.length > 0 && (logBuffer.length > LOG_BUFFER_SIZE || ringBytes > ringBudgetBytes)) {
     const evicted = logBuffer.shift();
     ringBytes -= entryBytes.get(evicted) ?? 0;
@@ -29328,7 +29328,7 @@ function queueNotice() {
 }
 function warnIfSettingsUnreadable() {
   const path2 = appSettingsPath();
-  let reason = "not valid JSON";
+  let reason2 = "not valid JSON";
   try {
     const content = readFileSync27(path2, "utf-8");
     try {
@@ -29339,12 +29339,12 @@ function warnIfSettingsUnreadable() {
   } catch (error) {
     const code2 = error.code;
     if (code2 === "ENOENT") return;
-    reason = code2 ?? "unreadable";
+    reason2 = code2 ?? "unreadable";
   }
   logger.warn(
     "remote-access",
     "the settings file can't be read, so an old remote-access token in it stays on disk; it no longer works, repair or delete the file",
-    { path: path2, reason }
+    { path: path2, reason: reason2 }
   );
 }
 function processMayExist(pid) {
@@ -29580,9 +29580,9 @@ var init_development_state = __esm({
     "use strict";
     execute = promisify(execFile7);
     DevelopmentOperationError = class extends Error {
-      constructor(reason, message2, receipt, diagnostic4) {
+      constructor(reason2, message2, receipt, diagnostic4) {
         super(message2);
-        this.reason = reason;
+        this.reason = reason2;
         this.receipt = receipt;
         this.diagnostic = diagnostic4;
       }
@@ -29682,7 +29682,7 @@ function createBoundedDevelopmentLog(path2, options = {}) {
     closeSync9(fd);
     throw new Error("Unsafe development log");
   }
-  let size = stat3.size;
+  let size2 = stat3.size;
   let bytes2 = 0;
   let droppedBytes = 0;
   let failed = false;
@@ -29696,18 +29696,18 @@ function createBoundedDevelopmentLog(path2, options = {}) {
     try {
       while (queue.length) {
         const data = queue[0];
-        if (size + data.length > limit) {
+        if (size2 + data.length > limit) {
           await new Promise(
             (resolve47, reject4) => ftruncate(fd, 0, (error) => error ? reject4(error) : resolve47())
           );
-          size = 0;
+          size2 = 0;
         }
-        let offset = 0;
-        while (offset < data.length) {
-          const count = await append(fd, data.subarray(offset));
+        let offset2 = 0;
+        while (offset2 < data.length) {
+          const count = await append(fd, data.subarray(offset2));
           if (count <= 0) throw new Error("Log write made no progress");
-          offset += count;
-          size += count;
+          offset2 += count;
+          size2 += count;
         }
         queue.shift();
         bytes2 -= data.length;
@@ -30272,12 +30272,12 @@ function openRegular(real, seams) {
   }
   return { fd, stat: stat3 };
 }
-function readChunk(fd, offset, size) {
-  const length = Math.max(0, Math.min(PANE_READER_PAGE_BYTES, size - offset));
+function readChunk(fd, offset2, size2) {
+  const length = Math.max(0, Math.min(PANE_READER_PAGE_BYTES, size2 - offset2));
   const buffer = Buffer.alloc(length);
   let done = 0;
   while (done < length) {
-    const read = readSync4(fd, buffer, done, length - done, offset + done);
+    const read = readSync4(fd, buffer, done, length - done, offset2 + done);
     if (read === 0) break;
     done += read;
   }
@@ -30285,17 +30285,17 @@ function readChunk(fd, offset, size) {
 }
 function page(opened, limit, have, request3, seams) {
   const revision = revisionOf(opened.stat);
-  const size = Number(opened.stat.size);
-  if (size > limit) return { state: "too_large", revision, size };
+  const size2 = Number(opened.stat.size);
+  if (size2 > limit) return { state: "too_large", revision, size: size2 };
   if (request3) {
-    if (request3.revision !== revision || request3.offset > size) return { state: "changed" };
+    if (request3.revision !== revision || request3.offset > size2) return { state: "changed" };
   } else if (have === revision) return { state: "unchanged", revision };
-  const offset = request3?.offset ?? 0;
-  const bytes2 = seams.read ? seams.read(opened.fd, offset, size, readChunk) : readChunk(opened.fd, offset, size);
+  const offset2 = request3?.offset ?? 0;
+  const bytes2 = seams.read ? seams.read(opened.fd, offset2, size2, readChunk) : readChunk(opened.fd, offset2, size2);
   const after = fstatSync8(opened.fd, { bigint: true });
-  if (revisionOf(after) !== revision || bytes2.length !== Math.min(PANE_READER_PAGE_BYTES, size - offset))
+  if (revisionOf(after) !== revision || bytes2.length !== Math.min(PANE_READER_PAGE_BYTES, size2 - offset2))
     return { state: "changed" };
-  return { state: "ok", revision, size, offset, chunk: bytes2.toString("base64") };
+  return { state: "ok", revision, size: size2, offset: offset2, chunk: bytes2.toString("base64") };
 }
 function readReaderPage(path2, have, request3, seams = NO_SEAMS) {
   for (let attempt = 0; ; attempt++) {
@@ -30513,7 +30513,7 @@ async function nativeBrowserRpc(endpoint, command4, signal) {
   return new Promise((resolve47, reject4) => {
     const socket = connect3(target.socket);
     let finished = false;
-    let size = 0;
+    let size2 = 0;
     const chunks = [];
     const finish = (error, state = null) => {
       if (finished) return;
@@ -30537,8 +30537,8 @@ async function nativeBrowserRpc(endpoint, command4, signal) {
       if (!finished) abort();
     });
     socket.on("data", (chunk) => {
-      size += chunk.length;
-      if (size > 128 * 1024) {
+      size2 += chunk.length;
+      if (size2 > 128 * 1024) {
         abort();
         return;
       }
@@ -31046,7 +31046,7 @@ var init_native_surface_provider = __esm({
         }
         return true;
       }
-      fallback(reason) {
+      fallback(reason2) {
         if (this.#closed || this.#stopped) return;
         this.#stopped = true;
         try {
@@ -31058,7 +31058,7 @@ var init_native_surface_provider = __esm({
           version: 1,
           generation: this.receiver.generation,
           connectionNonce: this.receiver.connectionNonce,
-          reason
+          reason: reason2
         }))
           this.close();
       }
@@ -32524,9 +32524,9 @@ var init_tmux_external_interaction_observer = __esm({
         } catch {
         }
       }
-      #reportGap(reason) {
+      #reportGap(reason2) {
         if (this.#abort.signal.aborted) return;
-        const gap = { reason, recovery: "future-observations-only" };
+        const gap = { reason: reason2, recovery: "future-observations-only" };
         logger.warn(
           "tmux-interaction-observer",
           "Interaction observation gap; missing history cannot be replayed",
@@ -32647,9 +32647,9 @@ var init_window_link_authority = __esm({
     "use strict";
     init_src2();
     WindowLinkResolutionError = class extends Error {
-      constructor(reason) {
-        super(reason);
-        this.reason = reason;
+      constructor(reason2) {
+        super(reason2);
+        this.reason = reason2;
         this.name = "WindowLinkResolutionError";
       }
       reason;
@@ -34304,7 +34304,7 @@ function minimum(node, axis, sizes, root) {
     return onEdge ? 2 : 1;
   }
   const mins = node.children.map((child) => minimum(child, axis, sizes, root));
-  return node.axis === axis ? mins.reduce((sum, size) => sum + size, node.children.length - 1) : Math.max(...mins);
+  return node.axis === axis ? mins.reduce((sum, size2) => sum + size2, node.children.length - 1) : Math.max(...mins);
 }
 function reachingLeaf(node, axis) {
   if (node.kind === "leaf") return node.id;
@@ -34533,13 +34533,13 @@ function encodeNativeGridCapture(source) {
 }
 function decodeNativeGridCapture(text2, options = {}) {
   if (text2.length > MAX_BYTES || Buffer.byteLength(text2, "utf8") > MAX_BYTES) return null;
-  let offset = 0;
+  let offset2 = 0;
   const next = () => {
-    if (offset >= text2.length) return null;
-    const newline = text2.indexOf("\n", offset);
+    if (offset2 >= text2.length) return null;
+    const newline = text2.indexOf("\n", offset2);
     const end = newline < 0 ? text2.length : newline;
-    const record3 = JSON.parse(text2.slice(offset, end));
-    offset = end + 1;
+    const record3 = JSON.parse(text2.slice(offset2, end));
+    offset2 = end + 1;
     return record3;
   };
   try {
@@ -34553,9 +34553,9 @@ function decodeNativeGridCapture(text2, options = {}) {
       return null;
     const grid = [];
     let count = 0;
-    const savedOffset = offset;
+    const savedOffset = offset2;
     const first = options.tail ? next() : null;
-    offset = savedOffset;
+    offset2 = savedOffset;
     const omitted = options.tail && object2(first) && uint(first.row, header.history) ? first.row : 0;
     if (header.history - omitted + header.rows > MAX_ROWS) return null;
     for (let index = omitted; index < header.history + header.rows; index++) {
@@ -34590,7 +34590,7 @@ function decodeNativeGridCapture(text2, options = {}) {
         })
       );
     }
-    if (offset < text2.length) return null;
+    if (offset2 < text2.length) return null;
     return Object.freeze({
       version: header.version,
       ...Array.isArray(attrs) ? {
@@ -34827,8 +34827,8 @@ function decodeNativeAtomicDualSnapshot(reply, expected, maxBytes = NATIVE_ATOMI
     );
     if (native2.status !== "ok") return unknown2;
     const ansiCapture = Buffer.allocUnsafe(bytes2);
-    let offset = 0;
-    for (const chunk of chunks) offset += ansiCapture.write(chunk, offset, "hex");
+    let offset2 = 0;
+    for (const chunk of chunks) offset2 += ansiCapture.write(chunk, offset2, "hex");
     return { ...native2, ansiCapture };
   } catch {
     return unknown2;
@@ -34927,8 +34927,8 @@ function parseControlLine(line, insideReply) {
     };
   }
   if (line.startsWith("%exit")) {
-    const reason = line.length > "%exit ".length ? line.slice("%exit ".length) : null;
-    return { kind: "exit", reason };
+    const reason2 = line.length > "%exit ".length ? line.slice("%exit ".length) : null;
+    return { kind: "exit", reason: reason2 };
   }
   if (line.startsWith("%")) {
     const space = line.indexOf(" ");
@@ -35017,11 +35017,11 @@ var init_input_coalescer = __esm({
       bytes(pane, data, traceId) {
         if (!pane || data.length === 0) return;
         this.flush();
-        for (let offset = 0; offset < data.length; offset += this.maxChunkBytes) {
+        for (let offset2 = 0; offset2 < data.length; offset2 += this.maxChunkBytes) {
           this.emit({
             kind: "bytes",
             pane,
-            data: data.slice(offset, offset + this.maxChunkBytes),
+            data: data.slice(offset2, offset2 + this.maxChunkBytes),
             ...traceId ? { traceIds: [traceId] } : {}
           });
         }
@@ -35299,13 +35299,13 @@ function finalizeWorkspaceTmuxReconciliation(plan, outcomes) {
       panes.push(pane);
       continue;
     }
-    const reason = outcome?.error?.trim();
+    const reason2 = outcome?.error?.trim();
     diagnostics.push(
       diagnostic(
         "SEMANTIC_STAMP_BACK_FAILED",
         pane.runtimePaneId,
         pane.semanticPaneId,
-        `Could not stamp semantic identity ${pane.semanticPaneId} onto ${pane.runtimePaneId}${reason ? `: ${reason}` : "."}`,
+        `Could not stamp semantic identity ${pane.semanticPaneId} onto ${pane.runtimePaneId}${reason2 ? `: ${reason2}` : "."}`,
         true
       )
     );
@@ -36010,10 +36010,10 @@ var init_stock_pane_snapshot = __esm({
         return "held";
       }
       /** Revoke future routing even after commit; delivered events cannot be retracted. */
-      invalidate(reason = "cancelled") {
+      invalidate(reason2 = "cancelled") {
         if (this.phase === "invalidated") return;
         this.phase = "invalidated";
-        this.failure = reason;
+        this.failure = reason2;
         this.chunks = [];
         this.bytes = 0;
       }
@@ -36763,16 +36763,16 @@ var init_session_channel = __esm({
               `display-message -p -t ${pane.runtimeId} "#{history_size}"`,
               (reply) => {
                 const value = reply.lines[0]?.trim() ?? "";
-                const size = Number(value);
+                const size2 = Number(value);
                 resolve47(
-                  current() && !this.outputHeld(pane) && reply.ok && /^[0-9]+$/u.test(value) && Number.isSafeInteger(size) ? size : null
+                  current() && !this.outputHeld(pane) && reply.ok && /^[0-9]+$/u.test(value) && Number.isSafeInteger(size2) ? size2 : null
                 );
               }
             );
           }),
           freeze: () => this.freeze(sub),
           thaw: () => this.thaw(sub),
-          reseed: (reason) => this.reseedPlain(sub, reason),
+          reseed: (reason2) => this.reseedPlain(sub, reason2),
           sendText: (text2) => {
             if (!sub.closed) this.input.literal(sub.pane.runtimeId, text2);
           },
@@ -36943,10 +36943,10 @@ var init_session_channel = __esm({
         if (!this.geometryParticipating) return;
         this.input.flush();
         if (this.fittedWindows.size > 0) {
-          for (const [runtimeId, size] of this.fittedWindows)
+          for (const [runtimeId, size2] of this.fittedWindows)
             if (this.windowsByRuntime.has(runtimeId))
               this.io.send(
-                `refresh-client -C ${runtimeId}:${size.cols}x${size.rows}${this.cellPixelSuffix()}`
+                `refresh-client -C ${runtimeId}:${size2.cols}x${size2.rows}${this.cellPixelSuffix()}`
               );
         } else if (this.clientViewport)
           this.io.send(
@@ -37167,8 +37167,8 @@ var init_session_channel = __esm({
        * history's length. Without a known size, assume a 512-column pane.
        */
       nativeSeedHistoryRowsFor(pane) {
-        const size = this.layoutSizeFor(pane.runtimeId);
-        const rows = size ? nativeSeedHistoryRows(size.cols, size.rows) : nativeSeedHistoryRows(NATIVE_SEED_FALLBACK_COLS, 1);
+        const size2 = this.layoutSizeFor(pane.runtimeId);
+        const rows = size2 ? nativeSeedHistoryRows(size2.cols, size2.rows) : nativeSeedHistoryRows(NATIVE_SEED_FALLBACK_COLS, 1);
         return Math.min(rows, this.captureHistoryRowsFor(pane) ?? rows);
       }
       /** History rows a text capture of this pane asks for; undefined for all of them. */
@@ -37191,8 +37191,8 @@ var init_session_channel = __esm({
         if (this.disposed || sub.closed || sub.frozen || !sub.nativeBootstrap || this.nativeBootstrapUnavailable || sub.feed.currentState() !== "live" || ![endRow, rows, historySize].every((value) => Number.isSafeInteger(value)) || endRow < 1 || rows < 1 || historySize < endRow)
           return false;
         const runtimeId = pane.runtimeId;
-        const size = this.layoutSizeFor(runtimeId);
-        const cols = size?.cols ?? NATIVE_SEED_FALLBACK_COLS;
+        const size2 = this.layoutSizeFor(runtimeId);
+        const cols = size2?.cols ?? NATIVE_SEED_FALLBACK_COLS;
         const wanted = Math.min(
           rows,
           endRow,
@@ -37298,8 +37298,8 @@ var init_session_channel = __esm({
               if (!native2) cut = readStreamCut({ lines }, probe, rows);
               else if (grid && isNativeBootstrapCapture(grid))
                 cut = readStreamCut({ native: grid }, probe, rows);
-              const size = this.layoutCaptureSizeFor(sub);
-              if (cut && size && (size.cols !== cut.reset.cols || size.rows !== cut.reset.rows))
+              const size2 = this.layoutCaptureSizeFor(sub);
+              if (cut && size2 && (size2.cols !== cut.reset.cols || size2.rows !== cut.reset.rows))
                 cut = null;
             }
             sub.onEvent({ type: "cut", cut, ...reply.ok ? {} : { failed: true } });
@@ -37401,7 +37401,7 @@ var init_session_channel = __esm({
           this.io.retireAtomicPaneSnapshotCollector?.(recovery.atomicCollectorNonce, "retired");
         recovery.atomicCollectorNonce = null;
       }
-      beginRecovery(pane, reason, reseedReason) {
+      beginRecovery(pane, reason2, reseedReason) {
         if (this.disposed) return;
         const current = this.recoveries.get(pane.runtimeId);
         if (current && !current.retired) {
@@ -37421,7 +37421,7 @@ var init_session_channel = __esm({
           ordinal: ++this.recoveryOrdinal,
           runtimeId: pane.runtimeId,
           paneIncarnation: pane.incarnation,
-          reason,
+          reason: reason2,
           reseedReason,
           startedAtMs: this.recoveryNowMs(),
           retired: false,
@@ -37712,9 +37712,9 @@ var init_session_channel = __esm({
                   recovery.cancelCommandDeadline?.();
                   recovery.cancelCommandDeadline = null;
                 },
-                onDrained: (reason) => {
+                onDrained: (reason2) => {
                   if (lease.wireNonce === nonce) lease.wireNonce = null;
-                  if (reason === "channel-exit") {
+                  if (reason2 === "channel-exit") {
                     lease.retry = false;
                     return;
                   }
@@ -37854,12 +37854,12 @@ var init_session_channel = __esm({
                 return;
               }
               const probe = parseCursorProbe(result2.cursorLine);
-              const size = this.layoutCaptureSizeFor(participants[0].sub);
+              const size2 = this.layoutCaptureSizeFor(participants[0].sub);
               if (!probe || probe.y >= probe.rows || result2.capture.cols !== probe.cols || result2.capture.rows !== probe.rows) {
                 failed();
                 return;
               }
-              if (pane.windowRuntimeId !== null && this.pendingLayoutOutput.has(pane.windowRuntimeId) || size && (size.cols !== probe.cols || size.rows !== probe.rows)) {
+              if (pane.windowRuntimeId !== null && this.pendingLayoutOutput.has(pane.windowRuntimeId) || size2 && (size2.cols !== probe.cols || size2.rows !== probe.rows)) {
                 this.awaitSnapshotLayout(recovery);
                 failed();
                 return;
@@ -38082,13 +38082,13 @@ var init_session_channel = __esm({
               observerCommandCount: safeObserver ? 2 : 0,
               dualCapture,
               encodedCapture: nativeCapture,
-              onDrained: (reason, replyBytes) => {
+              onDrained: (reason2, replyBytes) => {
                 if (lease.wireNonce === nonce) lease.wireNonce = null;
-                if (reason === "channel-exit") {
+                if (reason2 === "channel-exit") {
                   lease.retry = false;
                   return;
                 }
-                if (reason === "fence" && replyBytes > RECOVERY_CAPTURE_MAX_BYTES && pane.captureHistoryRows === askedRows)
+                if (reason2 === "fence" && replyBytes > RECOVERY_CAPTURE_MAX_BYTES && pane.captureHistoryRows === askedRows)
                   this.captureLessOf(pane, recovery);
                 this.releaseSnapshotLease(lease);
               },
@@ -38274,13 +38274,13 @@ var init_session_channel = __esm({
        * tmux told the pane's history size. Trimming drops a tenth; less than half
        * is a clear, perhaps with output right after it: what is left may fit.
        */
-      noteHistorySize(pane, size) {
-        if (size < (pane.historySize ?? 0) / 2) {
+      noteHistorySize(pane, size2) {
+        if (size2 < (pane.historySize ?? 0) / 2) {
           pane.captureHistoryRows = null;
           pane.captureReducing = false;
           pane.fullCaptureWaitMs = FULL_CAPTURE_RETRY_BASE_MS;
         }
-        pane.historySize = size;
+        pane.historySize = size2;
       }
       /** A capture was too large: ask for less, or say so when there is no less. */
       captureLessOf(pane, recovery) {
@@ -38452,10 +38452,10 @@ var init_session_channel = __esm({
           );
           if (history) {
             const pane = this.panesByRuntime.get(history[1]);
-            const size = Number(history[2]);
-            if (pane && Number.isSafeInteger(size)) {
-              const cleared = size === 0 && (pane.historySize ?? 0) > 0;
-              this.noteHistorySize(pane, size);
+            const size2 = Number(history[2]);
+            if (pane && Number.isSafeInteger(size2)) {
+              const cleared = size2 === 0 && (pane.historySize ?? 0) > 0;
+              this.noteHistorySize(pane, size2);
               if (cleared) {
                 pane.failedRecoveries = 0;
                 pane.recoveryHoldUntilMs = 0;
@@ -40007,11 +40007,11 @@ async function readManifest(path2) {
     if (!privateFile(stat3) || stat3.size > 256 * 1024)
       throw new Error("Invalid local image manifest file");
     const bytes2 = Buffer.alloc(stat3.size);
-    let offset = 0;
-    while (offset < bytes2.length) {
-      const read = await file.read(bytes2, offset, bytes2.length - offset, offset);
+    let offset2 = 0;
+    while (offset2 < bytes2.length) {
+      const read = await file.read(bytes2, offset2, bytes2.length - offset2, offset2);
       if (!read.bytesRead) throw new Error("Truncated local image manifest");
-      offset += read.bytesRead;
+      offset2 += read.bytesRead;
     }
     const current = await lstat3(path2);
     if (!same3(stat3, current) || current.size !== stat3.size || current.mtimeMs !== stat3.mtimeMs)
@@ -41143,15 +41143,15 @@ var init_native_interaction_projector = __esm({
           }
         };
       }
-      #flushCommand(id2, reason) {
+      #flushCommand(id2, reason2) {
         const records = this.#pending.get(id2) ?? [];
         this.#pending.delete(id2);
         this.#pendingCount -= records.length;
-        return records.map((record3) => this.#project(record3, null, reason));
+        return records.map((record3) => this.#project(record3, null, reason2));
       }
-      flush(reason) {
+      flush(reason2) {
         const result2 = [];
-        for (const id2 of this.#pending.keys()) result2.push(...this.#flushCommand(id2, reason));
+        for (const id2 of this.#pending.keys()) result2.push(...this.#flushCommand(id2, reason2));
         return result2;
       }
       reset(journalEpoch) {
@@ -41788,8 +41788,8 @@ var init_owned_native_interaction_bindings = __esm({
       #scope(endpoint) {
         return endpoint.environmentId === this.#environmentId && endpoint.serverScope.serverId === this.#serverScope.serverId && endpoint.serverScope.generation === this.#serverScope.generation;
       }
-      #unknown(item, reason) {
-        return freeze({ disposition: "unknown", evidence: item.evidence, proof: null, reason });
+      #unknown(item, reason2) {
+        return freeze({ disposition: "unknown", evidence: item.evidence, proof: null, reason: reason2 });
       }
       #candidate(item, permit) {
         const record3 = NativeJournalRecordSchemaZ.safeParse(item.native.record);
@@ -42682,9 +42682,9 @@ var init_owner_interaction_observation = __esm({
         if (!this.#disposed && this.#selection === "stock")
           this.#options.status.setStockAvailable(available);
       }
-      stockGap(reason, count = null) {
+      stockGap(reason2, count = null) {
         if (!this.#disposed && this.#selection !== "native")
-          this.#options.status.noteGap(reason, count);
+          this.#options.status.noteGap(reason2, count);
       }
       allowStockPublication() {
         if (this.#disposed) return false;
@@ -45985,7 +45985,7 @@ var init_control_channel = __esm({
         };
         return true;
       }
-      retireAtomicPaneSnapshotCollector(nonce, reason = "retired") {
+      retireAtomicPaneSnapshotCollector(nonce, reason2 = "retired") {
         const collector = this.atomicCollector;
         if (!collector || collector.spec.nonce !== nonce || collector.settled) return false;
         collector.retired = true;
@@ -46002,7 +46002,7 @@ var init_control_channel = __esm({
           lastCompletedOrdinal: collector.lastCompletedOrdinal,
           captureLineCount: collector.captureLines.length + collector.ansiCaptureLines.length,
           captureByteCount: collector.captureBytes,
-          failureReason: collector.failureReason ?? reason,
+          failureReason: collector.failureReason ?? reason2,
           ...collector.spec.kind === "pause" ? { pauseObserved: collector.pauseObserved } : {}
         });
         collector.captureLines.length = 0;
@@ -46022,9 +46022,9 @@ var init_control_channel = __esm({
         return this.inReply && (event.kind === "end" || event.kind === "error") && line.slice(line.indexOf(" ") + 1) !== this.currentReplyGuard ? { kind: "reply-line", line } : event;
       }
       /** Stop a capture at its cap: the rest is dropped as it arrives. */
-      overflowAtomicCollector(collector, reason) {
-        collector.failureReason ??= reason;
-        this.retireAtomicPaneSnapshotCollector(collector.spec.nonce, reason);
+      overflowAtomicCollector(collector, reason2) {
+        collector.failureReason ??= reason2;
+        this.retireAtomicPaneSnapshotCollector(collector.spec.nonce, reason2);
       }
       /** Bytes received so far, of every kind. */
       get receivedBytes() {
@@ -46042,18 +46042,18 @@ var init_control_channel = __esm({
         this.notifyAtomicDrained(collector, "fence");
         return true;
       }
-      notifyAtomicDrained(collector, reason) {
+      notifyAtomicDrained(collector, reason2) {
         try {
-          collector.spec.onDrained?.(reason, collector.totalBytes);
+          collector.spec.onDrained?.(reason2, collector.totalBytes);
         } catch {
           this.failRetiredDrain("snapshot drain callback failed");
         }
       }
-      failRetiredDrain(reason) {
+      failRetiredDrain(reason2) {
         try {
-          this.fail(reason);
+          this.fail(reason2);
         } finally {
-          this.handlers.onExit(reason);
+          this.handlers.onExit(reason2);
         }
       }
       consumeRetiredSnapshotLine(line, row) {
@@ -46150,7 +46150,7 @@ var init_control_channel = __esm({
         }
       }
       /** The stream died: settle every pending sink so no caller hangs. */
-      fail(reason) {
+      fail(reason2) {
         if (this.failed) return;
         this.failed = true;
         if (this.atomicCollector) {
@@ -46167,9 +46167,9 @@ var init_control_channel = __esm({
         }
         for (const sink of this.pending.splice(0)) {
           try {
-            if (sink.kind === "promise") sink.reject(new Error(reason));
+            if (sink.kind === "promise") sink.reject(new Error(reason2));
             else if (sink.kind === "inline" || sink.kind === "bounded")
-              sink.onReply({ ok: false, lines: [reason] });
+              sink.onReply({ ok: false, lines: [reason2] });
             else if (sink.kind === "native-wrapper" && !sink.state.settled) {
               sink.state.settled = true;
               notifyNativeWrapper(sink.state, {
@@ -46180,7 +46180,7 @@ var init_control_channel = __esm({
               });
             } else if (sink.kind === "command-list" && !sink.state.settled) {
               sink.state.settled = true;
-              sink.state.onReply({ ok: false, lines: [reason] });
+              sink.state.onReply({ ok: false, lines: [reason2] });
             }
           } catch {
           }
@@ -46633,9 +46633,9 @@ var init_control_channel = __esm({
               }
               if (!opts.nativeServerIdentity || this.verifiedAttach) opts.handlers.onNotify(name, rest);
             },
-            onExit: (reason) => {
+            onExit: (reason2) => {
               try {
-                this.noteExit(reason);
+                this.noteExit(reason2);
               } finally {
                 void this.dispose();
               }
@@ -46958,9 +46958,9 @@ display-message -p -l ${text2.marker}
             }
             spec.onSettled(result2);
           },
-          onDrained: (reason, replyBytes) => {
+          onDrained: (reason2, replyBytes) => {
             clear();
-            spec.onDrained?.(reason, replyBytes);
+            spec.onDrained?.(reason2, replyBytes);
           }
         };
         if (!this.core.armAtomicPaneSnapshotCollector(wrapped)) return false;
@@ -46972,10 +46972,10 @@ display-message -p -l ${text2.marker}
         owner.timer.unref?.();
         return true;
       }
-      retireAtomicPaneSnapshotCollector(nonce, reason = "retired") {
-        this.beginCollectorDrain(nonce, reason);
+      retireAtomicPaneSnapshotCollector(nonce, reason2 = "retired") {
+        this.beginCollectorDrain(nonce, reason2);
       }
-      beginCollectorDrain(nonce, reason, settle) {
+      beginCollectorDrain(nonce, reason2, settle) {
         const owner = this.atomicCollectorOwner;
         if (!owner || owner.nonce !== nonce || owner.retiring || owner.completed) return;
         owner.retiring = true;
@@ -47003,7 +47003,7 @@ display-message -p -l ${text2.marker}
           onStuck: () => abort("retired snapshot drain timed out")
         });
         try {
-          this.core.retireAtomicPaneSnapshotCollector(nonce, reason);
+          this.core.retireAtomicPaneSnapshotCollector(nonce, reason2);
           settle?.();
         } catch {
           abort("retired snapshot settlement callback failed");
@@ -47073,12 +47073,12 @@ display-message -p -l ${text2.marker}
         }
         await waitForExit(proc, 250);
       }
-      noteExit(reason) {
+      noteExit(reason2) {
         if (this.exited) return;
         this.exited = true;
         this.retireNativeViewer();
-        this.guardedStart?.reject(new Error(reason ?? "Control channel exited before guarded attach"));
-        this.opts.handlers.onExit(reason);
+        this.guardedStart?.reject(new Error(reason2 ?? "Control channel exited before guarded attach"));
+        this.opts.handlers.onExit(reason2);
       }
     };
   }
@@ -47331,7 +47331,7 @@ var init_mirror_service = __esm({
           semanticPaneId: request3.semanticPaneId,
           freeze: () => handle.freeze(),
           thaw: () => handle.thaw(),
-          reseed: (reason) => handle.reseed(reason),
+          reseed: (reason2) => handle.reseed(reason2),
           readHistorySize: () => handle.readHistorySize(),
           requestNativeHistory: (historyRequest) => handle.requestNativeHistory(historyRequest),
           requestStreamCut: (historyRows) => handle.requestStreamCut(historyRows),
@@ -49938,25 +49938,25 @@ var init_terminal_fnv64_wasm = __esm({
         this.#length = 0;
       }
       ascii(value) {
-        let offset = 0;
-        while (offset < value.length) {
-          const count = Math.min(SCRATCH_BYTES - this.#length, value.length - offset);
+        let offset2 = 0;
+        while (offset2 < value.length) {
+          const count = Math.min(SCRATCH_BYTES - this.#length, value.length - offset2);
           const start3 = this.#length;
           for (let index = 0; index < count; index++)
-            this.#buffer[start3 + index] = value.charCodeAt(offset + index);
+            this.#buffer[start3 + index] = value.charCodeAt(offset2 + index);
           this.#length += count;
-          offset += count;
+          offset2 += count;
           if (this.#length === SCRATCH_BYTES) this.#flush();
         }
         return value.length;
       }
       bytes(value) {
-        let offset = 0;
-        while (offset < value.length) {
-          const count = Math.min(SCRATCH_BYTES - this.#length, value.length - offset);
-          this.#buffer.set(value.subarray(offset, offset + count), this.#length);
+        let offset2 = 0;
+        while (offset2 < value.length) {
+          const count = Math.min(SCRATCH_BYTES - this.#length, value.length - offset2);
+          this.#buffer.set(value.subarray(offset2, offset2 + count), this.#length);
           this.#length += count;
-          offset += count;
+          offset2 += count;
           if (this.#length === SCRATCH_BYTES) this.#flush();
         }
       }
@@ -50204,12 +50204,12 @@ function hashRowBytes(row, native2) {
       length += bytes2.byteLength;
       return;
     }
-    let offset = 0;
-    while (offset < bytes2.byteLength) {
-      const count = Math.min(capacity - length, bytes2.byteLength - offset);
-      scratch.set(bytes2.subarray(offset, offset + count), length);
+    let offset2 = 0;
+    while (offset2 < bytes2.byteLength) {
+      const count = Math.min(capacity - length, bytes2.byteLength - offset2);
+      scratch.set(bytes2.subarray(offset2, offset2 + count), length);
       length += count;
-      offset += count;
+      offset2 += count;
       if (length === capacity) {
         state = BigInt.asUintN(64, native2.update(state, length));
         length = 0;
@@ -50508,11 +50508,11 @@ var init_terminal_replica_packed_reader = __esm({
           this.#words = new Uint32Array(Math.max(length, Math.min(16384, this.#expected)));
           this.#used = 0;
         }
-        const offset = this.#used;
-        for (let index = 0; index < length; index += 1) this.#words[offset + index] = source[index];
+        const offset2 = this.#used;
+        for (let index = 0; index < length; index += 1) this.#words[offset2 + index] = source[index];
         this.#used += length;
         this.#expected -= length;
-        return { words: this.#words, offset };
+        return { words: this.#words, offset: offset2 };
       }
     };
     Segment = class {
@@ -50632,15 +50632,15 @@ var init_terminal_replica_packed_reader = __esm({
       matches(row, line, cols) {
         const init2 = packedRowInit(row);
         if (!init2 || init2.cols !== cols || init2.wrapped !== line.wrapped) return false;
-        const { words, offset, stored, combined } = init2;
+        const { words, offset: offset2, stored, combined } = init2;
         const source = line.words;
         const end = cols * 3;
         if (source.length < end) return false;
         const last = (stored - 1) * 3;
         for (let index = 0; index < last; index += 1)
-          if (source[index] !== words[offset + index]) return false;
+          if (source[index] !== words[offset2 + index]) return false;
         for (let index = last; index < end; index += 3)
-          if (source[index] !== words[offset + last] || source[index + 1] !== words[offset + last + 1] || source[index + 2] !== words[offset + last + 2])
+          if (source[index] !== words[offset2 + last] || source[index + 1] !== words[offset2 + last + 1] || source[index + 2] !== words[offset2 + last + 2])
             return false;
         if (combined) {
           for (const [column, text2] of combined) if (line.combined[column] !== text2) return false;
@@ -50685,11 +50685,11 @@ var init_terminal_replica_packed_reader = __esm({
       #hashBytes(bytes2) {
         [this.#low, this.#high] = fnv64Bytes(this.#low, this.#high, bytes2);
       }
-      #build({ words, offset, stored, cols, combined }) {
+      #build({ words, offset: offset2, stored, cols, combined }) {
         const cells = [];
         let cell = null;
         for (let column = 0; column < stored; column += 1) {
-          const at = offset + column * 3;
+          const at = offset2 + column * 3;
           cell = this.#format.decode(words[at], words[at + 1], words[at + 2], combined?.get(column));
           if (!cell) throw new TypeError("A packed terminal row lost its cell decoding");
           cells.push(cell);
@@ -51293,8 +51293,8 @@ async function hashTerminalReplicaSnapshotCooperatively(snapshot2, yieldControl)
     yieldControl
   );
 }
-function hashTerminalReplicaTombstone(reason) {
-  return hashStable(["tombstone", reason]);
+function hashTerminalReplicaTombstone(reason2) {
+  return hashStable(["tombstone", reason2]);
 }
 function hashTerminalWidgetContent(id2, args) {
   return hashTerminalReplicaTombstone(`${id2}:${JSON.stringify(args)}`);
@@ -51677,12 +51677,12 @@ var init_terminal_delivery_binary = __esm({
       data = new Uint8Array(4096);
       length = 0;
       nodes = 0;
-      reserve(size) {
-        if (size > MAX_BYTES2 - this.length)
+      reserve(size2) {
+        if (size2 > MAX_BYTES2 - this.length)
           throw new BinaryTerminalLimitError("Binary terminal representation exceeds bound");
-        if (this.length + size > this.data.length) {
+        if (this.length + size2 > this.data.length) {
           const next = new Uint8Array(
-            Math.min(MAX_BYTES2, Math.max(this.length + size, this.data.length * 2))
+            Math.min(MAX_BYTES2, Math.max(this.length + size2, this.data.length * 2))
           );
           next.set(this.data);
           this.data = next;
@@ -52057,8 +52057,8 @@ async function encodeBinarySemanticTerminalUpdateCooperatively(input, options) {
         if (cellCount > COMPACT_MAX_EXPANDED_CELLS) compactEncodingLimit();
         const runs = [];
         let prior;
-        for (let offset = 0; offset < cells.length; offset += 256) {
-          const slice = cells.slice(offset, offset + 256);
+        for (let offset2 = 0; offset2 < cells.length; offset2 += 256) {
+          const slice = cells.slice(offset2, offset2 + 256);
           const validated = validatedRow || owned && isValidatedTrustedBlankSlice(slice) ? slice : owned ? validateOwnedCellSlice(slice) : CompactCellSliceSchema.parse(slice);
           for (const cell of validated) {
             const encoded = compactCell(cell);
@@ -52092,7 +52092,7 @@ async function encodeBinarySemanticTerminalUpdateCooperatively(input, options) {
       writer.value(placement);
       const pending = checkpoint(
         placement.reduce(
-          (size, value2) => size + (typeof value2 === "string" ? value2.length : 8),
+          (size2, value2) => size2 + (typeof value2 === "string" ? value2.length : 8),
           0
         )
       );
@@ -52193,8 +52193,8 @@ async function encodeCompactSemanticTerminalUpdateCooperatively(input, options) 
         write3(JSON.stringify(prior));
         wroteRun = true;
       };
-      for (let offset2 = 0; offset2 < cells.length; offset2 += 256) {
-        const slice = cells.slice(offset2, offset2 + 256);
+      for (let offset3 = 0; offset3 < cells.length; offset3 += 256) {
+        const slice = cells.slice(offset3, offset3 + 256);
         const validated = validatedRow || owned && isValidatedTrustedBlankSlice(slice) ? slice : owned ? validateOwnedCellSlice(slice) : CompactCellSliceSchema.parse(slice);
         for (const cell of validated) {
           const encoded = compactCell(cell);
@@ -52238,10 +52238,10 @@ async function encodeCompactSemanticTerminalUpdateCooperatively(input, options) 
   write3("]," + JSON.stringify(compactBootstrap(metadata.bootstrap)) + '],"v":1}');
   flush();
   const bytes2 = new Uint8Array(total);
-  let offset = 0, copied = 0;
+  let offset2 = 0, copied = 0;
   for (const chunk of chunks) {
-    bytes2.set(chunk, offset);
-    offset += chunk.byteLength;
+    bytes2.set(chunk, offset2);
+    offset2 += chunk.byteLength;
     copied += chunk.byteLength;
     if (copied >= 256 * 1024) {
       copied = 0;
@@ -52634,8 +52634,8 @@ async function writeTerminalProjectionRowCooperatively(writer, row, cols, option
     characters = 0;
     return options.yieldControl().then(() => options.signal?.throwIfAborted());
   };
-  for (let offset = 0; offset < cells.length; offset += 256) {
-    const slice = cells.slice(offset, offset + 256);
+  for (let offset2 = 0; offset2 < cells.length; offset2 += 256) {
+    const slice = cells.slice(offset2, offset2 + 256);
     const validated = validatedRow || owned && isValidatedTrustedBlankSlice(slice) ? slice : owned ? validateOwnedCellSlice(slice) : CompactCellSliceSchema.parse(slice);
     for (const cell of validated) {
       const encoded = compactCell(cell);
@@ -53504,7 +53504,7 @@ function projectNativeGridRow(source, columns, startColumn = 0, wrapped = false)
     if (native2.flags & (4 | 64 | 128) || native2.width < 1 || native2.width > 2 || x + native2.width > columns) {
       const span2 = native2.flags & 128 ? Math.max(1, Math.min(native2.width, columns - x)) : 1;
       const blank = freezePaint({ ...styled, grapheme: "", width: 1 });
-      for (let offset = 0; offset < span2; offset++) cells[x + offset] = blank;
+      for (let offset2 = 0; offset2 < span2; offset2++) cells[x + offset2] = blank;
       x += span2 - 1;
       continue;
     }
@@ -54186,15 +54186,15 @@ var init_xterm_headless = __esm({
         if (!length) {
           return 0;
         }
-        let size = 0;
+        let size2 = 0;
         let startPos = 0;
         if (this._interim) {
           const second = input.charCodeAt(startPos++);
           if (56320 <= second && second <= 57343) {
-            target[size++] = (this._interim - 55296) * 1024 + second - 56320 + 65536;
+            target[size2++] = (this._interim - 55296) * 1024 + second - 56320 + 65536;
           } else {
-            target[size++] = this._interim;
-            target[size++] = second;
+            target[size2++] = this._interim;
+            target[size2++] = second;
           }
           this._interim = 0;
         }
@@ -54203,23 +54203,23 @@ var init_xterm_headless = __esm({
           if (55296 <= code2 && code2 <= 56319) {
             if (++i >= length) {
               this._interim = code2;
-              return size;
+              return size2;
             }
             const second = input.charCodeAt(i);
             if (56320 <= second && second <= 57343) {
-              target[size++] = (code2 - 55296) * 1024 + second - 56320 + 65536;
+              target[size2++] = (code2 - 55296) * 1024 + second - 56320 + 65536;
             } else {
-              target[size++] = code2;
-              target[size++] = second;
+              target[size2++] = code2;
+              target[size2++] = second;
             }
             continue;
           }
           if (code2 === 65279) {
             continue;
           }
-          target[size++] = code2;
+          target[size2++] = code2;
         }
-        return size;
+        return size2;
       }
     };
     Utf8ToUtf32 = class {
@@ -54245,7 +54245,7 @@ var init_xterm_headless = __esm({
         if (!length) {
           return 0;
         }
-        let size = 0;
+        let size2 = 0;
         let byte1;
         let byte2;
         let byte3;
@@ -54284,17 +54284,17 @@ var init_xterm_headless = __esm({
               if (cp < 128) {
                 startPos--;
               } else {
-                target[size++] = cp;
+                target[size2++] = cp;
               }
             } else if (type === 3) {
               if (cp < 2048 || cp >= 55296 && cp <= 57343 || cp === 65279) {
               } else {
-                target[size++] = cp;
+                target[size2++] = cp;
               }
             } else {
               if (cp < 65536 || cp > 1114111) {
               } else {
-                target[size++] = cp;
+                target[size2++] = cp;
               }
             }
           }
@@ -54304,19 +54304,19 @@ var init_xterm_headless = __esm({
         let i = startPos;
         while (i < length) {
           while (i < fourStop && !((byte1 = input[i]) & 128) && !((byte2 = input[i + 1]) & 128) && !((byte3 = input[i + 2]) & 128) && !((byte4 = input[i + 3]) & 128)) {
-            target[size++] = byte1;
-            target[size++] = byte2;
-            target[size++] = byte3;
-            target[size++] = byte4;
+            target[size2++] = byte1;
+            target[size2++] = byte2;
+            target[size2++] = byte3;
+            target[size2++] = byte4;
             i += 4;
           }
           byte1 = input[i++];
           if (byte1 < 128) {
-            target[size++] = byte1;
+            target[size2++] = byte1;
           } else if ((byte1 & 224) === 192) {
             if (i >= length) {
               this.interim[0] = byte1;
-              return size;
+              return size2;
             }
             byte2 = input[i++];
             if ((byte2 & 192) !== 128) {
@@ -54328,11 +54328,11 @@ var init_xterm_headless = __esm({
               i--;
               continue;
             }
-            target[size++] = codepoint;
+            target[size2++] = codepoint;
           } else if ((byte1 & 240) === 224) {
             if (i >= length) {
               this.interim[0] = byte1;
-              return size;
+              return size2;
             }
             byte2 = input[i++];
             if ((byte2 & 192) !== 128) {
@@ -54342,7 +54342,7 @@ var init_xterm_headless = __esm({
             if (i >= length) {
               this.interim[0] = byte1;
               this.interim[1] = byte2;
-              return size;
+              return size2;
             }
             byte3 = input[i++];
             if ((byte3 & 192) !== 128) {
@@ -54353,11 +54353,11 @@ var init_xterm_headless = __esm({
             if (codepoint < 2048 || codepoint >= 55296 && codepoint <= 57343 || codepoint === 65279) {
               continue;
             }
-            target[size++] = codepoint;
+            target[size2++] = codepoint;
           } else if ((byte1 & 248) === 240) {
             if (i >= length) {
               this.interim[0] = byte1;
-              return size;
+              return size2;
             }
             byte2 = input[i++];
             if ((byte2 & 192) !== 128) {
@@ -54367,7 +54367,7 @@ var init_xterm_headless = __esm({
             if (i >= length) {
               this.interim[0] = byte1;
               this.interim[1] = byte2;
-              return size;
+              return size2;
             }
             byte3 = input[i++];
             if ((byte3 & 192) !== 128) {
@@ -54378,7 +54378,7 @@ var init_xterm_headless = __esm({
               this.interim[0] = byte1;
               this.interim[1] = byte2;
               this.interim[2] = byte3;
-              return size;
+              return size2;
             }
             byte4 = input[i++];
             if ((byte4 & 192) !== 128) {
@@ -54389,11 +54389,11 @@ var init_xterm_headless = __esm({
             if (codepoint < 65536 || codepoint > 1114111) {
               continue;
             }
-            target[size++] = codepoint;
+            target[size2++] = codepoint;
           } else {
           }
         }
-        return size;
+        return size2;
       }
     };
     DEFAULT_COLOR = 0;
@@ -57170,21 +57170,21 @@ ${stackTraceFormattedLines.join("\n")}
         this._length -= count;
         this.onTrimEmitter.fire(count);
       }
-      shiftElements(start3, count, offset) {
+      shiftElements(start3, count, offset2) {
         if (count <= 0) {
           return;
         }
         if (start3 < 0 || start3 >= this._length) {
           throw new Error("start argument out of range");
         }
-        if (start3 + offset < 0) {
+        if (start3 + offset2 < 0) {
           throw new Error("Cannot shift elements in list beyond index 0");
         }
-        if (offset > 0) {
+        if (offset2 > 0) {
           for (let i = count - 1; i >= 0; i--) {
-            this.set(start3 + i + offset, this.get(start3 + i));
+            this.set(start3 + i + offset2, this.get(start3 + i));
           }
-          const expandListBy = start3 + count + offset - this._length;
+          const expandListBy = start3 + count + offset2 - this._length;
           if (expandListBy > 0) {
             this._length += expandListBy;
             while (this._length > this._maxLength) {
@@ -57195,7 +57195,7 @@ ${stackTraceFormattedLines.join("\n")}
           }
         } else {
           for (let i = 0; i < count; i++) {
-            this.set(start3 + i + offset, this.get(start3 + i));
+            this.set(start3 + i + offset2, this.get(start3 + i));
           }
         }
       }
@@ -61195,13 +61195,13 @@ ${stackTraceFormattedLines.join("\n")}
             continue;
           }
           if (shouldJoin && this._activeBuffer.x) {
-            const offset = bufferRow.getWidth(this._activeBuffer.x - 1) ? 1 : 2;
-            if (bufferRow.getWidth(this._activeBuffer.x - offset) !== oldWidth) {
+            const offset2 = bufferRow.getWidth(this._activeBuffer.x - 1) ? 1 : 2;
+            if (bufferRow.getWidth(this._activeBuffer.x - offset2) !== oldWidth) {
               this._combineAtCursor(bufferRow, code2);
               continue;
             }
             bufferRow.addCodepointToCell(
-              this._activeBuffer.x - offset,
+              this._activeBuffer.x - offset2,
               code2,
               chWidth
             );
@@ -63506,16 +63506,16 @@ ${stackTraceFormattedLines.join("\n")}
        * Since these commands are stacking from multiple parameters,
        * we handle them in a loop with an entry offset to `_specialColors`.
        */
-      _setOrReportSpecialColor(data, offset) {
+      _setOrReportSpecialColor(data, offset2) {
         const slots = data.split(";");
-        for (let i = 0; i < slots.length; ++i, ++offset) {
-          if (offset >= this._specialColors.length) break;
+        for (let i = 0; i < slots.length; ++i, ++offset2) {
+          if (offset2 >= this._specialColors.length) break;
           if (slots[i] === "?") {
-            this._onColor.fire([{ type: 0, index: this._specialColors[offset] }]);
+            this._onColor.fire([{ type: 0, index: this._specialColors[offset2] }]);
           } else {
             const color3 = parseColor(slots[i]);
             if (color3) {
-              this._onColor.fire([{ type: 1, index: this._specialColors[offset], color: color3 }]);
+              this._onColor.fire([{ type: 1, index: this._specialColors[offset2], color: color3 }]);
             }
           }
         }
@@ -67039,8 +67039,8 @@ var init_xterm_terminal_interpreter_backend = __esm({
         const lines = piece.rows.slice(0, count).map(
           (row, index) => this.#nativeLine(row, index > 0 && (piece.rows[index - 1].flags & 1) !== 0)
         );
-        for (let offset = 0; offset < lines.length; offset += 4096)
-          buffer.lines.splice(offset, 0, ...lines.slice(offset, offset + 4096));
+        for (let offset2 = 0; offset2 < lines.length; offset2 += 4096)
+          buffer.lines.splice(offset2, 0, ...lines.slice(offset2, offset2 + 4096));
         const boundary2 = buffer.lines.get(count);
         if (boundary2) boundary2.isWrapped = (piece.rows[count - 1].flags & 1) !== 0;
         buffer.ybase += count;
@@ -67093,8 +67093,8 @@ var init_xterm_terminal_interpreter_backend = __esm({
         if (from.#failure) throw from.#failure.error;
         inheritParserState(parserCore(from.#terminal), parserCore(this.#terminal), state);
       }
-      setHistorySize(size) {
-        this.#setOmittedHistory(Math.max(0, size - (this.#normalBuffer()?.ybase ?? size)));
+      setHistorySize(size2) {
+        this.#setOmittedHistory(Math.max(0, size2 - (this.#normalBuffer()?.ybase ?? size2)));
       }
       setAuthoritativeWraparound(enabled) {
         parserCore(this.#terminal).coreService.decPrivateModes.wraparound = enabled;
@@ -67588,8 +67588,8 @@ var init_causal_cell_ledger = __esm({
         this.#candidate = { revision, stateHash };
         this.#finalize();
       }
-      fail(reason) {
-        this.#fail(reason);
+      fail(reason2) {
+        this.#fail(reason2);
       }
       #finalize() {
         if (this.#state !== "closed" || this.#controlAccepted !== true || this.#candidate === null)
@@ -67606,14 +67606,14 @@ var init_causal_cell_ledger = __esm({
           }
         });
       }
-      #fail(reason, diagnostic4) {
+      #fail(reason2, diagnostic4) {
         if (this.#state === "settled") return;
         this.#state = "settled";
         this.#expiry.cancel();
         this.#onResult({
           status: "failed",
           traceId: this.#probe.traceId,
-          reason,
+          reason: reason2,
           ...diagnostic4 ? { diagnostic: diagnostic4 } : {}
         });
       }
@@ -68065,9 +68065,9 @@ var init_kitty_graphics = __esm({
         let width;
         let height;
         if (f === 100) {
-          const size = pngDimensions(data);
-          if (!size) return null;
-          ({ width, height } = size);
+          const size2 = pngDimensions(data);
+          if (!size2) return null;
+          ({ width, height } = size2);
           format = "png";
         } else if (f === 32 || f === 24) {
           width = int(control, "s");
@@ -68756,9 +68756,9 @@ var init_terminal_replica_interpreter = __esm({
       noteCausalCellControlReply(traceId, ok2) {
         if (this.#causalCell?.traceId === traceId) this.#causalCell.observeControlReply(ok2);
       }
-      failCausalCell(reason, traceId) {
+      failCausalCell(reason2, traceId) {
         if (traceId === void 0 || this.#causalCell?.traceId === traceId) {
-          this.#causalCell?.fail(reason);
+          this.#causalCell?.fail(reason2);
         }
       }
       whenSeeded() {
@@ -68970,13 +68970,13 @@ var init_terminal_replica_interpreter = __esm({
           }
           return;
         }
-        for (let offset = 0; offset < forward.length; ) {
-          const end = parseTurnEnd(forward, offset);
-          if (offset > 0) await this.#nextParseTurn(this.#backend);
-          const turn = forward.subarray(offset, end);
+        for (let offset2 = 0; offset2 < forward.length; ) {
+          const end = parseTurnEnd(forward, offset2);
+          if (offset2 > 0) await this.#nextParseTurn(this.#backend);
+          const turn = forward.subarray(offset2, end);
           await this.#writeToBackend(this.#backend, turn);
           this.#skippedOutput.observe(turn, this.#backend.parserAtGround?.() ?? false);
-          offset = end;
+          offset2 = end;
           const dirty = this.#backend.dirtyRange();
           const pending = this.#pendingWriteDirty;
           this.#pendingWriteDirty = pending === null ? dirty : pending === void 0 || dirty === void 0 ? void 0 : {
@@ -69043,11 +69043,11 @@ var init_terminal_replica_interpreter = __esm({
         const scanned = this.#kittyScanner.scan(data);
         for (const command4 of scanned.commands) this.#kittyPending.set(command4.marker, command4);
         const effects = this.#skippedOutput.skip(scanned.forward);
-        for (let offset = 0; offset < effects.length; ) {
-          const end = parseTurnEnd(effects, offset);
-          if (offset > 0) await this.#nextParseTurn(this.#backend);
-          await this.#writeToBackend(this.#backend, effects.subarray(offset, end));
-          offset = end;
+        for (let offset2 = 0; offset2 < effects.length; ) {
+          const end = parseTurnEnd(effects, offset2);
+          if (offset2 > 0) await this.#nextParseTurn(this.#backend);
+          await this.#writeToBackend(this.#backend, effects.subarray(offset2, end));
+          offset2 = end;
         }
         this.#pendingWriteDirty = void 0;
         const yieldTask = this.#scheduler.yieldTask;
@@ -69428,15 +69428,15 @@ var init_terminal_replica_interpreter = __esm({
               const length = Math.min(group.bytes, MAX_INGEST_BATCH_BYTES);
               const data = new Uint8Array(length);
               const completed = [];
-              let offset = 0;
+              let offset2 = 0;
               for (const entry of group.entries) {
-                const take = Math.min(entry.data.length - entry.offset, length - offset);
-                data.set(entry.data.subarray(entry.offset, entry.offset + take), offset);
-                offset += take;
+                const take = Math.min(entry.data.length - entry.offset, length - offset2);
+                data.set(entry.data.subarray(entry.offset, entry.offset + take), offset2);
+                offset2 += take;
                 entry.offset += take;
                 if (entry.offset === entry.data.length) completed.push(entry);
                 else break;
-                if (offset === length && length > 0) break;
+                if (offset2 === length && length > 0) break;
               }
               group.entries.splice(0, completed.length);
               group.bytes -= length;
@@ -69584,12 +69584,12 @@ var init_terminal_replica_owner = __esm({
           },
           onRawCommit: (record3) => {
             this.#scheduler.microtask(() => {
-              const size = record3.chunks.reduce((sum, chunk) => sum + chunk.byteLength, 0);
-              const bytes2 = new Uint8Array(size);
-              let offset = 0;
+              const size2 = record3.chunks.reduce((sum, chunk) => sum + chunk.byteLength, 0);
+              const bytes2 = new Uint8Array(size2);
+              let offset2 = 0;
               for (const chunk of record3.chunks) {
-                bytes2.set(chunk, offset);
-                offset += chunk.byteLength;
+                bytes2.set(chunk, offset2);
+                offset2 += chunk.byteLength;
               }
               for (const listener of this.#rawListeners) {
                 try {
@@ -69690,8 +69690,8 @@ var init_terminal_replica_owner = __esm({
       noteCausalCellControlReply(traceId, ok2) {
         this.#interpreter.noteCausalCellControlReply(traceId, ok2);
       }
-      failCausalCell(reason, traceId) {
-        this.#interpreter.failCausalCell(reason, traceId);
+      failCausalCell(reason2, traceId) {
+        this.#interpreter.failCausalCell(reason2, traceId);
       }
       captureHistoryAnchor(proof, historyIndex) {
         if (this.#disposed || this.#stale || this.#reseed || this.#waitingForGeometryCapture)
@@ -69872,9 +69872,9 @@ var init_terminal_replica_owner = __esm({
           }
         };
       }
-      async dispose(reason = "runtime-disposed") {
+      async dispose(reason2 = "runtime-disposed") {
         if (this.#disposed) return;
-        this.#noteLifecycle(`dispose-${reason}`);
+        this.#noteLifecycle(`dispose-${reason2}`);
         this.#disposed = true;
         this.#historyAnchors.invalidate();
         this.#historyTimer?.cancel();
@@ -69883,7 +69883,7 @@ var init_terminal_replica_owner = __esm({
         this.#parkTimer = null;
         this.#cancelBackfill();
         this.#subscriptionEpoch += 1;
-        await this.#interpreter.enqueue({ type: "close", reason });
+        await this.#interpreter.enqueue({ type: "close", reason: reason2 });
         await this.#start.catch(() => void 0);
         await this.#upstream?.close();
         this.#upstream = null;
@@ -69906,15 +69906,15 @@ var init_terminal_replica_owner = __esm({
           const upstream = this.#upstream;
           if (this.#disposed || !upstream?.readHistorySize) return;
           const epoch = this.#subscriptionEpoch;
-          const size = await upstream.readHistorySize();
+          const size2 = await upstream.readHistorySize();
           await this.#interpreter.whenIdle();
           if (this.#disposed || epoch !== this.#subscriptionEpoch || // Output received during the probe makes its count incomparable with
           // the newer parser state. The dirty flag schedules another check.
-          this.#historyDirty || this.#stale || this.#reseed || this.#waitingForGeometryCapture || size === null)
+          this.#historyDirty || this.#stale || this.#reseed || this.#waitingForGeometryCapture || size2 === null)
             return;
           const seed = this.#interpreter.currentSeed();
           if (!seed) return;
-          const gap = size - seed.snapshot.history.length;
+          const gap = size2 - seed.snapshot.history.length;
           const reconstructed = this.#interpreter.reconstructedSeed();
           if (reconstructed !== null) {
             if (this.#reconstructedHistoryGap?.seed !== reconstructed) {
@@ -70312,10 +70312,10 @@ var init_terminal_replica_owner = __esm({
       #leaseIsCurrent(lease, subscriptionEpoch) {
         return !this.#disposed && subscriptionEpoch === this.#subscriptionEpoch && this.#layoutLease !== null && this.#layoutLease.epoch === lease.epoch && layoutLeaseEqual(this.#layoutLease, lease);
       }
-      #retryReseedOrFault(message2, reseed, stage, reason) {
+      #retryReseedOrFault(message2, reseed, stage, reason2) {
         if (this.#disposed || this.#waitingForGeometryCapture) return;
         const diagnostic4 = this.#observability.enabled ? {
-          reason,
+          reason: reason2,
           stage,
           captureCols: diagnosticInteger(reseed.nativeCols),
           captureRows: diagnosticInteger(reseed.nativeRows),
@@ -70369,13 +70369,13 @@ var init_terminal_replica_owner = __esm({
           this.#onFault?.(error);
         });
       }
-      #noteLifecycle(reason, diagnostic4) {
+      #noteLifecycle(reason2, diagnostic4) {
         if (!this.#observability.enabled) return;
         try {
           const at = this.#observability.nowMicros();
           this.#observability.recordSpan(
             "reduce",
-            `terminal-replica-${reason}`,
+            `terminal-replica-${reason2}`,
             at,
             at,
             null,
@@ -70886,16 +70886,16 @@ function rejectedConnection(negotiation) {
 function joinBytes(chunks) {
   const total = chunks.reduce((sum, chunk) => sum + chunk.byteLength, 0);
   const joined = new Uint8Array(total);
-  let offset = 0;
+  let offset2 = 0;
   for (const chunk of chunks) {
-    joined.set(chunk, offset);
-    offset += chunk.byteLength;
+    joined.set(chunk, offset2);
+    offset2 += chunk.byteLength;
   }
   return joined;
 }
-function logDeliveryFault(client, reason, cause) {
+function logDeliveryFault(client, reason2, cause) {
   logger.info("terminal-delivery", "fault sent to client", {
-    reason,
+    reason: reason2,
     ...cause ? { cause } : {},
     pane: client.paneId,
     workspace: client.deliveryWorkspaceName
@@ -73050,8 +73050,8 @@ var init_terminal_delivery_hub = __esm({
       #faultPane(client, message2) {
         this.#fault(client, client.manyPane ? "state-too-large" : "protocol-violation", message2);
       }
-      #fault(client, reason, message2, selectionObservation = null) {
-        logDeliveryFault(client, reason);
+      #fault(client, reason2, message2, selectionObservation = null) {
+        logDeliveryFault(client, reason2);
         if (this.#observability.enabled)
           try {
             const atMicros = this.#observability.nowMicros();
@@ -73073,7 +73073,7 @@ var init_terminal_delivery_hub = __esm({
                 inFlightBytes: metrics.inFlightBytes,
                 workspaceName: client.deliveryWorkspaceName,
                 semanticPaneId: client.paneId,
-                faultReason: reason,
+                faultReason: reason2,
                 ...selectionObservation ? terminalSelectionObservation(selectionObservation) : {},
                 ...flight ? {
                   canonicalGeneration: flight.envelope.generation,
@@ -73089,17 +73089,17 @@ var init_terminal_delivery_hub = __esm({
           }
         this.#cancelEncoding(client);
         client.outgoing.length = 0;
-        if (reason === "source-closed") client.sourceClosedFlight = client.inFlight?.envelope ?? null;
+        if (reason2 === "source-closed") client.sourceClosedFlight = client.inFlight?.envelope ?? null;
         client.inFlight = null;
         this.#dropPipelined(client);
         this.#releaseBudget(client.clientId);
         const fault = {
           type: "terminal.delivery.fault",
-          reason,
+          reason: reason2,
           message: message2.slice(0, 1024),
           deliveryNonce: client.negotiated.deliveryNonce
         };
-        if (reason === "source-closed" && client.sending) {
+        if (reason2 === "source-closed" && client.sending) {
           void Promise.resolve(client.accept(fault)).then(
             () => this.#closeClient(client),
             () => this.#closeClient(client)
@@ -73155,12 +73155,12 @@ var init_terminal_delivery_hub = __esm({
           }
         });
       }
-      async #closeClient(client, reason = "closed") {
+      async #closeClient(client, reason2 = "closed") {
         if (client.closed) return;
         this.#holdResumeBase(client);
         client.closed = true;
         this.#cancelEncoding(client);
-        client.resolveClosed(reason);
+        client.resolveClosed(reason2);
         if (client.lifecycleOpenRecorded)
           this.#recordDeliveryLifecycle(client, this.#panes.get(client.paneId), "close");
         client.backgroundTimer?.cancel();
@@ -74777,8 +74777,8 @@ var init_registry2 = __esm({
           });
         }
       }
-      failCausalCellProbe(semanticPaneId3, traceId, reason) {
-        this.#terminalReplicas.get(semanticPaneId3)?.failCausalCell(reason, traceId);
+      failCausalCellProbe(semanticPaneId3, traceId, reason2) {
+        this.#terminalReplicas.get(semanticPaneId3)?.failCausalCell(reason2, traceId);
       }
       noteInputControlReply(traceId, ok2) {
         for (const owner of this.#terminalReplicas.values())
@@ -75293,8 +75293,8 @@ var init_registry2 = __esm({
           expectedLifetime
         );
       }
-      failCausalCellProbe(semanticPaneId3, traceId, reason) {
-        this.#runtime.failCausalCellProbe(semanticPaneId3, traceId, reason);
+      failCausalCellProbe(semanticPaneId3, traceId, reason2) {
+        this.#runtime.failCausalCellProbe(semanticPaneId3, traceId, reason2);
       }
       fitViewport(lease, cols, rows, semanticWindowId) {
         this.#assertOpen();
@@ -76074,9 +76074,9 @@ function strictJsonParse(bytes2) {
   }
   return JSON.parse(text2);
 }
-function safeCloseSocket(socket, code2, reason) {
+function safeCloseSocket(socket, code2, reason2) {
   try {
-    if (socket.readyState === WS_OPEN) socket.close(code2, reason.slice(0, 123));
+    if (socket.readyState === WS_OPEN) socket.close(code2, reason2.slice(0, 123));
   } catch {
   }
 }
@@ -76941,7 +76941,7 @@ var init_lease_manager = __esm({
           viewGeneration: state.viewGeneration
         };
       }
-      #audit(type, state, at, reason) {
+      #audit(type, state, at, reason2) {
         this.#emitAudit({
           type,
           leaseId: state.leaseId,
@@ -76949,7 +76949,7 @@ var init_lease_manager = __esm({
           target: { ...state.request.target },
           viewerMode: state.request.viewerMode,
           at,
-          ...reason === void 0 ? {} : { reason }
+          ...reason2 === void 0 ? {} : { reason: reason2 }
         });
       }
       #emitAudit(event) {
@@ -76999,8 +76999,8 @@ function validateWebSocketUrl(value) {
 function strictJson(bytes2) {
   return strictJsonParse(bytes2);
 }
-function safeClose(socket, code2, reason) {
-  safeCloseSocket(socket, code2, reason);
+function safeClose(socket, code2, reason2) {
+  safeCloseSocket(socket, code2, reason2);
 }
 function sendControl(socket, frame) {
   if (socket.readyState !== WS_OPEN2) return;
@@ -77613,14 +77613,14 @@ var init_direct_websocket = __esm({
         this.#detach();
         this.#onRelease(this);
       }
-      close(code2 = 1008, reason = "redemption-rejected") {
+      close(code2 = 1008, reason2 = "redemption-rejected") {
         if (!this.#open) return;
         this.#open = false;
         this.#cancelDeadline();
         const socket = this.#socket;
         this.#detach();
         this.#onRelease(this);
-        if (socket) safeClose(socket, code2, reason);
+        if (socket) safeClose(socket, code2, reason2);
       }
       #onMessage = (data, isBinary) => {
         if (!this.#open || this.#frameReceived) {
@@ -77773,7 +77773,7 @@ var init_direct_websocket = __esm({
           this.close(1011, "attachment-unavailable");
         }
       }
-      close(code2 = 1e3, reason = "attachment-closed") {
+      close(code2 = 1e3, reason2 = "attachment-closed") {
         if (this.#closed) return;
         this.#closed = true;
         this.#cancelRenewal?.();
@@ -77799,7 +77799,7 @@ var init_direct_websocket = __esm({
           this.#sessionRuntimeBinding?.close() ?? Promise.resolve()
         ]);
         this.#onRetire(this);
-        safeClose(this.#socket, code2, reason);
+        safeClose(this.#socket, code2, reason2);
       }
       async waitForRelease() {
         await this.#releasePromise;
@@ -78091,8 +78091,8 @@ var init_MonotonicPtyInput = __esm({
           return { status: "ignored", reason: "empty", snapshot: this.snapshot() };
         }
         if (this.#state === "exhausted") {
-          const reason = this.#terminalReason ?? (this.#acceptedFrames >= this.#limits.maxAcceptedFrames ? "lifetime_frames_exhausted" : "lifetime_bytes_exhausted");
-          this.#reject(reason, "exhausted");
+          const reason2 = this.#terminalReason ?? (this.#acceptedFrames >= this.#limits.maxAcceptedFrames ? "lifetime_frames_exhausted" : "lifetime_bytes_exhausted");
+          this.#reject(reason2, "exhausted");
         }
         if (this.#state !== "open") {
           this.#reject("process_closed", this.#state);
@@ -78145,10 +78145,10 @@ var init_MonotonicPtyInput = __esm({
           this.#terminalReason = "process_closed";
         }
       }
-      #reject(reason, state) {
+      #reject(reason2, state) {
         this.#state = state;
-        this.#terminalReason = reason;
-        throw new PtyInputRejectedError({ reason, snapshot: this.snapshot() });
+        this.#terminalReason = reason2;
+        throw new PtyInputRejectedError({ reason: reason2, snapshot: this.snapshot() });
       }
     };
   }
@@ -82106,13 +82106,13 @@ var init_native_surface_viewer = __esm({
         this.#prune();
         return true;
       }
-      #fallback(receiver, reason) {
+      #fallback(receiver, reason2) {
         this.#send({
           type: "terminal-surface-fallback",
           version: 1,
           generation: receiver.generation,
           connectionNonce: receiver.connectionNonce,
-          reason
+          reason: reason2
         });
       }
       #prune() {
@@ -82336,8 +82336,8 @@ function semanticBackendRefusal(error) {
     if ("code" in candidate && candidate.code === "mutation_unverified")
       return "mutation_unverified";
     const context = "context" in candidate ? candidate.context : null;
-    const reason = context && typeof context === "object" && "reason" in context ? context.reason : null;
-    if (typeof reason === "string" && SEMANTIC_BACKEND_REFUSALS.has(reason)) return reason;
+    const reason2 = context && typeof context === "object" && "reason" in context ? context.reason : null;
+    if (typeof reason2 === "string" && SEMANTIC_BACKEND_REFUSALS.has(reason2)) return reason2;
     candidate = "cause" in candidate ? candidate.cause : null;
   }
   return null;
@@ -82379,10 +82379,10 @@ function heldOnly(settled) {
       if (!result2.value.delivery.negotiation.accepted) return null;
       continue;
     }
-    const reason = result2.reason;
-    if (!(reason instanceof MirrorPaneHeldError)) return null;
-    retryInMs = Math.max(retryInMs, reason.hold.retryInMs);
-    tooLarge ||= reason.hold.why === "too-large";
+    const reason2 = result2.reason;
+    if (!(reason2 instanceof MirrorPaneHeldError)) return null;
+    retryInMs = Math.max(retryInMs, reason2.hold.retryInMs);
+    tooLarge ||= reason2.hold.why === "too-large";
   }
   return { retryInMs, why: tooLarge ? "too-large" : "failed" };
 }
@@ -82448,10 +82448,10 @@ function concatBytes(chunks) {
   let total = 0;
   for (const chunk of chunks) total += chunk.byteLength;
   const merged = new Uint8Array(total);
-  let offset = 0;
+  let offset2 = 0;
   for (const chunk of chunks) {
-    merged.set(chunk, offset);
-    offset += chunk.byteLength;
+    merged.set(chunk, offset2);
+    offset2 += chunk.byteLength;
   }
   return merged;
 }
@@ -82459,8 +82459,8 @@ function chunkBytes(data, maxChunk) {
   if (data.byteLength === 0) return [];
   if (data.byteLength <= maxChunk) return [data];
   const chunks = [];
-  for (let offset = 0; offset < data.byteLength; offset += maxChunk) {
-    chunks.push(data.subarray(offset, Math.min(offset + maxChunk, data.byteLength)));
+  for (let offset2 = 0; offset2 < data.byteLength; offset2 += maxChunk) {
+    chunks.push(data.subarray(offset2, Math.min(offset2 + maxChunk, data.byteLength)));
   }
   return chunks;
 }
@@ -83070,19 +83070,19 @@ var init_pane_stream_websocket = __esm({
         this.#detach();
         this.#onRelease(this);
       }
-      close(code2 = 1008, reason = "redemption-rejected") {
+      close(code2 = 1008, reason2 = "redemption-rejected") {
         if (!this.#open) return;
         this.#open = false;
         this.#cancelDeadline();
         const socket = this.#socket;
         logger.info("pane-stream", "admission closed", {
           code: code2,
-          reason,
+          reason: reason2,
           hostClientId: this.hostClientId
         });
         this.#detach();
         this.#onRelease(this);
-        if (socket) safeCloseSocket(socket, code2, reason);
+        if (socket) safeCloseSocket(socket, code2, reason2);
       }
       #onMessage = (data, isBinary) => {
         if (!this.#open || this.#frameReceived) {
@@ -83393,12 +83393,12 @@ var init_pane_stream_websocket = __esm({
         this.#closeCause = { cause: "pane-held", ...pane === void 0 ? {} : { pane } };
         this.close(PANE_STREAM_PANE_HELD_CLOSE_CODE, paneHeldCloseReason(hold));
       }
-      close(code2 = 1e3, reason = "stream-closed") {
+      close(code2 = 1e3, reason2 = "stream-closed") {
         if (this.#closed) return;
-        this.#recordDiagnosticLifecycle("pane-stream-terminal", code2, reason);
+        this.#recordDiagnosticLifecycle("pane-stream-terminal", code2, reason2);
         logger.info("pane-stream", "stream closed", {
           code: code2,
-          reason,
+          reason: reason2,
           ...this.#closeCause ?? {},
           session: this.#descriptor.sessionName,
           clientId: this.#clientId,
@@ -83463,7 +83463,7 @@ var init_pane_stream_websocket = __esm({
           this.#sessionRuntimeBinding?.close() ?? Promise.resolve()
         ]);
         this.#onRetire(this);
-        safeCloseSocket(this.#socket, code2, reason);
+        safeCloseSocket(this.#socket, code2, reason2);
       }
       async waitForRelease() {
         await this.#releasePromise;
@@ -83884,7 +83884,7 @@ var init_pane_stream_websocket = __esm({
        * failed, tell the client, and open it again from a fresh seed. At once the
        * first time; again soon after, with the reopen backoff.
        */
-      #dropPane(channel, reason) {
+      #dropPane(channel, reason2) {
         const delivery = channel.delivery;
         if (this.#closed || channel.closed || !delivery) return;
         if (channel.deliveryOpenedAt !== void 0 && this.#now() - channel.deliveryOpenedAt >= PANE_REOPEN_STREAK_RESET_MS)
@@ -83906,7 +83906,7 @@ var init_pane_stream_websocket = __esm({
         this.#semanticDrainWaiters.delete(pane);
         for (const resolve47 of waiters ?? []) resolve47();
         void delivery.close().catch(() => void 0);
-        this.#sendPaneFault(channel, { reason, retryInMs });
+        this.#sendPaneFault(channel, { reason: reason2, retryInMs });
         const binding = this.#sessionRuntimeBinding;
         const offer = this.#descriptor.terminalDelivery;
         if (binding && offer) void this.#reopenPane(binding, offer, channel, retryInMs);
@@ -83981,8 +83981,8 @@ var init_pane_stream_websocket = __esm({
           if (!delivery.negotiation.accepted) continue;
           channel.delivery = delivery;
           channel.deliveryOpenedAt = this.#now();
-          void delivery.closed?.then((reason) => {
-            if (reason === "sink-failed" && !this.#closed && !channel.closed && channel.delivery === delivery) {
+          void delivery.closed?.then((reason2) => {
+            if (reason2 === "sink-failed" && !this.#closed && !channel.closed && channel.delivery === delivery) {
               if (this.#manyPane) this.#dropPane(channel, "sink-failed");
               else this.close(1013, "output-backpressure");
             }
@@ -84321,14 +84321,14 @@ var init_pane_stream_websocket = __esm({
                 }
               }
             }
-            for (let offset = 0; offset < total; offset += TERMINAL_GRAPHICS_BLOB_CHUNK_BYTES) {
+            for (let offset2 = 0; offset2 < total; offset2 += TERMINAL_GRAPHICS_BLOB_CHUNK_BYTES) {
               while ((this.#socket.bufferedAmount ?? 0) > GRAPHICS_SEND_WINDOW_BYTES) {
                 if (this.#closed || channel.closed) return;
                 await new Promise((resolve47) => setTimeout(resolve47, 5));
               }
               if (this.#closed || channel.closed) return;
-              if (offset > 0 && graphics.image(digest3) !== image) break;
-              const end = Math.min(total, offset + TERMINAL_GRAPHICS_BLOB_CHUNK_BYTES);
+              if (offset2 > 0 && graphics.image(digest3) !== image) break;
+              const end = Math.min(total, offset2 + TERMINAL_GRAPHICS_BLOB_CHUNK_BYTES);
               if (channel.graphicsBinary) {
                 const header = {
                   pane: channel.semanticPaneId,
@@ -84338,10 +84338,10 @@ var init_pane_stream_websocket = __esm({
                     width: image.width,
                     height: image.height,
                     total,
-                    offset
+                    offset: offset2
                   }
                 };
-                const compressed = channel.graphicsCompressed ? await compressGraphicsChunk(header, data.subarray(offset, end)) : null;
+                const compressed = channel.graphicsCompressed ? await compressGraphicsChunk(header, data.subarray(offset2, end)) : null;
                 if (this.#closed || channel.closed) return;
                 if (graphics.image(digest3) !== image) break;
                 if (compressed) {
@@ -84360,10 +84360,10 @@ var init_pane_stream_websocket = __esm({
                           width: image.width,
                           height: image.height,
                           total,
-                          offset
+                          offset: offset2
                         }
                       },
-                      data.subarray(offset, end)
+                      data.subarray(offset2, end)
                     )
                   ),
                   true
@@ -84379,9 +84379,9 @@ var init_pane_stream_websocket = __esm({
                   width: image.width,
                   height: image.height,
                   total,
-                  offset
+                  offset: offset2
                 },
-                data: Buffer.from(data.subarray(offset, end)).toString("base64")
+                data: Buffer.from(data.subarray(offset2, end)).toString("base64")
               });
             }
           }
@@ -86976,14 +86976,14 @@ var init_interaction_observation_status = __esm({
           cursor: null
         });
       }
-      noteGap(reason, knownDroppedCount = null) {
+      noteGap(reason2, knownDroppedCount = null) {
         if (knownDroppedCount !== null && (!Number.isSafeInteger(knownDroppedCount) || knownDroppedCount < 0))
           throw new TypeError("Invalid observation drop count");
         const previous = this.#status.droppedCount;
         const sum = previous === null || knownDroppedCount === null ? null : (BigInt(previous) + BigInt(knownDroppedCount)).toString();
         this.#update({
           ...this.#status,
-          lastGap: { reason, at: (/* @__PURE__ */ new Date()).toISOString(), range: null },
+          lastGap: { reason: reason2, at: (/* @__PURE__ */ new Date()).toISOString(), range: null },
           droppedCount: sum !== null && BigInt(sum) > 18446744073709551615n ? null : sum
         });
       }
@@ -88709,8 +88709,8 @@ var init_pane_stream_compression = __esm({
         this.#rawPending += raw;
         this.#wireSent += encoded.byteLength;
       }
-      close(code2, reason) {
-        this.#inner.close(code2, reason);
+      close(code2, reason2) {
+        this.#inner.close(code2, reason2);
       }
       on(event, listener) {
         this.#inner.on.call(this.#inner, event, listener);
@@ -90200,8 +90200,8 @@ var init_pty_bridge = __esm({
         this.cwd = args.cwd;
         this.reason = args.reason;
       }
-      static formatMessage(cwd, reason) {
-        switch (reason) {
+      static formatMessage(cwd, reason2) {
+        switch (reason2) {
           case "notFound":
             return `cwd does not exist: ${cwd}`;
           case "notDirectory":
@@ -90874,16 +90874,16 @@ function createBoundedControlWriter(socket, retire2, limits = { entries: 256, by
     snapshot: () => ({ entries: pending.size, bytes: bytes2, disposed }),
     send(data) {
       if (disposed) return;
-      const size = Buffer.byteLength(data);
-      if (pending.size >= limits.entries || bytes2 + (socket.bufferedAmount ?? 0) + size > limits.bytes) {
+      const size2 = Buffer.byteLength(data);
+      if (pending.size >= limits.entries || bytes2 + (socket.bufferedAmount ?? 0) + size2 > limits.bytes) {
         fail5();
         return;
       }
       const id2 = /* @__PURE__ */ Symbol();
       const timer = setTimeout(fail5, limits.timeoutMs);
       timer.unref?.();
-      pending.set(id2, { bytes: size, timer });
-      bytes2 += size;
+      pending.set(id2, { bytes: size2, timer });
+      bytes2 += size2;
       try {
         socket.send(data, (error) => {
           const item = pending.get(id2);
@@ -91952,10 +91952,10 @@ var init_session_favicon = __esm({
 });
 
 // packages/daemon/src/command-center/pane-stream-issue.ts
-function issueError(code2, reason, retryable = false) {
+function issueError(code2, reason2, retryable = false) {
   return PaneStreamIssueResultSchemaZ.parse({
     status: "error",
-    error: { code: code2, reason, retryable }
+    error: { code: code2, reason: reason2, retryable }
   });
 }
 function response(result2) {
@@ -91988,10 +91988,10 @@ async function readBoundedJson(request3) {
     reader.releaseLock();
   }
   const bytes2 = new Uint8Array(total);
-  let offset = 0;
+  let offset2 = 0;
   for (const chunk of chunks) {
-    bytes2.set(chunk, offset);
-    offset += chunk.byteLength;
+    bytes2.set(chunk, offset2);
+    offset2 += chunk.byteLength;
   }
   return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes2));
 }
@@ -92279,10 +92279,10 @@ var init_terminal_runtime_inventory2 = __esm({
     REFUSAL_HEADER = "x-tmux-ide-refusal";
     refusalHeaders = (refusal2) => refusal2 ? { [REFUSAL_HEADER]: refusal2 } : {};
     PanesUnavailableError = class extends Error {
-      constructor(count, reason) {
-        super(`none of the session's ${count} panes can be attached: ${reason}`);
+      constructor(count, reason2) {
+        super(`none of the session's ${count} panes can be attached: ${reason2}`);
         this.count = count;
-        this.reason = reason;
+        this.reason = reason2;
         this.name = "PanesUnavailableError";
       }
       count;
@@ -92299,13 +92299,13 @@ async function boundedJson(request3, limit = 64 * 1024) {
   if (!request3.body) throw new TypeError("Missing body");
   const reader = request3.body.getReader();
   const chunks = [];
-  let size = 0;
+  let size2 = 0;
   try {
     for (; ; ) {
       const next = await reader.read();
       if (next.done) break;
-      size += next.value.byteLength;
-      if (size > limit) {
+      size2 += next.value.byteLength;
+      if (size2 > limit) {
         void reader.cancel().catch(() => void 0);
         throw new TypeError("Body too large");
       }
@@ -92314,11 +92314,11 @@ async function boundedJson(request3, limit = 64 * 1024) {
   } finally {
     reader.releaseLock();
   }
-  const bytes2 = new Uint8Array(size);
-  let offset = 0;
+  const bytes2 = new Uint8Array(size2);
+  let offset2 = 0;
   for (const chunk of chunks) {
-    bytes2.set(chunk, offset);
-    offset += chunk.byteLength;
+    bytes2.set(chunk, offset2);
+    offset2 += chunk.byteLength;
   }
   return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes2));
 }
@@ -96715,9 +96715,9 @@ function migrationFailure(repository, options, error, context) {
 }
 function validateMigrationFailureOptOut(value) {
   if (value === void 0) return null;
-  const reason = value.reason.trim();
-  if (reason.length === 0 || reason.length > 512 || reason.includes("\0")) return null;
-  return reason;
+  const reason2 = value.reason.trim();
+  if (reason2.length === 0 || reason2.length > 512 || reason2.includes("\0")) return null;
+  return reason2;
 }
 function protectedReadFailure(repository, loadedAt, error) {
   return {
@@ -98055,9 +98055,9 @@ function attachChatLane(server, options) {
       pending.clear();
       open5.delete(ws);
     };
-    const shut = (code2, reason) => {
+    const shut = (code2, reason2) => {
       end();
-      ws.close(code2, reason);
+      ws.close(code2, reason2);
     };
     const sendText2 = (text2, catchUp = false) => {
       if (ended || ws.readyState !== WebSocket4.OPEN) return;
@@ -99580,8 +99580,8 @@ ${signedOut}` : `Agent error: ${message2}`
 import { spawn as spawn10 } from "node:child_process";
 import { join as join49 } from "node:path";
 import { z as z140 } from "zod";
-function unknown(reason) {
-  return { kind: "unknown", reason, label: "Claude login unknown" };
+function unknown(reason2) {
+  return { kind: "unknown", reason: reason2, label: "Claude login unknown" };
 }
 function planLabel(plan) {
   const words = plan.split(/[\s_-]+/).filter((word) => word.length > 0).filter((word, index, all) => {
@@ -100498,10 +100498,10 @@ function stripCredentials(info) {
 }
 function classifyFile(file, daemon, pidLiveness2) {
   const liveness = file.pid !== void 0 ? pidLiveness2(file.pid) : void 0;
-  const withLiveness = (status2, reason) => ({
+  const withLiveness = (status2, reason2) => ({
     ...file,
     status: status2,
-    reason,
+    reason: reason2,
     ...liveness ? { pidLiveness: liveness } : {}
   });
   if (daemon && daemon.liveness !== "dead") {
@@ -100676,14 +100676,14 @@ function extractLogIdentity(text2) {
   if (version) out.productVersion = version;
   return out;
 }
-function readWindow(path2, size) {
+function readWindow(path2, size2) {
   const fd = openSync13(path2, "r");
   try {
-    const head4 = Buffer.alloc(Math.min(size, READ_WINDOW_BYTES));
+    const head4 = Buffer.alloc(Math.min(size2, READ_WINDOW_BYTES));
     const headRead = readSync5(fd, head4, 0, head4.length, 0);
-    if (size <= READ_WINDOW_BYTES) return head4.subarray(0, headRead).toString("utf8");
+    if (size2 <= READ_WINDOW_BYTES) return head4.subarray(0, headRead).toString("utf8");
     const tail2 = Buffer.alloc(READ_WINDOW_BYTES);
-    const tailRead = readSync5(fd, tail2, 0, tail2.length, size - READ_WINDOW_BYTES);
+    const tailRead = readSync5(fd, tail2, 0, tail2.length, size2 - READ_WINDOW_BYTES);
     return `${head4.subarray(0, headRead).toString("utf8")}
 ${tail2.subarray(0, tailRead).toString("utf8")}`;
   } finally {
@@ -101071,8 +101071,8 @@ function stampArgs(pane, pid, chatId, harness) {
 }
 function createChatPane(options) {
   const { run, chatId, harness, target } = options;
-  const size = options.size ?? 50;
-  if (!Number.isInteger(size) || size < 1 || size > 99)
+  const size2 = options.size ?? 50;
+  if (!Number.isInteger(size2) || size2 < 1 || size2 > 99)
     throw new IdeError("A chat pane's size is a percentage from 1 to 99.", {
       code: "CHAT_PANE_INVALID"
     });
@@ -101085,7 +101085,7 @@ function createChatPane(options) {
     "-t",
     `${target.session}:${target.window}.${target.sourcePane}`,
     "-l",
-    `${size}%`
+    `${size2}%`
   ];
   args.push("-P", "-F", format, "-c", options.cwd, ...PANE_HOLDER);
   const [session, window2, pane] = run(args).trim().split("	");
@@ -104089,9 +104089,9 @@ var init_supervisor = __esm({
           );
         }
       }
-      #disable(entry, reason) {
+      #disable(entry, reason2) {
         entry.state = "disabled";
-        entry.error = `disabled: ${reason}; run \`tmux-ide plugin reload ${entry.name}\` to try again`;
+        entry.error = `disabled: ${reason2}; run \`tmux-ide plugin reload ${entry.name}\` to try again`;
         this.#log(entry.name, "error", entry.error);
         this.#send({ type: "unload", name: entry.name });
         this.#actions.drop(entry.name);
@@ -104381,13 +104381,13 @@ async function boundedJson2(request3) {
   if (!request3.body) throw new AutomationRequestError("invalid-request");
   const reader = request3.body.getReader();
   const chunks = [];
-  let size = 0;
+  let size2 = 0;
   try {
     for (; ; ) {
       const next = await reader.read();
       if (next.done) break;
-      size += next.value.byteLength;
-      if (size > 128 * 1024) {
+      size2 += next.value.byteLength;
+      if (size2 > 128 * 1024) {
         void reader.cancel().catch(() => void 0);
         throw new AutomationRequestError("invalid-request");
       }
@@ -104396,11 +104396,11 @@ async function boundedJson2(request3) {
   } finally {
     reader.releaseLock();
   }
-  const bytes2 = new Uint8Array(size);
-  let offset = 0;
+  const bytes2 = new Uint8Array(size2);
+  let offset2 = 0;
   for (const chunk of chunks) {
-    bytes2.set(chunk, offset);
-    offset += chunk.byteLength;
+    bytes2.set(chunk, offset2);
+    offset2 += chunk.byteLength;
   }
   return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes2));
 }
@@ -104669,10 +104669,10 @@ async function streamBoundedLogs(stream, options) {
   if (stream.aborted) cleanup();
   if (closed) return;
   const push = (frame) => {
-    const size = Buffer.byteLength(frame.data) + Buffer.byteLength(frame.event) + 32;
-    if (queue.length >= maxEntries || bytes2 + size > maxBytes) return false;
-    queue.push({ frame, bytes: size });
-    bytes2 += size;
+    const size2 = Buffer.byteLength(frame.data) + Buffer.byteLength(frame.event) + 32;
+    if (queue.length >= maxEntries || bytes2 + size2 > maxBytes) return false;
+    queue.push({ frame, bytes: size2 });
+    bytes2 += size2;
     wake?.();
     wake = null;
     return true;
@@ -104698,13 +104698,13 @@ async function streamBoundedLogs(stream, options) {
       for (let index = history.length - 1; index >= 0; index--) {
         if (!options.match(history[index])) continue;
         const frame = { event: "entry", data: JSON.stringify(history[index]) };
-        const size = Buffer.byteLength(frame.data) + 37;
-        if (retained.length >= maxEntries - 2 || retainedBytes + size > maxBytes - 256) {
+        const size2 = Buffer.byteLength(frame.data) + 37;
+        if (retained.length >= maxEntries - 2 || retainedBytes + size2 > maxBytes - 256) {
           gap = true;
           break;
         }
         retained.unshift(frame);
-        retainedBytes += size;
+        retainedBytes += size2;
       }
     }
     if (gap && !push({ event: "gap", data: "backfill-truncated" })) {
@@ -104934,10 +104934,10 @@ async function prepareUploadDir(dir) {
   if ((stats.mode & 511) !== 448) await fs2.chmod(dir, 448);
 }
 async function writeAll(handle, chunk) {
-  let offset = 0;
-  while (offset < chunk.byteLength) {
-    const { bytesWritten } = await handle.write(chunk, offset, chunk.byteLength - offset);
-    offset += bytesWritten;
+  let offset2 = 0;
+  while (offset2 < chunk.byteLength) {
+    const { bytesWritten } = await handle.write(chunk, offset2, chunk.byteLength - offset2);
+    offset2 += bytesWritten;
   }
 }
 function mountUploadRoute(app, options) {
@@ -105526,13 +105526,13 @@ var init_auth_service = __esm({
           }
           if (signature.length !== 64) return false;
           const sshBuf = Buffer.from(keyData, "base64");
-          let offset = 0;
-          const algLen = sshBuf.readUInt32BE(offset);
-          offset += 4 + algLen;
-          const keyLen = sshBuf.readUInt32BE(offset);
-          offset += 4;
+          let offset2 = 0;
+          const algLen = sshBuf.readUInt32BE(offset2);
+          offset2 += 4 + algLen;
+          const keyLen = sshBuf.readUInt32BE(offset2);
+          offset2 += 4;
           if (keyLen !== 32) return false;
-          const rawPub = sshBuf.subarray(offset, offset + 32);
+          const rawPub = sshBuf.subarray(offset2, offset2 + 32);
           const pubKey = crypto2.createPublicKey({
             key: Buffer.concat([
               Buffer.from([48, 42]),
@@ -106888,13 +106888,13 @@ function configRemovePane(dir, rowIndex, paneIndex) {
   });
   return { config: updated.config, removed: updated.result };
 }
-function configAddRow(dir, size) {
+function configAddRow(dir, size2) {
   return mutateConfig(dir, (cfg) => {
     if (cfg.rows !== void 0 && !Array.isArray(cfg.rows)) {
       throw new Error("Invalid project config: 'rows' must be an array");
     }
     const row = { panes: [{ title: "Shell" }] };
-    if (size) row.size = size;
+    if (size2) row.size = size2;
     cfg.rows = cfg.rows ?? [];
     cfg.rows.push(row);
   }).config;
@@ -106999,17 +106999,17 @@ async function tryDispatchConfigAction(dir, { json: json3, action, args }) {
       return true;
     }
     if (action === "add-pane") {
-      const { row, title, command: command4, size } = parseNamedArgs(args);
+      const { row, title, command: command4, size: size2 } = parseNamedArgs(args);
       if (row === void 0) return false;
       const rowIndex = parseIndex(row);
       if (rowIndex == null) return false;
       const result2 = await tryDispatchAction(
         "config.addPane",
-        { rowIndex, title, command: command4, size },
+        { rowIndex, title, command: command4, size: size2 },
         { cwd: dir }
       );
       if (!result2) return false;
-      const pane = { title, command: command4, size };
+      const pane = { title, command: command4, size: size2 };
       if (json3) console.log(JSON.stringify({ ok: true, row: rowIndex, pane }, null, 2));
       else console.log(`Added pane "${title ?? "untitled"}" to row ${rowIndex}`);
       return true;
@@ -107036,12 +107036,12 @@ async function tryDispatchConfigAction(dir, { json: json3, action, args }) {
       return true;
     }
     if (action === "add-row") {
-      const { size } = parseNamedArgs(args);
-      const result2 = await tryDispatchAction("config.addRow", { size }, { cwd: dir });
+      const { size: size2 } = parseNamedArgs(args);
+      const result2 = await tryDispatchAction("config.addRow", { size: size2 }, { cwd: dir });
       if (!result2) return false;
       const row = result2.config.rows.length - 1;
-      if (json3) console.log(JSON.stringify({ ok: true, row, size: size ?? null }, null, 2));
-      else console.log(`Added row ${row}${size ? ` (${size})` : ""}`);
+      if (json3) console.log(JSON.stringify({ ok: true, row, size: size2 ?? null }, null, 2));
+      else console.log(`Added row ${row}${size2 ? ` (${size2})` : ""}`);
       return true;
     }
     if (action === "enable-team") {
@@ -107082,7 +107082,7 @@ function setConfig(dir, args, { json: json3 }) {
   }
 }
 function addPane(dir, args, { json: json3 }) {
-  const { row, title, command: command4, size } = parseNamedArgs(args);
+  const { row, title, command: command4, size: size2 } = parseNamedArgs(args);
   if (row === void 0) {
     outputError(
       "Usage: tmux-ide config add-pane --row <N> --title <T> [--command <C>] [--size <S>]",
@@ -107098,7 +107098,7 @@ function addPane(dir, args, { json: json3 }) {
   const pane = {};
   if (title) pane.title = title;
   if (command4) pane.command = command4;
-  if (size) pane.size = size;
+  if (size2) pane.size = size2;
   withConfig(dir, (cfg) => {
     if (!Array.isArray(cfg.rows)) {
       outputError("Invalid project config: 'rows' must be an array", "INVALID_CONFIG");
@@ -107149,22 +107149,22 @@ function removePane(dir, args, { json: json3 }) {
   }
 }
 function addRow(dir, args, { json: json3 }) {
-  const { size } = parseNamedArgs(args);
+  const { size: size2 } = parseNamedArgs(args);
   let rowIdx;
   withConfig(dir, (cfg) => {
     if (cfg.rows !== void 0 && !Array.isArray(cfg.rows)) {
       outputError("Invalid project config: 'rows' must be an array", "INVALID_CONFIG");
     }
     const row = { panes: [{ title: "Shell" }] };
-    if (size) row.size = size;
+    if (size2) row.size = size2;
     cfg.rows = cfg.rows ?? [];
     cfg.rows.push(row);
     rowIdx = cfg.rows.length - 1;
   });
   if (json3) {
-    console.log(JSON.stringify({ ok: true, row: rowIdx, size: size ?? null }, null, 2));
+    console.log(JSON.stringify({ ok: true, row: rowIdx, size: size2 ?? null }, null, 2));
   } else {
-    console.log(`Added row ${rowIdx}${size ? ` (${size})` : ""}`);
+    console.log(`Added row ${rowIdx}${size2 ? ` (${size2})` : ""}`);
   }
 }
 function enableTeam(dir, args, { json: json3 }) {
@@ -108818,8 +108818,8 @@ async function detect(targetDir, { json: json3, write: write3 } = {}) {
       const desc = detected2.frameworks.length > 0 ? detected2.frameworks.join(" + ") : detected2.language ?? "generic project";
       console.log(`Detected ${desc}. Created .tmux-ide/workspace.yml.`);
       console.log("\nWhy this layout:");
-      for (const reason of detected2.reasons) {
-        console.log(`  - ${reason}`);
+      for (const reason2 of detected2.reasons) {
+        console.log(`  - ${reason2}`);
       }
     }
     return;
@@ -108834,18 +108834,18 @@ async function detect(targetDir, { json: json3, write: write3 } = {}) {
   if (detected2.frameworks.length) console.log(`  Frameworks: ${detected2.frameworks.join(", ")}`);
   if (detected2.devCommand) console.log(`  Dev command: ${detected2.devCommand}`);
   console.log("\nReasoning:");
-  for (const reason of detected2.reasons) {
-    console.log(`  - ${reason}`);
+  for (const reason2 of detected2.reasons) {
+    console.log(`  - ${reason2}`);
   }
   console.log(
     "\nRun with --write to create .tmux-ide/workspace.yml, or --json to see the suggested config."
   );
 }
-function pushFramework(detected2, framework, reason) {
+function pushFramework(detected2, framework, reason2) {
   if (!detected2.frameworks.includes(framework)) {
     detected2.frameworks.push(framework);
   }
-  detected2.reasons.push(reason);
+  detected2.reasons.push(reason2);
 }
 var init_detect = __esm({
   "packages/daemon/src/detect.ts"() {
@@ -109492,22 +109492,22 @@ var init_workspace_files_authority = __esm({
         const parentRel = segments.join("/");
         return parentRel === "" ? rootId : this.ids.intern(parentRel);
       }
-      catalogUnavailable(reason, message2, retryable = false) {
+      catalogUnavailable(reason2, message2, retryable = false) {
         return WorkspaceFilesCatalogResourceV1SchemaZ.parse({
           status: "unavailable",
           workspaceName: this.workspaceName,
-          reason,
+          reason: reason2,
           message: message2,
           retryable
         });
       }
-      previewUnavailable(fileId, reason, message2, retryable = false) {
+      previewUnavailable(fileId, reason2, message2, retryable = false) {
         return WorkspaceFilePreviewResourceV1SchemaZ.parse({
           status: "unavailable",
           workspaceName: this.workspaceName,
           catalogRevision: filesRevision(`unavailable:${fileId}`),
           fileId,
-          reason,
+          reason: reason2,
           message: message2,
           retryable
         });
@@ -109754,8 +109754,8 @@ function runGit(args, cwd) {
     errorCode: null
   };
 }
-function mapCatalogReasonToDiff(reason) {
-  switch (reason) {
+function mapCatalogReasonToDiff(reason2) {
+  switch (reason2) {
     case "workspace-unavailable":
       return "workspace-unavailable";
     case "not-a-git-repository":
@@ -110135,22 +110135,22 @@ var init_workspace_changes_authority = __esm({
         const source = raw.group === "staged" ? staged : unstaged;
         return source.get(raw.path) ?? { additions: 0, deletions: 0, binary: false };
       }
-      catalogUnavailable(reason, message2, retryable = false) {
+      catalogUnavailable(reason2, message2, retryable = false) {
         return WorkspaceChangesCatalogResourceV1SchemaZ.parse({
           status: "unavailable",
           workspaceName: this.workspaceName,
-          reason,
+          reason: reason2,
           message: message2,
           retryable
         });
       }
-      diffUnavailable(changeId, reason, message2, retryable = false) {
+      diffUnavailable(changeId, reason2, message2, retryable = false) {
         return WorkspaceChangeDiffResourceV1SchemaZ.parse({
           status: "unavailable",
           workspaceName: this.workspaceName,
           changesRevision: changesRevision(`unavailable:${changeId}`),
           changeId,
-          reason,
+          reason: reason2,
           message: message2,
           retryable
         });
@@ -110169,10 +110169,10 @@ var init_workspace_changes_authority = __esm({
 // packages/daemon/src/lib/application-shell-app-windows.ts
 import { isDeepStrictEqual as isDeepStrictEqual5 } from "node:util";
 function firstRunFloatingRect(index) {
-  const offset = index % FIRST_RUN_CASCADE_COLUMNS;
+  const offset2 = index % FIRST_RUN_CASCADE_COLUMNS;
   return {
-    x: 48 + offset * FIRST_RUN_CASCADE_STEP_X,
-    y: 40 + offset * FIRST_RUN_CASCADE_STEP_Y,
+    x: 48 + offset2 * FIRST_RUN_CASCADE_STEP_X,
+    y: 40 + offset2 * FIRST_RUN_CASCADE_STEP_Y,
     width: FIRST_RUN_WINDOW_WIDTH,
     height: FIRST_RUN_WINDOW_HEIGHT
   };
@@ -111091,7 +111091,7 @@ function proofSummary2(proof) {
     hasProof: proof.hasProof,
     proofCount: proof.proofIds.length,
     notesCount: proof.notesCount,
-    noProofReasons: proof.noProofReasons.slice(0, 4).map((reason) => bounded3(reason, 160)),
+    noProofReasons: proof.noProofReasons.slice(0, 4).map((reason2) => bounded3(reason2, 160)),
     tests: { ...proof.tests },
     commitCount: proof.commits.length,
     filesChanged: proof.diff.filesChanged,
@@ -111216,10 +111216,10 @@ var init_desktop_missions2 = __esm({
 });
 
 // packages/daemon/src/command-center/terminal-attachment-issue.ts
-function issueError2(code2, reason, retryable = false) {
+function issueError2(code2, reason2, retryable = false) {
   return TerminalAttachmentIssueResultSchemaZ.parse({
     status: "error",
-    error: { code: code2, reason, retryable }
+    error: { code: code2, reason: reason2, retryable }
   });
 }
 function response2(result2) {
@@ -111252,10 +111252,10 @@ async function readBoundedJson2(request3) {
     reader.releaseLock();
   }
   const bytes2 = new Uint8Array(total);
-  let offset = 0;
+  let offset2 = 0;
   for (const chunk of chunks) {
-    bytes2.set(chunk, offset);
-    offset += chunk.byteLength;
+    bytes2.set(chunk, offset2);
+    offset2 += chunk.byteLength;
   }
   return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes2));
 }
@@ -111779,9 +111779,9 @@ var init_workspace_missions_route = __esm({
     init_owner_authority();
     init_application_shell2();
     init_agent_graph_overlay2();
-    missionUnavailable = (reason) => ({
+    missionUnavailable = (reason2) => ({
       status: "degraded",
-      reason
+      reason: reason2
     });
   }
 });
@@ -114275,17 +114275,17 @@ function acquireCanonicalDaemonClaim(intent = { kind: "ordinary" }) {
   return attempt.claim;
 }
 function closeWsGoingAway(ws) {
-  const reason = Buffer.from("going away");
-  const payload = Buffer.allocUnsafe(2 + reason.length);
+  const reason2 = Buffer.from("going away");
+  const payload = Buffer.allocUnsafe(2 + reason2.length);
   payload.writeUInt16BE(1001, 0);
-  reason.copy(payload, 2);
+  reason2.copy(payload, 2);
   const frame = Buffer.concat([Buffer.from([136, payload.length]), payload]);
   const socket = ws._socket;
   if (socket && !socket.destroyed && socket.writable) {
     socket.end(frame);
     return;
   }
-  ws.close(1001, reason);
+  ws.close(1001, reason2);
 }
 async function startHttpServer({
   sessionName,
@@ -118034,6 +118034,55 @@ var init_restart_canonical_daemon = __esm({
   }
 });
 
+// packages/daemon/src/tmux-upgrade/layout.ts
+import { z as z156 } from "zod";
+function layoutChecksum(body) {
+  let sum = 0;
+  for (const char of body) sum = (sum >> 1) + ((sum & 1) << 15) + char.charCodeAt(0) & 65535;
+  return sum.toString(16).padStart(4, "0");
+}
+function textLayout(layout) {
+  let root;
+  try {
+    root = JsonLayoutSchemaZ.parse(JSON.parse(layout)).L;
+  } catch {
+    return null;
+  }
+  let last = -1;
+  let faithful = true;
+  const write3 = (cell) => {
+    const place = `${cell.w}x${cell.h},${cell.x},${cell.y}`;
+    if (cell.t === "p") {
+      if (cell.z !== void 0 || cell.i <= last) faithful = false;
+      last = cell.i;
+      return `${place},${cell.i}`;
+    }
+    const cells = cell.c.map(write3).join(",");
+    return cell.t === "h" ? `${place}{${cells}}` : `${place}[${cells}]`;
+  };
+  const body = write3(root);
+  return faithful ? `${layoutChecksum(body)},${body}` : null;
+}
+function layoutGeometry(layout) {
+  return (textLayout(layout) ?? layout).replace(/^[0-9a-f]{4},/u, "").replace(/(\d+x\d+,\d+,\d+),\d+/gu, "$1");
+}
+var size, offset, box, CellSchemaZ, JsonLayoutSchemaZ;
+var init_layout = __esm({
+  "packages/daemon/src/tmux-upgrade/layout.ts"() {
+    "use strict";
+    size = z156.number().int().positive();
+    offset = z156.number().int().nonnegative();
+    box = { w: size, h: size, x: offset, y: offset };
+    CellSchemaZ = z156.lazy(
+      () => z156.union([
+        z156.object({ t: z156.literal("p"), ...box, i: offset, z: z156.number().optional() }),
+        z156.object({ t: z156.enum(["h", "v"]), ...box, c: z156.array(CellSchemaZ).min(1) })
+      ])
+    );
+    JsonLayoutSchemaZ = z156.object({ V: z156.literal(2), L: CellSchemaZ });
+  }
+});
+
 // packages/daemon/src/restore.ts
 var restore_exports = {};
 __export(restore_exports, {
@@ -118096,59 +118145,65 @@ function readRestorePrefs() {
 function tmuxCapture(args) {
   return runTmux(args, { encoding: "utf-8" }).toString().trim();
 }
+function reason(error) {
+  const { cause, message: message2 } = error;
+  return String(cause?.stderr || message2 || error).trim().split("\n")[0];
+}
 function rebuildSession(session, opts) {
-  const { runCommands, resumeAgents } = opts;
-  const resumedTitles = [];
+  const rebuilt = { resumed: [], problems: [] };
   const windows = session.windows;
   if (windows.length === 0) {
     runTmux(["new-session", "-d", "-s", session.name, "-c", session.cwd]);
-    return resumedTitles;
+    return rebuilt;
   }
+  let activeId = null;
   windows.forEach((window2, w) => {
     const windowCwd = window2.panes[0]?.cwd || session.cwd;
-    const windowId = w === 0 ? tmuxCapture([
-      "new-session",
-      "-d",
-      "-P",
-      "-F",
-      "#{window_id}",
-      "-s",
-      session.name,
-      "-c",
-      windowCwd
-    ]) : tmuxCapture([
-      "new-window",
-      "-d",
-      "-P",
-      "-F",
-      "#{window_id}",
-      "-t",
-      `${session.name}:`,
-      "-c",
-      windowCwd
-    ]);
-    const paneIds = [tmuxCapture(["display-message", "-p", "-t", windowId, "#{pane_id}"])];
-    for (let p = 1; p < window2.panes.length; p++) {
-      const paneCwd = window2.panes[p].cwd || windowCwd;
-      paneIds.push(
-        tmuxCapture([
-          "split-window",
-          "-d",
-          "-P",
-          "-F",
-          "#{pane_id}",
-          "-t",
-          paneIds[p - 1],
-          "-c",
-          paneCwd
-        ])
+    const open5 = ["-d", "-P", "-F", "#{window_id}"];
+    let windowId;
+    try {
+      windowId = tmuxCapture(
+        w === 0 ? ["new-session", ...open5, "-s", session.name, "-c", windowCwd] : ["new-window", ...open5, "-t", `${session.name}:`, "-c", windowCwd]
       );
+    } catch (error) {
+      if (w === 0) throw error;
+      rebuilt.problems.push(`window ${session.name}:${window2.index} is missing (${reason(error)})`);
+      return;
     }
-    if (window2.layout) runTmux(["select-layout", "-t", windowId, window2.layout]);
-    if (window2.name) runTmux(["rename-window", "-t", windowId, window2.name]);
-    window2.panes.forEach((pane, p) => {
-      const paneId = paneIds[p];
-      if (!paneId) return;
+    if (window2.active) activeId = windowId;
+    rebuildWindow(session, window2, windowId, windowCwd, opts, rebuilt);
+  });
+  if (activeId) {
+    try {
+      runTmux(["select-window", "-t", activeId]);
+    } catch (error) {
+      rebuilt.problems.push(`session ${session.name} shows another window (${reason(error)})`);
+    }
+  }
+  return rebuilt;
+}
+function rebuildWindow(session, window2, windowId, windowCwd, { runCommands, resumeAgents }, { resumed, problems }) {
+  const label4 = `window ${session.name}:${window2.index}`;
+  const attempt = (what, step) => {
+    try {
+      step();
+    } catch (error) {
+      problems.push(`${label4} ${what} (${reason(error)})`);
+    }
+  };
+  const paneIds = [];
+  attempt("misses panes", () => {
+    paneIds.push(tmuxCapture(["display-message", "-p", "-t", windowId, "#{pane_id}"]));
+    for (let p = 1; p < window2.panes.length; p++)
+      paneIds.push(splitAfter(paneIds[p - 1], windowId, window2.panes[p].cwd || windowCwd));
+  });
+  if (window2.layout) attempt("lost its layout", () => selectLayout(windowId, window2.layout));
+  if (window2.name)
+    attempt("lost its name", () => runTmux(["rename-window", "-t", windowId, "--", window2.name]));
+  window2.panes.forEach((pane, p) => {
+    const paneId = paneIds[p];
+    if (!paneId) return;
+    attempt(`lost a title or an agent in pane ${pane.index}`, () => {
       if (pane.title) runTmux(["select-pane", "-t", paneId, "-T", pane.title]);
       if (pane.agentSessionId) {
         runTmux(["set-option", "-p", "-t", paneId, "@agent_session_id", pane.agentSessionId]);
@@ -118160,18 +118215,34 @@ function rebuildSession(session, opts) {
       if (resumeCmd) {
         runTmux(["send-keys", "-t", paneId, "-l", "--", resumeCmd]);
         runTmux(["send-keys", "-t", paneId, "Enter"]);
-        resumedTitles.push(pane.title || paneId);
+        resumed.push(pane.title || paneId);
       } else if (runCommands && pane.command) {
         runTmux(["send-keys", "-t", paneId, "-l", "--", pane.command]);
         runTmux(["send-keys", "-t", paneId, "Enter"]);
       }
     });
   });
-  const activeIndex = windows.findIndex((w) => w.active);
-  if (activeIndex >= 0) {
-    runTmux(["select-window", "-t", `${session.name}:${windows[activeIndex].index}`]);
+}
+function splitAfter(paneId, windowId, cwd) {
+  const args = ["split-window", "-d", "-P", "-F", "#{pane_id}", "-t", paneId, "-c", cwd];
+  try {
+    return tmuxCapture(args);
+  } catch {
+    runTmux(["select-layout", "-t", windowId, "tiled"]);
+    return tmuxCapture(args);
   }
-  return resumedTitles;
+}
+function selectLayout(windowId, layout) {
+  try {
+    runTmux(["select-layout", "-t", windowId, layout]);
+  } catch (error) {
+    const text2 = textLayout(layout);
+    if (!text2) {
+      if (!layout.startsWith("{")) throw error;
+      throw new Error("a newer tmux wrote it, and this one can't show the same", { cause: error });
+    }
+    runTmux(["select-layout", "-t", windowId, text2]);
+  }
 }
 function ideBackedProjects() {
   const map = /* @__PURE__ */ new Map();
@@ -118197,7 +118268,7 @@ async function restore2(options = {}) {
   const outcome = await restoreFleet(options);
   reportPlan(outcome.plan, outcome.snapshot, { ...outcome, json: json3, dryRun });
   if (outcome.failed.length) {
-    throw new IdeError(`could not rebuild ${outcome.failed.join(", ")}`, {
+    throw new IdeError(`could not fully rebuild ${outcome.failed.join(", ")}`, {
       code: "RESTORE_FAILED",
       exitCode: 1
     });
@@ -118232,6 +118303,7 @@ async function restoreFleet({
     launched: [],
     resumed: [],
     failed: [],
+    problems: [],
     resumeAgents: resume
   };
   if (dryRun) return outcome;
@@ -118239,14 +118311,18 @@ async function restoreFleet({
     if (panes.length) outcome.resumed.push({ session, panes });
   };
   const rebuild = (session) => {
+    let rebuilt;
     try {
-      recordResumed(session.name, rebuildSession(session, { runCommands, resumeAgents: resume }));
-    } catch {
+      rebuilt = rebuildSession(session, { runCommands, resumeAgents: resume });
+    } catch (error) {
       outcome.failed.push(session.name);
+      outcome.problems.push(`session ${session.name} is missing (${reason(error)})`);
       return;
     }
+    recordResumed(session.name, rebuilt.resumed);
     if (session.adopted) safeAdopt(session);
-    outcome.restored.push(session.name);
+    outcome.problems.push(...rebuilt.problems);
+    (rebuilt.problems.length ? outcome.failed : outcome.restored).push(session.name);
   };
   for (const action of plan.actions) {
     if (action.kind === "skip") continue;
@@ -118296,7 +118372,7 @@ function safeWatchForApp(name) {
   } catch {
   }
 }
-function reportPlan(plan, snapshot2, { json: json3, dryRun, restored, launched, resumed, resumeAgents, failed }) {
+function reportPlan(plan, snapshot2, { json: json3, dryRun, restored, launched, resumed, resumeAgents, failed, problems }) {
   const skipped = plan.actions.filter((a) => a.kind === "skip").map((a) => a.session);
   const willLaunch = plan.actions.filter((a) => a.kind === "launch").map((a) => a.session);
   const willRebuild = plan.actions.filter((a) => a.kind === "rebuild").map((a) => a.session.name);
@@ -118314,7 +118390,8 @@ function reportPlan(plan, snapshot2, { json: json3, dryRun, restored, launched, 
           resumeAgents,
           resumedPanes,
           resumed,
-          failed
+          failed,
+          problems
         },
         null,
         2
@@ -118351,9 +118428,10 @@ function reportPlan(plan, snapshot2, { json: json3, dryRun, restored, launched, 
     parts.push(`rebuilt ${restored.map((s) => `${s}${resumeSuffix(s)}`).join(", ")}`);
   if (launched.length) parts.push(`launched ${launched.join(", ")}`);
   if (skipped.length) parts.push(`skipped ${skipped.join(", ")} (already running)`);
-  if (failed.length) parts.push(`failed to rebuild ${failed.join(", ")}`);
+  if (failed.length) parts.push(`could not fully rebuild ${failed.join(", ")}`);
   console.log(`Snapshot saved ${snapshot2.savedAt}.`);
   console.log(parts.length ? `Restored: ${parts.join("; ")}` : "Nothing to restore.");
+  for (const problem of problems) console.log(`  ${problem}`);
 }
 var SAFE_SESSION_ID2, AGENT_RESUME_COMMANDS, DEFAULT_RESTORE_PREFS;
 var init_restore = __esm({
@@ -118367,6 +118445,7 @@ var init_restore = __esm({
     init_chrome_updater_owner();
     init_statusline();
     init_updater();
+    init_layout();
     init_snapshot2();
     SAFE_SESSION_ID2 = /^[A-Za-z0-9_-]+$/;
     AGENT_RESUME_COMMANDS = {
@@ -119575,7 +119654,7 @@ __export(ssh_daemon_transport_exports, {
 });
 import { spawn as spawn15 } from "node:child_process";
 import { createServer as createServer5 } from "node:net";
-import { z as z156 } from "zod";
+import { z as z157 } from "zod";
 function failure3(message2, code2 = "unavailable") {
   return new SshConnectionError(message2, code2);
 }
@@ -119626,13 +119705,13 @@ async function boundedJson3(response3) {
   }
   const reader = response3.body.getReader();
   const chunks = [];
-  let size = 0;
+  let size2 = 0;
   try {
     for (; ; ) {
       const next = await reader.read();
       if (next.done) break;
-      size += next.value.byteLength;
-      if (size > 32 * 1024) throw failure3("identity response exceeded limit");
+      size2 += next.value.byteLength;
+      if (size2 > 32 * 1024) throw failure3("identity response exceeded limit");
       chunks.push(next.value);
     }
     return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks)));
@@ -119856,16 +119935,16 @@ var init_ssh_daemon_transport = __esm({
     init_remote_tmux_command();
     init_ssh_daemon_relay();
     init_src2();
-    RemoteDaemonHandshakeSchema = z156.object({
-      version: z156.literal(1),
+    RemoteDaemonHandshakeSchema = z157.object({
+      version: z157.literal(1),
       daemon: CanonicalDaemonInfoSchema.strict().extend({
-        bindHostname: z156.enum(["127.0.0.1", "localhost", "::1", "0.0.0.0", "::"]),
-        authToken: z156.string().min(1).max(4096)
+        bindHostname: z157.enum(["127.0.0.1", "localhost", "::1", "0.0.0.0", "::"]),
+        authToken: z157.string().min(1).max(4096)
       })
     }).strict();
-    RemoteDaemonHandshakeFailureSchema = z156.strictObject({
-      version: z156.literal(1),
-      error: z156.strictObject({ code: z156.enum(["daemon-missing", "incompatible", "unavailable"]) })
+    RemoteDaemonHandshakeFailureSchema = z157.strictObject({
+      version: z157.literal(1),
+      error: z157.strictObject({ code: z157.enum(["daemon-missing", "incompatible", "unavailable"]) })
     });
     SshConnectionError = class extends Error {
       constructor(message2, code2 = "unavailable") {
@@ -120031,6 +120110,22 @@ function sameShape(snapshot2, listing) {
   }
   return problems;
 }
+function rehearsalProblems(snapshot2, listing) {
+  const shape = sameShape(snapshot2, listing);
+  if (shape.length) return shape;
+  const layouts = /* @__PURE__ */ new Map();
+  for (const line of listing) {
+    const [session = "", window2 = "", , layout = ""] = line.split("	");
+    const windows = layouts.get(session) ?? /* @__PURE__ */ new Map();
+    layouts.set(session, windows.set(Number(window2), layout));
+  }
+  return snapshot2.sessions.flatMap((session) => {
+    const got = [...layouts.get(session.name) ?? []].sort(([a], [b]) => a - b);
+    return session.windows.flatMap(
+      (window2, at) => layoutGeometry(got[at]?.[1] ?? "") === layoutGeometry(window2.layout) ? [] : [`window ${session.name}:${window2.index} gets another layout`]
+    );
+  });
+}
 function agentTurnState(raw, nowSec) {
   const state = parseAuthority(raw ?? void 0, nowSec);
   if (!state) return "unknown";
@@ -120081,12 +120176,22 @@ function buildUpgradePlan(input) {
     resumeAgents: input.resumeAgents
   };
 }
+function isOlderTmux(a, b) {
+  const parse3 = (version) => /^(\d+)\.(\d+)([a-z]?)/u.exec(version);
+  const [left, right] = [parse3(a), parse3(b)];
+  if (!left || !right) return false;
+  const byNumber = Number(left[1]) - Number(right[1]) || Number(left[2]) - Number(right[2]);
+  return byNumber ? byNumber < 0 : left[3] < right[3];
+}
 function renderPlan(plan) {
   const { server } = plan;
   const lines = [
     `This ends ${plural(plan.sessions.length, "session")} and ${plural(plan.agents.length, "agent")} on ${server.host} (${server.socketPath}).`,
     `The server runs ${FEATURE_NAMES[server.features]} ${server.version}${server.executable ? ` (${server.executable})` : ""}.`,
     `tmux-ide's own tmux (${plan.bundled.version}) has every feature. Moving restarts the server.`,
+    ...isOlderTmux(plan.bundled.version, server.version) ? [
+      `${plan.bundled.version} is an older version than ${server.version}: settings in your tmux config that only ${server.version} knows stop working.`
+    ] : [],
     "",
     "These sessions close and come back:",
     ...plan.sessions.map(
@@ -120141,15 +120246,17 @@ function confirmation(input) {
   }
   return { kind: "proceed" };
 }
-var COVERAGE_PANE_FORMAT, IDLE_STALE_SECONDS, plural, FEATURE_NAMES;
+var COVERAGE_PANE_FORMAT, REHEARSAL_PANE_FORMAT, IDLE_STALE_SECONDS, plural, FEATURE_NAMES;
 var init_plan = __esm({
   "packages/daemon/src/tmux-upgrade/plan.ts"() {
     "use strict";
     init_restore();
     init_classify();
     init_sessions2();
+    init_layout();
     init_chrome_front_door();
     COVERAGE_PANE_FORMAT = "#{session_name}	#{window_index}	#{pane_index}";
+    REHEARSAL_PANE_FORMAT = `${COVERAGE_PANE_FORMAT}	#{window_layout}`;
     IDLE_STALE_SECONDS = 60 * 60;
     plural = (count, word) => `${count} ${word}${count === 1 ? "" : "s"}`;
     FEATURE_NAMES = {
@@ -120181,7 +120288,7 @@ import {
 import { hostname as hostname3, tmpdir as tmpdir2 } from "node:os";
 import { dirname as dirname56, join as join76 } from "node:path";
 import { createInterface as createInterface3 } from "node:readline/promises";
-import { z as z157 } from "zod";
+import { z as z158 } from "zod";
 function targetSocket(target, environment = process.env) {
   if (target.socketPath && target.socketName)
     throw new IdeError("Pass --socket-path or --socket-name, not both.", {
@@ -120350,6 +120457,24 @@ function processAlive4(pid) {
     return true;
   } catch (error) {
     return error.code === "EPERM";
+  }
+}
+async function restoreInto(client, socket, options) {
+  const environment = withBundledTmuxResources(client, process.env);
+  const release = configureTmuxClientResolver(() => ({
+    executable: client,
+    environment,
+    globalArgs: ["-S", socket]
+  }));
+  try {
+    const { restored, failed, problems } = await restoreFleet({
+      ...options,
+      snapshotOnly: true,
+      resumeFromConfig: false
+    });
+    return { restored, failed, problems };
+  } finally {
+    release();
   }
 }
 function createUpgradeIo(options) {
@@ -120569,24 +120694,36 @@ The restart continues in the background. Log: ${handle.log}`);
         execFileSync26("/bin/sleep", ["0.1"]);
       }
     },
+    async rehearse({ client, snapshotPath: snapshotPath2 }) {
+      const snapshot2 = readSnapshot(snapshotPath2);
+      if (!snapshot2) return ["the snapshot can't be read"];
+      const scratch = mkdtempSync2(join76(tmpdir2(), "tmi-rehearse-"));
+      const at = join76(scratch, "s");
+      try {
+        const copy = join76(scratch, "snapshot.json");
+        const sessions = snapshot2.sessions.map((session) => ({ ...session, adopted: false }));
+        writeFileSync34(copy, JSON.stringify({ ...snapshot2, sessions }), { mode: 384 });
+        const idle = "exec sleep 600";
+        const start3 = ["-f", "/dev/null", "new-session", "-d", "-s", UPGRADE_HOLD_SESSION, idle];
+        tmux7(client, at, [...start3, ";", "set-option", "-g", "default-command", idle]);
+        const outcome = await restoreInto(client, at, { from: copy, resumeAgents: false });
+        const listing = tmux7(client, at, ["list-panes", "-a", "-F", REHEARSAL_PANE_FORMAT]);
+        return outcome.problems.length ? outcome.problems : rehearsalProblems(snapshot2, listing.split("\n").filter(Boolean));
+      } catch (error) {
+        return [stderrOf(error).trim().split("\n")[0] || "the trial server failed"];
+      } finally {
+        try {
+          tmux7(client, at, ["kill-server"]);
+        } catch {
+        }
+        rmSync10(scratch, { recursive: true, force: true });
+      }
+    },
     async restore({ client, socket: at, snapshotPath: snapshotPath2, resumeAgents }) {
-      const environment = withBundledTmuxResources(client, process.env);
-      const release = configureTmuxClientResolver(() => ({
-        executable: client,
-        environment,
-        globalArgs: ["-S", at]
-      }));
       try {
         tmux7(client, at, ["new-session", "-d", "-s", UPGRADE_HOLD_SESSION]);
-        const outcome = await restoreFleet({
-          from: snapshotPath2,
-          snapshotOnly: true,
-          resumeAgents,
-          resumeFromConfig: false
-        });
-        return { restored: outcome.restored, failed: outcome.failed };
+        return await restoreInto(client, at, { from: snapshotPath2, resumeAgents });
       } finally {
-        release();
         try {
           tmux7(client, at, ["kill-session", "-t", `=${UPGRADE_HOLD_SESSION}`]);
         } catch {
@@ -120613,23 +120750,23 @@ var init_io = __esm({
     init_plan();
     UPGRADE_HOLD_SESSION = "_tmux-ide-upgrade";
     NO_SERVER2 = /no server running|error connecting|failed to connect|connection refused/u;
-    ServerIdentitySchemaZ = z157.object({
-      host: z157.string(),
-      socketPath: z157.string().min(1),
-      pid: z157.number().int().positive(),
-      startTime: z157.number().int().nonnegative(),
-      version: z157.string(),
-      executable: z157.string(),
-      features: z157.enum(["full", "stock", "older", "partial", "unknown"])
+    ServerIdentitySchemaZ = z158.object({
+      host: z158.string(),
+      socketPath: z158.string().min(1),
+      pid: z158.number().int().positive(),
+      startTime: z158.number().int().nonnegative(),
+      version: z158.string(),
+      executable: z158.string(),
+      features: z158.enum(["full", "stock", "older", "partial", "unknown"])
     }).strict();
-    WorkerStateSchemaZ = z157.object({
+    WorkerStateSchemaZ = z158.object({
       server: ServerIdentitySchemaZ,
-      client: z157.string().min(1),
-      snapshotPath: z157.string().min(1),
-      resumeAgents: z157.boolean()
+      client: z158.string().min(1),
+      snapshotPath: z158.string().min(1),
+      resumeAgents: z158.boolean()
     }).strict();
-    WorkerResultSchemaZ = z157.object({
-      status: z157.enum([
+    WorkerResultSchemaZ = z158.object({
+      status: z158.enum([
         "already-full",
         "preview",
         "declined",
@@ -120638,9 +120775,9 @@ var init_io = __esm({
         "upgraded",
         "failed"
       ]),
-      message: z157.string(),
-      restored: z157.array(z157.string()).optional(),
-      failed: z157.array(z157.string()).optional()
+      message: z158.string(),
+      restored: z158.array(z158.string()).optional(),
+      failed: z158.array(z158.string()).optional()
     });
   }
 });
@@ -120703,6 +120840,12 @@ async function upgradeServer(io, options) {
     );
   for (let attempt = 0; ; attempt++) {
     const pinned = pinnedSnapshot(io, client, server.socketPath);
+    const missing = await io.rehearse({ client, snapshotPath: pinned.path });
+    if (missing.length)
+      throw nothingChanged(
+        `${rehearsalFailure(bundled.version, missing)} This server (tmux ${server.version}) keeps running as it is.`,
+        "REBUILD_REHEARSAL"
+      );
     const plan = buildUpgradePlan({
       server,
       bundled,
@@ -120770,6 +120913,9 @@ async function finishUpgrade(io, work) {
       status: "failed",
       message: "The server changed since the prompt. Nothing was stopped."
     };
+  const missing = await io.rehearse({ client: work.client, snapshotPath: work.snapshotPath });
+  if (missing.length)
+    return { status: "failed", message: `${rehearsalFailure("", missing)} Nothing was stopped.` };
   const snapshot2 = io.loadSnapshot(work.snapshotPath);
   if (!snapshot2 || !coverage(snapshot2, io.listPanes(work.client, work.server.socketPath)).ok)
     return {
@@ -120819,28 +120965,57 @@ async function stopAndRestore(io, work, snapshot2) {
     return {
       status: "failed",
       message: `tmux-ide's tmux could not start a server (${error.message}); your sessions were restored on ${server.executable} instead. ${retry}`,
-      ...outcome
+      restored: outcome.restored,
+      failed: outcome.failed
     };
   }
+  let shape = sameShape(snapshot2, io.listPanes(client, server.socketPath));
+  if (shape.some((line) => line.endsWith("did not come back"))) {
+    try {
+      const again = await io.restore({ ...input, client });
+      const failed = outcome.failed.filter((name) => !again.restored.includes(name));
+      outcome = {
+        restored: [.../* @__PURE__ */ new Set([...outcome.restored, ...again.restored])],
+        failed: [.../* @__PURE__ */ new Set([...failed, ...again.failed])],
+        problems: [...outcome.problems, ...again.problems]
+      };
+    } catch {
+    }
+    shape = sameShape(snapshot2, io.listPanes(client, server.socketPath));
+  }
   const features = io.features(client, server.socketPath);
-  const shape = sameShape(snapshot2, io.listPanes(client, server.socketPath));
+  const absent = (name) => shape.includes(`session ${name} did not come back`);
+  const incomplete = outcome.failed.filter((name) => !absent(name));
+  outcome = { ...outcome, restored: outcome.restored.filter((name) => !absent(name)) };
   const problems = [
-    ...outcome.failed.map((name) => `session ${name} failed to rebuild`),
-    ...shape.filter((line) => !outcome.failed.some((name) => line.includes(` ${name} `))),
+    ...outcome.problems.filter(
+      (line) => incomplete.some(
+        (name) => line.startsWith(`session ${name} `) || line.startsWith(`window ${name}:`)
+      )
+    ),
+    ...shape.filter((line) => !incomplete.some((name) => line.startsWith(`session ${name} `))),
     ...features === "full" ? [] : [`the new server reports "${features}", not full features`]
   ];
-  if (problems.length)
-    return { status: "failed", message: `${problems.join("; ")}. ${retry}`, ...outcome };
+  if (problems.length) {
+    const first = incomplete.length ? ` What came back is running. To rebuild ${incomplete.join(", ")} from the snapshot, end ${incomplete.length === 1 ? "it" : "them"} first.` : "";
+    return {
+      status: "failed",
+      message: `${problems.join("; ")}.${first} ${retry}`,
+      restored: outcome.restored,
+      failed: outcome.failed
+    };
+  }
   io.print(
     `Restored ${outcome.restored.length} sessions. tmux features: bundled tmux: full features.`
   );
   return {
     status: "upgraded",
     message: `${server.host} (${server.socketPath}) now runs tmux-ide's own tmux.`,
-    ...outcome
+    restored: outcome.restored,
+    failed: outcome.failed
   };
 }
-var retryCommand, nothingChanged;
+var retryCommand, nothingChanged, rehearsalFailure;
 var init_run = __esm({
   "packages/daemon/src/tmux-upgrade/run.ts"() {
     "use strict";
@@ -120848,6 +121023,7 @@ var init_run = __esm({
     init_plan();
     retryCommand = (snapshotPath2, resumeAgents) => `tmux-ide restore --from ${snapshotPath2}${resumeAgents ? " --resume-agents" : ""}`;
     nothingChanged = (message2, code2) => new IdeError(`${message2} Nothing was stopped.`, { code: code2, exitCode: 1 });
+    rehearsalFailure = (version, missing) => `A trial run on tmux-ide's own tmux${version ? ` (${version})` : ""} could not rebuild everything: ${missing.join("; ")}.`;
   }
 });
 
@@ -120975,10 +121151,10 @@ async function readPaneCreationRefusal(response3, signal) {
     }
     signal.throwIfAborted();
     const bytes2 = new Uint8Array(length);
-    let offset = 0;
+    let offset2 = 0;
     for (const chunk of chunks) {
-      bytes2.set(chunk, offset);
-      offset += chunk.byteLength;
+      bytes2.set(chunk, offset2);
+      offset2 += chunk.byteLength;
     }
     const value = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes2));
     if (!value || typeof value !== "object" || Object.keys(value).length !== 1 || !("error" in value))
@@ -121039,10 +121215,10 @@ async function request2(options, path2, body, headers2, method, signal, response
         chunks.push(item.value);
       }
       const bytes2 = new Uint8Array(length);
-      let offset = 0;
+      let offset2 = 0;
       for (const chunk of chunks) {
-        bytes2.set(chunk, offset);
-        offset += chunk.byteLength;
+        bytes2.set(chunk, offset2);
+        offset2 += chunk.byteLength;
       }
       result2 = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes2));
     } finally {
@@ -122171,15 +122347,15 @@ async function boundedResponse(response3, limit, signal) {
   };
   signal.addEventListener("abort", cancel, { once: true });
   const chunks = [];
-  let size = 0;
+  let size2 = 0;
   try {
     signal.throwIfAborted();
     for (; ; ) {
       const next = await reader.read();
       signal.throwIfAborted();
       if (next.done) break;
-      size += next.value.byteLength;
-      if (size > limit) throw new Error("Automation response exceeds bound");
+      size2 += next.value.byteLength;
+      if (size2 > limit) throw new Error("Automation response exceeds bound");
       chunks.push(next.value);
     }
   } finally {
@@ -122187,11 +122363,11 @@ async function boundedResponse(response3, limit, signal) {
     await reader.cancel().catch(() => void 0);
     reader.releaseLock();
   }
-  const bytes2 = new Uint8Array(size);
-  let offset = 0;
+  const bytes2 = new Uint8Array(size2);
+  let offset2 = 0;
   for (const chunk of chunks) {
-    bytes2.set(chunk, offset);
-    offset += chunk.byteLength;
+    bytes2.set(chunk, offset2);
+    offset2 += chunk.byteLength;
   }
   return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes2));
 }
@@ -122330,7 +122506,7 @@ __export(automation_exports, {
   resolveAutomationIntent: () => resolveAutomationIntent,
   runAutomationCli: () => runAutomationCli
 });
-import { z as z158 } from "zod";
+import { z as z159 } from "zod";
 import { execFileSync as execFileSync28 } from "node:child_process";
 import { parseArgs } from "node:util";
 function invokingPaneCredential(env = process.env) {
@@ -122379,11 +122555,11 @@ async function localAutomationClient(dependencies = {}, origin = "cli") {
 }
 async function readAutomationRequest(input) {
   const chunks = [];
-  let size = 0;
+  let size2 = 0;
   for await (const chunk of input) {
     const bytes2 = Buffer.from(chunk);
-    size += bytes2.length;
-    if (size > 64 * 1024)
+    size2 += bytes2.length;
+    if (size2 > 64 * 1024)
       throw new IdeError("Automation request exceeds 64 KiB", { code: "INVALID_REQUEST" });
     chunks.push(bytes2);
   }
@@ -122497,7 +122673,7 @@ var init_automation2 = __esm({
         return { ...super.toJSON(), handle: this.handle };
       }
     };
-    AutomationInvocationIntentSchemaZ = z158.discriminatedUnion("kind", [
+    AutomationInvocationIntentSchemaZ = z159.discriminatedUnion("kind", [
       AutomationOperationIntentSchemaZ.options[0].extend({
         source: AutomationOperationIntentSchemaZ.options[0].shape.source.optional()
       }),
@@ -123095,19 +123271,19 @@ ${LUA_USAGE}`, 2);
   }
 }
 async function followLog(path2, plugin, io) {
-  let offset = existsSync48(path2) ? statSync34(path2).size : 0;
+  let offset2 = existsSync48(path2) ? statSync34(path2).size : 0;
   let pending = "";
   for (; ; ) {
     await io.sleep(500);
     if (!existsSync48(path2)) continue;
-    const size = statSync34(path2).size;
-    if (size < offset) offset = 0;
-    if (size === offset) continue;
+    const size2 = statSync34(path2).size;
+    if (size2 < offset2) offset2 = 0;
+    if (size2 === offset2) continue;
     const fd = openSync17(path2, "r");
     try {
-      const buffer = Buffer.alloc(size - offset);
-      readSync6(fd, buffer, 0, buffer.length, offset);
-      offset = size;
+      const buffer = Buffer.alloc(size2 - offset2);
+      readSync6(fd, buffer, 0, buffer.length, offset2);
+      offset2 = size2;
       pending += buffer.toString("utf8");
     } finally {
       closeSync17(fd);
@@ -123658,7 +123834,7 @@ __export(mcp_exports, {
 });
 import { McpServer } from "@modelcontextprotocol/server";
 import { serveStdio, StdioServerTransport } from "@modelcontextprotocol/server/stdio";
-import { z as z159 } from "zod";
+import { z as z160 } from "zod";
 async function call(work) {
   try {
     return result(await work());
@@ -123681,7 +123857,7 @@ function createTmuxIdeMcpServer(client) {
     "tmux_panes",
     {
       description: "Discover current panes across this daemon's tmux servers. Use returned endpoint objects unchanged; names and native pane numbers are not unique identities.",
-      inputSchema: z159.object({}).strict(),
+      inputSchema: z160.object({}).strict(),
       annotations: { readOnlyHint: true, idempotentHint: true }
     },
     async (_args, context) => call(() => client.discover({ signal: context.mcpReq.signal }))
@@ -123690,7 +123866,7 @@ function createTmuxIdeMcpServer(client) {
     "tmux_prepare",
     {
       description: "Prepare a read or send and receive a generation-fenced operation handle. This does not send input. Save the handle before executing. Omit source to resolve this MCP process\u2019s verified pane automatically, or use source:null for an unbound caller. Save the returned intent unchanged with the handle.",
-      inputSchema: z159.object({ intent: AutomationInvocationIntentSchemaZ }).strict(),
+      inputSchema: z160.object({ intent: AutomationInvocationIntentSchemaZ }).strict(),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false }
     },
     async ({ intent }, context) => call(async () => {
@@ -123707,7 +123883,7 @@ function createTmuxIdeMcpServer(client) {
     "tmux_execute",
     {
       description: "Execute a prepared read or send using its exact handle and unchanged intent. Sends may run terminal commands. On uncertainty, check status or retry this same handle; never prepare another operation. Read text is returned once; replay returns metadata only. A completed send is command completion, not proof the recipient consumed it.",
-      inputSchema: z159.object({
+      inputSchema: z160.object({
         handle: AutomationOperationHandleSchemaZ,
         intent: AutomationOperationIntentSchemaZ
       }).strict(),
@@ -123719,7 +123895,7 @@ function createTmuxIdeMcpServer(client) {
     "tmux_operation_status",
     {
       description: "Look up a prepared operation without repeating its effect. Status contains no sent or captured text. Outcome-unknown includes expired retention and must not be interpreted as not executed.",
-      inputSchema: z159.object({ handle: AutomationOperationHandleSchemaZ }).strict(),
+      inputSchema: z160.object({ handle: AutomationOperationHandleSchemaZ }).strict(),
       annotations: { readOnlyHint: true, idempotentHint: true }
     },
     async ({ handle }, context) => call(() => client.status(handle, { signal: context.mcpReq.signal }))
@@ -123728,9 +123904,9 @@ function createTmuxIdeMcpServer(client) {
     "tmux_interactions",
     {
       description: "Read at most one batch of scoped interaction metadata, optionally waiting for new events. Carry the returned cursor into the next call. Gaps explicitly mean missing history; these events contain no terminal contents.",
-      inputSchema: z159.object({
+      inputSchema: z160.object({
         resume: TmuxInteractionCursorSchemaZ,
-        waitMs: z159.number().int().min(1).max(3e4).default(1e3)
+        waitMs: z160.number().int().min(1).max(3e4).default(1e3)
       }).strict(),
       annotations: { readOnlyHint: true, idempotentHint: true }
     },
@@ -124848,9 +125024,9 @@ var init_pane_widget = __esm({
     "use strict";
     init_src2();
     PaneWidgetRefusal = class extends Error {
-      constructor(reason, message2) {
+      constructor(reason2, message2) {
         super(message2);
-        this.reason = reason;
+        this.reason = reason2;
         this.name = "PaneWidgetRefusal";
       }
       reason;
@@ -124881,7 +125057,7 @@ __export(chat_viewer_exports, {
 import { randomBytes as randomBytes15 } from "node:crypto";
 import { connect as connect6 } from "node:net";
 import { createInterface as createInterface4 } from "node:readline";
-import { z as z160 } from "zod";
+import { z as z161 } from "zod";
 function statusLine(status2) {
   return `== ${status2.title.text} [${status2.phase}] ==`;
 }
@@ -125101,26 +125277,26 @@ var init_chat_viewer = __esm({
     THROTTLE_MS = 250;
     DEFAULT_RECONNECT_MS = 1e3;
     isRecord3 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
-    daemonFrameSchema = z160.discriminatedUnion("type", [
-      z160.object({ type: z160.literal("welcome"), initial: z160.custom(isRecord3) }),
-      z160.object({
-        type: z160.literal("refused"),
-        code: z160.custom((value) => typeof value === "string")
+    daemonFrameSchema = z161.discriminatedUnion("type", [
+      z161.object({ type: z161.literal("welcome"), initial: z161.custom(isRecord3) }),
+      z161.object({
+        type: z161.literal("refused"),
+        code: z161.custom((value) => typeof value === "string")
       }),
-      z160.object({ type: z160.literal("event"), event: z160.custom(isRecord3) }),
-      z160.object({
-        type: z160.literal("prompt.result"),
-        clientMsgId: z160.string(),
-        result: z160.custom(isRecord3),
-        steered: z160.boolean()
+      z161.object({ type: z161.literal("event"), event: z161.custom(isRecord3) }),
+      z161.object({
+        type: z161.literal("prompt.result"),
+        clientMsgId: z161.string(),
+        result: z161.custom(isRecord3),
+        steered: z161.boolean()
       }),
-      z160.object({
-        type: z160.literal("answer.result"),
-        key: z160.string(),
-        result: z160.custom(isRecord3)
+      z161.object({
+        type: z161.literal("answer.result"),
+        key: z161.string(),
+        result: z161.custom(isRecord3)
       }),
-      z160.object({ type: z160.literal("cancel.result"), result: z160.custom(isRecord3) }),
-      z160.object({ type: z160.literal("resume.result"), result: z160.custom(isRecord3) })
+      z161.object({ type: z161.literal("cancel.result"), result: z161.custom(isRecord3) }),
+      z161.object({ type: z161.literal("resume.result"), result: z161.custom(isRecord3) })
     ]);
     PROMPT_REFUSALS = {
       empty: "the message is empty",
@@ -126829,25 +127005,25 @@ try {
       const allLines = readFileSync55(path2, "utf8").split("\n").filter((l) => l.trim().length > 0);
       for (const line of allLines.slice(-50)) printLine(line);
       if (!values.follow) break;
-      let offset = statSync36(path2).size;
+      let offset2 = statSync36(path2).size;
       let leftover = "";
       const timer = setInterval(() => {
-        let size;
+        let size2;
         try {
-          size = statSync36(path2).size;
+          size2 = statSync36(path2).size;
         } catch {
           return;
         }
-        if (size < offset) {
-          offset = 0;
+        if (size2 < offset2) {
+          offset2 = 0;
           leftover = "";
         }
-        if (size <= offset) return;
+        if (size2 <= offset2) return;
         const fd = openSync19(path2, "r");
         try {
-          const buf = Buffer.alloc(size - offset);
-          readSync7(fd, buf, 0, buf.length, offset);
-          offset = size;
+          const buf = Buffer.alloc(size2 - offset2);
+          readSync7(fd, buf, 0, buf.length, offset2);
+          offset2 = size2;
           const parts = (leftover + buf.toString("utf8")).split("\n");
           leftover = parts.pop() ?? "";
           for (const line of parts) if (line.trim().length > 0) printLine(line);

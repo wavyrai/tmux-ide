@@ -1,7 +1,16 @@
 import { describe, expect, it } from "vitest";
 import type { FleetSnapshot } from "../tui/chrome/snapshot.ts";
 import type { ServerFeatures } from "../lib/tmux-server-features.ts";
-import { finishUpgrade, upgradeServer, type UpgradeIo, type UpgradeOptions } from "./run.ts";
+import type { EndingPane } from "./plan.ts";
+import {
+  finishUpgrade,
+  upgradeServer,
+  type RestoreCounts,
+  type ServerFacts,
+  type UpgradeIo,
+  type UpgradeOptions,
+  type WorkerState,
+} from "./run.ts";
 
 const NOW = 1_800_000_000;
 const SOCKET = "/tmp/tmux-1000/default";
@@ -79,6 +88,10 @@ interface FakeState {
   identities: (ServerFacts | null)[];
   ending: EndingPane[];
   self: string | null;
+  /** What the trial runs miss, one entry per run. */
+  rehearsals: string[][];
+  /** What restore() answers, one entry per call; then everything came back. */
+  restores: RestoreCounts[];
   /** The worker never writes a result. */
   workerSilent: boolean;
 }
@@ -112,6 +125,8 @@ function fake(): Fake {
     ending: [],
     self: null,
     workerSilent: false,
+    rehearsals: [],
+    restores: [],
   };
   let work: WorkerState | null = null;
   const printedAtKill: string[] = [];
@@ -173,10 +188,14 @@ function fake(): Fake {
       calls.push("gone?");
       return state.gone;
     },
+    rehearse: async ({ client }) => {
+      calls.push(`rehearse ${client}`);
+      return state.rehearsals.shift() ?? [];
+    },
     restore: async ({ client, socket, snapshotPath, resumeAgents }) => {
       calls.push(`restore ${client} ${socket} ${snapshotPath} resume=${resumeAgents}`);
       if (state.restoreFailsWith && client === BUNDLED) throw new Error(state.restoreFailsWith);
-      return { restored: ["api"], failed: [] };
+      return state.restores.shift() ?? { restored: ["api"], failed: [], problems: [] };
     },
     print: (text) => {
       printed.push(text);
@@ -287,18 +306,20 @@ describe("upgradeServer", () => {
       "save",
       "load /home/u/.tmux-ide/upgrades/t/snapshot.json",
       `list ${BUNDLED} ${SOCKET}`,
+      `rehearse ${BUNDLED}`,
       "confirm",
       `list ${BUNDLED} ${SOCKET}`,
       "worker /home/u/.tmux-ide/upgrades/t/snapshot.json",
-      // The worker: the same server, the snapshot still covers it, then the kill.
+      // The worker: the same server, a trial run, the snapshot still covers it, then the kill.
       `identify ${BUNDLED}`,
+      `rehearse ${BUNDLED}`,
       "load /home/u/.tmux-ide/upgrades/t/snapshot.json",
       `list ${BUNDLED} ${SOCKET}`,
       `kill ${BUNDLED} 4242`,
       "gone?",
       `restore ${BUNDLED} ${SOCKET} /home/u/.tmux-ide/upgrades/t/snapshot.json resume=true`,
-      `features ${BUNDLED} ${SOCKET}`,
       `list ${BUNDLED} ${SOCKET}`,
+      `features ${BUNDLED} ${SOCKET}`,
     ]);
     expect(f.printed.at(-1)).toMatch(/bundled tmux: full features/);
   });
@@ -398,10 +419,14 @@ describe("upgradeServer", () => {
 
   it("reports a session that failed to rebuild and keeps the rest", async () => {
     const f = fake();
-    f.io.restore = async () => ({ restored: [], failed: ["api"] });
+    f.io.restore = async () => ({
+      restored: [],
+      failed: ["api"],
+      problems: ["window api:0 misses panes (no space for new pane)"],
+    });
     const result = await upgradeServer(f.io, YES);
     expect(result.status).toBe("failed");
-    expect(result.message).toMatch(/session api failed to rebuild/);
+    expect(result.message).toMatch(/window api:0 misses panes/);
     expect(result.message).toMatch(/restore --from/);
   });
 
@@ -555,8 +580,9 @@ describe("finishUpgrade", () => {
       resumeAgents: false,
     });
     expect(result.status).toBe("upgraded");
-    expect(f.calls.slice(0, 3)).toEqual([
+    expect(f.calls.slice(0, 4)).toEqual([
       `identify ${BUNDLED}`,
+      `rehearse ${BUNDLED}`,
       `list ${BUNDLED} ${SOCKET}`,
       `kill ${BUNDLED} 4242`,
     ]);
@@ -588,5 +614,54 @@ describe("finishUpgrade", () => {
     });
     expect(result.status).toBe("failed");
     expect(killed(f.calls)).toBe(false);
+  });
+});
+
+describe("the trial run (#1138)", () => {
+  const LOST = "window api:0 lost its layout (invalid layout)";
+
+  it("refuses before it asks when the new tmux can't rebuild the snapshot", async () => {
+    for (const options of [ASK, YES, { ...ASK, dryRun: true }]) {
+      const f = fake();
+      f.set({ rehearsals: [[LOST]] });
+      await expect(upgradeServer(f.io, options)).rejects.toThrow(
+        /could not rebuild everything: window api:0 lost its layout .*keeps running.*Nothing was stopped/,
+      );
+      expect(f.calls).not.toContain("confirm");
+      expect(killed(f.calls)).toBe(false);
+    }
+  });
+
+  it("tries again right before the kill, and stops nothing when that fails", async () => {
+    const f = fake();
+    f.set({ rehearsals: [[], [LOST]] });
+    const result = await upgradeServer(f.io, YES);
+    expect(result).toMatchObject({ status: "failed" });
+    expect(result.message).toMatch(/Nothing was stopped/);
+    expect(killed(f.calls)).toBe(false);
+  });
+
+  it("rebuilds once more when a session did not come back", async () => {
+    const f = fake();
+    f.set({
+      restores: [
+        { restored: [], failed: ["api"], problems: ["session api is missing (lost server)"] },
+      ],
+      // Plan, before the worker, before the kill; then after each restore.
+      listings: [LISTING, LISTING, LISTING, [], LISTING],
+    });
+    const result = await upgradeServer(f.io, YES);
+    expect(result).toMatchObject({ status: "upgraded", restored: ["api"], failed: [] });
+    expect(f.calls.filter((call) => call.startsWith("restore"))).toHaveLength(2);
+  });
+
+  it("names what an incomplete session misses, and that it has to end before a retry", async () => {
+    const f = fake();
+    f.set({ restores: [{ restored: [], failed: ["api"], problems: [LOST] }] });
+    const result = await upgradeServer(f.io, YES);
+    expect(result).toMatchObject({ status: "failed", failed: ["api"] });
+    expect(result.message).toMatch(/window api:0 lost its layout/);
+    expect(result.message).toMatch(/To rebuild api from the snapshot, end it first/);
+    expect(f.calls.filter((call) => call.startsWith("restore"))).toHaveLength(1);
   });
 });
