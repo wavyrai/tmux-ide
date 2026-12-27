@@ -325,6 +325,35 @@ describe("createSessionRuntimeMultiplexerBackend", () => {
     ).rejects.toBe(refusal);
     await typed.registry.dispose();
 
+    // The executor's own two outcomes get their action codes here.
+    for (const [outcome, code] of [
+      ["busy", "busy"],
+      ["unknown", "outcome_unknown"],
+    ] as const) {
+      const built = build(refusal);
+      vi.spyOn(built.registry, "connect").mockReturnValue({
+        acquireController: () => ({}),
+        submitIntent: () => Promise.reject(new SessionRuntimeIntentError(outcome, "detail")),
+        close: async () => undefined,
+      } as never);
+      await expect(
+        built.backend.mutate(
+          request({
+            verb: "workspace.pane.send",
+            workspaceName: "alpha",
+            semanticPaneId: "pane.alpha",
+            text: "x",
+            submit: true,
+            origin: "cli",
+          }),
+          undefined,
+          undefined,
+          true,
+        ),
+      ).rejects.toMatchObject({ code });
+      await built.registry.dispose();
+    }
+
     const generic = build(new Error("generic effect failure"));
     await expect(
       generic.backend.mutate(

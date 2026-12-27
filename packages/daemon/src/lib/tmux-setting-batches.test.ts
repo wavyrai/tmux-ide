@@ -1,11 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { shellEscape } from "./shell.ts";
 import {
   TMUX_SETTING_BATCH_BYTES,
   tmuxSettingBatches,
-  tmuxWord,
   type TmuxSetting,
 } from "./tmux-setting-batches.ts";
+import { quotedTmuxWord, tmuxWord } from "./tmux-word.ts";
 
 const pane = (target: string, value: string, option = "@a"): TmuxSetting => ({
   scope: "pane",
@@ -15,7 +14,7 @@ const pane = (target: string, value: string, option = "@a"): TmuxSetting => ({
 });
 /** What the two guards around a batch make of its script. */
 const wire = (command: readonly string[]) =>
-  Buffer.byteLength(shellEscape(shellEscape(command[3]!)), "utf8");
+  Buffer.byteLength(quotedTmuxWord(quotedTmuxWord(command[3]!)), "utf8");
 
 describe("tmuxSettingBatches", () => {
   it("writes one script in order, with the read last", () => {
@@ -35,7 +34,7 @@ describe("tmuxSettingBatches", () => {
         "-F",
         "1",
         "set-option -p -t %1 @a x ; set-option -p -t %1 @b 'two words' ; " +
-          "set-option -w -t @2 @w y ; set-option -t '$3' @s ';' ; list-panes '-t' '$3'",
+          "set-option -w -t @2 @w y ; set-option -t '$3' @s ';' ; list-panes -t '$3'",
       ],
     ]);
   });
@@ -48,7 +47,7 @@ describe("tmuxSettingBatches", () => {
   it.each([
     ["short plain values", "v"],
     ["long values", "v".repeat(900)],
-    ["quotes, which every guard makes longer", "'".repeat(80)],
+    ["quotes, which every guard makes longer", "it's '".repeat(20)],
     ["multi-byte text", "é漢🙂".repeat(60)],
   ])("splits by bytes on the wire: %s", (_what, value) => {
     const groups = Array.from({ length: 400 }, (_, i) => [
@@ -75,6 +74,7 @@ describe("tmuxSettingBatches", () => {
 
   it("never writes a raw line break: tmux drops blanks and comments after one", () => {
     expect(tmuxWord("a\n  # b\r")).toBe("'a'\\n'  # b'\\r");
+    expect(tmuxWord("it's ''fine''")).toBe(`'it'\\''s '"''"'fine'"''"`);
     expect(tmuxWord("")).toBe("''");
     expect(tmuxWord("%if")).toBe("'%if'");
   });

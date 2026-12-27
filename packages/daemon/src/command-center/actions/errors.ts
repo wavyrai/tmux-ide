@@ -86,7 +86,11 @@ export type ActionErrorCode =
   | "zoomed_window_refused"
   | "different_window_refused"
   | "remote_access_removed"
-  | "internal";
+  | "internal"
+  // An action was not started because too much waits already, so it is safe to
+  // try again; a send may have arrived, so it is not.
+  | "busy"
+  | "outcome_unknown";
 
 export class ActionError extends Error {
   readonly code: ActionErrorCode;

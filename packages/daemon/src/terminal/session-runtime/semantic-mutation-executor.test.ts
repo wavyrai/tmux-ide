@@ -3,8 +3,9 @@ import type { InteractionReceipt, SessionRuntimeSemanticIntent } from "@tmux-ide
 import { describe, expect, it, vi } from "vitest";
 
 import {
-  SessionRuntimeIntentError,
   SESSION_RUNTIME_OPERATION_LEDGER_CAPACITY,
+  SESSION_RUNTIME_PANE_OPERATION_CAPACITY,
+  SESSION_RUNTIME_STOP_GRACE_MS,
   SessionSemanticMutationExecutor,
   type ExecutableSessionRuntimeIntent,
   type SessionRuntimeIntentResult,
@@ -141,6 +142,18 @@ function submit(
     authenticatedSourceSemanticPaneId,
     authorizeBeforeEffect,
   });
+}
+
+/** Stop without the real wait for a send that never ends. */
+async function stop(executor: SessionSemanticMutationExecutor): Promise<void> {
+  vi.useFakeTimers();
+  try {
+    const stopped = executor.dispose();
+    await vi.advanceTimersByTimeAsync(SESSION_RUNTIME_STOP_GRACE_MS);
+    await stopped;
+  } finally {
+    vi.useRealTimers();
+  }
 }
 
 describe("SessionSemanticMutationExecutor", () => {
@@ -606,7 +619,7 @@ describe("SessionSemanticMutationExecutor", () => {
     });
     let authorized = true;
     const first = submit(executor, OP_A, send());
-    const queued = submit(executor, OP_B, send("alpha", "pane.beta"), "pane.source", () => {
+    const queued = submit(executor, OP_B, send(), "pane.source", () => {
       if (!authorized) throw new Error("principal became stale");
     });
     await vi.waitFor(() => expect(started).toEqual([OP_A]));
@@ -657,7 +670,7 @@ describe("SessionSemanticMutationExecutor", () => {
     await executor.dispose();
   });
 
-  it("keeps one strict FIFO through tmux observation for each session", async () => {
+  it("keeps one strict FIFO through tmux observation for each pane", async () => {
     const started: string[] = [];
     const { executor, receipts } = rig({
       execute: (operationId, intent) => {
@@ -666,7 +679,7 @@ describe("SessionSemanticMutationExecutor", () => {
       },
     });
     const first = submit(executor, OP_A, send());
-    const second = submit(executor, OP_B, send("alpha", "pane.beta"));
+    const second = submit(executor, OP_B, send());
 
     await vi.waitFor(() => expect(started).toEqual([OP_A]));
     executor.observe({
@@ -680,7 +693,7 @@ describe("SessionSemanticMutationExecutor", () => {
     executor.observe({
       operationId: OP_B,
       workspaceName: "alpha",
-      semanticPaneId: "pane.beta",
+      semanticPaneId: "pane.alpha",
       operationKind: "workspace.pane.send",
     });
     await second;
@@ -816,13 +829,13 @@ describe("SessionSemanticMutationExecutor", () => {
     );
     const { executor } = rig({ execute });
     const alphaPending = Array.from(
-      { length: SESSION_RUNTIME_OPERATION_LEDGER_CAPACITY },
+      { length: SESSION_RUNTIME_PANE_OPERATION_CAPACITY },
       (_, index) => submit(executor, operationId(index + 1), send("alpha", "pane.alpha")),
     );
     await vi.waitFor(() => expect(execute).toHaveBeenCalledTimes(1));
     await expect(
       submit(executor, operationId(10_000), send("alpha", "pane.alpha")),
-    ).rejects.toMatchObject({ outcome: "rejected" });
+    ).rejects.toMatchObject({ outcome: "busy" });
     await expect(
       submit(executor, operationId(10_001), {
         verb: "workspace.pane.resize",
@@ -834,7 +847,7 @@ describe("SessionSemanticMutationExecutor", () => {
     ).resolves.toMatchObject({ workspaceName: "beta", outcome: "applied" });
     expect(execute).toHaveBeenCalledTimes(2);
     const outcomes = Promise.allSettled(alphaPending);
-    await executor.dispose();
+    await stop(executor);
     expect((await outcomes).every(({ status }) => status === "rejected")).toBe(true);
   });
 
@@ -1020,19 +1033,19 @@ describe("SessionSemanticMutationExecutor", () => {
       resultFor(operationId, intent),
     );
     const { executor, receipts } = rig({ execute });
-    const pending = Array.from({ length: SESSION_RUNTIME_OPERATION_LEDGER_CAPACITY }, (_, index) =>
+    const pending = Array.from({ length: SESSION_RUNTIME_PANE_OPERATION_CAPACITY }, (_, index) =>
       submit(executor, operationId(index + 1), send()),
     );
     const firstRetry = submit(executor, operationId(1), send());
     expect(firstRetry).toBe(pending[0]);
 
     await expect(
-      submit(executor, operationId(SESSION_RUNTIME_OPERATION_LEDGER_CAPACITY + 1), send()),
-    ).rejects.toMatchObject({ outcome: "rejected" });
-    expect(receipts).toHaveLength(SESSION_RUNTIME_OPERATION_LEDGER_CAPACITY);
+      submit(executor, operationId(SESSION_RUNTIME_PANE_OPERATION_CAPACITY + 1), send()),
+    ).rejects.toMatchObject({ outcome: "busy" });
+    expect(receipts).toHaveLength(SESSION_RUNTIME_PANE_OPERATION_CAPACITY);
 
     const outcomes = Promise.allSettled(pending);
-    await executor.dispose();
+    await stop(executor);
     expect((await outcomes).every((outcome) => outcome.status === "rejected")).toBe(true);
   });
 
@@ -1050,7 +1063,7 @@ describe("SessionSemanticMutationExecutor", () => {
 
     const timedOut = rig({ timeout: 5 });
     await expect(submit(timedOut.executor, OP_B, send())).rejects.toMatchObject({
-      outcome: "timed-out",
+      outcome: "unknown",
     });
     expect(timedOut.receipts.map((receipt) => receipt.phase)).toEqual(["accepted", "timed-out"]);
     await timedOut.executor.dispose();
@@ -1110,30 +1123,6 @@ describe("SessionSemanticMutationExecutor", () => {
     expect(execute).toHaveBeenCalledOnce();
     expect(receipts.map(({ phase }) => phase)).toEqual(["accepted", "rejected"]);
     await executor.dispose();
-  });
-
-  it("settles in-flight and queued work deterministically on shutdown", async () => {
-    const started: string[] = [];
-    const { executor, receipts } = rig({
-      execute: (operationId, intent) => {
-        started.push(operationId);
-        return resultFor(operationId, intent);
-      },
-    });
-    const first = submit(executor, OP_A, send());
-    const second = submit(executor, OP_B, send("alpha", "pane.beta"));
-    await vi.waitFor(() => expect(started).toEqual([OP_A]));
-
-    const disposed = executor.dispose();
-    await expect(first).rejects.toBeInstanceOf(SessionRuntimeIntentError);
-    await expect(second).rejects.toBeInstanceOf(SessionRuntimeIntentError);
-    await disposed;
-    expect(receipts.map(({ operationId, phase }) => [operationId, phase])).toEqual([
-      [OP_A, "accepted"],
-      [OP_B, "accepted"],
-      [OP_A, "rejected"],
-      [OP_B, "rejected"],
-    ]);
   });
 });
 
@@ -1210,6 +1199,7 @@ it("forwards captured trusted context only after validation and authorization, w
       authoredReceiptAdmissionSequence: 1,
     },
     expect.any(Function),
+    expect.any(AbortSignal),
   ]);
   expect(execute.mock.calls[0]![3]).not.toBe(captured);
   await executor.dispose();

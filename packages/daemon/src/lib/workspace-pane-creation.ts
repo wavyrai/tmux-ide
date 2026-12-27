@@ -275,6 +275,8 @@ export function resolveWorkspacePaneTmuxAuthority(): WorkspacePaneTmuxAuthority 
 export interface WorkspaceTmuxRunOptions {
   /** Capture responses retain tmux's exact trailing newline bytes. */
   readonly preserveTrailingNewlines?: boolean;
+  /** What a command such as `load-buffer -` reads. */
+  readonly input?: string;
 }
 
 /** Async capture may include two bounded private metadata lines before terminal output. */
@@ -336,7 +338,9 @@ export function createPinnedWorkspaceTmuxRunner(
         encoding: "utf8",
         env: environment,
         maxBuffer: TMUX_OUTPUT_BYTES,
-        stdio: ["ignore", "pipe", "pipe"],
+        ...(runOptions?.input === undefined
+          ? { stdio: ["ignore", "pipe", "pipe"] }
+          : { input: runOptions.input, stdio: "pipe" }),
         timeout: options.timeoutMs ?? PINNED_SYNC_TMUX_TIMEOUT_MS,
         // A client that ignores TERM must not outlive the bound.
         killSignal: "SIGKILL",
@@ -398,6 +402,7 @@ export function createPinnedWorkspaceTmuxAsyncRunner(
         maxBuffer: outputBytes,
         timeoutMs,
         signal,
+        input: runOptions?.input,
       }).then((stdout) => (preserveTrailingNewlines ? stdout : stdout.replace(/(?:\r?\n)+$/u, "")));
     if (!namedFence) return execute(selector);
     return namedFence

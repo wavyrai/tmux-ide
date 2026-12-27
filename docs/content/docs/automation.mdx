@@ -71,9 +71,26 @@ tmux-ide automation status GENERATION OPERATION_ID --json
 ```
 
 You may retry the same `execution.json`. Do not reserve a new operation to
-retry an uncertain send. `outcome-unknown` can mean the daemon restarted or
-retention expired; it does not prove that nothing happened. A completed send
-means the tmux command completed, not that the recipient consumed the input.
+retry an uncertain send. The status `outcome-unknown` can mean the daemon
+restarted or retention expired; it does not prove that nothing happened. A
+completed send means the tmux command completed, not that the recipient consumed
+the input.
+
+Two error codes of `execute` ask for something different:
+
+| Code              | What happened                                                                | What to do                          |
+| ----------------- | ---------------------------------------------------------------------------- | ----------------------------------- |
+| `busy`            | Too much is waiting for this pane or session. Nothing was sent.              | Execute the same handle again later |
+| `outcome-unknown` | tmux did not answer in time. The text may have arrived, or may still arrive. | Don't send it again; read the pane  |
+
+After `outcome-unknown`, a later read or send of the same pane that succeeds
+settles it: text that had not arrived by then won't arrive any more. Until then
+it still can. Executing the handle again gives the same error and sends nothing.
+Read the pane before you send anything else: a part of the text can still be on
+the line, and the next send would join it.
+
+A pane can have 64 unfinished operations. The daemon handles 256 together, but a
+pane can always have 4, so a few stuck panes don't stop the others.
 
 `tmux-ide automation send --json` and `tmux-ide automation read --json` accept
 an intent on stdin and combine reservation with execution. Use the explicit

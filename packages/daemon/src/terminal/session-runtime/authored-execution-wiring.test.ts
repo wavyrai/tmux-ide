@@ -6,9 +6,11 @@ describe("both owner composition roots preserve trusted execution context", () =
     "forwards send and read context in %s",
     (file) => {
       const source = readFileSync(new URL(`../../lib/${file}`, import.meta.url), "utf8");
-      expect(source).toMatch(/\.readPane\(operationId, intent, execution\)/u);
       expect(source).toMatch(
-        /\.mutate\(\s*\{ operationId, expectedDaemonInstanceId: [^,]+, intent \},\s*timing,\s*execution,/u,
+        /\.readPane\(operationId, intent, execution, \{\s*authorize: authorizeBeforeEffect,\s*signal,\s*\}\)/u,
+      );
+      expect(source).toMatch(
+        /\.sendToPane\(\s*\{ operationId, expectedDaemonInstanceId: [^,]+, intent \},\s*execution,\s*\{ authorize: authorizeBeforeEffect, signal \},/u,
       );
     },
   );
