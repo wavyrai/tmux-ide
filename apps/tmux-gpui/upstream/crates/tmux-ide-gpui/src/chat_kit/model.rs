@@ -241,6 +241,8 @@ impl Notice {
 /// (#895 decision 1).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Permission {
+    /// Which request this is: two that read alike are still two.
+    pub key: u64,
     /// "Claude Code wants to run a command".
     pub title: String,
     /// The command or path, verbatim.

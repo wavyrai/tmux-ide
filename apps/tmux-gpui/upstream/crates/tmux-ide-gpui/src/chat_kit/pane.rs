@@ -26,7 +26,8 @@ pub(crate) enum Event {
     },
     Stop,
     Resume,
-    Answer(Answer),
+    /// The answer to the request with this key.
+    Answer(u64, Answer),
     RetryNow,
     CheckAgain,
     OpenAgentSetup,
@@ -46,6 +47,8 @@ pub(crate) struct ChatPane {
     /// "Always allow" ticked on the waiting permission.
     always: bool,
     more_open: bool,
+    /// The last request whose card was drawn: only that one can be answered.
+    on_screen: Rc<Cell<Option<u64>>>,
     menu_open: bool,
     /// Whether the pane was narrower than 620 px when it last painted.
     compact: Rc<Cell<bool>>,
@@ -109,6 +112,7 @@ impl ChatPane {
             attachments: Vec::new(),
             always: false,
             more_open: false,
+            on_screen: Rc::default(),
             menu_open: false,
             compact: Rc::default(),
             narrow: Rc::default(),
@@ -271,20 +275,32 @@ impl ChatPane {
     }
 
     pub(crate) fn answer(&mut self, answer: Answer, cx: &mut Context<Self>) {
-        if !self.vm.answers_shown() {
+        let Some(request) = self.vm.permission.as_ref().map(|p| p.key) else {
+            return;
+        };
+        // What was pressed was pressed on the card on screen.
+        if !self.vm.answers_shown() || self.on_screen.get() != Some(request) {
             return;
         }
         self.more_open = false;
-        cx.emit(Event::Answer(answer));
+        cx.emit(Event::Answer(request, answer));
         cx.notify();
     }
 
     /// Cmd+Return and Cmd+Backspace on a waiting permission. Returns whether
-    /// the key answered it.
-    pub(crate) fn permission_key(&mut self, key: PermissionKey, cx: &mut Context<Self>) -> bool {
+    /// the key was its. A held key's repeats answer nothing: the key may have
+    /// gone down for an earlier request.
+    pub(crate) fn permission_key(
+        &mut self,
+        key: PermissionKey,
+        held: bool,
+        cx: &mut Context<Self>,
+    ) -> bool {
         match keys::permission_answer(key, self.vm.answers_shown(), self.always) {
             Some(answer) => {
-                self.answer(answer, cx);
+                if !held {
+                    self.answer(answer, cx);
+                }
                 true
             }
             None => false,
@@ -354,8 +370,15 @@ impl ChatPane {
                 this.update(cx, |pane, cx| pane.answer(answer, cx));
             }),
         };
+        let (on_screen, key) = (self.on_screen.clone(), request.key);
         div()
             .pb(px(12.))
+            .relative()
+            .child(
+                canvas(move |_, _, _| on_screen.set(Some(key)), |_, _, _, _| {})
+                    .absolute()
+                    .size_full(),
+            )
             .child(permission::card(
                 permission::Card {
                     permission: &request,
@@ -572,11 +595,11 @@ impl Render for ChatPane {
                 theme.terminal_bg
             })
             .text_color(theme.text)
-            .on_action(cx.listener(|pane, _: &keys::AllowPermission, _, cx| {
-                pane.permission_key(PermissionKey::Allow, cx);
+            .on_action(cx.listener(|pane, _: &keys::AllowPermission, window, cx| {
+                pane.permission_key(PermissionKey::Allow, window.key_is_held(), cx);
             }))
-            .on_action(cx.listener(|pane, _: &keys::DenyPermission, _, cx| {
-                pane.permission_key(PermissionKey::Deny, cx);
+            .on_action(cx.listener(|pane, _: &keys::DenyPermission, window, cx| {
+                pane.permission_key(PermissionKey::Deny, window.key_is_held(), cx);
             }))
             .on_action(cx.listener(|pane, _: &keys::Stop, _, cx| {
                 if pane.primary(cx) == Primary::Stop {
@@ -590,13 +613,18 @@ impl Render for ChatPane {
             }))
             // The field binds Cmd+Backspace and Return itself; a waiting
             // permission and the send key take them first.
-            .capture_action(cx.listener(|pane, _: &input::DeleteToLineStart, _, cx| {
-                if pane.permission_key(PermissionKey::Deny, cx) {
-                    cx.stop_propagation();
+            .capture_action(
+                cx.listener(|pane, _: &input::DeleteToLineStart, window, cx| {
+                    if pane.permission_key(PermissionKey::Deny, window.key_is_held(), cx) {
+                        cx.stop_propagation();
+                    }
+                }),
+            )
+            .capture_action(cx.listener(|pane, _: &input::InsertNewline, window, cx| {
+                // Sending denies a waiting request, so a held key sends nothing.
+                if !window.key_is_held() {
+                    pane.send(cx);
                 }
-            }))
-            .capture_action(cx.listener(|pane, _: &input::InsertNewline, _, cx| {
-                pane.send(cx);
                 cx.stop_propagation();
             }))
             .capture_action(cx.listener(Self::paste))

@@ -119,7 +119,10 @@ fn cmd_return_allows_and_cmd_backspace_denies_from_the_composer(cx: &mut TestApp
     cx.simulate_keystrokes("cmd-enter");
     assert_eq!(
         events.borrow().as_slice(),
-        [Event::Answer(Answer::Deny), Event::Answer(Answer::Allow)]
+        [
+            Event::Answer(0, Answer::Deny),
+            Event::Answer(0, Answer::Allow)
+        ]
     );
 }
 
@@ -132,7 +135,7 @@ fn always_allow_ticked_makes_cmd_return_an_always(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("cmd-enter");
     assert_eq!(
         events.borrow().as_slice(),
-        [Event::Answer(Answer::AllowAlways)]
+        [Event::Answer(0, Answer::AllowAlways)]
     );
 }
 
@@ -313,6 +316,9 @@ fn always_allow_is_unticked_for_the_next_permission(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("cmd-enter");
     assert_eq!(
         events.borrow().as_slice(),
-        [Event::Answer(Answer::Allow), Event::Answer(Answer::Allow)]
+        [
+            Event::Answer(0, Answer::Allow),
+            Event::Answer(0, Answer::Allow)
+        ]
     );
 }

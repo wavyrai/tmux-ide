@@ -262,7 +262,7 @@ impl Conn {
             }
             Event::Stop => ChatCommand::Cancel,
             Event::Resume | Event::CheckAgain => ChatCommand::Resume,
-            Event::Answer(answer) => self.answer(chat, answer)?,
+            Event::Answer(key, answer) => self.answer(chat, *key, answer)?,
             Event::RetryNow => {
                 self.retry_now();
                 return None;
@@ -282,8 +282,9 @@ impl Conn {
         }
     }
 
-    /// The answer to the oldest waiting permission, which the card shows.
-    fn answer(&self, chat: &ChatId, answer: &Answer) -> Option<ChatCommand> {
+    /// The answer to the request the card showed, while it still waits: never
+    /// to one that came after it.
+    fn answer(&self, chat: &ChatId, key: u64, answer: &Answer) -> Option<ChatCommand> {
         let (_, lane) = self.lane.as_ref()?;
         let mut command = None;
         lane.read(chat, &mut |store| {
@@ -292,7 +293,8 @@ impl Conn {
             }
             let request = store.items.iter().find_map(|item| match item {
                 ChatItem::Permission(p)
-                    if p.state == herdr_client::tmux_daemon::PermissionState::Pending =>
+                    if p.key.0 == key
+                        && p.state == herdr_client::tmux_daemon::PermissionState::Pending =>
                 {
                     Some(p)
                 }

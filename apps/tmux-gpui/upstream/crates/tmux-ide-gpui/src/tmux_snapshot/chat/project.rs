@@ -291,6 +291,7 @@ fn card(request: &PermissionItem, agent: &Agent) -> Permission {
     ];
     let detail: String = request.detail.chars().take(DETAIL_MAX).collect();
     Permission {
+        key: request.key.0,
         title: format!("{} asks: {}", agent.name, request.title.trim()),
         body: detail,
         context: None,

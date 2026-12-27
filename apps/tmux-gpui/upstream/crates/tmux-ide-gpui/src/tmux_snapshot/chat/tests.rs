@@ -951,3 +951,7 @@ fn the_pane_header_shows_the_title_and_state_once(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("chat-header-state:Needs input").is_none());
     assert!(cx.debug_bounds("chat-header-title:hello").is_some());
 }
+
+/// Permissions answered by keys.
+#[path = "answer_tests.rs"]
+mod answer_tests;
