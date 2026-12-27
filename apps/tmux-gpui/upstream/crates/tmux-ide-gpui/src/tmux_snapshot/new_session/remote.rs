@@ -92,7 +92,11 @@ impl SnapshotView {
             let strip = if *busy {
                 div().child(text)
             } else {
-                palette.warning_strip(text).mt_0().px_2().py_1()
+                palette
+                    .warning_strip(text)
+                    .mt_0()
+                    .px(px(crate::lattice::GAP))
+                    .py(px(crate::lattice::TIGHT))
             };
             strip
                 .debug_selector(|| "home-remote-session-notice".into())
@@ -122,7 +126,7 @@ impl SnapshotView {
                 .flex()
                 .flex_col()
                 .items_start()
-                .gap_2()
+                .gap(px(crate::lattice::GAP))
                 .children(notice)
                 .children(button),
         )
