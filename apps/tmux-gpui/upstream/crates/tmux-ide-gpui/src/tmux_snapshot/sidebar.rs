@@ -9,19 +9,24 @@ mod footer;
 mod hierarchy;
 #[path = "sidebar/keyboard.rs"]
 mod keyboard;
+#[path = "sidebar/kind_words.rs"]
+mod kind_words;
 #[path = "sidebar/pane_row.rs"]
 pub(in crate::tmux_snapshot) mod pane_row;
 #[path = "sidebar/panes.rs"]
 pub(in crate::tmux_snapshot) mod panes;
+#[path = "sidebar/resize.rs"]
+pub(in crate::tmux_snapshot) mod resize;
 #[path = "sidebar/reveal.rs"]
 mod reveal;
 #[path = "sidebar/window.rs"]
 pub(in crate::tmux_snapshot) mod window;
-use crate::{config::Theme, tmux_snapshot::browser};
+use crate::{config::Theme, lattice, tmux_snapshot::browser};
 pub(in crate::tmux_snapshot) use footer::height as footer_height;
 use gpui::{prelude::*, *};
 pub(in crate::tmux_snapshot) use keyboard::Keyboard;
 pub(super) use keyboard::focus_shortcut;
+pub(in crate::tmux_snapshot) use kind_words::{KindWords, kind_words};
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(in crate::tmux_snapshot) enum Target {
@@ -50,10 +55,12 @@ pub(in crate::tmux_snapshot) enum Target {
         id: String,
     },
 }
-/// How a row reads in the sidebar (#746): a project's heading, a window's
-/// subheading inside the open project, or an item (a pane, an agent).
+/// How a row reads in the sidebar: a machine's heading over its projects
+/// (#1028), a project's heading, a window's subheading inside the open
+/// project, or an item (a pane, an agent).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub(in crate::tmux_snapshot) enum Kind {
+    Machine,
     Heading,
     Window,
     #[default]
@@ -65,8 +72,9 @@ pub(in crate::tmux_snapshot) struct Row {
     pub pane_count: Option<String>,
     pub selected: bool,
     pub target: Option<Target>,
-    pub depth: u8,
-    pub machine: Option<String>,
+    /// The machine a project is on, where there are several: spoken only,
+    /// since the heading over it shows it.
+    pub on: Option<String>,
     pub agent: Option<String>,
     pub icon: Option<&'static str>,
     pub favorite: Option<(Option<String>, bool)>,
@@ -75,7 +83,7 @@ pub(in crate::tmux_snapshot) struct Row {
     pub kind: Kind,
     /// A heading's project favicon.
     pub favicon: Option<std::sync::Arc<Image>>,
-    /// A heading's muted aside, the machine of a remote session.
+    /// A heading's muted aside: that a machine or a session is away.
     pub aside: Option<String>,
     /// A pane row's pane: its agent state and its menu.
     pub pane: Option<String>,
@@ -85,8 +93,15 @@ pub(in crate::tmux_snapshot) struct Row {
     /// a drop that showed its words, or the machine is away. The badge and
     /// the spoken label say "last known".
     pub last_known: bool,
-    /// A chat (#896): its kind tile's mark wears the chat badge.
-    pub chat: bool,
+    /// Which agent an agent's row is, where its name doesn't say.
+    pub words: Option<KindWords>,
+    /// The whole row's tooltip, where a part of it can be out of sight: a
+    /// pane row's state goes while its … button shows.
+    pub tip: Option<String>,
+    /// More room above it: a project after another one (#1028).
+    pub spaced: bool,
+    /// The keyboard is on it, so a pane row's … button shows.
+    pub keyboard: bool,
 }
 pub(in crate::tmux_snapshot) fn rows(state: &browser::State) -> Vec<Row> {
     rows_at(state, std::time::Instant::now())
@@ -97,6 +112,14 @@ pub(in crate::tmux_snapshot) fn rows_at(
     state: &browser::State,
     now: std::time::Instant,
 ) -> Vec<Row> {
+    let mut rows = unspaced(state, now);
+    for index in 1..rows.len() {
+        rows[index].spaced =
+            rows[index].kind == Kind::Heading && rows[index - 1].kind != Kind::Machine;
+    }
+    rows
+}
+fn unspaced(state: &browser::State, now: std::time::Instant) -> Vec<Row> {
     if let Some(fleet) = &state.fleet {
         return hierarchy::rows(state, fleet, now);
     }
@@ -108,10 +131,11 @@ pub(in crate::tmux_snapshot) fn rows_at(
             selected: open,
             target: Some(Target::Session(session.id.clone())),
             kind: Kind::Heading,
+            icon: Some(PROJECT_ICON),
             ..Row::default()
         });
         if open && state.surface == browser::Surface::Workspace {
-            out.extend(panes::rows(state, 0));
+            out.extend(panes::rows(state));
         }
     }
     out
@@ -143,15 +167,8 @@ mod tests;
 #[path = "sidebar/text_role_tests.rs"]
 mod text_role_tests;
 
-/// The attention count: Bezel's badge, filled as it was before Bezel, since
-/// the count is what asks for the user and should stand out of the row
-/// rather than outline. Its count is inked on the pill.
-/// A pane row's kind tile (#746 v3): 18 pt, radius 5, its icon 11 pt.
-pub(super) const TILE: f32 = 18.;
-const TILE_RADIUS: f32 = 5.;
-const TILE_ICON: f32 = 11.;
-/// A project heading's slot (#746 v3).
-pub(super) const HEADING_SLOT: f32 = 26.;
+/// A project without a favicon still gets a mark: the terminal glyph.
+const PROJECT_ICON: &str = "icons/terminal.svg";
 /// How many agents wait on the user, as the "needs input" pill (#746).
 fn attention_badge(theme: &Theme, count: usize, index: usize, last_known: bool) -> Div {
     // A count that may be old stays loud, as needs-input does, and says so.
@@ -178,9 +195,8 @@ fn attention_badge(theme: &Theme, count: usize, index: usize, last_known: bool) 
 }
 
 /// One sidebar row on Bezel's nav-row recipe (`widgets::Layout::nav_row`):
-/// the selected row takes `Selection`'s fill and shadow (emphasized while the
-/// sidebar holds the keyboard), an unselected row fades in
-/// `element_hover` under the pointer, at `control_radius`. Bezel's `nav_row`
+/// the selected row takes a soft fill, an unselected row fades in
+/// `element_hover` under the pointer. Bezel's `nav_row`
 /// itself draws a single truncated label; these rows also carry the painted
 /// label probe, a count line and badges, so they are composed from the same
 /// parts. Visual selection describes the catalog only and never grants input
@@ -191,38 +207,70 @@ pub(super) fn render_row(
     theme: &Theme,
     bezel: &bezel_theme::Theme,
     painter: bezel_motion::Painter,
-    emphasized: bool,
 ) -> Stateful<Div> {
+    use crate::tmux_snapshot::faded::{Cover, faded};
     use bezel_theme::{TextStyle, Typeset as _};
-    use bezel_ui::widgets::Icons as _;
     // Text on the frosted chrome keeps 4.5:1 whatever the desktop behind it.
     // Ink that reads on the row's own fill (selected or hovered) as well as
     // on the frosted chrome, whatever the desktop behind it.
-    let (label, muted) = crate::tmux_snapshot::design::row_ink(theme);
+    // An open project's own rows say which of them is selected.
+    let selected = row.selected && row.kind != Kind::Heading;
+    let (label, muted) = match selected {
+        true => crate::tmux_snapshot::ink::selected(theme),
+        false => crate::tmux_snapshot::design::row_ink(theme),
+    };
+    let machine = row.kind == Kind::Machine;
     let heading = row.kind == Kind::Heading;
     let window = row.kind == Kind::Window;
     let session = !heading
+        && !machine
         && !window
         && (matches!(
             row.target,
             Some(Target::Session(_) | Target::FleetSession { .. })
         ) || row.favorite.is_some());
-    // A pane, or an agent under its project, sits on a kind tile, indented
-    // past the project's heading as in the mockup (#746).
-    let tiled = !heading && !window && !session && (row.pane.is_some() || row.agent.is_some());
-    let role = if heading || window {
+    // What is inside a session starts where the session's name does (#1028).
+    let pane =
+        !heading && !machine && !window && !session && (row.pane.is_some() || row.agent.is_some());
+    // Only a one-line row is held to the row's height.
+    let one_line = row.pane_count.is_none() && (heading || machine || row.summary.is_none());
+    let role = if window {
         TextStyle::Subheadline
-    } else if tiled {
-        // A pane's label reads at Body, as in the mockup (#746).
+    } else if pane || heading || machine {
+        // As in the mockups (#746, #1028).
         TextStyle::Body
     } else if session {
         TextStyle::Callout
     } else {
         TextStyle::Subheadline
     };
-    let selection = bezel_theme::Selection::new(row.selected && !heading, emphasized);
+    // A pane row's … button shows over its end.
+    let cover = row
+        .pane
+        .is_some()
+        .then(|| Cover::new(px(pane_row::MORE_ROOM), row.keyboard));
+    let line = |words: Option<KindWords>, ink, keep| kind_words::Line {
+        index,
+        name: row.label.clone(),
+        words,
+        ink,
+        keep,
+        tip: row.tip.is_none(),
+        cover: cover.clone(),
+    };
+    let line = match (&row.words, &row.aside) {
+        (Some(words), _) => line(Some(words.clone()), Some(rgb(muted)), false),
+        (None, Some(aside)) => line(
+            Some(KindWords {
+                full: aside.clone(),
+                short: None,
+            }),
+            None,
+            true,
+        ),
+        (None, None) => line(None, None, false),
+    };
     let fade = bezel_motion::Fade::new(painter, format!("sidebar-row-{index}"));
-    let indent = bezel_theme::Theme::SPACE + f32::from(row.depth) * 6.;
     let mut element = div()
         .id(("sidebar-row", index))
         .debug_selector(move || format!("tmux-sidebar-row-{index}"))
@@ -230,27 +278,29 @@ pub(super) fn render_row(
         .group("session-sidebar-row")
         .flex()
         .items_center()
-        .gap(px(if tiled { 8. } else { 6. }))
-        // A window subheading lines up with the pane labels under it.
-        .pl(px(if window { indent + 28. } else { indent }))
-        .pr_2()
-        .py(px(if session || tiled { 5. } else { 3. }))
-        // A project's heading (#746 v3): a 26 pt slot, 12 pt below the
-        // group above (the list's 2 pt gap included).
-        .when(heading, |h| h.py_0().min_h(px(HEADING_SLOT)).mt(px(10.)))
-        // A pane row is the mockup's 30 pt whatever Body's leading.
-        .when(tiled, |r| r.py_0().h(px(30.)))
-        // A row, selected or hovered, is a full capsule (#746 v3).
-        .rounded_full()
+        .gap(px(lattice::GAP))
+        .px(px(lattice::GAP))
+        .map(|r| {
+            if machine {
+                r.h(px(lattice::size::SIDEBAR_HEADING))
+                    .pt(px(lattice::BLOCK))
+            } else if one_line {
+                r.h(px(lattice::size::SIDEBAR_ROW))
+            } else {
+                r.py(px(lattice::TIGHT))
+            }
+        })
+        .when(row.spaced, |r| r.mt(px(lattice::GAP)))
+        .rounded(px(lattice::size::ROW_RADIUS))
         .min_w_0()
         .flex_shrink_0()
         .overflow_hidden()
-        // Three inks (#746 v3): the full text only on the selection, the
-        // middle label ink on other rows, muted on headings.
+        // Three inks: the full text on a project and the selection, the
+        // middle label ink on other rows, muted on machines and windows.
         // An away machine's rows (r4) take the muted ink too.
-        .text_color(rgb(if heading || window || row.away {
+        .text_color(rgb(if machine || window || row.away {
             muted
-        } else if row.selected {
+        } else if row.selected || heading {
             label
         } else {
             crate::tmux_snapshot::design::row_label(theme)
@@ -260,91 +310,16 @@ pub(super) fn render_row(
         .text_style(role)
         .when(window, |w| w.text_style(TextStyle::Caption))
         .line_height(phi())
-        .font_weight(if heading {
+        .font_weight(if heading || machine || row.selected {
             FontWeight::MEDIUM
-        } else if row.selected {
-            // The mockup's selected row (#746): medium, not semibold.
-            FontWeight::MEDIUM
-        } else if row.machine.is_some() {
-            FontWeight::SEMIBOLD
         } else {
             FontWeight::NORMAL
         })
-        .children(row.favicon.clone().map(|image| {
-            img(image)
-                .debug_selector(move || format!("tmux-sidebar-favicon-{index}"))
-                .flex_none()
-                .size(px(12.))
-                .rounded(px(3.))
-        }))
-        // A heading without a favicon: the terminal glyph at the favicon's
-        // size, so every project has a tile (#746).
+        .children(cover.as_ref().map(Cover::track))
         .children(
-            row.icon
-                .filter(|_| heading && row.favicon.is_none())
-                .map(|path| {
-                    bezel
-                        .icon_at(TextStyle::Caption, bezel_ui::icons::Icon::asset(path))
-                        .debug_selector(move || format!("tmux-sidebar-glyph-{index}"))
-                        .flex_none()
-                        .size(px(12.))
-                        .text_color(rgb(muted))
-                }),
-        )
-        .children(
-            row.icon
-                .filter(|_| !session && !heading && !window)
-                .map(|path| {
-                    let icon = bezel
-                        .icon_at(
-                            if tiled {
-                                TextStyle::Callout
-                            } else {
-                                TextStyle::Body
-                            },
-                            bezel_ui::icons::Icon::asset(path),
-                        )
-                        .flex_none()
-                        .when(tiled, |icon| icon.size(px(TILE_ICON)))
-                        .text_color(rgb(if row.selected { label } else { muted }));
-                    // A chat's mark wears the chat badge (#896).
-                    let icon = match row.chat && tiled {
-                        true => div()
-                            .debug_selector(move || format!("tmux-sidebar-chat-{index}"))
-                            .relative()
-                            .flex_none()
-                            .size(px(TILE_ICON))
-                            .child(icon)
-                            .child(
-                                crate::chat_kit::mark::chat_badge(TILE_ICON, bezel).debug_selector(
-                                    move || format!("tmux-sidebar-chat-badge-{index}"),
-                                ),
-                            )
-                            .into_any_element(),
-                        false => icon.into_any_element(),
-                    };
-                    if tiled {
-                        // A pane's or agent's kind sits on a small tile, as in
-                        // the mockup.
-                        div()
-                            .debug_selector(move || format!("tmux-sidebar-tile-{index}"))
-                            .flex_none()
-                            .size(px(TILE))
-                            .rounded(px(TILE_RADIUS))
-                            .border_1()
-                            .border_color(bezel.border)
-                            // Filled with the terminal's background, so the
-                            // tile reads as a small card on the plate (#746 v3).
-                            .bg(bezel.terminal_bg)
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(icon)
-                            .into_any_element()
-                    } else {
-                        icon
-                    }
-                }),
+            mark(index, row, bezel, if row.selected { label } else { muted }).or_else(|| {
+                (pane || window).then(|| div().flex_none().size(px(lattice::size::ICON)))
+            }),
         )
         .child(
             div()
@@ -354,25 +329,31 @@ pub(super) fn render_row(
                 .flex()
                 .flex_col()
                 .overflow_hidden()
-                .child(
-                    div()
-                        .min_w_0()
-                        .truncate()
-                        .child(crate::sidebar::label_text(&row.label))
-                        .children(row.aside.as_ref().map(|aside| {
-                            div()
-                                .flex_none()
-                                .font_weight(FontWeight::NORMAL)
-                                .child(format!(" · {aside}"))
-                        }))
-                        .when(row.aside.is_some(), |l| l.flex().flex_row())
-                        .children(crate::tmux_snapshot::design::ink_probe(move || {
-                            format!("sidebar-label-{index}")
-                        })),
-                )
+                .map(|l| match one_line {
+                    true => l.h_full().child(line.render().size_full()),
+                    false => l.child(faded(
+                        row.label.clone().into(),
+                        cover.clone(),
+                        div()
+                            .min_w_0()
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .child(crate::sidebar::label_text(&row.label))
+                            .children(row.aside.as_ref().map(|aside| {
+                                div()
+                                    .flex_none()
+                                    .font_weight(FontWeight::NORMAL)
+                                    .child(format!(" · {aside}"))
+                            }))
+                            .when(row.aside.is_some(), |l| l.flex().flex_row())
+                            .children(crate::tmux_snapshot::design::ink_probe(move || {
+                                format!("sidebar-label-{index}")
+                            })),
+                    )),
+                })
                 .children(row.summary.as_ref().filter(|_| !heading).map(|summary| {
                     div()
-                        .mt(px(3.))
+                        .mt(px(lattice::NUDGE))
                         .min_w_0()
                         .max_h(px(32.))
                         .overflow_hidden()
@@ -391,7 +372,7 @@ pub(super) fn render_row(
                         .truncate()
                         .text_style(TextStyle::Caption)
                         .line_height(phi())
-                        .mt(px(2.))
+                        .mt(px(lattice::NUDGE))
                         .text_color(rgb(muted))
                         .child(count.clone())
                         .children(crate::tmux_snapshot::design::ink_probe(move || {
@@ -405,12 +386,9 @@ pub(super) fn render_row(
                 .debug_selector(move || format!("tmux-sidebar-attention-{index}")),
         );
     }
-    match selection
-        .is_selected()
-        .then(|| crate::tmux_snapshot::design::selected_capsule(theme))
-    {
-        Some((fill, ring)) => element.bg(fill).shadow(ring),
-        None if row.target.is_some() => {
+    match selected {
+        true => element.bg(crate::tmux_snapshot::design::selected_fill(theme)),
+        false if row.target.is_some() => {
             element = element.cursor_pointer().bg(bezel_motion::hover_blend(
                 &fade,
                 bezel.ink(0.0),
@@ -421,6 +399,30 @@ pub(super) fn render_row(
                 .on_hover(bezel_motion::hover_listener(fade));
             element
         }
-        None => element,
+        false => element,
     }
 }
+
+/// The mark at a row's left edge: a project's favicon, or the row's icon.
+fn mark(index: usize, row: &Row, bezel: &bezel_theme::Theme, ink: u32) -> Option<Div> {
+    use bezel_ui::widgets::Icons as _;
+    let size = px(lattice::size::ICON);
+    let slot = div().flex_none().size(size);
+    if let Some(image) = row.favicon.clone() {
+        return Some(
+            slot.debug_selector(move || format!("tmux-sidebar-favicon-{index}"))
+                .child(img(image).size(size).rounded(px(FAVICON_RADIUS))),
+        );
+    }
+    let icon = bezel_ui::icons::Icon::asset(row.icon?);
+    Some(
+        slot.debug_selector(move || format!("tmux-sidebar-glyph-{index}"))
+            .child(
+                bezel
+                    .icon_at(bezel_theme::TextStyle::Body, icon)
+                    .size(size)
+                    .text_color(rgb(ink)),
+            ),
+    )
+}
+const FAVICON_RADIUS: f32 = 4.;

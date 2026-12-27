@@ -1,5 +1,5 @@
 //! #359 review (card 5): where the strip used to be, the sidebar's band and
-//! the 8 pt over the cards are the window's drag regions; the band's
+//! the page's top 6 pt are the window's drag regions; the band's
 //! controls are not. And the strip stays where the window draws its own
 //! caption buttons.
 use super::*;
@@ -33,7 +33,7 @@ fn presses_at(cx: &mut VisualTestContext, at: Point<Pixels>, clicks: usize) -> V
 }
 
 #[gpui::test]
-fn the_band_and_the_gutter_over_the_cards_move_and_zoom_the_window(cx: &mut TestAppContext) {
+fn the_band_and_the_top_of_the_page_move_and_zoom_the_window(cx: &mut TestAppContext) {
     let (sender, _receiver) = std::sync::mpsc::sync_channel(64);
     let (_view, cx) = cx.add_window_view(|_, cx| browser_fixture(cx, sender));
     cx.simulate_resize(size(px(1000.), px(700.)));
@@ -43,7 +43,15 @@ fn the_band_and_the_gutter_over_the_cards_move_and_zoom_the_window(cx: &mut Test
     let search = cx.debug_bounds("application-search").unwrap();
     // Between the toggle and search: the band itself.
     let band = point((toggle.right() + search.left()) / 2., toggle.center().y);
-    for (name, at) in [("grip", grip.center()), ("band", band)] {
+    // And round them: beside the lights, over the controls, at both ends.
+    let new = cx.debug_bounds("application-new-session").unwrap();
+    for (name, at) in [
+        ("grip", grip.center()),
+        ("band", band),
+        ("over the toggle", point(toggle.center().x, px(2.))),
+        ("left of the toggle", point(toggle.left() - px(3.), band.y)),
+        ("right of the controls", point(new.right() + px(2.), band.y)),
+    ] {
         assert_eq!(
             presses_at(cx, at, 1),
             [Press::Move],
@@ -56,8 +64,9 @@ fn the_band_and_the_gutter_over_the_cards_move_and_zoom_the_window(cx: &mut Test
         );
     }
     // The band's controls act, and never move the window.
-    assert!(presses_at(cx, toggle.center(), 1).is_empty());
+    // The toggle last: it hides the sidebar, and search moves.
     assert!(presses_at(cx, search.center(), 1).is_empty());
+    assert!(presses_at(cx, toggle.center(), 1).is_empty());
 }
 
 /// Owner, 11 Nov: with the sidebar hidden the strip is only the traffic
@@ -66,15 +75,16 @@ fn the_band_and_the_gutter_over_the_cards_move_and_zoom_the_window(cx: &mut Test
 /// the full strip's centre line.
 #[test]
 fn the_hidden_sidebar_strip_is_the_lights_row_on_macos() {
-    use crate::titlebar::{COMPACT_HEIGHT, HEIGHT, row_inset, strip_height};
+    use crate::titlebar::{CENTRE, COMPACT_HEIGHT, HEIGHT, row_inset, strip_height};
     assert_eq!(strip_height(true, false), COMPACT_HEIGHT);
     assert_eq!(strip_height(true, true), HEIGHT);
     assert_eq!(strip_height(false, false), HEIGHT);
     assert_eq!(strip_height(false, true), HEIGHT);
-    for height in [COMPACT_HEIGHT, HEIGHT] {
-        let inset = row_inset(height);
-        assert_eq!((inset + height) / 2., HEIGHT / 2., "{height}");
-    }
+    let inset = row_inset(COMPACT_HEIGHT);
+    assert_eq!((inset + COMPACT_HEIGHT) / 2., CENTRE);
+    // The full strip's row is 2 pt shorter at the bottom instead.
+    assert_eq!(row_inset(HEIGHT), 0.);
+    assert_eq!((HEIGHT - 2.) / 2., CENTRE);
 }
 
 #[gpui::test]
@@ -100,8 +110,7 @@ fn with_the_sidebar_hidden_the_strip_moves_the_window_and_its_controls_keep_thei
             [Press::DoubleClick],
             "{width}: a double-click is the system's"
         );
-        // No grip under the strip's controls: their lower part, which hangs
-        // into the gutter, still takes their presses (#369 review).
+        // No grip here: the strip itself moves the window.
         assert!(cx.debug_bounds("content-titlebar-grip").is_none());
         // Home's button joins the row only in a workspace; the others always.
         for (control, required) in [
@@ -110,14 +119,17 @@ fn with_the_sidebar_hidden_the_strip_moves_the_window_and_its_controls_keep_thei
             ("application-search", true),
             ("application-new-session", true),
         ] {
+            // The control before it may have shown the sidebar.
+            cx.update(|w, cx| {
+                view.update(cx, |v, _| v.sidebar_hidden = true);
+                w.draw(cx).clear(cx);
+            });
             let Some(b) = cx.debug_bounds(control) else {
                 assert!(!required, "{width}: {control} not drawn");
                 continue;
             };
-            assert!(
-                b.bottom() > strip.bottom(),
-                "{control} hangs into the gutter"
-            );
+            // Never over the page, whose top is the strip's end (#1028).
+            assert!(b.bottom() <= strip.bottom(), "{control} hangs over it");
             for y in [b.top() + px(1.), b.center().y, b.bottom() - px(1.)] {
                 // Each press is a click: start from the hidden sidebar again.
                 cx.update(|w, cx| {
@@ -131,9 +143,13 @@ fn with_the_sidebar_hidden_the_strip_moves_the_window_and_its_controls_keep_thei
                 );
             }
         }
-        // And the toggle acts from its bottom edge.
+        // And the toggle acts from its bottom edge, once the palette that the
+        // presses above opened is closed.
         cx.update(|w, cx| {
-            view.update(cx, |v, _| v.sidebar_hidden = true);
+            view.update(cx, |v, _| {
+                v.picker = None;
+                v.sidebar_hidden = true;
+            });
             w.draw(cx).clear(cx);
         });
         let toggle = cx.debug_bounds("sidebar-toggle").unwrap();

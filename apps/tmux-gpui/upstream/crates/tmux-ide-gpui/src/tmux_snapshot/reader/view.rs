@@ -25,7 +25,7 @@ use std::{
 };
 
 /// Side padding of the text column, and its widest measure.
-pub(super) const SIDE: f32 = 28.;
+const SIDE: f32 = crate::lattice::MARGIN;
 const COLUMN: f32 = 720.;
 /// How long "Updated just now" stays after a reload.
 pub(super) const UPDATED_FOR: Duration = Duration::from_secs(3);
@@ -302,11 +302,11 @@ impl Render for ReaderPane {
                 cx.notify();
             },
         );
-        let mut column = div().w_full().max_w(px(COLUMN)).py(px(SIDE * 0.75));
+        let mut column = div().w_full().max_w(px(COLUMN)).py(px(SIDE));
         if missing {
             column = column.child(
                 div()
-                    .pb_3()
+                    .pb(px(crate::lattice::INSET))
                     .text_color(palette.text_muted)
                     .child(format!("{} was removed or renamed.", published.name)),
             );
@@ -314,7 +314,7 @@ impl Render for ReaderPane {
         if published.lossy {
             column = column.child(
                 div()
-                    .pb_3()
+                    .pb(px(crate::lattice::INSET))
                     .text_color(palette.text_muted)
                     .child("Some bytes in this file are not UTF-8 and show as \u{fffd}."),
             );

@@ -9,18 +9,19 @@ fn narrow_headers_drop_the_splits_first_and_never_overlap_pane_cells() -> Result
         header.width = cols;
         let room = f32::from(cols) * 8.;
         let actions = action_width(&header, 8.);
-        // Split right, split down, zoom, close; then zoom and close; then none.
+        // Split right, split down, zoom, close; then zoom and close; then none:
+        // 24 pt buttons 2 apart, 6 from the card's edge (#1028).
         let expected = if room >= 240. {
-            4. * SLOT + ACTS_PAD
+            108.
         } else if room >= 160. {
-            2. * SLOT + ACTS_PAD
+            56.
         } else {
             0.
         };
         assert_eq!(actions, expected, "{cols} columns");
         assert!(actions <= room);
         for intent in BUTTONS {
-            let shown = actions >= slot(intent) * SLOT;
+            let shown = actions >= slots_width(slot(intent));
             assert_eq!(
                 shown,
                 match intent {

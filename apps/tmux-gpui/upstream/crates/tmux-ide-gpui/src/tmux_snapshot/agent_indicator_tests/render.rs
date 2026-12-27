@@ -280,7 +280,7 @@ fn hiding_the_sidebar_drops_its_spinners(cx: &mut TestAppContext) {
     cx.simulate_resize(size(px(1200.), px(700.)));
     cx.update(|window, cx| window.draw(cx).clear(cx));
     let slots = cx.update(|_, cx| slot_bounds(snapshot.read(cx)));
-    let width = px(crate::tmux_snapshot::browser_ui::SIDEBAR_WIDTH);
+    let width = px(crate::lattice::size::SIDEBAR);
     let in_sidebar = slots.iter().filter(|slot| slot.left() < width).count();
     assert!(in_sidebar >= 1, "control: the sidebar row spins: {slots:?}");
     cx.update(|window, cx| {

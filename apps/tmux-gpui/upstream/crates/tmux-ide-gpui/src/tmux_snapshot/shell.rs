@@ -98,25 +98,38 @@ pub(super) fn empty_pane(
 #[path = "shell_tests.rs"]
 mod tests;
 
-/// Insets keep native material visible while every terminal cell stays opaque.
-pub(super) const CONTENT_INSET: f32 = bezel_theme::Theme::CONTENT_INSET;
-pub(super) fn content_panel(canvas: u32, border: Hsla, is_home: bool) -> Stateful<Div> {
+/// The page Home and the panes are on (#1028): its own opaque shade, flush
+/// with the window's edges, so no frost shows through a terminal cell.
+/// Beside the sidebar its top-left corner is round.
+pub(super) fn content_panel(canvas: u32, beside_sidebar: bool) -> Stateful<Div> {
     div()
         .id("workspace-content")
         .debug_selector(|| "tmux-workspace-content".into())
         .size_full()
         .min_w_0()
         .min_h_0()
-        .when(is_home, |panel| {
-            panel
-                .rounded(px(bezel_theme::Theme::panel_radius()))
-                // The same 1 px border as the pane cards (#746).
-                .border_1()
-                .border_color(border)
-                .p(px(CONTENT_INSET / 2.))
-                .bg(rgb(canvas))
+        .bg(rgb(canvas))
+        // The clip is as round as the fill, for the panes' own fills.
+        .when(beside_sidebar, |panel| {
+            panel.rounded_tl(px(crate::lattice::size::CONTENT_RADIUS))
         })
         .overflow_hidden()
         .flex()
         .flex_col()
+}
+/// The page's hairline, laid over it so it takes no room: towards the
+/// sidebar and over the top. All round the page (`outline`) with Increase
+/// Contrast on.
+pub(super) fn content_line(line: Hsla, beside_sidebar: bool, outline: bool) -> Div {
+    div()
+        .debug_selector(|| "tmux-content-line".into())
+        .absolute()
+        .inset_0()
+        .when(beside_sidebar, |edge| {
+            edge.rounded_tl(px(crate::lattice::size::CONTENT_RADIUS))
+                .border_l_1()
+        })
+        .border_t_1()
+        .when(outline, |edge| edge.border_1())
+        .border_color(line)
 }

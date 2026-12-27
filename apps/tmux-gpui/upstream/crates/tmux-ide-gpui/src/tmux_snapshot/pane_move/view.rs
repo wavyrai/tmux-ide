@@ -498,7 +498,6 @@ fn placed(bounds: Bounds<Pixels>) -> Div {
         .top(bounds.origin.y)
         .w(bounds.size.width)
         .h(bounds.size.height)
-        .rounded(px(bezel_theme::Theme::panel_radius()))
 }
 
 fn chip(text: String, palette: &bezel_theme::Theme) -> AnyElement {
@@ -567,9 +566,9 @@ fn carried_card(
         .debug_selector(|| "pane-move-carried".into())
         .flex()
         .items_center()
-        .gap_2()
-        .px_2()
-        .py_1()
+        .gap(px(crate::lattice::GAP))
+        .px(px(crate::lattice::GAP))
+        .py(px(crate::lattice::TIGHT))
         .rounded(px(bezel_theme::Theme::control_radius()))
         .text_color(palette.text)
         .child(
@@ -615,9 +614,9 @@ fn toast_card(toast: &Toast, palette: &bezel_theme::Theme) -> AnyElement {
                     .aria_label(text.clone())
                     .flex()
                     .items_center()
-                    .gap_3()
-                    .px_3()
-                    .py_2()
+                    .gap(px(crate::lattice::INSET))
+                    .px(px(crate::lattice::INSET))
+                    .py(px(crate::lattice::GAP))
                     .rounded(px(bezel_theme::Theme::control_radius()))
                     .text_color(palette.text)
                     .child(text)

@@ -69,6 +69,16 @@ pub(in crate::tmux_snapshot) trait Panel {
     /// change that starts in the body (a click, a scroll, a key) notifies
     /// the body's entity instead.
     fn sync(&mut self, state: &browser::State, theme: &Theme, cx: &mut App) -> bool;
+    /// Whether surfaces have outlines (Increase Contrast). True when the body
+    /// must draw afresh for it.
+    fn outline(&mut self, _: bool, _: &mut App) -> bool {
+        false
+    }
+    /// Whether a picker, a menu or a dialog lies over the window's panes. True
+    /// when the body must draw afresh for it.
+    fn cover(&mut self, _: bool, _: &mut App) -> bool {
+        false
+    }
     /// The body: its own entity, drawn inside the host's opaque shell.
     fn body(&self) -> AnyView;
     /// The pane header's contents, in place of the default title.
@@ -140,19 +150,10 @@ impl Panels {
     }
 }
 
-/// The fill of `pane`'s card, as the terminal's card layer paints it: the
-/// focused fill for the selected pane, the resting fill for the others
-/// (#746 v3, focus by fill). A panel paints over its card with it (#925).
-pub(in crate::tmux_snapshot) fn card_fill(
-    pane: &str,
-    state: &browser::State,
-    theme: &Theme,
-) -> Hsla {
-    let fills = super::pane_cards::render::CardFills::of(theme);
-    match state.selected_pane.as_deref() == Some(pane) {
-        true => fills.focused,
-        false => fills.rest,
-    }
+/// What a panel paints over its pane's cells with (#925): the page's shade,
+/// which every pane has (#1028).
+pub(in crate::tmux_snapshot) fn card_fill(theme: &Theme) -> Hsla {
+    rgb(theme.background).into()
 }
 
 #[cfg(test)]
@@ -323,6 +324,20 @@ impl SnapshotView {
         self.panels.open.insert(pane.to_owned(), panel);
     }
 
+    /// Whether something the user opened lies over the panes. The machine
+    /// dialogs are modes of the picker. What's new is left out on purpose: its
+    /// card is on Home, where no pane shows, and it stays due until someone
+    /// closes it there. Counting it would stop every key from answering a
+    /// request until then.
+    fn panes_covered(&self) -> bool {
+        self.picker.is_some()
+            || self.pane_actions.is_some()
+            || self.pane_close.is_some()
+            || self.browser_address.is_some()
+            || self.new_session.is_some()
+            || self.about.is_some()
+    }
+
     /// Drops the panels no kind claims, and gives the others the latest
     /// publication. Returns the panes whose body must draw afresh.
     fn sync_panels(&mut self, window: &Window, cx: &mut Context<Self>) -> Vec<String> {
@@ -354,10 +369,14 @@ impl SnapshotView {
         for pane in gone {
             self.panels.open.remove(&pane);
         }
-        let theme = self.theme();
+        let (theme, outlines) = (self.theme(), self.outlines());
+        let covered = self.panes_covered();
         let mut fresh = Vec::new();
         for (pane, panel) in &mut self.panels.open {
-            if panel.sync(&self.browser_state, &theme, cx) {
+            if panel.outline(outlines, cx)
+                | panel.cover(covered, cx)
+                | panel.sync(&self.browser_state, &theme, cx)
+            {
                 fresh.push(pane.clone());
             }
         }
@@ -439,13 +458,13 @@ impl SnapshotView {
                 false => shell.w(rect.size.width),
             })
             .map(|shell| match place.bottom {
-                true => shell.bottom(px(super::pane_cards::V_PAD)),
+                true => shell.bottom(px(super::pane_cards::BOTTOM_PAD)),
                 false => shell.h(rect.size.height),
             })
             .overflow_hidden()
             .occlude()
             .bg({
-                let fill = card_fill(pane, &self.browser_state, &self.theme());
+                let fill = card_fill(&self.theme());
                 #[cfg(test)]
                 SHELL_FILLS.with(|fills| fills.borrow_mut().insert(pane.to_owned(), fill));
                 fill

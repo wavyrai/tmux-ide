@@ -98,7 +98,7 @@ impl Render for Gallery {
         };
         div()
             .size_full()
-            .p(px(8.))
+            .p(px(crate::lattice::GAP))
             .bg(theme.surface)
             .text_font(&font)
             .text_size(px(13.))
@@ -121,7 +121,7 @@ fn working(theme: &Theme) -> AnyElement {
     div()
         .flex()
         .items_center()
-        .gap(px(5.))
+        .gap(px(crate::lattice::SNUG))
         .text_size(px(12.))
         .text_color(theme.text_muted)
         .child(style::spinner(theme))
@@ -137,10 +137,10 @@ fn marks(theme: &Theme) -> AnyElement {
     let row = |glyph: AnyElement, label: &str, state: AnyElement, selected: bool| {
         div()
             .h(px(30.))
-            .px(px(8.))
+            .px(px(crate::lattice::GAP))
             .flex()
             .items_center()
-            .gap(px(8.))
+            .gap(px(crate::lattice::GAP))
             .rounded(px(7.))
             .when(selected, |r| r.bg(theme.element_active))
             .text_color(theme.text)
@@ -173,10 +173,10 @@ fn marks(theme: &Theme) -> AnyElement {
     let chip = |glyph: AnyElement, label: &str, state: AnyElement, attention: bool| {
         div()
             .h(px(24.))
-            .px(px(8.))
+            .px(px(crate::lattice::GAP))
             .flex()
             .items_center()
-            .gap(px(6.))
+            .gap(px(crate::lattice::SNUG))
             .rounded_full()
             .text_size(px(12.))
             .map(|c| match attention {
@@ -189,15 +189,15 @@ fn marks(theme: &Theme) -> AnyElement {
     };
     let heading = |text: &str| {
         div()
-            .mt(px(14.))
-            .mb(px(4.))
+            .mt(px(crate::lattice::BLOCK))
+            .mb(px(crate::lattice::TIGHT))
             .text_size(px(12.))
             .text_color(theme.text_muted)
             .child(text.to_owned())
     };
     div()
         .size_full()
-        .p(px(24.))
+        .p(px(crate::lattice::MARGIN))
         .flex()
         .flex_col()
         .child(heading("Sidebar"))
@@ -206,7 +206,7 @@ fn marks(theme: &Theme) -> AnyElement {
                 .w(px(260.))
                 .flex()
                 .flex_col()
-                .gap(px(1.))
+                .gap(px(crate::lattice::NUDGE))
                 .child(row(
                     mark::chat_mark(&claude, 10., theme).into_any_element(),
                     "Fix flaky reconnect test",
@@ -243,7 +243,7 @@ fn marks(theme: &Theme) -> AnyElement {
             div()
                 .flex()
                 .flex_wrap()
-                .gap(px(6.))
+                .gap(px(crate::lattice::SNUG))
                 .child(chip(
                     mark::chat_mark(&claude, 11., theme).into_any_element(),
                     "Claude Code",
@@ -271,16 +271,16 @@ fn marks(theme: &Theme) -> AnyElement {
         )
         .child(
             div()
-                .mt(px(22.))
+                .mt(px(crate::lattice::MARGIN))
                 .flex()
-                .gap(px(18.))
+                .gap(px(crate::lattice::BLOCK))
                 .text_size(px(11.5))
                 .text_color(theme.text_muted)
                 .child(
                     div()
                         .flex()
                         .items_center()
-                        .gap(px(10.))
+                        .gap(px(crate::lattice::INSET))
                         .child(mark::chat_mark(&claude, 11., theme))
                         .child("Chat pane (native chat)"),
                 )
@@ -288,7 +288,7 @@ fn marks(theme: &Theme) -> AnyElement {
                     div()
                         .flex()
                         .items_center()
-                        .gap(px(6.))
+                        .gap(px(crate::lattice::SNUG))
                         .child(mark::agent_mark(&claude, 11., theme.text_muted))
                         .child(mark::agent_mark(&codex, 12., theme.text_muted))
                         .child("Agent in a terminal pane"),

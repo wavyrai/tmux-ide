@@ -68,6 +68,17 @@ pub(super) enum Found {
     Unreadable,
 }
 
+/// The guide's page as last drawn.
+#[derive(Default)]
+pub(super) struct GuidePage {
+    /// Where the step's content is scrolled to; the footer stays put.
+    pub scroll: ScrollHandle,
+    /// The keyboard moved: the page scrolls to where it went.
+    pub reveal: std::rc::Rc<std::cell::Cell<bool>>,
+    /// The theme tiles whose name is cut off, which show it in a tooltip.
+    pub cut_names: std::rc::Rc<std::cell::RefCell<std::collections::BTreeSet<usize>>>,
+}
+
 /// What the app remembers, and the welcome's state for this run.
 #[derive(Default)]
 pub(super) struct State {

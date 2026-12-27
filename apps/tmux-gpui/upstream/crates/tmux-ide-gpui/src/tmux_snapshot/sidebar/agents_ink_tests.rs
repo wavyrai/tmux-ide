@@ -1,11 +1,11 @@
-//! Project headings and pane rows (#746) in the row ink, on the frosted sidebar.
-use super::super::text_role_tests::{catalog, plates, worst};
+//! Project headings and pane rows (#746) on the frosted sidebar.
+use super::super::text_role_tests::{catalog, plates, selected_plates, worst};
 use super::*;
 use crate::tmux_snapshot::design::{InkProbes, row_ink};
 use gpui::Hsla;
 
-/// A heading is set in the row caption ink and a pane row in the row label
-/// ink, each at 4.5:1 on the sidebar and under its washes, in every catalog
+/// A project's heading and a pane row are set in the row label ink (#1028),
+/// at 4.5:1 on the sidebar and under its washes, in every catalog
 /// variant.
 #[gpui::test]
 fn headings_and_pane_rows_read_on_the_frosted_sidebar(cx: &mut TestAppContext) {
@@ -19,18 +19,22 @@ fn headings_and_pane_rows_read_on_the_frosted_sidebar(cx: &mut TestAppContext) {
             view.browser_state.appearance = Some(appearance)
         });
         cx.update(|window, cx| window.draw(cx).clear(cx));
-        let (label, muted) = row_ink(&theme);
-        let plates = plates(&theme, true);
+        let (label, _) = row_ink(&theme);
+        let (chosen, _) = crate::tmux_snapshot::ink::selected(&theme);
+        let (resting, selected) = (plates(&theme, true), selected_plates(&theme));
         let probes = cx.update(|_, cx| cx.global::<InkProbes>().0.clone());
-        // Row 0 is the open session's heading, row 1 its pane.
-        for (key, ink) in [("sidebar-label-0", muted), ("sidebar-label-1", label)] {
+        // Row 0 is the open session's heading, row 1 its selected pane.
+        for (key, ink, plates) in [
+            ("sidebar-label-0", label, &resting),
+            ("sidebar-label-1", chosen, &selected),
+        ] {
             let ink: Hsla = rgb(ink).into();
             let painted = probes.get(key).copied();
             if painted != Some(ink) {
                 failures.push(format!("{name}: {key} painted {painted:?}, not {ink:?}"));
                 continue;
             }
-            let ratio = worst(ink, &plates);
+            let ratio = worst(ink, plates);
             if ratio < 4.5 {
                 failures.push(format!("{name}: {key} is {ratio:.2}:1"));
             }
@@ -39,8 +43,7 @@ fn headings_and_pane_rows_read_on_the_frosted_sidebar(cx: &mut TestAppContext) {
     assert!(failures.is_empty(), "{failures:#?}");
 }
 
-/// A heading is a Subheadline line and a pane row a Callout line on a 20pt
-/// kind tile, so the open project reads as a group of panes.
+/// A heading and a pane row are one Body line, their text on one edge (#1028).
 #[gpui::test]
 fn headings_and_pane_rows_sit_on_the_ladder(cx: &mut TestAppContext) {
     let (sender, _receiver) = mpsc::sync_channel(64);
@@ -49,11 +52,10 @@ fn headings_and_pane_rows_sit_on_the_ladder(cx: &mut TestAppContext) {
     let heading = cx.debug_bounds("tmux-sidebar-label-0").unwrap();
     let pane = cx.debug_bounds("tmux-sidebar-label-1").unwrap();
     let row = cx.debug_bounds("tmux-sidebar-pane:pane-a").unwrap();
-    use bezel_theme::TextStyle;
-    assert!(heading.size.height < pane.size.height);
-    assert!(TextStyle::Subheadline.size() < TextStyle::Callout.size());
-    // The tile and the row's padding: 20pt plus 5pt above and below.
-    assert!(row.size.height >= px(30.), "{row:?}");
+    assert_eq!(heading.left(), pane.left());
+    assert_eq!(heading.left(), px(40.));
+    assert_eq!(heading.size.height, pane.size.height);
+    assert_eq!(row.size.height, px(30.), "{row:?}");
     assert!(heading.bottom() <= row.top());
 }
 
@@ -84,7 +86,8 @@ fn state_glyphs_read_on_the_frosted_sidebar(cx: &mut TestAppContext) {
     cx.simulate_resize(size(px(640.), px(400.)));
     let (mut failures, mut raw_misses) = (Vec::new(), 0);
     for (name, appearance) in catalog() {
-        let plates = plates(&appearance.native(), true);
+        let mut plates = plates(&appearance.native(), true);
+        plates.extend(selected_plates(&appearance.native()));
         for (status, available) in states {
             // What the sidebar paints, at the app's Standard contrast.
             view.update(cx, |view, _| {

@@ -175,6 +175,7 @@ impl SnapshotView {
         let controls = self.home_filter.as_ref();
         let slots = &self.agent_animation;
         Inputs {
+            width: self.home_width(window).to_bits(),
             catalog: digest(&|hash| {
                 if let Some(fleet) = &state.fleet {
                     fleet_hash(fleet, hash);
@@ -276,6 +277,8 @@ impl SnapshotView {
 /// What the session table's render reads. Its hash is the key.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(in crate::tmux_snapshot) struct Inputs {
+    /// Home's width, which decides the columns shown (`tracks`).
+    pub width: u32,
     /// The fleet catalog: machines, servers, sessions and preferences.
     pub catalog: u64,
     /// The words each session's "last active" shows now.

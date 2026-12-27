@@ -52,7 +52,7 @@ pub(super) fn catalog() -> Vec<(String, Appearance)> {
 
 /// The frosted sidebar under text: the opaque surface and, where Bezel
 /// frosts (dark), the frost over a white and over a black desktop; with
-/// `washes`, also a row's selected and hover fills on each.
+/// `washes`, also a row's hover fill on each.
 pub(super) fn plates(theme: &Theme, washes: bool) -> Vec<Hsla> {
     let bezel = palette(theme);
     let mut bare = vec![Hsla::from(rgb(theme.surface))];
@@ -65,8 +65,7 @@ pub(super) fn plates(theme: &Theme, washes: bool) -> Vec<Hsla> {
             ));
         }
     }
-    let mut plates: Vec<Hsla> = bare
-        .into_iter()
+    bare.into_iter()
         .flat_map(|plate| {
             let mut under = vec![plate];
             if washes {
@@ -74,12 +73,16 @@ pub(super) fn plates(theme: &Theme, washes: bool) -> Vec<Hsla> {
             }
             under
         })
-        .collect();
-    // The selected row is the opaque capsule (#746 v3), whatever the frost.
-    if washes {
-        plates.push(crate::tmux_snapshot::design::selected_capsule(theme).0);
-    }
-    plates
+        .collect()
+}
+
+/// The selected row's fill on each of [`plates`].
+pub(super) fn selected_plates(theme: &Theme) -> Vec<Hsla> {
+    let fill = crate::tmux_snapshot::design::selected_fill(theme);
+    plates(theme, false)
+        .into_iter()
+        .map(|plate| bezel_theme::flatten(fill, plate))
+        .collect()
 }
 
 /// The lowest contrast `text` reaches on `plates`.
@@ -103,7 +106,6 @@ fn row(session: bool, count: bool, summary: Option<&str>) -> Row {
                 id: "p".into(),
             }
         }),
-        depth: u8::from(!session),
         icon: (!session).then_some("icons/terminal.svg"),
         summary: summary.map(Into::into),
         ..Row::default()
@@ -138,7 +140,7 @@ impl Render for Rows {
             rows()
                 .iter()
                 .enumerate()
-                .map(|(index, row)| render_row(index, row, &self.0, &bezel, painter, true)),
+                .map(|(index, row)| render_row(index, row, &self.0, &bezel, painter)),
         )
     }
 }
@@ -147,8 +149,8 @@ fn height(cx: &mut VisualTestContext, selector: String) -> f32 {
     f32::from(cx.debug_bounds(selector.leak()).unwrap().size.height)
 }
 
-/// The ladder's sizes are the rows' old ones at the default text size, and
-/// the rows keep their leading, so nothing in the sidebar moves: a session
+/// A one-line row is 30 pt (#1028), a taller one its lines and 4 pt above and
+/// below: a session
 /// row with its count, without it, a fleet row with its icon, with a count,
 /// and a session under a one- and a two-line activity summary.
 #[gpui::test]
@@ -158,19 +160,11 @@ fn row_geometry_holds_at_the_default_text_size(cx: &mut TestAppContext) {
     let rows: Vec<f32> = (0..6)
         .map(|index| height(cx, format!("tmux-sidebar-row-{index}")))
         .collect();
-    assert_eq!(rows, [47.5, 29.5, 24.0, 42.0, 48.5, 64.5]);
-    let labels: Vec<f32> = (0..6)
-        .map(|index| height(cx, format!("tmux-sidebar-label-{index}")))
-        .collect();
-    assert_eq!(labels, [37.5, 19.5, 18.0, 36.0, 38.5, 54.5]);
-    // A fleet row's label starts after its inset, its icon and the gap: the
-    // icon is the ladder's body glyph.
+    assert_eq!(rows, [45.5, 30.0, 30.0, 44.0, 45.5, 61.5]);
+    // A row's label starts after its padding, its icon and the gap.
     let row = cx.debug_bounds("tmux-sidebar-row-2").unwrap();
     let label = cx.debug_bounds("tmux-sidebar-label-2").unwrap();
-    assert_eq!(
-        label.left() - row.left(),
-        px(bezel_theme::Theme::SPACE + 6. + bezel_theme::TextStyle::Body.painted() + 6.)
-    );
+    assert_eq!(label.left() - row.left(), px(8. + 16. + 8.));
 }
 
 /// Each text role a row paints (label, count, activity summary) is the row
@@ -185,26 +179,32 @@ fn every_row_text_role_reads_on_the_frosted_sidebar(cx: &mut TestAppContext) {
         let theme = appearance.native();
         view.update(cx, |view, _| view.0 = theme.clone());
         cx.update(|window, cx| window.draw(cx).clear(cx));
-        let (label, muted) = row_ink(&theme);
+        let (_, muted) = row_ink(&theme);
+        let (label, caption) = crate::tmux_snapshot::ink::selected(&theme);
         // #746 v3: an unselected row (0) takes the middle label ink, the
         // selected one (6) the full text.
         let middle = crate::tmux_snapshot::design::row_label(&theme);
-        let plates = plates(&theme, true);
+        let (resting, selected) = (plates(&theme, true), selected_plates(&theme));
         let probes = cx.update(|_, cx| cx.global::<InkProbes>().0.clone());
         for (key, ink) in [
             ("sidebar-label-0", middle),
             ("sidebar-label-6", label),
             ("sidebar-count-0", muted),
-            ("sidebar-count-6", muted),
+            ("sidebar-count-6", caption),
             ("sidebar-summary-4", muted),
-            ("sidebar-summary-6", muted),
+            ("sidebar-summary-6", caption),
         ] {
             let painted = probes.get(key).copied();
             if painted != Some(rgb(ink).into()) {
                 failures.push(format!("{name}: {key} painted {painted:?}"));
                 continue;
             }
-            let ratio = worst(rgb(ink).into(), &plates);
+            let plates = if key.ends_with('6') {
+                &selected
+            } else {
+                &resting
+            };
+            let ratio = worst(rgb(ink).into(), plates);
             if ratio < 4.5 {
                 failures.push(format!("{name}: {key} is {ratio:.2}:1"));
             }

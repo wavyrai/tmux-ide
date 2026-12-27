@@ -29,6 +29,7 @@ mod connection;
 mod controls;
 mod copy;
 mod cursor_motion;
+mod cut;
 mod decode;
 pub(crate) mod design;
 mod developer_mode;
@@ -36,12 +37,13 @@ mod diagnostics;
 mod direct_projection;
 mod display_frame;
 mod divider;
+mod faded;
 mod geometry;
 mod glass_ink;
 mod hit_regions;
 mod home;
 mod images_lost_notice;
-mod ink;
+pub(crate) mod ink;
 mod input_gate;
 mod kbd;
 mod keymap;
@@ -391,6 +393,7 @@ fn show_owned(
                         pane_actions: None,
                         pane_close: None,
                         welcome: Default::default(),
+                        guide_page: Default::default(),
                         browser_address: None,
                         about: None,
                         new_session: None,
@@ -401,6 +404,7 @@ fn show_owned(
                         home_fleet: Default::default(),
                         sidebar_hidden: false,
                         sidebar_keyboard: Default::default(),
+                        sidebar_resize: Default::default(),
                         developer_mode: Default::default(),
                         cursor_motion: Default::default(),
                         new_pane: Default::default(),
@@ -431,6 +435,7 @@ fn show_owned(
                         browser_commands: browser.map(|b| b.commands),
                     };
                     view.launch_terminal_fonts(window, cx);
+                    view.load_sidebar_width();
                     view.load_developer_mode(cx);
                     view.load_welcome(cx);
                     view.follow_system(cx);
@@ -499,6 +504,7 @@ struct SnapshotView {
     pane_close: Option<pane_close::Card>,
     /// First run and What's new (onboarding A1, A5).
     welcome: welcome::State,
+    guide_page: welcome::GuidePage,
     browser_address: Option<browser_toolbar::Address>,
     about: Option<about::About>,
     new_session: Option<new_session::Dialog>,
@@ -510,6 +516,7 @@ struct SnapshotView {
     home_fleet: home::fleet_view::Cache,
     sidebar_hidden: bool,
     sidebar_keyboard: browser_ui::SidebarKeyboard,
+    sidebar_resize: browser_ui::sidebar::resize::Resize,
     developer_mode: developer_mode::Settings,
     cursor_motion: cursor_motion::Setting,
     new_pane: new_pane::NewPanes,
@@ -560,6 +567,10 @@ impl SnapshotView {
             self.cancel_palette();
             if self.attention_picker_open() {
                 self.picker = None;
+            }
+            // The mouse-up may go to another window.
+            if self.sidebar_resize.dragging() {
+                self.release_sidebar_edge(cx);
             }
         }
         self.divider = None;

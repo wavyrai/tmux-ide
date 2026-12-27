@@ -417,7 +417,7 @@ impl SnapshotView {
         let mut row = div()
             .flex()
             .items_center()
-            .gap_1()
+            .gap(px(crate::lattice::TIGHT))
             .flex_1()
             .min_w_0()
             .child(
@@ -442,10 +442,11 @@ impl SnapshotView {
                 .child(
                     palette
                         .ghost(SharedString::from(format!("port-forward-stop-{remote}")))
+                        .rounded(px(crate::lattice::size::PILL))
                         .role(Role::Button)
                         .aria_label(format!("Stop forward {text}"))
                         .debug_selector(move || format!("port-forward-stop:{remote}"))
-                        .px(px(bezel_theme::Theme::SPACE / 2.))
+                        .px(px(crate::lattice::TIGHT))
                         .text_color(ink.muted)
                         .child("×")
                         .on_click(cx.listener(move |view, _, _, cx| {

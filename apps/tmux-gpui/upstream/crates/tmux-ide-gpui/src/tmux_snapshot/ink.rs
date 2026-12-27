@@ -1,8 +1,8 @@
 //! The chrome's three inks (#746 v3), per theme: text, label and muted, each
 //! the theme's own ink laid on the plate at an alpha, so they keep its hue.
 //! Every tier reads at 4.6:1 on every surface it can be drawn on: the plate
-//! (frosted over each desktop it is checked on), a hovered row, the selected
-//! capsule, and the focused and unfocused cards.
+//! (frosted over each desktop it is checked on), a hovered row
+//! and the page. A selected row has its own two ([`selected`]).
 use crate::config::Theme;
 use gpui::{Hsla, Rgba, rgb};
 
@@ -33,7 +33,7 @@ fn pack(c: Hsla) -> u32 {
 
 /// What the chrome's frost and inks depend on, and nothing else: the
 /// background, ink and surface, the sidebar override, the contrast setting
-/// and the 16 ANSI colours (the unfocused card's check). Twenty-one words,
+/// and the 16 ANSI colours. Twenty-one words,
 /// copied and compared instead of a whole Theme with its 256-colour palette
 /// on every palette() call.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -78,9 +78,8 @@ pub(crate) fn surfaces(theme: &Theme) -> Vec<u32> {
 
 /// [`surfaces`] at a given frost (`None`: opaque).
 fn surfaces_at(theme: &Theme, frost: Option<f32>) -> Vec<u32> {
-    let (focused, rest) = super::surfaces::card_fills(theme);
     let mut all = super::design::row_plates_at(theme, frost);
-    all.extend([pack(focused), pack(rest)]);
+    all.push(theme.background);
     all
 }
 
@@ -143,6 +142,16 @@ pub(crate) fn tiers_at(theme: &Theme, frost: Option<f32>) -> Tiers {
         c.push((key, tiers));
     });
     tiers
+}
+
+/// A selected row's text and its small text, on the selected fill: the text
+/// and label tiers (muted is too quiet for the wash), moved only as far as a
+/// theme with fewer tiers needs to read there.
+pub(crate) fn selected(theme: &Theme) -> (u32, u32) {
+    let tiers = tiers(theme);
+    let plates = super::design::selected_plates(theme);
+    let read = |ink| crate::contrast::ink(ink, &plates, TARGET);
+    (read(tiers.text), read(tiers.label))
 }
 
 #[cfg(test)]

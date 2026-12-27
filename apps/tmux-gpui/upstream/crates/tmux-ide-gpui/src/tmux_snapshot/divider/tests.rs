@@ -701,16 +701,17 @@ fn painted_cards_fill_the_canvas_edges_and_follow_a_divider_preview(cx: &mut Tes
     cx.simulate_mouse_up(moved, MouseButton::Left, Modifiers::default());
 }
 
+/// Two panes meet at one 1 pt line, and the strip that takes a press is wider
+/// (#1028). The line is held in its stronger ink while its divider moves; with
+/// more contrast each pane has an outline instead.
 #[gpui::test]
-fn the_focused_card_keeps_the_terminal_background_and_the_others_step_back(
-    cx: &mut TestAppContext,
-) {
-    use crate::tmux_snapshot::pane_cards::render::painted;
+fn panes_meet_at_one_line_that_takes_a_wider_press(cx: &mut TestAppContext) {
+    use crate::tmux_snapshot::pane_cards::render::{Lines, painted};
     let (sender, _receiver) = mpsc::sync_channel(64);
     let (view, cx) = cx.add_window_view(|window, cx| {
         let mut view = make_view(window, cx, sender);
         view.browser_state = state(Axis::Cols);
-        view.browser_state.selected_pane = Some("b".into());
+        view.browser_state.resize_gesture_supported = true;
         view.frame = view.browser_state.frame.clone();
         view.painted_frame = view.frame.clone();
         view
@@ -718,14 +719,50 @@ fn the_focused_card_keeps_the_terminal_background_and_the_others_step_back(
     cx.simulate_resize(size(px(900.), px(600.)));
     cx.update(|window, cx| window.draw(cx).clear(cx));
     cx.update(|window, cx| window.draw(cx).clear(cx));
-    let theme = view.read_with(cx, |v, _| v.theme());
-    let fills: std::collections::BTreeMap<_, _> = painted::fills().into_iter().collect();
-    // #746 v3, focus by fill: the focused card on the terminal's background,
-    // the other a step toward the ink.
-    assert_eq!(fills["b"], rgb(theme.background).into());
-    let rest = crate::tmux_snapshot::surfaces::unfocused_fill(&theme).unwrap();
-    assert_eq!(fills["a"], rgb(rest).into());
-    assert_ne!(fills["a"], fills["b"]);
+    let cards = painted::cards();
+    let card = |id: &str| cards.iter().find(|(card, _)| card == id).unwrap().1;
+    let (a, b) = (card("a"), card("b"));
+    let near = |x: Pixels, y: f32| (f32::from(x) - y).abs() < 0.01;
+    assert!(near(b.left() - a.right(), 1.), "{a:?} {b:?}");
+    let [line] = painted::lines()[..] else {
+        panic!("one line between two panes");
+    };
+    assert!(near(line.size.width, 1.), "{line:?}");
+    assert_eq!(
+        (line.right(), line.top(), line.bottom()),
+        (b.left(), b.top(), b.bottom())
+    );
+    let grab = cx.debug_bounds("pane-card-line-rest").unwrap();
+    assert!(
+        (grab.center().x - line.center().x).abs() <= px(0.5),
+        "{grab:?} {line:?}"
+    );
+    const { assert!(crate::lattice::size::DIVIDER_GRAB >= 9.) };
+    // The stronger line stands out from the one at rest in either appearance.
+    view.read_with(cx, |v, _| {
+        let palette = crate::tmux_snapshot::design::palette(&v.theme());
+        let lines = Lines::of(&v.theme(), &palette);
+        let ratio = |ink| bezel_theme::contrast_ratio(ink, palette.terminal_bg);
+        assert!(ratio(lines.strong) > ratio(lines.rest));
+        assert_eq!(lines.rest.a, 1.);
+    });
+    // 4 pt beside the line still takes the press.
+    let row = view.read_with(cx, |v, _| v.test_cell_point(5.5, 2.)).y;
+    let press = point(line.center().x + px(4.), row);
+    cx.simulate_mouse_down(press, MouseButton::Left, Modifiers::default());
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(view.read_with(cx, |v, _| v.divider.is_some()));
+    assert!(cx.debug_bounds("pane-card-line-held").is_some());
+    cx.simulate_mouse_up(press, MouseButton::Left, Modifiers::default());
+    view.update(cx, |v, cx| {
+        assert!(!v.outlines());
+        v.chrome.force_contrast(true);
+        assert!(v.outlines());
+        cx.notify();
+    });
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(painted::lines().is_empty(), "outlines, not lines between");
+    assert_eq!(painted::cards().len(), 2);
 }
 
 /// A divider drag in progress rules out a pane drag from a header press
@@ -848,5 +885,80 @@ fn reader_panes_follow_a_divider_preview(cx: &mut TestAppContext) {
             near(reader_b.right(), b.right() - px(PAD)),
             "step {step}: {reader_b:?} in {b:?}"
         );
+    }
+}
+
+/// A held divider ends however its mouse-up is lost, so tmux still hears of
+/// the window's size (#1028).
+#[gpui::test]
+fn a_divider_drag_never_outlives_its_button(cx: &mut TestAppContext) {
+    #[derive(Clone, Copy, Debug)]
+    enum Lost {
+        Focus,
+        Home,
+        Session,
+        SidebarHidden,
+        WindowResized,
+        OverSidebar,
+        OutsideWindow,
+    }
+    for gesture in [false, true] {
+        for lost in [
+            Lost::Focus,
+            Lost::Home,
+            Lost::Session,
+            Lost::SidebarHidden,
+            Lost::WindowResized,
+            Lost::OverSidebar,
+            Lost::OutsideWindow,
+        ] {
+            let (sender, _receiver) = mpsc::sync_channel(64);
+            let (view, cx) = cx.add_window_view(|window, cx| {
+                let mut view = make_view(window, cx, sender);
+                view.browser_state = state(Axis::Cols);
+                view.browser_state.resize_gesture_supported = gesture;
+                view.frame = view.browser_state.frame.clone();
+                view.painted_frame = view.frame.clone();
+                view
+            });
+            cx.simulate_resize(size(px(900.), px(600.)));
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            let start = view.read_with(cx, |v, _| v.test_cell_point(5.5, 2.));
+            cx.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
+            cx.simulate_mouse_move(
+                start + point(px(20.), px(0.)),
+                Some(MouseButton::Left),
+                Modifiers::default(),
+            );
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            let held = |cx: &mut VisualTestContext| view.read_with(cx, |v, _| v.divider.is_some());
+            assert!(held(cx), "{lost:?}");
+            let mut release = start;
+            // Whether it ends at once, with the button still down.
+            let at_once = matches!(lost, Lost::Focus | Lost::Home | Lost::Session);
+            match lost {
+                // What the window's activation observer calls.
+                Lost::Focus => view.update(cx, |view, cx| view.activation_changed(false, cx)),
+                Lost::Home | Lost::Session => cx.update(|window, cx| {
+                    use crate::tmux_snapshot::browser_ui::Selection;
+                    let to = match lost {
+                        Lost::Home => Selection::Home,
+                        _ => Selection::Session("session-b".into()),
+                    };
+                    view.update(cx, |view, cx| view.select(to, window, cx));
+                }),
+                Lost::SidebarHidden => cx.simulate_keystrokes("f10"),
+                Lost::WindowResized => cx.simulate_resize(size(px(700.), px(500.))),
+                Lost::OverSidebar => release = point(px(40.), px(300.)),
+                Lost::OutsideWindow => release = point(px(-50.), px(900.)),
+            }
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            if at_once {
+                assert!(!held(cx), "{lost:?}, still held");
+            }
+            cx.simulate_mouse_up(release, MouseButton::Left, Modifiers::default());
+            assert!(!held(cx), "{lost:?}, gesture {gesture}");
+        }
     }
 }

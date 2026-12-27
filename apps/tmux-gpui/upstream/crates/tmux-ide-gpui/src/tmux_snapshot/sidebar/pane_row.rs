@@ -1,7 +1,21 @@
-//! A pane row's trailing parts (#746): the agent's state, a … button on hover,
-//! and the pane menu on right-click.
+//! A pane row's trailing parts (#746): the agent's state, a … button in its
+//! place under the pointer or the keyboard (#1028), and the pane menu on
+//! right-click.
 use super::*;
 use crate::tmux_snapshot::SnapshotView;
+
+/// The … button's size.
+const MORE: f32 = 20.;
+/// Its room at the row's end: a title fades out before it while it shows.
+pub(super) const MORE_ROOM: f32 = MORE + lattice::GAP;
+
+/// How a pane row stands: what its … button is drawn over, and whether the
+/// keyboard is on it.
+#[derive(Clone, Copy, Default)]
+pub(in crate::tmux_snapshot) struct Look {
+    pub selected: bool,
+    pub focused: bool,
+}
 
 impl SnapshotView {
     pub(in crate::tmux_snapshot) fn sidebar_pane_row(
@@ -9,6 +23,7 @@ impl SnapshotView {
         element: Stateful<Div>,
         index: usize,
         pane: &str,
+        look: Look,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let state =
@@ -20,12 +35,36 @@ impl SnapshotView {
                     self.agent_last_known(agent),
                 )
             });
-        let more = self.pane_row_more(index, pane, cx);
+        // Hidden, not faded: a hidden spinner reserves no slot, so none turns
+        // under the button.
+        let state = state.map(|state| {
+            div()
+                .debug_selector(move || format!("tmux-sidebar-pane-state-{index}"))
+                .flex_none()
+                .map(|slot| match look.focused {
+                    true => slot.invisible(),
+                    false => slot.group_hover("session-sidebar-row", |s| s.invisible()),
+                })
+                .child(state)
+        });
+        let more = self.pane_row_more(index, pane, look, cx);
         let id = pane.to_owned();
         element
             .debug_selector(move || format!("tmux-sidebar-pane:{id}"))
             .children(state)
-            .child(more)
+            // Over the row, at the state's right edge: it takes no room from
+            // the title, and nothing moves when it shows. It has no plate: a
+            // title that reaches it fades out before it (`faded::Cover`).
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .right(px(lattice::GAP))
+                    .flex()
+                    .items_center()
+                    .child(more),
+            )
             .on_mouse_down(MouseButton::Right, menu(pane.to_owned(), cx))
     }
 
@@ -35,11 +74,16 @@ impl SnapshotView {
         &self,
         index: usize,
         pane: &str,
+        look: Look,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let bezel = crate::tmux_snapshot::design::palette(&self.theme());
+        let theme = self.theme();
+        let (_, muted) = match look.selected {
+            true => crate::tmux_snapshot::ink::selected(&theme),
+            false => crate::tmux_snapshot::design::row_ink(&theme),
+        };
+        let bezel = crate::tmux_snapshot::design::palette(&theme);
         let hover = bezel.element_hover;
-        let (_, muted) = crate::tmux_snapshot::design::row_ink(&self.theme());
         use bezel_ui::widgets::Buttons as _;
         div()
             .id(("sidebar-pane-menu", index))
@@ -47,7 +91,8 @@ impl SnapshotView {
             .role(Role::Button)
             .aria_label("Pane actions")
             .flex_none()
-            .when(!self.sidebar_keyboard.active, |d| {
+            .rounded(px(lattice::size::PILL))
+            .when(!look.focused, |d| {
                 d.opacity(0.)
                     .group_hover("session-sidebar-row", |s| s.opacity(1.))
             })
@@ -57,11 +102,11 @@ impl SnapshotView {
                         bezel_ui::icons::Icon::asset("icons/more.svg"),
                         rgb(muted).into(),
                     )
-                    .rounded(px(bezel_theme::Theme::control_radius()))
-                    // Bezel's square is a 24pt control; this one sits in
-                    // a 30pt row beside the 20pt kind tile.
+                    .rounded(px(lattice::size::PILL))
+                    // Bezel's square is a 24 pt control; this one leaves a
+                    // 30 pt row some air.
                     .min_h_0()
-                    .size(px(20.))
+                    .size(px(MORE))
                     .hover(move |s| s.bg(hover)),
             )
             .on_mouse_down(MouseButton::Left, menu(pane.to_owned(), cx))
@@ -91,12 +136,16 @@ fn menu(
     })
 }
 
+/// Home's place among the sidebar's Tab stops.
+pub(in crate::tmux_snapshot) const HOME_STOP: usize = 5;
+
 impl SnapshotView {
     /// The sidebar's first row (#746): Home, with how many agents need input.
     /// A Tab stop after the rows, like the other sidebar controls.
     pub(in crate::tmux_snapshot) fn sidebar_home_row(
         &self,
         painter: bezel_motion::Painter,
+        focused: bool,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let theme = self.theme();
@@ -114,25 +163,24 @@ impl SnapshotView {
             ..Row::default()
         };
         let request = self.browser_request;
-        self.sidebar_focus_control(
-            render_row(usize::MAX, &row, &theme, &bezel, painter, false)
-                .debug_selector(|| "tmux-sidebar-home".into())
-                // The focus ring's border is always there, so focus never moves
-                // the rows under Home.
-                .border_1()
-                .border_color(transparent_black())
-                .map(|home| spoken(home, &row, None)),
-            5,
-            &theme,
-        )
-        .on_click(cx.listener(move |view, _, window, cx| {
-            view.dispatch_application_tab(
-                request,
-                crate::tmux_snapshot::workspace_chrome::ApplicationTab::Home,
-                window,
-                cx,
-            );
-        }))
+        let home = render_row(usize::MAX, &row, &theme, &bezel, painter)
+            .debug_selector(|| "tmux-sidebar-home".into())
+            .map(|home| spoken(home, &row, None))
+            .when_some(self.sidebar_focus_handle(HOME_STOP), |home, handle| {
+                home.track_focus(handle).tab_index(HOME_STOP as isize)
+            });
+        // The rows' own ring, laid over the row: a border would push its
+        // icon off the headings' edge.
+        crate::tmux_snapshot::browser_ui::focus_ring(home, focused, &bezel).on_click(cx.listener(
+            move |view, _, window, cx| {
+                view.dispatch_application_tab(
+                    request,
+                    crate::tmux_snapshot::workspace_chrome::ApplicationTab::Home,
+                    window,
+                    cx,
+                );
+            },
+        ))
     }
 }
 
@@ -155,15 +203,24 @@ pub(in crate::tmux_snapshot) fn waiting_rows(
 }
 
 /// What a screen reader says for a row: its label, then what the row holds.
-/// A heading is a project; a pane row adds the agent's state when there is
+/// A heading is a project, and on which machine; a pane row adds the agent's state when there is
 /// one; Home adds how many agents need input.
 pub(in crate::tmux_snapshot) fn label(row: &Row, state: Option<&'static str>) -> String {
     let mut out = row.label.clone();
     if let Some(aside) = &row.aside {
         out.push_str(&format!(", {aside}"));
     }
+    if let Some(words) = &row.words {
+        out.push_str(&format!(", {}", words.full));
+    }
     match row.kind {
-        Kind::Heading => out.push_str(", project"),
+        Kind::Machine => out.push_str(", machine"),
+        Kind::Heading => {
+            out.push_str(", project");
+            if let Some(machine) = &row.on {
+                out.push_str(&format!(" on {machine}"));
+            }
+        }
         Kind::Window => out.push_str(", window"),
         Kind::Item => {}
     }
@@ -197,7 +254,7 @@ pub(in crate::tmux_snapshot) fn spoken(
     element
         .role(match row.kind {
             _ if row.target.is_some() => Role::Button,
-            Kind::Heading => Role::Heading,
+            Kind::Machine | Kind::Heading => Role::Heading,
             Kind::Window | Kind::Item => Role::Label,
         })
         .aria_label(label(row, state))

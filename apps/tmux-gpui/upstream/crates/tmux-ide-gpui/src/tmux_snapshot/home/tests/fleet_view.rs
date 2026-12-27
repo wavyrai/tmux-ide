@@ -329,8 +329,6 @@ fn a_lone_server_folds_into_its_machine_and_two_servers_get_rows(cx: &mut TestAp
     assert!(painted(cx, "fleet-use-server-0-1").is_some());
     // The table's marker replaces Home's "New sessions on …" line.
     assert!(painted(cx, "new-session-target").is_none());
-    // Column labels once over the table, not per machine.
-    assert!(painted(cx, "fleet-columns").is_some());
 
     // One server: no server row; its control sits in the machine header.
     update(cx, &|v| {
@@ -371,11 +369,6 @@ fn a_lone_server_folds_into_its_machine_and_two_servers_get_rows(cx: &mut TestAp
     });
     assert!(painted(cx, "fleet-server-default-0-0").is_none());
     assert!(painted(cx, "fleet-use-server-0-0").is_none());
-    update(cx, &|v| {
-        v.home_filter.as_mut().unwrap().fleet_view = View::Machine("qa-local".into())
-    });
-    // Option A (#705): the column labels head every view.
-    assert!(painted(cx, "fleet-columns").is_some());
     // Without a fleet table, the line is how Home names the default.
     update(cx, &|v| v.browser_state.fleet = None);
     assert!(painted(cx, "new-session-target").is_some());

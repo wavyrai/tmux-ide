@@ -36,6 +36,7 @@ fn row_backed_selection_preserves_graphemes_wraps_and_pane_boundaries() -> anyho
         height: 2,
         cursor: None,
         rows: vec![first.clone(), second.clone()],
+        resting: Vec::new(),
     };
     let region = Region {
         id: "pane".into(),
@@ -57,6 +58,7 @@ fn row_backed_selection_preserves_graphemes_wraps_and_pane_boundaries() -> anyho
         height: 2,
         cursor: None,
         rows: vec![first],
+        resting: Vec::new(),
     };
     assert!(region.text_view((&truncated).into()).is_err());
     Ok(())

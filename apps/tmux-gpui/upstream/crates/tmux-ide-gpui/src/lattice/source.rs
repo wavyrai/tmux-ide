@@ -16,7 +16,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-pub(super) const NAMES: [&str; 7] = ["NUDGE", "TIGHT", "GAP", "INSET", "BLOCK", "MARGIN", "PAGE"];
+pub(super) const NAMES: [&str; 7] = ["NUDGE", "TIGHT", "SNUG", "GAP", "INSET", "BLOCK", "MARGIN"];
 
 /// GPUI's methods that take a padding, margin or gap.
 const METHODS: [&str; 18] = [
