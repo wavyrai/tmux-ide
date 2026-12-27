@@ -26,8 +26,8 @@ pub(in crate::tmux_snapshot) fn catalog() -> &'static [Preset] {
     CATALOG.get_or_init(|| serde_json::from_str(include_str!("catalog.json")).unwrap_or_default())
 }
 /// The themes Match macOS uses until the user picks others.
-pub(in crate::tmux_snapshot) const DEFAULT_LIGHT: &str = "linen";
-pub(in crate::tmux_snapshot) const DEFAULT_DARK: &str = "linen-dark";
+pub(in crate::tmux_snapshot) const DEFAULT_LIGHT: &str = "neutral";
+pub(in crate::tmux_snapshot) const DEFAULT_DARK: &str = "neutral-dark";
 /// The theme `id` if it is one of `side`'s kind, for Match macOS.
 fn side_theme(id: Option<&str>, side: System) -> Option<&'static Preset> {
     let mode = match side {

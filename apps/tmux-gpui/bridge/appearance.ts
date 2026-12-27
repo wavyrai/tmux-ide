@@ -1,7 +1,9 @@
 // Resolve the shared tmux-ide catalog in the helper, never on the GPUI thread.
 import {
+  VISUAL_THEME_APP_COLORS,
   VISUAL_THEME_CARD_BORDERS,
   VISUAL_THEME_PRESETS,
+  VISUAL_THEME_TERMINAL_COLORS,
   findVisualThemePreset,
   resolveVisualTheme,
   createVisualTerminalPalette,
@@ -25,8 +27,10 @@ export const appearanceOptions = Object.freeze([
 type SystemAppearance = "dark" | "light";
 const packed = (c: RendererNeutralColor) => (c.red << 16) | (c.green << 8) | c.blue;
 
-/** What System (the default) paints in each macOS appearance (#746). */
-export const SYSTEM_PRESETS = Object.freeze({ light: "linen", dark: "linen-dark" } as const);
+/** What System (the default) paints in each macOS appearance (#1076). */
+export const SYSTEM_PRESETS = Object.freeze({ light: "neutral", dark: "neutral-dark" } as const);
+
+const hex = (color: string) => parseInt(color.slice(1), 16);
 
 export function resolveNativeAppearance(selected: string, system: SystemAppearance) {
   if (!appearanceOptions.some((option) => option.id === selected))
@@ -34,6 +38,8 @@ export function resolveNativeAppearance(selected: string, system: SystemAppearan
   const presetId = selected === "system" ? SYSTEM_PRESETS[system] : selected;
   const preset = findVisualThemePreset(presetId);
   const cardBorder = VISUAL_THEME_CARD_BORDERS[presetId];
+  const app = VISUAL_THEME_APP_COLORS[presetId];
+  const terminal = VISUAL_THEME_TERMINAL_COLORS[presetId];
   const { tokens: t } = resolveVisualTheme({
     appearance: selected === "system" ? system : selected === "light" ? "light" : "dark",
     userTheme: preset,
@@ -76,9 +82,24 @@ export function resolveNativeAppearance(selected: string, system: SystemAppearan
       active: chrome.active,
       muted: colors.muted,
       accent: colors.accent,
-      palette: createVisualTerminalPalette(colors),
+      // A preset may take colours 1 to 15 from the built-in dark or light theme.
+      palette: terminal
+        ? [colors.background, ...resolveNativeAppearance(terminal, terminal).theme.palette.slice(1)]
+        : createVisualTerminalPalette(colors),
       // Only a preset that names its card border sends one (#746).
-      ...(cardBorder ? { cardBorder: parseInt(cardBorder.slice(1), 16) } : {}),
+      ...(cardBorder ? { cardBorder: hex(cardBorder) } : {}),
+      // Only a preset that names the app's own greys sends them (#1076).
+      ...(app
+        ? {
+            app: {
+              second: hex(app.second),
+              hover: hex(app.hover),
+              selected: hex(app.selected),
+              button: hex(app.button),
+              onButton: hex(app.onButton),
+            },
+          }
+        : {}),
     },
     options: appearanceOptions,
   };
