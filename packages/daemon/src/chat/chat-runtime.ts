@@ -16,6 +16,7 @@ import {
   type ChatPaneTarget,
   type DiscoveredChatPane,
   type TmuxRun,
+  type TmuxRunAsync,
 } from "./chat-panes.js";
 import { resolveCliCommand } from "../lib/cli-command.ts";
 import { semanticPaneIdForOperation } from "../lib/workspace-pane-creation.ts";
@@ -68,6 +69,13 @@ function runOn(slot: ServerSlot): TmuxRun {
   };
 }
 
+function runAsyncOn(slot: ServerSlot): TmuxRunAsync {
+  return async (args) => {
+    if (slot.current === null) throw new Error("no tmux server is running yet");
+    return tmuxAsync(slot.current, args);
+  };
+}
+
 export interface ChatRuntimeOptions {
   /** The daemon's one ChatService, shared with the chat lane. */
   readonly service: ChatService;
@@ -103,9 +111,9 @@ export interface ChatRuntimeOptions {
   /** How long ago `pid` started, in ms, or null; defaults to `ps -o etime=`. */
   readonly processAgeMs?: (pid: string) => number | null;
   /**
-   * The same tmux as `run`, without blocking: `here`'s busy check and its
-   * startup wait read through it, so they never stall other panes' streams.
-   * Without it those reads fall back to `run`.
+   * The same tmux as `run`, without blocking: `here`'s busy check, its
+   * startup wait and the pane watcher go through it, so they never stall
+   * other panes' streams. Without it they fall back to `run`.
    */
   readonly runAsync?: (args: readonly string[]) => Promise<string>;
   /** The clock and timer of the panes' agent stamps (S6); tests pass their own. */
@@ -341,6 +349,7 @@ export class ChatRuntime implements ChatPaneBackend {
     const stamps = new PaneStamps(options, run);
     const panes = new ChatPaneWatcher({
       run,
+      runAsync: runAsyncOn(server),
       command: (chatId) => placeholderCommand(options.cli, chatId),
       env: () => options.paneEnv,
       cwd: (chatId) => service.get(chatId)?.cwd ?? homedir(),

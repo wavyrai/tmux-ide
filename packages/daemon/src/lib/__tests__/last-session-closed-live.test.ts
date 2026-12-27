@@ -210,9 +210,14 @@ describe
       expect(await handle!.tmuxAuthorityReplaced!()).toBe(false);
       process.kill(firstPid, "SIGSTOP");
       try {
-        // By time: with a chat, tmux that does not answer slows down every look.
-        for (const until = Date.now() + 8_000; Date.now() < until; await pause(500))
+        let slowest = 0;
+        for (const until = Date.now() + 8_000; Date.now() < until; await pause(100)) {
+          const from = performance.now();
           expect(await state()).toBe("online");
+          slowest = Math.max(slowest, performance.now() - from);
+        }
+        // With a chat open, tmux that does not answer holds up nobody else.
+        expect(slowest).toBeLessThan(1_000);
         expect(await handle!.tmuxAuthorityReplaced!()).toBe(false);
         expect(handle!.ownTmuxServerGone!()).toBe(false);
       } finally {
