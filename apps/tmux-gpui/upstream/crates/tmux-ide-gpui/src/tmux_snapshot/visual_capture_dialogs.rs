@@ -5,14 +5,15 @@ use crate::tmux_snapshot::pane_actions::Target;
 use gpui::*;
 
 /// The close-pane card on the selected pane, its rename panel and menu, the
-/// New agent form, the address panel of `+browser`'s pane, the theme list, and the machine
-/// dialogs: add, list, edit and remove.
-const DIALOGS: [&str; 10] = [
+/// New agent form, the address panel of `+browser`'s pane, the palette, the theme
+/// list, and the machine dialogs: add, list, edit and remove.
+const DIALOGS: [&str; 11] = [
     "closing",
     "rename",
     "pane-menu",
     "new-agent",
     "address",
+    "commands",
     "themes",
     "machines",
     "machine-add",
