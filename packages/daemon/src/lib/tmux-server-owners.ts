@@ -163,6 +163,8 @@ type Entry<T> = {
   /** An absent server is asked less and less often by the background sweep; reads still ask. */
   offlineMisses: number;
   nextSweepProbeAt: number;
+  /** The socket file that the last attempt was about. */
+  triedSocket: string | null;
 };
 export interface TmuxServerOwnersOptions<T extends DisposableTmuxServerOwner> {
   readonly probe: (selector: TmuxServerRegistration["selector"]) => Promise<TmuxServerProbeResult>;
@@ -195,6 +197,12 @@ export interface TmuxServerOwnersOptions<T extends DisposableTmuxServerOwner> {
    * the socket file is missing, neither the sweep nor a read spawns a probe.
    */
   readonly serverSocketPresent?: (selector: TmuxServerRegistration["selector"]) => boolean;
+  /**
+   * One stat: what tells this selector's socket file from the next one at the
+   * same path. An offline server is asked less and less often; another file
+   * says that a new server came, and ends that wait (#1126).
+   */
+  readonly serverSocketMark?: (selector: TmuxServerRegistration["selector"]) => string | null;
   /**
    * One connect, no subprocess: the socket file is there, but does it refuse
    * connections (a server that died and left it behind)? Then an offline
@@ -322,6 +330,19 @@ export class TmuxServerOwners<T extends DisposableTmuxServerOwner> {
       return true;
     }
   }
+  #socketMark(entry: Entry<T>): string | null {
+    return this.options.serverSocketMark?.(entry.registration.selector) ?? null;
+  }
+  /** The waits of an offline server were about its last socket file, not a new one. */
+  #noticeNewSocket(entry: Entry<T>): void {
+    if (entry.owner) return;
+    const mark = this.#socketMark(entry);
+    if (mark === null || mark === entry.triedSocket) return;
+    entry.offlineMisses = 0;
+    entry.nextSweepProbeAt = 0;
+    entry.createFailures = 0;
+    entry.nextCreateAt = 0;
+  }
   /** Positive evidence that needs no subprocess: the socket was replaced or the server process is gone. */
   #hasCheapEvidence(entry: Entry<T>): boolean {
     const current = entry.observation;
@@ -337,6 +358,11 @@ export class TmuxServerOwners<T extends DisposableTmuxServerOwner> {
     observed?: TmuxServerProbeResult,
     pass: { readonly confirming?: boolean; readonly respectBackoff?: boolean } = {},
   ): Promise<void> {
+    // Taken before tmux is asked: a file that comes meanwhile is still a new one.
+    if (!pass.confirming) {
+      this.#noticeNewSocket(entry);
+      entry.triedSocket = this.#socketMark(entry);
+    }
     if (this.options.newServerRestarts?.(entry.registration)) {
       if (entry.owner && entry.observation && this.#processGone(entry.observation))
         await this.#retire(entry, "server-process-gone");
@@ -507,6 +533,7 @@ export class TmuxServerOwners<T extends DisposableTmuxServerOwner> {
         nextCreateAt: 0,
         offlineMisses: 0,
         nextSweepProbeAt: 0,
+        triedSocket: null,
       };
       this.#entries.set(registration.serverId, entry);
       try {
@@ -540,6 +567,7 @@ export class TmuxServerOwners<T extends DisposableTmuxServerOwner> {
       nextCreateAt: 0,
       offlineMisses: 0,
       nextSweepProbeAt: 0,
+      triedSocket: null,
     });
   }
   refresh(): Promise<readonly TmuxServerDescriptor[]> {
@@ -577,6 +605,7 @@ export class TmuxServerOwners<T extends DisposableTmuxServerOwner> {
   async observe(): Promise<readonly TmuxServerDescriptor[]> {
     if (this.#disposed) throw new TmuxServerScopeError("disposed");
     const now = this.#now();
+    for (const entry of this.#entries.values()) this.#noticeNewSocket(entry);
     const offlineDue = [...this.#entries.values()].some(
       (entry) => !entry.owner && now >= entry.nextCreateAt && this.#socketPresent(entry),
     );
@@ -609,6 +638,7 @@ export class TmuxServerOwners<T extends DisposableTmuxServerOwner> {
   sweep(): Promise<readonly TmuxServerDescriptor[]> {
     if (this.#disposed) return Promise.resolve([]);
     const now = this.#now();
+    for (const entry of this.#entries.values()) this.#noticeNewSocket(entry);
     const due = [...this.#entries.values()].some((entry) =>
       entry.owner
         ? this.#hasCheapEvidence(entry)

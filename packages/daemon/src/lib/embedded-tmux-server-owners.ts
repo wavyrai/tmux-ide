@@ -26,6 +26,7 @@ import {
   readTmuxServerRegistrations,
   writeTmuxServerRegistrations,
 } from "./tmux-server-registration.ts";
+import { createTmuxSocketWatch, socketFileMark } from "./tmux-socket-watch.ts";
 import {
   createNativeTmuxServerOwner,
   type BuiltTmuxServerOwner,
@@ -176,6 +177,7 @@ export async function createEmbeddedTmuxServerOwners(options: {
   const owners = new TmuxServerOwners<NativeTmuxServerOwner>({
     probe,
     serverSocketPresent: tmuxServerSocketPresent,
+    serverSocketMark: (selector) => socketFileMark(tmuxSelectorSocketPath(selector)),
     selectorSocketRefuses: (selector) =>
       unixSocketRefusesConnections(tmuxSelectorSocketPath(selector)),
     serverProcessReplaced: tmuxServerProcessReplaced,
@@ -293,6 +295,16 @@ export async function createEmbeddedTmuxServerOwners(options: {
   // default is the only server, its replacement belongs to the embedder's
   // restart adapter (tmuxAuthorityReplaced), which rebuilds the generation.
   // With that adapter, the sweep only says when the server is gone (#1089).
+  const sweep = (): void => {
+    if (defaultAdopted && !defaultRetired && owners.list().length <= 1 && !newServerRestarts())
+      return;
+    void owners.sweep().catch(() => undefined);
+  };
+  const socketWatch = createTmuxSocketWatch({
+    paths: () => owners.registrations().map(({ selector }) => tmuxSelectorSocketPath(selector)),
+    look: sweep,
+  });
+  socketWatch.update();
   const sweepTimer = setInterval(() => {
     try {
       options.onSweep?.();
@@ -301,9 +313,8 @@ export async function createEmbeddedTmuxServerOwners(options: {
         error: error instanceof Error ? error.message : String(error),
       });
     }
-    if (defaultAdopted && !defaultRetired && owners.list().length <= 1 && !newServerRestarts())
-      return;
-    void owners.sweep().catch(() => undefined);
+    socketWatch.update();
+    sweep();
   }, OWNER_SWEEP_INTERVAL_MS);
   sweepTimer.unref?.();
   return {
@@ -345,6 +356,7 @@ export async function createEmbeddedTmuxServerOwners(options: {
     },
     async dispose(retirement: "shutdown" | "generation-restart" = "shutdown") {
       clearInterval(sweepTimer);
+      socketWatch.close();
       httpServer?.off("upgrade", refuseUnknownScope);
       await owners.dispose(retirement);
     },
