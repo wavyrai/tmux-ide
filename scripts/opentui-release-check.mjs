@@ -437,6 +437,11 @@ const checks = [
   },
 ];
 
+// The live tests run on the tmux we ship. The system-fallback lane has none.
+const liveTestEnvironment =
+  process.env.TMUX_IDE_PACK_NATIVE_MODE === "system-fallback"
+    ? { TMUX_IDE_LIVE_TMUX: "stock", ...process.env }
+    : process.env;
 const cliPath = join(process.cwd(), "bin/cli.js");
 let originalCli = null;
 let generatedCli = null;
@@ -456,7 +461,7 @@ try {
     process.stdout.write(`\n[release:opentui] ${check.boundary}\n`);
     const result = spawnSync(check.command, check.args, {
       cwd: process.cwd(),
-      env: process.env,
+      env: liveTestEnvironment,
       stdio: "inherit",
     });
     if (result.error) {
