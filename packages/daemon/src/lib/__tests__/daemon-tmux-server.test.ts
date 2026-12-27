@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { _setExecutor, configureTmuxClientResolver, runTmux } from "@tmux-ide/tmux-bridge";
 import { requireDaemonTmuxServer, useDaemonTmuxServer } from "../daemon-tmux-server.ts";
-import { bindPlainTmux } from "../runtime-namespace.ts";
+import { bindPlainTmux, runtimeTmuxArgs, runtimeTmuxEnvironment } from "../runtime-namespace.ts";
 import { resolveWorkspacePaneTmuxAuthority } from "../workspace-pane-creation.ts";
 
 const saved = { TMUX: process.env.TMUX, TMUX_TMPDIR: process.env.TMUX_TMPDIR };
@@ -30,6 +30,8 @@ describe("a tmux call of the daemon that names no server", () => {
   it("is refused while the daemon's server is not known, and runs nothing", () => {
     const calls = record();
     requireDaemonTmuxServer();
+    expect(() => runtimeTmuxArgs(["kill-session", "-t", "a"])).toThrow(/not known/u);
+    expect(() => runtimeTmuxEnvironment()).toThrow(/not known/u);
     expect(() => runTmux(["kill-session", "-t", "a"])).toThrow(/not known/u);
     expect(calls).toEqual([]);
   });
@@ -47,9 +49,16 @@ describe("a tmux call of the daemon that names no server", () => {
     expect(calls).toHaveLength(1);
     expect(calls[0]!.file).toBe(authority.executablePath);
     expect(calls[0]!.args).toEqual([...expected, "list-sessions"]);
-    for (const environment of [calls[0]!.env]) {
+    expect(runtimeTmuxArgs(["list-sessions"])).toEqual([...expected, "list-sessions"]);
+    for (const environment of [calls[0]!.env, runtimeTmuxEnvironment()]) {
       expect(environment.TMUX).toBeUndefined();
       expect(environment.TMUX_TMPDIR).toBeUndefined();
     }
+  });
+
+  it("keeps the server around it in a command, which binds nothing", () => {
+    process.env.TMUX = "/tmp/other/b.sock,1,0";
+    expect(runtimeTmuxArgs(["list-sessions"])).toEqual(["list-sessions"]);
+    expect(runtimeTmuxEnvironment()).toBe(process.env);
   });
 });

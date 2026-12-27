@@ -1034,7 +1034,7 @@ function plainTmuxTarget(source = process.env) {
 }
 function runtimeTmuxArgs(args) {
   const namespace = resolveRuntimeNamespace();
-  if (!namespace.development) return [...args];
+  if (!namespace.development) return [...plainTmuxTarget()?.args ?? [], ...args];
   if (!args[0] || args[0].startsWith("-"))
     throw new Error("Conflicting development tmux global options");
   if (namespace.tmuxSocket.kind !== "path") throw new Error("Missing development tmux socket");
@@ -1054,7 +1054,7 @@ function resolveTmuxServerIntent(options = {}) {
   const current = /^(.*),[0-9]+,[0-9]+$/u.exec(env.TMUX ?? "")?.[1];
   return current ? { source: "current", selector: { kind: "path", path: current } } : null;
 }
-var RUNTIME_MODE_ENV, STATE_HOME_ENV, REGISTRY_DIR_ENV, DAEMON_INFO_DIR_ENV, TMUX_SOCKET_NAME_ENV, TMUX_SOCKET_PATH_ENV, CLEANUP_TOKEN_ENV, ISOLATED_MODES, SAFE_SOCKET_NAME, SAFE_CLEANUP_TOKEN, plainTmux;
+var RUNTIME_MODE_ENV, STATE_HOME_ENV, REGISTRY_DIR_ENV, DAEMON_INFO_DIR_ENV, TMUX_SOCKET_NAME_ENV, TMUX_SOCKET_PATH_ENV, CLEANUP_TOKEN_ENV, ISOLATED_MODES, SAFE_SOCKET_NAME, SAFE_CLEANUP_TOKEN, plainTmux, runtimeTmuxEnvironment;
 var init_runtime_namespace = __esm({
   "packages/daemon/src/lib/runtime-namespace.ts"() {
     "use strict";
@@ -1077,6 +1077,7 @@ var init_runtime_namespace = __esm({
     SAFE_SOCKET_NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/u;
     SAFE_CLEANUP_TOKEN = /^[A-Za-z0-9][A-Za-z0-9_.:-]{7,127}$/u;
     plainTmux = null;
+    runtimeTmuxEnvironment = () => plainTmuxTarget()?.environment ?? process.env;
   }
 });
 
@@ -18060,6 +18061,7 @@ function isListableSession(name) {
 function tmux(args) {
   try {
     return execFileSync7("tmux", runtimeTmuxArgs(args), {
+      env: runtimeTmuxEnvironment(),
       encoding: "utf8",
       stdio: ["ignore", "pipe", "ignore"]
     }).trim();
@@ -21756,6 +21758,7 @@ import { execFileSync as execFileSync12 } from "node:child_process";
 function tmux2(args) {
   try {
     return execFileSync12("tmux", runtimeTmuxArgs(args), {
+      env: runtimeTmuxEnvironment(),
       encoding: "utf8",
       stdio: ["ignore", "pipe", "ignore"]
     }).trim();
@@ -21946,6 +21949,7 @@ import { execFileSync as execFileSync13 } from "node:child_process";
 function tmux3(...args) {
   try {
     return _executor2("tmux", ["-u", ...runtimeTmuxArgs(args)], {
+      env: runtimeTmuxEnvironment(),
       stdio: ["pipe", "pipe", "pipe"]
     }).trim();
   } catch (error) {
@@ -28170,7 +28174,7 @@ function semanticPaneId2(paneId) {
     const value = execFileSync16(
       "tmux",
       runtimeTmuxArgs(["display-message", "-p", "-t", paneId, "#{@tmux_ide_pane_id}"]),
-      { encoding: "utf8" }
+      { encoding: "utf8", env: runtimeTmuxEnvironment() }
     ).trim();
     return value || null;
   } catch {
@@ -28186,7 +28190,7 @@ function cliSourceSemanticPaneId(session, runtimePaneId = process.env.TMUX_PANE,
     paneId,
     `#{session_name}	#{${"@tmux_ide_pane_id"}}`
   ]),
-  { encoding: "utf8" }
+  { encoding: "utf8", env: runtimeTmuxEnvironment() }
 )) {
   if (!runtimePaneId) return null;
   try {
@@ -28201,7 +28205,7 @@ function cliSourceSemanticPaneId(session, runtimePaneId = process.env.TMUX_PANE,
 function cliPaneSourceCredential(runtimePaneId = process.env.TMUX_PANE, readCredential = (paneId) => execFileSync16(
   "tmux",
   runtimeTmuxArgs(["display-message", "-p", "-t", paneId, "#{@tmux_ide_source_credential_v1}"]),
-  { encoding: "utf8" }
+  { encoding: "utf8", env: runtimeTmuxEnvironment() }
 )) {
   if (!runtimePaneId) return null;
   try {
@@ -28537,7 +28541,7 @@ function tmuxRun(args) {
     execFile6(
       "tmux",
       runtimeTmuxArgs(args),
-      { env: sanitizeTmuxClientEnvironment() },
+      { env: sanitizeTmuxClientEnvironment(runtimeTmuxEnvironment()) },
       (err, stdout) => err ? reject4(err) : resolve47(stdout.trimEnd())
     );
   });
@@ -31807,6 +31811,7 @@ var init_discovery = __esm({
     init_workspace_registry();
     init_chrome_front_door();
     _tmuxRunner = (args) => execFileSync17("tmux", ["-u", ...runtimeTmuxArgs(args)], {
+      env: runtimeTmuxEnvironment(),
       encoding: "utf-8",
       maxBuffer: 1024 * 1024,
       // Keep stderr on the error: it is how a caller tells "no server running"
@@ -114260,6 +114265,7 @@ function resolveDaemonProductVersion(explicit, loadPackage = loadBundledPackage)
 }
 function tmux6(...args) {
   return execFileSync24("tmux", runtimeTmuxArgs(args), {
+    env: runtimeTmuxEnvironment(),
     encoding: "utf-8",
     // Pipe stdio explicitly. Inheriting (the default) inherits the parent's
     // file descriptors; when the daemon is launched detached (nohup, disown,

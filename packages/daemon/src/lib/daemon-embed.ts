@@ -64,6 +64,7 @@ import {
 import { assertCanonicalDaemonServerIntent } from "./canonical-daemon-bootstrap.ts";
 import {
   runtimeTmuxArgs,
+  runtimeTmuxEnvironment,
   resolveTmuxServerIntent,
   resolveRuntimeNamespace,
 } from "./runtime-namespace.ts";
@@ -350,6 +351,7 @@ export interface EmbeddedDaemonHandle {
 
 function tmux(...args: string[]): string {
   return execFileSync("tmux", runtimeTmuxArgs(args), {
+    env: runtimeTmuxEnvironment(),
     encoding: "utf-8",
     // Pipe stdio explicitly. Inheriting (the default) inherits the parent's
     // file descriptors; when the daemon is launched detached (nohup, disown,

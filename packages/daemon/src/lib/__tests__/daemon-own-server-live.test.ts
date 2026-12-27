@@ -180,6 +180,21 @@ describe.skipIf(!executable).sequential.each(["path", "name", "inside"] as const
     };
 
     it.each([
+      ["send", { target: "Own", message: "typed-here" }],
+      ["inject", { text: "typed-here" }],
+    ])("/%s types there", async (route, body) => {
+      expect(await post(`/api/project/${NAME}/${route}`, body)).toMatchObject({ status: 200 });
+      await expect.poll(() => screen(own)).toContain("typed-here");
+      otherUntouched();
+    });
+
+    it("/send does not find a pane that only the other server has", async () => {
+      const answer = await post(`/api/project/${NAME}/send`, { target: "Other", message: "x" });
+      expect(answer.status).toBe(404);
+      otherUntouched();
+    });
+
+    it.each([
       [`/api/project/${NAME}/stop`, {}],
       ["/api/v2/action/project.stop", { name: NAME }],
     ])("%s ends that session", async (path, body) => {
