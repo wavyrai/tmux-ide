@@ -2616,10 +2616,10 @@ function normalizeStates(m) {
   const confidence = m.confidence === "tuned" ? "tuned" : "conservative";
   return { id: m.id, commands: m.commands, states: states2, confidence };
 }
-function warnOnce(path2, reason) {
+function warnOnce(path2, reason2) {
   if (warned.has(path2)) return;
   warned.add(path2);
-  process.stderr.write(`tmux-ide: skipping agent-detection override ${path2}: ${reason}
+  process.stderr.write(`tmux-ide: skipping agent-detection override ${path2}: ${reason2}
 `);
 }
 function readPackManifests(dir = overrideDir()) {
@@ -5531,7 +5531,7 @@ var init_issue_error = __esm({
       TerminalIssueErrorCodeSchemaZ
     ))();
     RendererSafeIssueReasonSchemaZ = /* @__PURE__ */ (() => z31.string().min(1).max(240).refine(
-      (reason) => !/(?:authorization|bearer\s+|owner.?token|redemptionticket|ps[12]_|ta1_)/iu.test(reason),
+      (reason2) => !/(?:authorization|bearer\s+|owner.?token|redemptionticket|ps[12]_|ta1_)/iu.test(reason2),
       "issue error reason must be credential-redacted"
     ))();
     TerminalIssueErrorSchemaZ = /* @__PURE__ */ (() => z31.object({
@@ -14002,10 +14002,10 @@ var init_errors2 = __esm({
     };
     DaemonStartupError = class extends IdeError {
       reason;
-      constructor(message2, reason, { cause } = {}) {
-        super(message2, { code: `DAEMON_${reason.toUpperCase()}`, exitCode: 1, cause });
+      constructor(message2, reason2, { cause } = {}) {
+        super(message2, { code: `DAEMON_${reason2.toUpperCase()}`, exitCode: 1, cause });
         this.name = "DaemonStartupError";
-        this.reason = reason;
+        this.reason = reason2;
       }
     };
     DaemonShutdownError = class extends IdeError {
@@ -17157,8 +17157,8 @@ function prepareCanonicalDaemonRoot(root, expected) {
     if (descriptor !== void 0) closeSync5(descriptor);
   }
 }
-function invalidState(reason, detail, ownerPid = null, observed = null) {
-  return { status: "invalid", reason, detail, ownerPid, observation: observed };
+function invalidState(reason2, detail, ownerPid = null, observed = null) {
+  return { status: "invalid", reason: reason2, detail, ownerPid, observation: observed };
 }
 function ownerPidFromRaw(raw) {
   if (!raw || typeof raw !== "object" || !("pid" in raw)) return null;
@@ -17603,8 +17603,8 @@ function prepareCanonicalDaemonInfoForBootstrap() {
   const path2 = getCanonicalDaemonInfoPath();
   const root = dirname16(path2);
   let descriptor;
-  const blocked = (reason, detail) => ({
-    ...invalidState(reason, `${path2}: permission recovery refused: ${detail}`),
+  const blocked = (reason2, detail) => ({
+    ...invalidState(reason2, `${path2}: permission recovery refused: ${detail}`),
     recoveryDetail: detail
   });
   try {
@@ -24193,7 +24193,7 @@ function parseEventLog(stream, raw) {
     }
     assertJsonPayload(
       value.payload,
-      (payloadPath, reason) => new CorruptEventLogError(stream, lineNumber, `${payloadPath}: ${reason}`)
+      (payloadPath, reason2) => new CorruptEventLogError(stream, lineNumber, `${payloadPath}: ${reason2}`)
     );
     return {
       version: EVENT_ENVELOPE_VERSION,
@@ -24214,7 +24214,7 @@ function serializeJsonPayload(value) {
   assertJsonPayload(value);
   return cloneJson(value);
 }
-function assertJsonPayload(value, errorFactory = (path2, reason) => new InvalidJsonValueError(path2, reason)) {
+function assertJsonPayload(value, errorFactory = (path2, reason2) => new InvalidJsonValueError(path2, reason2)) {
   const stack = /* @__PURE__ */ new Set();
   function visit(candidate, path2) {
     if (candidate === null) return;
@@ -24317,15 +24317,15 @@ var init_project_runtime_repository = __esm({
     PROJECT_RUNTIME_PROCESS_INSTANCE_ID = randomUUID6();
     InvalidRuntimePathError = class extends ProjectRuntimeRepositoryError {
       path;
-      constructor(path2, reason) {
-        super("INVALID_PATH", `Invalid runtime path "${path2}": ${reason}`);
+      constructor(path2, reason2) {
+        super("INVALID_PATH", `Invalid runtime path "${path2}": ${reason2}`);
         this.path = path2;
       }
     };
     InvalidEventStreamError = class extends InvalidRuntimePathError {
       stream;
-      constructor(stream, reason) {
-        super(stream, reason);
+      constructor(stream, reason2) {
+        super(stream, reason2);
         this.name = "InvalidEventStreamError";
         this.stream = stream;
       }
@@ -24340,10 +24340,10 @@ var init_project_runtime_repository = __esm({
     CorruptRuntimeDocumentError = class extends ProjectRuntimeRepositoryError {
       path;
       reason;
-      constructor(path2, reason) {
-        super("DOCUMENT_CORRUPT", `Runtime document "${path2}" is corrupt: ${reason}`);
+      constructor(path2, reason2) {
+        super("DOCUMENT_CORRUPT", `Runtime document "${path2}" is corrupt: ${reason2}`);
         this.path = path2;
-        this.reason = reason;
+        this.reason = reason2;
       }
     };
     UnsupportedRuntimeDocumentVersionError = class extends ProjectRuntimeRepositoryError {
@@ -24361,10 +24361,10 @@ var init_project_runtime_repository = __esm({
     InvalidJsonValueError = class extends ProjectRuntimeRepositoryError {
       valuePath;
       reason;
-      constructor(valuePath, reason) {
-        super("INVALID_JSON_VALUE", `Invalid JSON value at ${valuePath}: ${reason}`);
+      constructor(valuePath, reason2) {
+        super("INVALID_JSON_VALUE", `Invalid JSON value at ${valuePath}: ${reason2}`);
         this.valuePath = valuePath;
-        this.reason = reason;
+        this.reason = reason2;
       }
     };
     ProjectRuntimeWriterLockTimeoutError = class extends ProjectRuntimeRepositoryError {
@@ -24398,11 +24398,11 @@ var init_project_runtime_repository = __esm({
       stream;
       lineNumber;
       reason;
-      constructor(stream, lineNumber, reason) {
-        super("EVENT_LOG_CORRUPT", `Event log "${stream}" is corrupt at line ${lineNumber}: ${reason}`);
+      constructor(stream, lineNumber, reason2) {
+        super("EVENT_LOG_CORRUPT", `Event log "${stream}" is corrupt at line ${lineNumber}: ${reason2}`);
         this.stream = stream;
         this.lineNumber = lineNumber;
-        this.reason = reason;
+        this.reason = reason2;
       }
     };
     ProjectRuntimeIoError = class extends ProjectRuntimeRepositoryError {
@@ -24610,8 +24610,8 @@ var init_project_runtime_repository = __esm({
         );
       }
       recoverDocumentUnlocked(path2, payload, options) {
-        const reason = options.reason.trim();
-        if (reason.length === 0 || reason.length > 512 || reason.includes("\0")) {
+        const reason2 = options.reason.trim();
+        if (reason2.length === 0 || reason2.length > 512 || reason2.includes("\0")) {
           throw new InvalidJsonValueError(
             "$.reason",
             "recovery reason must contain 1-512 non-NUL characters"
@@ -24656,7 +24656,7 @@ var init_project_runtime_repository = __esm({
           previousRawSha256: actualToken,
           replacementRawSha256: sha2563(replacement),
           replacementRevision: envelope.revision,
-          reason,
+          reason: reason2,
           recoveredAt: recoveredAt.toISOString(),
           details: options.details ?? null
         };
@@ -24703,7 +24703,7 @@ var init_project_runtime_repository = __esm({
           previousRawSha256: actualToken,
           backupPath,
           metadataPath,
-          reason
+          reason: reason2
         };
       }
       readEvents(stream) {
@@ -25540,9 +25540,9 @@ var init_mission_repository = __esm({
       startMission(missionId, actor, options = {}) {
         return this.transitionMission(missionId, "mission.started", "started", actor, options);
       }
-      blockMission(missionId, reason, actor, options = {}) {
+      blockMission(missionId, reason2, actor, options = {}) {
         return this.transitionMission(missionId, "mission.blocked", "blocked", actor, options, {
-          reason
+          reason: reason2
         });
       }
       reviewMission(missionId, actor, options = {}) {
@@ -25647,9 +25647,9 @@ var init_mission_repository = __esm({
       startTask(missionId, taskId, actor, options = {}) {
         return this.transitionTask(missionId, taskId, "task.started", "started", actor, options);
       }
-      blockTask(missionId, taskId, reason, actor, options = {}) {
+      blockTask(missionId, taskId, reason2, actor, options = {}) {
         return this.transitionTask(missionId, taskId, "task.blocked", "blocked", actor, options, {
-          reason
+          reason: reason2
         });
       }
       submitTask(missionId, taskId, actor, options = {}) {
@@ -27161,22 +27161,22 @@ var init_bootstrap_coordinator = __esm({
           }
         } catch (error) {
           const incompatible = error instanceof DaemonBootstrapError && error.code === "incompatible";
-          const reason = error instanceof DaemonBootstrapError ? error.reason : null;
+          const reason2 = error instanceof DaemonBootstrapError ? error.reason : null;
           this.#publish(
             incompatible ? "incompatible" : "failed",
             attempt,
             null,
             null,
             null,
-            reason,
+            reason2,
             timings
           );
           throw error;
         }
       }
-      #throwIncompatible(reason) {
+      #throwIncompatible(reason2) {
         throw new DaemonBootstrapError("incompatible", "The canonical daemon is incompatible.", {
-          reason
+          reason: reason2
         });
       }
       #ready(attempt, candidate, inventory, source, timings) {
@@ -27193,14 +27193,14 @@ var init_bootstrap_coordinator = __esm({
           firstClientReadyAt: null
         };
       }
-      #publish(phase, attempt, candidate, inventory, source, reason, timings) {
+      #publish(phase, attempt, candidate, inventory, source, reason2, timings) {
         this.#snapshot = Object.freeze({
           phase,
           attempt,
           candidate,
           inventory,
           source,
-          reason,
+          reason: reason2,
           timings: Object.freeze(timings)
         });
         try {
@@ -29328,7 +29328,7 @@ function queueNotice() {
 }
 function warnIfSettingsUnreadable() {
   const path2 = appSettingsPath();
-  let reason = "not valid JSON";
+  let reason2 = "not valid JSON";
   try {
     const content = readFileSync27(path2, "utf-8");
     try {
@@ -29339,12 +29339,12 @@ function warnIfSettingsUnreadable() {
   } catch (error) {
     const code2 = error.code;
     if (code2 === "ENOENT") return;
-    reason = code2 ?? "unreadable";
+    reason2 = code2 ?? "unreadable";
   }
   logger.warn(
     "remote-access",
     "the settings file can't be read, so an old remote-access token in it stays on disk; it no longer works, repair or delete the file",
-    { path: path2, reason }
+    { path: path2, reason: reason2 }
   );
 }
 function processMayExist(pid) {
@@ -29580,9 +29580,9 @@ var init_development_state = __esm({
     "use strict";
     execute = promisify(execFile7);
     DevelopmentOperationError = class extends Error {
-      constructor(reason, message2, receipt, diagnostic4) {
+      constructor(reason2, message2, receipt, diagnostic4) {
         super(message2);
-        this.reason = reason;
+        this.reason = reason2;
         this.receipt = receipt;
         this.diagnostic = diagnostic4;
       }
@@ -31046,7 +31046,7 @@ var init_native_surface_provider = __esm({
         }
         return true;
       }
-      fallback(reason) {
+      fallback(reason2) {
         if (this.#closed || this.#stopped) return;
         this.#stopped = true;
         try {
@@ -31058,7 +31058,7 @@ var init_native_surface_provider = __esm({
           version: 1,
           generation: this.receiver.generation,
           connectionNonce: this.receiver.connectionNonce,
-          reason
+          reason: reason2
         }))
           this.close();
       }
@@ -32524,9 +32524,9 @@ var init_tmux_external_interaction_observer = __esm({
         } catch {
         }
       }
-      #reportGap(reason) {
+      #reportGap(reason2) {
         if (this.#abort.signal.aborted) return;
-        const gap = { reason, recovery: "future-observations-only" };
+        const gap = { reason: reason2, recovery: "future-observations-only" };
         logger.warn(
           "tmux-interaction-observer",
           "Interaction observation gap; missing history cannot be replayed",
@@ -32647,9 +32647,9 @@ var init_window_link_authority = __esm({
     "use strict";
     init_src2();
     WindowLinkResolutionError = class extends Error {
-      constructor(reason) {
-        super(reason);
-        this.reason = reason;
+      constructor(reason2) {
+        super(reason2);
+        this.reason = reason2;
         this.name = "WindowLinkResolutionError";
       }
       reason;
@@ -34927,8 +34927,8 @@ function parseControlLine(line, insideReply) {
     };
   }
   if (line.startsWith("%exit")) {
-    const reason = line.length > "%exit ".length ? line.slice("%exit ".length) : null;
-    return { kind: "exit", reason };
+    const reason2 = line.length > "%exit ".length ? line.slice("%exit ".length) : null;
+    return { kind: "exit", reason: reason2 };
   }
   if (line.startsWith("%")) {
     const space = line.indexOf(" ");
@@ -35299,13 +35299,13 @@ function finalizeWorkspaceTmuxReconciliation(plan, outcomes) {
       panes.push(pane);
       continue;
     }
-    const reason = outcome?.error?.trim();
+    const reason2 = outcome?.error?.trim();
     diagnostics.push(
       diagnostic(
         "SEMANTIC_STAMP_BACK_FAILED",
         pane.runtimePaneId,
         pane.semanticPaneId,
-        `Could not stamp semantic identity ${pane.semanticPaneId} onto ${pane.runtimePaneId}${reason ? `: ${reason}` : "."}`,
+        `Could not stamp semantic identity ${pane.semanticPaneId} onto ${pane.runtimePaneId}${reason2 ? `: ${reason2}` : "."}`,
         true
       )
     );
@@ -36010,10 +36010,10 @@ var init_stock_pane_snapshot = __esm({
         return "held";
       }
       /** Revoke future routing even after commit; delivered events cannot be retracted. */
-      invalidate(reason = "cancelled") {
+      invalidate(reason2 = "cancelled") {
         if (this.phase === "invalidated") return;
         this.phase = "invalidated";
-        this.failure = reason;
+        this.failure = reason2;
         this.chunks = [];
         this.bytes = 0;
       }
@@ -36772,7 +36772,7 @@ var init_session_channel = __esm({
           }),
           freeze: () => this.freeze(sub),
           thaw: () => this.thaw(sub),
-          reseed: (reason) => this.reseedPlain(sub, reason),
+          reseed: (reason2) => this.reseedPlain(sub, reason2),
           sendText: (text2) => {
             if (!sub.closed) this.input.literal(sub.pane.runtimeId, text2);
           },
@@ -37401,7 +37401,7 @@ var init_session_channel = __esm({
           this.io.retireAtomicPaneSnapshotCollector?.(recovery.atomicCollectorNonce, "retired");
         recovery.atomicCollectorNonce = null;
       }
-      beginRecovery(pane, reason, reseedReason) {
+      beginRecovery(pane, reason2, reseedReason) {
         if (this.disposed) return;
         const current = this.recoveries.get(pane.runtimeId);
         if (current && !current.retired) {
@@ -37421,7 +37421,7 @@ var init_session_channel = __esm({
           ordinal: ++this.recoveryOrdinal,
           runtimeId: pane.runtimeId,
           paneIncarnation: pane.incarnation,
-          reason,
+          reason: reason2,
           reseedReason,
           startedAtMs: this.recoveryNowMs(),
           retired: false,
@@ -37712,9 +37712,9 @@ var init_session_channel = __esm({
                   recovery.cancelCommandDeadline?.();
                   recovery.cancelCommandDeadline = null;
                 },
-                onDrained: (reason) => {
+                onDrained: (reason2) => {
                   if (lease.wireNonce === nonce) lease.wireNonce = null;
-                  if (reason === "channel-exit") {
+                  if (reason2 === "channel-exit") {
                     lease.retry = false;
                     return;
                   }
@@ -38082,13 +38082,13 @@ var init_session_channel = __esm({
               observerCommandCount: safeObserver ? 2 : 0,
               dualCapture,
               encodedCapture: nativeCapture,
-              onDrained: (reason, replyBytes) => {
+              onDrained: (reason2, replyBytes) => {
                 if (lease.wireNonce === nonce) lease.wireNonce = null;
-                if (reason === "channel-exit") {
+                if (reason2 === "channel-exit") {
                   lease.retry = false;
                   return;
                 }
-                if (reason === "fence" && replyBytes > RECOVERY_CAPTURE_MAX_BYTES && pane.captureHistoryRows === askedRows)
+                if (reason2 === "fence" && replyBytes > RECOVERY_CAPTURE_MAX_BYTES && pane.captureHistoryRows === askedRows)
                   this.captureLessOf(pane, recovery);
                 this.releaseSnapshotLease(lease);
               },
@@ -41143,15 +41143,15 @@ var init_native_interaction_projector = __esm({
           }
         };
       }
-      #flushCommand(id2, reason) {
+      #flushCommand(id2, reason2) {
         const records = this.#pending.get(id2) ?? [];
         this.#pending.delete(id2);
         this.#pendingCount -= records.length;
-        return records.map((record3) => this.#project(record3, null, reason));
+        return records.map((record3) => this.#project(record3, null, reason2));
       }
-      flush(reason) {
+      flush(reason2) {
         const result2 = [];
-        for (const id2 of this.#pending.keys()) result2.push(...this.#flushCommand(id2, reason));
+        for (const id2 of this.#pending.keys()) result2.push(...this.#flushCommand(id2, reason2));
         return result2;
       }
       reset(journalEpoch) {
@@ -41788,8 +41788,8 @@ var init_owned_native_interaction_bindings = __esm({
       #scope(endpoint) {
         return endpoint.environmentId === this.#environmentId && endpoint.serverScope.serverId === this.#serverScope.serverId && endpoint.serverScope.generation === this.#serverScope.generation;
       }
-      #unknown(item, reason) {
-        return freeze({ disposition: "unknown", evidence: item.evidence, proof: null, reason });
+      #unknown(item, reason2) {
+        return freeze({ disposition: "unknown", evidence: item.evidence, proof: null, reason: reason2 });
       }
       #candidate(item, permit) {
         const record3 = NativeJournalRecordSchemaZ.safeParse(item.native.record);
@@ -42682,9 +42682,9 @@ var init_owner_interaction_observation = __esm({
         if (!this.#disposed && this.#selection === "stock")
           this.#options.status.setStockAvailable(available);
       }
-      stockGap(reason, count = null) {
+      stockGap(reason2, count = null) {
         if (!this.#disposed && this.#selection !== "native")
-          this.#options.status.noteGap(reason, count);
+          this.#options.status.noteGap(reason2, count);
       }
       allowStockPublication() {
         if (this.#disposed) return false;
@@ -45985,7 +45985,7 @@ var init_control_channel = __esm({
         };
         return true;
       }
-      retireAtomicPaneSnapshotCollector(nonce, reason = "retired") {
+      retireAtomicPaneSnapshotCollector(nonce, reason2 = "retired") {
         const collector = this.atomicCollector;
         if (!collector || collector.spec.nonce !== nonce || collector.settled) return false;
         collector.retired = true;
@@ -46002,7 +46002,7 @@ var init_control_channel = __esm({
           lastCompletedOrdinal: collector.lastCompletedOrdinal,
           captureLineCount: collector.captureLines.length + collector.ansiCaptureLines.length,
           captureByteCount: collector.captureBytes,
-          failureReason: collector.failureReason ?? reason,
+          failureReason: collector.failureReason ?? reason2,
           ...collector.spec.kind === "pause" ? { pauseObserved: collector.pauseObserved } : {}
         });
         collector.captureLines.length = 0;
@@ -46022,9 +46022,9 @@ var init_control_channel = __esm({
         return this.inReply && (event.kind === "end" || event.kind === "error") && line.slice(line.indexOf(" ") + 1) !== this.currentReplyGuard ? { kind: "reply-line", line } : event;
       }
       /** Stop a capture at its cap: the rest is dropped as it arrives. */
-      overflowAtomicCollector(collector, reason) {
-        collector.failureReason ??= reason;
-        this.retireAtomicPaneSnapshotCollector(collector.spec.nonce, reason);
+      overflowAtomicCollector(collector, reason2) {
+        collector.failureReason ??= reason2;
+        this.retireAtomicPaneSnapshotCollector(collector.spec.nonce, reason2);
       }
       /** Bytes received so far, of every kind. */
       get receivedBytes() {
@@ -46042,18 +46042,18 @@ var init_control_channel = __esm({
         this.notifyAtomicDrained(collector, "fence");
         return true;
       }
-      notifyAtomicDrained(collector, reason) {
+      notifyAtomicDrained(collector, reason2) {
         try {
-          collector.spec.onDrained?.(reason, collector.totalBytes);
+          collector.spec.onDrained?.(reason2, collector.totalBytes);
         } catch {
           this.failRetiredDrain("snapshot drain callback failed");
         }
       }
-      failRetiredDrain(reason) {
+      failRetiredDrain(reason2) {
         try {
-          this.fail(reason);
+          this.fail(reason2);
         } finally {
-          this.handlers.onExit(reason);
+          this.handlers.onExit(reason2);
         }
       }
       consumeRetiredSnapshotLine(line, row) {
@@ -46150,7 +46150,7 @@ var init_control_channel = __esm({
         }
       }
       /** The stream died: settle every pending sink so no caller hangs. */
-      fail(reason) {
+      fail(reason2) {
         if (this.failed) return;
         this.failed = true;
         if (this.atomicCollector) {
@@ -46167,9 +46167,9 @@ var init_control_channel = __esm({
         }
         for (const sink of this.pending.splice(0)) {
           try {
-            if (sink.kind === "promise") sink.reject(new Error(reason));
+            if (sink.kind === "promise") sink.reject(new Error(reason2));
             else if (sink.kind === "inline" || sink.kind === "bounded")
-              sink.onReply({ ok: false, lines: [reason] });
+              sink.onReply({ ok: false, lines: [reason2] });
             else if (sink.kind === "native-wrapper" && !sink.state.settled) {
               sink.state.settled = true;
               notifyNativeWrapper(sink.state, {
@@ -46180,7 +46180,7 @@ var init_control_channel = __esm({
               });
             } else if (sink.kind === "command-list" && !sink.state.settled) {
               sink.state.settled = true;
-              sink.state.onReply({ ok: false, lines: [reason] });
+              sink.state.onReply({ ok: false, lines: [reason2] });
             }
           } catch {
           }
@@ -46633,9 +46633,9 @@ var init_control_channel = __esm({
               }
               if (!opts.nativeServerIdentity || this.verifiedAttach) opts.handlers.onNotify(name, rest);
             },
-            onExit: (reason) => {
+            onExit: (reason2) => {
               try {
-                this.noteExit(reason);
+                this.noteExit(reason2);
               } finally {
                 void this.dispose();
               }
@@ -46958,9 +46958,9 @@ display-message -p -l ${text2.marker}
             }
             spec.onSettled(result2);
           },
-          onDrained: (reason, replyBytes) => {
+          onDrained: (reason2, replyBytes) => {
             clear();
-            spec.onDrained?.(reason, replyBytes);
+            spec.onDrained?.(reason2, replyBytes);
           }
         };
         if (!this.core.armAtomicPaneSnapshotCollector(wrapped)) return false;
@@ -46972,10 +46972,10 @@ display-message -p -l ${text2.marker}
         owner.timer.unref?.();
         return true;
       }
-      retireAtomicPaneSnapshotCollector(nonce, reason = "retired") {
-        this.beginCollectorDrain(nonce, reason);
+      retireAtomicPaneSnapshotCollector(nonce, reason2 = "retired") {
+        this.beginCollectorDrain(nonce, reason2);
       }
-      beginCollectorDrain(nonce, reason, settle) {
+      beginCollectorDrain(nonce, reason2, settle) {
         const owner = this.atomicCollectorOwner;
         if (!owner || owner.nonce !== nonce || owner.retiring || owner.completed) return;
         owner.retiring = true;
@@ -47003,7 +47003,7 @@ display-message -p -l ${text2.marker}
           onStuck: () => abort("retired snapshot drain timed out")
         });
         try {
-          this.core.retireAtomicPaneSnapshotCollector(nonce, reason);
+          this.core.retireAtomicPaneSnapshotCollector(nonce, reason2);
           settle?.();
         } catch {
           abort("retired snapshot settlement callback failed");
@@ -47073,12 +47073,12 @@ display-message -p -l ${text2.marker}
         }
         await waitForExit(proc, 250);
       }
-      noteExit(reason) {
+      noteExit(reason2) {
         if (this.exited) return;
         this.exited = true;
         this.retireNativeViewer();
-        this.guardedStart?.reject(new Error(reason ?? "Control channel exited before guarded attach"));
-        this.opts.handlers.onExit(reason);
+        this.guardedStart?.reject(new Error(reason2 ?? "Control channel exited before guarded attach"));
+        this.opts.handlers.onExit(reason2);
       }
     };
   }
@@ -47331,7 +47331,7 @@ var init_mirror_service = __esm({
           semanticPaneId: request3.semanticPaneId,
           freeze: () => handle.freeze(),
           thaw: () => handle.thaw(),
-          reseed: (reason) => handle.reseed(reason),
+          reseed: (reason2) => handle.reseed(reason2),
           readHistorySize: () => handle.readHistorySize(),
           requestNativeHistory: (historyRequest) => handle.requestNativeHistory(historyRequest),
           requestStreamCut: (historyRows) => handle.requestStreamCut(historyRows),
@@ -51293,8 +51293,8 @@ async function hashTerminalReplicaSnapshotCooperatively(snapshot2, yieldControl)
     yieldControl
   );
 }
-function hashTerminalReplicaTombstone(reason) {
-  return hashStable(["tombstone", reason]);
+function hashTerminalReplicaTombstone(reason2) {
+  return hashStable(["tombstone", reason2]);
 }
 function hashTerminalWidgetContent(id2, args) {
   return hashTerminalReplicaTombstone(`${id2}:${JSON.stringify(args)}`);
@@ -67588,8 +67588,8 @@ var init_causal_cell_ledger = __esm({
         this.#candidate = { revision, stateHash };
         this.#finalize();
       }
-      fail(reason) {
-        this.#fail(reason);
+      fail(reason2) {
+        this.#fail(reason2);
       }
       #finalize() {
         if (this.#state !== "closed" || this.#controlAccepted !== true || this.#candidate === null)
@@ -67606,14 +67606,14 @@ var init_causal_cell_ledger = __esm({
           }
         });
       }
-      #fail(reason, diagnostic4) {
+      #fail(reason2, diagnostic4) {
         if (this.#state === "settled") return;
         this.#state = "settled";
         this.#expiry.cancel();
         this.#onResult({
           status: "failed",
           traceId: this.#probe.traceId,
-          reason,
+          reason: reason2,
           ...diagnostic4 ? { diagnostic: diagnostic4 } : {}
         });
       }
@@ -68756,9 +68756,9 @@ var init_terminal_replica_interpreter = __esm({
       noteCausalCellControlReply(traceId, ok2) {
         if (this.#causalCell?.traceId === traceId) this.#causalCell.observeControlReply(ok2);
       }
-      failCausalCell(reason, traceId) {
+      failCausalCell(reason2, traceId) {
         if (traceId === void 0 || this.#causalCell?.traceId === traceId) {
-          this.#causalCell?.fail(reason);
+          this.#causalCell?.fail(reason2);
         }
       }
       whenSeeded() {
@@ -69690,8 +69690,8 @@ var init_terminal_replica_owner = __esm({
       noteCausalCellControlReply(traceId, ok2) {
         this.#interpreter.noteCausalCellControlReply(traceId, ok2);
       }
-      failCausalCell(reason, traceId) {
-        this.#interpreter.failCausalCell(reason, traceId);
+      failCausalCell(reason2, traceId) {
+        this.#interpreter.failCausalCell(reason2, traceId);
       }
       captureHistoryAnchor(proof, historyIndex) {
         if (this.#disposed || this.#stale || this.#reseed || this.#waitingForGeometryCapture)
@@ -69872,9 +69872,9 @@ var init_terminal_replica_owner = __esm({
           }
         };
       }
-      async dispose(reason = "runtime-disposed") {
+      async dispose(reason2 = "runtime-disposed") {
         if (this.#disposed) return;
-        this.#noteLifecycle(`dispose-${reason}`);
+        this.#noteLifecycle(`dispose-${reason2}`);
         this.#disposed = true;
         this.#historyAnchors.invalidate();
         this.#historyTimer?.cancel();
@@ -69883,7 +69883,7 @@ var init_terminal_replica_owner = __esm({
         this.#parkTimer = null;
         this.#cancelBackfill();
         this.#subscriptionEpoch += 1;
-        await this.#interpreter.enqueue({ type: "close", reason });
+        await this.#interpreter.enqueue({ type: "close", reason: reason2 });
         await this.#start.catch(() => void 0);
         await this.#upstream?.close();
         this.#upstream = null;
@@ -70312,10 +70312,10 @@ var init_terminal_replica_owner = __esm({
       #leaseIsCurrent(lease, subscriptionEpoch) {
         return !this.#disposed && subscriptionEpoch === this.#subscriptionEpoch && this.#layoutLease !== null && this.#layoutLease.epoch === lease.epoch && layoutLeaseEqual(this.#layoutLease, lease);
       }
-      #retryReseedOrFault(message2, reseed, stage, reason) {
+      #retryReseedOrFault(message2, reseed, stage, reason2) {
         if (this.#disposed || this.#waitingForGeometryCapture) return;
         const diagnostic4 = this.#observability.enabled ? {
-          reason,
+          reason: reason2,
           stage,
           captureCols: diagnosticInteger(reseed.nativeCols),
           captureRows: diagnosticInteger(reseed.nativeRows),
@@ -70369,13 +70369,13 @@ var init_terminal_replica_owner = __esm({
           this.#onFault?.(error);
         });
       }
-      #noteLifecycle(reason, diagnostic4) {
+      #noteLifecycle(reason2, diagnostic4) {
         if (!this.#observability.enabled) return;
         try {
           const at = this.#observability.nowMicros();
           this.#observability.recordSpan(
             "reduce",
-            `terminal-replica-${reason}`,
+            `terminal-replica-${reason2}`,
             at,
             at,
             null,
@@ -70893,9 +70893,9 @@ function joinBytes(chunks) {
   }
   return joined;
 }
-function logDeliveryFault(client, reason, cause) {
+function logDeliveryFault(client, reason2, cause) {
   logger.info("terminal-delivery", "fault sent to client", {
-    reason,
+    reason: reason2,
     ...cause ? { cause } : {},
     pane: client.paneId,
     workspace: client.deliveryWorkspaceName
@@ -73050,8 +73050,8 @@ var init_terminal_delivery_hub = __esm({
       #faultPane(client, message2) {
         this.#fault(client, client.manyPane ? "state-too-large" : "protocol-violation", message2);
       }
-      #fault(client, reason, message2, selectionObservation = null) {
-        logDeliveryFault(client, reason);
+      #fault(client, reason2, message2, selectionObservation = null) {
+        logDeliveryFault(client, reason2);
         if (this.#observability.enabled)
           try {
             const atMicros = this.#observability.nowMicros();
@@ -73073,7 +73073,7 @@ var init_terminal_delivery_hub = __esm({
                 inFlightBytes: metrics.inFlightBytes,
                 workspaceName: client.deliveryWorkspaceName,
                 semanticPaneId: client.paneId,
-                faultReason: reason,
+                faultReason: reason2,
                 ...selectionObservation ? terminalSelectionObservation(selectionObservation) : {},
                 ...flight ? {
                   canonicalGeneration: flight.envelope.generation,
@@ -73089,17 +73089,17 @@ var init_terminal_delivery_hub = __esm({
           }
         this.#cancelEncoding(client);
         client.outgoing.length = 0;
-        if (reason === "source-closed") client.sourceClosedFlight = client.inFlight?.envelope ?? null;
+        if (reason2 === "source-closed") client.sourceClosedFlight = client.inFlight?.envelope ?? null;
         client.inFlight = null;
         this.#dropPipelined(client);
         this.#releaseBudget(client.clientId);
         const fault = {
           type: "terminal.delivery.fault",
-          reason,
+          reason: reason2,
           message: message2.slice(0, 1024),
           deliveryNonce: client.negotiated.deliveryNonce
         };
-        if (reason === "source-closed" && client.sending) {
+        if (reason2 === "source-closed" && client.sending) {
           void Promise.resolve(client.accept(fault)).then(
             () => this.#closeClient(client),
             () => this.#closeClient(client)
@@ -73155,12 +73155,12 @@ var init_terminal_delivery_hub = __esm({
           }
         });
       }
-      async #closeClient(client, reason = "closed") {
+      async #closeClient(client, reason2 = "closed") {
         if (client.closed) return;
         this.#holdResumeBase(client);
         client.closed = true;
         this.#cancelEncoding(client);
-        client.resolveClosed(reason);
+        client.resolveClosed(reason2);
         if (client.lifecycleOpenRecorded)
           this.#recordDeliveryLifecycle(client, this.#panes.get(client.paneId), "close");
         client.backgroundTimer?.cancel();
@@ -74777,8 +74777,8 @@ var init_registry2 = __esm({
           });
         }
       }
-      failCausalCellProbe(semanticPaneId3, traceId, reason) {
-        this.#terminalReplicas.get(semanticPaneId3)?.failCausalCell(reason, traceId);
+      failCausalCellProbe(semanticPaneId3, traceId, reason2) {
+        this.#terminalReplicas.get(semanticPaneId3)?.failCausalCell(reason2, traceId);
       }
       noteInputControlReply(traceId, ok2) {
         for (const owner of this.#terminalReplicas.values())
@@ -75293,8 +75293,8 @@ var init_registry2 = __esm({
           expectedLifetime
         );
       }
-      failCausalCellProbe(semanticPaneId3, traceId, reason) {
-        this.#runtime.failCausalCellProbe(semanticPaneId3, traceId, reason);
+      failCausalCellProbe(semanticPaneId3, traceId, reason2) {
+        this.#runtime.failCausalCellProbe(semanticPaneId3, traceId, reason2);
       }
       fitViewport(lease, cols, rows, semanticWindowId) {
         this.#assertOpen();
@@ -76074,9 +76074,9 @@ function strictJsonParse(bytes2) {
   }
   return JSON.parse(text2);
 }
-function safeCloseSocket(socket, code2, reason) {
+function safeCloseSocket(socket, code2, reason2) {
   try {
-    if (socket.readyState === WS_OPEN) socket.close(code2, reason.slice(0, 123));
+    if (socket.readyState === WS_OPEN) socket.close(code2, reason2.slice(0, 123));
   } catch {
   }
 }
@@ -76941,7 +76941,7 @@ var init_lease_manager = __esm({
           viewGeneration: state.viewGeneration
         };
       }
-      #audit(type, state, at, reason) {
+      #audit(type, state, at, reason2) {
         this.#emitAudit({
           type,
           leaseId: state.leaseId,
@@ -76949,7 +76949,7 @@ var init_lease_manager = __esm({
           target: { ...state.request.target },
           viewerMode: state.request.viewerMode,
           at,
-          ...reason === void 0 ? {} : { reason }
+          ...reason2 === void 0 ? {} : { reason: reason2 }
         });
       }
       #emitAudit(event) {
@@ -76999,8 +76999,8 @@ function validateWebSocketUrl(value) {
 function strictJson(bytes2) {
   return strictJsonParse(bytes2);
 }
-function safeClose(socket, code2, reason) {
-  safeCloseSocket(socket, code2, reason);
+function safeClose(socket, code2, reason2) {
+  safeCloseSocket(socket, code2, reason2);
 }
 function sendControl(socket, frame) {
   if (socket.readyState !== WS_OPEN2) return;
@@ -77613,14 +77613,14 @@ var init_direct_websocket = __esm({
         this.#detach();
         this.#onRelease(this);
       }
-      close(code2 = 1008, reason = "redemption-rejected") {
+      close(code2 = 1008, reason2 = "redemption-rejected") {
         if (!this.#open) return;
         this.#open = false;
         this.#cancelDeadline();
         const socket = this.#socket;
         this.#detach();
         this.#onRelease(this);
-        if (socket) safeClose(socket, code2, reason);
+        if (socket) safeClose(socket, code2, reason2);
       }
       #onMessage = (data, isBinary) => {
         if (!this.#open || this.#frameReceived) {
@@ -77773,7 +77773,7 @@ var init_direct_websocket = __esm({
           this.close(1011, "attachment-unavailable");
         }
       }
-      close(code2 = 1e3, reason = "attachment-closed") {
+      close(code2 = 1e3, reason2 = "attachment-closed") {
         if (this.#closed) return;
         this.#closed = true;
         this.#cancelRenewal?.();
@@ -77799,7 +77799,7 @@ var init_direct_websocket = __esm({
           this.#sessionRuntimeBinding?.close() ?? Promise.resolve()
         ]);
         this.#onRetire(this);
-        safeClose(this.#socket, code2, reason);
+        safeClose(this.#socket, code2, reason2);
       }
       async waitForRelease() {
         await this.#releasePromise;
@@ -78091,8 +78091,8 @@ var init_MonotonicPtyInput = __esm({
           return { status: "ignored", reason: "empty", snapshot: this.snapshot() };
         }
         if (this.#state === "exhausted") {
-          const reason = this.#terminalReason ?? (this.#acceptedFrames >= this.#limits.maxAcceptedFrames ? "lifetime_frames_exhausted" : "lifetime_bytes_exhausted");
-          this.#reject(reason, "exhausted");
+          const reason2 = this.#terminalReason ?? (this.#acceptedFrames >= this.#limits.maxAcceptedFrames ? "lifetime_frames_exhausted" : "lifetime_bytes_exhausted");
+          this.#reject(reason2, "exhausted");
         }
         if (this.#state !== "open") {
           this.#reject("process_closed", this.#state);
@@ -78145,10 +78145,10 @@ var init_MonotonicPtyInput = __esm({
           this.#terminalReason = "process_closed";
         }
       }
-      #reject(reason, state) {
+      #reject(reason2, state) {
         this.#state = state;
-        this.#terminalReason = reason;
-        throw new PtyInputRejectedError({ reason, snapshot: this.snapshot() });
+        this.#terminalReason = reason2;
+        throw new PtyInputRejectedError({ reason: reason2, snapshot: this.snapshot() });
       }
     };
   }
@@ -82106,13 +82106,13 @@ var init_native_surface_viewer = __esm({
         this.#prune();
         return true;
       }
-      #fallback(receiver, reason) {
+      #fallback(receiver, reason2) {
         this.#send({
           type: "terminal-surface-fallback",
           version: 1,
           generation: receiver.generation,
           connectionNonce: receiver.connectionNonce,
-          reason
+          reason: reason2
         });
       }
       #prune() {
@@ -82336,8 +82336,8 @@ function semanticBackendRefusal(error) {
     if ("code" in candidate && candidate.code === "mutation_unverified")
       return "mutation_unverified";
     const context = "context" in candidate ? candidate.context : null;
-    const reason = context && typeof context === "object" && "reason" in context ? context.reason : null;
-    if (typeof reason === "string" && SEMANTIC_BACKEND_REFUSALS.has(reason)) return reason;
+    const reason2 = context && typeof context === "object" && "reason" in context ? context.reason : null;
+    if (typeof reason2 === "string" && SEMANTIC_BACKEND_REFUSALS.has(reason2)) return reason2;
     candidate = "cause" in candidate ? candidate.cause : null;
   }
   return null;
@@ -82379,10 +82379,10 @@ function heldOnly(settled) {
       if (!result2.value.delivery.negotiation.accepted) return null;
       continue;
     }
-    const reason = result2.reason;
-    if (!(reason instanceof MirrorPaneHeldError)) return null;
-    retryInMs = Math.max(retryInMs, reason.hold.retryInMs);
-    tooLarge ||= reason.hold.why === "too-large";
+    const reason2 = result2.reason;
+    if (!(reason2 instanceof MirrorPaneHeldError)) return null;
+    retryInMs = Math.max(retryInMs, reason2.hold.retryInMs);
+    tooLarge ||= reason2.hold.why === "too-large";
   }
   return { retryInMs, why: tooLarge ? "too-large" : "failed" };
 }
@@ -83070,19 +83070,19 @@ var init_pane_stream_websocket = __esm({
         this.#detach();
         this.#onRelease(this);
       }
-      close(code2 = 1008, reason = "redemption-rejected") {
+      close(code2 = 1008, reason2 = "redemption-rejected") {
         if (!this.#open) return;
         this.#open = false;
         this.#cancelDeadline();
         const socket = this.#socket;
         logger.info("pane-stream", "admission closed", {
           code: code2,
-          reason,
+          reason: reason2,
           hostClientId: this.hostClientId
         });
         this.#detach();
         this.#onRelease(this);
-        if (socket) safeCloseSocket(socket, code2, reason);
+        if (socket) safeCloseSocket(socket, code2, reason2);
       }
       #onMessage = (data, isBinary) => {
         if (!this.#open || this.#frameReceived) {
@@ -83393,12 +83393,12 @@ var init_pane_stream_websocket = __esm({
         this.#closeCause = { cause: "pane-held", ...pane === void 0 ? {} : { pane } };
         this.close(PANE_STREAM_PANE_HELD_CLOSE_CODE, paneHeldCloseReason(hold));
       }
-      close(code2 = 1e3, reason = "stream-closed") {
+      close(code2 = 1e3, reason2 = "stream-closed") {
         if (this.#closed) return;
-        this.#recordDiagnosticLifecycle("pane-stream-terminal", code2, reason);
+        this.#recordDiagnosticLifecycle("pane-stream-terminal", code2, reason2);
         logger.info("pane-stream", "stream closed", {
           code: code2,
-          reason,
+          reason: reason2,
           ...this.#closeCause ?? {},
           session: this.#descriptor.sessionName,
           clientId: this.#clientId,
@@ -83463,7 +83463,7 @@ var init_pane_stream_websocket = __esm({
           this.#sessionRuntimeBinding?.close() ?? Promise.resolve()
         ]);
         this.#onRetire(this);
-        safeCloseSocket(this.#socket, code2, reason);
+        safeCloseSocket(this.#socket, code2, reason2);
       }
       async waitForRelease() {
         await this.#releasePromise;
@@ -83884,7 +83884,7 @@ var init_pane_stream_websocket = __esm({
        * failed, tell the client, and open it again from a fresh seed. At once the
        * first time; again soon after, with the reopen backoff.
        */
-      #dropPane(channel, reason) {
+      #dropPane(channel, reason2) {
         const delivery = channel.delivery;
         if (this.#closed || channel.closed || !delivery) return;
         if (channel.deliveryOpenedAt !== void 0 && this.#now() - channel.deliveryOpenedAt >= PANE_REOPEN_STREAK_RESET_MS)
@@ -83906,7 +83906,7 @@ var init_pane_stream_websocket = __esm({
         this.#semanticDrainWaiters.delete(pane);
         for (const resolve47 of waiters ?? []) resolve47();
         void delivery.close().catch(() => void 0);
-        this.#sendPaneFault(channel, { reason, retryInMs });
+        this.#sendPaneFault(channel, { reason: reason2, retryInMs });
         const binding = this.#sessionRuntimeBinding;
         const offer = this.#descriptor.terminalDelivery;
         if (binding && offer) void this.#reopenPane(binding, offer, channel, retryInMs);
@@ -83981,8 +83981,8 @@ var init_pane_stream_websocket = __esm({
           if (!delivery.negotiation.accepted) continue;
           channel.delivery = delivery;
           channel.deliveryOpenedAt = this.#now();
-          void delivery.closed?.then((reason) => {
-            if (reason === "sink-failed" && !this.#closed && !channel.closed && channel.delivery === delivery) {
+          void delivery.closed?.then((reason2) => {
+            if (reason2 === "sink-failed" && !this.#closed && !channel.closed && channel.delivery === delivery) {
               if (this.#manyPane) this.#dropPane(channel, "sink-failed");
               else this.close(1013, "output-backpressure");
             }
@@ -86976,14 +86976,14 @@ var init_interaction_observation_status = __esm({
           cursor: null
         });
       }
-      noteGap(reason, knownDroppedCount = null) {
+      noteGap(reason2, knownDroppedCount = null) {
         if (knownDroppedCount !== null && (!Number.isSafeInteger(knownDroppedCount) || knownDroppedCount < 0))
           throw new TypeError("Invalid observation drop count");
         const previous = this.#status.droppedCount;
         const sum = previous === null || knownDroppedCount === null ? null : (BigInt(previous) + BigInt(knownDroppedCount)).toString();
         this.#update({
           ...this.#status,
-          lastGap: { reason, at: (/* @__PURE__ */ new Date()).toISOString(), range: null },
+          lastGap: { reason: reason2, at: (/* @__PURE__ */ new Date()).toISOString(), range: null },
           droppedCount: sum !== null && BigInt(sum) > 18446744073709551615n ? null : sum
         });
       }
@@ -88709,8 +88709,8 @@ var init_pane_stream_compression = __esm({
         this.#rawPending += raw;
         this.#wireSent += encoded.byteLength;
       }
-      close(code2, reason) {
-        this.#inner.close(code2, reason);
+      close(code2, reason2) {
+        this.#inner.close(code2, reason2);
       }
       on(event, listener) {
         this.#inner.on.call(this.#inner, event, listener);
@@ -90200,8 +90200,8 @@ var init_pty_bridge = __esm({
         this.cwd = args.cwd;
         this.reason = args.reason;
       }
-      static formatMessage(cwd, reason) {
-        switch (reason) {
+      static formatMessage(cwd, reason2) {
+        switch (reason2) {
           case "notFound":
             return `cwd does not exist: ${cwd}`;
           case "notDirectory":
@@ -91952,10 +91952,10 @@ var init_session_favicon = __esm({
 });
 
 // packages/daemon/src/command-center/pane-stream-issue.ts
-function issueError(code2, reason, retryable = false) {
+function issueError(code2, reason2, retryable = false) {
   return PaneStreamIssueResultSchemaZ.parse({
     status: "error",
-    error: { code: code2, reason, retryable }
+    error: { code: code2, reason: reason2, retryable }
   });
 }
 function response(result2) {
@@ -92279,10 +92279,10 @@ var init_terminal_runtime_inventory2 = __esm({
     REFUSAL_HEADER = "x-tmux-ide-refusal";
     refusalHeaders = (refusal2) => refusal2 ? { [REFUSAL_HEADER]: refusal2 } : {};
     PanesUnavailableError = class extends Error {
-      constructor(count, reason) {
-        super(`none of the session's ${count} panes can be attached: ${reason}`);
+      constructor(count, reason2) {
+        super(`none of the session's ${count} panes can be attached: ${reason2}`);
         this.count = count;
-        this.reason = reason;
+        this.reason = reason2;
         this.name = "PanesUnavailableError";
       }
       count;
@@ -96715,9 +96715,9 @@ function migrationFailure(repository, options, error, context) {
 }
 function validateMigrationFailureOptOut(value) {
   if (value === void 0) return null;
-  const reason = value.reason.trim();
-  if (reason.length === 0 || reason.length > 512 || reason.includes("\0")) return null;
-  return reason;
+  const reason2 = value.reason.trim();
+  if (reason2.length === 0 || reason2.length > 512 || reason2.includes("\0")) return null;
+  return reason2;
 }
 function protectedReadFailure(repository, loadedAt, error) {
   return {
@@ -98055,9 +98055,9 @@ function attachChatLane(server, options) {
       pending.clear();
       open5.delete(ws);
     };
-    const shut = (code2, reason) => {
+    const shut = (code2, reason2) => {
       end();
-      ws.close(code2, reason);
+      ws.close(code2, reason2);
     };
     const sendText2 = (text2, catchUp = false) => {
       if (ended || ws.readyState !== WebSocket4.OPEN) return;
@@ -99580,8 +99580,8 @@ ${signedOut}` : `Agent error: ${message2}`
 import { spawn as spawn10 } from "node:child_process";
 import { join as join49 } from "node:path";
 import { z as z140 } from "zod";
-function unknown(reason) {
-  return { kind: "unknown", reason, label: "Claude login unknown" };
+function unknown(reason2) {
+  return { kind: "unknown", reason: reason2, label: "Claude login unknown" };
 }
 function planLabel(plan) {
   const words = plan.split(/[\s_-]+/).filter((word) => word.length > 0).filter((word, index, all) => {
@@ -100498,10 +100498,10 @@ function stripCredentials(info) {
 }
 function classifyFile(file, daemon, pidLiveness2) {
   const liveness = file.pid !== void 0 ? pidLiveness2(file.pid) : void 0;
-  const withLiveness = (status2, reason) => ({
+  const withLiveness = (status2, reason2) => ({
     ...file,
     status: status2,
-    reason,
+    reason: reason2,
     ...liveness ? { pidLiveness: liveness } : {}
   });
   if (daemon && daemon.liveness !== "dead") {
@@ -100872,8 +100872,7 @@ var init_workspace_chat_create = __esm({
 // packages/daemon/src/chat/chat-agent-state.ts
 function optionText(text2) {
   const line = text2.replace(/[\x00-\x1f\x7f]/gu, " ").replace(/\s+/gu, " ").trim();
-  const clamped = line.length > TEXT_MAX ? `${line.slice(0, TEXT_MAX - 1)}\u2026` : line;
-  return clamped.endsWith(";") ? `${clamped.slice(0, -1)}\\;` : clamped;
+  return line.length > TEXT_MAX ? `${line.slice(0, TEXT_MAX - 1)}\u2026` : line;
 }
 function chatAgentStamp(facts) {
   const displayName = optionText(facts.title) || DEFAULT_TITLE.text;
@@ -100902,14 +100901,34 @@ function defaultEvery(ms, fn) {
   timer.unref?.();
   return () => clearInterval(timer);
 }
-var AGENT_EXITED, RESTAMP_INTERVAL_MS, TEXT_MAX, ChatAgentStamper;
+function reason(error) {
+  const [first = "", ...rest] = String(error instanceof Error ? error.message : error).split("\n");
+  if (!first.startsWith("Command failed")) return first;
+  return rest.join(" ").trim() || "tmux refused it";
+}
+function numbered(pane, number, commands3) {
+  const current = `#{${STAMP_NUMBER_OPTION}}`;
+  const ours = `#{m/r:${STAMP_NUMBER_PATTERN},${current}}`;
+  const all = [...commands3, ["set-option", "-p", "-t", pane, STAMP_NUMBER_OPTION, String(number)]];
+  return [
+    ...["if-shell", "-F", "-t", pane, `#{?${ours},#{<:${current},${number}},1}`],
+    all.map((command4) => command4.map(shellEscape).join(" ")).join(" ; "),
+    `display-message -p -t ${pane} '${REFUSED}${current}'`
+  ];
+}
+var AGENT_EXITED, RESTAMP_INTERVAL_MS, RETRY_MS2, TEXT_MAX, STAMP_NUMBER_OPTION, REFUSED, STAMP_NUMBER_PATTERN, ChatAgentStamper;
 var init_chat_agent_state = __esm({
   "packages/daemon/src/chat/chat-agent-state.ts"() {
     "use strict";
     init_chat_model();
+    init_shell();
     AGENT_EXITED = "Agent exited";
     RESTAMP_INTERVAL_MS = 6e4;
+    RETRY_MS2 = 1e3;
     TEXT_MAX = 160;
+    STAMP_NUMBER_OPTION = "@tmux_ide_chat_stamp";
+    REFUSED = "newer stamp:";
+    STAMP_NUMBER_PATTERN = `^[0-8]${"[0-9]".repeat(12)}$`;
     ChatAgentStamper = class {
       constructor(options) {
         this.options = options;
@@ -100920,34 +100939,52 @@ var init_chat_agent_state = __esm({
       }
       options;
       pane;
+      /** What this stamper last left on the pane; null when that is not known. */
       written = null;
+      /** A write that failed, or that nobody answered. */
+      doubtful = null;
+      lastNumber = 0;
+      retry;
+      /** The failure is in the log already, and nothing has worked since. */
+      reported = false;
+      busy = false;
+      changed = false;
+      /** The pane refused the last write: its number was not the newest. */
+      refused = false;
+      renewing = false;
+      /** The chat moved while a write ran, maybe to a new process in the same pane. */
+      moved = false;
       scheduled = false;
+      releasing = false;
       stopped = false;
+      cancel = new AbortController();
       unsubscribe;
       cancelTimer;
       /** The chat's pane changed: stamp all of it there. */
       moveTo(pane) {
-        if (this.stopped) return;
+        if (this.stopped || this.releasing) return;
         this.pane = pane;
         this.written = null;
+        this.doubtful = null;
+        this.refused = false;
+        this.moved = this.busy;
         this.update();
       }
-      /** Stops writing; the pane is gone or the chat closed. */
+      /** Stops writing, also the write that runs; the pane is gone or the chat closed. */
       stop() {
         if (this.stopped) return;
         this.stopped = true;
         this.unsubscribe();
         this.cancelTimer();
+        clearTimeout(this.retry);
+        this.cancel.abort();
       }
-      /** The daemon is stopping and the agent goes with it: stamp idle, then stop. */
-      release() {
+      /** The daemon is stopping and the agent goes with it: stamp idle as the last write, then stop. */
+      async release() {
         if (this.stopped) return;
-        const current = this.options.facts();
-        this.write({
-          state: "idle",
-          displayName: chatAgentStamp(current).displayName,
-          statusText: null
-        });
+        this.releasing = true;
+        clearTimeout(this.retry);
+        await this.writeLast();
         this.stop();
       }
       schedule() {
@@ -100958,18 +100995,85 @@ var init_chat_agent_state = __esm({
           if (!this.stopped) this.update();
         });
       }
-      update() {
-        this.write(chatAgentStamp(this.options.facts()));
-      }
       renew() {
-        if (this.stopped) return;
-        if (this.written === null) return this.update();
-        const { state } = this.written;
-        if (state !== "working" && state !== "blocked") return;
-        this.tryRun(this.stateArgs(state));
+        if (this.stopped || this.busy) return;
+        this.renewing = true;
+        this.update();
       }
-      write(next) {
+      /** Stamps idle, and once more when the pane has a higher number than this stamper knew. */
+      async writeLast() {
+        const stamp = this.wanted();
+        const commands3 = this.commands(stamp);
+        if (commands3.length === 0) return;
+        if ((await this.send(commands3)).result === "refused") await this.send(commands3);
+      }
+      /** Brings the pane up to date now, or right after the write that runs. */
+      update() {
+        this.changed = true;
+        if (!this.busy && !this.releasing) void this.writeChanges();
+      }
+      async writeChanges() {
+        this.busy = true;
+        clearTimeout(this.retry);
+        try {
+          while (this.changed && !this.stopped && !this.releasing) {
+            this.changed = false;
+            this.moved = false;
+            if (this.doubtful && !await this.settleDoubt(this.doubtful)) continue;
+            await this.writeOnce();
+          }
+        } finally {
+          this.busy = false;
+        }
+        if (this.stopped || this.releasing || !(this.doubtful || this.refused)) return;
+        this.retry = setTimeout(() => this.update(), RETRY_MS2);
+        this.retry.unref?.();
+      }
+      /** Whether the pane says what became of a failed write; `written` then holds what it has. */
+      async settleDoubt(doubtful) {
+        const format = `#{${STAMP_NUMBER_OPTION}}`;
+        const number = await this.tryRun(["display-message", "-p", "-t", this.pane, format]);
+        if (this.releasing) return false;
+        if (this.moved) return true;
+        if (number === null) return false;
+        this.written = number.trim() === String(doubtful.number) ? doubtful.stamp : null;
+        this.doubtful = null;
+        return true;
+      }
+      async writeOnce() {
+        this.moved = false;
+        const stamp = this.wanted();
+        const commands3 = this.commands(stamp);
+        if (commands3.length === 0) return;
+        this.written = null;
+        const refusedBefore = this.refused;
+        this.refused = false;
+        const { result: result2, number } = await this.send(commands3);
+        if (this.moved) return;
+        if (result2 === "unknown") this.doubtful = { stamp, number };
+        else if (result2 === "written") this.written = stamp;
+        else {
+          this.refused = true;
+          this.changed = !refusedBefore;
+        }
+      }
+      async send(commands3) {
+        const number = Math.max(Date.now(), this.lastNumber + 1);
+        this.lastNumber = number;
+        const answer = await this.tryRun(numbered(this.pane, number, commands3));
+        if (answer === null) return { result: "unknown", number };
+        if (!answer.startsWith(REFUSED)) return { result: "written", number };
+        this.lastNumber = Math.max(this.lastNumber, Number(answer.slice(REFUSED.length)) || 0);
+        return { result: "refused", number };
+      }
+      wanted() {
+        const stamp = chatAgentStamp(this.options.facts());
+        return this.releasing ? { ...stamp, state: "idle", statusText: null } : stamp;
+      }
+      commands(next) {
         const before = this.written;
+        const renewing = this.renewing && (next.state === "working" || next.state === "blocked");
+        this.renewing = false;
         const commands3 = [];
         if (before === null || before.displayName !== next.displayName) {
           commands3.push(this.setArgs("@agent_display_name", next.displayName));
@@ -100979,28 +101083,26 @@ var init_chat_agent_state = __esm({
             next.statusText === null ? ["set-option", "-p", "-u", "-t", this.pane, "@agent_status_text"] : this.setArgs("@agent_status_text", next.statusText)
           );
         }
-        if (before === null || before.state !== next.state) commands3.push(this.stateArgs(next.state));
-        if (commands3.length === 0) return;
-        this.written = null;
-        for (const command4 of commands3) if (!this.tryRun(command4)) return;
-        this.written = next;
-      }
-      stateArgs(state) {
-        const now = Math.floor(this.options.nowSec?.() ?? Date.now() / 1e3);
-        return this.setArgs("@agent_state", `${state}:${now}`);
+        if (before === null || before.state !== next.state || renewing) {
+          const now = Math.floor(this.options.nowSec?.() ?? Date.now() / 1e3);
+          commands3.push(this.setArgs("@agent_state", `${next.state}:${now}`));
+        }
+        return commands3;
       }
       setArgs(option, value) {
         return ["set-option", "-p", "-t", this.pane, option, value];
       }
-      tryRun(args) {
+      /** The answer, or null when tmux refused it or did not answer. */
+      async tryRun(args) {
         try {
-          this.options.run(args);
-          return true;
+          const answer = await this.options.run(args, this.cancel.signal);
+          this.reported = false;
+          return answer;
         } catch (error) {
-          this.options.log?.(
-            `chat pane ${this.pane}: could not set ${args.find((arg) => arg.startsWith("@")) ?? args[0]}: ${String(error)}`
-          );
-          return false;
+          if (!this.stopped && !this.reported)
+            this.options.log?.(`chat pane ${this.pane}: could not set its status: ${reason(error)}`);
+          this.reported = true;
+          return null;
         }
       }
     };
@@ -101017,12 +101119,13 @@ function stampedChat(value) {
     return null;
   }
   if (typeof pid !== "number") return null;
-  return parseChatOption(
+  const badge = parseChatOption(
     value,
     String(pid),
     () => true,
     () => true
   );
+  return badge && { ...badge, pid };
 }
 function launchArgs(cwd, env, command4) {
   if (!isAbsolute29(cwd))
@@ -101058,6 +101161,13 @@ function respawnArgs3(pane, launch2, kill) {
     pane,
     "#{pane_pid}"
   ];
+}
+function respawnAndStampArgs(pane, launch2, chatId, harness) {
+  const [set2, ...stamp] = stampArgs(pane, 0, chatId, harness);
+  const value = stamp.pop().replace('"pid":0', '"pid":#{pane_pid}');
+  const respawn = respawnArgs3(pane, launch2, false);
+  const read = respawn.lastIndexOf(";");
+  return [...respawn.slice(0, read), ";", set2, "-F", ...stamp, value, ...respawn.slice(read)];
 }
 function stampArgs(pane, pid, chatId, harness) {
   return [
@@ -101219,7 +101329,11 @@ var init_chat_panes = __esm({
             }
             continue;
           }
-          if (!listed.dead) continue;
+          if (!listed.dead) {
+            if (entry.unanswered && String(owner.pid) === listed.pid)
+              this.respawned(report3, chatId, entry, owner.pid);
+            continue;
+          }
           const now = (this.options.now ?? Date.now)();
           const recent = (this.respawns.get(chatId) ?? []).filter(
             (at) => now - at < RESPAWN_LIMIT.windowMs
@@ -101239,18 +101353,21 @@ var init_chat_panes = __esm({
               this.options.env(chatId),
               this.options.command(chatId)
             );
-            const pid = (await run(respawnArgs3(pane, launch2, false))).trim();
-            if (this.tracked.get(chatId) !== entry) continue;
-            if (!PID.test(pid)) throw new Error(`tmux returned no pid for ${pane}`);
-            await run(stampArgs(pane, Number(pid), chatId, harness));
+            entry.unanswered = true;
+            const pid = (await run(respawnAndStampArgs(pane, launch2, chatId, harness))).trim();
             if (this.stopped || this.tracked.get(chatId) !== entry) continue;
-            report3.respawned.push({ chatId, pane, pid: Number(pid) });
-            this.options.onRespawned?.(chatId, pane, Number(pid));
+            if (!PID.test(pid)) throw new Error(`tmux returned no pid for ${pane}`);
+            this.respawned(report3, chatId, entry, Number(pid));
           } catch (error) {
             report3.failed.push({ chatId, error: String(error) });
           }
         }
         return report3;
+      }
+      respawned(report3, chatId, entry, pid) {
+        entry.unanswered = false;
+        report3.respawned.push({ chatId, pane: entry.pane, pid });
+        this.options.onRespawned?.(chatId, entry.pane, pid);
       }
       /**
        * Every pane carrying a well-formed chat stamp, dead or alive, without the
@@ -101572,9 +101689,9 @@ function runOn(slot2) {
   };
 }
 function runAsyncOn(slot2) {
-  return async (args) => {
+  return async (args, signal) => {
     if (slot2.current === null) throw new Error("no tmux server is running yet");
-    return tmuxAsync(slot2.current, args);
+    return tmuxAsync(slot2.current, args, signal);
   };
 }
 function takeUpPanes(options, panes, bindings) {
@@ -101609,8 +101726,8 @@ function takeUpPanes(options, panes, bindings) {
   }
   return taken;
 }
-function tmuxAsync(server, args) {
-  if (server.runAsync) return server.runAsync(args);
+function tmuxAsync(server, args, signal) {
+  if (server.runAsync) return server.runAsync(args, signal);
   return new Promise((resolve47) => resolve47(server.run(args)));
 }
 async function psAsync(args) {
@@ -101719,7 +101836,7 @@ async function startChatRuntime(options) {
     return null;
   }
 }
-var SEMANTIC_PANE_OPTION5, COMMON_SHELLS, SEMANTIC_PANE_ID, PaneBindings, PaneStamps, NO_SERVER, REMEMBERED_OPERATIONS, ChatRuntime, execFileAsync2, SHELL_START_MS, PANE_ENV_KEYS;
+var SEMANTIC_PANE_OPTION5, COMMON_SHELLS, SEMANTIC_PANE_ID, PaneBindings, RELEASE_LIMIT_MS, PaneStamps, NO_SERVER, REMEMBERED_OPERATIONS, ChatRuntime, execFileAsync2, SHELL_START_MS, PANE_ENV_KEYS;
 var init_chat_runtime = __esm({
   "packages/daemon/src/chat/chat-runtime.ts"() {
     "use strict";
@@ -101764,6 +101881,7 @@ var init_chat_runtime = __esm({
         for (const chatId of [...this.pids.keys()]) this.unbind(chatId);
       }
     };
+    RELEASE_LIMIT_MS = 2e3;
     PaneStamps = class {
       constructor(options, run) {
         this.options = options;
@@ -101772,7 +101890,9 @@ var init_chat_runtime = __esm({
       options;
       run;
       stampers = /* @__PURE__ */ new Map();
+      released = false;
       start(session, pane) {
+        if (this.released) return;
         this.stop(session.chatId);
         const log = this.options.log;
         this.stampers.set(
@@ -101803,10 +101923,22 @@ var init_chat_runtime = __esm({
         this.stampers.get(chatId)?.stop();
         this.stampers.delete(chatId);
       }
-      /** The daemon is stopping and its agents with it: every pane says idle. */
-      releaseAll() {
-        for (const stamper of this.stampers.values()) stamper.release();
+      /**
+       * The daemon is stopping and its agents with it: every pane says idle. A
+       * tmux that does not answer holds this up for {@link RELEASE_LIMIT_MS} in all:
+       * its cancelled clients end by themselves. No stamp starts after this.
+       */
+      async releaseAll() {
+        this.released = true;
+        const stampers = [...this.stampers.values()];
         this.stampers.clear();
+        let limit;
+        await Promise.race([
+          Promise.all(stampers.map((stamper) => stamper.release())),
+          new Promise((resolve47) => limit = setTimeout(resolve47, RELEASE_LIMIT_MS))
+        ]);
+        clearTimeout(limit);
+        for (const stamper of stampers) stamper.stop();
       }
     };
     NO_SERVER = "No tmux server is running yet.";
@@ -101856,7 +101988,7 @@ var init_chat_runtime = __esm({
           }
         };
         const run = runOn(server);
-        const stamps = new PaneStamps(options, run);
+        const stamps = new PaneStamps(options, runAsyncOn(server));
         const panes = new ChatPaneWatcher({
           run,
           runAsync: runAsyncOn(server),
@@ -102232,10 +102364,11 @@ var init_chat_runtime = __esm({
         if (this.disposed) return;
         this.disposed = true;
         this.panes.stop();
-        this.stamps.releaseAll();
+        const released = this.stamps.releaseAll();
         this.bindings.unbindAll();
         await this.socket.close();
         await this.service.shutdown();
+        await released;
       }
     };
     execFileAsync2 = promisify4(execFile16);
@@ -104089,9 +104222,9 @@ var init_supervisor = __esm({
           );
         }
       }
-      #disable(entry, reason) {
+      #disable(entry, reason2) {
         entry.state = "disabled";
-        entry.error = `disabled: ${reason}; run \`tmux-ide plugin reload ${entry.name}\` to try again`;
+        entry.error = `disabled: ${reason2}; run \`tmux-ide plugin reload ${entry.name}\` to try again`;
         this.#log(entry.name, "error", entry.error);
         this.#send({ type: "unload", name: entry.name });
         this.#actions.drop(entry.name);
@@ -108818,8 +108951,8 @@ async function detect(targetDir, { json: json3, write: write3 } = {}) {
       const desc = detected2.frameworks.length > 0 ? detected2.frameworks.join(" + ") : detected2.language ?? "generic project";
       console.log(`Detected ${desc}. Created .tmux-ide/workspace.yml.`);
       console.log("\nWhy this layout:");
-      for (const reason of detected2.reasons) {
-        console.log(`  - ${reason}`);
+      for (const reason2 of detected2.reasons) {
+        console.log(`  - ${reason2}`);
       }
     }
     return;
@@ -108834,18 +108967,18 @@ async function detect(targetDir, { json: json3, write: write3 } = {}) {
   if (detected2.frameworks.length) console.log(`  Frameworks: ${detected2.frameworks.join(", ")}`);
   if (detected2.devCommand) console.log(`  Dev command: ${detected2.devCommand}`);
   console.log("\nReasoning:");
-  for (const reason of detected2.reasons) {
-    console.log(`  - ${reason}`);
+  for (const reason2 of detected2.reasons) {
+    console.log(`  - ${reason2}`);
   }
   console.log(
     "\nRun with --write to create .tmux-ide/workspace.yml, or --json to see the suggested config."
   );
 }
-function pushFramework(detected2, framework, reason) {
+function pushFramework(detected2, framework, reason2) {
   if (!detected2.frameworks.includes(framework)) {
     detected2.frameworks.push(framework);
   }
-  detected2.reasons.push(reason);
+  detected2.reasons.push(reason2);
 }
 var init_detect = __esm({
   "packages/daemon/src/detect.ts"() {
@@ -109492,22 +109625,22 @@ var init_workspace_files_authority = __esm({
         const parentRel = segments.join("/");
         return parentRel === "" ? rootId : this.ids.intern(parentRel);
       }
-      catalogUnavailable(reason, message2, retryable = false) {
+      catalogUnavailable(reason2, message2, retryable = false) {
         return WorkspaceFilesCatalogResourceV1SchemaZ.parse({
           status: "unavailable",
           workspaceName: this.workspaceName,
-          reason,
+          reason: reason2,
           message: message2,
           retryable
         });
       }
-      previewUnavailable(fileId, reason, message2, retryable = false) {
+      previewUnavailable(fileId, reason2, message2, retryable = false) {
         return WorkspaceFilePreviewResourceV1SchemaZ.parse({
           status: "unavailable",
           workspaceName: this.workspaceName,
           catalogRevision: filesRevision(`unavailable:${fileId}`),
           fileId,
-          reason,
+          reason: reason2,
           message: message2,
           retryable
         });
@@ -109754,8 +109887,8 @@ function runGit(args, cwd) {
     errorCode: null
   };
 }
-function mapCatalogReasonToDiff(reason) {
-  switch (reason) {
+function mapCatalogReasonToDiff(reason2) {
+  switch (reason2) {
     case "workspace-unavailable":
       return "workspace-unavailable";
     case "not-a-git-repository":
@@ -110135,22 +110268,22 @@ var init_workspace_changes_authority = __esm({
         const source = raw.group === "staged" ? staged : unstaged;
         return source.get(raw.path) ?? { additions: 0, deletions: 0, binary: false };
       }
-      catalogUnavailable(reason, message2, retryable = false) {
+      catalogUnavailable(reason2, message2, retryable = false) {
         return WorkspaceChangesCatalogResourceV1SchemaZ.parse({
           status: "unavailable",
           workspaceName: this.workspaceName,
-          reason,
+          reason: reason2,
           message: message2,
           retryable
         });
       }
-      diffUnavailable(changeId, reason, message2, retryable = false) {
+      diffUnavailable(changeId, reason2, message2, retryable = false) {
         return WorkspaceChangeDiffResourceV1SchemaZ.parse({
           status: "unavailable",
           workspaceName: this.workspaceName,
           changesRevision: changesRevision(`unavailable:${changeId}`),
           changeId,
-          reason,
+          reason: reason2,
           message: message2,
           retryable
         });
@@ -111091,7 +111224,7 @@ function proofSummary2(proof) {
     hasProof: proof.hasProof,
     proofCount: proof.proofIds.length,
     notesCount: proof.notesCount,
-    noProofReasons: proof.noProofReasons.slice(0, 4).map((reason) => bounded3(reason, 160)),
+    noProofReasons: proof.noProofReasons.slice(0, 4).map((reason2) => bounded3(reason2, 160)),
     tests: { ...proof.tests },
     commitCount: proof.commits.length,
     filesChanged: proof.diff.filesChanged,
@@ -111216,10 +111349,10 @@ var init_desktop_missions2 = __esm({
 });
 
 // packages/daemon/src/command-center/terminal-attachment-issue.ts
-function issueError2(code2, reason, retryable = false) {
+function issueError2(code2, reason2, retryable = false) {
   return TerminalAttachmentIssueResultSchemaZ.parse({
     status: "error",
-    error: { code: code2, reason, retryable }
+    error: { code: code2, reason: reason2, retryable }
   });
 }
 function response2(result2) {
@@ -111779,9 +111912,9 @@ var init_workspace_missions_route = __esm({
     init_owner_authority();
     init_application_shell2();
     init_agent_graph_overlay2();
-    missionUnavailable = (reason) => ({
+    missionUnavailable = (reason2) => ({
       status: "degraded",
-      reason
+      reason: reason2
     });
   }
 });
@@ -114275,17 +114408,17 @@ function acquireCanonicalDaemonClaim(intent = { kind: "ordinary" }) {
   return attempt.claim;
 }
 function closeWsGoingAway(ws) {
-  const reason = Buffer.from("going away");
-  const payload = Buffer.allocUnsafe(2 + reason.length);
+  const reason2 = Buffer.from("going away");
+  const payload = Buffer.allocUnsafe(2 + reason2.length);
   payload.writeUInt16BE(1001, 0);
-  reason.copy(payload, 2);
+  reason2.copy(payload, 2);
   const frame = Buffer.concat([Buffer.from([136, payload.length]), payload]);
   const socket = ws._socket;
   if (socket && !socket.destroyed && socket.writable) {
     socket.end(frame);
     return;
   }
-  ws.close(1001, reason);
+  ws.close(1001, reason2);
 }
 async function startHttpServer({
   sessionName,
@@ -114676,8 +114809,8 @@ async function startEmbeddedDaemonGeneration(opts) {
         run: nativeGenerationTmuxRunner,
         serverIdentity: chatServerIdentity(initialNativeServerIdentity)
       } : { run: null },
-      // Reads only, on the same server: `here`'s busy check never blocks.
-      runAsync: (args) => fleetFactsTmuxRunner(args),
+      // The same server, without blocking.
+      runAsync: (args, signal) => fleetFactsTmuxRunner(args, signal),
       workspaces: workspaceRegistry,
       ...opts.chatPlaceholderCli && { cli: opts.chatPlaceholderCli },
       log: (message2) => logger.warn("chat", message2)
@@ -115233,7 +115366,7 @@ async function startEmbeddedDaemonGeneration(opts) {
           chatRuntime?.useServer({
             identity: chatServerIdentity(tmux8.identity),
             run: tmux8.run,
-            runAsync: (args) => tmux8.runAsync(args),
+            runAsync: (args, signal) => tmux8.runAsync(args, signal),
             workspaces: { get: (name) => discovered.get(name) ?? workspaceRegistry.get(name) }
           });
         },
@@ -124848,9 +124981,9 @@ var init_pane_widget = __esm({
     "use strict";
     init_src2();
     PaneWidgetRefusal = class extends Error {
-      constructor(reason, message2) {
+      constructor(reason2, message2) {
         super(message2);
-        this.reason = reason;
+        this.reason = reason2;
         this.name = "PaneWidgetRefusal";
       }
       reason;
